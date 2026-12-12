@@ -556,6 +556,7 @@ class SteamEa(unittest.TestCase):
             with patch.dict(os.environ, env), patch.object(store, 'prepare_ea', side_effect=prepare):
                 self.assertEqual(store.REPLACED, store.main(['steam2ea://launchgame/1237970?platform=steam&theme=tf2']))
             steam = asked[0][4]
+            self.assertEqual('en_US', steam['locale'])
             self.assertEqual(['Origin.OFR.50.0001452', 'Origin.OFR.50.0001456'], steam['offers'])
             self.assertEqual(['1039093'], steam['contentIds'])
             self.assertEqual('Titanfall2.exe', steam['exe'])
@@ -572,6 +573,47 @@ class SteamEa(unittest.TestCase):
             with patch.dict(os.environ, env), patch.object(store, 'ask', side_effect=record):
                 self.assertEqual(0, store.main(['--exited', 'steam2ea://launchgame/1237970']))
             self.assertEqual([{'op': 'ea-exited', 'store': 'ea', 'id': 'Origin.OFR.50.0001452'}], asked)
+
+    def launch_locale(self, root, locales, appmanifest=None, steam_language=None):
+        folder, data = self.steam_copy(root)
+        if locales is not None:
+            text = MANIFEST.replace('<runtime>', '<installMetaData><locales>%s</locales></installMetaData>\n  <runtime>' % locales)
+            (folder / '__Installer/installerdata.xml').write_bytes(b'\xff\xfe' + text.encode('utf-16-le'))
+        if appmanifest is not None:
+            (Path(root) / 'steamapps/appmanifest_1237970.acf').write_text(appmanifest)
+        asked = []
+        prepare = lambda *a: asked.append(a) or {'ok': False, 'reason': 'signed-out'}
+        env = {'STEAM_COMPAT_INSTALL_PATH': str(folder), 'STEAM_COMPAT_DATA_PATH': str(data), 'DD_LAUNCH_DIR': str(Path(root) / 'session')}
+        cleared = {k: v for k, v in os.environ.items() if k != 'DD_STEAM_LANGUAGE'}
+        if steam_language is not None:
+            cleared['DD_STEAM_LANGUAGE'] = steam_language
+        with patch.dict(os.environ, dict(cleared, **env), clear=True), patch.object(store, 'prepare_ea', side_effect=prepare):
+            store.main(['steam2ea://launchgame/1237970?platform=steam'])
+        self.assertEqual(asked[0][1]['extra']['locale'], asked[0][4]['locale'])
+        return asked[0][4]['locale']
+
+    def test_the_game_starts_in_the_language_steam_set_for_it(self):
+        acf = '"AppState"\n{\n\t"appid"\t\t"1237970"\n\t"UserConfig"\n\t{\n\t\t"language"\t\t"french"\n\t}\n}\n'
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual('fr_FR', self.launch_locale(root, 'en_US,de_DE,fr_FR', acf, 'german'))
+
+    def test_without_a_language_for_the_game_steams_own_language_is_used(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual('de_DE', self.launch_locale(root, 'en_US,de_DE,fr_FR', None, 'german'))
+
+    def test_a_language_the_game_lacks_falls_back_to_english(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual('en_GB', self.launch_locale(root, 'en_GB,de_DE', None, 'french'))
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual('en_US', self.launch_locale(root, None, None, 'french'))
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual('en_US', self.launch_locale(root, 'en_US,fr_FR', None, None))
+
+    def test_the_locale_prefers_the_exact_regional_variant_then_the_same_language(self):
+        self.assertEqual('zh_HK', store.steam_ea_locale(['zh_CN', 'zh_HK'], 'tchinese'))
+        self.assertEqual('es_ES', store.steam_ea_locale(['en_US', 'es_ES'], 'latam'))
+        self.assertEqual('pt_BR', store.steam_ea_locale(['pt_PT', 'pt_BR'], 'brazilian'))
+        self.assertEqual('en_US', store.steam_ea_locale(['en_US', 'fr_FR'], 'unknown'))
 
     def test_the_manifests_launch_parameters_keep_their_quotes(self):
         with tempfile.TemporaryDirectory() as root:
