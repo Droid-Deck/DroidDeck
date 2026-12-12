@@ -171,7 +171,7 @@ internal fun UpdatesPage(s: FrontEndState, a: FrontEndActions, modifier: Modifie
         },
         confirmButton = {
             TextButton(onClick = ua.onConfirmSaveStateLoss, modifier = Modifier.focusGlide(CircleShape)) {
-                Text(stringResource(R.string.upd_install_anyway))
+                Text(stringResource(R.string.upd_save_states_install))
             }
         },
         dismissButton = {

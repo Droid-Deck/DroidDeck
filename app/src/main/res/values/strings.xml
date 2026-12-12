@@ -1202,7 +1202,7 @@
     <string name="store_verified">Verified</string>
     <string name="upd_title">Updates</string>
     <string name="upd_save_states_title">Save states may be lost</string>
-    <string name="upd_install_anyway">Install anyway</string>
+    <string name="upd_save_states_install">Install anyway</string>
     <plurals name="upd_save_states_warning">
         <item quantity="one">This install can discard %d save state. To keep your progress, cancel, load the state and save in-game. Regular in-game saves are not affected.</item>
         <item quantity="other">This install can discard %d save states. To keep your progress, cancel, load each state and save in-game. Regular in-game saves are not affected.</item>
