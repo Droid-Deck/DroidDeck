@@ -7,6 +7,8 @@ import com.droiddeck.launcher.R
 import com.droiddeck.launcher.frontend.AutoComponents
 import com.droiddeck.launcher.gpu.GpuInfo
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -404,10 +406,14 @@ object ComponentUpdater {
         prune(context, state)
     }
 
-    private fun x86Tool(name: String): Boolean = name.startsWith("Proton ") && "ARM64" !in name
+    internal fun x86Tool(steam: File, name: String): Boolean {
+        val dir = listOf(File(steam, "compatibilitytools.d/$name"), File(steam, "steamapps/common/$name")).firstOrNull { it.isDirectory }
+            ?: return name.startsWith("Proton ") && "ARM64" !in name
+        return ProtonExtras.x86_64Build(dir)
+    }
 
-    internal fun fexRuns(x64: List<ComponentUpdates.Launch>, arm64: List<ComponentUpdates.Launch>): List<ComponentUpdates.Launch> =
-        (x64 + arm64.filter { x86Tool(it.tool) }).sortedBy { it.start }
+    internal fun fexRuns(x64: List<ComponentUpdates.Launch>, arm64: List<ComponentUpdates.Launch>, x86: (String) -> Boolean): List<ComponentUpdates.Launch> =
+        (x64 + arm64.filter { x86(it.tool) }).sortedBy { it.start }
 
     private fun fexLogs(context: Context): Pair<Sequence<String>, Sequence<String>> =
         logLines(context, File(SessionPrefs.steamRoot(context, "x86_64"), "logs")) to logLines(context)
@@ -418,14 +424,16 @@ object ComponentUpdater {
         val ls = state.obj(FEX_LINUX)
         val (x64, arm64) = fexLogs(context)
         val mark = ls.optString("logMark")
-        val runs = fexRuns(ComponentUpdates.launches(x64, mark), ComponentUpdates.launches(arm64, mark))
+        val steam = SessionPrefs.steamRoot(context, "arm64")
+        val runs = fexRuns(ComponentUpdates.launches(x64, mark), ComponentUpdates.launches(arm64, mark)) { x86Tool(steam, it) }
         val choice = SessionPrefs.fexChoice(context)
         val choiceAt = SessionPrefs.fexChoiceAt(context)
         if (runs.isNotEmpty()) {
             ls.put("logMark", runs.maxOf { it.start })
             if (choice.mode != FexCatalog.AUTO) return
         }
-        val autoRuns = runs.filter { it.start >= choiceAt }
+        val format = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+        val autoRuns = runs.filter { run -> (runCatching { format.parse(run.start)?.time }.getOrNull() ?: Long.MAX_VALUE) >= choiceAt / 1000 * 1000 }
         if (autoRuns.isNotEmpty()) {
             val verdict = ComponentUpdates.judge(ComponentUpdates.Trial(
                 ls.optString("current"), ls.optString("previous"), ls.optString("since"),
@@ -449,7 +457,7 @@ object ComponentUpdater {
         val current = ls.optString("current")
         if (target.tag == current) return
         val trial = ls.has("current")
-        ls.put("previous", if (trial) current else target.tag).put("current", target.tag).put("since", fexStamp(x64, arm64)).put("failed", JSONObject())
+        ls.put("previous", if (trial) current else ComponentUpdates.ORIGINAL).put("current", target.tag).put("since", fexStamp(x64, arm64)).put("failed", JSONObject())
         if (trial) notes += context.getString(R.string.comp_auto_updated, context.getString(R.string.fex_slot_linux), target.tag).also { ls.put("note", it) }
     }
 

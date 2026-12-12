@@ -261,13 +261,14 @@ class ComponentUpdatesTest {
         })
     }
 
-    @Test fun linuxFexAutoRecordsTheNewestBuildWithoutATrial() {
+    @Test fun linuxFexAutoFirstPickKeepsTheOriginalFallbackWithoutANote() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         fexCatalog(context)
         ComponentUpdater.ensure(context, false)
         val ls = JSONObject(File(context.filesDir, "components/updates.json").readText()).getJSONObject("fexLinux")
         assertEquals("fex-2612-r24", ls.getString("current"))
-        assertEquals("fex-2612-r24", ls.getString("previous"))
+        assertEquals(ComponentUpdates.ORIGINAL, ls.getString("previous"))
+        assertFalse(ls.has("note"))
         assertEquals("fex-2612-r24", ComponentUpdater.fexLinux(context)!!.build.tag)
     }
 
@@ -382,7 +383,19 @@ class ComponentUpdatesTest {
         val x64 = ComponentUpdates.Launch("1", "Proton - Experimental", "2026-12-01 10:02:00", 5)
         val x86 = ComponentUpdates.Launch("2", "Proton 10.0", "2026-12-01 10:01:00", 5)
         val arm = ComponentUpdates.Launch("3", "Proton 11.0 (ARM64)", "2026-12-01 10:00:00", 5)
-        assertEquals(listOf(x86, x64), ComponentUpdater.fexRuns(listOf(x64), listOf(arm, x86)))
+        val droid = ComponentUpdates.Launch("4", "DroidDeck-Proton-11-14.5-x86_64", "2026-12-01 10:03:00", 5)
+        val droidArm = ComponentUpdates.Launch("5", "DroidDeck-Proton-11-14.5", "2026-12-01 10:04:00", 5)
+        val steam = java.nio.file.Files.createTempDirectory("fexruns").toFile()
+        try {
+            File(steam, "compatibilitytools.d/${droid.tool}/files/lib/wine/x86_64-unix").mkdirs()
+            File(steam, "compatibilitytools.d/${droidArm.tool}/files/lib/wine/x86_64-unix").mkdirs()
+            File(steam, "compatibilitytools.d/${droidArm.tool}/files/bin-arm64").mkdirs()
+            File(steam, "compatibilitytools.d/${arm.tool}/files/bin-arm64").mkdirs()
+            assertEquals(listOf(x86, x64, droid),
+                ComponentUpdater.fexRuns(listOf(x64), listOf(arm, x86, droid, droidArm)) { ComponentUpdater.x86Tool(steam, it) })
+        } finally {
+            java.nio.file.Files.walk(steam.toPath()).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(java.nio.file.Files::delete) }
+        }
     }
 
     private fun proton(dir: String, valve: Boolean = false, version: String = "$dir-1") =
