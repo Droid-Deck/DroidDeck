@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """Compile BacterIA Tier 1 GLSL compute shaders into lsfg_bacteria_spv.hpp."""
+import os
 from pathlib import Path
-import shutil
 import struct
 import subprocess
 import tempfile
@@ -11,17 +11,26 @@ ROOT = Path(__file__).resolve().parents[2]
 LSFG = ROOT / "app/src/main/cpp/framegen/lsfg"
 SHADERS = LSFG / "shaders"
 OUT = LSFG / "lsfg_bacteria_spv.hpp"
+NDK_VERSION = next(line.split("=", 1)[1] for line in (ROOT / "tools/ci/toolchains.env").read_text().splitlines()
+                   if line.startswith("CI_ANDROID_NDK_VERSION="))
 
 
-def compile_spv(src: Path, dst: Path) -> list[int]:
-    glslc = shutil.which("glslc")
-    glslang = shutil.which("glslangValidator")
-    if glslc:
-        subprocess.run([glslc, "--target-env=vulkan1.1", "-O", str(src), "-o", str(dst)], check=True)
-    elif glslang:
-        subprocess.run([glslang, "-V", "--target-env", "vulkan1.1", str(src), "-o", str(dst)], check=True)
-    else:
-        raise SystemExit("glslc or glslangValidator is required on PATH")
+def ndk_glslc():
+    roots = [Path(os.environ[key]) for key in ("ANDROID_NDK_HOME", "ANDROID_NDK_ROOT") if os.environ.get(key)]
+    roots += [Path(os.environ[key]) / "ndk" / NDK_VERSION
+              for key in ("ANDROID_HOME", "ANDROID_SDK_ROOT") if os.environ.get(key)]
+    for root in roots:
+        properties = root / "source.properties"
+        if properties.is_file() and f"Pkg.Revision = {NDK_VERSION}" in properties.read_text().splitlines():
+            name = "glslc.exe" if os.name == "nt" else "glslc"
+            for compiler in (root / "shader-tools").glob(f"*/{name}"):
+                if compiler.is_file() and os.access(compiler, os.X_OK):
+                    return compiler.resolve()
+    return None
+
+
+def compile_spv(compiler: Path, src: Path, dst: Path) -> list[int]:
+    subprocess.run([compiler, "--target-env=vulkan1.1", "-O", src, "-o", dst], check=True)
     raw = dst.read_bytes()
     if len(raw) % 4 != 0:
         raise ValueError(f"{dst} size {len(raw)} is not a multiple of 4")
@@ -39,9 +48,12 @@ def format_array(name: str, words: list[int]) -> str:
 
 
 def main() -> None:
+    compiler = ndk_glslc()
+    if not compiler:
+        raise SystemExit(f"Set ANDROID_NDK_HOME or ANDROID_HOME to use glslc from Android NDK {NDK_VERSION}")
     with tempfile.TemporaryDirectory(prefix="bacteria-spv-") as td:
-        pack = compile_spv(SHADERS / "bac_pack.comp", Path(td) / "bac_pack.spv")
-        blend = compile_spv(SHADERS / "bac_blend.comp", Path(td) / "bac_blend.spv")
+        pack = compile_spv(compiler, SHADERS / "bac_pack.comp", Path(td) / "bac_pack.spv")
+        blend = compile_spv(compiler, SHADERS / "bac_blend.comp", Path(td) / "bac_blend.spv")
     text = (
         "// SPDX-License-Identifier: MIT\n"
         "// Precompiled Vulkan 1.1 SPIR-V for BacterIA Tier 1 GPU pack & blend passes.\n"

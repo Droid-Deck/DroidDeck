@@ -2,37 +2,44 @@
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import struct
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
 LSFG = ROOT / "app/src/main/cpp/framegen/lsfg"
-
-
-def ndk_glslc():
-    version = next(line.split("=", 1)[1] for line in (ROOT / "tools/ci/toolchains.env").read_text().splitlines()
-                   if line.startswith("CI_ANDROID_NDK_VERSION="))
-    roots = [Path(os.environ[key]) for key in ("ANDROID_NDK_HOME", "ANDROID_NDK_ROOT") if os.environ.get(key)]
-    roots += [Path(os.environ[key]) / "ndk" / version for key in ("ANDROID_HOME", "ANDROID_SDK_ROOT") if os.environ.get(key)]
-    for root in roots:
-        properties = root / "source.properties"
-        if properties.is_file() and f"Pkg.Revision = {version}" in properties.read_text().splitlines():
-            for folder in (root / "shader-tools").glob("*"):
-                compiler = shutil.which("glslc", path=str(folder))
-                if compiler:
-                    return compiler
-    return None
+GENERATOR = runpy.run_path(str(ROOT / "tools/lsfg-npu/gen_bacteria_spv.py"))
 
 
 class BacteriaShaders(unittest.TestCase):
+    def test_regeneration_requires_pinned_ndk_even_with_path_compilers(self):
+        version = GENERATOR["NDK_VERSION"]
+        with tempfile.TemporaryDirectory() as folder:
+            sdk = Path(folder)
+            ndk = sdk / "ndk" / version
+            tools = ndk / "shader-tools" / "host"
+            tools.mkdir(parents=True)
+            suffix = ".exe" if os.name == "nt" else ""
+            (tools / ("glslc" + suffix)).touch(mode=0o755)
+            for name in ("glslc", "glslangValidator"):
+                (sdk / (name + suffix)).touch(mode=0o755)
+            properties = ndk / "source.properties"
+            with patch.dict(os.environ, {"PATH": str(sdk), "ANDROID_HOME": str(sdk)}, clear=True):
+                properties.write_text("Pkg.Revision = wrong\n")
+                with self.assertRaisesRegex(SystemExit, re.escape(version)):
+                    GENERATOR["main"]()
+                properties.write_text(f"Pkg.Revision = {version}\n")
+                self.assertEqual(GENERATOR["ndk_glslc"]().parent, tools.resolve())
+
     def test_shipped_modules(self):
         header = (LSFG / "lsfg_bacteria_spv.hpp").read_text()
         validator = shutil.which("spirv-val")
-        compiler = ndk_glslc()
+        compiler = GENERATOR["ndk_glslc"]()
         with tempfile.TemporaryDirectory() as folder:
             for name in ("Pack", "Blend"):
                 with self.subTest(shader=name):
@@ -48,5 +55,6 @@ class BacteriaShaders(unittest.TestCase):
                         subprocess.run([validator, "--target-env", "vulkan1.1", spv], check=True)
                     if compiler:
                         source = LSFG / "shaders" / f"bac_{name.lower()}.comp"
-                        subprocess.run([compiler, "--target-env=vulkan1.1", "-O", source, "-o", spv], check=True)
+                        spv = Path(folder) / f"{name}.rebuilt.spv"
+                        GENERATOR["compile_spv"](compiler, source, spv)
                         self.assertEqual(data, spv.read_bytes(), "Regenerate with tools/lsfg-npu/gen_bacteria_spv.py")
