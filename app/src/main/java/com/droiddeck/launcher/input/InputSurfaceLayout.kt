@@ -38,6 +38,8 @@ data class InputSurfaceElement(
     val showLabel: Boolean = true,
     val alwaysShown: Boolean = false,
     val adaptiveCapture: Boolean? = null,
+    val hapticAmplitude: Int? = null,
+    val hapticDurationMs: Int? = null,
 ) {
     // Old layouts encoded Adaptive sticks as Floating + Hide when idle.
     val adaptiveStick get() = kind == InputElementKind.STICK && floating && (adaptiveCapture ?: hideWhenIdle)

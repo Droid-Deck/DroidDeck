@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.os.VibratorManager
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
@@ -245,16 +246,29 @@ class InputSurfaceTouchTest {
         } finally { controller.pause().stop().destroy() }
     }
 
-    @Test fun onlyPanelsVibrateOnPress() {
+    @Test fun virtualHapticsRespectsGlobalToggleAndPerButtonMute() {
+        val vibrator = context.getSystemService(VibratorManager::class.java).defaultVibrator
+        shadowOf(vibrator).setHasVibrator(true)
+
+        ControllerPrefs.setVirtualHaptics(context, false)
         touch(MotionEvent.ACTION_DOWN, 1 to (800f to 240f))
         assertTrue(state().isDown(PadState.A))
-        assertNotEquals(HapticFeedbackConstants.VIRTUAL_KEY, shadowOf(button(view)).lastHapticFeedbackPerformed())
+        assertFalse(shadowOf(vibrator).isVibrating)
         touch(MotionEvent.ACTION_UP, 1 to (800f to 240f))
+
+        ControllerPrefs.setVirtualHaptics(context, true)
         val panel = InputSurfaceView(context, bridge, listOf(a))
         measure(panel)
         touch(MotionEvent.ACTION_DOWN, 1 to (800f to 240f), target = panel)
-        assertEquals(HapticFeedbackConstants.VIRTUAL_KEY, shadowOf(button(panel)).lastHapticFeedbackPerformed())
+        assertTrue(shadowOf(vibrator).isVibrating)
         touch(MotionEvent.ACTION_CANCEL, 1 to (800f to 240f), target = panel)
+
+        vibrator.cancel()
+        val mutedPanel = InputSurfaceView(context, bridge, listOf(a.copy(hapticAmplitude = 0)))
+        measure(mutedPanel)
+        touch(MotionEvent.ACTION_DOWN, 1 to (800f to 240f), target = mutedPanel)
+        assertFalse(shadowOf(vibrator).isVibrating)
+        touch(MotionEvent.ACTION_CANCEL, 1 to (800f to 240f), target = mutedPanel)
     }
 
     @Test fun classicSticksTravelTheirFullRadius() {

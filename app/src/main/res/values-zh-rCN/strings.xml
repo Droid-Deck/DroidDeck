@@ -4209,4 +4209,27 @@
     <string name="shader_prep_start">准备</string>
     <string name="shader_prep_preparing">正在准备着色器</string>
     <string name="shader_prep_clear">清除着色器缓存</string>
+    <string name="ctrl_virtual_haptics">虚拟手柄震动</string>
+    <string name="ctrl_virtual_haptics_hint">开启后在虚拟按键按下时提供逐键触感（可在布局编辑中单独调参或关闭）。</string>
+    <string name="ctrl_rumble_left_min">左握把初始震动值 (Min)</string>
+    <string name="ctrl_rumble_left_min_hint">Strong 重马达起步阈值（当前范围 %1$d - %2$d）。</string>
+    <string name="ctrl_rumble_left_max">左握把最大震动值 (Max)</string>
+    <string name="ctrl_rumble_left_max_hint">Strong 重马达上限强度。</string>
+    <string name="ctrl_rumble_right_min">右握把初始震动值 (Min)</string>
+    <string name="ctrl_rumble_right_min_hint">Weak 轻马达起步阈值（当前范围 %1$d - %2$d）。</string>
+    <string name="ctrl_rumble_right_max">右握把最大震动值 (Max)</string>
+    <string name="ctrl_rumble_right_max_hint">Weak 轻马达上限强度。</string>
+    <string name="input_haptics_title">虚拟按键震动（默认 %1$d / %2$dms）</string>
+    <string name="input_haptics_strength">震动强度</string>
+    <string name="input_haptics_strength_off_hint">已单独关闭此按键震动</string>
+    <string name="input_haptics_strength_hint">步进 10（0 为关闭此键）</string>
+    <string name="input_haptics_duration">震动时长</string>
+    <string name="input_haptics_duration_hint">步进 2ms</string>
+    <string name="input_haptics_off">关闭</string>
+    <string name="input_haptics_light">极轻</string>
+    <string name="input_haptics_crisp">清脆</string>
+    <string name="input_haptics_heavy">重击</string>
+    <string name="input_haptics_lighter">变轻</string>
+    <string name="input_haptics_heavier">变重</string>
+    <string name="input_haptics_reset">恢复默认</string>
 </resources>

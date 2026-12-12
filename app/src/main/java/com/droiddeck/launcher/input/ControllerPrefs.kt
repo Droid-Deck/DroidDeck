@@ -48,6 +48,11 @@ object ControllerPrefs {
         val adaptiveSticks: Boolean,
         val onScreenOpacity: Int,
         val rumble: Boolean,
+        val virtualHaptics: Boolean,
+        val rumbleLeftMin: Int,
+        val rumbleLeftMax: Int,
+        val rumbleRightMin: Int,
+        val rumbleRightMax: Int,
         val steamButton: Boolean,
         val qamButton: Boolean,
         val keyboardButton: Boolean,
@@ -71,6 +76,11 @@ object ControllerPrefs {
             adaptiveSticks = p.getBoolean("adaptiveSticks", false),
             onScreenOpacity = onScreenOpacity(context),
             rumble = rumbleEnabled(context),
+            virtualHaptics = virtualHapticsEnabled(context),
+            rumbleLeftMin = rumbleLeftMin(context),
+            rumbleLeftMax = rumbleLeftMax(context),
+            rumbleRightMin = rumbleRightMin(context),
+            rumbleRightMax = rumbleRightMax(context),
             steamButton = p.getBoolean("steamButton", true),
             qamButton = p.getBoolean("qamButton", true),
             keyboardButton = p.getBoolean("keyboardButton", true),
@@ -118,6 +128,29 @@ object ControllerPrefs {
     }
 
     fun rumbleEnabled(context: Context): Boolean = prefs(context).getBoolean("rumble", true)
+
+    fun virtualHapticsEnabled(context: Context): Boolean = prefs(context).getBoolean("virtualHaptics", true)
+
+    fun setVirtualHaptics(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("virtualHaptics", on).apply()
+    }
+
+    fun rumbleLeftMin(context: Context): Int = prefs(context).getInt("rumbleLeftMin", 51).coerceIn(0, 255)
+    fun rumbleLeftMax(context: Context): Int = prefs(context).getInt("rumbleLeftMax", 255).coerceIn(0, 255)
+    fun rumbleRightMin(context: Context): Int = prefs(context).getInt("rumbleRightMin", 51).coerceIn(0, 255)
+    fun rumbleRightMax(context: Context): Int = prefs(context).getInt("rumbleRightMax", 255).coerceIn(0, 255)
+
+    fun setRumbleLeftRange(context: Context, min: Int, max: Int) {
+        val lo = min.coerceIn(0, 255)
+        val hi = max.coerceIn(lo, 255)
+        prefs(context).edit().putInt("rumbleLeftMin", lo).putInt("rumbleLeftMax", hi).apply()
+    }
+
+    fun setRumbleRightRange(context: Context, min: Int, max: Int) {
+        val lo = min.coerceIn(0, 255)
+        val hi = max.coerceIn(lo, 255)
+        prefs(context).edit().putInt("rumbleRightMin", lo).putInt("rumbleRightMax", hi).apply()
+    }
 
     fun deadZone(context: Context): Int =
         prefs(context).getInt("deadZone", DEFAULT_DEAD_ZONE_PERCENT).takeIf { it in deadZones } ?: DEFAULT_DEAD_ZONE_PERCENT

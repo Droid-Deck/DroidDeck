@@ -4995,4 +4995,27 @@
     <string name="power_sleep">Save power while the screen is off</string>
     <string name="power_sleep_hint">With the screen off during a session, clocks drop to their lowest and the fan goes quiet. Everything comes back when you wake the device.</string>
     <string name="power_sleep_active">Screen off</string>
+    <string name="ctrl_virtual_haptics">Virtual controller haptics</string>
+    <string name="ctrl_virtual_haptics_hint">Vibrate on virtual button press (tunable or muteable per button in layout editor).</string>
+    <string name="ctrl_rumble_left_min">Left grip minimum strength (Min)</string>
+    <string name="ctrl_rumble_left_min_hint">Strong motor floor threshold (range %1$d - %2$d).</string>
+    <string name="ctrl_rumble_left_max">Left grip maximum strength (Max)</string>
+    <string name="ctrl_rumble_left_max_hint">Strong motor ceiling strength.</string>
+    <string name="ctrl_rumble_right_min">Right grip minimum strength (Min)</string>
+    <string name="ctrl_rumble_right_min_hint">Weak motor floor threshold (range %1$d - %2$d).</string>
+    <string name="ctrl_rumble_right_max">Right grip maximum strength (Max)</string>
+    <string name="ctrl_rumble_right_max_hint">Weak motor ceiling strength.</string>
+    <string name="input_haptics_title">Button haptics (default %1$d / %2$dms)</string>
+    <string name="input_haptics_strength">Vibration strength</string>
+    <string name="input_haptics_strength_off_hint">Haptics disabled for this button</string>
+    <string name="input_haptics_strength_hint">Step 10 (0 disables this button)</string>
+    <string name="input_haptics_duration">Vibration duration</string>
+    <string name="input_haptics_duration_hint">Step 2ms</string>
+    <string name="input_haptics_off">Off</string>
+    <string name="input_haptics_light">Light</string>
+    <string name="input_haptics_crisp">Crisp</string>
+    <string name="input_haptics_heavy">Heavy</string>
+    <string name="input_haptics_lighter">Lighter</string>
+    <string name="input_haptics_heavier">Heavier</string>
+    <string name="input_haptics_reset">Default</string>
 </resources>

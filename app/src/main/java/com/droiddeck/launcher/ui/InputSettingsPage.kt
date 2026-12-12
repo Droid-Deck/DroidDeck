@@ -260,7 +260,36 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
                             format = { "$it%" }) { ControllerPrefs.setOnScreenOpacity(context, it); touch = ControllerPrefs.read(context); onChanged() }
                     }
                     SettingsGroup(stringResource(R.string.input_device_settings)) {
+                        ToggleRow(host, "controller-virtual-haptics", stringResource(R.string.ctrl_virtual_haptics),
+                            stringResource(R.string.ctrl_virtual_haptics_hint), controller.virtualHaptics) {
+                            ControllerPrefs.setVirtualHaptics(context, it); onChanged()
+                        }
                         ToggleRow(host, "controller-rumble", stringResource(R.string.ctrl_rumble), null, controller.rumble) { ControllerPrefs.setRumble(context, it); onChanged() }
+                        if (controller.rumble) {
+                            val offLabel = stringResource(R.string.input_haptics_off)
+                            SliderRow(stringResource(R.string.ctrl_rumble_left_min),
+                                stringResource(R.string.ctrl_rumble_left_min_hint, controller.rumbleLeftMin, controller.rumbleLeftMax),
+                                controller.rumbleLeftMin, 0..255, step = 5, format = { "$it" },
+                                modifier = Modifier.testTag("setting-rumble-left-min")) { v ->
+                                ControllerPrefs.setRumbleLeftRange(context, v, maxOf(v, controller.rumbleLeftMax)); onChanged()
+                            }
+                            SliderRow(stringResource(R.string.ctrl_rumble_left_max), stringResource(R.string.ctrl_rumble_left_max_hint),
+                                controller.rumbleLeftMax, 0..255, step = 5, format = { if (it == 0) offLabel else "$it" },
+                                modifier = Modifier.testTag("setting-rumble-left-max")) { v ->
+                                ControllerPrefs.setRumbleLeftRange(context, minOf(controller.rumbleLeftMin, v), v); onChanged()
+                            }
+                            SliderRow(stringResource(R.string.ctrl_rumble_right_min),
+                                stringResource(R.string.ctrl_rumble_right_min_hint, controller.rumbleRightMin, controller.rumbleRightMax),
+                                controller.rumbleRightMin, 0..255, step = 5, format = { "$it" },
+                                modifier = Modifier.testTag("setting-rumble-right-min")) { v ->
+                                ControllerPrefs.setRumbleRightRange(context, v, maxOf(v, controller.rumbleRightMax)); onChanged()
+                            }
+                            SliderRow(stringResource(R.string.ctrl_rumble_right_max), stringResource(R.string.ctrl_rumble_right_max_hint),
+                                controller.rumbleRightMax, 0..255, step = 5, format = { if (it == 0) offLabel else "$it" },
+                                modifier = Modifier.testTag("setting-rumble-right-max")) { v ->
+                                ControllerPrefs.setRumbleRightRange(context, minOf(controller.rumbleRightMin, v), v); onChanged()
+                            }
+                        }
                         ChoiceRow(host, "controller-dead-zone", stringResource(R.string.ctrl_dead_zone), null, ControllerPrefs.deadZones.map { it to stringResource(R.string.ctrl_percent, it) }, controller.deadZone) { ControllerPrefs.setDeadZone(context, it); onChanged() }
                         ToggleRow(host, "controller-joycon-vr", stringResource(R.string.ctrl_joycon_vr), stringResource(R.string.ctrl_joycon_vr_hint), controller.joyConVr) { ControllerPrefs.setJoyConVr(context, it); onChanged() }
                     }
