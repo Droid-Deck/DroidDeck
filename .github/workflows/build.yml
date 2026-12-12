@@ -293,7 +293,7 @@ jobs:
         if: steps.proot.outputs.cache-hit != 'true'
         run: python3 tools/components/prepare.py proot
 
-      - name: Build the non-Adreno test additions (Mali bridge client, Venus GL probe, Xclipse layer)
+      - name: Build the non-Adreno test additions (Mali bridge client, Venus GL probe, Mali and Xclipse layers)
         run: |
           set -euo pipefail
           bash tools/ci/install-ubuntu-packages.sh gcc-aarch64-linux-gnu libc6-dev-arm64-cross libvulkan-dev
@@ -305,6 +305,8 @@ jobs:
           install -m644 tools/linuxfs/xclipse-layer/VkLayer_droiddeck_xclipse.json "$D/usr/local/lib/droiddeck-xclipse/"
           aarch64-linux-gnu-gcc -O2 -Wall -o "$D/usr/local/bin/droiddeck-glprobe" tools/venus/glprobe.c -ldl
           aarch64-linux-gnu-strip --strip-unneeded "$D/usr/local/bin/droiddeck-glprobe"
+          bash tools/venus/build-layer.sh headers build/layer-deps
+          bash tools/venus/build-layer.sh build build/layer-deps "$D"
 
       - name: Build the LSE atomics emulator for ARMv8.0 CPUs
         run: bash tools/linuxfs/lse-emu/build.sh app/src/main/assets/linuxfs
@@ -698,9 +700,14 @@ jobs:
           curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o venus.tzst \
             "https://github.com/${VENUS_REPO}/releases/download/${VENUS_TAG}/venus.tzst"
           echo "${VENUS_SHA256}  venus.tzst" | sha256sum -c -
-          tar --use-compress-program=unzstd -xf venus.tzst -C app/src/main
+          tar --use-compress-program=unzstd -xf venus.tzst -C app/src/main \
+            --exclude=assets/linuxfs/usr/local/lib/droiddeck-mali \
+            --exclude=assets/linuxfs/usr/local/share/vulkan/implicit_layer.d/VkLayer_droiddeck_mali_compat.json
           test -f app/src/main/jniLibs/arm64-v8a/libvirgl_test_server.so
           test -f app/src/main/assets/venus/libvulkan_virtio.so
+          test -f app/src/main/assets/linuxfs/usr/local/lib/droiddeck-mali/libVkLayer_droiddeck_mali_compat.so
+          cmp tools/venus/layer/VkLayer_droiddeck_mali_compat.json \
+            app/src/main/assets/linuxfs/usr/local/share/vulkan/implicit_layer.d/VkLayer_droiddeck_mali_compat.json
           rm venus.tzst
 
       - name: Build
@@ -919,14 +926,7 @@ jobs:
           timeout 10 /tmp/test-presenter-shutdown
 
       - name: Fetch the Mali compatibility layer's headers
-        run: |
-          set -euo pipefail
-          sdk=$(sed -n 's/^SDK=//p' tools/venus/ci-build.sh)
-          bcdec=$(grep -o 'https://raw.githubusercontent.com/iOrange/bcdec/[^ ]*' tools/venus/ci-build.sh)
-          mkdir -p build/layer-deps/bcdec
-          git -c advice.detachedHead=false clone -q --depth 1 -b "$sdk" https://github.com/KhronosGroup/Vulkan-Headers.git build/layer-deps/vulkan
-          git -c advice.detachedHead=false clone -q --depth 1 -b "$sdk" https://github.com/KhronosGroup/SPIRV-Headers.git build/layer-deps/spirv
-          curl -sSfL -o build/layer-deps/bcdec/bcdec.h "$bcdec"
+        run: bash tools/venus/build-layer.sh headers build/layer-deps
 
       - name: Steam import and game environment tests
         run: bash tools/ci/run-python-tests.sh
