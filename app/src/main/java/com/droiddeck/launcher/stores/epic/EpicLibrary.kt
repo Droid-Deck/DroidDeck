@@ -27,6 +27,7 @@ data class EpicGame(
     val isDlc: Boolean = false,
     val artLogo: String = "",
     val thirdPartyManagedApp: String = "",
+    val catalogTitleKnown: Boolean = title.isNotBlank() && title != appName,
 )
 
 object EpicLibrary {
@@ -34,6 +35,7 @@ object EpicLibrary {
     const val KEY_SYNCED_AT = "library_synced_at"
     private const val THROTTLE_MS = 6 * 60 * 60 * 1000L
     private const val MAX_SIZE = 1L shl 40
+    private val OPAQUE_APP_NAME = Regex("[0-9a-fA-F]{32}")
 
     sealed class SyncResult {
         class Ok(val games: List<EpicGame>) : SyncResult()
@@ -49,7 +51,7 @@ object EpicLibrary {
         for (g in games) put(
             JSONObject()
                 .put("appName", g.appName).put("namespace", g.namespace).put("catalogItemId", g.catalogItemId)
-                .put("title", g.title).put("artCover", g.artCover).put("artSquare", g.artSquare)
+                .put("title", g.title).put("catalogTitleKnown", g.catalogTitleKnown).put("artCover", g.artCover).put("artSquare", g.artSquare)
                 .put("developer", g.developer).put("description", g.description).put("version", g.version)
                 .put("installSize", g.installSize).put("canRunOffline", g.canRunOffline)
                 .put("releaseDate", g.releaseDate).put("publisher", g.publisher)
@@ -65,11 +67,15 @@ object EpicLibrary {
         val array = runCatching { JSONArray(text) }.getOrNull() ?: return emptyList()
         val games = (0 until array.length()).mapNotNull { array.optJSONObject(it) }.mapNotNull { o ->
             val appName = o.optString("appName", "").ifEmpty { return@mapNotNull null }
+            val title = o.optString("title", "")
+            // Older cache entries have no provenance. Keep human-looking titles and drop opaque fallbacks.
+            val knownTitle = o.optBoolean("catalogTitleKnown", legacyTitleKnown(title, appName))
             EpicGame(
                 appName = appName,
                 namespace = o.optString("namespace", ""),
                 catalogItemId = o.optString("catalogItemId", ""),
-                title = o.optString("title", "").ifEmpty { appName },
+                title = title.ifEmpty { appName },
+                catalogTitleKnown = knownTitle,
                 artCover = o.optString("artCover", ""),
                 artSquare = o.optString("artSquare", ""),
                 developer = o.optString("developer", ""),
@@ -83,8 +89,11 @@ object EpicLibrary {
                 thirdPartyManagedApp = o.optString("thirdPartyManagedApp", ""),
             )
         }
-        return tidy(games)
+        return tidy(games.filter { it.catalogTitleKnown })
     }
+
+    internal fun legacyTitleKnown(title: String, appName: String): Boolean =
+        title.isNotBlank() && (title != appName || !appName.matches(OPAQUE_APP_NAME))
 
     private fun tidy(games: List<EpicGame>): List<EpicGame> =
         games.distinctBy { it.appName }.sortedBy { it.title.lowercase() }
@@ -131,7 +140,8 @@ object EpicLibrary {
             appName = appName,
             namespace = record.optString("namespace"),
             catalogItemId = record.optString("catalogItemId"),
-            title = pick("title", before?.title?.takeIf { it != appName } ?: appName),
+            title = d.optString("title", "").takeIf { it.isNotBlank() } ?: before?.title?.takeIf { before.catalogTitleKnown } ?: appName,
+            catalogTitleKnown = hasCatalogTitle(details, before),
             artCover = pick("tall", before?.artCover.orEmpty()),
             artSquare = pick("wide", before?.artSquare.orEmpty()),
             developer = pick("developer", before?.developer.orEmpty()),
@@ -151,6 +161,10 @@ object EpicLibrary {
         val base = games.filterNot { it.isDlc }
         return tidy(if (base.isEmpty()) games else base)
     }
+
+    internal fun hasCatalogTitle(details: JSONObject?, before: EpicGame?): Boolean =
+        details?.optString("title", "")?.isNotBlank() == true ||
+            before?.catalogTitleKnown == true
 
     fun sync(context: Context, force: Boolean, status: (String) -> Unit): SyncResult {
         if (!running.compareAndSet(false, true)) return SyncResult.Busy
@@ -182,7 +196,8 @@ object EpicLibrary {
                 val record = records.optJSONObject(i) ?: continue
                 if (i % 5 == 0) status(app.getString(R.string.stores_sync_details, i, total))
                 val details = EpicApiClient.catalogDetails(token, record.optString("namespace"), record.optString("catalogItemId"))
-                games += gameFrom(record, details, before[record.optString("appName")])
+                val previous = before[record.optString("appName")]
+                if (hasCatalogTitle(details, previous)) games += gameFrom(record, details, previous)
             }
             val shown = visible(games)
             prefs.edit().putString(KEY_CACHE, toCacheJson(shown)).putLong(KEY_SYNCED_AT, System.currentTimeMillis()).apply()
