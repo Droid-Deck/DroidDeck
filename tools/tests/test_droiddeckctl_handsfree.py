@@ -1,0 +1,373 @@
+import argparse
+import importlib.machinery
+import importlib.util
+import subprocess
+import sys
+import unittest
+import unittest.mock
+from pathlib import Path
+
+TOOLS = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(TOOLS))
+
+import adb_device  # noqa: E402
+
+
+def load(name):
+    loader = importlib.machinery.SourceFileLoader(name.replace("-", "_") + "_handsfree", str(TOOLS / name))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+ctl = load("droiddeckctl")
+
+
+class FakeProvider:
+    """Answers provider_call by method and op, recording every request."""
+
+    def __init__(self, answers):
+        self.answers = answers
+        self.calls = []
+
+    def __call__(self, adb, serial, method, arg=None, request=None, timeout=30):
+        self.calls.append((method, request))
+        answer = self.answers.get((method, (request or {}).get("op")), self.answers.get(method))
+        if callable(answer):
+            return answer(request)
+        if isinstance(answer, list):
+            return answer.pop(0) if len(answer) > 1 else answer[0]
+        return answer or {"ok": False, "error": {"code": "UNKNOWN_COMMAND", "message": method}}
+
+
+def completed(stdout=b"", returncode=0, stderr=b""):
+    return subprocess.CompletedProcess([], returncode, stdout, stderr)
+
+
+class PrefsTypeTest(unittest.TestCase):
+    def test_existing_type_wins(self):
+        self.assertEqual(ctl.infer_pref_type(False, "true", True), "bool")
+        self.assertEqual(ctl.infer_pref_type(30, "60", True, "int"), "int")
+        self.assertEqual(ctl.infer_pref_type(5000, "1", True, "long"), "long")
+        self.assertEqual(ctl.infer_pref_type(1, "2", True, "float"), "float")
+        self.assertEqual(ctl.infer_pref_type("auto", "on", True), "string")
+
+    def test_numbers_without_stored_type_need_an_explicit_type(self):
+        for existing in (30, 2**40, 1.5):
+            with self.assertRaises(ctl.ControlError) as caught:
+                ctl.infer_pref_type(existing, "1", True)
+            self.assertEqual(caught.exception.code, "INVALID_ARGUMENTS")
+
+    def test_set_without_type_keeps_a_stored_long(self):
+        provider = FakeProvider({
+            ("prefs", "get"): {"ok": True, "values": {"position": 5000}, "types": {"position": "long"}},
+            ("prefs", "set"): {"ok": True},
+        })
+        args = argparse.Namespace(file="soundtrack", key="position", value="7000", type=None)
+        with unittest.mock.patch.object(ctl, "provider_call", provider):
+            response = ctl.prefs_set("adb", "s", args)
+        self.assertEqual(provider.calls[-1][1]["type"], "long")
+        self.assertEqual(response["typeInferred"], "long")
+
+    def test_new_keys_look_at_the_value(self):
+        self.assertEqual(ctl.infer_pref_type(None, "True", False), "bool")
+        self.assertEqual(ctl.infer_pref_type(None, "30", False), "string")
+
+    def test_set_without_type_keeps_a_boolean_boolean(self):
+        provider = FakeProvider({
+            ("prefs", "get"): {"ok": True, "values": {"steam_offline": False}},
+            ("prefs", "set"): lambda request: {"ok": True, "value": request["value"] == "true", "type": request["type"]},
+        })
+        args = argparse.Namespace(file="session", key="steam_offline", value="TRUE", type=None)
+        with unittest.mock.patch.object(ctl, "provider_call", provider):
+            response = ctl.prefs_set("adb", "s", args)
+        self.assertEqual(provider.calls[-1][1], {"op": "set", "file": "session", "key": "steam_offline",
+                                                 "type": "bool", "value": "true"})
+        self.assertEqual(response["typeInferred"], "bool")
+
+    def test_explicit_type_skips_the_lookup(self):
+        provider = FakeProvider({("prefs", "set"): {"ok": True}})
+        args = argparse.Namespace(file="session", key="k", value="1", type="int")
+        with unittest.mock.patch.object(ctl, "provider_call", provider):
+            ctl.prefs_set("adb", "s", args)
+        self.assertEqual([c[1]["op"] for c in provider.calls], ["set"])
+
+
+TIMESTATS = "".join(
+    f"displayRefreshRate = 60 fps\nlayerName = {name}\ntotalFrames = {frames}\n"
+    f"present2present histogram is as below:\n16ms={frames}\n"
+    for name, frames in [("droiddeck_wayland_game#1", 50), ("com.example.player/MainActivity#4", 600)]
+)
+
+
+class PacingLayerTest(unittest.TestCase):
+    def test_default_is_the_game_layer(self):
+        self.assertEqual(ctl.pacing_summary(TIMESTATS)["frames"], 50)
+
+    def test_any_layer_by_substring(self):
+        summary = ctl.pacing_summary(TIMESTATS, layer="EXAMPLE.player")
+        self.assertEqual(summary["frames"], 600)
+        self.assertEqual(summary["layers"], ["com.example.player/MainActivity"])
+
+    def test_wait_frames_polls_until_enough(self):
+        dumps = [TIMESTATS.replace("totalFrames = 50", "totalFrames = 10"), TIMESTATS]
+        calls = []
+
+        def run(adb, serial, *args, **kwargs):
+            calls.append(args)
+            return completed(dumps.pop(0).encode() if "-dump" in args else b"")
+        with unittest.mock.patch.object(ctl, "run_adb", run), unittest.mock.patch.object(ctl, "wait_sleep"):
+            result = ctl.wait_frames("adb", "s", 40, 30, None)
+        self.assertEqual(result["frames"], 50)
+        self.assertIn("-disable", calls[-1])
+
+
+class SteamSummaryTest(unittest.TestCase):
+    def test_offline_account_and_skipped_cloud(self):
+        summary = ctl.steam_summary({
+            "wantsOfflineMode": True,
+            "connectionLog": ["[2026-12-09 08:36:30] [Logged On, 4, 7] [U:1:1] RecvMsgClientLogOnResponse()",
+                              "[2026-12-09 08:39:04] [Logged Off, 4, 0] [U:1:1] Sending SteamServersDisconnected_t"],
+            "cloudLog": ["[2026-12-09 03:00:00] [AppID 7] Successfully synced to ChangeNumber 0",
+                         "[2026-12-09 03:13:08] [AppID 241100] Failed sync for 'AC Exit,Sync Disabled,' [login=false][offlineMode=false]"],
+        })
+        self.assertFalse(summary["signedIn"])
+        self.assertEqual(summary["signIn"]["state"], "Logged Off")
+        self.assertTrue(summary["cloud"]["failing"])
+        self.assertEqual(len(summary["warnings"]), 2)
+        self.assertIn("login=false", summary["warnings"][1])
+
+    def test_signed_in_and_syncing(self):
+        summary = ctl.steam_summary({
+            "wantsOfflineMode": False,
+            "connectionLog": ["[2026-12-09 08:38:18] [Logged On, 4, 15] [U:1:1] RecvMsgClientLogOnResponse()"],
+            "cloudLog": ["[2026-12-09 03:13:08] [AppID 1] Failed sync for 'x' [login=false][offlineMode=false]",
+                         "[2026-12-09 08:38:18] [AppID 7] Successfully synced to ChangeNumber 0"],
+        })
+        self.assertTrue(summary["signedIn"])
+        self.assertFalse(summary["cloud"]["failing"])
+        self.assertEqual(summary["warnings"], [])
+
+    def test_modes_map_to_offline_mode(self):
+        provider = FakeProvider({"steam": lambda request: {"ok": True, "request": request}})
+        with unittest.mock.patch.object(ctl, "provider_call", provider):
+            self.assertEqual(ctl.steam("adb", "s", "online")["request"], {"op": "set", "mode": "off"})
+            self.assertEqual(ctl.steam("adb", "s", "offline")["request"], {"op": "set", "mode": "on"})
+            self.assertEqual(ctl.steam("adb", "s", "status")["request"], {"op": "status"})
+
+
+DUMP = {"ok": True, "windows": [
+    {"display": 0, "window": "DecorView", "nodes": [
+        {"id": 1, "tag": "drawer-tab-hud", "description": "HUD page", "bounds": [10, 20, 30, 40]},
+        {"id": 2, "tag": "setting-fpsLimit", "text": "30 fps", "clickable": True, "bounds": [0, 0, 100, 50]}]},
+    {"display": 3, "window": "DecorView", "nodes": [
+        {"id": 7, "text": "Second screen", "bounds": [100, 200, 300, 260]}]},
+]}
+
+
+class UiTest(unittest.TestCase):
+    def test_matches_by_tag_text_and_display(self):
+        self.assertEqual([n["id"] for n in ctl.ui_matches(DUMP, "drawer-tab-", None, prefix=True)], [1])
+        self.assertEqual([n["id"] for n in ctl.ui_matches(DUMP, None, "second")], [7])
+        self.assertEqual([n["id"] for n in ctl.ui_matches(DUMP, None, None, display=3)], [7])
+
+    def test_compact_dump(self):
+        args = argparse.Namespace(tag=None, match=None, compact=True)
+        nodes = ctl.filter_dump(DUMP, args, None)["nodes"]
+        self.assertEqual(nodes[1], {"tag": "setting-fpsLimit", "text": "30 fps", "display": 0, "bounds": [0, 0, 100, 50]})
+
+    def test_tap_touches_the_node_on_its_display(self):
+        shell = []
+        args = argparse.Namespace(tag=None, match="Second screen", index=0)
+        with unittest.mock.patch.object(ctl, "ui_dump", return_value=DUMP), \
+                unittest.mock.patch.object(ctl, "run_adb", lambda adb, serial, *a, **k: shell.append(a) or completed()):
+            result = ctl.ui_tap("adb", "s", args)
+        self.assertEqual(shell, [("shell", "input", "-d", "3", "tap", "200", "230")])
+        self.assertEqual(result["point"], [200, 230])
+
+    def test_wait_until_gone(self):
+        dumps = [DUMP, {"windows": []}]
+        args = argparse.Namespace(tag="drawer-tab-hud", match=None, gone=True, timeout=5)
+        with unittest.mock.patch.object(ctl, "ui_dump", lambda *a: dumps.pop(0)), \
+                unittest.mock.patch.object(ctl, "wait_sleep"):
+            self.assertEqual(ctl.ui_wait("adb", "s", args)["found"], 0)
+
+
+class SettingsTest(unittest.TestCase):
+    def test_opens_the_settings_page_when_not_on_screen(self):
+        missing = {"ok": False, "error": {"code": "NO_SUCH_SETTING", "message": "no"}}
+        found = {"ok": True, "setting": {"kind": "switch", "value": True}, "changed": True}
+        entry = {"title": "Steam offline mode", "place": "settings", "section": "overview", "opens": True,
+                 "path": ["Settings", "Overview", "Steam offline mode"]}
+        provider = FakeProvider({
+            ("settings", "set"): [missing, found],
+            ("settings", "list"): {"ok": True, "settings": [entry]},
+            ("settings", "open"): {"ok": True},
+        })
+        shell = []
+        with unittest.mock.patch.object(ctl, "provider_call", provider), \
+                unittest.mock.patch.object(ctl, "run_adb", lambda adb, serial, *a, **k: shell.append(a) or completed()), \
+                unittest.mock.patch.object(ctl, "wait_sleep"):
+            result = ctl.setting_control("adb", "s", "steam offline mode", None, "on")
+        self.assertTrue(result["changed"])
+        self.assertIn("droiddeck://settings/overview", shell[0])
+        self.assertEqual([c[1]["op"] for c in provider.calls], ["set", "list", "list", "open", "set"])
+
+    def test_walks_drawer_pages_its_own_first_and_expands_its_section(self):
+        missing = {"ok": False, "error": {"code": "NO_SUCH_SETTING", "message": "no"}}
+        found = {"ok": True, "setting": {"kind": "choice", "value": "Linear"}}
+        sections = {"ok": True, "windows": [{"display": 0, "nodes": [
+            {"tag": "drawer-section-display", "description": "Display", "state": "Collapsed"},
+            {"tag": "drawer-section-display-scaling", "description": "Image scaling", "state": "Collapsed"}]}]}
+        provider = FakeProvider({
+            ("settings", "get"): [missing, missing, found],
+            ("settings", "list"): {"ok": True, "settings": [
+                {"title": "Scaling filter", "place": "drawer", "opens": False, "path": ["In-game menu", "Display", "Scaling filter"]}]},
+            ("drawer", "state"): {"ok": True, "open": False, "pages": ["controller", "hud", "display"]},
+            ("drawer", "page"): {"ok": True},
+            ("ui", "dump"): sections,
+            ("ui", "click"): {"ok": True},
+        })
+        with unittest.mock.patch.object(ctl, "provider_call", provider), unittest.mock.patch.object(ctl, "wait_sleep"):
+            result = ctl.setting_control("adb", "s", "Scaling filter", None, None)
+        self.assertEqual(result["drawerPage"], "display")
+        clicks = [c[1]["tag"] for c in provider.calls if c[0] == "ui" and c[1]["op"] == "click"]
+        self.assertEqual(clicks, ["drawer-section-display"])
+
+    def test_opens_the_steam_sheet_for_sheet_settings(self):
+        missing = {"ok": False, "error": {"code": "NO_SUCH_SETTING", "message": "no"}}
+        found = {"ok": True, "setting": {"kind": "choice", "value": "Auto"}}
+        provider = FakeProvider({
+            ("settings", "get"): [missing, found],
+            ("settings", "list"): {"ok": True, "settings": [
+                {"title": "Offline mode", "place": "sheet", "opens": False,
+                 "path": ["Steam or Desktop options (swipe up)", "Steam", "Offline mode"]}]},
+            ("ui", "click"): {"ok": True},
+        })
+        with unittest.mock.patch.object(ctl, "provider_call", provider), \
+                unittest.mock.patch.object(ctl, "run_adb", lambda *a, **k: completed()), \
+                unittest.mock.patch.object(ctl, "wait_sleep"):
+            self.assertTrue(ctl.setting_control("adb", "s", "Offline mode", None, None)["ok"])
+        clicks = [c[1]["tag"] for c in provider.calls if c[0] == "ui"]
+        self.assertEqual(clicks, ["rail-steam", "sheet-open"])
+
+    def test_here_does_not_navigate(self):
+        provider = FakeProvider({("settings", "get"): {"ok": False, "error": {"code": "NO_SUCH_SETTING", "message": "x"}}})
+        with unittest.mock.patch.object(ctl, "provider_call", provider):
+            with self.assertRaises(ctl.ControlError):
+                ctl.setting_control("adb", "s", "Frame limit", None, None, navigate=False)
+        self.assertEqual(len(provider.calls), 1)
+
+
+class ScreenTest(unittest.TestCase):
+    def test_display_names(self):
+        self.assertEqual(ctl.display_arg("4"), 4)
+        self.assertEqual(ctl.display_arg("Bottom"), "second")
+        self.assertEqual(ctl.display_arg("top"), "main")
+        with self.assertRaises(argparse.ArgumentTypeError):
+            ctl.display_arg("left")
+
+    def test_second_display_is_the_lowest_other_id(self):
+        found = [{"display": 0}, {"display": 5}, {"display": 3}]
+        with unittest.mock.patch.object(ctl, "displays", return_value=found):
+            self.assertEqual(ctl.logical_display("adb", "s", "second"), 3)
+            self.assertEqual(ctl.logical_display("adb", "s", "main"), 0)
+
+    def test_screenshot_defaults_to_a_temp_file(self):
+        path = ctl.default_capture_path(3)
+        self.assertTrue(path.endswith("-d3.png"))
+        self.assertIn("droiddeckctl", path)
+
+    def test_screen_change(self):
+        frames = [b"a", b"a", b"b"]
+        with unittest.mock.patch.object(ctl, "run_adb", lambda *a, **k: completed(frames.pop(0))), \
+                unittest.mock.patch.object(ctl, "physical_display", return_value=None), \
+                unittest.mock.patch.object(ctl, "wait_sleep"):
+            self.assertTrue(ctl.wait_screen_change("adb", "s", None, 5)["changed"])
+
+    def test_wait_change_reports_an_unchanged_screen(self):
+        args = argparse.Namespace(wait_change=True, watch_display=None, change_timeout=0)
+        with unittest.mock.patch.object(ctl, "run_adb", lambda *a, **k: completed(b"same")), \
+                unittest.mock.patch.object(ctl, "physical_display", return_value=None), \
+                unittest.mock.patch.object(ctl, "logical_display", return_value=None):
+            result = ctl.with_screen_change("adb", "s", args, lambda: {"ok": True})
+        self.assertFalse(result["screenChanged"])
+
+    def test_wait_change_keeps_the_input_result_when_capture_fails(self):
+        args = argparse.Namespace(wait_change=True, watch_display=None, change_timeout=5)
+        frames = [completed(b"before"), completed(b"", returncode=1, stderr=b"screencap died")]
+        with unittest.mock.patch.object(ctl, "run_adb", lambda *a, **k: frames.pop(0)), \
+                unittest.mock.patch.object(ctl, "physical_display", return_value=None), \
+                unittest.mock.patch.object(ctl, "logical_display", return_value=None):
+            result = ctl.with_screen_change("adb", "s", args, lambda: {"ok": True, "sent": "a"})
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["sent"], "a")
+        self.assertIsNone(result["screenChanged"])
+        self.assertEqual(result["observationError"]["code"], "SCREENSHOT_FAILED")
+
+
+class ParserTest(unittest.TestCase):
+    def parse(self, *argv):
+        return ctl.build_parser().parse_args(list(argv))
+
+    def test_hands_off_commands(self):
+        self.assertEqual(self.parse("setting", "set", "Frame limit", "30").command, "settings")
+        self.assertEqual(self.parse("screenshot", "-o", "x.png").out, "x.png")
+        self.assertIsNone(self.parse("screenshot").path)
+        self.assertEqual(self.parse("drawer", "page", "hud").page, "hud")
+        self.assertEqual(self.parse("prefs", "get", "session", "orientation").keys, ["orientation"])
+        self.assertIsNone(self.parse("prefs", "set", "session", "k", "v").type)
+        self.assertTrue(self.parse("input", "gamepad", "a", "--wait-change").wait_change)
+        self.assertEqual(self.parse("android", "key", "BACK", "--display", "bottom").display, "second")
+        self.assertEqual(self.parse("pacing", "--layer", "Surface").layer, "Surface")
+
+    def test_android_keys(self):
+        self.assertEqual(ctl.android_key("back"), "KEYCODE_BACK")
+        self.assertEqual(ctl.android_key("KEYCODE_HOME"), "KEYCODE_HOME")
+        self.assertEqual(ctl.android_key("4"), "4")
+
+
+DEVICES = (b"List of devices attached\n"
+           b"192.168.0.96:5555      device product:sun model:Retroid_Pocket_Duo device:sun transport_id:5\n"
+           b"adb-7956-x._adb-tls-connect._tcp device product:sun model:Retroid_Pocket_Duo device:sun transport_id:6\n"
+           b"10.0.0.2:5555          device product:kalama model:AYN_Thor device:kalama transport_id:7\n")
+
+
+class DeviceTest(unittest.TestCase):
+    def fake_run(self, dead=()):
+        def run(adb, *args, timeout=15):
+            if args[:2] == ("devices", "-l"):
+                return subprocess.CompletedProcess(args, 0, DEVICES.decode(), "")
+            serial = args[1]
+            if args[2:4] == ("shell", "getprop"):
+                return subprocess.CompletedProcess(args, 0, "7956\n" if "96" in serial or "7956" in serial else "thor\n", "")
+            if args[2:] == ("shell", "echo", "ok"):
+                return subprocess.CompletedProcess(args, 1 if serial in dead else 0, "" if serial in dead else "ok\n", "")
+            if args[2:] == ("get-state",):
+                return subprocess.CompletedProcess(args, 1, "", "not found")
+            raise AssertionError(args)
+        return run
+
+    def test_groups_transports_per_device(self):
+        with unittest.mock.patch.object(adb_device, "_run", self.fake_run()):
+            found = adb_device.devices("adb")
+        self.assertEqual([(d["model"], len(d["transports"])) for d in found], [("Retroid_Pocket_Duo", 2), ("AYN_Thor", 1)])
+
+    def test_several_devices_fail_loudly_with_models(self):
+        with unittest.mock.patch.object(adb_device, "_run", self.fake_run()), \
+                unittest.mock.patch.dict("os.environ", {}, clear=True):
+            with self.assertRaises(adb_device.DeviceResolutionError) as raised:
+                adb_device.resolve_serial("adb")
+        self.assertIn("Retroid_Pocket_Duo via", str(raised.exception))
+        self.assertIn("AYN_Thor", str(raised.exception))
+
+    def test_model_name_picks_a_transport_that_answers(self):
+        dead = {"adb-7956-x._adb-tls-connect._tcp"}
+        with unittest.mock.patch.object(adb_device, "_run", self.fake_run(dead)), \
+                unittest.mock.patch.dict("os.environ", {}, clear=True):
+            self.assertEqual(adb_device.resolve_serial("adb", "retroid"), "192.168.0.96:5555")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -18,8 +18,9 @@ import java.util.UUID
 
 object AgentGuest {
     private val main by lazy { Handler(Looper.getMainLooper()) }
+
     var focusRevision by mutableIntStateOf(0)
-        private set
+        @androidx.annotation.VisibleForTesting internal set
     var steamKeyboard by mutableStateOf(false)
         private set
     var desktopTextField by mutableStateOf(false)
@@ -43,7 +44,12 @@ object AgentGuest {
 
     fun dir(context: Context) = File(LinuxRuntime.sessionRoot(context), "agent")
 
-    fun reset(context: Context) {
+    /**
+     * Starts watching the session's agent. [onGameFocus] is told the app id of the program the Steam client reports
+     * in front, each time that changes; it belongs to this observer alone, so an earlier session's observer, still
+     * reading, cannot reach a later session's.
+     */
+    fun reset(context: Context, onGameFocus: ((Long) -> Unit)? = null) {
         synchronized(lock) {
             observer?.stopWatching()
             observer = null
@@ -62,7 +68,7 @@ object AgentGuest {
                             SessionEvents.record("agent.ready", mapOf("pid" to it.optInt("pid"), "focus" to it.optBoolean("focus")))
                             readyListener?.invoke()
                         }
-                        "focus.json" -> readJson(File(dir, path))?.let(::recordFocus)
+                        "focus.json" -> readJson(File(dir, path))?.let { recordFocus(this, it, onGameFocus) }
                         "keyboard.json" -> readJson(File(dir, path))?.let { recordKeyboard(this, it) }
                         "ime.json" -> readJson(File(dir, path))?.let { recordTextField(this, it) }
                         "wine-ime.json" -> readJson(File(dir, path))?.let { recordGameTextField(this, it) }
@@ -146,7 +152,7 @@ object AgentGuest {
         SessionEvents.record("game.ime.changed", mapOf("textField" to focused, "program" to program, "seq" to snapshot.optInt("seq")))
     }
 
-    private fun recordFocus(snapshot: JSONObject) {
+    private fun recordFocus(source: FileObserver, snapshot: JSONObject, onGameFocus: ((Long) -> Unit)?) {
         val fields = linkedMapOf<String, Any?>(
             "focusedApp" to snapshot.opt("focusedApp"),
             "focusableApps" to snapshot.optJSONArray("focusableApps")?.toString(),
@@ -154,11 +160,14 @@ object AgentGuest {
         )
         val key = fields.values.joinToString("|")
         synchronized(lock) {
+            // a read that finished after the next session's agent was started is that session's no longer
+            if (source !== observer) return
             if (key == lastFocusKey) return
             lastFocusKey = key
         }
         main.post { focusRevision++ }
         SessionEvents.record("focus.changed", fields + ("seq" to snapshot.optInt("seq")))
+        if (snapshot.has("focusedApp")) snapshot.optLong("focusedApp").takeIf { it > 0 }?.let { onGameFocus?.invoke(it) }
     }
 
     fun hello(context: Context): JSONObject? {

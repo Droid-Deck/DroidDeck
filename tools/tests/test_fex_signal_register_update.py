@@ -8,14 +8,17 @@ from pathlib import Path
 
 FEX = Path(__file__).resolve().parents[1] / "fex"
 PATCH = FEX / "patches/0012-signal-return-applies-guest-registers.patch"
+EMULATION = FEX / "patches/0021-anticheat-ptrace-seccomp-and-proc-emulation.patch"
+MCONTEXT = "Source/Tools/LinuxEmulation/ArchHelpers/MContext.h"
+DELEGATOR = "Source/Tools/LinuxEmulation/LinuxSyscalls/SignalDelegator.cpp"
 PROBE = FEX / "probes/signal-register-update.c"
 HEADER = "Source/Tools/LinuxEmulation/LinuxSyscalls/SignalDelegator.h"
 FRAMES = "Source/Tools/LinuxEmulation/LinuxSyscalls/SignalDelegator/GuestFramesManagement.cpp"
 X64_ORDER = ["RAX", "RCX", "RDX", "RBX", "RSP", "RBP", "RSI", "RDI", "R8", "R9", "R10", "R11", "R12", "R13", "R14", "R15"]
 
 
-def files():
-    sections = re.split(r"^diff --git a/(\S+) \S+\n", PATCH.read_text(), flags=re.M)
+def files(patch=PATCH):
+    sections = re.split(r"^diff --git a/(\S+) \S+\n", patch.read_text(), flags=re.M)
     return {sections[i]: sections[i + 1] for i in range(1, len(sections), 2)}
 
 
@@ -94,6 +97,50 @@ class SignalRegisterUpdateTest(unittest.TestCase):
         names = sorted(path.name for path in (FEX / "patches").glob("*.patch"))
         self.assertEqual(names[names.index(PATCH.name) - 1], "0011-thunk-calls-mark-spilled-state.patch")
         self.assertNotIn("Fixed-upstream", PATCH.read_text())
+
+
+class ClearedSyscallInfoTest(unittest.TestCase):
+    SOURCE = "ArchHelpers::Context::SavedSyscallInfo(Context)"
+
+    def saved_info(self):
+        lines = [line[1:] for line in files(EMULATION)[MCONTEXT].splitlines() if line.startswith("+") and not line.startswith("+++")]
+        start = lines.index("template<typename Backup>")
+        end = lines.index("}", start)
+        return "\n".join(lines[start:end + 1])
+
+    def test_register_writeback_reads_the_same_saved_state_as_the_restore(self):
+        frames = files(EMULATION)[FRAMES]
+        self.assertIn("-  const uint32_t Spilled = Context->InSyscallInfo & 0xFFFF;", frames)
+        self.assertIn("+  const uint32_t Spilled = " + self.SOURCE + " & 0xFFFF;", frames)
+        delegator = added(files(EMULATION)[DELEGATOR])
+        self.assertIn("Thread->CurrentFrame->InSyscallInfo = " + self.SOURCE + ";", delegator)
+        self.assertIn("Frame->InSyscallInfo = " + self.SOURCE + ";", delegator)
+        self.assertIn("Frame->InSyscallInfo = Context->InSyscallInfo;", removed(files(EMULATION)[DELEGATOR]))
+        self.assertNotIn("Context->ClearedSyscallInfo :", "\n".join(delegator))
+
+    @unittest.skipUnless(shutil.which("c++") or shutil.which("g++") or shutil.which("clang++"), "needs a C++ compiler")
+    def test_cleared_state_is_preferred_only_when_flagged(self):
+        compiler = shutil.which("c++") or shutil.which("g++") or shutil.which("clang++")
+        source = "\n".join([
+            "#include <cstdint>",
+            "#include <cstdio>",
+            "enum ContextFlags : uint32_t { CONTEXT_FLAG_INJIT = 1U << 0, CONTEXT_FLAG_SYSCALLINFO_CLEARED = 1U << 1 };",
+            "struct Backup { uint16_t InSyscallInfo; uint16_t ClearedSyscallInfo; uint32_t Flags; };",
+            self.saved_info(),
+            "int main() {",
+            "  const Backup Thunk {0, 0xFFFF, CONTEXT_FLAG_SYSCALLINFO_CLEARED};",
+            "  const Backup Jit {0x0F0F, 0x1234, CONTEXT_FLAG_INJIT};",
+            "  const Backup Idle {0, 0x1234, 0};",
+            "  std::printf(\"%x %x %x\\n\", SavedSyscallInfo(&Thunk), SavedSyscallInfo(&Jit), SavedSyscallInfo(&Idle));",
+            "}",
+        ])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "saved.cpp"
+            binary = Path(tmp) / "saved"
+            path.write_text(source)
+            subprocess.run([compiler, "-std=c++20", "-Wall", "-Werror", "-o", str(binary), str(path)], check=True)
+            output = subprocess.run([str(binary)], capture_output=True, text=True, check=True, timeout=60).stdout
+        self.assertEqual(output.split(), ["ffff", "f0f", "0"])
 
 
 @unittest.skipUnless(platform.machine() == "x86_64", "the probe is x86 code")

@@ -53,6 +53,7 @@ class FexTestCase(unittest.TestCase):
             "OWN_FEX": str(self.tmp / "own"),
             "OWN_FEX_TAG": str(self.tmp / "own/share/fex-emu/.droiddeck-tag"),
             "PROC_MAPS": str(self.tmp / "maps"),
+            "CPUINFO": str(self.tmp / "cpuinfo"),
         }
         patcher = mock.patch.dict(G, patches)
         patcher.start()
@@ -376,6 +377,34 @@ class PrepareTest(FexTestCase):
         self.assertTrue((self.home / ".config/droiddeck/fex-wanted").is_file())
         status = json.loads((self.home / ".local/share/droiddeck-fex/status.json").read_text())
         self.assertFalse(status["ready"])
+
+    def test_a_kernel_without_cpuid_stops_before_fex_is_installed(self):
+        self.write(self.tmp / "cpuinfo", "processor : 0\nFeatures : fp asimd evtstrm aes pmull sha1 sha2 crc32\n")
+        installs = []
+        with mock.patch.dict(G, {"fex_install": lambda: installs.append(1), "update_own_fex": lambda: installs.append(1)}):
+            fex, said = self.quiet(FEX["prepare"])
+        self.assertIsNone(fex)
+        self.assertEqual(installs, [])
+        self.assertTrue(said.startswith("droiddeck-fex: DROIDDECK_FEX_KERNEL_REJECTED: x86 Linux programs require kernel support for reading CPU ID registers"))
+        self.assertIn("no cpuid", said)
+
+    def test_every_core_must_report_the_exact_cpuid_flag(self):
+        for features in ("Features : fp asimd cpuid\nFeatures : fp asimd\n", "Features : fp nocpuid cpuid_x\n",
+                         "Features :\n"):
+            self.write(self.tmp / "cpuinfo", features)
+            self.assertTrue(FEX["kernel_hides_cpu_features"](), features)
+
+    def test_cpuid_or_no_feature_data_prepares_as_before(self):
+        tool = self.fex_tool()
+        self.runtime()
+        for cpuinfo in ("Features : fp asimd evtstrm aes pmull sha1 sha2 crc32 cpuid\n", "processor : 0\n", None):
+            with contextlib.suppress(FileNotFoundError):
+                (self.tmp / "cpuinfo").unlink()
+            if cpuinfo is not None:
+                self.write(self.tmp / "cpuinfo", cpuinfo)
+            fex, said = self.quiet(FEX["prepare"])
+            self.assertEqual(fex["bin"], str(tool / "usr/bin/FEX"), cpuinfo)
+            self.assertNotIn("4.11", said)
 
     def test_a_missing_steam_runtime_4_is_named(self):
         self.fex_tool()
@@ -1236,6 +1265,29 @@ class LaunchTest(FexTestCase):
         self.assertEqual(emulated.call_args[0][2]["FEX_ROOTFS"], str(platform / "files"))
         self.assertEqual(FEX["required_runtime"](str(self.proton("1391110"))), "1628350")
 
+    def test_an_adopted_proton_keeps_the_runtime_of_its_original_manifest(self):
+        proton = self.proton("4183110")
+        folder = proton.parent
+        os.rename(folder / "toolmanifest.vdf", folder / "toolmanifest.vdf.droiddeck-orig")
+        self.write(folder / "toolmanifest.vdf", '"manifest"\n{\n  "commandline" "/droiddeck-proton-wrap %verb%"\n}\n')
+        self.assertEqual(FEX["required_runtime"](str(proton)), "4183110")
+        os.unlink(folder / "toolmanifest.vdf.droiddeck-orig")
+        self.assertEqual(FEX["required_runtime"](str(proton)), "1628350")
+
+    def test_proton_action_keeps_the_prefix_and_runs_under_fex(self):
+        self.fex_tool()
+        self.runtime()
+        proton = self.proton("1628350")
+        prefix = str(self.tmp / "compatdata" / "730")
+        env = {"STEAM_COMPAT_DATA_PATH": prefix}
+        with mock.patch.dict(os.environ, env, clear=False), mock.patch("os.execve") as emulated:
+            self.quiet(FEX["main"], ["proton", str(proton), "waitforexitandrun", "game.exe"])
+        command, guest = emulated.call_args[0][1], emulated.call_args[0][2]
+        self.assertEqual(command[1:], [str(proton), "waitforexitandrun", "game.exe"])
+        self.assertEqual(guest["STEAM_COMPAT_DATA_PATH"], prefix)
+        self.assertNotEqual(FEX["guest_environment"]({"portable": True}, env)["STEAM_COMPAT_DATA_PATH"], prefix)
+        self.assertEqual(FEX["main"](["proton", str(proton)]), 2)
+
     def test_native_programs_run_directly(self):
         program = self.write(self.tmp / "native", elf(183), 0o755)
         with mock.patch("os.execvpe") as native, mock.patch("os.execve") as emulated:
@@ -1397,6 +1449,48 @@ class LaunchTest(FexTestCase):
         self.assertEqual(started(unity, "10")[:2], ("1", None))
         self.assertEqual(started(other, "10")[:2], (None, None))
 
+    def test_x86_64_proton_launches_keep_the_game_debug_and_graphics_logs(self):
+        config = self.home / ".config/droiddeck/game-environment.json"
+        session = self.tmp / "session"
+        session.mkdir()
+        proton = str(self.tmp / "Proton x86-64/proton")
+
+        def started(verb, debug, extra=None):
+            self.write(config, json.dumps({"version": 1, "gameDebugLogs": debug,
+                                           "games": {"976730": {"DXVK_HUD": "fps"}}}))
+            env = {"SteamAppId": "976730", "SteamGameId": "976730", "DD_DEBUG_DIR": str(session), **(extra or {})}
+            with mock.patch.dict(G, {"launch": mock.Mock(return_value=0), "GAME_ENVIRONMENT": str(config)}), \
+                    mock.patch.dict(os.environ, env, clear=True), mock.patch("subprocess.Popen") as capped:
+                _, said = self.quiet(FEX["main"], ["proton", proton, verb, "C:/game/game.exe"])
+                command, guest, mode = G["launch"].call_args[0]
+            self.assertEqual((command, mode), ([proton, verb, "C:/game/game.exe"], "on"))
+            return guest, said, capped
+
+        guest, said, capped = started("waitforexitandrun", True)
+        self.assertEqual((guest["PROTON_LOG"], guest["PROTON_LOG_DIR"]), ("1", str(session)))
+        self.assertIn("+seh", guest["WINEDEBUG"])
+        self.assertEqual(guest["DXVK_HUD"], "fps")
+        self.assertIn("game debug logs enabled for this launch", said)
+        self.assertIn(str(session / "steam-976730.log"), capped.call_args[0][0])
+
+        guest, said, _ = started("waitforexitandrun", False, {"DD_GAME_LOGS": "1"})
+        folder = Path(guest["PROTON_LOG_DIR"])
+        self.assertEqual((guest["PROTON_LOG"], folder.parent), ("1", session / "games"))
+        self.assertTrue(folder.name.endswith("-976730"))
+        self.assertNotIn("game debug logs enabled", said)
+
+        guest, _, capped = started("waitforexitandrun", False)
+        self.assertNotIn("PROTON_LOG", guest)
+        self.assertEqual(guest["DXVK_HUD"], "fps")
+        capped.assert_not_called()
+
+        guest, _, capped = started("run", True)
+        self.assertNotIn("PROTON_LOG", guest)
+        capped.assert_not_called()
+
+        guest, _, _ = started("waitforexitandrun", True, {"PROTON_LOG": "1", "PROTON_LOG_DIR": "/mine"})
+        self.assertEqual(guest["PROTON_LOG_DIR"], str(session))
+
 
 class AppInfoTest(unittest.TestCase):
     COMPAT = runpy.run_path(str(BIN / "steam-compatibility"))
@@ -1486,6 +1580,59 @@ class AppInfoTest(unittest.TestCase):
             self.COMPAT["register_default"](str(config), ["10", "20", "30", "40"], catalog=catalog, directory=str(state))
             self.assertEqual(self.COMPAT["read_config_mapping"](str(config)),
                              {"0": tool, "10": tool, "20": tool, "30": fex, "40": fex})
+
+    def linux_shortcut_mapping(self, **options):
+        with tempfile.TemporaryDirectory() as tmp:
+            steam = Path(tmp) / "Steam"
+            (steam / "appcache").mkdir(parents=True)
+            (steam / "appcache/appinfo.vdf").write_bytes(self.appinfo({}))
+            self.COMPAT["APPINFO_CACHE"].clear()
+            tool = self.COMPAT["TOOL"]
+            state = Path(tmp) / "state"
+            state.mkdir()
+            catalog = [{"name": tool, "display": "Proton Experimental ARM64", "dir": "Proton Experimental (ARM64)", "valve": True}]
+            config = steam / "config/config.vdf"
+            config.parent.mkdir()
+            config.write_text('"InstallConfigStore" { "Software" { "Valve" { "Steam" { "CompatToolMapping" { '
+                              '"0" { "name" "%s" "config" "" "priority" "75" } } } } } }' % tool)
+            self.COMPAT["register_default"](str(config), ["3141378902", "2147483650", "2147483651"], catalog=catalog, directory=str(state), **options)
+            return self.COMPAT["read_config_mapping"](str(config)), tool
+
+    def test_a_linux_shortcut_goes_to_fex_and_the_other_shortcuts_keep_the_default(self):
+        mapping, tool = self.linux_shortcut_mapping(linux=["3141378902"], owned=["3141378902", "2147483650", "2147483651"])
+        self.assertEqual(mapping.get("3141378902"), "droiddeck-fex")
+        self.assertEqual(mapping.get("2147483650", tool), tool)
+        self.assertEqual(mapping.get("2147483651", tool), tool)
+
+    def test_a_linux_shortcut_goes_to_the_given_linux_tool_in_the_x64_client(self):
+        mapping, tool = self.linux_shortcut_mapping(linux=["3141378902"], linux_tool="droiddeck-direct")
+        self.assertEqual(mapping.get("3141378902"), "droiddeck-direct")
+        self.assertEqual(mapping.get("2147483650", tool), tool)
+
+    def test_a_shortcut_no_longer_linux_returns_to_the_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            steam = Path(tmp) / "Steam"
+            (steam / "appcache").mkdir(parents=True)
+            (steam / "appcache/appinfo.vdf").write_bytes(self.appinfo({}))
+            self.COMPAT["APPINFO_CACHE"].clear()
+            tool = self.COMPAT["TOOL"]
+            state = Path(tmp) / "state"
+            state.mkdir()
+            catalog = [{"name": tool, "display": "Proton Experimental ARM64", "dir": "Proton Experimental (ARM64)", "valve": True}]
+            config = steam / "config/config.vdf"
+            config.parent.mkdir()
+            config.write_text('"InstallConfigStore" { "Software" { "Valve" { "Steam" { "CompatToolMapping" { '
+                              '"0" { "name" "%s" "config" "" "priority" "75" } '
+                              '"3141378902" { "name" "droiddeck-fex" "config" "" "priority" "250" } } } } } }' % tool)
+            apps = ["3141378902", "2147483650"]
+            self.COMPAT["register_default"](str(config), apps, catalog=catalog, directory=str(state), owned=apps, linux=["3141378902"])
+            self.assertEqual(self.COMPAT["read_config_mapping"](str(config)).get("3141378902"), "droiddeck-fex")
+            self.COMPAT["register_default"](str(config), apps, catalog=catalog, directory=str(state), owned=apps, linux=[])
+            self.assertEqual(self.COMPAT["read_config_mapping"](str(config)).get("3141378902"), tool)
+
+    def test_without_the_linux_list_nothing_changes(self):
+        mapping, tool = self.linux_shortcut_mapping()
+        self.assertEqual(mapping.get("3141378902", tool), tool)
 
     def test_tools_are_fetched_until_fully_installed_and_up_to_date(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1627,6 +1774,20 @@ class AppInfoTest(unittest.TestCase):
             self.assertIn("game cores 2-7", run.stderr)
             self.assertIn('exec /usr/local/bin/droiddeck-steamvr-game ${DD_TASKSET:-} '
                           '/usr/local/bin/droiddeck-fex steam "$verb" "$@"', self.COMPAT["FEX_LAUNCHER_SH"])
+
+
+class GameEnvironmentTest(FexTestCase):
+    def test_a_mono_game_under_an_x86_64_proton_keeps_code_tracking(self):
+        game = self.write(self.tmp / "ULTRAKILL/ULTRAKILL.exe")
+        self.write(game.parent / "MonoBleedingEdge/EmbedRuntime/mono-2.0-bdwgc.dll")
+        config = self.write(self.tmp / "game-environment.json",
+                            json.dumps({"version": 1, "games": {"1229490": {"FEX_SMCCHECKS": "none"}}}))
+        proton = ["/tool/proton", "waitforexitandrun", str(game)]
+        with mock.patch.dict(G, {"GAME_ENVIRONMENT": str(config)}), contextlib.redirect_stderr(io.StringIO()):
+            launched = G["game_environment"]({"SteamAppId": "1229490"}, proton[2:], proton)
+            started = G["game_environment"]({"SteamAppId": "1229490"}, proton[2:], proton[:1] + ["run"] + proton[2:])
+        self.assertEqual(launched["FEX_SMCCHECKS"], "mtrack")
+        self.assertEqual(started["FEX_SMCCHECKS"], "none")
 
 
 if __name__ == "__main__":

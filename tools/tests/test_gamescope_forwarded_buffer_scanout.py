@@ -136,10 +136,21 @@ int main( int argc, char **argv ) {
         assert( fb.refs == 2 );
         d.scanning();
         fb.Wayland_Buffer_Release( fb.m_pHostBuffer );
-        assert( fb.refs == 2 && fb.m_bCompositorAcquired );
+        assert( fb.refs == 3 && fb.m_bCompositorAcquired );
         d.done();
         fire();
         assert( fb.refs == 1 && !fb.m_bCompositorAcquired && xdg_log.oh_no == 0 );
+    } else if ( which == "stale-wait-keeps-buffer" ) {
+        fb.client = true;
+        fb.OnCompositorAcquire();
+        d.scanning();
+        fb.Wayland_Buffer_Release( fb.m_pHostBuffer );
+        fb.OnCompositorAcquire();
+        d.done();
+        fb.Wayland_Buffer_Release( fb.m_pHostBuffer );
+        assert( fb.refs == 2 && !fb.m_bCompositorAcquired );
+        fire();
+        assert( fb.refs == 1 && xdg_log.oh_no == 0 );
     } else if ( which == "client-idle" ) {
         fb.client = true;
         fb.OnCompositorAcquire();
@@ -213,6 +224,9 @@ class ForwardedBufferScanoutTest(unittest.TestCase):
 
     def test_buffer_shown_again_waits_for_its_next_release(self):
         self.scenario("shown-again")
+
+    def test_pending_wait_keeps_the_buffer_after_a_later_release(self):
+        self.scenario("stale-wait-keeps-buffer")
 
     def test_buffer_without_dmabuf_is_released_at_once(self):
         self.scenario("no-dmabuf")

@@ -8,6 +8,9 @@ import org.json.JSONObject
 import java.time.Instant
 
 internal object XboxCatalog {
+    /** Package identity prefix of Microsoft's original Xbox releases for PC. */
+    internal const val BACK_COMPAT_IDENTITY = "Xbox360BackwardCompatibil"
+
     private val productId = Regex("[A-Z0-9]{12}")
     private val plans = setOf("CFQ7TTC0KGQ8", "CFQ7TTC0KHS0", "CFQ7TTC0P85B", "CFQ7TTC0K5DJ", "CFQ7TTC0K6L8", "CFQ7TTC10QFD")
     private val pcPlans = mapOf(
@@ -148,6 +151,13 @@ internal object XboxCatalog {
             .flatMap { objects(it.optJSONArray("Packages")) }
         val pc = packages.filter { pkg -> objects(pkg.optJSONArray("PlatformDependencies")).any { it.optString("PlatformName") == "Windows.Desktop" } }
         val installable = pc.any { installableFormat(it.optString("PackageFormat")) }
+        // An original Xbox game: its PC package is only Microsoft's emulator and an
+        // index; the game data comes from the console package, so that is its size.
+        val backCompat = pc.any { it.optString("PackageFamilyName").startsWith(BACK_COMPAT_IDENTITY, ignoreCase = true) }
+        val console = packages.filter { pkg ->
+            pkg.optString("PackageFormat").equals("XVC", true) ||
+                objects(pkg.optJSONArray("PlatformDependencies")).any { it.optString("PlatformName") == "Windows.Xbox" }
+        }
         // The installer needs the format, not just the fact that one exists: a
         // legacy container takes a different subcommand from a streamed package.
         val format = pc.firstOrNull { installableFormat(it.optString("PackageFormat")) }?.optString("PackageFormat").orEmpty()
@@ -172,7 +182,8 @@ internal object XboxCatalog {
             storeUrl = "https://www.xbox.com/games/store/$id",
             publisher = localized.optString("PublisherName"), developer = localized.optString("DeveloperName"),
             description = localized.optString("ProductDescription"),
-            sizeBytes = if (installable) pc.maxOfOrNull { it.optLong("MaxDownloadSizeInBytes") } ?: 0L else 0L,
+            sizeBytes = if (!installable) 0L else (if (backCompat) console.maxOfOrNull { it.optLong("MaxDownloadSizeInBytes") } else null)
+                ?.takeIf { it > 0 } ?: pc.maxOfOrNull { it.optLong("MaxDownloadSizeInBytes") } ?: 0L,
             extra = mapOf("market" to Xodus.market(), "access" to kind.orEmpty(), "pc" to flag(installable),
                 "cloud" to flag(streams), "format" to format),
         )

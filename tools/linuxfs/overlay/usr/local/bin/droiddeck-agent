@@ -284,8 +284,10 @@ def sandboxed_apps(proc=Path("/proc")):
 
 def window_steam_app(win, flatpaks, proc=Path("/proc")):
     match = STEAM_APP_CLASS.match(win.get("class") or "")
-    if match:
-        return match.group(1) if os.environ.get("DD_STEAM_CLIENT_ARCH") == "x86_64" else None
+    if match and os.environ.get("DD_STEAM_CLIENT_ARCH") == "x86_64":
+        return match.group(1)
+    # Gamescope finds the app of a window whose process runs under Steam's reaper. A game the
+    # session runs in a worker process (GuestWorkers) is not under it, whatever its class.
     pid = win.get("pid")
     if pid:
         if under_reaper(pid, proc):
@@ -403,7 +405,8 @@ class FocusWatcher(threading.Thread):
 
     def publish(self, snap):
         body = {k: v for k, v in snap.items() if k != "t"}
-        if body == self.last:
+        # A session restored from a snapshot starts with the directory cleared: the same focus is published again.
+        if body == self.last and self.path.exists():
             return
         try:
             write_json(self.path, dict(snap, seq=self.seq + 1))
@@ -571,11 +574,11 @@ def inspector_url(url):
 
 
 def cdp_eval(agent_dir, expression, target=None, await_promise=True, timeout=15, inspector=None,
-             command_line_api=False):
+             command_line_api=False, connect_timeout=5):
     if inspector is not None:
         url, name = inspector_url(inspector), "inspector"
     else:
-        targets = [t for t in cdp_targets(agent_dir) if t.get("webSocketDebuggerUrl")]
+        targets = [t for t in cdp_targets(agent_dir, timeout=connect_timeout) if t.get("webSocketDebuggerUrl")]
         want = target or "SharedJSContext"
         match = [t for t in targets if want in (t.get("title") or "") or want in (t.get("url") or "")]
         if not match:
@@ -837,6 +840,75 @@ class KeyboardWatcher(threading.Thread):
                 self.dismiss()
             else:
                 self.report(params.get("payload") == "true")
+
+
+NATIVE_SUSPEND_JS = r"""/* Template arguments are inserted by Python after validation. */
+async (operation, token, value, order) => {
+    const root = globalThis;
+    const leases = root.__droiddeckNativeSleep ??= { current: null, order: 0n, canceled: false };
+    const sequence = BigInt(order);
+    if (sequence < leases.order) return operation === "wake" ? "miss" : "expired";
+    if (sequence > leases.order) {
+        // An older renderer evaluation can arrive after a newer one. Only
+        // the newest Android request may own a still-in-flight preparation,
+        // including when its own preparation cannot start before deadline.
+        leases.order = sequence;
+        leases.canceled = false;
+        if (leases.current && !leases.current.result) {
+            leases.current.owner = token;
+            leases.current.wake = false;
+        } else {
+            leases.current = null;
+        }
+    }
+    const busy = () => root.SuspendResumeStore?.m_bSuspending === true;
+    const user = root.SteamClient?.User;
+    async function recover(lease) {
+        if (leases.current !== lease || lease.recovered || !lease.wake || busy()) return;
+        if (typeof user?.ResumeSuspendedGames !== "function") return;
+        lease.recovered = true;
+        try { await user.ResumeSuspendedGames(false); } catch { /* no session kick or retry */ }
+    }
+
+    if (operation === "wake") {
+        leases.canceled = true;
+        const lease = leases.current;
+        if (lease?.owner !== token) return "miss";
+        lease.wake = true;
+        // If login1 already signaled sleep and preparation had settled before
+        // wake, its normal resume notification owns recovery. A late success
+        // must recover again only because that notification could precede it.
+        if (lease.result === "prepared" && value !== "signaled") void recover(lease);
+        return "ack";
+    }
+
+    if (leases.canceled) return "expired";
+    const active = leases.current;
+    // A reused in-flight call still requires wake recovery, even when
+    // this request is too late to issue its own call.
+    if (active && !active.result) return "coalesced";
+    if (Date.now() >= value) return "expired";
+    if (typeof user?.PrepareForSystemSuspend !== "function") return "unavailable";
+    if (busy()) return "steam-busy";
+    if (active) return active.result;
+    const lease = { owner: token, result: null, wake: false, recovered: false };
+    leases.current = lease;
+    try {
+        const reply = await user.PrepareForSystemSuspend();
+        lease.result = reply?.result === 1 ? "prepared" : "rejected";
+    } catch {
+        lease.result = "uncertain";
+    }
+    if (lease.result === "prepared" && lease.wake) void recover(lease);
+    return lease.result;
+}
+"""
+
+
+def native_suspend_lease(agent_dir, command, token, value, order):
+    expression = "(" + NATIVE_SUSPEND_JS + ")(" + ", ".join(map(json.dumps, (command, token, value, order))) + ")"
+    return cdp_eval(agent_dir, expression, timeout=1.45 if command == "prepare" else 0.75,
+                    connect_timeout=0.35).get("value")
 
 
 def steam_idle_inhibit(agent_dir, inhibit):
@@ -1249,20 +1321,83 @@ def stop_adopting_orphans():
         pass
 
 
-def serve(agent_dir, focus=True, poll=0.1):
-    stop_adopting_orphans()
+def real_pid():
+    # In a session restored from a snapshot getpid() answers with the pid from before; the app checks the
+    # real one.
+    try:
+        return int(os.readlink("/proc/self"))
+    except (OSError, ValueError):
+        return os.getpid()
+
+
+def steam_cdp_port():
+    for entry in os.scandir("/proc"):
+        if not entry.name.isdigit():
+            continue
+        try:
+            args = Path(entry.path, "cmdline").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if b"-devtools-port" in args and args.index(b"-devtools-port") + 1 < len(args):
+            port = args[args.index(b"-devtools-port") + 1].decode(errors="replace")
+            if port.isdigit():
+                return port
+    return None
+
+
+def announce(agent_dir, can_focus):
     (agent_dir / "req").mkdir(parents=True, exist_ok=True)
     (agent_dir / "resp").mkdir(parents=True, exist_ok=True)
+    write_json(agent_dir / "hello.json", {"pid": real_pid(), "version": VERSION, "started": int(time.time() * 1000),
+                                          "displays": displays(), "focus": can_focus})
+
+
+def serve(agent_dir, focus=True, poll=0.1):
+    stop_adopting_orphans()
     can_focus = focus and bool(os.environ.get("DISPLAY"))
     if can_focus:
         FocusWatcher(agent_dir / "focus.json").start()
     if focus:
         KeyboardWatcher(agent_dir).start()
-    write_json(agent_dir / "hello.json", {"pid": os.getpid(), "version": VERSION, "started": int(time.time() * 1000),
-                                          "displays": displays(), "focus": can_focus})
+    announce(agent_dir, can_focus)
     log("serving %s (focus %s)" % (agent_dir, "on" if can_focus else "off"))
     taken = set()
+    # The client's DevTools port: the session script wrote it here at the start, and a restored session's
+    # client still listens on it. Its command line no longer names it.
+    known_port = os.environ.get("DD_CDP_PORT", "")
+    announce_failed = False
     while True:
+        try:
+            known_port = (agent_dir / "cdp-port").read_text().strip() or known_port
+        except OSError:
+            pass
+        if not (agent_dir / "hello.json").exists():
+            # A new session of the app adopted this one (restored from a snapshot) and cleared the
+            # directory: announce again, with what the session script wrote there at its start.
+            try:
+                port = steam_cdp_port() or (known_port if known_port.isdigit() else None)
+                try:
+                    written = (agent_dir / "cdp-port").read_text().strip()
+                except OSError:
+                    written = ""
+                # also when a write that failed left it empty
+                if port and not written.isdigit():
+                    agent_dir.mkdir(parents=True, exist_ok=True)
+                    tmp = agent_dir / "cdp-port.tmp"
+                    tmp.write_text(port + "\n")
+                    os.replace(tmp, agent_dir / "cdp-port")
+                # last: the app takes hello.json for the agent being ready
+                announce(agent_dir, can_focus)
+            except OSError as error:
+                # tried again on the next round, until it can be written
+                if not announce_failed:
+                    log("could not announce again: %s" % error)
+                announce_failed = True
+                time.sleep(poll)
+                continue
+            announce_failed = False
+            taken.clear()
+            log("announced again to a new session of the app")
         for path in sorted((agent_dir / "req").glob("*.json")):
             if path.name in taken:
                 continue
@@ -1316,6 +1451,23 @@ def main(argv):
                 time.sleep(0.5)
         print({True: "yes", False: "no"}.get(value, "unknown"))
         return {True: 0, False: 5}.get(value, 1)
+    if argv and argv[0] in ("--steam-prepare-native-suspend", "--steam-wake-native-suspend"):
+        if (len(argv) != 4 or re.fullmatch(r"[0-9a-f]{32}", argv[1]) is None or
+                re.fullmatch(r"[1-9][0-9]{0,19}", argv[3]) is None):
+            return 2
+        prepare = argv[0] == "--steam-prepare-native-suspend"
+        if prepare and (not argv[2].isascii() or not argv[2].isdigit() or len(argv[2]) > 14):
+            return 2
+        if not prepare and argv[2] not in ("signaled", "unsignaled", "uncertain"):
+            return 2
+        kind = "prepare" if prepare else "wake"
+        value = int(argv[2]) if prepare else argv[2]
+        try:
+            result = native_suspend_lease(Path(base) / "agent", kind, argv[1], value, argv[3])
+        except (AgentError, OSError, ValueError):
+            result = "uncertain"
+        print(result or "uncertain")
+        return 0 if result in ("prepared", "ack", "miss") else 1
     if argv and argv[0] == "--steam-asleep":
         expression = """(() => {
             const store = globalThis.SuspendResumeStore;

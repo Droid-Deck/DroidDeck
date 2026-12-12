@@ -78,7 +78,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 
-class PairRow(
+data class PairRow(
     val key: String,
     val name: String,
     val version: String,
