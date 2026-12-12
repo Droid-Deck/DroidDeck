@@ -93,8 +93,6 @@ internal const val EDITOR_LINE_HEIGHT_SP = 18
 internal const val EDITOR_TAB_WIDTH = 4
 internal const val EDITOR_MAX_OPEN_BYTES = 4L * 1024 * 1024
 internal const val EDITOR_MAX_EDIT_BYTES = 512L * 1024
-// Compose's Constraints reject a single dimension of 262144px; leave margin for dp/px rounding.
-private const val EDITOR_MAX_DOC_HEIGHT_PX = 260_000f
 internal val EDITOR_HIGHLIGHT = Color(0xFFFFEB3B)
 
 internal enum class EditorCharset(val label: String, private val charsetName: String) {
@@ -263,7 +261,6 @@ internal fun TextEditorScreen(
     var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
     var layoutEditVersion by remember { mutableIntStateOf(-1) }
     var editVersion by remember { mutableIntStateOf(0) }
-    var lastDocRows by remember { mutableIntStateOf(0) }
 
     val lineHeightDp = with(density) { EDITOR_LINE_HEIGHT_SP.sp.toDp() }
     val lineHeightPx = with(density) { lineHeightDp.toPx() }
@@ -280,8 +277,7 @@ internal fun TextEditorScreen(
     )
     val textMeasurer = rememberTextMeasurer()
     val layout = textLayout?.takeIf { layoutEditVersion == editVersion }
-    val docRows = layout?.lineCount ?: lastDocRows.takeIf { it > 0 } ?: totalLines
-    val docHeightPx = (docRows * lineHeightPx).coerceAtMost(EDITOR_MAX_DOC_HEIGHT_PX)
+    val docRows = layout?.lineCount ?: totalLines
     val gutterStyle = bodyStyle.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     val digits = totalLines.toString().length
     val digitWidthPx = remember(gutterStyle) { textMeasurer.measure(text = "0", style = gutterStyle) }.size.width
@@ -291,7 +287,6 @@ internal fun TextEditorScreen(
         loadState = EditorLoadState.LOADING
         textLayout = null
         layoutEditVersion = -1
-        lastDocRows = 0
         saveTarget = withContext(Dispatchers.IO) { resolveEditorSaveTarget(file) }
         val size = withContext(Dispatchers.IO) { saveTarget.length() }
         if (size > EDITOR_MAX_OPEN_BYTES) {
@@ -652,11 +647,7 @@ internal fun TextEditorScreen(
                                 .padding(start = gutterWidth)
                                 .verticalScroll(scrollState),
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(with(density) { docHeightPx.toDp() }),
-                            ) {
+                            Box(modifier = Modifier.fillMaxWidth()) {
                                 BasicTextField(
                                     value = TextFieldValue(text = text, selection = selection, composition = composing),
                                     onValueChange = { next ->
@@ -679,7 +670,6 @@ internal fun TextEditorScreen(
                                     onTextLayout = { result ->
                                         textLayout = result
                                         layoutEditVersion = editVersion
-                                        lastDocRows = result.lineCount
                                     },
                                     modifier = Modifier.fillMaxWidth(),
                                 )
@@ -690,7 +680,6 @@ internal fun TextEditorScreen(
                                 scrollState = scrollState,
                                 viewportHeight = viewportHeight,
                                 lineHeightDp = lineHeightDp,
-                                lineHeightPx = lineHeightPx,
                                 docRows = docRows,
                                 text = text,
                                 layout = layout,
@@ -734,7 +723,6 @@ private fun EditorGutter(
     scrollState: ScrollState,
     viewportHeight: Int,
     lineHeightDp: Dp,
-    lineHeightPx: Float,
     docRows: Int,
     text: String,
     layout: TextLayoutResult,
@@ -742,9 +730,9 @@ private fun EditorGutter(
     style: TextStyle,
     modifier: Modifier = Modifier,
 ) {
-    val firstRow = (scrollState.value / lineHeightPx).toInt().coerceIn(0, docRows - 1)
-    val lastRow = ((scrollState.value + viewportHeight) / lineHeightPx)
-        .toInt()
+    val firstRow = layout.getLineForVerticalPosition(scrollState.value.toFloat())
+        .coerceIn(0, docRows - 1)
+    val lastRow = layout.getLineForVerticalPosition((scrollState.value + viewportHeight).toFloat())
         .coerceIn(firstRow, docRows - 1)
     val scrollPx = scrollState.value
     Box(
