@@ -662,7 +662,18 @@ typedef struct {
     int   anti_throttle;
     float thermal_headroom;
     float batt_temp_c;
+    int   npu_blocked; /* the app's npu-blocked file sits beside CTRL_FILE: the phone's interpolation holds the DSP */
 } LiveCtrlState;
+
+/* NPU engines run as their GPU engine while blocked (UpscaleComponent.setNpuBlocked, droiddeck-game-env). */
+static int npu_free_backend(int backend) {
+    switch (backend) {
+        case WL_FSR_BACKEND_FSR4_0_NPU:
+        case WL_FSR_BACKEND_FSR4_1_FULL_NPU: return WL_FSR_BACKEND_FSR4_1_FULL_GPU;
+        case WL_FSR_BACKEND_FSR4_1_LITE_NPU: return WL_FSR_BACKEND_FSR4_1_LITE_GPU;
+        default: return backend;
+    }
+}
 
 static int is_pacer_only_mode(void) {
     const char *v = dd_upscale_env("PACER_ONLY");
@@ -773,9 +784,24 @@ static void read_live_ctrl(LiveCtrlState *out) {
                 }
                 fclose(f);
             }
+            /* Checked here, not only at launch, so a block set while the game started cannot be missed. */
+            char blocked[512];
+            const char *slash = strrchr(p, '/');
+            int dir_len = slash ? (int)(slash - p) : 0;
+            if (snprintf(blocked, sizeof blocked, "%.*s/npu-blocked", dir_len, p) < (int)sizeof blocked) {
+                int was = cached.npu_blocked;
+                cached.npu_blocked = access(blocked, F_OK) == 0;
+                if (cached.npu_blocked != was)
+                    F4_LOGI("NPU engines %s: the phone's frame interpolation %s",
+                         cached.npu_blocked ? "run on the GPU" : "allowed again",
+                         cached.npu_blocked ? "uses the same DSP" : "is off");
+            }
         }
     }
-    if (out) *out = cached;
+    if (out) {
+        *out = cached;
+        if (cached.npu_blocked) out->backend = npu_free_backend(cached.backend);
+    }
     pthread_mutex_unlock(&ctrl_mu);
 }
 
@@ -2351,7 +2377,7 @@ static void VKAPI_CALL hook_vkCmdUpdateBuffer(VkCommandBuffer cb, VkBuffer dstBu
         dcfg.npu_sync = live_ctrl.npu_sync;
         dcfg.sharpness = live_ctrl.sharpness;
         dcfg.fps_limit = live_ctrl.fps_limit;
-        dcfg.has_supported_npu = d->has_supported_npu;
+        dcfg.has_supported_npu = d->has_supported_npu && !live_ctrl.npu_blocked;
         dcfg.anti_throttle = live_ctrl.anti_throttle;
         dcfg.thermal_headroom = live_ctrl.thermal_headroom;
         dcfg.batt_temp_c = live_ctrl.batt_temp_c;
