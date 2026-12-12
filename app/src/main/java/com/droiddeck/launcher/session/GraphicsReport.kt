@@ -174,25 +174,44 @@ object GraphicsReport {
     /** The session script's driver lines: what it exported, the bridge's self-test, vulkaninfo, gamescope's Vulkan errors. */
     private val GUEST = Regex("""== vulkan driver|== vkbridge|== vulkaninfo|vulkan:|panvk|PanVK|radv|primary node|No compatible|DRM format|kbase|AAUDIO|client sink|Xwayland|\(EE\)|glamor|XWAYLAND_NO_GLAMOR""", RegexOption.IGNORE_CASE)
 
+    private fun bridgeFallbackLines(dir: File): List<String> =
+        File(dir, "vkbridge-fallback").takeIf { it.isFile }?.useLines { lines ->
+            lines.map { it.trim() }.filter { it.isNotEmpty() }.take(2).toList()
+        }.orEmpty()
+
+    // This is session state, not log output. Keep it current even if the user clears logs.
+    fun recordBridgeFallback(context: Context, dir: File) {
+        runCatching {
+            if (!File(dir, FILE).isFile) return
+            val lines = bridgeFallbackLines(dir)
+            SessionPrefs.setBridgeFellBack(context, lines.isNotEmpty(), lines.getOrNull(1).orEmpty())
+        }
+    }
+
     /**
      * The end of the report, from the finished folder: the compositor's driver lines out of
      * app.log, and games/ held to its size limits. Never throws.
      */
-    fun finish(dir: File) {
+    fun finish(dir: File, shouldStop: () -> Boolean = { false }) {
         runCatching {
+            if (shouldStop()) return
             val report = File(dir, FILE)
             if (!report.isFile) return
-            val lines = File(dir, "app.log").takeIf { it.isFile }?.useLines { seq -> seq.filter { COMPOSITOR.containsMatchIn(it) }.take(400).toList() }.orEmpty()
+            val lines = File(dir, "app.log").takeIf { it.isFile }?.useLines { seq ->
+                seq.takeWhile { !shouldStop() }.filter { COMPOSITOR.containsMatchIn(it) }.take(400).toList()
+            }.orEmpty()
+            if (shouldStop()) return
             val games = File(dir, GAMES_DIR).listFiles()?.filter { it.isDirectory }?.sortedBy { it.name }.orEmpty()
             val guestLines = File(dir, "session.log").takeIf { it.isFile }?.useLines { seq ->
-                seq.filter { GUEST.containsMatchIn(it) }.take(200).toList()
+                seq.takeWhile { !shouldStop() }.filter { GUEST.containsMatchIn(it) }.take(200).toList()
             }.orEmpty()
-            val fallbackLines = File(dir, "vkbridge-fallback").takeIf { it.isFile }?.readLines()?.map { it.trim() }?.filter { it.isNotEmpty() }
-            val fellBack = fallbackLines?.firstOrNull()
-            val fallbackReason = fallbackLines?.getOrNull(1).orEmpty()
-            runCatching { SessionPrefs.setBridgeFellBack(appContext ?: return@runCatching, fellBack != null, fallbackReason) }
+            if (shouldStop()) return
+            val fallbackLines = bridgeFallbackLines(dir)
+            val fellBack = fallbackLines.firstOrNull()
+            val fallbackReason = fallbackLines.getOrNull(1).orEmpty()
             val limits = File(dir, "limits.txt").takeIf { it.isFile }?.readText()?.trim()
             val audio = File(dir, "audio.log").takeIf { it.isFile }?.readText().orEmpty()
+            if (shouldStop() || !report.isFile) return
             report.appendText(buildString {
                 limits?.let { appendLine("open files limit: $it") }
                 fellBack?.let {

@@ -518,7 +518,9 @@ class SessionService : Service() {
     private fun collectSessionArtifacts(dir: File, steamArch: String?) {
         SessionLogCapture.stopFor(dir)
         try {
-            GraphicsReport.finish(dir)
+            GraphicsReport.recordBridgeFallback(this, dir)
+            val cancelled = SessionArtifacts.cancellationCheck(dir)
+            if (!cancelled()) GraphicsReport.finish(dir, cancelled)
             SessionArtifacts.collect(this, dir, "session stopped", steamArch)
         } finally {
             SessionPaths.release(this, dir)
