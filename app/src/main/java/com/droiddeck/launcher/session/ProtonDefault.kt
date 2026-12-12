@@ -11,6 +11,7 @@ object ProtonDefault {
     private const val TAG = "ProtonDefault"
     private const val DIR = "root/.local/share/droiddeck-compat"
     private const val GAMES = "games.json"
+    private const val PICKS = "proton-game-picks"
 
     data class Tool(val name: String, val display: String, val dir: String, val valve: Boolean)
     data class Request(val seq: Long, val valve: Boolean, val dir: String)
@@ -196,16 +197,22 @@ object ProtonDefault {
     }
 
     /** Writes a follow-the-default request only when the game has none, so a pick saved meanwhile is kept. */
+    fun requestDefaultIfAbsent(context: Context, scope: String): Boolean = requestGameIfAbsent(context, scope, null)
+
     @Synchronized
-    fun requestDefaultIfAbsent(context: Context, scope: String): Boolean {
+    fun requestGameIfAbsent(context: Context, scope: String, proton: ComponentsManager.Proton?): Boolean {
         require(GameEnvironment.validScope(scope))
         val d = dir(context)
         val choices = parseGames(read(File(d, GAMES))).toMutableMap()
         if (scope in choices) return false
-        choices[scope] = null
+        choices[scope] = proton?.let { GameChoice(it.valve, it.dir.name) }
         writeGames(d, choices)
         return true
     }
+
+    private fun picks(context: Context) = context.getSharedPreferences(PICKS, Context.MODE_PRIVATE)
+
+    fun playerRequested(context: Context, scope: String): Boolean = picks(context).contains(scope)
 
     @Synchronized
     fun requestGame(context: Context, scope: String, proton: ComponentsManager.Proton?): Outcome {
@@ -214,6 +221,7 @@ object ProtonDefault {
         val choices = parseGames(read(File(d, GAMES))).toMutableMap()
         choices[scope] = proton?.let { GameChoice(it.valve, it.dir.name) }
         writeGames(d, choices)
+        picks(context).edit().putBoolean(scope, true).apply()
         val state = state(context)
         val tool = proton?.let { selected -> state.tools.firstOrNull { it.valve == selected.valve && it.dir == selected.dir.name } }
         return if (SessionState.running && state.live && (proton == null || tool != null && state.pending != tool.name)) {
