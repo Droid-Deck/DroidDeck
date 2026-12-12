@@ -331,8 +331,14 @@ static uint32_t take_features(VkPhysicalDeviceFeatures *features, uint32_t gaps)
     return requested;
 }
 
-static void report_limits(VkPhysicalDeviceLimits *limits, uint32_t gaps)
+#define ARM_VENDOR_ID 0x13b5u
+#define ARM_PIPELINE_LAYOUT_MAX_SETS 8u
+
+static void report_limits(VkPhysicalDeviceProperties *properties, uint32_t gaps)
 {
+    VkPhysicalDeviceLimits *limits = &properties->limits;
+    if (properties->vendorID == ARM_VENDOR_ID && limits->maxBoundDescriptorSets > ARM_PIPELINE_LAYOUT_MAX_SETS)
+        limits->maxBoundDescriptorSets = ARM_PIPELINE_LAYOUT_MAX_SETS;
     if (gaps & GAP_MULTI_VIEWPORT)
         limits->maxViewports = 16;
     if ((gaps & GAP_MULTI_DRAW) && limits->maxDrawIndirectCount < (1u << 30))
@@ -409,7 +415,7 @@ static VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceProperties(VkPhysicalDevice p
 {
     struct instance *inst = instance_from_handle(physical_device);
     inst->GetPhysicalDeviceProperties(physical_device, properties);
-    report_limits(&properties->limits, physical_device_gaps(inst, physical_device));
+    report_limits(properties, physical_device_gaps(inst, physical_device));
 }
 
 static void report_render_node(VkPhysicalDeviceProperties2 *properties)
@@ -433,7 +439,7 @@ static VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceProperties2(VkPhysicalDevice 
 {
     struct instance *inst = instance_from_handle(physical_device);
     inst->GetPhysicalDeviceProperties2(physical_device, properties);
-    report_limits(&properties->properties.limits, physical_device_gaps(inst, physical_device));
+    report_limits(&properties->properties, physical_device_gaps(inst, physical_device));
     report_render_node(properties);
     if (tracing())
         layer_log("trace: vkGetPhysicalDeviceProperties2: %s, Vulkan %u.%u.%u, type %d", properties->properties.deviceName,

@@ -248,6 +248,7 @@ static void VKAPI_CALL mock_properties(VkPhysicalDevice physical, VkPhysicalDevi
     bool arm = physical == (VkPhysicalDevice)&mock_arm || physical == (VkPhysicalDevice)&mock_zink_arm;
     properties->vendorID = arm ? 0x13b5 : 0;
     properties->limits.maxFragmentDualSrcAttachments = physical == (VkPhysicalDevice)&mock_capable;
+    properties->limits.maxBoundDescriptorSets = 15;
 }
 
 static void VKAPI_CALL mock_properties2(VkPhysicalDevice physical, VkPhysicalDeviceProperties2 *properties)
@@ -597,6 +598,29 @@ static void test_capable_device(void)
     destroy_device(device);
 }
 
+static void test_descriptor_set_limit(void)
+{
+    VkPhysicalDevice arm = (VkPhysicalDevice)&mock_arm;
+    VkPhysicalDeviceProperties properties;
+    ((PFN_vkGetPhysicalDeviceProperties)layer_gipa((VkInstance)&mock_instance, "vkGetPhysicalDeviceProperties"))(
+        arm, &properties);
+    assert(properties.limits.maxBoundDescriptorSets == 8);
+
+    VkPhysicalDeviceProperties2 properties2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+    ((PFN_vkGetPhysicalDeviceProperties2)layer_gipa((VkInstance)&mock_instance, "vkGetPhysicalDeviceProperties2"))(
+        arm, &properties2);
+    assert(properties2.properties.limits.maxBoundDescriptorSets == 8);
+
+    VkPhysicalDevice other = (VkPhysicalDevice)&mock_capable;
+    ((PFN_vkGetPhysicalDeviceProperties)layer_gipa((VkInstance)&mock_instance, "vkGetPhysicalDeviceProperties"))(
+        other, &properties);
+    assert(properties.limits.maxBoundDescriptorSets == 15);
+    properties2 = (VkPhysicalDeviceProperties2){.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+    ((PFN_vkGetPhysicalDeviceProperties2)layer_gipa((VkInstance)&mock_instance, "vkGetPhysicalDeviceProperties2"))(
+        other, &properties2);
+    assert(properties2.properties.limits.maxBoundDescriptorSets == 15);
+}
+
 static void create_depth_pipeline(VkDevice device, const VkPipelineDepthStencilStateCreateInfo *depth,
                                   const VkDynamicState *dynamic, uint32_t dynamic_count)
 {
@@ -744,6 +768,7 @@ int main(int argc, char **argv)
     test_geometry_shader_hidden_from_zink();
     test_lacking_device();
     test_capable_device();
+    test_descriptor_set_limit();
     test_depth_compare_op();
     test_render_node();
     test_promoted_command_aliases();
