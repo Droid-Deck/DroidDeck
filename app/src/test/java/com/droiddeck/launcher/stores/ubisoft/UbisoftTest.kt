@@ -101,6 +101,16 @@ class UbisoftTest {
         assertNull(UbisoftLaunch.applicationId(body, 1651))
     }
 
+    @Test fun onlyTheGamesOwnCdKeyCountsAsFound() {
+        val native = JSONObject().put("products", JSONArray()
+            .put(JSONObject().put("id", 82).put("type", 1).put("cdKey", "ADDON"))
+            .put(JSONObject().put("id", 46).put("type", 0).put("cdKey", "GAME")))
+        assertTrue(UbisoftLaunch.cdKeyKnown(native, 46))
+        assertTrue(!UbisoftLaunch.cdKeyKnown(native, 109))
+        assertTrue(!UbisoftLaunch.cdKeyKnown(JSONObject().put("products", JSONArray().put(JSONObject().put("id", 109).put("type", 0))), 109))
+        assertTrue(!UbisoftLaunch.cdKeyKnown(JSONObject(), 46))
+    }
+
     @Test fun theLauncherStartsTheServiceOnlyWithAFreshLaunchFile() {
         val text = StoreLaunch.launcherText(StoreGameSidecar(Store.UBISOFT, "space-sc", "Splinter Cell", "system/SplinterCell.exe"))
         val lines = text.trimEnd().split("\r\n")
