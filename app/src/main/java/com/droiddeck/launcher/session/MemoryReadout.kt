@@ -95,7 +95,7 @@ internal object MemoryReadout {
     }
 
     private fun mappedGpuKb(pids: Collection<Int>): Long? =
-        pids.sumOf { pid -> runCatching { File("/proc/$pid/maps").useLines(::gpuMappedKb) }.getOrDefault(0L) }
+        pids.sumOf { pid -> runCatching { File("/proc/$pid/maps").useLines { maps -> gpuMappedKb(maps) } }.getOrDefault(0L) }
             .takeIf { it > 0 }
 
     private fun parentOf(pid: Int): Int? {
