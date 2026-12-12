@@ -1,9 +1,13 @@
 import contextlib
+import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import runpy
+import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from unittest import mock
@@ -35,6 +39,96 @@ def write_tool(directory, executable=True):
 
 
 class ProtonRegistrationPendingTest(unittest.TestCase):
+    def make_archive(self, root):
+        name = "GE-Proton-test"
+        source = root / "export" / name
+        write_tool(source)
+        archive = root / "build.tar.gz"
+        with tarfile.open(archive, "w:gz") as tar:
+            tar.add(source, arcname=name)
+        repo = "example/proton"
+        receipt = {"schema": 1, "sourceId": hashlib.sha256(repo.encode()).hexdigest(),
+                   "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(), "repository": repo,
+                   "toolPrefix": "GE-Proton", "toolId": "ge", "baseId": "ge", "tag": "1.0"}
+        identity = "-".join((receipt["sourceId"], receipt["sha256"], hashlib.sha256(b"ge:GE-Proton").hexdigest()))
+        steam = root / "Steam"
+        target = steam / "compatibilitytools.d" / EXTRA["qualified_name"](name, identity)
+
+        def install(tag):
+            argv = ["droiddeck-proton-extra", str(steam), str(archive), "--identity", identity,
+                    "--prefix", receipt["toolPrefix"], "--receipt", json.dumps(dict(receipt, tag=tag))]
+            with mock.patch.object(sys, "argv", argv), mock.patch.dict(EXTRA["main"].__globals__, {"NEED_BYTES": 0}), \
+                    contextlib.redirect_stdout(io.StringIO()) as output:
+                EXTRA["main"]()
+            return output.getvalue()
+        return install, target, identity
+
+    def test_reinstall_preserves_committed_and_pending_legacy_placements(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            install, current, identity = self.make_archive(Path(temporary))
+            install("1.0")
+            marker = current / PENDING
+            self.assertTrue(marker.exists())
+            marker.unlink()
+            self.assertIn("adopted " + current.name, install("2.0"))
+            self.assertFalse(marker.exists())
+            self.assertIn(current.name, EXTRA["installed"](str(current.parent)))
+
+            old_identity = identity.rsplit("-", 1)[0]
+            legacy = current.with_name(EXTRA["qualified_name"]("GE-Proton-test", old_identity))
+            current.rename(legacy)
+            config = legacy / "compatibilitytool.vdf"
+            config.write_text(config.read_text().replace(identity, old_identity))
+            self.assertIn("adopted " + legacy.name, install("2.0"))
+            self.assertFalse((legacy / PENDING).exists())
+            (legacy / PENDING).touch()
+            self.assertIn("adopted " + legacy.name, install("2.0"))
+            self.assertTrue((legacy / PENDING).is_file())
+            self.assertFalse(current.exists())
+            (legacy / "bin/my proton").unlink()
+            self.assertIn("installed " + legacy.name, install("2.0"))
+            self.assertTrue(os.access(legacy / "bin/my proton", os.X_OK))
+            self.assertIn("--dd-" + old_identity + '"', config.read_text())
+            self.assertFalse(current.exists())
+
+    def test_reinstall_repairs_wrapped_tool_with_missing_original_executable(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            install, current, _ = self.make_archive(Path(temporary))
+            install("1.0")
+            (current / PENDING).unlink()
+            manifest = current / "toolmanifest.vdf"
+            manifest.rename(current / "toolmanifest.vdf.droiddeck-orig")
+            manifest.write_text('"manifest" { "commandline" "/droiddeck-proton-wrap %verb%" }')
+            wrapper = current / "droiddeck-proton-wrap"
+            wrapper.write_text("#!/bin/sh\n")
+            wrapper.chmod(0o755)
+            (current / "bin/my proton").unlink()
+
+            self.assertIn("installed " + current.name, install("2.0"))
+            self.assertTrue(os.access(current / "bin/my proton", os.X_OK))
+            self.assertFalse(wrapper.exists())
+            self.assertTrue((current / PENDING).is_file())
+            self.assertEqual("2.0", json.loads((current / ".droiddeck-source.json").read_text())["tag"])
+
+    def test_failed_repair_restores_previous_tree(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            tree, final = root / "new", root / "final"
+            tree.mkdir()
+            final.mkdir()
+            (final / "old").touch()
+            rename = os.rename
+
+            def fail_publishing(source, target):
+                if Path(source) == tree:
+                    raise OSError("publication failed")
+                rename(source, target)
+
+            with mock.patch.object(os, "rename", fail_publishing), self.assertRaisesRegex(OSError, "publication failed"):
+                EXTRA["replace_incomplete"](tree, final, root)
+            self.assertTrue((final / "old").exists())
+            self.assertTrue(tree.exists())
+
     def test_manifest_parser_is_bounded_and_honors_the_manifest_commandline(self):
         with tempfile.TemporaryDirectory() as temporary:
             tool = Path(temporary) / "tool"
@@ -67,6 +161,12 @@ class ProtonRegistrationPendingTest(unittest.TestCase):
             adopted = COMPAT["adopt_extras"](str(tools), tool.name)
             self.assertEqual({"Pending Proton": tool.name}, adopted)
             self.assertTrue((tool / PENDING).is_file())
+            def catalog_extras(extras=None):
+                return [row["dir"] for row in COMPAT["tool_catalog"](str(tools.parent), extras) if not row["valve"]]
+            self.assertEqual([], catalog_extras())
+            self.assertEqual([tool.name], catalog_extras(adopted))
+            (tool / PENDING).unlink()
+            self.assertEqual([tool.name], catalog_extras())
 
     def test_direct_launcher_does_not_enumerate_pending_placement(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -89,6 +189,20 @@ class ProtonRegistrationPendingTest(unittest.TestCase):
                 available = RUN["tools"](str(steam))
             self.assertEqual({"Pending Proton": (str(good), "bin/my proton")}, available)
 
+    def test_first_run_preserves_a_config_created_by_steam_during_publication(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            config = Path(temporary) / "Steam/config/config.vdf"
+            existing = '"InstallConfigStore" { "Software" { "Valve" { "Steam" { "UserSetting" "saved" } } } }'
+            run_command = subprocess.run
+
+            def steam_starts(argv, **kwargs):
+                config.write_text(existing)
+                return run_command(argv, **kwargs)
+
+            with mock.patch.object(subprocess, "run", side_effect=steam_starts):
+                self.assertTrue(COMPAT["initialize_config"](str(config)))
+            self.assertEqual(existing, config.read_text())
+
     def test_exact_registration_confirms_only_after_catalog_publication(self):
         with tempfile.TemporaryDirectory() as temporary:
             steam = Path(temporary) / "Steam"
@@ -101,24 +215,23 @@ class ProtonRegistrationPendingTest(unittest.TestCase):
                 "build_fex_tool": lambda *args: None,
                 "find_source": lambda *args: None,
                 "live_helper_running": lambda *args: False,
+                "register_default": lambda *args, **kwargs: "Pending Proton",
+                "installed_apps": lambda *args: set(),
+                "valve_picks": lambda *args: set(),
             }
             argv = ["steam-compatibility", str(steam), "--require-extra", tool.name]
             with mock.patch.dict(globals_, replacements), mock.patch.object(sys, "argv", argv), \
                     contextlib.redirect_stdout(io.StringIO()) as output, contextlib.redirect_stderr(io.StringIO()):
-                self.assertEqual(1, COMPAT["main"]())
-            self.assertNotIn("registration confirmed", output.getvalue())
+                self.assertIsNone(COMPAT["main"]())
+            self.assertIn("registration confirmed for Pending Build", output.getvalue())
+            self.assertTrue((steam / "config/config.vdf").is_file())
+            self.assertTrue((tool / PENDING).is_file())
 
             config = steam / "config/config.vdf"
-            config.parent.mkdir()
             config.write_text(
                 '"InstallConfigStore" { "Software" { "Valve" { "Steam" '
                 '{ "CompatToolMapping" {} } } } }\n'
             )
-            replacements.update({
-                "register_default": lambda *args, **kwargs: "Pending Proton",
-                "installed_apps": lambda *args: set(),
-                "valve_picks": lambda *args: set(),
-            })
             with mock.patch.dict(globals_, replacements), mock.patch.object(sys, "argv", argv), \
                     contextlib.redirect_stdout(io.StringIO()) as output:
                 self.assertIsNone(COMPAT["main"]())

@@ -172,21 +172,39 @@ def regular_path(root, path):
     return real_path
 
 
-def manifest_entry_point(path):
+def compat():
     global _compat
     if _compat is None:
         _compat = runpy.run_path(os.path.join(BIN_DIR, "steam-compatibility"))
-    return _compat["manifest_entry_point"](path)
+    return _compat
 
 
-def validate_runnable_tool(tree):
-    manifest = regular_path(tree, os.path.join(tree, "toolmanifest.vdf"))
-    entry = manifest_entry_point(manifest)
+def manifest_entry_point(path):
+    return compat()["manifest_entry_point"](path)
+
+
+def runnable_manifest_entry(tree, manifest):
+    entry = manifest_entry_point(regular_path(tree, manifest))
     if not entry:
         raise SystemExit("droiddeck-proton-extra: tool manifest has no runnable command")
     executable = regular_path(tree, os.path.join(tree, entry))
     if not os.access(executable, os.X_OK):
         raise SystemExit("droiddeck-proton-extra: tool entry point is not executable")
+    return entry
+
+
+def validate_runnable_tool(tree):
+    manifest = os.path.join(tree, "toolmanifest.vdf")
+    entry = runnable_manifest_entry(tree, manifest)
+    rules = compat()
+    wrappers = (rules["EXTRA_WRAPPER"], rules["LEGACY_EXTRA_WRAPPER"])
+    for suffix in (rules["ORIGINAL_SUFFIX"], rules["LEGACY_ORIGINAL_SUFFIX"]):
+        if os.path.lexists(manifest + suffix):
+            if runnable_manifest_entry(tree, manifest + suffix) in wrappers:
+                raise SystemExit("droiddeck-proton-extra: original tool manifest points to a wrapper")
+            return
+    if entry in wrappers:
+        raise SystemExit("droiddeck-proton-extra: wrapped tool has no original manifest")
 
 
 def compatibility_identity(path):
@@ -217,11 +235,14 @@ def namespace_tool(tree, identity, staging_root=None):
     os.replace(staged, path)
 
 
+class IncompletePlacement(SystemExit):
+    """The receipt and identity match, but the tool cannot run."""
+
+
 def validate_adopted_tool(final, identity, required_prefix, expected_receipt=None):
     if os.path.islink(final) or not os.path.isdir(final):
         raise SystemExit("droiddeck-proton-extra: existing source-qualified tool is unsafe or incomplete")
     receipt_path = regular_path(final, os.path.join(final, ".droiddeck-source.json"))
-    regular_path(final, os.path.join(final, "toolmanifest.vdf"))
     config_path = regular_path(final, os.path.join(final, "compatibilitytool.vdf"))
     try:
         with open(receipt_path, "r", encoding="utf-8") as source:
@@ -238,7 +259,24 @@ def validate_adopted_tool(final, identity, required_prefix, expected_receipt=Non
     _, _, installed_identity = compatibility_identity(config_path)
     if not installed_identity.endswith("--dd-" + identity):
         raise SystemExit("droiddeck-proton-extra: existing tool identity does not match this archive")
-    validate_runnable_tool(final)
+    marker = os.path.join(final, REGISTRATION_PENDING)
+    if os.path.lexists(marker):
+        regular_path(final, marker)
+    try:
+        validate_runnable_tool(final)
+    except SystemExit as error:
+        raise IncompletePlacement(str(error)) from error
+
+
+def replace_incomplete(tree, final, staging):
+    previous = tempfile.mkdtemp(prefix=".repair-", dir=staging)
+    os.replace(final, previous)
+    try:
+        os.rename(tree, final)
+    except OSError:
+        os.rename(previous, final)
+        raise
+    shutil.rmtree(previous)
 
 
 def qualified_name(name, identity):
@@ -364,10 +402,17 @@ def main():
     name = qualified_name(original_name, identity) if identity else original_name
     final = os.path.join(tools, name)
     adopted = False
+    repair = False
     if os.path.lexists(final):
         if identity:
-            validate_adopted_tool(final, identity, required_prefix, receipt)
-            adopted = True
+            try:
+                validate_adopted_tool(final, identity, required_prefix, receipt)
+            except IncompletePlacement:
+                if receipt is None:
+                    raise
+                repair = True
+            else:
+                adopted = True
         else:
             shutil.rmtree(final, ignore_errors=True)
     elif receipt is not None:
@@ -377,10 +422,14 @@ def main():
         if os.path.lexists(previous):
             try:
                 validate_adopted_tool(previous, old_identity, required_prefix, receipt)
+            except IncompletePlacement:
+                name, final, identity = old_name, previous, old_identity
+                repair = True
             except SystemExit:
                 pass
             else:
                 name = old_name
+                final = previous
                 adopted = True
     if adopted:
         shutil.rmtree(tree)
@@ -393,15 +442,10 @@ def main():
             with open(marker, "xb") as pending:
                 pending.flush()
                 os.fsync(pending.fileno())
-        os.rename(tree, final)
-    if adopted and receipt is not None:
-        marker = os.path.join(final, REGISTRATION_PENDING)
-        if os.path.islink(marker):
-            raise SystemExit("droiddeck-proton-extra: registration marker is unsafe")
-        if not os.path.isfile(marker):
-            with open(marker, "xb") as pending:
-                pending.flush()
-                os.fsync(pending.fileno())
+        if repair:
+            replace_incomplete(tree, final, staging)
+        else:
+            os.rename(tree, final)
     if local:
         shutil.rmtree(os.path.join(staging, "unpacked"), ignore_errors=True)
     else:

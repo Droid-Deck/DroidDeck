@@ -385,6 +385,11 @@ class ExperimentalProtonsTest {
                     override fun usingProxy() = false
                     override fun getResponseCode() = 200
                     override fun getInputStream(): ByteArrayInputStream {
+                        if (url.path.startsWith("/repos/")) {
+                            return ByteArrayInputStream(JSONObject()
+                                .put("id", 42).put("full_name", "droid-deck/droiddeck-proton")
+                                .toString().toByteArray())
+                        }
                         if (request == 1) {
                             request = 2
                             return ByteArrayInputStream("[]".toByteArray())
@@ -469,6 +474,30 @@ class ExperimentalProtonsTest {
         assertFalse(ExperimentalProtons.placeTree(build(File(tools, "staged"), "new"), tools, "Experimental-A") { false })
         assertEquals("old", File(tools, "Experimental-A/marker").readText())
         assertTrue(tools.walkTopDown().none { it.isFile && it.readText() == "new" })
+    }
+
+    @Test
+    fun hiddenRemoteSourceCannotPublishAnExtractedTree() {
+        val visible = ProtonExtras.saveSources(activity, ProtonExtras.sources(activity).map {
+            if (it.id == ProtonExtras.ownSourceId) it.copy(hidden = false) else it
+        })
+        val source = visible.single { it.id == ProtonExtras.ownSourceId }
+        val tools = temp.newFolder("guarded-tools")
+        val old = build(File(tools, "Experimental-A"), "old")
+        val staged = build(File(tools, "staged"), "new")
+        try {
+            ProtonExtras.saveSources(activity, visible.map {
+                if (it.id == ProtonExtras.ownSourceId) it.copy(hidden = true) else it
+            })
+            assertNull(ExperimentalProtons.placeTreeIfSourceCurrent(
+                activity, source, staged, tools, "Experimental-A",
+            ) { true })
+            assertEquals("old", File(old, "marker").readText())
+            assertFalse(staged.exists())
+            assertTrue(tools.walkTopDown().none { it.isFile && it.readText() == "new" })
+        } finally {
+            ProtonExtras.saveSources(activity, visible)
+        }
     }
 
     @Test

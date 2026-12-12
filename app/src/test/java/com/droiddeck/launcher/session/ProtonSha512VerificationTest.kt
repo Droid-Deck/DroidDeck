@@ -72,7 +72,7 @@ class ProtonSha512VerificationTest {
         val content = "verified archive".toByteArray()
         val archive = Files.createTempFile("proton", ".tar").toFile().apply { writeBytes(content) }
         val asset = asset(content)
-        val wrong = "${"a".repeat(128)}  other.tar.xz\n".toByteArray()
+        val wrong = "${Hashes.sha512(archive)}  other.tar.xz\n".toByteArray()
         GitHubArtifacts.openConnection = { url -> Response(url, wrong) }
 
         val (verified, problem) = ProtonExtras.verifyArchive(app, tool,

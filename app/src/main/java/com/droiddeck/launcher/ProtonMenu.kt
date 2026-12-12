@@ -276,15 +276,15 @@ internal class ProtonMenu(
             return
         }
         val attempts = activity.getSharedPreferences("proton-auto-updates", android.content.Context.MODE_PRIVATE)
-        val (tool, update, initialOwn) = ProtonExtras.availableTools(activity).firstNotNullOfOrNull { tool ->
+        val (tool, update) = ProtonExtras.availableTools(activity).firstNotNullOfOrNull { tool ->
             val existingUpdate = ProtonExtras.update(activity, tool)
             val update = existingUpdate ?: ProtonExtras.missing(activity, tool) ?: return@firstNotNullOfOrNull null
             val previous = attempts.getLong("${tool.id}.at", 0L)
             if (attempts.getString("${tool.id}.tag", null) == update && now - previous in 0 until 15L * 60 * 1000) return@firstNotNullOfOrNull null
-            Triple(tool, update, existingUpdate == null && tool.id == ProtonExtras.OWN)
+            val firstOwnInstall = existingUpdate == null && tool.id == ProtonExtras.OWN
+            val heldBack = if (firstOwnInstall) AutoComponents.firstRunHeldBack(activity) else AutoComponents.unfavourable(activity)
+            if (heldBack) null else tool to update
         } ?: return
-        val heldBack = if (initialOwn) AutoComponents.firstRunHeldBack(activity) else AutoComponents.unfavourable(activity)
-        if (heldBack) return
         attempts.edit().putString("${tool.id}.tag", update).putLong("${tool.id}.at", now).apply()
         installProton(tool.id, automatic = true)
     }

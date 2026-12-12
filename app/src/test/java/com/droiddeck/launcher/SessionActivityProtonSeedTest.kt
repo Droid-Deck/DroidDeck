@@ -58,7 +58,9 @@ class SessionActivityProtonSeedTest {
         val file = "session/ProtonExtras.kt"
         val install = body(file, "private fun installNow(")
         assertTrue(install.contains("findLatestAsset(context, tool, cancelled)"))
-        assertTrue(install.contains("Downloader.downloadDirect(asset.sha512, cancelled)"))
+        val verification = body(file, "internal fun verifyArchive(")
+        assertTrue(verification.contains("GitHubArtifacts.readBuiltInChecksum("))
+        assertTrue(verification.contains("asset.tag, checksum, cancelled"))
         val discovery = body(file, "private fun findLatestAsset(")
         assertTrue(discovery.contains("GitHubArtifacts.refreshReleases(") && discovery.contains("cancelled = cancelled"))
     }
@@ -66,19 +68,28 @@ class SessionActivityProtonSeedTest {
     @Test fun optionalSyncPacksDoNotBlockTheStartupInstall() {
         val file = "session/ProtonExtras.kt"
         val entry = body(file, "fun install(context:")
-        val install = body(file, "private fun installNow(")
+        val placement = body(file, "private fun finishPlacement(")
         assertTrue(entry.contains("installNow(context, tool, cancelled, startingSession, onProgress)"))
-        val guard = install.indexOf("if (!startingSession && EsyncPacks.enabled(context))")
-        assertTrue(guard >= 0 && guard < install.indexOf("EsyncPacks.fetchWanted("))
+        val guard = placement.indexOf("if (!startingSession && EsyncPacks.enabled(context))")
+        assertTrue(guard >= 0 && guard < placement.indexOf("EsyncPacks.fetchWanted("))
         val service = File("src/main/java/com/droiddeck/launcher/session/SessionService.kt").readText()
         assertTrue(service.contains("EsyncPacks.fetchInBackground(this, root)"))
     }
 
     @Test fun stoppingDuringVerificationDoesNotExtractTheArchive() {
         val install = body("session/ProtonExtras.kt", "private fun installNow(")
-        val verification = install.indexOf("if (!verified)")
+        val verification = install.indexOf("if (verified == null)")
         val cancel = install.indexOf("if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)", verification)
         val extraction = install.indexOf("process.start()")
         assertTrue(verification >= 0 && cancel > verification && extraction > cancel)
+    }
+
+    @Test fun aCancelledPendingRegistrationStaysRetryable() {
+        val placement = body("session/ProtonExtras.kt", "private fun finishPlacement(")
+        assertTrue(placement.contains("cancelled: BooleanSupplier? = null"))
+        val waited = placement.indexOf("val status = register.waitFor()")
+        assertTrue(waited >= 0)
+        assertTrue(placement.contains("reconcilePendingRegistration(context)"))
+        assertTrue(placement.indexOf("if (cancelled?.asBoolean == true)", waited) > waited)
     }
 }

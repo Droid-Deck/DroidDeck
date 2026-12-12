@@ -107,9 +107,16 @@ object ProtonExtras {
     }
 
     internal fun ownSourceCurrent(
-        context: Context, source: RepositorySources.Source, generation: Long,
+        context: Context, source: RepositorySources.Source,
     ): Boolean = !source.hidden && source.id == ownSourceId &&
-        RepositorySources.isListedCurrent(context, SOURCE_SCOPE, sourceBuiltIns(), source, generation)
+        RepositorySources.isVisibleCurrent(context, SOURCE_SCOPE, sourceBuiltIns(), source)
+
+    internal fun <T> whileOwnSourceCurrent(
+        context: Context, source: RepositorySources.Source, action: () -> T,
+    ): T {
+        require(source.id == ownSourceId)
+        return RepositorySources.whileVisibleCurrent(context, SOURCE_SCOPE, sourceBuiltIns(), source, action)
+    }
 
     @JvmStatic fun availableTools(context: Context): List<Tool> {
         val visible = RepositorySources.visible(context, SOURCE_SCOPE, sourceBuiltIns()).associateBy { it.id }
@@ -198,10 +205,7 @@ object ProtonExtras {
     internal fun x86_64Build(dir: File): Boolean =
         File(dir, "files/lib/wine/x86_64-unix").isDirectory && !File(dir, "files/bin-arm64").isDirectory
 
-    private fun registrationPending(dir: File): Boolean {
-        val marker = File(dir, REGISTRATION_PENDING)
-        return marker.isFile || Files.isSymbolicLink(marker.toPath())
-    }
+    internal fun registrationPending(dir: File): Boolean = present(File(dir, REGISTRATION_PENDING))
 
     private fun entryPoint(manifest: File): String? = runCatching {
         val limit = 256 * 1024
@@ -569,7 +573,7 @@ object ProtonExtras {
                 if (runCatching { keepUserSettings(context, old, newest) }.onFailure { Log.w(TAG, "user settings of $old", it) }.isFailure) continue
                 if (runCatching { ProtonDefault.moveGames(context, setOf(old), newest) }.onFailure { Log.w(TAG, "per-game picks of $old", it) }.isFailure) continue
                 // DroidDeck-Bionic and the x86-64 build: the guest finds no default for a deleted build and falls back to DroidDeck-Proton
-                if ((tool.id == BIONIC || tool.id == ANTICHEAT) && runCatching { ProtonDefault.moveDefault(context, setOf(old), newest) }.onFailure { Log.w(TAG, "default pick of $old", it) }.isFailure) continue
+                if ((tool.baseId == BIONIC || tool.baseId == ANTICHEAT) && runCatching { ProtonDefault.moveDefault(context, setOf(old), newest) }.onFailure { Log.w(TAG, "default pick of $old", it) }.isFailure) continue
                 if (!deleteTool(context, old)) Log.w(TAG, "could not remove $old")
             }
         } finally {
@@ -769,7 +773,7 @@ object ProtonExtras {
             onProgress(context.getString(R.string.pextra_installing, pending.selected.name), -1)
             return finishPlacement(
                 context, tool, pending.selected, pending.directory, pending.asset.tag, startingSession, onProgress,
-                pending.sourceGeneration, pending.source,
+                pending.sourceGeneration, pending.source, cancelled = cancelled,
             )
         }
         if (!offered(context, tool)) return context.getString(R.string.pextra_no_release, tool.name, tool.arch)
@@ -788,7 +792,7 @@ object ProtonExtras {
         }
 
         val checked = checkedArchive == fingerprint(archive) && !checkedDigest.isNullOrEmpty() &&
-            (listedAsset.sha256 == null || checkedDigest.equals(listedAsset.sha256, ignoreCase = true))
+            listedAsset.sha256 != null && checkedDigest.equals(listedAsset.sha256, ignoreCase = true)
         if (!checked) fetchArchive(context, tool, listedAsset, archive, onProgress, cancelled)?.let { return it }
         if (archive.length() != listedAsset.size) {
             if (archive.length() > listedAsset.size) {
@@ -862,6 +866,7 @@ object ProtonExtras {
                 archive.delete()
                 finishPlacement(
                     context, tool, selected, directory, asset.tag, startingSession, onProgress, sourceGeneration,
+                    allowCommittedAdoption = !freshPlacement, cancelled = cancelled,
                 )
             }
         } catch (e: Exception) {
@@ -893,12 +898,16 @@ object ProtonExtras {
         onProgress: (String, Int) -> Unit,
         expectedSourceGeneration: Long? = null,
         expectedSource: RepositorySources.Source? = null,
+        allowCommittedAdoption: Boolean = false,
+        cancelled: BooleanSupplier? = null,
     ): String? {
         val placed = File(toolsDir(context), directory)
-        if (!registrationPending(placed)) return context.getString(R.string.pextra_could_not_install, selected.name)
+        val pending = registrationPending(placed)
+        if (!pending && !allowCommittedAdoption) return context.getString(R.string.pextra_could_not_install, selected.name)
         if (!placementSourceCurrent(context, selected, expectedSourceGeneration, expectedSource)) {
             return "Proton source changed while installing"
         }
+        if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
         val register = guestProcess(context, listOf(
             "/usr/local/bin/steam-compatibility", "/root/.local/share/Steam", "--require-extra", directory,
         )).start()
@@ -908,6 +917,12 @@ object ProtonExtras {
             if (line == "steam-compatibility: registration confirmed for $directory") confirmed = true
         } }
         val status = register.waitFor()
+        // Registration may finish while a startup stop request is in flight.  Do not
+        // publish the tool from this attempt; leave its pending marker for a retry.
+        if (cancelled?.asBoolean == true) {
+            reconcilePendingRegistration(context)
+            return context.getString(R.string.pextra_interrupted)
+        }
         if (status != 0) {
             reconcilePendingRegistration(context)
             return context.getString(R.string.pextra_install_failed, selected.name, status)
@@ -916,16 +931,20 @@ object ProtonExtras {
             reconcilePendingRegistration(context)
             return context.getString(R.string.pextra_could_not_install, selected.name)
         }
-        val marker = File(placed, REGISTRATION_PENDING)
         val completed = runCatching {
+            fun complete(): Boolean {
+                val marker = File(placed, REGISTRATION_PENDING)
+                return if (pending) marker.isFile && !Files.isSymbolicLink(marker.toPath()) && marker.delete()
+                    else placed.isDirectory && !registrationPending(placed)
+            }
             when {
                 expectedSource != null && expectedSourceGeneration != null -> RepositorySources.whileListedCurrent(
                     context, SOURCE_SCOPE, sourceBuiltIns(), expectedSource, expectedSourceGeneration,
-                ) { marker.delete() }
+                ) { complete() }
                 expectedSourceGeneration != null -> RepositorySources.whileCurrent(
                     context, SOURCE_SCOPE, sourceBuiltIns(), selected.sourceId, expectedSourceGeneration,
-                ) { marker.delete() }
-                else -> marker.delete()
+                ) { complete() }
+                else -> complete()
             }
         }.getOrDefault(false)
         if (!completed) {
@@ -1035,13 +1054,13 @@ object ProtonExtras {
         return runCatching {
             val command = entryPoint(regular("toolmanifest.vdf")) ?: return@runCatching false
             require(runnable(installed, command))
-            for (backup in listOf("toolmanifest.vdf.droiddeck-orig", "toolmanifest.vdf.bannerlator-orig")) {
-                val original = File(installed, backup)
-                if (!present(original)) continue
+            val wrappers = setOf("droiddeck-proton-wrap", "bannerlator-proton-wrap")
+            val backup = listOf("toolmanifest.vdf.droiddeck-orig", "toolmanifest.vdf.bannerlator-orig")
+                .firstOrNull { present(File(installed, it)) }
+            if (backup != null) {
                 val originalCommand = entryPoint(regular(backup)) ?: return@runCatching false
-                require(runnable(installed, originalCommand))
-                break
-            }
+                require(originalCommand !in wrappers && runnable(installed, originalCommand))
+            } else require(command !in wrappers)
             val config = FileUtils.readString(regular("compatibilitytool.vdf")) ?: return@runCatching false
             val selected = selectedTool(tool, asset)
             val identity = placementIdentity(selected, asset).takeIf { directory.endsWith("--dd-$it") }

@@ -606,6 +606,16 @@ class ProtonExtrasTest {
 
         assertTrue(ProtonExtras.adoptedPlacementMatches(context, directory, tool, asset))
 
+        val manifest = File(installed, "toolmanifest.vdf")
+        val originalManifest = manifest.readText()
+        val wrapper = File(installed, "droiddeck-proton-wrap").apply { writeText("#!/bin/sh\n"); setExecutable(true) }
+        manifest.writeText("\"manifest\" { \"commandline\" \"/${wrapper.name} %verb%\" }")
+        assertFalse(ProtonExtras.adoptedPlacementMatches(context, directory, tool, asset))
+        val backup = File(installed, "toolmanifest.vdf.droiddeck-orig").apply { writeText(manifest.readText()) }
+        assertFalse(ProtonExtras.adoptedPlacementMatches(context, directory, tool, asset))
+        backup.writeText(originalManifest)
+        assertTrue(ProtonExtras.adoptedPlacementMatches(context, directory, tool, asset))
+
         receipt.writeText(JSONObject(receipt.readText()).put("toolId", "other").toString())
         assertFalse(ProtonExtras.adoptedPlacementMatches(context, directory, tool, asset))
         assertTrue(installed.isDirectory)
@@ -648,6 +658,33 @@ class ProtonExtrasTest {
         val sibling = ProtonExtras.Tool("known-one", "Known", "Foo-Proton", "owner/proton", Regex("a^"), "source-1", "ge")
         assertEquals(listOf(installed.name), ProtonExtras.installedIn(directory, owner))
         assertTrue(ProtonExtras.installedIn(directory, sibling).isEmpty())
+    }
+
+    @Test fun tidyMovesTheSavedDefaultForForkAntiCheatAndBionicBuilds() {
+        val context = RuntimeEnvironment.getApplication()
+        val root = LinuxRuntime.rootDir(context)
+        val dirs = File(root, "root/.local/share/Steam/compatibilitytools.d")
+        val request = File(root, "root/.local/share/droiddeck-compat/request.json")
+        request.parentFile!!.mkdirs()
+        File(root, "root/.local/share/droiddeck-components").mkdirs()
+        val source = RepositorySources.source("example/proton")
+        for (family in listOf(ProtonExtras.ANTICHEAT, ProtonExtras.BIONIC)) {
+            fun build(version: Int): File {
+                val name = "Fork-$family-v$version"
+                return installTool(dirs, name).also { path ->
+                    File(path, ".droiddeck-source.json").writeText(JSONObject()
+                        .put("sourceId", source.id).put("repository", source.repository)
+                        .put("toolId", "fork-$family").put("baseId", family)
+                        .put("toolPrefix", "Fork-$family").put("tag", "v$version").toString())
+                }
+            }
+            val old = build(1)
+            val newest = build(2)
+            request.writeText(JSONObject().put("seq", 1).put("valve", false).put("dir", old.name).toString())
+            ProtonExtras.tidy(context)
+            assertEquals(newest.name, JSONObject(request.readText()).getString("dir"))
+            assertFalse(old.exists())
+        }
     }
 
     @Test

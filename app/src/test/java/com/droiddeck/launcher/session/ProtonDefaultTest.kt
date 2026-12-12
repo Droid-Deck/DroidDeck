@@ -24,6 +24,27 @@ class ProtonDefaultTest {
         ComponentsManager.Proton(dir, dir, File("/x/$dir"), "/x/$dir", "1", valve)
 
     @Test
+    fun defaultPickerOmitsPendingPlacementsEvenBeforeGuestCatalogExists() {
+        val context = RuntimeEnvironment.getApplication()
+        val root = LinuxRuntime.rootDir(context)
+        val directory = File(root, "root/.local/share/Steam/compatibilitytools.d/Test-Proton")
+        File(directory, "files/lib/wine").mkdirs()
+        File(directory, "proton").writeText("#!/bin/sh\n")
+        val proton = ComponentsManager.protons(context).single { it.dir == directory }
+        val marker = File(directory, ".droiddeck-registration-pending").apply { createNewFile() }
+        val request = File(root, "root/.local/share/droiddeck-compat/request.json")
+        request.parentFile?.deleteRecursively()
+
+        assertFalse(ComponentsManager.protons(context).contains(proton))
+        assertEquals(ProtonDefault.Outcome.NOT_RUNNABLE, ProtonDefault.request(context, proton))
+        assertFalse(request.exists())
+        assertTrue(marker.delete())
+        assertTrue(ComponentsManager.protons(context).contains(proton))
+        assertEquals(ProtonDefault.Outcome.NEXT_START, ProtonDefault.request(context, proton))
+        assertTrue(request.exists())
+    }
+
+    @Test
     fun theGuestAnswerNamesTheProtonGamesUse() {
         val parsed = ProtonDefault.parseState(state)
         assertEquals(true to "Proton 11.0 (ARM64)", ProtonDefault.chosen(parsed, null))

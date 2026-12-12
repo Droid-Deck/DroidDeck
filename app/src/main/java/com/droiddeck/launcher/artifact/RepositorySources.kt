@@ -125,6 +125,25 @@ object RepositorySources {
         action()
     }
 
+    internal fun isVisibleCurrent(
+        context: Context, key: String, builtIns: List<String>, source: Source,
+    ): Boolean = synchronized(lock) { visibleCurrent(read(context, key, builtIns), source) }
+
+    internal fun <T> whileVisibleCurrent(
+        context: Context, key: String, builtIns: List<String>, source: Source, action: () -> T,
+    ): T = synchronized(lock) {
+        if (!visibleCurrent(read(context, key, builtIns), source)) {
+            throw IOException("Repository source changed while checking")
+        }
+        action()
+    }
+
+    private fun visibleCurrent(policy: Policy, source: Source): Boolean =
+        !policy.damaged && source.id !in policy.invalidBranchSourceIds && policy.rows.any {
+            it.id == source.id && it.repository == source.repository && it.repositoryId == source.repositoryId &&
+                it.catalogBranch == source.catalogBranch && !it.hidden
+        }
+
     private fun listedCurrent(policy: Policy, source: Source, generation: Long): Boolean =
         !policy.damaged && policy.generation == generation && source.id !in policy.invalidBranchSourceIds &&
             policy.rows.any {

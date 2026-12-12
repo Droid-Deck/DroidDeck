@@ -116,6 +116,8 @@ object ComponentsManager {
     )
 
     private val lock = Any()
+    // Component state can consult repository policy; operations needing both locks take this one first.
+    internal fun <T> withLock(action: () -> T): T = synchronized(lock) { action() }
     private const val MAX_WCP_BYTES = 2L * 1024 * 1024 * 1024
     private const val MAX_WCP_ENTRIES = 8192
     private const val MAX_WCP_FILE_BYTES = 512L * 1024 * 1024
@@ -416,7 +418,7 @@ object ComponentsManager {
         for ((base, valve) in bases) {
             val entries = base.listFiles()?.sortedBy { it.name } ?: continue
             for (dir in entries) {
-                if (!isProtonTree(dir)) continue
+                if (!isProtonTree(dir) || ProtonExtras.registrationPending(dir)) continue
                 val real = runCatching { dir.canonicalPath }.getOrDefault(dir.path)
                 if (found.containsKey(real)) continue
                 val guest = if (dir.absolutePath.startsWith(rootPath)) dir.absolutePath.removePrefix(rootPath) else dir.absolutePath

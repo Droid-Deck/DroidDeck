@@ -5,6 +5,7 @@ import os
 import re
 import runpy
 import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -1466,7 +1467,8 @@ def tool_catalog(steam_root, extras=None):
             entries = []
         for entry in entries:
             tool_dir = os.path.join(tools, entry)
-            if entry in dict(OWN_TOOLS) or not any(os.path.isfile(os.path.join(tool_dir, w)) for w in (EXTRA_WRAPPER, LEGACY_EXTRA_WRAPPER)):
+            if (entry in dict(OWN_TOOLS) or os.path.lexists(os.path.join(tool_dir, REGISTRATION_PENDING))
+                    or not any(os.path.isfile(os.path.join(tool_dir, w)) for w in (EXTRA_WRAPPER, LEGACY_EXTRA_WRAPPER))):
                 continue
             extras[first_key(os.path.join(tool_dir, "compatibilitytool.vdf"), ["compatibilitytools", "compat_tools"]) or entry] = entry
     for name, entry in sorted(extras.items()):
@@ -1816,6 +1818,29 @@ def config_can_publish_tools(config_path):
         return False
 
 
+def initialize_config(config_path):
+    """Create only the minimal Steam config needed for the first own-Proton seed."""
+    if os.path.lexists(config_path):
+        return config_can_publish_tools(config_path)
+    text = ('"InstallConfigStore"\n{\n\t"Software"\n\t{\n\t\t"Valve"\n\t\t{\n'
+            '\t\t\t"Steam"\n\t\t\t{\n\t\t\t\t"CompatToolMapping"\n\t\t\t\t{\n\t\t\t\t}\n'
+            '\t\t\t}\n\t\t}\n\t}\n}\n')
+    parent = os.path.dirname(config_path)
+    try:
+        os.makedirs(parent, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".droiddeck-config-", dir=parent) as work:
+            staged = os.path.join(work, "config.vdf")
+            with open(staged, "w", encoding="utf-8") as destination:
+                destination.write(text)
+                destination.flush()
+                os.fsync(destination.fileno())
+            # A concurrent Steam start can create the real config after our first check.
+            subprocess.run(["mv", "-nT", "--", staged, config_path], check=True)
+        return config_can_publish_tools(config_path)
+    except (OSError, subprocess.CalledProcessError):
+        return False
+
+
 def mapping_entry(app, tool):
     return ['"%s"' % app, "{", '"name"', '"%s"' % tool, '"config"', '""',
             '"priority"', '"75"' if app == "0" else '"250"', "}"]
@@ -2150,7 +2175,10 @@ def main():
     catalog = tool_catalog(steam_root, extras)
     config = os.path.join(steam_root, "config", "config.vdf")
     published = False
-    if live_helper_running():
+    live = live_helper_running()
+    if required_extra is not None and not live and not os.path.isfile(config):
+        initialize_config(config)
+    if live:
         with locked():
             state = read_json(state_path("state.json"))
             state["tools"] = catalog

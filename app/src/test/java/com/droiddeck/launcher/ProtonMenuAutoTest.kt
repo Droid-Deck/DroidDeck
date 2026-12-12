@@ -177,8 +177,13 @@ class ProtonMenuAutoTest {
         menu.experimentalRefresh = { null }
         menu.sourcesChanged()
         assertEquals(listOf(tag), menu.experimentalReleases.map { it.tag })
-        assertEquals(activity.getString(R.string.pextra_no_release, "DroidDeck-Proton", "ARM64"),
-            ExperimentalProtons.installRelease(activity, offer) { _, _ -> error("stale offer started a download") })
+        SessionState.running = true
+        try {
+            assertEquals(activity.getString(R.string.pextra_stop_session),
+                ExperimentalProtons.installRelease(activity, offer) { _, _ -> error("retained offer started a download") })
+        } finally {
+            SessionState.running = false
+        }
         waitUntil { !menu.checkingForUpdates }
         assertEquals(listOf(tag), menu.experimentalReleases.map { it.tag })
 
@@ -320,6 +325,20 @@ class ProtonMenuAutoTest {
         assertEquals(listOf("DroidDeck-Proton-11-12"), ProtonExtras.installedAll(activity, ProtonExtras.tools.first { it.id == "droiddeck" }))
         assertNull(menu.protonStage)
         assertEquals(-1, menu.protonPercent)
+    }
+
+    @Test fun aHeldGeUpdateLeavesTheInitialDroidDeckInstallEligible() {
+        install("GE-Proton11-11")
+        AutoComponents.firstRunHeldBack = { false }
+        AutoComponents.unfavourable = { true }
+        menu.installer = { tool, _ ->
+            attempts.add(tool.id)
+            install("${tool.prefix}-11-12")
+            null
+        }
+        menu.ensureAutoUpdates()
+        waitUntil { attempts.isNotEmpty() && menu.protonBusyId == null }
+        assertEquals(listOf(ProtonExtras.OWN), attempts)
     }
 
     @Test fun aHiddenUninstalledDroidDeckSourceDoesNotBlockOtherProtonUpdates() {

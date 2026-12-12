@@ -10,6 +10,7 @@ import com.droiddeck.launcher.artifact.RepositorySources
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermission
@@ -92,7 +93,7 @@ object ExperimentalProtons {
         val source = ProtonExtras.ownBoundSource(context, generation) ?: return@synchronized null
         val repositoryId = source.repositoryId ?: return@synchronized null
         val tool = ProtonExtras.availableTools(context).firstOrNull { it.id == ProtonExtras.OWN } ?: return@synchronized emptyList()
-        val current = { requested() && ProtonExtras.ownSourceCurrent(context, source, generation) }
+        val current = { requested() && ProtonExtras.ownSourceCurrent(context, source) }
         if (!current()) return@synchronized null
         val fetched = ProtonExtras.releasesForRemoval(tool, repositoryId) ?: return@synchronized null
         if (!current()) return@synchronized null
@@ -174,7 +175,7 @@ object ExperimentalProtons {
     fun installRelease(context: Context, release: Release, onProgress: (String, Int) -> Unit): String? {
         val generation = release.sourceGeneration ?: ProtonExtras.sourceGeneration(context)
         val cancelled = Downloader.Cancellation {
-            release.source?.let { !ProtonExtras.ownSourceCurrent(context, it, generation) }
+            release.source?.let { !ProtonExtras.ownSourceCurrent(context, it) }
                 ?: !ProtonExtras.ownSourceCurrent(context, generation)
         }
         if (cancelled.asBoolean) return context.getString(R.string.pextra_no_release, "DroidDeck-Proton", "ARM64")
@@ -218,7 +219,7 @@ object ExperimentalProtons {
         }
         return try {
             if (cancelled.asBoolean) context.getString(R.string.pextra_interrupted)
-            else install(context, archive, release.tag, release.tag, release.tag, onProgress, true, cancelled)
+            else install(context, archive, release.tag, release.tag, release.tag, onProgress, true, cancelled, release.source)
         }
         finally { archive.delete() }
     }
@@ -235,7 +236,8 @@ object ExperimentalProtons {
     }
 
     private fun install(context: Context, archive: File, label: String, source: String, releaseTag: String?, onProgress: (String, Int) -> Unit, downloaded: Boolean,
-                        cancelled: java.util.function.BooleanSupplier? = null): String? {
+                        cancelled: java.util.function.BooleanSupplier? = null,
+                        remoteSource: RepositorySources.Source? = null): String? {
         val tools = toolsDir(context).apply { mkdirs() }
         val staging = File(tools, STAGING)
         val forget = { name: String -> ComponentsManager.forgetProton(context, name) }
@@ -286,7 +288,9 @@ object ExperimentalProtons {
                 settings.copyTo(ownFile(tree, USER_SETTINGS))
             }
             if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
-            if (!placeTree(tree, tools, name, forget)) return context.getString(R.string.xproton_place_failed)
+            val placed = placeTreeIfSourceCurrent(context, remoteSource, tree, tools, name, forget)
+                ?: return context.getString(R.string.pextra_no_release, "DroidDeck-Proton", "ARM64")
+            if (!placed) return context.getString(R.string.xproton_place_failed)
 
             onProgress(context.getString(R.string.pextra_installing, name), -1)
             runGuest(context, listOf("steam-compatibility", "/root/.local/share/Steam"))
@@ -319,9 +323,33 @@ object ExperimentalProtons {
     }
 
     internal fun placeTree(tree: File, tools: File, name: String, forget: (String) -> Boolean): Boolean {
-        val incoming = File(File(tools, INCOMING).apply { mkdirs() }, name)
-        if (!deleteTree(incoming) || !tree.renameTo(incoming)) return false
+        if (!stageTree(tree, tools, name)) return false
         return finishPlacing(tools, name, forget)
+    }
+
+    private fun stageTree(tree: File, tools: File, name: String): Boolean {
+        val incoming = File(File(tools, INCOMING).apply { mkdirs() }, name)
+        return deleteTree(incoming) && tree.renameTo(incoming)
+    }
+
+    internal fun placeTreeIfSourceCurrent(
+        context: Context,
+        source: RepositorySources.Source?,
+        tree: File,
+        tools: File,
+        name: String,
+        forget: (String) -> Boolean,
+    ): Boolean? {
+        if (source == null) return placeTree(tree, tools, name, forget)
+        if (!stageTree(tree, tools, name)) return false
+        return try {
+            ComponentsManager.withLock {
+                ProtonExtras.whileOwnSourceCurrent(context, source) { finishPlacing(tools, name, forget) }
+            }
+        } catch (_: IOException) {
+            deleteTree(File(File(tools, INCOMING), name))
+            null
+        }
     }
 
     private fun finishPlacing(tools: File, name: String, forget: (String) -> Boolean): Boolean {
