@@ -54,6 +54,7 @@ object GitHubArtifacts {
     data class Release(
         val id: Long, val tag: String, val name: String, val body: String,
         val publishedAt: String, val prerelease: Boolean, val assets: List<Asset>,
+        val rejectedAssetNames: Set<String> = emptySet(),
     )
 
     data class ArtifactRef(
@@ -194,6 +195,11 @@ object GitHubArtifacts {
         return readReleaseAsset(source, tag, checksum, 256 * 1024, cancelled, allowMissingDigest = true)
     }
 
+    internal fun bindSource(
+        context: Context, key: String, builtIns: List<String>, source: RepositorySources.Source,
+        generation: Long, cancelled: BooleanSupplier? = null,
+    ): RepositorySources.Source = resolve(context, key, builtIns, source, generation, cancelled)
+
     @JvmStatic fun artifactRef(
         key: String, source: RepositorySources.Source, release: Release, asset: Asset,
     ): ArtifactRef {
@@ -255,12 +261,24 @@ object GitHubArtifacts {
         val assetsJson = json.getJSONArray("assets")
         require(assetsJson.length() <= 200) { "Release has too many assets" }
         val seen = HashSet<String>()
+        val rejected = HashSet<String>()
+        json.optJSONArray("droiddeck_rejected_assets")?.let { names ->
+            for (index in 0 until names.length()) {
+                val name = names.optString(index)
+                validateAssetName(name)
+                rejected.add(name)
+            }
+        }
         val assets = ArrayList<Asset>()
         for (index in 0 until assetsJson.length()) {
             val item = assetsJson.getJSONObject(index)
             val digest = if (item.isNull("digest")) "" else item.optString("digest").lowercase(Locale.ROOT)
             val hasDigest = Regex("sha256:[0-9a-f]{64}").matches(digest)
-            if (!hasDigest && (!includeUndigested || digest.isNotEmpty())) continue
+            if (!hasDigest && (!includeUndigested || digest.isNotEmpty())) {
+                val name = item.optString("name")
+                if (runCatching { validateAssetName(name) }.isSuccess) rejected.add(name)
+                continue
+            }
             val asset = Asset(item.getLong("id"), item.getString("name"), item.getString("browser_download_url"),
                 item.getLong("size"), if (hasDigest) digest.removePrefix("sha256:") else "", item.optString("updated_at"))
             validateAsset(source.repository, tag, asset, includeUndigested)
@@ -268,7 +286,7 @@ object GitHubArtifacts {
             assets.add(asset)
         }
         return Release(id, tag, json.optString("name", tag).take(1024), json.optString("body").take(128 * 1024),
-            json.optString("published_at"), json.optBoolean("prerelease", false), assets)
+            json.optString("published_at"), json.optBoolean("prerelease", false), assets, rejected)
     }
 
     private fun encodeRelease(release: Release): JSONObject {
@@ -279,7 +297,7 @@ object GitHubArtifacts {
             .put("updated_at", asset.updatedAt)) }
         return JSONObject().put("id", release.id).put("tag_name", release.tag).put("name", release.name)
             .put("body", release.body).put("published_at", release.publishedAt).put("prerelease", release.prerelease)
-            .put("assets", assets)
+            .put("assets", assets).put("droiddeck_rejected_assets", JSONArray(release.rejectedAssetNames.sorted()))
     }
 
     private fun validateAsset(repository: String, tag: String, asset: Asset, allowMissingDigest: Boolean = false) {

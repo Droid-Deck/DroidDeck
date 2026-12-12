@@ -31,7 +31,6 @@ object ProtonExtras {
     private const val RELEASE_PAGE_SIZE = 15
     private const val RELEASES = "https://api.github.com/repos/%s/releases?per_page=$RELEASE_PAGE_SIZE&page=%d"
     private const val RELEASE_PAGES = 5
-    private const val RELEASE_TAG = "https://api.github.com/repos/%s/releases/tags/%s"
     const val CHECK_EVERY_MS = 60L * 60 * 1000
     private const val SOURCE_CHECKS = "_sources"
     @Volatile
@@ -97,6 +96,20 @@ object ProtonExtras {
 
     internal fun ownSourceCurrent(context: Context, generation: Long): Boolean =
         RepositorySources.isCurrent(context, SOURCE_SCOPE, sourceBuiltIns(), ownSourceId, generation)
+
+    internal fun ownBoundSource(context: Context, generation: Long): RepositorySources.Source? {
+        val source = RepositorySources.visible(context, SOURCE_SCOPE, sourceBuiltIns())
+            .singleOrNull { it.id == ownSourceId } ?: return null
+        if (!RepositorySources.isCurrent(context, SOURCE_SCOPE, sourceBuiltIns(), source, generation)) return null
+        return if (source.repositoryId != null) source else runCatching {
+            GitHubArtifacts.bindSource(context, SOURCE_SCOPE, sourceBuiltIns(), source, generation)
+        }.getOrNull()
+    }
+
+    internal fun ownSourceCurrent(
+        context: Context, source: RepositorySources.Source, generation: Long,
+    ): Boolean = !source.hidden && source.id == ownSourceId &&
+        RepositorySources.isListedCurrent(context, SOURCE_SCOPE, sourceBuiltIns(), source, generation)
 
     @JvmStatic fun availableTools(context: Context): List<Tool> {
         val visible = RepositorySources.visible(context, SOURCE_SCOPE, sourceBuiltIns()).associateBy { it.id }
@@ -358,7 +371,7 @@ object ProtonExtras {
                 .firstOrNull { it.id == sourceId } ?: continue
             runCatching {
                 val selections = sourceTools.associateWith { tool ->
-                    if (tool.baseId == "manifest") pickManifest(context, bound, releases)
+                    if (tool.baseId == "manifest") pickManifest(context, tool, bound, releases)
                     else pickAsset(tool, bound, releases)
                 }
                 RepositorySources.whileCurrent(context, SOURCE_SCOPE, sourceBuiltIns(), sourceId, generation) {
@@ -378,6 +391,8 @@ object ProtonExtras {
                         cache.put(SOURCE_CHECKS, sourceChecks)
                     }
                 }
+                val downloads = File(context.filesDir, "proton-downloads")
+                expireSourceArchives(downloads, sourceId, reusableArchives(downloads, bound, releases))
             }.onFailure {
                 Log.w(TAG, "release check for ${source.repository}", it)
                 if (refreshError == null || GitHubArtifacts.isRateLimited(it)) refreshError = it
@@ -637,6 +652,38 @@ object ProtonExtras {
             "${asset.repository}:${asset.releaseId}:${asset.assetId}:${asset.name}:${asset.size}",
         )
         return File(downloads, "$identity-${asset.sourceId}.tar")
+    }
+
+    internal fun reusableArchives(
+        downloads: File, source: RepositorySources.Source, releases: List<GitHubArtifacts.Release>,
+    ): Set<File> = releases.flatMap { release ->
+        release.assets.filter { candidate ->
+            if (source.repository in sourceBuiltIns()) {
+                tools.filter { it.repo == source.repository }.any { matchesAsset(it, candidate.name) }
+            } else Regex("(?i).+\\.tar\\.(gz|xz)$").matches(candidate.name)
+        }.map { candidate ->
+            archiveFile(downloads, Asset(
+                release.tag, candidate.name, candidate.url, null, candidate.size,
+                candidate.sha256.ifEmpty { null }, source.id, source.repository, source.repositoryId ?: 0,
+                release.id, candidate.id,
+            ))
+        }
+    }.toSet()
+
+    internal fun expireSourceArchives(downloads: File, sourceId: String, keep: Set<File>) {
+        if (!Regex("[0-9a-f]{64}").matches(sourceId) || !installLock.tryLock()) return
+        try {
+            val suffix = "-$sourceId.tar"
+            val kept = keep.mapTo(HashSet()) { it.absoluteFile }
+            downloads.listFiles().orEmpty().asSequence().filter(File::isFile)
+                .map { File(it.path.removeSuffix(".resume.properties")) }.distinct()
+                .filter { it.name.length == 64 + suffix.length && it.name.endsWith(suffix) &&
+                    it.name.take(64).all { character -> character in '0'..'9' || character in 'a'..'f' } }
+                .filterNot { it.absoluteFile in kept }
+                .forEach(Downloader::clearPartial)
+        } finally {
+            installLock.unlock()
+        }
     }
 
     internal fun sha512FromSidecar(text: String, archiveName: String): String? {
@@ -1019,7 +1066,13 @@ object ProtonExtras {
                 includeUndigested = allowsUndigested(source),
             )
             val bound = RepositorySources.visible(context, SOURCE_SCOPE, sourceBuiltIns()).single { it.id == source.id }
-            if (tool.baseId == "manifest") pickManifest(context, bound, releases, cancelled) else pickAsset(tool, bound, releases)
+            val selected = if (tool.baseId == "manifest") pickManifest(context, tool, bound, releases, cancelled)
+                else pickAsset(tool, bound, releases)
+            if (selected != null) {
+                val downloads = File(context.filesDir, "proton-downloads")
+                expireSourceArchives(downloads, source.id, reusableArchives(downloads, bound, releases))
+            }
+            selected
         } catch (e: Exception) {
             if (cancelled?.asBoolean == true) return null
             Log.w(TAG, "release metadata for ${tool.id}", e)
@@ -1035,7 +1088,10 @@ object ProtonExtras {
     ): Asset? {
         for (release in releases) {
             if (release.prerelease && !tool.prereleases) continue
-            if (source.repository !in sourceBuiltIns() && release.assets.any { it.name in MANIFEST_NAMES }) continue
+            if (source.repository !in sourceBuiltIns() &&
+                (release.assets.any { it.name in MANIFEST_NAMES } || release.rejectedAssetNames.any { it in MANIFEST_NAMES })) {
+                continue
+            }
             val archives = release.assets.filter { matchesAsset(tool, it.name) }
             val archive = archives.filter { it.sha256.isNotEmpty() }.minByOrNull { it.name }
                 ?: archives.takeIf { allowsUndigested(source) }
@@ -1068,14 +1124,18 @@ object ProtonExtras {
         tool.assetPattern.containsMatchIn(name) &&
             (tool.repo in sourceBuiltIns() || name.startsWith(tool.prefix))
 
-    private fun pickManifest(
+    internal fun pickManifest(
         context: Context,
+        tool: Tool,
         source: RepositorySources.Source,
         releases: List<GitHubArtifacts.Release>,
         cancelled: BooleanSupplier? = null,
     ): Asset? {
         for (release in releases) {
             if (release.prerelease) continue
+            if (release.rejectedAssetNames.any { it in MANIFEST_NAMES }) {
+                throw IllegalArgumentException("Proton manifest asset has no valid SHA-256 digest")
+            }
             val sidecar = release.assets.singleOrNull { it.name in MANIFEST_NAMES } ?: continue
             val json = JSONObject(GitHubArtifacts.readReleaseAsset(
                 context = context,
@@ -1150,20 +1210,36 @@ object ProtonExtras {
         return releasesResult(tool, fetch, stopAtStable = true)?.releases
     }
 
-    internal fun releasesForRemoval(tool: Tool, fetch: (Int) -> JSONArray? = { page ->
-        val url = RELEASES.format(Locale.ROOT, tool.repo, page)
-        val expected = URI(url)
-        JSONArray(GitHubArtifacts.fetch(url, 2 * 1024 * 1024) { it == expected }.toString(Charsets.UTF_8))
-    }): ReleaseFetch? = releasesResult(tool, fetch, stopAtStable = false)
+    internal fun releasesForRemoval(
+        tool: Tool,
+        repositoryId: Long? = null,
+        fetch: (Int) -> JSONArray? = { page ->
+            val id = requireNotNull(repositoryId).also { require(it > 0) }
+            val url = "https://api.github.com/repositories/$id/releases?per_page=$RELEASE_PAGE_SIZE&page=$page"
+            val expected = URI(url)
+            JSONArray(GitHubArtifacts.fetch(url, 2 * 1024 * 1024) { it == expected }.toString(Charsets.UTF_8))
+        },
+    ): ReleaseFetch? = releasesResult(tool, fetch, stopAtStable = false)
 
-    internal fun releaseGone(tool: Tool, tag: String): Boolean {
-        val url = RELEASE_TAG.format(Locale.ROOT, tool.repo, java.net.URLEncoder.encode(tag, "UTF-8").replace("+", "%20"))
+    internal fun releaseGone(
+        repositoryId: Long,
+        tag: String,
+        probe: (URI) -> Unit = { expected ->
+            GitHubArtifacts.fetch(expected.toString(), 2 * 1024 * 1024) { it == expected }
+        },
+    ): Boolean {
+        require(repositoryId > 0)
+        val encodedTag = java.net.URLEncoder.encode(tag, "UTF-8").replace("+", "%20")
+        val url = "https://api.github.com/repositories/$repositoryId/releases/tags/$encodedTag"
         val expected = URI(url)
         return try {
-            GitHubArtifacts.fetch(url, 2 * 1024 * 1024) { it == expected }
+            probe(expected)
             false
         } catch (error: GitHubArtifacts.HttpException) {
             error.status == 404 || error.status == 410
+        } catch (error: Exception) {
+            Log.w(TAG, "release tag probe for repository $repositoryId", error)
+            false
         }
     }
 
@@ -1218,7 +1294,9 @@ object ProtonExtras {
                 it.optString("name").startsWith(stem) && it.optString("name").contains("sha512", ignoreCase = true)
             }?.optString("browser_download_url")?.takeIf { it.startsWith("http") }
             archive.optString("browser_download_url").takeIf { it.startsWith("http") }?.let { url ->
-                Asset(release.optString("tag_name"), name, url, checksum, archive.optLong("size", 0L), Hashes.githubSha256(archive.optString("digest")), releaseName = release.optString("name").ifEmpty { release.optString("tag_name") })
+                Asset(release.optString("tag_name"), name, url, checksum, archive.optLong("size", 0L),
+                    Hashes.githubSha256(archive.optString("digest")),
+                    releaseName = release.optString("name").ifEmpty { release.optString("tag_name") })
             }
         }.let { found -> if (requireChecksum) found.firstOrNull { it.sha256 != null || it.sha512 != null } else found.firstOrNull() }
     } catch (e: Exception) {

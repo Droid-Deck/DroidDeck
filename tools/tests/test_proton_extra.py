@@ -172,21 +172,59 @@ class ProtonExtraTest(unittest.TestCase):
             self.assertEqual(len(pending), 2)
             self.assertEqual(EXTRA["installed"](str(tools)), [])
 
-    def test_x64_startup_recognizes_legacy_and_qualified_arm64_ge_only(self):
+    def test_x64_startup_uses_only_runnable_ge_and_orders_by_release_tag(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            tools = root / "compatibilitytools.d"
-            tools.mkdir()
-            env = dict(os.environ, HOME=tmp)
-            command = ["bash", str(BIN / "droiddeck-steam-x64"), "--has-arm64-ge", tmp]
-            identity = "-".join(["a" * 64, "b" * 64, "c" * 64])
-            (tools / ("GE-Proton99-x86_64--dd-" + identity)).mkdir()
-            self.assertEqual(subprocess.run(command, env=env).returncode, 1)
-            (tools / ("GE-Proton11-aarch64--dd-" + identity)).mkdir()
-            self.assertEqual(subprocess.run(command, env=env).returncode, 0)
-            (tools / ("GE-Proton11-aarch64--dd-" + identity)).rmdir()
-            (tools / "GE-Proton11-aarch64").mkdir()
-            self.assertEqual(subprocess.run(command, env=env).returncode, 0)
+            arm = root / ".local/share/Steam"
+            tools = arm / "compatibilitytools.d"
+            tools.mkdir(parents=True)
+            mirrors = root / ".droiddeck-x64/.local/share/Steam/compatibilitytools.d"
+            env = dict(os.environ, HOME=tmp, XDG_DATA_HOME=str(root / ".local/share"), DD_X64_HOME=str(root / ".droiddeck-x64"))
+            command = ["bash", str(BIN / "droiddeck-steam-x64")]
+
+            def has_ge():
+                return subprocess.run(command + ["--has-arm64-ge", str(arm)], env=env).returncode == 0
+
+            def default():
+                return subprocess.check_output(command + ["--default-tool"], env=env, text=True).strip()
+
+            def build(name, tag=None, digest=None):
+                if digest:
+                    name += "--dd-" + "-".join(["a" * 64, digest * 64, "c" * 64])
+                path = tools / name
+                path.mkdir()
+                write_proton_executable(path)
+                (path / "toolmanifest.vdf").write_text('"manifest" { "commandline" "/proton %verb%" }')
+                (path / "compatibilitytool.vdf").write_text('"compatibilitytools" { "compat_tools" { "GE" {} } }')
+                mirror = mirrors / name
+                mirror.mkdir(parents=True)
+                (mirror / ".droiddeck-arm64-proton").touch()
+                (mirror / "compatibilitytool.vdf").write_text('"compatibilitytools"\n"compat_tools"\n"%s"\n' % (tag or name))
+                if digest:
+                    (path / ".droiddeck-source.json").write_text(json.dumps(
+                        dict(schema=1, sourceId="a" * 64, sha256=digest * 64, tag=tag)))
+                return path
+
+            build("GE-Proton99-x86_64")
+            self.assertFalse(has_ge())
+            older = build("GE-Proton11-aarch64", "GE-Proton11-8", "f")
+            newer = build("GE-Proton11-aarch64", "GE-Proton11-10", "b")
+            self.assertTrue(has_ge())
+            self.assertEqual(default(), "GE-Proton11-10")
+            (newer / "proton").unlink()
+            self.assertEqual(default(), "GE-Proton11-8")
+            (older / ".droiddeck-registration-pending").touch()
+            self.assertFalse(has_ge())
+            legacy = build("GE-Proton9-aarch64")
+            self.assertTrue(has_ge())
+            self.assertEqual(default(), legacy.name)
+            (legacy / "toolmanifest.vdf.droiddeck-orig").write_text((legacy / "toolmanifest.vdf").read_text())
+            (legacy / "toolmanifest.vdf").write_text('"manifest" { "commandline" "/droiddeck-proton-wrap %verb%" }')
+            (legacy / "droiddeck-proton-wrap").write_text("#!/bin/sh")
+            (legacy / "droiddeck-proton-wrap").chmod(0o755)
+            self.assertTrue(has_ge())
+            (legacy / "proton").unlink()
+            self.assertFalse(has_ge())
 
     def test_guest_blocks_a_hidden_source_before_a_latest_or_tagged_lookup(self):
         for args in (["ge"], ["ge", "--tag", "GE-Proton11-4"]):

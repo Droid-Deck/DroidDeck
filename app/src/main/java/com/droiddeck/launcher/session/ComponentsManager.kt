@@ -33,6 +33,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.FileTime
+import java.util.TreeMap
 
 object ComponentsManager {
     private const val TAG = "Components"
@@ -526,12 +527,12 @@ object ComponentsManager {
         var payload = false
         var entries = 0
         var expanded = 0L
-        val seen = HashSet<String>()
+        val paths = TreeMap<String, Boolean>()
         while (true) {
             val e = tar.nextTarEntry ?: break
             require(++entries <= MAX_WCP_ENTRIES) { "Component archive has too many entries" }
             val rel = safeArchivePath(e)
-            require(rel.isEmpty() || seen.add(rel)) { "duplicate archive path $rel" }
+            require(rel.isEmpty() || paths.put(rel, e.isFile) == null) { "duplicate archive path $rel" }
             if (e.isFile) {
                 if (rel.startsWith("files/")) payload = true
                 require(e.size in 0..MAX_WCP_FILE_BYTES) { "archive entry is too large" }
@@ -545,6 +546,12 @@ object ComponentsManager {
         }
         val info = profile ?: throw IllegalArgumentException(context.getString(R.string.cmgr_no_profile, f.name))
         require(!validateArchive || payload) { "${f.name} has no files/ payload" }
+        if (validateArchive) for ((path, isFile) in paths) {
+            if (isFile) {
+                val prefix = "$path/"
+                require(paths.ceilingKey(prefix)?.startsWith(prefix) != true) { "archive file has descendants: $path" }
+            }
+        }
         info
     }
 
@@ -1320,13 +1327,17 @@ object ComponentsManager {
     }
 
     fun importPackage(context: Context, source: File, name: String): Package = synchronized(lock) {
-        val info = packageInfo(context, source)
+        require(source.isFile && source.length() in 1..MAX_WCP_BYTES) { "Component archive has an invalid size" }
         val dest = File(packagesDir(context), safeName(name).let { if (it.endsWith(".wcp")) it else "$it.wcp" })
         val part = File(dest.parentFile, dest.name + ".part")
-        source.copyTo(part, overwrite = true)
-        storePackage(context, part, dest)
-        provenanceFile(dest).delete()
-        info.copy(file = dest.name)
+        try {
+            source.copyTo(part, overwrite = true)
+            packageInfo(context, part)
+            storePackage(context, part, dest, onDestinationTouched = { provenanceFile(dest).delete() })
+            packageInfo(context, dest)
+        } finally {
+            part.delete()
+        }
     }
 
     internal data class ReleaseRefresh(val repositoryId: Long, val releases: List<GitHubArtifacts.Release>)
@@ -1400,7 +1411,7 @@ object ComponentsManager {
                     }
                 }
                 if (cached == null) cached = readSourceCatalog(context, comp, configured)
-                    ?: legacyCatalogFor(context, comp, configured, legacy)
+                    ?: currentCatalogSource(context, comp, configured)?.let { legacyCatalogFor(context, comp, it, legacy) }
                 cached?.let {
                     items.addAll(it.items)
                     fetchedAt = maxOf(fetchedAt, it.fetchedAt)
@@ -1471,26 +1482,32 @@ object ComponentsManager {
         }
     }
 
+    private fun currentCatalogSource(context: Context, comp: String, source: RepositorySources.Source) =
+        RepositorySources.visible(context, sourceScope(comp), sourceBuiltIns(comp))
+            .singleOrNull { it.id == source.id && it.repository == source.repository }
+
     private fun readSourceCatalog(
         context: Context,
         comp: String,
         source: RepositorySources.Source,
     ): Catalog? {
-        val current = RepositorySources.visible(context, sourceScope(comp), sourceBuiltIns(comp))
-            .singleOrNull { it.id == source.id && it.repository == source.repository } ?: return null
-        val repositoryId = current.repositoryId ?: return null
         return runCatching {
-            val json = AtomicFile(sourceCatalogFile(context, comp, current)).openRead().use {
-                JSONObject(RepositorySources.readBounded(it, 8 * 1024 * 1024).toString(Charsets.UTF_8))
+            val (repositoryId, bytes) = synchronized(RepositorySources.lock) {
+                val current = currentCatalogSource(context, comp, source) ?: return null
+                val id = current.repositoryId ?: return null
+                id to AtomicFile(sourceCatalogFile(context, comp, current)).openRead().use {
+                    RepositorySources.readBounded(it, 8 * 1024 * 1024)
+                }
             }
+            val json = JSONObject(bytes.toString(Charsets.UTF_8))
             require(json.getInt("schema") == 1 && json.getString("scope") == sourceScope(comp) &&
-                json.getString("sourceId") == current.id && json.getString("repository") == current.repository &&
+                json.getString("sourceId") == source.id && json.getString("repository") == source.repository &&
                 json.getLong("repositoryId") == repositoryId)
             val rows = json.getJSONArray("items")
             require(rows.length() <= 2000)
             val items = (0 until rows.length()).map { decodeCatalogItem(rows.getJSONObject(it)) }
             require(items.all {
-                it.comp == comp && it.sourceId == current.id && it.repository == current.repository &&
+                it.comp == comp && it.sourceId == source.id && it.repository == source.repository &&
                     it.repositoryId == repositoryId
             })
             Catalog(items.map { resolveLegacyLocalFile(context, it) }, json.getLong("checkedAt"))
@@ -1568,7 +1585,7 @@ object ComponentsManager {
                 (source.repository == DD_COMPONENTS && release.tag in setOf(DD_BIONIC, DD_XBOX))) {
                 release.assets.filter { it.name.endsWith(".wcp", ignoreCase = true) && assetComp(release.tag, it.name) == comp }
                     .forEach { asset -> items.add(catalogItem(comp, source, release, asset)) }
-                continue
+                if (release.tag != DD_NIGHTLY) continue
             }
             val sidecars = release.assets.filter {
                 it.name == "droiddeck-component.json" || it.name == "droiddeck-component-$comp.json"
@@ -1610,7 +1627,7 @@ object ComponentsManager {
                 }
             }
         }
-        return items
+        return items.distinctBy { it.id }
     }
 
     private fun catalogItem(

@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.session
 
 import android.content.Context
+import android.util.AtomicFile
 import com.droiddeck.launcher.artifact.RepositorySources
 import com.droiddeck.launcher.artifact.GitHubArtifacts
 import com.droiddeck.launcher.core.Hashes
@@ -22,7 +23,12 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.annotation.RealObject
+import org.robolectric.shadow.api.Shadow
 import java.io.File
+import java.io.FileInputStream
 import java.io.IOException
 import java.io.ByteArrayInputStream
 import java.net.HttpURLConnection
@@ -116,6 +122,51 @@ class ComponentsCatalogSourcesTest {
         assertTrue(result.items.isEmpty())
         assertEquals(0L, result.fetchedAt)
         assertEquals(3, result.failed.size)
+    }
+
+    @Test
+    fun legacyFallbackUsesTheBindingEstablishedBeforeASidecarFailure() {
+        writeLegacyCatalog(listOf(legacyItem("dxvk", "legacy.wcp")))
+        ComponentsManager.catalogRefresher = { _, comp, configured, _ ->
+            val scope = ComponentsManager.sourceScope(comp)
+            val builtIns = ComponentsManager.sourceBuiltIns(comp)
+            RepositorySources.bind(context, scope, builtIns, configured, 1234, RepositorySources.generation(context, scope, builtIns))
+            throw IOException("sidecar unavailable")
+        }
+        val fallback = ComponentsManager.catalog(context, true, setOf("dxvk"))
+        assertEquals(1, fallback.failed.size)
+        assertEquals(1234L, fallback.items.single().repositoryId)
+    }
+
+    @Test
+    fun legacyFallbackOmitsASourceHiddenDuringRefresh() {
+        writeLegacyCatalog(listOf(legacyItem("dxvk", "legacy.wcp")))
+        ComponentsManager.catalogRefresher = { _, comp, _, _ ->
+            ComponentsManager.saveSources(context, comp, ComponentsManager.sources(context, comp).map { it.copy(hidden = true) })
+            throw IOException("sidecar unavailable")
+        }
+        val fallback = ComponentsManager.catalog(context, true, setOf("dxvk"))
+        assertEquals(1, fallback.failed.size)
+        assertTrue(fallback.items.isEmpty())
+    }
+
+    @Implements(AtomicFile::class)
+    class CheckCatalogReadLock {
+        @RealObject private lateinit var file: AtomicFile
+
+        @Implementation fun openRead(): FileInputStream {
+            if (file.baseFile.name == "components.json") check(Thread.holdsLock(RepositorySources.lock))
+            return Shadow.directlyOn(file, AtomicFile::class.java, "openRead")
+        }
+    }
+
+    @Test
+    @Config(shadows = [CheckCatalogReadLock::class])
+    fun openingTheCachedCatalogSharesTheAtomicWriteLock() {
+        bindBuiltIns()
+        ComponentsManager.catalogRefresher = { _, comp, source, _ -> listOf(item(comp, source, "dxvk.wcp")) }
+        val expected = ComponentsManager.catalog(context, true, setOf("dxvk")).items.single()
+        assertEquals(expected, ComponentsManager.catalog(context, false, setOf("dxvk")).items.single())
     }
 
     @Test
@@ -239,6 +290,28 @@ class ComponentsCatalogSourcesTest {
         }
         ComponentsManager.refreshCatalogSource(context, "fex", bound.getValue("fex"), nextRefresh)
         assertEquals(2, reads)
+    }
+
+    @Test
+    fun nightlySidecarsCanDeclareCustomNamesAndOverlapPrefixDiscovery() {
+        val comp = "dxvk"
+        val custom = RepositorySources.source("example/components")
+        ComponentsManager.saveSources(context, comp, ComponentsManager.sources(context, comp).map { it.copy(hidden = true) } + custom)
+        val tag = ComponentsManager.DD_NIGHTLY
+        fun asset(id: Long, name: String) = GitHubArtifacts.Asset(
+            id, name, GitHubArtifacts.releaseAssetUrl(custom.repository, tag, name), 123, id.toString().padStart(64, '0'),
+        )
+        val archives = listOf(asset(21, "custom-dxvk.wcp"), asset(22, "DD-dxvk-nightly.wcp"))
+        val sidecar = asset(23, "droiddeck-component-dxvk.json")
+        val release = GitHubArtifacts.Release(10, tag, "", "", "", false, archives + sidecar)
+        ComponentsManager.catalogReleaseRefresher = { _, _, _ -> ComponentsManager.ReleaseRefresh(1234, listOf(release)) }
+        ComponentsManager.catalogSidecarReader = { _, _, _, _, _, _, _ ->
+            JSONObject().put("schema", 1).put("component", comp).put("artifacts", JSONArray().apply {
+                archives.forEach { put(JSONObject().put("name", it.name).put("size", it.size).put("sha256", it.sha256)) }
+            }).toString().toByteArray()
+        }
+        val rows = ComponentsManager.refreshCatalogSource(context, comp, custom, ComponentsManager.CatalogRefreshCache())
+        assertEquals(archives.map { it.name }.sorted(), rows.map { it.file }.sorted())
     }
 
     @Test
@@ -1065,6 +1138,55 @@ class ComponentsCatalogSourcesTest {
         val packages = File(context.filesDir, "components/packages")
         file.copyTo(File(packages, file.name))
         assertEquals("profile only", ComponentsManager.packages(context).single().description)
+    }
+
+    @Test
+    fun identicalImportPreservesDownloadedPackageReceiptAndReturnsStoredReleaseName() {
+        val payload = File(context.cacheDir, "export.wcp").also { writeWcp(it, "official FEX", type = "FEXCore-Linux") }
+        val repo = "the412banner/nightlies"
+        val tag = "FexCore-Linux"
+        val releaseName = "FEXCore-2612-linux.wcp"
+        writeLegacyCatalog(listOf(legacyItem("fex", releaseName, payload.length(), Hashes.sha256(payload))
+            .put("release", tag).put("url", GitHubArtifacts.releaseAssetUrl(repo, tag, releaseName))))
+        val row = ComponentsManager.catalog(context, false, setOf("fex")).items.single()
+        ComponentsManager.packageDownloader = { _, dest, _, _ -> payload.copyTo(dest, overwrite = true); true }
+        val installed = ComponentsManager.download(context, row) {}
+        val receipt = File(context.filesDir, "components/packages/${installed.file}.source.json")
+        val original = receipt.readBytes()
+        assertNotEquals(releaseName, installed.file)
+        assertEquals(repo, installed.source)
+        assertEquals(releaseName, installed.releaseName)
+
+        val imported = ComponentsManager.importPackage(context, payload, installed.file)
+        assertEquals(installed, imported)
+        assertArrayEquals(original, receipt.readBytes())
+    }
+
+    @Test
+    fun downloadRejectsRegularFileAncestorsInEitherOrderAndAcceptsImplicitDirectories() {
+        val ancestor = "files/lib"
+        val child = "$ancestor/sub/payload"
+        val cases = listOf(listOf(ancestor, child), listOf(child, ancestor), listOf(child))
+        for ((index, paths) in cases.withIndex()) {
+            val file = File(context.cacheDir, "tree-$index.wcp")
+            TarArchiveOutputStream(ZstdOutputStream(file.outputStream())).use { tar ->
+                val profile = """{"type":"DXVK-Linux"}""".toByteArray()
+                tar.putArchiveEntry(TarArchiveEntry("profile.json").apply { size = profile.size.toLong() })
+                tar.write(profile)
+                tar.closeArchiveEntry()
+                paths.forEach { tar.putArchiveEntry(TarArchiveEntry(it)); tar.closeArchiveEntry() }
+            }
+            writeLegacyCatalog(listOf(legacyItem("dxvk", file.name, file.length(), Hashes.sha256(file))))
+            val row = ComponentsManager.catalog(context, false, setOf("dxvk")).items.single()
+            ComponentsManager.packageDownloader = { _, dest, _, _ -> file.copyTo(dest, overwrite = true); true }
+            val result = runCatching { ComponentsManager.download(context, row) {} }
+            if (ancestor in paths) {
+                assertTrue(result.toString(), result.exceptionOrNull()?.message?.contains("file has descendants") == true)
+                assertFalse(ComponentsManager.isStored(context, row.localFile))
+            } else {
+                assertEquals(row.localFile, result.getOrThrow().file)
+            }
+        }
     }
 
     private fun bindBuiltIns(): Map<String, RepositorySources.Source> = ComponentsManager.COMPONENTS.associateWith { comp ->

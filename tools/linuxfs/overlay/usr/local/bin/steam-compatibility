@@ -1645,6 +1645,60 @@ def builtin_own_proton(path):
         return False
 
 
+def runnable_ge_builds(tools):
+    try:
+        entries = os.listdir(tools)
+    except OSError:
+        return
+    for name in entries:
+        root_name = QUALIFIED_PROTON.sub("", name)
+        if not (root_name.startswith("GE-Proton") and root_name.endswith("-aarch64")):
+            continue
+        path = os.path.join(tools, name)
+        if (not os.path.isdir(path) or os.path.islink(path) or x86_64_layout(path)
+                or os.path.lexists(os.path.join(path, REGISTRATION_PENDING))
+                or not os.path.isfile(os.path.join(path, "compatibilitytool.vdf"))):
+            continue
+        manifest = os.path.join(path, "toolmanifest.vdf")
+        if os.path.islink(manifest) or not os.path.isfile(manifest):
+            continue
+        entry = manifest_entry_point(manifest)
+        if not runnable_entry(path, entry):
+            continue
+        if entry in (EXTRA_WRAPPER, LEGACY_EXTRA_WRAPPER):
+            original = next((p for p in (manifest + ORIGINAL_SUFFIX, manifest + LEGACY_ORIGINAL_SUFFIX)
+                             if not os.path.islink(p) and os.path.isfile(p)), None)
+            target = manifest_entry_point(original) if original else None
+            if target in (EXTRA_WRAPPER, LEGACY_EXTRA_WRAPPER) or not runnable_entry(path, target):
+                continue
+        version = root_name
+        identity = QUALIFIED_PROTON.search(name)
+        if identity:
+            receipt = os.path.join(path, ".droiddeck-source.json")
+            try:
+                if os.path.islink(receipt) or not os.path.isfile(receipt):
+                    continue
+                with open(receipt, encoding="utf-8") as f:
+                    data = json.loads(f.read(16385))
+                if (not isinstance(data, dict) or data.get("schema") != 1
+                        or (data.get("sourceId"), data.get("sha256")) != identity.groups()):
+                    continue
+                version = data.get("tag")
+            except (OSError, ValueError):
+                continue
+        if isinstance(version, str) and version and all(c.isprintable() for c in version + name):
+            yield version, path
+
+
+def runnable_entry(root, entry):
+    if not entry:
+        return False
+    real_root = os.path.realpath(root)
+    executable = os.path.realpath(os.path.join(root, entry))
+    return (os.path.commonpath((real_root, executable)) == real_root
+            and os.path.isfile(executable) and os.access(executable, os.X_OK))
+
+
 def own_builds(tools):
     return [t for t in tools if isinstance(t, dict) and not t.get("valve") and
             isinstance(t.get("dir"), str) and t["dir"].startswith(OWN_PROTON) and t.get("name") and not t.get("x86_64")
@@ -2044,6 +2098,10 @@ def x64_repoint(steam_root, tool, live=False):
 
 
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "--arm64-ge-builds":
+        for version, path in runnable_ge_builds(sys.argv[2]):
+            print(version, path, sep="\t")
+        return
     if len(sys.argv) == 3 and sys.argv[1] == "--is-builtin-own":
         sys.exit(0 if builtin_own_proton(sys.argv[2]) else 1)
     steam_root = sys.argv[1]

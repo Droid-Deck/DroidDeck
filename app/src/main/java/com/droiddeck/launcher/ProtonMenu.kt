@@ -13,6 +13,7 @@ import com.droiddeck.launcher.session.ProtonExtras
 import com.droiddeck.launcher.session.SteamClientPrefetch
 import com.droiddeck.launcher.ui.ProtonRow
 import com.droiddeck.launcher.session.SessionState
+import com.droiddeck.launcher.artifact.RepositorySources
 import com.droiddeck.launcher.artifact.GitHubArtifacts
 import com.droiddeck.launcher.session.SessionPhase
 import com.droiddeck.launcher.frontend.AutoComponents
@@ -36,6 +37,7 @@ internal class ProtonMenu(
         val checkRequest = java.util.concurrent.atomic.AtomicInteger(0)
         val experimental = mutableStateOf<List<String>>(emptyList())
         val experimentalReleases = mutableStateOf<List<ExperimentalProtons.Release>>(emptyList())
+        var fetchedSource: RepositorySources.Source? = null
         var fetchedReleases = emptyList<ExperimentalProtons.Release>()
     }
     var protonRows by Operation.rows
@@ -44,6 +46,7 @@ internal class ProtonMenu(
     var protonPercent by Operation.percent
     var protonProblem by Operation.problem
     private val inFlightChecks = Operation.inFlightChecks
+    @get:VisibleForTesting internal val checkingForUpdates: Boolean get() = inFlightChecks.get() > 0
     private val checkRequest = Operation.checkRequest
     var experimentalDirs by Operation.experimental
     var experimentalReleases by Operation.experimentalReleases
@@ -158,10 +161,18 @@ internal class ProtonMenu(
         }, "remove-proton-experimental").start()
     }
 
+    private fun visibleExperimentalSource() = ProtonExtras.sources(activity).firstOrNull {
+        it.id == ProtonExtras.ownSourceId && !it.hidden
+    }
+
     private fun refreshExperimental() {
         val installed = ExperimentalProtons.installed(activity)
         experimentalDirs = installed.map { it.dir }
-        experimentalReleases = if (ProtonExtras.ownSourceVisible(activity)) ExperimentalProtons.available(Operation.fetchedReleases, installed) else emptyList()
+        if (Operation.fetchedSource != visibleExperimentalSource()) {
+            Operation.fetchedReleases = emptyList()
+            Operation.fetchedSource = null
+        }
+        experimentalReleases = ExperimentalProtons.available(Operation.fetchedReleases, installed)
     }
 
     fun refreshProtons() {
@@ -182,6 +193,7 @@ internal class ProtonMenu(
             val result = runCatching { latestCheck(force) }
             val experimentalResult = runCatching { experimentalRefresh { id == checkRequest.get() } }
             val experimental = experimentalResult.getOrNull()
+            val fetchedSource = experimental?.let { it.firstOrNull()?.source ?: visibleExperimentalSource() }
             val posted = ui.post {
                 inFlightChecks.decrementAndGet()
                 if (id != checkRequest.get()) {
@@ -189,7 +201,10 @@ internal class ProtonMenu(
                     return@post
                 }
                 val before = experimentalDirs
-                if (experimental != null) Operation.fetchedReleases = experimental
+                if (experimental != null) {
+                    Operation.fetchedSource = fetchedSource
+                    Operation.fetchedReleases = if (fetchedSource != null) experimental else emptyList()
+                }
                 if (result.getOrDefault(false) || result.isFailure) refreshProtons() else refreshExperimental()
                 if (!experimentalDirs.containsAll(before)) onRemoved()
                 val feedback = if (force) (result.exceptionOrNull() ?: experimentalResult.exceptionOrNull())
@@ -207,7 +222,6 @@ internal class ProtonMenu(
 
     fun sourcesChanged() {
         checkRequest.incrementAndGet()
-        Operation.fetchedReleases = emptyList()
         refreshProtons()
         checkUpdates(force = true)
     }
@@ -244,10 +258,8 @@ internal class ProtonMenu(
             ProtonExtras.installInProgress || ProtonExtras.prefetching || SessionState.running || LinuxRuntimeInstaller.isBusy() ||
             SessionState.phase !in setOf(SessionPhase.IDLE, SessionPhase.FAILED) ||
             !LinuxRuntime.isInstalled(activity) || !AutoComponents.online(activity) || ProtonExtras.heldBySave(activity)) return
-        val firstInstall = !ProtonExtras.declined(activity) && ProtonExtras.installedAll(activity, ProtonExtras.tools.first { it.id == ProtonExtras.OWN }).isEmpty()
-        if (if (firstInstall) AutoComponents.firstRunHeldBack(activity) else AutoComponents.unfavourable(activity)) return
         val untidy = ProtonExtras.untidy(activity)
-        if (untidy.isNotEmpty() && untidy != tidyLeft) {
+        if (untidy.isNotEmpty() && untidy != tidyLeft && !AutoComponents.unfavourable(activity)) {
             protonBusyId = ProtonExtras.OWN
             protonProblem = null
             Thread({
@@ -264,11 +276,15 @@ internal class ProtonMenu(
             return
         }
         val attempts = activity.getSharedPreferences("proton-auto-updates", android.content.Context.MODE_PRIVATE)
-        val (tool, update) = ProtonExtras.availableTools(activity).firstNotNullOfOrNull { tool ->
-            val update = ProtonExtras.update(activity, tool) ?: ProtonExtras.missing(activity, tool) ?: return@firstNotNullOfOrNull null
+        val (tool, update, initialOwn) = ProtonExtras.availableTools(activity).firstNotNullOfOrNull { tool ->
+            val existingUpdate = ProtonExtras.update(activity, tool)
+            val update = existingUpdate ?: ProtonExtras.missing(activity, tool) ?: return@firstNotNullOfOrNull null
             val previous = attempts.getLong("${tool.id}.at", 0L)
-            if (attempts.getString("${tool.id}.tag", null) != update || now - previous !in 0 until 15L * 60 * 1000) tool to update else null
+            if (attempts.getString("${tool.id}.tag", null) == update && now - previous in 0 until 15L * 60 * 1000) return@firstNotNullOfOrNull null
+            Triple(tool, update, existingUpdate == null && tool.id == ProtonExtras.OWN)
         } ?: return
+        val heldBack = if (initialOwn) AutoComponents.firstRunHeldBack(activity) else AutoComponents.unfavourable(activity)
+        if (heldBack) return
         attempts.edit().putString("${tool.id}.tag", update).putLong("${tool.id}.at", now).apply()
         installProton(tool.id, automatic = true)
     }

@@ -3,8 +3,13 @@ package com.droiddeck.launcher.session
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
 import org.junit.rules.TemporaryFolder
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33])
 class ProtonRunnablePlacementTest {
     @get:Rule val temporary = TemporaryFolder()
 

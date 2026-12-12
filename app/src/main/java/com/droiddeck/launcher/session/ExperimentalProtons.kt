@@ -6,6 +6,7 @@ import android.util.Log
 import com.droiddeck.launcher.core.Downloader
 import com.droiddeck.launcher.core.Hashes
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.artifact.RepositorySources
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import java.io.File
 import java.io.FileOutputStream
@@ -43,7 +44,7 @@ object ExperimentalProtons {
 
     data class Installed(val dir: String, val label: String, val source: String, val releaseTag: String? = null)
     data class Release(val tag: String, val asset: String, val url: String, val sha512: String?, val size: Long, val name: String = tag,
-                       val sourceGeneration: Long? = null)
+                       val sourceGeneration: Long? = null, val source: RepositorySources.Source? = null)
     enum class ArchiveType { ZIP, SEVEN_Z, TAR, UNKNOWN }
 
     private fun toolsDir(context: Context) = File(LinuxRuntime.rootDir(context), GUEST_TOOLS.removePrefix("/"))
@@ -88,15 +89,19 @@ object ExperimentalProtons {
     fun refresh(context: Context, requested: () -> Boolean = { true }): List<Release>? = synchronized(refreshLock) {
         if (!requested()) return@synchronized null
         val generation = ProtonExtras.sourceGeneration(context)
+        val source = ProtonExtras.ownBoundSource(context, generation) ?: return@synchronized null
+        val repositoryId = source.repositoryId ?: return@synchronized null
         val tool = ProtonExtras.availableTools(context).firstOrNull { it.id == ProtonExtras.OWN } ?: return@synchronized emptyList()
-        val current = { requested() && ProtonExtras.ownSourceCurrent(context, generation) }
+        val current = { requested() && ProtonExtras.ownSourceCurrent(context, source, generation) }
         if (!current()) return@synchronized null
-        val fetched = ProtonExtras.releasesForRemoval(tool) ?: return@synchronized null
+        val fetched = ProtonExtras.releasesForRemoval(tool, repositoryId) ?: return@synchronized null
         if (!current()) return@synchronized null
         val assets = listed(ProtonExtras.assets(tool, fetched.releases, prerelease = true))
-        val rows = assets.map { Release(it.tag, it.name, it.url, it.sha512, it.size, it.releaseName, generation) }.distinctBy { it.tag }
+        val rows = assets.map {
+            Release(it.tag, it.name, it.url, it.sha512, it.size, it.releaseName, generation, source)
+        }.distinctBy { it.tag }
         if (!SessionState.running) {
-            reconcile(context, fetched, current = current)
+            reconcile(context, fetched, current = current) { tag -> ProtonExtras.releaseGone(repositoryId, tag) }
             if (fetched.complete && current()) removeStaleDownloads(context, fetched.releases.tags())
         }
         rows.takeIf { current() }
@@ -132,7 +137,7 @@ object ExperimentalProtons {
         context: Context,
         fetched: ProtonExtras.ReleaseFetch,
         current: () -> Boolean = { true },
-        gone: (String) -> Boolean = { tag -> ProtonExtras.releaseGone(ProtonExtras.tools.first { it.id == ProtonExtras.OWN }, tag) },
+        gone: (String) -> Boolean = { false },
     ) {
         for (build in installed(context)) {
             if (SessionState.running || !current()) return
@@ -168,7 +173,10 @@ object ExperimentalProtons {
 
     fun installRelease(context: Context, release: Release, onProgress: (String, Int) -> Unit): String? {
         val generation = release.sourceGeneration ?: ProtonExtras.sourceGeneration(context)
-        val cancelled = Downloader.Cancellation { !ProtonExtras.ownSourceCurrent(context, generation) }
+        val cancelled = Downloader.Cancellation {
+            release.source?.let { !ProtonExtras.ownSourceCurrent(context, it, generation) }
+                ?: !ProtonExtras.ownSourceCurrent(context, generation)
+        }
         if (cancelled.asBoolean) return context.getString(R.string.pextra_no_release, "DroidDeck-Proton", "ARM64")
         preflight(context)?.let { return it }
         val downloads = File(context.filesDir, "proton-downloads").apply { mkdirs() }

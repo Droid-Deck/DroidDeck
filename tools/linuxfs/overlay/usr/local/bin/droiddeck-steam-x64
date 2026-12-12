@@ -17,15 +17,8 @@ step() { echo "== STEP $(date -u +%H:%M:%S) $*" | tee -a "$LOG"; }
 . "${BASH_SOURCE[0]%/*}/droiddeck-fex-update"
 
 x64_arm64_ge_dirs() {
-  local tools=$1 d name
-  for d in "$tools"/GE-Proton*; do
-    [ -d "$d" ] || continue
-    name=${d##*/}
-    [[ $name =~ ^GE-Proton.*-aarch64(--dd-[0-9a-f]{64}-[0-9a-f]{64}(-[0-9a-f]{64})?)?$ ]] || continue
-    [ ! -d "$d/files/lib/wine/x86_64-unix" ] || [ -d "$d/files/bin-arm64" ] || continue
-    printf '%s\n' "$d"
-  done
-  return 0
+  python3 "${BASH_SOURCE[0]%/*}/steam-compatibility" --arm64-ge-builds "$1" |
+    LC_ALL=C sort -t $'\t' -k1,1Vr -k2,2 | cut -f2-
 }
 
 x64_default_dir() {
@@ -38,7 +31,7 @@ x64_default_dir() {
   while IFS= read -r src; do
     d=$STEAM_X64/compatibilitytools.d/${src##*/}
     [ -f "$d/.droiddeck-arm64-proton" ] && { echo "$d"; return; }
-  done < <(x64_arm64_ge_dirs "$ARM_STEAM/compatibilitytools.d" | sort -V -r)
+  done < <(x64_arm64_ge_dirs "$ARM_STEAM/compatibilitytools.d")
   echo "$STEAM_X64/compatibilitytools.d/droiddeck-proton-arm64"
 }
 x64_default_tool() {

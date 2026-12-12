@@ -161,6 +161,33 @@ class ProtonMenuAutoTest {
         assertEquals(1, refreshes.get())
     }
 
+    @Test fun cooldownPreservesOffersOnlyWhileTheirOwnSourceIsUnchanged() {
+        idle = false
+        val tag = "last-good"
+        menu.latestCheck = { false }
+        val own = ProtonExtras.sources(activity).single { it.id == ProtonExtras.ownSourceId }
+        val offer = prerelease(tag).copy(source = own, sourceGeneration = ProtonExtras.sourceGeneration(activity))
+        menu.experimentalRefresh = { listOf(offer) }
+        menu.checkUpdates(force = true)
+        waitUntil { menu.experimentalReleases.singleOrNull()?.tag == tag }
+
+        val rows = ProtonExtras.sources(activity)
+        val ge = ProtonExtras.tools.single { it.id == "ge" }.repo
+        ProtonExtras.saveSources(activity, rows.map { if (it.repository == ge) it.copy(hidden = true) else it })
+        menu.experimentalRefresh = { null }
+        menu.sourcesChanged()
+        assertEquals(listOf(tag), menu.experimentalReleases.map { it.tag })
+        assertEquals(activity.getString(R.string.pextra_no_release, "DroidDeck-Proton", "ARM64"),
+            ExperimentalProtons.installRelease(activity, offer) { _, _ -> error("stale offer started a download") })
+        waitUntil { !menu.checkingForUpdates }
+        assertEquals(listOf(tag), menu.experimentalReleases.map { it.tag })
+
+        ProtonExtras.saveSources(activity, rows.map { if (it.id == ProtonExtras.ownSourceId) it.copy(hidden = true) else it })
+        menu.sourcesChanged()
+        waitUntil { !menu.checkingForUpdates }
+        assertTrue(menu.experimentalReleases.isEmpty())
+    }
+
     private fun waitUntil(done: () -> Boolean) {
         val deadline = System.nanoTime() + 5_000_000_000L
         while (System.nanoTime() < deadline) {
@@ -309,6 +336,12 @@ class ProtonMenuAutoTest {
             null
         }
 
+        AutoComponents.firstRunHeldBack = { false }
+        AutoComponents.unfavourable = { true }
+        menu.ensureAutoUpdates()
+        assertNull(menu.protonBusyId)
+        assertTrue(attempts.isEmpty())
+        AutoComponents.unfavourable = { false }
         menu.ensureAutoUpdates()
 
         waitUntil { attempts.size == 2 && menu.protonBusyId == null }
