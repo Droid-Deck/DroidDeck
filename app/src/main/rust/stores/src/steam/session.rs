@@ -523,6 +523,18 @@ impl Session {
         manifest_id: u64,
         cancel: &AtomicBool,
     ) -> CodeResolution {
+        self.manifest_code_on_branch(app_id, depot_id, manifest_id, "public", cancel)
+    }
+
+    /// [`Self::manifest_code`] for a manifest of another unencrypted branch.
+    pub fn manifest_code_on_branch(
+        &self,
+        app_id: u32,
+        depot_id: u32,
+        manifest_id: u64,
+        branch: &str,
+        cancel: &AtomicBool,
+    ) -> CodeResolution {
         for attempt in 0..MAX_RESOLVE_ATTEMPTS {
             if cancel.load(Ordering::Relaxed) {
                 return CodeResolution::Cancelled;
@@ -536,7 +548,7 @@ impl Session {
                 }
             }
             let Some((eresult, body)) = self.service_response(REQUEST_TIMEOUT, |core, job| {
-                core.build_manifest_request_code_call(app_id, depot_id, manifest_id, "public", job)
+                core.build_manifest_request_code_call(app_id, depot_id, manifest_id, branch, job)
             }) else {
                 continue;
             };

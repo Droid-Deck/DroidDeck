@@ -36,7 +36,7 @@ object AgentUi {
         else -> throw AgentException("INVALID_REQUEST", "ui op '$op' is not dump, click or set-text")
     }.put("ok", true).put("command", "ui")
 
-    private fun roots(): List<Pair<View, ViewRootForTest>> {
+    internal fun roots(): List<Pair<View, ViewRootForTest>> {
         if (Build.VERSION.SDK_INT < 29) throw AgentException("UNSUPPORTED", "The UI dump needs Android 10 or later")
         val found = mutableListOf<Pair<View, ViewRootForTest>>()
         fun walk(view: View) {
@@ -66,7 +66,7 @@ object AgentUi {
         return JSONObject().put("windows", windows)
     }
 
-    private fun describe(node: SemanticsNode, origin: IntArray): JSONObject {
+    internal fun describe(node: SemanticsNode, origin: IntArray): JSONObject {
         val config = node.config
         val json = JSONObject().put("id", node.id)
         config.getOrNull(SemanticsProperties.TestTag)?.let { json.put("tag", it) }
@@ -119,11 +119,15 @@ object AgentUi {
         val index = request.optInt("index", 0)
         val (node, origin) = matches.getOrNull(index)
             ?: throw AgentException("NO_SUCH_NODE", "No node with ${if (tag != null) "tag '$tag'" else "text '$text'"} (${matches.size} found)")
+        requireUnprotected(node)
+        action(node)
+        return JSONObject().put("matches", matches.size).put("node", describe(node, origin))
+    }
+
+    internal fun requireUnprotected(node: SemanticsNode) {
         if (generateSequence(node) { it.parent }.any { it.config.getOrNull(SemanticsProperties.TestTag) == GATE_TAG }) {
             throw AgentException("PROTECTED_CONTROL", "Debugging tools are switched on the device only")
         }
-        action(node)
-        return JSONObject().put("matches", matches.size).put("node", describe(node, origin))
     }
 
     private fun perform(node: SemanticsNode, key: androidx.compose.ui.semantics.SemanticsPropertyKey<androidx.compose.ui.semantics.AccessibilityAction<() -> Boolean>>) {
@@ -131,7 +135,7 @@ object AgentUi {
         action()
     }
 
-    private fun <T> onMain(block: () -> T): T {
+    internal fun <T> onMain(block: () -> T): T {
         if (Looper.myLooper() == Looper.getMainLooper()) return block()
         val result = AtomicReference<Result<T>>()
         val done = CountDownLatch(1)
