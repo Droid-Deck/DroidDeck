@@ -23,9 +23,6 @@ int dd_nl_writev(int fd, const struct iovec *iov, int iovcnt, ssize_t *rc) __att
 #define SP_OBJ_INHERIT 0x2u
 #define SP_INVALID_HANDLE 0xC0000008u
 #define SP_HANDLE(v) ((uint32_t)(v) & ~3u)
-#ifndef SP_SERVER_EXCLUSIVE_HANDLES
-#define SP_SERVER_EXCLUSIVE_HANDLES 1
-#endif
 
 struct sp_key {
   uint32_t access, initial, max, attributes;
@@ -138,7 +135,7 @@ static int sp_find_zombie(uint32_t handle) {
 static void sp_mark(const unsigned char *p, size_t n, uint32_t except) {
   for (size_t off = 0; off + 4 <= n; off += 4) {
     uint32_t v = SP_HANDLE(sp_u32(p + off));
-    if (!v || v == except) continue;
+    if (!v || v == SP_HANDLE(except)) continue;
     for (int i = 0; i < sp_nlive; i++)
       if (SP_HANDLE(sp_live[i].handle) == v) sp_live[i].dirty = 1;
     int i = sp_find_free(v);
@@ -286,7 +283,7 @@ static ssize_t sp_send(int fd, const struct iovec *iov, int n) {
   int known = fd == sp_wfd && sp_rfd >= 0;
   if (code == sp_close_req && n == 1 && !sp_u32(req + 4) && !sp_u32(req + 8)) {
     uint32_t handle = sp_u32(req + SP_HDR);
-    int closed = sp_close(handle, known && SP_SERVER_EXCLUSIVE_HANDLES);
+    int closed = sp_close(handle, known);
     if (closed == SP_KEPT || closed == SP_GONE) {
       sp_fake(closed == SP_KEPT ? 0 : SP_INVALID_HANDLE, 0);
       return SP_MSG;
@@ -300,7 +297,7 @@ static ssize_t sp_send(int fd, const struct iovec *iov, int n) {
   struct sp_key key;
   if (code == sp_create_req && sp_create_key(iov, n, &key)) {
     uint32_t handle;
-    if (known && SP_SERVER_EXCLUSIVE_HANDLES && sp_reuse(&key, &handle)) {
+    if (known && sp_reuse(&key, &handle)) {
       sp_fake(0, handle);
       return SP_MSG + SP_OBJATTR;
     }
@@ -332,7 +329,7 @@ static void sp_resolve(void) {
                      __ATOMIC_RELEASE);
 }
 
-ssize_t write(int fd, const void *buf, size_t count) {
+__attribute__((visibility("default"))) ssize_t write(int fd, const void *buf, size_t count) {
   ssize_t nl;
   if (dd_nl_write(fd, buf, count, &nl)) return nl;
   if (__builtin_expect(!__atomic_load_n(&sp_real_write, __ATOMIC_ACQUIRE), 0)) sp_resolve();
@@ -350,7 +347,7 @@ ssize_t write(int fd, const void *buf, size_t count) {
   return sp_real_write(fd, buf, count);
 }
 
-ssize_t writev(int fd, const struct iovec *iov, int iovcnt) {
+__attribute__((visibility("default"))) ssize_t writev(int fd, const struct iovec *iov, int iovcnt) {
   ssize_t nl;
   if (dd_nl_writev(fd, iov, iovcnt, &nl)) return nl;
   if (__builtin_expect(!__atomic_load_n(&sp_real_writev, __ATOMIC_ACQUIRE), 0)) sp_resolve();
@@ -370,7 +367,7 @@ ssize_t writev(int fd, const struct iovec *iov, int iovcnt) {
   return sp_real_writev(fd, iov, iovcnt);
 }
 
-ssize_t read(int fd, void *buf, size_t count) {
+__attribute__((visibility("default"))) ssize_t read(int fd, void *buf, size_t count) {
   if (__builtin_expect(!__atomic_load_n(&sp_real_read, __ATOMIC_ACQUIRE), 0)) sp_resolve();
   if (__builtin_expect(sp_pending != SP_IDLE, 0) && count == SP_MSG && dd_from_ntdll(__builtin_return_address(0))) {
     if (sp_pending == SP_FAKE) {
