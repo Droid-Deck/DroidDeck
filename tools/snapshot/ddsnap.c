@@ -1500,6 +1500,12 @@ static void dump_fds(struct snap_proc *p, int owner_index) {
 // object filled from one is filled again from the first shared mapping or descriptor of the file met later.
 static int gpu_mapping(const char *path) { return strstr(path, "kgsl-3d0") != NULL; }
 
+// A dma-buf has no path a restore could open. Shared with a process whose Vulkan shim saves its GPU state,
+// only its place is kept, as for the GPU's own memory: the shim rebuilds its buffers and exchanges them anew
+// through the broker. Another user (a native game's GL buffers, a process without the shim) would come back
+// to empty memory: that session is refused.
+static int dmabuf_mapping(const char *path) { return !strncmp(path, "/dmabuf:", 8); }
+
 static void memfile_fill(struct snap_obj *o, const struct snap_vma *v, char *buf, int shared) {
   char mp[96];
   snprintf(mp, sizeof(mp), "/proc/%d/map_files/%" PRIx64 "-%" PRIx64, target, v->start, v->end);
@@ -1701,6 +1707,7 @@ static void dump_memory(struct snap_proc *p, int data) {
   nruns = 0;
   memset(p->arm_addr, 0, sizeof(p->arm_addr));
   load_own_ranges();
+  int dmabuf_places = p->vk_control != 0;
   while (fgets(line, sizeof(line), f)) {
     if (nvmas == MAX_VMAS) die("too many mappings");
     struct snap_vma *v = &vmas[nvmas];
@@ -1725,7 +1732,7 @@ static void dump_memory(struct snap_proc *p, int data) {
     int named_file = v->path[0] == '/' && ino != 0;
     if (!strcmp(v->path, "[vdso]")) v->kind = VMA_VDSO;
     else if (!strcmp(v->path, "[vvar]")) v->kind = VMA_VVAR;
-    else if (shared && gpu_mapping(v->path)) {
+    else if (shared && (gpu_mapping(v->path) || (dmabuf_places && dmabuf_mapping(v->path)))) {
       // The GPU's memory, mapped: only its place is kept, as plain memory the shim maps the new buffer over
       // and fills from its own copy. A game has thousands of these, a gigabyte and more.
       v->offset = 0;
@@ -1791,7 +1798,7 @@ static void dump_memory(struct snap_proc *p, int data) {
       }
       off += len;
     }
-    int place_only = shared && gpu_mapping(v->path);
+    int place_only = shared && (gpu_mapping(v->path) || (dmabuf_places && dmabuf_mapping(v->path)));
     // A copy of a deleted file's private view takes every page: one never touched has no entry in the page
     // table, and would come back as zeros instead of the file's bytes.
     int file_copy = v->kind == VMA_ANON && ino != 0 && strstr(v->path, "(deleted)") && strncmp(v->path, "/dev/", 5) &&
@@ -2308,6 +2315,8 @@ static void refuse_unreachable_mappings(const pid_t *list, int count) {
     snprintf(path, sizeof(path), "/proc/%d/maps", list[i]);
     FILE *f = fopen(path, "r");
     if (!f) continue;
+    // as the dump decides it (dump_memory()): looked up once, at the first shared dma-buf
+    int remakes = -1;
     while (fgets(line, sizeof(line), f)) {
       uint64_t start, end, offset;
       unsigned long long ino;
@@ -2319,6 +2328,10 @@ static void refuse_unreachable_mappings(const pid_t *list, int count) {
       file[strcspn(file, "\n")] = 0;
       heal_app_path(file, sizeof(line) - (size_t)name);
       if (file[0] != '/' || !strncmp(file, "/memfd:", 7) || !strncmp(file, "/dev/", 5)) continue;
+      if (perms[3] == 's' && dmabuf_mapping(file)) {
+        if (remakes < 0) remakes = !getenv("DDSNAP_NO_VK") && vk_control_of(list[i]);
+        if (remakes) continue;
+      }
       // the snapshot keeps a path in PATH_LEN bytes: a longer one is cut (a deleted file's loses its
       // "(deleted)" mark too), and the restore opens the cut one
       if (strlen(file) >= PATH_LEN) {
