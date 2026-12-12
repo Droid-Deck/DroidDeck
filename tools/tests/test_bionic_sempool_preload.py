@@ -44,6 +44,11 @@ class BionicSemaphorePoolTest(SemaphorePoolPreloadTest):
                         str(tmp / "ntdll.c")], check=True)
         subprocess.run([str(cc), "-O1", "-pthread", "-o", str(tmp / "prog"), str(tmp / "prog.c"),
                         str(tmp / "ntdll.so"), "-Wl,-rpath,$ORIGIN"], check=True)
+        readelf = hosts[0] / "bin/llvm-readelf"
+        needed = subprocess.run([str(readelf), "-d", str(tmp / "prog")], check=True,
+                                capture_output=True, text=True).stdout
+        if "(NEEDED)" not in needed or "[ntdll.so]" not in needed:
+            raise AssertionError("prog must depend on ntdll.so by SONAME, not its temporary build path")
         subprocess.run([ADB, "shell", "mkdir -p " + REMOTE], check=True)
         for name in ("libsempool.so", "ntdll.so", "prog"):
             subprocess.run([ADB, "push", str(tmp / name), REMOTE + "/" + name], check=True, capture_output=True)
