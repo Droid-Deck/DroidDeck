@@ -2,6 +2,7 @@ package com.droiddeck.launcher.session
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -17,6 +18,8 @@ class ShaderPrecompManagerTest {
         val foz = File(shader, "fozpipelinesv6").apply { mkdirs() }
         val flat = File(foz, "steam_pipeline_cache.foz").apply { writeBytes(byteArrayOf(1)) }
         File(foz, "empty.foz").writeBytes(byteArrayOf())
+        File(foz, "steam_pipeline_cache_whitelist.foz").writeBytes(byteArrayOf(5))
+        File(foz, "steam_pipeline_cache_blacklist.foz").writeBytes(byteArrayOf(6))
         val bucket = File(foz, "steamapprun_pipeline_cache.abc").apply { mkdirs() }
         val recorded = File(bucket, "steamapp_pipeline_cache.foz").apply { writeBytes(byteArrayOf(2)) }
         File(bucket, "deep").apply { mkdirs() }.let { File(it, "x.foz").writeBytes(byteArrayOf(3)) }
@@ -40,7 +43,9 @@ class ShaderPrecompManagerTest {
             env,
         )
 
-        val replay = ShaderPrecompManager.replayEnv(env, "/guest/440")
+        val replay = ShaderPrecompManager.replayEnv(env, "/guest/440", mapOf("VK_DRIVER_FILES" to "/now/icd.json"))
+        assertEquals("/now/icd.json", replay["VK_DRIVER_FILES"])
+        assertEquals(null, ShaderPrecompManager.replayEnv(env, "/g", emptyMap())["VK_DRIVER_FILES"])
         assertEquals("/guest/440", replay["MESA_SHADER_CACHE_DIR"])
         assertEquals("1", replay["MESA_DISK_CACHE_SINGLE_FILE"])
         assertEquals("1", replay["MESA_DISK_CACHE_DATABASE"])
@@ -54,7 +59,7 @@ class ShaderPrecompManagerTest {
         assertTrue(ShaderPrecompManager.usesSingleFileCache(mapOf("MESA_DISK_CACHE_SINGLE_FILE" to "true")))
         assertFalse(ShaderPrecompManager.usesSingleFileCache(mapOf("MESA_DISK_CACHE_DATABASE" to "1")))
         assertFalse(ShaderPrecompManager.usesSingleFileCache(mapOf("MESA_DISK_CACHE_SINGLE_FILE" to "0")))
-        assertEquals(null, ShaderPrecompManager.replayEnv(mapOf("MESA_DISK_CACHE_DATABASE" to "1"), "/g")["MESA_DISK_CACHE_SINGLE_FILE"])
+        assertEquals(null, ShaderPrecompManager.replayEnv(mapOf("MESA_DISK_CACHE_DATABASE" to "1"), "/g", emptyMap())["MESA_DISK_CACHE_SINGLE_FILE"])
     }
 
     @Test fun missingOrLinkedEnvFilesReadAsEmpty() {
@@ -69,9 +74,24 @@ class ShaderPrecompManagerTest {
         val cmd = ShaderPrecompManager.replayCommand(mapOf("TU_DEBUG" to "sysmem", "A_B" to "1"), listOf("/s/a.foz", "/s/b.foz"), 3)
         assertEquals(
             listOf("/usr/bin/env", "A_B=1", "TU_DEBUG=sysmem", "/usr/local/bin/droiddeck-fossilize-replay",
-                "--num-threads", "3", "--timeout-seconds", "30", "/s/a.foz", "/s/b.foz"),
+                "--progress", "--num-threads", "3", "--timeout-seconds", "30", "/s/a.foz", "/s/b.foz"),
             cmd,
         )
+    }
+
+    @Test fun aRunWithADeadWorkerIsNeitherFailedNorStamped() {
+        assertFalse(ShaderPrecompManager.replayFailed(0))
+        assertFalse(ShaderPrecompManager.replayFailed(ShaderPrecompManager.PARTIAL_EXIT))
+        assertTrue(ShaderPrecompManager.replayFailed(1))
+        assertTrue(ShaderPrecompManager.replayFailed(2))
+        assertTrue(ShaderPrecompManager.replayFailed(-1))
+    }
+
+    @Test fun progressLinesGivePipelinesDoneAndTotal() {
+        assertEquals(340448 to 1028873, ShaderPrecompManager.pipelineCount("Fossilize INFO: Pipelines 340448 / 1028873"))
+        assertEquals(0 to 0, ShaderPrecompManager.pipelineCount("Pipelines 0 / 0"))
+        assertNull(ShaderPrecompManager.pipelineCount("Fossilize INFO: Graphics pipelines: 12"))
+        assertNull(ShaderPrecompManager.pipelineCount("Pipelines 99999999999 / 1"))
     }
 
     @Test fun threadsUseHalfTheCoresUpToFour() {
@@ -87,5 +107,110 @@ class ShaderPrecompManagerTest {
         Files.createSymbolicLink(File(cache, "linked").toPath(), outside.toPath())
         assertEquals(10L, ShaderPrecompManager.dirBytes(cache))
         assertEquals(0L, ShaderPrecompManager.dirBytes(File(temp.root, "missing")))
+    }
+
+    @Test fun replayUsesTheSelectedDriverOrTheRuntimeTurnip() {
+        val rootfs = temp.newFolder("rootfs")
+        val runtimeLib = File(rootfs, "usr/lib/libvulkan_freedreno.so").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(3)) }
+        File(rootfs, ShaderPrecompManager.RUNTIME_ICD).apply { parentFile!!.mkdirs() }
+            .writeText("""{"ICD": {"library_path": "/usr/lib/libvulkan_freedreno.so"}}""")
+        val runtime = ShaderPrecompManager.driverFor(null, rootfs, adreno = true)
+        assertEquals("/" + ShaderPrecompManager.RUNTIME_ICD, runtime.env["VK_DRIVER_FILES"])
+        assertEquals(ShaderPrecompManager.identity(runtimeLib), runtime.id)
+
+        val imported = temp.newFolder("DD-Turnip")
+        val lib = File(imported, "libvulkan_freedreno.so").apply { writeBytes(ByteArray(5)) }
+        val icd = File(imported, "icd.json").apply { writeText("""{"ICD": {"library_path": "${lib.path.replace("/", "\\/")}"}}""") }
+        val chosen = ShaderPrecompManager.driverFor(icd.path, rootfs, adreno = true)
+        assertEquals(icd.path, chosen.env["VK_ICD_FILENAMES"])
+        assertEquals(ShaderPrecompManager.identity(lib), chosen.id)
+
+        assertTrue(ShaderPrecompManager.driverFor(null, rootfs, adreno = false).env.isEmpty())
+    }
+
+    @Test fun recordingsAreFoundUnderTheSteamShortcutIdForNonSteamGames() {
+        assertEquals("945360", ShaderPrecompManager.shaderKey(945360, 945360L))
+        assertEquals("2521334988", ShaderPrecompManager.shaderKey(5, (2521334988L shl 32) or 0x02000000L))
+        assertEquals("3021367265", ShaderPrecompManager.shaderKey(3021367265L.toInt(), 3021367265L.toInt().toLong()))
+    }
+
+    @Test fun gamePageOffersPreparationForNonSteamGamesAlwaysAndSteamGamesOnlyInManualMode() {
+        assertTrue(ShaderPrecompManager.offered(steamClientGame = false, manualMode = false))
+        assertTrue(ShaderPrecompManager.offered(steamClientGame = false, manualMode = true))
+        assertTrue(ShaderPrecompManager.offered(steamClientGame = true, manualMode = true))
+        assertFalse(ShaderPrecompManager.offered(steamClientGame = true, manualMode = false))
+    }
+
+    @Test fun preparationWaitsForAnyRunningProgramButNotAnIdleSteamSession() {
+        assertFalse(ShaderPrecompManager.programActive(false, SessionService.MODE_STEAM, false))
+        assertFalse(ShaderPrecompManager.programActive(true, SessionService.MODE_STEAM, false))
+        assertTrue(ShaderPrecompManager.programActive(true, SessionService.MODE_STEAM, true))
+        assertTrue(ShaderPrecompManager.programActive(true, SessionService.MODE_RUN, false))
+        assertTrue(ShaderPrecompManager.programActive(true, SessionService.MODE_DESKTOP, false))
+        assertFalse(ShaderPrecompManager.programActive(false, SessionService.MODE_RUN, false))
+    }
+
+    @Test fun runtimeIcdWithABareLibraryNameTracksTheMultiarchLibrary() {
+        val rootfs = temp.newFolder("multiarch")
+        val lib = File(rootfs, "usr/lib/aarch64-linux-gnu/libvulkan_freedreno.so").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(7)) }
+        val icd = File(rootfs, ShaderPrecompManager.RUNTIME_ICD).apply { parentFile!!.mkdirs() }
+        icd.writeText("""{"ICD": {"library_path": "libvulkan_freedreno.so"}}""")
+        assertEquals(lib, ShaderPrecompManager.icdLibrary(icd, rootfs))
+        assertEquals(ShaderPrecompManager.identity(lib), ShaderPrecompManager.driverFor(null, rootfs, adreno = true).id)
+        icd.writeText("""{"ICD": {"library_path": "libmissing.so"}}""")
+        assertEquals(null, ShaderPrecompManager.icdLibrary(icd, rootfs))
+    }
+
+    @Test fun stampChangesWithTheDriverOrNewRecordingsAndIgnoresLinks() {
+        val shader = temp.newFolder("450")
+        val foz = File(shader, "fozpipelinesv6").apply { mkdirs() }
+        val archive = File(foz, "steam_pipeline_cache.foz").apply { writeBytes(byteArrayOf(1)) }
+        val env = mapOf("MESA_DISK_CACHE_SINGLE_FILE" to "1")
+        val a = ShaderPrecompManager.Driver(emptyMap(), "a")
+        val first = ShaderPrecompManager.stamp(a, env, shader, listOf(archive))
+        assertEquals(first, ShaderPrecompManager.stamp(a, env + ("VK_DRIVER_FILES" to "/x"), shader, listOf(archive)))
+        assertTrue(first != ShaderPrecompManager.stamp(ShaderPrecompManager.Driver(emptyMap(), "b"), env, shader, listOf(archive)))
+        archive.writeBytes(byteArrayOf(1, 2))
+        assertTrue(first != ShaderPrecompManager.stamp(a, env, shader, listOf(archive)))
+
+        ShaderPrecompManager.writeStamp(shader, first)
+        assertEquals(first, ShaderPrecompManager.readStamp(shader))
+        val other = temp.newFolder("451")
+        val outside = temp.newFile("outside-stamp").apply { writeText("keep") }
+        Files.createSymbolicLink(File(other, ShaderPrecompManager.STAMP_FILE).toPath(), outside.toPath())
+        assertEquals("", ShaderPrecompManager.readStamp(other))
+        ShaderPrecompManager.writeStamp(other, first)
+        assertEquals("keep", outside.readText())
+    }
+
+    @Test fun playingAddsOnlyItsNewRecordingsAndDriverChangesPrepareEverything() {
+        val shader = temp.newFolder("1174180")
+        val foz = File(shader, "fozpipelinesv6").apply { mkdirs() }
+        val steam = File(foz, "steam_pipeline_cache.foz").apply { writeBytes(ByteArray(64)) }
+        val run1 = File(foz, "steamapprun_pipeline_cache.abc.1.foz").apply { writeBytes(byteArrayOf(1)) }
+        val env = mapOf("MESA_DISK_CACHE_SINGLE_FILE" to "1")
+        val a = ShaderPrecompManager.Driver(emptyMap(), "a")
+        val done = ShaderPrecompManager.stamp(a, env, shader, listOf(steam, run1))
+        assertEquals(listOf(steam, run1), ShaderPrecompManager.pendingArchives("", done, shader, listOf(steam, run1)))
+        assertTrue(ShaderPrecompManager.pendingArchives(done, done, shader, listOf(steam, run1)).isEmpty())
+
+        steam.setLastModified(steam.lastModified() + 60_000L)
+        val run2 = File(foz, "steamapprun_pipeline_cache.abc.2.foz").apply { writeBytes(byteArrayOf(2)) }
+        run1.writeBytes(byteArrayOf(1, 3))
+        val now = listOf(steam, run1, run2)
+        assertEquals(listOf(run1, run2), ShaderPrecompManager.pendingArchives(done, ShaderPrecompManager.stamp(a, env, shader, now), shader, now))
+
+        val b = ShaderPrecompManager.Driver(emptyMap(), "b")
+        assertEquals(now, ShaderPrecompManager.pendingArchives(done, ShaderPrecompManager.stamp(b, env, shader, now), shader, now))
+        val tuned = ShaderPrecompManager.stamp(a, env + ("TU_DEBUG" to "x"), shader, now)
+        assertEquals(now, ShaderPrecompManager.pendingArchives(done, tuned, shader, now))
+    }
+
+    @Test fun gamesWithoutTheirOwnLaunchBorrowTheNewestSingleFileLaunch() {
+        val old = temp.newFile("old.env").apply { writeText("MESA_DISK_CACHE_SINGLE_FILE=1\nTU_DEBUG=old\n"); setLastModified(1_000L) }
+        val newer = temp.newFile("new.env").apply { writeText("MESA_DISK_CACHE_SINGLE_FILE=1\nTU_DEBUG=new\n"); setLastModified(2_000L) }
+        val other = temp.newFile("other.env").apply { writeText("MESA_DISK_CACHE_DATABASE=1\n"); setLastModified(3_000L) }
+        assertEquals("new", ShaderPrecompManager.fallbackEnv(listOf(old, other, newer, File(temp.root, "missing")))["TU_DEBUG"])
+        assertTrue(ShaderPrecompManager.fallbackEnv(listOf(other)).isEmpty())
     }
 }

@@ -257,9 +257,8 @@ public final class LinuxRuntime {
             bind(cmd, runtimeDir.getPath() + ":" + GUEST_RUNTIME_DIR);
         }
         if (sessionRoot != null) bind(cmd, sessionRoot.getPath());
-        if (externalStorage != null && externalStorage.isDirectory()) {
-            bind(cmd, externalStorage.getPath());
-        }
+        String sharedStoragePath = externalStorage != null && externalStorage.isDirectory() ? externalStorage.getPath() : null;
+        if (sharedStoragePath != null) bind(cmd, sharedStoragePath);
         File shm = new File(liveDir(context), "shm");
         shm.mkdirs();
         bind(cmd, shm.getPath() + ":/dev/shm");
@@ -319,6 +318,10 @@ public final class LinuxRuntime {
         bindCpuTemps(cmd, root);
         if (extraBinds != null) {
             for (String spec : extraBinds) bind(cmd, spec);
+        }
+        if (sharedStoragePath != null) {
+            // Keep /root/Storage ahead of this alias for conversions from host paths.
+            bind(cmd, sharedStoragePath + ":/sdcard");
         }
         List<String> specs = new ArrayList<>();
         for (int i = 0; i + 1 < cmd.size(); i += 2) specs.add(cmd.get(i + 1));

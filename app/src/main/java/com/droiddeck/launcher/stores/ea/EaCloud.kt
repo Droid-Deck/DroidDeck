@@ -78,8 +78,8 @@ internal class EaCloud(
 
     override fun put(files: Map<String, ByteArray>, modifiedMs: Map<String, Long>): Map<String, Long> {
         if (key == null) pick()
-        check(found || keys.size == 1) { "EA has no cloud save record for this game yet; play it once in the EA app" }
-        val target = key ?: keys.first()
+        // With no record under any key, the first write creates one under the last key, the one the EA app uses.
+        val target = key ?: keys.last()
         val seen = listed
         return locked("write", target) { lock, body ->
             val locked = manifestUrl(body)?.let { fetchManifest(it) }
@@ -124,7 +124,7 @@ internal class EaCloud(
                 return manifest
             }
         }
-        key = keys.first()
+        key = keys.last()
         found = false
         return null
     }
@@ -177,7 +177,8 @@ internal class EaCloud(
         private val HEADER = Regex("<header\\b([^>]*)/?>")
 
         fun keys(masterTitleId: String, multiplayerId: String): List<String> =
-            if (multiplayerId.isNotEmpty()) listOf("${masterTitleId}_$multiplayerId") else listOf(masterTitleId, "${masterTitleId}_$masterTitleId")
+            if (multiplayerId.isNotEmpty()) listOf("${masterTitleId}_$multiplayerId")
+            else listOf(masterTitleId, "${masterTitleId}_$masterTitleId", "${masterTitleId}_")
 
         fun manifestUrl(lockBody: String): String? = Regex("<manifest>([^<]+)</manifest>").find(lockBody)?.groupValues?.get(1)?.let(::unescape)
 

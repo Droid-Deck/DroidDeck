@@ -10,6 +10,7 @@ git init -q "$src"
 git -C "$src" fetch -q --depth 1 "$FOSSILIZE_REPO" "$FOSSILIZE_COMMIT"
 git -C "$src" checkout -q FETCH_HEAD
 git -C "$src" submodule update -q --init --depth 1
+for patch in "$here"/patches/*.patch; do git -C "$src" apply "$patch"; done
 cat > "$work/toolchain.cmake" <<TOOLCHAIN
 set(CMAKE_SYSTEM_NAME Linux)
 set(CMAKE_SYSTEM_PROCESSOR aarch64)
