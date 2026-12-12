@@ -52,6 +52,9 @@ int lsfg_npu_pipe_connected(const lsfg_npu_pipe *p);    // a service is connecte
 int lsfg_npu_pipe_motion_ok(const lsfg_npu_pipe *p);
 int lsfg_npu_pipe_out_f16(const lsfg_npu_pipe *p);      // 1 when READY.plan advertises LSFG_NPU_PLAN_F16
 int lsfg_npu_pipe_t2_ok(const lsfg_npu_pipe *p);        // 1 when READY.plan advertises LSFG_NPU_PLAN_TIER2 and not refused
+void lsfg_npu_pipe_t2_set_rot(lsfg_npu_pipe *p, int rot);  // 0=landscape, 1=90 CW portrait, 3=270 CW portrait
+void lsfg_npu_pipe_t2_clear_refused(lsfg_npu_pipe *p);  // forget a refused map (a new READY does this too)
+int lsfg_npu_pipe_t2_refused(const lsfg_npu_pipe *p);   // 1 after a refused map, until cleared
 int lsfg_npu_pipe_threads(const lsfg_npu_pipe *p);      // active HVX worker threads advertised in READY (default 4)
 uint64_t lsfg_npu_pipe_conn_id(const lsfg_npu_pipe *p); // monotonic ID of the active READY connection (0 when disconnected)
 int lsfg_npu_pipe_mem_fd(const lsfg_npu_pipe *p);       // shared rpcmem DMA-BUF fd (-1 if unavailable)
@@ -105,7 +108,9 @@ typedef struct {
     int map_failed;
     int map_timed_out;
     int ngen;
+    int out_rot;
     lsfg_npu_t2_buf gen[LSFG_NPU_GENS];
+    lsfg_npu_t2_buf real_rot;
     lsfg_npu_msg done;
     double ms[3];
 } lsfg_npu_t2_answer;

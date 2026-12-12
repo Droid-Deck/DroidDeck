@@ -240,14 +240,17 @@ object PortCatalog {
     // The one store whose build a port accepts, when its instructions say so ("the GOG release", "Steam version only")
     // or, for ports whose catalog text doesn't, from what their own app checks: CyPort runs only the GOG release of the
     // macOS game (its launcher compares the executable and GOG's libraries against that build). Null: any store.
-    private val STORE_ONLY = Regex("(?i)\\b(gog|steam)\\s+(?:release|version|build|copy)\\b|\\((gog|steam)\\)")
+    // "the Steam Mac version" names a store too.
+    private val STORE_ONLY = Regex("(?i)\\b(gog|steam)\\s+(?:(?:mac|macos|linux|windows|pc)\\s+)?(?:release|version|build|copy)\\b|\\((gog|steam)\\)")
     // Ports whose catalog text doesn't say which store's build they need. Empty while CyPort uses the fork above, which
     // runs both the GOG and the Steam release (upstream alone needed "cyport" to Store.GOG here).
     private val KNOWN_STORE = emptyMap<String, Store>()
+    // Ports whose fork override runs every store's build, whatever the catalog text says about upstream's.
+    private val ANY_STORE = setOf("cyport")
     private val EITHER_STORE = Regex("(?i)\\b(?:steam(?:\\s+(?:version|release|build|copy))?\\s*(?:or|/|and)\\s*(?:the\\s+)?gog|" +
         "gog(?:\\s+(?:version|release|build|copy))?\\s*(?:or|/|and)\\s*(?:the\\s+)?steam)\\b")
 
-    internal fun storeOnly(port: Port, need: DataNeed?): Store? = KNOWN_STORE[port.id] ?: need?.let { n ->
+    internal fun storeOnly(port: Port, need: DataNeed?): Store? = if (port.id in ANY_STORE) null else KNOWN_STORE[port.id] ?: need?.let { n ->
         val names = STORE_ONLY.findAll(n.text).map { m -> m.groupValues.drop(1).first { it.isNotEmpty() }.lowercase() }.toSet()
         // "the Steam or GOG version" offers either: no restriction ("the GOG version, not Steam" still means GOG).
         if (EITHER_STORE.containsMatchIn(n.text)) return@let null

@@ -414,7 +414,8 @@ def main():
                 protect = compat.adopt_extras(tools)
             owned = [str(int(g["appid"]) & 0xFFFFFFFF) for g in games if g.get("exe") and not g.get("native")]
             used = compat.register_default(cfg, apps=owned + [str(appid) for appid in set(routes.values())],
-                                           protect=protect, owned=owned, **own)
+                                           protect=protect, owned=owned,
+                                           linux=[str(int(g["appid"]) & 0xFFFFFFFF) for g in games if g.get("exe") and g.get("linux")], **own)
             print("droiddeck-steam-shortcuts: mapped them to %s" % used)
     except Exception as e:
         print("droiddeck-steam-shortcuts: compat mapping skipped (%s)" % e)
