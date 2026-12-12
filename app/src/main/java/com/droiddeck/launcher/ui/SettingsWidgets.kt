@@ -575,9 +575,10 @@ fun <T> ChoiceRow(
     chipModifier: Modifier = Modifier,
     hintLines: Int? = null,
     stacked: Boolean = false,
+    sideBySide: Boolean = false,
     onPick: (T) -> Unit,
 ) {
-    SettingsRow(label, hint, highlighted = host.open == key, hintLines = hintLines, stacked = stacked) {
+    SettingsRow(label, hint, highlighted = host.open == key, hintLines = hintLines, stacked = stacked, sideBySide = sideBySide) {
         ChoiceChip(host, key, label, options, selected, enabled, note, chipModifier, onPick)
     }
 }
@@ -752,6 +753,7 @@ fun ValueSlider(
 fun MultiRow(
     host: MenuHost, key: String, label: String, hint: String?,
     items: List<Pair<Int, String>>, selected: Set<Int>, enabled: Boolean = true, note: String? = null,
+    sideBySide: Boolean = false,
     onToggle: (Int, Boolean) -> Unit,
 ) {
     val open = host.open == key
@@ -760,7 +762,7 @@ fun MultiRow(
         selected.isEmpty() -> stringResource(R.string.widgets_none)
         else -> stringResource(R.string.widgets_n_of_m, selected.size, items.size)
     }
-    SettingsRow(label, hint, highlighted = open) {
+    SettingsRow(label, hint, highlighted = open, sideBySide = sideBySide) {
         Box {
             ValueChip(summary, open, enabled) { host.open = if (open) null else key }
             AnchoredMenu(open, onDismiss = { if (host.open == key) host.open = null }, title = label, note = note) { firstItemFocus ->
@@ -774,9 +776,9 @@ fun MultiRow(
 }
 
 @Composable
-fun ActionRow(label: String, hint: String?, button: String, onClick: () -> Unit, progress: Float? = null, modifier: Modifier = Modifier, sideBySide: Boolean = false) {
+fun ActionRow(label: String, hint: String?, button: String, onClick: () -> Unit, progress: Float? = null, modifier: Modifier = Modifier, sideBySide: Boolean = false, fill: Float? = null, enabled: Boolean = true) {
     SettingsRow(label, hint, sideBySide = sideBySide) {
-        SecondaryButton(button, compact = sideBySide, modifier = modifier, progress = progress, onClick = onClick)
+        SecondaryButton(button, enabled = enabled, compact = sideBySide, modifier = modifier, progress = progress, fillLevel = fill, onClick = onClick)
     }
 }
 
@@ -891,7 +893,7 @@ fun SettingsPage(
 
 @Composable
 fun <T> SegmentedTabs(options: List<Pair<T, String>>, selected: T?, modifier: Modifier = Modifier,
-    tabModifier: (T) -> Modifier = { Modifier }, onPick: (T) -> Unit) {
+    tabModifier: (T) -> Modifier = { Modifier }, enabled: Boolean = true, onPick: (T) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
     val index = options.indexOfFirst { it.first == selected }
@@ -904,6 +906,7 @@ fun <T> SegmentedTabs(options: List<Pair<T, String>>, selected: T?, modifier: Mo
         Box(
             modifier = Modifier
                 .height(48.dp).width(segment * options.size + 8.dp)
+                .alpha(if (enabled) 1f else 0.5f)
                 .clip(shape).background(colors.surfaceVariant).border(1.dp, pal.line2, shape)
                 .padding(4.dp),
         ) {
@@ -932,8 +935,8 @@ fun <T> SegmentedTabs(options: List<Pair<T, String>>, selected: T?, modifier: Mo
                             .clip(pillShape)
                             .glideBorder(hot, pillShape, if (chosen) pal.onSignal else pal.signal)
                             .hoverable(src)
-                            .selectable(selected = chosen, role = Role.Tab, interactionSource = src, indication = LocalIndication.current, onClick = pick)
-                            .controllerConfirm(onClick = pick),
+                            .selectable(selected = chosen, enabled = enabled, role = Role.Tab, interactionSource = src, indication = LocalIndication.current, onClick = pick)
+                            .controllerConfirm(enabled = enabled, onClick = pick),
                     ) {
                         Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1, softWrap = false)
                     }

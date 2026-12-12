@@ -63,6 +63,17 @@ class RedMagicAirTriggersTest {
         return device
     }
 
+    @Test fun aGameLayoutCopyKeepsTheTriggerMappingsOfItsSource() {
+        AirTriggerPrefs.setButton(context, "shared", AirTrigger.LEFT, "jump")
+        AirTriggerPrefs.setAction(context, "shared", AirTrigger.LEFT, AirTriggerAction.entries.last())
+        AirTriggerPrefs.setButton(context, "copy", AirTrigger.RIGHT, "fire")
+        AirTriggerPrefs.copyLayout(context, "shared", "copy")
+        assertEquals("jump", AirTriggerPrefs.button(context, "copy", AirTrigger.LEFT))
+        assertEquals(AirTriggerAction.entries.last(), AirTriggerPrefs.action(context, "copy", AirTrigger.LEFT))
+        assertEquals("fire", AirTriggerPrefs.button(context, "copy", AirTrigger.RIGHT))
+        assertEquals("jump", AirTriggerPrefs.button(context, "shared", AirTrigger.LEFT))
+    }
+
     @Test fun onlyTheTriggerDeviceKeysAreAirTriggers() {
         val triggers = keyboard(10, "nubia_tgk_aw_sar0_ch0")
         val externalKeyboard = keyboard(11, "Keychron K2", KeyEvent.KEYCODE_F7, KeyEvent.KEYCODE_F8, external = true)

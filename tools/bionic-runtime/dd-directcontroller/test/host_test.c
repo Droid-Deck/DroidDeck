@@ -137,6 +137,55 @@ int main(void) {
     parse_paths("0=/a/r0;1=/a/r1;4=/a/mouse;x=bad;2=;3=/a/r3", take, got, 4);
     CHECK(!strcmp(got, "0:/a/r0|1:/a/r1|3:/a/r3|"), "parsed '%s' (slot 4 = mouse and malformed entries skipped)", got);
 
+    /* Steam virtual pad description: the bits fakeinput's is_gamepad tests (a 12-06 Steam session's
+     * "Microsoft X-Box 360 pad 0" had EV_KEY/EV_ABS/EV_FF, BTN_SOUTH.., ABS_X..) */
+    static uint8_t ud[DDC_UINPUT_DESC_SIZE];
+    ud[0] = 0x44; ud[1] = 0x55; ud[2] = 0x49; ud[3] = 0x46;
+    ud[DDC_UD_EVBITS] = (1u << 1) | (1u << 3);
+    ud[DDC_UD_KEYBITS + 0x130 / 8] = 1u << (0x130 % 8);
+    ud[DDC_UD_ABSBITS] = 1u;
+    CHECK(ddc_uinput_gamepad(ud), "gamepad description not recognised");
+    ud[DDC_UD_ABSBITS] = 0;
+    CHECK(!ddc_uinput_gamepad(ud), "description without ABS_X taken as a gamepad");
+    ud[DDC_UD_ABSBITS] = 1u;
+    ud[0] = 0;
+    CHECK(!ddc_uinput_gamepad(ud), "description with a bad magic taken as a gamepad");
+    CHECK(DDC_UINPUT_FILE_SIZE == 100192u && DDC_RING_FULL_SIZE == 98368u, "uinput file layout %u/%u",
+          (unsigned)DDC_UINPUT_FILE_SIZE, (unsigned)DDC_RING_FULL_SIZE);
+
+    /* newest event timestamp: entry (write_seq - 1) % capacity, also across the wrap */
+    static uint8_t ringbuf[DDC_RING_FULL_SIZE] __attribute__((aligned(8)));
+    uint8_t *saved = wmap;
+    wmap = ringbuf;
+    header();
+    CHECK(ddc_newest_event_us(ringbuf) == 0, "timestamp with no event");
+    uint64_t w = DDC_RING_CAPACITY + 3; /* entry 2 */
+    put64(DDC_OFF_WRITE_SEQ, w);
+    uint32_t e = DDC_RING_HEADER_SIZE + 2u * DDC_RING_EVENT_SIZE;
+    put64(e, 1765170000ull);
+    put64(e + 8, 123456ull);
+    CHECK(ddc_newest_event_us(ringbuf) == 1765170000123456ll, "timestamp %lld", (long long)ddc_newest_event_us(ringbuf));
+    put64(e + 8, 2000000ull);
+    CHECK(ddc_newest_event_us(ringbuf) == 0, "implausible usec accepted");
+    wmap = saved;
+
+    /* measurement matching and the histogram */
+    ddc_pad a = {DDC_XI_A, 0, 255, 1000, -32767, 0, 0}, b = a;
+    b.lx += DDC_MEASURE_STICK_TOL;
+    b.rt -= DDC_MEASURE_TRIGGER_TOL;
+    CHECK(ddc_pad_same(&a, &b), "values within the tolerance differ");
+    b.lx += 1;
+    CHECK(!ddc_pad_same(&a, &b), "stick beyond the tolerance matched");
+    b = a;
+    b.buttons |= DDC_XI_B;
+    CHECK(!ddc_pad_same(&a, &b), "different buttons matched");
+    uint32_t hist[DDC_MEASURE_BUCKETS] = {0};
+    hist[2] = 5; hist[4] = 4; hist[40] = 1;
+    CHECK(ddc_hist_quantile(hist, 10, 500) == 2, "median %u", ddc_hist_quantile(hist, 10, 500));
+    CHECK(ddc_hist_quantile(hist, 10, 900) == 4, "p90 %u", ddc_hist_quantile(hist, 10, 900));
+    CHECK(ddc_hist_quantile(hist, 10, 1000) == 40, "max bucket %u", ddc_hist_quantile(hist, 10, 1000));
+    CHECK(ddc_hist_quantile(hist, 0, 500) == 0, "empty histogram");
+
     printf(failures ? "host_test: %d failure(s)\n" : "host_test: OK\n", failures);
     return failures ? 1 : 0;
 }
