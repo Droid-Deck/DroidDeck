@@ -54,6 +54,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG Adaptiv %1$d</string>
+    <string name="frame_gen_adaptive">Adaptiv</string>
     <string name="lsfg_needs_steam">Krever Lossless Scaling på Steam</string>
     <string name="lsfg_problem_failed">LSFG kunne ikke forberede shaderne sine fra Lossless.dll</string>
     <string name="lsfg_npu_title">Bruk NPU-en</string>
@@ -635,6 +636,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">Av</string>
     <string name="perf_gpuclock">Hold GPU-en på toppfrekvens</string>
+    <string name="perf_menu_fan_off">Vifte av i DroidDecks menyer</string>
+    <string name="perf_menu_fan_off_hint">Game Space kjører viften når DroidDeck er åpen. Dette holder den av på startskjermen og i Steams menyer. Viftevalget i Game Space gjelder igjen når et spill starter.</string>
     <string name="perf_fixes">Sesjonsfikser</string>
     <string name="perf_sysmem">Turnip: sysmem-rendering</string>
     <string name="perf_sysmem_hint">Gjelder Steam-klienten og spill. Påkrevd på Adreno 710/720/722.</string>
@@ -1378,6 +1381,10 @@
     <string name="setup_frost_card_transparency_hint">Hvor mye av bakgrunnsbildet som synes gjennom kortene.</string>
     <string name="setup_low_storage_warning">Advar når lagringsplassen er lav</string>
     <string name="setup_low_storage_warning_hint">Spør før Steam startes når ledig plass er under 10 GB.</string>
+    <string name="setup_discord_presence">Vis spillet mitt på Discord</string>
+    <string name="setup_discord_presence_hint">Discord-statusen din viser hva du spiller i en økt. Krever at Discord-appen er installert og pålogget på denne enheten.</string>
+    <string name="discord_presence_steam">I Steam</string>
+    <string name="discord_presence_desktop">På skrivebordet</string>
     <string name="ctrl_layout">Oppsett</string>
     <string name="ctrl_edit">Rediger</string>
     <string name="ctrl_reset">Nullstill</string>
@@ -1847,6 +1854,8 @@
     <string name="theme_gradient_detail">Dine egne primær- og sekundærfarger, blandet på knapper og uthevinger.</string>
     <string name="theme_gradient_primary">Primær</string>
     <string name="theme_gradient_secondary">Sekundær</string>
+    <string name="theme_gradient_system">Bruk fargene fra Android</string>
+    <string name="theme_gradient_system_hint">Begge fargene følger bakgrunnsbildet ditt og fargeinnstillingene i Android.</string>
     <string name="theme_color_hue">Fargetone</string>
     <string name="theme_color_saturation">Metning</string>
     <string name="theme_color_brightness">Lysstyrke</string>
@@ -3860,6 +3869,7 @@
     <string name="sync_not_running">Syncthing kjører ikke.</string>
     <string name="session_end_steam_sigill">Steam stoppet med en ulovlig instruksjon (SIGILL). Dette kan være et kompatibilitetsproblem med CPU-instruksjoner eller et klientkrasj. Del loggene sammen med detaljer om enheten din.</string>
     <string name="session_end_steam_try_x64">Du kan prøve Steam-innstillinger → Steam-klient → x86-64 (eksperimentell). Det krever en ekstra nedlasting og kan kjøre tregere.</string>
+    <string name="session_end_fex_kernel">x86-programmer og x86-64-Steam-klienten kjører gjennom FEX, som ikke kan kjøre fordi denne enhetens Linux-kjerne (%1$s) ikke eksponerer CPU-ID-registre (cpuid mangler).</string>
     <string name="session_end_vulkan_device">Linux-grafikkdriveren fant ingen brukbar Vulkan-enhet. Sjekk at den valgte Linux-GPU-driveren støtter denne GPU-en.</string>
     <string name="session_end_gpu_unsupported">Denne sesjonen kan ikke starte fordi denne GPU-en ikke har noen kompatibel Linux Vulkan-driver i det nåværende oppsettet. Adreno Turnip-drivere kan ikke gi støtte for MediaTek/Mali-GPU-er.</string>
     <string name="setup_group_memory">Minne</string>
@@ -3909,6 +3919,7 @@
     <string name="stores_owned_in_library">Eide spill i Bibliotek</string>
     <string name="library_filter_added">Lagt til</string>
     <string name="library_filter">Filter</string>
+    <string name="library_random">Tilfeldig spill</string>
     <string name="library_filter_installed">Bare installerte</string>
     <string name="library_filter_all_owned">Alle eide spill</string>
     <string name="library_no_installed_matches">Ingen installerte spill samsvarer med disse filtrene.</string>
@@ -4071,6 +4082,13 @@
     <string name="stores_gamejolt_build_open">Åpne på Game Jolt</string>
     <string name="stores_gamejolt_archive">%1$s-arkiver støttes ikke</string>
     <string name="stores_gamejolt_extract_failed">Kunne ikke pakke ut nedlastingen (kode %1$d)</string>
+    <string name="stores_humble_not_owned">Ikke i Humble-biblioteket ditt</string>
+    <string name="stores_humble_no_build">Ingen Windows- eller Linux-nedlasting for dette spillet</string>
+    <string name="stores_humble_no_exe">Fant ikke noe Windows-spill i nedlastingen</string>
+    <string name="stores_humble_no_linux_exe">Fant ikke noe x86 Linux-program i nedlastingen</string>
+    <string name="stores_humble_no_link">Humble ga ingen nedlastingslenke</string>
+    <string name="stores_humble_download_failed">Humble svarte HTTP %1$d</string>
+    <string name="stores_humble_checksum">Nedlastingen samsvarte ikke med Humbles kontrollsum. Prøv igjen.</string>
     <string name="stores_gamejolt_download_unreachable">Kunne ikke nå Game Jolt</string>
     <string name="stores_gamejolt_download_no_link">Game Jolt ga ingen nedlastingslenke</string>
     <string name="stores_gamejolt_section_featured">Fremhevet</string>
@@ -4234,4 +4252,12 @@
     <string name="shader_prep_start">Forbered</string>
     <string name="shader_prep_preparing">Forbereder shadere</string>
     <string name="shader_prep_clear">Tøm shader-hurtigbuffer</string>
+    <string name="display_upscale_order">Oppskaleringsrekkefølge</string>
+    <string name="display_upscale_order_before">Før bildegenerering</string>
+    <string name="display_upscale_order_after">Etter bildegenerering</string>
+    <string name="display_upscale_order_auto_after">Auto oppskalerer nå etter bildegenerering (før den mens spillets bilde er HDR).</string>
+    <string name="display_upscale_order_auto_before">Auto oppskalerer nå før bildegenerering.</string>
+    <string name="display_upscale_order_rule_after">Med filteret og bildegenereringen fra standardinnstillingene oppskalerer Auto etter bildegenerering, og før den når en skjermeffekt er på, spillets bilde er HDR eller en visning i VR, i side-ved-side-3D eller på en virtuell skjerm er på.</string>
+    <string name="display_upscale_order_rule_before">Med filteret og bildegenereringen fra standardinnstillingene oppskalerer Auto før bildegenerering.</string>
+    <string name="display_upscale_order_note">Før: oppskalerer hvert spillbilde én gang før bildegenerering. Etter: kjører bildegenerering i spilloppløsning og oppskalerer hvert utgangsbilde. Ignoreres når skjermeffekter for etterbehandling er aktive, spillets bilde er HDR eller en visning i VR, i side-ved-side-3D eller på en virtuell skjerm er på.</string>
 </resources>

@@ -588,6 +588,11 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetUpscaleSharpness(
 }
 
 JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetUpscaleFrameGenOrder(JNIEnv *env, jclass clazz, jint order) {
+    vkp_effects_set_framegen_order(order);
+}
+
+JNIEXPORT void JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetCas(JNIEnv *env, jclass clazz, jboolean enabled, jint sharpness) {
     vkp_effects_set_cas(enabled ? 1 : 0, sharpness);
 }

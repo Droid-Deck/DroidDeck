@@ -54,6 +54,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG 적응형 %1$d</string>
+    <string name="frame_gen_adaptive">적응형</string>
     <string name="lsfg_needs_steam">Steam에서 Lossless Scaling이 필요합니다</string>
     <string name="lsfg_problem_failed">LSFG가 이 Lossless.dll에서 셰이더를 준비할 수 없습니다</string>
     <string name="lsfg_npu_title">NPU 사용</string>
@@ -633,6 +634,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">끄기</string>
     <string name="perf_gpuclock">GPU를 최고 클럭으로 유지</string>
+    <string name="perf_menu_fan_off">DroidDeck 메뉴에서 팬 끄기</string>
+    <string name="perf_menu_fan_off_hint">Game Space는 DroidDeck이 열려 있으면 팬을 돌립니다. 이 옵션은 홈 화면과 Steam 메뉴에서 팬을 꺼 둡니다. 게임이 시작되면 Game Space의 팬 설정이 다시 적용됩니다.</string>
     <string name="perf_fixes">세션 수정</string>
     <string name="perf_sysmem">Turnip: sysmem 렌더링</string>
     <string name="perf_sysmem_hint">Steam 클라이언트와 게임에 적용됩니다. Adreno 710/720/722에 필수입니다.</string>
@@ -1372,6 +1375,10 @@
     <string name="setup_frost_card_transparency_hint">카드 너머로 배경화면이 얼마나 비쳐 보이는지 정합니다.</string>
     <string name="setup_low_storage_warning">저장 공간이 부족할 때 경고</string>
     <string name="setup_low_storage_warning_hint">여유 공간이 10GB 미만이면 Steam을 시작하기 전에 확인합니다.</string>
+    <string name="setup_discord_presence">Discord에 내 게임 표시</string>
+    <string name="setup_discord_presence_hint">세션에서 플레이 중인 게임을 Discord 상태에 표시합니다. 이 기기에 Discord 앱이 설치되어 있고 로그인되어 있어야 합니다.</string>
+    <string name="discord_presence_steam">Steam 이용 중</string>
+    <string name="discord_presence_desktop">데스크톱 이용 중</string>
     <string name="ctrl_layout">레이아웃</string>
     <string name="ctrl_edit">편집</string>
     <string name="ctrl_reset">초기화</string>
@@ -1829,6 +1836,8 @@
     <string name="theme_gradient_detail">직접 고른 기본색과 보조색이 버튼과 강조 표시에 섞여 적용됩니다.</string>
     <string name="theme_gradient_primary">기본색</string>
     <string name="theme_gradient_secondary">보조색</string>
+    <string name="theme_gradient_system">Android 색상 사용</string>
+    <string name="theme_gradient_system_hint">두 색상 모두 배경화면과 Android 색상 설정을 따릅니다.</string>
     <string name="theme_color_hue">색조</string>
     <string name="theme_color_saturation">채도</string>
     <string name="theme_color_brightness">명도</string>
@@ -3746,6 +3755,7 @@
     <string name="sync_not_running">Syncthing이 실행 중이 아닙니다.</string>
     <string name="session_end_steam_sigill">Steam이 잘못된 명령어(SIGILL)로 중지되었습니다. CPU 명령어 호환성 문제이거나 클라이언트 충돌일 수 있습니다. 기기 정보와 함께 로그를 공유하세요.</string>
     <string name="session_end_steam_try_x64">Steam 설정 → Steam 클라이언트 → x86-64(실험적)를 시도해 볼 수 있습니다. 추가 다운로드가 필요하며 더 느리게 실행될 수 있습니다.</string>
+    <string name="session_end_fex_kernel">x86 프로그램과 x86-64 Steam 클라이언트는 FEX로 실행되지만, Linux 커널(%1$s)이 CPU ID 레지스터(cpuid)를 노출하지 않아 이 기기에서 FEX를 실행할 수 없습니다.</string>
     <string name="session_end_vulkan_device">Linux 그래픽 드라이버가 사용 가능한 Vulkan 장치를 찾지 못했습니다. 선택한 Linux GPU 드라이버가 이 GPU를 지원하는지 확인하세요.</string>
     <string name="session_end_gpu_unsupported">현재 설정에 이 GPU와 호환되는 Linux Vulkan 드라이버가 없어 세션을 시작할 수 없습니다. Adreno Turnip 드라이버로는 MediaTek/Mali GPU를 지원할 수 없습니다.</string>
     <string name="glasses_6dof">6DoF 가상 화면</string>
@@ -3880,6 +3890,7 @@
     <string name="stores_owned_in_library">라이브러리의 보유 게임</string>
     <string name="library_filter_added">추가됨</string>
     <string name="library_filter">필터</string>
+    <string name="library_random">무작위 게임</string>
     <string name="library_filter_installed">설치된 게임만</string>
     <string name="library_filter_all_owned">보유한 모든 게임</string>
     <string name="library_no_installed_matches">이 필터와 일치하는 설치된 게임이 없습니다.</string>
@@ -4041,6 +4052,13 @@
     <string name="stores_gamejolt_build_open">Game Jolt에서 열기</string>
     <string name="stores_gamejolt_archive">%1$s 압축 파일은 지원하지 않습니다</string>
     <string name="stores_gamejolt_extract_failed">다운로드한 파일의 압축을 풀 수 없습니다(코드 %1$d)</string>
+    <string name="stores_humble_not_owned">Humble 라이브러리에 없습니다</string>
+    <string name="stores_humble_no_build">이 게임에는 Windows 또는 Linux 다운로드가 없습니다</string>
+    <string name="stores_humble_no_exe">다운로드에서 Windows 게임을 찾을 수 없습니다</string>
+    <string name="stores_humble_no_linux_exe">다운로드에서 x86 Linux 프로그램을 찾을 수 없습니다</string>
+    <string name="stores_humble_no_link">Humble이 다운로드 링크를 제공하지 않았습니다</string>
+    <string name="stores_humble_download_failed">Humble이 HTTP %1$d을(를) 반환했습니다</string>
+    <string name="stores_humble_checksum">다운로드가 Humble 체크섬과 일치하지 않습니다. 다시 시도하세요.</string>
     <string name="stores_gamejolt_download_unreachable">Game Jolt에 연결할 수 없습니다</string>
     <string name="stores_gamejolt_download_no_link">Game Jolt에서 다운로드 링크를 제공하지 않았습니다</string>
     <string name="stores_gamejolt_section_featured">추천</string>
@@ -4204,4 +4222,12 @@
     <string name="shader_prep_start">준비</string>
     <string name="shader_prep_preparing">셰이더 준비 중</string>
     <string name="shader_prep_clear">셰이더 캐시 지우기</string>
+    <string name="display_upscale_order">업스케일 순서</string>
+    <string name="display_upscale_order_before">프레임 생성 전</string>
+    <string name="display_upscale_order_after">프레임 생성 후</string>
+    <string name="display_upscale_order_auto_after">자동은 현재 프레임 생성 후에 업스케일합니다(게임 화면이 HDR인 동안에는 프레임 생성 전).</string>
+    <string name="display_upscale_order_auto_before">자동은 현재 프레임 생성 전에 업스케일합니다.</string>
+    <string name="display_upscale_order_rule_after">기본 필터와 기본 프레임 생성을 사용하면 자동은 프레임 생성 후에 업스케일하며, 화면 효과가 켜져 있거나 게임 화면이 HDR이거나 VR, 사이드 바이 사이드 3D 또는 가상 화면이 켜져 있으면 프레임 생성 전에 업스케일합니다.</string>
+    <string name="display_upscale_order_rule_before">기본 필터와 기본 프레임 생성을 사용하면 자동은 프레임 생성 전에 업스케일합니다.</string>
+    <string name="display_upscale_order_note">프레임 생성 전: 각 게임 프레임을 한 번 업스케일한 다음 프레임을 생성합니다. 프레임 생성 후: 게임 해상도로 프레임 생성을 실행하고 각 출력 프레임을 업스케일합니다. 후처리 화면 효과가 활성화되어 있거나 게임 화면이 HDR이거나 VR, 사이드 바이 사이드 3D 또는 가상 화면이 켜져 있으면 무시됩니다.</string>
 </resources>

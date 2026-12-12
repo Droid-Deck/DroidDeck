@@ -44,7 +44,9 @@ with its picture, age and size, a Load state button and a two-step Discard (the 
 frees). A game's page uses its saved picture as the hero and puts a "Load <game> state" button above
 Play. Loading flies the picture from its tile into the session, saving lands it in the tile
 (`FrozenHandoff`), and discarding shatters it. The tab sits under More; its gear holds the switch for
-Save state and quit (on by default), and the tab stays when it is off.
+Save state and quit (off by default), and the tab stays when it is off. The switch stays off by
+default because a session started with it records every Vulkan command, which costs CPU-bound games
+up to half their frame rate.
 
 The virtual pad's files (`SessionSnapshots.keepInput`) are kept with the slot and put back before a
 restore, so the controller works in a thawed session.
@@ -112,7 +114,9 @@ path points into it.
    for the same reason, and kept as memory of their own (one kernel maps every buffer through the
    device's inode, another gives each its own file).
 4. Processes are left out when a restore would get them wrong: the log writer, Chromium's GPU process
-   (its browser starts a new one) and a process the hook keeps lingering after its program exited.
+   (its browser starts a new one) and a process the hook keeps lingering after its program exited. The
+   Agent tab's programs load the session preload too, but are not the session's: they carry
+   `DD_AGENT=1` and are left out, or a freeze would end the agent.
 5. The originals are killed.
 
 ## Restore

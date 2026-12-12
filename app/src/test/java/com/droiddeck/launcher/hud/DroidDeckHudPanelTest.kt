@@ -34,6 +34,26 @@ class DroidDeckHudPanelTest {
         assertEquals(DroidDeckHudSize.MINIMAL, DroidDeckHudSize.from(DroidDeckHudConfig.DEFAULTS["hudSize"]))
     }
 
+    @Test fun samplingTracksVisibleRowsAndTheCollapsedTab() {
+        val app = RuntimeEnvironment.getApplication()
+        val hud = DroidDeckHudView(app)
+        fun configure(vararg changes: Pair<String, String>) {
+            hud.applyConfig(DroidDeckHudConfig.encode(DroidDeckHudConfig.DEFAULTS + changes))
+        }
+        configure()
+        assertTrue("showLow1" in hud.enabledRows)
+        assertFalse("showCPUUsage" in hud.enabledRows)
+        assertFalse("showBatteryTime" in hud.enabledRows)
+        configure("hudSize" to "mega", "showLow1" to "0")
+        assertFalse("showLow1" in hud.enabledRows)
+        assertTrue("showCPUUsage" in hud.enabledRows)
+        assertTrue("showPerCore" in hud.enabledRows)
+        configure("hudDock" to "left")
+        assertTrue(hud.enabledRows.isEmpty())
+        configure("showBatteryTime" to "1")
+        assertTrue("showBatteryTime" in hud.enabledRows)
+    }
+
     @Test fun theHudStartsUnlocked() {
         assertEquals("0", DroidDeckHudConfig.DEFAULTS["hudLocked"])
     }

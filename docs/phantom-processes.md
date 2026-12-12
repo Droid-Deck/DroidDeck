@@ -548,8 +548,11 @@ The hook now reaps them from SIGCHLD (`ddh_reap_unclaimed()`):
   program at its start. A zombie child whose record names another parent was adopted. An own child
   (recorded with this parent, or with no record, such as a static program a `vfork()` started) is
   left for its program's wait.
-- **A handed-off program's forked child,** as a wait's look reaps it: the program's exit stays in
-  the table for the parent's wait.
+- **A handed-off program's forked child,** once the handed-off program itself has exited (or its
+  worker is gone), as a wait's look reaps it: the program's exit stays in the table for the
+  parent's wait. While the handed-off program is still running, its forked child stays in `/proc`
+  so parents that discover live children by scanning `/proc/*/stat` before signalling and waiting
+  (such as gamescope shutting down `gamescopereaper --respawn -- mangoapp`) still find it.
 
 The program's SIGCHLD action runs first, and `sigaction()` shows it as the program set it.
 `SIG_IGN` and `SA_NOCLDWAIT` stay the kernel's. A program that leaves SIGCHLD alone gets the

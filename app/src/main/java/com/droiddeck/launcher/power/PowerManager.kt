@@ -16,6 +16,7 @@ import java.util.concurrent.ConcurrentLinkedDeque
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /** One second of what the chip is doing, for the page. */
 class PowerLive(
@@ -89,17 +90,23 @@ object PowerManager {
      */
     private val worker = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "power").apply { isDaemon = true } }
     private val frameClock = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "power-frames").apply { isDaemon = true } }
+    private val scheduleLock = Any()
+    private val pageObservers = AtomicInteger(0)
+    @Volatile private var sessionActive = false
+    @Volatile private var needAutoFrames = false
     @Volatile private var stepTask: ScheduledFuture<*>? = null
     @Volatile private var frameTask: ScheduledFuture<*>? = null
-    @Volatile private var appContext: Context? = null
+    @Volatile internal var appContext: Context? = null
     @Volatile private var steamGame: String? = null
     private var lastScene = PowerScene.NONE
+    private var sleepApplied = false
     private var ownershipLost = false
     @Volatile private var targetListener: (Int) -> Unit = {}
     @Volatile private var decision: ForeignChoice? = null
 
-    private var writer: PowerWriter? = null
-    private var fs: SysFs = RealSysFs
+    internal var writer: PowerWriter? = null
+    internal var fs: SysFs = RealSysFs
+    internal var screenOnOverride: ((Context) -> Boolean)? = null
     private var fanInfo: FanInfo? = null
     private var sensors: PowerSensors? = null
 
@@ -132,37 +139,113 @@ object PowerManager {
     /** The game with focus inside a Steam session, as the session screen sees it; null on the Steam menu. */
     fun setSteamGame(id: String?) {
         steamGame = id
+        appContext?.let { GameSpaceFan.update(it, gameRunning()) }
     }
+
+    fun syncGameSpaceFan(context: Context) {
+        GameSpaceFan.update(context, gameRunning(), now = true)
+    }
+
+    /** Steam's menus count as between games; any other session is treated as a game. */
+    private fun gameRunning(): Boolean =
+        SessionState.running && (SessionState.mode != SessionService.MODE_STEAM || steamGame != null)
 
     private fun currentGame(): String? =
         if (SessionState.mode == SessionService.MODE_RUN) SessionState.gameId else steamGame
 
+    internal enum class LiveReadMode { NONE, THERMAL_ONLY, FULL }
+
+    internal fun shouldSampleFrames(
+        sessionActive: Boolean,
+        suspended: Boolean,
+        pageVisible: Boolean,
+        needAutoFrames: Boolean,
+    ): Boolean = sessionActive && !suspended && (pageVisible || needAutoFrames)
+
+    internal fun liveReadMode(
+        suspended: Boolean,
+        pageVisible: Boolean,
+        managing: Boolean,
+        config: PowerConfig,
+        hasFan: Boolean,
+    ): LiveReadMode = when {
+        suspended -> LiveReadMode.NONE
+        pageVisible -> LiveReadMode.FULL
+        managing && (config.mode == PowerMode.AUTO || (hasFan && (config.fan == FanMode.STEADY || config.fan == FanMode.CURVE))) ->
+            LiveReadMode.THERMAL_ONLY
+        else -> LiveReadMode.NONE
+    }
+
+    internal fun hasStepTask(): Boolean = synchronized(scheduleLock) { stepTask != null }
+    internal fun hasFrameTask(): Boolean = synchronized(scheduleLock) { frameTask != null }
+
+    private fun syncSchedules() {
+        synchronized(scheduleLock) {
+            val suspended = SessionState.suspended
+            val wantStep = sessionActive && (!suspended || ui.sleep)
+            if (wantStep && stepTask == null) {
+                stepTask = worker.scheduleWithFixedDelay({
+                    runCatching { step() }.onFailure { Log.w(TAG, "power step", it) }
+                }, SECOND_MS, SECOND_MS, TimeUnit.MILLISECONDS)
+            } else if (!wantStep && stepTask != null) {
+                stepTask?.cancel(false)
+                stepTask = null
+            }
+
+            val wantFrames = shouldSampleFrames(
+                sessionActive = sessionActive,
+                suspended = suspended,
+                pageVisible = pageObservers.get() > 0,
+                needAutoFrames = needAutoFrames,
+            )
+            if (wantFrames && frameTask == null) {
+                lastFrames = runCatching { WaylandCompositor.gameFrameCount() }.getOrDefault(0L)
+                lastFramesAt = SystemClock.elapsedRealtime()
+                buckets.clear()
+                frameTask = frameClock.scheduleAtFixedRate({ countFrames() }, TICK_MS, TICK_MS, TimeUnit.MILLISECONDS)
+            } else if (!wantFrames && frameTask != null) {
+                frameTask?.cancel(false)
+                frameTask = null
+                buckets.clear()
+            }
+        }
+    }
+
     fun onSessionStart(context: Context) {
         appContext = context.applicationContext
         steamGame = null
-        stepTask?.cancel(false)
-        frameTask?.cancel(false)
+        synchronized(scheduleLock) {
+            sessionActive = true
+            needAutoFrames = false
+            sleepApplied = false
+            stepTask?.cancel(false)
+            frameTask?.cancel(false)
+            stepTask = null
+            frameTask = null
+            buckets.clear()
+        }
         post {
             recover(context)
             probe(context)
             reloadConfig()
+            syncSchedules()
         }
-        lastFrames = WaylandCompositor.gameFrameCount()
-        lastFramesAt = SystemClock.elapsedRealtime()
-        buckets.clear()
-        frameTask = frameClock.scheduleAtFixedRate({ countFrames() }, TICK_MS, TICK_MS, TimeUnit.MILLISECONDS)
-        stepTask = worker.scheduleWithFixedDelay({
-            runCatching { step() }.onFailure { Log.w(TAG, "power step", it) }
-        }, SECOND_MS, SECOND_MS, TimeUnit.MILLISECONDS)
+        syncSchedules()
     }
 
     /** Puts everything back before the session goes; waits a few seconds at most for the device service. */
     fun onSessionStop(context: Context) {
         steamGame = null
-        stepTask?.cancel(false)
-        frameTask?.cancel(false)
-        stepTask = null
-        frameTask = null
+        GameSpaceFan.update(context, gameRunning = false, now = true)
+        synchronized(scheduleLock) {
+            sessionActive = false
+            needAutoFrames = false
+            stepTask?.cancel(false)
+            frameTask?.cancel(false)
+            stepTask = null
+            frameTask = null
+            buckets.clear()
+        }
         runCatching {
             worker.submit {
                 restore(context, endPause = true)
@@ -172,6 +255,31 @@ object PowerManager {
         }.onFailure { Log.w(TAG, "restore at session end did not finish; the watchdog will", it) }
     }
 
+    fun onSuspendChanged(context: Context, suspended: Boolean) {
+        appContext = context.applicationContext
+        if (suspended) needAutoFrames = false
+        syncSchedules()
+        if (suspended && ui.sleep) post { step() }
+    }
+
+    /** Tracks when the Power drawer page is visible so live telemetry and frame counting run only when needed. */
+    fun setPageVisible(context: Context, visible: Boolean) {
+        if (previewing) return
+        if (visible) {
+            pageObservers.incrementAndGet()
+            appContext = context.applicationContext
+            syncSchedules()
+            post {
+                if (ui.hardware == null) probe(context)
+                reloadConfig()
+                if (!SessionState.suspended) ui.live = readLive(context, LiveReadMode.FULL, needBatteryC = true)
+            }
+        } else {
+            pageObservers.updateAndGet { (it - 1).coerceAtLeast(0) }
+            syncSchedules()
+        }
+    }
+
     /** Opens the page: reads what is there so the page is right before the first tick. */
     fun refresh(context: Context) {
         if (previewing) return
@@ -179,6 +287,7 @@ object PowerManager {
         post {
             if (ui.hardware == null) probe(context)
             reloadConfig()
+            if (!SessionState.suspended) ui.live = readLive(context, LiveReadMode.FULL, needBatteryC = true)
         }
     }
 
@@ -196,7 +305,10 @@ object PowerManager {
 
     fun setSleep(context: Context, on: Boolean) {
         ui.sleep = on
-        post { PowerStore.setSleep(context, on) }
+        post {
+            PowerStore.setSleep(context, on)
+            syncSchedules()
+        }
     }
 
     fun setMenus(context: Context, on: Boolean) {
@@ -314,14 +426,16 @@ object PowerManager {
 
     /** Any display that is on counts, so a game shown on an external display is not put to sleep with the phone. */
     private fun screenOn(context: Context): Boolean {
+        screenOnOverride?.let { return it(context) }
         if (context.getSystemService(android.os.PowerManager::class.java)?.isInteractive != false) return true
         val displays = context.getSystemService(android.hardware.display.DisplayManager::class.java)?.displays.orEmpty()
         return displays.any { it.state == android.view.Display.STATE_ON }
     }
 
     private fun countFrames() {
+        if (!sessionActive || SessionState.suspended) return
         val now = SystemClock.elapsedRealtime()
-        val frames = WaylandCompositor.gameFrameCount()
+        val frames = runCatching { WaylandCompositor.gameFrameCount() }.getOrDefault(lastFrames)
         val dt = (now - lastFramesAt).coerceAtLeast(1) / 1000.0
         buckets.addLast((frames - lastFrames) / dt)
         lastFrames = frames
@@ -329,21 +443,46 @@ object PowerManager {
         while (buckets.size > (4 * SECOND_MS / TICK_MS).toInt()) buckets.pollFirst()
     }
 
-    private fun step() {
+    internal fun step() {
         val context = appContext ?: return
+        val suspended = SessionState.suspended
+        if (suspended) {
+            needAutoFrames = false
+            syncSchedules()
+            if (!ui.sleep) return
+            val hw = ui.hardware
+            val w = writer
+            if (hw == null || !hw.supported || w == null || ui.foreignPending ||
+                decision == ForeignChoice.READ_ONLY || ui.paused != null) return
+            val screenOn = screenOn(context)
+            if (screenOn) {
+                if (lastScene == PowerScene.SLEEP) {
+                    sleepApplied = false
+                    checkForeignOwnership(context, hw, w)
+                    if (saved != null) restore(context, endPause = false)
+                    lastScene = PowerScene.NONE
+                    ui.asleep = false
+                    ui.active = false
+                }
+                return
+            }
+            if (lastScene == PowerScene.SLEEP && sleepApplied) return
+        } else {
+            GameSpaceFan.update(context, gameRunning())
+        }
         val activeGame = currentGame()
         if (activeGame != game) {
             if (saved != null) restore(context, endPause = false)
             reloadConfig()
         }
-        ui.live = readLive(context)
-        val screenOn = screenOn(context)
+        val screenOn = if (ui.sleep) screenOn(context) else true
         val scene = PowerProfiles.scene(
             screenOn, ui.sleep, activeGame, SessionState.mode == SessionService.MODE_STEAM, ui.menus, ui.config,
         )
         if (scene != lastScene) {
             Log.i(TAG, "scene $lastScene -> $scene")
             lastScene = scene
+            if (scene != PowerScene.SLEEP) sleepApplied = false
         }
         ui.onMenus = scene == PowerScene.MENUS
         ui.asleep = scene == PowerScene.SLEEP
@@ -354,13 +493,49 @@ object PowerManager {
         }
         val hw = ui.hardware
         val w = writer
-        if (hw == null || !hw.supported || w == null || scene == PowerScene.NONE ||
-            ui.foreignPending || decision == ForeignChoice.READ_ONLY) {
+        val canManage = hw != null && hw.supported && w != null && scene != PowerScene.NONE &&
+            !ui.foreignPending && decision != ForeignChoice.READ_ONLY
+        val managing = canManage && ui.paused == null
+        needAutoFrames = managing && scene == PowerScene.GAME && config.mode == PowerMode.AUTO
+        syncSchedules()
+        val liveMode = liveReadMode(
+            suspended = suspended,
+            pageVisible = pageObservers.get() > 0,
+            managing = managing,
+            config = config,
+            hasFan = fanInfo != null,
+        )
+        if (liveMode != LiveReadMode.NONE) {
+            ui.live = readLive(context, liveMode, needBatteryC = config.mode == PowerMode.AUTO)
+        }
+        if (!canManage) {
             if (saved != null) restore(context, endPause = false)
             ui.active = false
             return
         }
         if (ui.paused != null) return
+        if (checkForeignOwnership(context, hw, w)) return
+        if (saved == null && !begin(context, hw, w)) return
+        val key = "${config.mode}.${config.bias}.${config.targetFps}.$game.$scene"
+        if (key != configKey) {
+            configKey = key
+            governor = null
+            fanApplied = Int.MIN_VALUE
+            if (config.mode == PowerMode.AUTO && scene == PowerScene.GAME) targetListener(config.targetFps) else targetListener(0)
+        }
+        val wanted = when (config.mode) {
+            PowerMode.AUTO -> auto(context, hw, config)
+            PowerMode.CUSTOM -> custom(hw, config)
+        }
+        val limitsApplied = applyLimits(hw, w, wanted)
+        applyGovernor(context, hw, w, if (config.mode == PowerMode.CUSTOM) config.governor else null)
+        applyDeviceMode(context, w, config.performanceMode)
+        applyFan(context, w, config)
+        sleepApplied = scene == PowerScene.SLEEP && limitsApplied
+        ui.active = true
+    }
+
+    private fun checkForeignOwnership(context: Context, hw: Hardware, w: PowerWriter): Boolean {
         val read = HardwareProbe.ceilings(fs, hw)
         if (read != null) ui.current = ui.current?.let { merge(it, read) } ?: read
         val last = applied
@@ -376,25 +551,9 @@ object PowerManager {
                 watch(hw, w, owned, launch = false)
             }
             Log.w(TAG, "a limit was changed by something else; stopped writing and left the limits to it")
-            return
+            return true
         }
-        if (saved == null && !begin(context, hw, w)) return
-        val key = "${config.mode}.${config.bias}.${config.targetFps}.$game.$scene"
-        if (key != configKey) {
-            configKey = key
-            governor = null
-            fanApplied = Int.MIN_VALUE
-            if (config.mode == PowerMode.AUTO && scene == PowerScene.GAME) targetListener(config.targetFps) else targetListener(0)
-        }
-        val wanted = when (config.mode) {
-            PowerMode.AUTO -> auto(context, hw, config)
-            PowerMode.CUSTOM -> custom(hw, config)
-        }
-        applyLimits(hw, w, wanted)
-        applyGovernor(context, hw, w, if (config.mode == PowerMode.CUSTOM) config.governor else null)
-        applyDeviceMode(context, w, config.performanceMode)
-        applyFan(context, w, config)
-        ui.active = true
+        return false
     }
 
     /** Records everything that is about to change. False when it could not be read, and then nothing is written. */
@@ -528,9 +687,9 @@ object PowerManager {
         return AutoSample(fps, late, pressure, ui.live.socC ?: 0.0, ui.live.batteryC)
     }
 
-    private fun applyLimits(hw: Hardware, w: PowerWriter, wanted: Limits) {
-        if (wanted == applied) return
-        val before = saved ?: return
+    private fun applyLimits(hw: Hardware, w: PowerWriter, wanted: Limits): Boolean {
+        if (wanted == applied) return true
+        val before = saved ?: return false
         val ok = w.run(PowerScripts.limits(hw, wanted, applied ?: before.limits, before.modes).joinToString("\n"))
         val read = HardwareProbe.ceilings(fs, hw)
         if (!ok || read == null || !sameCeilings(read, wanted)) {
@@ -539,11 +698,12 @@ object PowerManager {
                 ui.paused = PowerPause.REFUSED
                 Log.w(TAG, "the limits were not accepted; stopped writing")
             }
-            return
+            return false
         }
         refused = 0
         applied = wanted
         ui.current = ui.current?.let { merge(it, read) } ?: read
+        return true
     }
 
     private fun applyGovernor(context: Context, hw: Hardware, w: PowerWriter, wanted: String?) {
@@ -632,6 +792,7 @@ object PowerManager {
         } else if (before != null) ok = false
         val wasActive = before != null
         ownershipLost = false
+        sleepApplied = false
         // A pause lasts until the user resumes, the session ends or the user changes the decision; a game change keeps it.
         if (endPause) ui.paused = null
         appliedDeviceMode = null
@@ -665,43 +826,49 @@ object PowerManager {
         if (!ok) Log.w(TAG, "no restore watchdog; a crash is only repaired on the next start")
     }
 
-    private fun readLive(context: Context): PowerLive {
+    internal fun readLive(context: Context, mode: LiveReadMode = LiveReadMode.FULL, needBatteryC: Boolean = true): PowerLive {
+        if (mode == LiveReadMode.NONE) return ui.live
+        val soc = sensors?.socC()
+        val battery = if (mode == LiveReadMode.FULL || needBatteryC) {
+            context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        } else null
+        val batteryC = battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
+            ?.takeIf { it != Int.MIN_VALUE }?.div(10.0)
+        if (mode == LiveReadMode.THERMAL_ONLY) {
+            return PowerLive(socC = soc, batteryC = batteryC)
+        }
         val frames = buckets.toList().takeLast(4)
         val fps = if (frames.isEmpty()) 0.0 else frames.average()
-        val soc = sensors?.socC()
         val hw = ui.hardware
         val mhz = hw?.clusters?.map { (RealSysFs.read(PowerNodes.curFreq(it.policy))?.toIntOrNull() ?: 0) / 1000 }.orEmpty()
         val w = writer
         val info = fanInfo
         val fan = if (w != null && info != null) PowerFan.readPercent(w, info) else null
-        val battery = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        val batteryC = battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)?.takeIf { it != Int.MIN_VALUE }?.div(10.0)
         val status = runCatching { context.getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus ?: 0 }.getOrDefault(0)
-        return PowerLive(fps, soc, fan, watts(context), mhz, batteryC, hoursLeft(context), status)
+        val bm = context.getSystemService(BatteryManager::class.java)
+        val currentNow = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)?.takeIf { it != Int.MIN_VALUE }
+        return PowerLive(fps, soc, fan, watts(battery, currentNow), mhz, batteryC, hoursLeft(battery, bm, currentNow), status)
     }
 
     private val runtime = com.droiddeck.launcher.session.BatteryRuntimeEstimator()
 
-    private fun hoursLeft(context: Context): Double? {
-        val battery = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return null
+    private fun hoursLeft(battery: Intent?, bm: BatteryManager?, currentNow: Int?): Double? {
+        if (battery == null) return null
         if (battery.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0) {
             runtime.reset()
             return null
         }
-        val bm = context.getSystemService(BatteryManager::class.java) ?: return null
-        val charge = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER).takeIf { it > 0 } ?: return null
-        val current = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW).takeIf { it != Int.MIN_VALUE } ?: return null
+        val charge = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER)?.takeIf { it > 0 } ?: return null
+        val current = currentNow ?: return null
         return runtime.estimateHours(charge.toDouble(), com.droiddeck.launcher.session.BatteryRuntimeEstimator.toMicroamps(current.toLong()).toDouble())
     }
 
-    private fun watts(context: Context): Double? {
-        val battery = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return null
+    private fun watts(battery: Intent?, currentNow: Int?): Double? {
+        if (battery == null || currentNow == null) return null
         if (battery.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0) return null
-        val bm = context.getSystemService(BatteryManager::class.java) ?: return null
-        val microamps = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
         val millivolts = battery.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0)
-        if (microamps == Int.MIN_VALUE || millivolts <= 0) return null
-        return kotlin.math.abs(microamps) / 1_000_000.0 * millivolts / 1000.0
+        if (millivolts <= 0) return null
+        return kotlin.math.abs(currentNow) / 1_000_000.0 * millivolts / 1000.0
     }
 
     private fun sameCeilings(a: Limits, b: Limits): Boolean =

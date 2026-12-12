@@ -54,6 +54,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG προσαρμοστικό %1$d</string>
+    <string name="frame_gen_adaptive">Προσαρμοστικό</string>
     <string name="lsfg_needs_steam">Απαιτεί το Lossless Scaling στο Steam</string>
     <string name="lsfg_problem_failed">Το LSFG δεν μπόρεσε να προετοιμάσει τα shaders του από το Lossless.dll</string>
     <string name="lsfg_npu_title">Χρήση της NPU</string>
@@ -635,6 +636,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">Ανενεργό</string>
     <string name="perf_gpuclock">Διατήρηση της GPU στη μέγιστη συχνότητά της</string>
+    <string name="perf_menu_fan_off">Ανεμιστήρας κλειστός στα μενού του DroidDeck</string>
+    <string name="perf_menu_fan_off_hint">Το Game Space ενεργοποιεί τον ανεμιστήρα όσο το DroidDeck είναι ανοιχτό. Αυτό τον κρατά κλειστό στην αρχική οθόνη και στα μενού του Steam. Η ρύθμιση ανεμιστήρα του Game Space ισχύει ξανά μόλις ξεκινήσει ένα παιχνίδι.</string>
     <string name="perf_fixes">Διορθώσεις συνεδρίας</string>
     <string name="perf_sysmem">Turnip: απόδοση sysmem</string>
     <string name="perf_sysmem_hint">Ισχύει για το πρόγραμμα-πελάτη Steam και τα παιχνίδια. Απαιτείται σε Adreno 710/720/722.</string>
@@ -1378,6 +1381,10 @@
     <string name="setup_frost_card_transparency_hint">Πόση από την ταπετσαρία φαίνεται μέσα από τις κάρτες.</string>
     <string name="setup_low_storage_warning">Προειδοποίηση για χαμηλό χώρο αποθήκευσης</string>
     <string name="setup_low_storage_warning_hint">Ερώτηση πριν από την εκκίνηση του Steam όταν ο ελεύθερος χώρος είναι κάτω από 10 GB.</string>
+    <string name="setup_discord_presence">Εμφάνιση του παιχνιδιού μου στο Discord</string>
+    <string name="setup_discord_presence_hint">Η κατάστασή σας στο Discord δείχνει τι παίζετε σε μια συνεδρία. Απαιτεί την εφαρμογή Discord εγκατεστημένη και συνδεδεμένη σε αυτήν τη συσκευή.</string>
+    <string name="discord_presence_steam">Στο Steam</string>
+    <string name="discord_presence_desktop">Στην επιφάνεια εργασίας</string>
     <string name="ctrl_layout">Διάταξη</string>
     <string name="ctrl_edit">Επεξεργασία</string>
     <string name="ctrl_reset">Επαναφορά</string>
@@ -1847,6 +1854,8 @@
     <string name="theme_gradient_detail">Δικά σας πρωτεύον και δευτερεύον χρώμα, σε μίξη στα κουμπιά και τις επισημάνσεις.</string>
     <string name="theme_gradient_primary">Πρωτεύον</string>
     <string name="theme_gradient_secondary">Δευτερεύον</string>
+    <string name="theme_gradient_system">Χρήση των χρωμάτων του Android</string>
+    <string name="theme_gradient_system_hint">Και τα δύο χρώματα ακολουθούν την ταπετσαρία σας και τις ρυθμίσεις χρωμάτων του Android.</string>
     <string name="theme_color_hue">Απόχρωση</string>
     <string name="theme_color_saturation">Κορεσμός</string>
     <string name="theme_color_brightness">Φωτεινότητα</string>
@@ -3860,6 +3869,7 @@
     <string name="sync_not_running">Το Syncthing δεν εκτελείται.</string>
     <string name="session_end_steam_sigill">Το Steam σταμάτησε με μη έγκυρη εντολή (SIGILL). Μπορεί να είναι πρόβλημα συμβατότητας εντολών CPU ή κατάρρευση του πελάτη. Μοιραστείτε τα αρχεία καταγραφής με τα στοιχεία της συσκευής σας.</string>
     <string name="session_end_steam_try_x64">Μπορείτε να δοκιμάσετε Ρυθμίσεις Steam → Πελάτης Steam → x86-64 (πειραματικό). Απαιτεί επιπλέον λήψη και μπορεί να είναι πιο αργό.</string>
+    <string name="session_end_fex_kernel">Τα προγράμματα x86 και το πρόγραμμα-πελάτης Steam x86-64 εκτελούνται μέσω του FEX, το οποίο δεν μπορεί να εκτελεστεί επειδή ο πυρήνας Linux αυτής της συσκευής (%1$s) δεν εκθέτει τους καταχωρητές αναγνώρισης CPU (λείπει το cpuid).</string>
     <string name="session_end_vulkan_device">Το πρόγραμμα οδήγησης γραφικών Linux δεν βρήκε χρησιμοποιήσιμη συσκευή Vulkan. Ελέγξτε ότι το επιλεγμένο πρόγραμμα οδήγησης GPU Linux υποστηρίζει αυτή τη GPU.</string>
     <string name="session_end_gpu_unsupported">Αυτή η συνεδρία δεν μπορεί να ξεκινήσει επειδή αυτή η GPU δεν έχει συμβατό πρόγραμμα οδήγησης Vulkan για Linux στην τρέχουσα ρύθμιση. Τα προγράμματα οδήγησης Adreno Turnip δεν μπορούν να ενεργοποιήσουν υποστήριξη για GPU MediaTek/Mali.</string>
     <string name="setup_group_memory">Μνήμη</string>
@@ -3909,6 +3919,7 @@
     <string name="stores_owned_in_library">Παιχνίδια σας στη Βιβλιοθήκη</string>
     <string name="library_filter_added">Προστέθηκαν</string>
     <string name="library_filter">Φίλτρο</string>
+    <string name="library_random">Τυχαίο παιχνίδι</string>
     <string name="library_filter_installed">Μόνο εγκατεστημένα</string>
     <string name="library_filter_all_owned">Όλα τα παιχνίδια που διαθέτετε</string>
     <string name="library_no_installed_matches">Κανένα εγκατεστημένο παιχνίδι δεν ταιριάζει με αυτά τα φίλτρα.</string>
@@ -4071,6 +4082,13 @@
     <string name="stores_gamejolt_build_open">Άνοιγμα στο Game Jolt</string>
     <string name="stores_gamejolt_archive">Τα αρχεία %1$s δεν υποστηρίζονται</string>
     <string name="stores_gamejolt_extract_failed">Δεν ήταν δυνατή η αποσυμπίεση της λήψης (κωδικός %1$d)</string>
+    <string name="stores_humble_not_owned">Δεν υπάρχει στη βιβλιοθήκη σας στο Humble</string>
+    <string name="stores_humble_no_build">Δεν υπάρχει λήψη για Windows ή Linux για αυτό το παιχνίδι</string>
+    <string name="stores_humble_no_exe">Δεν βρέθηκε παιχνίδι Windows στη λήψη</string>
+    <string name="stores_humble_no_linux_exe">Δεν βρέθηκε πρόγραμμα Linux x86 στη λήψη</string>
+    <string name="stores_humble_no_link">Το Humble δεν έδωσε σύνδεσμο λήψης</string>
+    <string name="stores_humble_download_failed">Το Humble απάντησε HTTP %1$d</string>
+    <string name="stores_humble_checksum">Η λήψη δεν ταιριάζει με το άθροισμα ελέγχου του Humble. Δοκιμάστε ξανά.</string>
     <string name="stores_gamejolt_download_unreachable">Δεν ήταν δυνατή η σύνδεση με το Game Jolt</string>
     <string name="stores_gamejolt_download_no_link">Το Game Jolt δεν έδωσε σύνδεσμο λήψης</string>
     <string name="stores_gamejolt_section_featured">Προτεινόμενα</string>
@@ -4234,4 +4252,12 @@
     <string name="shader_prep_start">Προετοιμασία</string>
     <string name="shader_prep_preparing">Προετοιμασία shader</string>
     <string name="shader_prep_clear">Διαγραφή κρυφής μνήμης shader</string>
+    <string name="display_upscale_order">Σειρά κλιμάκωσης</string>
+    <string name="display_upscale_order_before">Πριν από τη δημιουργία καρέ</string>
+    <string name="display_upscale_order_after">Μετά τη δημιουργία καρέ</string>
+    <string name="display_upscale_order_auto_after">Το Αυτόματο εφαρμόζει αυτή τη στιγμή την κλιμάκωση μετά τη δημιουργία καρέ (πριν από αυτήν όσο η εικόνα του παιχνιδιού είναι HDR).</string>
+    <string name="display_upscale_order_auto_before">Το Αυτόματο εφαρμόζει αυτή τη στιγμή την κλιμάκωση πριν από τη δημιουργία καρέ.</string>
+    <string name="display_upscale_order_rule_after">Με το προεπιλεγμένο φίλτρο και την προεπιλεγμένη δημιουργία καρέ, το Αυτόματο εφαρμόζει την κλιμάκωση μετά τη δημιουργία καρέ, και πριν από αυτήν όταν είναι ενεργό κάποιο εφέ οθόνης, η εικόνα του παιχνιδιού είναι HDR ή είναι ενεργή προβολή VR, 3D δίπλα-δίπλα ή εικονικής οθόνης.</string>
+    <string name="display_upscale_order_rule_before">Με το προεπιλεγμένο φίλτρο και την προεπιλεγμένη δημιουργία καρέ, το Αυτόματο εφαρμόζει την κλιμάκωση πριν από τη δημιουργία καρέ.</string>
+    <string name="display_upscale_order_note">Πριν: η κλιμάκωση εφαρμόζεται μία φορά σε κάθε καρέ του παιχνιδιού, πριν από τη δημιουργία καρέ. Μετά: η δημιουργία καρέ εκτελείται στην ανάλυση του παιχνιδιού και η κλιμάκωση εφαρμόζεται σε κάθε καρέ εξόδου. Αγνοείται όταν είναι ενεργά εφέ οθόνης μετεπεξεργασίας, η εικόνα του παιχνιδιού είναι HDR ή είναι ενεργή προβολή VR, 3D δίπλα-δίπλα ή εικονικής οθόνης.</string>
 </resources>

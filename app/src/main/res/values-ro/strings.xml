@@ -54,6 +54,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG Adaptiv %1$d</string>
+    <string name="frame_gen_adaptive">Adaptiv</string>
     <string name="lsfg_needs_steam">Necesită Lossless Scaling pe Steam</string>
     <string name="lsfg_problem_failed">LSFG nu a putut pregăti shaderele din Lossless.dll</string>
     <string name="lsfg_npu_title">Folosește NPU</string>
@@ -637,6 +638,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">Dezactivat</string>
     <string name="perf_gpuclock">Fixează GPU-ul la frecvența maximă</string>
+    <string name="perf_menu_fan_off">Ventilator oprit în meniurile DroidDeck</string>
+    <string name="perf_menu_fan_off_hint">Game Space pornește ventilatorul cât timp DroidDeck este deschis. Opțiunea îl ține oprit pe ecranul principal și în meniurile Steam. Setarea de ventilator din Game Space se aplică din nou când începe un joc.</string>
     <string name="perf_fixes">Remedieri de sesiune</string>
     <string name="perf_sysmem">Turnip: randare sysmem</string>
     <string name="perf_sysmem_hint">Se aplică clientului Steam și jocurilor. Necesară pe Adreno 710/720/722.</string>
@@ -1385,6 +1388,10 @@
     <string name="setup_frost_card_transparency_hint">Cât din imaginea de fundal se vede prin carduri.</string>
     <string name="setup_low_storage_warning">Avertizează când spațiul de stocare este redus</string>
     <string name="setup_low_storage_warning_hint">Întreabă înainte de pornirea Steam când spațiul liber este sub 10 GB.</string>
+    <string name="setup_discord_presence">Afișează jocul meu pe Discord</string>
+    <string name="setup_discord_presence_hint">Starea ta de pe Discord arată ce joci într-o sesiune. Necesită aplicația Discord instalată și conectată pe acest dispozitiv.</string>
+    <string name="discord_presence_steam">În Steam</string>
+    <string name="discord_presence_desktop">Pe desktop</string>
     <string name="ctrl_layout">Aranjament</string>
     <string name="ctrl_edit">Editează</string>
     <string name="ctrl_reset">Resetează</string>
@@ -1866,6 +1873,8 @@
     <string name="theme_gradient_detail">Culorile tale primară și secundară, combinate pe butoane și evidențieri.</string>
     <string name="theme_gradient_primary">Primară</string>
     <string name="theme_gradient_secondary">Secundară</string>
+    <string name="theme_gradient_system">Folosește culorile Android</string>
+    <string name="theme_gradient_system_hint">Ambele culori urmează imaginea ta de fundal și setările de culoare din Android.</string>
     <string name="theme_color_hue">Nuanță</string>
     <string name="theme_color_saturation">Saturație</string>
     <string name="theme_color_brightness">Luminozitate</string>
@@ -3899,6 +3908,7 @@
     <string name="sync_not_running">Syncthing nu rulează.</string>
     <string name="session_end_steam_sigill">Steam s-a oprit cu o instrucțiune ilegală (SIGILL). Poate fi o problemă de compatibilitate a instrucțiunilor CPU sau o blocare a clientului. Partajează jurnalele împreună cu detaliile dispozitivului.</string>
     <string name="session_end_steam_try_x64">Poți încerca Setări Steam → Client Steam → x86-64 (experimental). Necesită o descărcare suplimentară și poate rula mai lent.</string>
+    <string name="session_end_fex_kernel">Programele x86 și clientul Steam x86-64 rulează prin FEX, care nu poate rula pe nucleul Linux al acestui dispozitiv (%1$s), deoarece nucleul nu expune registrele de identificare ale procesorului (cpuid).</string>
     <string name="session_end_vulkan_device">Driverul grafic Linux nu a găsit un dispozitiv Vulkan utilizabil. Verifică dacă driverul GPU Linux selectat acceptă acest GPU.</string>
     <string name="session_end_gpu_unsupported">Această sesiune nu poate porni deoarece acest GPU nu are un driver Vulkan Linux compatibil în configurația actuală. Driverele Adreno Turnip nu pot activa suportul pentru GPU-uri MediaTek/Mali.</string>
     <string name="setup_group_memory">Memorie</string>
@@ -3948,6 +3958,7 @@
     <string name="stores_owned_in_library">Jocuri deținute în Bibliotecă</string>
     <string name="library_filter_added">Adăugate</string>
     <string name="library_filter">Filtru</string>
+    <string name="library_random">Joc aleatoriu</string>
     <string name="library_filter_installed">Doar instalate</string>
     <string name="library_filter_all_owned">Toate jocurile deținute</string>
     <string name="library_no_installed_matches">Niciun joc instalat nu corespunde acestor filtre.</string>
@@ -4111,6 +4122,13 @@
     <string name="stores_gamejolt_build_open">Deschide pe Game Jolt</string>
     <string name="stores_gamejolt_archive">Arhivele %1$s nu sunt acceptate</string>
     <string name="stores_gamejolt_extract_failed">Descărcarea nu a putut fi extrasă (cod %1$d)</string>
+    <string name="stores_humble_not_owned">Nu este în biblioteca ta Humble</string>
+    <string name="stores_humble_no_build">Nicio descărcare pentru Windows sau Linux pentru acest joc</string>
+    <string name="stores_humble_no_exe">Nu s-a găsit niciun joc Windows în descărcare</string>
+    <string name="stores_humble_no_linux_exe">Nu s-a găsit niciun program Linux x86 în descărcare</string>
+    <string name="stores_humble_no_link">Humble nu a oferit un link de descărcare</string>
+    <string name="stores_humble_download_failed">Humble a răspuns HTTP %1$d</string>
+    <string name="stores_humble_checksum">Descărcarea nu corespunde sumei de control Humble. Încearcă din nou.</string>
     <string name="stores_gamejolt_download_unreachable">Nu s-a putut contacta Game Jolt</string>
     <string name="stores_gamejolt_download_no_link">Game Jolt nu a oferit un link de descărcare</string>
     <string name="stores_gamejolt_section_featured">Recomandate</string>
@@ -4274,4 +4292,12 @@
     <string name="shader_prep_start">Pregătește</string>
     <string name="shader_prep_preparing">Se pregătesc shaderele</string>
     <string name="shader_prep_clear">Șterge memoria cache a shaderelor</string>
+    <string name="display_upscale_order">Ordinea scalării</string>
+    <string name="display_upscale_order_before">Înainte de generarea de cadre</string>
+    <string name="display_upscale_order_after">După generarea de cadre</string>
+    <string name="display_upscale_order_auto_after">Opțiunea Automat scalează acum după generarea de cadre (și înaintea ei cât timp imaginea jocului este HDR).</string>
+    <string name="display_upscale_order_auto_before">Opțiunea Automat scalează acum înainte de generarea de cadre.</string>
+    <string name="display_upscale_order_rule_after">Cu filtrul și generarea de cadre implicite, opțiunea Automat scalează după generarea de cadre, iar înaintea ei când un efect de ecran este activ, imaginea jocului este HDR sau este activă o vizualizare VR, în 3D alăturat ori pe ecran virtual.</string>
+    <string name="display_upscale_order_rule_before">Cu filtrul și generarea de cadre implicite, opțiunea Automat scalează înainte de generarea de cadre.</string>
+    <string name="display_upscale_order_note">Înainte: scalează fiecare cadru al jocului o singură dată, înainte de generarea de cadre. După: rulează generarea de cadre la rezoluția jocului și scalează fiecare cadru de ieșire. Se ignoră când sunt active efecte de ecran de postprocesare, imaginea jocului este HDR sau este activă o vizualizare VR, în 3D alăturat ori pe ecran virtual.</string>
 </resources>

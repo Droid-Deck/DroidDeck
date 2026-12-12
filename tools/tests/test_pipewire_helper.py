@@ -312,6 +312,23 @@ class PipeWireHelperTest(unittest.TestCase):
         self.assertNotIn('module-null-sink', [m['name'] for m in state['modules']])
         self.assertEqual({sink for _, sink in state['inputs']}, {0})
 
+    def test_stop_ends_the_metadata_feed_too(self):
+        self.start_following()
+        pids = (self.runtime / 'droiddeck-pipewire/pids').read_text().split()
+        self.assertEqual(len(pids), 4)
+        feed = pids[-2]
+        self.assertIn(str(self.feed), Path('/proc/%s/cmdline' % feed).read_text())
+        self.run_helper('stop')
+        stat = Path('/proc/%s/stat' % feed)
+        for _ in range(20):
+            try:
+                if stat.read_text().rsplit(')', 1)[1].split()[0] in 'ZX':
+                    return
+            except FileNotFoundError:
+                return
+            time.sleep(0.1)
+        self.fail('pw-metadata outlived stop')
+
     def test_a_process_that_outlives_stop_keeps_its_pid_and_blocks_start(self):
         self.pack('exec sleep 30')
         lingering = subprocess.Popen(['sh', '-c', "trap '' TERM; echo ready; while :; do sleep 0.1; done"],

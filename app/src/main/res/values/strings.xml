@@ -82,6 +82,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG Adaptive %1$d</string>
+    <string name="frame_gen_adaptive">Adaptive</string>
     <string name="lsfg_needs_steam">Needs Lossless Scaling on Steam</string>
     <string name="frame_gen_gpu_priority">GPU priority</string>
     <string name="frame_gen_gpu_priority_hint">Raises the compositor\'s GPU priority above the game\'s. May help frame generation performance. Applies after DroidDeck restarts.</string>
@@ -370,6 +371,7 @@
     <string name="frozen_thaw_game">Load %1$s state</string>
     <string name="frozen_discard">Discard</string>
     <string name="frozen_detail">Saved %1$s · %2$s</string>
+    <string name="frozen_build_warning">Save states only work on the build that created them. Load them and save in-game before switching builds.</string>
     <string name="frozen_empty">No save states yet. Save state from a session\'s menu and it waits here until you load or discard it. An app update discards save states.</string>
     <string name="frozen_busy">Stop the running session to load this state.</string>
     <string name="snapshot_save_failed">The session could not be saved: %1$s</string>
@@ -703,6 +705,8 @@
     <string name="perf_gpu">GPU</string>
     <string name="perf_cap_off">Off</string>
     <string name="perf_gpuclock">Hold the GPU at its top clock</string>
+    <string name="perf_menu_fan_off">Fan off on DroidDeck\'s menus</string>
+    <string name="perf_menu_fan_off_hint">Game Space runs the fan whenever DroidDeck is open. This keeps it off on the home screen and Steam\'s menus. Game Space\'s fan setting applies again once a game starts.</string>
     <string name="perf_fixes">Session fixes</string>
     <string name="perf_sysmem">Turnip: sysmem rendering</string>
     <string name="perf_sysmem_hint">Applies to the Steam client and games. Required on Adreno 710/720/722.</string>
@@ -1202,6 +1206,12 @@
     <string name="store_website">Website</string>
     <string name="store_verified">Verified</string>
     <string name="upd_title">Updates</string>
+    <string name="upd_save_states_title">Save states may be lost</string>
+    <string name="upd_save_states_install">Install anyway</string>
+    <plurals name="upd_save_states_warning">
+        <item quantity="one">This install can discard %d save state. To keep your progress, cancel, load the state and save in-game. Regular in-game saves are not affected.</item>
+        <item quantity="other">This install can discard %d save states. To keep your progress, cancel, load each state and save in-game. Regular in-game saves are not affected.</item>
+    </plurals>
     <string name="upd_build">DroidDeck %1$s · %2$s</string>
     <string name="upd_checked">Checked %1$s</string>
     <string name="upd_not_checked">Not checked yet</string>
@@ -1618,6 +1628,10 @@
     <string name="setup_frost_card_transparency_hint">How much of the wallpaper shows through cards.</string>
     <string name="setup_low_storage_warning">Warn when storage is low</string>
     <string name="setup_low_storage_warning_hint">Ask before starting Steam when free space is under 10 GB.</string>
+    <string name="setup_discord_presence">Show my game on Discord</string>
+    <string name="setup_discord_presence_hint">Your Discord status shows what you are playing in a session. Needs the Discord app installed and signed in on this device.</string>
+    <string name="discord_presence_steam">In Steam</string>
+    <string name="discord_presence_desktop">On the desktop</string>
     <string name="ctrl_layout">Layout</string>
     <string name="ctrl_edit">Edit</string>
     <string name="ctrl_reset">Reset</string>
@@ -2159,6 +2173,8 @@
     <string name="theme_gradient_detail">Your own primary and secondary colors, blended on buttons and highlights.</string>
     <string name="theme_gradient_primary">Primary</string>
     <string name="theme_gradient_secondary">Secondary</string>
+    <string name="theme_gradient_system">Use Android\'s colors</string>
+    <string name="theme_gradient_system_hint">Both colors follow your wallpaper and Android\'s color settings.</string>
     <string name="theme_color_hue">Hue</string>
     <string name="theme_color_saturation">Saturation</string>
     <string name="theme_color_brightness">Brightness</string>
@@ -2841,6 +2857,7 @@
     <string name="gpu_auto_system_hint">Uses the built-in drivers for this GPU</string>
     <string name="drivers_powervr_builtin">The system PowerVR driver is selected for the runtime and display.</string>
     <string name="drivers_mali_bridge_auto">No open driver covers this Mali yet: the Mali bridge is on.</string>
+    <string name="drivers_mali_venus_auto">The Mali bridge showed no picture on this phone: Mali (Venus) is on instead.</string>
     <string name="upd_block_non_adreno_test">This is the non-Snapdragon test build: the official builds here only run on Adreno, so they are not installed over it. New test builds are on github.com/The412Banner/droiddeck-nonadreno-drivers.</string>
     <string name="session_killed_for_memory">The last session ended because Android closed DroidDeck to free memory, not a crash. Close other apps or lower the game\'s texture settings, then try again.</string>
     <string name="drivers_route_venus">Mali (Venus)</string>
@@ -2967,6 +2984,14 @@
     <string name="display_filter_game_profile">Using %1$s profile: %2$s</string>
     <string name="display_filter_default_profile">Using Default profile: %1$s</string>
     <string name="display_sharpness">Filter sharpness</string>
+    <string name="display_upscale_order">Upscale order</string>
+    <string name="display_upscale_order_before">Before frame gen</string>
+    <string name="display_upscale_order_after">After frame gen</string>
+    <string name="display_upscale_order_auto_after">Auto currently upscales after frame generation (before it while the game\'s picture is HDR).</string>
+    <string name="display_upscale_order_auto_before">Auto currently upscales before frame generation.</string>
+    <string name="display_upscale_order_rule_after">With the default filter and frame generation, Auto upscales after frame generation, and before it when a screen effect is on, the game\'s picture is HDR, or a VR, side-by-side 3D or virtual screen view is on.</string>
+    <string name="display_upscale_order_rule_before">With the default filter and frame generation, Auto upscales before frame generation.</string>
+    <string name="display_upscale_order_note">Before upscales each game frame once before frame generation. After runs frame generation at game resolution and upscales each output frame. Ignored when screen post-processing effects are active, the game\'s picture is HDR, or a VR, side-by-side 3D or virtual screen view is on.</string>
     <string name="display_look_filter">%1$s Sets scaling to %2$s.</string>
     <string name="display_match_screen">Match screen (%1$d×%2$d)</string>
     <string name="display_follow_screen">Follow screen (resizes when folded or unfolded)</string>
@@ -4286,7 +4311,10 @@
     <string name="setup_bridge_safe_on_detail">Most compatible. Recommended for a new device.</string>
     <string name="setup_bridge_safe_off_detail">Faster where this GPU passed its checks.</string>
     <string name="session_end_steam_sigill">Steam stopped with an illegal instruction (SIGILL). This can be a CPU instruction compatibility problem or a client crash. Share the logs with your device details.</string>
+    <string name="session_end_bridge_low_memory">Android closed the game because the device ran low on memory. Close other apps, or lower the game\'s texture quality or resolution, then try again.</string>
+    <string name="session_end_bridge_killed">Android stopped MaliBridge\'s graphics server while the game was running, so the game closed. If it keeps happening, tap %1$s.</string>
     <string name="session_end_steam_try_x64">You can try Steam settings → Steam client → x86-64 (experimental). It needs an additional download and may run more slowly.</string>
+    <string name="session_end_fex_kernel">x86 programs and the x86-64 Steam client run through FEX, which cannot run because this device\'s Linux kernel (%1$s) does not expose CPU ID registers (missing cpuid).</string>
     <string name="session_end_vulkan_device">The Linux graphics driver could not find a usable Vulkan device. Check that the selected Linux GPU driver supports this GPU.</string>
     <string name="session_end_gpu_unsupported">This session cannot start because this GPU has no compatible Linux Vulkan driver in the current setup. Adreno Turnip drivers cannot enable support for MediaTek/Mali GPUs.</string>
     <string name="setup_group_memory">Memory</string>
@@ -4325,6 +4353,7 @@
     <string name="epic_client_install">Install</string>
     <string name="library_filter_added">Added</string>
     <string name="library_filter">Filter</string>
+    <string name="library_random">Random game</string>
     <string name="library_filter_installed">Installed only</string>
     <string name="library_filter_all_owned">All owned games</string>
     <string name="library_no_installed_matches">No installed games match these filters.</string>
@@ -4422,6 +4451,13 @@
     <string name="stores_gamejolt_download_no_link">Game Jolt did not give a download link</string>
     <string name="stores_gamejolt_archive">%1$s archives are not supported</string>
     <string name="stores_gamejolt_extract_failed">Could not extract the download (exit %1$d)</string>
+    <string name="stores_humble_not_owned">Not in your Humble library</string>
+    <string name="stores_humble_no_build">No Windows or Linux download for this game</string>
+    <string name="stores_humble_no_exe">No Windows game found in the download</string>
+    <string name="stores_humble_no_linux_exe">No x86 Linux program found in the download</string>
+    <string name="stores_humble_no_link">Humble did not give a download link</string>
+    <string name="stores_humble_download_failed">Humble answered HTTP %1$d</string>
+    <string name="stores_humble_checksum">The download did not match Humble\'s checksum. Try again.</string>
     <string name="stores_gamejolt_section_featured">Featured</string>
     <string name="stores_gamejolt_section_hot">Hot</string>
     <string name="stores_gamejolt_section_best">Best</string>
