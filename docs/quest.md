@@ -83,6 +83,10 @@ and display timing, and returns owned stereo images tagged with the latest eye p
 SteamVR haptics return through the tracking bridge. No root or separate XR APK
 is required. Other devices retain their existing SteamVR start behavior.
 
+Play on SteamVR in Steam's library does the same: if SteamVR is not installed yet,
+DroidDeck shows that it is downloading SteamVR, installs it, then opens the
+immersive view.
+
 The left Touch menu button is SteamVR's system button and toggles its dashboard.
 The right Meta button remains reserved by the headset OS.
 
