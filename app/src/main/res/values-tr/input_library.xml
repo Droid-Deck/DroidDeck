@@ -54,7 +54,6 @@
     <string name="input_edit_layout">Ekranda düzenle</string>
     <string name="input_saved_layouts">Kaydedilen düzenler…</string>
     <string name="input_saved_layouts_hint">Bir düzen seçin veya kendinizinkini oluşturun</string>
-    <string name="input_second_screen_enable">İkincil ekran oturum menüsünde Profil kontrollerini seçin. Denetleyici menüsündeki Profil ve İkincil ekran seçicileri hangi kontrollerin gösterileceğini belirler.</string>
     <string name="input_assign_actions">Düğme eylemleri</string>
     <string name="input_shared_with">%1$s ile paylaşılıyor. Düzenlemeler o profillere de uygulanır.</string>
     <string name="input_reuse">Ayarları yeniden kullan</string>
@@ -83,7 +82,6 @@
     <string name="input_profile">Profil</string>
     <string name="input_mouse_gestures">Fare dokunmatik yüzey hareketleri</string>
     <string name="input_mouse_gestures_hint">Fare işaretçisine atandığında: tıklamak için dokunun, sürüklemek için basılı tutun ve iki parmakla kaydırın.</string>
-    <string name="input_quick_override_hint">%1$s için hızlı menü geçersiz kılması var. Varsayılan profilini ve üç kayıtlı bölümünü kullanmak için orada Otomatik seçin.</string>
     <string name="input_route_local">DroidDeck girişi</string>
     <string name="input_axis_action_hint" formatted="false">Çubuk herhangi bir yöne hareket ettirildiğinde basılı tutulur: %55 üzerinde basılır, %35 altında bırakılır. Her yönü ayrı atamak için Yön tuşlarını kullanın. DroidDeck komutları her sapma için bir kez çalışır. Çubuk tıklaması ayrıca yapılandırılır.</string>
     <string name="input_contact_action_hint">Dokunmatik yüzeye dokunulduğunda basılı tutulur; parmağınızı kaldırdığınızda bırakılır. DroidDeck komutları her dokunuş için bir kez çalışır. Dokunmatik yüzey tıklaması ayrıca yapılandırılır.</string>

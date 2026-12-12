@@ -37,11 +37,13 @@ these cannot be installed, the Agent tab shows which.
 ## Access
 
 Player controls and observations work over authorized ADB on any build: `state`, `start`, `stop`,
-`resume`, `wait`, `launch`, `quit`, `focus`, `input`, `ui`, `logs`, `screenshot`, `record`, `pacing`,
-`thermal`, `displays`, `wake`, `glasses` (except `glasses raw`), and `access`.
+`resume`, `wait`, `launch`, `quit`, `focus`, `input`, `android`, `app`, `ui`, `drawer`,
+`settings list|open|get`, `logs`, `screenshot`, `record`, `pacing`, `thermal`, `displays`, `devices`,
+`wake`, `glasses` (except `glasses raw`), and `access`.
 
-**Setup > Developer > Debugging tools** is off by default in every build, including debug builds.
-It enables `run`, `guest`, `cdp`, all `env` operations, `override`, `prefs`, and `glasses raw`. The
+**Setup > Developer > droiddeckctl** is off by default in every build, including debug builds.
+It enables `run`, `guest`, `cdp`, all `env` operations, `override`, `prefs`, `settings set`, `steam`,
+and `glasses raw`. The
 toggle switches directly without a confirmation dialog. The bridge refuses to change it through `ui`
 or preference writes. The existing preference key, `setting-agent-commands` test tag, JSON command
 names, and `AGENT_COMMANDS_DISABLED` error code are unchanged. Refusals exit 7; `droiddeckctl access`
@@ -96,9 +98,13 @@ that legacy path is available only with root and is not scrubbed before download
 ## Device selection and output
 
 The CLI resolves one authorized device using `ADB_SERIAL` or `ANDROID_SERIAL` when set. Otherwise it
-de-duplicates transports that report the same device serial and asks for an explicit serial if
-multiple devices remain. Pass `--serial` before the command to choose directly; set `ADB` (or pass
-`--adb`) to choose an adb executable. `tools/deploy_local.sh` uses the same resolver.
+de-duplicates transports that report the same device serial (an `IP:port` entry and the mDNS
+`adb-<serial>-…._adb-tls-connect._tcp` entry for one device count once) and uses the first transport
+that answers. When several devices remain it fails with `DEVICE_RESOLUTION_FAILED` (exit 3) and names
+each device's model and transports. Pass `--serial` before the command to choose directly: it takes a
+serial or a unique part of a model name (`--serial Retroid`, `--serial thor`). `droiddeckctl devices`
+lists what is connected. Set `ADB` (or pass `--adb`) to choose an adb executable.
+`tools/deploy_local.sh` uses the same resolver.
 
 Every command writes one JSON object to stdout and its resolved serial to stderr. Exit codes: 0
 success, 2 invalid or rejected command, 3 ADB or device error, 4 session error, 5 timeout, 6
@@ -144,9 +150,35 @@ tools/droiddeckctl input pen hover 0.3 0.5 --to 0.7 0.5 --duration 600
 tools/droiddeckctl input pen button primary 0.5 0.5
 
 tools/droiddeckctl ui dump
+tools/droiddeckctl ui dump --tag drawer-tab- --compact
+tools/droiddeckctl ui dump --display bottom --compact
 tools/droiddeckctl ui click rail-steam
 tools/droiddeckctl ui click --match "Play"
+tools/droiddeckctl ui tap --match "Second screen"
+tools/droiddeckctl ui wait play-steam --timeout 30
+tools/droiddeckctl ui wait --match "Loading" --gone
 tools/droiddeckctl ui set-text some-field --text abc
+
+tools/droiddeckctl android tap 540 300 --display bottom
+tools/droiddeckctl android key BACK --display bottom
+tools/droiddeckctl android key DPAD_DOWN DPAD_DOWN BUTTON_A --wait-change
+tools/droiddeckctl android text 'hello'
+tools/droiddeckctl app front|stop|restart|home|status
+
+tools/droiddeckctl drawer
+tools/droiddeckctl drawer open hud
+tools/droiddeckctl drawer page display
+tools/droiddeckctl drawer close
+
+tools/droiddeckctl settings list offline
+tools/droiddeckctl settings open "Steam offline mode"
+tools/droiddeckctl settings get "Frame limit"
+tools/droiddeckctl settings set "Frame limit" 30
+tools/droiddeckctl settings set "Black frame insertion" on
+tools/droiddeckctl settings set --tag setting-logs off
+
+tools/droiddeckctl steam status
+tools/droiddeckctl steam online|offline|auto
 
 tools/droiddeckctl guest -- xprop -root GAMESCOPE_FOCUSED_APP
 tools/droiddeckctl native -- ls /usr/local/lib/droiddeck-xbox
@@ -164,17 +196,27 @@ tools/droiddeckctl proot-profile enable --slow-us 1000
 tools/droiddeckctl proot-profile disable
 tools/droiddeckctl proot-profile report ./session.log --sort wall
 tools/droiddeckctl prefs get session
-tools/droiddeckctl prefs set session some_key true --type bool
+tools/droiddeckctl prefs get session orientation dualScreenMode
+tools/droiddeckctl prefs set session some_key true
+tools/droiddeckctl prefs set session some_key 30 --type int
 
 tools/droiddeckctl logs latest ./session-artifacts
+tools/droiddeckctl screenshot
+tools/droiddeckctl screenshot -o ./screen.png --display bottom
 tools/droiddeckctl screenshot ./screen.png --display 4
 tools/droiddeckctl xr-frame ./xr-capture
 tools/droiddeckctl record ./clip.mp4 --seconds 8 --display 0
 tools/droiddeckctl pacing --seconds 30
+tools/droiddeckctl pacing --seconds 10 --layer SurfaceView
+tools/droiddeckctl wait frames --count 300 --timeout 240
+tools/droiddeckctl wait screen-change --display main --timeout 10
+tools/droiddeckctl input gamepad a --wait-change
 tools/droiddeckctl thermal
 tools/droiddeckctl wait cool --below 38 --timeout 900
 tools/droiddeckctl displays
+tools/droiddeckctl devices
 tools/droiddeckctl wake
+tools/droiddeckctl wake --stay-on on
 
 tools/droiddeckctl glasses status
 tools/droiddeckctl glasses set refreshHz 120
@@ -203,9 +245,69 @@ the headset compositor's final reprojection. GPU readback runs only on request
 and can briefly affect frame timing. Remote files are overwritten each time.
 
 A sleeping device suspends the session and hides the app's windows from `ui dump`; `wake` first.
+`wake --stay-on on` keeps the screen on while the device is powered, so a long unattended run does
+not stop at a dialog nobody can see.
+
+### Hands-off use: settings, the drawer and other screens
+
+Change settings with `settings`, not by tapping through pages or writing preferences.
+`settings set "<label>" <value>` finds the setting's own control by the label shown next to it (or
+`--tag setting-<key>`) and operates it as a person would, so the app's side effects run: a switch
+takes `on`/`off`, a choice takes one of its option labels (an exact label, or a unique part of one;
+an unknown value lists the options), a slider takes a number. When the control is not on screen it
+looks the label up in the settings index (`SettingsIndex`, the index the settings search uses),
+opens the Setup page that holds it and scrolls to it; a setting of the session drawer is looked for
+on each drawer page in turn, which needs a running session. `--here` only looks at what is on
+screen. The answer has the control's `kind`, `previous` value, new `value` and `changed`.
+`settings list [words]` lists the index (title, path, place, section) and `settings open <label>`
+opens a page without changing anything. `settings get` reads a value; `settings set` needs
+Setup > Developer > droiddeckctl. Debugging tools' own switch stays device-only.
+
+`drawer` opens and closes the session drawer (the in-game menu) and turns its pages, without touch or
+a controller: `drawer open [page]`, `drawer page <page>`, `drawer close`, and `drawer` alone for the
+state (`open`, `docked`, `page` and the `pages` on offer). Pages are `controller`, `hud`, `framegen`,
+`display`, `effects`, `games`, `vr`, `session`, `more`, `achievements` and `agent`, as offered on the
+device. It needs the session window (`NO_SESSION_WINDOW`, exit 4, otherwise). After `drawer open`,
+`ui click` reaches every control in it, on the bottom screen too when the drawer is docked there.
+
+`steam status` reports Steam's offline mode as DroidDeck sets it (`offlineMode` auto|on|off,
+`offlineChoice`, `offlineNow`, `networkOnline`), what Steam itself will do (`wantsOfflineMode` from
+`loginusers.vdf`, which makes the client start offline and skip cloud sync), the signed-in account,
+and what Steam's own logs say: `signedIn` and `signIn` from `connection_log.txt`, and `cloud`
+(`lastSuccess`, `lastFailure`, `failing`) from `cloud_log.txt`, where a sync skipped while signed
+out reads `[login=false]`. `warnings` says in words when Steam will not sync. `steam online`,
+`steam offline` and `steam auto` set the mode through the same code the Setup switch runs
+(`OfflineMode.setMode`), which rewrites `loginusers.vdf` and switches a running client. Needs
+Setup > Developer > droiddeckctl.
+
+`ui` sees every window of the app on every display. `ui click` runs a node's click action, which
+works for nodes scrolled out of view; `ui tap` touches the middle of the node on whichever display
+shows it, for the few controls that only react to a real touch. `ui wait <tag>` (or `--match`)
+returns once a node appears, `--gone` once it disappears. `ui dump --tag <prefix>`, `--match`,
+`--display` and `--compact` cut the dump down to the nodes asked for.
+
+`android tap|swipe|key|text` sends Android-level input (`adb shell input`) to any display, named by id
+or as `main`/`top` and `second`/`bottom`: the bottom screen of a dual-screen device, Android's own
+dialogs, or DroidDeck's screens without a session. `input` instead goes to the session's guest.
+`app front` brings DroidDeck's launcher to the front, `app stop` force-stops it, `app restart` does
+both, `app home` presses Home and `app status` reports its pid and the resumed activities.
+
+`--wait-change` on `input` and `android` commands compares the screen (the main display, or
+`--watch-display`) before and after and reports `screenChanged`, waiting up to `--change-timeout`
+(3 s): a press that did nothing reads `false` instead of needing a screenshot to tell.
+`wait screen-change` waits for the next change of a display. `wait frames --count N` waits until N
+frames of the session's game layer (or `--layer`) have reached the panel, which is a better signal
+that a game is past its loading screen than a fixed sleep.
+
+`screenshot` and `record` take the path as an argument or `-o/--out`; without one they save to a new
+file in the temp directory and print its path. `--display` takes an id or `main`/`bottom`.
+
+`prefs set` without `--type` keeps the key's current type (from the `types` map `prefs get` returns; an
+older app build without it needs `--type` for numbers), and treats `true`/`false` for a new key as
+a boolean (`typeInferred` says which). `prefs get <file> [keys...]` prints only those keys.
 
 `pacing` reads SurfaceFlinger's timestats for the game's layer (the session's SurfaceView when the
-compositor has no layer of its own) and reports the frames that reached the panel, `fpsOnScreen`,
+compositor has no layer of its own; `--layer <substring>` measures any other layer instead) and reports the frames that reached the panel, `fpsOnScreen`,
 the present-to-present histogram and the share of intervals off the usual cadence. A game's own fps
 counter counts frames handed over, not frames shown, so it can read 60 while one frame in four
 stays on screen for two refreshes.
@@ -215,7 +317,8 @@ stays on screen for two refreshes.
 its `cpuinfo_max_freq`, with `capped` when the first is lower. `wait cool --below <°C>` polls it
 every 10 s until the battery is under that temperature, so runs being compared start equally cool.
 
-`input` needs a session that has drawn its first frame. Pad input goes through the session screen's
+`input` (except `gamepad` and `pen`) needs a session that has drawn its first frame and only the guest
+sees it. Pad input goes through the session screen's
 virtual pad, the same one the on-screen controls drive, so games that ignore touch still respond.
 `launch` with an app id and `cdp` need a Steam session; `focus` and `wait focused` need gamescope (every
 mode except the desktop).
@@ -233,7 +336,7 @@ and returns its exit code with the last 160 KiB of stdout and stderr (`--timeout
 `cloud down|up <store> <id>` syncs one game's cloud saves now, without launching it, with the
 `result`, `files`, `bytes`, `reason`, `conflicts` and `detail` the game page shows; `--force` takes
 that side over conflicts. The store id is the one in the game's install record (`library` shows
-it). Both need Setup > Developer > Debugging tools.
+it). Both need Setup > Developer > droiddeckctl.
 
 `input pad` writes to the session's virtual pad, the one the guest sees, and never reaches the app's
 own key handling. To test how DroidDeck's own screens treat a controller (menu focus and outlines,
@@ -243,13 +346,13 @@ controller, and presses the buttons in order: `a b x y lb rb select start guide 
 d-pad `up down left right`. `--hold` (120 ms) is how long each stays down and `--gap` (400 ms) the
 pause after it; a d-pad press always waits at least 20 ms, so Android sees each release before
 the next press. The device exists only while the command runs, takes about a second to appear, and
-works without a session or Setup > Developer > Debugging tools. Its name does not start with
+works without a session or Setup > Developer > droiddeckctl. Its name does not start with
 `uinput-`, which the app treats as a system virtual device. `UINPUT_UNAVAILABLE` and `UINPUT_FAILED`
 mean the same as for `input pen`.
 
 `input pen` does not go through the app. It registers a virtual pen with `adb shell uinput -`, so
 Android's own input reader makes the stylus events, as for a built-in pen, and it works on whatever
-is on screen, without a session or Setup > Developer > Debugging tools. Positions are fractions of
+is on screen, without a session or Setup > Developer > droiddeckctl. Positions are fractions of
 the screen as shown; `dumpsys input` gives the frame, rotation and size of the display Android maps
 internal touchscreens to. `hover` comes near and glides to `--to`; `tap`, `stroke` and `button`
 hover for `--hover-ms` (80) before and after the touch or the button press. Each takes
@@ -444,9 +547,10 @@ Automator show them:
 | `library-source-<source>` | the Library's source filter chips (`all`, `steam`, `gog`, ...) |
 | `game-tab-<about\|achievements\|launch\|saves\|install>` | the open tab of a game page |
 | `stores-profile`, `stores-epic-launcher` | a store's profile strip, and the Epic Games Launcher row in Epic's |
-| `setting-<key>` | every toggle and choice row, by its key (`setting-logs`, `setting-agent-commands`, ...) |
+| `setting-<key>` | every toggle and choice row, by its key (`setting-logs`, `setting-agent-commands`, ...); `settings get/set --tag` takes it |
 | `tab-<n>` | a page's tab strip (Setup's Overview, Controller, Session, Launcher...), by position |
-| `drawer-tab-controller`, `-second_screen`, `-display`, `-effects`, `-vr`, `-games`, `-session` | the session drawer's pages |
+| `drawer-tab-<page>`: `controller`, `hud`, `framegen`, `display`, `effects`, `games`, `vr`, `session`, `more`, `achievements`, `agent` | the session drawer's page tabs (`drawer page <page>` turns to one without a tap) |
+| `drawer-section-<key>`, `drawer-more-<page>`, `drawer-more-edit`, `drawer-more-back` | sections of a drawer page, and the pages kept inside More |
 | `drawer-stop`, `drawer-stop-confirm`, `drawer-stop-cancel` | stopping a session from the drawer |
 
 ## Scenarios

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="input_library_recovered">Unreadable input settings were preserved in a recovery copy. You can continue editing the restored profiles.</string>
+    <string name="input_library_recovery_saved">Previous controller settings were saved in a recovery copy. You can keep editing your current profiles.</string>
     <string name="input_properties">Properties</string>
     <string name="input_click_properties">Click properties</string>
     <string name="input_click_name">%1$s · Click</string>
@@ -54,7 +55,6 @@
     <string name="input_edit_layout">Edit on screen</string>
     <string name="input_saved_layouts">Saved layouts…</string>
     <string name="input_saved_layouts_hint">Choose a layout or create your own</string>
-    <string name="input_second_screen_enable">Choose Profile controls in the second-screen session menu. The Profile and Second screen selectors in the Controller menu choose the controls to show.</string>
     <string name="input_assign_actions">Button actions</string>
     <string name="input_shared_with">Shared with %1$s. Edits apply to those profiles too.</string>
     <string name="input_reuse">Reuse settings</string>
@@ -74,6 +74,7 @@
     <string name="input_keep_shared">Keep shared</string>
     <string name="input_independent_copy">Independent copy</string>
     <string name="input_floating_stick">Start stick at touch position</string>
+    <string name="input_adaptive_capture">Adaptive touch area</string>
     <string name="input_hide_idle">Hide stick when not in use</string>
     <string name="input_tools">Tools</string>
     <string name="input_quick_auto">Auto (%1$s)</string>
@@ -83,7 +84,6 @@
     <string name="input_profile">Profile</string>
     <string name="input_mouse_gestures">Mouse touchpad gestures</string>
     <string name="input_mouse_gestures_hint">When assigned to the mouse pointer: tap to click, hold to drag, and scroll with two fingers.</string>
-    <string name="input_quick_override_hint">%1$s has a quick-menu override. Select Auto there to use its default profile and all three saved parts.</string>
     <string name="input_route_local">DroidDeck Input</string>
     <string name="input_axis_action_hint" formatted="false">Held while the stick is moved in any direction: press above 55%, release below 35%. Use Direction keys to assign each direction separately. DroidDeck commands run once per deflection. The stick click is configured separately.</string>
     <string name="input_contact_action_hint">Held while touching the trackpad; released when you lift your finger. DroidDeck commands run once per touch. The trackpad click is configured separately.</string>

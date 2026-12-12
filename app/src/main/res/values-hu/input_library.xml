@@ -54,7 +54,6 @@
     <string name="input_edit_layout">Szerkesztés a képernyőn</string>
     <string name="input_saved_layouts">Mentett elrendezések…</string>
     <string name="input_saved_layouts_hint">Válasszon elrendezést, vagy hozzon létre sajátot</string>
-    <string name="input_second_screen_enable">Válassza a Profil vezérlőit a másodlagos képernyő munkamenet-menüjében. A vezérlő menüjében a Profil és a Másodlagos képernyő választó dönti el, mely vezérlők jelenjenek meg.</string>
     <string name="input_assign_actions">Gombműveletek</string>
     <string name="input_shared_with">Megosztva ezzel: %1$s. A szerkesztések azokra a profilokra is érvényesek.</string>
     <string name="input_reuse">Beállítások újrafelhasználása</string>
@@ -83,7 +82,6 @@
     <string name="input_profile">Profil</string>
     <string name="input_mouse_gestures">Egér érintőfelület-gesztusok</string>
     <string name="input_mouse_gestures_hint">Ha az egérkurzorhoz van rendelve: koppintson a kattintáshoz, tartsa nyomva a húzáshoz, és két ujjal görgessen.</string>
-    <string name="input_quick_override_hint">A(z) %1$s gyorsmenü-felülírással rendelkezik. Válassza ott az Automatikust, hogy az alapértelmezett profilját és mindhárom mentett részét használja.</string>
     <string name="input_route_local">DroidDeck bemenet</string>
     <string name="input_axis_action_hint" formatted="false">Nyomva tartva, amíg a kart bármely irányba mozgatja: nyomás 55% felett, elengedés 35% alatt. Az Iránybillentyűkkel külön rendelhető minden irány. A DroidDeck parancsok kitérésenként egyszer futnak. A kar kattintása külön állítható.</string>
     <string name="input_contact_action_hint">Nyomva tartva az érintőfelület érintése közben; az ujj felemelésekor elengedve. A DroidDeck parancsok érintésenként egyszer futnak. Az érintőfelület kattintása külön állítható.</string>

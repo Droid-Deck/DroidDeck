@@ -54,7 +54,6 @@
     <string name="input_edit_layout">Chỉnh sửa trên màn hình</string>
     <string name="input_saved_layouts">Bố cục đã lưu…</string>
     <string name="input_saved_layouts_hint">Chọn một bố cục hoặc tạo bố cục riêng</string>
-    <string name="input_second_screen_enable">Chọn Điều khiển hồ sơ trong menu phiên của màn hình phụ. Bộ chọn Hồ sơ và Màn hình phụ trong menu tay cầm quyết định điều khiển nào được hiển thị.</string>
     <string name="input_assign_actions">Hành động của nút</string>
     <string name="input_shared_with">Chia sẻ với %1$s. Chỉnh sửa cũng áp dụng cho các hồ sơ đó.</string>
     <string name="input_reuse">Dùng lại cài đặt</string>
@@ -83,7 +82,6 @@
     <string name="input_profile">Hồ sơ</string>
     <string name="input_mouse_gestures">Cử chỉ bàn di chuột</string>
     <string name="input_mouse_gestures_hint">Khi gán cho con trỏ chuột: chạm để nhấp, giữ để kéo và cuộn bằng hai ngón.</string>
-    <string name="input_quick_override_hint">%1$s có ghi đè menu nhanh. Chọn Tự động ở đó để dùng hồ sơ mặc định và cả ba phần đã lưu.</string>
     <string name="input_route_local">Đầu vào DroidDeck</string>
     <string name="input_axis_action_hint" formatted="false">Giữ khi cần được đẩy theo mọi hướng: nhấn trên 55%, nhả dưới 35%. Dùng Phím hướng để gán từng hướng riêng. Lệnh DroidDeck chạy một lần mỗi lần lệch. Nhấp cần được cấu hình riêng.</string>
     <string name="input_contact_action_hint">Giữ khi chạm bàn di chuột; nhả khi nhấc ngón tay. Lệnh DroidDeck chạy một lần mỗi lần chạm. Nhấp bàn di chuột được cấu hình riêng.</string>

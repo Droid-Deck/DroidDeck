@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="drivers_mali_venus_auto">A ponte Mali não apresentou imagem neste telemóvel: está a ser usado Mali (Venus) em alternativa.</string>
+</resources>
