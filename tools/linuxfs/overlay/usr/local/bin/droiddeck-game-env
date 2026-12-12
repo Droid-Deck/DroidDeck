@@ -2193,6 +2193,9 @@ def main():
     debug_dir = session_debug_dir(env)
     prefix_path = env.get("STEAM_COMPAT_DATA_PATH", "").rstrip("/")
     app_id = game_id(env)
+    if app_id and env.get("DD_MALI_COMPAT_GAMES_ONLY") == "1":
+        env.pop("DROIDDECK_MALI_COMPAT_DISABLE", None)
+        env["DROIDDECK_MALI_COMPAT_DISABLE"] = "0"
     components = ""
     waiting = bool(app_id and len(command) > 1 and command[1] == "waitforexitandrun")
     config = {}

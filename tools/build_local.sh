@@ -289,17 +289,27 @@ else
     fi
 
     cached() {
-        local sha=$1 name=$2 out
+        local sha=$1 name=$2 out part
         shift 2
         out="${cache_dir}/${sha}-${name}"
         if [[ -f "${out}" ]] && printf '%s  %s\n' "${sha}" "${out}" | shasum -a 256 -c - >/dev/null 2>&1; then
             echo "${out}"
             return 0
         fi
-        rm -f "${out}.part"
-        out="${out}.part" "$@" >&2
-        printf '%s  %s\n' "${sha}" "${out}.part" | shasum -a 256 -c - >&2
-        mv "${out}.part" "${out}"
+        part="${out}.part"
+        rm -f "${part}"
+        if ! out="${part}" "$@" >&2; then
+            rm -f "${part}"
+            return 1
+        fi
+        if ! printf '%s  %s\n' "${sha}" "${part}" | shasum -a 256 -c - >&2; then
+            rm -f "${part}"
+            return 1
+        fi
+        if ! mv "${part}" "${out}"; then
+            rm -f "${part}"
+            return 1
+        fi
         echo "${out}"
     }
 
@@ -439,6 +449,35 @@ if [[ -f "${repo_root}/tools/droiddeck-esync/release.env" ]]; then
     done
     rm -f "${sync_index}"
 fi
+
+cached() {
+    local sha=$1 name=$2 out
+    shift 2
+    out="${cache_dir}/${sha}-${name}"
+    if [[ -f "${out}" ]] && printf '%s  %s\n' "${sha}" "${out}" | shasum -a 256 -c - >/dev/null 2>&1; then
+        echo "${out}"
+        return 0
+    fi
+    rm -f "${out}.part"
+    out="${out}.part" "$@" >&2
+    printf '%s  %s\n' "${sha}" "${out}.part" | shasum -a 256 -c - >&2
+    mv "${out}.part" "${out}"
+    echo "${out}"
+}
+
+    if [[ -f "${repo_root}/tools/venus/release.env" ]]; then
+        . "${repo_root}/tools/venus/release.env"
+        if [[ -n "${DROIDDECK_VENUS_TZST:-}" ]]; then
+            venus_archive=${DROIDDECK_VENUS_TZST}
+            echo "venus: using ${venus_archive} instead of ${VENUS_TAG}"
+        else
+            venus_archive=$(cached "${VENUS_SHA256}" venus.tzst \
+                bash -c 'gh release download "$0" -R "$1" -p venus.tzst -O "$out"' "${VENUS_TAG}" "${VENUS_REPO}")
+        fi
+        zstd -dc "${venus_archive}" | tar -xf - -C "${repo_root}/app/src/main"
+        test -f "${repo_root}/app/src/main/jniLibs/arm64-v8a/libvirgl_test_server.so"
+        test -f "${repo_root}/app/src/main/assets/venus/libvulkan_virtio.so"
+    fi
 
 syncthing_src="${repo_root}/tools/syncthing/syncthing-android/syncthing/src/github.com/syncthing/syncthing"
 git -C "${repo_root}" submodule update --init --recursive tools/syncthing/syncthing-android
