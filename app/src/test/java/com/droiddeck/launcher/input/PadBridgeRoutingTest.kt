@@ -162,6 +162,98 @@ class PadBridgeRoutingTest {
         assertFalse(PadBridge.hasAxis(null, js, *hat))
     }
 
+    @Test fun stylusAndTouchscreenJoystickNodesDoNotCountAsControllers() {
+        val xiaomiStylus = device(
+            sources = InputDevice.SOURCE_KEYBOARD or InputDevice.SOURCE_TOUCHSCREEN or
+                InputDevice.SOURCE_STYLUS or InputDevice.SOURCE_JOYSTICK,
+            type = InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC,
+            name = "Xiaomi_Touch_Stylus_Input_0_1",
+            external = false,
+            motionRanges = listOf(
+                MotionEvent.AXIS_X to (InputDevice.SOURCE_TOUCHSCREEN or InputDevice.SOURCE_STYLUS),
+                MotionEvent.AXIS_Y to (InputDevice.SOURCE_TOUCHSCREEN or InputDevice.SOURCE_STYLUS),
+                MotionEvent.AXIS_LTRIGGER to InputDevice.SOURCE_JOYSTICK,
+                MotionEvent.AXIS_BRAKE to InputDevice.SOURCE_JOYSTICK,
+            ),
+        )
+        val stylusOnly = device(
+            sources = InputDevice.SOURCE_STYLUS or InputDevice.SOURCE_JOYSTICK,
+            type = InputDevice.KEYBOARD_TYPE_NONE,
+        )
+        val bluetoothStylus = device(
+            sources = InputDevice.SOURCE_BLUETOOTH_STYLUS or InputDevice.SOURCE_JOYSTICK,
+            type = InputDevice.KEYBOARD_TYPE_NONE,
+        )
+        val touchscreenOnly = device(
+            sources = InputDevice.SOURCE_TOUCHSCREEN or InputDevice.SOURCE_JOYSTICK,
+            type = InputDevice.KEYBOARD_TYPE_NONE,
+        )
+        for (digitizer in listOf(xiaomiStylus, stylusOnly, bluetoothStylus, touchscreenOnly)) {
+            assertFalse(digitizer.isVirtual)
+            assertFalse(PadBridge.isFromController(digitizer))
+            assertFalse(PadBridge.isControllerKeyEvent(key(digitizer, KeyEvent.KEYCODE_BUTTON_A, KeyEvent.ACTION_DOWN)))
+            assertFalse(PadBridge.isControllerKeyEvent(key(digitizer, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.ACTION_DOWN)))
+            assertFalse(PadBridge.isControllerKeyEvent(key(digitizer, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.ACTION_DOWN, InputDevice.SOURCE_JOYSTICK)))
+            val motion = joystickMotion(digitizer)
+            try {
+                assertFalse(PadBridge.isControllerMotionEvent(motion))
+            } finally { motion.recycle() }
+        }
+        assertFalse(PadBridge.anyControllerConnected())
+    }
+
+    @Test fun genuineControllersWithPointerOrDigitizerSourcesStillCount() {
+        val gamepadWithTouchscreen = device(
+            sources = InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK or InputDevice.SOURCE_TOUCHSCREEN,
+            type = InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC,
+        )
+        val gamepadWithStylus = device(
+            sources = InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_STYLUS,
+            type = InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC,
+        )
+        val gamepadWithTouchpad = device(
+            sources = InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_TOUCHPAD,
+            type = InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC,
+        )
+        val gamepadWithMouse = device(
+            sources = InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_MOUSE,
+            type = InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC,
+        )
+        val joystickWithMouse = device(
+            sources = InputDevice.SOURCE_JOYSTICK or InputDevice.SOURCE_MOUSE,
+            type = InputDevice.KEYBOARD_TYPE_NONE,
+        )
+        val joystickWithTouchpad = device(
+            sources = InputDevice.SOURCE_JOYSTICK or InputDevice.SOURCE_TOUCHPAD,
+            type = InputDevice.KEYBOARD_TYPE_NONE,
+        )
+        for (pad in listOf(
+            gamepadWithTouchscreen,
+            gamepadWithStylus,
+            gamepadWithTouchpad,
+            gamepadWithMouse,
+            joystickWithMouse,
+            joystickWithTouchpad,
+        )) {
+            assertTrue(PadBridge.isFromController(pad))
+            assertTrue(PadBridge.isControllerKeyEvent(key(pad, KeyEvent.KEYCODE_BUTTON_A, KeyEvent.ACTION_DOWN)))
+            val motion = joystickMotion(pad)
+            try {
+                assertTrue(PadBridge.isControllerMotionEvent(motion))
+            } finally { motion.recycle() }
+        }
+        assertTrue(PadBridge.anyControllerConnected())
+    }
+
+    private fun joystickMotion(device: InputDevice): MotionEvent {
+        val motion = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_MOVE, 1,
+            arrayOf(MotionEvent.PointerProperties().apply { id = 0 }),
+            arrayOf(MotionEvent.PointerCoords().apply { setAxisValue(MotionEvent.AXIS_X, 0.75f) }),
+            0, 0, 1f, 1f, device.id, 0, InputDevice.SOURCE_JOYSTICK, 0)
+        assertSame(device, motion.device)
+        return motion
+    }
+
     private fun key(device: InputDevice, code: Int, action: Int, source: Int = InputDevice.SOURCE_KEYBOARD): KeyEvent {
         val event = KeyEvent(0L, 0L, action, code, 0, 0, device.id, 0, 0, source)
         assertSame(device, event.device)
@@ -171,11 +263,13 @@ class PadBridgeRoutingTest {
     private var nextId = 10
 
     private fun device(sources: Int, type: Int, keys: IntArray = intArrayOf(KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_DPAD_UP),
-        rangeSource: Int? = null, axis: Int = MotionEvent.AXIS_X, id: Int = nextId++, name: String = "routing fixture $id"): InputDevice {
+        rangeSource: Int? = null, axis: Int = MotionEvent.AXIS_X, id: Int = nextId++, name: String = "routing fixture $id",
+        external: Boolean = true, motionRanges: List<Pair<Int, Int>> = emptyList()): InputDevice {
         val builder = InputDeviceBuilder.newBuilder().setId(id).setName(name)
-            .setDescriptor("routing-$id").setExternal(true).setSources(sources).setKeyboardType(type)
+            .setDescriptor("routing-$id").setExternal(external).setSources(sources).setKeyboardType(type)
             .setKeyCharacterMap(KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD))
         if (rangeSource != null) builder.addMotionRange(axis, rangeSource, -1f, 1f, 0f, 0f, 0f)
+        for ((rangeAxis, source) in motionRanges) builder.addMotionRange(rangeAxis, source, -1f, 1f, 0f, 0f, 0f)
         val device = builder.build()
         val manager = RuntimeEnvironment.getApplication().getSystemService(InputManager::class.java)
         shadowOf(manager).addInputDevice(device)
