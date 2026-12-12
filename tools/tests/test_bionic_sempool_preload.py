@@ -66,7 +66,7 @@ class BionicSemaphorePoolTest(unittest.TestCase):
         result = subprocess.run([
             ADB, "shell", "sh", "-c",
             "cd " + self.remote +
-            " && DD_SEMPOOL=40,21 LD_PRELOAD=./libsempool.so ./prog loop"
+            " && DD_SEMPOOL=40,21 LD_PRELOAD=\"$PWD/libsempool.so\" ./prog loop"
         ], capture_output=True, text=True, timeout=120)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(tuple(map(int, result.stdout.split())), (1, 0, 0, 1))
