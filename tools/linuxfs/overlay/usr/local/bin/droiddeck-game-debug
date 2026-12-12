@@ -87,23 +87,48 @@ chunk = 1 << 20
 kept = {}
 
 
+def write_all(fd, data, offset):
+    view = memoryview(data)
+    while view:
+        written = os.pwrite(fd, view, offset)
+        if written <= 0:
+            raise OSError("short write")
+        view = view[written:]
+        offset += written
+
+
+def last_line_end(fd, end):
+    while end > 0:
+        start = max(end - chunk, 0)
+        found = os.pread(fd, end - start, start).rfind(b"\n")
+        if found >= 0:
+            return start + found + 1
+        end = start
+    return 0
+
+
 def retained_start(fd, path, info):
     known = kept.get(path)
     if (known is not None and known[0] == (info.st_dev, info.st_ino) and known[1] <= info.st_size
             and os.pread(fd, len(marker), known[1] - len(marker)) == marker):
         return known[1]
-    window = min(chunk, keep)
-    found = os.pread(fd, window, keep - window).rfind(b"\n")
-    end = keep - window + found + 1 if found >= 0 else keep
-    os.pwrite(fd, marker, end)
+    end = last_line_end(fd, keep)
+    write_all(fd, marker, end)
     kept[path] = ((info.st_dev, info.st_ino), end + len(marker))
     return end + len(marker)
 
 
 def line_start(fd, offset, size):
-    data = os.pread(fd, min(chunk, size - offset), offset)
-    found = data.find(b"\n")
-    return offset + found + 1 if found >= 0 else offset
+    offset -= 1
+    while offset < size:
+        data = os.pread(fd, min(chunk, size - offset), offset)
+        if not data:
+            break
+        found = data.find(b"\n")
+        if found >= 0:
+            return offset + found + 1
+        offset += len(data)
+    return size
 
 
 def compact(path):
@@ -118,17 +143,15 @@ def compact(path):
         target = retained_start(fd, path, info)
         source = line_start(fd, max(info.st_size - keep, target), info.st_size)
         end = info.st_size
-        for _ in range(8):
-            while source < end:
-                data = os.pread(fd, min(chunk, end - source), source)
-                if not data:
-                    break
-                os.pwrite(fd, data, target)
-                source += len(data)
-                target += len(data)
-            end = os.fstat(fd).st_size
-            if end <= source:
+        while source < end:
+            data = os.pread(fd, min(chunk, end - source), source)
+            if not data:
                 break
+            write_all(fd, data, target)
+            source += len(data)
+            target += len(data)
+            if source >= end:
+                end = os.fstat(fd).st_size
         os.ftruncate(fd, target)
     finally:
         os.close(fd)

@@ -8,10 +8,19 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 
 BIN = Path(__file__).resolve().parents[1] / "linuxfs/overlay/usr/local/bin"
 DEBUG = runpy.run_path(str(BIN / "droiddeck-game-debug"))
+
+
+class LogOs:
+    def __init__(self, **calls):
+        self.__dict__.update(calls)
+
+    def __getattr__(self, name):
+        return getattr(os, name)
 
 
 class ProtonLogCapTest(unittest.TestCase):
@@ -99,6 +108,67 @@ class ProtonLogCapTest(unittest.TestCase):
             launcher = self.watch(folder, "4", limit=4000, seconds=1)
             launcher.wait()
             self.assertEqual(log.read_bytes(), written)
+
+    @staticmethod
+    def compactor(limit, os_module=os):
+        scope = {}
+        with mock.patch.object(sys, "argv", ["-c", "0", str(limit), "1"]):
+            exec(DEBUG["CAP_WATCH"], scope)
+        scope["os"] = os_module
+        return scope["compact"]
+
+    def test_output_appended_while_a_cut_copies_is_kept(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "steam-1.log"
+            start = b"Proton: header\n" + self.lines(0, 1000)
+            log.write_bytes(start)
+            appends = [self.lines(100_000 + 3 * number, 3) for number in range(20)]
+            pending = list(appends)
+
+            def fstat(fd):
+                if pending:
+                    with open(log, "ab") as proton:
+                        proton.write(pending.pop(0))
+                return os.fstat(fd)
+
+            self.compactor(4000, LogOs(fstat=fstat))(str(log))
+            kept = log.read_bytes()
+            self.assertEqual(pending, [])
+            self.assertEqual(kept.count(self.MARKER), 1)
+            head, tail = kept.split(self.MARKER)
+            self.assertTrue(start.startswith(head))
+            self.assertTrue((start + b"".join(appends)).endswith(tail))
+            self.assertTrue(tail.endswith(b"".join(appends)))
+
+    def test_short_writes_still_copy_the_whole_tail(self):
+        with tempfile.TemporaryDirectory() as folder:
+            written = b"Proton: header\n" + self.lines(0, 1000) + b"err: the last line before the exit\n"
+            whole, short = Path(folder) / "steam-1.log", Path(folder) / "steam-2.log"
+            whole.write_bytes(written)
+            short.write_bytes(written)
+            self.compactor(4000)(str(whole))
+            self.compactor(4000, LogOs(pwrite=lambda fd, data, offset: os.pwrite(fd, data[:5], offset)))(str(short))
+            self.assertLess(len(whole.read_bytes()), 4000)
+            self.assertEqual(short.read_bytes(), whole.read_bytes())
+
+    def test_a_failed_write_leaves_the_log_uncut(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "steam-1.log"
+            written = b"Proton: header\n" + self.lines(0, 1000)
+            log.write_bytes(written)
+            with self.assertRaises(OSError):
+                self.compactor(4000, LogOs(pwrite=lambda fd, data, offset: 0))(str(log))
+            self.assertEqual(log.read_bytes(), written)
+
+    def test_cuts_fall_on_line_ends_past_lines_longer_than_a_read(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "steam-1.log"
+            mib = 1 << 20
+            log.write_bytes(b"Proton: header\n" + b"y" * (3 * mib) + b"\n" + b"z" * (3 * mib) + b"\n"
+                            + b"w" * (3 * mib) + b"\nerr: the last line before the exit\n")
+            self.compactor(8 * mib)(str(log))
+            self.assertEqual(log.read_bytes(),
+                             b"Proton: header\n" + self.MARKER + b"err: the last line before the exit\n")
 
     def test_symlinks_are_left_alone(self):
         with tempfile.TemporaryDirectory() as folder:
