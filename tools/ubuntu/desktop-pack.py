@@ -3,6 +3,7 @@ import gzip
 import hashlib
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -107,6 +108,32 @@ def pack(root, before_path, runtime_tar, out_tar, meta_root):
     print("desktop pack: %d added, %d changed, %d removed" % (len(added), len(changed), len(removed)))
 
 
+def i18n(root, before_path, out_dir, prefix):
+    before = load(before_path)
+    locale_dir = os.path.join(root, "usr/share/locale")
+    lines = []
+    for loc in sorted(os.listdir(locale_dir)) if os.path.isdir(locale_dir) else []:
+        messages = os.path.join("usr/share/locale", loc, "LC_MESSAGES")
+        if loc.startswith("en") or not re.fullmatch(r"[A-Za-z_]+", loc) or not os.path.isdir(os.path.join(root, messages)):
+            continue
+        files = sorted(rel for rel in (os.path.join(messages, name) for name in os.listdir(os.path.join(root, messages)))
+                       if rel.endswith(".mo") and rel not in before and not os.path.isdir(os.path.join(root, rel)))
+        if not files:
+            continue
+        archive = os.path.join(out_dir, "%s-i18n-%s.tar.zst" % (prefix, loc))
+        listing = archive + ".list"
+        with open(listing, "w") as f:
+            f.write("".join("./%s\n" % rel for rel in files))
+        subprocess.run(["tar", "--numeric-owner", "--no-recursion", "--zstd", "-cf", archive, "-C", root, "-T", listing], check=True)
+        os.unlink(listing)
+        for rel in files:
+            os.unlink(os.path.join(root, rel))
+        lines.append("%s %s %d\n" % (loc, sha256(archive), os.path.getsize(archive)))
+    with open(os.path.join(out_dir, prefix + ".i18n.txt"), "w") as f:
+        f.write("".join(lines))
+    print("i18n: %d language packs" % len(lines))
+
+
 def describe_pack(archive, url, tag, out):
     digest = sha256(archive)
     size = os.path.getsize(archive)
@@ -122,7 +149,9 @@ if __name__ == "__main__":
         save(walk(sys.argv[2]), sys.argv[3])
     elif command == "pack" and len(sys.argv) == 7:
         pack(*sys.argv[2:])
+    elif command == "i18n" and len(sys.argv) == 6:
+        i18n(*sys.argv[2:])
     elif command == "describe" and len(sys.argv) == 6:
         describe_pack(*sys.argv[2:])
     else:
-        sys.exit("usage: desktop-pack.py manifest ROOT OUT | pack ROOT BEFORE RUNTIME_TAR OUT_TAR META_ROOT | describe ARCHIVE URL TAG OUT_JSON")
+        sys.exit("usage: desktop-pack.py manifest ROOT OUT | pack ROOT BEFORE RUNTIME_TAR OUT_TAR META_ROOT | i18n ROOT BEFORE OUT_DIR PREFIX | describe ARCHIVE URL TAG OUT_JSON")

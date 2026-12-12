@@ -58,6 +58,8 @@ stage desktop
 seal
 sudo rm -rf "$root/tmp/droiddeck"
 sudo chroot "$root" dpkg-query -W -f '${Package} ${Version}\n' > "$out/$desktop_id.packages.txt"
+sudo python3 "$here/desktop-pack.py" i18n "$root" "$work/runtime.manifest" "$out" "$desktop_id"
+sudo find "$out" -maxdepth 1 -name "$desktop_id*i18n*" -exec chown "$(id -u):$(id -g)" {} +
 sudo python3 "$here/desktop-pack.py" pack "$root" "$work/runtime.manifest" "$work/runtime.tar" "$work/desktop.tar" "$work/meta"
 sudo zstd -q -19 -T0 --rm "$work/desktop.tar" -o "$out/$desktop_id.tar.zst"
 sudo chown "$(id -u):$(id -g)" "$out/$desktop_id.tar.zst"
