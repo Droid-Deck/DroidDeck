@@ -9,7 +9,7 @@ object SocNames {
         "SM8550" to "Snapdragon 8 Gen 2", "QCS8550" to "Snapdragon 8 Gen 2", "SM8650" to "Snapdragon 8 Gen 3",
         "SM8635" to "Snapdragon 8s Gen 3", "SM8735" to "Snapdragon 8s Gen 4",
         "SM8750" to "Snapdragon 8 Elite", "SM8750P" to "Snapdragon 8 Elite",
-        "SM8850" to "Snapdragon 8 Elite Gen 5",
+        "SM8850" to "Snapdragon 8 Elite Gen 5", "SM8850P" to "Snapdragon 8 Elite Gen 5",
         "SM8975" to "Snapdragon 8 Elite Extreme Gen 6",
         "SM7325" to "Snapdragon 778G", "SM7450" to "Snapdragon 7 Gen 1", "SM7550" to "Snapdragon 7 Gen 3",
         "SM7675" to "Snapdragon 7+ Gen 3",
