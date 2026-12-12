@@ -233,4 +233,24 @@ class ProtonDefaultTest {
         assertFalse(ProtonDefault.requestDefaultIfAbsent(context, "1280930"))
         assertEquals(ProtonDefault.GameChoice(false, "GE-Proton11-7"), ProtonDefault.gameChoice(context, "1280930"))
     }
+
+    @Test
+    fun anAssignmentIfAbsentKeepsAPickSavedFirst() {
+        val context = RuntimeEnvironment.getApplication()
+        File(LinuxRuntime.rootDir(context), "root/.local/share/droiddeck-compat").deleteRecursively()
+
+        assertTrue(ProtonDefault.requestGameIfAbsent(context, "774361", proton("DroidDeck-Bionic-14.1-r104", false)))
+        assertEquals(ProtonDefault.GameChoice(false, "DroidDeck-Bionic-14.1-r104"), ProtonDefault.gameChoice(context, "774361"))
+        assertFalse(ProtonDefault.playerRequested(context, "774361"))
+
+        ProtonDefault.requestGame(context, "1280930", proton("GE-Proton11-7", false))
+        assertTrue(ProtonDefault.playerRequested(context, "1280930"))
+        assertFalse(ProtonDefault.requestGameIfAbsent(context, "1280930", proton("DroidDeck-Bionic-14.1-r104", false)))
+        assertEquals(ProtonDefault.GameChoice(false, "GE-Proton11-7"), ProtonDefault.gameChoice(context, "1280930"))
+
+        ProtonDefault.requestGame(context, "1091500", null)
+        assertTrue(ProtonDefault.playerRequested(context, "1091500"))
+        assertFalse(ProtonDefault.requestGameIfAbsent(context, "1091500", proton("DroidDeck-Bionic-14.1-r104", false)))
+        assertNull(ProtonDefault.gameChoice(context, "1091500"))
+    }
 }

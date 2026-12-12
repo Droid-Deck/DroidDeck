@@ -21,6 +21,7 @@ internal object XboxBackCompatComponents {
     private const val TAG = "XboxBackCompat"
     private const val PREFS = "xbox-backcompat-components"
     private const val EMULATOR_SWITCH = "WINE_SPECIAL_APC_INTERRUPT"
+    private const val PLAYER = "player"
 
     internal data class Wanted(val comp: String, val file: String, val release: String)
 
@@ -47,10 +48,10 @@ internal object XboxBackCompatComponents {
 
     internal fun pickProton(context: Context, scope: String, wanted: ComponentsManager.Proton, marks: SharedPreferences): Boolean {
         val key = "$scope/proton"
-        if (marks.contains(key) || ProtonDefault.hasGameRequest(context, scope)) return false
-        ProtonDefault.requestGame(context, scope, wanted)
-        marks.edit().putString(key, wanted.dir.name).apply()
-        return true
+        if (marks.contains(key) || ProtonDefault.playerRequested(context, scope)) return false
+        val assigned = ProtonDefault.requestGameIfAbsent(context, scope, wanted)
+        marks.edit().putString(key, if (assigned) wanted.dir.name else PLAYER).apply()
+        return assigned
     }
 
     internal class Game(val scope: String, val title: String)

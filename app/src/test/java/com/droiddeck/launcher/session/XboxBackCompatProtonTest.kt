@@ -84,6 +84,35 @@ class XboxBackCompatProtonTest {
         assertEquals(ProtonDefault.GameChoice(false, "DroidDeck-Bionic-14.1-r104"), ProtonDefault.gameChoice(context, "11"))
     }
 
+    @Test fun aClearTheGuestSettledBeforeTheFirstPickStaysCleared() {
+        val fixed = bionic("DroidDeck-Bionic-14.1-r104", switches = true)
+        ProtonDefault.requestGame(context, "10", null)
+        guestRequests("{}")
+        assertFalse(ProtonDefault.hasGameRequest(context, "10"))
+        assertFalse(XboxBackCompatComponents.pickProton(context, "10", fixed, marks))
+        assertNull(ProtonDefault.gameChoice(context, "10"))
+        assertTrue(XboxBackCompatComponents.pickProton(context, "11", fixed, marks))
+    }
+
+    @Test fun aRequestFoundBeforeTheFirstPickStaysAfterTheGuestSettlesIt() {
+        val fixed = bionic("DroidDeck-Bionic-14.1-r104", switches = true)
+        guestRequests("""{"10": null, "11": {"valve": false, "dir": "DroidDeck-Proton-11-14.5"}}""")
+        assertFalse(XboxBackCompatComponents.pickProton(context, "10", fixed, marks))
+        assertFalse(XboxBackCompatComponents.pickProton(context, "11", fixed, marks))
+        assertEquals(ProtonDefault.GameChoice(false, "DroidDeck-Proton-11-14.5"), ProtonDefault.gameChoice(context, "11"))
+        guestRequests("{}")
+        assertFalse(XboxBackCompatComponents.pickProton(context, "10", fixed, marks))
+        assertFalse(XboxBackCompatComponents.pickProton(context, "11", fixed, marks))
+        assertFalse(ProtonDefault.hasGameRequest(context, "10"))
+        assertFalse(ProtonDefault.hasGameRequest(context, "11"))
+        assertTrue(XboxBackCompatComponents.pickProton(context, "12", fixed, marks))
+    }
+
+    private fun guestRequests(games: String) {
+        File(LinuxRuntime.rootDir(context), "root/.local/share/droiddeck-compat/games.json")
+            .apply { parentFile?.mkdirs() }.writeText("""{"version": 1, "games": $games}""")
+    }
+
     private fun bionic(name: String, switches: Boolean) =
         proton(name, launch = if (switches) "WINE_SPECIAL_APC_INTERRUPT|WINE_MF_DISPLAY_APERTURE|WINE_PRECISE_SLEEP) ;;" else "VKD3D_FEATURE_LEVEL) ;;")
 
