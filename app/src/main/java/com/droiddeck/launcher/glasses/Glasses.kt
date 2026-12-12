@@ -125,6 +125,7 @@ object Glasses {
     private const val ACTION_PERMISSION = "com.droiddeck.launcher.glasses.USB_PERMISSION"
     private const val PREFS = "glasses"
     private const val KEY_SBS_FAILED = "sbsFailed"
+    private const val KEY_PERMISSION_DENIED = "permissionDenied"
     private const val SBS_CONFIRM_MS = 20_000L
 
     private val _state = MutableStateFlow(GlassesState())
@@ -144,6 +145,7 @@ object Glasses {
     @Volatile private var link: GlassesLink? = null
     @Volatile private var linkGeneration = 0L
     private var linkDevice: UsbDevice? = null
+    private var pendingPermissionDevice: UsbDevice? = null
     private var model: GlassesModel? = null
     private var asked = false
     private var lastModeSentAt = 0L
@@ -529,15 +531,24 @@ object Glasses {
             when (intent.action) {
                 ACTION_PERMISSION -> {
                     val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+                    val device = intent.device() ?: pendingPermissionDevice
+                    pendingPermissionDevice = null
                     Log.i(TAG, "USB permission ${if (granted) "granted" else "denied"}")
-                    if (!granted) publish { it.copy(permission = Permission.DENIED) }
+                    if (granted) {
+                        markPermissionDenied(device, false)
+                    } else {
+                        if (device != null && isDeviceAttached(device)) markPermissionDenied(device, true)
+                        publish { it.copy(permission = Permission.DENIED) }
+                    }
                     refresh()
                 }
                 UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
                     if (intent.device()?.let { isGlassesVendor(it.vendorId) } == true) asked = false
-                    refresh(ask = true)
+                    refresh()
                 }
                 UsbManager.ACTION_USB_DEVICE_DETACHED -> if (intent.device()?.let { isGlassesVendor(it.vendorId) } == true) {
+                    val detached = intent.device()
+                    if (detached != null && detached.deviceName == pendingPermissionDevice?.deviceName) pendingPermissionDevice = null
                     refresh()
                 }
             }
@@ -564,6 +575,8 @@ object Glasses {
         val m = selected?.second
         val controllable = m?.let(::canOpenModel) == true
         val permitted = controllable && device != null && (m is XrealModel || usb.hasPermission(device))
+        if (permitted) markPermissionDenied(device, false)
+        val denied = controllable && device != null && !permitted && permissionDenied(device)
         val identity = device?.let {
             GlassesModeState.Device(it.productId, if (permitted) runCatching { it.serialNumber }.getOrNull() else null)
         }
@@ -590,7 +603,7 @@ object Glasses {
             markSbsFailed(device?.productId, false)
             rememberSbs(GlassesState.SBS_WORKS)
         }
-        if (controllable && device != null && !permitted && (ask || !asked) && _state.value.permission != Permission.ASKING) askPermission(device)
+        if (controllable && device != null && !permitted && (ask || (!asked && !denied)) && _state.value.permission != Permission.ASKING) askPermission(device)
         if (device != null && permitted && link == null) openLink(device)
         publish {
             it.copy(
@@ -600,7 +613,8 @@ object Glasses {
                 permission = when {
                     !controllable -> Permission.NONE
                     permitted -> Permission.GRANTED
-                    it.permission == Permission.ASKING || it.permission == Permission.DENIED -> it.permission
+                    it.permission == Permission.ASKING -> Permission.ASKING
+                    denied -> Permission.DENIED
                     else -> Permission.NONE
                 },
                 connected = link?.ready == true,
@@ -698,6 +712,7 @@ object Glasses {
 
     private fun askPermission(device: UsbDevice) {
         asked = true
+        pendingPermissionDevice = device
         publish { it.copy(permission = Permission.ASKING) }
         val flags = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
         val pi = PendingIntent.getBroadcast(app, 0, Intent(ACTION_PERMISSION).setPackage(app.packageName), flags)
@@ -958,6 +973,22 @@ object Glasses {
         val id = productId.toString(16)
         prefs.edit().putStringSet(KEY_SBS_FAILED, if (failed) ids + id else ids - id).apply()
     }
+
+    private fun permissionKey(device: UsbDevice): String = "${device.vendorId.toString(16)}:${device.productId.toString(16)}"
+
+    private fun permissionDenied(device: UsbDevice): Boolean =
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getStringSet(KEY_PERMISSION_DENIED, null)?.contains(permissionKey(device)) == true
+
+    private fun markPermissionDenied(device: UsbDevice?, denied: Boolean) {
+        if (device == null || permissionDenied(device) == denied) return
+        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val ids = prefs.getStringSet(KEY_PERMISSION_DENIED, null).orEmpty()
+        val id = permissionKey(device)
+        prefs.edit().putStringSet(KEY_PERMISSION_DENIED, if (denied) ids + id else ids - id).apply()
+    }
+
+    private fun isDeviceAttached(device: UsbDevice): Boolean =
+        usb.deviceList.values.any { it.deviceName == device.deviceName }
 
     private fun applyMode(force: Boolean) {
         val s = _state.value

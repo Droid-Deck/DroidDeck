@@ -1,7 +1,9 @@
 package com.droiddeck.launcher.glasses
 
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
 import android.hardware.display.DisplayManager
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
@@ -48,6 +50,8 @@ class GlassesUsbTest {
         field("displays").set(null, context.getSystemService(Context.DISPLAY_SERVICE))
         field("handler").set(null, Handler(Looper.getMainLooper()))
         field("asked").setBoolean(null, false)
+        field("pendingPermissionDevice").set(null, null)
+        context.getSharedPreferences("glasses", Context.MODE_PRIVATE).edit().clear().commit()
         @Suppress("UNCHECKED_CAST")
         state = field("_state").get(null) as MutableStateFlow<GlassesState>
         state.value = GlassesState()
@@ -310,6 +314,103 @@ class GlassesUsbTest {
         assertEquals(listOf(max2), manager.requests)
         assertTrue(Glasses.isGlassesDisplayName("Rokid Max 2"))
         assertEquals(null, Glasses.deviceModel(device(0x2002, 0x04d2, "Generic HID")))
+    }
+
+    @Test fun declinedUsbPermissionIsRememberedAcrossRestartsUntilRequestedManually() {
+        val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("glasses", Context.MODE_PRIVATE)
+        val air = device(0xaf50, 0x1bbb, "RayNeo Air 4 Pro")
+        manager.devices[air.deviceName] = air
+        refresh()
+        assertEquals(listOf(air), manager.requests)
+        assertEquals(Glasses.Permission.ASKING, state.value.permission)
+
+        sendPermissionResult(air, granted = false)
+        assertEquals(Glasses.Permission.DENIED, state.value.permission)
+        assertEquals(setOf("1bbb:af50"), prefs.getStringSet("permissionDenied", null))
+
+        manager.requests.clear()
+        field("asked").setBoolean(null, false)
+        state.value = GlassesState()
+        refresh()
+        assertTrue(manager.requests.isEmpty())
+        assertEquals(Glasses.Permission.DENIED, state.value.permission)
+
+        manager.devices.clear()
+        sendUsbEvent(UsbManager.ACTION_USB_DEVICE_DETACHED, air)
+        assertEquals(Glasses.Permission.NONE, state.value.permission)
+        manager.devices[air.deviceName] = air
+        sendUsbEvent(UsbManager.ACTION_USB_DEVICE_ATTACHED, air)
+        assertTrue(manager.requests.isEmpty())
+        assertEquals(Glasses.Permission.DENIED, state.value.permission)
+
+        Glasses.requestControl()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(air), manager.requests)
+        assertEquals(Glasses.Permission.ASKING, state.value.permission)
+
+        manager.granted.add(air.deviceName)
+        field("linkDevice").set(null, air)
+        field("link").set(null, object : GlassesLink {
+            override val hasImu = true
+            override fun send(msgId: Int, payload: ByteArray) = true
+            override fun close() {}
+        })
+        try {
+            sendPermissionResult(air, granted = true)
+            assertEquals(Glasses.Permission.GRANTED, state.value.permission)
+            assertTrue(prefs.getStringSet("permissionDenied", null).orEmpty().isEmpty())
+        } finally {
+            field("link").set(null, null)
+            field("linkDevice").set(null, null)
+            (field("handler").get(null) as Handler).removeCallbacksAndMessages(null)
+        }
+    }
+
+    @Test fun declinedUsbPermissionIsScopedPerModel() {
+        val air = device(0xaf50, 0x1bbb, "RayNeo Air 4 Pro")
+        val pro = device(0x101d)
+        manager.devices[air.deviceName] = air
+        refresh()
+        sendPermissionResult(air, granted = false)
+
+        manager.devices.clear()
+        sendUsbEvent(UsbManager.ACTION_USB_DEVICE_DETACHED, air)
+        manager.requests.clear()
+        manager.devices[pro.deviceName] = pro
+        sendUsbEvent(UsbManager.ACTION_USB_DEVICE_ATTACHED, pro)
+        assertEquals(listOf(pro), manager.requests)
+        assertEquals(Glasses.Permission.ASKING, state.value.permission)
+    }
+
+    @Test fun unpluggingDuringUsbPermissionPromptDoesNotSaveDecline() {
+        val air = device(0xaf50, 0x1bbb, "RayNeo Air 4 Pro")
+        manager.devices[air.deviceName] = air
+        refresh()
+        assertEquals(listOf(air), manager.requests)
+
+        manager.devices.clear()
+        sendUsbEvent(UsbManager.ACTION_USB_DEVICE_DETACHED, air)
+        sendPermissionResult(air, granted = false)
+
+        manager.requests.clear()
+        manager.devices[air.deviceName] = air
+        sendUsbEvent(UsbManager.ACTION_USB_DEVICE_ATTACHED, air)
+        assertEquals(listOf(air), manager.requests)
+        assertEquals(Glasses.Permission.ASKING, state.value.permission)
+    }
+
+    private fun sendPermissionResult(device: UsbDevice, granted: Boolean) {
+        val receiver = field("receiver").get(null) as BroadcastReceiver
+        val intent = Intent("com.droiddeck.launcher.glasses.USB_PERMISSION")
+            .putExtra(UsbManager.EXTRA_DEVICE, device)
+            .putExtra(UsbManager.EXTRA_PERMISSION_GRANTED, granted)
+        receiver.onReceive(RuntimeEnvironment.getApplication(), intent)
+    }
+
+    private fun sendUsbEvent(action: String, device: UsbDevice) {
+        val receiver = field("receiver").get(null) as BroadcastReceiver
+        val intent = Intent(action).putExtra(UsbManager.EXTRA_DEVICE, device)
+        receiver.onReceive(RuntimeEnvironment.getApplication(), intent)
     }
 
     private fun device(pid: Int, vid: Int = VitureProtocol.VENDOR_ID, name: String = "VITURE device"): UsbDevice = ReflectionHelpers.callConstructor(
