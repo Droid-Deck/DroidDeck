@@ -3590,7 +3590,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val wanted = window.attributes.preferredDisplayModeId
         val requested = display?.supportedModes?.firstOrNull { wanted != 0 && it.modeId == wanted }?.refreshRate
         // Display.refreshRate reports a per-app frame rate override (Game Mode FPS) instead of the panel's mode.
-        val running = display?.mode?.refreshRate?.takeIf { it > 1f }
+        val running = if (panelHeld) panelHeldHz else display?.mode?.refreshRate?.takeIf { it > 1f }
         val hz = listOfNotNull(requested, running).minOrNull() ?: 60f
         val mirrorCap = mirrorRefreshLimit().takeIf { it > 0 }?.toFloat() ?: Float.POSITIVE_INFINITY
         val capped = minOf(hz, PerfMode.peakRefreshCap(this), mirrorCap)
@@ -3631,10 +3631,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun outputFpsLimit(): Int =
         SessionPrefs.compositorFpsLimit(mirrorRefreshLimit(), if (noSteamSession()) SessionState.fpsLimit else 0)
 
-    private var panelHeld = false
+    private var panelHeldHz = 0f
+    private val panelHeld get() = panelHeldHz > 1f
     private val panelHeldCheck = Runnable {
-        if (!panelHeld && hasWindowFocus() && PerfMode.panelHeld(this)) {
-            panelHeld = true
+        val held = if (!panelHeld && hasWindowFocus()) PerfMode.panelHeldRate(this) else 0f
+        if (held > 1f) {
+            panelHeldHz = held
             uiHandler.removeCallbacks(panelHeldRetry)
             uiHandler.postDelayed(panelHeldRetry, PANEL_HELD_RETRY_MS)
             applyOutputPacing()
@@ -3642,12 +3644,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
     private val panelHeldRetry = Runnable {
         if (panelHeld && !isDestroyed) {
-            panelHeld = false
+            panelHeldHz = 0f
             applyOutputPacing()
         }
     }
 
     private fun applyOutputPacing() {
+        if (panelHeld) panelHeldHz = PerfMode.heldRate(this, panelHeldHz)
         val frameGen = appliedFrameGenMode
         pacedFrameGenMode = frameGen
         val ownLimit = outputFpsLimit()
@@ -3660,7 +3663,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (!panelHeld) uiHandler.postDelayed(panelHeldCheck, PANEL_HELD_CHECK_MS)
         if (CompositorHost.isStarted) {
             WaylandCompositor.nativeSetPanelRates(
-                if (glassesScreen == null && !bottomOutputActive) PerfMode.panelRates(this, mirrorRefreshLimit(), panelHeld)
+                if (glassesScreen == null && !bottomOutputActive) PerfMode.panelRates(this, mirrorRefreshLimit(), panelHeldHz)
                 else IntArray(0),
             )
             val hz = refreshHz()
@@ -4536,7 +4539,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val contentRateListener = WaylandCompositor.ContentRateListener { fps ->
         runOnUiThread {
             if (isDestroyed) return@runOnUiThread
-            val changed = if (fps > 0) contentCadence.note(fps, PerfMode.panelRates(this, mirrorRefreshLimit(), panelHeld))
+            val changed = if (fps > 0) contentCadence.note(fps, PerfMode.panelRates(this, mirrorRefreshLimit(), panelHeldHz))
                           else contentCadence.reset()
             if (changed) {
                 Log.i(TAG, "perf: steady content rate " + contentCadence.rate + " fps")
