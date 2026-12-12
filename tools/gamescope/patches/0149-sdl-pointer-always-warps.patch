@@ -1,0 +1,14 @@
+diff --git a/src/Backends/SDLBackend.cpp b/src/Backends/SDLBackend.cpp
+index b050183..a1184c7 100644
+--- a/src/Backends/SDLBackend.cpp
++++ b/src/Backends/SDLBackend.cpp
+@@ -709,7 +709,8 @@ namespace gamescope
+ 							event.motion.x / float(g_nOutputWidthPts),
+ 							event.motion.y / float(g_nOutputHeightPts),
+ 							0,
+-							fake_timestamp );
++							fake_timestamp,
++							true );
+ 						wlserver_unlock();
+ 					}
+ 				}
