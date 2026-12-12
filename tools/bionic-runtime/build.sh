@@ -42,9 +42,10 @@ VULKAN_HEADERS_TAG=v1.4.341
 # Layer v18: DroidDeck-Proton 11-14.1 (Valve Wine a47c73f52fd7, as GE-Proton11-14), the build Bannerlator ships; it
 # carries the ARM64EC code-map and unwind fixes the 12.8 layer had (5ebfaa6f, 2515a989, e88fab40). This build adds the
 # original Xbox fixes on top of v18 (special APC delivery, boot video aperture, 0 timer resolution: each off unless
-# droiddeck-game-env sets its variable; FileAllocationInfo, MFCreateWaveFormatEx NULL size).
-LAYER_URL=https://github.com/The412Banner/proton-wine/releases/download/build-bionic-layers-20261203-ogxbox/DroidDeck-proton-11.0-14.1-arm64ec.wcp
-LAYER_SHA256=a779747c880c64bacc0171cf26822f3398eaf32f0b214bca3448a95bf4127a90   # proton-wine ee646200 (run 47122517177)
+# droiddeck-game-env sets its variable; FileAllocationInfo, MFCreateWaveFormatEx NULL size), and the fixed MAC for the
+# interfaces Android randomizes that Bannerlator's layers have (83b31019), so machine-bound activations stay valid.
+LAYER_URL=https://github.com/The412Banner/proton-wine/releases/download/build-bionic-layers-20261212-ogxbox-stablemac/DroidDeck-proton-11.0-14.1-arm64ec.wcp
+LAYER_SHA256=2d144a5fc2e02725faf44f22cce06992d24c9f6960d0719c1532643f52cd1ccb   # proton-wine 8e23ab05 (run 49030837953)
 LAYER_VERSION=14.1
 # Packed into the DroidDeck-Bionic tool next to the layer: FEX with Android-built unix libraries, and default
 # DXVK / VKD3D-Proton (DroidDeck components can swap these in files/lib/wine/{dxvk,vkd3d-proton} later).
