@@ -151,6 +151,7 @@ internal class HumbleInstaller(
     }
 
     private fun fetch(itemId: String, build: HumbleBuild, target: File, expected: Long, handle: DownloadQueue.JobHandle) {
+        var lastCode = 0
         for (attempt in 0..2) {
             val have = target.length()
             val url = try {
@@ -170,6 +171,7 @@ internal class HumbleInstaller(
                     if (have > 0) setRequestProperty("Range", "bytes=$have-")
                 }
                 val code = conn.responseCode
+                lastCode = code
                 if (code == 416) {
                     if (expected > 0 && have == expected) return
                     target.delete()
@@ -211,7 +213,7 @@ internal class HumbleInstaller(
                 runCatching { conn?.disconnect() }
             }
         }
-        throw IllegalStateException(app.getString(R.string.stores_humble_download_failed, 0))
+        throw IllegalStateException(app.getString(R.string.stores_humble_download_failed, lastCode))
     }
 
     private fun md5(file: File, handle: DownloadQueue.JobHandle): String {

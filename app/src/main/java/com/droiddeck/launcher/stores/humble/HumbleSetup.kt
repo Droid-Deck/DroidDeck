@@ -131,7 +131,7 @@ internal object HumbleSetup {
             val drive = File(out, "drive_c")
             val exe = com.droiddeck.launcher.stores.StoreExe.pick(drive, null, title).ifBlank { return false }
             var dir = File(drive, exe).parentFile ?: return false
-            while (dir.parentFile != null && dir.parentFile != drive && dir.parentFile!!.name !in PROGRAM_DIRS) dir = dir.parentFile!!
+            while (dir != drive && dir.parentFile != null && dir.parentFile != drive && dir.parentFile!!.name !in PROGRAM_DIRS) dir = dir.parentFile!!
             hoist(dir, target)
             return true
         } finally {

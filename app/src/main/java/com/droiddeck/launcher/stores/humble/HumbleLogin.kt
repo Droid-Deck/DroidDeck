@@ -35,7 +35,7 @@ internal class HumbleLogin(override val userAgent: String) : StoreLoginActivity.
             return activity.getString(R.string.stores_login_error_verification)
         }
         val header = cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
-        val email = HumbleAuth.whoami(null, header, userAgent)
+        val email = HumbleAuth.check(null, header, userAgent).email
         Log.d(TAG, "verify: cookies=${cookies.keys.joinToString(",")} signedIn=${email != null}")
         if (email == null) return activity.getString(R.string.stores_login_error_verification)
         return try {

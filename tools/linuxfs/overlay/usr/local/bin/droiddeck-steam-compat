@@ -1441,8 +1441,10 @@ class Helper:
             runnable = {t["name"].lower() for t in live}
             apps = sorted(set(installed) | set(picks) | set(prior_auto) | native_choices | set(tools), key=COMPAT["app_order"])
             asked = [app for app, request in COMPAT["game_requests"]().items() if COMPAT["valid_game_request"](app, request)]
-            linux = COMPAT["linux_shortcuts"]()
-            apps = sorted(set(apps) | set(asked) | set(linux), key=COMPAT["app_order"])
+            listed_linux = COMPAT["linux_shortcuts"]()
+            linux = listed_linux or {}
+            recorded = state.get("linux") if isinstance(state.get("linux"), list) else []
+            apps = sorted(set(apps) | set(asked) | set(linux) | set(recorded), key=COMPAT["app_order"])
             current = dict(page.compat("many(%s)" % json.dumps(apps)) or {})
             refused = set(apps) - set(current)
             refused_native = native_choices & refused
@@ -1484,6 +1486,8 @@ class Helper:
                 current.update(moved)
             requests = COMPAT["settled_game_requests"](state, current, catalog)
             overrides = COMPAT["requested_games"](requests or {}, catalog, listed)
+            if listed_linux is not None:
+                overrides.update(COMPAT["released_linux"](state, linux, current))
             overrides = {app: tool for app, tool in overrides.items() if app not in refused}
             changes, auto = COMPAT["plan_mapping"](
                 current, installed, listed, default,
@@ -1503,6 +1507,8 @@ class Helper:
                 native_choices=sorted(refused_native | {app for app, tool in auto.items() if tool is COMPAT["NATIVE_CHOICE"]}),
                 picked=COMPAT["picked_after"](current, changes), tools=catalog, live=True, written=default,
                 games_applied=COMPAT["applied_game_requests"](requests, overrides, state))
+            if listed_linux is not None:
+                state["linux"] = sorted(app for app in linux if app not in refused)
             state.pop("native", None)
             if waiting:
                 state["pending"] = wanted

@@ -13,8 +13,11 @@ Humble Bundle integration (3.0.0-beta.3, GPL-3.0, `src/backend/storeManagers/hum
 www hosts, asks `auth.humblebundle.com/sessions/whoami` (Ory Kratos) for the account's email, and keeps the cookies,
 the email and the WebView's User-Agent in the encrypted account file (`HumbleAuth`, `StoreAccounts`). Humble's
 `ory_session_*` cookie is a session cookie, so the app sends the stored copy itself rather than relying on the WebView.
-Cookies a response sets are folded back into the stored set. A `401`/`403`, or `not_authenticated` from the link action,
-marks the sign-in expired.
+Cookies a response sets are folded back into the stored set, but only into the session that sent the request
+(`HumbleAuth.generation` changes on every sign-in and sign-out). The account file is written only when the Android
+Keystore can seal it; Humble has no plaintext fallback. A `401`/`403`, `not_authenticated` from the link action, or a
+`whoami` that answers without a session marks the sign-in expired; no answer at all (offline, a server error) is a failed
+sync, not an expired one. A sync or update check started before a sign-out publishes nothing afterwards.
 
 ## Server actions
 
@@ -79,7 +82,10 @@ A Linux install is an ordinary added game with `platform: linux` in its record. 
 `droiddeck-fex` (`droiddeck-direct` in the x86-64 client) to `AddShortcut`'s tool, and at session start
 `droiddeck-steam-shortcuts` passes their appids to `register_default(linux=…)`. Every other shortcut keeps Proton. A
 Linux game is not started through Proton when Steam is off (`NoSteamLaunch`), and the Windows component setup after an
-install is skipped. This is the design of [@FX192](https://github.com/FX192)'s itch.io Linux PR
+install is skipped. The live compat reconciler (`droiddeck-steam-compat`) reads the same listing (`DD_ADDED_GAMES`,
+`steam-compatibility.linux_shortcuts`), so it does not move those shortcuts back to Proton while Steam runs. Both keep the
+apps they put on the Linux tool in the compat state (`"linux"`): when an install switches to its Windows build, the
+shortcut returns to the default Proton, while a Linux tool the user picked for another app is left alone. This is the design of [@FX192](https://github.com/FX192)'s itch.io Linux PR
 ([#1589](https://github.com/Droid-Deck/DroidDeck/pull/1589)), applied to any store.
 
 ## Updates

@@ -1766,17 +1766,20 @@ def live_helper_running(directory=None):
         return False
 
 
+LINUX_TOOLS = (FEX_TOOL, "droiddeck-direct")
+
+
 def linux_shortcuts(listing=None, tool=FEX_TOOL):
     """The added games whose install record marks a native Linux build ("linux": true in DroidDeck's listing), mapped to
-    the Linux tool. Steam lists no Linux tool for a shortcut, so these are kept on it here."""
+    the Linux tool. Steam lists no Linux tool for a shortcut, so these are kept on it here. None without a listing."""
     path = listing or os.environ.get("DD_ADDED_GAMES")
     if not path:
-        return {}
+        return None
     try:
         with open(path, encoding="utf-8") as f:
             games = json.load(f)
     except (OSError, ValueError):
-        return {}
+        return None
     out = {}
     for game in games if isinstance(games, list) else ():
         if isinstance(game, dict) and game.get("exe") and game.get("linux"):
@@ -1787,8 +1790,15 @@ def linux_shortcuts(listing=None, tool=FEX_TOOL):
     return out
 
 
+def released_linux(state, linux, current):
+    """Shortcuts DroidDeck put on a Linux tool whose install is no longer a Linux build (the Windows one was chosen):
+    they go back to the default, as an override of None. A Linux tool the user picked for another app is left alone."""
+    before = state.get("linux") if isinstance(state.get("linux"), list) else []
+    return {app: None for app in before if app not in linux and (current.get(app) or "") in LINUX_TOOLS}
+
+
 def register_default(config_path, apps=(), protect=(), default=None, catalog=None, directory=None, settle=False, picks=(),
-                     linux_tool=FEX_TOOL, owned=None, linux=()):
+                     linux_tool=FEX_TOOL, owned=None, linux=None):
     with locked(directory):
         state = read_json(state_path("state.json", directory))
         with open(config_path, encoding="utf-8", errors="replace") as f:
@@ -1848,7 +1858,10 @@ def register_default(config_path, apps=(), protect=(), default=None, catalog=Non
         native = native_targets(steam_root, set(apps) | set(picks) | set(managed) | set(native_choices))
         if linux_tool != FEX_TOOL:
             native = {app: linux_tool if tool == FEX_TOOL else tool for app, tool in native.items()}
-        native.update({str(app): linux_tool for app in linux})
+        if linux is not None:
+            linux = [str(app) for app in linux]
+            native.update({app: linux_tool for app in linux})
+            overrides.update(released_linux(state, linux, current))
         for app in picked_apps(state) & set(native):
             current.setdefault(app, "")
         changes, auto = plan_mapping(
@@ -1862,6 +1875,8 @@ def register_default(config_path, apps=(), protect=(), default=None, catalog=Non
         state["native_choices"] = sorted(app for app, tool in auto.items() if tool is NATIVE_CHOICE)
         state["picked"] = picked_after(current, changes)
         state["games_applied"] = applied_game_requests(requests, overrides, state)
+        if linux is not None:
+            state["linux"] = sorted(set(linux), key=app_order)
         state.pop("native", None)
         state["tools"] = catalog
         state.setdefault("default", default)

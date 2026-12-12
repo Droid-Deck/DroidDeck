@@ -39,6 +39,7 @@ internal object HumbleApi {
     fun request(context: Context?, url: String, method: String = "GET", body: ByteArray? = null, contentType: String? = null,
                 headers: Map<String, String> = emptyMap(), timeoutMs: Int = 30_000, quiet: Boolean = false): Answer {
         var conn: HttpURLConnection? = null
+        val session = HumbleAuth.generation
         return try {
             conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 requestMethod = method
@@ -56,7 +57,7 @@ internal object HumbleApi {
                 }
             }
             val code = conn.responseCode
-            context?.let { HumbleAuth.absorb(it, conn.headerFields["Set-Cookie"].orEmpty()) }
+            context?.let { HumbleAuth.absorb(it, session, conn.headerFields["Set-Cookie"].orEmpty()) }
             val stream = if (code in 200..399) conn.inputStream else conn.errorStream
             Answer(code, stream?.use { it.readBytes().toString(Charsets.UTF_8) }.orEmpty())
         } catch (e: java.io.IOException) {

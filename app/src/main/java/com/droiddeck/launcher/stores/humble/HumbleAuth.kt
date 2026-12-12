@@ -4,6 +4,7 @@ import android.content.Context
 import com.droiddeck.launcher.stores.Store
 import com.droiddeck.launcher.stores.StoreAccounts
 import com.droiddeck.launcher.stores.StoreNet
+import com.droiddeck.launcher.stores.StoresState
 import org.json.JSONObject
 
 /**
@@ -13,6 +14,10 @@ import org.json.JSONObject
 internal object HumbleAuth {
     private val lock = Any()
     @Volatile private var jar: LinkedHashMap<String, String>? = null
+
+    /** Changes on every sign-in and sign-out, so work started for one session never writes into another. */
+    @Volatile var generation = 0
+        private set
 
     private fun account(context: Context): JSONObject? = StoreAccounts.read(context.applicationContext, Store.HUMBLE)
 
@@ -38,22 +43,25 @@ internal object HumbleAuth {
         if (eq <= 0) null else part.substring(0, eq).trim() to part.substring(eq + 1).trim()
     }.filter { it.first.isNotEmpty() }.toMap()
 
+    private fun record(cookies: Map<String, String>, email: String, userAgent: String) =
+        JSONObject().put("access_token", JSONObject(cookies as Map<*, *>).toString()).put("username", email)
+            .put("display_name", StoreAccounts.maskEmail(email)).put("user_agent", userAgent)
+
+    /** Keeps a new sign-in; throws, keeping nothing, when it cannot be stored encrypted. */
     fun save(context: Context, cookies: Map<String, String>, email: String, userAgent: String) {
         synchronized(lock) {
+            StoreAccounts.write(context.applicationContext, Store.HUMBLE, record(cookies, email, userAgent))
+            generation++
             jar = LinkedHashMap(cookies)
-            StoreAccounts.write(
-                context.applicationContext, Store.HUMBLE,
-                JSONObject().put("access_token", JSONObject(cookies as Map<*, *>).toString()).put("username", email)
-                    .put("display_name", StoreAccounts.maskEmail(email)).put("user_agent", userAgent),
-            )
         }
     }
 
-    /** Takes the cookies a response sets, so a session the site refreshes stays current. */
-    fun absorb(context: Context, setCookies: List<String>) {
+    /** Takes the cookies a response sets, so a session the site refreshes stays current; [session] is the request's [generation]. */
+    fun absorb(context: Context, session: Int, setCookies: List<String>) {
         if (setCookies.isEmpty()) return
         synchronized(lock) {
-            val map = jar(context)
+            if (session != generation) return
+            val map = LinkedHashMap(jar(context))
             if (map.isEmpty()) return
             var changed = false
             for (header in setCookies) {
@@ -69,25 +77,36 @@ internal object HumbleAuth {
             }
             if (!changed) return
             val acct = account(context) ?: return
-            StoreAccounts.write(context.applicationContext, Store.HUMBLE, acct.put("access_token", JSONObject(map as Map<*, *>).toString()))
+            try {
+                StoreAccounts.write(context.applicationContext, Store.HUMBLE, acct.put("access_token", JSONObject(map as Map<*, *>).toString()))
+                jar = map
+            } catch (e: Exception) {
+                StoresState.logLine("Humble: could not keep the refreshed session: ${e.javaClass.simpleName}")
+            }
         }
     }
 
-    /** The signed-in account's email, or null when the session is gone. */
-    fun whoami(context: Context?, cookieHeader: String? = null, userAgent: String? = null): String? {
+    /** What `whoami` said: [email] when signed in; [reached] false when Humble could not be asked (offline, server error). */
+    class Check(val email: String?, val reached: Boolean)
+
+    fun check(context: Context?, cookieHeader: String? = null, userAgent: String? = null): Check {
         val headers = HashMap<String, String>()
         headers["Accept"] = "application/json"
         cookieHeader?.let { headers["Cookie"] = it }
         userAgent?.let { headers["User-Agent"] = it }
         val answer = HumbleApi.request(context, "${HumbleApi.AUTH}/sessions/whoami", headers = headers)
-        if (!answer.ok) return null
-        val o = runCatching { JSONObject(answer.text) }.getOrNull() ?: return null
-        if (o.has("active") && !o.optBoolean("active")) return null
-        return o.optJSONObject("identity")?.optJSONObject("traits")?.optString("email")?.takeIf { it.isNotBlank() }
+        if (answer.code == 0 || answer.code >= 500) return Check(null, false)
+        if (!answer.ok) return Check(null, true)
+        val o = runCatching { JSONObject(answer.text) }.getOrNull() ?: return Check(null, false)
+        if (o.has("active") && !o.optBoolean("active")) return Check(null, true)
+        return Check(o.optJSONObject("identity")?.optJSONObject("traits")?.optString("email")?.takeIf { it.isNotBlank() }, true)
     }
 
     fun clear(context: Context) {
-        synchronized(lock) { jar = null }
-        StoreAccounts.clear(context.applicationContext, Store.HUMBLE)
+        synchronized(lock) {
+            generation++
+            jar = null
+            StoreAccounts.clear(context.applicationContext, Store.HUMBLE)
+        }
     }
 }

@@ -291,6 +291,27 @@ class ReconcileTest(unittest.TestCase):
             self.reconcile(page)
         self.assertEqual(page.mapping["3723230429"], "droiddeck-fex")
 
+    def test_a_shortcut_switched_from_its_linux_build_goes_back_to_proton(self):
+        listing = Path(self.tmp.name) / "added.json"
+        listing.write_text(json.dumps([{"appid": 3723230429, "exe": "/x/W.exe"}]))
+        page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL, "3723230429": "droiddeck-fex", "4000": "droiddeck-fex"}, [TOOL, TOOL_11])
+        (self.state / "state.json").write_text(json.dumps({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "linux": ["3723230429"]}))
+        with mock.patch.dict(os.environ, {"DD_ADDED_GAMES": str(listing)}):
+            state = self.reconcile(page)
+        self.assertEqual(page.mapping["3723230429"], TOOL)
+        self.assertEqual(page.mapping["4000"], "droiddeck-fex")
+        self.assertEqual(state["linux"], [])
+        self.assertEqual(state["auto"].get("3723230429"), TOOL)
+
+    def test_without_a_listing_the_linux_record_is_kept(self):
+        page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL, "3723230429": "droiddeck-fex"}, [TOOL, TOOL_11])
+        (self.state / "state.json").write_text(json.dumps({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "linux": ["3723230429"]}))
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("DD_ADDED_GAMES", None)
+            state = self.reconcile(page)
+        self.assertEqual(page.mapping["3723230429"], "droiddeck-fex")
+        self.assertEqual(state["linux"], ["3723230429"])
+
     def test_an_app_the_client_refuses_is_dropped_instead_of_failing_the_sync(self):
         page = FakePage({"0": TOOL, "10": TOOL, "11": "proton_experimental"}, [TOOL, TOOL_11], refused={"1628350"})
         (self.state / "state.json").write_text(json.dumps({"default": TOOL, "auto": {"10": TOOL, "1628350": TOOL}}))

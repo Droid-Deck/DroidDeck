@@ -1534,6 +1534,27 @@ class AppInfoTest(unittest.TestCase):
         self.assertEqual(mapping.get("3141378902"), "droiddeck-direct")
         self.assertEqual(mapping.get("2147483650", tool), tool)
 
+    def test_a_shortcut_no_longer_linux_returns_to_the_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            steam = Path(tmp) / "Steam"
+            (steam / "appcache").mkdir(parents=True)
+            (steam / "appcache/appinfo.vdf").write_bytes(self.appinfo({}))
+            self.COMPAT["APPINFO_CACHE"].clear()
+            tool = self.COMPAT["TOOL"]
+            state = Path(tmp) / "state"
+            state.mkdir()
+            catalog = [{"name": tool, "display": "Proton Experimental ARM64", "dir": "Proton Experimental (ARM64)", "valve": True}]
+            config = steam / "config/config.vdf"
+            config.parent.mkdir()
+            config.write_text('"InstallConfigStore" { "Software" { "Valve" { "Steam" { "CompatToolMapping" { '
+                              '"0" { "name" "%s" "config" "" "priority" "75" } '
+                              '"3141378902" { "name" "droiddeck-fex" "config" "" "priority" "250" } } } } } }' % tool)
+            apps = ["3141378902", "2147483650"]
+            self.COMPAT["register_default"](str(config), apps, catalog=catalog, directory=str(state), owned=apps, linux=["3141378902"])
+            self.assertEqual(self.COMPAT["read_config_mapping"](str(config)).get("3141378902"), "droiddeck-fex")
+            self.COMPAT["register_default"](str(config), apps, catalog=catalog, directory=str(state), owned=apps, linux=[])
+            self.assertEqual(self.COMPAT["read_config_mapping"](str(config)).get("3141378902"), tool)
+
     def test_without_the_linux_list_nothing_changes(self):
         mapping, tool = self.linux_shortcut_mapping()
         self.assertEqual(mapping.get("3141378902", tool), tool)
