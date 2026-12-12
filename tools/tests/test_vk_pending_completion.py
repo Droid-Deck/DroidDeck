@@ -29,12 +29,13 @@ def function(text, name):
 
 
 HARNESS = r'''
+#define _POSIX_C_SOURCE 200809L
 #include <assert.h>
 #include <stdint.h>
 #include <unistd.h>
 #include <stdlib.h>
 #include <stdarg.h>
-#include <unistd.h>
+#include <sys/mman.h>
 typedef int VkResult;
 typedef uintptr_t VkFence;
 #define VK_TRUE 1
@@ -90,6 +91,10 @@ struct vkp_image {
     AHardwareBuffer *android_buffer;
     uintptr_t linear_buf, linear_mem;
     int staged, in_general;
+    const void *cpu_src;
+    void *cpu_dst;
+    size_t cpu_size, cpu_map_size;
+    int cpu_fd;
     enum vkp_image_source source_type;
     int source_fd;
     uint8_t *recovery_pixels;
