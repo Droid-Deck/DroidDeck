@@ -349,7 +349,8 @@ extern void droiddeck_on_overlay_planes(int planes);
 static int g_overlay_planes_told = -1;
 
 static void tell_overlay_planes(void) {
-    const int planes = (g_zero_copy && g_display_buffer_driver) ? (sc_layer_overlay_affordable() ? 1 : 0) : -1;
+    const int composing = g_overlay_planes_told == 0 && vkp_surface_rotation_degrees() > 0;
+    const int planes = (g_zero_copy && g_display_buffer_driver) ? (sc_layer_overlay_affordable() && !composing ? 1 : 0) : -1;
     if (planes == g_overlay_planes_told) return;
     g_overlay_planes_told = planes;
     droiddeck_on_overlay_planes(planes);
