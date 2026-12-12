@@ -21,6 +21,8 @@ object AgentGuest {
 
     var focusRevision by mutableIntStateOf(0)
         @androidx.annotation.VisibleForTesting internal set
+    @Volatile var focusedApp: Long? = null
+        @androidx.annotation.VisibleForTesting internal set
     var steamKeyboard by mutableStateOf(false)
         private set
     var desktopTextField by mutableStateOf(false)
@@ -54,6 +56,7 @@ object AgentGuest {
             observer?.stopWatching()
             observer = null
             lastFocusKey = null
+            focusedApp = null
             main.post { steamKeyboard = false; desktopTextField = false; gameTextField = false; gameProgram = null }
             val dir = dir(context)
             dir.deleteRecursively()
@@ -84,6 +87,7 @@ object AgentGuest {
         synchronized(lock) {
             observer?.stopWatching()
             observer = null
+            focusedApp = null
             main.post { steamKeyboard = false; desktopTextField = false; gameTextField = false; gameProgram = null }
         }
     }
@@ -159,11 +163,13 @@ object AgentGuest {
             "baselayerAppIds" to snapshot.optJSONArray("baselayerAppIds")?.toString(),
         )
         val key = fields.values.joinToString("|")
+        val focused = snapshot.optLong("focusedApp").takeIf { snapshot.has("focusedApp") && !snapshot.isNull("focusedApp") }
         synchronized(lock) {
             // a read that finished after the next session's agent was started is that session's no longer
             if (source !== observer) return
             if (key == lastFocusKey) return
             lastFocusKey = key
+            focusedApp = focused
         }
         main.post { focusRevision++ }
         SessionEvents.record("focus.changed", fields + ("seq" to snapshot.optInt("seq")))

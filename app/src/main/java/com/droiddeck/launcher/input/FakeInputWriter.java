@@ -511,18 +511,22 @@ public class FakeInputWriter {
     }
 
     public static int readImuMode(int slot) {
+        return readImuRequest(slot).mode;
+    }
+
+    static ImuModes.Request readImuRequest(int slot) {
         RingSlot ringSlot;
         synchronized (RING_LOCK) {
             ringSlot = slot >= 0 && slot < RING_SLOTS.length ? RING_SLOTS[slot] : null;
         }
-        if (ringSlot == null) return -1;
+        if (ringSlot == null) return ImuModes.Request.NONE;
         synchronized (ringSlot) {
             ByteBuffer ring = ringSlot.data;
-            if (ring == null) return 0;
+            if (ring == null) return ImuModes.Request.NONE;
             int remote = ring.getInt(REMOTE_IMU_MODE_OFFSET);
             int pid = ring.getInt(REMOTE_IMU_PID_OFFSET);
-            return ImuModes.combine(ring.getInt(IMU_MODE_OFFSET), remote,
-                    remote < 0 && pid > 0 && new File("/proc/" + pid).exists());
+            boolean remoteRunning = remote < 0 && pid > 0 && new File("/proc/" + pid).exists();
+            return ImuModes.inspect(ring.getInt(IMU_MODE_OFFSET), remote, remoteRunning);
         }
     }
 
