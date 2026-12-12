@@ -2165,17 +2165,25 @@ static pid_t ddh_reap_exited(ddh_wait4_f real, pid_t pid, int *status, int keep,
     return 0;
 }
 
-// 20 ms, or -1 (EINTR) when a signal's handler interrupted it. The read of a timerfd restarts, as a
-// wait does, after a handler installed with SA_RESTART; nanosleep() never does.
-static int ddh_nap(void) {
+// A pause between two looks of a wait, or -1 (EINTR) when a signal's handler interrupted it: 1 ms at
+// first, doubled every second pause up to 20 ms (*naps counts this wait's pauses). A shell that has one
+// handed-off child running waits for every other child here, and most of those end within a few
+// milliseconds: a fixed 20 ms made each command of the session's scripts last 20 ms or a multiple.
+// The read of a timerfd restarts, as a wait does, after a handler installed with SA_RESTART;
+// nanosleep() never does.
+static int ddh_nap(int *naps) {
     pthread_testcancel();  // as the wait it stands for would be: nothing is held here
+    int step = *naps / 2;
+    long ns = step >= 5 ? 20L * 1000 * 1000 : (1L << step) * 1000 * 1000;
+    if (ns > 20L * 1000 * 1000) ns = 20L * 1000 * 1000;
+    if (*naps < 64) (*naps)++;
     int fd = (int)syscall(SYS_timerfd_create, CLOCK_MONOTONIC, O_CLOEXEC);
     if (fd < 0) {
-        struct timespec ts = {0, 20 * 1000 * 1000};
+        struct timespec ts = {0, ns};
         nanosleep(&ts, NULL);
         return 0;
     }
-    struct itimerspec when = {{0, 0}, {0, 20 * 1000 * 1000}};
+    struct itimerspec when = {{0, 0}, {0, ns}};
     uint64_t ticks;
     long r = syscall(SYS_timerfd_settime, fd, 0, &when, NULL) == 0 ? syscall(SYS_read, fd, &ticks, sizeof(ticks)) : 0;
     int err = errno;
@@ -2201,7 +2209,7 @@ static pid_t ddh_wait(pid_t pid, int *status, int options, struct rusage *ru) {
         return real(pid, status, options, ru);
     // After a nap a signal interrupted, one more look before EINTR: the signal may be the SIGCHLD
     // that reports an exit.
-    int interrupted = 0;
+    int interrupted = 0, naps = 0;
     for (;;) {
         ddh_check_gone();
         // with __WNOTHREAD, another thread's child is not one this wait may take (ddh_selects())
@@ -2227,7 +2235,7 @@ static pid_t ddh_wait(pid_t pid, int *status, int options, struct rusage *ru) {
                 errno = EINTR;
                 return -1;
             }
-            interrupted = ddh_nap() != 0;
+            interrupted = ddh_nap(&naps) != 0;
             continue;
         }
         pid_t done = pid <= 0 ? ddh_reap_exited(real, pid, status, 0, options & (__WALL | __WNOTHREAD)) : 0;
@@ -2306,7 +2314,7 @@ static pid_t ddh_wait(pid_t pid, int *status, int options, struct rusage *ru) {
             errno = EINTR;
             return -1;
         }
-        interrupted = ddh_nap() != 0;
+        interrupted = ddh_nap(&naps) != 0;
     }
 }
 
@@ -2361,7 +2369,7 @@ static int ddh_waitid(idtype_t idtype, id_t id, siginfo_t *info, int options) {
     // Each event is looked at (WNOWAIT) before it is taken: the forked child of a handed-off program
     // exits once the program has started, and that exit is reaped here and never reported. Any other
     // event is then taken from that child alone, so the caller gets the kernel's siginfo for it.
-    int interrupted = 0;
+    int interrupted = 0, naps = 0;
     for (;;) {
         ddh_check_gone();
         int status = 0;
@@ -2438,7 +2446,7 @@ static int ddh_waitid(idtype_t idtype, id_t id, siginfo_t *info, int options) {
             errno = EINTR;
             return -1;
         }
-        interrupted = ddh_nap() != 0;
+        interrupted = ddh_nap(&naps) != 0;
     }
 }
 
