@@ -1462,8 +1462,10 @@ class Helper:
             native.update({app: tool for app, tool in linux.items() if app not in refused})
             raw_mapping = COMPAT["read_config_mapping"](
                 os.path.join(self.steam_root, "config", "config.vdf"))
+            chosen_live = {app for app in native_choices if current.get(app) in self.known and current[app] != current["0"]
+                           and not current[app].lower().startswith("proton")}
             if raw_mapping is None:
-                for app in native_choices:
+                for app in native_choices - chosen_live:
                     current[app] = ""
                 for app in set(native) - native_choices:
                     if not current.get(app) and app not in picked:
@@ -1473,7 +1475,7 @@ class Helper:
                     if app in raw_mapping:
                         if raw_mapping[app] == "" or current.get(app) not in self.known:
                             current[app] = raw_mapping[app]
-                    elif app in prior_auto or app in native_choices or app in picked and (
+                    elif app in prior_auto or app in native_choices - chosen_live or app in picked and (
                             not current.get(app) or COMPAT["unrunnable"](current[app], runnable)):
                         current[app] = ""
                     elif not current.get(app):
