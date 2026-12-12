@@ -54,7 +54,9 @@
 #define MAX_PROCS 256
 #define MAX_THREADS 1024
 #define MAX_VMAS 65536
-#define MAX_FDS 16384
+// a process's descriptors: each needs a temporary one above RESTORER_FD_BASE during its restore (see the
+// assertion there)
+#define MAX_FDS 6144
 #define MAX_OBJS 8192
 #define MAX_EPOLL 16384
 #define PATH_LEN 512
@@ -75,6 +77,8 @@
 // The restorer's own descriptors, above every number a process may have had (a game's wineserver holds
 // thousands) and above the objects
 #define RESTORER_FD_BASE (OBJ_FD_BASE + 2 * MAX_OBJS + 64)
+// Android's limit on an app's descriptors (RLIMIT_NOFILE, soft and hard): every number the restorer uses is below it
+_Static_assert(RESTORER_FD_BASE + MAX_FDS + 128 <= 32768, "the restorer's descriptors exceed an app's limit");
 
 /* ------------------------------------------------------------- raw calls */
 
@@ -1190,15 +1194,16 @@ static int obj_find(uint64_t dev, uint64_t ino) {
 // on that shared inode, a non-blocking lock through another descriptor succeeds only if it is the same one.
 static int anon_dups[MAX_OBJS];
 
-static int anon_find(int ofd) {
-  for (int i = 0; i < set.nobjs; i++) {
-    if (anon_dups[i] < 0) continue;
-    if (flock(anon_dups[i], LOCK_EX | LOCK_NB) != 0) continue;
-    int same = flock(ofd, LOCK_EX | LOCK_NB) == 0;
-    flock(anon_dups[i], LOCK_UN);
-    if (same) return i;
+// One call per candidate of the same kind: a wineserver holds thousands of timerfds.
+static int anon_find(int ofd, const char *link) {
+  if (flock(ofd, LOCK_EX | LOCK_NB) != 0) return -1;
+  int found = -1;
+  for (int i = 0; i < set.nobjs && found < 0; i++) {
+    if (anon_dups[i] < 0 || strcmp(objs[i].path, link)) continue;
+    if (flock(anon_dups[i], LOCK_EX | LOCK_NB) == 0) found = i;
   }
-  return -1;
+  flock(ofd, LOCK_UN);
+  return found;
 }
 
 static int anon_link(const char *link) { return !strncmp(link, "anon_inode:", 11); }
@@ -1292,7 +1297,7 @@ static int classify(int ofd, const char *link, const char *info, int owner_index
   struct stat st;
   if (fstat(ofd, &st) != 0) return -1;
   int anon = anon_link(link);
-  int existing = anon ? anon_find(ofd) : obj_find((uint64_t)st.st_dev, (uint64_t)st.st_ino);
+  int existing = anon ? anon_find(ofd, link) : obj_find((uint64_t)st.st_dev, (uint64_t)st.st_ino);
   if (existing >= 0 && objs[existing].kind == OBJ_MEMFILE && (objs[existing].flags & MEMFILE_PARTIAL)) {
     objs[existing].data_len = 0;
     save_contents(&objs[existing], ofd);  // first seen through a private view of it
@@ -2709,8 +2714,12 @@ static void load_proc(int index) {
   at += (off_t)(sizeof(vmas[0]) * (size_t)nvmas);
   if (nruns) read_all(in, runs, sizeof(runs[0]) * (size_t)nruns, at);
   at += (off_t)(sizeof(runs[0]) * (size_t)nruns);
+  if (nfds > MAX_FDS) die("process %d: %d descriptors in the snapshot, more than %d", p->vpid, nfds, MAX_FDS);
   read_all(in, fds, sizeof(fds[0]) * (size_t)nfds, at);
   syscall(SYS_close, in);
+  // an older dump kept these numbers, which a restore now keeps for itself
+  for (int i = 0; i < nfds; i++)
+    if (fds[i].fd >= TRACE_FD) die("process %d's descriptor %d is where a restore keeps its own", p->vpid, fds[i].fd);
 }
 
 static const char *sockname(const char *name, int len) {
