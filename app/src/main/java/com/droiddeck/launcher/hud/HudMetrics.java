@@ -108,7 +108,11 @@ public class HudMetrics {
     }
 
     private List<String> discoverGpuUsagePaths() {
-        if (gpuUsagePathsCache != null) return gpuUsagePathsCache;
+        if (gpuUsagePathsCache == null) gpuUsagePathsCache = gpuUsagePaths();
+        return gpuUsagePathsCache;
+    }
+
+    public static List<String> gpuUsagePaths() {
         LinkedHashSet<String> candidates = new LinkedHashSet<>();
 
         for (String p : GPU_USAGE_STATIC_PATHS) {
@@ -157,8 +161,7 @@ public class HudMetrics {
             }
         }
 
-        gpuUsagePathsCache = new ArrayList<>(candidates);
-        return gpuUsagePathsCache;
+        return new ArrayList<>(candidates);
     }
 
     private static final String[] GPU_USAGE_STATIC_PATHS = {

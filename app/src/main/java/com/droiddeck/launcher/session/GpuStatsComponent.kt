@@ -5,11 +5,18 @@ import android.util.Log
 import com.droiddeck.launcher.core.SessionPart
 import com.droiddeck.launcher.hud.BottomHudPresence
 import com.droiddeck.launcher.hud.DroidDeckHudHost
+import com.droiddeck.launcher.hud.HudMetrics
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import java.io.File
 import java.io.RandomAccessFile
 
-class GpuStatsComponent(val dir: File, private val root: File) : SessionPart() {
+class GpuStatsComponent(
+    val dir: File,
+    private val root: File,
+    private val metrics: HudMetrics? = null,
+    private val kgsl: Boolean = File(KGSL).exists(),
+    private val loadNodes: () -> List<String> = HudMetrics::gpuUsagePaths,
+) : SessionPart() {
     @Volatile private var running = false
     private var thread: Thread? = null
     private val feeds = ArrayList<Feed>()
@@ -26,6 +33,7 @@ class GpuStatsComponent(val dir: File, private val root: File) : SessionPart() {
     )
 
     fun binds(): List<String> {
+        if (!kgsl) return emptyList()
         val list = mutableListOf(dir.path + ":" + KGSL)
         if (File(dir, "perf_now").exists()) list.add(File(dir, "perf_now").path + ":" + MSM_LOAD)
         if (File(dir, "cur_freq").exists()) list.add(File(dir, "cur_freq").path + ":" + MSM_CLOCK)
@@ -36,11 +44,9 @@ class GpuStatsComponent(val dir: File, private val root: File) : SessionPart() {
         sources = ""
         KgslBusy.status = "not tried"
         KgslClock.status = "not tried"
-        val maliClock = File(MALI_CLOCK).canRead()
-        if (!maliClock && !File(KGSL).exists()) return false
         val unreadable = MANGOHUD_FILES.any { File(KGSL, it).let { f -> f.exists() && !f.canRead() } }
         // Where SELinux hides the kgsl nodes completely (exists() is false too), the layer and cycle-counter feeds stand in.
-        if (!maliClock && !unreadable && !File(GPUBUSY).canRead() && !loadBlocked()) return false
+        if (kgsl && !unreadable && !File(GPUBUSY).canRead() && !loadBlocked()) return false
         return try {
             dir.mkdirs()
             dir.listFiles()?.forEach { java.nio.file.Files.deleteIfExists(it.toPath()) }
@@ -48,19 +54,20 @@ class GpuStatsComponent(val dir: File, private val root: File) : SessionPart() {
             PASSTHROUGH_FILES.forEach { name ->
                 runCatching { File(dir, name).writeText(File(KGSL, name).readText()) }
             }
-            (loadFeed() ?: blockedLoadFeed())?.let { load ->
+            ((if (kgsl) loadFeed() else nodeLoadFeed()) ?: blockedLoadFeed())?.let { load ->
                 feeds.add(load)
                 feeds.add(Feed(File(dir, "perf_now"), load.source, load.read, "%-6s\n", percent = true))
             }
-            (pick("clock_mhz", clockSources(), "%5d\n") { mhz(it) } ?: cycleClockFeed())?.let { clock ->
+            (pick("clock_mhz", clockSources(), "%5d\n") { mhz(it) } ?: (if (kgsl) cycleClockFeed() else null))?.let { clock ->
                 feeds.add(clock)
                 feeds.add(Feed(File(dir, "cur_freq"), clock.source, { clock.read()?.times(1_000_000) }, "%-10d\n"))
             }
-            pick("temp", tempSources(), "%6d\n") { milliCelsius(it) }?.let { feeds.add(it) }
+            if (kgsl) pick("temp", tempSources(), "%6d\n") { milliCelsius(it) }?.let { feeds.add(it) }
+            if (!kgsl && feeds.isEmpty()) return false
             refresh()
             createMissing(feeds.map { it.file })
             describeSources()
-            Log.i(TAG, "hud: kgsl stats from the session's own: $sources")
+            Log.i(TAG, "hud: GPU stats from the session's own: $sources")
             true
         } catch (e: Exception) {
             Log.w(TAG, "hud: could not stand in for kgsl stats: $e")
@@ -148,10 +155,10 @@ class GpuStatsComponent(val dir: File, private val root: File) : SessionPart() {
     // Vulkan layer and the compositor time their own GPU work until the memstore timestamps are seen moving, and
     // for the whole session where they never move.
     private fun blockedLoadFeed(): Feed? {
-        if (!loadBlocked()) return null
+        if (!noLoadNode(kgsl, loadNodes)) return null
         val load = LayerLoad(guestLoadDir(root), extra = ::compositorBusyNs, onWanted = ::compositorTiming)
             .also { it.clear(); layerLoad = it }
-        val sampled = KgslBusy.open()?.let { reader ->
+        val sampled = if (!kgsl) null else KgslBusy.open()?.let { reader ->
             memstore = reader
             MemstoreLoad(reader::counts).also { memstoreLoad = it }
         }
@@ -291,6 +298,12 @@ class GpuStatsComponent(val dir: File, private val root: File) : SessionPart() {
         }
     }
 
+    private fun nodeLoadFeed(): Feed? {
+        val metrics = metrics ?: return null
+        val node = loadNodes().firstOrNull() ?: return null
+        return Feed(File(dir, "gpu_busy_percentage"), node, { metrics.gpuUsagePercent?.toLong() }, "%3d %%\n")
+    }
+
     private fun loadFeed(): Feed? {
         latchedBusyFeed()?.let { return it }
         return pick("gpu_busy_percentage", LOAD_SOURCES, "%3d %%\n") { it.coerceIn(0, 100) }
@@ -364,9 +377,14 @@ class GpuStatsComponent(val dir: File, private val root: File) : SessionPart() {
         /** True when this app can see kgsl but none of its GPU load nodes (SELinux-blocked, e.g. the Retroid Pocket Duo). */
         fun loadBlocked(): Boolean = File(KGSL).exists() && !File(GPUBUSY).canRead() && LOAD_SOURCES.none { File(it).canRead() }
 
+        private fun noLoadNode(): Boolean = noLoadNode(File(KGSL).exists(), HudMetrics::gpuUsagePaths)
+
+        internal fun noLoadNode(kgsl: Boolean, loadNodes: () -> List<String>): Boolean =
+            if (kgsl) loadBlocked() else loadNodes().isEmpty()
+
         /** Turns on the in-game layer (tools/gpuload) where the load is blocked; empty elsewhere. */
         fun guestEnv(root: File): List<String> {
-            if (!loadBlocked()) return emptyList()
+            if (!noLoadNode()) return emptyList()
             guestLoadDir(root).mkdirs()
             return listOf("DROIDDECK_GPU_LOAD=1", "DROIDDECK_GPU_LOAD_DIR=$GUEST_LOAD_DIR")
         }
