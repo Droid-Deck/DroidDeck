@@ -558,12 +558,16 @@ int main(void) {
 #include <stdlib.h>
 #include <unistd.h>
 
-static int open_held(int expected, int other) {
-    int fd = open("/dev/input/event0", O_RDONLY | O_NONBLOCK);
+static void check_keys(int fd, int key, int held) {
     unsigned char down[KEY_MAX/8+1] = {0};
     assert(fd >= 0 && ioctl(fd, EVIOCGKEY(sizeof(down)), down) >= 0);
-    assert(down[expected/8] & (1 << (expected%8)));
-    assert(!(down[other/8] & (1 << (other%8))));
+    assert(!!(down[BTN_X/8] & (1 << (BTN_X%8))) == (held && key == BTN_X));
+    assert(!!(down[BTN_Y/8] & (1 << (BTN_Y%8))) == (held && key == BTN_Y));
+}
+
+static int open_pad(int key, int held) {
+    int fd = open("/dev/input/event0", O_RDONLY | O_NONBLOCK);
+    check_keys(fd, key, held);
     return fd;
 }
 
@@ -579,16 +583,24 @@ static void disconnected(int fd) {
 int main(int argc, char **argv) {
     int ring = open(argv[1], O_RDWR);
     off_t offset = atol(argv[2]);
-    int xbox = open_held(BTN_X, BTN_Y);
+    int second = open("/dev/input/event1", O_RDONLY | O_NONBLOCK);
+    int xbox = open_pad(BTN_X, 1);
     unsigned int type = 0x80000006;
     assert(pwrite(ring, &type, sizeof(type), offset) == sizeof(type));
     disconnected(xbox);
-    int pro = open_held(BTN_Y, BTN_X);
+    int pro = open_pad(BTN_Y, 1);
+    check_keys(second, BTN_X, 1);
+    unsigned int released = 0;
+    assert(pwrite(ring, &released, sizeof(released), 40) == sizeof(released));
+    check_keys(pro, BTN_Y, 0);
     type = 0x80000002;
     assert(pwrite(ring, &type, sizeof(type), offset) == sizeof(type));
+    struct pollfd p = {pro, POLLIN, 0};
+    assert(poll(&p, 1, 0) == 1 && (p.revents & POLLHUP));
     disconnected(pro);
     disconnected(xbox);
-    close(open_held(BTN_X, BTN_Y));
+    check_keys(second, BTN_X, 1);
+    close(open_pad(BTN_X, 0));
     return 0;
 }
 """
@@ -597,6 +609,10 @@ int main(int argc, char **argv) {
         with ring.open("r+b") as data:
             data.seek(40)
             data.write(struct.pack("<I", 1 << 2))
+        second = self.tmp / "ring1"
+        shutil.copyfile(ring, second)
+        (Path(env["FAKE_EVDEV_DIR"]) / "event1").touch()
+        env["FAKE_EVDEV_MEMFD_PATHS"] += ";1=" + str(second)
         run = subprocess.run([self.as_process(binary, "steam"), str(ring), str(RING_SIZE + 44)],
                              env=dict(env, LD_PRELOAD=str(library)), capture_output=True, text=True, timeout=10)
         self.assertEqual(run.returncode, 0, run.stderr)
