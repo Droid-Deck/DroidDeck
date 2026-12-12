@@ -6,22 +6,45 @@ case ":${XDG_DATA_DIRS:-}:" in
   *"/flatpak/exports/share:"*) ;;
   *) export XDG_DATA_DIRS=$HOME/.local/share/flatpak/exports/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share} ;;
 esac
-socket=()
+options=()
 if [ -n "${DD_INSIDE:-}" ] || [ -n "${GAMESCOPE_WAYLAND_DISPLAY:-}" ]; then
   unset WAYLAND_DISPLAY
   export XDG_SESSION_TYPE=x11
-  socket=(--nosocket=wayland --socket=x11)
+  options=(--nosocket=wayland --socket=x11)
 fi
 app=
+denied=
 for arg in "$@"; do
-  case $arg in -*) ;; *) app=$arg; break ;; esac
+  case $arg in
+    --nofilesystem=home|--nofilesystem=home:*|--nofilesystem=host|--nofilesystem=host:*) denied=1 ;;
+    -*) ;;
+    *) app=$arg; break ;;
+  esac
 done
 gpu=("${BASH_SOURCE[0]%/*}/droiddeck-game-gpu")
 location=
 [ -n "$app" ] && location=$(flatpak info --show-location "$app" 2>/dev/null)
 [ -n "$location" ] && gpu+=(--for "$location/files")
-echo "== flatpak run ${socket[*]} $*"
-if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-run-session >/dev/null 2>&1; then
-  exec "${gpu[@]}" -- dbus-run-session -- flatpak run "${socket[@]}" "$@"
+filesystems=
+[ -n "$location" ] && filesystems=$(flatpak info --show-permissions "$app" 2>/dev/null | sed -n 's/^filesystems=//p')
+home=
+case ";$filesystems" in
+  *";home;"*|*";home:"*) ;;
+  *";host:ro;"*) home=home:ro ;;
+  *";host;"*|*";host:"*) home=home ;;
+esac
+if [ -n "$home" ] && [ -z "$denied" ]; then
+  overrides=$(for scope in --system --user; do
+    flatpak override "$scope" --show
+    flatpak override "$scope" --show "$app"
+  done 2>/dev/null | sed -n 's/^filesystems=//p' | tr '\n' ';')
+  case ";$overrides" in
+    *";!home;"*) ;;
+    *) options+=(--filesystem=$home) ;;
+  esac
 fi
-exec "${gpu[@]}" -- flatpak run "${socket[@]}" "$@"
+echo "== flatpak run ${options[*]} $*"
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-run-session >/dev/null 2>&1; then
+  exec "${gpu[@]}" -- dbus-run-session -- flatpak run "${options[@]}" "$@"
+fi
+exec "${gpu[@]}" -- flatpak run "${options[@]}" "$@"
