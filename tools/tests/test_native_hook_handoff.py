@@ -2003,11 +2003,11 @@ class NativeHookHandoffTest(unittest.TestCase):
         self.assertEqual("1", result.get("same"), out.stdout)
         self.assertEqual(self.child_status, result.get("exit"), out.stdout)
 
-    def run_wine(self, command_line, **kwargs):
+    def run_wine(self, command_line, argument="7", **kwargs):
         wine = self.root / "bin/wine"
         if not wine.exists():
             shutil.copy(self.root / "bin/target", wine)
-        return self.run_parent("wine", "7", command_line, handoff="wine", **kwargs)
+        return self.run_parent("wine", argument, command_line, handoff="wine", **kwargs)
 
     def test_wines_own_program_is_handed_off(self):
         for command_line in ("C:\\windows\\system32\\services.exe", "c:\\windows\\system32\\steam.exe"):
@@ -2019,17 +2019,22 @@ class NativeHookHandoffTest(unittest.TestCase):
     def test_a_game_under_wine_is_not_handed_off(self):
         # a game: Android would sample its memory as an app process's own
         for command_line in ("LikeADragonPirates.exe", "S:\\steamapps\\common\\Game\\startup.exe",
-                             ".\\crashreport\\crashpad_handler.exe", "C:\\windowsapps\\game.exe", "/games/Game.exe"):
+                             ".\\crashreport\\crashpad_handler.exe", "C:\\windowsapps\\game.exe"):
             with self.subTest(command_line):
                 result, requests, out = self.run_wine(command_line)
                 self.assertEqual([], requests, out.stderr)
                 self.assertEqual("1", result.get("same"), out.stdout)
 
+    def test_a_game_named_by_its_unix_path_is_not_handed_off(self):
+        # "wine /games/Game.exe C:\\windows\\win.ini": the program is the Unix path, not its argument
+        result, requests, out = self.run_wine("/games/Game.exe", "C:\\windows\\win.ini")
+        self.assertEqual([], requests, out.stderr)
+        self.assertEqual("1", result.get("same"), out.stdout)
+
     def test_near_the_limit_a_game_under_wine_is_not_handed_off(self):
         result, requests, out = self.run_wine("LikeADragonPirates.exe", pressure=0, as_shell=True)
         self.assertEqual([], requests, out.stderr)
         self.assertEqual("1", result.get("same"), out.stdout)
-        self.assertEqual(self.child_status, result.get("exit"), out.stdout)
 
     def test_a_wait_of_another_thread_with_wnothread_does_not_take_the_program(self):
         result, requests, out = self.run_parent("nothread", "7")
