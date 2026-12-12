@@ -2309,14 +2309,13 @@ static int find_root(const pid_t *list, int count) {
 // A file a process has mapped that the restorer cannot open (a game in Steam's container sees its paths
 // from inside it) makes a snapshot that could never be thawed: the save is given up while the session is
 // still whole.
-static void refuse_unreachable_mappings(const pid_t *list, int count) {
+// vk: each process's shim control, as the dump will use it (dump_memory())
+static void refuse_unreachable_mappings(const pid_t *list, const uint64_t *vk, int count) {
   char line[1024 + PATH_LEN], path[64];
   for (int i = 0; i < count; i++) {
     snprintf(path, sizeof(path), "/proc/%d/maps", list[i]);
     FILE *f = fopen(path, "r");
     if (!f) continue;
-    // as the dump decides it (dump_memory()): looked up once, at the first shared dma-buf
-    int remakes = -1;
     while (fgets(line, sizeof(line), f)) {
       uint64_t start, end, offset;
       unsigned long long ino;
@@ -2328,10 +2327,7 @@ static void refuse_unreachable_mappings(const pid_t *list, int count) {
       file[strcspn(file, "\n")] = 0;
       heal_app_path(file, sizeof(line) - (size_t)name);
       if (file[0] != '/' || !strncmp(file, "/memfd:", 7) || !strncmp(file, "/dev/", 5)) continue;
-      if (perms[3] == 's' && dmabuf_mapping(file)) {
-        if (remakes < 0) remakes = !getenv("DDSNAP_NO_VK") && vk_control_of(list[i]);
-        if (remakes) continue;
-      }
+      if (perms[3] == 's' && dmabuf_mapping(file) && vk[i]) continue;
       // the snapshot keeps a path in PATH_LEN bytes: a longer one is cut (a deleted file's loses its
       // "(deleted)" mark too), and the restore opens the cut one
       if (strlen(file) >= PATH_LEN) {
@@ -2374,7 +2370,6 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   pid_t list[MAX_PROCS];
   int count;
   collect_set(roots, nroots, list, &count);
-  refuse_unreachable_mappings(list, count);
   // GPU state first, while every process still runs: each shim waits for its GPU and lets the driver go.
   // Letting go of a swapchain is a round trip to the display server, which answers only while its own
   // GPU calls are not held: clients go first, then the X servers, then the Wayland compositors. Within a
@@ -2385,6 +2380,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
     vk_controls[i] = vk_control_of(list[i]);
     if (vk_controls[i]) waves[i] = display_server_wave(list[i]);
   }
+  refuse_unreachable_mappings(list, vk_controls, count);
   for (int wave = 0; wave < 3; wave++) {
     uint64_t asked[MAX_PROCS] = {0};
     for (int i = 0; i < count; i++) {
@@ -2436,7 +2432,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   // say): what is left could never be thawed into a session, and writing it would end what remains.
   if (count * 2 < selected) refuse("%d of %d processes ended while the session was being stopped", selected - count, selected);
   // A process can have mapped something new since the first look, while the others were being stopped.
-  refuse_unreachable_mappings(list, count);
+  refuse_unreachable_mappings(list, vk_controls, count);
   // The session's root is gone: the session ended while it was being saved, and what was left of it (a few
   // helpers) would end the game if it were written and its originals killed. Before anything is drained.
   if (dump_root > 0 && find_root(list, count) < 0)
