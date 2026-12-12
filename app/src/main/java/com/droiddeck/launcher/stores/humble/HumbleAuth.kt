@@ -19,6 +19,12 @@ internal object HumbleAuth {
     @Volatile var generation = 0
         private set
 
+    /** A replaced account whose library has not been dropped yet; carried to the next sign-in until a cleanup finishes. */
+    private var cleanupPending = false
+
+    /** Called by the cleanup of [session] once the old account's library is gone. */
+    fun cleaned(session: Int) = synchronized(lock) { if (session == generation) cleanupPending = false }
+
     /** The newest sign-in claim stored or overtaken by a sign-out ([com.droiddeck.launcher.stores.StoreLoginActivity.lastClaim]). */
     private var floor = 0L
 
@@ -67,7 +73,8 @@ internal object HumbleAuth {
             generation++
             jar = LinkedHashMap(cookies)
             StoresState.post { StoresState.expired.remove(Store.HUMBLE) }
-            Saved(!before.equals(email, ignoreCase = true), generation)
+            if (!before.equals(email, ignoreCase = true)) cleanupPending = true
+            Saved(cleanupPending, generation)
         }
         if (saved.replaced && forgetOld) HumbleLibrary.forgetAccount(context.applicationContext, saved.session)
         return saved
@@ -140,6 +147,7 @@ internal object HumbleAuth {
     fun clear(context: Context) {
         synchronized(lock) {
             floor = maxOf(floor, com.droiddeck.launcher.stores.StoreLoginActivity.lastClaim())
+            cleanupPending = false
             generation++
             jar = null
             StoreAccounts.clear(context.applicationContext, Store.HUMBLE)

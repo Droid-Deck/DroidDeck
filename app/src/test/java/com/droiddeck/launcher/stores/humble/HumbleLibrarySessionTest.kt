@@ -207,6 +207,36 @@ class HumbleLibrarySessionTest {
         assertTrue(StoreLibraryCache.load(app, Store.HUMBLE) != null)
     }
 
+    @Test fun aSameAccountSignInCarriesAPendingCleanup() {
+        HumbleAuth.save(app, mapOf("ory_session_a" to "a"), "a@example.com", "ua")
+        HumbleLibrary.saveDetails(app, cached(), HumbleAuth.generation)
+        val first = HumbleAuth.save(app, mapOf("ory_session_b" to "b"), "b@example.com", "ua", forgetOld = false)!!
+        val second = HumbleAuth.save(app, mapOf("ory_session_b" to "b2"), "b@example.com", "ua", forgetOld = false)!!
+        assertTrue(first.replaced)
+        assertTrue(second.replaced)
+        HumbleLibrary.forgetAccount(app, first.session)
+        assertEquals(setOf("item"), HumbleLibrary.loadDetails(app).keys)
+        HumbleLibrary.forgetAccount(app, second.session)
+        assertTrue(HumbleLibrary.loadDetails(app).isEmpty())
+        val third = HumbleAuth.save(app, mapOf("ory_session_b" to "b3"), "b@example.com", "ua", forgetOld = false)!!
+        assertFalse(third.replaced)
+    }
+
+    @Test fun aDelayedOfferClearForAnOlderSessionKeepsTheNewerOffers() {
+        HumbleAuth.save(app, mapOf("ory_session_a" to "a"), "a@example.com", "ua")
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        val old = HumbleAuth.generation
+        HumbleAuth.save(app, mapOf("ory_session_a" to "a2"), "a@example.com", "ua")
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        HumblePrefs.get(app).edit().putString("updates_found", "{\"humble:g\":{\"buildId\":\"b\"}}").commit()
+        HumbleUpdates.clear(app, old)
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertTrue(HumblePrefs.get(app).getString("updates_found", null) != null)
+        HumbleUpdates.clear(app, HumbleAuth.generation)
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertNull(HumblePrefs.get(app).getString("updates_found", null))
+    }
+
     @Test fun signingInAgainAsTheSameAccountKeepsItsLibrary() {
         HumbleAuth.save(app, mapOf("ory_session_a" to "a"), "a@example.com", "ua")
         HumbleLibrary.saveDetails(app, cached(), HumbleAuth.generation)

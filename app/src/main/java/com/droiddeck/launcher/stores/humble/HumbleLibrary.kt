@@ -118,8 +118,9 @@ internal object HumbleLibrary {
             detailsFile(context).delete()
             HumblePrefs.get(context).edit().remove(RETRY).commit()
             StoreLibraryCache.clear(context, Store.HUMBLE)
+            HumbleAuth.cleaned(session)
         }
-        HumbleUpdates.clear(context)
+        HumbleUpdates.clear(context, session)
         StoresState.post { if (session == HumbleAuth.generation) StoresState.library.remove(Store.HUMBLE) }
     }
 

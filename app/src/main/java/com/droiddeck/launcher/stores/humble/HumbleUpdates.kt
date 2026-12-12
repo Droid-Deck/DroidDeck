@@ -200,10 +200,18 @@ internal object HumbleUpdates {
         }
     }
 
-    fun clear(context: Context) {
+    /**
+     * Drops every offer and the check time. With [session], only while that Humble session is still current, decided on
+     * the main thread where offers are published, so a delayed clear for an older account never touches a newer one's.
+     */
+    fun clear(context: Context, session: Int? = null) {
         val app = context.applicationContext
-        generation++
+        if (session == null) generation++
         StoresState.post {
+            if (session != null) {
+                if (session != HumbleAuth.generation) return@post
+                generation++
+            }
             available.clear()
             HumblePrefs.get(app).edit().remove(KEY_AT).remove(KEY_FOUND).apply()
         }
