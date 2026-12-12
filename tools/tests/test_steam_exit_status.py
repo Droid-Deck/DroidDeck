@@ -75,6 +75,17 @@ class SteamExitStatusTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn('event=session_exit compositor_status=1 steam_status=unavailable', result.stdout)
 
+    def test_compositor_end_without_a_steam_report_is_logged(self):
+        result = self.run_session(0, report=False, output=True)
+        self.assertEqual(result.returncode, 0)
+        self.assertIn('== gamescope ended (status 0) before the Steam session reported an exit', result.stdout)
+
+    def test_reported_steam_exit_is_not_logged_as_an_early_compositor_end(self):
+        for status in (0, 139):
+            result = self.run_session(status, output=True)
+            self.assertEqual(result.returncode, status)
+            self.assertNotIn('before the Steam session reported', result.stdout)
+
     def test_diagnostics_are_disabled_by_default(self):
         result = self.run_session(0, output=True)
         self.assertEqual(result.returncode, 0)

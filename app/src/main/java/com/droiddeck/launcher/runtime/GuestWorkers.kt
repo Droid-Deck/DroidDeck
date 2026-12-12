@@ -738,7 +738,11 @@ object GuestWorkers {
 
     private fun reportEnd(app: Context, slot: Slot) {
         val onExit = slot.onExit ?: return
-        Thread({ onExit(exitStatus(app, slot.pid)) }, "guest-worker-exit").start()
+        Thread({
+            val status = exitStatus(app, slot.pid)
+            Log.i(TAG, "worker ${slot.index} (pid ${slot.pid}) ended: ${workerEndText(status)}")
+            onExit(status)
+        }, "guest-worker-exit").start()
     }
 
     /** The worker's exit as a wait status (exit code << 8, or the signal), -1 when unknown. */
@@ -1089,4 +1093,10 @@ object GuestWorkers {
         }.onFailure { Log.w(TAG, "could not report an exit to the guest's parent", it) }
         runCatching { table.close() }
     }
+}
+
+internal fun workerEndText(status: Int): String = when {
+    status < 0 -> "unknown"
+    status and 0x7f == 0 -> "exit ${(status shr 8) and 0xff}"
+    else -> "signal ${status and 0x7f}"
 }
