@@ -374,7 +374,14 @@ object CloudSaves {
      * catalogue, the prefix from Steam's compatdata for [steam]'s app id, the install folder from its guest path.
      */
     fun steamDownload(context: Context, id: String, steam: JSONObject, claim: () -> Boolean = { true }): Result =
-        steamSync(context, id, steam, "down") { dir, cloud -> downWith(context, Store.EA, steamScope(id, dir), dir, cloud, false, claim) }
+        steamSync(context, id, steam, "down") { dir, cloud ->
+            val scoped = steamScope(id, dir)
+            val key = scope(Store.EA, scoped, dir)
+            // A Steam copy may already hold saves when it first syncs: an empty baseline keeps a local file that
+            // differs from the cloud as a conflict instead of replacing it, while missing files still come down.
+            if (baseline(context, Store.EA, key) == null) saveBaseline(context, Store.EA, key, emptyMap())
+            downWith(context, Store.EA, scoped, dir, cloud, false, claim)
+        }
 
     fun steamUpload(context: Context, id: String, steam: JSONObject): Result =
         steamSync(context, id, steam, "up") { dir, cloud -> upWith(context, Store.EA, steamScope(id, dir), dir, cloud, false) }
@@ -408,9 +415,10 @@ object CloudSaves {
         val app = context.applicationContext
         val result = try {
             val rootfs = com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(app)
-            val folder = com.droiddeck.launcher.stores.ea.EaLaunch.steamFolder(rootfs, AddedGames.hostPath(app, steam.optString("folder")))
+            val host = AddedGames.hostPath(app, steam.optString("folder"))
+            val folder = com.droiddeck.launcher.stores.ea.EaLaunch.steamFolder(rootfs, host)
             val appId = steam.optLong("appId")
-            val prefix = folder?.let { steamPrefix(app.filesDir, it, appId) }
+            val prefix = if (folder != null && host != null) steamPrefix(app.filesDir, host, appId) else null
             val token = EaAuth.accessToken(app)
             val uid = EaAuth.load(app)?.userId.orEmpty()
             when {

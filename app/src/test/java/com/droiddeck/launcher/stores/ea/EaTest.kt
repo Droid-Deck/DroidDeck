@@ -691,4 +691,17 @@ class EaTest {
         assertFalse(a == b)
         dir.deleteRecursively()
     }
+
+    @Test fun aFirstSyncWithAnEmptyBaselineKeepsDifferingLocalSaves() {
+        val local = mapOf("SaveGame00.sav" to com.droiddeck.launcher.stores.CloudPlan.Local("aa"), "Same.sav" to com.droiddeck.launcher.stores.CloudPlan.Local("cc"))
+        val remote = mapOf(
+            "SaveGame00.sav" to com.droiddeck.launcher.stores.CloudPlan.Remote("bb", 1L),
+            "Same.sav" to com.droiddeck.launcher.stores.CloudPlan.Remote("cc", 1L),
+            "Missing.sav" to com.droiddeck.launcher.stores.CloudPlan.Remote("dd", 1L),
+        )
+        val plan = com.droiddeck.launcher.stores.CloudPlan.down(local, remote, emptyMap())
+        assertEquals(listOf("SaveGame00.sav"), plan.conflicts)
+        assertEquals(listOf("Missing.sav"), plan.transfer)
+        assertEquals(listOf("Same.sav"), plan.same)
+    }
 }
