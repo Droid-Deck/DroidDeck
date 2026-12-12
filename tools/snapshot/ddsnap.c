@@ -2406,9 +2406,9 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
       if (r < 0) {
         say("process %d exited before it was stopped", list[i]);
         list[i--] = list[--count];
-        uint64_t c = vk_controls[i + 1];
+        // the slot freed at the end can take a process collect_set() adds, which has no shim asked
         vk_controls[i + 1] = vk_controls[count];
-        vk_controls[count] = c;
+        vk_controls[count] = 0;
         continue;
       }
       if (r > 0) again = 1;
@@ -2423,9 +2423,8 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
     say("%d has exited and only lingers: left out", list[i]);
     release_process(list[i]);
     list[i] = list[--count];
-    uint64_t c = vk_controls[i];
     vk_controls[i] = vk_controls[count];
-    vk_controls[count] = c;
+    vk_controls[count] = 0;
     i--;
   }
   // Most of the session gone while it was being stopped (its game quit when the shims let go of the GPU,
