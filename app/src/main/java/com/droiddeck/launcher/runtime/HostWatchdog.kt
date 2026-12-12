@@ -45,6 +45,7 @@ object HostWatchdog {
         val id: Long,
         val ready: CountDownLatch = CountDownLatch(1),
         var pid: Int = -1,
+        var startTicks: Long = 0L,
         var pipeWrite: ParcelFileDescriptor? = null,
         var pipeStream: OutputStream? = null,
         @Volatile var stopping: Boolean = false,
@@ -347,9 +348,11 @@ object HostWatchdog {
                 trackInWatchdog = false,
             ) { status -> onWatchdogExit(run, status) }
             if (pid <= 1) return false
+            val started = readStartTicks(pid)
             OrphanReaper.keep(pid)
             synchronized(lock) {
                 run.pid = pid
+                run.startTicks = started
                 run.pipeWrite = writePfd
             }
             handedOffWrite = true
@@ -372,9 +375,11 @@ object HostWatchdog {
                 .redirectOutput(File("/dev/null"))
                 .start()
             val pid = HostProcess.pidOf(process)
+            val started = if (pid > 1) readStartTicks(pid) else 0L
             if (pid > 1) OrphanReaper.keep(pid)
             synchronized(lock) {
                 run.pid = pid
+                run.startTicks = started
                 run.pipeStream = process.outputStream
             }
             Log.i(TAG, "started host watchdog pid $pid directly")
@@ -391,11 +396,13 @@ object HostWatchdog {
 
     private fun stopRunning(run: Running) {
         val pid: Int
+        val startTicks: Long
         val pipeWrite: ParcelFileDescriptor?
         val pipeStream: OutputStream?
         synchronized(lock) {
             run.stopping = true
             pid = run.pid
+            startTicks = run.startTicks
             pipeWrite = run.pipeWrite
             run.pipeWrite = null
             pipeStream = run.pipeStream
@@ -410,8 +417,9 @@ object HostWatchdog {
             runCatching { pipeStream.close() }
         }
         if (pid > 1) {
+            val sameWatchdog = { startTicks > 0L && readStartTicks(pid) == startTicks }
             val deadline = System.nanoTime() + STOP_WAIT_MS * 1_000_000L
-            while (System.nanoTime() < deadline && File("/proc/$pid").exists()) {
+            while (System.nanoTime() < deadline && sameWatchdog()) {
                 try {
                     Thread.sleep(10)
                 } catch (_: InterruptedException) {
@@ -419,13 +427,18 @@ object HostWatchdog {
                     break
                 }
             }
-            if (File("/proc/$pid").exists()) runCatching { Process.killProcess(pid) }
+            if (sameWatchdog()) runCatching { Process.killProcess(pid) }
             OrphanReaper.release(pid)
         }
     }
 
     private fun onWatchdogExit(run: Running, status: Int) {
-        val pid = synchronized(lock) { run.pid }
+        val pid = synchronized(lock) {
+            val exited = run.pid
+            run.pid = -1
+            run.startTicks = 0L
+            exited
+        }
         if (pid > 1) OrphanReaper.release(pid)
         val app: Context?
         val file: File?
