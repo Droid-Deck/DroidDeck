@@ -54,6 +54,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG adaptacyjne %1$d</string>
+    <string name="frame_gen_adaptive">Adaptacyjny</string>
     <string name="lsfg_needs_steam">Wymaga Lossless Scaling ze Steam</string>
     <string name="lsfg_problem_failed">Nie udało się przygotować shaderów LSFG z pliku Lossless.dll</string>
     <string name="lsfg_npu_title">Użyj NPU</string>
@@ -1394,6 +1395,10 @@
     <string name="setup_frost_card_transparency_hint">Ile tapety prześwituje przez karty.</string>
     <string name="setup_low_storage_warning">Ostrzegaj o małej ilości miejsca</string>
     <string name="setup_low_storage_warning_hint">Pytaj przed uruchomieniem Steam, gdy wolne miejsce wynosi mniej niż 10 GB.</string>
+    <string name="setup_discord_presence">Pokazuj moją grę na Discordzie</string>
+    <string name="setup_discord_presence_hint">Twój status na Discordzie pokazuje, w co grasz w sesji. Wymaga zainstalowanej i zalogowanej aplikacji Discord na tym urządzeniu.</string>
+    <string name="discord_presence_steam">W Steamie</string>
+    <string name="discord_presence_desktop">Na pulpicie</string>
     <string name="ctrl_layout">Układ</string>
     <string name="ctrl_edit">Edytuj</string>
     <string name="ctrl_reset">Resetuj</string>
@@ -3686,6 +3691,7 @@
     <string name="glasses_resolution_auto">Automatyczna</string>
     <string name="glasses_resolution_inherit">Tak samo jak 2D/3D</string>
     <string name="glasses_resolution_hint">Rozdzielczość wyjściowa na oko.</string>
+    <string name="glasses_resolution_3d_hint">Pełny sygnał obok siebie; każde oko pokazuje jedną połowę.</string>
     <string name="glasses_refresh_30_hint">Włącz tryb gry na inteligentnych okularach, aby wybrać natywny tryb 30 Hz wyświetlacza.</string>
     <string name="glasses_3dof">Wirtualny ekran 3DoF</string>
     <string name="glasses_3dof_hint">Zakotwicz płaskie gry przed sobą, aby móc się rozglądać. Włącza tryb gry na inteligentnych okularach bez przełączania się na tryb 3D.</string>
@@ -3973,6 +3979,7 @@
     <string name="sync_not_running">Syncthing nie działa.</string>
     <string name="session_end_steam_sigill">Steam zatrzymał się na niedozwolonej instrukcji (SIGILL). Może to być problem ze zgodnością instrukcji CPU lub awaria klienta. Udostępnij logi wraz z danymi urządzenia.</string>
     <string name="session_end_steam_try_x64">Możesz spróbować Ustawienia Steam → Klient Steam → x86-64 (eksperymentalny). Wymaga dodatkowego pobrania i może działać wolniej.</string>
+    <string name="session_end_fex_kernel">Programy x86 i klient Steam x86-64 działają przez FEX, którego nie można uruchomić, ponieważ jądro Linuksa tego urządzenia (%1$s) nie udostępnia rejestrów identyfikacji CPU (brak cpuid).</string>
     <string name="session_end_vulkan_device">Sterownik graficzny Linux nie znalazł używalnego urządzenia Vulkan. Sprawdź, czy wybrany sterownik GPU Linux obsługuje to GPU.</string>
     <string name="session_end_gpu_unsupported">Tej sesji nie można uruchomić, bo w bieżącej konfiguracji to GPU nie ma zgodnego sterownika Vulkan dla Linux. Sterowniki Adreno Turnip nie mogą włączyć obsługi GPU MediaTek/Mali.</string>
     <string name="setup_group_memory">Pamięć</string>
@@ -4026,6 +4033,7 @@
     <string name="stores_owned_in_library">Posiadane gry w bibliotece</string>
     <string name="library_filter_added">Dodane</string>
     <string name="library_filter">Filtr</string>
+    <string name="library_random">Losowa gra</string>
     <string name="library_filter_installed">Tylko zainstalowane</string>
     <string name="library_filter_all_owned">Wszystkie posiadane gry</string>
     <string name="library_no_installed_matches">Żadna zainstalowana gra nie pasuje do tych filtrów.</string>
@@ -4190,6 +4198,13 @@
     <string name="stores_gamejolt_build_open">Otwórz w Game Jolt</string>
     <string name="stores_gamejolt_archive">Archiwa %1$s nie są obsługiwane</string>
     <string name="stores_gamejolt_extract_failed">Nie można rozpakować pobranego pliku (kod %1$d)</string>
+    <string name="stores_humble_not_owned">Nie ma w Twojej bibliotece Humble</string>
+    <string name="stores_humble_no_build">Brak pobrania dla Windows lub Linux dla tej gry</string>
+    <string name="stores_humble_no_exe">W pobranym pliku nie znaleziono gry dla Windows</string>
+    <string name="stores_humble_no_linux_exe">W pobranym pliku nie znaleziono programu dla Linux x86</string>
+    <string name="stores_humble_no_link">Humble nie podał linku do pobrania</string>
+    <string name="stores_humble_download_failed">Humble odpowiedział HTTP %1$d</string>
+    <string name="stores_humble_checksum">Pobrany plik nie zgadza się z sumą kontrolną Humble. Spróbuj ponownie.</string>
     <string name="stores_gamejolt_download_unreachable">Nie można połączyć się z Game Jolt</string>
     <string name="stores_gamejolt_download_no_link">Game Jolt nie podał linku do pobrania</string>
     <string name="stores_gamejolt_section_featured">Polecane</string>
@@ -4353,4 +4368,12 @@
     <string name="shader_prep_start">Przygotuj</string>
     <string name="shader_prep_preparing">Przygotowywanie shaderów</string>
     <string name="shader_prep_clear">Wyczyść pamięć podręczną shaderów</string>
+    <string name="display_upscale_order">Kolejność skalowania</string>
+    <string name="display_upscale_order_before">Przed generowaniem klatek</string>
+    <string name="display_upscale_order_after">Po generowaniu klatek</string>
+    <string name="display_upscale_order_auto_after">Auto skaluje obecnie po generowaniu klatek (przed nim, dopóki obraz gry jest w HDR).</string>
+    <string name="display_upscale_order_auto_before">Auto skaluje obecnie przed generowaniem klatek.</string>
+    <string name="display_upscale_order_rule_after">Przy domyślnym filtrze i domyślnym generowaniu klatek Auto skaluje po generowaniu klatek, a przed nim, gdy włączony jest efekt ekranowy, obraz gry jest w HDR albo włączony jest widok VR, 3D obok siebie lub wirtualnego ekranu.</string>
+    <string name="display_upscale_order_rule_before">Przy domyślnym filtrze i domyślnym generowaniu klatek Auto skaluje przed generowaniem klatek.</string>
+    <string name="display_upscale_order_note">„Przed” skaluje każdą klatkę gry raz, przed generowaniem klatek. „Po” uruchamia generowanie klatek w rozdzielczości gry i skaluje każdą klatkę wyjściową. Ignorowane, gdy aktywne są efekty ekranowe postprocessingu, obraz gry jest w HDR albo włączony jest widok VR, 3D obok siebie lub wirtualnego ekranu.</string>
 </resources>

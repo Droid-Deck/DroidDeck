@@ -54,6 +54,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG Adaptiv %1$d</string>
+    <string name="frame_gen_adaptive">Adaptiv</string>
     <string name="lsfg_needs_steam">Kræver Lossless Scaling på Steam</string>
     <string name="lsfg_problem_failed">LSFG kunne ikke forberede sine shadere fra Lossless.dll</string>
     <string name="lsfg_npu_title">Brug NPU\'en</string>
@@ -1380,6 +1381,10 @@
     <string name="setup_frost_card_transparency_hint">Hvor meget af baggrundsbilledet der skinner gennem kortene.</string>
     <string name="setup_low_storage_warning">Advar, når lagerpladsen er lav</string>
     <string name="setup_low_storage_warning_hint">Spørg, før Steam startes, når den ledige plads er under 10 GB.</string>
+    <string name="setup_discord_presence">Vis mit spil på Discord</string>
+    <string name="setup_discord_presence_hint">Din Discord-status viser, hvad du spiller i en session. Kræver at Discord-appen er installeret og logget ind på denne enhed.</string>
+    <string name="discord_presence_steam">I Steam</string>
+    <string name="discord_presence_desktop">På skrivebordet</string>
     <string name="ctrl_layout">Layout</string>
     <string name="ctrl_edit">Rediger</string>
     <string name="ctrl_reset">Nulstil</string>
@@ -3608,6 +3613,7 @@
     <string name="glasses_resolution_auto">Automatisk</string>
     <string name="glasses_resolution_inherit">Samme som 2D / 3D</string>
     <string name="glasses_resolution_hint">Outputopløsning pr. øje.</string>
+    <string name="glasses_resolution_3d_hint">Fuldt side-om-side-signal; hvert øje viser den ene halvdel.</string>
     <string name="glasses_refresh_30_hint">Aktiver Spil på smartbriller for at vælge skærmens native 30 Hz-tilstand.</string>
     <string name="glasses_3dof">3DoF virtuel skærm</string>
     <string name="glasses_3dof_hint">Forankre flade spil foran dig, så du kan se dig omkring. Aktiverer Spil på smartbriller uden at skifte til 3D.</string>
@@ -3899,6 +3905,7 @@
     <string name="sync_not_running">Syncthing kører ikke.</string>
     <string name="session_end_steam_sigill">Steam stoppede med en ulovlig instruktion (SIGILL). Det kan være et kompatibilitetsproblem med CPU-instruktioner eller et klientnedbrud. Del logs med oplysninger om din enhed.</string>
     <string name="session_end_steam_try_x64">Du kan prøve Steam-indstillinger → Steam-klient → x86-64 (eksperimentel). Det kræver en ekstra download og kan køre langsommere.</string>
+    <string name="session_end_fex_kernel">x86-programmer og x86-64-Steam-klienten kører gennem FEX, som ikke kan køre, fordi denne enheds Linux-kerne (%1$s) ikke stiller CPU-id-registre til rådighed (cpuid mangler).</string>
     <string name="session_end_vulkan_device">Linux-grafikdriveren kunne ikke finde en brugbar Vulkan-enhed. Tjek, at den valgte Linux-GPU-driver understøtter denne GPU.</string>
     <string name="session_end_gpu_unsupported">Denne session kan ikke starte, fordi denne GPU ikke har nogen kompatibel Linux Vulkan-driver i den nuværende opsætning. Adreno Turnip-drivere kan ikke aktivere understøttelse af MediaTek/Mali-GPU’er.</string>
     <string name="setup_group_memory">Hukommelse</string>
@@ -3948,6 +3955,7 @@
     <string name="stores_owned_in_library">Ejede spil i Bibliotek</string>
     <string name="library_filter_added">Tilføjet</string>
     <string name="library_filter">Filter</string>
+    <string name="library_random">Tilfældigt spil</string>
     <string name="library_filter_installed">Kun installerede</string>
     <string name="library_filter_all_owned">Alle ejede spil</string>
     <string name="library_no_installed_matches">Ingen installerede spil matcher disse filtre.</string>
@@ -4110,6 +4118,13 @@
     <string name="stores_gamejolt_build_open">Åbn på Game Jolt</string>
     <string name="stores_gamejolt_archive">%1$s-arkiver understøttes ikke</string>
     <string name="stores_gamejolt_extract_failed">Downloaden kunne ikke udpakkes (kode %1$d)</string>
+    <string name="stores_humble_not_owned">Ikke i dit Humble-bibliotek</string>
+    <string name="stores_humble_no_build">Ingen Windows- eller Linux-download til dette spil</string>
+    <string name="stores_humble_no_exe">Intet Windows-spil fundet i downloaden</string>
+    <string name="stores_humble_no_linux_exe">Intet x86 Linux-program fundet i downloaden</string>
+    <string name="stores_humble_no_link">Humble gav ikke et downloadlink</string>
+    <string name="stores_humble_download_failed">Humble svarede HTTP %1$d</string>
+    <string name="stores_humble_checksum">Downloaden matchede ikke Humbles kontrolsum. Prøv igen.</string>
     <string name="stores_gamejolt_download_unreachable">Kunne ikke nå Game Jolt</string>
     <string name="stores_gamejolt_download_no_link">Game Jolt gav ikke et downloadlink</string>
     <string name="stores_gamejolt_section_featured">Fremhævede</string>
@@ -4273,4 +4288,12 @@
     <string name="shader_prep_start">Forbered</string>
     <string name="shader_prep_preparing">Forbereder shadere</string>
     <string name="shader_prep_clear">Ryd shader-cache</string>
+    <string name="display_upscale_order">Opskaleringsrækkefølge</string>
+    <string name="display_upscale_order_before">Før billedgenerering</string>
+    <string name="display_upscale_order_after">Efter billedgenerering</string>
+    <string name="display_upscale_order_auto_after">Auto opskalerer lige nu efter billedgenerering (før den, mens spillets billede er HDR).</string>
+    <string name="display_upscale_order_auto_before">Auto opskalerer lige nu før billedgenerering.</string>
+    <string name="display_upscale_order_rule_after">Med filteret og billedgenereringen fra standardindstillingerne opskalerer Auto efter billedgenerering, og før den, når en skærmeffekt er til, spillets billede er HDR, eller en visning i VR, i side-by-side-3D eller på en virtuel skærm er til.</string>
+    <string name="display_upscale_order_rule_before">Med filteret og billedgenereringen fra standardindstillingerne opskalerer Auto før billedgenerering.</string>
+    <string name="display_upscale_order_note">Før: opskalerer hvert spilbillede én gang før billedgenerering. Efter: kører billedgenerering i spilopløsning og opskalerer hvert outputbillede. Ignoreres, når skærmeffekter til efterbehandling er aktive, spillets billede er HDR, eller en visning i VR, i side-by-side-3D eller på en virtuel skærm er til.</string>
 </resources>

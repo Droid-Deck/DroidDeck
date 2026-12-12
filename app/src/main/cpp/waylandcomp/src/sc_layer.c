@@ -154,6 +154,7 @@ struct slot {
     int release_fd;
     int busy;
     uint64_t generation;
+    int64_t used_ns;
     int linear;
     int dmabuf_fd;
     uint32_t stride;
@@ -1046,6 +1047,7 @@ static int present_slot_xform(struct layer *l, int idx, const int r[8], const st
     apply_colour(tx, l, color);
     pthread_mutex_lock(&g_lock);
     s->busy = 1;
+    s->used_ns = now_ns();
     l->cur_slot = idx;
     l->cur_t2_in_slot = -1;
     pthread_mutex_unlock(&g_lock);
@@ -2210,6 +2212,50 @@ int sc_layer_present_overlay(struct vkp_image *src, const int geo[8], int transl
     return overlay_shown(l, idx, geo, translucent);
 }
 
+#define POOL_IDLE_FREE_NS 10000000000LL
+
+static void free_idle_pools(void) {
+    static int64_t checked_ns;
+    const int64_t now = now_ns();
+    if (now - checked_ns < 1000000000LL) return;
+    checked_ns = now;
+    for (int i = 0; i < SC_LAYER_COUNT; i++) {
+        struct layer *l = &g_layers[i];
+        struct { AHardwareBuffer *ahb; struct vkp_image *img; int release_fd, dmabuf_fd; } gone[POOL_MAX];
+        int freed = 0, left = 0;
+        uint64_t bytes = 0;
+        pthread_mutex_lock(&g_lock);
+        for (int j = 0; j < POOL_MAX; j++) {
+            struct slot *s = &l->slots[j];
+            if (!s->ahb) continue;
+            if (j == l->cur_slot || s->busy || now - s->used_ns < POOL_IDLE_FREE_NS ||
+                (s->release_fd >= 0 && !fence_signalled(s->release_fd))) { left++; continue; }
+            gone[freed].ahb = s->ahb;
+            gone[freed].img = s->img;
+            gone[freed].release_fd = s->release_fd;
+            gone[freed].dmabuf_fd = s->linear ? s->dmabuf_fd : -1;
+            bytes += (uint64_t)s->w * (uint64_t)s->h * 4;
+            const uint64_t generation = s->generation + 1;
+            memset(s, 0, sizeof(*s));
+            s->release_fd = -1;
+            s->dmabuf_fd = -1;
+            s->generation = generation;
+            freed++;
+        }
+        pthread_mutex_unlock(&g_lock);
+        for (int k = 0; k < freed; k++) {
+            if (gone[k].release_fd >= 0) close(gone[k].release_fd);
+            if (gone[k].dmabuf_fd >= 0) vkp_framegen_t2_forget_fd(gone[k].dmabuf_fd);
+            if (gone[k].img) { vkp_image_forget_storage_view(gone[k].img); vkp_image_destroy(gone[k].img); }
+            AHardwareBuffer_release(gone[k].ahb);
+        }
+        if (freed)
+            droiddeck_log("layer", "%s: %d pool buffer%s unused for %lld s freed (about %llu MiB), %d kept", l->name,
+                          freed, freed == 1 ? "" : "s", POOL_IDLE_FREE_NS / 1000000000LL,
+                          (unsigned long long)(bytes >> 20), left);
+    }
+}
+
 static int hide_layer(struct layer *l) {
     if (!l->sc || !l->shown || api.state != 1) return 0;
     ASurfaceTransaction *tx = api.txCreate();
@@ -2244,11 +2290,13 @@ void sc_layer_hide(void) {
     if (g_layers[SC_LAYER_GAME].shown) hide_layer(&g_layers[SC_LAYER_GAME]);
     if (said && !g_layers[SC_LAYER_GAME].shown && !g_layers[SC_LAYER_OVERLAY].shown)
         droiddeck_log("layer", "layers hidden (scene is not a single fullscreen window)");
+    free_idle_pools();
 }
 
 void sc_layer_hide_overlay(void) {
     layers_init();
     struct layer *l = &g_layers[SC_LAYER_OVERLAY];
+    free_idle_pools();
     if (!l->sc) return;
     if (l->shown && hide_layer(l) != 0) return;
     retire_sc(l);

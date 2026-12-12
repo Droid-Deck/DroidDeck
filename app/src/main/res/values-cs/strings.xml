@@ -54,6 +54,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG Adaptivní %1$d</string>
+    <string name="frame_gen_adaptive">Adaptivní</string>
     <string name="lsfg_needs_steam">Vyžaduje Lossless Scaling na Steamu</string>
     <string name="lsfg_problem_failed">LSFG se nepodařilo připravit shadery z Lossless.dll</string>
     <string name="lsfg_npu_title">Použít NPU</string>
@@ -1394,6 +1395,10 @@
     <string name="setup_frost_card_transparency_hint">Kolik tapety prosvítá kartami.</string>
     <string name="setup_low_storage_warning">Upozornit na nedostatek úložiště</string>
     <string name="setup_low_storage_warning_hint">Zeptat se před spuštěním Steamu, když je volné místo pod 10 GB.</string>
+    <string name="setup_discord_presence">Zobrazovat mou hru na Discordu</string>
+    <string name="setup_discord_presence_hint">Váš stav na Discordu ukazuje, co v relaci hrajete. Vyžaduje aplikaci Discord nainstalovanou a přihlášenou v tomto zařízení.</string>
+    <string name="discord_presence_steam">Ve Steamu</string>
+    <string name="discord_presence_desktop">Na ploše</string>
     <string name="ctrl_layout">Rozložení</string>
     <string name="ctrl_edit">Upravit</string>
     <string name="ctrl_reset">Obnovit</string>
@@ -3686,6 +3691,7 @@
     <string name="glasses_resolution_auto">Automatické</string>
     <string name="glasses_resolution_inherit">Stejné jako 2D / 3D</string>
     <string name="glasses_resolution_hint">Výstupní rozlišení pro každé oko.</string>
+    <string name="glasses_resolution_3d_hint">Celý signál vedle sebe; každé oko zobrazuje jednu polovinu.</string>
     <string name="glasses_refresh_30_hint">Povolte Hra na chytrých brýlích pro výběr nativního 30Hz režimu displeje.</string>
     <string name="glasses_3dof">Virtuální obrazovka 3DoF</string>
     <string name="glasses_3dof_hint">Ukotvěte ploché hry před sebe, abyste se mohli rozhlédnout. Povolí Hra na chytrých brýlích bez přepínání do 3D.</string>
@@ -3977,6 +3983,7 @@
     <string name="sync_not_running">Syncthing neběží.</string>
     <string name="session_end_steam_sigill">Steam se zastavil na neplatné instrukci (SIGILL). Může jít o problém s kompatibilitou instrukcí CPU nebo o pád klienta. Sdílejte protokoly s údaji o zařízení.</string>
     <string name="session_end_steam_try_x64">Můžete zkusit Nastavení Steamu → Klient Steam → x86-64 (experimentální). Vyžaduje další stahování a může běžet pomaleji.</string>
+    <string name="session_end_fex_kernel">Programy x86 a klient Steam x86-64 běží přes FEX, který nelze spustit, protože linuxové jádro tohoto zařízení (%1$s) nezpřístupňuje registry identifikace CPU (chybí cpuid).</string>
     <string name="session_end_vulkan_device">Grafický ovladač Linuxu nenašel použitelné zařízení Vulkan. Zkontrolujte, zda vybraný ovladač GPU pro Linux toto GPU podporuje.</string>
     <string name="session_end_gpu_unsupported">Tuto relaci nelze spustit, protože toto GPU nemá v aktuálním nastavení kompatibilní ovladač Vulkan pro Linux. Ovladače Adreno Turnip nemohou zapnout podporu GPU MediaTek/Mali.</string>
     <string name="setup_group_memory">Paměť</string>
@@ -4026,6 +4033,7 @@
     <string name="stores_owned_in_library">Vlastněné hry v knihovně</string>
     <string name="library_filter_added">Přidané</string>
     <string name="library_filter">Filtr</string>
+    <string name="library_random">Náhodná hra</string>
     <string name="library_filter_installed">Jen nainstalované</string>
     <string name="library_filter_all_owned">Všechny vlastněné hry</string>
     <string name="library_no_installed_matches">Těmto filtrům neodpovídají žádné nainstalované hry.</string>
@@ -4190,6 +4198,13 @@
     <string name="stores_gamejolt_build_open">Otevřít na Game Jolt</string>
     <string name="stores_gamejolt_archive">Archivy %1$s nejsou podporovány</string>
     <string name="stores_gamejolt_extract_failed">Stažený soubor nelze rozbalit (kód %1$d)</string>
+    <string name="stores_humble_not_owned">Není ve vaší knihovně Humble</string>
+    <string name="stores_humble_no_build">Pro tuto hru není ke stažení verze pro Windows ani Linux</string>
+    <string name="stores_humble_no_exe">Ve staženém souboru nebyla nalezena hra pro Windows</string>
+    <string name="stores_humble_no_linux_exe">Ve staženém souboru nebyl nalezen program pro Linux x86</string>
+    <string name="stores_humble_no_link">Humble neposkytl odkaz ke stažení</string>
+    <string name="stores_humble_download_failed">Humble odpověděl HTTP %1$d</string>
+    <string name="stores_humble_checksum">Stažený soubor neodpovídá kontrolnímu součtu Humble. Zkuste to znovu.</string>
     <string name="stores_gamejolt_download_unreachable">Game Jolt není dostupný</string>
     <string name="stores_gamejolt_download_no_link">Game Jolt neposkytl odkaz ke stažení</string>
     <string name="stores_gamejolt_section_featured">Doporučené</string>
@@ -4353,4 +4368,12 @@
     <string name="shader_prep_start">Připravit</string>
     <string name="shader_prep_preparing">Příprava shaderů</string>
     <string name="shader_prep_clear">Vymazat mezipaměť shaderů</string>
+    <string name="display_upscale_order">Pořadí škálování</string>
+    <string name="display_upscale_order_before">Před generováním snímků</string>
+    <string name="display_upscale_order_after">Po generování snímků</string>
+    <string name="display_upscale_order_auto_after">Volba Automaticky nyní škáluje po generování snímků (před ním, dokud je obraz hry v HDR).</string>
+    <string name="display_upscale_order_auto_before">Volba Automaticky nyní škáluje před generováním snímků.</string>
+    <string name="display_upscale_order_rule_after">S výchozím filtrem a výchozím generováním snímků škáluje volba Automaticky po generování snímků, a před ním, když je zapnutý efekt obrazovky, obraz hry je v HDR nebo je zapnuté zobrazení ve VR, ve 3D vedle sebe či na virtuální obrazovce.</string>
+    <string name="display_upscale_order_rule_before">S výchozím filtrem a výchozím generováním snímků škáluje volba Automaticky před generováním snímků.</string>
+    <string name="display_upscale_order_note">Před: škáluje každý snímek hry jednou, před generováním snímků. Po: spustí generování snímků v rozlišení hry a škáluje každý výstupní snímek. Ignoruje se, když jsou aktivní postprocessingové efekty obrazovky, obraz hry je v HDR nebo je zapnuté zobrazení ve VR, ve 3D vedle sebe či na virtuální obrazovce.</string>
 </resources>

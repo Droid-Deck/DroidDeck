@@ -54,6 +54,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG адаптивний %1$d</string>
+    <string name="frame_gen_adaptive">Адаптивний</string>
     <string name="lsfg_needs_steam">Потрібен Lossless Scaling зі Steam</string>
     <string name="lsfg_problem_failed">LSFG не вдалося підготувати шейдери з Lossless.dll</string>
     <string name="lsfg_npu_title">Використовувати NPU</string>
@@ -1394,6 +1395,10 @@
     <string name="setup_frost_card_transparency_hint">Наскільки шпалери просвічують крізь картки.</string>
     <string name="setup_low_storage_warning">Попереджати про брак місця</string>
     <string name="setup_low_storage_warning_hint">Питати перед запуском Steam, якщо вільно менше 10 ГБ.</string>
+    <string name="setup_discord_presence">Показувати мою гру в Discord</string>
+    <string name="setup_discord_presence_hint">Ваш статус у Discord показує, у що ви граєте в сеансі. Потрібно, щоб застосунок Discord був встановлений на цьому пристрої і ви увійшли в нього.</string>
+    <string name="discord_presence_steam">У Steam</string>
+    <string name="discord_presence_desktop">На робочому столі</string>
     <string name="ctrl_layout">Розкладка</string>
     <string name="ctrl_edit">Змінити</string>
     <string name="ctrl_reset">Скинути</string>
@@ -3686,6 +3691,7 @@
     <string name="glasses_resolution_auto">Автоматично</string>
     <string name="glasses_resolution_inherit">Те саме, що 2D / 3D</string>
     <string name="glasses_resolution_hint">Роздільна здатність виходу для кожного ока.</string>
+    <string name="glasses_resolution_3d_hint">Повний сигнал «пліч-о-пліч»; кожне око бачить одну половину.</string>
     <string name="glasses_refresh_30_hint">Увімкніть «Гра на смарт-окулярах», щоб вибрати власний режим дисплея 30 Гц.</string>
     <string name="glasses_3dof">Віртуальний екран 3DoF</string>
     <string name="glasses_3dof_hint">Закріпіть плоскі ігри перед собою, щоб ви могли дивитися навколо. Увімкне «Гра на смарт-окулярах» без перемикання в 3D.</string>
@@ -3976,6 +3982,7 @@
     <string name="sync_not_running">Syncthing не запущено.</string>
     <string name="session_end_steam_sigill">Steam зупинився через недопустиму інструкцію (SIGILL). Це може бути проблема сумісності інструкцій CPU або збій клієнта. Надішліть журнали разом із даними про ваш пристрій.</string>
     <string name="session_end_steam_try_x64">Можна спробувати «Налаштування Steam → Клієнт Steam → x86-64 (експериментально)». Потрібне додаткове завантаження, і робота може бути повільнішою.</string>
+    <string name="session_end_fex_kernel">Програми x86 і клієнт Steam x86-64 працюють через FEX, який не може запуститися, оскільки ядро Linux цього пристрою (%1$s) не надає регістри ідентифікації CPU (відсутній cpuid).</string>
     <string name="session_end_vulkan_device">Графічний драйвер Linux не знайшов придатного пристрою Vulkan. Перевірте, чи вибраний драйвер GPU для Linux підтримує цей GPU.</string>
     <string name="session_end_gpu_unsupported">Сеанс не може запуститися: для цього GPU в поточній конфігурації немає сумісного драйвера Vulkan для Linux. Драйвери Adreno Turnip не можуть увімкнути підтримку GPU MediaTek/Mali.</string>
     <string name="setup_group_memory">Пам\'ять</string>
@@ -4026,6 +4033,7 @@
     <string name="stores_owned_in_library">Ваші ігри в бібліотеці</string>
     <string name="library_filter_added">Додані</string>
     <string name="library_filter">Фільтр</string>
+    <string name="library_random">Випадкова гра</string>
     <string name="library_filter_installed">Лише встановлені</string>
     <string name="library_filter_all_owned">Усі придбані ігри</string>
     <string name="library_no_installed_matches">Немає встановлених ігор, що відповідають цим фільтрам.</string>
@@ -4190,6 +4198,13 @@
     <string name="stores_gamejolt_build_open">Відкрити на Game Jolt</string>
     <string name="stores_gamejolt_archive">Архіви %1$s не підтримуються</string>
     <string name="stores_gamejolt_extract_failed">Не вдалося розпакувати завантаження (код %1$d)</string>
+    <string name="stores_humble_not_owned">Немає у вашій бібліотеці Humble</string>
+    <string name="stores_humble_no_build">Для цієї гри немає завантаження для Windows чи Linux</string>
+    <string name="stores_humble_no_exe">У завантаженні не знайдено гру для Windows</string>
+    <string name="stores_humble_no_linux_exe">У завантаженні не знайдено програму для Linux x86</string>
+    <string name="stores_humble_no_link">Humble не надав посилання для завантаження</string>
+    <string name="stores_humble_download_failed">Humble відповів HTTP %1$d</string>
+    <string name="stores_humble_checksum">Завантаження не збігається з контрольною сумою Humble. Спробуйте ще раз.</string>
     <string name="stores_gamejolt_download_unreachable">Не вдалося зв\'язатися з Game Jolt</string>
     <string name="stores_gamejolt_download_no_link">Game Jolt не надав посилання для завантаження</string>
     <string name="stores_gamejolt_section_featured">Рекомендовані</string>
@@ -4353,4 +4368,12 @@
     <string name="shader_prep_start">Підготувати</string>
     <string name="shader_prep_preparing">Підготовка шейдерів</string>
     <string name="shader_prep_clear">Очистити кеш шейдерів</string>
+    <string name="display_upscale_order">Порядок масштабування</string>
+    <string name="display_upscale_order_before">До генерації кадрів</string>
+    <string name="display_upscale_order_after">Після генерації кадрів</string>
+    <string name="display_upscale_order_auto_after">«Авто» зараз масштабує після генерації кадрів (до неї, поки зображення гри в HDR).</string>
+    <string name="display_upscale_order_auto_before">«Авто» зараз масштабує до генерації кадрів.</string>
+    <string name="display_upscale_order_rule_after">З фільтром і генерацією кадрів із типових налаштувань «Авто» масштабує після генерації кадрів, а до неї, якщо увімкнено ефект екрана, зображення гри в HDR або увімкнено показ у VR, у стереопарі 3D чи на віртуальному екрані.</string>
+    <string name="display_upscale_order_rule_before">З фільтром і генерацією кадрів із типових налаштувань «Авто» масштабує до генерації кадрів.</string>
+    <string name="display_upscale_order_note">«До» масштабує кожен кадр гри один раз, до генерації кадрів. «Після» виконує генерацію кадрів у роздільній здатності гри й масштабує кожен вихідний кадр. Ігнорується, якщо активні ефекти постобробки екрана, зображення гри в HDR або увімкнено показ у VR, у стереопарі 3D чи на віртуальному екрані.</string>
 </resources>

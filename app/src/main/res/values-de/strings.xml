@@ -54,6 +54,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG Adaptiv %1$d</string>
+    <string name="frame_gen_adaptive">Adaptiv</string>
     <string name="lsfg_needs_steam">Benötigt Lossless Scaling auf Steam</string>
     <string name="lsfg_problem_failed">LSFG konnte seine Shader nicht aus Lossless.dll vorbereiten</string>
     <string name="lsfg_npu_title">NPU verwenden</string>
@@ -1372,6 +1373,10 @@
     <string name="setup_frost_card_transparency_hint">Wie viel vom Hintergrundbild durch die Karten scheint.</string>
     <string name="setup_low_storage_warning">Bei knappem Speicher warnen</string>
     <string name="setup_low_storage_warning_hint">Vor dem Start von Steam nachfragen, wenn weniger als 10 GB frei sind.</string>
+    <string name="setup_discord_presence">Mein Spiel auf Discord zeigen</string>
+    <string name="setup_discord_presence_hint">Dein Discord-Status zeigt, was du in einer Sitzung spielst. Die Discord-App muss auf diesem Gerät installiert und angemeldet sein.</string>
+    <string name="discord_presence_steam">In Steam</string>
+    <string name="discord_presence_desktop">Auf dem Desktop</string>
     <string name="ctrl_layout">Layout</string>
     <string name="ctrl_edit">Bearbeiten</string>
     <string name="ctrl_reset">Zurücksetzen</string>
@@ -3608,6 +3613,7 @@
     <string name="glasses_resolution_auto">Automatisch</string>
     <string name="glasses_resolution_inherit">Identisch mit 2D/3D</string>
     <string name="glasses_resolution_hint">Ausgabeauflösung pro Auge.</string>
+    <string name="glasses_resolution_3d_hint">Vollständiges Side-by-Side-Signal; jedes Auge zeigt eine Hälfte.</string>
     <string name="glasses_refresh_30_hint">Aktivieren Sie „Spiel auf Smart Glasses“, um den nativen 30-Hz-Modus des Displays auszuwählen.</string>
     <string name="glasses_3dof">Virtueller 3DoF-Bildschirm</string>
     <string name="glasses_3dof_hint">Verankern Sie flache Spiele vor sich, damit Sie sich umschauen können. Ermöglicht das Spielen auf Smart Glasses, ohne auf 3D umzuschalten.</string>
@@ -3899,6 +3905,7 @@
     <string name="sync_not_running">Syncthing läuft nicht.</string>
     <string name="session_end_steam_sigill">Steam wurde mit einer ungültigen Anweisung (SIGILL) beendet. Das kann ein Kompatibilitätsproblem mit CPU-Befehlen oder ein Absturz des Clients sein. Teile die Logs zusammen mit den Details deines Geräts.</string>
     <string name="session_end_steam_try_x64">Du kannst Steam-Einstellungen → Steam-Client → x86-64 (experimentell) ausprobieren. Das erfordert einen zusätzlichen Download und kann langsamer laufen.</string>
+    <string name="session_end_fex_kernel">x86-Programme und der x86-64-Steam-Client laufen über FEX, das nicht gestartet werden kann, weil der Linux-Kernel dieses Geräts (%1$s) keine CPU-ID-Register bereitstellt (cpuid fehlt).</string>
     <string name="session_end_vulkan_device">Der Linux-Grafiktreiber hat kein nutzbares Vulkan-Gerät gefunden. Prüfe, ob der ausgewählte Linux-GPU-Treiber diese GPU unterstützt.</string>
     <string name="session_end_gpu_unsupported">Diese Sitzung kann nicht starten, weil es für diese GPU in der aktuellen Konfiguration keinen kompatiblen Linux-Vulkan-Treiber gibt. Adreno-Turnip-Treiber können keine Unterstützung für MediaTek/Mali-GPUs aktivieren.</string>
     <string name="setup_group_memory">Arbeitsspeicher</string>
@@ -3948,6 +3955,7 @@
     <string name="stores_owned_in_library">Eigene Spiele in der Bibliothek</string>
     <string name="library_filter_added">Hinzugefügt</string>
     <string name="library_filter">Filter</string>
+    <string name="library_random">Zufälliges Spiel</string>
     <string name="library_filter_installed">Nur installierte</string>
     <string name="library_filter_all_owned">Alle eigenen Spiele</string>
     <string name="library_no_installed_matches">Keine installierten Spiele entsprechen diesen Filtern.</string>
@@ -4110,6 +4118,13 @@
     <string name="stores_gamejolt_build_open">Auf Game Jolt öffnen</string>
     <string name="stores_gamejolt_archive">%1$s-Archive werden nicht unterstützt</string>
     <string name="stores_gamejolt_extract_failed">Download konnte nicht entpackt werden (Code %1$d)</string>
+    <string name="stores_humble_not_owned">Nicht in deiner Humble-Bibliothek</string>
+    <string name="stores_humble_no_build">Kein Windows- oder Linux-Download für dieses Spiel</string>
+    <string name="stores_humble_no_exe">Kein Windows-Spiel im Download gefunden</string>
+    <string name="stores_humble_no_linux_exe">Kein x86-Linux-Programm im Download gefunden</string>
+    <string name="stores_humble_no_link">Humble hat keinen Download-Link geliefert</string>
+    <string name="stores_humble_download_failed">Humble antwortete mit HTTP %1$d</string>
+    <string name="stores_humble_checksum">Der Download stimmt nicht mit Humbles Prüfsumme überein. Versuche es erneut.</string>
     <string name="stores_gamejolt_download_unreachable">Game Jolt ist nicht erreichbar</string>
     <string name="stores_gamejolt_download_no_link">Game Jolt hat keinen Download-Link geliefert</string>
     <string name="stores_gamejolt_section_featured">Empfohlen</string>
@@ -4273,4 +4288,12 @@
     <string name="shader_prep_start">Vorbereiten</string>
     <string name="shader_prep_preparing">Shader werden vorbereitet</string>
     <string name="shader_prep_clear">Shader-Cache löschen</string>
+    <string name="display_upscale_order">Hochskalierungsreihenfolge</string>
+    <string name="display_upscale_order_before">Vor Frame-Generierung</string>
+    <string name="display_upscale_order_after">Nach Frame-Generierung</string>
+    <string name="display_upscale_order_auto_after">Auto skaliert derzeit nach der Frame-Generierung hoch (davor, solange das Spielbild HDR ist).</string>
+    <string name="display_upscale_order_auto_before">Auto skaliert derzeit vor der Frame-Generierung hoch.</string>
+    <string name="display_upscale_order_rule_after">Mit Filter und Frame-Generierung aus den Standardeinstellungen skaliert Auto nach der Frame-Generierung hoch, und davor, wenn ein Bildschirmeffekt aktiv ist, das Spielbild HDR ist oder eine Ansicht in VR, in Side-by-Side-3D oder auf einem virtuellen Bildschirm aktiv ist.</string>
+    <string name="display_upscale_order_rule_before">Mit Filter und Frame-Generierung aus den Standardeinstellungen skaliert Auto vor der Frame-Generierung hoch.</string>
+    <string name="display_upscale_order_note">„Vor“ skaliert jeden Spielframe einmal vor der Frame-Generierung hoch. „Nach“ führt die Frame-Generierung in Spielauflösung aus und skaliert jeden Ausgabeframe hoch. Wird ignoriert, wenn Bildschirmeffekte zur Nachbearbeitung aktiv sind, das Spielbild HDR ist oder eine Ansicht in VR, in Side-by-Side-3D oder auf einem virtuellen Bildschirm aktiv ist.</string>
 </resources>
