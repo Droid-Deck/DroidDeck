@@ -434,6 +434,88 @@ class PrefixFromProton(unittest.TestCase):
         self.assertIn('export WINE_NEW_NDIS=${WINE_NEW_NDIS:-1}', LAUNCH.read_text())
 
 
+class ProgramDrive(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        base = Path(self.tmp.name)
+        self.compat = base / 'compatdata/2489251740'
+        self.drives = self.compat / 'pfx/dosdevices'
+        self.drives.mkdir(parents=True)
+        os.symlink('../drive_c', self.drives / 'c:')
+        os.symlink('/', self.drives / 'z:')
+        self.storage = base / 'storage/emulated/0'
+        self.game = self.storage / 'Windows Games/PG Scene Viewer'
+        self.game.mkdir(parents=True)
+        self.bin = base / 'bin'
+        self.bin.mkdir()
+        ls = self.bin / 'ls'
+        ls.write_text('#!/bin/sh\nfor a; do case "$a" in -*) continue ;; esac\n'
+                      '  case "$a/" in "$OPENS"/*) ;; *) exit 1 ;; esac; done\nexec %s "$@"\n' % shutil.which('ls'))
+        ls.chmod(0o755)
+
+    def run_drive(self, exe, opens):
+        text = LAUNCH.read_text()
+        function = text[text.index('program_drive() {'):text.index('\nprepare_prefix() {')]
+        env = dict(os.environ, COMPAT=str(self.compat), EXE=str(exe), OPENS=str(opens),
+                   PATH='%s:%s' % (self.bin, os.environ['PATH']))
+        return subprocess.run(['sh', '-c', function + '\nprogram_drive'], env=env,
+                              capture_output=True, text=True, check=True).stdout
+
+    def links(self):
+        return {p.name: os.readlink(p) for p in self.drives.iterdir()}
+
+    def test_a_program_under_folders_android_refuses_gets_a_drive_of_its_own(self):
+        exe = self.game / 'Party Games.exe'
+        out = self.run_drive(exe, self.storage)
+        self.assertIn('drive d: -> %s' % self.storage, out)
+        self.assertEqual({'c:': '../drive_c', 'z:': '/', 'd:': str(self.storage)}, self.links())
+        self.assertEqual('', self.run_drive(exe, self.storage))
+        self.assertEqual(3, len(self.links()))
+
+    def test_taken_letters_and_the_steam_drive_are_skipped(self):
+        for name in ('d:', 'e:', 'f:', 'g:', 'h:', 'i:', 'j:', 'k:', 'l:', 'm:', 'n:', 'o:', 'p:', 'q:', 'r:'):
+            os.symlink('/nonexistent/' + name[0], self.drives / name)
+        self.run_drive(self.game / 'Party Games.exe', self.storage)
+        self.assertNotIn('s:', self.links())
+        self.assertEqual(str(self.storage), self.links()['t:'])
+
+    def test_a_letter_another_launch_takes_first_is_skipped_without_linking_into_its_folder(self):
+        other = self.storage.parent.parent / '1234-5678'
+        other.mkdir(parents=True)
+        ln = self.bin / 'ln'
+        ln.write_text('#!/bin/sh\n[ -L "$COMPAT/pfx/dosdevices/d:" ] || %s -s "$RACE" "$COMPAT/pfx/dosdevices/d:"\n'
+                      'exec %s "$@"\n' % (shutil.which('ln'), shutil.which('ln')))
+        ln.chmod(0o755)
+        os.environ['RACE'] = str(other)
+        self.addCleanup(os.environ.pop, 'RACE', None)
+        out = self.run_drive(self.game / 'Party Games.exe', self.storage)
+        self.assertIn('drive e: -> %s' % self.storage, out)
+        self.assertNotIn('drive d:', out)
+        self.assertEqual([], os.listdir(other))
+        self.assertEqual(str(other), self.links()['d:'])
+        self.assertEqual(str(self.storage), self.links()['e:'])
+
+    def test_a_drive_that_already_holds_the_program_is_kept(self):
+        os.symlink(str(self.storage / 'Windows Games'), self.drives / 's:')
+        self.assertEqual('', self.run_drive(self.game / 'Party Games.exe', self.storage))
+        self.assertEqual({'c:', 'z:', 's:'}, set(self.links()))
+
+    def test_a_drive_above_the_openable_folders_does_not_count(self):
+        os.symlink(str(self.storage.parent), self.drives / 'e:')
+        self.run_drive(self.game / 'Party Games.exe', self.storage)
+        self.assertEqual(str(self.storage), self.links()['d:'])
+
+    def test_windows_paths_bare_names_and_an_open_root_add_no_drive(self):
+        self.assertEqual('', self.run_drive('D:\\Games\\game.exe', self.storage))
+        self.assertEqual('', self.run_drive('cmd.exe', self.storage))
+        self.assertEqual('', self.run_drive(self.game / 'Party Games.exe', ''))
+        self.assertEqual({'c:', 'z:'}, set(self.links()))
+
+    def test_the_launch_adds_it_after_the_prefix_is_ready(self):
+        self.assertIn('\nprepare_prefix\nprogram_drive\n', LAUNCH.read_text())
+
+
 class StorePaths(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
