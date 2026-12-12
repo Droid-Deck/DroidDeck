@@ -1,0 +1,96 @@
+#!/bin/sh
+set -eu
+
+config=${XDG_CONFIG_HOME:-"$HOME/.config"}
+hook_dir=$config/plasma-workspace/env
+hook=$hook_dir/99-droiddeck-kwin-qpainter.sh
+name=org.kde.plasmashell.desktop
+
+hook_contents() {
+    cat <<'EOF'
+# Managed by droiddeck-kwin-qpainter
+if [ "${DD_DESKTOP:-0}" = 1 ] && [ "${KWIN_COMPOSE:-}" = O2 ] && [ -n "${XDG_RUNTIME_DIR:-}" ] &&
+   /usr/local/bin/droiddeck-kwin-qpainter --prepare; then
+    export KWIN_COMPOSE=Q
+    export XDG_CONFIG_DIRS="$XDG_RUNTIME_DIR/droiddeck-qpainter:${XDG_CONFIG_DIRS:-/etc/xdg}"
+fi
+EOF
+}
+
+state() {
+    if [ -L "$hook" ]; then
+        echo conflict
+    elif [ ! -e "$hook" ]; then
+        echo disabled
+    elif [ -f "$hook" ] && hook_contents | cmp -s - "$hook"; then
+        echo enabled
+    else
+        echo conflict
+    fi
+}
+
+plasma_entry() {
+    if [ -e "$config/autostart/$name" ] || [ -L "$config/autostart/$name" ]; then
+        echo "This user has a custom Plasma autostart entry: $config/autostart/$name" >&2
+        return 1
+    fi
+    dirs=${XDG_CONFIG_DIRS:-/etc/xdg}:
+    while [ -n "$dirs" ]; do
+        search_dir=${dirs%%:*}
+        dirs=${dirs#*:}
+        case "$search_dir" in /*) ;; *) continue ;; esac
+        [ "$search_dir" != "${XDG_RUNTIME_DIR:-}/droiddeck-qpainter" ] || continue
+        entry=$search_dir/autostart/$name
+        [ -e "$entry" ] || [ -L "$entry" ] || continue
+        awk '
+            /^\[/ { main = ($0 == "[Desktop Entry]") }
+            main && /^Hidden=true[[:space:]]*$/ { hidden = 1 }
+            main && /^Exec=/ {
+                if ($0 !~ /^Exec=(\/usr\/bin\/)?plasmashell([[:space:]]|$)/ || $0 ~ /[[:space:]]--device=/) exit 1
+                # Plasma accepts positional arguments after --. Qt Quick reads its own process arguments.
+                $0 = $0 " -- --device=software"
+                changed++
+            }
+            { print }
+            END { if (hidden || changed != 1) exit 1 }
+        ' "$entry"
+        return $?
+    done
+    echo "No Plasma autostart entry found in the KDE configuration directories." >&2
+    return 1
+}
+
+case "${1:-}" in
+    --prepare)
+        dir=${XDG_RUNTIME_DIR:?}/droiddeck-qpainter/autostart
+        umask 077
+        mkdir -p -- "$dir"
+        temp=$(mktemp "$dir/.plasmashell.XXXXXXXX")
+        trap 'rm -f -- "$temp"' EXIT
+        plasma_entry > "$temp"
+        mv -fT -- "$temp" "$dir/$name"
+        ;;
+    status) state ;;
+    enable|disable)
+        current=$(state)
+        if [ "$current" = conflict ]; then
+            echo "Existing KDE hook has different contents: $hook" >&2
+            exit 1
+        fi
+        if [ "$1" = disable ]; then
+            if [ "$current" = enabled ]; then rm -f -- "$hook"; fi
+            echo "Disabled. Restart KDE to use the configured compositor."
+        elif [ "$current" = enabled ]; then
+            echo "Already enabled for this KDE user."
+        else
+            plasma_entry >/dev/null || { echo "Could not prepare the Plasma desktop startup entry." >&2; exit 1; }
+            mkdir -p -- "$hook_dir"
+            temp=$(mktemp "$hook_dir/.droiddeck-kwin-qpainter.XXXXXXXX")
+            trap 'rm -f -- "$temp"' EXIT
+            hook_contents > "$temp"
+            ln -T -- "$temp" "$hook" 2>/dev/null || [ "$(state)" = enabled ]
+            echo "Enabled. Restart KDE to use QPainter."
+        fi
+        ;;
+    *) echo "Usage: droiddeck-kwin-qpainter {status|enable|disable}" >&2; exit 2 ;;
+esac
