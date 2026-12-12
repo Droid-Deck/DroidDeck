@@ -2098,8 +2098,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onGameDeadZone = { percent ->
                 inputGameKey()?.let { game ->
                     runCatching { com.droiddeck.launcher.input.InputLibraries.update(this) { it.withGameDeadZone(game, inputGameName(), percent) } }
-                    padBridge?.setStickDeadZone(stickDeadZone())
-                    gameDeadZone = percent
+                        .onSuccess { gameDeadZone = percent; padBridge?.setStickDeadZone(percent ?: ControllerPrefs.deadZone(this)) }
+                        .onFailure { Toast.makeText(this, getString(R.string.input_save_failed), Toast.LENGTH_LONG).show() }
                 }
             },
             gesturesForGame = com.droiddeck.launcher.ui.gesturesBelongToOneGame(gestureGame),
