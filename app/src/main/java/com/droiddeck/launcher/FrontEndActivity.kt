@@ -2237,7 +2237,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     private var systemBarsShown = false
-    private val rehideSystemBars = Runnable { applyLauncherFullscreen() }
+    // An open step keeps the bars until it closes: its pop-out is placed against where its pill was when it opened.
+    private val rehideSystemBars = Runnable {
+        if (com.droiddeck.launcher.ui.Steps.step != null) scheduleSystemBarsRehide() else applyLauncherFullscreen()
+    }
 
     private fun scheduleSystemBarsRehide() {
         ui.removeCallbacks(rehideSystemBars)
