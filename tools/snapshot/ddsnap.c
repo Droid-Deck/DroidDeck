@@ -1262,6 +1262,8 @@ static void save_contents(struct snap_obj *o, int fd) {
   if (fstat(fd, &st) != 0) return;
   o->size = (uint64_t)st.st_size;
   o->flags = MEMFILE_SPARSE;
+  // fd can share the program's open file: its offset is put back for a save that is given up
+  long pos = syscall(SYS_lseek, fd, 0L, SEEK_CUR);
   char *buf = malloc(CHUNK);
   for (uint64_t at = 0; at < o->size;) {
     long data = syscall(SYS_lseek, fd, (long)at, SEEK_DATA);
@@ -1283,6 +1285,7 @@ static void save_contents(struct snap_obj *o, int fd) {
     at = (uint64_t)hole;
   }
   free(buf);
+  if (pos >= 0) syscall(SYS_lseek, fd, pos, SEEK_SET);
   o->sigmask = (uint64_t)syscall(SYS_fcntl, fd, F_GET_SEALS);
 }
 
