@@ -371,3 +371,23 @@ class DeviceTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AppFrontTest(unittest.TestCase):
+    def run_front(self, resume_answer):
+        shell = []
+        provider = FakeProvider({"resume": resume_answer})
+        with unittest.mock.patch.object(ctl, "provider_call", provider), \
+                unittest.mock.patch.object(ctl, "run_adb", lambda adb, serial, *a, **k: shell.append(a) or completed()):
+            ctl.app_control("adb", "s", "front")
+        return provider, [a for a in shell if "am" in a]
+
+    def test_a_running_session_comes_back_instead_of_the_launcher(self):
+        provider, starts = self.run_front({"ok": True, "command": "resume", "front": True})
+        self.assertEqual(provider.calls[0][0], "resume")
+        self.assertEqual(starts, [])
+
+    def test_without_a_session_the_launcher_opens(self):
+        provider, starts = self.run_front({"ok": False, "error": {"code": "NO_ACTIVE_SESSION", "message": "none"}})
+        self.assertEqual(len(starts), 1)
+        self.assertIn(f"{ctl.PACKAGE}/{ctl.FRONT_END}", starts[0])

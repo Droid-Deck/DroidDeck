@@ -1244,6 +1244,11 @@ def android_key(name: str) -> str:
 
 def app_control(adb: str, serial: str, op: str) -> dict:
     def front() -> None:
+        if op == "front":
+            # A running session comes back to the front (as Play does); starting the launcher would cover it.
+            resumed = provider_call(adb, serial, "resume")
+            if resumed.get("ok"):
+                return
         result = run_adb(adb, serial, "shell", "am", "start", "-W", "-n", f"{PACKAGE}/{FRONT_END}", timeout=60)
         output = (result.stdout + result.stderr).decode(errors="replace")
         if result.returncode != 0 or "Error" in output:
@@ -1953,7 +1958,7 @@ def build_parser() -> argparse.ArgumentParser:
                                             "(start steam --restore brings it back)")
     save.add_argument("--timeout", type=float, default=600)
     save.add_argument("--artifact-timeout", type=float, default=300)
-    commands.add_parser("resume", help="resume a suspended session")
+    commands.add_parser("resume", help="resume a suspended session, or bring a running one back to the front")
 
     launch = commands.add_parser("launch", help="launch a Steam game in the running Steam session, or any library game with --game")
     launch.add_argument("app_id", type=int, nargs="?")

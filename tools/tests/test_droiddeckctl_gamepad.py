@@ -1,7 +1,11 @@
 import json
 import unittest
 
-from test_droiddeckctl import FakeAdbTest, ctl
+import pathlib
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))  # the sibling module, however the suite is run
+from test_droiddeckctl import FakeAdbTest, ctl  # noqa: E402
 
 
 def key_frames(commands):
