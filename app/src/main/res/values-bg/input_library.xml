@@ -21,7 +21,6 @@
     <string name="input_edit_layout">Редактиране на екрана</string>
     <string name="input_saved_layouts">Запазени оформления…</string>
     <string name="input_saved_layouts_hint">Изберете оформление или създайте свое</string>
-    <string name="input_second_screen_enable">Изберете Управление на профила в менюто на сесията на втория екран. Изборите Профил и Втори екран в менюто на контролера определят кое управление да се показва.</string>
     <string name="input_assign_actions">Действия на бутоните</string>
     <string name="input_shared_with">Споделено с %1$s. Промените важат и за тези профили.</string>
     <string name="input_reuse">Повторно използване на настройки</string>
@@ -83,7 +82,6 @@
     <string name="input_profile">Профил</string>
     <string name="input_mouse_gestures">Жестове на тъчпада на мишката</string>
     <string name="input_mouse_gestures_hint">Когато е зададено на показалеца на мишката: докоснете за щракване, задръжте за плъзгане и превъртайте с два пръста.</string>
-    <string name="input_quick_override_hint">%1$s има замяна на бързото меню. Изберете Автоматично, за да използвате профила по подразбиране и трите запазени части.</string>
     <string name="input_route_local">Вход на DroidDeck</string>
     <string name="input_axis_action_hint" formatted="false">Задържа се, докато стикът е отместен в която и да е посока: натиска при над 55%, отпуска под 35%. Използвайте Клавиши за посока, за да зададете всяка посока отделно. Командите на DroidDeck се изпълняват веднъж на отклонение. Щракването на стика се настройва отделно.</string>
     <string name="input_contact_action_hint">Задържа се, докато докосвате тъчпада; отпуска се при вдигане на пръста. Командите на DroidDeck се изпълняват веднъж на докосване. Щракването на тъчпада се настройва отделно.</string>

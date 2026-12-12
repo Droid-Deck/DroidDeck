@@ -624,6 +624,29 @@ class AgentTest(unittest.TestCase):
             time.sleep(0.02)
         self.assertEqual(agent.VERSION, json.loads((agent_dir / "resp" / "a.json").read_text())["version"])
 
+    def test_announcing_again_repairs_an_empty_devtools_port(self):
+        server = subprocess.Popen([sys.executable, str(SCRIPT), "--no-focus"],
+                                  env=dict(os.environ, DD_LAUNCH_DIR=str(self.dir), DD_CDP_PORT="9222"),
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        def stop_server():
+            server.terminate()
+            server.wait(timeout=5)
+        self.addCleanup(stop_server)
+        agent_dir = self.dir / "agent"
+        for _ in range(100):
+            if (agent_dir / "hello.json").exists():
+                break
+            time.sleep(0.02)
+        # what a write that failed part way leaves, then a new session of the app adopting this one
+        (agent_dir / "cdp-port").write_text("")
+        (agent_dir / "hello.json").unlink()
+        for _ in range(200):
+            if (agent_dir / "hello.json").exists():
+                break
+            time.sleep(0.02)
+        self.assertTrue((agent_dir / "hello.json").exists())
+        self.assertEqual("9222", (agent_dir / "cdp-port").read_text().strip())
+
     def test_game_pids_reads_the_steam_environment(self):
         import subprocess
         if not Path("/proc").is_dir():

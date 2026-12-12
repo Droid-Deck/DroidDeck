@@ -55,7 +55,6 @@
     <string name="input_edit_layout">Edit on screen</string>
     <string name="input_saved_layouts">Saved layouts…</string>
     <string name="input_saved_layouts_hint">Choose a layout or create your own</string>
-    <string name="input_second_screen_enable">Choose Profile controls in the second-screen session menu. The Profile and Second screen selectors in the Controller menu choose the controls to show.</string>
     <string name="input_assign_actions">Button actions</string>
     <string name="input_shared_with">Shared with %1$s. Edits apply to those profiles too.</string>
     <string name="input_reuse">Reuse settings</string>
@@ -85,7 +84,6 @@
     <string name="input_profile">Profile</string>
     <string name="input_mouse_gestures">Mouse touchpad gestures</string>
     <string name="input_mouse_gestures_hint">When assigned to the mouse pointer: tap to click, hold to drag, and scroll with two fingers.</string>
-    <string name="input_quick_override_hint">%1$s has a quick-menu override. Select Auto there to use its default profile and all three saved parts.</string>
     <string name="input_route_local">DroidDeck Input</string>
     <string name="input_axis_action_hint" formatted="false">Held while the stick is moved in any direction: press above 55%, release below 35%. Use Direction keys to assign each direction separately. DroidDeck commands run once per deflection. The stick click is configured separately.</string>
     <string name="input_contact_action_hint">Held while touching the trackpad; released when you lift your finger. DroidDeck commands run once per touch. The trackpad click is configured separately.</string>

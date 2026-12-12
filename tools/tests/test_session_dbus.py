@@ -130,7 +130,7 @@ printf 'BUS=%s\n' "${{DBUS_SESSION_BUS_ADDRESS:-}}"
 reap_orphans
 """
 
-SETUP = 'if [ -z "${DD_INSIDE:-}" ]; then\n  /usr/local/bin/droiddeck-fonts'
+SETUP = '  /usr/local/bin/droiddeck-fonts'
 
 
 def extract():
