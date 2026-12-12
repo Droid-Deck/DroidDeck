@@ -45,9 +45,10 @@ Player controls and observations work over authorized ADB on any build: `state`,
 It enables `run`, `guest`, `cdp`, all `env` operations, `override`, `prefs`, `settings set`, `steam`,
 and `glasses raw`. The
 toggle switches directly without a confirmation dialog. The bridge refuses to change it through `ui`
-or preference writes. The existing preference key, `setting-agent-commands` test tag, JSON command
-names, and `AGENT_COMMANDS_DISABLED` error code are unchanged. Refusals exit 7; `droiddeckctl access`
-reports whether commands are enabled.
+or preference writes. `prefs set` refuses to change the type a key is stored as; remove the key
+first. The existing preference key, `setting-agent-commands` test tag, JSON command names, and
+`AGENT_COMMANDS_DISABLED` error code are unchanged. Refusals exit 7; `droiddeckctl access` reports
+whether commands are enabled.
 
 Disabling the toggle clears queued and persistent agent environment settings and installed binary
 overrides. Disabled settings cannot apply at the next session start. Already running commands and
@@ -199,6 +200,7 @@ tools/droiddeckctl prefs get session
 tools/droiddeckctl prefs get session orientation dualScreenMode
 tools/droiddeckctl prefs set session some_key true
 tools/droiddeckctl prefs set session some_key 30 --type int
+tools/droiddeckctl prefs set session some_key --type remove
 
 tools/droiddeckctl logs latest ./session-artifacts
 tools/droiddeckctl screenshot
