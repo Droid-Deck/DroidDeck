@@ -212,13 +212,27 @@ When **HUD hold (BacterIA)** is turned on under either tier:
 - **Tier 1**: two lightweight Vulkan compute shaders (`bac_pack.comp` and
   `bac_blend.comp`, precompiled to `lsfg_bacteria_spv.hpp`) pack the previous
   and current RGBA frames into linear `rpcmem` staging buffers, submit a single
-  DSP RPC (`lsfg_npu_bac_t1`) that computes the recurrent 16-level HUD hold
+  DSP RPC (`lsfg_npu_bac_t1`) that computes the recurrent 8-bit HUD hold
   mask (`w4`), and blend protected HUD pixels into the GPU-generated output.
   Both pipelines and staging buffers are allocated lazily on first enable.
 - **Tier 2**: the DSP runs BacterIA directly inside its fused Stage 3
   warp/blend pass (`TFG_DO_BACTERIA`), reusing the linear input pair already
   resident on the NPU and blending static HUD pixels in HVX before writing the
   display buffer.
+
+Both tiers use one mask byte per 4x4 source block. After bilinear
+interpolation, a pixel whose two source RGB values match exactly gets a
+little more protection. For a rounded mask byte `w`, add `floor(w / 16)`
+to the blend weight in byte units, saturating at 255. Tier 1 keeps the
+fractional part of the original weight. The extra weight is at most 15/255.
+A zero mask stays zero, and even a one-code change in any RGB channel keeps
+the previous blend. The rule only affects the final blend. It leaves the
+model, its history, the skipped regions and the generated alpha unchanged.
+
+Identical endpoints can hide motion between them, particularly in repeating
+textures. Check moving text and scenery alongside fixed overlays. The device
+measurements below predate this adjustment. Its cost and visual effect on
+the handheld still need a paired run.
 
 The HUD hold needs a game width and height that are multiples of 4. At any
 other size frame generation runs without it. Tier 1's code logs that once

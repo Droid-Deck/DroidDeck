@@ -51,6 +51,12 @@ void main() {
     vec3 A = texelFetch(sampler2D(u_prev, u_samp), ivec2(x, y), 0).rgb;
     vec3 B = texelFetch(sampler2D(u_cur,  u_samp), ivec2(x, y), 0).rgb;
     float d = max(abs(A.r - B.r), max(abs(A.g - B.g), abs(A.b - B.b)));
+    // Only the extra hold uses Tier 2's rounded mask byte. Preserve the
+    // floating-point blend for moving pixels and the weak mask fringe.
+    if (d == 0.0) {
+        float extra = floor((w * 255.0 + 0.5) / 16.0);
+        w = min(1.0, w + extra / 255.0);
+    }
     float hold = w * exp(-d * (1.0 / 0.06));
     if (hold < 0.002) return;
 

@@ -21,8 +21,8 @@ released under the MIT License (`LICENSE` here).
     (`app/src/main/cpp/framegen/lsfg/shaders/bac_pack.comp` and
     `bac_blend.comp`, compiled to `lsfg_bacteria_spv.hpp` by
     `tools/lsfg-npu/gen_bacteria_spv.py`) pack 8-bit RGBA inputs into `rpcmem`
-    for a single DSP `lsfg_npu_bac_t1` RPC and blend the returned half-res HUD
-    mask (`w4`) into the GPU-generated frame. All GPU resources and pipelines
+    for a single DSP `lsfg_npu_bac_t1` RPC and blend the returned 8-bit mask
+    (`w4`, one sample per 4x4 block) into the GPU-generated frame. Resources
     are allocated lazily only when HUD hold is enabled.
   - **Tier 2** (full NPU): BacterIA runs directly inside the DSP's fused
     Stage 3 warp/blend pass (`TFG_DO_BACTERIA`), reading the linear input pair
