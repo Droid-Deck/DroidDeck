@@ -2,6 +2,7 @@ package com.droiddeck.launcher.input
 
 import android.hardware.input.InputManager
 import android.view.InputDevice
+import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
 import java.nio.file.Files
@@ -363,6 +364,104 @@ class PadPartialAxesTest {
         assertEquals(0.4f, pad().leftTrigger)
     }
 
+    @Test fun reinjectedMotionUnderTheVirtualKeyboardIdDrivesTheOnlyPad() {
+        val device = device(MotionEvent.AXIS_Y, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ,
+            MotionEvent.AXIS_HAT_X, MotionEvent.AXIS_HAT_Y, MotionEvent.AXIS_BRAKE, MotionEvent.AXIS_GAS)
+        motion(device, MotionEvent.AXIS_X to -0.7f, MotionEvent.AXIS_Z to 0.6f, MotionEvent.AXIS_HAT_X to 1f,
+            MotionEvent.AXIS_BRAKE to 0.8f, deviceId = KeyCharacterMap.VIRTUAL_KEYBOARD)
+        assertEquals(-0.7f, pad().leftX)
+        assertEquals(0.6f, pad().rightX)
+        assertTrue(pad().right)
+        assertEquals(0.8f, pad().leftTrigger)
+    }
+
+    @Test fun reinjectedMotionStaysUnclaimedWhenTwoPadsAreIdle() {
+        val device = device(MotionEvent.AXIS_HAT_X)
+        secondPad()
+        motion(device, MotionEvent.AXIS_HAT_X to 1f, deviceId = KeyCharacterMap.VIRTUAL_KEYBOARD, handled = false)
+    }
+
+    @Test fun reinjectedMotionMovingToAnotherPadReleasesTheFirst() {
+        val device = device(MotionEvent.AXIS_HAT_X, MotionEvent.AXIS_BRAKE)
+        val other = secondPad()
+        key(device, KeyEvent.KEYCODE_BUTTON_A)
+        key(device, KeyEvent.KEYCODE_BUTTON_A, KeyEvent.ACTION_UP)
+        motion(device, MotionEvent.AXIS_X to 0.8f, MotionEvent.AXIS_HAT_X to 1f, MotionEvent.AXIS_BRAKE to 0.6f,
+            deviceId = KeyCharacterMap.VIRTUAL_KEYBOARD)
+        assertEquals(0.8f, pad().leftX)
+        key(other, KeyEvent.KEYCODE_BUTTON_X)
+        motion(device, MotionEvent.AXIS_X to 0f, deviceId = KeyCharacterMap.VIRTUAL_KEYBOARD)
+        assertEquals(0f, pad().leftX)
+        assertFalse(pad().right)
+        assertEquals(0f, pad().leftTrigger)
+    }
+
+    @Test fun releasingAHorizontalHatKeepsAHeldVerticalKey() {
+        val device = device(MotionEvent.AXIS_HAT_X)
+        val other = secondPad()
+        key(device, KeyEvent.KEYCODE_DPAD_UP)
+        motion(device, MotionEvent.AXIS_HAT_X to 1f, deviceId = KeyCharacterMap.VIRTUAL_KEYBOARD)
+        assertTrue(pad().up)
+        assertTrue(pad().right)
+        key(other, KeyEvent.KEYCODE_BUTTON_X)
+        motion(device, MotionEvent.AXIS_HAT_X to 0f, deviceId = KeyCharacterMap.VIRTUAL_KEYBOARD)
+        assertTrue(pad().up)
+        assertFalse(pad().right)
+    }
+
+    @Test fun realMotionEndsTheReinjectedClaimOnThatPad() {
+        val device = device()
+        val other = secondPad()
+        key(device, KeyEvent.KEYCODE_BUTTON_A)
+        motion(device, MotionEvent.AXIS_X to 0.8f, deviceId = KeyCharacterMap.VIRTUAL_KEYBOARD)
+        motion(device, MotionEvent.AXIS_X to 0.6f)
+        key(other, KeyEvent.KEYCODE_BUTTON_X)
+        motion(device, MotionEvent.AXIS_X to 0f, deviceId = KeyCharacterMap.VIRTUAL_KEYBOARD)
+        assertEquals(0.6f, pad().leftX)
+    }
+
+    @Test fun reinjectedSignedZTriggerIsReleasedWhenMotionMovesToAnotherPad() {
+        val device = device(MotionEvent.AXIS_RX, MotionEvent.AXIS_RY, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ)
+        val other = secondPad()
+        key(device, KeyEvent.KEYCODE_BUTTON_A)
+        motion(device, MotionEvent.AXIS_RX to 0f, MotionEvent.AXIS_RY to 0f,
+            MotionEvent.AXIS_Z to -1f, MotionEvent.AXIS_RZ to -1f, deviceId = KeyCharacterMap.VIRTUAL_KEYBOARD)
+        motion(device, MotionEvent.AXIS_RX to 0f, MotionEvent.AXIS_RY to 0f,
+            MotionEvent.AXIS_Z to 1f, MotionEvent.AXIS_RZ to -1f, deviceId = KeyCharacterMap.VIRTUAL_KEYBOARD)
+        assertEquals(1f, pad().leftTrigger)
+        key(other, KeyEvent.KEYCODE_BUTTON_X)
+        motion(device, MotionEvent.AXIS_Z to -1f, MotionEvent.AXIS_RZ to -1f, deviceId = KeyCharacterMap.VIRTUAL_KEYBOARD)
+        assertEquals(0f, pad().leftTrigger)
+    }
+
+    @Test fun aHeldTriggerKeyStaysPressedWhenReinjectedMotionMovesOn() {
+        val device = device()
+        val other = secondPad()
+        key(device, KeyEvent.KEYCODE_BUTTON_L2)
+        motion(device, MotionEvent.AXIS_X to 0.8f, deviceId = KeyCharacterMap.VIRTUAL_KEYBOARD)
+        key(other, KeyEvent.KEYCODE_BUTTON_X)
+        motion(device, MotionEvent.AXIS_X to 0f, deviceId = KeyCharacterMap.VIRTUAL_KEYBOARD)
+        assertEquals(0f, pad().leftX)
+        assertEquals(1f, pad().leftTrigger)
+    }
+
+    @Test fun reinjectedMotionThatCanNoLongerBeAttributedReleasesTheTrackedPad() {
+        val device = device()
+        secondPad()
+        key(device, KeyEvent.KEYCODE_BUTTON_A)
+        motion(device, MotionEvent.AXIS_X to 0.8f, deviceId = KeyCharacterMap.VIRTUAL_KEYBOARD)
+        assertEquals(0.8f, pad().leftX)
+        bridge.applyTouch { }
+        motion(device, MotionEvent.AXIS_X to 0f, deviceId = KeyCharacterMap.VIRTUAL_KEYBOARD, handled = false)
+        assertEquals(0f, pad().leftX)
+    }
+
+    private fun secondPad(): InputDevice = InputDeviceBuilder.newBuilder().setId(61).setName("second pad")
+        .setDescriptor("second-pad").setExternal(true).setSources(InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK)
+        .setKeyboardType(InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC)
+        .addMotionRange(MotionEvent.AXIS_X, InputDevice.SOURCE_JOYSTICK, -1f, 1f, 0f, 0f, 0f).build()
+        .also { shadowOf(RuntimeEnvironment.getApplication().getSystemService(InputManager::class.java)).addInputDevice(it) }
+
     private fun pad(): PadState = requireNotNull(JoyConPadTest.RecordingWriter.pads[0])
 
     private fun key(device: InputDevice, code: Int, action: Int = KeyEvent.ACTION_DOWN, repeat: Int = 0) {
@@ -370,15 +469,15 @@ class PadPartialAxesTest {
             device.id, 0, 0, InputDevice.SOURCE_GAMEPAD)))
     }
 
-    private fun motion(device: InputDevice, vararg values: Pair<Int, Float>) {
+    private fun motion(device: InputDevice, vararg values: Pair<Int, Float>, deviceId: Int = device.id, handled: Boolean = true) {
         val coords = MotionEvent.PointerCoords().apply {
             setAxisValue(MotionEvent.AXIS_X, 0.5f)
             for ((axis, value) in values) setAxisValue(axis, value)
         }
         val event = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_MOVE, 1,
             arrayOf(MotionEvent.PointerProperties().apply { id = 0 }), arrayOf(coords),
-            0, 0, 1f, 1f, device.id, 0, InputDevice.SOURCE_JOYSTICK, 0)
-        try { assertTrue(bridge.onMotionEvent(event)) } finally { event.recycle() }
+            0, 0, 1f, 1f, deviceId, 0, InputDevice.SOURCE_JOYSTICK, 0)
+        try { assertEquals(handled, bridge.onMotionEvent(event)) } finally { event.recycle() }
     }
 
     private fun device(vararg axes: Int, wired: Boolean = false, zeroToOneAxes: Set<Int> = emptySet()): InputDevice {

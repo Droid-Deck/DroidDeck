@@ -5,6 +5,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import android.view.InputDevice;
+import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 
@@ -59,6 +60,7 @@ public final class PadBridge {
     private final PadState[] playerStates = new PadState[SLOTS];
     private final float[][] rawSticks = new float[SLOTS][4];
     private final Map<Integer, Boolean> rightStickLayouts = new HashMap<>();
+    private int reinjectedDevice = NO_CONTROLLER;
     private final TriggerKey[][] keyTriggers = TriggerKey.slots(SLOTS);
     private final int[] retainedSticks = new int[SLOTS];
     private final PadState effectiveState = new PadState();
@@ -244,6 +246,7 @@ public final class PadBridge {
         releaseBackPaddles();
         activeControllerId = NO_CONTROLLER;
         rightStickLayouts.clear();
+        reinjectedDevice = NO_CONTROLLER;
         for (int slot = 0; slot < SLOTS; slot++) {
             owners[slot] = NO_CONTROLLER;
             partners[slot] = NO_CONTROLLER;
@@ -323,7 +326,25 @@ public final class PadBridge {
     }
 
     public static boolean isControllerMotionEvent(MotionEvent event) {
-        return isControllerMotionEvent(event, event.getDevice());
+        return isControllerMotionEvent(event, motionDevice(event));
+    }
+
+    public static InputDevice motionDevice(MotionEvent event) {
+        InputDevice device = event.getDevice();
+        if (event.getDeviceId() != KeyCharacterMap.VIRTUAL_KEYBOARD
+                || !event.isFromSource(InputDevice.SOURCE_JOYSTICK)) return device;
+        // Accessibility input filters (OxygenOS 12 with Accessibility Menu on) reinject joystick
+        // motion under the virtual keyboard's id while the pad's key events keep the real id.
+        InputDevice active = InputDevice.getDevice(activeControllerId);
+        if (isFromController(active) && active.supportsSource(InputDevice.SOURCE_JOYSTICK)) return active;
+        InputDevice only = null;
+        for (int id : InputDevice.getDeviceIds()) {
+            InputDevice candidate = InputDevice.getDevice(id);
+            if (!isFromController(candidate) || !candidate.supportsSource(InputDevice.SOURCE_JOYSTICK)) continue;
+            if (only != null) return device;
+            only = candidate;
+        }
+        return only != null ? only : device;
     }
 
     static boolean isControllerMotionEvent(MotionEvent event, InputDevice device) {
@@ -506,12 +527,55 @@ public final class PadBridge {
         return Math.max(Math.abs(x), Math.abs(y)) >= DEAD_ZONE;
     }
 
+    // Reinjected motion names no pad, so the pad it leaves never sees a neutral event.
+    private void releaseMotion(int id) {
+        int slot = ownedSlot(id);
+        InputDevice device = InputDevice.getDevice(id);
+        if (slot < 0 || device == null) return;
+        int side = JoyCon.side(device);
+        if (side >= 0) {
+            retainStick(slot, side, 0f, 0f);
+            projectSticks(slot);
+            publish(slot);
+            return;
+        }
+        PadState pad = stateFor(slot);
+        retainStick(slot, JoyCon.LEFT, 0f, 0f);
+        retainStick(slot, JoyCon.RIGHT, 0f, 0f);
+        projectSticks(slot);
+        pad.leftTrigger = axisTrigger(0f, keyTriggers[slot], 0);
+        pad.rightTrigger = axisTrigger(0f, keyTriggers[slot], 1);
+        if (hasAxis(device, InputDevice.SOURCE_JOYSTICK, MotionEvent.AXIS_HAT_X)) pad.left = pad.right = false;
+        if (hasAxis(device, InputDevice.SOURCE_JOYSTICK, MotionEvent.AXIS_HAT_Y)) pad.up = pad.down = false;
+        publish(slot);
+    }
+
+    private int ownedSlot(int id) {
+        for (int slot = 0; slot < SLOTS; slot++) {
+            if (owners[slot] == id || partners[slot] == id) return slot;
+        }
+        return -1;
+    }
+
     public synchronized boolean onMotionEvent(MotionEvent event) {
-        InputDevice device = event.getDevice();
-        if (!isControllerMotionEvent(event, device) || excluded.test(event.getDeviceId())) return false;
+        InputDevice device = motionDevice(event);
+        if (!isControllerMotionEvent(event, device) || excluded.test(device.getId())) {
+            if (event.getDeviceId() == KeyCharacterMap.VIRTUAL_KEYBOARD && event.isFromSource(InputDevice.SOURCE_JOYSTICK)
+                    && reinjectedDevice != NO_CONTROLLER) {
+                releaseMotion(reinjectedDevice);
+                reinjectedDevice = NO_CONTROLLER;
+            }
+            return false;
+        }
         if (event.getAction() != MotionEvent.ACTION_MOVE) return false;
         int slot = slotFor(device);
         if (slot < 0) return false;
+        if (event.getDeviceId() == KeyCharacterMap.VIRTUAL_KEYBOARD) {
+            if (reinjectedDevice != NO_CONTROLLER && reinjectedDevice != device.getId()) releaseMotion(reinjectedDevice);
+            reinjectedDevice = device.getId();
+        } else if (reinjectedDevice == device.getId()) {
+            reinjectedDevice = NO_CONTROLLER;
+        }
         long timing = InputTiming.begin();
         PadState pad = stateFor(slot);
         noteDevice(device, slot);
@@ -667,7 +731,7 @@ public final class PadBridge {
                 && hasAxis(device, source, MotionEvent.AXIS_RZ);
         if (!hasRxRy) return hasZRz ? false : null;
         if (!hasZRz) return true;
-        Boolean cached = layouts.get(event.getDeviceId());
+        Boolean cached = layouts.get(device.getId());
         if (cached != null) return cached;
         boolean rxRyEvidence = atMinimum(device, source, event, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ)
                 && nearCentre(device, source, event, MotionEvent.AXIS_RX, MotionEvent.AXIS_RY);
@@ -675,7 +739,7 @@ public final class PadBridge {
                 && nearCentre(device, source, event, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ);
         if (rxRyEvidence == zRzEvidence) return null;
         boolean useRxRy = rxRyEvidence;
-        layouts.put(event.getDeviceId(), useRxRy);
+        layouts.put(device.getId(), useRxRy);
         return useRxRy;
     }
 
