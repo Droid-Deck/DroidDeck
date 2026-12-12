@@ -578,6 +578,16 @@ On the Odin3 with DroidDeck-Bionic 19.1, stock gamescope's `focus_info` named th
 window and the screen showed the blurred X. With the patch it named the splash (`0x1200006`), and the splash filled the
 screen in 4 of 4 launches.
 
+## 0152 SDL backend: nested pointer motion always warps the cursor
+
+Like the nested Wayland backend (0111), the SDL backend used by windowed games in Desktop mode (`droiddeck-gpu`) hands
+ungrabbed `SDL_MOUSEMOTION` events to `wlserver_touchmotion` as touch 0, but it left `bAlwaysWarpCursor` at its default
+`false`. Once 0143 gated click-mode warps on `bAlwaysWarpCursor || touch_click_drives(s_TouchClick, touch_id)` (and 0141
+gated Disabled on `bAlwaysWarpCursor`), every mouse or touchpad motion with no finger down was dropped, so touchpad
+input never moved the game pointer while direct touch (`SDL_FINGERDOWN`) still worked. `SDL_MOUSEMOTION` now passes
+`bAlwaysWarpCursor = true`, matching 0111; real finger events stay `false` so 0143 still applies.
+`tools/tests/test_gamescope_sdl_pointer_warp.py` covers the patch and its interaction with 0141 and 0143.
+
 ## 0998 Wayland backend: verified producer acquire fences for forwarded frames
 
 When the app opts in and the parent Wayland registry actually advertises
