@@ -54,6 +54,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG Adaptatif %1$d</string>
+    <string name="frame_gen_adaptive">Adaptatif</string>
     <string name="lsfg_needs_steam">Nécessite Lossless Scaling sur Steam</string>
     <string name="lsfg_problem_failed">LSFG ne peut pas préparer ses shaders à partir de ce Lossless.dll</string>
     <string name="lsfg_npu_title">Utiliser le NPU</string>
@@ -1386,6 +1387,10 @@
     <string name="setup_frost_card_transparency_hint">La part du fond d’écran visible à travers les cartes.</string>
     <string name="setup_low_storage_warning">Avertir quand l\'espace de stockage est faible</string>
     <string name="setup_low_storage_warning_hint">Demander avant de lancer Steam lorsque l\'espace libre est inférieur à 10 Go.</string>
+    <string name="setup_discord_presence">Afficher mon jeu sur Discord</string>
+    <string name="setup_discord_presence_hint">Votre statut Discord indique à quoi vous jouez pendant une session. L’application Discord doit être installée et connectée sur cet appareil.</string>
+    <string name="discord_presence_steam">Dans Steam</string>
+    <string name="discord_presence_desktop">Sur le bureau</string>
     <string name="ctrl_layout">Disposition</string>
     <string name="ctrl_edit">Modifier</string>
     <string name="ctrl_reset">Réinitialiser</string>
@@ -3951,6 +3956,7 @@
     <string name="stores_owned_in_library">Jeux possédés dans la Bibliothèque</string>
     <string name="library_filter_added">Ajoutés</string>
     <string name="library_filter">Filtrer</string>
+    <string name="library_random">Jeu aléatoire</string>
     <string name="library_filter_installed">Installés uniquement</string>
     <string name="library_filter_all_owned">Tous les jeux possédés</string>
     <string name="library_no_installed_matches">Aucun jeu installé ne correspond à ces filtres.</string>
@@ -4114,6 +4120,13 @@
     <string name="stores_gamejolt_build_open">Ouvrir sur Game Jolt</string>
     <string name="stores_gamejolt_archive">Les archives %1$s ne sont pas prises en charge</string>
     <string name="stores_gamejolt_extract_failed">Impossible d\'extraire le téléchargement (code %1$d)</string>
+    <string name="stores_humble_not_owned">Pas dans votre bibliothèque Humble</string>
+    <string name="stores_humble_no_build">Aucun téléchargement Windows ou Linux pour ce jeu</string>
+    <string name="stores_humble_no_exe">Aucun jeu Windows trouvé dans le téléchargement</string>
+    <string name="stores_humble_no_linux_exe">Aucun programme Linux x86 trouvé dans le téléchargement</string>
+    <string name="stores_humble_no_link">Humble n\'a pas fourni de lien de téléchargement</string>
+    <string name="stores_humble_download_failed">Humble a répondu HTTP %1$d</string>
+    <string name="stores_humble_checksum">Le téléchargement ne correspond pas à la somme de contrôle de Humble. Réessayez.</string>
     <string name="stores_gamejolt_download_unreachable">Impossible de joindre Game Jolt</string>
     <string name="stores_gamejolt_download_no_link">Game Jolt n\'a pas fourni de lien de téléchargement</string>
     <string name="stores_gamejolt_section_featured">À la une</string>
@@ -4277,4 +4290,12 @@
     <string name="shader_prep_start">Préparer</string>
     <string name="shader_prep_preparing">Préparation des shaders</string>
     <string name="shader_prep_clear">Vider le cache des shaders</string>
+    <string name="display_upscale_order">Ordre de mise à l\'échelle</string>
+    <string name="display_upscale_order_before">Avant génération d\'images</string>
+    <string name="display_upscale_order_after">Après génération d\'images</string>
+    <string name="display_upscale_order_auto_after">Auto met actuellement à l\'échelle après la génération d\'images (avant celle-ci tant que l\'image du jeu est en HDR).</string>
+    <string name="display_upscale_order_auto_before">Auto met actuellement à l\'échelle avant la génération d\'images.</string>
+    <string name="display_upscale_order_rule_after">Avec le filtre et la génération d\'images par défaut, Auto met à l\'échelle après la génération d\'images, et avant celle-ci lorsqu\'un effet d\'écran est actif, que l\'image du jeu est en HDR ou qu\'une vue VR, 3D côte à côte ou écran virtuel est active.</string>
+    <string name="display_upscale_order_rule_before">Avec le filtre et la génération d\'images par défaut, Auto met à l\'échelle avant la génération d\'images.</string>
+    <string name="display_upscale_order_note">« Avant » met à l\'échelle chaque image du jeu une fois, avant la génération d\'images. « Après » exécute la génération d\'images à la résolution du jeu, puis met à l\'échelle chaque image de sortie. Ignoré lorsque des effets d\'écran de post-traitement sont actifs, que l\'image du jeu est en HDR ou qu\'une vue VR, 3D côte à côte ou écran virtuel est active.</string>
 </resources>

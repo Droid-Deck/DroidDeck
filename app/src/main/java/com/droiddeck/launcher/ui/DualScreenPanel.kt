@@ -269,6 +269,10 @@ object DualScreenPanel {
 
     internal fun reclaimFocus(context: Context) {
         val task = focusTask(true) ?: return
+        moveTaskToFront(context, task)
+    }
+
+    fun moveTaskToFront(context: Context, task: Int) {
         val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
         runCatching {
             manager.appTasks.firstOrNull {

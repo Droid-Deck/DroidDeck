@@ -54,6 +54,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG adaptív %1$d</string>
+    <string name="frame_gen_adaptive">Adaptív</string>
     <string name="lsfg_needs_steam">A Lossless Scaling szükséges a Steamen</string>
     <string name="lsfg_problem_failed">Az LSFG nem tudta előkészíteni a shadereket a Lossless.dll fájlból</string>
     <string name="lsfg_npu_title">NPU használata</string>
@@ -1380,6 +1381,10 @@
     <string name="setup_frost_card_transparency_hint">Mennyi látszik a háttérképből a kártyákon át.</string>
     <string name="setup_low_storage_warning">Figyelmeztetés kevés tárhely esetén</string>
     <string name="setup_low_storage_warning_hint">Rákérdezés a Steam indítása előtt, ha 10 GB-nál kevesebb a szabad hely.</string>
+    <string name="setup_discord_presence">Játékom megjelenítése a Discordon</string>
+    <string name="setup_discord_presence_hint">A Discord-állapotod mutatja, mivel játszol egy munkamenetben. Ehhez a Discord alkalmazásnak telepítve és bejelentkezve kell lennie ezen az eszközön.</string>
+    <string name="discord_presence_steam">Steamen</string>
+    <string name="discord_presence_desktop">Az asztalon</string>
     <string name="ctrl_layout">Elrendezés</string>
     <string name="ctrl_edit">Szerkesztés</string>
     <string name="ctrl_reset">Visszaállítás</string>
@@ -3862,6 +3867,7 @@
     <string name="sync_not_running">A Syncthing nem fut.</string>
     <string name="session_end_steam_sigill">A Steam érvénytelen utasítással leállt (SIGILL). Ez CPU-utasítás-kompatibilitási probléma vagy a kliens összeomlása lehet. Ossza meg a naplókat az eszköz adataival együtt.</string>
     <string name="session_end_steam_try_x64">Kipróbálhatja a Steam-beállítások → Steam-kliens → x86-64 (kísérleti) lehetőséget. További letöltést igényel, és lassabban futhat.</string>
+    <string name="session_end_fex_kernel">Az x86-os programok és az x86-64-es Steam-kliens a FEX-en keresztül futnak, amely nem indítható el, mert az eszköz Linux-kernelje (%1$s) nem teszi elérhetővé a CPU-azonosító regisztereket (hiányzik a cpuid).</string>
     <string name="session_end_vulkan_device">A Linux grafikus illesztőprogram nem talált használható Vulkan-eszközt. Ellenőrizze, hogy a kiválasztott Linux GPU-illesztőprogram támogatja-e ezt a GPU-t.</string>
     <string name="session_end_gpu_unsupported">Ez a munkamenet nem indulhat el, mert ehhez a GPU-hoz nincs kompatibilis Linux Vulkan-illesztőprogram a jelenlegi beállításban. Az Adreno Turnip illesztőprogramok nem tudják engedélyezni a MediaTek/Mali GPU-k támogatását.</string>
     <string name="setup_group_memory">Memória</string>
@@ -3913,6 +3919,7 @@
     <string name="stores_owned_in_library">Saját játékok a könyvtárban</string>
     <string name="library_filter_added">Hozzáadott</string>
     <string name="library_filter">Szűrő</string>
+    <string name="library_random">Véletlenszerű játék</string>
     <string name="library_filter_installed">Csak telepítettek</string>
     <string name="library_filter_all_owned">Összes birtokolt játék</string>
     <string name="library_no_installed_matches">Egyetlen telepített játék sem felel meg ezeknek a szűrőknek.</string>
@@ -4075,6 +4082,13 @@
     <string name="stores_gamejolt_build_open">Megnyitás a Game Jolt-on</string>
     <string name="stores_gamejolt_archive">A(z) %1$s archívumok nem támogatottak</string>
     <string name="stores_gamejolt_extract_failed">A letöltés nem bontható ki (kód: %1$d)</string>
+    <string name="stores_humble_not_owned">Nincs a Humble-könyvtáradban</string>
+    <string name="stores_humble_no_build">Ehhez a játékhoz nincs Windows- vagy Linux-letöltés</string>
+    <string name="stores_humble_no_exe">A letöltésben nem található Windows-játék</string>
+    <string name="stores_humble_no_linux_exe">A letöltésben nem található x86-os Linux-program</string>
+    <string name="stores_humble_no_link">A Humble nem adott letöltési hivatkozást</string>
+    <string name="stores_humble_download_failed">A Humble HTTP %1$d választ adott</string>
+    <string name="stores_humble_checksum">A letöltés nem egyezik a Humble ellenőrzőösszegével. Próbáld újra.</string>
     <string name="stores_gamejolt_download_unreachable">A Game Jolt nem érhető el</string>
     <string name="stores_gamejolt_download_no_link">A Game Jolt nem adott letöltési hivatkozást</string>
     <string name="stores_gamejolt_section_featured">Kiemelt</string>
@@ -4238,4 +4252,12 @@
     <string name="shader_prep_start">Előkészítés</string>
     <string name="shader_prep_preparing">Shaderek előkészítése</string>
     <string name="shader_prep_clear">Shader-gyorsítótár törlése</string>
+    <string name="display_upscale_order">Felskálázás sorrendje</string>
+    <string name="display_upscale_order_before">Képkocka-generálás előtt</string>
+    <string name="display_upscale_order_after">Képkocka-generálás után</string>
+    <string name="display_upscale_order_auto_after">Az Automatikus jelenleg a képkocka-generálás után skáláz fel (előtte, amíg a játék képe HDR).</string>
+    <string name="display_upscale_order_auto_before">Az Automatikus jelenleg a képkocka-generálás előtt skáláz fel.</string>
+    <string name="display_upscale_order_rule_after">Az alapértelmezett szűrővel és képkocka-generálással az Automatikus a képkocka-generálás után skáláz fel, előtte pedig akkor, ha be van kapcsolva egy képernyőeffekt, a játék képe HDR, vagy aktív egy VR-, egymás melletti 3D- vagy virtuális képernyős nézet.</string>
+    <string name="display_upscale_order_rule_before">Az alapértelmezett szűrővel és képkocka-generálással az Automatikus a képkocka-generálás előtt skáláz fel.</string>
+    <string name="display_upscale_order_note">Előtt: a játék minden képkockáját egyszer skálázza fel, a képkocka-generálás előtt. Után: a képkocka-generálást a játék felbontásán futtatja, és minden kimeneti képkockát felskáláz. A beállítás figyelmen kívül marad, ha utófeldolgozó képernyőeffektek aktívak, a játék képe HDR, vagy aktív egy VR-, egymás melletti 3D- vagy virtuális képernyős nézet.</string>
 </resources>

@@ -54,6 +54,7 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG Adaptativo %1$d</string>
+    <string name="frame_gen_adaptive">Adaptativo</string>
     <string name="lsfg_needs_steam">Requer o Lossless Scaling na Steam</string>
     <string name="lsfg_problem_failed">O LSFG não conseguiu preparar os shaders a partir do Lossless.dll</string>
     <string name="lsfg_npu_title">Usar a NPU</string>
@@ -1386,6 +1387,10 @@
     <string name="setup_frost_card_transparency_hint">Quanto do papel de parede aparece através dos cartões.</string>
     <string name="setup_low_storage_warning">Avisar quando o armazenamento estiver baixo</string>
     <string name="setup_low_storage_warning_hint">Perguntar antes de iniciar o Steam quando o espaço livre for inferior a 10 GB.</string>
+    <string name="setup_discord_presence">Mostrar meu jogo no Discord</string>
+    <string name="setup_discord_presence_hint">Seu status no Discord mostra o que você está jogando em uma sessão. Requer o app do Discord instalado e conectado neste dispositivo.</string>
+    <string name="discord_presence_steam">No Steam</string>
+    <string name="discord_presence_desktop">Na área de trabalho</string>
     <string name="ctrl_layout">Layout</string>
     <string name="ctrl_edit">Editar</string>
     <string name="ctrl_reset">Redefinir</string>
@@ -3926,6 +3931,7 @@
     <string name="sync_not_running">O Syncthing não está em execução.</string>
     <string name="session_end_steam_sigill">A Steam parou com uma instrução ilegal (SIGILL). Pode ser um problema de compatibilidade de instruções da CPU ou uma falha do cliente. Compartilhe os logs com os detalhes do seu dispositivo.</string>
     <string name="session_end_steam_try_x64">Você pode tentar Configurações da Steam → Cliente Steam → x86-64 (experimental). Requer um download adicional e pode rodar mais devagar.</string>
+    <string name="session_end_fex_kernel">Os programas x86 e o cliente Steam x86-64 são executados pelo FEX, que não pode iniciar porque o kernel Linux deste dispositivo (%1$s) não expõe os registradores de identificação da CPU (falta cpuid).</string>
     <string name="session_end_vulkan_device">O driver gráfico do Linux não encontrou um dispositivo Vulkan utilizável. Verifique se o driver de GPU Linux selecionado é compatível com esta GPU.</string>
     <string name="session_end_gpu_unsupported">Esta sessão não pode começar porque esta GPU não tem um driver Vulkan para Linux compatível na configuração atual. Os drivers Adreno Turnip não conseguem habilitar suporte a GPUs MediaTek/Mali.</string>
     <string name="setup_group_memory">Memória</string>
@@ -3976,6 +3982,7 @@
     <string name="stores_owned_in_library">Jogos comprados na Biblioteca</string>
     <string name="library_filter_added">Adicionados</string>
     <string name="library_filter">Filtro</string>
+    <string name="library_random">Jogo aleatório</string>
     <string name="library_filter_installed">Só instalados</string>
     <string name="library_filter_all_owned">Todos os jogos que você tem</string>
     <string name="library_no_installed_matches">Nenhum jogo instalado corresponde a estes filtros.</string>
@@ -4139,6 +4146,13 @@
     <string name="stores_gamejolt_build_open">Abrir no Game Jolt</string>
     <string name="stores_gamejolt_archive">Arquivos %1$s não são suportados</string>
     <string name="stores_gamejolt_extract_failed">Não foi possível extrair o download (código %1$d)</string>
+    <string name="stores_humble_not_owned">Não está na sua biblioteca da Humble</string>
+    <string name="stores_humble_no_build">Nenhum download para Windows ou Linux deste jogo</string>
+    <string name="stores_humble_no_exe">Nenhum jogo de Windows encontrado no download</string>
+    <string name="stores_humble_no_linux_exe">Nenhum programa Linux x86 encontrado no download</string>
+    <string name="stores_humble_no_link">A Humble não forneceu um link de download</string>
+    <string name="stores_humble_download_failed">A Humble respondeu HTTP %1$d</string>
+    <string name="stores_humble_checksum">O download não corresponde ao checksum da Humble. Tente novamente.</string>
     <string name="stores_gamejolt_download_unreachable">Não foi possível acessar o Game Jolt</string>
     <string name="stores_gamejolt_download_no_link">O Game Jolt não forneceu um link de download</string>
     <string name="stores_gamejolt_section_featured">Em destaque</string>
@@ -4285,4 +4299,12 @@
     <string name="shader_prep_start">Preparar</string>
     <string name="shader_prep_preparing">Preparando shaders</string>
     <string name="shader_prep_clear">Limpar cache de shaders</string>
+    <string name="display_upscale_order">Ordem do upscale</string>
+    <string name="display_upscale_order_before">Antes de gerar quadros</string>
+    <string name="display_upscale_order_after">Depois de gerar quadros</string>
+    <string name="display_upscale_order_auto_after">No Automático, o upscale ocorre atualmente depois da geração de quadros (antes dela enquanto a imagem do jogo estiver em HDR).</string>
+    <string name="display_upscale_order_auto_before">No Automático, o upscale ocorre atualmente antes da geração de quadros.</string>
+    <string name="display_upscale_order_rule_after">Com o filtro e a geração de quadros das configurações padrão, no Automático o upscale ocorre depois da geração de quadros, e antes dela quando há um efeito de tela ativado, a imagem do jogo está em HDR ou há uma exibição em VR, em 3D lado a lado ou em tela virtual ativa.</string>
+    <string name="display_upscale_order_rule_before">Com o filtro e a geração de quadros das configurações padrão, no Automático o upscale ocorre antes da geração de quadros.</string>
+    <string name="display_upscale_order_note">Antes: faz o upscale de cada quadro do jogo uma vez, antes da geração de quadros. Depois: executa a geração de quadros na resolução do jogo e faz o upscale de cada quadro de saída. Ignorado quando há efeitos de tela de pós-processamento ativos, a imagem do jogo está em HDR ou há uma exibição em VR, em 3D lado a lado ou em tela virtual ativa.</string>
 </resources>
