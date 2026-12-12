@@ -1175,7 +1175,8 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("syncFallback", on).apply()
     }
 
-    fun paceCores(context: Context): Boolean = prefs(context).getBoolean("paceCores", true)
+    fun paceCores(context: Context): Boolean =
+        prefs(context).getBoolean("paceCores", !com.droiddeck.launcher.core.DeviceSupport.mali())
 
     fun setPaceCores(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("paceCores", on).apply()
@@ -1276,7 +1277,8 @@ object SessionPrefs {
     fun renderOnCommit(context: Context): Boolean = prefs(context).getBoolean("renderOnCommit", true)
     fun setMangoapp(context: Context, on: Boolean) { prefs(context).edit().putBoolean("mangoapp", on).apply() }
 
-    fun zinkLazy(context: Context): Boolean = prefs(context).getBoolean("zinkLazy", true)
+    fun zinkLazy(context: Context): Boolean =
+        prefs(context).getBoolean("zinkLazy", !com.droiddeck.launcher.core.DeviceSupport.mali())
 
     @JvmStatic
     fun vkBridge(context: Context): Boolean = prefs(context).getBoolean("vkBridge", com.droiddeck.launcher.core.DeviceSupport.mali())
@@ -1957,7 +1959,8 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("producerAcquireFences", on).apply()
     }
 
-    fun zeroCopy(context: Context, mode: String): Boolean = prefs(context).getBoolean("zeroCopy.${prefMode(mode)}", true)
+    fun zeroCopy(context: Context, mode: String): Boolean =
+        prefs(context).getBoolean("zeroCopy.${prefMode(mode)}", !com.droiddeck.launcher.core.DeviceSupport.mali())
 
     fun setZeroCopy(context: Context, mode: String, on: Boolean) {
         prefs(context).edit().putBoolean("zeroCopy.${prefMode(mode)}", on).apply()
