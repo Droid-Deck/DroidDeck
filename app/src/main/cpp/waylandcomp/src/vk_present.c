@@ -372,7 +372,7 @@ static void reset_sync(void) {
 }
 
 static void destroy_present_semaphores(void) {
-    if (g_dev && g_vk.DestroySemaphore) {
+    if (g_dev && g_vk.DestroySemaphore && g_rnds) {
         for (uint32_t i = 0; i < g_rnd_count; i++)
             if (g_rnds[i]) g_vk.DestroySemaphore(g_dev, g_rnds[i], NULL);
     }
@@ -1167,9 +1167,9 @@ static void release_lost_device(void) {
 
     for (int i = 0; i < MAX_PRESENTS; i++) {
         if (g_acqs[i]) g_vk.DestroySemaphore(g_dev, g_acqs[i], NULL);
-        if (g_rnds[i]) g_vk.DestroySemaphore(g_dev, g_rnds[i], NULL);
-        g_acqs[i] = g_rnds[i] = VK_NULL_HANDLE;
+        g_acqs[i] = VK_NULL_HANDLE;
     }
+    destroy_present_semaphores();
     if (g_wait_sem) g_vk.DestroySemaphore(g_dev, g_wait_sem, NULL);
     g_wait_sem = VK_NULL_HANDLE;
     for (int i = 0; i < FLIGHTS; i++) {
@@ -1906,6 +1906,11 @@ struct vkp_image *vkp_image_import_dmabuf(int fd, uint32_t drm_format, uint64_t 
                                           uint32_t stride, uint32_t offset, int as_blit_dst) {
     if (modifier == MOD_INVALID || w <= 0 || h <= 0) return NULL;
     if (dev_init() != 0) return NULL;
+    if (as_blit_dst && !vkp_dmabuf_layout_describable(g_drm_modifiers, modifier)) {
+        LOGE("layer: the driver has no VK_EXT_image_drm_format_modifier to lay out the %s %dx%d dma-buf",
+             vkp_modifier_name(modifier), w, h);
+        return NULL;
+    }
 
     const VkFormat format = drm_to_vk(drm_format);
     const int padded_target = as_blit_dst &&
@@ -2405,8 +2410,12 @@ static int draw_to_scene_blit(const struct vkp_draw *d, int scene_w, int scene_h
     return map_draw(d, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, (float)scene_w, (float)scene_h, blit);
 }
 
-/* The NPU's work grows with the picture: a light filter runs on each image shown, a heavy one once, on the game's. */
+/* The NPU's work grows with the picture: in Auto mode a light filter runs on each image shown, a heavy one once
+ * on the game's. The user can explicitly place the spatial upscaler before or after frame generation. */
 static int upscale_after_generation(void) {
+    const int order = vkp_effects_framegen_order();
+    if (order == VKP_FX_FG_ORDER_BEFORE) return 0;
+    if (order == VKP_FX_FG_ORDER_AFTER) return 1;
     return !vkp_framegen_lsfg_npu() || vkp_effects_light_upscaler();
 }
 
@@ -3123,7 +3132,10 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
         if (post_upscale)
             screen = vkp_effects_run_generated(cmd, screen, rw, rh, upscale_w, upscale_h,
                                                0, &screen_w, &screen_h);
-        if (!screen) { if (history_staged) zfg_discard_history_update(); return -1; }
+        if (!screen) {
+            if (history_staged) { vkp_framegen_timing_aborted(); zfg_discard_history_update(); }
+            return -1;
+        }
         record_screen_blit(cmd, screen, screen_w, screen_h, scene_w, scene_h, img, blit_filter, cb);
     }
     g_vk.EndCommandBuffer(cmd);
@@ -3159,7 +3171,11 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
             if (post_upscale)
                 screen = vkp_effects_run_generated(ck, screen, rw, rh, upscale_w, upscale_h,
                                                    k, &screen_w, &screen_h);
-            if (!screen) { if (history_staged) zfg_discard_history_update(); return -1; }
+            if (!screen) {
+                if (history_staged || timing_submitted) vkp_framegen_timing_aborted();
+                if (history_staged) zfg_discard_history_update();
+                return -1;
+            }
             record_screen_blit(ck, screen, screen_w, screen_h, scene_w, scene_h, img, blit_filter, cb);
             g_vk.EndCommandBuffer(ck);
         }
@@ -3843,7 +3859,10 @@ int vkp_pass_t2_size(int scene_w, int scene_h, const struct vkp_draw *draws, int
     int ow = input_w, oh = input_h;
     if (fx) {
         if (!vkp_effects_sharpening()) { ow = scene_w; oh = scene_h; }
-        else { ow = mapped_w > 0 ? mapped_w : input_w; oh = mapped_h > 0 ? mapped_h : input_h; }
+        /* An upscaling filter alone runs no chain on a picture it would not enlarge: that picture stays at its input size. */
+        else if (vkp_effects_postprocessing() || mapped_w > input_w || mapped_h > input_h) {
+            ow = mapped_w > 0 ? mapped_w : input_w; oh = mapped_h > 0 ? mapped_h : input_h;
+        }
         if (ow > 4096) ow = 4096;
         if (oh > 4096) oh = 4096;
     }
@@ -4275,6 +4294,7 @@ static int pass_finish(const VkImage *srcs, VkImageLayout src_layout, struct vkp
     for (int i = 0; i < n; i++) {
         if (dsts[i] && dsts[i]->blit_dst) continue;
         if (wait_fd >= 0) close(wait_fd);
+        vkp_framegen_timing_aborted();
         return pass_fail(cmd, from_queue);
     }
     const int gpu_wait = take_wait_fd(wait_fd);

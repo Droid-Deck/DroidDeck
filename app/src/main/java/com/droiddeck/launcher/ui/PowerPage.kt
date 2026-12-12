@@ -12,7 +12,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,7 +48,10 @@ import java.util.Locale
 internal fun DrawerPowerPage(host: MenuHost, a: DrawerActions, track: (String) -> Modifier) {
     val context = LocalContext.current
     val ui = PowerManager.ui
-    LaunchedEffect(Unit) { PowerManager.refresh(context) }
+    DisposableEffect(Unit) {
+        PowerManager.setPageVisible(context, true)
+        onDispose { PowerManager.setPageVisible(context, false) }
+    }
     val hw = ui.hardware
     val config = ui.config
     val writable = hw?.supported == true && ui.access != PowerAccess.NONE
