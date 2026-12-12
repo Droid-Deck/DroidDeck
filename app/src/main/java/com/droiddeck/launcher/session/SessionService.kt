@@ -842,7 +842,7 @@ class SessionService : Service() {
         // an Adreno, or Setup's switch), and graphics-report.txt for every session.
         if (GraphicsReport.detailed(this)) guest.add("DD_GAME_LOGS=1")
         SessionEvents.step("graphics-report") { GraphicsReport.begin(this, sessionDir, guest) }
-        val npu = NpuGuestBridge.forSession(this, guest)?.takeIf { bridge ->
+        val npu = NpuGuestBridge.forSession(this, guest, SessionPrefs.npuUpscaling(this))?.takeIf { bridge ->
             synchronized(stopLock) {
                 stillStarting().also { if (it) npuBridge = bridge }
             }

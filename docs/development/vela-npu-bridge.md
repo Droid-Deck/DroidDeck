@@ -27,32 +27,47 @@ unrooted, SELinux-enforcing devices.
 DroidDeck keeps `minSdk 26`. Default builds omit Vela and compile a no-op stub
 so neither Vela sources nor Qualcomm QAIRT libraries are required.
 
-This bridge is not an end-user upscaling option by itself. The current asset
-layout targets Hexagon HTP v81 on Android 12 or newer. The standard APK does
-not enable the bridge or install the required assets.
+NPU Upscaling is off by default, including in Vela-enabled builds. On Android 12 or
+newer, it selects HTP v79 assets for Snapdragon 8 Elite (SM8750), or v81 for
+8 Elite Gen 5 (SM8850). Unknown SoCs and incomplete or mismatched assets do not
+start the service. The standard APK does not enable the bridge or install the
+required assets.
 
 1. Point `DROIDDECK_VELA_NPU_DIR` (Gradle property, environment variable, or
    `droiddeck.velaNpuDir` in ignored `local.properties`) at Vela's `npu/src`
-   directory containing `fsr4npud.cpp` and `fsr4npud_lib.h` from
-   https://github.com/zrprod9-cmyk/vela/pull/16.
+   directory at the pinned [DroidDeck Vela source revision](https://github.com/Droid-Deck/vela/tree/84ba6be3efbc7c4eaf1ca6b90d749815ae319811/npu/src).
+   It is based on Vela 0.25.0, which incorporates the Android library patch.
 2. Set `droiddeck.qairtJniLibs` in `local.properties` to a local `jniLibs`
    root containing matching Bionic `arm64-v8a/` QAIRT libraries
-   (`libQnnHtp.so`, `libQnnSystem.so`, `libQnnHtpV81Stub.so`,
+   (`libQnnHtp.so`, `libQnnSystem.so`, `libQnnHtpV79Stub.so` or `libQnnHtpV81Stub.so`,
    `libQnnHtpPrepare.so`, plus their release dependencies).
 3. Stage runtime assets under the app's private `files/npu/vela/` directory
    (`files/npu/vela37/` is also accepted as a fallback):
 
    | Relative path | Contents |
    | --- | --- |
-   | `adsp/` | Matching `libQnnHtpV81Skel.so` |
-   | `graphs/v81/` | Vela `.bin` graph contexts and aliases |
+   | `adsp/` | Matching `libQnnHtpV79Skel.so` or `libQnnHtpV81Skel.so` |
+   | `graphs/v79/` or `graphs/v81/` | Matching Vela `.bin` graph contexts and aliases |
    | `layers/` | `VkLayer_VELA_npu.json` + `libVkLayer_VELA_npu.so` (or `npusr` pair) |
 
+The Linux Vela installer is not an Android installer. Use Android Bionic
+QAIRT libraries, not the libraries built for the Linux guest. The bridge
+expects already compiled chip-specific graphs. Upstream [Package 38](https://github.com/zrprod9-cmyk/vela/releases/tag/v0.24.0) contains graph contexts for both v79 and v81; only stage the files for the selected chip.
+This bridge does not install Package 39 or turn its universal weights into
+Android graph contexts.
+
 Only `layers/` is exposed to the guest via `VK_ADD_IMPLICIT_LAYER_PATH`.
-Session environment knobs: `VELA_NPU=0` disables FSR 4 NPU, `VELA_NPUSR=1`
-selects CuNNy (default `VELA_NPUSR_MODEL=cunny_hq`), and `DD_NPU_POWER_MODE`
-selects `auto` (default), `eco`, or `perf`. Do not commit QAIRT libraries or
-graph binaries to this repository.
+On a compatible device with the CuNNy assets installed, **Session menu →
+Frame Generation → NPU Upscaling** enables CuNNy for the next session. The
+switch is independent of frame generation and applies to all sessions. The
+layer only upscales compatible Vulkan surfaces; if it or the service cannot
+run, the game continues without NPU upscaling.
+
+For development, explicit session settings `VELA_NPU=1` (FSR 4) or
+`VELA_NPUSR=1` (Universal NPU) override the UI choice. The default is
+CuNNy HQ when its graphs are available, or CuNNy otherwise.
+`VELA_NPUSR_MODEL` can select a different model. `DD_NPU_POWER_MODE` selects `auto` (default), `eco`, or `perf`.
+Do not commit QAIRT libraries or graph binaries to this repository.
 
 ## Device verification
 

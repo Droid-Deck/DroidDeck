@@ -26,9 +26,11 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.layout.offset
 import androidx.compose.material.icons.Icons
@@ -118,6 +120,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.droiddeck.launcher.HomeApp
+import com.droiddeck.launcher.npu.NpuGuestBridge
+import com.droiddeck.launcher.npu.NpuUpscalingAvailability
 import com.droiddeck.launcher.input.AirTrigger
 import com.droiddeck.launcher.input.AirTriggerAction
 import com.droiddeck.launcher.input.AirTriggerLed
@@ -147,6 +151,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -1021,6 +1026,30 @@ private fun DrawerFrameGenSettings(host: MenuHost, a: DrawerActions, track: (Str
 @Composable
 private fun DrawerFrameGenPage(host: MenuHost, a: DrawerActions, track: (String) -> Modifier) {
     DrawerFrameGenSettings(host, a, track)
+    DrawerNpuUpscaling(host, track)
+}
+
+@Composable
+private fun DrawerNpuUpscaling(host: MenuHost, track: (String) -> Modifier) {
+    val context = LocalContext.current
+    var enabled by remember(context) { mutableStateOf(SessionPrefs.npuUpscaling(context)) }
+    val availability by produceState<NpuUpscalingAvailability?>(null, context) {
+        value = withContext(Dispatchers.IO) { NpuGuestBridge.availability(context) }
+    }
+    val hint = when (availability) {
+        null, NpuUpscalingAvailability.UNSUPPORTED -> return
+        NpuUpscalingAvailability.BUILD_DISABLED -> R.string.vela_upscaling_build_disabled
+        NpuUpscalingAvailability.MISSING_FILES -> R.string.vela_upscaling_missing_files
+        NpuUpscalingAvailability.READY -> R.string.vela_upscaling_next_session
+    }
+    ToggleRow(
+        host, "npu-upscaling", stringResource(R.string.vela_upscaling_title), stringResource(hint),
+        checked = enabled, enabled = enabled || availability == NpuUpscalingAvailability.READY,
+        chipModifier = track("npu-upscaling"),
+    ) {
+        SessionPrefs.setNpuUpscaling(context, it)
+        enabled = it
+    }
 }
 
 
