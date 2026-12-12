@@ -40,6 +40,7 @@ struct shim_rec {
   struct shim_rec *cb_next;          // a command buffer's recorded commands
   struct shim_steer *made;           // handles a creating call returned
   size_t nmade;
+  size_t children;
   void *out;                         // where a replay writes the handles it gets
   uint64_t import_ino;               // memory imported from a dma-buf: that buffer's inode
   struct shim_steer *steer;          // a call that made objects it did not return (the physical devices of

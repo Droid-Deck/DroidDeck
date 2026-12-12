@@ -19,7 +19,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AcUnit
+import androidx.compose.material.icons.outlined.Save
+import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -171,7 +172,7 @@ private fun FrozenRow(
                             .background(Brush.linearGradient(listOf(IceDeep.copy(alpha = 0.5f), Color(0xFF10202C)))),
                     ) {
                         if (entry.picture != null) FrozenPicture(entry.picture, Modifier.matchParentSize(), shatter = shatter.value)
-                        else Icon(Icons.Outlined.AcUnit, contentDescription = null, tint = Ice, modifier = Modifier.size(28.dp).align(Alignment.Center))
+                        else Icon(Icons.Outlined.Save, contentDescription = null, tint = Ice, modifier = Modifier.size(28.dp).align(Alignment.Center))
                     }
                 }
             }
@@ -191,7 +192,7 @@ private fun FrozenRow(
             }
             val buttons: @Composable () -> Unit = {
                 PrimaryButton(stringResource(R.string.frozen_thaw), enabled = thawEnabled, main = true, compact = true,
-                    icon = Icons.Outlined.AcUnit, modifier = Modifier.testTag("thaw-${entry.id}"), onClick = onThaw)
+                    icon = Icons.Outlined.Restore, modifier = Modifier.testTag("thaw-${entry.id}"), onClick = onThaw)
                 SecondaryButton(
                     if (armed) stringResource(R.string.frozen_discard) + " " + android.text.format.Formatter.formatShortFileSize(context, entry.bytes)
                     else stringResource(R.string.frozen_discard),

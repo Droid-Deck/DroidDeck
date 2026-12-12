@@ -70,7 +70,9 @@ internal val sampleActions: FrontEndActions = FrontEndActions(
 /** The in-game menu's actions with settled sample values; its switches do nothing. */
 internal fun sampleDrawerActions(
     steam: Boolean = true, desktop: Boolean = false, secondScreen: SecondScreenMode? = null, inputGame: Pair<String, String>? = null,
+    snapshotsOn: Boolean = false,
 ): DrawerActions = DrawerActions(
+    snapshotsOn = snapshotsOn,
     steam = steam, desktop = desktop, title = if (!steam && !desktop) "Hades" else null,
     isHomeApp = false, androidApps = emptyList(),
     hudOn = true, onHud = {},

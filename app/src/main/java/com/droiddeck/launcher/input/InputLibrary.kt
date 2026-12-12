@@ -431,6 +431,7 @@ fun newInputId(): String = UUID.randomUUID().toString()
 
 internal fun InputAction.validFor(element: InputSurfaceElement): Boolean = when {
     this !is InputAction.Native -> validFor(element.control)
+    element.id.startsWith("legacy:") && element.kind == InputElementKind.BUTTON && target in setOf(InputControl.L3, InputControl.R3) -> true
     element.id.startsWith("legacy:") -> validFor(element.control)
     element.kind == InputElementKind.DPAD -> target == null
     target == null -> false
