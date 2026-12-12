@@ -650,6 +650,69 @@ pub fn shared_depot_in_use(manifests: &[KVNode], depot_id: u32) -> bool {
     })
 }
 
+fn fold_case(name: &str) -> String {
+    name.trim()
+        .chars()
+        .flat_map(char::to_lowercase)
+        .flat_map(char::to_uppercase)
+        .collect()
+}
+
+/// Is `install_dir` used (or possibly used, due to a missing/invalid `installdir`) by any of
+/// these manifests?
+pub fn install_dir_in_use(manifests: &[KVNode], install_dir: &str) -> bool {
+    let want = fold_case(install_dir);
+    manifests.iter().any(|acf| match kv::get_str(acf, "installdir") {
+        Some(dir) if is_plain_name(&dir) && is_plain_name(dir.trim()) => {
+            fold_case(&dir) == want
+        }
+        _ => true,
+    })
+}
+
+fn matching_common_dirs(
+    game_library: &LibraryRoot,
+    install_dir: &str,
+) -> Result<Vec<PathBuf>, String> {
+    let exact = game_library.common_dir(install_dir);
+    let want = fold_case(install_dir);
+    let common = game_library.steamapps().join("common");
+    let entries = match fs::read_dir(&common) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(if exact.exists() { vec![exact] } else { Vec::new() });
+        }
+        Err(err) => return Err(format!("read '{}': {err}", common.display())),
+    };
+    let mut dirs = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|err| format!("read '{}': {err}", common.display()))?;
+        let file_name = entry.file_name();
+        let Some(name) = file_name.to_str() else {
+            continue;
+        };
+        if fold_case(name) != want {
+            continue;
+        }
+        let is_exact = name == install_dir;
+        let is_dir = is_exact
+            || entry
+                .file_type()
+                .map_err(|err| format!("stat '{}': {err}", entry.path().display()))?
+                .is_dir();
+        if is_dir {
+            dirs.push(entry.path());
+        }
+    }
+    if dirs.is_empty() && exact.exists() {
+        dirs.push(exact);
+    }
+    Ok(dirs)
+}
+
+/// Serializes uninstalls so concurrent removals of apps sharing an `installdir` cannot both keep it.
+static UNINSTALL_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UninstallReport {
     pub removed_shared: Vec<u32>,
@@ -670,16 +733,29 @@ pub fn uninstall(
     libraries: &[LibraryRoot],
     shared_files: &dyn Fn(u32, u32, u64) -> Option<Vec<String>>,
 ) -> Result<UninstallReport, String> {
+    let _uninstall_guard = UNINSTALL_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let acf_path = game_library.acf_path(app_id);
     let acf = kv::parse_file(&acf_path).ok_or_else(|| "not_installed".to_string())?;
     let install_dir = kv::get_str(&acf, "installdir").unwrap_or_default();
-    if !is_plain_name(&install_dir) {
+    if !is_plain_name(&install_dir) || !is_plain_name(install_dir.trim()) {
         return Err("bad installdir in app manifest".to_string());
     }
-    let game_dir = game_library.common_dir(&install_dir);
-    if game_dir.exists() {
-        fs::remove_dir_all(&game_dir)
-            .map_err(|err| format!("remove '{}': {err}", game_dir.display()))?;
+    let (same_lib_others, same_lib_complete) = all_app_manifests(
+        std::slice::from_ref(game_library),
+        std::slice::from_ref(&acf_path),
+    );
+    // Keep the shared folder when another app in the same library uses it or a manifest could not be read.
+    let keep_game_dir =
+        !same_lib_complete || install_dir_in_use(&same_lib_others, &install_dir);
+    if !keep_game_dir {
+        for game_dir in matching_common_dirs(game_library, &install_dir)? {
+            if game_dir.exists() {
+                fs::remove_dir_all(&game_dir)
+                    .map_err(|err| format!("remove '{}': {err}", game_dir.display()))?;
+            }
+        }
     }
     if let Some(depots) = acf.child("InstalledDepots") {
         for depot in &depots.children {
@@ -1249,5 +1325,169 @@ mod tests {
         fs::write(library.acf_path(42), "\"AppState\"\n{\n\t\"StateFlags\"\t\t\"6\"\n}\n").unwrap();
         assert_eq!(adopt_staged(&library, 42, "Game"), 0);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shared_installdir_in_same_library_is_kept_on_uninstall() {
+        let fx = Fixture::new("shared_installdir");
+        let hl = BRAWLHALLA_ACF
+            .replace("291550", "70")
+            .replace("\"Brawlhalla\"", "\"Half-Life\"")
+            .replace("\t\"SharedDepots\"\n\t{\n\t\t\"228988\"\t\t\"228980\"\n\t}\n", "");
+        let cs = BRAWLHALLA_ACF
+            .replace("291550", "10")
+            .replace("\"name\"\t\t\"Brawlhalla\"", "\"name\"\t\t\"Counter-Strike\"")
+            .replace("\"installdir\"\t\t\"Brawlhalla\"", "\"installdir\"\t\t\"half-life\"")
+            .replace("\t\"SharedDepots\"\n\t{\n\t\t\"228988\"\t\t\"228980\"\n\t}\n", "");
+        fs::write(fx.sd.acf_path(70), hl).unwrap();
+        fs::write(fx.sd.acf_path(10), cs).unwrap();
+        update_libraryfolders(&fx.steam_root, &fx.sd.guest, 70, true).unwrap();
+        update_libraryfolders(&fx.steam_root, &fx.sd.guest, 10, true).unwrap();
+        let game_dir = fx.sd.common_dir("Half-Life");
+        fs::create_dir_all(&game_dir).unwrap();
+        fs::write(game_dir.join("hl.exe"), b"x").unwrap();
+
+        uninstall(70, &fx.steam_root, &fx.sd, &fx.libraries(), &|_, _, _| None).unwrap();
+        assert!(!fx.sd.acf_path(70).exists());
+        assert!(fx.sd.acf_path(10).exists());
+        assert!(game_dir.join("hl.exe").exists());
+
+        uninstall(10, &fx.steam_root, &fx.sd, &fx.libraries(), &|_, _, _| None).unwrap();
+        assert!(!fx.sd.acf_path(10).exists());
+        assert!(!game_dir.exists());
+        let _ = fs::remove_dir_all(&fx.base);
+    }
+
+    #[test]
+    fn missing_or_padded_sibling_installdir_retains_folder() {
+        let fx = Fixture::new("missing_or_padded_installdir");
+        register_brawlhalla(&fx);
+        let game_dir = fx.sd.common_dir("Brawlhalla");
+        fs::create_dir_all(&game_dir).unwrap();
+        fs::write(game_dir.join("Brawlhalla.exe"), b"x").unwrap();
+        fs::write(
+            fx.sd.acf_path(999998),
+            "\"AppState\"\n{\n\t\"appid\"\t\t\"999998\"\n}\n",
+        )
+        .unwrap();
+
+        uninstall(291550, &fx.steam_root, &fx.sd, &fx.libraries(), &|_, _, _| None).unwrap();
+        assert!(!fx.sd.acf_path(291550).exists());
+        assert!(game_dir.join("Brawlhalla.exe").exists());
+        fs::remove_file(fx.sd.acf_path(999998)).unwrap();
+
+        let padded_a = BRAWLHALLA_ACF
+            .replace("291550", "81")
+            .replace("\"installdir\"\t\t\"Brawlhalla\"", "\"installdir\"\t\t\" Shared\"")
+            .replace("\t\"SharedDepots\"\n\t{\n\t\t\"228988\"\t\t\"228980\"\n\t}\n", "");
+        let padded_b = BRAWLHALLA_ACF
+            .replace("291550", "82")
+            .replace("\"installdir\"\t\t\"Brawlhalla\"", "\"installdir\"\t\t\" Shared\"")
+            .replace("\t\"SharedDepots\"\n\t{\n\t\t\"228988\"\t\t\"228980\"\n\t}\n", "");
+        fs::write(fx.sd.acf_path(81), padded_a).unwrap();
+        fs::write(fx.sd.acf_path(82), padded_b).unwrap();
+        let padded_dir = fx.sd.common_dir(" Shared");
+        fs::create_dir_all(&padded_dir).unwrap();
+        fs::write(padded_dir.join("game.bin"), b"x").unwrap();
+
+        let padded_node = kv::parse_file(&fx.sd.acf_path(82)).unwrap();
+        assert!(install_dir_in_use(std::slice::from_ref(&padded_node), " Shared "));
+
+        uninstall(81, &fx.steam_root, &fx.sd, &fx.libraries(), &|_, _, _| None).unwrap();
+        assert!(padded_dir.join("game.bin").exists());
+        uninstall(82, &fx.steam_root, &fx.sd, &fx.libraries(), &|_, _, _| None).unwrap();
+        assert!(!padded_dir.exists());
+        let _ = fs::remove_dir_all(&fx.base);
+    }
+
+    #[test]
+    fn unreadable_manifest_in_same_library_keeps_game_dir() {
+        let fx = Fixture::new("unreadable_manifest");
+        register_brawlhalla(&fx);
+        let game_dir = fx.sd.common_dir("Brawlhalla");
+        fs::create_dir_all(&game_dir).unwrap();
+        fs::write(game_dir.join("Brawlhalla.exe"), b"x").unwrap();
+        fs::write(fx.sd.acf_path(999999), "").unwrap();
+
+        uninstall(291550, &fx.steam_root, &fx.sd, &fx.libraries(), &|_, _, _| None).unwrap();
+        assert!(!fx.sd.acf_path(291550).exists());
+        assert!(game_dir.join("Brawlhalla.exe").exists());
+        let _ = fs::remove_dir_all(&fx.base);
+    }
+
+    #[test]
+    fn same_installdir_in_different_library_still_removes_uninstalled_copy() {
+        let fx = Fixture::new("other_library_same_dir");
+        register_brawlhalla(&fx);
+        let sd_dir = fx.sd.common_dir("Brawlhalla");
+        let internal_dir = fx.internal.common_dir("Brawlhalla");
+        fs::create_dir_all(&sd_dir).unwrap();
+        fs::create_dir_all(&internal_dir).unwrap();
+        fs::write(sd_dir.join("Brawlhalla.exe"), b"sd").unwrap();
+        fs::write(internal_dir.join("Brawlhalla.exe"), b"internal").unwrap();
+        fs::write(
+            fx.internal.acf_path(993090),
+            BRAWLHALLA_ACF.replace("291550", "993090"),
+        )
+        .unwrap();
+
+        uninstall(291550, &fx.steam_root, &fx.sd, &fx.libraries(), &|_, _, _| None).unwrap();
+        assert!(!sd_dir.exists());
+        assert!(internal_dir.join("Brawlhalla.exe").exists());
+        let _ = fs::remove_dir_all(&fx.base);
+    }
+
+    #[test]
+    fn unicode_case_shared_installdir_and_regular_file_alias_are_preserved() {
+        let fx = Fixture::new("unicode_and_file_alias");
+        let a = BRAWLHALLA_ACF
+            .replace("291550", "91")
+            .replace("\"installdir\"\t\t\"Brawlhalla\"", "\"installdir\"\t\t\"ÄGame\"")
+            .replace("\t\"SharedDepots\"\n\t{\n\t\t\"228988\"\t\t\"228980\"\n\t}\n", "");
+        let b = BRAWLHALLA_ACF
+            .replace("291550", "92")
+            .replace("\"installdir\"\t\t\"Brawlhalla\"", "\"installdir\"\t\t\"ägame\"")
+            .replace("\t\"SharedDepots\"\n\t{\n\t\t\"228988\"\t\t\"228980\"\n\t}\n", "");
+        fs::write(fx.sd.acf_path(91), a).unwrap();
+        fs::write(fx.sd.acf_path(92), b).unwrap();
+        let game_dir = fx.sd.common_dir("ÄGame");
+        fs::create_dir_all(&game_dir).unwrap();
+        fs::write(game_dir.join("game.bin"), b"x").unwrap();
+        let alias_file = fx.sd.steamapps().join("common").join(" ägame");
+        fs::write(&alias_file, b"keep").unwrap();
+
+        uninstall(91, &fx.steam_root, &fx.sd, &fx.libraries(), &|_, _, _| None).unwrap();
+        assert!(!fx.sd.acf_path(91).exists());
+        assert!(game_dir.join("game.bin").exists());
+        assert!(alias_file.is_file());
+
+        uninstall(92, &fx.steam_root, &fx.sd, &fx.libraries(), &|_, _, _| None).unwrap();
+        assert!(!fx.sd.acf_path(92).exists());
+        assert!(!game_dir.exists());
+        assert!(alias_file.is_file());
+
+        // Greek final/medial sigma pair ("ΟΣ" vs "οσ") must fold identically.
+        let sigma_a = BRAWLHALLA_ACF
+            .replace("291550", "93")
+            .replace("\"installdir\"\t\t\"Brawlhalla\"", "\"installdir\"\t\t\"ΟΣ\"")
+            .replace("\t\"SharedDepots\"\n\t{\n\t\t\"228988\"\t\t\"228980\"\n\t}\n", "");
+        let sigma_b = BRAWLHALLA_ACF
+            .replace("291550", "94")
+            .replace("\"installdir\"\t\t\"Brawlhalla\"", "\"installdir\"\t\t\"οσ\"")
+            .replace("\t\"SharedDepots\"\n\t{\n\t\t\"228988\"\t\t\"228980\"\n\t}\n", "");
+        fs::write(fx.sd.acf_path(93), sigma_a).unwrap();
+        fs::write(fx.sd.acf_path(94), sigma_b).unwrap();
+        let sigma_dir = fx.sd.common_dir("ΟΣ");
+        fs::create_dir_all(&sigma_dir).unwrap();
+        fs::write(sigma_dir.join("game.bin"), b"s").unwrap();
+
+        uninstall(93, &fx.steam_root, &fx.sd, &fx.libraries(), &|_, _, _| None).unwrap();
+        assert!(!fx.sd.acf_path(93).exists());
+        assert!(sigma_dir.join("game.bin").exists());
+
+        uninstall(94, &fx.steam_root, &fx.sd, &fx.libraries(), &|_, _, _| None).unwrap();
+        assert!(!fx.sd.acf_path(94).exists());
+        assert!(!sigma_dir.exists());
+        let _ = fs::remove_dir_all(&fx.base);
     }
 }

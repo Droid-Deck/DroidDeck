@@ -461,9 +461,9 @@ object PortsState {
             val manifest = File(game.library.host, "steamapps/appmanifest_$appId.acf")
             return Origin(com.droiddeck.launcher.stores.steam.SteamStore.key(appId), game.name, emptySet(), steam = true, exact = exact) { c ->
                 com.droiddeck.launcher.stores.steam.SteamStore.uninstall(c, appId, manifest, fallback = {
-                    com.droiddeck.launcher.stores.StoreInstalls.deleteTree(folder)
-                    manifest.delete()
-                    !folder.exists() && !manifest.exists()
+                    com.droiddeck.launcher.frontend.GameRemoval.delete(
+                        com.droiddeck.launcher.frontend.GameRemoval.SteamFiles(folder, manifest, null)
+                    )
                 }) { StoresState.notifyLibraryChanged(c); refresh(c, offline = true) }
             }
         }
