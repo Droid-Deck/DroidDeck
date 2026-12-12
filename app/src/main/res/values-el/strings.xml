@@ -1381,6 +1381,10 @@
     <string name="setup_frost_card_transparency_hint">Πόση από την ταπετσαρία φαίνεται μέσα από τις κάρτες.</string>
     <string name="setup_low_storage_warning">Προειδοποίηση για χαμηλό χώρο αποθήκευσης</string>
     <string name="setup_low_storage_warning_hint">Ερώτηση πριν από την εκκίνηση του Steam όταν ο ελεύθερος χώρος είναι κάτω από 10 GB.</string>
+    <string name="setup_discord_presence">Εμφάνιση του παιχνιδιού μου στο Discord</string>
+    <string name="setup_discord_presence_hint">Η κατάστασή σας στο Discord δείχνει τι παίζετε σε μια συνεδρία. Απαιτεί την εφαρμογή Discord εγκατεστημένη και συνδεδεμένη σε αυτήν τη συσκευή.</string>
+    <string name="discord_presence_steam">Στο Steam</string>
+    <string name="discord_presence_desktop">Στην επιφάνεια εργασίας</string>
     <string name="ctrl_layout">Διάταξη</string>
     <string name="ctrl_edit">Επεξεργασία</string>
     <string name="ctrl_reset">Επαναφορά</string>

@@ -1381,6 +1381,10 @@
     <string name="setup_frost_card_transparency_hint">Mennyi látszik a háttérképből a kártyákon át.</string>
     <string name="setup_low_storage_warning">Figyelmeztetés kevés tárhely esetén</string>
     <string name="setup_low_storage_warning_hint">Rákérdezés a Steam indítása előtt, ha 10 GB-nál kevesebb a szabad hely.</string>
+    <string name="setup_discord_presence">Játékom megjelenítése a Discordon</string>
+    <string name="setup_discord_presence_hint">A Discord-állapotod mutatja, mivel játszol egy munkamenetben. Ehhez a Discord alkalmazásnak telepítve és bejelentkezve kell lennie ezen az eszközön.</string>
+    <string name="discord_presence_steam">Steamen</string>
+    <string name="discord_presence_desktop">Az asztalon</string>
     <string name="ctrl_layout">Elrendezés</string>
     <string name="ctrl_edit">Szerkesztés</string>
     <string name="ctrl_reset">Visszaállítás</string>

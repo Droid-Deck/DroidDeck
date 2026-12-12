@@ -1381,6 +1381,10 @@
     <string name="setup_frost_card_transparency_hint">Hoeveel van de achtergrond door de kaarten schijnt.</string>
     <string name="setup_low_storage_warning">Waarschuwen bij weinig opslagruimte</string>
     <string name="setup_low_storage_warning_hint">Vragen voordat Steam start als er minder dan 10 GB vrij is.</string>
+    <string name="setup_discord_presence">Mijn game tonen op Discord</string>
+    <string name="setup_discord_presence_hint">Je Discord-status toont wat je in een sessie speelt. Vereist dat de Discord-app op dit apparaat is geïnstalleerd en aangemeld.</string>
+    <string name="discord_presence_steam">In Steam</string>
+    <string name="discord_presence_desktop">Op het bureaublad</string>
     <string name="ctrl_layout">Indeling</string>
     <string name="ctrl_edit">Bewerken</string>
     <string name="ctrl_reset">Resetten</string>
