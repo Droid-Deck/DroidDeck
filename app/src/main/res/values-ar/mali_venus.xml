@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="drivers_mali_venus_auto">لم يعرض جسر Mali أي صورة على هذا الهاتف؛ تم التبديل إلى Mali (Venus).</string>
+</resources>
