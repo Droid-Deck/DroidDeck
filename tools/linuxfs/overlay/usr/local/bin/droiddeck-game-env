@@ -2,6 +2,7 @@
 import fcntl
 import hashlib
 import json
+import mmap
 import os
 import platform
 import re
@@ -98,28 +99,50 @@ INNO_LOADER_IDS = (b"rDlPtS", b"nS5W7dT\x83\xaa\x1b\x0fj")
 INNO_RESOURCE_LIMIT = 4 << 20
 
 
+def pe_sections(head):
+    pe = int.from_bytes(head[0x3C:0x40], "little")
+    if head[:2] != b"MZ" or head[pe:pe + 4] != b"PE\0\0":
+        return None, []
+    count = int.from_bytes(head[pe + 6:pe + 8], "little")
+    table = pe + 24 + int.from_bytes(head[pe + 20:pe + 22], "little")
+    if len(head) < pe + 24 or len(head) < table + 40 * count:
+        return None, []
+    sections = [(head[entry:entry + 8].rstrip(b"\0"), int.from_bytes(head[entry + 20:entry + 24], "little"),
+                 int.from_bytes(head[entry + 16:entry + 20], "little")) for entry in range(table, table + 40 * count, 40)]
+    return int.from_bytes(head[pe + 4:pe + 6], "little"), sections
+
+
 def is_inno_setup(path):
     try:
-        with open(path, "rb") as exe:
-            head = exe.read(4096)
-            if head[:2] != b"MZ":
+        with open(path, "rb") as exe, mmap.mmap(exe.fileno(), 0, access=mmap.ACCESS_READ) as image:
+            if image[:2] != b"MZ":
                 return False
-            if head[0x30:0x34] == b"Inno":
+            if image[0x30:0x34] == b"Inno":
                 return True
-            pe = int.from_bytes(head[0x3C:0x40], "little")
-            if head[pe:pe + 4] != b"PE\0\0" or int.from_bytes(head[pe + 4:pe + 6], "little") != 0x14C:
+            machine, sections = pe_sections(image)
+            if machine != 0x14C:
                 return False
-            count = int.from_bytes(head[pe + 6:pe + 8], "little")
-            table = pe + 24 + int.from_bytes(head[pe + 20:pe + 22], "little")
-            for entry in range(table, table + 40 * count, 40):
-                if head[entry:entry + 8].rstrip(b"\0") == b".rsrc":
-                    exe.seek(int.from_bytes(head[entry + 20:entry + 24], "little"))
-                    size = int.from_bytes(head[entry + 16:entry + 20], "little")
-                    resources = exe.read(min(size, INNO_RESOURCE_LIMIT))
-                    return any(marker in resources for marker in INNO_LOADER_IDS)
-    except OSError:
+            for name, offset, size in sections:
+                if name == b".rsrc":
+                    end = offset + min(size, INNO_RESOURCE_LIMIT)
+                    return any(image.find(marker, offset, end) >= 0 for marker in INNO_LOADER_IDS)
+    except (OSError, ValueError):
         pass
     return False
+
+
+VULKAN_LOADER = b"vulkan-1.dll"
+
+
+def lacks_vulkan_loader(path):
+    try:
+        with open(path, "rb") as exe, mmap.mmap(exe.fileno(), 0, access=mmap.ACCESS_READ) as image:
+            machine, sections = pe_sections(image)
+            if machine is None or not sections:
+                return False
+            return not any(image.find(VULKAN_LOADER, offset, offset + size) >= 0 for _, offset, size in sections if size)
+    except (OSError, ValueError):
+        return False
 
 
 STORE_LAUNCHER = ".droiddeck-launch.bat"
@@ -263,7 +286,7 @@ def bomb_rush_workers(game):
 
 @fix
 def godot_vulkan(game):
-    if is_godot(game) and not game.has_arg("--rendering-driver"):
+    if is_godot(game) and not game.has_arg("--rendering-driver") and not lacks_vulkan_loader(game.exe):
         return {}, ["--rendering-driver", "vulkan"], "Godot: Vulkan renderer"
 
 
