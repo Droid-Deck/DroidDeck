@@ -756,9 +756,13 @@ static int net_run_t2(server *s, const lsfg_npu_msg *m, lsfg_npu_msg *d) {
     const int prev_slot = args[TFG_ARG_PREV_SLOT];
     const int cur_slot = args[TFG_ARG_CUR_SLOT];
     const int out_slot = args[TFG_ARG_OUT_SLOT];
+    const int out_rot = args[TFG_ARG_OUT_ROT];
+    const int real_rot_slot = out_rot ? args[TFG_ARG_REAL_ROT_SLOT] : -1;
+    if (out_rot != 0 && out_rot != 1 && out_rot != 3) return 0;
     if (prev_slot != -1 && !t2_slot_ok(s, prev_slot)) return 0;
     if (cur_slot != -1 && !t2_slot_ok(s, cur_slot)) return 0;
     if (out_slot != -1 && !t2_slot_ok(s, out_slot)) return 0;
+    if (real_rot_slot != -1 && !t2_slot_ok(s, real_rot_slot)) return 0;
     const int req_bits = args[TFG_ARG_FLAGS] & (TFG_DO_MIPMAPS | TFG_DO_GENERATE | TFG_CACHE_INV_CUR | TFG_CACHE_INV_PREV | TFG_CACHE_FLUSH_OUT);
     int flags = req_bits;
     if (!again) {
@@ -774,6 +778,8 @@ static int net_run_t2(server *s, const lsfg_npu_msg *m, lsfg_npu_msg *d) {
     } else {
         if (prev_slot < 0 || cur_slot < 0 || out_slot < 0) return 0;
         flags = (flags & (TFG_DO_GENERATE | TFG_CACHE_FLUSH_OUT)) | TFR_GEN_ONLY | TFG_DO_GENERATE;
+        args[TFG_ARG_REAL_ROT_SLOT] = -1;
+        args[TFG_ARG_REAL_ROT_STRIDE] = 0;
     }
     if (ts && !ts_half(ts)) flags |= TFR_TS((int)lsfg_npu_ts_num(ts), (int)lsfg_npu_ts_den(ts));
     args[TFG_ARG_FLAGS] = flags;

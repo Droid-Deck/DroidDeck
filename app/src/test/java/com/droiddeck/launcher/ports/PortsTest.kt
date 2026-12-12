@@ -202,6 +202,120 @@ class PortsTest {
         assertEquals("mine", File(target.parentFile, "keep.zip.part").readText())
     }
 
+    @Test fun aMoveEmptiesTheSourceButWhatItKeeps() {
+        val src = tmp.newFolder("install")
+        File(src, "Data/sub").mkdirs()
+        File(src, "Data/sub/b.pak").writeText("BB")
+        File(src, "a.bin").writeText("AAAA")
+        File(src, ".droiddeck-store.json").writeText("{}")
+        val target = File(tmp.newFolder("port"), "game")
+        val plan = PortData.Plan(src, target, PortData.Shape.FOLDER, record = File(tmp.root, "mv.json"), move = true, keep = setOf(".droiddeck-store.json"))
+        assertEquals(target, PortData.copy(plan))
+        assertEquals("AAAA", File(target, "a.bin").readText())
+        assertEquals("BB", File(target, "Data/sub/b.pak").readText())
+        // The kept record stays for the store's uninstall; emptied folders go.
+        assertEquals(listOf(".droiddeck-store.json"), src.list()!!.toList())
+    }
+
+    @Test fun aStoppedMoveFinishesWhenStartedAgain() {
+        val src = tmp.newFolder("half")
+        (1..3).forEach { File(src, "f$it.bin").writeText("x".repeat(it)) }
+        val target = File(tmp.newFolder("to"), "game")
+        val plan = PortData.Plan(src, target, PortData.Shape.FOLDER, record = File(tmp.root, "half.json"), move = true)
+        var stop = false
+        assertThrows(InterruptedException::class.java) { PortData.copy(plan, { stop }) { stop = true } }
+        assertTrue(File(target, "f1.bin").isFile)
+        assertFalse(File(src, "f1.bin").exists())
+        PortData.copy(plan)
+        assertEquals(listOf("f1.bin", "f2.bin", "f3.bin"), target.list()!!.sorted())
+        assertFalse(src.exists())
+        // Nothing left to take: the moved folder is the answer, not an error.
+        assertEquals(target, PortData.copy(plan))
+    }
+
+    @Test fun movingAfterACopyTakesOnlyWhatWasCopied() {
+        val src = tmp.newFolder("copied")
+        File(src, "a.bin").writeText("AAAA")
+        val target = File(tmp.newFolder("dest"), "game")
+        val record = File(tmp.root, "c.json")
+        PortData.copy(PortData.Plan(src, target, PortData.Shape.FOLDER, record = record))
+        File(src, "b.bin").writeText("B")
+        PortData.copy(PortData.Plan(src, target, PortData.Shape.FOLDER, record = record, move = true))
+        assertEquals(listOf("a.bin", "b.bin"), target.list()!!.sorted())
+        assertFalse(src.exists())
+    }
+
+    @Test fun aMoveIntoAZipTakesTheFilesOnlyOnceTheArchiveIsWhole() {
+        val src = tmp.newFolder("zipme")
+        File(src, "d").mkdirs()
+        File(src, "d/x.txt").writeText("X")
+        val zip = PortData.copy(PortData.Plan(src, File(tmp.newFolder("z"), "game"), PortData.Shape.ZIP, move = true))
+        ZipFile(zip).use { assertEquals("X", it.getInputStream(it.getEntry("d/x.txt")).bufferedReader().readText()) }
+        assertFalse(src.exists())
+    }
+
+    @Test fun aStoppedMoveOfNamedFilesFinishesWhenPlannedAgain() {
+        val src = tmp.newFolder("pvzmove")
+        File(src, "properties").mkdirs()
+        File(src, "properties/a.xml").writeText("a")
+        File(src, "main.pak").writeText("pak")
+        File(src, "PlantsVsZombies.exe").writeText("exe")
+        val port = PortCatalog.fromRecompa(JSONObject(updates), listOf("arm64-v8a")).single()
+        val need = port.needs[0]
+        val target = File(tmp.newFolder("pvzout"), "t")
+        val names = listOf("main.pak", "properties")
+        var stop = false
+        assertThrows(InterruptedException::class.java) {
+            PortData.copy(PortData.plan(port, need, src, target, PortData.Shape.FOLDER, names, move = true), { stop }) { stop = true }
+        }
+        assertFalse(File(src, "main.pak").exists())
+        // main.pak is only in the target now; planning again still takes the rest, not the whole folder.
+        PortData.copy(PortData.plan(port, need, src, target, PortData.Shape.FOLDER, names, move = true))
+        assertEquals("a", File(target, "properties/a.xml").readText())
+        assertFalse(File(target, "PlantsVsZombies.exe").exists())
+        assertEquals(listOf("PlantsVsZombies.exe"), src.list()!!.toList())
+    }
+
+    @Test fun aMovedFileStaysTheResultWhenMovedAgain() {
+        val src = tmp.newFolder("rsdk")
+        File(src, "RSDK").mkdirs()
+        File(src, "RSDK/Data.rsdk").writeText("data")
+        val sonic = ports()[0]
+        val target = File(tmp.newFolder("v3"), "RSDK/v3")
+        assertEquals(File(target, "Data.rsdk"), PortData.copy(PortData.plan(sonic, sonic.needs[0], src, target, PortData.Shape.FOLDER, move = true)))
+        assertEquals(File(target, "Data.rsdk"), PortData.copy(PortData.plan(sonic, sonic.needs[0], src, target, PortData.Shape.FOLDER, move = true)))
+        assertEquals("data", File(target, "Data.rsdk").readText())
+    }
+
+    @Test fun aZipMoveRetriedKeepsTheArchiveItAlreadyMade() {
+        val src = tmp.newFolder("zipretry")
+        File(src, "a.txt").writeText("A")
+        File(src, "b.txt").writeText("B")
+        val out = File(tmp.newFolder("zr"), "game")
+        val zip = PortData.copy(PortData.Plan(src, out, PortData.Shape.ZIP))
+        // The archive was published and a.txt taken, then the clean-up stopped before b.txt.
+        File(src, "a.txt").delete()
+        PortData.copy(PortData.Plan(src, out, PortData.Shape.ZIP, move = true))
+        ZipFile(zip).use { z -> assertEquals(setOf("a.txt", "b.txt"), z.entries().asSequence().map { it.name }.toSet()) }
+        assertFalse(src.exists())
+        // Moving again with nothing left keeps it too.
+        PortData.copy(PortData.Plan(src, out, PortData.Shape.ZIP, move = true))
+        ZipFile(zip).use { z -> assertEquals(2, z.size()) }
+    }
+
+    @Test fun aMoveNeverDeletesASourceWhoseOutputWasChanged() {
+        val src = tmp.newFolder("guard")
+        File(src, "a.bin").writeText("AAAA")
+        val target = File(tmp.newFolder("guardout"), "game")
+        val record = File(tmp.root, "guard.json")
+        PortData.copy(PortData.Plan(src, target, PortData.Shape.FOLDER, record = record))
+        File(target, "a.bin").writeText("BBBB")
+        File(target, "a.bin").setLastModified(File(src, "a.bin").lastModified())
+        PortData.copy(PortData.Plan(src, target, PortData.Shape.FOLDER, record = record, move = true))
+        assertEquals("AAAA", File(target, "a.bin").readText())
+        assertTrue(PortData.sameBytes(File(target, "a.bin"), File(target, "a.bin")))
+    }
+
     @Test fun theStagingFolderNeverResolvesThroughALinkOutOfIt() {
         val root = tmp.newFolder("sd")
         val download = File(root, "Download").apply { mkdirs() }
