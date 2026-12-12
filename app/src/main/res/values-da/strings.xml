@@ -1381,6 +1381,10 @@
     <string name="setup_frost_card_transparency_hint">Hvor meget af baggrundsbilledet der skinner gennem kortene.</string>
     <string name="setup_low_storage_warning">Advar, når lagerpladsen er lav</string>
     <string name="setup_low_storage_warning_hint">Spørg, før Steam startes, når den ledige plads er under 10 GB.</string>
+    <string name="setup_discord_presence">Vis mit spil på Discord</string>
+    <string name="setup_discord_presence_hint">Din Discord-status viser, hvad du spiller i en session. Kræver at Discord-appen er installeret og logget ind på denne enhed.</string>
+    <string name="discord_presence_steam">I Steam</string>
+    <string name="discord_presence_desktop">På skrivebordet</string>
     <string name="ctrl_layout">Layout</string>
     <string name="ctrl_edit">Rediger</string>
     <string name="ctrl_reset">Nulstil</string>

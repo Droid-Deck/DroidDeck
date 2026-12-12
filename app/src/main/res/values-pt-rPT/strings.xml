@@ -1379,6 +1379,10 @@
     <string name="setup_frost_card_transparency_hint">Quanto do fundo se vê através dos cartões.</string>
     <string name="setup_low_storage_warning">Avisar quando o armazenamento estiver baixo</string>
     <string name="setup_low_storage_warning_hint">Perguntar antes de iniciar o Steam quando o espaço livre for inferior a 10 GB.</string>
+    <string name="setup_discord_presence">Mostrar o meu jogo no Discord</string>
+    <string name="setup_discord_presence_hint">O seu estado no Discord mostra o que está a jogar numa sessão. Requer a app Discord instalada e com sessão iniciada neste dispositivo.</string>
+    <string name="discord_presence_steam">No Steam</string>
+    <string name="discord_presence_desktop">No ambiente de trabalho</string>
     <string name="ctrl_layout">Esquema</string>
     <string name="ctrl_edit">Editar</string>
     <string name="ctrl_reset">Repor</string>

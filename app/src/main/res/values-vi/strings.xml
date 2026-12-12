@@ -1375,6 +1375,10 @@
     <string name="setup_frost_card_transparency_hint">Mức hình nền hiện qua các thẻ.</string>
     <string name="setup_low_storage_warning">Cảnh báo khi dung lượng lưu trữ thấp</string>
     <string name="setup_low_storage_warning_hint">Hỏi trước khi khởi động Steam khi dung lượng trống dưới 10 GB.</string>
+    <string name="setup_discord_presence">Hiển thị trò chơi của tôi trên Discord</string>
+    <string name="setup_discord_presence_hint">Trạng thái Discord của bạn hiển thị trò chơi bạn đang chơi trong phiên. Cần cài đặt và đăng nhập ứng dụng Discord trên thiết bị này.</string>
+    <string name="discord_presence_steam">Trong Steam</string>
+    <string name="discord_presence_desktop">Trên màn hình nền</string>
     <string name="ctrl_layout">Bố cục</string>
     <string name="ctrl_edit">Sửa</string>
     <string name="ctrl_reset">Đặt lại</string>
