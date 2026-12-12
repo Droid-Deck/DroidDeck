@@ -72,13 +72,13 @@ class ToolArguments(unittest.TestCase):
         self.assertIn('WINEDLLOVERRIDES|WINEPATH) ;;', LAUNCH.read_text())
         functions = text[text.index('real() {'):text.index('\nhere=')]
         zreal_block = text[text.index('    zreal() {'):text.index('    # The HUD')]
-        raw = 'C:\\first\nline;Z:\\home\\games\\Game.exe.local;C:\\second'
+        raw = 'C:\\first\nline;Z:\\home\\games\\Game.exe.local\n;C:\\second'
         env = dict(os.environ, DDNATV_ROOT=ANDROID, DDNATV_BINDS=BINDS, WINEPATH=raw)
         got = subprocess.run(
             ['bash', '-c', functions + '\n' + zreal_block + '\nprintf "%s" "$WINEPATH"', 'proton'],
             env=env, capture_output=True, text=True, check=True,
         ).stdout
-        self.assertEqual('C:\\first\nline;Z:\\storage\\emulated\\0\\Games\\Game.exe.local;C:\\second', got)
+        self.assertEqual('C:\\first\nline;Z:\\storage\\emulated\\0\\Games\\Game.exe.local\n;C:\\second', got)
 
     def test_directaudio_settings_reach_the_built_in_driver(self):
         text = LAUNCH.read_text()

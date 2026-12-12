@@ -22,16 +22,16 @@ real() {
     h="${b%%:*}"; g="${b#*:}"
     case "$p" in "$g"|"$g"/*) [ ${#g} -gt ${#best} ] && { best="$g"; host="$h"; } ;; esac
   done
-  if [ -n "$best" ]; then echo "$host${p#"$best"}"; return; fi
-  case "$p" in /data/*|/storage/*|/sdcard/*|/system/*|/apex/*|/vendor/*) echo "$p" ;; *) echo "$DDNATV_ROOT$p" ;; esac
+  if [ -n "$best" ]; then printf '%s\n' "$host${p#"$best"}"; return; fi
+  case "$p" in /data/*|/storage/*|/sdcard/*|/system/*|/apex/*|/vendor/*) printf '%s\n' "$p" ;; *) printf '%s\n' "$DDNATV_ROOT$p" ;; esac
 }
 
 # A guest Z: path (also as NAME=Z:..., e.g. an installer's /DIR=) -> the Z: path of its Android file; anything else unchanged
 zpath() {
   local p k
   case "$1" in
-    [Zz]:[\\/]*) p=${1:2}; p=$(real "${p//\\//}"); printf 'Z:%s\n' "${p//\//\\}" ;;
-    *=[Zz]:[\\/]*) k=${1%%=[Zz]:[\\/]*}; printf '%s=%s\n' "$k" "$(zpath "${1#"$k="}")" ;;
+    [Zz]:[\\/]*) p=${1:2}; p=$(real "${p//\\//}"; printf x); p=${p%$'\n'x}; printf 'Z:%s\n' "${p//\//\\}" ;;
+    *=[Zz]:[\\/]*) k=${1%%=[Zz]:[\\/]*}; p=$(zpath "${1#"$k="}"; printf x); printf '%s=%s\n' "$k" "${p%$'\n'x}" ;;
     *) printf '%s\n' "$1" ;;
   esac
 }
