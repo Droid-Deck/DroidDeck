@@ -650,6 +650,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         menuTouchedElsewhere = false
         if (topResumed || !resumed || !started || isFinishing || drawerOpenState || pipUi ||
             com.droiddeck.launcher.ui.SessionTyping.focused || android.os.Build.VERSION.SDK_INT < 29) return@Runnable
+        // The terminal on the other display is typed into there, so it keeps the focus the menu's touch gave it.
+        if (secondScreenMode == SecondScreenMode.TERMINAL && secondScreenPresentation?.isShowing == true) return@Runnable
         Log.i(TAG, "menu on the other display closed; taking focus back")
         com.droiddeck.launcher.ui.DualScreenPanel.moveTaskToFront(this, taskId)
     }
