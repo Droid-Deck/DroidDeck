@@ -749,7 +749,7 @@ class SessionService : Service() {
         guest.add("DD_HEIGHT=" + size.second)
         if (noSteamGame()) runCatching {
             val scope = NoSteamLaunch.scopeOf(SessionState.program, SessionState.programArgs) { NoSteamLaunch.battleNetTitleScope(this, it) }
-            NoSteamLaunch.resolution(GameEnvironmentStore.read(this), scope, size)
+            NoSteamLaunch.resolution(GameEnvironmentStore.read(this), scope, SessionDisplay.panelSize(this), size)
         }.onFailure { Log.w(TAG, "game resolution", it) }.getOrNull()?.let { (w, h) ->
             guest.add("DD_GAME_WIDTH=$w")
             guest.add("DD_GAME_HEIGHT=$h")

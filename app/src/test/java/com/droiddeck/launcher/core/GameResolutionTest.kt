@@ -3,6 +3,7 @@ package com.droiddeck.launcher.core
 import com.droiddeck.launcher.session.NoSteamLaunch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GameResolutionTest {
@@ -30,6 +31,20 @@ class GameResolutionTest {
     }
 
     @Test
+    fun aScaleBelowTheMinimumGrowsBothSidesAndKeepsTheShape() {
+        assertEquals(320 to 426, GameResolution.resolve(GameResolution.Scaled(2f), 480 to 640))
+        assertEquals(320 to 568, GameResolution.resolve(GameResolution.Scaled(3f), 540 to 960))
+        assertEquals(426 to 240, GameResolution.resolve(GameResolution.Scaled(3f), 960 to 540))
+        assertEquals(320 to 240, GameResolution.resolve(GameResolution.Scaled(2f), 640 to 480))
+        for (scale in listOf(1.5f, 2f, 3f, 8f)) {
+            val (w, h) = GameResolution.resolve(GameResolution.Scaled(scale), 480 to 640)
+            assertTrue("$scale gave ${w}x$h", h > w)
+            assertTrue("$scale gave ${w}x$h", GameResolution.valid(w, h))
+        }
+        assertEquals(GameResolution.MIN_WIDTH to GameResolution.MIN_HEIGHT, GameResolution.resolve(GameResolution.Scaled(2f), 0 to 0))
+    }
+
+    @Test
     fun aspectRatiosAreNamed() {
         assertEquals("16:9", GameResolution.aspectLabel(1920, 1080))
         assertEquals("16:10", GameResolution.aspectLabel(2560, 1600))
@@ -50,11 +65,26 @@ class GameResolutionTest {
         val config = GameEnvironment.withGameResolution(GameEnvironment.Config(), "570", GameResolution.Fixed(1280, 800))
         val scope = NoSteamLaunch.scopeOf(NoSteamLaunch.PROTON_RUN, listOf("--app", "570"))
         assertEquals("570", scope)
-        assertEquals(1280 to 800, NoSteamLaunch.resolution(config, scope, 2560 to 1600))
-        assertNull(NoSteamLaunch.resolution(config, "440", 2560 to 1600))
+        assertEquals(1280 to 800, NoSteamLaunch.resolution(config, scope, 2560 to 1600, 2560 to 1600))
+        assertNull(NoSteamLaunch.resolution(config, "440", 2560 to 1600, 2560 to 1600))
         assertEquals("123", NoSteamLaunch.scopeOf(NoSteamLaunch.BATTLENET, listOf("launch", "WTCG")) { if (it == "WTCG") "123" else null })
         assertEquals(com.droiddeck.launcher.runtime.BattleNet.APP_ID.toString(),
             NoSteamLaunch.scopeOf(NoSteamLaunch.BATTLENET, listOf("launch", "Pro")))
         assertNull(GameEnvironment.withGameResolution(config, "570", null).games["570"])
+    }
+
+    @Test
+    fun aScaledGameDividesTheScreenItsMenuShowsNotAScaledSessionOutput() {
+        val config = GameEnvironment.withGameResolution(GameEnvironment.Config(), "570", GameResolution.Scaled(2f))
+        assertEquals(1092 to 984, NoSteamLaunch.resolution(config, "570", 1968 to 2184, 1092 to 984))
+        assertEquals(1092 to 984, NoSteamLaunch.resolution(config, "570", 2184 to 1968, 2184 to 1968))
+        assertEquals(984 to 1092, NoSteamLaunch.resolution(config, "570", 2184 to 1968, 984 to 1092))
+    }
+
+    @Test
+    fun fixedGameSizesAndGamesWithoutAChoiceIgnoreTheScreen() {
+        val config = GameEnvironment.withGameResolution(GameEnvironment.Config(), "570", GameResolution.Fixed(1280, 720))
+        assertEquals(1280 to 720, NoSteamLaunch.resolution(config, "570", 2184 to 1968, 1092 to 984))
+        assertNull(NoSteamLaunch.resolution(config, "440", 2184 to 1968, 1092 to 984))
     }
 }
