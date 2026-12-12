@@ -2012,7 +2012,7 @@ def main(argv):
         elif not launch_dir:
             log("epic launch id=%s code=no reason=no-channel" % game)
         else:
-            answer = ask(Path(launch_dir) / "stores", {"op": "epic-code", "store": store, "id": game, "prefix": prefix_id})
+            answer = ask(Path(launch_dir) / "stores", {"op": "epic-code", "store": store, "id": game, "prefix": prefix_id}, claim=True)
             if answer is None:
                 log("epic launch id=%s code=no reason=timeout" % game)
             else:

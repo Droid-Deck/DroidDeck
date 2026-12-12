@@ -26,6 +26,7 @@ Library pages are `app:<appId>` for an installed game and `app:<store>:<id>` for
     .droiddeck-store.json      the sidecar (below)
     .droiddeck-launch.bat      only when the game needs arguments or environment (Epic, Amazon)
     .droiddeck-epic-code       one-shot, written right before an Epic launch, read and deleted by the .bat
+    .droiddeck-epic-ovt        Epic ownership token, rewritten with each code for games whose catalog item sets OwnershipToken
 ```
 
 The default root is the app's internal storage - the runtime's tree, `/root/Games/Stores`, no bind
@@ -216,7 +217,11 @@ game that needs arguments or environment gets `.droiddeck-launch.bat` (`StoreLau
 `.droiddeck-epic-code` when present, deletes it, and passes
 `-AUTH_LOGIN=unused -AUTH_PASSWORD=<code> -AUTH_TYPE=exchangecode` on the game's command line only;
 the variable it read the code into is cleared on that same line, so nothing of it is left in the
-game's environment. A launcher from an earlier build is rewritten before the next Epic launch.
+game's environment. When the game's catalog item sets `OwnershipToken` (usually Denuvo titles),
+`StoreLaunch.epicCode` also fetches the account's ownership token, as the Epic
+client and Legendary do, into `.droiddeck-epic-ovt`, and the signed path adds
+`-epicovt="<that file>"`. Without it these games show "Please use the Epic launcher to start the
+game". A launcher from an earlier build is rewritten before the next Epic launch.
 
 The code is minted for every launch, wherever it starts. The game page calls
 `StoreLaunch.prepare` before they launch; the compat tool (`droiddeck-proton`,
@@ -224,7 +229,8 @@ The code is minted for every launch, wherever it starts. The game page calls
 client's Play button included. It finds the store launcher among Steam's arguments, reads the
 sidecar beside it, and for an Epic game asks the app through `<session>/stores/req` and `resp`
 (`StoreLaunchRequests` → `StoreLaunch.epicCode`), waiting up to 5 s; the app writes the code into
-the game's folder itself. Each attempt logs `epic launch id=… code=yes|no reason=…`, never the code.
+the game's folder itself, then claims the request so the wrapper keeps waiting while it fetches the
+ownership token, which is published by rename so the `.bat` never sees a partial file. Each attempt logs `epic launch id=… code=yes|no ownership=yes|no reason=…`, never the code.
 
 An Epic game's launch choices are the Epic card in its page's Launch tab - "Epic sign-in
 (EOS)" (on) and "Launch offline" (off), stored in the sidecar's `epic` block so both launch paths

@@ -62,11 +62,13 @@ class StoreGameSidecar(
     }
 
     fun write(folder: File) {
-        folder.mkdirs()
-        val file = File(folder, FILE_NAME)
-        val tmp = File(folder, "$FILE_NAME.tmp")
-        tmp.writeText(toJson().toString(2))
-        if (!tmp.renameTo(file)) java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        synchronized(lock) {
+            folder.mkdirs()
+            val file = File(folder, FILE_NAME)
+            val tmp = File(folder, "$FILE_NAME.tmp")
+            tmp.writeText(toJson().toString(2))
+            if (!tmp.renameTo(file)) java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
     }
 
     companion object {
@@ -83,24 +85,22 @@ class StoreGameSidecar(
                 .mapNotNull { read(it) }
                 .firstOrNull { it.store == store && it.id == id }
 
+        private val lock = Any()
+
+        fun update(folder: File, change: (StoreGameSidecar) -> StoreGameSidecar?): StoreGameSidecar? = synchronized(lock) {
+            read(folder)?.let(change)?.also { it.write(folder) }?.let { read(folder) }
+        }
+
         fun updateEpic(folder: File, change: (EpicOptions) -> EpicOptions): StoreGameSidecar? {
-            val current = read(folder) ?: return null
-            val next = current.copy(epic = change(current.epic))
-            next.write(folder)
-            return read(folder)?.takeIf { it.epic == next.epic }
+            var next: EpicOptions? = null
+            return update(folder) { current -> current.copy(epic = change(current.epic).also { next = it }) }?.takeIf { it.epic == next }
         }
 
-        fun updateCloud(folder: File, on: Boolean): StoreGameSidecar? {
-            val current = read(folder) ?: return null
-            current.copy(cloud = on).write(folder)
-            return read(folder)?.takeIf { it.cloud == on }
-        }
+        fun updateCloud(folder: File, on: Boolean): StoreGameSidecar? =
+            update(folder) { it.copy(cloud = on) }?.takeIf { it.cloud == on }
 
-        fun updateAchievements(folder: File, on: Boolean): StoreGameSidecar? {
-            val current = read(folder) ?: return null
-            current.copy(achievements = on).write(folder)
-            return read(folder)?.takeIf { it.achievements == on }
-        }
+        fun updateAchievements(folder: File, on: Boolean): StoreGameSidecar? =
+            update(folder) { it.copy(achievements = on) }?.takeIf { it.achievements == on }
 
         fun read(folder: File): StoreGameSidecar? {
             val f = file(folder)
