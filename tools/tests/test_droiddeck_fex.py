@@ -1641,6 +1641,22 @@ class AppInfoTest(unittest.TestCase):
                 (steam / "steamapps/appmanifest_4427310.acf").unlink()
                 self.assertEqual(downloads(str(steam)), [("4427310", "install")])
 
+    def test_droiddeck_bionic_counts_as_own_proton_only_without_proot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            steam = Path(tmp)
+            needed = self.COMPAT["valve_proton_needed"]
+            bionic = steam / "compatibilitytools.d/DroidDeck-Bionic-14.1-r223"
+            bionic.mkdir(parents=True)
+            (bionic / "droiddeck-proton-wrap").write_text("")
+            (bionic / "compatibilitytool.vdf").write_text(
+                '"compatibilitytools" { "compat_tools" { "DroidDeck-Bionic-14.1-r223" { "install_path" "." } } }')
+            with mock.patch.dict(os.environ, {"DD_VALVE_PROTON": "0"}):
+                os.environ.pop("DDNATV_ROOT", None)
+                self.assertTrue(needed(str(steam), {"DroidDeck-Bionic-14.1-r223"}))
+                os.environ["DDNATV_ROOT"] = "/data/rootfs"
+                self.assertFalse(needed(str(steam), {"DroidDeck-Bionic-14.1-r223"}))
+                self.assertTrue(needed(str(steam), {self.COMPAT["TOOL"]}))
+
     def test_titles_with_a_valve_pick_are_found_installed_or_not(self):
         def deck(oslist, runtime, kind="game"):
             common = {"type": kind, "oslist": oslist, "steam_deck_compatibility": {"configuration": {"recommended_runtime": runtime}}}
