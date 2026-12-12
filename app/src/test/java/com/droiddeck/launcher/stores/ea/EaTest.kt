@@ -670,4 +670,25 @@ class EaTest {
         assertEquals(listOf("198300", "198300_198300", "198300_"), EaCloud.keys("198300", ""))
         dir.deleteRecursively()
     }
+
+    @Test fun aSteamCopyUsesThePrefixOfItsOwnLibraryAndKeepsStatePerSaveFolder() {
+        val dir = Files.createTempDirectory("ea").toFile()
+        val files = File(dir, "files").apply { mkdirs() }
+        val library = File(dir, "storage/Winlator/Games")
+        val install = File(library, "steamapps/common/Jedi Survivor").apply { mkdirs() }
+        val other = File(dir, "linuxfs/root/.local/share/Steam/steamapps/compatdata/1774580/pfx").apply { mkdirs() }
+        assertNull(com.droiddeck.launcher.stores.CloudSaves.steamPrefix(files, install, 1774580))
+        val own = File(library, "steamapps/compatdata/1774580/pfx").apply { mkdirs() }
+        assertEquals(own, com.droiddeck.launcher.stores.CloudSaves.steamPrefix(files, install, 1774580))
+        val privatePfx = File(com.droiddeck.launcher.session.SecondaryLibrary.privateRoot(files, library), "steamapps/compatdata/1774580/pfx").apply { mkdirs() }
+        assertEquals(privatePfx, com.droiddeck.launcher.stores.CloudSaves.steamPrefix(files, install, 1774580))
+        assertNull(com.droiddeck.launcher.stores.CloudSaves.steamPrefix(files, install, 0))
+        assertNull(com.droiddeck.launcher.stores.CloudSaves.steamPrefix(files, File(dir, "Games/Jedi Survivor").apply { mkdirs() }, 1774580))
+        assertTrue(other.isDirectory)
+        val a = com.droiddeck.launcher.stores.CloudSaves.steamScope("Origin.OFR.50.0004640", File(own, "drive_c"))
+        val b = com.droiddeck.launcher.stores.CloudSaves.steamScope("Origin.OFR.50.0004640", File(privatePfx, "drive_c"))
+        assertTrue(a.startsWith("Origin.OFR.50.0004640@steam-"))
+        assertFalse(a == b)
+        dir.deleteRecursively()
+    }
 }

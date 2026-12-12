@@ -374,10 +374,27 @@ object CloudSaves {
      * catalogue, the prefix from Steam's compatdata for [steam]'s app id, the install folder from its guest path.
      */
     fun steamDownload(context: Context, id: String, steam: JSONObject, claim: () -> Boolean = { true }): Result =
-        steamSync(context, id, steam, "down") { dir, cloud -> downWith(context, Store.EA, id, dir, cloud, false, claim) }
+        steamSync(context, id, steam, "down") { dir, cloud -> downWith(context, Store.EA, steamScope(id, dir), dir, cloud, false, claim) }
 
     fun steamUpload(context: Context, id: String, steam: JSONObject): Result =
-        steamSync(context, id, steam, "up") { dir, cloud -> upWith(context, Store.EA, id, dir, cloud, false) }
+        steamSync(context, id, steam, "up") { dir, cloud -> upWith(context, Store.EA, steamScope(id, dir), dir, cloud, false) }
+
+    /** Sync state per save folder, so two prefixes of the same Steam copy never share a baseline. */
+    internal fun steamScope(id: String, dir: File): String =
+        "$id@steam-" + md5(runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath).toByteArray()).take(12)
+
+    /**
+     * The prefix Steam gives a launch: compatdata in the install folder's own library, which for the card and
+     * added libraries is their private root. Another library's prefix for the same app id is never used.
+     */
+    internal fun steamPrefix(filesDir: File, folder: File, appId: Long): File? {
+        val common = folder.parentFile ?: return null
+        val steamapps = common.parentFile ?: return null
+        val library = steamapps.parentFile ?: return null
+        if (appId <= 0 || !common.name.equals("common", true) || !steamapps.name.equals("steamapps", true)) return null
+        val privateRoot = com.droiddeck.launcher.session.SecondaryLibrary.privateRoot(filesDir, library)
+        return listOf(privateRoot, library).map { File(it, "steamapps/compatdata/$appId/pfx") }.firstOrNull { it.isDirectory }
+    }
 
     /** The save folder for an EA offer's rules in [prefix], or why there is none. */
     internal fun steamSaveFolder(cloudSaves: String, masterTitleId: String, prefix: File, install: File): Pair<File?, String> {
@@ -393,7 +410,7 @@ object CloudSaves {
             val rootfs = com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(app)
             val folder = com.droiddeck.launcher.stores.ea.EaLaunch.steamFolder(rootfs, AddedGames.hostPath(app, steam.optString("folder")))
             val appId = steam.optLong("appId")
-            val prefix = if (appId > 0) Library.protonPrefix(app, appId) else null
+            val prefix = folder?.let { steamPrefix(app.filesDir, it, appId) }
             val token = EaAuth.accessToken(app)
             val uid = EaAuth.load(app)?.userId.orEmpty()
             when {
