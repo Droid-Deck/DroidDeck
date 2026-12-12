@@ -251,7 +251,7 @@ dd_game_cpus() {
   fi
   [ -n "${DD_GAME_CPUS:-}" ] || return 0
   command -v taskset >/dev/null 2>&1 || return 0
-  DD_TASKSET="taskset -c $DD_GAME_CPUS"
+  DD_TASKSET=(bash -c 'taskset -cp "$1" "$$" >/dev/null 2>&1 || printf "droiddeck-proton: CPU affinity refused; using inherited cores\n" >&2; shift; exec "$@"' -- "$DD_GAME_CPUS")
   echo "droiddeck-proton: game cores $DD_GAME_CPUS" >&2
 }
 """
@@ -539,7 +539,7 @@ if [ -n "$depot" ]; then
   DD_STORE_PROTON="$depot/proton"; export DD_STORE_PROTON
   dd_store_launch "$@"
   DD_STORE_ARGS=("$@")
-  dd_run ${DD_TASKSET:-} /usr/local/bin/droiddeck-game-env "$depot/proton" "$verb" "$@" "${DD_EXTRA_ARGS[@]}"
+  dd_run "${DD_TASKSET[@]}" /usr/local/bin/droiddeck-game-env "$depot/proton" "$verb" "$@" "${DD_EXTRA_ARGS[@]}"
 fi
 echo "droiddeck-proton: no ARM64 Proton depot yet - the client downloads one as this tool's dependency; retry the launch once it has" >&2
 exit 1
@@ -599,7 +599,7 @@ dd_libpath
 DD_STORE_PROTON="$here/%s"; export DD_STORE_PROTON
 dd_store_launch "$@"
 DD_STORE_ARGS=("$@")
-dd_run ${DD_TASKSET:-} /usr/local/bin/droiddeck-game-env "$DD_STORE_PROTON" "$verb" "$@" "${DD_EXTRA_ARGS[@]}"
+dd_run "${DD_TASKSET[@]}" /usr/local/bin/droiddeck-game-env "$DD_STORE_PROTON" "$verb" "$@" "${DD_EXTRA_ARGS[@]}"
 """
 
 
@@ -655,9 +655,9 @@ esac
 """ + DD_DESKTOP_GPU_SETUP + DD_GAME_CPUS_SETUP + """
 dd_game_cpus
 if [ -x /usr/local/bin/droiddeck-steamvr-flat ] && /usr/local/bin/droiddeck-steamvr-flat "$verb"; then
-  exec /usr/local/bin/droiddeck-steamvr-game ${DD_TASKSET:-} /usr/local/bin/droiddeck-fex steam "$verb" "$@"
+  exec /usr/local/bin/droiddeck-steamvr-game "${DD_TASKSET[@]}" /usr/local/bin/droiddeck-fex steam "$verb" "$@"
 fi
-exec ${DD_TASKSET:-} /usr/local/bin/droiddeck-fex steam "$verb" "$@"
+exec "${DD_TASKSET[@]}" /usr/local/bin/droiddeck-fex steam "$verb" "$@"
 """
 
 
