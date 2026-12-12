@@ -87,6 +87,8 @@ int vkp_framegen_wait_idle(void);
 
 int vkp_render(int scene_w, int scene_h, const struct vkp_draw *draws, int n);
 int vkp_render_plain(int scene_w, int scene_h);
+/* The scene with its screen effects, without a frame generation pass (for a frame already generated from). */
+int vkp_render_without_framegen(int scene_w, int scene_h, const struct vkp_draw *draws, int n);
 int vkp_base_black(int scene_w, int scene_h);
 
 struct vkp_perf {

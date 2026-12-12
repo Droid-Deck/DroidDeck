@@ -2786,6 +2786,14 @@ int vkp_render_plain(int scene_w, int scene_h) {
     return r;
 }
 
+static int g_skip_framegen;
+int vkp_render_without_framegen(int scene_w, int scene_h, const struct vkp_draw *draws, int n) {
+    g_skip_framegen = 1;
+    int r = vkp_render(scene_w, scene_h, draws, n);
+    g_skip_framegen = 0;
+    return r;
+}
+
 static void check_surface_changed(void) {
     if (!g_swapchain || !g_surface || g_dev_state != 1) return;
     const int64_t now = perf_now();
@@ -2918,7 +2926,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
     }
 
     const int fx = !g_plain_frame && vkp_effects_active();
-    const int fg = !g_plain_frame && vkp_framegen_active();
+    const int fg = !g_plain_frame && !g_skip_framegen && vkp_framegen_active();
     int cb = !g_plain_frame && vkp_cardboard_active();
     if (cb && hf) {
         static int said;

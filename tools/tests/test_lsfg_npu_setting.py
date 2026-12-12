@@ -139,7 +139,58 @@ int main() {
 '''
 
 
+BLOCK_PREAMBLE = r'''
+#include <assert.h>
+#include <stdatomic.h>
+static _Atomic int g_cfg_dirty, g_lsfg_npu, g_lsfg_npu_blocked;
+static int logged;
+#define FGLOG(...) (logged++)
+'''
+
+BLOCK_CHECKS = r'''
+static int taken(void) { return atomic_exchange(&g_cfg_dirty, 0); }
+
+int main(void) {
+    atomic_store(&g_lsfg_npu, 1);
+    assert(lsfg_npu_on());
+
+    /* the system starts interpolating: the engine is reconfigured without the NPU, the saved choice stays */
+    vkp_framegen_block_lsfg_npu(1);
+    assert(taken() && !lsfg_npu_on() && atomic_load(&g_lsfg_npu) && logged == 1);
+    vkp_framegen_block_lsfg_npu(5);
+    assert(!taken() && logged == 1);
+
+    vkp_framegen_block_lsfg_npu(0);
+    assert(taken() && lsfg_npu_on() && logged == 2);
+
+    /* with the option off there is nothing to say, but the state still follows */
+    atomic_store(&g_lsfg_npu, 0);
+    vkp_framegen_block_lsfg_npu(1);
+    assert(taken() && !lsfg_npu_on() && logged == 2);
+    return 0;
+}
+'''
+
+
 class LsfgNpuSettingTest(unittest.TestCase):
+    def test_system_interpolation_keeps_the_npu_path_off(self):
+        compiler = shutil.which(os.environ.get('CC', 'cc'))
+        if not compiler:
+            self.skipTest('A host C compiler is required')
+        source = SOURCE.read_text()
+        code = (BLOCK_PREAMBLE + function(source, 'lsfg_npu_on') + '\n' +
+                function(source, 'vkp_framegen_block_lsfg_npu') + BLOCK_CHECKS)
+        with tempfile.TemporaryDirectory(prefix='droiddeck-lsfg-npu-block-') as tmp:
+            folder = Path(tmp)
+            (folder / 'block.c').write_text(code)
+            build = subprocess.run([compiler, '-std=c11', '-Wall', '-Wextra', '-Werror',
+                                    str(folder / 'block.c'), '-o', str(folder / 'block')],
+                                   capture_output=True, text=True)
+            self.assertEqual(0, build.returncode, build.stderr)
+            subprocess.run([str(folder / 'block')], check=True, capture_output=True, timeout=10)
+        compositor = (SOURCE.parent / 'compositor.c').read_text()
+        self.assertIn('vkp_framegen_block_lsfg_npu(sys_frc_on);', function(compositor, 'render_scene'))
+
     def test_the_option_marks_the_configuration_only_on_a_change(self):
         compiler = shutil.which(os.environ.get('CC', 'cc'))
         if not compiler:
@@ -175,13 +226,13 @@ class LsfgNpuSettingTest(unittest.TestCase):
         run = function(text, 'vkp_framegen_run')
         if 'sync_engine_config(' in run:
             sync = function(text, 'sync_engine_config')
-            self.assertLess(sync.index('fge_configure('), sync.index('fge_configure_lsfg_npu(atomic_load(&g_lsfg_npu)'))
+            self.assertLess(sync.index('fge_configure('), sync.index('fge_configure_lsfg_npu(lsfg_npu_on()'))
             self.assertLess(run.index('atomic_exchange(&g_cfg_dirty, 0)'), run.index('sync_engine_config('))
             self.assertLess(run.index('sync_engine_config('), run.index('fge_prepare('))
         else:
             configure = run.index('fge_configure(')
             self.assertLess(run.index('atomic_exchange(&g_cfg_dirty, 0)'), configure)
-            self.assertLess(configure, run.index('fge_configure_lsfg_npu(atomic_load(&g_lsfg_npu)'))
+            self.assertLess(configure, run.index('fge_configure_lsfg_npu(lsfg_npu_on()'))
             self.assertLess(run.index('fge_configure_lsfg_npu('), run.index('fge_prepare('))
 
     def test_tier2_is_on_unless_turned_off_and_off_asks_nothing(self):

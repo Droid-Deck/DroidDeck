@@ -53,6 +53,7 @@ void sc_layer_queue_pump(int make_room);
 int sc_layer_queue_fd(void);
 
 void sc_layer_hide(void);
+int sc_layer_game_shown(void);
 int sc_layer_base_black(int width, int height);
 void sc_layer_hide_base(void);
 void sc_layer_hide_overlay(void);

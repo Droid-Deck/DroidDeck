@@ -237,7 +237,7 @@ static struct {
 } g_vk = {noop, noop, note_barriers, noop, noop, noop, noop, noop};
 static int g_dev_state = 1, g_window = 1, g_swapchain, g_swap_extra;
 static int g_colorspace_ext, g_swap_hdr_unavailable, g_swap_is_hdr, g_swap_hdr_want;
-static int g_plain_frame, g_first_frame_done, g_base_black;
+static int g_plain_frame, g_skip_framegen, g_first_frame_done, g_base_black;
 static int g_qfam, g_queue, g_dev, g_fence, g_swap_fmt = SCENE_FMT;
 static int g_cmds[4], g_acqs[4], g_rnds[4] = {11, 12, 13, 14}, g_rnd_count = 4, images[1] = {2}, *g_images = images;
 static uint32_t g_swap_md_identity;

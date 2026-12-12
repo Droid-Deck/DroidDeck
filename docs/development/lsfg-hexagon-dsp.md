@@ -18,6 +18,7 @@ The switch is greyed out when the NPU can't be used:
 | Apps can't use this device's NPU | There is none, it is switched off, it has too little memory, or the system blocks apps from it. |
 | This version of Lossless Scaling doesn't work with the NPU | The engine can't read this `Lossless.dll`. |
 | The NPU engine didn't start | Anything else. The reason is in the log under `LsfgNpu`. |
+| Off while the phone interpolates | The system's GPP interpolation is running; see Known limits. |
 
 DroidDeck checks by opening a session on the NPU while the switch is on screen.
 There is no list of chips to keep up to date.
@@ -259,6 +260,11 @@ build where it does. Same scene, no frame limit, flow scale 100 %:
 - Not tried yet: Adaptive targets, HDR and long play sessions.
 - It needs up to about 200 MB more memory at 1080p, going by the buffer sizes.
 - One app at a time can use the engine.
+- It must not run while the system's frame interpolation (Qualcomm GPP, switched on from a game assistant such as
+  Honor's Game Space) is on. On an Honor BRM-AN00, GPP's HEXLP path runs on the same Hexagon DSP: with both on, the
+  screen stopped releasing buffers within two seconds (`present: acquire 0 failed (TIMEOUT 2)` every second) and
+  Android restarted. The compositor pauses the NPU path while `system_frc_active()` reports interpolation
+  (`vkp_framegen_block_lsfg_npu`), and LSFG runs on the GPU meanwhile. Any new NPU or DSP user needs the same guard.
 - The NPU stays awake while frame generation runs, and for about 10 seconds
   after the game stops drawing.
 

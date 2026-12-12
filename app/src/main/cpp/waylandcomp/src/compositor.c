@@ -44,6 +44,7 @@
 #include <pthread.h>
 #include "effects_chain.h"
 #include "cardboard.h"
+#include "system_frc.h"
 #include "droiddeck_ext.h"
 #include "droiddeck_color.h"
 #include "compositor_internal.h"
@@ -3163,6 +3164,45 @@ static int64_t scene_next_due(int64_t now, int64_t due, int limit) {
     return due > 0 && now - due < interval ? due + interval : now + interval;
 }
 
+/* SurfaceFlinger does not always latch a frame on the refresh after it is queued, so a one-frame overlap still let
+ * the black base show now and then. Overlap the layer and the composed frame for this many frames instead. */
+#define LAYER_OVERLAP_FRAMES 3
+static int g_layer_hide_wait;
+static int g_layer_show_wait;
+static int g_overlay_refused;
+
+/* The app's surface holds a black base frame while the game is on its own layer. A layer hide takes effect at the
+ * next vsync, a swapchain frame only once SurfaceFlinger latches it, so hiding before the first composed frame shows
+ * that black base for a frame. Keep the layer up until the composed frame has had a frame to land. */
+static void hide_layer_for_copy(void) {
+    g_layer_show_wait = 0;
+    if (!sc_layer_game_shown()) {
+        g_layer_hide_wait = 0;
+        sc_layer_hide();
+        return;
+    }
+    if (g_layer_hide_wait >= LAYER_OVERLAP_FRAMES) {
+        sc_layer_hide();
+        g_layer_hide_wait = sc_layer_game_shown() ? LAYER_OVERLAP_FRAMES : 0;
+    }
+}
+
+static void copy_frame_queued(int ok) {
+    if (ok && g_layer_hide_wait < LAYER_OVERLAP_FRAMES && sc_layer_game_shown()) g_layer_hide_wait++;
+}
+
+/* The game layer is presented before the overlay is tried, so after the first refusal the composed frame is already
+ * on screen and a deferred hide would let the game layer cover the window above it on alternate frames. */
+static void hide_layer_for_refused_overlay(void) {
+    if (g_overlay_refused) {
+        sc_layer_hide();
+        g_layer_hide_wait = sc_layer_game_shown() ? LAYER_OVERLAP_FRAMES : 0;
+    } else {
+        hide_layer_for_copy();
+    }
+    g_overlay_refused = 1;
+}
+
 static struct wl_event_source *g_answer_source, *g_pictures_source;
 static int on_engine_answer(int fd, uint32_t mask, void *data);
 static int on_pictures_finished(int fd, uint32_t mask, void *data);
@@ -3200,6 +3240,8 @@ static void render_scene(void) {
     if (atomic_load(&g_stream_on)) {
         g_dirty_since_ns = 0;
         g_zero_copy_shown = NULL;
+        g_layer_hide_wait = 0;
+        g_layer_show_wait = 0;
         settle_unwaited();
         render_stream();
         return;
@@ -3261,8 +3303,14 @@ static void render_scene(void) {
     struct surface *layer_only = ahb_only ? ahb_only : hdr_unimported_fullscreen(&dl, w, h);
     g_scene_layer_only = hdr_route == 3 || layer_only;
     const int bfi = g_bfi_running && !g_scene_layer_only;
+    /* Quest shows every scene on a display layer: its Android swapchain shows corrupt frames. */
     /* The compositor pass BFI needs is route 2; a fullscreen HDR scene on route 0 would lose its HDR there too. */
     if (bfi && (hdr_route == 1 || (hdr_route == 0 && hs.n_hdr > 0))) hdr_route = 2;
+    /* SDR only: route 2 composes HDR through an eight-bit scene. */
+    const int frc_ok = !g_scene_layer_only && !vkp_quest_layer_presentation() && hdr_route == 0 && hs.n_hdr == 0;
+    const int sys_frc_on = system_frc_active(now_ns());
+    const int sys_frc = frc_ok && sys_frc_on;
+    vkp_framegen_block_lsfg_npu(sys_frc_on);
     const int cursor_on = hdr_route == 3 || layer_only ? 0 : add_cursor(&dl, w);
     static int cursor_layer_said;
     if (layer_only && atomic_load(&g_cursor_composite) && !cursor_layer_said) {
@@ -3296,6 +3344,9 @@ static void render_scene(void) {
             droiddeck_log("framegen", "generated frames and the composed HDR picture go on the game's display layer");
         }
         if (framegen ? generated >= 0 : sc_layer_present_hdr_scene(dl.d, dl.n, &hs.hf, w, h, hs.color) == 0) {
+            g_layer_hide_wait = 0;
+            g_layer_show_wait = 0;
+            g_overlay_refused = 0;
             rendered = vkp_base_black(w, h) == 0;
             if (fell_back) { fell_back = 0; droiddeck_log("color", "the composed picture is on the game's display layer again"); }
         } else {
@@ -3310,6 +3361,8 @@ static void render_scene(void) {
     if (hdr_route == 2) {
         int how = 0;
         sc_layer_hide();
+        g_layer_hide_wait = sc_layer_game_shown() ? LAYER_OVERLAP_FRAMES : 0;
+        g_layer_show_wait = 0;
         rendered = vkp_render_hdr(w, h, dl.d, dl.n, &hs.hf, &how) == 0;
         copy = 1;
         if (rendered && how == 1) droiddeck_color_frame_shown(hs.color, DROIDDECK_HDR_SWAPCHAIN, 0);
@@ -3323,20 +3376,24 @@ static void render_scene(void) {
     } else if (hdr_route == 0 || hdr_route == 3) {
     const int pass_on = fx_on || framegen;
     tell_overlay_planes();
-    const int fg_layer = framegen && !g_mirror_capture && hdr_route == 0 &&
+    /* Probes stay off frame generation, and off HDR scenes the cursor moved to another route. */
+    const int frc_probe = frc_ok && !sys_frc && !framegen && !bfi && hdr_route == 0 && system_frc_probe();
+    const int fg_layer = framegen && !sys_frc && !g_mirror_capture && hdr_route == 0 &&
                          (vkp_framegen_queues() || framegen_fits_layer());
     g_framegen_layer = fg_layer;
     /* Linear with the ZeroFG pacer: composed through a plain copy, so the pacer times the game's frames too. */
     const int fg_linear = fg_layer && !fx_on && vkp_effects_linear_pass() && vkp_framegen_pacer_needs_pass();
     const int fx_pass = fx_on || fg_linear;
-    int li = (g_zero_copy && !g_mirror_capture && (!framegen || fg_layer) && !bfi && !cardboard && !cursor_on) ? layer_candidate(&dl, w, h) : -1;
+    int li = (g_zero_copy && !g_mirror_capture && (!framegen || fg_layer) && !bfi && !sys_frc && !frc_probe && !cardboard &&
+                  !cursor_on)
+                 ? layer_candidate(&dl, w, h) : -1;
     int over = li >= 0 ? dl.n - 1 - li : 0;
     const int fx_blocks = (li >= 0 && fx_pass && over > 0);
     if (fx_blocks) { li = -1; over = 0; }
     const int ov_blocks = (li >= 0 && over > 0 && !fx_blocks && !sc_layer_overlay_affordable());
     if (ov_blocks) { li = -1; over = 0; }
-    const int blocked = (framegen && !fg_layer) ? 1 : bfi ? 4 : (fx_blocks ? 2 : (ov_blocks ? 3 : 0));
-    if (g_zero_copy && !cursor_on && blocked != g_zero_copy_paused) {
+    const int blocked = sys_frc ? 5 : frc_probe ? 6 : (framegen && !fg_layer) ? 1 : bfi ? 4 : (fx_blocks ? 2 : (ov_blocks ? 3 : 0));
+    if (g_zero_copy && !cursor_on && blocked != 6 && blocked != g_zero_copy_paused) {
         g_zero_copy_paused = blocked;
         if (blocked == 1)
             droiddeck_log("framegen", "zero-copy paused: frame generation needs the compositor pass");
@@ -3344,6 +3401,9 @@ static void render_scene(void) {
             droiddeck_log("effects", "zero-copy paused: a window above the game needs the compositor pass for the whole scene");
         else if (blocked == 4)
             droiddeck_log("bfi", "zero-copy paused: black frame insertion needs the compositor pass");
+        else if (blocked == 5)
+            droiddeck_log("layer", "zero-copy paused: the system's frame interpolation is on, and it only sees frames "
+                                   "drawn on the app's own surface");
         else if (blocked == 3) {
             const struct vkp_draw *top = &dl.d[dl.n - 1];
             struct surface *ts = surface_for_image(top->img);
@@ -3371,6 +3431,10 @@ static void render_scene(void) {
                    "the game's frames cannot be imported by the compositor: shown zero-copy, %s skipped",
                    framegen ? "frame generation" : "effects");
     }
+    /* The mirror of the deferred hide: a layer show applies at the next vsync, while the black base on the app's
+     * surface shows as soon as SurfaceFlinger latches it, so switching to the black base in the frame that brings the
+     * game layer back can show that black base for a frame. Keep the composed scene under it for that frame. */
+    const int layer_was_shown = sc_layer_game_shown();
     if (li >= 0 || ls) {
         vkp_apply_window_request();
         int r = -1;
@@ -3421,31 +3485,50 @@ static void render_scene(void) {
             if (ov <= 0) sc_layer_hide_overlay();
             if (ov < 0) {
                 settle_unwaited();
-                sc_layer_hide();
+                hide_layer_for_refused_overlay();
                 rendered = vkp_render(w, h, dl.d, dl.n) == 0;
+                copy_frame_queued(rendered);
                 copy = 1;
                 hdr_copy = "the overlay layer refused the window above it";
             } else {
-                rendered = vkp_base_black(w, h) == 0;
+                g_layer_hide_wait = 0;
+                g_overlay_refused = 0;
+                /* Quest shows the composed frame on the game layer itself (without frame generation or cardboard), so there is
+                 * no surface to hand over to. */
+                if ((!layer_was_shown || (g_layer_show_wait && g_layer_show_wait <= LAYER_OVERLAP_FRAMES)) &&
+                    hdr_route == 0 && hs.n_hdr == 0 &&
+                    !(vkp_quest_layer_presentation() && !vkp_framegen_active() && !vkp_cardboard_active())) {
+                    settle_unwaited();
+                    rendered = vkp_render_without_framegen(w, h, dl.d, dl.n) == 0;
+                    /* 1 + the composed frames copied so far: a failed copy keeps the overlap pending for the retry
+                     * without counting as a frame. */
+                    g_layer_show_wait = (layer_was_shown ? g_layer_show_wait : 1) + rendered;
+                } else {
+                    g_layer_show_wait = 0;
+                    rendered = vkp_base_black(w, h) == 0;
+                }
                 g_scene_queues = sc_layer_queues();
             }
         } else {
             settle_unwaited();
-            sc_layer_hide();
+            hide_layer_for_copy();
             rendered = vkp_render(w, h, dl.d, dl.n) == 0;
+            copy_frame_queued(rendered);
             copy = 1;
             hdr_copy = "its display layer was unavailable this frame";
         }
     } else {
         settle_unwaited();
-        sc_layer_hide();
+        hide_layer_for_copy();
         rendered = vkp_render(w, h, dl.d, dl.n) == 0;
+        copy_frame_queued(rendered);
         copy = 1;
         hdr_copy = ov_blocks ? "a window is above it and this display cannot compose a second layer in hardware"
                  : fx_blocks ? "a window is above it and screen effects need the whole scene"
                  : !g_zero_copy ? "zero-copy presentation is off"
                  : framegen ? "frame generation needs the compositor pass"
                  : bfi ? "black frame insertion needs the compositor pass"
+                 : sys_frc || frc_probe ? "the system's frame interpolation only sees the app's own surface"
                  : "it is not the one fullscreen window (only that one gets its own display layer)";
     }
     }
@@ -3606,6 +3689,9 @@ static void on_vsync(int64_t frame_time_ns) {
     if (vkp_apply_window_request()) tick_change = 1;
     if (vkp_effects_sync()) tick_change = 1;
     if (vkp_cardboard_pose_changed()) tick_change = 1;
+    if ((g_layer_hide_wait || g_layer_show_wait) &&
+        !(vkp_quest_layer_presentation() && !vkp_framegen_active() && !vkp_cardboard_active()))
+        tick_change = 1;
     if (tick_change) g_dirty = 1;
     bfi_update();
     if (g_bfi_running) {

@@ -1978,6 +1978,49 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("zeroCopy.${prefMode(mode)}", on).apply()
     }
 
+
+    fun systemFrcProbe(context: Context, mode: String): Boolean =
+        prefs(context).getBoolean("systemFrcProbe.${prefMode(mode)}", false)
+
+    fun setSystemFrcProbe(context: Context, mode: String, on: Boolean) {
+        prefs(context).edit().putBoolean("systemFrcProbe.${prefMode(mode)}", on).apply()
+    }
+
+    /**
+     * Whether the system's frame interpolation is running now: null until it has run once since boot, when its
+     * rate property first appears.
+     */
+    fun systemFrcInterpolating(): Boolean? {
+        val v = systemProperty("vendor.gpp.gfrc.interp.rate") ?: return null
+        return if (v.isEmpty()) null else (v.toIntOrNull() ?: 0) > 0
+    }
+
+    /** Qualcomm's Hexagon (HEXLP) interpolation skips surfaces larger than 1728x3840, either way round ("fallback to
+     *  FRC 1x"); the app's surface fills its window. Other GPP paths have no known limit, so only HEXLP phones warn. */
+    fun systemFrcScreenTooLarge(context: Context): Boolean {
+        if (systemProperty("vendor.gpp.hexlp.usecase").isNullOrEmpty()) return false
+        val wm = context.getSystemService(android.view.WindowManager::class.java) ?: return false
+        val (w, h) = if (android.os.Build.VERSION.SDK_INT >= 30) {
+            wm.currentWindowMetrics.bounds.let { it.width() to it.height() }
+        } else {
+            val m = android.util.DisplayMetrics()
+            @Suppress("DEPRECATION") wm.defaultDisplay.getRealMetrics(m)
+            m.widthPixels to m.heightPixels
+        }
+        return maxOf(w, h) > 3840 || minOf(w, h) > 1728
+    }
+
+    /** Qualcomm's GPP frame interpolation, which makers' game assistants (Honor's Game Space, others using GPP) switch
+     *  on per app. DroidDeck starts it by leaving the game's layer while the assistant's panel has the window's focus. */
+    val systemFrcSupported: Boolean by lazy { systemProperty("vendor.gpp.create_frc_extension") == "1" }
+
+    private val systemPropertyGet by lazy {
+        runCatching { Class.forName("android.os.SystemProperties").getMethod("get", String::class.java) }.getOrNull()
+    }
+
+    private fun systemProperty(name: String): String? =
+        runCatching { systemPropertyGet?.invoke(null, name) as String? }.getOrNull()
+
     const val FPS_UNPACED = -1
 
     const val FPS_LIMIT_OFF = 15

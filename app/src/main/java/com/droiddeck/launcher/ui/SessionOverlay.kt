@@ -336,6 +336,9 @@ class DrawerActions(
     val onFrameGenReset: () -> Unit = {},
     val fpsLimit: Int = 0,
     val onFpsLimit: (Int) -> Unit = {},
+    /** The system frame interpolation probe; null where the phone has no such interpolation. */
+    val systemFrc: Boolean? = null,
+    val onSystemFrc: (Boolean) -> Unit = {},
     val cornerTap: Boolean = false,
     val onCornerTap: (Boolean) -> Unit = {},
     val blackFrameInsertion: Boolean = false,
@@ -998,6 +1001,47 @@ private fun DrawerPerformancePage(host: MenuHost, a: DrawerActions, track: (Stri
     DroidDeckHudSettings(host, a, track)
 }
 
+/** The property changes when the game assistant's toggle does, so it is re-read while the menu is open. */
+@Composable
+internal fun rememberSystemFrcInterpolating(): Boolean? {
+    var interpolating by remember { mutableStateOf(SessionPrefs.systemFrcInterpolating()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            interpolating = SessionPrefs.systemFrcInterpolating()
+            kotlinx.coroutines.delay(1000)
+        }
+    }
+    return interpolating
+}
+
+@Composable
+private fun SystemFrcSettings(
+    host: MenuHost, on: Boolean, frameGenOn: Boolean, track: (String) -> Modifier, onChange: (Boolean) -> Unit,
+) {
+    val context = LocalContext.current
+    val config = androidx.compose.ui.platform.LocalConfiguration.current
+    val tooLarge = remember(config.screenWidthDp, config.screenHeightDp, config.densityDpi) {
+        SessionPrefs.systemFrcScreenTooLarge(context)
+    }
+    val interpolating = rememberSystemFrcInterpolating()
+    val status = stringResource(when (interpolating) {
+        true -> R.string.system_frc_status_on
+        false -> R.string.system_frc_status_off
+        null -> R.string.system_frc_status_unused
+    })
+    SettingsGroup(stringResource(R.string.system_frc_title), key = "frame-generation-system-frc", detail = summary(status)) {
+        ToggleRow(host, "system-frame-interpolation", stringResource(R.string.display_system_frc),
+            stringResource(R.string.display_system_frc_summary), on,
+            chipModifier = track("system-frame-interpolation"), onChange = onChange)
+        SettingsRow(stringResource(R.string.system_frc_status_label), status) {}
+        // Both would interpolate: DroidDeck's generated frames reach the app's surface, where the assistant adds its own.
+        if (frameGenOn && interpolating == true)
+            SettingsRow(stringResource(R.string.system_frc_warning_title), stringResource(R.string.system_frc_framegen_warning)) {}
+        if (on && tooLarge)
+            SettingsRow(stringResource(R.string.system_frc_warning_title), stringResource(R.string.system_frc_screen_warning)) {}
+    }
+}
+
 
 
 @Composable
@@ -1025,6 +1069,9 @@ private fun DrawerFrameGenSettings(host: MenuHost, a: DrawerActions, track: (Str
 @Composable
 private fun DrawerFrameGenPage(host: MenuHost, a: DrawerActions, track: (String) -> Modifier) {
     DrawerFrameGenSettings(host, a, track)
+    a.systemFrc?.let { on ->
+        SystemFrcSettings(host, on, a.frameGen.engine != FrameGen.ENGINE_OFF, track, a.onSystemFrc)
+    }
 }
 
 

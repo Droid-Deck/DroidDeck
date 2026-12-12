@@ -91,6 +91,7 @@
     <string name="lsfg_npu_unavailable">Apps can\'t use this device\'s NPU</string>
     <string name="lsfg_npu_dll">This version of Lossless Scaling doesn\'t work with the NPU</string>
     <string name="lsfg_npu_failed">The NPU engine didn\'t start</string>
+    <string name="lsfg_npu_system_fg">Off while the phone interpolates</string>
     <string name="hud_fg_unsupported">%1$s: unsupported</string>
     <string name="hud_fg_failed">%1$s: engine failed</string>
     <string name="hud_fg_needs_lossless">%1$s: needs Lossless Scaling</string>
@@ -2941,6 +2942,16 @@
     <string name="phantom_warning">%1$s. %2$s\n\n%3$s</string>
     <string name="display_session">Session display</string>
     <string name="display_zero_copy">Zero-copy presentation</string>
+    <string name="display_system_frc">Allow system frame interpolation</string>
+    <string name="system_frc_title">System frame interpolation</string>
+    <string name="system_frc_status_label">Interpolation now</string>
+    <string name="system_frc_status_on">On</string>
+    <string name="system_frc_status_off">Off: turn it on in the game assistant</string>
+    <string name="system_frc_status_unused">Not used yet: turn it on in the game assistant</string>
+    <string name="system_frc_warning_title">Warning</string>
+    <string name="system_frc_framegen_warning">DroidDeck\'s frame generation is on too, so frames get interpolated twice. Turn one of them off.</string>
+    <string name="system_frc_screen_warning">Screen too large for the phone\'s interpolation (max 3840×1728).</string>
+    <string name="display_system_frc_summary">Lets the phone\'s game assistant interpolate games with Zero-copy on. Works best with the game capped in Steam, e.g. at 30 or 60 fps.</string>
     <string name="display_resolution_landscape">Landscape resolution</string>
     <string name="display_resolution_portrait">Portrait resolution</string>
     <string name="display_follow_landscape">Follow landscape (%1$d×%2$d)</string>

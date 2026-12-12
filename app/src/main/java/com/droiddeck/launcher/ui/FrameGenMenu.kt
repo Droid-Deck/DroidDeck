@@ -310,7 +310,9 @@ private fun LsfgNpuRow(mode: FrameGen.Mode, onPick: (FrameGen.Mode) -> Unit, liv
         }
     }
     val title = stringResource(R.string.lsfg_npu_title)
-    val reason = LsfgNpu.blocked(context, LsfgNpu.state)
+    // The system's GPP interpolation can use the same DSP; the compositor keeps the NPU path off meanwhile.
+    val systemFg = com.droiddeck.launcher.session.SessionPrefs.systemFrcSupported && rememberSystemFrcInterpolating() == true
+    val reason = if (systemFg) stringResource(R.string.lsfg_npu_system_fg) else LsfgNpu.blocked(context, LsfgNpu.state)
     SettingsRow(title, reason ?: stringResource(R.string.lsfg_npu_hint)) {
         ToggleSwitch(
             mode.npu, enabled = reason == null || mode.npu, label = title,

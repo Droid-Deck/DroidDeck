@@ -621,6 +621,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var appScale by mutableStateOf(com.droiddeck.launcher.core.AppUiPrefs.DEFAULT_SCALE)
     private var hdrOn by mutableStateOf(false)
     private var zeroCopyOn by mutableStateOf(true)
+    private var systemFrcProbeOn by mutableStateOf<Boolean?>(null)
     private var producerAcquireFences by mutableStateOf(false)
     private var upscaler by mutableStateOf(0)
     private var upscaleSharpness by mutableStateOf(75)
@@ -2200,6 +2201,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             stopRightStickScroll()
         }
         if (hasFocus) {
+            // The session's drawer can change it while both windows show.
+            settingsMode?.let { if (systemFrcProbeOn != null) systemFrcProbeOn = SessionPrefs.systemFrcProbe(this, it) }
             com.droiddeck.launcher.ui.DualScreenPanel.yieldTo(taskId, false)
             applyLauncherFullscreen()
         }
@@ -2989,7 +2992,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             ModeSettings(
                 mode = mode, resolution = resolution, resolutionPortrait = resolutionPortrait,
                 panelSize = com.droiddeck.launcher.session.SessionDisplay.panelSize(this),
-                hdr = hdrOn, hdrReason = hdrReason, hdrDisplay = hdrDisplay, zeroCopy = zeroCopyOn,
+                hdr = hdrOn, hdrReason = hdrReason, hdrDisplay = hdrDisplay, zeroCopy = zeroCopyOn, systemFrcProbe = systemFrcProbeOn,
                 producerAcquireFences = producerAcquireFences.takeIf {
                     mode == SessionService.MODE_STEAM &&
                         com.droiddeck.launcher.runtime.FrameAcquireWorkerProbe.available(this)
@@ -3059,6 +3062,12 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     if (com.droiddeck.launcher.wayland.CompositorHost.isStarted && !SessionState.hdr &&
                         SessionPrefs.prefMode(SessionState.mode) == SessionPrefs.prefMode(mode))
                         com.droiddeck.launcher.wayland.WaylandCompositor.nativeSetZeroCopy(on)
+                },
+                onSystemFrcProbe = { on ->
+                    SessionPrefs.setSystemFrcProbe(this, mode, on); systemFrcProbeOn = on
+                    if (com.droiddeck.launcher.wayland.CompositorHost.isStarted &&
+                        SessionPrefs.prefMode(SessionState.mode) == SessionPrefs.prefMode(mode))
+                        com.droiddeck.launcher.wayland.WaylandCompositor.nativeSetSystemFrcProbe(on)
                 },
                 onProducerAcquireFences = {
                     SessionPrefs.setProducerAcquireFences(this, it)
@@ -3442,6 +3451,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         loadBootMovie()
         hdrOn = SessionPrefs.hdr(this, mode)
         zeroCopyOn = SessionPrefs.zeroCopy(this, mode)
+        systemFrcProbeOn = if (SessionPrefs.systemFrcSupported) SessionPrefs.systemFrcProbe(this, mode) else null
         producerAcquireFences = SessionPrefs.producerAcquireFences(this)
         upscaler = SessionPrefs.upscaler(this)
         upscaleSharpness = SessionPrefs.upscaleSharpness(this)
