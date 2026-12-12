@@ -2674,6 +2674,7 @@
     <string name="bnet_dl_failed">Program pobierający Blizzarda zatrzymał się: %1$s</string>
     <string name="bnet_dl_stalled">Program pobierający Blizzarda przestał robić postępy.</string>
     <string name="bnet_dl_agent_error">Błąd Blizzarda %1$s</string>
+    <string name="bnet_dl_folder_access">Blizzard nie mógł uzyskać dostępu do folderu gry (błąd 703). Sprawdź jego uprawnienia lub wybierz inny folder.</string>
     <string name="bnet_update">Aktualizuj</string>
     <string name="bnet_store">Gry Blizzarda</string>
     <string name="stores_resume_install">Wznów instalację</string>

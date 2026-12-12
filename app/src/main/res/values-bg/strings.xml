@@ -2622,6 +2622,7 @@
     <string name="bnet_dl_failed">Програмата за изтегляне на Blizzard спря: %1$s</string>
     <string name="bnet_dl_stalled">Програмата за изтегляне на Blizzard спря да напредва.</string>
     <string name="bnet_dl_agent_error">Грешка на Blizzard %1$s</string>
+    <string name="bnet_dl_folder_access">Blizzard не успя да получи достъп до папката на играта (грешка 703). Проверете разрешенията ѝ или изберете друга папка.</string>
     <string name="bnet_update">Актуализиране</string>
     <string name="bnet_store">Игри на Blizzard</string>
     <string name="stores_resume_install">Продължи инсталацията</string>

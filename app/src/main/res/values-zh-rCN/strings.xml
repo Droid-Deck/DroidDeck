@@ -2674,6 +2674,7 @@
     <string name="bnet_dl_failed">暴雪下载器已停止：%1$s</string>
     <string name="bnet_dl_stalled">暴雪下载器已停止进展。</string>
     <string name="bnet_dl_agent_error">暴雪错误 %1$s</string>
+    <string name="bnet_dl_folder_access">暴雪无法访问游戏文件夹（错误 703）。请检查其权限或选择其他文件夹。</string>
     <string name="bnet_update">更新</string>
     <string name="bnet_store">暴雪游戏</string>
     <string name="stores_resume_install">继续安装</string>

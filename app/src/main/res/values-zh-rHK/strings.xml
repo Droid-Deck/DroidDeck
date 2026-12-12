@@ -2594,6 +2594,7 @@
     <string name="bnet_dl_failed">暴雪下載器已停止：%1$s</string>
     <string name="bnet_dl_stalled">暴雪下載器已停止進展。</string>
     <string name="bnet_dl_agent_error">暴雪錯誤 %1$s</string>
+    <string name="bnet_dl_folder_access">暴雪無法存取遊戲資料夾（錯誤 703）。請檢查其權限或選擇其他資料夾。</string>
     <string name="bnet_update">更新</string>
     <string name="bnet_store">Blizzard 遊戲</string>
     <string name="stores_resume_install">繼續安裝</string>

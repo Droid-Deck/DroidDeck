@@ -2597,6 +2597,7 @@
     <string name="bnet_dl_failed">Pengunduh Blizzard berhenti: %1$s</string>
     <string name="bnet_dl_stalled">Pengunduh Blizzard berhenti berjalan.</string>
     <string name="bnet_dl_agent_error">Kesalahan Blizzard %1$s</string>
+    <string name="bnet_dl_folder_access">Blizzard tidak dapat mengakses folder game (kesalahan 703). Periksa izinnya atau pilih folder lain.</string>
     <string name="bnet_update">Perbarui</string>
     <string name="bnet_store">Game Blizzard</string>
     <string name="stores_resume_install">Lanjutkan instalasi</string>

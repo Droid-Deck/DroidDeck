@@ -4,10 +4,12 @@ import http.client
 import json
 import math
 import os
+from pathlib import Path
 import re
 import runpy
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -156,7 +158,13 @@ function watch(path) {
     save(".json", s);
     if (/"form"\s*:\s*\{/.test(s)) {
       var refused = /"error"\s*:\s*(\d+)/.exec(object(s, "game_dir"));
-      if (refused && +refused[1] != 0) throw new Error(+refused[1] == 800 ? "the game folder already holds a game" : "Battle.net refused the game folder (error " + refused[1] + ")");
+      if (refused && +refused[1] != 0) {
+        var code = +refused[1];
+        var reason = "Battle.net refused the game folder (error " + code + ")";
+        if (code == 703) reason = "Battle.net could not access the game folder (error 703)";
+        if (code == 800) reason = "the game folder already holds a game";
+        throw new Error(reason);
+      }
     } else if (/"error"\s*:\s*[1-9]/.test(s)) break;
     var state = /"state"\s*:\s*(\d+)/.exec(s.replace(/"extended_status"\s*:\s*\{[^}]*\}/, "")), complete = /"download_complete"\s*:\s*true/.test(s);
     state = state ? +state[1] : 0;
@@ -339,6 +347,58 @@ def install_path(root, library):
         return "Z:" + library
     letter, target = drive
     return letter.upper() + ":\\" + path[len(target):].strip("/").replace("/", "\\")
+
+
+def _heal_install_permissions(folder):
+    root = Path(folder)
+    if any(path.is_symlink() for path in (root, *root.parents)) or not root.exists():
+        return
+    pending = [root]
+    while pending:
+        path = pending.pop()
+        try:
+            st = path.lstat()
+        except OSError:
+            continue
+        if stat.S_ISLNK(st.st_mode):
+            continue
+        mode = stat.S_IMODE(st.st_mode)
+        wanted = mode | stat.S_IRUSR | stat.S_IWUSR
+        if stat.S_ISDIR(st.st_mode):
+            wanted |= stat.S_IXUSR
+        if wanted != mode:
+            try:
+                os.chmod(path, wanted, follow_symlinks=False)
+            except OSError:
+                continue
+        if stat.S_ISDIR(st.st_mode):
+            try:
+                with os.scandir(path) as entries:
+                    for entry in entries:
+                        try:
+                            if not entry.is_symlink():
+                                pending.append(Path(entry.path))
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+
+
+def heal_install_folder(folder):
+    folder = Path(folder).absolute()
+    try:
+        if any(path.is_symlink() for path in (folder, *folder.parents)):
+            return
+        _heal_install_permissions(folder)
+    except (OSError, RuntimeError, ValueError):
+        return
+    try:
+        game_env = runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), "droiddeck-game-env"))
+        unlocked, cleared = game_env["heal_shared_data_locked"](folder)
+    except (OSError, KeyError, TypeError, ValueError):
+        unlocked, cleared = [], []
+    if cleared:
+        say("cleared %d stale Windows owners in the game folder; unlocked: %s" % (len(cleared), ", ".join(unlocked) or "none"))
 
 
 def keeps_open(root):
@@ -1562,6 +1622,7 @@ def agent_job(root, action, uid, product="", folder="", locale="enUS", country="
         stop_leftovers(pfx)
         if action == "install":
             windows = install_path(root, folder)
+            heal_install_folder(folder)
         emit("STATE", "starting")
         base = os.path.join(CACHE, "agent-%s" % uid)
         os.makedirs(CACHE, exist_ok=True)
@@ -1625,6 +1686,8 @@ def agent_job(root, action, uid, product="", folder="", locale="enUS", country="
         except OSError:
             reason = None
         code = status.get("error")
+        if reason is None and code == 703:
+            reason = "Battle.net could not access the game folder (error 703)"
         if reason is None and isinstance(code, int) and code > 0:
             emit("ERROR", "agent %d" % code)
             say("the %s of %s stopped: Agent error %d" % (action, uid, code))

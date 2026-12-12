@@ -5,6 +5,8 @@ from pathlib import Path
 import re
 import runpy
 import shutil
+import stat
+import struct
 import tempfile
 import time
 import unittest
@@ -1526,6 +1528,103 @@ class AgentTest(Temp):
         self.assertIn('var patch = zone == "cn" ? "cn.patch.battlenet.com.cn" : zone + ".patch.battle.net";', script)
         self.assertIn("+ patch + ':1119/'", script)
 
+    def test_the_driver_maps_game_dir_errors_to_readable_reasons(self):
+        script = BNET["AGENT_SCRIPT"]
+        self.assertIn('if (code == 703) reason = "Battle.net could not access the game folder (error 703)";', script)
+        self.assertIn('if (code == 800) reason = "the game folder already holds a game";', script)
+
+
+class InstallFolderHealTest(Temp):
+    def test_stale_owners_in_the_install_folder_are_cleared(self):
+        roots, notes = [], []
+
+        def heal(root):
+            roots.append(root)
+            return ["Data"], [".", "Data"]
+
+        with mock.patch.object(BNET["runpy"], "run_path", return_value={"heal_shared_data_locked": heal}), \
+                mock.patch.dict(BNET, {"say": notes.append}):
+            BNET["heal_install_folder"](str(self.tmp / "install"))
+        self.assertEqual(roots, [self.tmp / "install"])
+        self.assertEqual(notes, ["cleared 2 stale Windows owners in the game folder; unlocked: Data"])
+
+    def test_a_folder_that_cannot_be_checked_does_not_stop_the_install(self):
+        for error in (OSError("xattrs"), KeyError("heal_shared_data_locked")):
+            with self.subTest(error=error), mock.patch.object(BNET["runpy"], "run_path", side_effect=error):
+                self.assertIsNone(BNET["heal_install_folder"](str(self.tmp / "install")))
+
+    def test_unreadable_install_folder_entries_are_made_writable(self):
+        folder = self.tmp / "install"
+        data = folder / "Data"
+        data.mkdir(parents=True)
+        blocked = data / "data"
+        blocked.write_bytes(b"x")
+        blocked.chmod(0o400)
+        data.chmod(0o500)
+        folder.chmod(0o500)
+        try:
+            with mock.patch.object(BNET["runpy"], "run_path", return_value={"heal_shared_data_locked": lambda root: ([], [])}):
+                BNET["heal_install_folder"](str(folder))
+            self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE(data.stat().st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE(blocked.stat().st_mode), 0o600)
+        finally:
+            folder.chmod(0o700)
+            data.chmod(0o700)
+            blocked.chmod(0o600)
+
+    def test_unreadable_descendants_are_repaired_before_windows_cleanup(self):
+        folder = self.tmp / "install"
+        data = folder / "Data"
+        data.mkdir(parents=True)
+        blocked = data / "payload"
+        blocked.write_bytes(b"x")
+        sibling = self.write("other/payload", "keep", 0o440)
+        linked = self.write("external/payload", "keep", 0o440)
+        (folder / "link").symlink_to(linked.parent, target_is_directory=True)
+        subs = (21, 0x0badf00d, 0x0ddba11, 10122, 1000)
+        sid = bytes([1, len(subs)]) + (5).to_bytes(6, "big") + struct.pack("<5I", *subs)
+        descriptor = b"\x01\x00" + struct.pack("<BBHIIII", 1, 0, 0x8004, len(sid), 0, 0, 0) + sid
+        try:
+            os.setxattr(blocked, "user.wine.sd", descriptor)
+        except OSError:
+            self.skipTest("needs user xattrs")
+        blocked.chmod(0)
+        data.chmod(0o300)
+        folder.chmod(0o2510)
+        scan = os.scandir
+
+        def checked_scan(path):
+            self.assertEqual(stat.S_IMODE(os.stat(path).st_mode) & 0o700, 0o700)
+            return scan(path)
+
+        try:
+            with mock.patch.object(BNET["os"], "scandir", side_effect=checked_scan):
+                BNET["heal_install_folder"](str(folder))
+            self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o2710)
+            self.assertEqual(stat.S_IMODE(data.stat().st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE(blocked.stat().st_mode), 0o600)
+            self.assertNotIn("user.wine.sd", os.listxattr(blocked))
+            self.assertEqual(stat.S_IMODE(sibling.stat().st_mode), 0o440)
+            self.assertEqual(stat.S_IMODE(linked.stat().st_mode), 0o440)
+        finally:
+            folder.chmod(0o700)
+            data.chmod(0o700)
+            blocked.chmod(0o600)
+
+    def test_symlinked_roots_and_ancestors_are_not_repaired(self):
+        target = self.tmp / "external"
+        target.mkdir()
+        payload = self.write("external/install/payload", "keep", 0o400)
+        link = self.tmp / "link"
+        link.symlink_to(target, target_is_directory=True)
+        with mock.patch.object(BNET["runpy"], "run_path") as cleanup:
+            for folder in (link, link / "install"):
+                BNET["heal_install_folder"](str(folder))
+                BNET["_heal_install_permissions"](str(folder))
+            cleanup.assert_not_called()
+        self.assertEqual(stat.S_IMODE(payload.stat().st_mode), 0o400)
+
 
 class AgentJobTest(Harness):
     def setUp(self):
@@ -1553,6 +1652,7 @@ class AgentJobTest(Harness):
                                          "stop_leftovers": lambda pfx: True, "CACHE": str(self.tmp / "cache")})
         patcher.start()
         self.addCleanup(patcher.stop)
+        self.child = Child
         popen = mock.patch.object(BNET["subprocess"], "Popen", Child)
         popen.start()
         self.addCleanup(popen.stop)
@@ -1579,6 +1679,25 @@ class AgentJobTest(Harness):
         self.assertEqual(cmd[cmd.index("--") + 2:-1], ["agent-serve", "install", "gryphon", "gryphon", "Z:" + folder, "enUS", "USA", "US"])
         self.assertEqual([kind for kind, _ in self.lines], ["STATE", "PROGRESS", "DONE"])
         self.assertEqual(json.loads(self.lines[-1][1]), {"install_dir": "Z:" + folder, "exe": "WarcraftRumble.exe", "version": "16.1.2.119725"})
+
+    def test_an_install_heals_stale_owners_before_it_starts_the_agent(self):
+        self.install()
+        folder = str(self.tmp / "Games/Battle.net/World of Warcraft")
+        self.files = {".json": json.dumps({"state": 1004, "download_complete": True}),
+                      ".game": json.dumps({"installed": True, "playable": True, "install_dir": "Z:" + folder,
+                                           "local_version": "1"})}
+        events = []
+
+        class Recording(self.child):
+            def __init__(self, cmd, **kwargs):
+                events.append("popen")
+                super().__init__(cmd, **kwargs)
+
+        with mock.patch.dict(BNET, {"heal_install_folder": lambda path: events.append(("heal", path))}), \
+                mock.patch.object(BNET["subprocess"], "Popen", Recording):
+            code = BNET["agent_job"](self.root, "install", "wow", "wow", folder, "enUS", "USA", "US", poll=0)
+        self.assertEqual(code, 0)
+        self.assertEqual(events, [("heal", folder), "popen"])
 
     def test_an_install_on_another_volume_is_handed_over_by_its_drive_once_the_prefix_is_stopped(self):
         self.install()
@@ -1630,7 +1749,9 @@ class AgentJobTest(Harness):
         self.install()
         self.files = {".json": json.dumps({"progress": 1.0}),
                       ".game": json.dumps({"installed": True, "playable": True, "install_dir": "Z:/g", "local_version": "2"})}
-        self.assertEqual(BNET["agent_job"](self.root, "update", "gryphon", poll=0), 0)
+        with mock.patch.dict(BNET, {"heal_install_folder": mock.Mock()}) as values:
+            self.assertEqual(BNET["agent_job"](self.root, "update", "gryphon", poll=0), 0)
+            values["heal_install_folder"].assert_not_called()
         self.assertIn("agent-serve", self.started[0])
         self.assertEqual(json.loads(self.lines[-1][1])["version"], "2")
 
@@ -1781,7 +1902,9 @@ class AgentJobTest(Harness):
     def test_an_uninstall_is_done_once_the_agent_no_longer_lists_it(self):
         self.install()
         self.files = {".json": json.dumps({}), ".game": json.dumps({"installed": False})}
-        self.assertEqual(BNET["agent_job"](self.root, "uninstall", "gryphon", poll=0), 0)
+        with mock.patch.dict(BNET, {"heal_install_folder": mock.Mock()}) as values:
+            self.assertEqual(BNET["agent_job"](self.root, "uninstall", "gryphon", poll=0), 0)
+            values["heal_install_folder"].assert_not_called()
         self.assertEqual(self.lines[-1], ("DONE", json.dumps({"uninstalled": "gryphon"})))
 
     def test_a_gamescope_that_cannot_start_is_reported(self):
@@ -1817,7 +1940,9 @@ class AgentJobTest(Harness):
         self.assertEqual(BNET["agent_job"](self.root, "uninstall", "gryphon", poll=0), 1)
         self.assertEqual(self.lines[-1][0], "ERROR")
         self.files = {".game": json.dumps({})}
-        self.assertEqual(BNET["agent_job"](self.root, "uninstall", "gryphon", poll=0), 0)
+        with mock.patch.dict(BNET, {"heal_install_folder": mock.Mock()}) as values:
+            self.assertEqual(BNET["agent_job"](self.root, "uninstall", "gryphon", poll=0), 0)
+            values["heal_install_folder"].assert_not_called()
         self.assertEqual(self.lines[-1], ("DONE", json.dumps({"uninstalled": "gryphon"})))
 
     def test_without_battle_net_nothing_starts(self):
@@ -1829,7 +1954,9 @@ class AgentJobTest(Harness):
         self.install()
         self.states = [self.clients() + [(40, self.GAME)], [(40, self.GAME)], []]
         self.files = {".game": json.dumps({"installed": False})}
-        self.assertEqual(BNET["agent_job"](self.root, "uninstall", "gryphon", poll=0), 0)
+        with mock.patch.dict(BNET, {"heal_install_folder": mock.Mock()}) as values:
+            self.assertEqual(BNET["agent_job"](self.root, "uninstall", "gryphon", poll=0), 0)
+            values["heal_install_folder"].assert_not_called()
         self.assertEqual(self.lines[0], ("STATE", "waiting"))
         self.assertEqual(self.lines[1], ("STATE", "starting"))
 

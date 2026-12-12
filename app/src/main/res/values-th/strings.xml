@@ -2597,6 +2597,7 @@
     <string name="bnet_dl_failed">ตัวดาวน์โหลดของ Blizzard หยุดทำงาน: %1$s</string>
     <string name="bnet_dl_stalled">ตัวดาวน์โหลดของ Blizzard ไม่คืบหน้า</string>
     <string name="bnet_dl_agent_error">ข้อผิดพลาดของ Blizzard %1$s</string>
+    <string name="bnet_dl_folder_access">Blizzard ไม่สามารถเข้าถึงโฟลเดอร์เกมได้ (ข้อผิดพลาด 703) ตรวจสอบสิทธิ์หรือเลือกโฟลเดอร์อื่น</string>
     <string name="bnet_update">อัปเดต</string>
     <string name="bnet_store">เกมของ Blizzard</string>
     <string name="stores_resume_install">ดำเนินการติดตั้งต่อ</string>
