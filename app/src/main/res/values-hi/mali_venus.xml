@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="drivers_mali_venus_auto">इस फ़ोन पर Mali ब्रिज ने कोई चित्र नहीं दिखाया: इसके बजाय Mali (Venus) चालू है।</string>
+</resources>

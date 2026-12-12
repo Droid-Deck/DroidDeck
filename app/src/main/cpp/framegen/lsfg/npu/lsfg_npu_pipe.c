@@ -53,6 +53,7 @@ struct lsfg_npu_pipe {
     int t2_draining, t2_closing;
     int t2_conn_broken;
     _Atomic int t2_refused;
+    _Atomic int t2_out_rot;
     uint32_t t2_history;
     int t2_last_cur_slot;
     int t2_res_ready; lsfg_npu_t2_answer t2_res;
@@ -172,6 +173,7 @@ int lsfg_npu_pipe_service(lsfg_npu_pipe *p, const lsfg_npu_xfer *x, int only, ui
         const int mok = motion_map(p, x);
         pthread_mutex_lock(&p->mu);
         p->told = 1; p->conn_id = ++p->next_conn_id; p->fails = 0; p->motion_ok = mok;
+        atomic_store(&p->t2_refused, 0);   // a map refused in an earlier engine session says nothing about this one
         pthread_mutex_unlock(&p->mu);
         say(p, "frame generation: NPU service ready (%ux%u, %llu bytes shared, plans %#x, %u motion regions%s)", p->w, p->h, (unsigned long long)lsfg_npu_layout(p->n)->mem_size, lsfg_npu_layout(p->n)->plan,
             lsfg_npu_layout(p->n)->nmotion, p->motion_ok ? ": gamma and delta can come from it" : ": not the three images generate reads, so gamma and delta stay on the GPU");
@@ -184,6 +186,9 @@ int lsfg_npu_pipe_out_f16(const lsfg_npu_pipe *p) { return p && p->n && p->told 
 int lsfg_npu_pipe_t2_ok(const lsfg_npu_pipe *p) {
     return p && p->n && p->told && !atomic_load(&p->t2_refused) && ((lsfg_npu_layout(p->n)->plan >> LSFG_NPU_PLAN_TIER2) & 1u);
 }
+// The host's cooldown after a refused map ran out: the next Tier 2 job maps its buffers afresh (a refused entry keeps no slot)
+void lsfg_npu_pipe_t2_clear_refused(lsfg_npu_pipe *p) { if (p) atomic_store(&p->t2_refused, 0); }
+int lsfg_npu_pipe_t2_refused(const lsfg_npu_pipe *p) { return p && atomic_load(&p->t2_refused); }
 
 int lsfg_npu_pipe_threads(const lsfg_npu_pipe *p) {
     if (!p || !p->n || !p->told) return 4;
@@ -414,8 +419,16 @@ static void pipe_run_t2(lsfg_npu_pipe *p, uint64_t token, uint64_t count, int pr
     pthread_mutex_unlock(&p->mu);
     int ok = input_ok && !broken;
     int map_failed = 0, map_timed_out = 0, got = 0;
-    lsfg_npu_t2_buf out_bufs[LSFG_NPU_GENS];
+    const int req_rot = atomic_load(&p->t2_out_rot);
+    const int out_rot = (req_rot == 1 || req_rot == 3) ? req_rot : 0;
+    const uint32_t disp_w = out_rot ? img_h : img_w;
+    const uint32_t disp_h = out_rot ? img_w : img_h;
+    lsfg_npu_t2_buf out_bufs[LSFG_NPU_GENS + 1];
     memset(out_bufs, 0, sizeof out_bufs);
+    lsfg_npu_t2_buf real_rot_buf;
+    memset(&real_rot_buf, 0, sizeof real_rot_buf);
+    real_rot_buf.fd = -1;
+    real_rot_buf.slot_id = -1;
     lsfg_npu_msg done = {0};
     int cur_slot = -1, prev_slot = -1;
     if (ok) {
@@ -428,21 +441,25 @@ static void pipe_run_t2(lsfg_npu_pipe *p, uint64_t token, uint64_t count, int pr
         if (prev_slot == 0) { map_failed = 1; ok = 0; atomic_store(&p->t2_refused, 1); }
         else if (prev_slot < 0) { if (prev_slot == -1) map_timed_out = 1; ok = 0; }
     }
-    int out_slots[LSFG_NPU_GENS] = {-1, -1, -1};
-    if (ok && p->t2_history >= 2 && prev_slot >= 1 && ng > 0 && cb.acquire_out) {
-        got = cb.acquire_out(cb.ctx, img_w, img_h, ng, out_bufs);
-        if (got < 0) got = 0;
-        if (got > ng) got = ng;
-        if (got > LSFG_NPU_GENS) got = LSFG_NPU_GENS;
-        for (int g = 0; g < got; g++) {
+    int out_slots[LSFG_NPU_GENS + 1] = {-1, -1, -1, -1};
+    int real_rot_slot = -1;
+    int out_rot_used = 0;
+    const int want_gen = (p->t2_history >= 2 && prev_slot >= 1 && ng > 0) ? (ng > LSFG_NPU_GENS ? LSFG_NPU_GENS : ng) : 0;
+    const int want_total = want_gen + (out_rot ? 1 : 0);
+    if (ok && want_total > 0 && cb.acquire_out) {
+        int total_got = cb.acquire_out(cb.ctx, disp_w, disp_h, want_total, out_bufs);
+        if (total_got < 0) total_got = 0;
+        if (total_got > want_total) total_got = want_total;
+        if (total_got > LSFG_NPU_GENS + 1) total_got = LSFG_NPU_GENS + 1;
+        for (int g = 0; g < total_got; g++) {
             pthread_mutex_lock(&p->mu);
             const int oi = t2_register_locked(p, out_bufs[g].fd, out_bufs[g].size, prev_idx, cur_idx);
             pthread_mutex_unlock(&p->mu);
             t2_drain_retiring(p, deadline_ms);
             out_slots[g] = t2_ensure_mapped(p, oi, deadline_ms);
             if (out_slots[g] < 1) {
-                if (cb.abort_out) cb.abort_out(cb.ctx, out_bufs, got);
-                got = 0; ok = 0;
+                if (cb.abort_out) cb.abort_out(cb.ctx, out_bufs, total_got);
+                total_got = 0; ok = 0;
                 if (out_slots[g] == 0) {
                     map_failed = 1;
                     atomic_store(&p->t2_refused, 1);
@@ -450,6 +467,17 @@ static void pipe_run_t2(lsfg_npu_pipe *p, uint64_t token, uint64_t count, int pr
                     map_timed_out = 1;
                 }
                 break;
+            }
+        }
+        if (ok && total_got > 0) {
+            if (out_rot) {
+                /* Reserve last acquired slot for the rotated real frame; preceding slots are generated frames. */
+                real_rot_buf = out_bufs[total_got - 1];
+                real_rot_slot = out_slots[total_got - 1];
+                got = total_got - 1;
+                out_rot_used = out_rot;
+            } else {
+                got = total_got;
             }
         }
     }
@@ -476,13 +504,20 @@ static void pipe_run_t2(lsfg_npu_pipe *p, uint64_t token, uint64_t count, int pr
         t2[TFG_ARG_IMG_H] = (int32_t)img_h;
         float ris = p->w ? (float)img_w / (float)p->w : 0.0f;
         memcpy(&t2[TFG_ARG_RIS_F32], &ris, sizeof ris);
+        t2[TFG_ARG_OUT_ROT] = out_rot_used;
+        t2[TFG_ARG_REAL_ROT_SLOT] = out_rot_used ? real_rot_slot : -1;
+        t2[TFG_ARG_REAL_ROT_STRIDE] = out_rot_used ? (int32_t)real_rot_buf.stride : 0;
         const uint32_t ts1 = (do_gen && got > 1) ? LSFG_NPU_TS(1, got + 1) : 0;
         const uint32_t wus = (uint32_t)((t1 - t0 < 1.0 ? t1 - t0 : 1.0) * 1e6);
         const uint32_t ius = (uint32_t)((idle < 1.0 ? idle : 1.0) * 1e6);
         ok = lsfg_npu_t2_send(p->n, LSFG_NPU_PLAN_MOTION, (uint32_t)count, ts1, t2, wus, ius)
              && lsfg_npu_recv(p->n, deadline_ms, &done);
         if (ok && done.status != ts1) { ok = 0; }
-        if (!ok || (do_gen && (!done.has_motion || done.history < 3))) {
+        if (!ok) {
+            if (got > 0 && cb.abort_out) cb.abort_out(cb.ctx, out_bufs, got);
+            if (real_rot_buf.slot_id >= 0 && cb.abort_out) cb.abort_out(cb.ctx, &real_rot_buf, 1);
+            got = 0; real_rot_buf.slot_id = -1; out_rot_used = 0;
+        } else if (do_gen && (!done.has_motion || done.history < 3)) {
             if (got > 0 && cb.abort_out) cb.abort_out(cb.ctx, out_bufs, got);
             got = 0;
         } else if (do_gen && got > 1) {
@@ -491,6 +526,8 @@ static void pipe_run_t2(lsfg_npu_pipe *p, uint64_t token, uint64_t count, int pr
                 t2[TFG_ARG_FLAGS] = TFG_DO_GENERATE | TFG_CACHE_FLUSH_OUT;
                 t2[TFG_ARG_OUT_SLOT] = out_slots[g];
                 t2[TFG_ARG_OUT_STRIDE] = (int32_t)out_bufs[g].stride;
+                t2[TFG_ARG_REAL_ROT_SLOT] = -1;
+                t2[TFG_ARG_REAL_ROT_STRIDE] = 0;
                 const uint32_t ts = LSFG_NPU_TS(k, got + 1);
                 lsfg_npu_msg d2 = {0};
                 ok = lsfg_npu_t2_send(p->n, LSFG_NPU_PLAN_AGAIN, (uint32_t)count, ts, t2, 0, 0)
@@ -500,7 +537,8 @@ static void pipe_run_t2(lsfg_npu_pipe *p, uint64_t token, uint64_t count, int pr
             }
             if (!ok) {
                 if (got > 0 && cb.abort_out) cb.abort_out(cb.ctx, out_bufs, got);
-                got = 0;
+                if (real_rot_buf.slot_id >= 0 && cb.abort_out) cb.abort_out(cb.ctx, &real_rot_buf, 1);
+                got = 0; real_rot_buf.slot_id = -1; out_rot_used = 0;
             }
         }
         p->t2_history = ok ? done.history : 0;
@@ -515,6 +553,8 @@ static void pipe_run_t2(lsfg_npu_pipe *p, uint64_t token, uint64_t count, int pr
     memset(&p->t2_res, 0, sizeof p->t2_res);
     p->t2_res.w = img_w; p->t2_res.h = img_h;
     p->t2_res.ok = ok; p->t2_res.input_ok = input_ok; p->t2_res.map_failed = map_failed; p->t2_res.map_timed_out = map_timed_out; p->t2_res.ngen = got;
+    p->t2_res.out_rot = out_rot_used;
+    p->t2_res.real_rot = real_rot_buf;
     for (int g = 0; g < got; g++) p->t2_res.gen[g] = out_bufs[g];
     p->t2_res.done = done;
     p->t2_res.ms[0] = (t1 - t0) * 1e3;
@@ -708,6 +748,10 @@ void lsfg_npu_pipe_t2_set_cb(lsfg_npu_pipe *p, const lsfg_npu_t2_cb *cb) {
     pthread_mutex_lock(&p->mu);
     if (cb) p->t2_cb = *cb; else memset(&p->t2_cb, 0, sizeof p->t2_cb);
     pthread_mutex_unlock(&p->mu);
+}
+void lsfg_npu_pipe_t2_set_rot(lsfg_npu_pipe *p, int rot) {
+    if (!p) return;
+    atomic_store(&p->t2_out_rot, (rot == 1 || rot == 3) ? rot : 0);
 }
 int lsfg_npu_pipe_t2_map(lsfg_npu_pipe *p, int fd, size_t size, int timeout_ms) {
     if (!p || !p->n || !p->told) return -1;
