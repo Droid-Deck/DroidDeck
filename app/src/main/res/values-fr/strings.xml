@@ -2698,6 +2698,8 @@
     <string name="stores_resume">Reprendre</string>
     <string name="stores_refresh">Actualiser</string>
     <string name="stores_sort">Trier</string>
+    <string name="setup_floating_tabs">Onglets flottants</string>
+    <string name="setup_floating_tabs_hint">La barre d\'onglets flotte au-dessus de la page comme une pilule givrée, et les pages défilent derrière.</string>
     <string name="setup_rail_labels">Libellés de la barre latérale</string>
     <string name="setup_rail_labels_hint">Afficher les noms sous les icônes de la barre latérale. Désactivez pour une barre latérale plus fine.</string>
     <string name="setup_agent_pet">Compagnon de l’agent</string>

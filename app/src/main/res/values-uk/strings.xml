@@ -2725,6 +2725,8 @@
     <string name="stores_resume">Продовжити</string>
     <string name="stores_refresh">Оновити</string>
     <string name="stores_sort">Сортувати</string>
+    <string name="setup_floating_tabs">Плаваючі вкладки</string>
+    <string name="setup_floating_tabs_hint">Панель вкладок плаває над сторінкою матовою капсулою, а сторінки прокручуються під нею.</string>
     <string name="setup_rail_labels">Підписи бічної панелі</string>
     <string name="setup_rail_labels_hint">Показувати назви під значками бічної панелі. Вимкніть, щоб зробити панель вужчою.</string>
     <string name="setup_agent_pet">Віртуальний улюбленець агента</string>

@@ -2699,6 +2699,8 @@
     <string name="stores_resume">Reluare</string>
     <string name="stores_refresh">Reîmprospătează</string>
     <string name="stores_sort">Sortează</string>
+    <string name="setup_floating_tabs">File plutitoare</string>
+    <string name="setup_floating_tabs_hint">Bara de file plutește deasupra paginii ca o capsulă mată, iar paginile derulează în spatele ei.</string>
     <string name="setup_rail_labels">Etichete în bara laterală</string>
     <string name="setup_rail_labels_hint">Afișează numele sub pictogramele din bara laterală. Dezactivează pentru o bară laterală mai îngustă.</string>
     <string name="setup_agent_pet">Mascota agentului</string>

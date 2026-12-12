@@ -753,7 +753,7 @@ private fun Storefront(
             columns = ((it.width + gap) / (minimum + gap)).coerceAtLeast(1)
         },
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
-        contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp),
+        contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp + railBottomRoom()),
     ) {
         item(key = "profile", span = { GridItemSpan(maxLineSpan) }) { Rise(1) { ProfileStrip(store, library.size, StoresState.library.containsKey(store), s, a) } }
         item(key = "search", span = { GridItemSpan(maxLineSpan) }) {
@@ -1149,7 +1149,7 @@ internal fun SearchIcon(description: String, onClick: () -> Unit) {
 private fun Shelf(title: String, items: List<CatalogItem>?, card: @Composable (CatalogItem) -> Unit) {
     if (items.isNullOrEmpty()) return
     Box(Modifier.padding(top = 10.dp, bottom = 8.dp)) { SectionLabel(title) }
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 2.dp)) {
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().focusRoom().horizontalScroll(rememberScrollState()).padding(vertical = 2.dp)) {
         for (item in items.take(24)) key(item.key) { Box(Modifier.width(libraryTileWidth())) { card(item) } }
     }
 }
@@ -1160,7 +1160,7 @@ private fun LazyGridScope.storeGrid(games: List<CatalogItem>, empty: String, car
             Text(empty, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
-    else items(games, key = { it.key }, contentType = { "game" }) { card(it) }
+    else items(games, key = { it.key }, contentType = { "game" }) { Box(Modifier.focusRoom()) { card(it) } }
 }
 
 internal val CardWidth = 112.dp

@@ -46,7 +46,7 @@ internal fun DownloadsPage(s: FrontEndState, a: FrontEndActions, modifier: Modif
     androidx.compose.runtime.DisposableEffect(Unit) { val page = Any(); StoresMotion.hosting(page); onDispose { StoresMotion.release(page) } }
     androidx.activity.compose.BackHandler(enabled = StoresMotion.stepOpen) { StoresMotion.fold() }
     androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().onGloballyPositioned { hostAt = it.positionInRoot() }) {
-    Column(modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+    Column(modifier.verticalScroll(rememberScrollState()).focusRoom().padding(bottom = 24.dp + railBottomRoom())) {
         PageHeader(stringResource(R.string.stores_tab_downloads)) {
             val hop = Hops.origin?.takeIf { it.dest == "downloads" }
             if (hop != null) {

@@ -2645,6 +2645,8 @@
     <string name="stores_resume">繼續</string>
     <string name="stores_refresh">重新整理</string>
     <string name="stores_sort">排序</string>
+    <string name="setup_floating_tabs">懸浮分頁列</string>
+    <string name="setup_floating_tabs_hint">分頁列以磨砂膠囊形式懸浮於頁面上方，頁面在其後捲動。</string>
     <string name="setup_rail_labels">側邊欄標籤</string>
     <string name="setup_rail_labels_hint">在側邊欄圖示下方顯示名稱。關閉可讓側邊欄更窄。</string>
     <string name="setup_agent_pet">代理寵物</string>

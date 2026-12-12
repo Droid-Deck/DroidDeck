@@ -2648,6 +2648,8 @@
     <string name="stores_resume">Sambung</string>
     <string name="stores_refresh">Segar semula</string>
     <string name="stores_sort">Isih</string>
+    <string name="setup_floating_tabs">Tab terapung</string>
+    <string name="setup_floating_tabs_hint">Bar tab terapung di atas halaman sebagai kapsul kabur, dan halaman menatal di belakangnya.</string>
     <string name="setup_rail_labels">Label bar sisi</string>
     <string name="setup_rail_labels_hint">Paparkan nama di bawah ikon bar sisi. Matikan untuk bar sisi yang lebih ramping.</string>
     <string name="setup_agent_pet">Haiwan peliharaan ejen</string>
