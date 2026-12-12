@@ -113,6 +113,8 @@ path points into it.
    ends the session. Mapped GPU buffers are read where the process has them in its page table only,
    for the same reason, and kept as memory of their own (one kernel maps every buffer through the
    device's inode, another gives each its own file).
+   A process may hold up to 16384 descriptors, numbered below 9980 (the restorer keeps its own
+   there); a wineserver under a game held 4304, 3582 of them timerfds.
 4. Processes are left out when a restore would get them wrong: the log writer, Chromium's GPU process
    (its browser starts a new one) and a process the hook keeps lingering after its program exited.
 5. The originals are killed.

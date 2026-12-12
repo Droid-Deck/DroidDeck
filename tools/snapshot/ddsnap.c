@@ -54,7 +54,7 @@
 #define MAX_PROCS 256
 #define MAX_THREADS 1024
 #define MAX_VMAS 65536
-#define MAX_FDS 4096
+#define MAX_FDS 16384
 #define MAX_OBJS 8192
 #define MAX_EPOLL 16384
 #define PATH_LEN 512
@@ -63,7 +63,12 @@
 #define PM_PRESENT (1ULL << 63)
 #define PM_SWAPPED (1ULL << 62)
 #define PM_FILE (1ULL << 61)
-#define TRACE_FD 4095
+// The restorer's own descriptors, above any a saved process holds (dump_fds() refuses one that is not). An app
+// worker keeps its binder descriptors just above the highest one it is given (the trace), where nothing it
+// fetches may land before find_worker_binders() moves them.
+#define TRACE_FD 9980
+#define STR_(x) #x
+#define STR(x) STR_(x)
 #define PIDMAP_FD 9997
 #define BARRIER_FD 9998
 #define OBJ_FD_BASE 10000
@@ -1448,10 +1453,11 @@ static void dump_fds(struct snap_proc *p, int owner_index) {
   nfds = 0;
   while ((e = readdir(d))) {
     if (e->d_name[0] == '.') continue;
-    if (nfds == MAX_FDS) die("too many fds");
+    if (nfds == MAX_FDS) refuse("process %d holds more than %d descriptors", target, MAX_FDS);
     struct snap_fd *s = &fds[nfds];
     memset(s, 0, sizeof(*s));
     s->fd = atoi(e->d_name);
+    if (s->fd >= TRACE_FD) refuse("process %d holds descriptor %d, where a restore keeps its own", target, s->fd);
     s->obj = -1;
     char link[96];
     static char info[1 << 20];  // an epoll set lists every registration; a wineserver has hundreds
@@ -4233,7 +4239,7 @@ static pid_t spawn_worker(int index) {
     json_str(&o, end, *e);
   }
   int trace = syscall(SYS_fcntl, TRACE_FD, F_GETFD) >= 0;
-  o += snprintf(o, (size_t)(end - o), "],\"cwd\":\"/\",\"session\":%s,\"fds\":[0,1,2%s]}", session, trace ? ",4095" : "");
+  o += snprintf(o, (size_t)(end - o), "],\"cwd\":\"/\",\"session\":%s,\"fds\":[0,1,2%s]}", session, trace ? "," STR(TRACE_FD) : "");
   uint32_t len = (uint32_t)(o - buf - 4);
   buf[0] = (char)(len >> 24);
   buf[1] = (char)(len >> 16);
