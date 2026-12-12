@@ -411,6 +411,16 @@ class AppFrontTest(unittest.TestCase):
             self.run_front({"state": self.RUNNING, "resume": self.FRONT}, [self.OTHER_TOP])
         self.assertEqual(caught.exception.code, "SESSION_NOT_FRONT")
 
+    def test_a_package_variant_names_the_session_in_full(self):
+        top = b"  topResumedActivity=ActivityRecord{1 u0 com.example.variant/com.droiddeck.launcher.SessionActivity t5}"
+        with unittest.mock.patch.object(ctl, "PACKAGE", "com.example.variant"):
+            provider, starts = self.run_front({"state": self.RUNNING, "resume": self.FRONT}, [top])
+        self.assertEqual(starts, [])
+
+    def test_a_session_that_stays_behind_exits_with_the_session_code(self):
+        self.assertEqual(ctl.exit_code(ctl.ControlError("x", "SESSION_NOT_FRONT")),
+                         ctl.exit_code(ctl.ControlError("x", "NO_ACTIVE_SESSION")))
+
     def test_a_suspended_session_is_not_resumed_and_the_launcher_opens(self):
         provider, starts = self.run_front({"state": {"ok": True, "session": {"running": True, "suspended": True}}})
         self.assertEqual([c[0] for c in provider.calls], ["state"])

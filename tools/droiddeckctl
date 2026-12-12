@@ -1093,6 +1093,7 @@ def xr_capture(adb: str, serial: str, destination: Path, timeout: float) -> dict
 
 
 FRONT_END = "com.droiddeck.launcher.FrontEndActivity"
+SESSION_ACTIVITY = "com.droiddeck.launcher.SessionActivity"
 
 
 def screen_digest(adb: str, serial: str, physical: str | None) -> str:
@@ -1248,8 +1249,11 @@ def session_on_top(adb: str, serial: str, timeout: float = 5.0) -> bool:
     while True:
         result = run_adb(adb, serial, "shell", "dumpsys activity activities | grep topResumedActivity")
         top = result.stdout.decode(errors="replace").strip().splitlines()
-        if top and f"{PACKAGE}/.SessionActivity" in top[0]:
-            return True
+        component = re.search(r"\s([\w.]+)/([\w.$]+)", top[0]) if top else None
+        if component:
+            package, activity = component.groups()
+            if package == PACKAGE and (package + activity if activity.startswith(".") else activity) == SESSION_ACTIVITY:
+                return True
         if time.monotonic() >= deadline:
             return False
         time.sleep(0.5)
@@ -2285,7 +2289,7 @@ def build_parser() -> argparse.ArgumentParser:
 EXIT_ADB = {"ADB_NOT_FOUND", "ADB_FAILED", "INVALID_PROVIDER_RESPONSE", "UINPUT_UNAVAILABLE", "NO_VIEWPORT", "UINPUT_FAILED",
             "DEVICE_RESOLUTION_FAILED"}
 EXIT_SESSION = {
-    "SESSION_ACTIVE", "NO_ACTIVE_SESSION", "SESSION_NOT_SUSPENDED", "SESSION_FAILED", "GUEST_EXIT",
+    "SESSION_ACTIVE", "NO_ACTIVE_SESSION", "SESSION_NOT_SUSPENDED", "SESSION_NOT_FRONT", "SESSION_FAILED", "GUEST_EXIT",
     "GUEST_START_FAILED", "RUNTIME_INSTALL_FAILED", "DESKTOP_INSTALL_FAILED", "ACTIVITY_START_FAILED",
     "NO_STEAM_SESSION", "SESSION_NOT_READY", "AGENT_UNAVAILABLE", "LAUNCH_REJECTED", "NO_PAD", "NO_FRAMES",
     "NO_SESSION_WINDOW",
