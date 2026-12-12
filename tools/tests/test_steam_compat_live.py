@@ -594,6 +594,31 @@ class ReconcileTest(unittest.TestCase):
                 self.assertEqual(page.sets, [], config)
                 self.assertEqual(page.mapping[app], COMPAT["FEX_TOOL"], config)
 
+    def test_the_default_picked_live_for_a_cleared_valve_proton_game_stays_picked_and_does_not_follow(self):
+        app, page = self.dual_platform_game({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "native_choices": ["892970"]})
+        with mock.patch.dict(COMPAT, {"valve_proton_picks": lambda _root: [app]}):
+            for config in (True, False):
+                if not config:
+                    (self.steam / "config/config.vdf").unlink()
+                (self.state / "state.json").write_text(json.dumps(
+                    {"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "native_choices": [app]}))
+                page.mapping[app] = TOOL
+                page.sets.clear()
+                state = self.reconcile(page)
+                self.assertEqual(page.sets, [], config)
+                self.assertNotIn(app, state["auto"], config)
+                self.assertEqual(state["native_choices"], [], config)
+                self.assertIn(app, state["picked"], config)
+
+    def test_a_cleared_game_without_a_valve_proton_pick_showing_the_default_stays_native(self):
+        app, page = self.dual_platform_game({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "native_choices": ["892970"]})
+        (self.steam / "config/config.vdf").unlink()
+        page.mapping[app] = TOOL
+        with mock.patch.dict(COMPAT, {"valve_proton_picks": lambda _root: ["10"]}):
+            state = self.reconcile(page)
+        self.assertNotIn(app, state["auto"])
+        self.assertEqual(state["native_choices"], [app])
+
     def test_a_cleared_valve_proton_game_showing_its_inherited_valve_proton_gets_the_default(self):
         app, page = self.dual_platform_game({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "native_choices": ["892970"]})
         page.known.append("proton_11")
