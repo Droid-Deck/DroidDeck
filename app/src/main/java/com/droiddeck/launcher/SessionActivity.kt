@@ -1424,6 +1424,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                             }
                             id to activeGame
                         }
+                        target.first?.takeIf { SessionState.running }?.let {
+                            com.droiddeck.launcher.core.RedmagicPerformance.onActiveGame(this@SessionActivity, it.toString(), starts = false)
+                        }
                         if (target.first != frameGenActiveGameId) {
                             val previousActiveGameId = frameGenActiveGameId
                             frameGenActiveGameId = target.first
@@ -1983,6 +1986,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onHud = menuOnHud,
             onHudOnlyDuringGame = menuOnHudOnlyDuringGame,
             onGpuClockPin = menuOnGpuClockPin,
+            onRedmagicMode = { mode, game ->
+                com.droiddeck.launcher.core.RedmagicPerformance.chooseNow(this@SessionActivity, mode, game)
+            },
             onHudSetting = menuOnHudSetting,
             onHudOrder = menuOnHudOrder,
             onHudReset = menuOnHudReset,
@@ -3682,13 +3688,20 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }, 15_000L)
     }
 
-    private fun frameGenModeForActiveGame(request: Int): FrameGen.Mode {
+    /**
+     * The frame generation mode for the game in front, with that game for [applyFrameGen] to report once it
+     * knows this lookup is still the newest. [gameKnown] is false when a game holds the screen that the
+     * inventory does not list yet: that is not "no game", so nothing is reported for it.
+     */
+    private class FrameGenTarget(val mode: FrameGen.Mode, val game: String?, val gameKnown: Boolean = true)
+
+    private fun frameGenModeForActiveGame(request: Int): FrameGenTarget {
         if (SessionState.mode == SessionService.MODE_RUN) {
             val activeAppId = (
                 SessionState.gameId?.takeIf { it.toLongOrNull() != null }
                     ?: intent.getStringExtra(SessionService.EXTRA_GAME_ID)
             )?.toLongOrNull()
-            return FrameGen.mode(this, activeAppId?.toString())
+            return FrameGenTarget(FrameGen.mode(this, activeAppId?.toString()), activeAppId?.toString())
         }
 
         val cachedIds = LibraryCache.load(this)
@@ -3812,9 +3825,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 }
             }
             if (rescan) uiHandler.post { if (!isFinishing && !isDestroyed) applyFrameGen() }
-            return FrameGen.Mode.OFF
+            // 769 is Steam's own screen, which is what the guest reports once a game has ended.
+            return FrameGenTarget(FrameGen.Mode.OFF, null, gameKnown = focusedAppId <= 0 || focusedAppId == 769L)
         }
-        return FrameGen.mode(this, activeAppId.toString())
+        return FrameGenTarget(FrameGen.mode(this, activeAppId.toString()), activeAppId.toString())
     }
 
     private fun applyFrameGen(force: Boolean = false) {
@@ -3825,11 +3839,16 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val hz = refreshHz()
         val pip = pipUi && mirrorRefreshLimit() <= 0
         Thread({
-            val mode = if (pip) FrameGen.Mode.OFF else frameGenModeForActiveGame(request)
+            val target = if (pip) null else frameGenModeForActiveGame(request)
+            val mode = target?.mode ?: FrameGen.Mode.OFF
             val needsApply = synchronized(frameGenGlobalLock) {
                 if (frameGenActivityGeneration != frameGenGlobalGeneration.get()) return@Thread
                 if (request != frameGenRequests.get()) return@Thread
                 if (!frameGenActivityActive || isFinishing || isDestroyed) return@Thread
+                // Reported under the lock, after the checks: a lookup that a newer one has overtaken says nothing.
+                if (target != null && target.gameKnown && SessionState.running) {
+                    com.droiddeck.launcher.core.RedmagicPerformance.onActiveGame(this, target.game, starts = false)
+                }
                 val lastAppliedHz = appliedFrameGenHz
                 frameGenForcePending.get() || appliedFrameGenMode == null ||
                     mode != appliedFrameGenMode || lastAppliedHz == null ||
