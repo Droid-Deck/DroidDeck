@@ -28,14 +28,29 @@ class EffectsSourceResolutionTest(unittest.TestCase):
         functions = '\n'.join(function(source, signature) for signature in (
             'static int foreign_image(', 'static void release_external_client_image(', 'static void release_external_client_draws(',
             'static int map_draw(', 'static int draw_to_blit(',
-            'static int draw_to_scene_blit(', 'static int effects_source_draw(',
+            'static int draw_to_scene_blit(', 'static int upscale_after_generation(', 'static int effects_source_draw(',
             'static void effects_source_note(',
             'static void effects_overlay_draws(',
-            'static int render_impl(', 'static int pass_begin_impl(', 'static int pass_finish(', 'int vkp_pass_copy_generated('))
+            'static int render_impl(', 'static int pass_begin_impl(', 'static int pass_finish(', 'int vkp_pass_copy_generated(',
+            'int vkp_pass_t2_size('))
+        # The lines of effects_run that decide whether a chain runs. One that runs hands back its target, made at the
+        # output size; without one the scene comes back at its input size.
+        run = function(effects, 'static VkImage effects_run(')
+        decision = run[run.index('    int cw = out_w > 0 ? out_w : scene_w'):run.index('    const int nfx = effect_count(s);') + 37]
+        assert run.index('*res_w = scene_w; *res_h = scene_h;') < run.index(decision)
+        chain = run[run.index('    if ((spatial || nfx) && objects_ensure() == 0'):]
+        assert 'target_ensure(&g_t[0], cw, ch, FX_TARGET_USAGE, "chain") == 0' in chain
+        assert chain.count('*res_w = cur->w; *res_h = cur->h;') == 1 and chain.count('*res_w') == 1
+        functions += ('\n' + re.search(r'#define FX_MAX_DIM \d+', effects).group() +
+                      '\nstatic int nis_falls_back(int w, int h, int ow, int oh) { return 0; }\n'
+                      'static int chain_runs(int scene_w, int scene_h, int out_w, int out_h) {\n'
+                      '    const struct fx_settings *s = &g_cur;\n' + decision + '    return spatial || nfx;\n}\n')
         functions = (re.search(r'static int spatial_mode\([^\n]+', effects).group() + '\n' +
                      re.search(r'static int cas_active\([^\n]+', effects).group() + '\n' +
                      function(effects, 'int vkp_effects_upscaling(') +
                      function(effects, 'int vkp_effects_sharpening(') +
+                     function(effects, 'int vkp_effects_light_upscaler(') +
+                     function(effects, 'int vkp_effects_framegen_order(') +
                      function(effects, 'int vkp_effects_postprocessing(') + functions)
         image = source[source.index('struct vkp_image {'):source.index('\n};', source.index('struct vkp_image {')) + 3]
         draw = header[header.index('struct vkp_draw {'):header.index('\n};', header.index('struct vkp_draw {')) + 3]
@@ -109,8 +124,16 @@ class EffectsSourceResolutionTest(unittest.TestCase):
     def test_frame_generation_runs_spatial_post_upscale(self):
         self.check_case('framegen-upscale')
 
+    def test_tier2_is_sized_as_tier1_generates_when_the_engine_refuses_it(self):
+        result = subprocess.run([str(self.binary), 'tier2-size'], capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertRegex(result.stdout, r'^\d+ compared, 0 unequal, \d+ left to the upscale after generation\nPASS$')
+
     def test_display_layer_interpolates_before_the_spatial_upscale(self):
         self.check_case('framegen-layer-upscale')
+
+    def test_explicit_scaler_order_moves_spatial_upscaler_before_or_after_framegen(self):
+        self.check_case('framegen-order')
 
 
 TYPES = r'''
@@ -164,6 +187,9 @@ typedef struct {
 #define HDR_FMT 101
 #define FG_HDR_FMT 102
 #define VK_FORMAT_R8G8B8A8_UNORM SCENE_FMT
+#define VKP_FX_FG_ORDER_AUTO 0
+#define VKP_FX_FG_ORDER_BEFORE 1
+#define VKP_FX_FG_ORDER_AFTER 2
 #define VKP_FG_MAX_GENERATIONS 3
 #define HDRC_OUT_PQ 1
 #define HDRC_OUT_SDR 2
@@ -220,11 +246,13 @@ static struct { float kx, ky, off_x, off_y; int rx, ry, rw, rh; } g_map;
 static struct { VkImage img; int w, h; } g_scene;
 struct vkp_img_slot { VkImage img; int w, h; };
 static struct vkp_img_slot g_hdrscene, g_fgscene;
-static struct { int active, rw, rh, ow, oh, post_upscale, ngen; VkImage result; VkImage gens[VKP_FG_MAX_GENERATIONS]; } g_pass;
+static struct { int active, rw, rh, ow, oh, post_upscale, ngen, from_queue, queueable, direct_gens; VkImage result; VkImage gens[VKP_FG_MAX_GENERATIONS]; VkImage direct_dst[VKP_FG_MAX_GENERATIONS]; } g_pass;
+#define VKP_FX_QUEUED_SLOT (VKP_FG_MAX_GENERATIONS + 1)
+static struct queued_upscale { int w, h, ow, oh; } g_queued_upscale;
 static struct { int64_t present_ns, present_max_ns; unsigned presents; } g_perf;
 static int effects_active = 1, framegen, cardboard;
-struct fx_settings { int scaling, cas_on, cas_pct; };
-static struct fx_settings g_cur = {4};
+struct fx_settings { int scaling, cas_on, cas_pct, fg_order; };
+static struct fx_settings g_cur = {4, 0, 0, 0};
 static int copy_count, effects_count, screen_count, hdr_count, fail_scene, fail_effects, postprocessing;
 static int copied_w, copied_h, target_w, target_h;
 static int effects_w, effects_h, output_w, output_h, logical_w, logical_h;
@@ -252,6 +280,11 @@ static int vkp_effects_active(void) { return effects_active; }
 static int vkp_effects_sync(void) { return 0; }
 static int effect_count(const void *settings) { return postprocessing; }
 static int vkp_framegen_active(void) { return framegen; }
+static int npu;
+static int vkp_framegen_lsfg_npu(void) { return npu; }
+static VkImage vkp_framegen_queued_image(int w, int h, VkFormat fmt) { return VK_NULL_HANDLE; }
+static int send_queued_pass(int cmd, int gpu_wait) { return 0; }
+static int pass_fail(VkCommandBuffer cmd, int from_queue) { return -1; }
 static int vkp_cardboard_active(void) { return cardboard; }
 static void vkp_cardboard_begin_frame(void) {}
 static int vkp_framegen_format_ok(VkFormat format) { return 0; }
@@ -280,10 +313,12 @@ static void record_draw(int cmd, const struct vkp_draw *draw, const VkImageBlit 
     copied_w = draw->dw; copied_h = draw->dh; target_w = w; target_h = h;
 }
 static void vkp_effects_set_formats(int input, int output, int scene_is_pq) {}
+static int chain_rule;
+static int chain_runs(int scene_w, int scene_h, int out_w, int out_h);
 static VkImage vkp_effects_run(int cmd, int source, int w, int h, int ow, int oh, int *rw, int *rh) {
     effects_count++; effects_w = w; effects_h = h; output_w = ow; output_h = oh;
     if (!hdr_count) assert(g_scene.w == w && g_scene.h == h);
-    if (fail_effects) { *rw = w; *rh = h; return source; }
+    if (fail_effects || (chain_rule && !chain_runs(w, h, ow, oh))) { *rw = w; *rh = h; return source; }
     *rw = ow; *rh = oh; return 4;
 }
 static int vkp_effects_prepare_generated(int in_w, int in_h, int out_w, int out_h) {
@@ -316,6 +351,9 @@ static void blit_to_layer(int cmd, VkImage src, VkImageLayout layout, struct vkp
     blit_count++;
 }
 static void vkp_framegen_completed(void) {}
+static void vkp_framegen_timing_submitted(void) {}
+static void vkp_framegen_timing_completed(void) {}
+static void vkp_framegen_timing_aborted(void) {}
 static VkImage vkp_effects_run_generated(int cmd, int source, int w, int h, int ow, int oh,
                                          int slot, int *rw, int *rh) {
     assert(slot == post_count && slot < 4);
@@ -349,7 +387,7 @@ static struct vkp_draw fullscreen(void) {
 static void reset(void) {
     copy_count = effects_count = screen_count = hdr_count = barrier_count = 0;
     effects_active = 1; g_cur = (struct fx_settings){4};
-    framegen = cardboard = fail_scene = fail_effects = postprocessing = g_plain_frame = 0;
+    framegen = cardboard = fail_scene = fail_effects = postprocessing = g_plain_frame = chain_rule = 0;
     g_pass.active = 0; g_extent = (VkExtent2D){1920, 1080};
     generations = post_count = fg_w = fg_h = 0;
     image.w = 1280; image.h = 720;
@@ -715,6 +753,95 @@ static void check_framegen_layer_upscale(void) {
     draw = fullscreen();
     assert(pass_begin_impl(1920, 1080, &draw, 1, NULL, 0, &rw, &rh) == 0);
     assert(!g_pass.post_upscale);
+    reset(); framegen = 1; npu = 1;
+    draw = fullscreen();
+    assert(pass_begin_impl(1920, 1080, &draw, 1, NULL, 1, &rw, &rh) == 0);
+    assert(!g_pass.post_upscale && rw == g_pass.rw && rh == g_pass.rh);
+    run_path(0, &draw, 1, NULL); assert(post_count == 0);
+    reset(); framegen = 1; npu = 1; g_cur.scaling = 3;
+    assert(pass_begin_impl(1920, 1080, &draw, 1, NULL, 1, &rw, &rh) == 0);
+    assert(g_pass.post_upscale && g_pass.rw == 1280 && g_pass.rh == 720 && rw == 1920 && rh == 1080);
+    g_pass.active = 0;
+    run_path(0, &draw, 1, NULL); assert(post_count == 1);
+    npu = 0;
+}
+static void check_framegen_order(void) {
+    struct vkp_draw draw = fullscreen();
+    int rw = 0, rh = 0;
+    const int spatials[] = {3, 4, 5, 7, 8};
+
+    /* Explicit BEFORE moves every spatial upscaler before frame generation on both GPU and NPU. */
+    for (int use_npu = 0; use_npu <= 1; use_npu++) {
+        for (int i = 0; i < 5; i++) {
+            reset(); framegen = 1; npu = use_npu;
+            g_cur = (struct fx_settings){spatials[i], 0, 0, VKP_FX_FG_ORDER_BEFORE};
+            run_path(0, &draw, 1, NULL);
+            assert(post_count == 0 && fg_w == 1920 && fg_h == 1080);
+            reset(); framegen = 1; npu = use_npu;
+            g_cur = (struct fx_settings){spatials[i], 0, 0, VKP_FX_FG_ORDER_BEFORE};
+            assert(pass_begin_impl(1920, 1080, &draw, 1, NULL, 1, &rw, &rh) == 0);
+            assert(!g_pass.post_upscale && fg_w == 1920 && fg_h == 1080 && rw == 1920 && rh == 1080);
+        }
+    }
+
+    /* Explicit AFTER moves every spatial upscaler after frame generation on both GPU and NPU. */
+    for (int use_npu = 0; use_npu <= 1; use_npu++) {
+        for (int i = 0; i < 5; i++) {
+            reset(); framegen = 1; npu = use_npu; generations = 2;
+            g_cur = (struct fx_settings){spatials[i], 0, 0, VKP_FX_FG_ORDER_AFTER};
+            run_path(0, &draw, 1, NULL);
+            assert(post_count == 3 && fg_w == 1280 && fg_h == 720);
+            reset(); framegen = 1; npu = use_npu; generations = 2;
+            g_cur = (struct fx_settings){spatials[i], 0, 0, VKP_FX_FG_ORDER_AFTER};
+            assert(pass_begin_impl(1920, 1080, &draw, 1, NULL, 1, &rw, &rh) == 0);
+            assert(g_pass.post_upscale && fg_w == 1280 && fg_h == 720 && rw == 1920 && rh == 1080);
+        }
+    }
+
+    /* Post-processing effects still keep the combined chain before framegen even with AFTER. */
+    reset(); framegen = 1; npu = 1; postprocessing = 1;
+    g_cur = (struct fx_settings){4, 0, 0, VKP_FX_FG_ORDER_AFTER};
+    run_path(0, &draw, 1, NULL);
+    assert(post_count == 0);
+    npu = 0;
+}
+/* The bridge builds one chain. vkp_pass_t2_size names the size the Tier 2 check asks it for; when the engine refuses,
+ * Tier 1 generates from the picture the effects run hands back. Two sizes for one frame rebuild the chain twice on
+ * every frame and nothing is generated, so the two have to agree whatever the screen effects are. */
+static void check_tier2_size(void) {
+    static const int scenes[][2] = {{1920, 1080}, {1280, 720}, {960, 540}, {2560, 1440}, {1920, 1200}, {3840, 2160}};
+    static const int buffers[][2] = {{0, 0}, {1280, 720}, {960, 540}, {2560, 1440}};
+    int compared = 0, unequal = 0, not_asked = 0;
+    for (int scaling = 0; scaling <= 8; scaling++)
+    for (int cas = 0; cas <= 1; cas++)
+    for (int grading = 0; grading <= 1; grading++)
+    for (size_t sc = 0; sc < sizeof(scenes) / sizeof(scenes[0]); sc++)
+    for (size_t b = 0; b < sizeof(buffers) / sizeof(buffers[0]); b++) {
+        const int sw = scenes[sc][0], sh = scenes[sc][1];
+        if (buffers[b][0] >= sw) continue;
+        reset(); chain_rule = 1; framegen = 1; npu = 1; generations = 1;
+        g_cur = (struct fx_settings){scaling, cas, cas ? 60 : 0};
+        postprocessing = grading || cas;
+        effects_active = scaling >= 3 || postprocessing;
+        image.w = buffers[b][0] ? buffers[b][0] : sw; image.h = buffers[b][0] ? buffers[b][1] : sh;
+        struct vkp_draw draw = {.img = &image, .sw = image.w, .sh = image.h, .dw = sw, .dh = sh};
+        int t2_w = 0, t2_h = 0, rw = 0, rh = 0;
+        const int asked = vkp_pass_t2_size(sw, sh, &draw, 1, &t2_w, &t2_h);
+        assert(pass_begin_impl(sw, sh, &draw, 1, NULL, 1, &rw, &rh) == 0);
+        assert(asked == !g_pass.post_upscale);
+        g_pass.active = 0;
+        if (!asked) { not_asked++; continue; }
+        compared++;
+        if (t2_w == fg_w && t2_h == fg_h) continue;
+        unequal++;
+        printf("scaling %d, CAS %d, another effect %d, a %dx%d scene drawn from %dx%d on a 1920x1080 screen: "
+               "Tier 2 is asked at %dx%d, Tier 1 generates at %dx%d\n", scaling, cas, grading, sw, sh, image.w, image.h,
+               t2_w, t2_h, fg_w, fg_h);
+    }
+    npu = 0;
+    printf("%d compared, %d unequal, %d left to the upscale after generation\n", compared, unequal, not_asked);
+    fflush(stdout);
+    assert(compared > 300 && not_asked > 0 && !unequal);
 }
 int main(int argc, char **argv) {
     assert(argc == 2); reset();
@@ -734,6 +861,8 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "framegen-sharpening")) check_framegen_sharpening();
     else if (!strcmp(argv[1], "framegen-upscale")) check_framegen_upscale();
     else if (!strcmp(argv[1], "framegen-layer-upscale")) check_framegen_layer_upscale();
+    else if (!strcmp(argv[1], "framegen-order")) check_framegen_order();
+    else if (!strcmp(argv[1], "tier2-size")) check_tier2_size();
     else assert(0);
     puts("PASS");
 }

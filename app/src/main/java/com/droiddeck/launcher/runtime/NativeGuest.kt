@@ -75,6 +75,27 @@ object NativeGuest {
             .takeIf { android.os.Build.VERSION.SDK_INT >= 29 && it.isFile }?.path
     }
 
+    /**
+     * [execLoader] through a symlink in the app's files that every call points at the current install;
+     * the native library directory gets a new name whenever the app is installed again. Null when there
+     * is no exec helper or no link could be made.
+     */
+    fun stableExecLoader(context: Context): String? {
+        val target = execLoader ?: return null
+        val link = File(context.filesDir, "libddexec.so")
+        return try {
+            val current = runCatching { android.system.Os.readlink(link.path) }.getOrNull()
+            if (current != target) {
+                link.delete()
+                android.system.Os.symlink(target, link.path)
+            }
+            link.path
+        } catch (e: Exception) {
+            android.util.Log.w("NativeGuest", "no stable link to the exec helper", e)
+            null
+        }
+    }
+
     fun loader(root: File): File? =
         listOf("usr/lib/ld-linux-aarch64.so.1", "lib/ld-linux-aarch64.so.1").map { File(root, it) }.firstOrNull { it.exists() }
 

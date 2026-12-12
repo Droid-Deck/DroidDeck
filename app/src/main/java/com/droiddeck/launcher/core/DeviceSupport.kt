@@ -16,6 +16,9 @@ object DeviceSupport {
     internal fun adreno(kgslNode: File, kgslSysfs: File, adrenoHal: File): Boolean =
         kgslNode.exists() || kgslSysfs.exists() || adrenoHal.exists()
 
+    fun switchTegra(): Boolean = Build.DEVICE == "nx" && Build.HARDWARE == "nx" &&
+        File("/vendor/lib64/hw/vulkan.tegra.so").isFile
+
     fun graphicsAvailable(): Boolean = graphicsAvailable(adreno(), SystemVulkanDriver.isAvailable())
 
     internal fun graphicsAvailable(adreno: Boolean, powerVrReady: Boolean): Boolean = adreno || powerVrReady

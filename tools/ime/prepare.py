@@ -2,12 +2,17 @@
 """Prepare the pinned pinyin engine and its runtime dependencies."""
 
 import argparse
+import errno
 import hashlib
+from http.client import IncompleteRead
 import json
 from pathlib import Path, PurePosixPath
 import shutil
+import socket
 import subprocess
 import tempfile
+import time
+from urllib.error import HTTPError, URLError
 import urllib.request
 import xml.etree.ElementTree as ElementTree
 
@@ -42,16 +47,37 @@ def specifications():
     return json.loads(PACKAGES.read_text())['packages']
 
 
+def retryable_download(error):
+    if isinstance(error, HTTPError):
+        return error.code in {408, 429, 500, 502, 503, 504}
+    if isinstance(error, URLError):
+        error = error.reason
+    return (isinstance(error, (ConnectionError, TimeoutError, IncompleteRead))
+            or getattr(error, 'errno', None) in {
+                errno.ENETUNREACH, errno.EHOSTUNREACH, socket.EAI_AGAIN})
+
+
 def fetch(directory, spec):
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / spec['filename']
-    pending = path.with_name(path.name + '.pending')
-    with urllib.request.urlopen(spec['url'], timeout=60) as response, pending.open('wb') as stream:
-        shutil.copyfileobj(response, stream)
-    if digest(pending) != spec['sha256']:
-        pending.unlink()
-        raise ValueError('SHA256 mismatch for downloaded ' + spec['filename'])
-    pending.replace(path)
+    # Use a private staging file so retries cannot expose or remove another build's RPM.
+    with tempfile.TemporaryDirectory(dir=directory) as scratch:
+        pending = Path(scratch) / path.name
+        for delay in (1, 2, None):
+            try:
+                with urllib.request.urlopen(spec['url'], timeout=60) as response, \
+                        pending.open('wb') as stream:
+                    shutil.copyfileobj(response, stream)
+                break
+            except (OSError, IncompleteRead) as error:
+                if isinstance(error, HTTPError):
+                    error.close()
+                if delay is None or not retryable_download(error):
+                    raise OSError(f'{path.name}: {error}') from error
+                time.sleep(delay)
+        if digest(pending) != spec['sha256']:
+            raise ValueError('SHA256 mismatch for downloaded ' + spec['filename'])
+        pending.replace(path)
     return path
 
 
