@@ -34,7 +34,7 @@ internal object ItchUpdates {
 
     internal fun evaluate(uploads: JSONArray?, uploadId: String, version: String, linux: Boolean = false): ItchUpdate? {
         if (uploads == null || version.isBlank()) return null
-        val current = ItchUploads.byId(uploads, uploadId)
+        val current = ItchUploads.byId(uploads, uploadId)?.takeUnless { linux && !ItchUploads.linuxOnly(ItchUploads.platforms(it)) }
         if (current != null) {
             val stamp = ItchUploads.updatedAt(current)
             return if (stamp > version) ItchUpdate(uploadId, stamp, ItchUploads.filename(current), false) else null

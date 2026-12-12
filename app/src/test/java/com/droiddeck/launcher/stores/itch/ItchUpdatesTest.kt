@@ -49,6 +49,15 @@ class ItchUpdatesTest {
         assertNull(ItchUpdates.evaluate(list(upload("9", "2026-10-09T10:00:00Z")), "7", "2026-09-01T10:00:00Z", linux = true))
     }
 
+    @Test fun aLinuxInstallWhoseUploadTurnedDualPlatformMovesToALinuxOnlyOne() {
+        val dual = upload("7", "2026-10-20T10:00:00Z").put("platforms", JSONObject().put("windows", true).put("linux", true))
+        val linuxOnly = upload("8", "2026-10-10T10:00:00Z", windows = false)
+        val update = ItchUpdates.evaluate(list(dual, linuxOnly), "7", "2026-09-01T10:00:00Z", linux = true)!!
+        assertEquals("8", update.uploadId)
+        assertTrue(update.replaced)
+        assertNull(ItchUpdates.evaluate(list(dual), "7", "2026-09-01T10:00:00Z", linux = true))
+    }
+
     @Test fun aReplacedUploadWithNoWindowsBuildLeftIsNotOffered() {
         val linux = list(upload("8", "2026-10-01T10:00:00Z", windows = false))
         assertNull(ItchUpdates.evaluate(linux, "7", "2026-09-01T10:00:00Z"))

@@ -89,6 +89,7 @@ internal class ItchInstaller(
         }
         archive.delete()
         StoreInstalls.deleteTree(scratch)
+        if (linux) File(folder, exe).takeIf { StoreExe.inside(folder, it) }?.setExecutable(true, false)
         val sidecar = StoreGameSidecar(
             store = Store.ITCH,
             id = item.id,
