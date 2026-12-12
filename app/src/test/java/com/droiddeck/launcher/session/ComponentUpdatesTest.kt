@@ -249,7 +249,9 @@ class ComponentUpdatesTest {
             .put("builds", JSONArray().put(entry("2612-r24")).put(entry("2612-r23"))).toString())
     }
 
-    private fun fexTrial(context: Context, closes: Int) {
+    private fun fexTrial(context: Context, closes: Int, installed: String = "fex-2612-r24") {
+        File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(context), "usr/local/share/fex-emu").apply { mkdirs() }
+            .resolve(".droiddeck-tag").writeText("$installed\n")
         val dir = File(context.filesDir, "components").apply { mkdirs() }
         File(dir, "updates.json").writeText(JSONObject().put("fexLinux", JSONObject().put("current", "fex-2612-r24")
             .put("previous", "fex-2612-r23").put("since", "2026-12-01 10:00:00")
@@ -261,15 +263,39 @@ class ComponentUpdatesTest {
         })
     }
 
-    @Test fun linuxFexAutoFirstPickKeepsTheOriginalFallbackWithoutANote() {
+    @Test fun linuxFexAutoFirstPickFallsBackToTheNextBuildWithoutANote() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         fexCatalog(context)
         ComponentUpdater.ensure(context, false)
         val ls = JSONObject(File(context.filesDir, "components/updates.json").readText()).getJSONObject("fexLinux")
         assertEquals("fex-2612-r24", ls.getString("current"))
-        assertEquals(ComponentUpdates.ORIGINAL, ls.getString("previous"))
+        assertEquals("fex-2612-r23", ls.getString("previous"))
         assertFalse(ls.has("note"))
         assertEquals("fex-2612-r24", ComponentUpdater.fexLinux(context)!!.build.tag)
+    }
+
+    @Test fun linuxFexClosesOnTheKeptPreviousBuildDoNotJudgeTheTrial() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        fexCatalog(context)
+        fexTrial(context, closes = 2, installed = "fex-2612-r23")
+        ComponentUpdater.ensure(context, false)
+        val ls = JSONObject(File(context.filesDir, "components/updates.json").readText()).getJSONObject("fexLinux")
+        assertEquals("fex-2612-r24", ls.getString("current"))
+        assertFalse(ls.has("bad"))
+        assertEquals("fex-2612-r23", ls.getJSONObject("booted").optString("440"))
+        assertEquals(0, ls.getJSONObject("failed").optInt("440"))
+    }
+
+    @Test fun linuxFexRunsOnAnUnknownBuildAreNotJudged() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        fexCatalog(context)
+        fexTrial(context, closes = 2, installed = "fex-2611-r9")
+        ComponentUpdater.ensure(context, false)
+        val ls = JSONObject(File(context.filesDir, "components/updates.json").readText()).getJSONObject("fexLinux")
+        assertEquals("fex-2612-r24", ls.getString("current"))
+        assertFalse(ls.has("bad"))
+        assertFalse(ls.has("failed"))
+        assertEquals("fex-2612-r23", ls.getJSONObject("booted").optString("440"))
     }
 
     @Test fun linuxFexAutoGoesBackWhenAGameClosesTwice() {
