@@ -22,6 +22,10 @@ int dd_nl_writev(int fd, const struct iovec *iov, int iovcnt, ssize_t *rc) __att
 #define SP_ZOMBIE 64
 #define SP_OBJ_INHERIT 0x2u
 #define SP_INVALID_HANDLE 0xC0000008u
+#define SP_HANDLE(v) ((uint32_t)(v) & ~3u)
+#ifndef SP_SERVER_EXCLUSIVE_HANDLES
+#define SP_SERVER_EXCLUSIVE_HANDLES 1
+#endif
 
 struct sp_key {
   uint32_t access, initial, max, attributes;
@@ -121,25 +125,25 @@ static void sp_drop_live(int i) {
 
 static int sp_find_free(uint32_t handle) {
   for (int i = 0; i < sp_nfree; i++)
-    if (sp_free[i].handle == handle) return i;
+    if (SP_HANDLE(sp_free[i].handle) == SP_HANDLE(handle)) return i;
   return -1;
 }
 
 static int sp_find_zombie(uint32_t handle) {
   for (int i = 0; i < sp_nzombie; i++)
-    if (sp_zombie[i] == handle) return i;
+    if (SP_HANDLE(sp_zombie[i]) == SP_HANDLE(handle)) return i;
   return -1;
 }
 
 static void sp_mark(const unsigned char *p, size_t n, uint32_t except) {
   for (size_t off = 0; off + 4 <= n; off += 4) {
-    uint32_t v = sp_u32(p + off);
+    uint32_t v = SP_HANDLE(sp_u32(p + off));
     if (!v || v == except) continue;
     for (int i = 0; i < sp_nlive; i++)
-      if (sp_live[i].handle == v) sp_live[i].dirty = 1;
+      if (SP_HANDLE(sp_live[i].handle) == v) sp_live[i].dirty = 1;
     int i = sp_find_free(v);
     if (i >= 0) {
-      sp_zombie[sp_nzombie] = v;
+      sp_zombie[sp_nzombie] = SP_HANDLE(v);
       __atomic_store_n(&sp_nzombie, sp_nzombie + 1, __ATOMIC_RELEASE);
       sp_drop_free(i);
     }
@@ -166,7 +170,7 @@ static int sp_bury(int wfd, int rfd) {
   int ok = 1;
   pthread_mutex_lock(&sp_lock);
   while (ok && sp_nzombie) {
-    uint32_t msg[SP_MSG / 4] = { (uint32_t)sp_close_req, 0, 0, sp_zombie[sp_nzombie - 1] };
+    uint32_t msg[SP_MSG / 4] = { (uint32_t)sp_close_req, 0, 0, SP_HANDLE(sp_zombie[sp_nzombie - 1]) };
     unsigned char reply[SP_MSG];
     ssize_t done;
     do done = sp_real_write(wfd, msg, sizeof msg); while (done < 0 && errno == EINTR);
@@ -184,7 +188,7 @@ static int sp_bury(int wfd, int rfd) {
 
 static void sp_forget(uint32_t handle) {
   for (int i = sp_nlive - 1; i >= 0; i--)
-    if (sp_live[i].handle == handle) sp_drop_live(i);
+    if (SP_HANDLE(sp_live[i].handle) == SP_HANDLE(handle)) sp_drop_live(i);
   int i = sp_find_free(handle);
   if (i >= 0) sp_drop_free(i);
   i = sp_find_zombie(handle);
@@ -203,7 +207,7 @@ static void sp_track(uint32_t handle, const struct sp_key *key) {
       if (sp_live[i].dirty) { victim = i; break; }
     sp_drop_live(victim);
   }
-  sp_live[sp_nlive++] = (struct sp_entry){ handle, 0, *key };
+  sp_live[sp_nlive++] = (struct sp_entry){ SP_HANDLE(handle), 0, *key };
   sp_count();
   pthread_mutex_unlock(&sp_lock);
 }
@@ -213,7 +217,7 @@ static int sp_reuse(const struct sp_key *key, uint32_t *handle) {
   pthread_mutex_lock(&sp_lock);
   for (int i = 0; i < sp_nfree && sp_nlive < SP_LIVE; i++) {
     if (memcmp(&sp_free[i].key, key, sizeof *key)) continue;
-    *handle = sp_free[i].handle;
+    *handle = SP_HANDLE(sp_free[i].handle);
     sp_live[sp_nlive++] = (struct sp_entry){ *handle, 0, *key };
     sp_drop_free(i);
     found = 1;
@@ -230,7 +234,7 @@ static int sp_close(uint32_t handle, int forge) {
   int result = SP_PASS;
   pthread_mutex_lock(&sp_lock);
   for (int i = 0; i < sp_nlive; i++) {
-    if (sp_live[i].handle != handle) continue;
+    if (SP_HANDLE(sp_live[i].handle) != SP_HANDLE(handle)) continue;
     if (forge && !sp_live[i].dirty && sp_nfree < SP_FREE && sp_nzombie + sp_nfree < SP_ZOMBIE) {
       sp_free[sp_nfree++] = sp_live[i];
       result = SP_KEPT;
