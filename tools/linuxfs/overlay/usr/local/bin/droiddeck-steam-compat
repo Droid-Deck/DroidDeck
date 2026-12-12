@@ -954,6 +954,25 @@ class Page:
         return events
 
 
+def gpu_compositing(port):
+    """Chrome's own word on its compositor: True on the GPU, False on the CPU, None while it cannot tell. A web helper
+    started without --disable-gpu can still composite on the CPU: on the Mali bridge its EGL window surface fails
+    (EGL_BAD_CONFIG) and every frame, blur included, is put together by one CPU thread."""
+    try:
+        url = http_get(port, "/json/version").get("webSocketDebuggerUrl") or ""
+        page = Page(port, "/" + url.split("/", 3)[3])
+    except (OSError, ValueError, IndexError, Closed):
+        return None
+    try:
+        status = (page.call("SystemInfo.getInfo", timeout=10).get("gpu") or {}).get("featureStatus") or {}
+    except (OSError, ValueError, RuntimeError, Closed):
+        return None
+    finally:
+        page.ws.close()
+    value = status.get("gpu_compositing")
+    return value.startswith("enabled") if isinstance(value, str) and value else None
+
+
 def shared_context(port):
     for target in http_get(port, "/json/list"):
         if target.get("title") == "SharedJSContext" and target.get("webSocketDebuggerUrl"):
@@ -1204,13 +1223,20 @@ class Helper:
                 del self.windows[ident]
 
     def wants(self, setting):
-        """An explicit 1 or 0, or automatic: on once the web helper turns out to draw without the GPU."""
+        """An explicit 1 or 0, or automatic: on once the web helper turns out to draw without the GPU, either started
+        with --disable-gpu or compositing on the CPU by Chrome's own account."""
         if setting in ("0", "1"):
             return setting == "1"
         if self.software_ui is None:
-            self.software_ui = software_ui()
-            if self.software_ui is not None:
-                say("Steam's web helper draws %s" % ("in software" if self.software_ui else "on the GPU"))
+            software = software_ui()
+            if software is False:
+                gpu = gpu_compositing(self.port)
+                software = None if gpu is None else not gpu
+                if gpu is False:
+                    say("Steam's web helper runs on the GPU but composites on the CPU")
+            self.software_ui = software
+            if software is not None:
+                say("Steam's web helper draws %s" % ("in software" if software else "on the GPU"))
         return bool(self.software_ui)
 
     def sync_ui_lite(self):
