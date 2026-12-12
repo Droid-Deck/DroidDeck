@@ -490,6 +490,14 @@ class FakeinputRingTest(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(run.stdout, "JSIOCGNAME -1 EINVAL\n28de:11ff Microsoft X-Box 360 pad 0\n")
 
+    def test_switch_pro_reports_nintendo_identity_to_steam(self):
+        library, binary = self.build("-m64", PROBE.replace("event16", "event0"), "probe")
+        _, env = self.pad_ring(6)
+        run = subprocess.run([self.as_process(binary, "steam")], capture_output=True, text=True,
+                             env=dict(env, LD_PRELOAD=str(library)), timeout=10)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("057e:2009 Nintendo Switch Pro Controller", run.stdout)
+
     def pad_ring(self, pad_type, triton_connected=False):
         hooks, ring = self.ring(virtual=False)
         data = bytearray(ring.read_bytes()) + bytearray(DECK_IMU + TRITON_BLOCK)

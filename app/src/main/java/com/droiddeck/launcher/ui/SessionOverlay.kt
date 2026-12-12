@@ -807,6 +807,7 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
         SessionPrefs.CONTROLLER_STEAM to stringResource(R.string.mode_controller_steam),
         SessionPrefs.CONTROLLER_DS4 to stringResource(R.string.mode_controller_ds4),
         SessionPrefs.CONTROLLER_DUALSENSE to stringResource(R.string.mode_controller_dualsense),
+        SessionPrefs.CONTROLLER_SWITCH_PRO to stringResource(R.string.mode_controller_switch_pro),
         SessionPrefs.CONTROLLER_XBOX360 to stringResource(R.string.mode_controller_x360))
     val rumbleLabel = stringResource(R.string.ctrl_rumble)
     val airTriggers = a.airTriggers
