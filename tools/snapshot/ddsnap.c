@@ -1212,7 +1212,7 @@ static int restorer_fd(int fd) { return fd == TRACE_FD || fd == PIDMAP_FD || fd 
 static int anon_link(const char *link) { return !strncmp(link, "anon_inode:", 11); }
 
 static int obj_new(int kind, uint64_t dev, uint64_t ino) {
-  if (set.nobjs == MAX_OBJS) die("too many objects");
+  if (set.nobjs == MAX_OBJS) refuse("the session holds more than %d objects (descriptions, sockets, shared files)", MAX_OBJS);
   struct snap_obj *o = &objs[set.nobjs];
   memset(o, 0, sizeof(*o));
   o->id = set.nobjs;
@@ -1486,7 +1486,7 @@ static void dump_fds(struct snap_proc *p, int owner_index) {
         // tfd: N events: E data: D pos:P ino:I sdev:S
         char *line = info;
         while ((line = strstr(line, "tfd:"))) {
-          if (set.nepoll == MAX_EPOLL) die("too many epoll registrations");
+          if (set.nepoll == MAX_EPOLL) refuse("the session holds more than %d epoll registrations", MAX_EPOLL);
           struct snap_epoll *ep = &epolls[set.nepoll++];
           memset(ep, 0, sizeof(*ep));
           ep->epoll_obj = s->obj;

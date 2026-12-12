@@ -115,7 +115,8 @@ path points into it.
    device's inode, another gives each its own file).
    A process may hold up to 6144 descriptors, numbered below 10000 and not 9980, 9997 or 9998 (the
    restorer keeps its own there and above, all under Android's limit of 32768 per app); a wineserver
-   under a game held 4304, 3582 of them timerfds. A process past either limit is refused (exit 76).
+   under a game held 4304, 3582 of them timerfds. A process past either limit is refused (exit 76), as is a session
+   with more than 8192 open files, pipes, sockets and the like between its processes.
 4. Processes are left out when a restore would get them wrong: the log writer, Chromium's GPU process
    (its browser starts a new one) and a process the hook keeps lingering after its program exited.
 5. The originals are killed.
