@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds the Mali (Venus) component in CI, from David Cimo's tools/venus recipes (build-venus-icd.sh,
-# build-virgl-android.sh, build-layer.sh), into venus.tzst rooted at app/src/main:
+# build-virgl-android.sh), into venus.tzst rooted at app/src/main:
 #   jniLibs/arm64-v8a/  libvirgl_test_server.so, libvirgl_render_server.so, libvirglrenderer.so,
 #                       libepoxy.so (bionic: the vtest server the app runs over the phone's Vulkan)
 #   assets/venus/       libvulkan_virtio.so (glibc: Mesa's Venus ICD for the session)

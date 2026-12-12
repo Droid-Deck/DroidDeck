@@ -476,7 +476,7 @@ cached() {
             venus_archive=$(cached "${VENUS_SHA256}" venus.tzst \
                 bash -c 'gh release download "$0" -R "$1" -p venus.tzst -O "$out"' "${VENUS_TAG}" "${VENUS_REPO}")
         fi
-        zstd -dc "${venus_archive}" | tar -xf - -C "${repo_root}/app/src/main"
+        bash "${repo_root}/tools/venus/build-layer.sh" extract "${venus_archive}" "${repo_root}/app/src/main"
         test -f "${repo_root}/app/src/main/jniLibs/arm64-v8a/libvirgl_test_server.so"
         test -f "${repo_root}/app/src/main/assets/venus/libvulkan_virtio.so"
     fi
