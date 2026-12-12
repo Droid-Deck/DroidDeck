@@ -82,6 +82,19 @@ object PerfMode {
     internal fun panelHeld(requestedHz: Float, activeHz: Float): Boolean =
         requestedHz > 1f && activeHz > 1f && Math.abs(requestedHz - activeHz) > 0.5f
 
+    fun grantedRate(a: Activity): Int = try {
+        val display = if (Build.VERSION.SDK_INT >= 30) a.display else @Suppress("DEPRECATION") a.windowManager.defaultDisplay
+        val wanted = a.window.attributes.preferredDisplayModeId
+        val requested = display?.supportedModes?.firstOrNull { wanted != 0 && it.modeId == wanted }
+        if (display == null || requested == null) 0 else grantedRate(requested.refreshRate, display.mode.refreshRate)
+    } catch (t: Throwable) { Log.w(TAG, "granted rate", t); 0 }
+
+    internal fun grantedRate(requestedHz: Float, activeHz: Float): Int =
+        if (activeHz > 1f && activeHz < requestedHz - 0.5f) Math.round(activeHz) else 0
+
+    fun refreshLimit(mirrorLimit: Int, grantedRate: Int): Int =
+        listOf(mirrorLimit, grantedRate).filter { it > 0 }.minOrNull() ?: 0
+
     fun pacedRate(ownLimit: Int, limiterRate: Int, limiterRefresh: Int, steadyRate: Int): Int = when {
         ownLimit > 0 -> ownLimit
         limiterRate <= 0 -> steadyRate

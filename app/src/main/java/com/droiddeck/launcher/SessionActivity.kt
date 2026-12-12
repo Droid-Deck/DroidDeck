@@ -3632,20 +3632,26 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         SessionPrefs.compositorFpsLimit(mirrorRefreshLimit(), if (noSteamSession()) SessionState.fpsLimit else 0)
 
     private var panelHeld = false
+    private var panelGrantedRate = 0
     private val panelHeldCheck = Runnable {
         if (!panelHeld && hasWindowFocus() && PerfMode.panelHeld(this)) {
-            panelHeld = true
+            // OxygenOS answers a 165 Hz request with 120 Hz, then drops to 60 Hz once the request is withdrawn.
+            val granted = if (panelGrantedRate == 0) PerfMode.grantedRate(this) else 0
+            if (granted > 0) panelGrantedRate = granted else panelHeld = true
             uiHandler.removeCallbacks(panelHeldRetry)
             uiHandler.postDelayed(panelHeldRetry, PANEL_HELD_RETRY_MS)
             applyOutputPacing()
         }
     }
     private val panelHeldRetry = Runnable {
-        if (panelHeld && !isDestroyed) {
+        if ((panelHeld || panelGrantedRate != 0) && !isDestroyed) {
             panelHeld = false
+            panelGrantedRate = 0
             applyOutputPacing()
         }
     }
+
+    private fun panelRefreshLimit(): Int = PerfMode.refreshLimit(mirrorRefreshLimit(), panelGrantedRate)
 
     private fun applyOutputPacing() {
         val frameGen = appliedFrameGenMode
@@ -3655,12 +3661,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             PerfMode.pacedRate(ownLimit, guestFrameRate, guestRefresh, contentCadence.rate),
             frameGen?.outputFactor ?: 1, frameGen?.target ?: 0,
         )
-        Log.i(TAG, "perf: " + PerfMode.apply(this, content, mirrorRefreshLimit(), if (ownLimit > 0) 0 else guestRefresh, panelHeld))
+        Log.i(TAG, "perf: " + PerfMode.apply(this, content, panelRefreshLimit(), if (ownLimit > 0) 0 else guestRefresh, panelHeld))
         uiHandler.removeCallbacks(panelHeldCheck)
         if (!panelHeld) uiHandler.postDelayed(panelHeldCheck, PANEL_HELD_CHECK_MS)
         if (CompositorHost.isStarted) {
             WaylandCompositor.nativeSetPanelRates(
-                if (glassesScreen == null && !bottomOutputActive) PerfMode.panelRates(this, mirrorRefreshLimit(), panelHeld)
+                if (glassesScreen == null && !bottomOutputActive) PerfMode.panelRates(this, panelRefreshLimit(), panelHeld)
                 else IntArray(0),
             )
             val hz = refreshHz()
@@ -4536,7 +4542,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val contentRateListener = WaylandCompositor.ContentRateListener { fps ->
         runOnUiThread {
             if (isDestroyed) return@runOnUiThread
-            val changed = if (fps > 0) contentCadence.note(fps, PerfMode.panelRates(this, mirrorRefreshLimit(), panelHeld))
+            val changed = if (fps > 0) contentCadence.note(fps, PerfMode.panelRates(this, panelRefreshLimit(), panelHeld))
                           else contentCadence.reset()
             if (changed) {
                 Log.i(TAG, "perf: steady content rate " + contentCadence.rate + " fps")
