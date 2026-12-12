@@ -21,11 +21,11 @@ IMAGEFS_URL=https://github.com/The412Banner/winlator-contents/releases/download/
 IMAGEFS_SHA256=7838756e6a05c91afff68f4bf12aa2780f815877753f8dd354e203e99b9caf8a   # same pin as Bannerlator app/build.gradle
 BL_COMMIT=410c969dfe37ed0c687d6a5ee3327ea21a53e0f8                                  # The412Banner/Bannerlator
 BL_ASSETS=https://raw.githubusercontent.com/The412Banner/Bannerlator/$BL_COMMIT/app/src/main/assets
-# The Wayland adapter: Bannerlator's (bionic-vulkan-wrapper banner/wayland-wsi-bgra-native f970b6c) plus the placed-
-# mapping fixes 32-bit OpenGL / WineD3D need (branch banner/wayland-wsi-placed-export), from that repository's release.
-ADAPTER_URL=https://github.com/The412Banner/bionic-vulkan-wrapper/releases/download/wayland-adapter-placed-export-r1
-ADAPTER_SHA256=653791c2c2ea904a5122909f01d26689553e91cc4dc7a981478c1303adc96ea5   # libvulkan_wrapper.so
-ADAPTER_JSON_SHA256=5448fd64f15fa13ca3c805967c2b4788eb5f86d29a2d2755e15498130cdef9b3
+# The Wayland adapter: the same build Bannerlator ships (bionic-vulkan-wrapper banner/wayland-wsi-system-placed
+# bbce5d5 = HDR + Qualcomm's own driver + the placed-mapping fixes 32-bit OpenGL / WineD3D need), from that repository's release.
+ADAPTER_URL=https://github.com/The412Banner/bionic-vulkan-wrapper/releases/download/wayland-adapter-system-placed-r1
+ADAPTER_SHA256=57d0651bcedf7b5aac093101c4669ca38fd6e0d31638f2a2813a55c104d2bcee   # libvulkan_wrapper.so
+ADAPTER_JSON_SHA256=f037b843c4c75ca1d4c6a2b0e62090dbf24af8763ee7e0e860e0403d416100e3
 # OpenGL: the Fast OpenGL Mesa set (EGL + GLX + Zink) rebuilt from Mesa main d8cfbe82766 for Zink's kopper readback
 # fixes (Banners-Turnip fix/fastgl-zink-readback e07e94d0, run 44232301491); Bannerlator's copy is the 7cda7850 build.
 FASTGL_URL=https://github.com/The412Banner/Banners-Turnip/releases/download/fastgl-x11egl-mesa-d8cfbe8-r1
