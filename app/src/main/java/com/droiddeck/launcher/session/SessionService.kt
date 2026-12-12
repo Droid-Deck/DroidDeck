@@ -234,11 +234,14 @@ class SessionService : Service() {
                     synchronized(auxiliaryProcessesLock) { auxiliaryProcesses.remove(pid) } ?: readStat(pid)?.second
                 } else null
                 if (started != null) {
+                    // An ordinary stop (a terminal closed) is counted here, so a restart waiting for the session's work
+                    // also waits for this sweep; a counted one already carries its sender's count.
+                    if (!counted) SessionState.workStarted()
                     Thread({
                         try {
                             teardown(pid, started)
                         } finally {
-                            if (counted) SessionState.workFinished()
+                            SessionState.workFinished()
                         }
                     }, "auxiliary-stop-$pid").start()
                 } else if (counted) {
