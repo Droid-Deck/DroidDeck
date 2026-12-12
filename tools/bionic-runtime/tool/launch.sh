@@ -256,9 +256,61 @@ drive_z() {
   rm -f "$z" && ln -s / "$z" && echo "$(date +%H:%M:%S) drive z: -> / (was ${old:-missing})"
 }
 
+merge_into() { # the newer of two clashing files ends in $2, the older in $1
+  local e t o r=0
+  for e in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+    [ -e "$e" ] || [ -L "$e" ] || continue
+    t=$2/${e##*/}
+    if [ ! -e "$t" ] && [ ! -L "$t" ]; then mv "$e" "$t" || r=1
+    elif [ -d "$e" ] && [ ! -L "$e" ] && [ -d "$t" ] && [ ! -L "$t" ]; then merge_into "$e" "$t" || r=1
+    elif [ -f "$e" ] && [ ! -L "$e" ] && [ -f "$t" ] && [ ! -L "$t" ] && [ "$e" -nt "$t" ]; then
+      { o=$(mktemp "$e.XXXXXX") && mv -f "$t" "$o" && mv "$e" "$t" && mv "$o" "$e"; } || r=1
+    fi
+  done
+  return $r
+}
+
+# This layer's Wine uses C:\users\xuser, Proton uses C:\users\steamuser, so one links to the other.
+# Steam Cloud writes saves into steamuser before the first start, so a prefix from the template can hold both as folders.
+link_profiles() {
+  local U=$COMPAT/pfx/drive_c/users
+  [ -f "$COMPAT/pfx/system.reg" ] || return 0
+  if [ -d "$U/steamuser" ] && [ ! -L "$U/steamuser" ] && [ -d "$U/xuser" ] && [ ! -L "$U/xuser" ] && ! prefix_busy; then
+    { flock 9 && merge_profiles "$U"; } 9>"$COMPAT/.droiddeck-profiles.lock" || return 1
+  fi
+  if [ -d "$U/steamuser" ] && [ ! -e "$U/xuser" ] && [ ! -L "$U/xuser" ]; then ln -sn steamuser "$U/xuser" 2>/dev/null
+  elif [ -d "$U/xuser" ] && [ ! -L "$U/xuser" ] && [ ! -e "$U/steamuser" ] && [ ! -L "$U/steamuser" ]; then ln -sn xuser "$U/steamuser" 2>/dev/null; fi
+}
+
+merge_profiles() {
+  local U=$1 kept=$1/xuser.unlinked d
+  [ -d "$U/steamuser" ] && [ ! -L "$U/steamuser" ] && [ -d "$U/xuser" ] && [ ! -L "$U/xuser" ] || return 0
+  if ! merge_into "$U/xuser" "$U/steamuser"; then
+    echo "$(date +%H:%M:%S) some of xuser's files could not be moved into steamuser; xuser stays a folder until a later launch can"
+    return 1
+  fi
+  find "$U/xuser" -depth -type d -exec rmdir {} + 2>/dev/null
+  if [ -d "$U/xuser" ] && [ ! -L "$U/xuser" ]; then
+    if [ -d "$kept" ] && [ ! -L "$kept" ]; then
+      merge_into "$U/xuser" "$kept"
+      find "$U/xuser" -depth -type d -exec rmdir {} + 2>/dev/null
+    fi
+    if [ ! -e "$U/xuser" ]; then :
+    elif [ ! -e "$kept" ] && [ ! -L "$kept" ]; then mv "$U/xuser" "$kept"
+    else d=$(mktemp -d "$kept.XXXXXX") && mv "$U/xuser" "$d/"; fi || {
+      echo "$(date +%H:%M:%S) profiles xuser and steamuser merged, but xuser's older files could not be moved to ${kept##*/}"
+      return 1
+    }
+    echo "$(date +%H:%M:%S) profiles xuser and steamuser were both folders: merged into steamuser, older copies kept in ${kept##*/}"
+  else
+    echo "$(date +%H:%M:%S) profiles xuser and steamuser were both folders: merged into steamuser"
+  fi
+}
+
 prepare_prefix() {
   P=$COMPAT/pfx
   drive_z "$P"
+  link_profiles
   if [ -f "$P/.droiddeck-bionic" ] && [ "$(cat "$P/.droiddeck-bionic")" = "$VERSION" ] && \
      [ "$(cat "$COMPAT/version" 2>/dev/null)" = "$VERSION" ]; then return 0; fi
   if [ ! -f "$P/system.reg" ]; then
@@ -274,11 +326,7 @@ prepare_prefix() {
     link_dir "$F/lib/wine/$c/aarch64-windows" "$W/system32"
     link_dir "$F/lib/wine/$c/i386-windows" "$W/syswow64"
   done
-  # This layer's Wine always uses the profile C:\users\xuser, Proton's is C:\users\steamuser: one links to the
-  # other so saves and settings are the same whichever tool runs the game.
-  U=$P/drive_c/users
-  if [ -d "$U/steamuser" ] && [ ! -e "$U/xuser" ]; then ln -s steamuser "$U/xuser"
-  elif [ -d "$U/xuser" ] && [ ! -L "$U/xuser" ] && [ ! -e "$U/steamuser" ]; then ln -s xuser "$U/steamuser"; fi
+  link_profiles
   [ -e "$P/dosdevices/c:" ] || ln -s ../drive_c "$P/dosdevices/c:"
   [ -e "$P/dosdevices/z:" ] || ln -s / "$P/dosdevices/z:"
   wine_ regedit /S "$(winpath "$TOOL/bionic/desktop.reg")"
