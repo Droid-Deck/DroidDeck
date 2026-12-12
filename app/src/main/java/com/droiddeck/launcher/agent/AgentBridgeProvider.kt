@@ -339,9 +339,14 @@ class AgentBridgeProvider : ContentProvider() {
     }
 
     private fun resume(context: Context): JSONObject {
-        if (!SessionState.running || !SessionState.suspended) {
-            return error("SESSION_NOT_SUSPENDED", "There is no suspended session to resume")
+        if (SessionState.running && !SessionState.suspended) {
+            // A running session behind the library or another app comes back to the front, as Play does.
+            context.startActivity(android.content.Intent(context, com.droiddeck.launcher.SessionActivity::class.java).setAction(SessionService.ACTION_RESUME)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            return JSONObject().put("ok", true).put("command", "resume").put("front", true)
         }
+        if (!SessionState.running) return error("NO_ACTIVE_SESSION", "There is no session to resume")
         SessionService.resume(context)
         return JSONObject().put("ok", true).put("command", "resume")
     }

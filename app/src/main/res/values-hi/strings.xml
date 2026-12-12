@@ -1381,6 +1381,10 @@
     <string name="setup_frost_card_transparency_hint">कार्ड के पार वॉलपेपर कितना दिखता है।</string>
     <string name="setup_low_storage_warning">स्टोरेज कम होने पर चेतावनी दें</string>
     <string name="setup_low_storage_warning_hint">खाली जगह 10 GB से कम होने पर Steam शुरू करने से पहले पूछें।</string>
+    <string name="setup_discord_presence">Discord पर मेरा गेम दिखाएँ</string>
+    <string name="setup_discord_presence_hint">आपका Discord स्टेटस दिखाता है कि आप सत्र में क्या खेल रहे हैं। इस डिवाइस पर Discord ऐप इंस्टॉल और साइन इन होना चाहिए।</string>
+    <string name="discord_presence_steam">Steam में</string>
+    <string name="discord_presence_desktop">डेस्कटॉप पर</string>
     <string name="ctrl_layout">लेआउट</string>
     <string name="ctrl_edit">संपादित करें</string>
     <string name="ctrl_reset">रीसेट करें</string>
@@ -3866,6 +3870,7 @@
     <string name="sync_not_running">Syncthing नहीं चल रहा है।</string>
     <string name="session_end_steam_sigill">Steam एक अवैध निर्देश (SIGILL) के साथ रुक गया। यह CPU निर्देश कम्पैटिबिलिटी की समस्या या क्लाइंट क्रैश हो सकता है। अपने डिवाइस की जानकारी के साथ लॉग शेयर करें।</string>
     <string name="session_end_steam_try_x64">आप Steam सेटिंग → Steam क्लाइंट → x86-64 (प्रयोगात्मक) आज़मा सकते हैं। इसके लिए अतिरिक्त डाउनलोड चाहिए और यह धीमा चल सकता है।</string>
+    <string name="session_end_fex_kernel">x86 प्रोग्राम और x86-64 Steam क्लाइंट FEX के ज़रिए चलते हैं। FEX नहीं चल सकता, क्योंकि इस डिवाइस का Linux कर्नेल (%1$s) CPU ID रजिस्टर उपलब्ध नहीं कराता (cpuid मौजूद नहीं है)।</string>
     <string name="session_end_vulkan_device">Linux ग्राफ़िक्स ड्राइवर को इस्तेमाल लायक Vulkan डिवाइस नहीं मिला। जांचें कि चुना गया Linux GPU ड्राइवर इस GPU का समर्थन करता है।</string>
     <string name="session_end_gpu_unsupported">यह सेशन शुरू नहीं हो सकता क्योंकि मौजूदा सेटअप में इस GPU के लिए कोई कम्पैटिबल Linux Vulkan ड्राइवर नहीं है। Adreno Turnip ड्राइवर MediaTek/Mali GPU का समर्थन चालू नहीं कर सकते।</string>
     <string name="setup_group_memory">मेमोरी</string>
@@ -3915,6 +3920,7 @@
     <string name="stores_owned_in_library">लाइब्रेरी में आपके गेम</string>
     <string name="library_filter_added">जोड़े गए</string>
     <string name="library_filter">फ़िल्टर</string>
+    <string name="library_random">रैंडम गेम</string>
     <string name="library_filter_installed">सिर्फ़ इंस्टॉल किए</string>
     <string name="library_filter_all_owned">आपके सभी गेम</string>
     <string name="library_no_installed_matches">इन फ़िल्टर से कोई इंस्टॉल किया गेम मेल नहीं खाता।</string>
@@ -4077,6 +4083,13 @@
     <string name="stores_gamejolt_build_open">Game Jolt पर खोलें</string>
     <string name="stores_gamejolt_archive">%1$s आर्काइव समर्थित नहीं हैं</string>
     <string name="stores_gamejolt_extract_failed">डाउनलोड एक्सट्रैक्ट नहीं हो सका (कोड %1$d)</string>
+    <string name="stores_humble_not_owned">आपकी Humble लाइब्रेरी में नहीं है</string>
+    <string name="stores_humble_no_build">इस गेम के लिए कोई Windows या Linux डाउनलोड नहीं है</string>
+    <string name="stores_humble_no_exe">डाउनलोड में कोई Windows गेम नहीं मिला</string>
+    <string name="stores_humble_no_linux_exe">डाउनलोड में कोई x86 Linux प्रोग्राम नहीं मिला</string>
+    <string name="stores_humble_no_link">Humble ने डाउनलोड लिंक नहीं दिया</string>
+    <string name="stores_humble_download_failed">Humble ने HTTP %1$d लौटाया</string>
+    <string name="stores_humble_checksum">डाउनलोड Humble के चेकसम से मेल नहीं खाता। फिर से कोशिश करें।</string>
     <string name="stores_gamejolt_download_unreachable">Game Jolt तक नहीं पहुँचा जा सका</string>
     <string name="stores_gamejolt_download_no_link">Game Jolt ने डाउनलोड लिंक नहीं दिया</string>
     <string name="stores_gamejolt_section_featured">फ़ीचर्ड</string>
@@ -4240,4 +4253,12 @@
     <string name="shader_prep_start">तैयार करें</string>
     <string name="shader_prep_preparing">शेडर तैयार हो रहे हैं</string>
     <string name="shader_prep_clear">शेडर कैश हटाएँ</string>
+    <string name="display_upscale_order">अपस्केल क्रम</string>
+    <string name="display_upscale_order_before">फ़्रेम जनरेशन से पहले</string>
+    <string name="display_upscale_order_after">फ़्रेम जनरेशन के बाद</string>
+    <string name="display_upscale_order_auto_after">ऑटो अभी फ़्रेम जनरेशन के बाद अपस्केल कर रहा है (जब तक गेम की तस्वीर HDR है, तब तक उससे पहले)।</string>
+    <string name="display_upscale_order_auto_before">ऑटो अभी फ़्रेम जनरेशन से पहले अपस्केल कर रहा है।</string>
+    <string name="display_upscale_order_rule_after">डिफ़ॉल्ट फ़िल्टर और डिफ़ॉल्ट फ़्रेम जनरेशन के साथ, ऑटो फ़्रेम जनरेशन के बाद अपस्केल करता है, और कोई स्क्रीन इफ़ेक्ट चालू होने पर, गेम की तस्वीर HDR होने पर, या VR, साइड-बाय-साइड 3D या वर्चुअल स्क्रीन का व्यू चालू होने पर उससे पहले।</string>
+    <string name="display_upscale_order_rule_before">डिफ़ॉल्ट फ़िल्टर और डिफ़ॉल्ट फ़्रेम जनरेशन के साथ, ऑटो फ़्रेम जनरेशन से पहले अपस्केल करता है।</string>
+    <string name="display_upscale_order_note">पहले: गेम के हर फ़्रेम को फ़्रेम जनरेशन से पहले एक बार अपस्केल करता है। बाद: फ़्रेम जनरेशन को गेम रिज़ॉल्यूशन पर चलाता है और हर आउटपुट फ़्रेम को अपस्केल करता है। पोस्ट-प्रोसेसिंग स्क्रीन इफ़ेक्ट चालू होने पर, गेम की तस्वीर HDR होने पर, या VR, साइड-बाय-साइड 3D या वर्चुअल स्क्रीन का व्यू चालू होने पर इसे अनदेखा किया जाता है।</string>
 </resources>

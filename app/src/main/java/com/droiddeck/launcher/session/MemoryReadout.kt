@@ -25,14 +25,18 @@ internal object MemoryReadout {
         return Device(total, available, field("SwapTotal") ?: 0, field("SwapFree") ?: 0)
     }
 
+    private val rssAnon = Regex("""(?m)^RssAnon:\s+(\d+) kB""")
+    private val rssShmem = Regex("""(?m)^RssShmem:\s+(\d+) kB""")
+    private val winePrefix = "WINEPREFIX=".toByteArray()
+
     fun residentKb(status: String): Long {
-        fun field(name: String) = Regex("""(?m)^$name:\s+(\d+) kB""").find(status)?.groupValues?.get(1)?.toLongOrNull() ?: 0
-        return field("RssAnon") + field("RssShmem")
+        fun field(pattern: Regex) = pattern.find(status)?.groupValues?.get(1)?.toLongOrNull() ?: 0
+        return field(rssAnon) + field(rssShmem)
     }
 
     fun inWinePrefix(environ: ByteArray): Boolean {
         var start = 0
-        val key = "WINEPREFIX=".toByteArray()
+        val key = winePrefix
         for (i in 0..environ.size) {
             if (i == environ.size || environ[i] == 0.toByte()) {
                 if (i - start >= key.size && (key.indices).all { environ[start + it] == key[it] }) return true
@@ -52,12 +56,12 @@ internal object MemoryReadout {
     fun device(): Device? = runCatching { parseMeminfo(File("/proc/meminfo").readText()) }.getOrNull()
 
     fun split(root: Int = android.os.Process.myPid()): Split {
-        val parents = HashMap<Int, Int>()
-        File("/proc").listFiles()?.forEach { entry ->
-            val pid = entry.name.toIntOrNull() ?: return@forEach
-            parentOf(pid)?.let { parents[pid] = it }
+        val children = HashMap<Int, MutableList<Int>>()
+        File("/proc").list()?.forEach { entry ->
+            val pid = entry.toIntOrNull() ?: return@forEach
+            val parent = parentOf(pid) ?: return@forEach
+            children.getOrPut(parent) { ArrayList() }.add(pid)
         }
-        val children = parents.entries.groupBy({ it.value }, { it.key })
         var game = 0L
         var droiddeck = 0L
         val queue = ArrayDeque<Int>().apply { add(root) }
@@ -78,9 +82,15 @@ internal object MemoryReadout {
 
     private fun parentOf(pid: Int): Int? {
         val stat = runCatching { File("/proc/$pid/stat").readText() }.getOrNull() ?: return null
+        return parentPid(stat)
+    }
+
+    internal fun parentPid(stat: String): Int? {
         val close = stat.lastIndexOf(')')
-        if (close < 0 || close + 2 >= stat.length) return null
-        return stat.substring(close + 2).split(' ').getOrNull(1)?.toIntOrNull()
+        if (close < 0 || close + 4 >= stat.length || stat[close + 1] != ' ' || stat[close + 3] != ' ') return null
+        val start = close + 4
+        val end = stat.indexOf(' ', start)
+        return stat.substring(start, if (end < 0) stat.length else end).toIntOrNull()
     }
 
     private fun gpuKb(): Long? = runCatching {

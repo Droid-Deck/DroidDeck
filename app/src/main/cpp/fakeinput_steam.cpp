@@ -1368,6 +1368,16 @@ struct DeckHidraw {
   bool triton = false;
   bool emulated = false;
   uint8_t sony = 0;
+
+  void close_peer() {
+    int fd = __atomic_exchange_n(&peer, -1, __ATOMIC_ACQ_REL);
+    if (fd >= 0) syscall(SYS_close, fd);
+  }
+
+  ~DeckHidraw() {
+    close_peer();
+    if (ring) munmap(ring, mapping_size);
+  }
 };
 
 struct DeckImu {
@@ -1758,8 +1768,7 @@ __attribute__((visibility("hidden"))) static void *deck_report_thread(void *arg)
       break;
     report_wait(self->ring, fresh, snap.write_seq, controller_report_interval_us(DECK_REPORT_INTERVAL_US));
   }
-  syscall(SYS_close, self->peer);
-  munmap(self->ring, self->mapping_size);
+  self->close_peer();
   return nullptr;
 }
 
@@ -1875,8 +1884,7 @@ __attribute__((visibility("hidden"))) static void *sony_report_thread(void *arg)
       break;
     report_wait(self->ring, fresh, snap.write_seq, controller_report_interval_us(DECK_REPORT_INTERVAL_US));
   }
-  syscall(SYS_close, self->peer);
-  munmap(self->ring, self->mapping_size);
+  self->close_peer();
   return nullptr;
 }
 
@@ -1938,8 +1946,6 @@ __attribute__((visibility("hidden"))) static int open_deck_hidraw(int flags, uin
     deck_map().erase(pair[0]);
     unwatch_fd(pair[0]);
     syscall(SYS_close, pair[0]);
-    syscall(SYS_close, pair[1]);
-    munmap(mapping, mapping_size);
     errno = ENOMEM;
     return -1;
   }
@@ -1989,8 +1995,7 @@ __attribute__((visibility("hidden"))) static void *triton_report_thread(void *ar
     }
     sleep_us(controller_report_interval_us(TRITON_REPORT_INTERVAL_US));
   }
-  syscall(SYS_close, self->peer);
-  munmap(self->ring, self->mapping_size);
+  self->close_peer();
   return nullptr;
 }
 
@@ -2086,8 +2091,7 @@ __attribute__((visibility("hidden"))) static void *triton_pad_thread(void *arg) 
       break;
     report_wait(self->ring, fresh, snap.write_seq, controller_report_interval_us(TRITON_REPORT_INTERVAL_US));
   }
-  syscall(SYS_close, self->peer);
-  munmap(self->ring, self->mapping_size);
+  self->close_peer();
   return nullptr;
 }
 
@@ -2148,8 +2152,6 @@ __attribute__((visibility("hidden"))) static int open_triton_hidraw(int flags, b
     deck_map().erase(pair[0]);
     unwatch_fd(pair[0]);
     syscall(SYS_close, pair[0]);
-    syscall(SYS_close, pair[1]);
-    munmap(mapping, mapping_size);
     errno = ENOMEM;
     return -1;
   }
@@ -2329,7 +2331,7 @@ __attribute__((visibility("hidden"))) static void *touch_report_thread(void *arg
       break;
     sleep_us(low_latency(LATENCY_TOUCH) ? LOW_LATENCY_REPORT_INTERVAL_US : TOUCH_REPORT_INTERVAL_US);
   }
-  syscall(SYS_close, self->peer);
+  self->close_peer();
   touch_state([](TouchRingFile &r) { if (r.opened) r.opened--; });
   return nullptr;
 }
@@ -2362,7 +2364,6 @@ __attribute__((visibility("hidden"))) static int open_touch_hidraw(int flags) {
     deck_map().erase(pair[0]);
     unwatch_fd(pair[0]);
     syscall(SYS_close, pair[0]);
-    syscall(SYS_close, pair[1]);
     touch_state([](TouchRingFile &r) { if (r.opened) r.opened--; });
     errno = ENOMEM;
     return -1;
@@ -4209,11 +4210,14 @@ EXPORT ssize_t write(int fd, const void *buf, size_t count) {
   std::unique_lock<std::recursive_mutex> guard(controller_mutex());
   auto made = uinput_map().find(fd);
   if (made != uinput_map().end()) return write_uinput(*made->second, buf, count);
-  if (deck_map().count(fd)) {
-    if (deck_map()[fd]->touch) touch_output(static_cast<const uint8_t *>(buf), count);
-    else if (deck_map()[fd]->sony) sony_output(*deck_map()[fd], static_cast<const uint8_t *>(buf), count);
-    else if (deck_map()[fd]->emulated) triton_pad_output(static_cast<const uint8_t *>(buf), count);
-    else if (deck_map()[fd]->triton) triton_queue_output(*deck_map()[fd], static_cast<const uint8_t *>(buf), count, false);
+  auto deck = deck_map().find(fd);
+  if (deck != deck_map().end()) {
+    auto device = deck->second;
+    guard.unlock();
+    if (device->touch) touch_output(static_cast<const uint8_t *>(buf), count);
+    else if (device->sony) sony_output(*device, static_cast<const uint8_t *>(buf), count);
+    else if (device->emulated) triton_pad_output(static_cast<const uint8_t *>(buf), count);
+    else if (device->triton) triton_queue_output(*device, static_cast<const uint8_t *>(buf), count, false);
     return static_cast<ssize_t>(count);
   }
   auto controller = controller_map().find(fd);
@@ -4235,9 +4239,11 @@ EXPORT ssize_t write(int fd, const void *buf, size_t count) {
 EXPORT ssize_t writev(int fd, const struct iovec *iov, int iovcnt) {
   if (!watched(fd)) return syscall(SYS_writev, fd, iov, iovcnt);
   std::unique_lock<std::recursive_mutex> guard(controller_mutex());
-  if (deck_map().count(fd)) {
+  auto deck = deck_map().find(fd);
+  if (deck != deck_map().end()) {
     ssize_t total = 0;
-    auto device = deck_map()[fd];
+    auto device = deck->second;
+    guard.unlock();
     for (int i = 0; i < iovcnt; i++) {
       if (device->touch) touch_output(static_cast<const uint8_t *>(iov[i].iov_base), iov[i].iov_len);
       else if (device->sony) sony_output(*device, static_cast<const uint8_t *>(iov[i].iov_base), iov[i].iov_len);

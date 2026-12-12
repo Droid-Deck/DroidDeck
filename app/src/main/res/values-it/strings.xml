@@ -1379,6 +1379,10 @@
     <string name="setup_frost_card_transparency_hint">Quanto dello sfondo si vede attraverso le schede.</string>
     <string name="setup_low_storage_warning">Avvisa quando lo spazio è scarso</string>
     <string name="setup_low_storage_warning_hint">Chiedi conferma prima di avviare Steam quando lo spazio libero è inferiore a 10 GB.</string>
+    <string name="setup_discord_presence">Mostra il mio gioco su Discord</string>
+    <string name="setup_discord_presence_hint">Il tuo stato su Discord mostra a cosa stai giocando in una sessione. Richiede l’app Discord installata e con accesso effettuato su questo dispositivo.</string>
+    <string name="discord_presence_steam">Su Steam</string>
+    <string name="discord_presence_desktop">Sul desktop</string>
     <string name="ctrl_layout">Layout</string>
     <string name="ctrl_edit">Modifica</string>
     <string name="ctrl_reset">Ripristina</string>
@@ -3902,6 +3906,7 @@
     <string name="sync_not_running">Syncthing non è in esecuzione.</string>
     <string name="session_end_steam_sigill">Steam si è arrestato con un\'istruzione non valida (SIGILL). Può trattarsi di un problema di compatibilità delle istruzioni della CPU o di un crash del client. Condividi i log con i dettagli del tuo dispositivo.</string>
     <string name="session_end_steam_try_x64">Puoi provare Impostazioni di Steam → Client Steam → x86-64 (sperimentale). Richiede un download aggiuntivo e potrebbe essere più lento.</string>
+    <string name="session_end_fex_kernel">I programmi x86 e il client Steam x86-64 funzionano tramite FEX, che non può funzionare con il kernel Linux di questo dispositivo (%1$s) perché non espone i registri ID della CPU (cpuid).</string>
     <string name="session_end_vulkan_device">Il driver grafico Linux non ha trovato un dispositivo Vulkan utilizzabile. Verifica che il driver GPU Linux selezionato supporti questa GPU.</string>
     <string name="session_end_gpu_unsupported">Questa sessione non può avviarsi perché questa GPU non ha un driver Vulkan Linux compatibile nella configurazione attuale. I driver Adreno Turnip non possono abilitare il supporto per le GPU MediaTek/Mali.</string>
     <string name="setup_group_memory">Memoria</string>
@@ -3953,6 +3958,7 @@
     <string name="stores_owned_in_library">Giochi posseduti nella Libreria</string>
     <string name="library_filter_added">Aggiunti</string>
     <string name="library_filter">Filtro</string>
+    <string name="library_random">Gioco casuale</string>
     <string name="library_filter_installed">Solo installati</string>
     <string name="library_filter_all_owned">Tutti i giochi posseduti</string>
     <string name="library_no_installed_matches">Nessun gioco installato corrisponde a questi filtri.</string>
@@ -4116,6 +4122,13 @@
     <string name="stores_gamejolt_build_open">Apri su Game Jolt</string>
     <string name="stores_gamejolt_archive">Gli archivi %1$s non sono supportati</string>
     <string name="stores_gamejolt_extract_failed">Impossibile estrarre il download (codice %1$d)</string>
+    <string name="stores_humble_not_owned">Non è nella tua libreria Humble</string>
+    <string name="stores_humble_no_build">Nessun download per Windows o Linux per questo gioco</string>
+    <string name="stores_humble_no_exe">Nessun gioco Windows trovato nel download</string>
+    <string name="stores_humble_no_linux_exe">Nessun programma Linux x86 trovato nel download</string>
+    <string name="stores_humble_no_link">Humble non ha fornito un link di download</string>
+    <string name="stores_humble_download_failed">Humble ha risposto HTTP %1$d</string>
+    <string name="stores_humble_checksum">Il download non corrisponde al checksum di Humble. Riprova.</string>
     <string name="stores_gamejolt_download_unreachable">Impossibile raggiungere Game Jolt</string>
     <string name="stores_gamejolt_download_no_link">Game Jolt non ha fornito un link di download</string>
     <string name="stores_gamejolt_section_featured">In evidenza</string>
@@ -4279,4 +4292,12 @@
     <string name="shader_prep_start">Prepara</string>
     <string name="shader_prep_preparing">Preparazione shader</string>
     <string name="shader_prep_clear">Cancella cache degli shader</string>
+    <string name="display_upscale_order">Ordine di upscaling</string>
+    <string name="display_upscale_order_before">Prima di generare i frame</string>
+    <string name="display_upscale_order_after">Dopo aver generato i frame</string>
+    <string name="display_upscale_order_auto_after">Auto esegue attualmente l\'upscaling dopo la generazione di frame (prima di essa finché l\'immagine del gioco è in HDR).</string>
+    <string name="display_upscale_order_auto_before">Auto esegue attualmente l\'upscaling prima della generazione di frame.</string>
+    <string name="display_upscale_order_rule_after">Con il filtro e la generazione di frame predefiniti, Auto esegue l\'upscaling dopo la generazione di frame, e prima di essa quando è attivo un effetto schermo, l\'immagine del gioco è in HDR o è attiva una visualizzazione VR, in 3D affiancato o su schermo virtuale.</string>
+    <string name="display_upscale_order_rule_before">Con il filtro e la generazione di frame predefiniti, Auto esegue l\'upscaling prima della generazione di frame.</string>
+    <string name="display_upscale_order_note">Prima: esegue l\'upscaling di ogni frame del gioco una sola volta, prima della generazione di frame. Dopo: esegue la generazione di frame alla risoluzione del gioco e l\'upscaling di ogni frame di output. Ignorato quando sono attivi effetti schermo di post-processing, l\'immagine del gioco è in HDR o è attiva una visualizzazione VR, in 3D affiancato o su schermo virtuale.</string>
 </resources>

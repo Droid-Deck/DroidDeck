@@ -1381,6 +1381,10 @@
     <string name="setup_frost_card_transparency_hint">Kuinka paljon taustakuvaa näkyy korttien läpi.</string>
     <string name="setup_low_storage_warning">Varoita, kun tallennustila on vähissä</string>
     <string name="setup_low_storage_warning_hint">Kysy ennen Steamin käynnistämistä, kun vapaata tilaa on alle 10 Gt.</string>
+    <string name="setup_discord_presence">Näytä pelini Discordissa</string>
+    <string name="setup_discord_presence_hint">Discord-tilasi näyttää, mitä pelaat istunnossa. Vaatii Discord-sovelluksen asennettuna ja kirjautuneena tällä laitteella.</string>
+    <string name="discord_presence_steam">Steamissa</string>
+    <string name="discord_presence_desktop">Työpöydällä</string>
     <string name="ctrl_layout">Asettelu</string>
     <string name="ctrl_edit">Muokkaa</string>
     <string name="ctrl_reset">Palauta</string>
@@ -3866,6 +3870,7 @@
     <string name="sync_not_running">Syncthing ei ole käynnissä.</string>
     <string name="session_end_steam_sigill">Steam pysähtyi virheelliseen käskyyn (SIGILL). Syynä voi olla CPU-käskyjen yhteensopivuusongelma tai asiakasohjelman kaatuminen. Jaa lokit ja laitteesi tiedot.</string>
     <string name="session_end_steam_try_x64">Voit kokeilla Steam-asetukset → Steam-asiakasohjelma → x86-64 (kokeellinen). Se vaatii lisälatauksen ja voi toimia hitaammin.</string>
+    <string name="session_end_fex_kernel">x86-ohjelmat ja x86-64-Steam-asiakasohjelma toimivat FEXin kautta, mutta FEX ei toimi tämän laitteen Linux-ytimellä (%1$s), koska ydin ei tarjoa CPU:n tunnisterekistereitä (cpuid).</string>
     <string name="session_end_vulkan_device">Linux-grafiikka-ajuri ei löytänyt käyttökelpoista Vulkan-laitetta. Tarkista, että valittu Linux-GPU-ajuri tukee tätä GPU:ta.</string>
     <string name="session_end_gpu_unsupported">Tätä istuntoa ei voi käynnistää, koska tälle GPU:lle ei ole yhteensopivaa Linux Vulkan -ajuria nykyisissä asetuksissa. Adreno Turnip -ajurit eivät voi tuoda tukea MediaTek/Mali-GPU:ille.</string>
     <string name="setup_group_memory">Muisti</string>
@@ -3915,6 +3920,7 @@
     <string name="stores_owned_in_library">Omistetut pelit kirjastossa</string>
     <string name="library_filter_added">Lisätyt</string>
     <string name="library_filter">Suodatin</string>
+    <string name="library_random">Satunnainen peli</string>
     <string name="library_filter_installed">Vain asennetut</string>
     <string name="library_filter_all_owned">Kaikki omistetut pelit</string>
     <string name="library_no_installed_matches">Mikään asennettu peli ei vastaa näitä suodattimia.</string>
@@ -4077,6 +4083,13 @@
     <string name="stores_gamejolt_build_open">Avaa Game Joltissa</string>
     <string name="stores_gamejolt_archive">%1$s-arkistot eivät ole tuettuja</string>
     <string name="stores_gamejolt_extract_failed">Latausta ei voitu purkaa (koodi %1$d)</string>
+    <string name="stores_humble_not_owned">Ei Humble-kirjastossasi</string>
+    <string name="stores_humble_no_build">Tälle pelille ei ole Windows- tai Linux-latausta</string>
+    <string name="stores_humble_no_exe">Latauksesta ei löytynyt Windows-peliä</string>
+    <string name="stores_humble_no_linux_exe">Latauksesta ei löytynyt x86 Linux -ohjelmaa</string>
+    <string name="stores_humble_no_link">Humble ei antanut latauslinkkiä</string>
+    <string name="stores_humble_download_failed">Humble vastasi HTTP %1$d</string>
+    <string name="stores_humble_checksum">Lataus ei vastannut Humblen tarkistussummaa. Yritä uudelleen.</string>
     <string name="stores_gamejolt_download_unreachable">Game Joltiin ei saatu yhteyttä</string>
     <string name="stores_gamejolt_download_no_link">Game Jolt ei antanut latauslinkkiä</string>
     <string name="stores_gamejolt_section_featured">Esittelyssä</string>
@@ -4240,4 +4253,12 @@
     <string name="shader_prep_start">Valmistele</string>
     <string name="shader_prep_preparing">Valmistellaan varjostimia</string>
     <string name="shader_prep_clear">Tyhjennä varjostinvälimuisti</string>
+    <string name="display_upscale_order">Skaalausjärjestys</string>
+    <string name="display_upscale_order_before">Ennen kehysten generointia</string>
+    <string name="display_upscale_order_after">Kehysten generoinnin jälkeen</string>
+    <string name="display_upscale_order_auto_after">Automaattinen-asetus skaalaa tällä hetkellä kehysten generoinnin jälkeen (ennen sitä niin kauan kuin pelin kuva on HDR).</string>
+    <string name="display_upscale_order_auto_before">Automaattinen-asetus skaalaa tällä hetkellä ennen kehysten generointia.</string>
+    <string name="display_upscale_order_rule_after">Oletusasetusten suodattimella ja kehysten generoinnilla Automaattinen-asetus skaalaa kehysten generoinnin jälkeen, ja ennen sitä, kun jokin näyttötehoste on päällä, pelin kuva on HDR tai VR-näkymä, rinnakkais-3D-näkymä tai virtuaalisen näytön näkymä on päällä.</string>
+    <string name="display_upscale_order_rule_before">Oletusasetusten suodattimella ja kehysten generoinnilla Automaattinen-asetus skaalaa ennen kehysten generointia.</string>
+    <string name="display_upscale_order_note">Ennen: skaalaa jokaisen pelin kehyksen kerran ennen kehysten generointia. Jälkeen: suorittaa kehysten generoinnin pelin resoluutiolla ja skaalaa jokaisen lähtökehyksen. Asetus ohitetaan, kun jälkikäsittelyn näyttötehosteet ovat käytössä, pelin kuva on HDR tai VR-näkymä, rinnakkais-3D-näkymä tai virtuaalisen näytön näkymä on päällä.</string>
 </resources>

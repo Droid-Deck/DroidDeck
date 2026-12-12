@@ -113,6 +113,8 @@
     <string name="input_back_taps_hint">Første handling: enkelt trykk. Andre handling: dobbeltrykk.</string>
     <string name="input_toggle_button">Veksleknapp</string>
     <string name="input_toggle_button_hint">Trykk for å holde, trykk igjen for å slippe. Å åpne en meny eller bytte profil slipper knappen.</string>
+    <string name="input_turbo_button">Turbo</string>
+    <string name="input_turbo_button_hint">Trykker på knappen omtrent ti ganger i sekundet mens du holder den inne.</string>
     <string name="input_button_shape">Form</string>
     <string name="input_shape_rounded">Avrundet</string>
     <string name="input_shape_pill">Pille</string>
