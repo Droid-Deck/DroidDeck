@@ -3063,7 +3063,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     val current = SessionPrefs.prefMode(SessionState.mode) == SessionPrefs.prefMode(mode)
                     // The NPU engines must be off first: they and the phone's interpolation share one DSP.
                     val npuFree = !current ||
-                        com.droiddeck.launcher.session.UpscaleComponent.setNpuBlocked(this, on && SessionPrefs.systemFrcSupported)
+                        com.droiddeck.launcher.session.UpscaleComponent.setNpuBlocked(this,
+                            on && SessionPrefs.systemFrcSupported || com.droiddeck.launcher.wayland.WaylandCompositor.systemFrcRunning())
                     if (com.droiddeck.launcher.wayland.CompositorHost.isStarted && current)
                         com.droiddeck.launcher.wayland.WaylandCompositor.nativeSetSystemFrcProbe(on && npuFree)
                 },

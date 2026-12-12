@@ -1222,6 +1222,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         WaylandCompositor.setFirstFrameListener(firstFrameListener)
         WaylandCompositor.setPointerLockListener(pointerLockListener)
         WaylandCompositor.setOverlayPlanesListener(overlayPlanesListener)
+        WaylandCompositor.setSystemFrcListener(systemFrcListener)
         WaylandCompositor.setRefreshTargetListener(refreshTargetListener)
         WaylandCompositor.setContentRateListener(contentRateListener)
         SessionEvents.markReadyIfPossible()
@@ -4564,6 +4565,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
     }
 
+    /** The phone's interpolation can outlast the probe setting: the NPU block follows what the compositor sees too. */
+    private val systemFrcListener = Runnable { runOnUiThread { if (!isDestroyed) updateSystemFrcProbe() } }
+
     private val overlayPlanesListener = WaylandCompositor.OverlayPlanesListener { planes ->
         desiredOverlayPlanes = planes
         overlayPlanesRetries = 0
@@ -6926,8 +6930,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
      *  keeps play free of the black frame or hitch each switch off the game's layer can cost. */
     private fun updateSystemFrcProbe() {
         // The NPU engines must be off first: they and the phone's interpolation share one DSP.
-        val npuFree = com.droiddeck.launcher.session.UpscaleComponent.setNpuBlocked(
-            this, SessionPrefs.systemFrcSupported && SessionPrefs.systemFrcProbe(this, SessionState.mode))
+        val npuFree = com.droiddeck.launcher.session.UpscaleComponent.setNpuBlocked(this, WaylandCompositor.systemFrcRunning() ||
+            SessionPrefs.systemFrcSupported && SessionPrefs.systemFrcProbe(this, SessionState.mode))
         if (!com.droiddeck.launcher.wayland.CompositorHost.isStarted) return
         // The launcher can change the setting while this activity stays resumed beside it.
         systemFrcOn = SessionPrefs.systemFrcProbe(this, SessionState.mode)
@@ -7860,6 +7864,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         WaylandCompositor.clearFirstFrameListener(firstFrameListener)
         WaylandCompositor.clearPointerLockListener(pointerLockListener)
         WaylandCompositor.clearOverlayPlanesListener(overlayPlanesListener)
+        WaylandCompositor.clearSystemFrcListener(systemFrcListener)
         WaylandCompositor.clearRefreshTargetListener(refreshTargetListener)
         WaylandCompositor.clearContentRateListener(contentRateListener)
         super.onDestroy()

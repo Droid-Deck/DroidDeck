@@ -74,6 +74,7 @@ static jmethodID g_on_text_input;
 static jmethodID g_on_overlay_planes;
 static jmethodID g_on_refresh_target;
 static jmethodID g_on_content_rate;
+static jmethodID g_on_system_frc;
 
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
     (void)reserved;
@@ -101,6 +102,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
             g_on_overlay_planes = (*env)->GetStaticMethodID(env, g_compositor_cls, "onOverlayPlanes", "(I)V");
             g_on_refresh_target = (*env)->GetStaticMethodID(env, g_compositor_cls, "onRefreshTarget", "(II)V");
             g_on_content_rate = (*env)->GetStaticMethodID(env, g_compositor_cls, "onContentRate", "(I)V");
+            g_on_system_frc = (*env)->GetStaticMethodID(env, g_compositor_cls, "onSystemFrc", "(Z)V");
         }
     }
     return JNI_VERSION_1_6;
@@ -186,6 +188,13 @@ void droiddeck_on_overlay_planes(int planes) {
     JNIEnv *env;
     if (!g_compositor_cls || !g_on_overlay_planes || !(env = thread_env())) return;
     (*env)->CallStaticVoidMethod(env, g_compositor_cls, g_on_overlay_planes, (jint)planes);
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+}
+
+void droiddeck_on_system_frc(int on) {
+    JNIEnv *env;
+    if (!g_compositor_cls || !g_on_system_frc || !(env = thread_env())) return;
+    (*env)->CallStaticVoidMethod(env, g_compositor_cls, g_on_system_frc, (jboolean)(on != 0));
     if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
 }
 

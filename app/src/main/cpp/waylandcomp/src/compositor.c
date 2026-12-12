@@ -347,6 +347,8 @@ static int g_zero_copy_paused;
 static int g_mirror_capture;
 extern volatile int g_display_buffer_driver;
 extern void droiddeck_on_overlay_planes(int planes);
+/* The app keeps the upscaler's NPU engines off while the phone interpolates (UpscaleComponent.setNpuBlocked). */
+extern void droiddeck_on_system_frc(int on);
 static int g_overlay_planes_told = -1;
 
 static void tell_overlay_planes(void) {
@@ -3311,6 +3313,11 @@ static void render_scene(void) {
     const int sys_frc_on = system_frc_active(now_ns());
     const int sys_frc = frc_ok && sys_frc_on;
     vkp_framegen_block_lsfg_npu(sys_frc_on);
+    static int sys_frc_told = -1;
+    if (sys_frc_on != sys_frc_told) {
+        sys_frc_told = sys_frc_on;
+        droiddeck_on_system_frc(sys_frc_on);
+    }
     const int cursor_on = hdr_route == 3 || layer_only ? 0 : add_cursor(&dl, w);
     static int cursor_layer_said;
     if (layer_only && atomic_load(&g_cursor_composite) && !cursor_layer_said) {

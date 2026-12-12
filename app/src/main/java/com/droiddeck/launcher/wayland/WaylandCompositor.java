@@ -105,6 +105,26 @@ public final class WaylandCompositor {
         if (l != null) l.onPointerLock(locked, x, y);
     }
 
+    private static volatile boolean systemFrcRunning;
+    private static volatile Runnable systemFrcListener;
+
+    /** The phone's own frame interpolation is running, as the compositor last saw it (system_frc_active). */
+    public static boolean systemFrcRunning() { return systemFrcRunning; }
+
+    /** Called on the compositor thread each time {@link #systemFrcRunning()} changes. */
+    public static synchronized void setSystemFrcListener(Runnable l) { systemFrcListener = l; }
+
+    public static synchronized void clearSystemFrcListener(Runnable l) {
+        if (systemFrcListener == l) systemFrcListener = null;
+    }
+
+    @SuppressWarnings("unused")
+    static void onSystemFrc(boolean on) {
+        systemFrcRunning = on;
+        Runnable l = systemFrcListener;
+        if (l != null) l.run();
+    }
+
     public interface OverlayPlanesListener {
         void onOverlayPlanes(int planes);
     }
