@@ -36,4 +36,24 @@ class UpscaleComponentNpuBlockTest {
         UpscaleComponent.setNpuBlocked(run, false)
         assertFalse(File(run, "npu-blocked").exists())
     }
+
+    @Test fun aRepeatedBlockSwitchesAnNpuEngineTheFirstCallMissed() {
+        val run = tmp.root
+        UpscaleComponent.setNpuBlocked(run, true)
+        val file = ctrl(run, "fsr4_1_lite_npu")
+        assertTrue(UpscaleComponent.setNpuBlocked(run, true))
+        assertEquals("enabled=1\nbackend=fsr4_1_lite_gpu\nsharpness=0.55\nnpu_sync=0\n", file.readText())
+    }
+
+    @Test fun aFailedSwitchIsReported() {
+        val run = tmp.root
+        UpscaleComponent.setNpuBlocked(run, true)
+        ctrl(run, "fsr4_1_full_npu")
+        run.setWritable(false) // the marker is there, but the control file cannot be replaced
+        try {
+            assertFalse(UpscaleComponent.setNpuBlocked(run, true))
+        } finally {
+            run.setWritable(true)
+        }
+    }
 }

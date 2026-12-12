@@ -3060,11 +3060,12 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 },
                 onSystemFrcProbe = { on ->
                     SessionPrefs.setSystemFrcProbe(this, mode, on); systemFrcProbeOn = on
-                    if (SessionPrefs.prefMode(SessionState.mode) == SessionPrefs.prefMode(mode))
+                    val current = SessionPrefs.prefMode(SessionState.mode) == SessionPrefs.prefMode(mode)
+                    // The NPU engines must be off first: they and the phone's interpolation share one DSP.
+                    val npuFree = !current ||
                         com.droiddeck.launcher.session.UpscaleComponent.setNpuBlocked(this, on && SessionPrefs.systemFrcSupported)
-                    if (com.droiddeck.launcher.wayland.CompositorHost.isStarted &&
-                        SessionPrefs.prefMode(SessionState.mode) == SessionPrefs.prefMode(mode))
-                        com.droiddeck.launcher.wayland.WaylandCompositor.nativeSetSystemFrcProbe(on)
+                    if (com.droiddeck.launcher.wayland.CompositorHost.isStarted && current)
+                        com.droiddeck.launcher.wayland.WaylandCompositor.nativeSetSystemFrcProbe(on && npuFree)
                 },
                 onProducerAcquireFences = {
                     SessionPrefs.setProducerAcquireFences(this, it)
