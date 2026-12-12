@@ -77,9 +77,19 @@ object BootMovie {
 
     fun prepare(context: Context): File? {
         BootMovieLibrary.restore(context)
-        if (SessionPrefs.skipBootMovie(context)) return assetFile(context, SKIP)
+        if (SessionPrefs.skipBootMovie(context) || introActive(context)) return assetFile(context, SKIP)
         val source = sourceOf(context, choice(context)) ?: return null
         return variant(context, source)
+    }
+
+    /** The app plays the movie over its loading screen and the client gets the empty one. Not with Shuffle: the client picks then. */
+    fun introActive(context: Context): Boolean =
+        SessionPrefs.bootMovieIntro(context) != "off" && !SessionPrefs.skipBootMovie(context) && !SessionPrefs.bootMovieShuffle(context)
+
+    fun introFile(context: Context): File? {
+        if (!introActive(context)) return null
+        val source = sourceOf(context, choice(context)) ?: return null
+        return variant(context, source)?.takeIf { it.isFile }
     }
 
     private fun variant(context: Context, source: File): File? {
