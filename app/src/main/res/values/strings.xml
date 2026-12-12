@@ -366,6 +366,7 @@
     <string name="frozen_thaw_game">Load %1$s state</string>
     <string name="frozen_discard">Discard</string>
     <string name="frozen_detail">Saved %1$s · %2$s</string>
+    <string name="frozen_build_warning">Save states only work on the build that created them. Load them and save in-game before switching builds.</string>
     <string name="frozen_empty">No save states yet. Save state from a session\'s menu and it waits here until you load or discard it. An app update discards save states.</string>
     <string name="frozen_busy">Stop the running session to load this state.</string>
     <string name="snapshot_save_failed">The session could not be saved: %1$s</string>
@@ -1200,6 +1201,12 @@
     <string name="store_website">Website</string>
     <string name="store_verified">Verified</string>
     <string name="upd_title">Updates</string>
+    <string name="upd_save_states_title">Save states may be lost</string>
+    <string name="upd_install_anyway">Install anyway</string>
+    <plurals name="upd_save_states_warning">
+        <item quantity="one">This install can discard %d save state. To keep your progress, cancel, load the state and save in-game. Regular in-game saves are not affected.</item>
+        <item quantity="other">This install can discard %d save states. To keep your progress, cancel, load each state and save in-game. Regular in-game saves are not affected.</item>
+    </plurals>
     <string name="upd_build">DroidDeck %1$s · %2$s</string>
     <string name="upd_checked">Checked %1$s</string>
     <string name="upd_not_checked">Not checked yet</string>
