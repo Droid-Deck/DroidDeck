@@ -477,6 +477,20 @@ fun ComponentsPage(
         if (narrowOpen != null) runCatching { firstRow.requestFocus() }
         else focusSoon { layerFocus.getValue(layer) }
     }
+    val narrowWasOpen = remember { booleanArrayOf(false) }
+    val narrowPage = remember { FocusRequester() }
+    LaunchedEffect(narrowShown) {
+        val open = narrowShown != null
+        if (open == narrowWasOpen[0]) return@LaunchedEffect
+        narrowWasOpen[0] = open
+        if (inputMode.inputMode != InputMode.Keyboard) return@LaunchedEffect
+        if (!open) { focusSoon { layerFocus.getValue(layer) }; return@LaunchedEffect }
+        repeat(30) { frame ->
+            androidx.compose.runtime.withFrameNanos { }
+            if (runCatching { firstRow.requestFocus() }.isSuccess) return@LaunchedEffect
+            if (frame >= 8 && runCatching { narrowPage.requestFocus() }.isSuccess) return@LaunchedEffect
+        }
+    }
     val pick: (String) -> Unit = { l ->
         if (l != layer) { travel = if (LAYERS.indexOf(l) > LAYERS.indexOf(layer)) 1 else -1; onComp(l) }
     }
@@ -853,7 +867,7 @@ fun ComponentsPage(
                     Box(
                         (if (narrow) Modifier.fillMaxWidth() else Modifier.width(250.dp)).fillMaxHeight()
                             .onGloballyPositioned { stackAt = it.positionInRoot() }
-                            .focusProperties { enter = { layerFocus.getValue(layer) } }.focusGroup(),
+                            .focusProperties { enter = { if (narrowOpen != null) FocusRequester.Cancel else layerFocus.getValue(layer) } }.focusGroup(),
                     ) {
                         val tint = rememberUpdatedState(pal.signal)
                         val local = cardsAt[layer]?.translate(-stackAt)
@@ -881,7 +895,7 @@ fun ComponentsPage(
             val body: @Composable () -> Unit = {
                 Column(
                     Modifier.fillMaxSize().background(colors.background).pointerInput(Unit) { detectTapGestures { } }
-                        .padding(horizontal = 16.dp, vertical = 12.dp).focusGroup(),
+                        .padding(horizontal = 16.dp, vertical = 12.dp).focusRequester(narrowPage).focusGroup(),
                 ) {
                     BackLink(LayerTitle(l), compact = true) { narrowOpen = null }
                     Spacer(Modifier.height(8.dp))
