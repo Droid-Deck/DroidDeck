@@ -30,6 +30,16 @@ ADAPTER_JSON_SHA256=5448fd64f15fa13ca3c805967c2b4788eb5f86d29a2d2755e15498130cde
 # fixes (Banners-Turnip fix/fastgl-zink-readback e07e94d0, run 44232301491); Bannerlator's copy is the 7cda7850 build.
 FASTGL_URL=https://github.com/The412Banner/Banners-Turnip/releases/download/fastgl-x11egl-mesa-d8cfbe8-r1
 FFMPEG8_SHA256=34ca9076b6b69bc96ee0d53fcb7b9d0d8df869b9f1255dd686bf89cc590b1b08   # ffmpeg8.tzst
+GST_LIBAV_VERSION=1.26.11
+GST_LIBAV_SHA256=9bb3d2681ef0de92d1b1a9d955186236ee22e64f372db9bfc0d22e2d0df19865
+GST_LIBAV_DEB_POOL=https://snapshot.debian.org/archive/debian/20261206T000000Z/pool/main
+GST_LIBAV_HEADER_DEBS="g/glib2.0/libgio-2.0-dev_2.84.4-3~deb13u5_arm64.deb:1fe9975a28332e4606eab301902e8ab445365ee0ad7c3ddeba56cd0f658fadad
+g/gstreamer1.0/libgstreamer1.0-dev_1.26.2-2_arm64.deb:e890c136ee723461aca05c839d78c4ac3fd0256fe3107102ab1b5c7b3245db0c
+g/gst-plugins-base1.0/libgstreamer-plugins-base1.0-dev_1.26.2-1+deb13u2_arm64.deb:f833a80427fd21688676a63f5ae0e8628ad85bb4efcea79c1167fe028007c8f3
+f/ffmpeg/libavcodec-dev_7.1.5-0+deb13u1_arm64.deb:95838ff81565adbb91ba649c51ed77de071438c9a30096c16854d390c32a0d97
+f/ffmpeg/libavformat-dev_7.1.5-0+deb13u1_arm64.deb:2a01ef135054378c818eb150268cb0677c67d983675a63283b0283672e42b34e
+f/ffmpeg/libavfilter-dev_7.1.5-0+deb13u1_arm64.deb:8080e5657d17aa24cb8df7e8c763dd2e73ade772d3224b60a631941293158d6f
+f/ffmpeg/libavutil-dev_7.1.5-0+deb13u1_arm64.deb:928be2dbec3dedb339769622f0600315d6cd51583f08d3480057050a3b4ea25b"
 # GnuTLS 3.8.9 with aarch64 acceleration (Bannerlator tools/gnutls-accel): the imagefs copy is a Termux build without it,
 # and its CBC code aborts the game when Wine's bcrypt gives no IV (every A Plague Tale: Requiem save load).
 GNUTLS_COMMIT=f56f75cb6beca9dbfa165b87313d723ea4e462ed                              # The412Banner/Bannerlator
@@ -147,6 +157,25 @@ for f in "$PACK"/lib/libav*.so.* "$PACK"/lib/libsw*.so.*; do  # soname links for
   so=$("$READELF" -d "$f" | sed -n 's/.*(SONAME).*\[\(.*\)\]/\1/p')
   [[ -n "$so" && ! -e "$PACK/lib/$so" ]] && ln -s "$(basename "$f")" "$PACK/lib/$so"
 done
+echo "== gst-libav $GST_LIBAV_VERSION from source, against the imagefs's GStreamer and FFmpeg 7.1 libraries"
+GL="$WORK/gst-libav"; GLU="$GL/sysroot/usr"
+mkdir -p "$GL/sysroot"
+fetch "https://gstreamer.freedesktop.org/src/gst-libav/gst-libav-$GST_LIBAV_VERSION.tar.xz" "$GST_LIBAV_SHA256" "$GL/src.tar.xz"
+tar -xJf "$GL/src.tar.xz" -C "$GL"
+for d in $GST_LIBAV_HEADER_DEBS; do
+  fetch "$GST_LIBAV_DEB_POOL/${d%%:*}" "${d#*:}" "$GL/pkg.deb"
+  (cd "$GL" && ar x pkg.deb data.tar.xz && tar -xJf data.tar.xz -C sysroot && rm pkg.deb data.tar.xz)
+done
+printf '#define %s\n' 'PACKAGE "gst-libav"' "PACKAGE_VERSION \"$GST_LIBAV_VERSION\"" \
+  'GST_PACKAGE_NAME "GStreamer FFMPEG Plug-ins source release"' 'GST_PACKAGE_ORIGIN "https://github.com/Droid-Deck/DroidDeck"' \
+  'LIBAV_SOURCE "system install"' 'HAVE_UNISTD_H 1' > "$GL/config.h"
+"$CC" -std=gnu99 -O2 -fPIC -shared -fvisibility=hidden -fno-strict-aliasing -Wno-deprecated-declarations -DHAVE_CONFIG_H \
+  -I"$GL" -I"$GLU/include/glib-2.0" -I"$GLU/lib/aarch64-linux-gnu/glib-2.0/include" -I"$GLU/include/gstreamer-1.0" \
+  -I"$GLU/include/aarch64-linux-gnu" "$GL/gst-libav-$GST_LIBAV_VERSION"/ext/libav/*.c -L"$IMG" -Wl,-rpath-link,"$IMG" \
+  -lgstpbutils-1.0 -lgstaudio-1.0 -lgstvideo-1.0 -lgstbase-1.0 -lgstreamer-1.0 -lgobject-2.0 -lglib-2.0 \
+  -lavfilter -lavformat -lavcodec -lavutil -Wl,-z,nodelete -Wl,--no-undefined -o "$PACK/lib/gstreamer-1.0/libgstlibav.so"
+"$STRIP" --strip-unneeded "$PACK/lib/gstreamer-1.0/libgstlibav.so"
+"$READELF" -d "$PACK/lib/gstreamer-1.0/libgstlibav.so" | grep -q 'NEEDED.*\[libavcodec\.so\.61\]'
 # GStreamer plugins: add the libraries they need from the imagefs; drop plugins needing something it lacks
 python3 "$HERE/check-needed.py" "$READELF" "$PACK" --available "$LAYERLIB" --fill "$IMG" --prune lib/gstreamer-1.0
 cp -a "$WORK/imagefs/usr/share/X11" "$PACK/share/"
@@ -207,6 +236,8 @@ cp "$HERE/NOTICE" "$PACK/NOTICE"
   echo "droiddeck-bionic-runtime $REV ($(date -u +%Y-%m-%dT%H:%M:%SZ), Android API $API, NDK $(basename "$NDK"))"
   echo "imagefs $IMAGEFS_URL sha256 $IMAGEFS_SHA256"
   echo "bannerlator $BL_COMMIT (ffmpeg8.tzst)"
+  echo "gst-libav $GST_LIBAV_VERSION sha256 $GST_LIBAV_SHA256 (lib/gstreamer-1.0/libgstlibav.so); headers: $GST_LIBAV_DEB_POOL" \
+    $GST_LIBAV_HEADER_DEBS
   echo "gnutls bannerlator $GNUTLS_COMMIT (gnutls-accel.tzst: GnuTLS 3.8.9 with aarch64 acceleration)"
   echo "fastgl $FASTGL_URL (egl/: Mesa EGL + GLX + Zink, Mesa main d8cfbe82766)"
   echo "adapter $ADAPTER_URL (libvulkan_wrapper.so sha256 $ADAPTER_SHA256)"
