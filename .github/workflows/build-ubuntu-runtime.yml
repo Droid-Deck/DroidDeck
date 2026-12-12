@@ -46,7 +46,8 @@ jobs:
           distribution: temurin
           java-version: '17'
       - run: |
-          sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;35.0.0'
           tools/ubuntu/build-scrcpy-server.sh out/scrcpy-server.jar
       - uses: actions/upload-artifact@v4
         with:
