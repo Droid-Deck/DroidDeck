@@ -369,6 +369,9 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL mock_gipa(VkInstance instance, c
     return NULL;
 }
 
+static void VKAPI_CALL mock_buffer_requirements_khr(VkDevice device, const VkDeviceBufferMemoryRequirements *info,
+                                                     VkMemoryRequirements2 *requirements);
+
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL mock_gdpa(VkDevice device, const char *requested)
 {
     MOCK("vkDestroyDevice", mock_destroy_device);
