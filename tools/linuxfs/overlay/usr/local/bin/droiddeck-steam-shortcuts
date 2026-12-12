@@ -381,9 +381,13 @@ def main():
     if android_apps:
         try:
             with open(android_apps, encoding="utf-8") as f:
-                games.extend(json.load(f))
+                apps = json.load(f)
+            if not isinstance(apps, list):
+                raise ValueError("not a list")
+            games.extend(apps)
         except (OSError, ValueError) as e:
-            print("droiddeck-steam-shortcuts: Android apps unavailable (%s)" % e)
+            print("droiddeck-steam-shortcuts: could not read the Android apps (%s); keeping the file unchanged" % e)
+            return 1
     wanted, seen = {}, {}
     for game in games:
         if game.get("exe") and game.get("name"):

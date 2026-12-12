@@ -114,6 +114,21 @@ class ShortcutsTest(unittest.TestCase):
         self.assertEqual(set(self.run_writer(game)), {APPID})
         self.assertFalse(list((self.config / 'grid').glob(f'{android_id}*.png')))
 
+    def test_unreadable_android_listing_keeps_the_android_shortcuts(self):
+        android_apps = self.root / 'android-apps.json'
+        android_id = APPID + 1
+        android_apps.write_text(json.dumps([dict(
+            name='Settings', exe='/usr/local/bin/droiddeck-android-app', dir='/usr/local/bin',
+            appid=android_id, launch='com.android.settings', native=True,
+        )]))
+        game = self.game()
+        self.run_writer(game, android_apps=android_apps)
+        android_apps.write_text('{')
+        result = subprocess.run(['python3', str(BIN / 'droiddeck-steam-shortcuts'), str(self.steam), str(self.listing)],
+                                capture_output=True, env={**os.environ, 'DD_ANDROID_APPS': str(android_apps)})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(set(self.entries()), {APPID, android_id})
+
     def test_settings_changed_in_steam_survive_its_restart(self):
         self.run_writer(self.game())
         edits = dict(Exe='"%s/bin/Other.exe"' % GUEST, StartDir='"%s"' % GUEST, LaunchOptions='DXVK_HUD=1 %command%',

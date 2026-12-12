@@ -165,11 +165,13 @@ internal object AndroidSteamApps {
         val env = mutableListOf("DD_ANDROID_APPS=${listing.absolutePath}",
             "DD_ANDROID_APP_IDS=${appIds.joinToString(" ")}")
         if (WirelessAdbFix.hasSavedPairing(context)) {
-            val link = AgentAdb.prepare(context)
-            if (link.paired) {
-                env.add("DD_ANDROID_ADB_SERIAL=${link.serial}")
-                env.add("DD_ANDROID_ADB_KEY=${link.vendorKeys}")
-            }
+            // Without a link the launcher asks to pair again; the shortcuts themselves must stay in Steam.
+            runCatching { AgentAdb.prepare(context) }
+                .onFailure { Log.w(TAG, "Android shortcut ADB link", it) }
+                .getOrNull()?.takeIf { it.paired }?.let { link ->
+                    env.add("DD_ANDROID_ADB_SERIAL=${link.serial}")
+                    env.add("DD_ANDROID_ADB_KEY=${link.vendorKeys}")
+                }
         }
         return env
     }
