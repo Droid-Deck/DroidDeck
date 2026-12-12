@@ -29,6 +29,7 @@ class RumbleComponent : SessionPart() {
     private var phone: Motors? = null
     private val playing = HashMap<Int, Motors>()
     private val effects = HashMap<Int, Effect>()
+    private val activeByMotor = java.util.IdentityHashMap<Motors, Effect>()
     private val controllers = HashMap<Int, Motors?>()
     private val joyConPairs = HashMap<Long, Motors>()
     private var preferences: SharedPreferences? = null
@@ -70,8 +71,9 @@ class RumbleComponent : SessionPart() {
             cancelAll()
         } else if (limitsChanged && !quiet) {
             val now = SystemClock.uptimeMillis()
-            for (effect in effects.values.toList()) {
-                effect.invalidate()
+            val active = activeByMotor.values.toList()
+            for (effect in effects.values) effect.invalidate()
+            for (effect in active) {
                 handler?.removeCallbacks(effect)
                 if (effect.hold) {
                     play(effect)
@@ -141,7 +143,7 @@ class RumbleComponent : SessionPart() {
         val target = target(slot)
         val previous = playing[slot]
         if (target !== previous) {
-            previous?.cancel()
+            previous?.let { activeByMotor.remove(it); it.cancel() }
             forget(slot)
             if (target == null) playing.remove(slot) else playing[slot] = target
             target?.let { Log.i(TAG, "rumble: slot $slot playing on ${it.name}") }
@@ -150,6 +152,7 @@ class RumbleComponent : SessionPart() {
         if ((strong == 0 && weak == 0) || ms == 0) {
             val from = effects[slot]?.from ?: 0
             if (sender > 0 && from > 0 && from != sender) return
+            activeByMotor.remove(target)
             target.cancel()
             forget(slot)
             return
@@ -172,6 +175,7 @@ class RumbleComponent : SessionPart() {
         if (target == null || effects[effect.slot] !== effect) return
         if (keepalive && effect.hold && effect.armed) effect.orphaned()?.let { why ->
             Log.i(TAG, "rumble: slot ${effect.slot} stopped, $why")
+            activeByMotor.remove(target)
             target.cancel()
             forget(effect.slot)
             return
@@ -180,6 +184,7 @@ class RumbleComponent : SessionPart() {
             ?: if (effect.hold) HOLD_EFFECT_MS else effect.ms.toLong().coerceIn(1L, 5000L)
         try {
             target.play(effect.strong, effect.weak, duration)
+            activeByMotor[target] = effect
             effect.played(SystemClock.uptimeMillis(), duration)
             if (effect.hold) {
                 effect.armed = true
@@ -225,6 +230,7 @@ class RumbleComponent : SessionPart() {
     }
 
     private fun cancelAll() {
+        activeByMotor.clear()
         playing.values.toSet().forEach { it.cancel() }
         playing.clear()
         effects.values.forEach { handler?.removeCallbacks(it) }
