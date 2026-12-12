@@ -247,6 +247,36 @@ class AgentTest(unittest.TestCase):
                 {"window": 13, "map": "viewable", "class": "steam_app_550", "pid": None}]
         self.assertEqual(self.tag(wins), (False, []))
 
+    def test_a_proton_window_run_in_a_worker_takes_its_process_app_id(self):
+        # a store game's Wine process handed to a worker: its parent is zygote, not the reaper
+        self.fake_proc(50, 1, "SplinterCell.exe", {"SteamAppId": "2565121641", "SteamGameId": "11017113558390407168"})
+        self.fake_proc(20, 1, "reaper", {})
+        self.fake_proc(21, 20, "Bully.exe", {"SteamAppId": "12200"})
+        wins = [{"window": 14, "map": "viewable", "class": "steam_app_2565121641", "pid": 50},
+                {"window": 15, "map": "viewable", "class": "steam_app_12200", "pid": 21}]
+        self.assertEqual(self.tag(wins), (True, ["2565121641"]))
+
+    def test_a_window_without_net_wm_pid_takes_its_client_pid_from_the_server(self):
+        x = object.__new__(agent.X)
+        sent = []
+
+        def request(data):
+            sent.append(data)
+            if data[0] == 98:
+                return struct.pack("<BxHIBBBB20x", 1, 1, 0, 1, 147, 0, 0)
+            ids = struct.pack("<III", 0x600000, 1, 0) + struct.pack("<IIII", 0x600004, 2, 4, 18054)
+            return struct.pack("<BxHII20x", 1, 2, len(ids) // 4, 2) + ids
+
+        x.request = request
+        x.root = 1
+        x.children = lambda w: [0x600004]
+        x.attributes = lambda w: (2, 0, 1)
+        x.geometry = lambda w: (0, 0, 1280, 720)
+        x.prop = lambda w, name: None
+        self.assertEqual(18054, agent.windows(x)[0]["pid"])
+        self.assertEqual((147, 4), (sent[-1][0], sent[-1][1]))
+        self.assertEqual((1, 0x600004, 2), struct.unpack_from("<III", sent[-1], 4))
+
     def test_the_x86_client_still_tags_its_game_classes(self):
         win = {"window": 13, "map": "viewable", "class": "steam_app_550", "pid": None}
         self.assertEqual(self.tag([win], arch="x86_64"), (True, ["550"]))
@@ -614,6 +644,29 @@ class AgentTest(unittest.TestCase):
                 break
             time.sleep(0.02)
         self.assertEqual(agent.VERSION, json.loads((agent_dir / "resp" / "a.json").read_text())["version"])
+
+    def test_announcing_again_repairs_an_empty_devtools_port(self):
+        server = subprocess.Popen([sys.executable, str(SCRIPT), "--no-focus"],
+                                  env=dict(os.environ, DD_LAUNCH_DIR=str(self.dir), DD_CDP_PORT="9222"),
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        def stop_server():
+            server.terminate()
+            server.wait(timeout=5)
+        self.addCleanup(stop_server)
+        agent_dir = self.dir / "agent"
+        for _ in range(100):
+            if (agent_dir / "hello.json").exists():
+                break
+            time.sleep(0.02)
+        # what a write that failed part way leaves, then a new session of the app adopting this one
+        (agent_dir / "cdp-port").write_text("")
+        (agent_dir / "hello.json").unlink()
+        for _ in range(200):
+            if (agent_dir / "hello.json").exists():
+                break
+            time.sleep(0.02)
+        self.assertTrue((agent_dir / "hello.json").exists())
+        self.assertEqual("9222", (agent_dir / "cdp-port").read_text().strip())
 
     def test_game_pids_reads_the_steam_environment(self):
         import subprocess

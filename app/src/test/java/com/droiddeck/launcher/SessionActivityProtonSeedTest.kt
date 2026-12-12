@@ -1,0 +1,83 @@
+package com.droiddeck.launcher
+
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+class SessionActivityProtonSeedTest {
+    private fun body(file: String, signature: String): String {
+        val code = File("src/main/java/com/droiddeck/launcher/$file").readText()
+        val start = code.indexOf(signature)
+        assertTrue("$signature is missing from $file", start >= 0)
+        var depth = 0
+        var opened = false
+        for (i in code.indexOf('{', start) until code.length) {
+            when (code[i]) {
+                '{' -> { depth++; opened = true }
+                '}' -> if (--depth == 0 && opened) return code.substring(start, i + 1)
+            }
+        }
+        return code.substring(start)
+    }
+
+    @Test fun theSessionInstallsTheProtonItsStartCheckWaitsFor() {
+        val needed = File("src/main/java/com/droiddeck/launcher/runtime/DesktopCatalog.kt").readText()
+        assertTrue(Regex("""fun protonSeedNeeded[^=]*=\s*if \(\S*ownProtonFirst\(context\)\) ownProtonMissing\(context\)""").containsMatchIn(needed))
+
+        val install = body("SessionActivity.kt", "private fun installProton(")
+        val route = install.indexOf("ownProtonFirst(this)) return installOwnProton()")
+        assertTrue("installProton must install DroidDeck-Proton when ownProtonFirst is on", route >= 0)
+        assertTrue("the Valve Proton seed must only be fetched after the ownProtonFirst route",
+            route < install.indexOf("STEAM_SEED_URL"))
+
+        val own = body("SessionActivity.kt", "private fun installOwnProton(")
+        assertTrue(own.contains("DesktopCatalog.ownProtonMissing(this)) return null"))
+        assertTrue(own.contains("val tool = ownProtonTool()"))
+        val tool = body("SessionActivity.kt", "private fun ownProtonTool(")
+        assertTrue(tool.contains("extras.tools.first { it.id == extras.OWN }"))
+        assertTrue(own.contains("extras.install(this, tool, cancellation, startingSession = true)"))
+    }
+
+    @Test fun theStartupLabelDoesNotCallDroidDeckProtonValveProton() {
+        val start = body("SessionActivity.kt", "private fun installThenStart(")
+        val install = body("SessionActivity.kt", "private fun installProton(")
+        assertTrue(start.contains("first == PROTON_LINES") && start.contains("R.string.pextra_installing, ownProtonTool().name"))
+        assertTrue(install.indexOf("return installOwnProton()") in 0 until install.indexOf("PROTON_LINES.downloading"))
+    }
+
+    @Test fun startupInstallKeepsTheForegroundNotificationUntilItFinishes() {
+        val own = body("SessionActivity.kt", "private fun installOwnProton(")
+        val hold = own.indexOf("installService.holdForPackage(")
+        assertTrue(hold >= 0 && hold < own.indexOf("extras.install("))
+        assertTrue(own.contains("installService.packageProgress(label, percent)"))
+        assertTrue(Regex("""finally\s*\{\s*release\(\)""").containsMatchIn(own))
+    }
+
+    @Test fun stoppingStartupCancelsMetadataAndChecksumRequests() {
+        val file = "session/ProtonExtras.kt"
+        val install = body(file, "private fun installNow(")
+        assertTrue(install.contains("releases(tool, cancelled)"))
+        assertTrue(install.contains("Downloader.downloadDirect(asset.sha512, cancelled)"))
+        val discovery = body(file, "internal fun releases(tool: Tool, cancelled:")
+        assertTrue(discovery.contains("tool.repo, page), cancelled)"))
+    }
+
+    @Test fun optionalSyncPacksDoNotBlockTheStartupInstall() {
+        val file = "session/ProtonExtras.kt"
+        val entry = body(file, "fun install(context:")
+        val install = body(file, "private fun installNow(")
+        assertTrue(entry.contains("installNow(context, tool, cancelled, startingSession, onProgress)"))
+        val guard = install.indexOf("if (!startingSession && EsyncPacks.enabled(context))")
+        assertTrue(guard >= 0 && guard < install.indexOf("EsyncPacks.fetchWanted("))
+        val service = File("src/main/java/com/droiddeck/launcher/session/SessionService.kt").readText()
+        assertTrue(service.contains("EsyncPacks.fetchInBackground(this, root)"))
+    }
+
+    @Test fun stoppingDuringVerificationDoesNotExtractTheArchive() {
+        val install = body("session/ProtonExtras.kt", "private fun installNow(")
+        val verification = install.indexOf("if (!verified)")
+        val cancel = install.indexOf("if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)", verification)
+        val extraction = install.indexOf("process.start()")
+        assertTrue(verification >= 0 && cancel > verification && extraction > cancel)
+    }
+}
