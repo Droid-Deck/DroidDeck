@@ -481,6 +481,7 @@ int vkp_apply_window_request(void) {
         droiddeck_log("gpu", "screen surface rebound: rebuilding the swapchain at its new size");
         return 1;
     }
+    sc_layer_window_destroyed();
     sc_layer_window_gone();
     destroy_swapchain();
     g_swap_hdr_unavailable = 0;

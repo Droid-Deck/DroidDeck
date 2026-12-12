@@ -58,6 +58,7 @@ void sc_layer_hide_base(void);
 void sc_layer_hide_overlay(void);
 
 void sc_layer_window_gone(void);
+void sc_layer_window_destroyed(void);
 
 void sc_layer_frame_timeline(int64_t present_ns, int64_t deadline_ns, int64_t period_ns);
 void sc_layer_aim_take(unsigned *next, unsigned *later, unsigned *even);

@@ -2157,6 +2157,11 @@ static int g_overlay_declined = -1;
 
 int sc_layer_overlay_affordable(void) {
     layers_init();
+    // A rotated and scaled game layer must stay on the composed path for the
+    // lifetime of this window. Re-enabling the overlay when a game changes
+    // resolution makes SurfaceFlinger repeatedly switch composition paths,
+    // which presents as a whole-frame flash on affected devices.
+    if (g_overlay_declined == 1) return 0;
     int deg, sr[2], ds[2];
     int ok = overlay_affordable(&deg, sr, ds);
     int want = ok ? 0 : 1;
@@ -2267,6 +2272,14 @@ void sc_layer_window_gone(void) {
     layers_init();
     for (int i = SC_LAYER_COUNT - 1; i >= 0; i--) retire_sc(&g_layers[i]);
     drain_and_free_pools();
+}
+
+void sc_layer_window_destroyed(void) {
+    // A detach/rebind during resize must keep the overlay decision and the
+    // last geometry. Reset both only when the compositor window is replaced or
+    // actually goes away, so eligibility cannot briefly become affordable.
+    g_overlay_declined = -1;
+    g_game_geo_known = 0;
 }
 
 void sc_layer_aim_take(unsigned *next, unsigned *later, unsigned *even) {
