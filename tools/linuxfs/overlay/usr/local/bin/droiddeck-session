@@ -57,12 +57,8 @@ if [ "$mode" = steam ] && [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
   exec dbus-run-session -- "$0" "$mode" "$@"
 fi
 
-# The time without a date(1) per step (bash's own clock and strftime)
-step() {
-  local t=${EPOCHREALTIME/,/.} f
-  f=${t#*.}
-  TZ=UTC printf '== STEP %(%H:%M:%S)T.%s %s\n' "${t%.*}" "${f:0:3}" "$*"
-}
+# The time from bash's own clock and strftime: no date(1) per step
+step() { local t=${EPOCHREALTIME/,/.}; local f=${t#*.}; TZ=UTC printf '== STEP %(%H:%M:%S)T.%s %s\n' "${t%.*}" "${f:0:3}" "$*"; }
 # Starts a long-lived program in its own Android process, which Android does not count against
 # the session's child processes (docs/phantom-processes.md); a normal background job otherwise.
 # Its pid is in $dd_spawned either way, and the ones not started as jobs in $dd_daemons, which
