@@ -75,7 +75,9 @@ object DiscordPresence {
             else Status(game.name, null, game.appId.takeIf { game.source == Library.SOURCE_STEAM && game.library != Library.ADDED })
         }
         SessionService.MODE_DESKTOP -> Status(null, context.getString(R.string.discord_presence_desktop), null)
-        else -> Status(Library.nameForProgram(SessionState.program), null, null)
+        else -> SessionState.program.let { program ->
+            Status(Library.nameForProgram(program) ?: program?.substringAfterLast('/')?.substringBefore('.'), null, null)
+        }
     }
 
     /** The activity Discord shows: "Playing <game>" in a game, "Playing DroidDeck" with what the user is doing otherwise. */
