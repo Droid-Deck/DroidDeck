@@ -104,6 +104,22 @@ class InputSurfaceSourceTest {
         assertFalse(state().isDown(PadState.X))
     }
 
+    @Test fun disablingInputStopsATurboToggleAndReEnablingDoesNotResumeIt() {
+        bind("first" to InputAction.Keys(listOf(29)))
+        val a = source(button("first").copy(toggle = true, turbo = true))
+        val looper = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        a.update(1f); a.update(0f)
+        looper.idleFor(java.time.Duration.ofMillis(TURBO_HALF_PERIOD_MS * 2))
+        assertEquals("key:29:true", events.last())
+        bridge.setInputEnabled(false)
+        assertFalse(a.latched)
+        assertEquals("key:29:false", events.last())
+        val count = events.size
+        bridge.setInputEnabled(true)
+        looper.idleFor(java.time.Duration.ofMillis(TURBO_HALF_PERIOD_MS * 4))
+        assertEquals(count, events.size)
+    }
+
     @Test fun nativeToggleReleasesWithoutRepressingAcrossProfileChange() {
         bind("first" to InputAction.Native(InputControl.B))
         val a = source(button("first").copy(toggle = true))

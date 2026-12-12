@@ -390,6 +390,10 @@ class InputLibraryTest {
         assertThrows(IllegalArgumentException::class.java) {
             library.withLayout(layout.copy(elements = layout.elements.map { if (it.id == stick.id) it.copy(turbo = true) else it })).validate()
         }
+        assertThrows(IllegalArgumentException::class.java) {
+            library.withLayout(layout.copy(rotated = listOf(stick.copy(id = "rotated-only", turbo = true)), rotatedAspect = .5f)).validate()
+        }
+        library.withLayout(layout.copy(rotated = listOf(button.copy(turbo = true)), rotatedAspect = .5f)).validate()
     }
     @Test fun versionTwoFixedGamepadMigratesOnceWithoutChangingOtherProfiles() {
         val original = InputLibraries.read(context)
