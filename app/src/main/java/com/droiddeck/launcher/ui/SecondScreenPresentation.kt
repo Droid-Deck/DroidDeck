@@ -55,6 +55,7 @@ class SecondScreenPresentation(
     private val frame = FrameLayout(context)
     private var menuView: androidx.compose.ui.platform.ComposeView? = null
     private var panelView: androidx.compose.ui.platform.ComposeView? = null
+    private var panelGate: PanelGate? = null
     private var chatView: androidx.compose.ui.platform.ComposeView? = null
     private var chatLost: (() -> Unit)? = null
     var menuShown = false
@@ -92,7 +93,10 @@ class SecondScreenPresentation(
     init {
         setCancelable(false)
         setCanceledOnTouchOutside(false)
-        setOnDismissListener { closeTerminal() }
+        setOnDismissListener {
+            closePanel()
+            closeTerminal()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -216,11 +220,13 @@ class SecondScreenPresentation(
             }
             view.visibility = View.VISIBLE
             root.visibility = View.INVISIBLE
+            panelGate?.covered = true
             view.requestFocus()
         } else {
             menuView?.let { frame.removeView(it); it.disposeComposition() }
             menuView = null
             root.visibility = View.VISIBLE
+            panelGate?.covered = false
         }
     }
 
@@ -457,13 +463,16 @@ class SecondScreenPresentation(
     private fun renderPanel(mode: SecondScreenMode) {
         val content = panel(mode) ?: return
         bar(mode)
-        val view = androidx.compose.ui.platform.ComposeView(context).apply { setContent { PresentationWindows(content) } }
+        val view = androidx.compose.ui.platform.ComposeView(context)
+        panelGate = view.gateComposition(sessionActivity.lifecycle, menuShown)
+        view.setContent { PresentationWindows(content) }
         panelView = view
         root.addView(view, weightParams())
     }
 
     private fun closePanel() {
-        panelView?.disposeComposition()
+        panelView?.closeGated(panelGate)
+        panelGate = null
         panelView = null
     }
 

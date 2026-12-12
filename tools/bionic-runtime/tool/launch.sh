@@ -51,6 +51,7 @@ for v in $(env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p'); do
     DXVK_LOG_PATH|VKD3D_LOG_FILE|MESA_LOG_FILE) ;;
     DROIDDECK_GPU_LOAD|DROIDDECK_GPU_LOAD_DIR|DROIDDECK_VRAM_CAP|DROIDDECK_VRAM_CAP_MB|DROIDDECK_DISPLAY_DRIVER) ;;
     DROIDDECK_GUEST_ROOT) ;;
+    DROIDDECK_UPSCALE|DROIDDECK_UPSCALE_*|WINEDLLPATH|ADSP_LIBRARY_PATH|PROTON_ENABLE_NVAPI|DXVK_ENABLE_NVAPI|WINE_HIDE_NVIDIA_GPU) ;;
     VKD3D_FEATURE_LEVEL|VKD3D_SHADER_MODEL|vk_x11_strict_image_count) ;;
     # droiddeck-game-env's original Xbox switches for this layer's Wine and the Xbox VKD3D-Proton build
     WINE_SPECIAL_APC_INTERRUPT|WINE_MF_DISPLAY_APERTURE|WINE_PRECISE_SLEEP) ;;
@@ -92,7 +93,28 @@ echo "driver $DRVDIR"
 RTD=$APP/.wayland-rt
 export VK_ICD_FILENAMES=$PACK/adapter/icd.json ADRENOTOOLS_DRIVER_PATH=$DRVDIR/ ADRENOTOOLS_HOOKS_PATH=$PACK/lib
 export ADRENOTOOLS_DRIVER_NAME=$(drvlib "$DRVDIR")
-export VK_ADD_IMPLICIT_LAYER_PATH=$PACK/layer ENABLE_GAMESCOPE_WSI=1 GAMESCOPE_WAYLAND_DISPLAY=${GAMESCOPE_WAYLAND_DISPLAY:-gamescope-0}
+# The in-game upscaler's layer is in the APK; DroidDeck writes its manifest to DROIDDECK_UPSCALE_LAYER.
+UPSCALE_LAYER=""
+[ -n "${DROIDDECK_UPSCALE:-}" ] && [ -n "${DROIDDECK_UPSCALE_LAYER:-}" ] && [ -d "$DROIDDECK_UPSCALE_LAYER" ] && UPSCALE_LAYER=":$DROIDDECK_UPSCALE_LAYER"
+# droiddeck-game-env writes the upscaler's files as the glibc root sees them; a bionic game opens Android paths.
+if [ -n "${DROIDDECK_UPSCALE:-}" ]; then
+  for v in DROIDDECK_UPSCALE_DIR DROIDDECK_UPSCALE_NATIVELIB_DIR DROIDDECK_UPSCALE_STATUS_FILE DROIDDECK_UPSCALE_CTRL_FILE; do
+    eval "p=\${$v:-}"
+    case $p in /usr/local/lib/droiddeck-upscale/*|/run/droiddeck-hud/*) export "$v=$ROOTFS$p" ;; esac
+  done
+  rooted() { # $1 = list, $2 = separator: entries under the upscaler folder get the root in front
+    out=""; rest=$1$2
+    while [ -n "$rest" ]; do
+      e=${rest%%"$2"*}; rest=${rest#*"$2"}
+      case $e in /usr/local/lib/droiddeck-upscale/*) e=$ROOTFS$e ;; esac
+      out=${out:+$out$2}$e
+    done
+    printf '%s' "$out"
+  }
+  [ -n "${WINEDLLPATH:-}" ] && export WINEDLLPATH="$(rooted "$WINEDLLPATH" :)"
+  [ -n "${ADSP_LIBRARY_PATH:-}" ] && export ADSP_LIBRARY_PATH="$(rooted "$ADSP_LIBRARY_PATH" ';')"
+fi
+export VK_ADD_IMPLICIT_LAYER_PATH=$PACK/layer$UPSCALE_LAYER ENABLE_GAMESCOPE_WSI=1 GAMESCOPE_WAYLAND_DISPLAY=${GAMESCOPE_WAYLAND_DISPLAY:-gamescope-0}
 export XDG_RUNTIME_DIR=$RTD DROIDDECK_WSI_BYPASS_CHECK_MS=100 GAMESCOPE_WSI_FORCE_BYPASS=0
 echo "WSI forced XWayland bypass disabled (GAMESCOPE_WSI_FORCE_BYPASS=$GAMESCOPE_WSI_FORCE_BYPASS)"
 [ -e "$RTD/droiddeck-gamescope-limiter" ] && export GAMESCOPE_LIMITER_FILE=$RTD/droiddeck-gamescope-limiter

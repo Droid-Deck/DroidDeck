@@ -44,7 +44,9 @@ with its picture, age and size, a Load state button and a two-step Discard (the 
 frees). A game's page uses its saved picture as the hero and puts a "Load <game> state" button above
 Play. Loading flies the picture from its tile into the session, saving lands it in the tile
 (`FrozenHandoff`), and discarding shatters it. The tab sits under More; its gear holds the switch for
-Save state and quit (on by default), and the tab stays when it is off.
+Save state and quit (off by default), and the tab stays when it is off. The switch stays off by
+default because a session started with it records every Vulkan command, which costs CPU-bound games
+up to half their frame rate.
 
 The virtual pad's files (`SessionSnapshots.keepInput`) are kept with the slot and put back before a
 restore, so the controller works in a thawed session.
