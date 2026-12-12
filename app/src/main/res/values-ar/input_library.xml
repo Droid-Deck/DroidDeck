@@ -113,6 +113,8 @@
     <string name="input_back_taps_hint">الإجراء الأول: نقرة واحدة. الإجراء الثاني: نقرتان.</string>
     <string name="input_toggle_button">زر تبديل</string>
     <string name="input_toggle_button_hint">اضغط للاستمرار، واضغط مرة أخرى للتحرير. فتح قائمة أو تبديل ملف التعريف يحرّر الزر.</string>
+    <string name="input_turbo_button">تيربو</string>
+    <string name="input_turbo_button_hint">يضغط الزر نحو عشر مرات في الثانية ما دمت تضغط عليه.</string>
     <string name="input_button_shape">الشكل</string>
     <string name="input_shape_rounded">مستدير</string>
     <string name="input_shape_pill">كبسولة</string>

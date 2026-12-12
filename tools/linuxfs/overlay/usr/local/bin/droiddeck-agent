@@ -161,6 +161,28 @@ class X:
             return list(struct.unpack("<%dI" % n, data))
         return data
 
+    def client_pid(self, window):
+        if not hasattr(self, "_xres"):
+            name = b"X-Resource"
+            pad = (4 - len(name) % 4) % 4
+            r = self.request(struct.pack("<BxHHxx", 98, 2 + (len(name) + pad) // 4, len(name)) + name + b"\0" * pad)
+            self._xres = r[9] if r and r[8] else 0
+        if not self._xres:
+            return None
+        r = self.request(struct.pack("<BBHIII", self._xres, 4, 4, 1, window, 2))
+        if not r:
+            return None
+        off = 32
+        for _ in range(struct.unpack_from("<I", r, 8)[0]):
+            if off + 12 > len(r):
+                break
+            _, mask, length = struct.unpack_from("<III", r, off)
+            off += 12
+            if mask == 2 and length == 4 and off + 4 <= len(r):
+                return struct.unpack_from("<I", r, off)[0] or None
+            off += length
+        return None
+
     def cardinals(self, window, name, values):
         self.s.sendall(struct.pack("<BBHIIIB3xI", 18, 0, 6 + len(values), window,
                                   self.atom(name), self.atom("CARDINAL"), 32, len(values))
@@ -187,7 +209,7 @@ def windows(x):
             "geometry": [geo[0], geo[1], geo[2], geo[3]],
             "appId": props["STEAM_GAME"][0] if props["STEAM_GAME"] else None,
             "wmState": WM_STATES.get(state[0], state[0]) if state else None,
-            "pid": props["_NET_WM_PID"][0] if props["_NET_WM_PID"] else None,
+            "pid": props["_NET_WM_PID"][0] if props["_NET_WM_PID"] else x.client_pid(win) if attrs[0] == 2 else None,
             "class": cls.split(b"\0")[-2].decode(errors="replace") if cls and b"\0" in cls else None,
         }
         if props["_NET_WM_WINDOW_OPACITY"]:
