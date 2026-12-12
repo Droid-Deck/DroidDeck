@@ -1621,6 +1621,11 @@ WINE_DLL_DIRS = ("/lib/wine/i386-windows", "/lib/wine/x86_64-windows", "/lib/win
                  "/lib/wine/fakedlls", "/lib64/wine", "/lib64/wine/fakedlls", "/lib64/wine/x86_64-windows")
 
 
+WINE_BUILTIN_MARKS = (b"Wine builtin DLL", b"Wine placeholder DLL")
+WINE_LIBRARY_SUFFIXES = (".acm", ".ax", ".dll", ".drv", ".ocx")
+PREFIX_SYSTEM_DIRS = ("system32", "syswow64")
+
+
 FOREIGN_SUFFIX = ".foreign-arch"
 WINE_SD = "user.wine.sd"
 SHARED_DATA = "pfx/drive_c/ProgramData"
@@ -1721,6 +1726,66 @@ def repair_foreign_system_dlls(prefix, proton, env=None):
             continue
         repaired.append("%s/%s (machine 0x%x)" % (folder, name, machine))
     return repaired
+
+
+def is_wine_builtin(path):
+    if is_wine_dll_link(path):
+        return True
+    try:
+        with open(path, "rb") as image:
+            image.seek(0x40)
+            return image.read(20).startswith(WINE_BUILTIN_MARKS)
+    except OSError:
+        return False
+
+
+def listed_names(folder):
+    try:
+        return {name.lower() for name in os.listdir(folder)}
+    except OSError:
+        return set()
+
+
+def proton_library_names(proton, env=None):
+    files = Path(proton).parent / "files"
+    prefixes = [pfx / "drive_c/windows" for pfx in sorted((files / "share").glob("default_pfx*"))]
+    if not any((windows / "system32/kernel32.dll").is_file() for windows in prefixes):
+        return None
+    names = set()
+    for windows in prefixes:
+        for folder in PREFIX_SYSTEM_DIRS:
+            names |= listed_names(windows / folder)
+    roots = [files / "lib/wine"]
+    roots.extend(Path(entry) for entry in (env or {}).get("WINEDLLPATH", "").split(":") if entry)
+    for root in roots:
+        for folder in (root, *sorted(root.glob("*-windows"))):
+            for name in listed_names(folder):
+                names.add(name[:-2] if name.endswith("16") else name)
+    return names
+
+
+def remove_other_wine_builtins(prefix, proton, env=None):
+    names = proton_library_names(proton, env)
+    if names is None:
+        return []
+    windows = Path(prefix) / "pfx/drive_c/windows"
+    removed = []
+    for folder in PREFIX_SYSTEM_DIRS:
+        try:
+            entries = sorted(os.listdir(windows / folder))
+        except OSError:
+            continue
+        for name in entries:
+            path = windows / folder / name
+            lower = name.lower()
+            if not lower.endswith(WINE_LIBRARY_SUFFIXES) or lower in names or not is_wine_builtin(path):
+                continue
+            try:
+                os.unlink(path)
+            except OSError:
+                continue
+            removed.append("%s/%s" % (folder, name))
+    return removed
 
 
 def wine_user_sid():
@@ -2226,6 +2291,11 @@ def main():
             restored = fixed = []
             print("droiddeck-game-env: prefix system DLL check skipped (%s)" % error, file=sys.stderr)
         try:
+            stale = remove_other_wine_builtins(prefix_path, command[0], effective_env)
+        except OSError as error:
+            stale = []
+            print("droiddeck-game-env: prefix Wine library check skipped (%s)" % error, file=sys.stderr)
+        try:
             unlocked, cleared = heal_shared_data(prefix_path)
         except OSError as error:
             unlocked = cleared = []
@@ -2239,6 +2309,9 @@ def main():
         if fixed:
             print("droiddeck-game-env: replaced foreign-architecture system DLLs with this Proton's own: %s" % ", ".join(fixed),
                   file=sys.stderr)
+        if stale:
+            print("droiddeck-game-env: removed Wine libraries another Proton left that this Proton does not ship: %s"
+                  % ", ".join(stale), file=sys.stderr)
     scripts = mark_install_scripts(command, effective_env)
     if scripts and install_scripts_done(scripts, env):
         print("droiddeck-game-env: install scripts already run in this prefix; evaluator skipped", file=sys.stderr)
