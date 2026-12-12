@@ -99,6 +99,8 @@ object StoreLaunch {
             lines += "if exist \"$EA_ORIGIN\" start \"\" \"$EA_ORIGIN\""
             lines += "$run %*"
             lines += "taskkill /f /im Origin.exe >nul 2>&1"
+        } else if (sidecar.store == Store.GOG) {
+            lines += "$run %*"
         } else {
             lines += run
         }
@@ -163,12 +165,23 @@ object StoreLaunch {
     }
 
     fun prepare(context: Context, store: Store, id: String, onReady: () -> Unit) {
-        if (store != Store.EPIC) { onReady(); return }
+        if (store != Store.EPIC && store != Store.GOG) { onReady(); return }
         val app = context.applicationContext
         Thread({
-            epicCode(app, id)
+            if (store == Store.EPIC) epicCode(app, id) else refreshInstalledLauncher(app, Store.GOG, id)
             StoresState.post(onReady)
         }, "stores-launch-prep").start()
+    }
+
+    internal fun refreshInstalledLauncher(context: Context, store: Store, id: String) {
+        try {
+            val match = StoreInstallRoot.gameFolders(context).firstNotNullOfOrNull { folder ->
+                StoreGameSidecar.read(folder)?.takeIf { it.store == store && it.id == id }?.let { folder to it }
+            } ?: return
+            refreshLauncher(match.first, match.second)
+        } catch (e: Exception) {
+            Log.w(TAG, "${store.id} launcher refresh failed for $id", e)
+        }
     }
 
     class CodeResult(val written: Boolean, val reason: String)

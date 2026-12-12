@@ -2221,6 +2221,56 @@ class GameEnvironmentTest(unittest.TestCase):
             for exe in (other / "Other.exe", other_binaries / "Other-Win64-Shipping.exe"):
                 self.assertEqual(MODULE["engine_fixes"](str(exe), []), ({}, [], []))
 
+    def test_arkham_origins_uses_directx_9_unless_a_renderer_is_chosen(self):
+        exe = "/game/Batman Arkham Origins/SinglePlayer/Binaries/Win32/BatmanOrigins.exe"
+        for app_id in ("209000", ""):
+            env, extra, notes = MODULE["engine_fixes"](exe, [], app_id)
+            self.assertEqual((env, extra), ({}, ["-d3d9"]))
+            self.assertTrue(notes)
+        self.assertEqual(MODULE["engine_fixes"]("/game/Other/Game.exe", [], "209000")[1], ["-d3d9"])
+        self.assertEqual(MODULE["engine_fixes"](exe, ["-windowed"], "209000")[1], ["-d3d9"])
+        for choice in ("-d3d9", "-d3d10", "-d3d11", "-D3D11", "/d3d11", "d3d11"):
+            self.assertEqual(MODULE["engine_fixes"](exe, [choice], "209000"), ({}, [], []))
+        self.assertEqual(MODULE["engine_fixes"]("/game/Other/Game.exe", [], "42"), ({}, [], []))
+        self.assertEqual(MODULE["engine_fixes"]("/game/Batman Arkham Knight/Binaries/Win64/BatmanAK.exe", []), ({}, [], []))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "BatmanArkhamOrigins"
+            gog_exe = root / "SinglePlayer/Binaries/Win32/BatmanOrigins.exe"
+            gog_exe.parent.mkdir(parents=True)
+            gog_exe.touch()
+            launcher = root / ".droiddeck-launch.bat"
+            launcher.touch()
+            (root / ".droiddeck-store.json").write_text(json.dumps({
+                "store": "gog", "id": "123", "title": "Batman: Arkham Origins",
+                "exe": "SinglePlayer/Binaries/Win32/BatmanOrigins.exe", "launcher": ".droiddeck-launch.bat",
+            }))
+            self.assertEqual(MODULE["engine_fixes"](str(launcher), [], "3648205350")[1], ["-d3d9"])
+            (root / ".droiddeck-store.json").write_text(json.dumps({
+                "store": "gog", "id": "123", "title": "Batman: Arkham Origins",
+                "exe": "SinglePlayer/Binaries/Win32/BatmanOrigins.exe", "launcher": ".droiddeck-launch.bat",
+                "args": ["-windowed", "-d3d11"],
+            }))
+            self.assertEqual(MODULE["engine_fixes"](str(launcher), [], "3648205350"), ({}, [], []))
+            (root / ".droiddeck-store.json").write_text(json.dumps({
+                "store": "epic", "id": "123", "title": "Batman: Arkham Origins",
+                "exe": "SinglePlayer/Binaries/Win32/BatmanOrigins.exe", "launcher": ".droiddeck-launch.bat",
+                "args": ["-d3d11"],
+            }))
+            self.assertEqual(MODULE["engine_fixes"](str(launcher), [], "3648205350"), ({}, [], []))
+            (root / ".droiddeck-epic-args").write_bytes(b"-epicapp=Fig -windowed\r\n")
+            self.assertEqual(MODULE["engine_fixes"](str(launcher), [], "3648205350")[1], ["-d3d9"])
+            (root / ".droiddeck-epic-args").write_bytes(b'-epicusername="Some -d3d11" -windowed\r\n')
+            self.assertEqual(MODULE["engine_fixes"](str(launcher), [], "3648205350")[1], ["-d3d9"])
+            self.assertEqual((root / ".droiddeck-epic-args").read_bytes(), b'-epicusername="Some -d3d11" -windowed\r\n')
+            (root / ".droiddeck-epic-args").write_bytes(b'-epicusername="Some One" -d3d11\r\n')
+            self.assertEqual(MODULE["engine_fixes"](str(launcher), [], "3648205350"), ({}, [], []))
+            self.assertEqual((root / ".droiddeck-epic-args").read_bytes(), b'-epicusername="Some One" -d3d11\r\n')
+            (root / ".droiddeck-epic-args").write_bytes(b'-epicusername="Some One" "-d3d11"\r\n')
+            self.assertEqual(MODULE["engine_fixes"](str(launcher), [], "3648205350"), ({}, [], []))
+            self.assertEqual((root / ".droiddeck-epic-args").read_bytes(), b'-epicusername="Some One" "-d3d11"\r\n')
+            (root / ".droiddeck-epic-args").write_bytes(b"-epicusername=O'Brien -d3d11\r\n")
+            self.assertEqual(MODULE["engine_fixes"](str(launcher), [], "3648205350"), ({}, [], []))
+
     def test_store_launcher_resolves_the_game_executable_from_the_sidecar(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "BatmanArkhamCity"

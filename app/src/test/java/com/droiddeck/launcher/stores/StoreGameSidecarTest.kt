@@ -195,10 +195,48 @@ class StoreGameSidecarTest {
         val plain = StoreGameSidecar(Store.GOG, "1", "T", "game.exe")
         val text = StoreLaunch.launcherText(plain.copy(args = listOf("-windowed")))
         assertFalse(text.contains("exchangecode"))
-        assertTrue(text.contains("\"%~dp0game.exe\" -windowed\r\n"))
+        assertTrue(text.contains("\"%~dp0game.exe\" -windowed %*\r\n"))
         assertFalse(text.contains("DD_X"))
         assertFalse(text.contains("droiddeck-epic-args"))
         assertEquals("\"two words\"", StoreLaunch.quoteArg("two words"))
         assertEquals("-x=\"a b\"", StoreLaunch.quoteArg("-x=\"a b\""))
+    }
+
+    @Test fun gogLauncherForwardsBatchArgumentsWhileOtherDefaultStoresStayUnchanged() {
+        val gogEnvOnly = StoreGameSidecar(Store.GOG, "1", "T", "SinglePlayer/Binaries/Win32/BatmanOrigins.exe", env = mapOf("FOO" to "bar"))
+        assertTrue(StoreLaunch.launcherText(gogEnvOnly).contains("\"%~dp0SinglePlayer\\Binaries\\Win32\\BatmanOrigins.exe\" %*\r\n"))
+
+        val amazon = StoreGameSidecar(Store.AMAZON, "1", "T", "game.exe", args = listOf("-windowed"))
+        val amazonText = StoreLaunch.launcherText(amazon)
+        assertTrue(amazonText.contains("\"%~dp0game.exe\" -windowed\r\n"))
+        assertFalse(amazonText.contains("%*"))
+    }
+
+    @Test fun prepareRefreshesExistingGogLauncherBeforeCallingOnReady() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        com.droiddeck.launcher.session.SessionPrefs.setGameStorage(app, com.droiddeck.launcher.session.SessionPrefs.GAME_STORAGE_OFF, "")
+        val folder = java.io.File(StoreInstallRoot.storeDir(StoreInstallRoot.installRoot(app), Store.GOG), "ArkhamOrigins").apply { mkdirs() }
+        val sidecar = StoreGameSidecar(
+            Store.GOG, "1207658999", "Batman: Arkham Origins", "SinglePlayer/Binaries/Win32/BatmanOrigins.exe",
+            launcher = StoreLaunch.LAUNCHER, args = listOf("-windowed"),
+        )
+        sidecar.write(folder)
+        val launcher = java.io.File(folder, StoreLaunch.LAUNCHER)
+        launcher.writeText("@echo off\r\nsetlocal\r\n\"%~dp0SinglePlayer\\Binaries\\Win32\\BatmanOrigins.exe\" -windowed\r\n")
+
+        val ready = java.util.concurrent.CountDownLatch(1)
+        var textAtReady = ""
+        StoreLaunch.prepare(app, Store.GOG, "1207658999") {
+            textAtReady = launcher.readText()
+            ready.countDown()
+        }
+        val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
+        while (ready.count > 0 && System.nanoTime() < deadline) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+        assertTrue("onReady did not run", ready.await(0, java.util.concurrent.TimeUnit.SECONDS))
+        assertEquals(StoreLaunch.launcherText(sidecar), textAtReady)
+        assertTrue(textAtReady.contains("\"%~dp0SinglePlayer\\Binaries\\Win32\\BatmanOrigins.exe\" -windowed %*\r\n"))
     }
 }
