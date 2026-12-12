@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="android_xr_not_ready">Start eerst een Steam-sessie voordat je de meeslepende SteamVR-omgeving binnengaat.</string>
+</resources>
