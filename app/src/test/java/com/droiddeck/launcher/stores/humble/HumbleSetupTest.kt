@@ -34,6 +34,28 @@ class HumbleSetupTest {
         assertEquals("script", HumbleSetup.kind(bundle))
     }
 
+    @Test fun bundleLinksMayNotLeaveTheGameFolder() {
+        val bytes = java.io.ByteArrayOutputStream()
+        org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream(bytes).use { z ->
+            fun file(name: String, text: String) { z.putArchiveEntry(org.apache.commons.compress.archivers.zip.ZipArchiveEntry(name)); z.write(text.toByteArray()); z.closeArchiveEntry() }
+            fun link(name: String, to: String) {
+                val e = org.apache.commons.compress.archivers.zip.ZipArchiveEntry(name).apply { unixMode = 0xA1FF }
+                z.putArchiveEntry(e); z.write(to.toByteArray()); z.closeArchiveEntry()
+            }
+            file("scripts/mojosetup_mainline.lua", "--")
+            file("data/lib64/libgame.so.1", "so")
+            link("data/lib64/libgame.so", "libgame.so.1")
+            link("data/escape", "../../../../etc/passwd")
+            link("data/absolute", "/etc/passwd")
+        }
+        val bundle = tmp.newFile("links.sh").apply { writeBytes("#!/bin/sh\n".toByteArray() + bytes.toByteArray()) }
+        val out = tmp.newFolder("links")
+        assertTrue(HumbleSetup.mojo(bundle, out, AtomicBoolean(false)) { _, _ -> })
+        assertTrue(java.nio.file.Files.isSymbolicLink(File(out, "lib64/libgame.so").toPath()))
+        assertFalse(java.nio.file.Files.exists(File(out, "escape").toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS))
+        assertFalse(java.nio.file.Files.exists(File(out, "absolute").toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS))
+    }
+
     @Test fun aPlainScriptIsNotABundle() {
         val script = tmp.newFile("run.sh").apply { writeText("#!/bin/sh\necho hi\n") }
         assertNull(HumbleSetup.embeddedZipOffset(script))

@@ -26,7 +26,7 @@ object StoreExe {
     /** The x86 Linux program of a native build: an ELF executable, not a shared library or a helper. */
     fun pickLinux(folder: File, hint: String?, title: String): String {
         val hinted = hint?.takeIf { it.isNotBlank() }?.replace('\\', '/')?.trimStart('/')?.let { File(folder, it) }
-        if (hinted != null && linuxCandidate(hinted)) return relative(folder, hinted)
+        if (hinted != null && linuxCandidate(hinted) && inside(folder, hinted)) return relative(folder, hinted)
         val candidates = ArrayList<File>()
         collectLinux(folder, candidates, 0)
         if (candidates.isEmpty()) return ""
@@ -39,6 +39,12 @@ object StoreExe {
             .sortedWith(compareBy<File> { depth(folder, it) }.thenByDescending { is64(it) }.thenByDescending { it.length() }).first()
         return relative(folder, best)
     }
+
+    /** Whether [f], with any links resolved, is inside [root]: a link out of the game folder is never the program. */
+    internal fun inside(root: File, f: File): Boolean = runCatching {
+        val base = root.canonicalPath
+        f.canonicalPath.let { it == base || it.startsWith(base + File.separator) }
+    }.getOrDefault(false)
 
     private fun is64(file: File): Boolean = runCatching { FileInputStream(file).use { it.skip(4); it.read() == 2 } }.getOrDefault(false)
 
@@ -60,11 +66,11 @@ object StoreExe {
         return (type == 2 || type == 3) && (machine == 0x3E || machine == 0x03)
     }
 
-    private fun collectLinux(dir: File, out: MutableList<File>, depth: Int) {
+    private fun collectLinux(dir: File, out: MutableList<File>, depth: Int, root: File = dir) {
         if (depth > 4) return
         val files = dir.listFiles() ?: return
-        for (f in files) if (linuxCandidate(f)) out.add(f)
-        for (f in files) if (f.isDirectory && !f.name.startsWith(".") && f.name.lowercase() !in SKIP_DIRS) collectLinux(f, out, depth + 1)
+        for (f in files) if (linuxCandidate(f) && inside(root, f)) out.add(f)
+        for (f in files) if (f.isDirectory && !f.name.startsWith(".") && f.name.lowercase() !in SKIP_DIRS) collectLinux(f, out, depth + 1, root)
     }
 
     private fun collect(dir: File, out: MutableList<File>, depth: Int) {

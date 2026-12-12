@@ -75,7 +75,7 @@ internal class HumbleInstaller(
         }
         archive.delete()
         StoreInstalls.deleteTree(scratch)
-        if (linux) File(folder, exe).setExecutable(true, false)
+        if (linux && StoreExe.inside(folder, File(folder, exe))) File(folder, exe).setExecutable(true, false)
         val extra = LinkedHashMap<String, String>()
         extra[HumbleLibrary.ITEM_ID] = itemId
         extra[HumbleLibrary.BUILD] = build.id

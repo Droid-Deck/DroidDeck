@@ -50,6 +50,17 @@ class StoreExeLinuxTest {
         assertEquals("Game.x86_64", StoreExe.pickLinux(root, null, "Game"))
     }
 
+    @Test fun aLinkOutOfTheGameFolderIsNeverTheProgram() {
+        val outside = tmp.newFolder("elsewhere")
+        elf(File(outside, "Game.x86_64"), 0x3E, size = 5000)
+        val root = tmp.newFolder("Linked")
+        java.nio.file.Files.createSymbolicLink(File(root, "Game.x86_64").toPath(), File(outside, "Game.x86_64").toPath())
+        assertEquals("", StoreExe.pickLinux(root, null, "Game"))
+        assertEquals("", StoreExe.pickLinux(root, "Game.x86_64", "Game"))
+        elf(File(root, "real/Game.x86_64"), 0x3E)
+        assertEquals("real/Game.x86_64", StoreExe.pickLinux(root, null, "Game"))
+    }
+
     @Test fun nothingWhenTheBuildHasNoX86Program() {
         val root = tmp.newFolder("Empty")
         File(root, "game.exe").writeText("MZ")

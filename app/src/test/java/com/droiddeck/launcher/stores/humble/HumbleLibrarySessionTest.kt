@@ -2,18 +2,42 @@ package com.droiddeck.launcher.stores.humble
 
 import android.app.Application
 import com.droiddeck.launcher.stores.CatalogItem
+import com.droiddeck.launcher.stores.CredentialCipher
 import com.droiddeck.launcher.stores.Store
+import com.droiddeck.launcher.stores.StoreAccounts
 import com.droiddeck.launcher.stores.StoreLibraryCache
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
+import java.security.SecureRandom
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import javax.crypto.spec.SecretKeySpec
 
 @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
 @org.robolectric.annotation.Config(sdk = [33], application = Application::class)
 class HumbleLibrarySessionTest {
     private val app: Application = org.robolectric.RuntimeEnvironment.getApplication()
+    private val key = SecretKeySpec(ByteArray(32).also { SecureRandom().nextBytes(it) }, "AES")
     private fun cached() = mutableMapOf("item" to HumbleLibrary.Cached(1L, emptyList(), "", ""))
+
+    @Before fun setUp() {
+        StoreAccounts.keys = CredentialCipher.KeyProvider { key }
+        StoreAccounts.keystoreFailed = false
+    }
+
+    @After fun tearDown() {
+        HumbleLibrary.beforeWrite = null
+        HumbleAuth.clear(app)
+        HumbleLibrary.clear(app)
+        StoreLibraryCache.clear(app, Store.HUMBLE)
+        StoreAccounts.keys = CredentialCipher.Keystore
+        StoreAccounts.keystoreFailed = false
+    }
 
     @Test fun aWriteFromAnEarlierSessionLandsNowhere() {
         val old = HumbleAuth.generation
@@ -24,15 +48,42 @@ class HumbleLibrarySessionTest {
         assertEquals(setOf("item"), HumbleLibrary.loadDetails(app).keys)
     }
 
-    @Test fun anotherAccountsSignInDropsTheOldLibrary() {
+    @Test fun anotherAccountsSignInDuringAWriteLeavesNoneOfTheOldLibrary() {
+        HumbleAuth.save(app, mapOf("ory_session_a" to "a"), "a@example.com", "ua")
         val session = HumbleAuth.generation
-        HumbleLibrary.saveDetails(app, cached(), session)
         StoreLibraryCache.save(app, Store.HUMBLE, listOf(CatalogItem(Store.HUMBLE, "g", "Game", null, owned = true))) { true }
-        HumbleAuth.clear(app)
-        HumbleLibrary.forgetAccount(app)
+        val writing = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        HumbleLibrary.beforeWrite = { writing.countDown(); release.await(5, TimeUnit.SECONDS) }
+        val oldWrite = Thread { HumbleLibrary.saveDetails(app, cached(), session) }.apply { start() }
+        assertTrue(writing.await(5, TimeUnit.SECONDS))
+        HumbleLibrary.beforeWrite = null
+        val signIn = Thread { HumbleAuth.save(app, mapOf("ory_session_b" to "b"), "b@example.com", "ua") }.apply { start() }
+        Thread.sleep(200)
+        release.countDown()
+        oldWrite.join(5000)
+        signIn.join(5000)
         assertTrue(HumbleLibrary.loadDetails(app).isEmpty())
         assertNull(StoreLibraryCache.load(app, Store.HUMBLE))
+        HumbleLibrary.saveDetails(app, cached(), session)
         StoreLibraryCache.save(app, Store.HUMBLE, listOf(CatalogItem(Store.HUMBLE, "g", "Game", null))) { session == HumbleAuth.generation }
+        assertTrue(HumbleLibrary.loadDetails(app).isEmpty())
         assertNull(StoreLibraryCache.load(app, Store.HUMBLE))
+        assertEquals("b@example.com", HumbleAuth.email(app))
+    }
+
+    @Test fun signingInAgainAsTheSameAccountKeepsItsLibrary() {
+        HumbleAuth.save(app, mapOf("ory_session_a" to "a"), "a@example.com", "ua")
+        HumbleLibrary.saveDetails(app, cached(), HumbleAuth.generation)
+        HumbleAuth.save(app, mapOf("ory_session_a" to "a2"), "A@example.com", "ua")
+        assertEquals(setOf("item"), HumbleLibrary.loadDetails(app).keys)
+    }
+
+    @Test fun withoutTheKeystoreNothingIsKept() {
+        StoreAccounts.keys = CredentialCipher.KeyProvider { throw java.security.KeyStoreException("no keystore") }
+        val failed = runCatching { HumbleAuth.save(app, mapOf("ory_session_a" to "a"), "a@example.com", "ua") }.isFailure
+        assertTrue(failed)
+        assertFalse(HumbleAuth.signedIn(app))
+        assertFalse(StoreAccounts.credentialsFile(app, Store.HUMBLE).exists())
     }
 }

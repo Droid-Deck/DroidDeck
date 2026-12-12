@@ -29,6 +29,8 @@ internal object HumbleLibrary {
     const val BUILD = "build"
 
     private val running = AtomicBoolean(false)
+    private val again = AtomicBoolean(false)
+    private val againForced = AtomicBoolean(false)
     @Volatile private var syncedAt = 0L
     private val lock = Any()
 
@@ -52,7 +54,11 @@ internal object HumbleLibrary {
         runCatching { writeDetails(context, details) }.onFailure { StoresState.logLine("Humble: could not keep the download lists: ${it.javaClass.simpleName}") }
     }
 
+    /** Tests only: runs inside the details lock just before a write, to hold a write in progress. */
+    @Volatile internal var beforeWrite: (() -> Unit)? = null
+
     private fun writeDetails(context: Context, details: Map<String, Cached>) {
+        beforeWrite?.invoke()
         val o = JSONObject()
         for ((k, c) in details) o.put(k, JSONObject().put("at", c.at).put("variants", org.json.JSONArray(HumbleVariant.encode(c.variants))).put("image", c.image).put("poster", c.poster))
         val f = detailsFile(context)
@@ -83,7 +89,11 @@ internal object HumbleLibrary {
 
     fun sync(context: Context, force: Boolean) {
         val app = context.applicationContext
-        if (!running.compareAndSet(false, true)) return
+        if (!running.compareAndSet(false, true)) {
+            if (force) againForced.set(true)
+            again.set(true)
+            return
+        }
         val session = HumbleAuth.generation
         fun current() = session == HumbleAuth.generation
         try {
@@ -130,7 +140,7 @@ internal object HumbleLibrary {
                 val c = details[e.itemId] ?: return@filter true
                 force && now - c.at > REFRESH_MS
             }
-            if (stale.isNotEmpty()) readDetails(app, entries, stale, details, session)
+            if (stale.isNotEmpty() && !readDetails(app, entries, stale, details, session)) return
             if (!current()) return
             syncedAt = System.currentTimeMillis()
             val items = items(entries, details)
@@ -145,6 +155,7 @@ internal object HumbleLibrary {
             posters(app, items, details, session)
         } finally {
             running.set(false)
+            if (again.getAndSet(false)) sync(app, againForced.getAndSet(false))
         }
     }
 
@@ -159,7 +170,8 @@ internal object HumbleLibrary {
         }
     }
 
-    private fun readDetails(app: Context, entries: List<HumbleEntry>, stale: List<HumbleEntry>, details: MutableMap<String, Cached>, session: Int) {
+    /** Reads the stale entries' pages; false when Humble refused the session, so the sync stops without publishing. */
+    private fun readDetails(app: Context, entries: List<HumbleEntry>, stale: List<HumbleEntry>, details: MutableMap<String, Cached>, session: Int): Boolean {
         val done = AtomicInteger()
         val expired = AtomicBoolean(false)
         val pool = Executors.newFixedThreadPool(WORKERS)
@@ -192,7 +204,9 @@ internal object HumbleLibrary {
             pool.shutdownNow()
         }
         saveDetails(app, details, session)
-        if (expired.get()) expired(app, session)
+        if (!expired.get()) return true
+        expired(app, session)
+        return false
     }
 
     /** Refreshes one entry's downloads, for an install or an update check. */

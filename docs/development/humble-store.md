@@ -18,7 +18,9 @@ Cookies a response sets are folded back into the stored set, but only into the s
 Keystore can seal it; Humble has no plaintext fallback. A `401`/`403`, `not_authenticated` from the link action, or a
 `whoami` that answers without a session marks the sign-in expired; no answer at all (offline, a server error) is a failed
 sync, not an expired one. A sync or update check started before a sign-out or a new sign-in publishes nothing afterwards, and signing in as
-another account drops the old account's download lists and cached library (`HumbleLibrary.forgetAccount`).
+another account drops the old account's download lists and cached library (`HumbleLibrary.forgetAccount`). A sync
+asked for while one is running runs again afterwards, so the new account's library is read. A sign-in screen that was
+closed or reloaded while `whoami` was pending stores nothing (`StoreLoginActivity.commitIfCurrent`).
 
 ## Server actions
 
@@ -68,9 +70,10 @@ install; macOS and Android files open the entry's page. A game with a single ins
    installer with the runtime's innoextract (its `app/` folder becomes the game folder); an NSIS installer with the
    runtime's 7-Zip; a Windows Installer package with the runtime's MSI reader (`droiddeck-msi-install`), keeping the
    folder under Program Files that holds the game; a Linux MojoSetup bundle (a script or ELF with a zip appended) by reading the zip's `data/` folder
-   in the app (`HumbleSetup.mojo`, after Heroic's `extractMojoSetupBundle`). Any other `.exe` is kept as the program.
+   in the app (`HumbleSetup.mojo`, after Heroic's `extractMojoSetupBundle`; a symbolic link is kept only when its target is
+   relative and stays inside the game folder). Any other `.exe` is kept as the program.
 5. Picks the program: `StoreExe.pick` for Windows, `StoreExe.pickLinux` for Linux (an x86 or x86-64 ELF executable,
-   not a shared library or helper; a name like the title first, then the shallowest, then the largest).
+   not a shared library or helper, and not a link out of the game folder; a name like the title first, then the shallowest, then the largest).
 
 The install record keeps `itemId`, the chosen file (`build`, `variant`, `file`) and its `md5`, and `platform: linux`
 for a Linux build. Updates and reinstalls go through the same staging folder as itch.io and Game Jolt, so a failed

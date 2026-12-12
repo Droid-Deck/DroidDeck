@@ -208,6 +208,13 @@ internal object HumbleSetup {
         override fun close() = channel.close()
     }
 
+    /** A link target that is relative and, resolved from the link's folder, stays inside [root]. */
+    internal fun linkStaysInside(link: File, target: String, root: File): Boolean {
+        if (target.isEmpty() || target.startsWith("/")) return false
+        val resolved = java.nio.file.Paths.get(link.parentFile!!.absolutePath).resolve(target).normalize()
+        return resolved.startsWith(java.nio.file.Paths.get(root.absolutePath).normalize())
+    }
+
     /** Extracts a MojoSetup bundle's `data/` files into [target]; false when [file] is not one. */
     fun mojo(file: File, target: File, cancelled: AtomicBoolean, progress: (Long, Long) -> Unit): Boolean {
         val offset = embeddedZipOffset(file) ?: return false
@@ -228,6 +235,7 @@ internal object HumbleSetup {
                 dest.parentFile?.mkdirs()
                 if (entry.isUnixSymlink) {
                     val link = zip.getUnixSymlink(entry)
+                    if (!linkStaysInside(dest, link, target)) continue
                     dest.delete()
                     runCatching { java.nio.file.Files.createSymbolicLink(dest.toPath(), java.nio.file.Paths.get(link)) }
                     continue

@@ -39,7 +39,9 @@ internal class HumbleLogin(override val userAgent: String) : StoreLoginActivity.
         Log.d(TAG, "verify: cookies=${cookies.keys.joinToString(",")} signedIn=${email != null}")
         if (email == null) return activity.getString(R.string.stores_login_error_verification)
         return try {
-            HumbleAuth.save(activity, cookies, email, userAgent)
+            if (!activity.commitIfCurrent(this) { HumbleAuth.save(activity, cookies, email, userAgent) }) {
+                Log.d(TAG, "sign-in closed or replaced before it was kept")
+            }
             null
         } catch (e: Exception) {
             Log.w(TAG, "saving the sign-in failed: ${e.javaClass.simpleName}")

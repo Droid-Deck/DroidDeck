@@ -72,7 +72,19 @@ class StoreLoginActivity : ComponentActivity() {
 
     private var store: Store? = null
     private var clientUrl: String? = null
-    private var flow: Flow? = null
+    @Volatile private var flow: Flow? = null
+    private val attemptLock = Any()
+    @Volatile private var closed = false
+
+    /**
+     * Runs [commit] (storing the sign-in) only while [attempt] is still this screen's sign-in: not replaced by a reload and
+     * not closed. A reload or close waits for a commit that has started, so the two never interleave.
+     */
+    internal fun commitIfCurrent(attempt: Flow, commit: () -> Unit): Boolean = synchronized(attemptLock) {
+        if (closed || flow !== attempt) return false
+        commit()
+        true
+    }
     private var pendingBrowserStep: String? = null
     private var webViewRef: WebView? = null
     private var popupWebView: WebView? = null
@@ -143,6 +155,7 @@ class StoreLoginActivity : ComponentActivity() {
     }
 
     override fun finish() {
+        synchronized(attemptLock) { closed = true }
         super.finish()
         @Suppress("DEPRECATION") if (flooded) overridePendingTransition(0, 0)
     }
@@ -217,7 +230,8 @@ class StoreLoginActivity : ComponentActivity() {
         captured.set(false)
         val fresh = generateState()
         oauthState = fresh
-        flow = newFlow(fresh) ?: return
+        val next = newFlow(fresh) ?: return
+        synchronized(attemptLock) { flow = next }
         webViewRef?.let { it.settings.userAgentString = flow!!.userAgent; it.loadUrl(flow!!.startUrl) }
     }
 
@@ -340,7 +354,7 @@ class StoreLoginActivity : ComponentActivity() {
             if (!f.pageReady(result) && left > 0) view.postDelayed({ readPage(view, f, left - 1) }, PAGE_RETRY_MS)
             else {
                 val step = f.browserStep(result)
-                if (step == null || !continueInBrowser(step)) Thread({ settle(f.finish(this, view, result)) }, "store-login").start()
+                if (step == null || !continueInBrowser(step)) Thread({ settle(f, f.finish(this, view, result)) }, "store-login").start()
             }
         }
     }
@@ -354,7 +368,7 @@ class StoreLoginActivity : ComponentActivity() {
             titleText.text = getString(R.string.stores_login_finishing)
             if (!f.readsPage) view.stopLoading()
         }
-        if (f.readsPage) readPage(view, f, PAGE_TRIES) else Thread({ settle(f.finish(this, view, url)) }, "store-login").start()
+        if (f.readsPage) readPage(view, f, PAGE_TRIES) else Thread({ settle(f, f.finish(this, view, url)) }, "store-login").start()
     }
 
     private fun continueInBrowser(url: String): Boolean {
@@ -372,8 +386,9 @@ class StoreLoginActivity : ComponentActivity() {
         return true
     }
 
-    private fun settle(problem: String?) {
+    private fun settle(attempt: Flow, problem: String?) {
         runOnUiThread {
+            if (closed || flow !== attempt) return@runOnUiThread
             if (problem == null) { StoresState.refresh(this); finish(); return@runOnUiThread }
             captured.set(false)
             if (!isFinishing && !isDestroyed) android.widget.Toast.makeText(this, problem, android.widget.Toast.LENGTH_LONG).show()
@@ -402,6 +417,7 @@ class StoreLoginActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        synchronized(attemptLock) { closed = true }
         popupWebView?.let { popupWebView = null; destroyPopupView(it) }
         webViewRef?.let { it.webChromeClient = null; (it.parent as? ViewGroup)?.removeView(it); it.destroy() }
         webViewRef = null
