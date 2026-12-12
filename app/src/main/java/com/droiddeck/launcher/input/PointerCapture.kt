@@ -2,6 +2,7 @@ package com.droiddeck.launcher.input
 
 import android.view.InputDevice
 import android.view.MotionEvent
+import kotlin.math.abs
 
 object PointerCapture {
     fun accepts(event: MotionEvent): Boolean =
@@ -18,6 +19,13 @@ object PointerCapture {
             dy += event.getHistoricalY(i)
         }
         return floatArrayOf(dx, dy)
+    }
+
+    /** How far a captured mouse moved over all of the event's samples, unlike [delta], which nets them out. */
+    fun travel(event: MotionEvent): Float {
+        var distance = abs(event.x) + abs(event.y)
+        for (i in 0 until event.historySize) distance += abs(event.getHistoricalX(i)) + abs(event.getHistoricalY(i))
+        return distance
     }
 
     fun touchpadScale(unitsPerMm: Float, padWidth: Float, pixelsPerMm: Float, screenWidth: Int): Float = when {
