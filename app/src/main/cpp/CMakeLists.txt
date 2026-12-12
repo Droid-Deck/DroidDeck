@@ -8,7 +8,22 @@ set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,-z,max-page-size=16384
 
 add_subdirectory(adrenotools)
 
+if(ANDROID_ABI STREQUAL "arm64-v8a")
+    add_subdirectory(npu)
+endif()
+
 add_subdirectory(thirdparty/dxbc)
+
+# Pin ZeroFG to a fixed revision instead of vendoring thousands of generated shader lines.
+include(FetchContent)
+set(ZEROFG_VULKAN_HEADERS_DIR "${CMAKE_SYSROOT}/usr/include" CACHE PATH "" FORCE)
+set(ZEROFG_PREBUILT_SHADERS ON CACHE STRING "" FORCE)
+FetchContent_Declare(zerofg
+    GIT_REPOSITORY https://github.com/hy300leosquizz-ctrl/ZeroFG.git
+    GIT_TAG 1e4b887c535d68d94051a9603026d04f60994e0b
+    GIT_PROGRESS TRUE
+)
+FetchContent_MakeAvailable(zerofg)
 
 set(DDFG_UPSTREAM "v0.3.0")
 set(DDFG_CHAIN_SRC
@@ -30,6 +45,8 @@ message(STATUS "dd-fg chain: win-fg ${DDFG_UPSTREAM} (src ${DDFG_CHAIN_HASH})")
 
 add_subdirectory(waylandcomp)
 add_subdirectory(questxr)
+add_subdirectory(../../../../tools/upscale/layer upscale_layer)
+add_subdirectory(androidxr)
 add_library(sdnative SHARED sdnative/sdnative.c)
 target_link_libraries(sdnative log)
 

@@ -9,6 +9,10 @@ public final class WaylandCompositor {
 
     private WaylandCompositor() {}
 
+    public static native boolean frameWorkerProbeEnabled();
+    public static native boolean frameWorkerProbeGrant(int owner, int pid, long expires, String path, long dev, long ino, long startTicks);
+    public static native void frameWorkerProbeRevoke(int owner, int pid);
+
     private static volatile Runnable firstFrameListener;
 
     public static void setFirstFrameListener(Runnable r) { firstFrameListener = r; }
@@ -202,6 +206,27 @@ public final class WaylandCompositor {
         if (l != null) l.onTextInput(enabled, program, x, y, w, h);
     }
 
+    public interface TextInputFallbackListener {
+        boolean onTextInputFallback(String text, int token);
+    }
+
+    private static volatile TextInputFallbackListener textInputFallbackListener;
+
+    public static void setTextInputFallbackListener(TextInputFallbackListener l) { textInputFallbackListener = l; }
+
+    public static boolean isTextInputFallbackListener(TextInputFallbackListener l) { return textInputFallbackListener == l; }
+
+    public static void clearTextInputFallbackListener(TextInputFallbackListener l) {
+        if (textInputFallbackListener == l) textInputFallbackListener = null;
+    }
+
+    @SuppressWarnings("unused")
+    static boolean onTextInputFallback(byte[] utf8, int token) {
+        TextInputFallbackListener l = textInputFallbackListener;
+        if (l == null || utf8 == null) return false;
+        return l.onTextInputFallback(new String(utf8, java.nio.charset.StandardCharsets.UTF_8), token);
+    }
+
     private static byte[] utf8(String s) {
         return s == null ? new byte[0] : s.getBytes(java.nio.charset.StandardCharsets.UTF_8);
     }
@@ -210,14 +235,28 @@ public final class WaylandCompositor {
 
     public static void textInputCommit(String text) { if (text != null && !text.isEmpty()) nativeTextInputCommit(utf8(text)); }
 
+    public static void textInputCommitAndSubmit(String text) {
+        if (text != null && !text.isEmpty()) nativeTextInputCommitAndSubmit(utf8(text));
+    }
+
     public static void textInputPreedit(String text, int cursor) { nativeTextInputPreedit(utf8(text), cursor, cursor); }
 
     public static void textInputDelete(int before, int after) { nativeTextInputDelete(before, after); }
 
+    public static final int TEXT_NOT_DELIVERED = 0;
+    public static final int TEXT_DELIVERED = 1;
+    public static final int TEXT_UNRESOLVED = 2;
+
+    public static void completeTextInputFallback(int token, int result) {
+        nativeCompleteTextInputFallback(token, result);
+    }
+
     private static native void nativeSetClipboardText(byte[] utf8);
     private static native void nativeTextInputCommit(byte[] utf8);
+    private static native void nativeTextInputCommitAndSubmit(byte[] utf8);
     private static native void nativeTextInputPreedit(byte[] utf8, int cursorBegin, int cursorEnd);
     private static native void nativeTextInputDelete(int before, int after);
+    private static native void nativeCompleteTextInputFallback(int token, int result);
 
     public static native void nativeStart(String xdgRuntimeDir);
 
@@ -247,6 +286,10 @@ public final class WaylandCompositor {
     public static final int CURSOR_BUF_INTS = 6 + 256 * 256;
 
     public static native void nativeSendKey(int evdev, int state);
+
+    // Ordered delivery: key events share the host queue with text commits so keys cannot overtake pending text.
+    public static native void nativeSendKeyOrdered(int evdev, int state);
+    public static native void nativeSelectGameField(boolean copy);
 
     public static native boolean nativeFocusTakesTouch();
 
@@ -289,6 +332,8 @@ public final class WaylandCompositor {
     public static native void nativeSetPanelRates(int[] rates);
 
     public static native void nativeSetZeroCopy(boolean on);
+
+    public static native void nativeSetMirrorCapture(boolean on);
 
     public static native void nativeSetDisplayBufferDriver(boolean on);
 
@@ -378,6 +423,8 @@ public final class WaylandCompositor {
 
     public static native void nativeSetUpscaleSharpness(int sharpness);
 
+    public static native void nativeSetUpscaleFrameGenOrder(int order);
+
     public static native void nativeSetCas(boolean enabled, int sharpness);
 
     public static native void nativeSetHdr(boolean enabled);
@@ -417,13 +464,17 @@ public final class WaylandCompositor {
     public static final int SCENE_BUTTON = 3, SCENE_WHEEL = 4, SCENE_POINTER_DELTA = 6, SCENE_AXIS = 11, SCENE_AXIS_FINGER = 12;
     public static final int WHEEL_STEP_UNITS = 120, POINTER_DELTA_SCALE = 256;
 
-    public static final int FG_ENGINE_LSFG = 0, FG_ENGINE_DDFG = 1;
+    public static final int FG_ENGINE_LSFG = 0, FG_ENGINE_DDFG = 1, FG_ENGINE_ZEROFG = 2;
 
     public static native void nativeSetFrameGenEngine(int kind);
 
     public static native void nativeSetFrameGenArmed(boolean armed, int multiplier, int targetFps);
 
+    public static native void nativeSetFrameGenPacer(boolean on);
+
     public static native void nativeSetLsfgCachePath(String path);
+
+    public static native void nativeSetLsfgNpu(boolean on, String dspDir, String paramsDir);
 
     public static native void nativeSetFrameGenTuning(float flowScale, float refreshHz);
 

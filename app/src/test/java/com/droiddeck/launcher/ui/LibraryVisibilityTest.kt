@@ -10,14 +10,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.requestFocus
 import com.droiddeck.launcher.frontend.Library
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.stores.CatalogItem
@@ -40,20 +48,24 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import javax.crypto.spec.SecretKeySpec
 
+@OptIn(androidx.compose.ui.test.ExperimentalTestApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w1200dp-h752dp-land", application = android.app.Application::class)
 class LibraryVisibilityTest {
     @get:Rule val compose = createRobolectricComposeRule()
     private val ctx get() = RuntimeEnvironment.getApplication()
     private var generation by mutableIntStateOf(0)
+    private lateinit var inputMode: InputModeManager
 
     @Before fun prepare() {
         StoreAccounts.keys = CredentialCipher.KeyProvider { SecretKeySpec(ByteArray(32) { 7 }, "AES") }
         StoreAccounts.keystoreFailed = false
         ctx.getSharedPreferences("session", 0).edit().clear().commit()
+        SessionPrefs.setLibraryShowTitle(ctx, true)
         LibraryView.source = LIBRARY_ALL
         LibraryView.query = ""
         LibraryView.focusFirst = false
+        DevPreview.library = LibraryPreview.OFF
         StoresState.library.clear()
         StoresState.accounts.clear()
         for (store in listOf(Store.GOG, Store.EPIC)) {
@@ -72,9 +84,11 @@ class LibraryVisibilityTest {
         StoresState.library.clear()
         StoresState.accounts.clear()
         ctx.getSharedPreferences("session", 0).edit().clear().commit()
+        SessionPrefs.setLibraryShowTitle(ctx, true)
         LibraryView.source = LIBRARY_ALL
         LibraryView.query = ""
         LibraryView.focusFirst = false
+        DevPreview.library = LibraryPreview.OFF
     }
 
     @Test fun uninstalledGamesStayFoldedUnderTheirRowAndTheChoiceSurvivesReopeningLibrary() {
@@ -215,13 +229,90 @@ class LibraryVisibilityTest {
         compose.onNodeWithTag("library-battlenet-open").assertIsNotEnabled()
     }
 
-    private fun show(frontActions: FrontEndActions = actions(), frontState: FrontEndState = state()) {
+    @Test fun randomGameUsesOnlyTheInstalledEntriesWhenOwnedGamesAreFolded() {
+        var opened: String? = null
+        var launched = 0
+        show(frontActions = actions(onSteamGame = { launched++ }), onSelect = { opened = it })
+        compose.onNodeWithContentDescription("Random game").assertIsDisplayed().performClick()
+        assertEquals("app:440", opened)
+        assertEquals(0, launched)
+    }
+
+    @Test fun randomGameOpensAnUninstalledGameFromTheCurrentStoreAndSearch() {
+        SessionPrefs.setLibraryShowUninstalled(ctx, true)
+        LibraryView.source = Store.GOG.id
+        LibraryView.query = "Uninstalled GOG"
+        var opened: String? = null
+        show(onSelect = { opened = it })
+        compose.onNodeWithContentDescription("Random game").performClick()
+        assertEquals("app:gog:owned", opened)
+    }
+
+    @Test fun randomGameUpdatesWhenTheStoreFilterChanges() {
+        SessionPrefs.setLibraryShowUninstalled(ctx, true)
+        var opened: String? = null
+        show(onSelect = { opened = it })
+        compose.onNodeWithTag("library-source-epic").performClick()
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithContentDescription("Random game").performClick()
+        assertEquals("app:epic:owned", opened)
+    }
+
+    @Test fun randomGameIsDisabledWhenTheSearchMatchesNothing() {
+        LibraryView.query = "No such game"
+        var opened: String? = null
+        show(onSelect = { opened = it })
+        compose.onNodeWithContentDescription("Random game").assertIsNotEnabled().performClick()
+        assertEquals(null, opened)
+    }
+
+    @Test fun randomGameIsDisabledForAnEmptyLibrary() {
+        for (store in listOf(Store.GOG, Store.EPIC)) StoreAccounts.clear(ctx, store)
+        StoresState.library.clear()
+        StoresState.accounts.clear()
+        show(frontState = state(emptyList()))
+        compose.onNodeWithContentDescription("Random game").assertIsNotEnabled()
+    }
+
+    @Test fun randomGameNeverPicksAHiddenInstalledGame() {
+        SessionPrefs.setLibraryHidden(ctx, setOf("app:440"))
+        show()
+        compose.onNodeWithContentDescription("Random game").assertIsNotEnabled()
+    }
+
+    @Test fun randomGameCanBeFocusedAndActivatedWithTheController() {
+        var opened: String? = null
+        show(onSelect = { opened = it })
+        compose.runOnIdle { inputMode.requestInputMode(InputMode.Keyboard) }
+        compose.onNodeWithContentDescription("Random game").requestFocus().assertIsFocused()
+            .performKeyInput { pressKey(Key.ButtonA) }
+        assertEquals("app:440", opened)
+    }
+
+    @Test fun randomGameIsAbsentFromTheShortcutPicker() {
+        show(frontState = state(shortcutPicker = true))
+        compose.onNodeWithContentDescription("Random game").assertDoesNotExist()
+    }
+
+    @Test fun randomGameIsAbsentFromSoundtracks() {
+        show(selected = "soundtracks")
+        compose.onNodeWithContentDescription("Random game").assertDoesNotExist()
+    }
+
+    @Test fun randomGameIsAbsentFromReadOnlyLibraryPreviews() {
+        DevPreview.library = LibraryPreview.NOTHING_INSTALLED
+        show()
+        compose.onNodeWithContentDescription("Random game").assertDoesNotExist()
+    }
+
+    private fun show(frontActions: FrontEndActions = actions(), frontState: FrontEndState = state(), selected: String = "games", onSelect: (String) -> Unit = {}) {
         compose.mainClock.autoAdvance = false
         compose.setContent { key(generation) {
             DroidDeckTheme {
+                inputMode = LocalInputModeManager.current
                 CompositionLocalProvider(LocalFrontFocus provides FrontFocus()) {
                     FocusGlideHost { Box(Modifier.fillMaxSize()) {
-                        LibraryPage(frontState, frontActions, "games", {}, Modifier.fillMaxSize())
+                        LibraryPage(frontState, frontActions, selected, onSelect, Modifier.fillMaxSize())
                         StepsLayer(Offset.Zero)
                     } }
                 }
@@ -236,21 +327,21 @@ class LibraryVisibilityTest {
         assertEquals(show, SessionPrefs.libraryShowUninstalled(ctx))
     }
 
-    private fun state(games: List<Library.SteamGame> = listOf(Library.SteamGame(440, "Installed Steam game", null, "internal")), busy: Boolean = false) = FrontEndState(
+    private fun state(games: List<Library.SteamGame> = listOf(Library.SteamGame(440, "Installed Steam game", null, "internal")), busy: Boolean = false, shortcutPicker: Boolean = false) = FrontEndState(
         installed = "r9", ready = true, available = null, busy = busy, stage = "", percent = -1,
-        desktopInstalled = true, offlineAccount = null, offline = false, frameGenLabel = "",
+        desktopInstalled = true, offlineAccount = null, frameGenLabel = "",
         romsDir = null, logsEnabled = false,
         steamGames = games,
-        emulators = emptyList(), running = null,
+        emulators = emptyList(), running = null, shortcutPicker = shortcutPicker,
     )
 
-    private fun actions(onBattleNet: () -> Unit = {}) = FrontEndActions(
+    private fun actions(onBattleNet: () -> Unit = {}, onSteamGame: (Library.SteamGame) -> Unit = {}) = FrontEndActions(
         onBattleNet = onBattleNet,
-        onPlay = {}, onPlayDesktopUi = {}, onSteamGame = {}, onDesktop = {}, onEmulator = {},
+        onPlay = {}, onPlayDesktopUi = {}, onSteamGame = onSteamGame, onDesktop = {}, onEmulator = {},
         onRom = {}, onResume = {}, onSteamSettings = {}, onDesktopSettings = {},
         onInstallPackage = {}, onRemovePackage = {}, onRuntime = {}, onFrameGenPick = {},
-        onImportLossless = {}, onProtons = {}, onComponents = {}, onPerformance = {},
-        onRoms = {}, onFiles = {}, onLogs = {}, onOffline = {},
+        onProtons = {}, onComponents = {}, onPerformance = {},
+        onRoms = {}, onFiles = {}, onLogs = {},
         
         onSetPhantomProcessLimit = { _, _ -> },
     )

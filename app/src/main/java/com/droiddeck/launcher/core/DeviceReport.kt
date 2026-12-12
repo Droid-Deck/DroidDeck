@@ -27,6 +27,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 object DeviceReport {
     private const val TAG = "DeviceReport"
@@ -35,6 +36,10 @@ object DeviceReport {
         .filter { it.substringBefore(':').trim() == "Features" }
         .map { it.substringAfter(':').trim().split(Regex("\\s+")).filter(String::isNotEmpty).joinToString(" ") }
         .filter(String::isNotEmpty).distinct().joinToString(" | ").ifEmpty { "not reported" }
+
+    internal fun buildDate(millis: Long): String? = millis.takeIf { it > 0 }?.let {
+        SimpleDateFormat("yyyy-MM-dd HH:mm 'UTC'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(it))
+    }
 
     fun write(context: Context, target: File, mode: String) {
         try {
@@ -129,6 +134,7 @@ object DeviceReport {
         k("Android", "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
         k("Security patch", Build.VERSION.SECURITY_PATCH)
         k("Build", Build.DISPLAY)
+        k("Build date", buildDate(Build.TIME))
         k("Fingerprint", Build.FINGERPRINT)
         k("Kernel", System.getProperty("os.version"))
         k("ABIs", Build.SUPPORTED_ABIS.joinToString(", "))
@@ -186,6 +192,7 @@ object DeviceReport {
             val fs = StatFs(Environment.getExternalStorageDirectory().path)
             k("Shared storage free", FileUtils.sizeToString(fs.availableBlocksLong * fs.blockSizeLong))
         }
+        k("All files access", runCatching { com.droiddeck.launcher.files.AllFilesAccess.state() }.getOrNull())
 
         h("GPU")
         k("KGSL gpu_model", readSys("/sys/class/kgsl/kgsl-3d0/gpu_model"))
@@ -275,8 +282,13 @@ object DeviceReport {
         k("Threaded GL (glthread)", SessionPrefs.glThread(context))
         k("No GL error checks", SessionPrefs.noGlError(context))
         k("Steam controller", SessionPrefs.steamController(context))
+        val upscaleOrderTag = when (SessionPrefs.upscaleFrameGenOrder(context)) {
+            SessionPrefs.UPSCALE_ORDER_BEFORE_FRAMEGEN -> ", before FG"
+            SessionPrefs.UPSCALE_ORDER_AFTER_FRAMEGEN -> ", after FG"
+            else -> ""
+        }
         k("Upscaler", (SessionPrefs.upscalerChoices.firstOrNull { it.first == SessionPrefs.upscaler(context) }?.second ?: "Off") +
-            " (sharpness ${SessionPrefs.upscaleSharpness(context)}%)")
+            " (sharpness ${SessionPrefs.upscaleSharpness(context)}%$upscaleOrderTag)")
         k("FEX preset", SessionPrefs.fexPreset(context).ifEmpty { "FEX defaults" })
         k("Skip xalia", SessionPrefs.noXalia(context))
         k("Wine sync", SessionPrefs.syncBackend(context))
@@ -284,9 +296,12 @@ object DeviceReport {
         k("Linux x86 (FEX)", if (com.droiddeck.launcher.runtime.LinuxFex.ready(context)) "ready" else "not set up")
         k("gamescope realtime", SessionPrefs.gamescopeRealtime(context))
         k("pace cores", SessionPrefs.paceCores(context))
-        k("proot without seccomp", SessionPrefs.prootNoSeccomp(context))
-        k("native userland (no proot)", SessionPrefs.nativeUserland(context))
-        k("proot fast path", SessionPrefs.prootFastPath(context))
+        k("guest runtime policy", "native preferred with PRoot fallback")
+        k("guest runtime", when (com.droiddeck.launcher.runtime.NativeGuest.sessionMode) {
+            true -> "native"
+            false -> "PRoot"
+            null -> if (com.droiddeck.launcher.runtime.NativeGuest.enabled(context)) "native available" else "native unavailable"
+        })
         k("proot binary", LinuxRuntime.prootSource(context) + " " + LinuxRuntime.prootBinary(context).path)
         k("proot fast path (eligible)", com.droiddeck.launcher.runtime.ProotFastPath.enabled(context))
         k("Guest host name", SessionPrefs.guestHostname(context))

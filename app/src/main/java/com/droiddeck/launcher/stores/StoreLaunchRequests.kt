@@ -189,7 +189,7 @@ object StoreLaunchRequests {
     ///
     /// The message is the only thing that separates a stale sign-in from a title
     /// that is not installed, so it is kept, minus anything that could carry a
-    /// device path or a token: segments lookng like a path are dropped and the
+    /// device path or a token: segments looking like a path are dropped and the
     /// rest is folded to plain text.
     internal fun reasonFor(error: Throwable): String {
         val text = error.message.orEmpty()

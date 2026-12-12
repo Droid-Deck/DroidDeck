@@ -6,6 +6,13 @@
 #define VK_PRESENT_H
 const char *vkp_gpu_name(void) { return "cache test"; }
 void droiddeck_log(const char *tag, const char *fmt, ...) { (void)tag; (void)fmt; }
+static unsigned settles, barrier_calls;
+static int fail_settle, completion_unknown;
+void vkp_queue_settle(void) {
+    settles++;
+    if (fail_settle) completion_unknown = 1;
+}
+int vkp_completion_unknown(void) { return completion_unknown; }
 #include "vk_loader.h"
 struct vk_api g_vk;
 #include "effects_chain.c"
@@ -57,6 +64,7 @@ static VkPipelineStageFlags restored_stage;
 static void VKAPI_CALL pipeline_barrier(VkCommandBuffer cmd, VkPipelineStageFlags src, VkPipelineStageFlags dst,
     VkDependencyFlags flags, uint32_t nm, const VkMemoryBarrier *m, uint32_t nb,
     const VkBufferMemoryBarrier *b, uint32_t ni, const VkImageMemoryBarrier *images) {
+    barrier_calls++;
     for (uint32_t k = 0; k < ni; k++) {
         if (images[k].image == (VkImage)(uintptr_t)10 && images[k].newLayout == VK_IMAGE_LAYOUT_GENERAL) {
             restored_layout = images[k].oldLayout;
@@ -67,7 +75,12 @@ static void VKAPI_CALL pipeline_barrier(VkCommandBuffer cmd, VkPipelineStageFlag
 static void VKAPI_CALL begin_pass(VkCommandBuffer c, const VkRenderPassBeginInfo *i, VkSubpassContents s) {}
 static void VKAPI_CALL viewport(VkCommandBuffer c, uint32_t f, uint32_t n, const VkViewport *v) {}
 static void VKAPI_CALL scissor(VkCommandBuffer c, uint32_t f, uint32_t n, const VkRect2D *v) {}
-static void VKAPI_CALL bind_pipeline(VkCommandBuffer c, VkPipelineBindPoint b, VkPipeline p) {}
+static unsigned area_copies, search_copies, weight_passes;
+static void VKAPI_CALL bind_pipeline(VkCommandBuffer c, VkPipelineBindPoint b, VkPipeline p) {
+    if (p != g_pipe[P_SMAA_WEIGHTS]) return;
+    weight_passes++;
+    assert(area_copies == weight_passes && search_copies == weight_passes);
+}
 static void VKAPI_CALL bind_sets(VkCommandBuffer c, VkPipelineBindPoint b, VkPipelineLayout l, uint32_t f,
     uint32_t n, const VkDescriptorSet *s, uint32_t nd, const uint32_t *d) {}
 static void VKAPI_CALL push(VkCommandBuffer c, VkPipelineLayout l, VkShaderStageFlags s, uint32_t o,
@@ -77,13 +90,86 @@ static void VKAPI_CALL end_pass(VkCommandBuffer c) {}
 static void VKAPI_CALL blit(VkCommandBuffer c, VkImage a, VkImageLayout al, VkImage b, VkImageLayout bl,
     uint32_t n, const VkImageBlit *r, VkFilter f) {}
 
-static void check_generated_settings_and_layout(void) {
+static void VKAPI_CALL copy_table(VkCommandBuffer c, VkBuffer b, VkImage i, VkImageLayout l,
+    uint32_t n, const VkBufferImageCopy *r) {
+    assert(i == g_smaa_area.img || i == g_smaa_search.img);
+    if (i == g_smaa_area.img) area_copies++;
+    else search_copies++;
+}
+
+static void record_into_stubs(void) {
     g_vk.CmdPipelineBarrier = pipeline_barrier;
     g_vk.CmdBeginRenderPass = begin_pass;
     g_vk.CmdSetViewport = viewport; g_vk.CmdSetScissor = scissor;
     g_vk.CmdBindPipeline = bind_pipeline; g_vk.CmdBindDescriptorSets = bind_sets;
     g_vk.CmdPushConstants = push; g_vk.CmdDraw = draw; g_vk.CmdEndRenderPass = end_pass;
     g_vk.CmdBlitImage = blit;
+    g_vk.CmdCopyBufferToImage = copy_table;
+}
+
+static void check_smaa_tables(void) {
+    record_into_stubs();
+    g_rp = g_smaa_edge_rp = g_smaa_weights_rp = (VkRenderPass)(uintptr_t)5;
+    for (int k = P_FXAA; k <= P_SMAA_BLEND; k++) g_pipe[k] = (VkPipeline)(uintptr_t)(60 + k);
+    g_smaa_buf = (VkBuffer)(uintptr_t)7;
+    g_smaa_area.img = (VkImage)(uintptr_t)40;
+    g_smaa_search.img = (VkImage)(uintptr_t)41;
+    g_ready = 1;
+    struct fx_target *targets[] = {&g_t[0], &g_smaa_edges, &g_smaa_weights};
+    for (int k = 0; k < 3; k++) {
+        targets[k]->img = (VkImage)(uintptr_t)(30 + k); targets[k]->w = 1280; targets[k]->h = 720;
+    }
+    vkp_effects_set_screen(0, 0, 1, 100, 2, 0, 0, 0);
+    for (unsigned frame = 1; frame <= 2; frame++) {
+        int w, h;
+        assert(vkp_effects_run(VK_NULL_HANDLE, (VkImage)(uintptr_t)10, 1280, 720, 1280, 720, &w, &h) == g_t[0].img);
+        assert(weight_passes == frame && area_copies == frame && search_copies == frame);
+    }
+}
+
+static VkResult VKAPI_CALL fail_create_image(VkDevice dev, const VkImageCreateInfo *info,
+                                             const VkAllocationCallbacks *alloc, VkImage *out) {
+    (void)dev; (void)info; (void)alloc; (void)out;
+    return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+}
+
+static void check_settle_quarantine(void) {
+    record_into_stubs();
+    g_vk.CreateImage = fail_create_image;
+    g_vk.DestroyImage = destroy_image;
+    g_rp = (VkRenderPass)(uintptr_t)5;
+    g_pipe[P_COLOR] = (VkPipeline)(uintptr_t)7;
+    g_ready = 1;
+    vkp_effects_set_screen(0.1f, 0, 1, 100, 0, 0, 0, 0);
+    VkImage input = (VkImage)(uintptr_t)10;
+    int w = 0, h = 0;
+
+    /* Normal allocation failure while device is ready still falls back to returning scene. */
+    barrier_calls = 0;
+    assert(vkp_effects_run(VK_NULL_HANDLE, input, 1280, 720, 1920, 1080, &w, &h) == input);
+    assert(w == 1280 && h == 720 && barrier_calls == 1);
+
+    /* Resize target with a failing settle: device becomes quarantined, no barrier recorded, returns NULL. */
+    VkImage old_target = (VkImage)(uintptr_t)77;
+    g_t[0].img = old_target;
+    g_t[0].w = 1280;
+    g_t[0].h = 720;
+    fail_settle = 1;
+    barrier_calls = 0;
+    assert(vkp_effects_run(VK_NULL_HANDLE, input, 1280, 720, 1920, 1080, &w, &h) == VK_NULL_HANDLE);
+    assert(completion_unknown == 1);
+    assert(barrier_calls == 0);
+    assert(g_t[0].img == old_target);
+    assert(vkp_effects_prepare_generated(1280, 720, 1920, 1080) == 0);
+    assert(vkp_effects_run_generated(VK_NULL_HANDLE, input, 1280, 720, 1920, 1080, 0, &w, &h) == VK_NULL_HANDLE);
+
+    fail_settle = 0;
+    completion_unknown = 0;
+    g_t[0] = (struct fx_target){0};
+}
+
+static void check_generated_settings_and_layout(void) {
+    record_into_stubs();
     g_rp = (VkRenderPass)(uintptr_t)5;
     g_pipe[P_SGSR] = (VkPipeline)(uintptr_t)6;
     g_pipe[P_COLOR] = (VkPipeline)(uintptr_t)7;
@@ -93,7 +179,14 @@ static void check_generated_settings_and_layout(void) {
         t->img = (VkImage)(uintptr_t)(30 + k); t->w = 1920; t->h = 1080;
     }
     vkp_effects_set_scaling(3);
-    assert(vkp_effects_prepare_generated());
+    assert(vkp_effects_framegen_order() == VKP_FX_FG_ORDER_AUTO);
+    vkp_effects_set_framegen_order(VKP_FX_FG_ORDER_BEFORE);
+    assert(vkp_effects_framegen_order() == VKP_FX_FG_ORDER_BEFORE);
+    vkp_effects_set_framegen_order(VKP_FX_FG_ORDER_AFTER);
+    assert(vkp_effects_framegen_order() == VKP_FX_FG_ORDER_AFTER);
+    vkp_effects_set_framegen_order(99);
+    assert(vkp_effects_framegen_order() == VKP_FX_FG_ORDER_AUTO);
+    assert(vkp_effects_prepare_generated(1280, 720, 1920, 1080));
     vkp_effects_set_scaling(0);
     vkp_effects_set_cas(1, 75);
     vkp_effects_sync();
@@ -153,6 +246,10 @@ int main(int argc, char **argv) {
     VkImageView original = bound_view;
     if (!strcmp(argv[1], "generated-layout")) {
         check_generated_settings_and_layout();
+    } else if (!strcmp(argv[1], "settle-quarantine")) {
+        check_settle_quarantine();
+    } else if (!strcmp(argv[1], "smaa-tables")) {
+        check_smaa_tables();
     } else if (!strcmp(argv[1], "generated")) {
         for (int k = 1; k < FX_CONTEXTS; k++) {
             g_context = k;
@@ -164,6 +261,20 @@ int main(int argc, char **argv) {
         assert(g_scene.img == source && g_scene.view == original);
         vkp_effects_release_generated_sources();
         assert(freed_sets == FX_CONTEXTS - 1);
+    } else if (!strcmp(argv[1], "queued")) {
+        g_context = VKP_FX_QUEUED_SLOT + 1;
+        for (int k = 0; k < 4 * VKP_QUEUE_FRAMES; k++) {
+            VkImage picture = (VkImage)(uintptr_t)(60 + k % VKP_QUEUE_FRAMES);
+            queued_scene(picture);
+            assert(scene_ensure(picture, 1280, 720) == 0 && g_scene.img == picture);
+        }
+        assert(views == 1 + VKP_QUEUE_FRAMES && sets == views && !freed_views && !freed_sets && !settles);
+        g_context = 0;
+        for (int k = 0; k < VKP_QUEUE_FRAMES; k++) {
+            vkp_effects_forget_image((VkImage)(uintptr_t)(60 + k));
+            assert(freed_views == (unsigned)k + 1 && freed_sets == freed_views && settles == freed_views);
+        }
+        assert(g_scene.img == source && g_scene.view == original);
     } else if (!strcmp(argv[1], "recycled")) {
         vkp_effects_forget_image(source);
         assert(freed_sets == 1 && freed_views == 1);

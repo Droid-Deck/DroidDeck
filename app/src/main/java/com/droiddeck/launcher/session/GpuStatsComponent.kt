@@ -3,6 +3,8 @@ package com.droiddeck.launcher.session
 import android.os.SystemClock
 import android.util.Log
 import com.droiddeck.launcher.core.SessionPart
+import com.droiddeck.launcher.hud.BottomHudPresence
+import com.droiddeck.launcher.hud.DroidDeckHudHost
 import com.droiddeck.launcher.hud.HudMetrics
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import java.io.File
@@ -23,7 +25,8 @@ class GpuStatsComponent(
     private var memstoreLoad: MemstoreLoad? = null
     private var memstoreState: String? = null
     private var cycleClock: KgslClock.Sampler? = null
-    @Volatile private var shown = false
+    private var loadWanted = false
+    private var clockWanted = false
 
     private class Feed(
         val file: File, val source: String, val read: () -> Long?, val format: String, val percent: Boolean = false,
@@ -86,10 +89,11 @@ class GpuStatsComponent(
 
     private fun refresh() {
         if (layerLoad != null || cycleClock != null || memstore != null) {
-            shown = hudShown()
-            memstore?.run(shown)
-            if (!shown) memstoreLoad?.pause()
-            layerLoad?.wanted(shown && memstoreLoad?.working != true)
+            clockWanted = BottomHudPresence.showing || DroidDeckHudHost.collectingDiagnostics || OverlayShown.check(root)
+            loadWanted = clockWanted || "showGPULoad" in DroidDeckHudHost.visibleRows
+            memstore?.run(loadWanted)
+            if (!loadWanted) memstoreLoad?.pause()
+            layerLoad?.wanted(loadWanted && memstoreLoad?.working != true)
         }
         val values = HashMap<() -> Long?, Long?>()
         for (feed in feeds) {
@@ -147,9 +151,6 @@ class GpuStatsComponent(
         sources = ""
     }
 
-    private fun hudShown(): Boolean = OverlayShown.check(root) || com.droiddeck.launcher.hud.DroidDeckHudHost.showing ||
-        com.droiddeck.launcher.hud.BottomHudPresence.showing
-
     // Android hides the load (kgsl sysfs blocked): the kgsl memstore gives the whole GPU's busy share. The in-game
     // Vulkan layer and the compositor time their own GPU work until the memstore timestamps are seen moving, and
     // for the whole session where they never move.
@@ -162,7 +163,7 @@ class GpuStatsComponent(
             MemstoreLoad(reader::counts).also { memstoreLoad = it }
         }
         val read = read@{
-            if (!shown) return@read null
+            if (!loadWanted) return@read null
             val whole = sampled?.percent()
             if (sampled?.working == true) whole else load.percent()
         }
@@ -178,7 +179,7 @@ class GpuStatsComponent(
         var last: Long? = null
         val read = {
             val now = SystemClock.elapsedRealtime()
-            if (now - at > PERIOD_MS / 2) { at = now; last = if (shown) sampler.mhz()?.toLong() else null }
+            if (now - at > PERIOD_MS / 2) { at = now; last = if (clockWanted) sampler.mhz()?.toLong() else null }
             last
         }
         return Feed(File(dir, "clock_mhz"), "GPU cycle counter (own GPU job)", read, "%5d\n")
@@ -388,6 +389,8 @@ class GpuStatsComponent(
             return listOf("DROIDDECK_GPU_LOAD=1", "DROIDDECK_GPU_LOAD_DIR=$GUEST_LOAD_DIR")
         }
         private const val QCOM_GPU = "/sys/kernel/gpu"
+        // kHz; some Mali devices expose only the GPU clock to the app.
+        private const val MALI_CLOCK = "/sys/class/misc/mali0/device/cur_freq"
         private val LOAD_SOURCES = listOf(
             "$KGSL/gpu_busy_percentage", "$KGSL/devfreq/gpu_load", "$KGSL/gpuload", "$QCOM_GPU/gpu_busy",
         )
@@ -398,6 +401,7 @@ class GpuStatsComponent(
         private fun clockSources(): List<String> {
             val sources = mutableListOf(
                 "$KGSL/clock_mhz", "$KGSL/gpu_clock", "$KGSL/gpuclk", "$KGSL/devfreq/cur_freq", "$QCOM_GPU/gpu_clock",
+                MALI_CLOCK,
             )
             DEVFREQ_NODES.forEach { sources.add("/sys/class/devfreq/$it/cur_freq") }
             File("/sys/class/devfreq").list()?.sorted()?.forEach { node ->

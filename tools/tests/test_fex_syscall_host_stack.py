@@ -37,7 +37,7 @@ class SyscallHostStackTest(unittest.TestCase):
 
     def test_patch_is_skipped_once_upstream_ships_it(self):
         self.assertEqual(PATCH.read_text().splitlines()[0], "Fixed-upstream: FEX-2612")
-        self.assertIn("Fixed-upstream: FEX-", (FEX / "build-in-arch.sh").read_text())
+        self.assertIn("Fixed-upstream: FEX-", (FEX / "patches" / "apply.sh").read_text())
 
 
 @unittest.skipUnless(platform.machine() == "x86_64", "the probe is x86-64 code")
