@@ -3060,6 +3060,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 },
                 onSystemFrcProbe = { on ->
                     SessionPrefs.setSystemFrcProbe(this, mode, on); systemFrcProbeOn = on
+                    if (SessionPrefs.prefMode(SessionState.mode) == SessionPrefs.prefMode(mode))
+                        com.droiddeck.launcher.session.UpscaleComponent.setNpuBlocked(this, on && SessionPrefs.systemFrcSupported)
                     if (com.droiddeck.launcher.wayland.CompositorHost.isStarted &&
                         SessionPrefs.prefMode(SessionState.mode) == SessionPrefs.prefMode(mode))
                         com.droiddeck.launcher.wayland.WaylandCompositor.nativeSetSystemFrcProbe(on)

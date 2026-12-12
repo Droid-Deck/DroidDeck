@@ -153,6 +153,18 @@ class UpscalerSettingsTest(unittest.TestCase):
                                              "DROIDDECK_UPSCALE_NPU": "1"}, None)
         self.assertEqual("fsr4_1_lite_npu", env["DROIDDECK_UPSCALE_BACKEND"])
 
+    def test_npu_engines_run_on_the_gpu_while_the_phone_interpolates(self):
+        run = os.path.join(self.root, "run")
+        os.makedirs(run)
+        env = {"DROIDDECK_UPSCALE_MODE": "fsr", "DROIDDECK_UPSCALE_ENGINE": "fsr4_1_full_npu", "DROIDDECK_UPSCALE_NPU": "1"}
+        with patch.dict(MODULE["upscale_settings"].__globals__, {"UPSCALE_RUN": run}):
+            result, _ = MODULE["upscale_settings"](env, None)
+            self.assertEqual("fsr4_1_full_npu", result["DROIDDECK_UPSCALE_BACKEND"])
+            Path(run, "npu-blocked").write_text("system frame interpolation\n")
+            result, notes = MODULE["upscale_settings"](env, None)
+        self.assertEqual("fsr4_1_full_gpu", result["DROIDDECK_UPSCALE_BACKEND"])
+        self.assertTrue(any("frame interpolation" in n for n in notes))
+
     def test_without_the_bridge_pack_the_game_starts_without_the_upscaler(self):
         os.unlink(os.path.join(self.root, "bridges/x86_64-windows/libxess.dll"))
         env = {"DROIDDECK_UPSCALE_MODE": "fsr"}

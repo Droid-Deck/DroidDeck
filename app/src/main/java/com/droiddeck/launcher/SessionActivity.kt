@@ -6925,6 +6925,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
      *  interpolation once frames reach the app's own surface. Sending them there only while the window lacks focus
      *  keeps play free of the black frame or hitch each switch off the game's layer can cost. */
     private fun updateSystemFrcProbe() {
+        com.droiddeck.launcher.session.UpscaleComponent.setNpuBlocked(
+            this, SessionPrefs.systemFrcSupported && SessionPrefs.systemFrcProbe(this, SessionState.mode))
         if (!com.droiddeck.launcher.wayland.CompositorHost.isStarted) return
         // The launcher can change the setting while this activity stays resumed beside it.
         systemFrcOn = SessionPrefs.systemFrcProbe(this, SessionState.mode)

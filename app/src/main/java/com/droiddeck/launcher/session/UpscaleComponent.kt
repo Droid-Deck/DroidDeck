@@ -35,6 +35,8 @@ object UpscaleComponent {
     private const val LOCAL_COPY = "droiddeck-upscale"
     internal const val LAYER_LIBRARY = "libVkLayer_droiddeck_upscale.so"
     private const val BRIDGES_STAMP = ".pack"
+    /** Read by droiddeck-game-env (UPSCALE_NPU_BLOCKED) at each launch. */
+    private const val NPU_BLOCKED = "npu-blocked"
 
     enum class Group { CORE, XESS, NPU }
 
@@ -520,7 +522,7 @@ object UpscaleComponent {
             val dir = runDir(context).apply { mkdirs() }
             val ctrl = File(dir, "ctrl")
             val staged = File.createTempFile("ctrl.", ".tmp", dir)
-            val effective = GameUpscaler.effectiveEngine(engine, npuArch() != null)
+            val effective = GameUpscaler.effectiveEngine(engine, npuArch() != null && !npuBlocked(context))
             try {
                 staged.writeText(GameUpscaler.controlText(effective, sharpness, npuSync, enabled))
                 if (!staged.renameTo(ctrl)) throw java.io.IOException("could not replace $ctrl")
@@ -528,6 +530,38 @@ object UpscaleComponent {
                 staged.delete()
             }
         }.onFailure { Log.w(TAG, "could not write the upscaler control file", it) }
+    }
+
+    fun npuBlocked(context: Context): Boolean = File(runDir(context), NPU_BLOCKED).isFile
+
+    /**
+     * Qualcomm's GPP interpolation runs on the same Hexagon DSP as the NPU engines; with LSFG's NPU path beside it the
+     * system restarted (Honor BRM-AN00). While [blocked], NPU engines run as their GPU engine, a running game included.
+     */
+    fun setNpuBlocked(context: Context, blocked: Boolean) = setNpuBlocked(runDir(context), blocked)
+
+    internal fun setNpuBlocked(run: File, blocked: Boolean) {
+        runCatching {
+            val flag = File(run.apply { mkdirs() }, NPU_BLOCKED)
+            if (blocked == flag.isFile) return
+            if (!blocked) {
+                flag.delete()
+                return
+            }
+            flag.writeText("system frame interpolation\n")
+            val ctrl = File(run, "ctrl")
+            val lines = ctrl.takeIf { it.isFile }?.readLines() ?: return
+            val live = lines.firstOrNull { it.startsWith("backend=") }?.substringAfter('=')?.let { GameUpscaler.Engine.byId(it) }
+            if (live == null || !live.npu) return
+            val gpu = GameUpscaler.effectiveEngine(live, npuAvailable = false)
+            val staged = File.createTempFile("ctrl.", ".tmp", ctrl.parentFile)
+            try {
+                staged.writeText(lines.joinToString("\n", postfix = "\n") { if (it.startsWith("backend=")) "backend=${gpu.id}" else it })
+                if (!staged.renameTo(ctrl)) throw java.io.IOException("could not replace $ctrl")
+            } finally {
+                staged.delete()
+            }
+        }.onFailure { Log.w(TAG, "could not update the upscaler's NPU block", it) }
     }
 
     /** The engine in the control file now: droiddeck-game-env's at launch, or the in-game menu's since. */

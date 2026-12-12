@@ -1176,6 +1176,8 @@ def directaudio_settings(env):
 # the game's choice in DROIDDECK_UPSCALE_MODE (fsr, dlss, native) and DROIDDECK_UPSCALE_ENGINE/_SHARPNESS/_NPU_SYNC.
 UPSCALE_ROOT = "/usr/local/lib/droiddeck-upscale"
 UPSCALE_RUN = "/run/droiddeck-hud/upscale"
+# Written by the app (UpscaleComponent.setNpuBlocked) while the phone's GPP interpolation holds the same DSP.
+UPSCALE_NPU_BLOCKED = "npu-blocked"
 UPSCALE_MODES = ("fsr", "dlss", "native")
 UPSCALE_ENGINES = ("fsr4_1_lite_gpu", "fsr4_1_full_gpu", "xess3_gpu", "fsr3_gpu", "sgsr2_gpu", "fsr4_1_full_npu",
                    "fsr4_1_lite_npu")
@@ -1493,7 +1495,10 @@ def upscale_settings(env, prefix, exe=None, app_id=None):
     if engine not in UPSCALE_ENGINES:
         engine = "fsr4_1_lite_gpu"
     if engine in UPSCALE_NPU_FALLBACK:
-        if not upscale_npu_now(env):
+        if os.path.isfile(os.path.join(UPSCALE_RUN, UPSCALE_NPU_BLOCKED)):
+            notes.append("the phone's frame interpolation uses the NPU: %s runs as %s" % (engine, UPSCALE_NPU_FALLBACK[engine]))
+            engine = UPSCALE_NPU_FALLBACK[engine]
+        elif not upscale_npu_now(env):
             notes.append("no usable NPU on this device: %s runs as %s" % (engine, UPSCALE_NPU_FALLBACK[engine]))
             engine = UPSCALE_NPU_FALLBACK[engine]
         elif env.get("DROIDDECK_UPSCALE_NPU") != "1":
