@@ -3914,6 +3914,7 @@
     <string name="stores_owned_in_library">Παιχνίδια σας στη Βιβλιοθήκη</string>
     <string name="library_filter_added">Προστέθηκαν</string>
     <string name="library_filter">Φίλτρο</string>
+    <string name="library_random">Τυχαίο παιχνίδι</string>
     <string name="library_filter_installed">Μόνο εγκατεστημένα</string>
     <string name="library_filter_all_owned">Όλα τα παιχνίδια που διαθέτετε</string>
     <string name="library_no_installed_matches">Κανένα εγκατεστημένο παιχνίδι δεν ταιριάζει με αυτά τα φίλτρα.</string>

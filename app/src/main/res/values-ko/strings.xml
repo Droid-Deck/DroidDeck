@@ -3885,6 +3885,7 @@
     <string name="stores_owned_in_library">라이브러리의 보유 게임</string>
     <string name="library_filter_added">추가됨</string>
     <string name="library_filter">필터</string>
+    <string name="library_random">무작위 게임</string>
     <string name="library_filter_installed">설치된 게임만</string>
     <string name="library_filter_all_owned">보유한 모든 게임</string>
     <string name="library_no_installed_matches">이 필터와 일치하는 설치된 게임이 없습니다.</string>

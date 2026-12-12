@@ -3992,6 +3992,7 @@
     <string name="stores_owned_in_library">Posiadane gry w bibliotece</string>
     <string name="library_filter_added">Dodane</string>
     <string name="library_filter">Filtr</string>
+    <string name="library_random">Losowa gra</string>
     <string name="library_filter_installed">Tylko zainstalowane</string>
     <string name="library_filter_all_owned">Wszystkie posiadane gry</string>
     <string name="library_no_installed_matches">Żadna zainstalowana gra nie pasuje do tych filtrów.</string>

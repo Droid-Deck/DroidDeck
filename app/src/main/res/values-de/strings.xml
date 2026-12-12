@@ -3914,6 +3914,7 @@
     <string name="stores_owned_in_library">Eigene Spiele in der Bibliothek</string>
     <string name="library_filter_added">Hinzugefügt</string>
     <string name="library_filter">Filter</string>
+    <string name="library_random">Zufälliges Spiel</string>
     <string name="library_filter_installed">Nur installierte</string>
     <string name="library_filter_all_owned">Alle eigenen Spiele</string>
     <string name="library_no_installed_matches">Keine installierten Spiele entsprechen diesen Filtern.</string>

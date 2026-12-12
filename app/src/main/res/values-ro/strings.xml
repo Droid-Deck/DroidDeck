@@ -3953,6 +3953,7 @@
     <string name="stores_owned_in_library">Jocuri deținute în Bibliotecă</string>
     <string name="library_filter_added">Adăugate</string>
     <string name="library_filter">Filtru</string>
+    <string name="library_random">Joc aleatoriu</string>
     <string name="library_filter_installed">Doar instalate</string>
     <string name="library_filter_all_owned">Toate jocurile deținute</string>
     <string name="library_no_installed_matches">Niciun joc instalat nu corespunde acestor filtre.</string>

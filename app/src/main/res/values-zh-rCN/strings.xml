@@ -3887,6 +3887,7 @@
     <string name="stores_owned_in_library">游戏库中已拥有的游戏</string>
     <string name="library_filter_added">已添加</string>
     <string name="library_filter">筛选</string>
+    <string name="library_random">随机选择游戏</string>
     <string name="library_filter_installed">仅已安装</string>
     <string name="library_filter_all_owned">所有已拥有的游戏</string>
     <string name="library_no_installed_matches">没有符合这些筛选条件的已安装游戏。</string>

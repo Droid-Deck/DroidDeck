@@ -3885,6 +3885,7 @@
     <string name="stores_owned_in_library">Game yang dimiliki di Pustaka</string>
     <string name="library_filter_added">Ditambahkan</string>
     <string name="library_filter">Filter</string>
+    <string name="library_random">Game acak</string>
     <string name="library_filter_installed">Hanya yang terinstal</string>
     <string name="library_filter_all_owned">Semua gim yang dimiliki</string>
     <string name="library_no_installed_matches">Tidak ada gim terinstal yang cocok dengan filter ini.</string>

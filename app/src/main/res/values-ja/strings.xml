@@ -3885,6 +3885,7 @@
     <string name="stores_owned_in_library">ライブラリの所有ゲーム</string>
     <string name="library_filter_added">追加したゲーム</string>
     <string name="library_filter">フィルター</string>
+    <string name="library_random">ランダムにゲームを選ぶ</string>
     <string name="library_filter_installed">インストール済みのみ</string>
     <string name="library_filter_all_owned">所有するすべてのゲーム</string>
     <string name="library_no_installed_matches">フィルターに一致するインストール済みのゲームはありません。</string>

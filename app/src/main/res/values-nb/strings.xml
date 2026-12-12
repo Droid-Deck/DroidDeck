@@ -3914,6 +3914,7 @@
     <string name="stores_owned_in_library">Eide spill i Bibliotek</string>
     <string name="library_filter_added">Lagt til</string>
     <string name="library_filter">Filter</string>
+    <string name="library_random">Tilfeldig spill</string>
     <string name="library_filter_installed">Bare installerte</string>
     <string name="library_filter_all_owned">Alle eide spill</string>
     <string name="library_no_installed_matches">Ingen installerte spill samsvarer med disse filtrene.</string>

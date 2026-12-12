@@ -3967,6 +3967,7 @@
     <string name="stores_owned_in_library">Jogos adquiridos na Biblioteca</string>
     <string name="library_filter_added">Adicionados</string>
     <string name="library_filter">Filtro</string>
+    <string name="library_random">Jogo aleatório</string>
     <string name="library_filter_installed">Apenas instalados</string>
     <string name="library_filter_all_owned">Todos os jogos que possui</string>
     <string name="library_no_installed_matches">Nenhum jogo instalado corresponde a estes filtros.</string>

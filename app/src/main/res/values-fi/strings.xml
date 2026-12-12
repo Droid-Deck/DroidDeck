@@ -3914,6 +3914,7 @@
     <string name="stores_owned_in_library">Omistetut pelit kirjastossa</string>
     <string name="library_filter_added">Lisätyt</string>
     <string name="library_filter">Suodatin</string>
+    <string name="library_random">Satunnainen peli</string>
     <string name="library_filter_installed">Vain asennetut</string>
     <string name="library_filter_all_owned">Kaikki omistetut pelit</string>
     <string name="library_no_installed_matches">Mikään asennettu peli ei vastaa näitä suodattimia.</string>
