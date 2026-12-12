@@ -156,7 +156,12 @@ class InputSurfaceView(
     }
 
     private fun styleElement(view: View) {
-        view.alpha = surfaceStyle.opacity / 100f * ((view.tag as? InputSurfaceElement)?.opacity ?: 1f)
+        val element = view.tag as InputSurfaceElement
+        val kit = artwork
+        view.contentDescription = if (view is HoldButton && kit != null && element.image.isEmpty() && element.showLabel && kit.native(element)) {
+            kit.name(element.control)
+        } else element.name
+        view.alpha = surfaceStyle.opacity / 100f * element.opacity
         (view as? Surface)?.tint = surfaceStyle.tint
         view.invalidate()
     }
@@ -245,7 +250,7 @@ class InputSurfaceView(
                     stock = element.id == "legacy:${element.control.id}", source = source)
                 InputElementKind.DPAD -> DirectionPad(context, element, source)
                 else -> HoldButton(context, element, source)
-            }.apply { tag = element; contentDescription = element.name; styleElement(this); source?.onStateChanged = { postInvalidate() } })
+            }.apply { tag = element; styleElement(this); source?.onStateChanged = { postInvalidate() } })
         }
         content.addView(canvas, FrameLayout.LayoutParams(-1, -1))
         customCanvas = canvas
