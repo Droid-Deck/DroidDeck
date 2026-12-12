@@ -347,7 +347,7 @@ object InputLibraries {
             .put("control", e.control.id).put("name", e.name).put("x", e.x.toDouble()).put("y", e.y.toDouble())
             .put("width", e.width.toDouble()).put("height", e.height.toDouble()).put("floating", e.floating).put("hideWhenIdle", e.hideWhenIdle).put("mouseGestures", e.mouseGestures).put("toggle", e.toggle).put("icon", e.icon).put("image", e.image)
             .put("elementOpacity", e.opacity.toDouble()).put("buttonShape", e.buttonShape.name).put("showLabel", e.showLabel).put("alwaysShown", e.alwaysShown)
-            .put("adaptiveCapture", e.adaptiveCapture))
+            .put("adaptiveCapture", e.adaptiveCapture).put("turbo", e.turbo))
     }
 
     private fun decodeElements(array: JSONArray) = array.objects(64).map { e ->
@@ -356,7 +356,7 @@ object InputLibraries {
             e.getString("id"), InputElementKind.valueOf(e.getString("kind")), e.getString("name"),
             e.optBoolean("floating", true), e.optBoolean("hideWhenIdle", false), e.optBoolean("mouseGestures", false), e.optBoolean("toggle", false), e.optInt("icon", 0), e.optString("image", ""),
             e.optDouble("elementOpacity", 1.0).toFloat(), InputButtonShape.valueOf(e.optString("buttonShape", InputButtonShape.ROUNDED.name)), e.optBoolean("showLabel", true), e.optBoolean("alwaysShown", false),
-            if (e.isNull("adaptiveCapture")) null else e.optBoolean("adaptiveCapture", false))
+            if (e.isNull("adaptiveCapture")) null else e.optBoolean("adaptiveCapture", false), e.optBoolean("turbo", false))
     }
 
     internal fun encode(library: InputLibrary): String {

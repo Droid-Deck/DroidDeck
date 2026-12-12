@@ -113,6 +113,8 @@
     <string name="input_back_taps_hint">Första åtgärden: ett tryck. Andra åtgärden: dubbeltryck.</string>
     <string name="input_toggle_button">Växlingsknapp</string>
     <string name="input_toggle_button_hint">Tryck för att hålla, tryck igen för att släppa. Att öppna en meny eller byta profil släpper knappen.</string>
+    <string name="input_turbo_button">Turbo</string>
+    <string name="input_turbo_button_hint">Trycker på knappen ungefär tio gånger i sekunden medan du håller den.</string>
     <string name="input_button_shape">Form</string>
     <string name="input_shape_rounded">Rundad</string>
     <string name="input_shape_pill">Kapsel</string>

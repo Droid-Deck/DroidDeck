@@ -113,6 +113,8 @@
     <string name="input_back_taps_hint">Première action : appui simple. Deuxième action : appui double.</string>
     <string name="input_toggle_button">Bouton à bascule</string>
     <string name="input_toggle_button_hint">Touchez pour maintenir, touchez encore pour relâcher. Ouvrir un menu ou changer de profil relâche le bouton.</string>
+    <string name="input_turbo_button">Turbo</string>
+    <string name="input_turbo_button_hint">Appuie sur le bouton environ dix fois par seconde tant que vous le maintenez.</string>
     <string name="input_button_shape">Forme</string>
     <string name="input_shape_rounded">Arrondie</string>
     <string name="input_shape_pill">Pilule</string>

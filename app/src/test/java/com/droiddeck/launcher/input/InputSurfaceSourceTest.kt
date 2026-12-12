@@ -74,6 +74,36 @@ class InputSurfaceSourceTest {
         assertEquals("key:57:false", events.last())
     }
 
+    @Test fun aTurboButtonRepeatsWhileHeldAndLetsGoOnRelease() {
+        bind("first" to InputAction.Keys(listOf(29)))
+        val a = source(button("first").copy(turbo = true))
+        val looper = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        a.update(1f)
+        repeat(4) { looper.idleFor(java.time.Duration.ofMillis(TURBO_HALF_PERIOD_MS)) }
+        a.update(1f)
+        assertEquals(listOf("key:29:true", "key:29:false", "key:29:true", "key:29:false", "key:29:true"), events)
+        a.update(0f)
+        looper.idleFor(java.time.Duration.ofMillis(TURBO_HALF_PERIOD_MS * 4))
+        assertEquals("key:29:false", events.last())
+        assertEquals(6, events.size)
+    }
+
+    @Test fun aTurboToggleKeepsFiringUntilTappedAgainAndAProfileChangeStopsIt() {
+        bind("first" to InputAction.Native(InputControl.B))
+        val a = source(button("first").copy(toggle = true, turbo = true))
+        val looper = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        a.update(1f); a.update(0f)
+        assertTrue(state().isDown(PadState.B))
+        looper.idleFor(java.time.Duration.ofMillis(TURBO_HALF_PERIOD_MS))
+        assertFalse(state().isDown(PadState.B))
+        looper.idleFor(java.time.Duration.ofMillis(TURBO_HALF_PERIOD_MS))
+        assertTrue(state().isDown(PadState.B))
+        bind("first" to InputAction.Native(InputControl.X))
+        looper.idleFor(java.time.Duration.ofMillis(TURBO_HALF_PERIOD_MS * 4))
+        assertFalse(state().isDown(PadState.B))
+        assertFalse(state().isDown(PadState.X))
+    }
+
     @Test fun nativeToggleReleasesWithoutRepressingAcrossProfileChange() {
         bind("first" to InputAction.Native(InputControl.B))
         val a = source(button("first").copy(toggle = true))

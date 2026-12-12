@@ -113,6 +113,8 @@
     <string name="input_back_taps_hint">Πρώτη ενέργεια: ένα πάτημα. Δεύτερη ενέργεια: διπλό πάτημα.</string>
     <string name="input_toggle_button">Κουμπί εναλλαγής</string>
     <string name="input_toggle_button_hint">Πατήστε για κράτημα, πατήστε ξανά για απελευθέρωση. Το άνοιγμα μενού ή η αλλαγή προφίλ απελευθερώνει το κουμπί.</string>
+    <string name="input_turbo_button">Turbo</string>
+    <string name="input_turbo_button_hint">Πατά το κουμπί περίπου δέκα φορές το δευτερόλεπτο όσο το κρατάτε.</string>
     <string name="input_button_shape">Σχήμα</string>
     <string name="input_shape_rounded">Στρογγυλεμένο</string>
     <string name="input_shape_pill">Κάψουλα</string>

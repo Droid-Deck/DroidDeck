@@ -113,6 +113,8 @@
     <string name="input_back_taps_hint">第一个动作：单击。第二个动作：双击。</string>
     <string name="input_toggle_button">开关按键</string>
     <string name="input_toggle_button_hint">点一下按住，再点一下松开。打开菜单或切换配置会松开按键。</string>
+    <string name="input_turbo_button">连发</string>
+    <string name="input_turbo_button_hint">按住时每秒约按下该按钮十次。</string>
     <string name="input_button_shape">形状</string>
     <string name="input_shape_rounded">圆角</string>
     <string name="input_shape_pill">胶囊</string>

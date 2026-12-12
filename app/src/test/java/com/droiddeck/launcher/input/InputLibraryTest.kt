@@ -379,6 +379,18 @@ class InputLibraryTest {
         assertEquals(preset.action(pad), roundTrip.preset(preset.id).action(pad))
         assertTrue(roundTrip.withLayout(layout.copy(elements = emptyList())).preset(preset.id).clicks.isEmpty())
     }
+    @Test fun aTurboButtonRoundTripsAndOnlyButtonsMayBeTurbo() {
+        val library = InputLibraries.read(context)
+        val layout = library.layouts.first { l -> l.elements.any { it.kind == InputElementKind.BUTTON } && l.elements.any { it.kind == InputElementKind.STICK } }
+        val button = layout.elements.first { it.kind == InputElementKind.BUTTON }
+        val turbo = library.withLayout(layout.copy(elements = layout.elements.map { if (it.id == button.id) it.copy(turbo = true) else it })).validate()
+        val roundTrip = InputLibraries.decode(InputLibraries.encode(turbo))!!
+        assertTrue(roundTrip.layouts.first { it.id == layout.id }.elements.first { it.id == button.id }.turbo)
+        val stick = layout.elements.first { it.kind != InputElementKind.BUTTON && it.kind != InputElementKind.TRIGGER }
+        assertThrows(IllegalArgumentException::class.java) {
+            library.withLayout(layout.copy(elements = layout.elements.map { if (it.id == stick.id) it.copy(turbo = true) else it })).validate()
+        }
+    }
     @Test fun versionTwoFixedGamepadMigratesOnceWithoutChangingOtherProfiles() {
         val original = InputLibraries.read(context)
         val fixed = original.copy(layouts = original.layouts.map { if (it.id == InputLibraries.OVERLAY) it.copy(elements = emptyList(), template = InputLayoutTemplate.OVERLAY) else it },

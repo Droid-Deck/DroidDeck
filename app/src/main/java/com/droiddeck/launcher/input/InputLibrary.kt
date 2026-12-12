@@ -369,7 +369,7 @@ data class InputLibrary(
                 require(e.icon == 0 || InputButtonIcons.has(e.icon))
                 require(e.image.isEmpty() || e.image.matches(Regex("[A-Za-z0-9_.-]{1,128}")) && e.image != "." && e.image != "..")
                 require(e.opacity.isFinite() && e.opacity in 0.01f..1f)
-                require(!e.toggle || e.kind == InputElementKind.BUTTON || e.kind == InputElementKind.TRIGGER)
+                require(!e.toggle && !e.turbo || e.kind == InputElementKind.BUTTON || e.kind == InputElementKind.TRIGGER)
                 require(listOf(e.x, e.y, e.width, e.height).all { it.isFinite() })
                 require(e == e.bounded())
                 require(if (e.id.startsWith("legacy:")) e.id == "legacy:${e.control.id}" && e.kind == InputElementKind.from(e.control)

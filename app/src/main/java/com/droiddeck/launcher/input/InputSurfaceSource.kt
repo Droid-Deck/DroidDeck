@@ -1,5 +1,11 @@
 package com.droiddeck.launcher.input
 
+import android.os.Handler
+import android.os.Looper
+
+// Ten presses a second: fast enough for auto-fire, slow enough for games that read input once a frame at 30 fps.
+internal const val TURBO_HALF_PERIOD_MS = 50L
+
 class InputSurfaceSource(private val pad: PadBridge, private val role: InputRole, val element: InputSurfaceElement) {
     private val router = pad.inputRouter
     private val route = router?.channel(role, element.control, element = element)
@@ -40,21 +46,57 @@ class InputSurfaceSource(private val pad: PadBridge, private val role: InputRole
     var latched = false
         private set
     var onStateChanged: () -> Unit = {}
-    private fun resetLatch() { latched = false; latchBlocked = fingerDown; onStateChanged() }
-    private val snapshot: () -> Unit = { releaseNative(); resetLatch(); if (element.toggle) route?.release() }
+    private fun resetLatch() { latched = false; latchBlocked = fingerDown; stopTurbo(); onStateChanged() }
+    private val snapshot: () -> Unit = { releaseNative(); resetLatch(); if (element.toggle || element.turbo) route?.release() }
 
     init { router?.beforeProfileChange(snapshot) }
+
+    private val pulses get() = route?.action !is InputAction.Command && route?.action !is InputAction.Disabled
+    private var turboHeld = false
+    private var turboOn = false
+    private var turboY = 0f
+    private var turboTouching = false
+    private val turboHandler by lazy { Handler(Looper.getMainLooper()) }
+    private val turboTick = object : Runnable {
+        override fun run() {
+            if (closed || !turboHeld) return
+            turboOn = !turboOn
+            emit(if (turboOn) 1f else 0f, turboY, turboTouching)
+            turboHandler.postDelayed(this, TURBO_HALF_PERIOD_MS)
+        }
+    }
+
+    private fun stopTurbo() {
+        if (turboHeld) turboHandler.removeCallbacks(turboTick)
+        turboHeld = false; turboOn = false
+    }
 
     fun update(value: Float, y: Float = 0f, touching: Boolean = false) {
         if (closed) return
         val timing = InputTiming.begin()
-        val x = if (element.toggle && route?.action !is InputAction.Command && route?.action !is InputAction.Disabled) {
+        var x = if (element.toggle && pulses) {
             val down = value > .5f
             if (!down) latchBlocked = false
             if (down && !fingerDown && !latchBlocked) latched = !latched
             fingerDown = down
             if (latched) 1f else 0f
         } else value
+        if (element.turbo && pulses) {
+            turboY = y; turboTouching = touching
+            if (x > .5f) {
+                if (!turboHeld) {
+                    turboHeld = true; turboOn = true
+                    turboHandler.postDelayed(turboTick, TURBO_HALF_PERIOD_MS)
+                }
+                x = if (turboOn) 1f else 0f
+            } else stopTurbo()
+        }
+        emit(x, y, touching)
+        if (element.toggle) onStateChanged()
+        InputTiming.end(timing)
+    }
+
+    private fun emit(x: Float, y: Float, touching: Boolean) {
         val target = if (router == null) element.control else route?.update(x, y, touching)
         val toPad = target?.isPad == true
         val toDeck = target != null && !target.isPad
@@ -68,8 +110,6 @@ class InputSurfaceSource(private val pad: PadBridge, private val role: InputRole
         }
         if (toDeck || nativeDeck) deck.native(if (toDeck) target else null, x, y, touching)
         nativePad = toPad; nativeDeck = toDeck
-        if (element.toggle) onStateChanged()
-        InputTiming.end(timing)
     }
 
     fun cancel() {
