@@ -1689,6 +1689,29 @@ static bool fake_pad_withdrawn(const FakeController &fake) {
   return is_withdrawn_pad_path(path);
 }
 
+// Only Steam consumes the Switch Pro SDL mapping. Direct game readers keep analog triggers.
+static bool steam_switch_pro(const FakeController &fake) {
+  return !fake.uinput && fake.slot == 0 && is_steam_client() &&
+         fake_deck_enabled() && live_pad_type() == PAD_TYPE_SWITCH_PRO;
+}
+
+static uint16_t switch_pro_key(uint16_t code) {
+  // SDL maps the west and north face positions to b3 and b2.
+  return code == BTN_X ? BTN_Y : code == BTN_Y ? BTN_X : code;
+}
+
+static void present_pad_event(bool pro, const FakeController &fake, input_event &ev) {
+  if (pro && ev.type == EV_KEY) {
+    ev.code = switch_pro_key(ev.code);
+  } else if (pro && ev.type == EV_ABS && (ev.code == ABS_BRAKE || ev.code == ABS_GAS)) {
+    ev.type = EV_KEY;
+    ev.code = ev.code == ABS_BRAKE ? BTN_TL2 : BTN_TR2;
+    ev.value = ev.value >= 128;
+  } else if (ev.type == EV_ABS) {
+    ev.code = presented_abs_code(fake, ev.code);
+  }
+}
+
 static inline void put16(uint8_t *at, int value) {
   at[0] = static_cast<uint8_t>(value & 0xff);
   at[1] = static_cast<uint8_t>((value >> 8) & 0xff);
@@ -3866,9 +3889,15 @@ EXPORT int ioctl(int fd, ioctl_request_t op, ...) {
     SnapshotState snap;
     if (!wait_snapshot(controller->second, guard, snap)) return -1;
     unsigned char bitmask[(KEY_MAX + 8) / 8] = {};
+    const bool pro = steam_switch_pro(*controller->second);
     for (size_t i = 0; i < kSnapshotButtonCount; ++i) {
+      uint16_t code = kSnapshotButtons[i];
       if (snap.buttons & (1u << i))
-        bitmask[kSnapshotButtons[i] / 8] |= 1u << (kSnapshotButtons[i] % 8);
+        set_bit(bitmask, sizeof(bitmask), pro ? switch_pro_key(code) : code);
+    }
+    if (pro) {
+      if (snap.axes[5] >= 128) set_bit(bitmask, sizeof(bitmask), BTN_TL2);
+      if (snap.axes[4] >= 128) set_bit(bitmask, sizeof(bitmask), BTN_TR2);
     }
     return copy_ioctl_bits(op, argp, bitmask);
   } else if (type == 0x45 && number == 0x20) {
@@ -3883,11 +3912,11 @@ EXPORT int ioctl(int fd, ioctl_request_t op, ...) {
     Logger::log("Hooking ioctl EVIOCGBIT(EV_KEY, len) for event %s\n", event);
     if (made) return copy_ioctl_bits(op, argp, made->keybits);
     unsigned char bitmask[(KEY_MAX + 8) / 8] = {};
-    const int xbox_buttons[] = {BTN_A,    BTN_B,      BTN_X,      BTN_Y,
-                                BTN_TL,   BTN_TR,     BTN_SELECT, BTN_START,
-                                BTN_MODE, BTN_THUMBL, BTN_THUMBR};
-    for (int button : xbox_buttons)
-      bitmask[button / 8] |= (1 << (button % 8));
+    for (auto code : kSnapshotButtons) set_bit(bitmask, sizeof(bitmask), code);
+    if (steam_switch_pro(*controller->second)) {
+      // Reserve b4 for Capture, b7/b8 for digital ZL/ZR before Minus and Plus.
+      for (int code : {BTN_Z, BTN_TL2, BTN_TR2}) set_bit(bitmask, sizeof(bitmask), code);
+    }
     return copy_ioctl_bits(op, argp, bitmask);
   } else if (type == 0x45 && number == 0x22) {
     Logger::log("Hooking ioctl EVIOCGBIT(EV_REL, len) for event %s\n", event);
@@ -3901,9 +3930,9 @@ EXPORT int ioctl(int fd, ioctl_request_t op, ...) {
     bitmask[ABS_Y / 8] |= (1 << (ABS_Y % 8));
     bitmask[ABS_RX / 8] |= (1 << (ABS_RX % 8));
     bitmask[ABS_RY / 8] |= (1 << (ABS_RY % 8));
-    for (uint16_t trigger : {ABS_GAS, ABS_BRAKE}) {
-      uint16_t code = presented_abs_code(*controller->second, trigger);
-      bitmask[code / 8] |= (1 << (code % 8));
+    if (!steam_switch_pro(*controller->second)) {
+      for (uint16_t trigger : {ABS_GAS, ABS_BRAKE})
+        set_bit(bitmask, sizeof(bitmask), presented_abs_code(*controller->second, trigger));
     }
     bitmask[ABS_HAT0X / 8] |= (1 << (ABS_HAT0X % 8));
     bitmask[ABS_HAT0Y / 8] |= (1 << (ABS_HAT0Y % 8));
@@ -4090,6 +4119,7 @@ static ssize_t read_input(int fd, void *buf, size_t count) {
           const uint8_t *ring_events = reinterpret_cast<const uint8_t *>(fake.ring) +
                                        FAKE_INPUT_RING_HEADER_SIZE;
           std::vector<struct input_event> input_events(events);
+          const bool pro = steam_switch_pro(fake);
           for (size_t i = 0; i < events; ++i) {
             size_t index = (fake.read_seq + i) % FAKE_INPUT_RING_CAPACITY;
             RingEvent stored;
@@ -4100,7 +4130,7 @@ static ssize_t read_input(int fd, void *buf, size_t count) {
             ev.type = stored.type;
             ev.code = stored.code;
             ev.value = stored.value;
-            if (ev.type == EV_ABS) ev.code = presented_abs_code(fake, ev.code);
+            present_pad_event(pro, fake, ev);
           }
           __atomic_thread_fence(__ATOMIC_ACQUIRE);
           if (snap.sequence != __atomic_load_n(&fake.ring->snapshot_seq, __ATOMIC_RELAXED))
@@ -4113,6 +4143,7 @@ static ssize_t read_input(int fd, void *buf, size_t count) {
 
       size_t events = std::min(requested, fake.keyframe_remaining);
       struct input_event input_events[kNeutralEventCount] = {};
+      const bool pro = steam_switch_pro(fake);
       struct timeval now = {};
       gettimeofday(&now, nullptr);
       for (size_t i = 0; i < events; ++i) {
@@ -4122,7 +4153,7 @@ static ssize_t read_input(int fd, void *buf, size_t count) {
         ev.type = kNeutralEvents[index].type;
         ev.code = kNeutralEvents[index].code;
         ev.value = keyframe_value(fake, ev.type, ev.code);
-        if (ev.type == EV_ABS) ev.code = presented_abs_code(fake, ev.code);
+        present_pad_event(pro, fake, ev);
       }
       ssize_t copied = copy_input_events(buf, input_events, events);
       if (copied > 0) fake.keyframe_remaining -= copied / sizeof(struct input_event);

@@ -498,6 +498,40 @@ class FakeinputRingTest(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertIn("057e:2009 Nintendo Switch Pro Controller", run.stdout)
 
+    def test_steam_switch_pro_button_order_and_snapshot(self):
+        program = r"""
+#include <fcntl.h>
+#include <linux/input.h>
+#include <stdio.h>
+#include <unistd.h>
+#define HAS(bits, n) ((bits)[(n)/8] & (1 << ((n)%8)))
+int main(void) {
+    int fd = open("/dev/input/event0", O_RDONLY | O_NONBLOCK);
+    unsigned char keys[KEY_MAX/8+1] = {0}, axes[ABS_MAX/8+1] = {0}, down[sizeof(keys)] = {0};
+    if (fd < 0 || ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keys)), keys) < 0 ||
+        ioctl(fd, EVIOCGBIT(EV_ABS, sizeof(axes)), axes) < 0 ||
+        ioctl(fd, EVIOCGKEY(sizeof(down)), down) < 0) return 1;
+    int index = 0;
+    for (int i = BTN_GAMEPAD; i <= KEY_MAX; ++i)
+        if (HAS(keys, i)) printf("%d:%d%s ", index++, i, HAS(down, i) ? "*" : "");
+    printf("analog=%d\n", !!(HAS(axes, ABS_Z) || HAS(axes, ABS_BRAKE)));
+    return 0;
+}
+"""
+        library, binary = self.build("-m64", program, "buttons")
+        ring, env = self.pad_ring(6)
+        data = bytearray(ring.read_bytes())
+        struct.pack_into("<I6h", data, 40, (1 << 2) | (1 << 6) | (1 << 7), 0, 0, 0, 0, 127, 128)
+        ring.write_bytes(data)
+        for name, expected in (
+            ("steam", "0:304 1:305 2:307 3:308* 4:309 5:310 6:311 7:312* 8:313 9:314* 10:315* 11:316 12:317 13:318 analog=0"),
+            ("game", "0:304 1:305 2:307* 3:308 4:310 5:311 6:314* 7:315* 8:316 9:317 10:318 analog=1"),
+        ):
+            run = subprocess.run([self.as_process(binary, name)], capture_output=True, text=True,
+                                 env=dict(env, LD_PRELOAD=str(library)), timeout=10)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(run.stdout.strip(), expected)
+
     def pad_ring(self, pad_type, triton_connected=False):
         hooks, ring = self.ring(virtual=False)
         data = bytearray(ring.read_bytes()) + bytearray(DECK_IMU + TRITON_BLOCK)
