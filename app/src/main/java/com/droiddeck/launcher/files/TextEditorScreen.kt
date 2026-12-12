@@ -50,6 +50,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.onSizeChanged
@@ -92,6 +93,8 @@ internal const val EDITOR_LINE_HEIGHT_SP = 18
 internal const val EDITOR_TAB_WIDTH = 4
 internal const val EDITOR_MAX_OPEN_BYTES = 4L * 1024 * 1024
 internal const val EDITOR_MAX_EDIT_BYTES = 512L * 1024
+// Compose's Constraints reject a single dimension of 262144px; leave margin for dp/px rounding.
+private const val EDITOR_MAX_DOC_HEIGHT_PX = 260_000f
 internal val EDITOR_HIGHLIGHT = Color(0xFFFFEB3B)
 
 internal enum class EditorCharset(val label: String, private val charsetName: String) {
@@ -260,6 +263,7 @@ internal fun TextEditorScreen(
     var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
     var layoutEditVersion by remember { mutableIntStateOf(-1) }
     var editVersion by remember { mutableIntStateOf(0) }
+    var lastDocRows by remember { mutableIntStateOf(0) }
 
     val lineHeightDp = with(density) { EDITOR_LINE_HEIGHT_SP.sp.toDp() }
     val lineHeightPx = with(density) { lineHeightDp.toPx() }
@@ -276,7 +280,8 @@ internal fun TextEditorScreen(
     )
     val textMeasurer = rememberTextMeasurer()
     val layout = textLayout?.takeIf { layoutEditVersion == editVersion }
-    val docRows = layout?.lineCount ?: totalLines
+    val docRows = layout?.lineCount ?: lastDocRows.takeIf { it > 0 } ?: totalLines
+    val docHeightPx = (docRows * lineHeightPx).coerceAtMost(EDITOR_MAX_DOC_HEIGHT_PX)
     val gutterStyle = bodyStyle.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     val digits = totalLines.toString().length
     val digitWidthPx = remember(gutterStyle) { textMeasurer.measure(text = "0", style = gutterStyle) }.size.width
@@ -286,6 +291,7 @@ internal fun TextEditorScreen(
         loadState = EditorLoadState.LOADING
         textLayout = null
         layoutEditVersion = -1
+        lastDocRows = 0
         saveTarget = withContext(Dispatchers.IO) { resolveEditorSaveTarget(file) }
         val size = withContext(Dispatchers.IO) { saveTarget.length() }
         if (size > EDITOR_MAX_OPEN_BYTES) {
@@ -349,9 +355,13 @@ internal fun TextEditorScreen(
     fun replaceCurrent() {
         if (readOnly) return
         val m = matches.getOrNull(matchIndex) ?: return
-        text = text.replaceRange(m.first, m.last + 1, replacement)
-        dirty = true
-        editVersion++
+        val next = text.replaceRange(m.first, m.last + 1, replacement)
+        val changed = next != text
+        text = next
+        if (changed) {
+            dirty = true
+            editVersion++
+        }
         matchIndex = 0
         selection = TextRange(m.first + replacement.length)
         composing = TextRange.Zero
@@ -360,9 +370,13 @@ internal fun TextEditorScreen(
     fun replaceAll() {
         if (readOnly || matches.isEmpty()) return
         val all = findEditorMatches(text, query, matchCase, limit = Int.MAX_VALUE)
-        text = replaceEditorMatches(text, all, replacement)
-        dirty = true
-        editVersion++
+        val next = replaceEditorMatches(text, all, replacement)
+        val changed = next != text
+        text = next
+        if (changed) {
+            dirty = true
+            editVersion++
+        }
         matchIndex = 0
         selection = TextRange.Zero
         composing = TextRange.Zero
@@ -641,7 +655,7 @@ internal fun TextEditorScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(lineHeightDp * docRows.toFloat()),
+                                    .height(with(density) { docHeightPx.toDp() }),
                             ) {
                                 BasicTextField(
                                     value = TextFieldValue(text = text, selection = selection, composition = composing),
@@ -665,6 +679,7 @@ internal fun TextEditorScreen(
                                     onTextLayout = { result ->
                                         textLayout = result
                                         layoutEditVersion = editVersion
+                                        lastDocRows = result.lineCount
                                     },
                                     modifier = Modifier.fillMaxWidth(),
                                 )
@@ -735,6 +750,7 @@ private fun EditorGutter(
     Box(
         modifier = modifier
             .fillMaxHeight()
+            .clipToBounds()
             .background(MaterialTheme.colorScheme.surfaceContainer),
     ) {
         Box(
