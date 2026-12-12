@@ -96,9 +96,14 @@ object FrameGen {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("gpu_priority", false)
 
     /** Written with commit(), not apply(): "Restart now" exits the process right after the switch, and a background
-     *  write could be lost with it. */
-    fun setGpuPriority(context: Context, enabled: Boolean) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("gpu_priority", enabled).commit()
+     *  write could be lost with it. False when the value could not be saved (storage full, say): commit() has already
+     *  changed the value in memory, so the old one is put back there and no restart is offered for an unsaved switch. */
+    fun setGpuPriority(context: Context, enabled: Boolean): Boolean {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (prefs.edit().putBoolean("gpu_priority", enabled).commit()) return true
+        Log.w(TAG, "GPU priority switch not saved")
+        prefs.edit().putBoolean("gpu_priority", !enabled).commit()
+        return false
     }
 
     /** True when the switch differs from what the compositor's live device was created with, so only a restart

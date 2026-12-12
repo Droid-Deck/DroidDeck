@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.ui
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -284,8 +285,8 @@ internal fun FrameGenMenu(
         val priorityEnabled = selectedEngine != null || gpuPriority
         val toggleGpuPriority = {
             val enabled = !gpuPriority
-            FrameGen.setGpuPriority(context, enabled)
-            gpuPriority = enabled
+            if (FrameGen.setGpuPriority(context, enabled)) gpuPriority = enabled
+            else Toast.makeText(context, R.string.frame_gen_gpu_priority_not_saved, Toast.LENGTH_LONG).show()
             priorityNeedsRestart = FrameGen.gpuPriorityNeedsRestart(context)
         }
         OutlinedButton(
