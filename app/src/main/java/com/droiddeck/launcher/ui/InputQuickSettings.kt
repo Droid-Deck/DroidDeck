@@ -19,7 +19,7 @@ internal fun InputQuickSettings(host: MenuHost, desktop: Boolean, onChanged: (In
     val fallback = profileLabel(context, library.profile(library.defaultId(desktop)))
     val selection = library.selection(desktop)
     val mixedId = quickMixedChoiceId(library)
-    val isMixed = selection.parts.isNotEmpty()
+    val isMixed = library.mixed(desktop)
     val active = profileLabel(context, library.profile(library.activeId(desktop)))
     val choices = listOf(InputProfiles.AUTO to stringResource(R.string.flow_default_profile, fallback)) +
         library.profiles.map { it.id to profileLabel(context, it) } +
@@ -67,7 +67,7 @@ internal fun SharedInputRoleMix(
 ) {
     var expanded by rememberSaveable(desktop) { mutableStateOf(false) }
     var naming by rememberSaveable(desktop) { mutableStateOf(false) }
-    val mixed = library.selection(desktop).parts.isNotEmpty()
+    val mixed = library.mixed(desktop)
     ActionRow(stringResource(R.string.input_quick_mix_parts), null,
         stringResource(if (expanded) R.string.common_hide else R.string.common_show), { expanded = !expanded },
         modifier = track("input-profile-expand").testTag("input-profile-expand"))

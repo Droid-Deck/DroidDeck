@@ -110,7 +110,7 @@ class InputLibraryTest {
         assertEquals("previous backup", prefs.getString(backup, null))
 
         assertEquals(original, InputLibraries.read(context))
-        assertEquals(17, JSONObject(prefs.getString("library", null)!!).getInt("version"))
+        assertEquals(18, JSONObject(prefs.getString("library", null)!!).getInt("version"))
         assertEquals(raw, prefs.getString(backup, null))
     }
 
@@ -310,7 +310,7 @@ class InputLibraryTest {
     @Test fun aNewerLibraryIsReadAsSavedAndKeptInARecoveryCopyWhenEdited() {
         val fresh = InputLibraries.read(context)
         val saved = fresh.duplicateProfile("game", "Mine", "mine", sharePhysical = false).copy(selected = "mine")
-        val newer = JSONObject(InputLibraries.encode(saved)).put("version", 18)
+        val newer = JSONObject(InputLibraries.encode(saved)).put("version", 19)
             .put("future", JSONObject().put("steam:1", JSONObject().put("name", "Game"))).toString()
         prefs.edit().clear().putString("library", newer).commit()
 
@@ -322,11 +322,11 @@ class InputLibraryTest {
         assertEquals(saved.copy(selected = "game"), updated)
         assertEquals(updated, InputLibraries.read(context))
         assertEquals(listOf(newer), prefs.all.filterKeys { it.startsWith("library-recovery.") }.values.toList())
-        assertEquals(17, JSONObject(prefs.getString("library", null)!!).getInt("version"))
+        assertEquals(18, JSONObject(prefs.getString("library", null)!!).getInt("version"))
     }
 
     @Test fun anUnreadableNewerLibraryIsKeptInARecoveryCopyWhenEdited() {
-        val newer = JSONObject().put("version", 18).put("layouts", JSONObject()).toString()
+        val newer = JSONObject().put("version", 19).put("layouts", JSONObject()).toString()
         prefs.edit().putString("library", newer).commit()
 
         InputLibraries.read(context)
@@ -378,6 +378,22 @@ class InputLibraryTest {
         assertEquals(InputAction.Keys(listOf(29, 33)), roundTrip.compile("desktop").elementClickAction(InputRole.SECONDARY, pad))
         assertEquals(preset.action(pad), roundTrip.preset(preset.id).action(pad))
         assertTrue(roundTrip.withLayout(layout.copy(elements = emptyList())).preset(preset.id).clicks.isEmpty())
+    }
+    @Test fun aTurboButtonRoundTripsAndOnlyButtonsMayBeTurbo() {
+        val library = InputLibraries.read(context)
+        val layout = library.layouts.first { l -> l.elements.any { it.kind == InputElementKind.BUTTON } && l.elements.any { it.kind == InputElementKind.STICK } }
+        val button = layout.elements.first { it.kind == InputElementKind.BUTTON }
+        val turbo = library.withLayout(layout.copy(elements = layout.elements.map { if (it.id == button.id) it.copy(turbo = true) else it })).validate()
+        val roundTrip = InputLibraries.decode(InputLibraries.encode(turbo))!!
+        assertTrue(roundTrip.layouts.first { it.id == layout.id }.elements.first { it.id == button.id }.turbo)
+        val stick = layout.elements.first { it.kind != InputElementKind.BUTTON && it.kind != InputElementKind.TRIGGER }
+        assertThrows(IllegalArgumentException::class.java) {
+            library.withLayout(layout.copy(elements = layout.elements.map { if (it.id == stick.id) it.copy(turbo = true) else it })).validate()
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            library.withLayout(layout.copy(rotated = listOf(stick.copy(id = "rotated-only", turbo = true)), rotatedAspect = .5f)).validate()
+        }
+        library.withLayout(layout.copy(rotated = listOf(button.copy(turbo = true)), rotatedAspect = .5f)).validate()
     }
     @Test fun versionTwoFixedGamepadMigratesOnceWithoutChangingOtherProfiles() {
         val original = InputLibraries.read(context)
@@ -812,5 +828,12 @@ class InputLibraryTest {
             assertTrue(bound.compileActive(desktop).showsLeftMouseButton(InputRole.SECONDARY, layout.elements + added, bound.compileStock(desktop)))
             assertFalse(bound.compileActive(desktop).showsLeftMouseButton(InputRole.SECONDARY, layout.elements, bound.compileStock(desktop)))
         }
+    }
+
+    @Test fun aPickThatNamesTheProfilesOwnPartIsNotAMix() {
+        val library = InputLibraries.read(context).duplicateProfile("game", "Other", "other")
+        val own = library.profile("game").binding(InputRole.PRIMARY)
+        assertFalse(library.selectPart(false, InputRole.PRIMARY, own).mixed(false))
+        assertTrue(library.selectPart(false, InputRole.PRIMARY, library.profile("other").binding(InputRole.PRIMARY)).mixed(false))
     }
 }

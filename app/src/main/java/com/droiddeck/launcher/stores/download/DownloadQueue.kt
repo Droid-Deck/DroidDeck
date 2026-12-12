@@ -436,7 +436,8 @@ object DownloadQueue {
             DownloadState.INSTALLED -> {
                 StoresState.logLine("installed \"${item.entry.name}\" → ${result}")
                 StoresState.notifyLibraryChanged(context)
-                val games = runCatching {
+                // A job from another tab (a Recomps copy or download) opens that tab; a store install opens its game.
+                val games = item.entry.origin?.substringBefore(':') ?: runCatching {
                     com.droiddeck.launcher.frontend.LibraryCache.load(context).firstOrNull { it.gameFiles?.absolutePath == result }?.let { "app:${it.appId}" }
                 }.getOrNull()
                 StoreDownloadService.ended(context, item.entry, installed = true, gamesKey = games)

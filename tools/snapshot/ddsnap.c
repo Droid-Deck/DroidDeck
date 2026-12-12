@@ -320,6 +320,18 @@ static pid_t vk_asked_pid[MAX_PROCS];
 static uint64_t vk_asked_ctl[MAX_PROCS];
 static int vk_nasked, dump_committed;
 
+// The threads the dump stopped, each traced by this process.
+static int nseized;
+static pid_t seized[MAX_PROCS * 64];
+
+// A thread a step or an injected call stopped sits in a stop for its SIGTRAP: a tracer that exits without
+// letting it go has the kernel deliver that SIGTRAP, which ends the process (a failed save killed the game
+// and the Steam client this way). Called before giving a save up.
+static void release_seized(void) {
+  for (int i = 0; i < nseized; i++) ptrace(PTRACE_DETACH, seized[i], 0, 0);
+  nseized = 0;
+}
+
 static void vk_rebuild_asked(void) {
   for (int i = 0; i < vk_nasked; i++) {
     // request 3: a rebuild in a process that was never stopped, with no broker; state 5: rebuilding, until
@@ -343,6 +355,7 @@ static void die(const char *fmt, ...) {
   syscall(SYS_write, 2, line, n);
   syscall(SYS_write, TRACE_FD, line, n);
   if (vk_nasked && !dump_committed) vk_rebuild_asked();
+  if (!dump_committed) release_seized();
   if (restore_failed_word) {
     __atomic_store_n(restore_failed_word, 1, __ATOMIC_RELEASE);
     syscall(SYS_futex, restore_ready_word, FUTEX_WAKE, 1, NULL, NULL, 0);
@@ -367,6 +380,7 @@ static void give_up_with(int code, const char *fmt, va_list ap) {
   syscall(SYS_write, 2, line, n);
   syscall(SYS_write, TRACE_FD, line, n);
   if (vk_nasked && !dump_committed) vk_rebuild_asked();
+  if (!dump_committed) release_seized();
   syscall(SYS_exit_group, code);
   __builtin_unreachable();
 }
@@ -695,9 +709,6 @@ static long inject_saved(pid_t tid, long nr, long a0, long a1, long a2, long a3)
   if (r == -EINTR) die("thread %d: signals kept arriving, call %ld could not be made in it", tid, nr);
   return r;
 }
-
-static int nseized;
-static pid_t seized[MAX_PROCS * 64];
 
 static int seized_has(pid_t tid) {
   for (int i = 0; i < nseized; i++)
@@ -1307,20 +1318,25 @@ static int classify(int ofd, const char *link, const char *info, int owner_index
   char *f;
   switch (kind) {
     case OBJ_PIPE: {
-      // Read ends hold the pending data; the session is killed after the dump, so reading it is fine.
-      long fl = syscall(SYS_fcntl, ofd, F_GETFL);
-      if ((fl & O_ACCMODE) == O_WRONLY) {
-        char p2[64];
-        snprintf(p2, sizeof(p2), "/proc/self/fd/%d", ofd);
-        int r = (int)syscall(SYS_openat, AT_FDCWD, p2, O_RDONLY | O_NONBLOCK | O_CLOEXEC, 0);
-        if (r < 0) break;
-        ofd = r;
-      } else {
-        syscall(SYS_fcntl, ofd, F_SETFL, fl | O_NONBLOCK);
+      // The pending data is copied, not read: ofd shares the program's open file, its flags and its data,
+      // and a save that fails leaves the program running on them (a Wine client whose server pipe turned
+      // nonblocking and empty ends with "wine client error ... read: Resource temporarily unavailable").
+      char p2[64];
+      snprintf(p2, sizeof(p2), "/proc/self/fd/%d", ofd);
+      int r = (int)syscall(SYS_openat, AT_FDCWD, p2, O_RDONLY | O_NONBLOCK | O_CLOEXEC, 0);
+      if (r < 0) break;
+      int copy[2];
+      if (pipe2(copy, O_CLOEXEC | O_NONBLOCK) == 0) {
+        long size = syscall(SYS_fcntl, r, F_GETPIPE_SZ);
+        if (size > 0) syscall(SYS_fcntl, copy[1], F_SETPIPE_SZ, size);
+        char buf[65536];
+        long n;
+        if (tee(r, copy[1], SIZE_MAX, SPLICE_F_NONBLOCK) > 0)
+          while ((n = syscall(SYS_read, copy[0], buf, sizeof(buf))) > 0) obj_append(o, buf, (size_t)n);
+        close(copy[0]);
+        close(copy[1]);
       }
-      char buf[65536];
-      long n;
-      while ((n = syscall(SYS_read, ofd, buf, sizeof(buf))) > 0) obj_append(o, buf, (size_t)n);
+      close(r);
       break;
     }
     case OBJ_UNIX: {

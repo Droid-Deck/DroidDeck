@@ -960,11 +960,34 @@ class ProviderFallbackTest(unittest.TestCase):
         calls, patch = self.adb([
             (["shell", "content"], (127, "", self.MISSING)),
             (["shell", "pidof"], (1, "", "")),
+            (["shell", "am", "start"], (0, "Status: ok", "")),
         ])
-        with patch, self.assertRaises(ctl.ControlError) as raised:
+        with patch, unittest.mock.patch.object(ctl, "APP_START_SECONDS", 0), \
+                unittest.mock.patch.object(ctl.time, "sleep"), self.assertRaises(ctl.ControlError) as raised:
             ctl.provider_call("adb", "s", "state")
         self.assertEqual("APP_NOT_RUNNING", raised.exception.code)
+        self.assertTrue(any(c[:3] == ("shell", "am", "start") for c in calls))
         self.assertFalse(any(c[:3] == ("shell", "am", "broadcast") for c in calls))
+
+    def test_the_broadcast_opens_the_app_first(self):
+        pids = iter(["", "4940\n"])
+        calls = []
+
+        def run(adb, serial, *args, timeout=None):
+            calls.append(args)
+            line = " ".join(args)
+            if line.startswith("shell content"):
+                return unittest.mock.Mock(returncode=127, stdout=b"", stderr=self.MISSING.encode())
+            if line.startswith("shell pidof"):
+                return unittest.mock.Mock(returncode=0, stdout=next(pids, "4940\n").encode(), stderr=b"")
+            if line.startswith("shell cat"):
+                return unittest.mock.Mock(returncode=0, stdout=b'{"ok": true}', stderr=b"")
+            return unittest.mock.Mock(returncode=0, stdout=b"Status: ok", stderr=b"")
+        with unittest.mock.patch.object(ctl, "run_adb", run), unittest.mock.patch.object(ctl.time, "sleep"), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertTrue(ctl.provider_call("adb", "s", "state")["ok"])
+        self.assertEqual(("shell", "am", "start"), calls[2][:3])
+        self.assertTrue(any(c[:3] == ("shell", "am", "broadcast") for c in calls))
 
 
 if __name__ == "__main__":
