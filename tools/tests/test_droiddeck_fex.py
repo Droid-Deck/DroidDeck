@@ -1661,6 +1661,60 @@ class AppInfoTest(unittest.TestCase):
                 self.COMPAT["APPINFO_CACHE"].clear()
                 self.assertEqual(self.COMPAT["valve_picks"](str(steam)), ["10", "11", "12", "16"], hex(magic))
 
+    def test_valve_proton_picks_are_titles_whose_steam_default_is_a_proton(self):
+        def deck(oslist, runtime):
+            return {"common": {"type": "game", "oslist": oslist,
+                               "steam_deck_compatibility": {"configuration": {"recommended_runtime": runtime}}}}
+        with tempfile.TemporaryDirectory() as tmp:
+            steam = Path(tmp)
+            (steam / "appcache").mkdir()
+            (steam / "appcache/appinfo.vdf").write_bytes(self.appinfo({
+                10: deck("windows", "proton-stable"), 11: deck("windows,linux", "native"),
+                12: deck("windows,linux", "proton-stable"), 13: deck("windows,linux", "native"),
+                14: deck("windows,linux", "Proton-Experimental"), 15: deck("linux", "proton-stable"),
+                891390: {"common": {"type": "Config"}, "extended": {"app_mappings": {
+                    "13": {"appid": "13", "tool": "proton_9"}, "14": {"appid": "14", "tool": "steamlinuxruntime"}}}},
+            }))
+            self.COMPAT["APPINFO_CACHE"].clear()
+            self.assertEqual(self.COMPAT["valve_picks"](str(steam)), ["10", "11", "12", "13", "14"])
+            self.assertEqual(self.COMPAT["valve_proton_picks"](str(steam)), ["10", "12", "13"])
+
+    def test_a_native_choice_whose_steam_default_is_valve_proton_gets_the_default(self):
+        tool, fex = self.COMPAT["TOOL"], self.COMPAT["FEX_TOOL"]
+        native = {app: self.COMPAT["NATIVE_CHOICE"] for app in ("30", "31", "32", "33")}
+        changes, auto = self.COMPAT["plan_mapping"](
+            {"0": tool, "30": "", "31": "", "33": fex}, ["30", "31", "32", "33"], [tool, fex], tool, {}, native,
+            ["30", "31", "33"], managed=(), native_choices=["30", "31", "33"], proton_picks=["30", "32", "33"])
+        self.assertEqual(changes, {"30": tool, "32": tool})
+        self.assertEqual(auto, {"30": tool, "31": self.COMPAT["NATIVE_CHOICE"], "32": tool})
+
+    def test_a_native_choice_with_a_valve_proton_pick_is_mapped_before_the_client_starts(self):
+        def dual(runtime):
+            return {"common": {"type": "game", "oslist": "windows,linux",
+                               "steam_deck_compatibility": {"configuration": {"recommended_runtime": runtime}}}}
+        with tempfile.TemporaryDirectory() as tmp:
+            steam = Path(tmp) / "Steam"
+            (steam / "appcache").mkdir(parents=True)
+            (steam / "appcache/appinfo.vdf").write_bytes(self.appinfo({30: dual("proton-stable"), 31: dual("native")}))
+            self.COMPAT["APPINFO_CACHE"].clear()
+            for app in ("30", "31"):
+                self.manifest(steam, app)
+            tool = self.COMPAT["TOOL"]
+            state = Path(tmp) / "state"
+            state.mkdir()
+            (state / "state.json").write_text(json.dumps({"native_choices": ["30", "31"]}))
+            catalog = [{"name": tool, "display": "Proton Experimental ARM64", "dir": "Proton Experimental (ARM64)", "valve": True}]
+            config = steam / "config/config.vdf"
+            config.parent.mkdir()
+            config.write_text('"InstallConfigStore" { "Software" { "Valve" { "Steam" { "CompatToolMapping" { '
+                              '"0" { "name" "%s" "config" "" "priority" "75" } } } } } }' % tool)
+            for _ in range(2):
+                self.COMPAT["register_default"](str(config), ["30", "31"], catalog=catalog, directory=str(state))
+                self.assertEqual(self.COMPAT["read_config_mapping"](str(config)), {"0": tool, "30": tool})
+                saved = json.loads((state / "state.json").read_text())
+                self.assertEqual(saved["native_choices"], ["31"])
+                self.assertEqual(saved["auto"], {"30": tool})
+
     def test_titles_with_a_valve_pick_follow_the_default_until_the_user_picks(self):
         tool = self.COMPAT["TOOL"]
         changes, auto = self.COMPAT["plan_mapping"](

@@ -564,6 +564,29 @@ class ReconcileTest(unittest.TestCase):
         self.assertEqual(page.sets, [])
         self.assertEqual(state["native_choices"], [app])
 
+    def test_a_cleared_dual_platform_game_whose_steam_default_is_valve_proton_gets_the_default(self):
+        app, page = self.dual_platform_game({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "native_choices": ["892970"]})
+        page.mapping[app] = ""
+        with mock.patch.dict(COMPAT, {"valve_proton_picks": lambda _root: [app]}):
+            state = self.reconcile(page)
+            self.assertEqual(page.sets, [(app, TOOL)])
+            self.assertEqual(state["auto"][app], TOOL)
+            self.assertEqual(state["native_choices"], [])
+
+            page.mapping[app] = ""
+            page.sets.clear()
+            state = self.reconcile(page)
+        self.assertEqual(page.sets, [(app, TOOL)])
+        self.assertEqual(state["native_choices"], [])
+
+    def test_a_cleared_dual_platform_game_without_a_valve_proton_pick_stays_native(self):
+        app, page = self.dual_platform_game({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "native_choices": ["892970"]})
+        page.mapping[app] = ""
+        with mock.patch.dict(COMPAT, {"valve_proton_picks": lambda _root: ["10"]}):
+            state = self.reconcile(page)
+        self.assertEqual(page.sets, [])
+        self.assertEqual(state["native_choices"], [app])
+
     def test_clearing_a_tool_picked_in_steam_keeps_the_native_build(self):
         app, page = self.dual_platform_game({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}})
         page.known.append(COMPAT["FEX_TOOL"])

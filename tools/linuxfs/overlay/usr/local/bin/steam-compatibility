@@ -1044,18 +1044,26 @@ def appinfo_platforms(path, wanted):
     return {app: (entries[app]["oslist"], entries[app]["osarch"], entries[app]["type"]) for app in wanted if app in entries}
 
 
-def valve_picks(steam_root):
+def valve_pick_tools(steam_root):
     entries = appinfo_entries(os.path.join(steam_root, "appcache", "appinfo.vdf"))
-    mapped = {app for app, tool in entries.get(str(STEAM_PLAY_MANIFESTS), {}).get("app_mappings", {}).items() if tool}
-    picks = set()
+    mapped = {app: tool for app, tool in entries.get(str(STEAM_PLAY_MANIFESTS), {}).get("app_mappings", {}).items() if tool}
+    picks = {}
     for app, entry in entries.items():
         if app in NOT_GAMES or entry["type"] not in PLAYABLE_TYPES:
             continue
         if entry["oslist"] and "windows" not in entry["oslist"]:
             continue
         if entry["recommended"] or app in mapped:
-            picks.add(app)
-    return sorted(picks, key=int)
+            picks[app] = mapped.get(app) or entry["recommended"]
+    return picks
+
+
+def valve_picks(steam_root):
+    return sorted(valve_pick_tools(steam_root), key=int)
+
+
+def valve_proton_picks(steam_root):
+    return sorted((app for app, tool in valve_pick_tools(steam_root).items() if tool.lower().startswith("proton")), key=int)
 
 
 def tool_platforms(steam_root):
@@ -1291,8 +1299,9 @@ NATIVE_CHOICE = object()
 
 
 def plan_mapping(current, installed, runnable, default, auto, native=None, picks=(), overrides=None, managed=None,
-                 native_choices=(), tools=None, removed=()):
+                 native_choices=(), tools=None, removed=(), proton_picks=()):
     tools = tools or {}
+    proton_picks = set(proton_picks)
     runnable = {n.lower() for n in runnable}
     removed = {n.lower() for n in removed} - runnable
     installed = set(installed)
@@ -1324,6 +1333,8 @@ def plan_mapping(current, installed, runnable, default, auto, native=None, picks
         target = native.get(app, default)
         if not name and (app in native_choices or (app in current and app in FEX_DEFAULT_APPS)):
             target = NATIVE_CHOICE
+        if target is NATIVE_CHOICE and app in proton_picks:
+            target = default
         stale = unrunnable(name, runnable) or name.lower() in removed
         if name and not stale and (mine is None or name != mine):
             continue
@@ -1866,7 +1877,8 @@ def register_default(config_path, apps=(), protect=(), default=None, catalog=Non
             current.setdefault(app, "")
         changes, auto = plan_mapping(
             current, apps, names, default, followers(state, current), native, picks,
-            overrides, managed, native_choices, tool_platforms(steam_root), removed)
+            overrides, managed, native_choices, tool_platforms(steam_root), removed,
+            valve_proton_picks(steam_root))
         set_mappings(tokens, mapping, changes)
         text = serialize(tokens)
         if text != serialize(tokenize(original)):
