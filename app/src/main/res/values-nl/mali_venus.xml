@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="drivers_mali_venus_auto">De Mali-bridge toonde geen beeld op deze telefoon: daarom wordt Mali (Venus) gebruikt.</string>
+</resources>

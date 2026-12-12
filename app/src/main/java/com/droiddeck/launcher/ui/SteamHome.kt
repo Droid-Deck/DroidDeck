@@ -8,6 +8,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -151,7 +152,8 @@ internal fun SteamHome(s: FrontEndState, a: FrontEndActions, modifier: Modifier)
         },
     )
     val (glasses, glassesSettings) = rememberGlasses()
-    val headset = glasses.present && glasses.canControl
+    val nativeXr = com.droiddeck.launcher.xr.XrPlatform.current(ctx) != com.droiddeck.xr.XrPlatform.NONE
+    val headset = nativeXr || (glasses.present && glasses.canControl)
     val drop = rememberDropSheetState()
     LaunchedEffect(headset) { if (!headset && (drop.open || drop.shown)) drop.reset() }
     LiftHero(
@@ -159,9 +161,9 @@ internal fun SteamHome(s: FrontEndState, a: FrontEndActions, modifier: Modifier)
         drop = drop.takeIf { headset },
         overlay = { lifted ->
             if (headset) DropSheet(
-                drop, glassesTabs(glasses) + (GlassesTab.CONTROLLERS to stringResource(R.string.vr_controllers_tab)), covered = lifted,
+                drop, (if (nativeXr) emptyList() else glassesTabs(glasses)) + (GlassesTab.CONTROLLERS to stringResource(R.string.vr_controllers_tab)), covered = lifted,
                 button = { enabled ->
-                    PrimaryButton(stringResource(R.string.games_play_steamvr), enabled = !s.busy && glasses.usable, large = true, icon = Icons.Filled.PlayArrow, fill = true,
+                    PrimaryButton(stringResource(R.string.games_play_steamvr), enabled = !s.busy && (nativeXr || glasses.usable), large = true, icon = Icons.Filled.PlayArrow, fill = true,
                         modifier = Modifier.fillMaxWidth().testTag("play-steamvr")) { if (enabled) { drop.open = false; a.onPlaySteamVr() } }
                 },
             ) { tab ->
@@ -344,6 +346,13 @@ internal fun TiltedWall(
         val run = (capH + gap) * perRun
         val cap = with(density) { Size(capW.toPx(), capH.toPx()) }
         val step = with(density) { (capH + gap).toPx() }
+        val visibleHeight = maxWidth * sin + maxHeight * cos
+        val margin = with(density) { (wallH - visibleHeight).toPx() / 2f }
+        val bottom = with(density) { wallH.toPx() } - margin
+        // Both directions share a row boundary. Keep one extra row for subpixel placement.
+        val phase by remember(perRun, still) {
+            derivedStateOf { if (still) 0 else (drift.floatValue * perRun).toInt() }
+        }
         val radius = with(density) { corner.toPx() }
         val line = with(density) { 1.dp.toPx() }
         val barH = with(density) { 12.dp.toPx() }
@@ -363,6 +372,9 @@ internal fun TiltedWall(
                 .graphicsLayer { rotationZ = -13f },
         ) {
             repeat(columns) { c ->
+                val first = if (c % 2 == 0) phase else perRun - phase - 1
+                val start = (first + (margin / step).toInt() - 1).coerceAtLeast(0)
+                val end = (first + (bottom / step).toInt() + 3).coerceAtMost(perRun * 2)
                 Spacer(
                     Modifier.width(capW).wrapContentHeight(Alignment.Top, unbounded = true).height(run * 2 - gap)
                         .graphicsLayer {
@@ -370,7 +382,7 @@ internal fun TiltedWall(
                             translationY = if (c % 2 == 0) -shift else shift - run.toPx()
                         }
                         .drawBehind {
-                            for (i in 0 until perRun * 2) {
+                            for (i in start until end) {
                                 val (look, art) = looks[indexOf(c, i)] ?: continue
                                 val top = i * step
                                 inset(0f, top, 0f, size.height - top - cap.height) { drawCapsule(look, art, radius, line, barH) }

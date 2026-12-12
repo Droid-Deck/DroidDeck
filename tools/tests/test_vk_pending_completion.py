@@ -101,6 +101,7 @@ struct vkp_image {
     struct vkp_image *next;
 };
 static void image_unregister(struct vkp_image *img) { (void)img; }
+static void vkp_queue_settle(void) {}
 static void blendp_forget_image(uintptr_t image) { (void)image; ++forgotten; }
 /* PRODUCTION_FUNCTIONS */
 static struct vkp_image *image(void) {

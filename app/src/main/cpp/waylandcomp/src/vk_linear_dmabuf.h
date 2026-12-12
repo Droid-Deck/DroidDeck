@@ -25,6 +25,10 @@ static inline VkBufferMemoryBarrier vkp_linear_dmabuf_host_copy(VkBuffer buffer)
     };
 }
 
+static inline int vkp_dmabuf_layout_describable(int drm_modifiers, uint64_t modifier) {
+    return drm_modifiers || modifier == 0;
+}
+
 static inline int vkp_linear_dmabuf_foreign_image(int dmabuf, int staged) {
     return dmabuf && !staged;
 }
