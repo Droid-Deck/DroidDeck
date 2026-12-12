@@ -2609,7 +2609,8 @@ class GameEnvironmentTest(unittest.TestCase):
             ]
             for env, affinity, speeds, expected, proton_topology in cases:
                 env.setdefault("STEAM_COMPAT_DATA_PATH", "/steam/compatdata/3608888694")
-                with mock.patch.dict(MODULE["cpu_topology"].__globals__, {"online_cores": lambda: every}), \
+                helpers = {"online_cores": lambda: every, "allowed_cores": lambda: affinity}
+                with mock.patch.dict(MODULE["cpu_topology"].__globals__, helpers), \
                         mock.patch.dict(MODULE["fastest_first"].__globals__, {"core_speeds": lambda cores, speeds=speeds: speeds}), \
                         mock.patch.object(os_mod, "sched_getaffinity", return_value=affinity, create=True):
                     MODULE["cpu_topology"](env, command)
