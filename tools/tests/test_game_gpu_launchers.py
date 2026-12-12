@@ -9,7 +9,8 @@ from pathlib import Path
 
 BIN = Path(__file__).resolve().parents[1] / "linuxfs/overlay/usr/local/bin"
 KEYS = ("TU_DEBUG", "DROIDDECK_GAME_TU_DEBUG", "MESA_LOADER_DRIVER_OVERRIDE", "GALLIUM_DRIVER",
-        "LIBGL_KOPPER_DRI2", "VK_ICD_FILENAMES", "VK_DRIVER_FILES", "MESA_NO_ERROR", "DROIDDECK_GAME_MESA_NO_ERROR")
+        "LIBGL_KOPPER_DRI2", "VK_ICD_FILENAMES", "VK_DRIVER_FILES", "MESA_NO_ERROR", "DROIDDECK_GAME_MESA_NO_ERROR",
+        "DISABLE_GAMESCOPE_WSI", "vk_xwayland_wait_ready")
 SESSION = {"TU_DEBUG": "sysmem", "DROIDDECK_GAME_TU_DEBUG": ""}
 GPU_SESSION = {"MESA_LOADER_DRIVER_OVERRIDE": "zink", "GALLIUM_DRIVER": "zink",
                "LIBGL_KOPPER_DRI2": "true", "VK_ICD_FILENAMES": "/runtime/turnip.json",
@@ -99,6 +100,20 @@ class GameGpuLaunchersTest(unittest.TestCase):
 
     def test_a_flatpak_without_the_game_setting_is_unchanged(self):
         self.assertEqual("sysmem", self.flatpak({"TU_DEBUG": "sysmem"})["TU_DEBUG"])
+
+    def test_a_flatpak_under_gamescope_runs_without_the_gamescope_wsi_layer(self):
+        values = self.flatpak(dict(SESSION, GAMESCOPE_WAYLAND_DISPLAY="gamescope-0", vk_xwayland_wait_ready="false",
+                                   DROIDDECK_GAME_TU_DEBUG="nolrz"))
+        self.assertEqual(("1", "true"), (values["DISABLE_GAMESCOPE_WSI"], values["vk_xwayland_wait_ready"]))
+        self.assertEqual("nolrz", values["TU_DEBUG"])
+
+    def test_a_flatpak_outside_gamescope_keeps_the_layer_settings(self):
+        for session in ({}, {"DD_INSIDE": "1"}, {"vk_xwayland_wait_ready": "false"}):
+            values = self.flatpak(dict(SESSION, **session))
+            self.assertEqual("unset", values["DISABLE_GAMESCOPE_WSI"], session)
+            self.assertEqual(session.get("vk_xwayland_wait_ready", "unset"), values["vk_xwayland_wait_ready"], session)
+        self.assertEqual("unset", self.wrapper(session=dict(SESSION, GAMESCOPE_WAYLAND_DISPLAY="gamescope-0"))
+                         ["DISABLE_GAMESCOPE_WSI"])
 
     def test_a_snap_gets_the_game_setting_unless_it_is_chromium(self):
         try:
