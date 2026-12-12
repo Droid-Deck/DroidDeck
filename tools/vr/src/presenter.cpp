@@ -106,7 +106,7 @@ struct Imported {
     uint64_t handle;
     VkImage image = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;
-    uint32_t width = 0, height = 0;
+    uint32_t width = 0, height = 0, layers = 1;
     uint32_t producerPid = 0;
     VkFormat format = VK_FORMAT_UNDEFINED;
 };
@@ -114,7 +114,8 @@ struct Imported {
 struct PendingImport {
     uint64_t handle;
     int fd;
-    uint32_t format, width, height, producerPid;
+    droiddeck_shared_image image;
+    uint32_t producerPid;
 };
 
 class CaptureLease {
@@ -147,19 +148,40 @@ public:
     void Add(const uint64_t handles[3], const int fds[3], uint32_t format, uint32_t w, uint32_t h, uint32_t producerPid) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (failed_ || exit_) return;
+        const droiddeck_shared_image image = SharedEyeImage::Swap((VkFormat)format, w, h);
         for (int i = 0; i < 3; i++) {
             if (fds[i] < 0) continue;
             int fd = dup(fds[i]);
-            if (fd >= 0) pending_.push_back({handles[i], fd, format, w, h, producerPid});
+            if (fd >= 0) pending_.push_back({handles[i], fd, image, producerPid});
         }
         EnsureThread();
         cv_.notify_all();
     }
 
+    bool AddOne(uint64_t handle, int fd, const droiddeck_shared_image &image) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (failed_ || exit_) return false;
+        int copy = dup(fd);
+        if (copy < 0) return false;
+        pending_.push_back({handle, copy, image, 0});
+        EnsureThread();
+        cv_.notify_all();
+        return true;
+    }
+
     void Remove(uint64_t handle) {
         std::lock_guard<std::mutex> lock(mutex_);
+        rejected_.erase(std::remove(rejected_.begin(), rejected_.end(), handle), rejected_.end());
         removals_.push_back(handle);
         cv_.notify_all();
+    }
+
+    bool TakeRejected(uint64_t handle) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto it = std::find(rejected_.begin(), rejected_.end(), handle);
+        if (it == rejected_.end()) return false;
+        rejected_.erase(it);
+        return true;
     }
 
     void Submit(const EyeFrame &f) {
@@ -600,27 +622,44 @@ private:
         return -1;
     }
 
+    void Reject(uint64_t handle, int fd) {
+        if (fd >= 0) close(fd);
+        std::lock_guard<std::mutex> lock(mutex_);
+        rejected_.push_back(handle);
+    }
+
     void Import(const PendingImport &p) {
+        if (!(p.image.usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT)) {
+            Log("presenter: texture 0x%llx cannot be copied (usage 0x%x)", (unsigned long long)p.handle, p.image.usage);
+            Reject(p.handle, p.fd);
+            return;
+        }
         Imported im{p.handle};
-        im.width = p.width;
-        im.height = p.height;
+        im.width = p.image.width;
+        im.height = p.image.height;
+        im.layers = std::max<uint32_t>(p.image.array_layers, 1);
         im.producerPid = p.producerPid;
-        im.format = (VkFormat)p.format;
-        SharedEyeImage description(im.format, p.width, p.height);
+        im.format = (VkFormat)p.image.format;
+        SharedEyeImage description(p.image);
         VkResult r = vk_.CreateImage(dev_, &description.info, nullptr, &im.image);
-        if (r != VK_SUCCESS) { Log("presenter: import image %d", r); close(p.fd); return; }
+        if (r != VK_SUCCESS) { Log("presenter: import image %d", r); Reject(p.handle, p.fd); return; }
         VkMemoryRequirements req;
         vk_.GetImageMemoryRequirements(dev_, im.image, &req);
         VkImportMemoryFdInfoKHR imp = {VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR, nullptr, VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT, p.fd};
         VkMemoryDedicatedAllocateInfo ded = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, &imp, im.image, VK_NULL_HANDLE};
-        int memoryType = MemoryType(req.memoryTypeBits);
-        if (memoryType < 0) { vk_.DestroyImage(dev_, im.image, nullptr); close(p.fd); return; }
-        VkMemoryAllocateInfo mai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &ded, req.size, (uint32_t)memoryType};
+        VkMemoryAllocateInfo mai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &ded, 0, 0};
+        if (!ImportAllocation(p.image, req, MemoryType(req.memoryTypeBits), mem_.memoryTypeCount, &mai)) {
+            Log("presenter: texture 0x%llx has no usable memory type (recorded %u, allowed 0x%x)", (unsigned long long)p.handle,
+                p.image.memory_type, req.memoryTypeBits);
+            vk_.DestroyImage(dev_, im.image, nullptr);
+            Reject(p.handle, p.fd);
+            return;
+        }
         r = vk_.AllocateMemory(dev_, &mai, nullptr, &im.memory);
         if (r != VK_SUCCESS) {
-            Log("presenter: import memory (fd %d, %llu bytes) %d", p.fd, (unsigned long long)req.size, r);
-            close(p.fd);
+            Log("presenter: import memory (fd %d, %llu bytes) %d", p.fd, (unsigned long long)mai.allocationSize, r);
             vk_.DestroyImage(dev_, im.image, nullptr);
+            Reject(p.handle, p.fd);
             return;
         }
         r = vk_.BindImageMemory(dev_, im.image, im.memory, 0);
@@ -628,10 +667,11 @@ private:
             Log("presenter: bind imported image %d", r);
             vk_.DestroyImage(dev_, im.image, nullptr);
             vk_.FreeMemory(dev_, im.memory, nullptr);
+            Reject(p.handle, -1);
             return;
         }
         textures_.push_back(im);
-        Log("presenter: imported texture 0x%llx (%ux%u, format %u)", (unsigned long long)p.handle, p.width, p.height, p.format);
+        Log("presenter: imported texture 0x%llx (%ux%u, format %u)", (unsigned long long)p.handle, im.width, im.height, (unsigned)im.format);
     }
 
     void Forget(uint64_t handle) {
@@ -654,7 +694,7 @@ private:
     static VkImageMemoryBarrier Barrier(VkImage img, VkImageLayout from, VkImageLayout to, VkAccessFlags src, VkAccessFlags dst,
                                         uint32_t srcQ = VK_QUEUE_FAMILY_IGNORED, uint32_t dstQ = VK_QUEUE_FAMILY_IGNORED) {
         VkImageMemoryBarrier b = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr, src, dst, from, to, srcQ, dstQ, img,
-                                  {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+                                  {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, VK_REMAINING_ARRAY_LAYERS}};
         return b;
     }
 
@@ -791,7 +831,13 @@ private:
 
     bool Draw(const EyeFrame &f) {
         const Imported *eye[2] = {Find(f.texture[0]), Find(f.texture[1])};
-        if (!eye[0] || !eye[1] || !swapchain_) return false;
+        if (!eye[0] || !eye[1]) {
+            static int said;
+            if (said++ < 3)
+                Log("presenter: dropping frames of texture 0x%llx, it is not imported", (unsigned long long)f.texture[eye[0] ? 1 : 0]);
+            return false;
+        }
+        if (!swapchain_) return false;
         if (SrgbEyeFormat(eye[0]->format) != SrgbEyeFormat(eye[1]->format)) return false;
         vk_.WaitForFences(dev_, 1, &fence_, VK_TRUE, UINT64_MAX);
         uint32_t idx = 0;
@@ -823,7 +869,7 @@ private:
         for (int e = 0; e < 2; e++) {
             const float *b = f.bounds[e];
             VkImageBlit blit = {};
-            blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, EyeSourceLayer(eye[0] == eye[1], eye[e]->layers, f.bounds, e), 1};
             blit.srcOffsets[0] = {(int32_t)(b[0] * eye[e]->width), (int32_t)(b[1] * eye[e]->height), 0};
             blit.srcOffsets[1] = {(int32_t)(b[2] * eye[e]->width), (int32_t)(b[3] * eye[e]->height), 1};
             blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
@@ -860,7 +906,7 @@ private:
     std::mutex mutex_;
     std::condition_variable cv_;
     std::vector<PendingImport> pending_;
-    std::vector<uint64_t> removals_;
+    std::vector<uint64_t> removals_, rejected_;
     EyeFrame frame_{};
     std::chrono::steady_clock::time_point frameAt_{};
     uint32_t frameMark_ = 0, lastIssued_ = 0;
@@ -906,6 +952,8 @@ private:
 }
 
 void Presenter::AddTextures(const uint64_t h[3], const int fds[3], uint32_t f, uint32_t w, uint32_t hh, uint32_t pid) { Impl::Get().Add(h, fds, f, w, hh, pid); }
+bool Presenter::AddTexture(uint64_t h, int fd, const droiddeck_shared_image &image) { return Impl::Get().AddOne(h, fd, image); }
+bool Presenter::TakeRejected(uint64_t h) { return Impl::Get().TakeRejected(h); }
 void Presenter::RemoveTexture(uint64_t h) { Impl::Get().Remove(h); }
 void Presenter::Submit(const EyeFrame &f) { Impl::Get().Submit(f); }
 void Presenter::Shutdown() {
