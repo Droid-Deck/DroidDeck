@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import com.droiddeck.launcher.core.FexPreset
+import com.droiddeck.launcher.gpu.FrameGen
 import com.droiddeck.launcher.runtime.DeckyManager
 import com.droiddeck.launcher.session.BootMovie
 import com.droiddeck.launcher.session.SessionPrefs
@@ -62,9 +63,12 @@ class ModeSettings(
     val hdrReason: String?,
     val hdrDisplay: Boolean = true,
     val zeroCopy: Boolean = true,
+    val producerAcquireFences: Boolean? = null,
     val gpuDrivers: String? = null,
     val upscaler: Int = 0,
     val upscaleSharpness: Int = 75,
+    val upscaleFrameGenOrder: Int = SessionPrefs.UPSCALE_ORDER_AUTO,
+    val frameGen: FrameGen.Mode = FrameGen.Mode.OFF,
     val touchMode: String,
     val pen: SessionPrefs.Pen? = null,
     val suspendPolicy: String,
@@ -86,7 +90,8 @@ class ModeSettings(
     val fexPreset: String? = null,
     val forceSsbs: Boolean = false,
     val syncBackend: String? = null,
-    val picturePosition: String? = null,
+    val picturePositionLandscape: String? = null,
+    val picturePositionPortrait: String? = null,
     val integerScaling: Boolean? = null,
     val stretch16x9: Boolean? = null,
     val avoidNotch: Boolean? = null,
@@ -125,9 +130,11 @@ class ModeSettingsActions(
     val onResolutionPortrait: (String) -> Unit = {},
     val onHdr: (Boolean) -> Unit,
     val onZeroCopy: (Boolean) -> Unit = {},
+    val onProducerAcquireFences: (Boolean) -> Unit = {},
     val onGpuDrivers: () -> Unit = {},
     val onUpscaler: (Int) -> Unit = {},
     val onUpscaleSharpness: (Int) -> Unit = {},
+    val onUpscaleFrameGenOrder: (Int) -> Unit = {},
     val onTouch: (String) -> Unit,
     val onPen: (key: String, value: String) -> Unit = { _, _ -> },
     val onSuspendPolicy: (String) -> Unit,
@@ -150,7 +157,7 @@ class ModeSettingsActions(
     val onFexPreset: (String) -> Unit = {},
     val onForceSsbs: (Boolean) -> Unit = {},
     val onSyncBackend: (String) -> Unit = {},
-    val onPicturePosition: (String) -> Unit = {},
+    val onPicturePosition: (Boolean, String) -> Unit = { _, _ -> },
     val onIntegerScaling: (Boolean) -> Unit = {},
     val onStretch16x9: (Boolean) -> Unit = {},
     val onAvoidNotch: (Boolean) -> Unit = {},
@@ -260,15 +267,16 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
             ResolutionRow(host, "resolution-portrait", stringResource(R.string.display_resolution_portrait), s.resolutionPortrait, portraitChoice,
                 com.droiddeck.launcher.session.SessionDisplay.LINK_LANDSCAPE,
                 if (sessionDisplay.isLink(s.resolution)) portraitChoice else sessionDisplay.orientCustom(s.resolution, true),
-                s.panelSize, a.onResolutionPortrait, portrait = true)
-            s.picturePosition?.let { position ->
-                ChoiceRow(host, "picture-position", stringResource(R.string.display_picture_position), null,
-                    listOf("top" to stringResource(R.string.display_position_top),
-                        "bottom" to stringResource(R.string.display_position_bottom),
-                        "left" to stringResource(R.string.display_position_left),
-                        "right" to stringResource(R.string.display_position_right),
-                        "center" to stringResource(R.string.display_position_center)),
-                    position, onPick = a.onPicturePosition)
+                s.panelSize, a.onResolutionPortrait, portrait = true,
+                defaultChoice = if (s.mode == SessionService.MODE_STEAM) sessionDisplay.DEFAULT_STEAM_PORTRAIT_RESOLUTION
+                    else sessionDisplay.DEFAULT_RESOLUTION)
+            s.picturePositionLandscape?.let { position ->
+                PicturePositionRow(host, position, key = "picture-position-landscape",
+                    labelRes = R.string.display_picture_position_landscape) { a.onPicturePosition(false, it) }
+            }
+            s.picturePositionPortrait?.let { position ->
+                PicturePositionRow(host, position, key = "picture-position-portrait",
+                    labelRes = R.string.display_picture_position_portrait) { a.onPicturePosition(true, it) }
             }
             if (s.stretch16x9 != null && (com.droiddeck.launcher.session.SessionDisplay.canStretch16x9(s.panelSize) ||
                     com.droiddeck.launcher.session.SessionDisplay.canStretch16x9(displaySize))) {
@@ -284,6 +292,11 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
                     stringResource(R.string.display_avoid_notch_hint), checked = enabled, onChange = a.onAvoidNotch)
             }
             ToggleRow(host, "zero-copy", stringResource(R.string.display_zero_copy), null, checked = s.zeroCopy, onChange = a.onZeroCopy)
+            s.producerAcquireFences?.let { enabled ->
+                ToggleRow(host, "producer-acquire-fences", stringResource(R.string.producer_acquire_fences),
+                    stringResource(R.string.producer_acquire_fences_summary), checked = enabled,
+                    onChange = a.onProducerAcquireFences)
+            }
         }
         SettingsGroup(stringResource(R.string.display_image_scaling)) {
             s.integerScaling?.let { enabled ->
@@ -307,6 +320,18 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
                 stringResource(R.string.display_sharpness), null, s.upscaleSharpness, 0..100, step = 5,
                 format = { "$it%" }, onChange = a.onUpscaleSharpness,
             )
+            if (SessionPrefs.upscalerIsSpatial(s.upscaler) && s.frameGen.engine != FrameGen.ENGINE_OFF) {
+                // This dialog reads no session's state, so the line states Auto's rule and names no order in use.
+                val orderHint = if (s.upscaleFrameGenOrder == SessionPrefs.UPSCALE_ORDER_AUTO) {
+                    stringResource(SessionPrefs.autoUpscaleOrderRule(s.upscaler, s.frameGen))
+                } else null
+                ChoiceRow(
+                    host, "upscale-framegen-order", stringResource(R.string.display_upscale_order), orderHint,
+                    SessionPrefs.upscaleOrderChoices(LocalContext.current), s.upscaleFrameGenOrder,
+                    note = stringResource(R.string.display_upscale_order_note),
+                    onPick = a.onUpscaleFrameGenOrder,
+                )
+            }
         }
         SettingsGroup(stringResource(R.string.mode_hdr)) {
             ToggleRow(
@@ -327,17 +352,20 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
                 note = stringResource(R.string.mode_touch_note),
                 onPick = a.onTouch,
             )
-            if (steam && s.oscMode != null) ChoiceRow(
-                host, "osc", stringResource(R.string.mode_osc), null,
-                listOf(
-                    SessionPrefs.OSC_AUTO to stringResource(R.string.common_auto),
-                    SessionPrefs.OSC_ALWAYS to stringResource(R.string.common_always),
-                    SessionPrefs.OSC_STEAM_TOUCH to stringResource(R.string.osc_steam_touch),
-                    SessionPrefs.OSC_STEAM_QAM to stringResource(R.string.mode_osc_qam),
-                    SessionPrefs.OSC_NEVER to stringResource(R.string.common_never),
-                ), s.oscMode,
-                note = stringResource(R.string.mode_osc_note), onPick = a.onOsc,
-            )
+            if (steam && s.oscMode != null) {
+                val source = touchSource(s.oscMode)
+                ChoiceRow(
+                    host, "osc", stringResource(R.string.flow_touch_controls), null,
+                    listOf(TOUCH_STEAM to stringResource(R.string.osc_steam_touch), TOUCH_DROIDDECK to stringResource(R.string.flow_touch_droiddeck),
+                        TOUCH_OFF to stringResource(R.string.widgets_off)), source,
+                    note = stringResource(R.string.mode_osc_note),
+                ) { picked -> if (picked != source) a.onOsc(touchMode(picked)) }
+                if (source == TOUCH_DROIDDECK) ChoiceRow(
+                    host, "osc-show", stringResource(R.string.flow_show), null,
+                    listOf(SessionPrefs.OSC_AUTO to stringResource(R.string.common_auto), SessionPrefs.OSC_ALWAYS to stringResource(R.string.common_always),
+                        SessionPrefs.OSC_STEAM_QAM to stringResource(R.string.flow_show_steam_qam)), s.oscMode, onPick = a.onOsc,
+                )
+            }
             if (steam && s.steamController != null) ChoiceRow(
                 host, "controller", stringResource(R.string.mode_controller), stringResource(R.string.mode_controller_hint),
                 listOf(
@@ -734,4 +762,23 @@ internal fun CustomFollowScaleDialog(initial: Float?, onSave: (Float) -> Unit, o
         confirmButton = { androidx.compose.material3.TextButton(enabled = parsed != null, onClick = { parsed?.let(onSave) }, modifier = Modifier.focusGlide(CircleShape)) { Text(stringResource(R.string.common_use)) } },
         dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss, modifier = Modifier.focusGlide(CircleShape)) { Text(stringResource(R.string.common_cancel)) } },
     )
+}
+
+@Composable
+internal fun PicturePositionRow(
+    host: MenuHost, position: String,
+    chipModifier: Modifier = Modifier,
+    key: String = "picture-position",
+    @androidx.annotation.StringRes labelRes: Int = R.string.display_picture_position,
+    onPick: (String) -> Unit,
+) {
+    ChoiceRow(host, key, stringResource(labelRes), null,
+        listOf(
+            "center" to stringResource(R.string.display_position_center),
+            "top" to stringResource(R.string.display_position_top),
+            "bottom" to stringResource(R.string.display_position_bottom),
+            "left" to stringResource(R.string.display_position_left),
+            "right" to stringResource(R.string.display_position_right),
+        ),
+        position, chipModifier = chipModifier, onPick = onPick)
 }

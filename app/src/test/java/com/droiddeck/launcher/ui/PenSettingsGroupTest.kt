@@ -31,7 +31,9 @@ class PenSettingsGroupTest {
 
     @Test fun theDrawerHasNoPenGroupUntilAPenIsKnown() {
         compose.setContent { DroidDeckTheme { SessionDrawer(true, SessionDrawerPage.CONTROLLER, false, {}, actions(pen = null)) } }
+        compose.openSection("controller-touch")
         compose.onNodeWithTag("setting-touch").assertExists()
+        compose.onNodeWithTag("drawer-section-controller-pen").assertDoesNotExist()
         compose.onNodeWithTag("setting-pen").assertDoesNotExist()
         compose.onNodeWithTag("setting-pen-button").assertDoesNotExist()
     }
@@ -43,6 +45,7 @@ class PenSettingsGroupTest {
                 SessionDrawer(true, SessionDrawerPage.CONTROLLER, false, {}, actions(SessionPrefs.Pen()) { k, v -> picks += k to v })
             }
         }
+        compose.openSection("controller-pen")
         compose.onNodeWithTag("setting-pen-button").performScrollTo().performClick()
         compose.onNodeWithText(context.getString(R.string.gesture_middle_click)).performScrollTo().performClick()
         compose.onNodeWithTag("setting-pen").performScrollTo().performClick()
@@ -92,7 +95,7 @@ class PenSettingsGroupTest {
             suspendPolicy = "auto", backActionsInverted = false,
             touchMode = "auto", touchAuto = "touchpad", pen = pen, onPen = onPen, fexPreset = "default",
             secondScreenMode = SecondScreenMode.NONE, secondScreenDisplays = emptyList(), selectedSecondScreenDisplay = 1,
-            onHud = {}, onFrameGenPick = {}, onImportLossless = {}, onKeyboard = {}, onHardwareKeyboard = {},
+            onHud = {}, onFrameGenPick = {}, onKeyboard = {}, onHardwareKeyboard = {},
             onSteamMenu = null, onQam = null, onOsc = {}, onSuspendPolicy = {}, onBackActionsInverted = {},
             onTouch = {}, onFexPreset = {}, onSecondScreenMode = {}, onSecondScreenDisplay = {},
             onLaunchAndroidApp = { _, _ -> }, onBackground = {}, onShareLogs = {}, onStop = {}, onClose = {})

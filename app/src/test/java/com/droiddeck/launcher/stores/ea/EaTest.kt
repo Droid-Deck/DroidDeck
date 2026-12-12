@@ -132,6 +132,45 @@ class EaTest {
         dir.deleteRecursively()
     }
 
+    private object LsxAccount : EaLsx.Account {
+        override val userId = "1000000000042"
+        override val personaId = "1000000000043"
+        override val persona = "Player"
+        override fun authCode(clientId: String, scope: String?) = "code"
+        override fun license(contentId: String, requestTicket: String, ticketEngine: String) = "licence"
+        override fun entitlements(group: String) = emptyList<Map<String, String>>()
+        override fun token() = "token"
+    }
+
+    private fun lsx(body: String) = EaLsx.parse("<LSX><Request recipient=\"EbisuSDK\" id=\"5\">$body</Request></LSX>")!!
+
+    @Test fun theGamesSecondSessionGetsTheProfileButNoSecrets() {
+        EaLsx.account = LsxAccount
+        try {
+            val sdk = EaLsx.Session(java.net.Socket(), java.io.ByteArrayOutputStream(), false, unverifiable = true).apply { claimed = true }
+            val profile = EaLsx.answer(sdk, lsx("<GetProfile index=\"0\"/>"))!!
+            assertTrue(profile, profile.contains("UserId=\"1000000000042\""))
+            assertTrue(profile, profile.contains("PersonaId=\"1000000000043\""))
+            assertTrue(profile, profile.contains("Persona=\"Player\""))
+            assertTrue(EaLsx.answer(sdk, lsx("<GetPresence/>"))!!.contains("UserId=\"1000000000042\""))
+            assertEquals("<AuthToken value=\"\"/>", EaLsx.answer(sdk, lsx("<GetAuthToken/>")))
+            assertEquals("<AuthCode value=\"invalid\"/>", EaLsx.answer(sdk, lsx("<GetAuthCode ClientId=\"x\"/>")))
+
+            val stranger = EaLsx.Session(java.net.Socket(), java.io.ByteArrayOutputStream(), false, unverifiable = true)
+            assertTrue(EaLsx.answer(stranger, lsx("<GetProfile index=\"0\"/>"))!!.contains("UserId=\"\""))
+        } finally {
+            EaLsx.account = null
+        }
+    }
+
+    @Test fun getSettingsAnswersWithTheSdksSettingsType() {
+        val session = EaLsx.Session(java.net.Socket(), java.io.ByteArrayOutputStream(), false)
+        assertEquals(
+            "<GetSettingsResponse IsIGOAvailable=\"false\" IsIGOEnabled=\"false\" IsTelemetryEnabled=\"false\" IsManualOffline=\"false\"/>",
+            EaLsx.answer(session, lsx("<GetSettings/>")),
+        )
+    }
+
     @Test fun lsxRequestsAreParsed() {
         val m = EaLsx.parse("<LSX><Request recipient=\"EbisuSDK\" id=\"4\"><GetSetting SettingId=\"ENVIRONMENT\" version=\"\"/></Request></LSX>")!!
         assertEquals("GetSetting", m.name)
@@ -596,8 +635,73 @@ class EaTest {
 
     @Test fun cloudKeysFollowTheMultiplayerId() {
         assertEquals(listOf("195133_195133"), EaCloud.keys("195133", "195133"))
-        assertEquals(listOf("52209", "52209_52209"), EaCloud.keys("52209", ""))
+        assertEquals(listOf("52209", "52209_52209", "52209_"), EaCloud.keys("52209", ""))
         assertEquals("https://x/y?a=1&b=2", EaCloud.manifestUrl("<sync><manifest>https://x/y?a=1&amp;b=2</manifest></sync>"))
         assertTrue(CloudSaves.supports(Store.EA))
+    }
+
+    @Test fun steamFolderFindsGamesInsideAndOutsideTheRootfs() {
+        val dir = Files.createTempDirectory("ea").toFile()
+        val rootfs = File(dir, "linuxfs")
+        val internal = File(rootfs, "root/.local/share/Steam/steamapps/common/Game").apply { mkdirs() }
+        val library = File(dir, "storage/Winlator/Games/steamapps/common/Game").apply { mkdirs() }
+        assertEquals(internal.canonicalFile, EaLaunch.steamFolder(rootfs, internal))
+        assertEquals(library.canonicalFile, EaLaunch.steamFolder(rootfs, library))
+        assertNull(EaLaunch.steamFolder(rootfs, File(dir, "storage/Winlator/Games/steamapps/common/Missing")))
+        assertNull(EaLaunch.steamFolder(rootfs, File(rootfs, "mnt/droiddeck-lib/1/steamapps/common/Game")))
+        assertNull(EaLaunch.steamFolder(rootfs, rootfs))
+        assertNull(EaLaunch.steamFolder(rootfs, null))
+        val link = File(rootfs, "root/escape")
+        Files.createSymbolicLink(link.toPath(), library.toPath())
+        assertNull(EaLaunch.steamFolder(rootfs, link))
+        dir.deleteRecursively()
+    }
+
+    @Test fun aSteamCopysSaveFolderComesFromTheOffersRulesInItsSteamPrefix() {
+        val dir = Files.createTempDirectory("ea").toFile()
+        val prefix = File(dir, "compatdata/1774580/pfx").apply { File(this, "drive_c/users/steamuser").mkdirs() }
+        val install = File(dir, "steamapps/common/Jedi Survivor").apply { mkdirs() }
+        val rules = """<saveFileCriteria><include order="0">%SavedGames%/Respawn/JediSurvivor/*.sav</include></saveFileCriteria>"""
+        val (folder, reason) = com.droiddeck.launcher.stores.CloudSaves.steamSaveFolder(rules, "198300", prefix, install)
+        assertEquals("ok", reason)
+        assertEquals(File(prefix, "drive_c/users/steamuser/Saved Games/Respawn/JediSurvivor").canonicalPath, folder!!.canonicalPath)
+        assertEquals(null to "no-cloud-saves", com.droiddeck.launcher.stores.CloudSaves.steamSaveFolder("", "198300", prefix, install))
+        assertEquals(null to "unresolved", com.droiddeck.launcher.stores.CloudSaves.steamSaveFolder(rules, "", prefix, install))
+        assertEquals(listOf("198300", "198300_198300", "198300_"), EaCloud.keys("198300", ""))
+        dir.deleteRecursively()
+    }
+
+    @Test fun aSteamCopyUsesThePrefixOfItsOwnLibraryAndKeepsStatePerSaveFolder() {
+        val dir = Files.createTempDirectory("ea").toFile()
+        val files = File(dir, "files").apply { mkdirs() }
+        val library = File(dir, "storage/Winlator/Games")
+        val install = File(library, "steamapps/common/Jedi Survivor").apply { mkdirs() }
+        val other = File(dir, "linuxfs/root/.local/share/Steam/steamapps/compatdata/1774580/pfx").apply { mkdirs() }
+        assertNull(com.droiddeck.launcher.stores.CloudSaves.steamPrefix(files, install, 1774580))
+        val own = File(library, "steamapps/compatdata/1774580/pfx").apply { mkdirs() }
+        assertEquals(own, com.droiddeck.launcher.stores.CloudSaves.steamPrefix(files, install, 1774580))
+        val privatePfx = File(com.droiddeck.launcher.session.SecondaryLibrary.privateRoot(files, library), "steamapps/compatdata/1774580/pfx").apply { mkdirs() }
+        assertEquals(privatePfx, com.droiddeck.launcher.stores.CloudSaves.steamPrefix(files, install, 1774580))
+        assertNull(com.droiddeck.launcher.stores.CloudSaves.steamPrefix(files, install, 0))
+        assertNull(com.droiddeck.launcher.stores.CloudSaves.steamPrefix(files, File(dir, "Games/Jedi Survivor").apply { mkdirs() }, 1774580))
+        assertTrue(other.isDirectory)
+        val a = com.droiddeck.launcher.stores.CloudSaves.steamScope("Origin.OFR.50.0004640", File(own, "drive_c"))
+        val b = com.droiddeck.launcher.stores.CloudSaves.steamScope("Origin.OFR.50.0004640", File(privatePfx, "drive_c"))
+        assertTrue(a.startsWith("Origin.OFR.50.0004640@steam-"))
+        assertFalse(a == b)
+        dir.deleteRecursively()
+    }
+
+    @Test fun aFirstSyncWithAnEmptyBaselineKeepsDifferingLocalSaves() {
+        val local = mapOf("SaveGame00.sav" to com.droiddeck.launcher.stores.CloudPlan.Local("aa"), "Same.sav" to com.droiddeck.launcher.stores.CloudPlan.Local("cc"))
+        val remote = mapOf(
+            "SaveGame00.sav" to com.droiddeck.launcher.stores.CloudPlan.Remote("bb", 1L),
+            "Same.sav" to com.droiddeck.launcher.stores.CloudPlan.Remote("cc", 1L),
+            "Missing.sav" to com.droiddeck.launcher.stores.CloudPlan.Remote("dd", 1L),
+        )
+        val plan = com.droiddeck.launcher.stores.CloudPlan.down(local, remote, emptyMap())
+        assertEquals(listOf("SaveGame00.sav"), plan.conflicts)
+        assertEquals(listOf("Missing.sav"), plan.transfer)
+        assertEquals(listOf("Same.sav"), plan.same)
     }
 }

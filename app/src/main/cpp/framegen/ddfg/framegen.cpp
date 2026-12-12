@@ -7,6 +7,34 @@
 
 namespace ddfg {
 
+struct ScratchState {
+    VkDevice ownerDevice = VK_NULL_HANDLE;
+    VkBuffer synthUbo[ddfg::FrameGen::kSynthSlots]{};
+    VkDeviceMemory synthUboMem[ddfg::FrameGen::kSynthSlots]{};
+    void* synthUboPtr[ddfg::FrameGen::kSynthSlots]{};
+    std::vector<VkBuffer> flowUbo; std::vector<VkDeviceMemory> flowUboMem; std::vector<void*> flowUboPtr;
+    VkBuffer expandUbo = VK_NULL_HANDLE; VkDeviceMemory expandUboMem = VK_NULL_HANDLE; void* expandUboPtr = nullptr;
+    VkBuffer flowRegUbo = VK_NULL_HANDLE; VkDeviceMemory flowRegUboMem = VK_NULL_HANDLE; void* flowRegUboPtr = nullptr;
+    VkBuffer gmUbo[ddfg::FrameGen::kGmSlots]{};
+    VkDeviceMemory gmUboMem[ddfg::FrameGen::kGmSlots]{};
+    void* gmUboPtr[ddfg::FrameGen::kGmSlots]{};
+    VkDescriptorSet sLuma[2]{};
+    std::vector<VkDescriptorSet> sDown[2];
+    std::vector<VkDescriptorSet> sFlow[2], sFlowRaw[2];
+    VkDescriptorSet sExpand[ddfg::FrameGen::kGmSlots]{};
+    VkDescriptorSet sExpandRegA[ddfg::FrameGen::kGmSlots]{};
+    VkDescriptorSet sExpandRegB[ddfg::FrameGen::kGmSlots]{};
+    VkDescriptorSet sFlowReg0[2]{}, sFlowRegAB[2]{}, sFlowRegBA[2]{};
+    VkDescriptorSet sSynth[ddfg::FrameGen::kSynthSlots]{};
+    VkDescriptorSet sGmReduce[2][ddfg::FrameGen::kGmSlots]{};
+    std::vector<VkDescriptorSet> sGmPrewarp[2][ddfg::FrameGen::kGmSlots];
+    VkExtent2D builtFor{0,0};
+    uint64_t builtGeneration = 0;
+    bool built = false;
+    bool flowInited = false;
+    bool flowReady = false;
+};
+
 #define VKOK(x) do { if ((x) != VK_SUCCESS) { DDFG_LOGE("vk fail: %s", #x); return false; } } while (0)
 
 uint32_t FrameGen::findMemType(uint32_t bits, VkMemoryPropertyFlags props) const {
@@ -108,6 +136,10 @@ static bool buildSetLayout(const DeviceDispatch* dd, VkDevice dev,
 
 bool FrameGen::init(const DeviceDispatch* dd, const InstanceDispatch* id,
                     VkPhysicalDevice phys, VkDevice dev, uint32_t queueFamily, VkQueue queue) {
+    if (device_ || completionUnknown_ || deviceLost_) {
+        DDFG_LOGE("framegen: refusing to initialize an instance that still owns device resources");
+        return false;
+    }
     dd_ = dd; id_ = id; phys_ = phys; device_ = dev; queueFamily_ = queueFamily; queue_ = queue;
     id_->GetPhysicalDeviceMemoryProperties(phys_, &memProps_);
 
@@ -119,7 +151,7 @@ bool FrameGen::init(const DeviceDispatch* dd, const InstanceDispatch* id,
     VkDescriptorPoolSize sizes[] = {
         {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 256},
         {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 256},
-        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 64},
+        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 128},
         {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 16},
     };
     VkDescriptorPoolCreateInfo pci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
@@ -154,7 +186,7 @@ bool FrameGen::init(const DeviceDispatch* dd, const InstanceDispatch* id,
     if (!makePipe(pGmReduce_,  embedded::OF3_GM_REDUCE,  unused)) return false;
     if (!makePipe(pGmPrewarp_, embedded::OF3_GM_PREWARP, unused)) return false;
     if (!makePipe(pFlowReg_,  embedded::OF3_FLOWREG, unused)) return false;
-    if (!makePipe(pSynth_,    embedded::DDFG_SYNTH, unused)) return false;
+    if (!makePipe(pSynth_,    embedded::DDFG_SYNTH_FALLBACK, unused)) return false;
     if (!makeGmBuffers()) { DDFG_LOGE("framegen: GM SSBO alloc failed - C1 disabled"); }
     DDFG_LOGI("framegen init ok (queueFamily=%u, 10 pipelines, model=%d, C1 gm=%d, C2 flow_reg=%d iters=%d)",
              queueFamily_, cfg_.model, cfg_.gmMode, cfg_.frMode, cfg_.frIters);
@@ -166,24 +198,38 @@ static VkExtent2D levelExtent(VkExtent2D e, int l) {
 }
 
 bool FrameGen::onResize(VkExtent2D extent, VkFormat  , bool force) {
-
-
-    if (!force && ready_ && extent.width == extent_.width && extent.height == extent_.height) return true;
-    if (ready_) {
-        const VkResult idleResult = dd_->DeviceWaitIdle(device_);
-        if (idleResult != VK_SUCCESS) {
-            DDFG_LOGE("framegen resize: DeviceWaitIdle failed (%d); keeping existing images", (int)idleResult);
-            return false;
-        }
+    if (completionUnknown_ || deviceLost_) return false;
+    if (!device_) {
+        DDFG_LOGE("framegen: cannot resize before device initialization");
+        return false;
     }
+    if (!force && ready_ && extent.width == extent_.width && extent.height == extent_.height) return true;
+    if (ready_ && !waitIdle("resize")) return false;
+    if (scratch_ && scratch_->ownerDevice != VK_NULL_HANDLE && !destroyScratchResources()) {
+        DDFG_LOGE("framegen resize: scratch cleanup failed; retaining the previous image set");
+        return false;
+    }
+
+    ready_ = false;
     ++imageGeneration_;
+    invalidatePyramids();
     for (auto& i : pyrA_) destroyImage(i); pyrA_.clear();
     for (auto& i : pyrB_) destroyImage(i); pyrB_.clear();
     for (auto& i : pyrAs_) destroyImage(i); pyrAs_.clear();
     for (auto& i : flowLvl_) destroyImage(i); flowLvl_.clear();
     destroyImage(flowExpA_); destroyImage(flowExpB_);
     destroyImage(flowRegA_); destroyImage(flowRegB_);
-    extent_ = extent; ready_ = false;
+    extent_ = extent;
+
+    for (int i = 0; i < 6; ++i) gmRun_[i] = 0.0;
+    for (int s = 0; s < kGmSlots; ++s) {
+        gmSlotValid_[s] = false;
+        for (int i = 0; i < 6; ++i) gmLinAt_[s][i] = 0.0;
+    }
+    gmHaveEst_ = false;
+    gmEngaged_ = false;
+    gmStableCount_ = 0;
+    gmLastTransPx_ = 0.0f;
 
     const VkImageUsageFlags lumaUsage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
     const VkImageUsageFlags flowUsage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
@@ -234,21 +280,38 @@ void FrameGen::initializeImage(VkCommandBuffer cmd, VkImage img, VkImageLayout t
 }
 
 
-void FrameGen::destroy() {
-    if (!device_) return;
-    const VkResult idleResult = dd_->DeviceWaitIdle(device_);
-    if (idleResult != VK_SUCCESS && idleResult != VK_ERROR_DEVICE_LOST) {
-        DDFG_LOGE("framegen destroy: DeviceWaitIdle failed (%d); preserving resources for safe retry", (int)idleResult);
-        return;
+bool FrameGen::destroy() {
+    if (!device_) return true;
+    if (!deviceLost_) {
+        // A previous wait failure leaves completion unknown, but a later
+        // teardown attempt may safely retry the wait before releasing resources.
+        if (!dd_ || !dd_->DeviceWaitIdle) {
+            ready_ = false;
+            completionUnknown_ = true;
+            DDFG_LOGE("framegen destroy: vkDeviceWaitIdle is unavailable; preserving GPU resources");
+            return false;
+        }
+        const VkResult idleResult = dd_->DeviceWaitIdle(device_);
+        if (idleResult == VK_SUCCESS) completionUnknown_ = false;
+        if (idleResult != VK_SUCCESS) {
+            ready_ = false;
+            if (idleResult == VK_ERROR_DEVICE_LOST) {
+                deviceLost_ = true;
+                DDFG_LOGE("framegen destroy: device lost; releasing owned resources without waiting");
+            } else {
+                completionUnknown_ = true;
+                DDFG_LOGE("framegen destroy: DeviceWaitIdle failed (%d); preserving resources because GPU completion is unknown",
+                          (int)idleResult);
+                return false;
+            }
+        }
     }
-    if (idleResult == VK_ERROR_DEVICE_LOST) {
-        // A lost device cannot become idle again. Still explicitly destroy its
-        // child objects; skip descriptor-pool reset and release scratch ownership.
-        DDFG_LOGE("framegen destroy: device lost; releasing owned resources without waiting");
-        destroyScratchResources(false);
-    } else {
-        destroyScratchResources();
-    }
+
+    ready_ = false;
+    invalidatePyramids();
+    if (descPool_) dd_->DestroyDescriptorPool(device_, descPool_, nullptr);
+    descPool_ = VK_NULL_HANDLE;
+    releaseScratch();
     for (auto& i : pyrA_) destroyImage(i); pyrA_.clear();
     for (auto& i : pyrB_) destroyImage(i); pyrB_.clear();
     for (auto& i : pyrAs_) destroyImage(i); pyrAs_.clear();
@@ -260,15 +323,46 @@ void FrameGen::destroy() {
     destroyPipe(pGmReduce_); destroyPipe(pGmPrewarp_);
     destroyPipe(pFlowReg_);
     for (int s = 0; s < kGmSlots; ++s) {
-        if (gmSsboMem_[s]) dd_->UnmapMemory(device_, gmSsboMem_[s]);
+        if (gmSsboPtr_[s] && gmSsboMem_[s]) dd_->UnmapMemory(device_, gmSsboMem_[s]);
         if (gmSsbo_[s]) dd_->DestroyBuffer(device_, gmSsbo_[s], nullptr);
         if (gmSsboMem_[s]) dd_->FreeMemory(device_, gmSsboMem_[s], nullptr);
         gmSsbo_[s] = VK_NULL_HANDLE; gmSsboMem_[s] = VK_NULL_HANDLE; gmSsboPtr_[s] = nullptr;
     }
     gmBuffersReady_ = false;
-    if (descPool_) dd_->DestroyDescriptorPool(device_, descPool_, nullptr);
     if (linear_) dd_->DestroySampler(device_, linear_, nullptr);
-    descPool_ = VK_NULL_HANDLE; linear_ = VK_NULL_HANDLE; device_ = VK_NULL_HANDLE; ready_ = false;
+    linear_ = VK_NULL_HANDLE;
+    device_ = VK_NULL_HANDLE;
+    ready_ = false;
+    deviceLost_ = false;
+    return true;
+}
+
+void FrameGen::abandon() {
+    device_ = VK_NULL_HANDLE;
+    dd_ = nullptr;
+    id_ = nullptr;
+    phys_ = VK_NULL_HANDLE;
+    queue_ = VK_NULL_HANDLE;
+    linear_ = VK_NULL_HANDLE;
+    descPool_ = VK_NULL_HANDLE;
+    scratch_.reset();
+    pyrA_.clear(); pyrB_.clear(); pyrAs_.clear(); flowLvl_.clear();
+    flowExpA_ = Img{}; flowExpB_ = Img{};
+    flowRegA_ = Img{}; flowRegB_ = Img{};
+    pLuma_ = Pipe{}; pDown_ = Pipe{}; pFlow_ = Pipe{}; pFlowM4_ = Pipe{};
+    pExpand_ = Pipe{}; pExpandM4_ = Pipe{}; pSynth_ = Pipe{};
+    pGmReduce_ = Pipe{}; pGmPrewarp_ = Pipe{}; pFlowReg_ = Pipe{};
+    for (int s = 0; s < kGmSlots; ++s) {
+        gmSsbo_[s] = VK_NULL_HANDLE;
+        gmSsboMem_[s] = VK_NULL_HANDLE;
+        gmSsboPtr_[s] = nullptr;
+        gmSlotValid_[s] = false;
+    }
+    gmBuffersReady_ = false;
+    ready_ = false;
+    invalidatePyramids();
+    completionUnknown_ = false;
+    deviceLost_ = false;
 }
 
 }

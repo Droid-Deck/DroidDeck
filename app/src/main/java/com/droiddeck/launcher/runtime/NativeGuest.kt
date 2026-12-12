@@ -22,14 +22,24 @@ object NativeGuest {
     }
 
     fun enabled(context: Context): Boolean =
-        SessionPrefs.nativeUserland(context) && available(LinuxRuntime.rootDir(context))
+        available(LinuxRuntime.rootDir(context))
+
+    /**
+     * Whether the next session will start natively. The session stages the hook from the APK before
+     * it starts, so the rootfs's loader decides, and a runtime still to be
+     * installed will have one.
+     */
+    fun nextSession(context: Context): Boolean =
+        willRun(LinuxRuntime.rootDir(context), LinuxRuntime.isInstalled(context))
+
+    internal fun willRun(root: File, installed: Boolean): Boolean = !installed || loader(root) != null
 
     /** The mode the running session started in; null between sessions. */
     @Volatile var sessionMode: Boolean? = null
 
     /**
      * Whether a session's helpers (root commands, Flatpak sandboxes, installers) run natively: the
-     * session's own mode while one runs, as the setting can change under it and the rootfs is only
+     * session's own mode while one runs, as the rootfs is only
      * prepared for native programs at a session's start.
      */
     fun forSession(context: Context): Boolean = sessionMode ?: enabled(context)
@@ -65,6 +75,27 @@ object NativeGuest {
             .takeIf { android.os.Build.VERSION.SDK_INT >= 29 && it.isFile }?.path
     }
 
+    /**
+     * [execLoader] through a symlink in the app's files that every call points at the current install;
+     * the native library directory gets a new name whenever the app is installed again. Null when there
+     * is no exec helper or no link could be made.
+     */
+    fun stableExecLoader(context: Context): String? {
+        val target = execLoader ?: return null
+        val link = File(context.filesDir, "libddexec.so")
+        return try {
+            val current = runCatching { android.system.Os.readlink(link.path) }.getOrNull()
+            if (current != target) {
+                link.delete()
+                android.system.Os.symlink(target, link.path)
+            }
+            link.path
+        } catch (e: Exception) {
+            android.util.Log.w("NativeGuest", "no stable link to the exec helper", e)
+            null
+        }
+    }
+
     fun loader(root: File): File? =
         listOf("usr/lib/ld-linux-aarch64.so.1", "lib/ld-linux-aarch64.so.1").map { File(root, it) }.firstOrNull { it.exists() }
 
@@ -94,8 +125,11 @@ object NativeGuest {
     private fun hostProgram(root: File, program: String): File = File(root, program.removePrefix("/"))
 
     /** The environment of the session process: the hook's root, the mounts proot used to make, the preload list. */
-    fun sessionEnvironment(root: File, binds: List<String>, program: String, hostname: String? = null): Map<String, String> {
-        val preload = preloadList(root)
+    fun sessionEnvironment(
+        root: File, binds: List<String>, program: String, hostname: String? = null, lseEmu: String? = null,
+    ): Map<String, String> {
+        val preload = preloadList(root).filterNot { lseEmu == "0" && it.substringAfterLast('/') == "liblse_emu.so" }
+        val lse = lseEmu ?: "1".takeIf { preload.any { it.substringAfterLast('/') == "liblse_emu.so" } }
         return linkedMapOf(
             "DDNATV_ROOT" to root.path,
             "DDNATV_EXEC" to execLoader.orEmpty(),
@@ -103,6 +137,7 @@ object NativeGuest {
             "DDNATV_HOSTNAME" to hostname.orEmpty(),
             "DDNATV_BINDS" to binds.joinToString("|") { if (it.contains(':')) it else "$it:$it" },
             "DDNATV_PRELOAD" to preload.joinToString(":"),
+            "LSE_EMU" to lse.orEmpty(),
             "LD_PRELOAD" to (preload.map { File(root, it.removePrefix("/")).path } + hook(root).path).joinToString(":"),
         ).filterValues { it.isNotEmpty() }
     }
@@ -112,8 +147,9 @@ object NativeGuest {
         File(BwrapSpawner.hostPath(binds.map { BwrapSpawner.Bind.parse(it) }, root.path, cwd)).takeIf { it.isDirectory } ?: root
 
     /** A process for [guest] (argv) started as proot would with [binds], in guest directory [cwd]. */
-    fun processBuilder(context: Context, root: File, binds: List<String>, guest: List<String>, cwd: String = "/root"): ProcessBuilder =
-        ProcessBuilder(command(root, guest.first(), guest.drop(1)))
+    fun processBuilder(context: Context, root: File, binds: List<String>, guest: List<String>, cwd: String = "/root"): ProcessBuilder {
+        if (sessionMode == null) prepare(context, root)
+        return ProcessBuilder(command(root, guest.first(), guest.drop(1)))
             .directory(workingDirectory(root, binds, cwd))
             .also { builder ->
                 builder.environment().apply {
@@ -121,6 +157,7 @@ object NativeGuest {
                     putAll(sessionEnvironment(root, binds, guest.first(), SessionPrefs.guestHostname(context)))
                 }
             }
+    }
 
     private const val RUNPATH_CONF = "etc/ld.so.conf.d/zz-droiddeck-native.conf"
     private val SCAN_DIRS = listOf("usr/lib", "usr/local/lib", "opt")
@@ -149,6 +186,7 @@ object NativeGuest {
     }
 
     /** What a rootfs needs before anything runs in it natively; cheap once done. */
+    @Synchronized
     fun prepare(context: Context, root: File) {
         val relinked = relinkAbsoluteSymlinks(context, root)
         if (relinked > 0) android.util.Log.i(TAG, "native userland: $relinked absolute symlinks made relative")
