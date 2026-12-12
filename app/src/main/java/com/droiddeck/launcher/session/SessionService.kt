@@ -676,6 +676,11 @@ class SessionService : Service() {
         com.droiddeck.launcher.stores.StoreLaunchRequests.start(this)
 
         val sessionDir = openSessionFolder()
+        val mode = SessionState.mode
+        val reports = Thread({
+            DeviceReport.write(this, File(sessionDir, "device.txt"), mode)
+            NetworkReport.write(this, File(sessionDir, "network.txt"))
+        }, "session-reports").apply { start() }
         try {
             SessionEvents.step("game-environment") {
                 com.droiddeck.launcher.runtime.BattleNet.ensureDefaults(this, SessionState.program)
@@ -683,6 +688,7 @@ class SessionService : Service() {
             }
         } catch (e: Exception) {
             Log.e(TAG, "could not publish the game environment", e)
+            reports.join()
             failSession(gen, "GAME_ENVIRONMENT_FAILED", getString(R.string.session_game_environment_failed), -1)
             stopSession(-1, gen)
             abandonStart(gen, sessionDir)
@@ -712,6 +718,7 @@ class SessionService : Service() {
                 .onSuccess { if (it != null) Log.i(TAG, it) }
                 .onFailure { Log.w(TAG, "forced components", it) }
         }
+        reports.join()
         try {
             SessionEvents.step("client-environment") { addClientEnvironment(guest, steamHere, agentEnvironment, customEnvironment) }
         } catch (e: IllegalStateException) {
@@ -1227,8 +1234,6 @@ class SessionService : Service() {
         SessionState.eventsFile = File(sessionDir, "events.jsonl")
         SessionEvents.record("session.logs_ready", mapOf("logDir" to sessionDir.path))
         if (EnhancedDiagnostics.isActive(this, sessionDir)) SessionEvents.record("diagnostics.enhanced", mapOf("schema" to 1))
-        DeviceReport.write(this, File(sessionDir, "device.txt"), SessionState.mode)
-        NetworkReport.write(this, File(sessionDir, "network.txt"))
         SessionLogCapture.start(File(sessionDir, "app.log"), SessionPaths.startedAt(sessionDir))
         MemoryLog.start()
         return sessionDir

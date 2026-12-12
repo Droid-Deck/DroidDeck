@@ -47,10 +47,10 @@ pipewire() {
     def test_steam_session_keeps_its_pipewire_startup(self):
         self.assertEqual(1, SESSION.count(HELPER + ' start'))
         start = SESSION.index(HELPER + ' start &')
-        fonts = SESSION.index('/usr/local/bin/droiddeck-fonts', start)
+        fonts = SESSION.index('  device_fonts=', start)
         wait = SESSION.index('if wait "$pipewire_start"; then', fonts)
         end = SESSION.index('    run_gamescope ', wait)
-        start_block = SESSION[SESSION.rindex('  if ', 0, start):fonts]
+        start_block = SESSION[SESSION.index('  unset DD_ARM_SETUP'):fonts]
         wait_block = SESSION[wait:end]
         for mode, tegra, status, expected in [('steam', 0, 0, 'ready'), ('steam', 0, 1, 'unset'),
                                                ('run', 0, 0, 'unset'), ('steam', 1, 0, 'unset')]:
@@ -64,7 +64,8 @@ pipewire() {
 fi
 echo "${PW_ENV:-unset}"
 """
-            env = dict(os.environ, mode=mode, DD_TEGRA_XWAYLAND=str(tegra), status=str(status))
+            env = dict(os.environ, mode=mode, DD_TEGRA_XWAYLAND=str(tegra), status=str(status),
+                       XDG_DATA_HOME='/nonexistent')
             out = subprocess.check_output(['bash', '-c', script.replace(HELPER, 'pipewire')], env=env, text=True)
             self.assertEqual(expected, out.splitlines()[-1])
 
