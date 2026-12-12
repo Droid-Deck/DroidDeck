@@ -2066,6 +2066,7 @@
     <string name="swap_screens_unavailable">Az alsó képernyő jelenleg nem használható</string>
     <string name="swap_game_screen_group">Játékképernyő</string>
     <string name="swap_game_screen">A játék megjelenítése:</string>
+    <string name="monitor_resolution">Monitor felbontása</string>
     <string name="swap_game_screen_top">Felső képernyő</string>
     <string name="swap_game_screen_bottom">Alsó képernyő</string>
     <string name="bottom_page_downloads">Letöltések</string>

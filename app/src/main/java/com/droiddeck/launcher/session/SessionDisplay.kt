@@ -59,20 +59,20 @@ object SessionDisplay {
     fun screenSize(panel: Pair<Int, Int>): Pair<Int, Int> =
         (maxOf(panel.first, panel.second) and 1.inv()) to (minOf(panel.first, panel.second) and 1.inv())
 
-    fun resolveChoice(panel: Pair<Int, Int>, choice: String, portrait: Boolean = false): Pair<Int, Int> {
+    fun resolveChoice(panel: Pair<Int, Int>, choice: String, portrait: Boolean = false, shape: String = SessionPrefs.SHAPE_AUTO): Pair<Int, Int> {
         fun orient(size: Pair<Int, Int>) = if (portrait) size.second to size.first else size
         if (choice == MATCH_SCREEN) return orient(screenSize(panel))
         followScale(choice)?.let { return orient(scaledDown(screenSize(panel), it)) }
-        presetHeight(choice)?.let { return orient(resolve(panel, it, SessionPrefs.SHAPE_AUTO)) }
+        presetHeight(choice)?.let { return orient(resolve(panel, it, shape)) }
         val parts = choice.split('x').map { it.toIntOrNull() }
         return if (parts.size == 2 && parts.all { it != null && it > 0 }) parts[0]!! to parts[1]!!
-        else orient(resolve(panel, 720, SessionPrefs.SHAPE_AUTO))
+        else orient(resolve(panel, 720, shape))
     }
 
-    fun resolutionOptions(panel: Pair<Int, Int>): List<String> {
+    fun resolutionOptions(panel: Pair<Int, Int>, shape: String = SessionPrefs.SHAPE_AUTO): List<String> {
         val panelHeight = minOf(panel.first, panel.second)
         return PRESET_HEIGHTS.filter { it <= panelHeight }.map { "${it}p" }
-            .filter { resolveChoice(panel, it) != screenSize(panel) } + MATCH_SCREEN + FOLLOW_SCREEN + FOLLOW_SCALES.map(::followScaled)
+            .filter { resolveChoice(panel, it, shape = shape) != screenSize(panel) } + MATCH_SCREEN + FOLLOW_SCREEN + FOLLOW_SCALES.map(::followScaled)
     }
 
     fun followSize(width: Int, height: Int, controlsBelow: Boolean = false, scale: Float = 1f): Pair<Int, Int>? =

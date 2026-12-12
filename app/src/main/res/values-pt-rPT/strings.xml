@@ -2097,6 +2097,7 @@
     <string name="swap_screens_unavailable">O ecrã inferior não está livre neste momento</string>
     <string name="swap_game_screen_group">Ecrã do jogo</string>
     <string name="swap_game_screen">Mostrar o jogo em</string>
+    <string name="monitor_resolution">Resolução do monitor</string>
     <string name="swap_game_screen_top">Ecrã superior</string>
     <string name="swap_game_screen_bottom">Ecrã inferior</string>
     <string name="bottom_page_downloads">Transferências</string>

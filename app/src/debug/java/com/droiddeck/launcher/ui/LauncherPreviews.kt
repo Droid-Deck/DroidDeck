@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -90,6 +91,13 @@ private fun SessionMenu(page: SessionDrawerPage, steam: Boolean = true, desktop:
 @DroidDeckPreviews @Composable private fun SessionMenuSessionPreview() = SessionMenu(SessionDrawerPage.SESSION)
 @DroidDeckPreviews @Composable private fun SessionMenuSaveStatePreview() = SessionMenu(SessionDrawerPage.SESSION, saveStates = true)
 @DroidDeckPreviews @Composable private fun SessionMenuDesktopPreview() = SessionMenu(SessionDrawerPage.CONTROLLER, steam = false, desktop = true)
+
+/** The Display page while the game shows on an external monitor, with its Second screen group open. */
+@DroidDeckPreviews @Composable private fun SessionMenuMonitorPreview() = PreviewHost {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    remember { DrawerSectionState.openForPreview(context, listOf("display-second")) }
+    SessionDrawer(true, SessionDrawerPage.DISPLAY, controllerActive = true, onPageChange = {}, a = sampleDrawerActions(monitor = true))
+}
 
 /** The in-game menu docked on the bottom screen, with the screen picker in its header. */
 @Composable
@@ -191,6 +199,7 @@ internal val previewCases: List<PreviewCase> = portsPreviewCases + listOf(
     PreviewCase("session-menu-session") { SessionMenu(SessionDrawerPage.SESSION) },
     PreviewCase("session-menu-save-state") { SessionMenu(SessionDrawerPage.SESSION, saveStates = true) },
     PreviewCase("session-menu-desktop") { SessionMenu(SessionDrawerPage.CONTROLLER, steam = false, desktop = true) },
+    PreviewCase("session-menu-monitor") { SessionMenuMonitorPreview() },
     PreviewCase("session-menu-docked") { DockedMenu(SessionDrawerPage.CONTROLLER) },
     PreviewCase("session-menu-docked-display") { DockedMenu(SessionDrawerPage.DISPLAY) },
     PreviewCase("bottom-panel-bar") { BottomPanelBar() },

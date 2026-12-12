@@ -2042,6 +2042,7 @@
     <string name="swap_screens_unavailable">หน้าจอล่างไม่ว่างตอนนี้</string>
     <string name="swap_game_screen_group">หน้าจอเกม</string>
     <string name="swap_game_screen">แสดงเกมที่</string>
+    <string name="monitor_resolution">ความละเอียดจอภาพ</string>
     <string name="swap_game_screen_top">หน้าจอบน</string>
     <string name="swap_game_screen_bottom">หน้าจอล่าง</string>
     <string name="bottom_page_downloads">ดาวน์โหลด</string>

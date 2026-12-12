@@ -2166,6 +2166,7 @@
     <string name="swap_screens_unavailable">الشاشة السفلية مشغولة حاليًا</string>
     <string name="swap_game_screen_group">شاشة اللعبة</string>
     <string name="swap_game_screen">عرض اللعبة على</string>
+    <string name="monitor_resolution">دقة الشاشة الخارجية</string>
     <string name="swap_game_screen_top">الشاشة العلوية</string>
     <string name="swap_game_screen_bottom">الشاشة السفلية</string>
     <string name="bottom_page_downloads">التنزيلات</string>

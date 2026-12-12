@@ -2066,6 +2066,7 @@
     <string name="swap_screens_unavailable">Het onderste scherm is nu niet vrij.</string>
     <string name="swap_game_screen_group">Gamescherm</string>
     <string name="swap_game_screen">Game tonen op</string>
+    <string name="monitor_resolution">Monitorresolutie</string>
     <string name="swap_game_screen_top">Bovenste scherm</string>
     <string name="swap_game_screen_bottom">Onderste scherm</string>
     <string name="bottom_page_downloads">Downloads</string>

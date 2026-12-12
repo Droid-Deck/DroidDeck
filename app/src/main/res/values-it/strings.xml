@@ -2082,6 +2082,7 @@
     <string name="swap_screens_unavailable">Lo schermo inferiore non è libero al momento</string>
     <string name="swap_game_screen_group">Schermo di gioco</string>
     <string name="swap_game_screen">Mostra il gioco su</string>
+    <string name="monitor_resolution">Risoluzione monitor</string>
     <string name="swap_game_screen_top">Schermo superiore</string>
     <string name="swap_game_screen_bottom">Schermo inferiore</string>
     <string name="bottom_page_downloads">Download</string>

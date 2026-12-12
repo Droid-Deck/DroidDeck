@@ -2058,6 +2058,7 @@
     <string name="swap_screens_unavailable">Alt ekran şu anda boş değil</string>
     <string name="swap_game_screen_group">Oyun ekranı</string>
     <string name="swap_game_screen">Oyunun gösterileceği ekran</string>
+    <string name="monitor_resolution">Monitör çözünürlüğü</string>
     <string name="swap_game_screen_top">Üst ekran</string>
     <string name="swap_game_screen_bottom">Alt ekran</string>
     <string name="bottom_page_downloads">İndirmeler</string>

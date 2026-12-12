@@ -2066,6 +2066,7 @@
     <string name="swap_screens_unavailable">निचली स्क्रीन अभी उपलब्ध नहीं है</string>
     <string name="swap_game_screen_group">गेम स्क्रीन</string>
     <string name="swap_game_screen">गेम किस स्क्रीन पर दिखाएँ</string>
+    <string name="monitor_resolution">मॉनिटर रिज़ॉल्यूशन</string>
     <string name="swap_game_screen_top">ऊपरी स्क्रीन</string>
     <string name="swap_game_screen_bottom">निचली स्क्रीन</string>
     <string name="bottom_page_downloads">डाउनलोड</string>
