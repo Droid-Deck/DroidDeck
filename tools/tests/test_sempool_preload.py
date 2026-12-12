@@ -110,7 +110,10 @@ int main(int argc, char **argv) {
   const char *mode = argv[1];
   uint32_t first = 0, last = 0, distinct = 0;
   if (!strcmp(mode, "files-then-loop")) {
-    char out[] = "/tmp/sempool-out-XXXXXX", in[] = "/tmp/sempool-in-XXXXXX";
+    const char *dir = getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp";
+    char out[4096], in[4096];
+    snprintf(out, sizeof out, "%s/sempool-out-XXXXXX", dir);
+    snprintf(in, sizeof in, "%s/sempool-in-XXXXXX", dir);
     int fo = mkstemp(out), fi = mkstemp(in);
     uint32_t zeros[16] = {0};
     if (fo < 0 || fi < 0 || write(fi, zeros, sizeof zeros) != sizeof zeros || lseek(fi, 0, SEEK_SET)) return 5;
@@ -134,6 +137,12 @@ int main(int argc, char **argv) {
     uint32_t h2 = create(0x7fffffff, 0);
     distinct = h2 != h;
     nt_close(q[1], a[0], h2);
+  } else if (!strcmp(mode, "used-low-bits")) {
+    uint32_t h = create(0x7fffffff, 0);
+    nt_other(q[1], a[0], 99, h | 3);
+    nt_close(q[1], a[0], h);
+    uint32_t h2 = create(0x7fffffff, 0);
+    distinct = h2 != h;
   } else if (!strcmp(mode, "freed-then-used")) {
     uint32_t h = create(0x7fffffff, 0);
     nt_close(q[1], a[0], h);
@@ -238,6 +247,9 @@ class SemaphorePoolPreloadTest(unittest.TestCase):
 
     def test_a_semaphore_named_in_another_request_is_really_closed(self):
         self.assertEqual(self.run_program("used"), (2, 1, 1, 1))
+
+    def test_a_semaphore_named_with_tag_bits_in_another_request_is_really_closed(self):
+        self.assertEqual(self.run_program("used-low-bits"), (2, 1, 1, 1))
 
     def test_a_kept_semaphore_named_after_its_close_is_closed_before_that_request(self):
         self.assertEqual(self.run_program("freed-then-used"), (2, 1, 1, 1))
