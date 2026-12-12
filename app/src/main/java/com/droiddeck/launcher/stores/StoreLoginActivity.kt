@@ -36,6 +36,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 class StoreLoginActivity : ComponentActivity() {
     companion object {
+        /** What a flow's `finish` returns when [commitIfCurrent] refused to keep the sign-in: nothing was saved. */
+        internal const val NOT_KEPT = "\u0000not-kept"
         private const val TAG = "StoreLogin"
         const val EXTRA_STORE = "store"
         const val EXTRA_CLIENT_URL = "client_url"
@@ -388,6 +390,7 @@ class StoreLoginActivity : ComponentActivity() {
 
     private fun settle(attempt: Flow, problem: String?) {
         runOnUiThread {
+            if (problem == NOT_KEPT) return@runOnUiThread
             if (closed || flow !== attempt) {
                 if (problem == null) StoresState.refresh(applicationContext)
                 return@runOnUiThread

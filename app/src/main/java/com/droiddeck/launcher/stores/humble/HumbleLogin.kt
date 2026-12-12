@@ -41,6 +41,7 @@ internal class HumbleLogin(override val userAgent: String) : StoreLoginActivity.
         return try {
             if (!activity.commitIfCurrent(this) { HumbleAuth.save(activity, cookies, email, userAgent) }) {
                 Log.d(TAG, "sign-in closed or replaced before it was kept")
+                return StoreLoginActivity.NOT_KEPT
             }
             null
         } catch (e: Exception) {

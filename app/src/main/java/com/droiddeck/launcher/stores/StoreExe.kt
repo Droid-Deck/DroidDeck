@@ -31,9 +31,13 @@ object StoreExe {
         collectLinux(folder, candidates, 0)
         if (candidates.isEmpty()) return ""
         val key = title.lowercase().replace(Regex("[^a-z0-9]"), "")
-        val matches = candidates.filter { f ->
-            val n = f.nameWithoutExtension.lowercase().replace(Regex("[^a-z0-9]"), "")
-            n.isNotEmpty() && (n == key || (key.length >= 4 && key.startsWith(n)) || (n.length >= 4 && n.startsWith(key)))
+        fun name(f: File) = f.nameWithoutExtension.lowercase().replace(Regex("[^a-z0-9]"), "")
+        val exact = candidates.filter { name(it).let { n -> n.isNotEmpty() && n == key } }
+        val matches = exact.ifEmpty {
+            candidates.filter { f ->
+                val n = name(f)
+                n.isNotEmpty() && ((key.length >= 4 && n.length >= 4 && key.startsWith(n)) || (n.length >= 4 && n.startsWith(key)))
+            }
         }
         val best = matches.ifEmpty { candidates }
             .sortedWith(compareBy<File> { depth(folder, it) }.thenByDescending { is64(it) }.thenByDescending { it.length() }).first()
@@ -65,23 +69,23 @@ object StoreExe {
     }
 
     /**
-     * An x86 or x86-64 ELF program, which FEX runs: type EXEC, or a position-independent executable (type DYN with an
-     * entry point and a program interpreter), not a shared library.
+     * An x86 or x86-64 ELF program, which FEX runs: a complete header and program header table, an entry point inside a
+     * loadable segment, and type EXEC or DYN (a position-independent executable, static or not). A shared library has no
+     * entry point and is not one.
      */
     internal fun isX86Elf(file: File): Boolean = runCatching {
         java.io.RandomAccessFile(file, "r").use { raf ->
             val head = ByteArray(64)
             val read = raf.read(head)
-            if (read < 20) return@use false
+            if (read < 52) return@use false
             if (head[0] != 0x7F.toByte() || head[1] != 'E'.code.toByte() || head[2] != 'L'.code.toByte() || head[3] != 'F'.code.toByte()) return@use false
             if (head[5].toInt() != 1) return@use false
             val wide = head[4].toInt() == 2
             val b = java.nio.ByteBuffer.wrap(head).order(java.nio.ByteOrder.LITTLE_ENDIAN)
             val type = b.getShort(16).toInt() and 0xFFFF
             val machine = b.getShort(18).toInt() and 0xFFFF
-            if (machine != 0x3E && machine != 0x03) return@use false
-            if (type == 2) return@use true
-            if (type != 3 || read < (if (wide) 64 else 52)) return@use false
+            if (machine != (if (wide) 0x3E else 0x03)) return@use false
+            if ((type != 2 && type != 3) || read < (if (wide) 64 else 52)) return@use false
             val entry = if (wide) b.getLong(24) else (b.getInt(24).toLong() and 0xFFFFFFFFL)
             if (entry == 0L) return@use false
             val phoff = if (wide) b.getLong(32) else (b.getInt(28).toLong() and 0xFFFFFFFFL)
@@ -92,7 +96,13 @@ object StoreExe {
             raf.seek(phoff)
             if (raf.read(table) < table.size) return@use false
             val t = java.nio.ByteBuffer.wrap(table).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-            (0 until phnum).any { t.getInt(it * phentsize) == 3 }
+            (0 until phnum).any { i ->
+                val at = i * phentsize
+                if (t.getInt(at) != 1) return@any false
+                val vaddr = if (wide) t.getLong(at + 16) else (t.getInt(at + 8).toLong() and 0xFFFFFFFFL)
+                val memsz = if (wide) t.getLong(at + 40) else (t.getInt(at + 20).toLong() and 0xFFFFFFFFL)
+                entry >= vaddr && entry < vaddr + memsz
+            }
         }
     }.getOrDefault(false)
 

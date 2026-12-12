@@ -58,14 +58,19 @@ internal object HumbleUpdates {
     }
 
     private fun restore(app: Context) {
-        if (!restored.compareAndSet(false, true)) return
-        val started = generation
-        val saved = decode(HumblePrefs.get(app).getString(KEY_FOUND, null))
-        StoresState.post {
-            if (started != generation) return@post
-            for ((k, v) in saved) if (k !in available) available[k] = v
-        }
+        StoresState.post { restored(app) }
     }
+
+    /** Loads the saved offers once, on the main thread, before anything changes [available]; so a removal is never undone. */
+    private fun restored(app: Context) {
+        if (!restored.compareAndSet(false, true)) return
+        for ((k, v) in decode(HumblePrefs.get(app).getString(KEY_FOUND, null))) if (k !in available) available[k] = v
+    }
+
+    /** Per game, the latest check asked for; a check's answer applies only if no newer check of that game started. */
+    private val revisions = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    private fun nextRevision(key: String): Int = revisions.merge(key, 1, Int::plus) ?: 1
 
     private fun save(app: Context) {
         HumblePrefs.get(app).edit().putString(KEY_FOUND, encode(available.toMap())).apply()
@@ -88,10 +93,12 @@ internal object HumbleUpdates {
                 val found = LinkedHashMap<String, HumbleUpdate>()
                 val answered = HashSet<String>()
                 val seen = HashMap<String, String>()
+                val asked = HashMap<String, Int>()
                 var failed = false
                 games.forEachIndexed { i, game ->
                     if (i > 0) Thread.sleep(GAP_MS)
                     seen[game.key] = snapshot(game)
+                    asked[game.key] = nextRevision(game.key)
                     val itemId = game.sidecar.extra[HumbleLibrary.ITEM_ID].orEmpty()
                     val variants = if (itemId.isBlank()) null else HumbleLibrary.refresh(app, itemId)
                     if (variants == null) failed = true
@@ -103,7 +110,9 @@ internal object HumbleUpdates {
                 if (started != generation || account != HumbleAuth.generation) return@Thread
                 StoresState.post {
                     if (started != generation || account != HumbleAuth.generation) return@post
+                    restored(app)
                     for (k in answered) {
+                        if (revisions[k] != asked[k]) continue
                         val now = StoresState.installed.firstOrNull { it.key == k } ?: continue
                         if (seen[k] != snapshot(now)) continue
                         val u = found[k]
@@ -126,6 +135,7 @@ internal object HumbleUpdates {
         val started = generation
         val account = HumbleAuth.generation
         val before = snapshot(game)
+        val revision = nextRevision(game.key)
         Thread({
             try {
                 val itemId = game.sidecar.extra[HumbleLibrary.ITEM_ID].orEmpty()
@@ -133,8 +143,10 @@ internal object HumbleUpdates {
                 val found = evaluate(variants, game.sidecar)
                 StoresState.post {
                     if (started != generation || account != HumbleAuth.generation) return@post
+                    restored(app)
                     val now = StoresState.installed.firstOrNull { it.key == game.key }
-                    if (variants != null && now != null && snapshot(now) == before) {
+                    if (now == null || snapshot(now) != before || revisions[game.key] != revision) return@post
+                    if (variants != null) {
                         if (found != null) available[game.key] = found else available.remove(game.key)
                         save(app)
                     }
@@ -171,6 +183,8 @@ internal object HumbleUpdates {
     fun applied(context: Context, key: String) {
         val app = context.applicationContext
         StoresState.post {
+            restored(app)
+            nextRevision(key)
             available.remove(key)
             save(app)
         }

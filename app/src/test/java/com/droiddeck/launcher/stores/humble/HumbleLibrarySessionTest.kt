@@ -85,6 +85,15 @@ class HumbleLibrarySessionTest {
         assertEquals("b@example.com", HumbleAuth.email(app))
     }
 
+    @Test fun aSyncMergeKeepsANewerRefresh() {
+        val session = HumbleAuth.generation
+        HumbleLibrary.saveDetails(app, mapOf("x" to HumbleLibrary.Cached(200L, emptyList(), "", "https://poster")), session)
+        val merged = HumbleLibrary.mergeDetails(app, mapOf("x" to HumbleLibrary.Cached(100L, emptyList(), "", ""), "y" to HumbleLibrary.Cached(150L, emptyList(), "", "")), session)
+        assertEquals(200L, merged.getValue("x").at)
+        assertEquals("https://poster", HumbleLibrary.loadDetails(app).getValue("x").poster)
+        assertEquals(setOf("x", "y"), HumbleLibrary.loadDetails(app).keys)
+    }
+
     @Test fun signingInAgainAsTheSameAccountKeepsItsLibrary() {
         HumbleAuth.save(app, mapOf("ory_session_a" to "a"), "a@example.com", "ua")
         HumbleLibrary.saveDetails(app, cached(), HumbleAuth.generation)

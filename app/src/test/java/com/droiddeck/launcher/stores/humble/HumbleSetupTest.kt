@@ -72,6 +72,17 @@ class HumbleSetupTest {
         assertEquals("elf", File(out, "game.x86_64").readText())
     }
 
+    @Test fun aZipCommentHoldingAnEndSignatureIsNotTheEnd() {
+        val bytes = java.io.ByteArrayOutputStream()
+        ZipOutputStream(bytes).use { z ->
+            z.setComment(String(byteArrayOf(0x50, 0x4B, 0x05, 0x06) + ByteArray(18), Charsets.ISO_8859_1))
+            for ((name, text) in listOf("scripts/mojosetup_mainline.lua" to "--", "data/game.x86_64" to "elf")) { z.putNextEntry(ZipEntry(name)); z.write(text.toByteArray()); z.closeEntry() }
+        }
+        val stub = "#!/bin/sh\n".toByteArray()
+        val bundle = tmp.newFile("comment.sh").apply { writeBytes(stub + bytes.toByteArray()) }
+        assertEquals(stub.size.toLong(), HumbleSetup.embeddedZipOffset(bundle))
+    }
+
     @Test fun aPlainScriptIsNotABundle() {
         val script = tmp.newFile("run.sh").apply { writeText("#!/bin/sh\necho hi\n") }
         assertNull(HumbleSetup.embeddedZipOffset(script))

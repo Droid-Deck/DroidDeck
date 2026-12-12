@@ -55,6 +55,7 @@ internal object HumbleAuth {
             generation++
             jar = LinkedHashMap(cookies)
             if (!before.equals(email, ignoreCase = true)) HumbleLibrary.forgetAccount(context.applicationContext)
+            StoresState.post { StoresState.expired.remove(Store.HUMBLE) }
         }
     }
 
@@ -102,6 +103,14 @@ internal object HumbleAuth {
         val o = runCatching { JSONObject(answer.text) }.getOrNull() ?: return Check(null, false)
         if (o.has("active") && !o.optBoolean("active")) return Check(null, true)
         return Check(o.optJSONObject("identity")?.optJSONObject("traits")?.optString("email")?.takeIf { it.isNotBlank() }, true)
+    }
+
+    /**
+     * Marks the sign-in expired for the session [session] only. A sign-in bumps [generation] before it queues clearing the
+     * flag, so a mark queued for an older session either runs first and is cleared, or runs later and is refused.
+     */
+    fun markExpired(session: Int) {
+        StoresState.post { if (session == generation) StoresState.expired[Store.HUMBLE] = true }
     }
 
     fun clear(context: Context) {

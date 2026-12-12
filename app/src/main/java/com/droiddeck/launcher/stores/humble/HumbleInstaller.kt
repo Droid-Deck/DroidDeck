@@ -116,10 +116,10 @@ internal class HumbleInstaller(
     }
 
     /** A build id from an older list: the same platform and file name in the current one. */
+    /** An explicitly chosen file listed under a new id: the same platform and file name, nothing else. */
     private fun sameFile(variants: List<HumbleVariant>, id: String): HumbleBuild? {
-        val key = id.substringBefore('|')
         val old = HumbleBuilds.byId(HumbleLibrary.variants(item), id) ?: return null
-        return HumbleBuilds.successor(variants, old.platform, key, old.file.name)
+        return HumbleBuilds.all(variants).firstOrNull { it.platform == old.platform && it.file.filename == old.file.filename && it.file.name == old.file.name }
     }
 
     override fun cancel(deleteFiles: Boolean) {
@@ -177,8 +177,7 @@ internal class HumbleInstaller(
             val url = try {
                 HumbleApi.signedUrl(app, itemId, build.variant.key, build.file.web)
             } catch (e: HumbleApi.SessionExpired) {
-                val sent = session
-                StoresState.post { if (sent == HumbleAuth.generation) StoresState.expired[Store.HUMBLE] = true }
+                HumbleAuth.markExpired(session)
                 throw IllegalStateException(app.getString(R.string.stores_sync_sign_in))
             } ?: throw IllegalStateException(app.getString(R.string.stores_humble_no_link))
             var conn: HttpURLConnection? = null
@@ -210,8 +209,12 @@ internal class HumbleInstaller(
                 }
                 if (have > 0) handle.log(if (append) "Humble: resuming at $have bytes" else "Humble: server ignored the resume, starting over")
                 var done = if (append) have else 0L
-                val total = rangeTotal(conn.getHeaderField("Content-Range")).takeIf { append && it > 0 }
-                    ?: conn.contentLengthLong.takeIf { it > 0 }?.let { if (append) it + have else it } ?: expected
+                val total = if (append) {
+                    rangeTotal(conn.getHeaderField("Content-Range")).takeIf { it > 0 } ?: expected.takeIf { it > 0 }
+                        ?: conn.contentLengthLong.takeIf { it > 0 }?.let { it + have } ?: 0L
+                } else {
+                    conn.contentLengthLong.takeIf { it > 0 } ?: expected
+                }
                 handle.progress(done, total)
                 val buffer = ByteArray(256 * 1024)
                 conn.inputStream.use { input ->

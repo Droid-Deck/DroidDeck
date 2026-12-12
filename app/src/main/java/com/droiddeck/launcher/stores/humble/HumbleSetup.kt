@@ -164,14 +164,25 @@ internal object HumbleSetup {
                 val bb = ByteBuffer.wrap(buf, i, 22).order(java.nio.ByteOrder.LITTLE_ENDIAN)
                 val cdSize = bb.getInt(i + 12).toLong() and 0xFFFFFFFFL
                 val cdOffset = bb.getInt(i + 16).toLong() and 0xFFFFFFFFL
+                val comment = bb.getShort(i + 20).toInt() and 0xFFFF
                 val eocd = length - tail + i
+                if (eocd + 22 + comment != length) continue
                 zip64Offset(raf, eocd)?.let { return it }
                 if (cdSize == 0xFFFFFFFFL || cdOffset == 0xFFFFFFFFL) return null
                 val start = eocd - cdSize - cdOffset
-                return start.takeIf { it >= 0 }
+                if (cdSize == 0L || start < 0 || !centralDirectoryAt(raf, eocd - cdSize)) continue
+                return start
             }
         }
         return null
+    }
+
+    private fun centralDirectoryAt(raf: RandomAccessFile, at: Long): Boolean {
+        if (at < 0) return false
+        val sig = ByteArray(4)
+        raf.seek(at)
+        if (raf.read(sig) < 4) return false
+        return sig[0] == 0x50.toByte() && sig[1] == 0x4B.toByte() && sig[2] == 0x01.toByte() && sig[3] == 0x02.toByte()
     }
 
     private fun zip64Offset(raf: RandomAccessFile, eocd: Long): Long? {
