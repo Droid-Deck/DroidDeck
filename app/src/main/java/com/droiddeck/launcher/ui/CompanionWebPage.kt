@@ -9,25 +9,36 @@ import android.view.HapticFeedbackConstants
 import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
 import android.webkit.MimeTypeMap
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.companion.CompanionBridge
@@ -40,28 +51,53 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicLong
 
 private const val TAG = "CompanionPage"
 private const val MAX_BATCH = 256
+private const val MAX_QUEUED_CHARS = 4L * 1024 * 1024
+private const val PAGE_CSP = "connect-src 'self'"
 
 /** A package's page, drawn in a WebView that can reach only the package, the game's files (if allowed) and the bridge. */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 internal fun CompanionWebPage(pkg: CompanionStore.Installed, appId: Long) {
+    var generation by remember(pkg, appId) { mutableIntStateOf(0) }
+    var stopped by remember(pkg, appId) { mutableStateOf(false) }
+    if (stopped) {
+        Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically)) {
+            Text(stringResource(R.string.companion_page_stopped), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center)
+            BottomPillButton(stringResource(R.string.store_try_again), "companion-page-reload") {
+                generation++
+                stopped = false
+            }
+        }
+    } else {
+        key(generation) { CompanionWebView(pkg, appId) { stopped = true } }
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun CompanionWebView(pkg: CompanionStore.Installed, appId: Long, onStopped: () -> Unit) {
     val context = LocalContext.current
     val manifest = pkg.manifest
     val background = MaterialTheme.colorScheme.background.toArgb()
-    val bridge = remember(pkg) { manifest.link?.let(::CompanionBridge) }
-    var loaded by remember(pkg) { mutableStateOf(false) }
-    var status by remember(pkg) { mutableStateOf(CompanionBridge.Status.WAITING) }
-    val gameDir = remember(pkg, appId) {
+    val bridge = remember { manifest.link?.let(::CompanionBridge) }
+    var loaded by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf(CompanionBridge.Status.WAITING) }
+    val gameDir = remember {
         if (CompanionManifest.GAME_FILES_READ in manifest.permissions) CompanionGameFiles.gameDir(context, appId) else null
     }
-    val web = remember(pkg) { companionWebView(context, pkg, appId, gameDir, bridge, background) { loaded = true } }
-    val inbox = remember(pkg) { Inbox(web) }
+    val web = remember { companionWebView(context, pkg, appId, gameDir, bridge, background, onLoaded = { loaded = true }, onStopped = onStopped) }
+    val inbox = remember { Inbox(web) }
     DisposableEffect(web) {
         onDispose {
+            inbox.close()
             bridge?.close()
+            (web.parent as? android.view.ViewGroup)?.removeView(web)
             web.destroy()
         }
     }
@@ -85,23 +121,39 @@ internal fun CompanionWebPage(pkg: CompanionStore.Installed, appId: Long) {
     }
 }
 
-/** Hands messages to the page in batches, at most once per frame, so a chatty mod cannot flood the main thread. */
+/**
+ * Hands messages to the page in batches, at most once per frame, so a chatty mod cannot flood the main thread. A page
+ * that falls more than [MAX_QUEUED_CHARS] behind loses the oldest messages: mods send state, so the newest matter most.
+ */
 private class Inbox(private val web: WebView) {
     private val queue = ConcurrentLinkedQueue<String>()
+    private val queued = AtomicLong()
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var scheduled = false
+    @Volatile private var closed = false
 
     fun add(message: String) {
+        if (closed) return
         queue.add(message)
+        if (queued.addAndGet(message.length.toLong()) > MAX_QUEUED_CHARS) {
+            while (queued.get() > MAX_QUEUED_CHARS) queued.addAndGet(-(queue.poll() ?: break).length.toLong())
+        }
         if (scheduled) return
         scheduled = true
         main.postDelayed(::flush, 16)
     }
 
+    fun close() {
+        closed = true
+        main.removeCallbacksAndMessages(null)
+        queue.clear()
+    }
+
     private fun flush() {
         scheduled = false
+        if (closed) return
         val batch = JSONArray()
-        while (batch.length() < MAX_BATCH) batch.put(queue.poll() ?: break)
+        while (batch.length() < MAX_BATCH) batch.put((queue.poll() ?: break).also { queued.addAndGet(-it.length.toLong()) })
         if (batch.length() > 0) web.evaluateJavascript("window.droiddeck&&droiddeck._receive($batch)", null)
         if (queue.isNotEmpty() && !scheduled) {
             scheduled = true
@@ -112,7 +164,8 @@ private class Inbox(private val web: WebView) {
 
 @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
 private fun companionWebView(
-    context: Context, pkg: CompanionStore.Installed, appId: Long, gameDir: File?, bridge: CompanionBridge?, background: Int, onLoaded: () -> Unit,
+    context: Context, pkg: CompanionStore.Installed, appId: Long, gameDir: File?, bridge: CompanionBridge?, background: Int,
+    onLoaded: () -> Unit, onStopped: () -> Unit,
 ): WebView {
     val manifest = pkg.manifest
     val origin = "https://${manifest.id}.companion.droiddeck"
@@ -127,7 +180,9 @@ private fun companionWebView(
         allowFileAccess = false
         allowContentAccess = false
         mediaPlaybackRequiresUserGesture = false
+        blockNetworkLoads = true
     }
+    // WebSockets bypass shouldInterceptRequest; the CSP on every response covers them.
     web.setBackgroundColor(background)
     // The game keeps the controller: the page is for touch only.
     web.isFocusable = false
@@ -163,6 +218,12 @@ private fun companionWebView(
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
 
         override fun onPageFinished(view: WebView, url: String) = onLoaded()
+
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            Log.w(TAG, "${manifest.id}: page renderer gone (crashed=${detail.didCrash()})")
+            onStopped()
+            return true
+        }
     }
     web.webChromeClient = object : WebChromeClient() {
         override fun onConsoleMessage(message: ConsoleMessage): Boolean {
@@ -190,7 +251,7 @@ private fun response(name: String, body: java.io.InputStream): WebResourceRespon
         else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
     }
     return WebResourceResponse(mime, if (mime.startsWith("text/") || mime == "application/json") "utf-8" else null, 200, "OK",
-        mapOf("Cache-Control" to "no-cache"), body)
+        mapOf("Cache-Control" to "no-cache", "Content-Security-Policy" to PAGE_CSP), body)
 }
 
 private fun notFound() = WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), java.io.ByteArrayInputStream(ByteArray(0)))

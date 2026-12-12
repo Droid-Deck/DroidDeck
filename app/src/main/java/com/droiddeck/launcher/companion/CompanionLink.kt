@@ -41,7 +41,7 @@ class CompanionLink(private val port: Int, private val path: String = "/") {
                 readUntilClosed(ws, onText)
             } finally {
                 socket.set(null)
-                runCatching { ws.close() }
+                ws.abort()
                 onConnected(false)
             }
             currentCoroutineContext().ensureActive()
@@ -58,7 +58,7 @@ class CompanionLink(private val port: Int, private val path: String = "/") {
             if (cont.isActive) cont.resume(Unit)
         }
         cont.invokeOnCancellation {
-            runCatching { ws.close() }
+            ws.abort()
             reader.interrupt()
         }
     }

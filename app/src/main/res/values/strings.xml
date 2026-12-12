@@ -2554,6 +2554,7 @@
     <string name="companion_game_files">game files</string>
     <string name="companion_restart_game">Restart the game to apply its launch changes</string>
     <string name="companion_port_busy">Another app is using port %1$d, so the game cannot reach this page</string>
+    <string name="companion_page_stopped">The companion page stopped.</string>
     <string name="bottom_page_mirror">Mirror</string>
     <string name="bottom_mirror_pick">Drag over the part of the game to show here, such as the minimap.</string>
     <string name="bottom_mirror_save">Save region</string>

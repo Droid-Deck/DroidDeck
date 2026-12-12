@@ -22,6 +22,9 @@ object CompanionStore {
         val page: File get() = File(dir, manifest.page)
     }
 
+    /** Held by every change to packages, their game files and the published launch changes; the UI and agent both make them. */
+    private val lock = Any()
+
     /** Bumped whenever packages or their game choices change, so open pages reload. */
     val revision = mutableIntStateOf(0)
 
@@ -46,16 +49,15 @@ object CompanionStore {
     }.toMap()
 
     /** Turns [id] on for [appId], or every package off with null, and installs or removes its game files. */
-    fun setEnabled(context: Context, appId: Long, id: String?) {
-        val previous = enabledFor(context, appId)
+    fun setEnabled(context: Context, appId: Long, id: String?): Unit = synchronized(lock) {
         val next = id?.let { requireNotNull(get(context, it)) { "No companion package '$it'" } }
         if (next != null) require(appId in next.manifest.steamApps) { "${next.manifest.name} is not made for app $appId" }
-        if (previous != null) CompanionGameFiles.remove(context, appId)
+        CompanionGameFiles.remove(context, appId)
         prefs(context).edit().apply { if (next == null) remove("app.$appId") else putString("app.$appId", next.manifest.id) }.commit()
         try {
             if (next != null) CompanionGameFiles.apply(context, next, appId)
         } catch (error: Exception) {
-            CompanionGameFiles.remove(context, appId)
+            runCatching { CompanionGameFiles.remove(context, appId) }
             prefs(context).edit().remove("app.$appId").commit()
             throw error
         } finally {
@@ -65,7 +67,7 @@ object CompanionStore {
     }
 
     /** Unpacks a `.ddcompanion` zip, replacing an older copy of the same package. Games it is on for get the new game files. */
-    fun import(context: Context, input: InputStream): Installed {
+    fun import(context: Context, input: InputStream): Installed = synchronized(lock) {
         val incoming = File(packagesDir(context), ".incoming-${System.nanoTime()}")
         try {
             unzip(input, incoming)
@@ -80,18 +82,18 @@ object CompanionStore {
             val installed = Installed(manifest, target)
             for (game in games) {
                 val applied = game in manifest.steamApps && runCatching { CompanionGameFiles.apply(context, installed, game) }
-                    .onFailure { CompanionGameFiles.remove(context, game) }.isSuccess
+                    .onFailure { runCatching { CompanionGameFiles.remove(context, game) } }.isSuccess
                 if (!applied) prefs(context).edit().remove("app.$game").commit()
             }
             publishLaunch(context)
             revision.intValue++
-            return installed
+            installed
         } finally {
             incoming.deleteRecursively()
         }
     }
 
-    fun remove(context: Context, id: String) {
+    fun remove(context: Context, id: String): Unit = synchronized(lock) {
         for ((game, pkg) in enabledGames(context)) if (pkg == id) setEnabled(context, game, null)
         File(packagesDir(context), id).takeIf { CompanionManifest.relative(id, "id") == id }?.deleteRecursively()
         revision.intValue++

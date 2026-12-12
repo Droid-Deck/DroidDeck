@@ -2162,6 +2162,7 @@
     <string name="companion_game_files">fail permainan</string>
     <string name="companion_restart_game">Mulakan semula permainan untuk menggunakan perubahan pelancarannya</string>
     <string name="companion_port_busy">Apl lain sedang menggunakan port %1$d, jadi permainan tidak dapat mencapai halaman ini</string>
+    <string name="companion_page_stopped">Halaman pendamping berhenti.</string>
     <string name="bottom_page_mirror">Cermin</string>
     <string name="bottom_mirror_pick">Seret ke atas bahagian permainan yang mahu dipaparkan di sini, seperti peta mini.</string>
     <string name="bottom_mirror_save">Simpan kawasan</string>

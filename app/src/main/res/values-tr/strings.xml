@@ -2178,6 +2178,7 @@
     <string name="companion_game_files">oyun dosyaları</string>
     <string name="companion_restart_game">Başlatma değişikliklerini uygulamak için oyunu yeniden başlatın</string>
     <string name="companion_port_busy">%1$d portunu başka bir uygulama kullanıyor, bu yüzden oyun bu sayfaya ulaşamıyor</string>
+    <string name="companion_page_stopped">Yardımcı sayfa durdu.</string>
     <string name="bottom_page_mirror">Ayna</string>
     <string name="bottom_mirror_pick">Burada gösterilecek oyun bölümünün üzerinden sürükleyin, örneğin mini harita.</string>
     <string name="bottom_mirror_save">Bölgeyi kaydet</string>

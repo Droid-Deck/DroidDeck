@@ -2236,6 +2236,7 @@
     <string name="companion_game_files">pliki gry</string>
     <string name="companion_restart_game">Uruchom grę ponownie, aby zastosować zmiany uruchamiania</string>
     <string name="companion_port_busy">Port %1$d jest używany przez inną aplikację, więc gra nie może połączyć się z tą stroną</string>
+    <string name="companion_page_stopped">Strona towarzysza została zatrzymana.</string>
     <string name="bottom_page_mirror">Lustro</string>
     <string name="bottom_mirror_pick">Przeciągnij po fragmencie gry, który ma się tu wyświetlać, np. minimapie.</string>
     <string name="bottom_mirror_save">Zapisz obszar</string>

@@ -2186,6 +2186,7 @@
     <string name="companion_game_files">spillfiler</string>
     <string name="companion_restart_game">Start spillet på nytt for å ta i bruk oppstartsendringene</string>
     <string name="companion_port_busy">En annen app bruker port %1$d, så spillet kan ikke nå denne siden</string>
+    <string name="companion_page_stopped">Følgesvennsiden stoppet.</string>
     <string name="bottom_page_mirror">Speil</string>
     <string name="bottom_mirror_pick">Dra over den delen av spillet som skal vises her, for eksempel minikartet.</string>
     <string name="bottom_mirror_save">Lagre område</string>

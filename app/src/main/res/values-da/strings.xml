@@ -2186,6 +2186,7 @@
     <string name="companion_game_files">spilfiler</string>
     <string name="companion_restart_game">Genstart spillet for at anvende dets startændringer</string>
     <string name="companion_port_busy">En anden app bruger port %1$d, så spillet kan ikke nå denne side</string>
+    <string name="companion_page_stopped">Ledsagersiden stoppede.</string>
     <string name="bottom_page_mirror">Spejl</string>
     <string name="bottom_mirror_pick">Træk hen over den del af spillet, der skal vises her, f.eks. minikortet.</string>
     <string name="bottom_mirror_save">Gem område</string>

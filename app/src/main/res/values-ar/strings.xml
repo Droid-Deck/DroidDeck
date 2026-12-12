@@ -2286,6 +2286,7 @@
     <string name="companion_game_files">ملفات اللعبة</string>
     <string name="companion_restart_game">أعد تشغيل اللعبة لتطبيق تغييرات التشغيل الخاصة بها</string>
     <string name="companion_port_busy">يستخدم تطبيق آخر المنفذ %1$d، لذا لا يمكن للعبة الوصول إلى هذه الصفحة</string>
+    <string name="companion_page_stopped">توقفت صفحة الرفيق.</string>
     <string name="bottom_page_mirror">المرآة</string>
     <string name="bottom_mirror_pick">اسحب فوق جزء اللعبة الذي تريد عرضه هنا، مثل الخريطة المصغّرة.</string>
     <string name="bottom_mirror_save">احفظ المنطقة</string>

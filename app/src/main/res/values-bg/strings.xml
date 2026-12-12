@@ -2186,6 +2186,7 @@
     <string name="companion_game_files">файлове на играта</string>
     <string name="companion_restart_game">Рестартирайте играта, за да се приложат промените при стартиране</string>
     <string name="companion_port_busy">Друго приложение използва порт %1$d, затова играта не може да достигне тази страница</string>
+    <string name="companion_page_stopped">Страницата-придружител спря.</string>
     <string name="bottom_page_mirror">Огледало</string>
     <string name="bottom_mirror_pick">Плъзнете върху частта от играта, която да се показва тук, например мини картата.</string>
     <string name="bottom_mirror_save">Запази областта</string>

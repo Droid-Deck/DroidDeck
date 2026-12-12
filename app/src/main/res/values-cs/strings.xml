@@ -2236,6 +2236,7 @@
     <string name="companion_game_files">soubory hry</string>
     <string name="companion_restart_game">Restartujte hru, aby se projevily změny spuštění</string>
     <string name="companion_port_busy">Port %1$d používá jiná aplikace, takže se hra k této stránce nemůže připojit</string>
+    <string name="companion_page_stopped">Stránka společníka se zastavila.</string>
     <string name="bottom_page_mirror">Zrcadlo</string>
     <string name="bottom_mirror_pick">Táhnutím označte část hry, která se tu má zobrazit, například minimapu.</string>
     <string name="bottom_mirror_save">Uložit oblast</string>

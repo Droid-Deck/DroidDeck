@@ -2236,6 +2236,7 @@
     <string name="companion_game_files">файли гри</string>
     <string name="companion_restart_game">Перезапустіть гру, щоб застосувати зміни запуску</string>
     <string name="companion_port_busy">Порт %1$d використовує інший застосунок, тому гра не може дістатися цієї сторінки</string>
+    <string name="companion_page_stopped">Сторінка-компаньйон зупинилася.</string>
     <string name="bottom_page_mirror">Дзеркало</string>
     <string name="bottom_mirror_pick">Проведіть по частині гри, яку треба показувати тут, наприклад по мінікарті.</string>
     <string name="bottom_mirror_save">Зберегти область</string>

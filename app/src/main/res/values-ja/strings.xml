@@ -2162,6 +2162,7 @@
     <string name="companion_game_files">ゲームファイル</string>
     <string name="companion_restart_game">起動設定の変更を適用するにはゲームを再起動してください</string>
     <string name="companion_port_busy">別のアプリがポート %1$d を使用しているため、ゲームからこのページに接続できません</string>
+    <string name="companion_page_stopped">コンパニオンページが停止しました。</string>
     <string name="bottom_page_mirror">ミラー</string>
     <string name="bottom_mirror_pick">ミニマップなど、ここに表示したいゲーム画面の部分をドラッグで選びます。</string>
     <string name="bottom_mirror_save">範囲を保存</string>

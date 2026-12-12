@@ -2186,6 +2186,7 @@
     <string name="companion_game_files">gamebestanden</string>
     <string name="companion_restart_game">Start de game opnieuw om de startwijzigingen toe te passen</string>
     <string name="companion_port_busy">Een andere app gebruikt poort %1$d, dus de game kan deze pagina niet bereiken</string>
+    <string name="companion_page_stopped">De metgezelpagina is gestopt.</string>
     <string name="bottom_page_mirror">Spiegel</string>
     <string name="bottom_mirror_pick">Sleep over het deel van de game dat hier moet verschijnen, zoals de minikaart.</string>
     <string name="bottom_mirror_save">Gebied opslaan</string>

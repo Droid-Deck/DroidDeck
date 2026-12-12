@@ -2178,6 +2178,7 @@
     <string name="companion_game_files">Spieldateien</string>
     <string name="companion_restart_game">Starte das Spiel neu, um seine Startänderungen zu übernehmen</string>
     <string name="companion_port_busy">Eine andere App verwendet Port %1$d, daher kann das Spiel diese Seite nicht erreichen</string>
+    <string name="companion_page_stopped">Die Begleitseite wurde beendet.</string>
     <string name="bottom_page_mirror">Spiegel</string>
     <string name="bottom_mirror_pick">Ziehe über den Teil des Spiels, der hier erscheinen soll, etwa die Minikarte.</string>
     <string name="bottom_mirror_save">Bereich speichern</string>

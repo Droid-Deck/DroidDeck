@@ -2211,6 +2211,7 @@
     <string name="companion_game_files">fișierele jocului</string>
     <string name="companion_restart_game">Repornește jocul ca să aplici modificările de lansare</string>
     <string name="companion_port_busy">Altă aplicație folosește portul %1$d, așa că jocul nu poate accesa această pagină</string>
+    <string name="companion_page_stopped">Pagina însoțitoare s-a oprit.</string>
     <string name="bottom_page_mirror">Oglindă</string>
     <string name="bottom_mirror_pick">Trage peste partea din joc care să apară aici, de exemplu minimapa.</string>
     <string name="bottom_mirror_save">Salvează zona</string>

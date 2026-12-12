@@ -2225,6 +2225,7 @@
     <string name="companion_game_files">arquivos do jogo</string>
     <string name="companion_restart_game">Reinicie o jogo para aplicar as alterações de inicialização</string>
     <string name="companion_port_busy">Outro app está usando a porta %1$d, então o jogo não consegue acessar esta página</string>
+    <string name="companion_page_stopped">A página complementar parou.</string>
     <string name="bottom_page_mirror">Espelho</string>
     <string name="bottom_mirror_pick">Arraste sobre a parte do jogo que deve aparecer aqui, como o minimapa.</string>
     <string name="bottom_mirror_save">Salvar região</string>

@@ -2162,6 +2162,7 @@
     <string name="companion_game_files">ไฟล์เกม</string>
     <string name="companion_restart_game">รีสตาร์ทเกมเพื่อใช้การเปลี่ยนแปลงการเปิดเกม</string>
     <string name="companion_port_busy">มีแอปอื่นใช้พอร์ต %1$d อยู่ เกมจึงเข้าถึงหน้านี้ไม่ได้</string>
+    <string name="companion_page_stopped">หน้าคู่หูหยุดทำงาน</string>
     <string name="bottom_page_mirror">กระจก</string>
     <string name="bottom_mirror_pick">ลากครอบส่วนของเกมที่ต้องการแสดงที่นี่ เช่น มินิแมป</string>
     <string name="bottom_mirror_save">บันทึกพื้นที่</string>

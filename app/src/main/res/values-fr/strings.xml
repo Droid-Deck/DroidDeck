@@ -2210,6 +2210,7 @@
     <string name="companion_game_files">fichiers du jeu</string>
     <string name="companion_restart_game">Redémarrez le jeu pour appliquer ses changements de lancement</string>
     <string name="companion_port_busy">Une autre application utilise le port %1$d, le jeu ne peut donc pas accéder à cette page</string>
+    <string name="companion_page_stopped">La page compagnon s\'est arrêtée.</string>
     <string name="bottom_page_mirror">Miroir</string>
     <string name="bottom_mirror_pick">Faites glisser sur la partie du jeu à afficher ici, comme la mini-carte.</string>
     <string name="bottom_mirror_save">Enregistrer la zone</string>

@@ -2162,6 +2162,7 @@
     <string name="companion_game_files">게임 파일</string>
     <string name="companion_restart_game">실행 변경 사항을 적용하려면 게임을 다시 시작하세요</string>
     <string name="companion_port_busy">다른 앱이 포트 %1$d을(를) 사용 중이어서 게임이 이 페이지에 연결할 수 없습니다</string>
+    <string name="companion_page_stopped">컴패니언 페이지가 중지되었습니다.</string>
     <string name="bottom_page_mirror">미러</string>
     <string name="bottom_mirror_pick">미니맵처럼 여기에 표시할 게임 화면 부분을 드래그하세요.</string>
     <string name="bottom_mirror_save">영역 저장</string>

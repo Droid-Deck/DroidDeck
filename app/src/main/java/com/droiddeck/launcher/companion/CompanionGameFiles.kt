@@ -17,6 +17,7 @@ import java.util.zip.ZipInputStream
  */
 object CompanionGameFiles {
     private const val STATE = "games"
+    private const val MAX_DOWNLOAD = 512L * 1024 * 1024
 
     /** The Steam install folder of [appId] in any library DroidDeck knows. */
     fun gameDir(context: Context, appId: Long): File? = Library.steamLibraries(context).firstNotNullOfOrNull { (library, _) ->
@@ -32,44 +33,52 @@ object CompanionGameFiles {
         apply(pkg, game, stateDir(context), appId.toString(), File(context.cacheDir, "companion-downloads"))
     }
 
+    /**
+     * Takes the package's files out of [appId]'s folder. When the folder cannot be found and its library is missing too
+     * (an SD card taken out), the record and backups stay so turning it off can be retried once the storage is back.
+     */
     fun remove(context: Context, appId: Long) {
-        val game = gameDir(context, appId)
-        remove(game, stateDir(context), appId.toString())
+        val state = stateDir(context)
+        val key = appId.toString()
+        val game = gameDir(context, appId) ?: recordedRoot(state, key)?.let { root ->
+            val library = root.parentFile?.parentFile?.parentFile
+            check(library == null || library.isDirectory) { "The game's storage is not available" }
+            root.takeIf { it.isDirectory }
+        }
+        remove(game, state, key)
     }
 
     internal fun apply(pkg: CompanionStore.Installed, game: File, state: File, key: String, downloads: File, fetch: (String, File) -> Unit = ::download) {
-        val record = Record(pkg.manifest.id, game.canonicalFile, File(state, "$key.backup"))
-        try {
-            for (copy in pkg.manifest.install.files) {
-                val source = File(pkg.dir, copy.from)
-                if (source.isFile) record.write(copy.to) { source.inputStream().use { input -> it.outputStream().use(input::copyTo) } }
-                else source.walkTopDown().filter { it.isFile }.forEach { file ->
-                    record.write("${copy.to}/${file.relativeTo(source).invariantSeparatorsPath}") { out -> file.inputStream().use { i -> out.outputStream().use(i::copyTo) } }
-                }
+        if (File(state, "$key.json").isFile) remove(game, state, key)
+        val record = Record(pkg.manifest.id, game.canonicalFile, File(state, "$key.backup"), File(state, "$key.json"))
+        for (copy in pkg.manifest.install.files) {
+            val source = File(pkg.dir, copy.from)
+            if (source.isFile) record.write(copy.to) { source.inputStream().use { input -> it.outputStream().use(input::copyTo) } }
+            else source.walkTopDown().filter { it.isFile }.forEach { file ->
+                record.write("${copy.to}/${file.relativeTo(source).invariantSeparatorsPath}") { out -> file.inputStream().use { i -> out.outputStream().use(i::copyTo) } }
             }
-            for (item in pkg.manifest.install.downloads) {
-                if (item.ifMissing != null && record.resolve(item.ifMissing).exists()) continue
-                downloads.mkdirs()
-                val file = File(downloads, item.sha256)
-                if (!file.isFile || sha256(file) != item.sha256) {
-                    val partial = File(downloads, item.sha256 + ".part")
+        }
+        for (item in pkg.manifest.install.downloads) {
+            if (item.ifMissing != null && record.resolve(item.ifMissing).exists()) continue
+            downloads.mkdirs()
+            val file = File(downloads, item.sha256)
+            if (!file.isFile || sha256(file) != item.sha256) {
+                val partial = File(downloads, item.sha256 + ".part")
+                try {
                     fetch(item.url, partial)
                     val got = sha256(partial)
-                    if (got != item.sha256) {
-                        partial.delete()
-                        throw IllegalStateException("${item.url} does not match its sha256 (got $got)")
-                    }
+                    check(got == item.sha256) { "${item.url} does not match its sha256 (got $got)" }
                     check(partial.renameTo(file))
+                } finally {
+                    partial.delete()
                 }
-                if (item.unzip) unzipInto(file, item.to, record)
-                else record.write(item.to) { out -> file.inputStream().use { i -> out.outputStream().use(i::copyTo) } }
             }
-        } finally {
-            state.mkdirs()
-            File(state, "$key.json").writeText(record.json().toString())
+            if (item.unzip) unzipInto(file, item.to, record)
+            else record.write(item.to) { out -> file.inputStream().use { i -> out.outputStream().use(i::copyTo) } }
         }
     }
 
+    /** Undoes a recorded install. [game] null means the game is gone, so only the record is dropped. */
     internal fun remove(game: File?, state: File, key: String) {
         val file = File(state, "$key.json")
         if (!file.isFile) return
@@ -81,12 +90,14 @@ object CompanionGameFiles {
             for (i in written.length() - 1 downTo 0) {
                 val rel = written.getString(i)
                 val target = File(root, rel)
-                target.delete()
                 val kept = File(backups, rel)
                 if (kept.isFile) {
                     target.parentFile?.mkdirs()
-                    kept.renameTo(target)
+                    // Backups live in app storage and the game may be on an SD card, where a rename cannot reach. They are
+                    // deleted only once every file is back, so a removal that fails halfway can run again.
+                    kept.copyTo(target, overwrite = true)
                 } else {
+                    check(!target.exists() || target.delete()) { "Could not delete $rel" }
                     var dir = target.parentFile
                     while (dir != null && dir != root && dir.path.startsWith(root.path) && dir.list()?.isEmpty() == true) {
                         dir.delete()
@@ -99,6 +110,9 @@ object CompanionGameFiles {
         file.delete()
     }
 
+    private fun recordedRoot(state: File, key: String): File? =
+        runCatching { JSONObject(File(state, "$key.json").readText()).optString("root").takeIf { it.isNotEmpty() }?.let(::File) }.getOrNull()
+
     private fun unzipInto(zipFile: File, to: String, record: Record) {
         ZipInputStream(zipFile.inputStream().buffered()).use { zip ->
             while (true) {
@@ -110,8 +124,9 @@ object CompanionGameFiles {
         }
     }
 
-    private class Record(val id: String, val root: File, val backups: File) {
-        val files = ArrayList<String>()
+    /** Saves itself before each change to the game folder, so a process killed halfway can still be undone. */
+    private class Record(val id: String, val root: File, val backups: File, val journal: File) {
+        val files = LinkedHashSet<String>()
 
         fun resolve(rel: String): File {
             val file = File(root, CompanionManifest.relative(rel, "game path")).canonicalFile
@@ -122,19 +137,32 @@ object CompanionGameFiles {
         fun write(rel: String, body: (File) -> Unit) {
             val target = resolve(rel)
             val clean = target.relativeTo(root).invariantSeparatorsPath
-            if (target.exists() && clean !in files) {
-                val kept = File(backups, clean)
-                if (!kept.exists()) {
-                    kept.parentFile!!.mkdirs()
-                    target.copyTo(kept, overwrite = true)
+            if (clean !in files) {
+                if (target.exists()) {
+                    val kept = File(backups, clean)
+                    if (!kept.exists()) {
+                        kept.parentFile!!.mkdirs()
+                        val partial = File(kept.path + ".part")
+                        target.copyTo(partial, overwrite = true)
+                        check(partial.renameTo(kept)) { "Could not keep $clean aside" }
+                    }
                 }
+                files += clean
+                save()
             }
             target.parentFile!!.mkdirs()
-            files += clean
             body(target)
         }
 
-        fun json() = JSONObject().put("id", id).put("files", JSONArray(files))
+        private fun save() {
+            journal.parentFile!!.mkdirs()
+            val partial = File(journal.path + ".part")
+            java.io.FileOutputStream(partial).use { out ->
+                out.write(JSONObject().put("id", id).put("root", root.path).put("files", JSONArray(files.toList())).toString().toByteArray())
+                out.fd.sync()
+            }
+            check(partial.renameTo(journal)) { "Could not save the companion record" }
+        }
     }
 
     private fun download(url: String, out: File) {
@@ -144,7 +172,20 @@ object CompanionGameFiles {
         connection.instanceFollowRedirects = true
         try {
             check(connection.responseCode == 200) { "$url answered ${connection.responseCode}" }
-            connection.inputStream.use { input -> out.outputStream().use { input.copyTo(it) } }
+            check(connection.contentLengthLong <= MAX_DOWNLOAD) { "$url is larger than ${MAX_DOWNLOAD / (1024 * 1024)} MiB" }
+            connection.inputStream.use { input ->
+                out.outputStream().use { sink ->
+                    val buffer = ByteArray(64 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        total += n
+                        check(total <= MAX_DOWNLOAD) { "$url is larger than ${MAX_DOWNLOAD / (1024 * 1024)} MiB" }
+                        sink.write(buffer, 0, n)
+                    }
+                }
+            }
         } finally {
             connection.disconnect()
         }

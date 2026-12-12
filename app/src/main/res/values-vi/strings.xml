@@ -2162,6 +2162,7 @@
     <string name="companion_game_files">tệp game</string>
     <string name="companion_restart_game">Khởi động lại trò chơi để áp dụng các thay đổi khi khởi chạy</string>
     <string name="companion_port_busy">Một ứng dụng khác đang dùng cổng %1$d, nên trò chơi không thể truy cập trang này</string>
+    <string name="companion_page_stopped">Trang đồng hành đã dừng.</string>
     <string name="bottom_page_mirror">Phản chiếu</string>
     <string name="bottom_mirror_pick">Kéo qua phần trò chơi muốn hiển thị ở đây, chẳng hạn bản đồ nhỏ.</string>
     <string name="bottom_mirror_save">Lưu vùng</string>

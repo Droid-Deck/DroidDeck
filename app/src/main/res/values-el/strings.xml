@@ -2186,6 +2186,7 @@
     <string name="companion_game_files">αρχεία παιχνιδιού</string>
     <string name="companion_restart_game">Επανεκκινήστε το παιχνίδι για να εφαρμοστούν οι αλλαγές εκκίνησης</string>
     <string name="companion_port_busy">Μια άλλη εφαρμογή χρησιμοποιεί τη θύρα %1$d, οπότε το παιχνίδι δεν μπορεί να φτάσει σε αυτή τη σελίδα</string>
+    <string name="companion_page_stopped">Η σελίδα συνοδείας σταμάτησε.</string>
     <string name="bottom_page_mirror">Καθρέφτης</string>
     <string name="bottom_mirror_pick">Σύρετε πάνω από το μέρος του παιχνιδιού που θέλετε να εμφανίζεται εδώ, όπως ο μικρός χάρτης.</string>
     <string name="bottom_mirror_save">Αποθήκευση περιοχής</string>

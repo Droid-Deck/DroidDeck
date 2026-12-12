@@ -2186,6 +2186,7 @@
     <string name="companion_game_files">játékfájlok</string>
     <string name="companion_restart_game">Indítsd újra a játékot az indítási módosítások alkalmazásához</string>
     <string name="companion_port_busy">A(z) %1$d portot egy másik alkalmazás használja, ezért a játék nem éri el ezt az oldalt</string>
+    <string name="companion_page_stopped">A társoldal leállt.</string>
     <string name="bottom_page_mirror">Tükör</string>
     <string name="bottom_mirror_pick">Húzd át a játék azon részét, amelyet itt szeretnél látni, például a minitérképet.</string>
     <string name="bottom_mirror_save">Terület mentése</string>

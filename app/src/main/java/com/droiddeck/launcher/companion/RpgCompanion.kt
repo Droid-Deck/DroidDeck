@@ -52,8 +52,14 @@ object RpgCompanion {
         JSONObject().put("type", "command").put("id", "dd-$seq").put("command", "radio").put("params", JSONObject().put("enable", on)).toString()
 
     private fun skyrim(state: State, f: JSONObject): State {
-        fun bar(key: String) = if (f.has(key) && f.has("$key.max")) Bar(key, f.optDouble(key).toFloat(), f.optDouble("$key.max").toFloat()) else null
-        val bars = listOfNotNull(bar("health"), bar("magicka"), bar("stamina")).ifEmpty { state.bars }
+        // With sendOnChange the mod sends only the fields that changed, so each value and maximum keeps its last reading.
+        fun bar(key: String): Bar? {
+            val old = state.bars.firstOrNull { it.key == key }
+            val value = if (f.has(key)) f.optDouble(key).toFloat() else old?.value ?: return null
+            val max = if (f.has("$key.max")) f.optDouble("$key.max").toFloat() else old?.max ?: return null
+            return Bar(key, value, max)
+        }
+        val bars = listOfNotNull(bar("health"), bar("magicka"), bar("stamina"))
         val slots = f.optJSONArray("hotkeys")?.let { arr ->
             List(arr.length()) { arr.optJSONObject(it) }.filterNotNull().filter { it.optBoolean("bound") }.map {
                 Slot(it.optInt("slot").toString(), it.optString("name"), it.optString("school").ifEmpty { it.optString("categoryType") }, false)

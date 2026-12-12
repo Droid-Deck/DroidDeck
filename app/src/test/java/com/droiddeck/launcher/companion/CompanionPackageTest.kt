@@ -135,6 +135,35 @@ class CompanionPackageTest {
     }
 
     @Test
+    fun anInstallCutShortIsUndoneFromItsRecord() {
+        val pkgDir = tmp.newFolder("package")
+        File(pkgDir, "game").mkdirs()
+        File(pkgDir, "game/first.ini").writeText("first")
+        File(pkgDir, "game/second.ini").writeText("second")
+        val pkg = CompanionStore.Installed(CompanionManifest.parse(manifest {
+            getJSONObject("install").put("files", org.json.JSONArray()
+                .put(JSONObject().put("from", "game/first.ini").put("to", "settings.ini"))
+                .put(JSONObject().put("from", "game/second.ini").put("to", "settings.ini")))
+            getJSONObject("install").put("downloads", org.json.JSONArray().put(JSONObject()
+                .put("url", "https://example.invalid/tool.exe").put("sha256", "0".repeat(64)).put("to", "tool.exe")))
+        }), pkgDir)
+        val game = tmp.newFolder("game")
+        File(game, "settings.ini").writeText("original")
+        val state = tmp.newFolder("state")
+        val downloads = tmp.newFolder("downloads")
+
+        // The process is killed while it waits for the download: nothing after the copy runs.
+        class Killed : Error()
+        assertThrows(Killed::class.java) { CompanionGameFiles.apply(pkg, game, state, "1", downloads) { _, out -> out.writeText("half"); throw Killed() } }
+        assertEquals("second", File(game, "settings.ini").readText())
+        assertEquals(0, downloads.listFiles()!!.size)
+
+        CompanionGameFiles.remove(game, state, "1")
+        assertEquals("original", File(game, "settings.ini").readText())
+        assertEquals(0, state.listFiles()!!.size)
+    }
+
+    @Test
     fun linesAreSplitAndOversizedOnesDropped() {
         val lines = ArrayList<String>()
         val big = "x".repeat(CompanionBridge.MAX_LINE + 10)

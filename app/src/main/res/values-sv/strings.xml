@@ -2186,6 +2186,7 @@
     <string name="companion_game_files">spelfiler</string>
     <string name="companion_restart_game">Starta om spelet för att tillämpa dess startändringar</string>
     <string name="companion_port_busy">En annan app använder port %1$d, så spelet kan inte nå den här sidan</string>
+    <string name="companion_page_stopped">Följeslagarsidan stoppades.</string>
     <string name="bottom_page_mirror">Spegel</string>
     <string name="bottom_mirror_pick">Dra över den del av spelet som ska visas här, till exempel minikartan.</string>
     <string name="bottom_mirror_save">Spara område</string>

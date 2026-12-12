@@ -2161,6 +2161,7 @@
     <string name="companion_game_files">遊戲檔案</string>
     <string name="companion_restart_game">重新啟動遊戲以套用其啟動變更</string>
     <string name="companion_port_busy">另一個應用程式正在使用連接埠 %1$d，因此遊戲無法存取此頁面</string>
+    <string name="companion_page_stopped">配套頁面已停止。</string>
     <string name="bottom_page_mirror">鏡像</string>
     <string name="bottom_mirror_pick">拖曳框選要在這裡顯示的遊戲區域，例如小地圖。</string>
     <string name="bottom_mirror_save">儲存區域</string>

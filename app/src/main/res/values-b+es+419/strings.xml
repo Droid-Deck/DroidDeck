@@ -2281,6 +2281,7 @@
     <string name="companion_game_files">archivos del juego</string>
     <string name="companion_restart_game">Reinicia el juego para aplicar sus cambios de inicio</string>
     <string name="companion_port_busy">Otra app está usando el puerto %1$d, así que el juego no puede acceder a esta página</string>
+    <string name="companion_page_stopped">La página complementaria se detuvo.</string>
     <string name="bottom_page_mirror">Espejo</string>
     <string name="bottom_mirror_pick">Arrastra sobre la parte del juego que quieras ver aquí, como el minimapa.</string>
     <string name="bottom_mirror_save">Guardar región</string>

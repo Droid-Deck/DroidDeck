@@ -168,7 +168,7 @@ A zip whose only top folder holds `companion.json` (a GitHub source archive) is 
 ```
 
 - `link` names how DroidDeck reaches the mod, so mods that already exist work unchanged: `listen` (DroidDeck is the server, as isaacDuo's Lua mod expects) or `connect` (the mod is the server, as the Stardew and Skyrim mods are), over `tcp://` with one message per line or `ws://` (connect only for now). Only `127.0.0.1` and ports from 1024 are accepted.
-- `install.files` copy from the package's `game/` folder into the game's install folder. `downloads` are fetched over https and pinned by `sha256`, so packages need not redistribute third-party tools. Every written file is recorded and a game file it replaces is kept aside; turning the package off deletes what it wrote and restores those files.
+- `install.files` copy from the package's `game/` folder into the game's install folder. `downloads` are fetched over https and pinned by `sha256`, so packages need not redistribute third-party tools. Every written file is recorded before it is written and a game file it replaces is kept aside, so turning the package off deletes what it wrote and restores those files, even after DroidDeck was killed halfway through. If the game's storage is missing (an SD card taken out), turning it off fails and keeps the record until the storage is back.
 - `exe`, `args` and `env` are written to `/root/.config/droiddeck/companions.json` in the guest, which `droiddeck-game-env` applies at launch: the exe is swapped only when the replacement exists inside the game folder, the arguments go after the game's own, and environment values are defaults that the game's explicit settings override. The player's Steam launch options are not touched.
 - `permissions`: `commands` lets the page send messages to the mod; `game-files:read` lets it read the game's folder (art, fonts, data) without Android's all-files access.
 
@@ -187,7 +187,7 @@ The page loads `<script src="/droiddeck/bridge.js"></script>` and talks to `wind
 | `readGameFile(path)` / `gameFileUrl(path)` | The game's files, read-only, as an `ArrayBuffer` or a URL for `<img>` and `fetch` |
 | `haptic(ms)` | A short vibration |
 
-The page is served from `https://<id>.companion.droiddeck/`: `/page/…` is the package, `/game/…` the game folder (with `game-files:read`), and every other request is refused, so a page cannot reach the network. It never takes the controller; the game keeps it. Messages arrive in batches of at most one per frame. With the device's debugging tools on, the page can be inspected in `chrome://inspect`.
+The page is served from `https://<id>.companion.droiddeck/`: `/page/…` is the package, `/game/…` the game folder (with `game-files:read`), and every other request is refused. Every response carries `Content-Security-Policy: connect-src 'self'`, so `fetch`, WebSockets and workers cannot reach the network or other local ports either. WebRTC is still available to pages; this is not a sandbox against a hostile package, whose game-side files run with the game's own access. It never takes the controller; the game keeps it. Messages arrive in batches of at most one per frame. With the device's debugging tools on, the page can be inspected in `chrome://inspect`.
 
 ### Players
 

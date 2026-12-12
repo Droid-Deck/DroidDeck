@@ -2239,6 +2239,7 @@
     <string name="companion_game_files">游戏文件</string>
     <string name="companion_restart_game">重新启动游戏以应用其启动更改</string>
     <string name="companion_port_busy">另一个应用正在使用端口 %1$d，因此游戏无法访问此页面</string>
+    <string name="companion_page_stopped">配套页面已停止。</string>
     <string name="bottom_page_mirror">镜像</string>
     <string name="bottom_mirror_pick">拖动框选要在这里显示的游戏区域，例如小地图。</string>
     <string name="bottom_mirror_save">保存区域</string>

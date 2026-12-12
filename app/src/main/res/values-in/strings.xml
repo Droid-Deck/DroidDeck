@@ -2162,6 +2162,7 @@
     <string name="companion_game_files">file game</string>
     <string name="companion_restart_game">Mulai ulang game untuk menerapkan perubahan peluncurannya</string>
     <string name="companion_port_busy">Aplikasi lain sedang menggunakan port %1$d, jadi game tidak dapat menjangkau halaman ini</string>
+    <string name="companion_page_stopped">Halaman pendamping berhenti.</string>
     <string name="bottom_page_mirror">Cermin</string>
     <string name="bottom_mirror_pick">Seret di atas bagian game yang ingin ditampilkan di sini, seperti peta mini.</string>
     <string name="bottom_mirror_save">Simpan area</string>

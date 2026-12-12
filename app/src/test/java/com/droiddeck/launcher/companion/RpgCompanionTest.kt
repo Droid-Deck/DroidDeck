@@ -55,6 +55,13 @@ class RpgCompanionTest {
         assertEquals(32, partial.level)
         assertEquals(3, partial.bars.size)
 
+        val hurt = RpgCompanion.reduce(RpgCompanion.SKYRIM_SE, partial, """{"type":"data","id":"droiddeck","fields":{"health":120}}""")
+        assertEquals(listOf(120f, 180f, 99.25f), hurt.bars.map { it.value })
+        assertEquals(400f, hurt.bars[0].max)
+        val buffed = RpgCompanion.reduce(RpgCompanion.SKYRIM_SE, hurt, """{"type":"data","id":"droiddeck","fields":{"stamina.max":200}}""")
+        assertEquals(RpgCompanion.Bar("stamina", 99.25f, 200f), buffed.bars[2])
+        assertEquals(3, buffed.bars.size)
+
         val hotkey = JSONObject(RpgCompanion.trigger(RpgCompanion.SKYRIM_SE, s.slots[1], 9))
         assertEquals("hotkey_trigger", hotkey.getString("command"))
         assertEquals(3, hotkey.getInt("slot"))

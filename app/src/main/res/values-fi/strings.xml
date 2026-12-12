@@ -2186,6 +2186,7 @@
     <string name="companion_game_files">pelitiedostot</string>
     <string name="companion_restart_game">Käynnistä peli uudelleen, jotta sen käynnistysmuutokset tulevat voimaan</string>
     <string name="companion_port_busy">Toinen sovellus käyttää porttia %1$d, joten peli ei tavoita tätä sivua</string>
+    <string name="companion_page_stopped">Kumppanisivu pysähtyi.</string>
     <string name="bottom_page_mirror">Peili</string>
     <string name="bottom_mirror_pick">Vedä sen pelin osan yli, joka näytetään täällä, kuten minikartan.</string>
     <string name="bottom_mirror_save">Tallenna alue</string>

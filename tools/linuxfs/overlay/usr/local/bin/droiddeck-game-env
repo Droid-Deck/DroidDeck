@@ -126,7 +126,11 @@ STORE_LAUNCHER = ".droiddeck-launch.bat"
 STORE_SIDECAR = ".droiddeck-store.json"
 
 
+COMPANION_REPLACED = {}
+
+
 def store_game_exe(exe):
+    exe = COMPANION_REPLACED.get(exe, exe)
     if os.path.basename(exe).lower() != STORE_LAUNCHER:
         return exe
     folder = os.path.dirname(exe)
@@ -460,6 +464,8 @@ def companion_launch(command, app_id, home=None):
         parts = str(swap.get("with", "")).split("/")
         target = os.path.join(os.path.dirname(command[2]), *parts)
         if parts and all(part not in ("", ".", "..") for part in parts) and os.path.isfile(target):
+            # Game-specific fixes still recognise the game by its own exe.
+            COMPANION_REPLACED[target] = command[2]
             command[2] = target
             print("droiddeck-game-env: %s starts %s" % (name, "/".join(parts)), file=sys.stderr)
         else:
@@ -2338,10 +2344,10 @@ def main():
         fixes = {}
         if waiting:
             command = skip_red_launcher(command)
-            command, companion_env = companion_launch(command, app_id)
             if len(command) > 2:
                 death_stranding_allocator(app_id, command[2])
                 dragon_quest_monsters_4_mesh_detail(command[2], effective_env)
+            command, companion_env = companion_launch(command, app_id)
             ubisoft_overlay_off(env)
             project_zomboid_jvm(command)
             fixes, extra, notes = engine_fixes(command[2], command[3:], app_id) if len(command) > 2 else ({}, [], [])
