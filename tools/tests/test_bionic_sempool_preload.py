@@ -40,11 +40,6 @@ class BionicSemaphorePoolTest(SemaphorePoolPreloadTest):
             str(ROOT / "linuxfs/preload/sempool.c"), str(ROOT / "bionic-runtime/sempool_helpers.c"),
             "-ldl", "-o", str(tmp / "libsempool.so"),
         ], check=True)
-        subprocess.run([
-            str(cc), "-std=c11", "-shared", "-fPIC", "-O2", "-Wall", "-Wextra", "-fvisibility=hidden", "-pthread",
-            "-DSP_SERVER_EXCLUSIVE_HANDLES=0", str(ROOT / "linuxfs/preload/sempool.c"),
-            str(ROOT / "bionic-runtime/sempool_helpers.c"), "-ldl", "-o", str(tmp / "libsempool-pass.so"),
-        ], check=True)
         subprocess.run([str(cc), "-shared", "-fPIC", "-O2", "-Wl,-soname,ntdll.so", "-o", str(tmp / "ntdll.so"),
                         str(tmp / "ntdll.c")], check=True)
         subprocess.run([str(cc), "-O1", "-pthread", "-o", str(tmp / "prog"), str(tmp / "prog.c"),
@@ -64,10 +59,10 @@ class BionicSemaphorePoolTest(SemaphorePoolPreloadTest):
             subprocess.run([ADB, "shell", "rm -rf " + REMOTE], capture_output=True)
             cls.tmp.cleanup()
 
-    def run_program(self, mode, protocol="40,21", library="libsempool.so"):
+    def run_program(self, mode, protocol="40,21"):
         sempool = "DD_SEMPOOL=" + shlex.quote(protocol) + " " if protocol else ""
         command = ("cd " + REMOTE + " && TMPDIR=" + REMOTE + " " + sempool +
-                   "LD_PRELOAD=" + REMOTE + "/" + library + " ./prog " + shlex.quote(mode) + "; echo $?")
+                   "LD_PRELOAD=" + REMOTE + "/libsempool.so ./prog " + shlex.quote(mode) + "; echo $?")
         out = subprocess.run([ADB, "shell", command], capture_output=True, text=True, timeout=120)
         lines = out.stdout.split()
         self.assertEqual(lines[-1:], ["0"], out.stdout + out.stderr)
@@ -75,7 +70,7 @@ class BionicSemaphorePoolTest(SemaphorePoolPreloadTest):
         return creates, closes, others, distinct
 
     def test_disabled_exclusive_handles_pass_through(self):
-        self.assertEqual(self.run_program("loop", library="libsempool-pass.so"), (1000, 1000, 0, 1000))
+        self.assertEqual(self.run_program("loop", protocol=None), (1000, 1000, 0, 1000))
 
 
 del SemaphorePoolPreloadTest
