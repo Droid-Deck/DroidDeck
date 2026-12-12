@@ -1246,8 +1246,9 @@ def session_on_top(adb: str, serial: str, timeout: float = 5.0) -> bool:
     """Whether SessionActivity becomes the top resumed activity within [timeout] seconds."""
     deadline = time.monotonic() + timeout
     while True:
-        result = run_adb(adb, serial, "shell", "dumpsys activity activities | grep -m1 topResumedActivity")
-        if f"{PACKAGE}/.SessionActivity" in result.stdout.decode(errors="replace"):
+        result = run_adb(adb, serial, "shell", "dumpsys activity activities | grep topResumedActivity")
+        top = result.stdout.decode(errors="replace").strip().splitlines()
+        if top and f"{PACKAGE}/.SessionActivity" in top[0]:
             return True
         if time.monotonic() >= deadline:
             return False

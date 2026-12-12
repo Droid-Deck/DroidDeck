@@ -383,7 +383,7 @@ class AppFrontTest(unittest.TestCase):
 
         def adb(adb, serial, *a, **k):
             shell.append(a)
-            if "topResumedActivity" in " ".join(a) and "grep -m1" in " ".join(a):
+            if a[-1:] == ("dumpsys activity activities | grep topResumedActivity",):
                 return completed(tops.pop(0) if len(tops) > 1 else (tops[0] if tops else b""))
             return completed()
 
