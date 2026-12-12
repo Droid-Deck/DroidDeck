@@ -4400,4 +4400,12 @@
     <string name="shader_prep_start">تحضير</string>
     <string name="shader_prep_preparing">جارٍ تحضير المظللات</string>
     <string name="shader_prep_clear">مسح ذاكرة المظللات المؤقتة</string>
+    <string name="display_upscale_order">ترتيب التكبير</string>
+    <string name="display_upscale_order_before">قبل توليد الإطارات</string>
+    <string name="display_upscale_order_after">بعد توليد الإطارات</string>
+    <string name="display_upscale_order_auto_after">يُجري خيار «تلقائي» التكبير حاليًا بعد توليد الإطارات (وقبله ما دامت صورة اللعبة بتقنية HDR).</string>
+    <string name="display_upscale_order_auto_before">يُجري خيار «تلقائي» التكبير حاليًا قبل توليد الإطارات.</string>
+    <string name="display_upscale_order_rule_after">مع المرشِّح وتوليد الإطارات الافتراضيين، يُجري خيار «تلقائي» التكبير بعد توليد الإطارات، وقبله عند تفعيل أحد مؤثرات الشاشة، أو إذا كانت صورة اللعبة بتقنية HDR، أو عند تفعيل عرض VR أو 3D (جنبًا إلى جنب) أو «شاشة افتراضية».</string>
+    <string name="display_upscale_order_rule_before">مع المرشِّح وتوليد الإطارات الافتراضيين، يُجري خيار «تلقائي» التكبير قبل توليد الإطارات.</string>
+    <string name="display_upscale_order_note">«قبل» يكبّر كل إطار من إطارات اللعبة مرة واحدة قبل توليد الإطارات. «بعد» يشغّل توليد الإطارات بدقة اللعبة ثم يكبّر كل إطار في الإخراج. يُتجاهَل هذا الإعداد عند تفعيل مؤثرات الشاشة للمعالجة اللاحقة، أو إذا كانت صورة اللعبة بتقنية HDR، أو عند تفعيل عرض VR أو 3D (جنبًا إلى جنب) أو «شاشة افتراضية».</string>
 </resources>

@@ -7,6 +7,7 @@ import com.droiddeck.launcher.R
 import com.droiddeck.launcher.core.GameEnvironment
 import com.droiddeck.launcher.core.TextureFiltering
 import com.droiddeck.launcher.gpu.Cardboard
+import com.droiddeck.launcher.gpu.FrameGen
 import com.droiddeck.launcher.gpu.ScreenEffects
 import com.droiddeck.launcher.gpu.SystemVulkanDriver
 import com.droiddeck.launcher.gpu.TurnipDriver
@@ -2012,6 +2013,85 @@ object SessionPrefs {
     }
 
     fun upscalerHasSharpness(mode: Int): Boolean = canonicalUpscaler(mode) in 3..8
+
+    fun upscalerIsSpatial(mode: Int): Boolean {
+        val m = canonicalUpscaler(mode)
+        return m in 3..8 && m != 6
+    }
+
+    const val UPSCALE_ORDER_AUTO = 0
+    const val UPSCALE_ORDER_BEFORE_FRAMEGEN = 1
+    const val UPSCALE_ORDER_AFTER_FRAMEGEN = 2
+
+    fun upscaleOrderChoices(context: Context): List<Pair<Int, String>> = listOf(
+        UPSCALE_ORDER_AUTO to context.getString(R.string.common_auto),
+        UPSCALE_ORDER_BEFORE_FRAMEGEN to context.getString(R.string.display_upscale_order_before),
+        UPSCALE_ORDER_AFTER_FRAMEGEN to context.getString(R.string.display_upscale_order_after),
+    )
+
+    fun upscaleFrameGenOrder(context: Context): Int =
+        prefs(context).getInt("upscaleFrameGenOrder", UPSCALE_ORDER_AUTO)
+            .coerceIn(UPSCALE_ORDER_AUTO, UPSCALE_ORDER_AFTER_FRAMEGEN)
+
+    fun setUpscaleFrameGenOrder(context: Context, order: Int) {
+        prefs(context).edit().putInt(
+            "upscaleFrameGenOrder",
+            order.coerceIn(UPSCALE_ORDER_AUTO, UPSCALE_ORDER_AFTER_FRAMEGEN),
+        ).apply()
+    }
+
+    /** Mirrors vk_present.c upscale_after_generation() for Auto mode. */
+    fun autoUpscaleAfterFrameGen(upscaler: Int, lsfgNpu: Boolean): Boolean {
+        val m = canonicalUpscaler(upscaler)
+        return !lsfgNpu || m == 3 || m == 8
+    }
+
+    /**
+     * The order the row may name for Auto: true after frame generation, false before, null for neither.
+     * The compositor upscales after frame generation only with no screen effect and no Cardboard pass
+     * (vkp_effects_prepare_generated(), post_upscale in vk_present.c), so "after" is not named where one may be on.
+     * Neither is named when the filter and effects given are not the ones the live output uses.
+     */
+    fun autoUpscaleOrderHint(
+        upscaler: Int,
+        lsfgNpu: Boolean,
+        afterMayBeUnavailable: Boolean,
+        appliesToLiveOutput: Boolean = true,
+    ): Boolean? = when {
+        !appliesToLiveOutput -> null
+        !autoUpscaleAfterFrameGen(upscaler, lsfgNpu) -> false
+        afterMayBeUnavailable -> null
+        else -> true
+    }
+
+    /**
+     * The same from the frame generation the compositor was last given, which need not be the mode the menu is
+     * editing. Neither order is named while none runs: not applied, off, or held off for picture-in-picture.
+     */
+    fun autoUpscaleOrderHint(
+        upscaler: Int,
+        liveFrameGen: FrameGen.Mode?,
+        afterMayBeUnavailable: Boolean,
+        appliesToLiveOutput: Boolean = true,
+    ): Boolean? = if (liveFrameGen == null || liveFrameGen.engine == FrameGen.ENGINE_OFF) null else autoUpscaleOrderHint(
+        upscaler,
+        lsfgNpu = liveFrameGen.engine == FrameGen.ENGINE_LSFG && liveFrameGen.npu,
+        afterMayBeUnavailable = afterMayBeUnavailable,
+        appliesToLiveOutput = appliesToLiveOutput,
+    )
+
+    /**
+     * The settings dialog's line for Auto. That dialog reads no session's state, and a game may bring its own
+     * filter, effects and frame generation, so the line states Auto's rule for the default filter and frame
+     * generation, with what overrides it, and never one of the in-game menu's two lines, which name the order in use.
+     */
+    @StringRes
+    fun autoUpscaleOrderRule(upscaler: Int, frameGen: FrameGen.Mode): Int =
+        if (autoUpscaleAfterFrameGen(upscaler, frameGen.engine == FrameGen.ENGINE_LSFG && frameGen.npu)) {
+            R.string.display_upscale_order_rule_after
+        } else {
+            R.string.display_upscale_order_rule_before
+        }
 
     fun upscaler(context: Context): Int = canonicalUpscaler(prefs(context).getInt("upscaler", 2))
 

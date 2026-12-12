@@ -4278,4 +4278,12 @@
     <string name="shader_prep_start">Preparar</string>
     <string name="shader_prep_preparing">Preparando shaders</string>
     <string name="shader_prep_clear">Borrar caché de sombreadores</string>
+    <string name="display_upscale_order">Orden de escalado</string>
+    <string name="display_upscale_order_before">Antes de generar fotogramas</string>
+    <string name="display_upscale_order_after">Después de generar fotogramas</string>
+    <string name="display_upscale_order_auto_after">Auto escala actualmente después de la generación de fotogramas (antes de ella mientras la imagen del juego esté en HDR).</string>
+    <string name="display_upscale_order_auto_before">Auto escala actualmente antes de la generación de fotogramas.</string>
+    <string name="display_upscale_order_rule_after">Con el filtro y la generación de fotogramas predeterminados, Auto escala después de la generación de fotogramas, y antes de ella cuando hay un efecto de pantalla activo, la imagen del juego está en HDR o hay una vista de RV, 3D lado a lado o pantalla virtual activa.</string>
+    <string name="display_upscale_order_rule_before">Con el filtro y la generación de fotogramas predeterminados, Auto escala antes de la generación de fotogramas.</string>
+    <string name="display_upscale_order_note">Antes: escala cada fotograma del juego una vez, antes de la generación de fotogramas. Después: ejecuta la generación de fotogramas a la resolución del juego y escala cada fotograma de salida. Se ignora cuando hay efectos de pantalla de posprocesamiento activos, la imagen del juego está en HDR o hay una vista de RV, 3D lado a lado o pantalla virtual activa.</string>
 </resources>

@@ -4240,4 +4240,12 @@
     <string name="shader_prep_start">Forbered</string>
     <string name="shader_prep_preparing">Forbereder shadere</string>
     <string name="shader_prep_clear">Ryd shader-cache</string>
+    <string name="display_upscale_order">Opskaleringsrækkefølge</string>
+    <string name="display_upscale_order_before">Før billedgenerering</string>
+    <string name="display_upscale_order_after">Efter billedgenerering</string>
+    <string name="display_upscale_order_auto_after">Auto opskalerer lige nu efter billedgenerering (før den, mens spillets billede er HDR).</string>
+    <string name="display_upscale_order_auto_before">Auto opskalerer lige nu før billedgenerering.</string>
+    <string name="display_upscale_order_rule_after">Med filteret og billedgenereringen fra standardindstillingerne opskalerer Auto efter billedgenerering, og før den, når en skærmeffekt er til, spillets billede er HDR, eller en visning i VR, i side-by-side-3D eller på en virtuel skærm er til.</string>
+    <string name="display_upscale_order_rule_before">Med filteret og billedgenereringen fra standardindstillingerne opskalerer Auto før billedgenerering.</string>
+    <string name="display_upscale_order_note">Før: opskalerer hvert spilbillede én gang før billedgenerering. Efter: kører billedgenerering i spilopløsning og opskalerer hvert outputbillede. Ignoreres, når skærmeffekter til efterbehandling er aktive, spillets billede er HDR, eller en visning i VR, i side-by-side-3D eller på en virtuel skærm er til.</string>
 </resources>

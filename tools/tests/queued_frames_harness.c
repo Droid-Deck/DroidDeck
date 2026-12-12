@@ -643,10 +643,11 @@ VkImage vkp_cardboard_run(VkCommandBuffer c, VkImage s, int sw, int sh, int ow, 
 void vkp_effects_bind_device(VkDevice d, VkPhysicalDevice p, const VkPhysicalDeviceMemoryProperties *m) {}
 void vkp_effects_destroy(void) {}
 enum { NO_FILTER, LIGHT, HEAVY };
-static int filter, upscaled, upscaled_real;
+static int filter, fg_order, upscaled, upscaled_real;
 int vkp_effects_active(void) { return filter; }
 int vkp_effects_upscaling(void) { return filter; }
 int vkp_effects_light_upscaler(void) { return filter == LIGHT; }
+int vkp_effects_framegen_order(void) { return fg_order; }
 int vkp_effects_sharpening(void) { return 0; }
 int vkp_effects_postprocessing(void) { return 0; }
 void vkp_effects_release_generated_sources(void) {}
@@ -949,13 +950,34 @@ static void tier2_fallback(void) {
     test_game_size(draw.img, 32);
     draw.sw = draw.sh = 32;
     filter = LIGHT;
+    fg_order = VKP_FX_FG_ORDER_AUTO;
     for (int i = 0; i < 10; i++) {
         frame();
         for (int e = 0; e < 3; e++) { finish(2); sc_layer_queue_pump(0); refresh(); }
     }
     drain();
     assert(t2_submits == 20 && outs == 25 && upscaled == 30 && upscaled_real == 10);
-    assert(in_order() == 45);
+
+    /* Explicit BEFORE moves GSR before frame generation -> Tier 2 becomes eligible again at the upscaled size! */
+    fg_order = VKP_FX_FG_ORDER_BEFORE;
+    for (int i = 0; i < 6; i++) {
+        frame();
+        for (int e = 0; e < 3; e++) { finish(2); sc_layer_queue_pump(0); refresh(); }
+    }
+    drain();
+    assert(t2_submits == 26 && outs == 25 && upscaled == 30);
+
+    /* Explicit AFTER moves heavy upscaler (FSR/NIS) after frame generation -> Tier 2 declines for post-upscale! */
+    filter = HEAVY;
+    fg_order = VKP_FX_FG_ORDER_AFTER;
+    for (int i = 0; i < 6; i++) {
+        frame();
+        for (int e = 0; e < 3; e++) { finish(2); sc_layer_queue_pump(0); refresh(); }
+    }
+    drain();
+    assert(t2_submits == 26 && outs == 31 && upscaled == 48 && upscaled_real == 16);
+    fg_order = VKP_FX_FG_ORDER_AUTO;
+    assert(in_order() == 57);
     auto_complete = 1;
     drain_completions_now();
     sc_layer_window_gone();

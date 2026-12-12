@@ -4240,4 +4240,12 @@
     <string name="shader_prep_start">Förbered</string>
     <string name="shader_prep_preparing">Förbereder shaders</string>
     <string name="shader_prep_clear">Rensa shadercache</string>
+    <string name="display_upscale_order">Uppskalningsordning</string>
+    <string name="display_upscale_order_before">Före bildrutegenerering</string>
+    <string name="display_upscale_order_after">Efter bildrutegenerering</string>
+    <string name="display_upscale_order_auto_after">Auto skalar just nu upp efter bildrutegenereringen (före den medan spelets bild är HDR).</string>
+    <string name="display_upscale_order_auto_before">Auto skalar just nu upp före bildrutegenereringen.</string>
+    <string name="display_upscale_order_rule_after">Med filtret och bildrutegenereringen från standardinställningarna skalar Auto upp efter bildrutegenereringen, och före den när en skärmeffekt är på, spelets bild är HDR eller en vy i VR, i sida vid sida-3D eller på en virtuell skärm är på.</string>
+    <string name="display_upscale_order_rule_before">Med filtret och bildrutegenereringen från standardinställningarna skalar Auto upp före bildrutegenereringen.</string>
+    <string name="display_upscale_order_note">Före: skalar upp varje spelbildruta en gång före bildrutegenereringen. Efter: kör bildrutegenereringen i spelupplösningen och skalar upp varje utgående bildruta. Ignoreras när skärmeffekter för efterbehandling är aktiva, spelets bild är HDR eller en vy i VR, i sida vid sida-3D eller på en virtuell skärm är på.</string>
 </resources>

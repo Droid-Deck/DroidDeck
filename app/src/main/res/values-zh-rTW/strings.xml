@@ -4210,4 +4210,12 @@
     <string name="shader_prep_start">準備</string>
     <string name="shader_prep_preparing">正在準備著色器</string>
     <string name="shader_prep_clear">清除著色器快取</string>
+    <string name="display_upscale_order">放大順序</string>
+    <string name="display_upscale_order_before">影格生成前</string>
+    <string name="display_upscale_order_after">影格生成後</string>
+    <string name="display_upscale_order_auto_after">「自動」目前在影格生成後放大（遊戲畫面為 HDR 時改為在影格生成前）。</string>
+    <string name="display_upscale_order_auto_before">「自動」目前在影格生成前放大。</string>
+    <string name="display_upscale_order_rule_after">使用預設的濾鏡和影格生成時，「自動」會在影格生成後放大；開啟畫面效果、遊戲畫面為 HDR，或畫面以 VR、左右並排 3D 或虛擬螢幕方式顯示時，則在影格生成前放大。</string>
+    <string name="display_upscale_order_rule_before">使用預設的濾鏡和影格生成時，「自動」會在影格生成前放大。</string>
+    <string name="display_upscale_order_note">「影格生成前」會在影格生成之前將每個遊戲影格放大一次。「影格生成後」會以遊戲解析度執行影格生成，再放大每個輸出影格。後處理畫面效果生效、遊戲畫面為 HDR，或畫面以 VR、左右並排 3D 或虛擬螢幕方式顯示時，此設定會被忽略。</string>
 </resources>
