@@ -91,7 +91,8 @@ internal class FrameStats {
 
     @Synchronized
     fun graph(out: FloatArray): Long {
-        for (i in 0 until GRAPH_FRAMES) out[i] = graph[(graphHead + i) % GRAPH_FRAMES]
+        graph.copyInto(out, startIndex = graphHead)
+        graph.copyInto(out, destinationOffset = GRAPH_FRAMES - graphHead, endIndex = graphHead)
         return graphFrames
     }
 
@@ -131,9 +132,7 @@ internal class FrameStats {
         synchronized(this) {
             if (cachedLows !== Lows.EMPTY && nowNs - cachedLowsNs < LOWS_RECOMPUTE_NS) return cachedLows
             if (lowsSize < 2) return Lows.EMPTY
-            copy = LongArray(lowsSize)
-            val start = (lowsHead - lowsSize + LOWS_FRAMES) % LOWS_FRAMES
-            for (i in 0 until lowsSize) copy[i] = lowsRing[(start + i) % LOWS_FRAMES]
+            copy = lowsRing.copyOf(lowsSize)
         }
         copy.sort()
         fun at(p: Double): Float {

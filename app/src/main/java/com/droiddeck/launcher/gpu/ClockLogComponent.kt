@@ -8,13 +8,17 @@ import android.os.Build
 import android.os.PowerManager
 import android.util.Log
 import com.droiddeck.launcher.core.SessionPart
+import com.droiddeck.launcher.session.SessionState
 import java.io.File
 import java.io.FileWriter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-class ClockLogComponent(private val logFile: File) : SessionPart() {
+class ClockLogComponent(
+    private val logFile: File,
+    private val paused: () -> Boolean = { SessionState.suspended },
+) : SessionPart() {
     @Volatile private var running = false
     private var stopped = false
     private var thread: Thread? = null
@@ -55,26 +59,28 @@ class ClockLogComponent(private val logFile: File) : SessionPart() {
                 limitLines(steps, ceiling, GpuLimits.first(minSources)).forEach { w.write(it + "\n") }
                 w.flush()
                 while (running && logFile.length() < MAX_BYTES) {
-                    val line = StringBuilder(time.format(Date()))
-                    for (p in policies) {
-                        val cur = firstNumber(File(p, "scaling_cur_freq").path)
-                        val max = firstNumber(File(p, "scaling_max_freq").path)
-                        val hw = firstNumber(File(p, "cpuinfo_max_freq").path)
-                        line.append(" ${p.name.removePrefix("policy").let { "p$it" }} ${mhz(cur)}/${mhz(max)}")
-                        if (hw != null && max != null && max < hw) line.append("(of ${mhz(hw)})")
-                    }
-                    if (ceiling == null) ceiling = ceilingSource(maxSources)?.also { w.write("gpu ceiling from: $it\n") }
-                    line.append(gpuField(gpu, ceiling, steps?.mhz?.last()))
-                    if (power != null && Build.VERSION.SDK_INT >= 29) {
-                        line.append(" | thermal ${power.currentThermalStatus}")
-                        if (Build.VERSION.SDK_INT >= 30) {
-                            val h = power.getThermalHeadroom(10)
-                            if (!h.isNaN()) line.append(String.format(Locale.US, " headroom %.2f", h))
+                    if (!paused()) {
+                        val line = StringBuilder(time.format(Date()))
+                        for (p in policies) {
+                            val cur = firstNumber(File(p, "scaling_cur_freq").path)
+                            val max = firstNumber(File(p, "scaling_max_freq").path)
+                            val hw = firstNumber(File(p, "cpuinfo_max_freq").path)
+                            line.append(" ${p.name.removePrefix("policy").let { "p$it" }} ${mhz(cur)}/${mhz(max)}")
+                            if (hw != null && max != null && max < hw) line.append("(of ${mhz(hw)})")
                         }
+                        if (ceiling == null) ceiling = ceilingSource(maxSources)?.also { w.write("gpu ceiling from: $it\n") }
+                        line.append(gpuField(gpu, ceiling, steps?.mhz?.last()))
+                        if (power != null && Build.VERSION.SDK_INT >= 29) {
+                            line.append(" | thermal ${power.currentThermalStatus}")
+                            if (Build.VERSION.SDK_INT >= 30) {
+                                val h = power.getThermalHeadroom(10)
+                                if (!h.isNaN()) line.append(String.format(Locale.US, " headroom %.2f", h))
+                            }
+                        }
+                        batteryTenths()?.let { line.append(String.format(Locale.US, " | battery %.1f C", it / 10.0)) }
+                        w.write(line.append('\n').toString())
+                        w.flush()
                     }
-                    batteryTenths()?.let { line.append(String.format(Locale.US, " | battery %.1f C", it / 10.0)) }
-                    w.write(line.append('\n').toString())
-                    w.flush()
                     try { Thread.sleep(PERIOD_MS) } catch (e: InterruptedException) { break }
                 }
             }

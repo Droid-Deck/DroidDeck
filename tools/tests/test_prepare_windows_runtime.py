@@ -58,6 +58,16 @@ class WindowsRuntimePreparationTest(unittest.TestCase):
             self.assertEqual(set(classifications), committed | local | new)
             self.assertTrue(all('never imported from donor' in value for value in classifications.values()))
 
+    def test_android_xr_entry_is_audited_as_an_android_source(self):
+        entry = 'app/src/main/cpp/androidxr/android_xr.cpp'
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(prepare, 'ROOT', Path(folder)), \
+                mock.patch.object(prepare, 'source_assets', return_value={}), \
+                mock.patch.object(prepare, 'changed', side_effect=[set(), {entry}, set()]), \
+                mock.patch.object(prepare, 'git', side_effect=[prepare.DONOR_TREE.encode(), b'']):
+            classifications = prepare.check_sources()
+            self.assertIn('compiled by Gradle', classifications[entry])
+
     def test_preparation_excludes_all_donor_vr_files_and_records_replacement_origin(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -365,10 +375,10 @@ class WindowsRuntimePreparationTest(unittest.TestCase):
                     mock.patch.object(prepare.shutil, 'which', return_value='docker'), \
                     mock.patch.object(prepare.subprocess, 'run', side_effect=run):
                 files, provenance = prepare.prepare_ime(prepare.vr_build.IMAGE)
-            self.assertEqual(prepare.vr_build.IMAGE, 'droiddeck-local-cross:24.04-v5')
+            self.assertEqual(prepare.vr_build.IMAGE, 'droiddeck-local-cross:24.04-v6')
             self.assertEqual([cmd[1] for cmd in commands], ['image', 'run'])
             self.assertEqual(commands[0], ['docker', 'image', 'inspect', '--format',
-                                           '{{.Id}} {{.Os}}/{{.Architecture}}', 'droiddeck-local-cross:24.04-v5'])
+                                           '{{.Id}} {{.Os}}/{{.Architecture}}', 'droiddeck-local-cross:24.04-v6'])
             self.assertIn('sha256:existing-v5', commands[1])
             self.assertNotIn('sha256:existing-v5 linux/amd64', commands[1])
             self.assertEqual(files['usr/local/share/droiddeck/pinyin.so'], b'ime')
@@ -419,17 +429,17 @@ class WindowsRuntimePreparationTest(unittest.TestCase):
                     self.assertEqual([cmd[1] for cmd, _ in calls], ['image', 'build', 'image', 'run'])
                     self.assertEqual(calls[0][0], ['docker', 'image', 'inspect', '--format',
                                                    '{{.Id}} {{.Os}}/{{.Architecture}}',
-                                                   'droiddeck-local-cross:24.04-v5'])
+                                                   'droiddeck-local-cross:24.04-v6'])
                     build_cmd, build_input = calls[1]
                     self.assertEqual(build_cmd[:8], ['docker', 'build', '--platform', 'linux/amd64',
-                                                     '--tag', 'droiddeck-local-cross:24.04-v5', '--file', '-'])
+                                                     '--tag', 'droiddeck-local-cross:24.04-v6', '--file', '-'])
                     self.assertEqual(build_input, b'FROM ubuntu:24.04\nRUN echo ok\n')
                     run_cmd = calls[3][0]
                     self.assertIn('sha256:built-v5-id', run_cmd)
                     self.assertNotIn('sha256:built-v5-id linux/amd64', run_cmd)
                     self.assertNotIn('sha256:arm64-id', run_cmd)
                     self.assertNotIn('sha256:win-id', run_cmd)
-                    self.assertNotIn('droiddeck-local-cross:24.04-v5', run_cmd)
+                    self.assertNotIn('droiddeck-local-cross:24.04-v6', run_cmd)
                     self.assertNotIn('apt-get', run_cmd[-1])
                     self.assertEqual(files['usr/local/share/droiddeck/pinyin.so'], b'ime')
                     self.assertEqual(provenance, manifest)

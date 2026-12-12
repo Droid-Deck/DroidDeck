@@ -38,11 +38,11 @@ build_one() {
   local src=$1 OUT=$2 extra=$3 cc=${4:-$CC}
   "$cc" -O2 -shared -fPIC -Wall -Wno-unused-parameter -Wno-error=int-conversion -Wno-visibility -DHAVE_CONFIG_H \
       -I"$INC" -I"$PA_SRC/src" -I"$HERE" \
-      -o "$OUT" "$HERE/$src" \
+      -o "$OUT" "$src" \
       -L"$LIBS" -l:libpulsecore-13.0.so -l:libpulsecommon-13.0.so -l:libpulse.so $extra
   "$TOOLCHAIN/llvm-strip" --strip-unneeded "$OUT"
   for sym in pa__init pa__done pa__get_author pa__get_description pa__get_usage pa__get_version pa__load_once; do
-    "$TOOLCHAIN/llvm-nm" -D --defined-only "$OUT" | grep -q " $sym$" || { echo "ERROR: $OUT does not export $sym"; exit 1; }
+    "$TOOLCHAIN/llvm-nm" -D --defined-only "$OUT" | grep -qE "( |_LTX_)$sym$" || { echo "ERROR: $OUT does not export $sym"; exit 1; }
   done
   local NEEDED
   NEEDED=$("$TOOLCHAIN/llvm-readelf" -d "$OUT" | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p' | tr '\n' ' ')
@@ -54,5 +54,6 @@ build_one() {
   done
   ls -l "$OUT"
 }
-build_one module-aaudio-sink.c "$OUTDIR/module-aaudio-sink.so" -laaudio
-build_one ../directaudio/sink/module-directaudio-native-sink.c "$OUTDIR/module-directaudio-native-sink.so" -laaudio "$CC28"
+build_one "$HERE/module-aaudio-sink.c" "$OUTDIR/module-aaudio-sink.so" -laaudio
+build_one "$HERE/../directaudio/sink/module-directaudio-native-sink.c" "$OUTDIR/module-directaudio-native-sink.so" -laaudio "$CC28"
+build_one "$PA_SRC/src/modules/module-null-sink.c" "$OUTDIR/module-null-sink.so" -DPA_MODULE_NAME=module_null_sink

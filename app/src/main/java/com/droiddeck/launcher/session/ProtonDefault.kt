@@ -52,8 +52,11 @@ object ProtonDefault {
         return tool.valve to tool.dir
     }
 
-    internal fun runnable(state: State, proton: ComponentsManager.Proton): Boolean =
-        state.tools.isEmpty() || state.tools.any { it.valve == proton.valve && it.dir == proton.dir.name }
+    internal fun runnable(state: State, proton: ComponentsManager.Proton): Boolean = listed(state, GameChoice(proton.valve, proton.dir.name))
+
+    /** The guest resolves a pick against the tools it lists; before it has listed any, nothing counts as missing. */
+    internal fun listed(state: State, choice: GameChoice): Boolean =
+        state.tools.isEmpty() || state.tools.any { it.valve == choice.valve && it.dir == choice.dir }
 
     private fun read(file: File): String? = runCatching { file.readText() }.getOrNull()
 
@@ -87,7 +90,8 @@ object ProtonDefault {
     fun gameChoice(context: Context, scope: String): GameChoice? =
         parseGames(read(File(dir(context), GAMES)))[scope]
 
-    fun gameEdited(context: Context, scope: String): Boolean =
+    /** A request to follow the default (a null choice) counts too. */
+    fun hasGameRequest(context: Context, scope: String): Boolean =
         scope in parseGames(read(File(dir(context), GAMES)))
 
     fun gameSelectedId(context: Context, scope: String, protons: List<ComponentsManager.Proton>): String? {
@@ -189,6 +193,18 @@ object ProtonDefault {
             Log.w(TAG, "could not write the per-game Proton request", e)
             throw e
         }
+    }
+
+    /** Writes a follow-the-default request only when the game has none, so a pick saved meanwhile is kept. */
+    @Synchronized
+    fun requestDefaultIfAbsent(context: Context, scope: String): Boolean {
+        require(GameEnvironment.validScope(scope))
+        val d = dir(context)
+        val choices = parseGames(read(File(d, GAMES))).toMutableMap()
+        if (scope in choices) return false
+        choices[scope] = null
+        writeGames(d, choices)
+        return true
     }
 
     @Synchronized

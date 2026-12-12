@@ -113,6 +113,22 @@ class SessionScalingPrefsTest {
         assertEquals(0, prefs.getInt("upscaler", -1))
     }
 
+    @Test fun upscaleFrameGenOrderPersistsClampsAndResets() {
+        val context = RuntimeEnvironment.getApplication()
+        val prefs = context.getSharedPreferences("session", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        assertEquals(SessionPrefs.UPSCALE_ORDER_AUTO, SessionPrefs.upscaleFrameGenOrder(context))
+        SessionPrefs.setUpscaleFrameGenOrder(context, SessionPrefs.UPSCALE_ORDER_BEFORE_FRAMEGEN)
+        assertEquals(SessionPrefs.UPSCALE_ORDER_BEFORE_FRAMEGEN, SessionPrefs.upscaleFrameGenOrder(context))
+        SessionPrefs.setUpscaleFrameGenOrder(context, SessionPrefs.UPSCALE_ORDER_AFTER_FRAMEGEN)
+        assertEquals(SessionPrefs.UPSCALE_ORDER_AFTER_FRAMEGEN, SessionPrefs.upscaleFrameGenOrder(context))
+        SessionPrefs.setUpscaleFrameGenOrder(context, 99)
+        assertEquals(SessionPrefs.UPSCALE_ORDER_AFTER_FRAMEGEN, SessionPrefs.upscaleFrameGenOrder(context))
+        SessionPrefs.setUpscaleFrameGenOrder(context, -5)
+        assertEquals(SessionPrefs.UPSCALE_ORDER_AUTO, SessionPrefs.upscaleFrameGenOrder(context))
+        assertTrue(SettingsReset.isSessionSetting("upscaleFrameGenOrder"))
+    }
+
     private fun fpsContext(): Context = RuntimeEnvironment.getApplication().also {
         it.getSharedPreferences("session", Context.MODE_PRIVATE).edit().clear().commit()
     }
