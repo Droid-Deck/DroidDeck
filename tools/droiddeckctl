@@ -1093,6 +1093,7 @@ def xr_capture(adb: str, serial: str, destination: Path, timeout: float) -> dict
 
 
 FRONT_END = "com.droiddeck.launcher.FrontEndActivity"
+SESSION_ACTIVITY = "com.droiddeck.launcher.SessionActivity"
 
 
 def screen_digest(adb: str, serial: str, physical: str | None) -> str:
@@ -1242,12 +1243,46 @@ def android_key(name: str) -> str:
     return key if key.startswith("KEYCODE_") else "KEYCODE_" + key
 
 
+def session_on_top(adb: str, serial: str, timeout: float = 5.0) -> bool:
+    """Whether SessionActivity becomes the top resumed activity within [timeout] seconds."""
+    deadline = time.monotonic() + timeout
+    while True:
+        result = run_adb(adb, serial, "shell", "dumpsys activity activities | grep topResumedActivity")
+        top = result.stdout.decode(errors="replace").strip().splitlines()
+        component = re.search(r"\s([\w.]+)/([\w.$]+)", top[0]) if top else None
+        if component:
+            package, activity = component.groups()
+            if package == PACKAGE and (package + activity if activity.startswith(".") else activity) == SESSION_ACTIVITY:
+                return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.5)
+
+
 def app_control(adb: str, serial: str, op: str) -> dict:
-    def front() -> None:
+    def open_launcher() -> None:
         result = run_adb(adb, serial, "shell", "am", "start", "-W", "-n", f"{PACKAGE}/{FRONT_END}", timeout=60)
         output = (result.stdout + result.stderr).decode(errors="replace")
         if result.returncode != 0 or "Error" in output:
             raise ControlError(output.strip() or "The launcher did not open", "ACTIVITY_START_FAILED")
+
+    def front() -> None:
+        session = (provider_call(adb, serial, "state").get("session") or {}) if op == "front" else {}
+        if session.get("running") and not session.get("suspended"):
+            # A running session comes back to the front (as Play does); starting the launcher would cover it.
+            # Android can block the app's own start while another app is in front, so check it landed, and
+            # retry once with DroidDeck visible (a shell start of the launcher is not blocked).
+            for attempt in range(2):
+                if not provider_call(adb, serial, "resume").get("front"):
+                    break
+                if session_on_top(adb, serial):
+                    return
+                if attempt == 0:
+                    open_launcher()
+            else:
+                raise ControlError("The session did not come to the front", "SESSION_NOT_FRONT")
+        # No session, or a suspended one: resuming it only thaws it, so open the launcher as before.
+        open_launcher()
 
     if op in ("stop", "restart"):
         run_adb(adb, serial, "shell", "am", "force-stop", PACKAGE)
@@ -1953,7 +1988,7 @@ def build_parser() -> argparse.ArgumentParser:
                                             "(start steam --restore brings it back)")
     save.add_argument("--timeout", type=float, default=600)
     save.add_argument("--artifact-timeout", type=float, default=300)
-    commands.add_parser("resume", help="resume a suspended session")
+    commands.add_parser("resume", help="resume a suspended session, or bring a running one back to the front")
 
     launch = commands.add_parser("launch", help="launch a Steam game in the running Steam session, or any library game with --game")
     launch.add_argument("app_id", type=int, nargs="?")
@@ -2254,7 +2289,7 @@ def build_parser() -> argparse.ArgumentParser:
 EXIT_ADB = {"ADB_NOT_FOUND", "ADB_FAILED", "INVALID_PROVIDER_RESPONSE", "UINPUT_UNAVAILABLE", "NO_VIEWPORT", "UINPUT_FAILED",
             "DEVICE_RESOLUTION_FAILED"}
 EXIT_SESSION = {
-    "SESSION_ACTIVE", "NO_ACTIVE_SESSION", "SESSION_NOT_SUSPENDED", "SESSION_FAILED", "GUEST_EXIT",
+    "SESSION_ACTIVE", "NO_ACTIVE_SESSION", "SESSION_NOT_SUSPENDED", "SESSION_NOT_FRONT", "SESSION_FAILED", "GUEST_EXIT",
     "GUEST_START_FAILED", "RUNTIME_INSTALL_FAILED", "DESKTOP_INSTALL_FAILED", "ACTIVITY_START_FAILED",
     "NO_STEAM_SESSION", "SESSION_NOT_READY", "AGENT_UNAVAILABLE", "LAUNCH_REJECTED", "NO_PAD", "NO_FRAMES",
     "NO_SESSION_WINDOW",

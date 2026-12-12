@@ -46,6 +46,7 @@ class SecondScreenPresentation(
     private val onMenu: (() -> Unit)? = null,
     private val menu: (@androidx.compose.runtime.Composable () -> Unit)? = null,
     private val onSwap: (() -> Unit)? = null,
+    private val onTouched: () -> Unit = {},
     private val onMenuTouched: () -> Unit = {},
     private val onDeckPanel: (DeckPanel) -> Unit = { SessionPrefs.setDeckPanel(sessionActivity, it) },
     private val picker: ((SecondScreenMode) -> ScreenPicker?)? = null,
@@ -277,6 +278,7 @@ class SecondScreenPresentation(
             }
             return true
         }
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) onTouched()
         if (menuShown && event.actionMasked == MotionEvent.ACTION_DOWN) onMenuTouched()
         return super.dispatchTouchEvent(event)
     }
