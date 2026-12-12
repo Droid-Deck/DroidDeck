@@ -12,7 +12,7 @@ object SettingsReset {
     private const val TAG = "SettingsReset"
 
     internal val SESSION_KEYS = setOf(
-        "orientation", "launcherFullscreen", "launcherFullscreenMode", "sessionFullscreenMode", "launcherFrost", "frostWallpaper", "frostCards", "frostTransparency", "frostCardTransparency", "controllerHaptics", "animations", "lowStorageWarning", "theme", "runSteamAtStartup", "startupSession", "addedGamesArt",
+        "orientation", "launcherFullscreen", "launcherFullscreenMode", "launcherTabLayout", "sessionFullscreenMode", "launcherFrost", "frostWallpaper", "frostCards", "frostTransparency", "frostCardTransparency", "controllerHaptics", "animations", "lowStorageWarning", "theme", "runSteamAtStartup", "startupSession", "addedGamesArt",
         "drawerWidthDp", "dualScreenMode", "dualScreenSessionMode", "dualScreenLauncher", "dualScreenSessionControls", "androidTextFieldKeyboard",
         "soundtracksIngame", "gameStoresSpeedTier", "gameStoresParallel", "storesOpenTab", "storesShowMature",
         "storesInstallLanguage",
@@ -24,8 +24,8 @@ object SettingsReset {
         "directAudio", "mic", "wifiDiscovery", "clientCpusOverride", "clientCpus", "gameCpus",
         "noXalia", "fastSync", "fsyncFirst", "syncFallback", "prootNoSeccomp", "prootFastPath", "nativeUserland", "cursorComposite", "mountSharedStorage",
         "guestHostname", "fexPreset", "forceSsbs", "logs", "gameDebugLogsEnabled", "enhancedDiagnosticsNext", "storageDiagnostics", "buildWatermark",
-        "upscaler", "upscaleSharpness", "screenEffects", "blackFrameInsertion", "textureAnisotropy", "textureLodBias",
-        "steamDownloadsInBackground", "steam_offline", "steam_offline_auto", "steam_offline_by_network", "bootMovie", "bootMovieSound", "bootMovieVolume", "bootMovieSeconds", "skipBootMovie",
+        "upscaler", "upscaleSharpness", "upscaleFrameGenOrder", "screenEffects", "blackFrameInsertion", "textureAnisotropy", "textureLodBias",
+        "steamDownloadsInBackground", "steam_offline_mode", "steam_offline", "steam_offline_auto", "steam_offline_by_network", "bootMovie", "bootMovieSound", "bootMovieVolume", "bootMovieSeconds", "skipBootMovie",
         "bootMovieApplyNext", "bootMovieSteamSeen", "bootMovieShuffle",
         "questDefaultsV1", "telemetryAuto", "telemetryOff", "statsStrip", "statsHud", "bottomHud", "bottomStripMetrics", "bottomStripTabs", "statsDash", "statsSpeedUnit",
     )
@@ -44,6 +44,7 @@ object SettingsReset {
         val session = context.getSharedPreferences("session", Context.MODE_PRIVATE)
         session.edit().apply { session.all.keys.filter { isSessionSetting(it) }.forEach { remove(it) } }.commit()
         BuildWatermarkSetting.setEnabled(context, true)
+        com.droiddeck.launcher.power.GameSpaceFan.setEnabled(context, true)
         ControllerPrefs.resetAll(context)
         InputProfiles.resetAll(context)
         context.getSharedPreferences("app-ui", Context.MODE_PRIVATE).edit().clear().commit()
@@ -67,8 +68,8 @@ object SettingsReset {
         }
 
         QuestExperimental.initialize(context)
-        runCatching { OfflineMode.setEnabled(context, false) }
-            .onFailure { ok = false; Log.w(TAG, "Could not turn offline mode off", it) }
+        runCatching { OfflineMode.setMode(context, OfflineMode.Mode.AUTO) }
+            .onFailure { ok = false; Log.w(TAG, "Could not reset offline mode", it) }
         runCatching { GameEnvironmentStore.publish(context) }
             .onFailure { ok = false; Log.w(TAG, "Could not update game environment", it) }
         Log.i(TAG, "settings reset (game profiles: $gameProfiles, ok: $ok)")

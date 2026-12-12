@@ -54,7 +54,6 @@
     <string name="input_edit_layout">Op scherm bewerken</string>
     <string name="input_saved_layouts">Opgeslagen indelingen…</string>
     <string name="input_saved_layouts_hint">Kies een indeling of maak je eigen</string>
-    <string name="input_second_screen_enable">Kies Profielbediening in het sessiemenu van het secundaire scherm. De keuzes Profiel en Secundair scherm in het controllermenu bepalen welke bediening wordt getoond.</string>
     <string name="input_assign_actions">Knopacties</string>
     <string name="input_shared_with">Gedeeld met %1$s. Bewerkingen gelden ook voor die profielen.</string>
     <string name="input_reuse">Instellingen hergebruiken</string>
@@ -83,7 +82,6 @@
     <string name="input_profile">Profiel</string>
     <string name="input_mouse_gestures">Muis-touchpadgebaren</string>
     <string name="input_mouse_gestures_hint">Bij toewijzing aan de muisaanwijzer: tik om te klikken, houd vast om te slepen en scroll met twee vingers.</string>
-    <string name="input_quick_override_hint">%1$s heeft een snelmenu-overschrijving. Kies daar Auto om het standaardprofiel en alle drie opgeslagen delen te gebruiken.</string>
     <string name="input_route_local">DroidDeck-invoer</string>
     <string name="input_axis_action_hint" formatted="false">Vastgehouden terwijl de stick in een willekeurige richting wordt bewogen: ingedrukt boven 55%, losgelaten onder 35%. Gebruik Richtingtoetsen om elke richting apart toe te wijzen. DroidDeck-opdrachten worden één keer per uitslag uitgevoerd. De stickklik wordt apart ingesteld.</string>
     <string name="input_contact_action_hint">Vastgehouden tijdens aanraking van de touchpad; losgelaten bij het optillen van je vinger. DroidDeck-opdrachten worden één keer per aanraking uitgevoerd. De touchpadklik wordt apart ingesteld.</string>

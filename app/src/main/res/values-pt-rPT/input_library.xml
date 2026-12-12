@@ -21,7 +21,6 @@
     <string name="input_edit_layout">Editar no ecrã</string>
     <string name="input_saved_layouts">Disposições guardadas…</string>
     <string name="input_saved_layouts_hint">Escolha uma disposição ou crie a sua</string>
-    <string name="input_second_screen_enable">Escolha Controlos do perfil no menu de sessão do ecrã secundário. Os seletores Perfil e Ecrã secundário no menu do comando escolhem os controlos a mostrar.</string>
     <string name="input_assign_actions">Ações dos botões</string>
     <string name="input_shared_with">Partilhado com %1$s. As edições também se aplicam a esses perfis.</string>
     <string name="input_reuse">Reutilizar definições</string>
@@ -83,7 +82,6 @@
     <string name="input_profile">Perfil</string>
     <string name="input_mouse_gestures">Gestos do touchpad do rato</string>
     <string name="input_mouse_gestures_hint">Quando atribuído ao ponteiro do rato: toque para clicar, mantenha para arrastar e desloque com dois dedos.</string>
-    <string name="input_quick_override_hint">%1$s tem uma substituição do menu rápido. Selecione Auto para usar o perfil predefinido e as três partes guardadas.</string>
     <string name="input_route_local">Entrada DroidDeck</string>
     <string name="input_axis_action_hint" formatted="false">Mantido enquanto o analógico é movido em qualquer direção: pressiona acima de 55%, liberta abaixo de 35%. Use Teclas de direção para atribuir cada direção em separado. Os comandos DroidDeck correm uma vez por desvio. O clique do analógico configura-se à parte.</string>
     <string name="input_contact_action_hint">Mantido enquanto toca no touchpad; libertado ao levantar o dedo. Os comandos DroidDeck correm uma vez por toque. O clique do touchpad configura-se à parte.</string>

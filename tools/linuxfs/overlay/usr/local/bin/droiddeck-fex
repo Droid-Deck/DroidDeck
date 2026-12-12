@@ -805,6 +805,9 @@ def game_environment(env, command, proton=None):
             config = {"version": 1}
         env = game_env["apply_config"](env, config, str(app), fixes)
         if proton and len(proton) > 2 and proton[1] == "waitforexitandrun":
+            note = game_env["mono_code_tracking"](game.exe, env)
+            if note:
+                say(note)
             logged = game_env["apply_game_debug_logs"](env, config)
             if logged is not env:
                 say("game debug logs enabled for this launch")

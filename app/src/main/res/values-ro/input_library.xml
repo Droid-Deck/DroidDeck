@@ -54,7 +54,6 @@
     <string name="input_edit_layout">Editează pe ecran</string>
     <string name="input_saved_layouts">Aspecte salvate…</string>
     <string name="input_saved_layouts_hint">Alege un aspect sau creează-l pe al tău</string>
-    <string name="input_second_screen_enable">Alege Comenzile profilului în meniul de sesiune al ecranului secundar. Selectoarele Profil și Ecran secundar din meniul controllerului decid ce comenzi sunt afișate.</string>
     <string name="input_assign_actions">Acțiunile butoanelor</string>
     <string name="input_shared_with">Partajat cu %1$s. Modificările se aplică și acelor profiluri.</string>
     <string name="input_reuse">Reutilizează setările</string>
@@ -83,7 +82,6 @@
     <string name="input_profile">Profil</string>
     <string name="input_mouse_gestures">Gesturi touchpad mouse</string>
     <string name="input_mouse_gestures_hint">Când este atribuit indicatorului mouse-ului: atinge pentru clic, ține pentru tragere și derulează cu două degete.</string>
-    <string name="input_quick_override_hint">%1$s are o suprascriere a meniului rapid. Selectează Auto acolo pentru a folosi profilul implicit și toate cele trei părți salvate.</string>
     <string name="input_route_local">Intrare DroidDeck</string>
     <string name="input_axis_action_hint" formatted="false">Ținut cât timp maneta este mișcată în orice direcție: apăsat peste 55%, eliberat sub 35%. Folosește Tastele direcționale pentru a atribui fiecare direcție separat. Comenzile DroidDeck rulează o dată per deviere. Clicul manetei se configurează separat.</string>
     <string name="input_contact_action_hint">Ținut cât timp atingi touchpad-ul; eliberat când ridici degetul. Comenzile DroidDeck rulează o dată per atingere. Clicul touchpad-ului se configurează separat.</string>

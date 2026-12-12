@@ -24,6 +24,9 @@ static int in_wineserver(void) {
   return known;
 }
 
+// Weak: this file is also built without the pid map.
+long dd_pid_arg(long pid) __attribute__((weak, visibility("hidden")));
+
 ssize_t process_vm_writev(pid_t pid, const struct iovec *local, unsigned long liovcnt, const struct iovec *remote,
                           unsigned long riovcnt, unsigned long flags) {
   static vm_writev_fn real;
@@ -32,6 +35,7 @@ ssize_t process_vm_writev(pid_t pid, const struct iovec *local, unsigned long li
     errno = ENOSYS;
     return -1;
   }
+  pid = (pid_t)(dd_pid_arg ? dd_pid_arg(pid) : pid);  // a restored session's ids are its saved ones
   ssize_t result = real(pid, local, liovcnt, remote, riovcnt, flags);
   if (result >= 0 || errno != EFAULT || liovcnt != 1 || riovcnt != 1 || flags || !in_wineserver()) return result;
   struct iovec ends[2];
@@ -42,7 +46,8 @@ ssize_t process_vm_writev(pid_t pid, const struct iovec *local, unsigned long li
     return -1;
   }
   char path[32];
-  snprintf(path, sizeof path, "/proc/%d/mem", (int)pid);
+  // pid is the kernel's: /proc/./<pid> is not translated a second time
+  snprintf(path, sizeof path, "/proc/./%d/mem", (int)pid);
   int fd = open(path, O_WRONLY | O_CLOEXEC);
   if (fd < 0) {
     errno = EFAULT;

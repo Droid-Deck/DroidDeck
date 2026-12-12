@@ -193,6 +193,15 @@ A Unity game under FEX (`UnityPlayer.dll` for Windows builds under Proton,
 turns it off: without TSO such games can deadlock or crash (seen with Megabonk
 and Crab Game). A FEX preset chosen for the game itself still applies.
 
+A Unity game that runs on Mono (`MonoBleedingEdge/EmbedRuntime/mono-2.0-bdwgc.dll`,
+or `<Game>_Data/Mono/mono.dll` in older builds) keeps FEX's code tracking: a
+`FEX_SMCCHECKS=none` from the Extreme presets, also one chosen for the game itself,
+becomes `mtrack`. Mono rewrites call sites in the code it generates. Without the
+tracking FEX does not see those writes, and FEX's Mono support needs it too, so
+calls kept going through Mono's trampolines. In ULTRAKILL that was about half of
+the main thread's emulated time, and the main thread's time per frame fell by
+about 30% with tracking on.
+
 A game that ships the PlayStation PC SDK runtime installer
 (`install_pspc_sdk_runtime.bat`, `PsPcSdkRuntimeInstaller.msi` or
 `PsPcSdkRuntimeManager.msi`, next to the executable, one folder below, or in an
@@ -316,7 +325,14 @@ adds `tabtip.exe=d` to `WINEDLLOVERRIDES` unless the launch has `SteamDeck=1`
 or the overrides already set `tabtip.exe` (also as `*tabtip.exe` or
 `tabtip.exe.dll`): Proton's tabtip only opens Steam's
 keyboard with `SteamDeck=1`, but it always runs UI Automation queries inside the
-focused game, which crash games that answer them (Godot 4.5 AccessKit). Malformed
+focused game, which crash games that answer them (Godot 4.5 AccessKit). A game
+launch also sets `PROTON_DISABLE_NVAPI=1` unless the launch already sets
+`PROTON_DISABLE_NVAPI`, `PROTON_FORCE_NVAPI` or `DXVK_ENABLE_NVAPI`. Proton turns
+NVAPI off itself when `/proc/modules` lists no NVIDIA driver, but Android does
+not let it read that file, so NVAPI stayed on and its `nvcuda=b` override loaded
+Wine's nvcuda stub, which exports no functions. A game that delay-loads CUDA
+then stops with `0xc06d007f` (procedure not found) instead of seeing that there
+is no nvcuda.dll, as it would on Windows without an NVIDIA driver. Malformed
 configuration falls back to the inherited environment without evaluating its
 contents. Both component and environment selection normalize signed non-Steam
 prefix IDs to unsigned IDs.
