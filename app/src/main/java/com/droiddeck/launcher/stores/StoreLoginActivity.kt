@@ -38,6 +38,11 @@ class StoreLoginActivity : ComponentActivity() {
     companion object {
         /** What a flow's `finish` returns when [commitIfCurrent] refused to keep the sign-in: nothing was saved. */
         internal const val NOT_KEPT = "\u0000not-kept"
+
+        internal val claims = java.util.concurrent.atomic.AtomicLong()
+
+        /** The newest claim handed out; a sign-out takes it as its floor, so no earlier sign-in can be stored after it. */
+        internal fun lastClaim(): Long = claims.get()
         private const val TAG = "StoreLogin"
         const val EXTRA_STORE = "store"
         const val EXTRA_CLIENT_URL = "client_url"
@@ -81,12 +86,15 @@ class StoreLoginActivity : ComponentActivity() {
     /**
      * Runs [commit] (storing the sign-in) only if [attempt] is still this screen's sign-in, not replaced by a reload and not
      * closed, at the moment it is claimed. The claim is atomic with reload and close; the storing itself runs outside the
-     * lock, so closing the screen never waits for disk or encryption. A close after the claim does not undo the sign-in.
+     * lock, so closing the screen never waits for disk or encryption. Claims are numbered across all sign-in screens, and
+     * [commit] stores only a claim newer than the last stored one and than the last sign-out, so they land in claim order.
      */
-    internal fun commitIfCurrent(attempt: Flow, commit: () -> Unit): Boolean {
-        synchronized(attemptLock) { if (closed || flow !== attempt) return false }
-        commit()
-        return true
+    internal fun commitIfCurrent(attempt: Flow, commit: (claim: Long) -> Boolean): Boolean {
+        val claim = synchronized(attemptLock) {
+            if (closed || flow !== attempt) return false
+            claims.incrementAndGet()
+        }
+        return commit(claim)
     }
     private var pendingBrowserStep: String? = null
     private var webViewRef: WebView? = null

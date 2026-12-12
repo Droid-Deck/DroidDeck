@@ -19,6 +19,9 @@ internal object HumbleAuth {
     @Volatile var generation = 0
         private set
 
+    /** The newest sign-in claim stored or overtaken by a sign-out ([com.droiddeck.launcher.stores.StoreLoginActivity.lastClaim]). */
+    private var floor = 0L
+
     private fun account(context: Context): JSONObject? = StoreAccounts.read(context.applicationContext, Store.HUMBLE)
 
     private fun jar(context: Context): LinkedHashMap<String, String> = synchronized(lock) {
@@ -49,11 +52,13 @@ internal object HumbleAuth {
 
     /**
      * Keeps a new sign-in; throws, keeping nothing, when it cannot be stored encrypted. Returns whether it replaced another
-     * account. That account's library is dropped here, or by the caller after it releases its own locks when [forgetOld]
+     * account, or null when [claim] is older than a sign-in already stored or a sign-out (nothing is stored then). That account's library is dropped here, or by the caller after it releases its own locks when [forgetOld]
      * is false (the old session's writes are refused from the moment [generation] changes, so dropping it later is safe).
      */
-    fun save(context: Context, cookies: Map<String, String>, email: String, userAgent: String, forgetOld: Boolean = true): Boolean {
+    fun save(context: Context, cookies: Map<String, String>, email: String, userAgent: String, forgetOld: Boolean = true, claim: Long = Long.MAX_VALUE): Boolean? {
         val replaced = synchronized(lock) {
+            if (claim <= floor) return null
+            if (claim != Long.MAX_VALUE) floor = claim
             val before = account(context)?.optString("username").orEmpty()
             StoreAccounts.write(context.applicationContext, Store.HUMBLE, record(cookies, email, userAgent))
             generation++
@@ -131,6 +136,7 @@ internal object HumbleAuth {
 
     fun clear(context: Context) {
         synchronized(lock) {
+            floor = maxOf(floor, com.droiddeck.launcher.stores.StoreLoginActivity.lastClaim())
             generation++
             jar = null
             StoreAccounts.clear(context.applicationContext, Store.HUMBLE)

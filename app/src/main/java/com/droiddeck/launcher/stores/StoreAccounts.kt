@@ -130,11 +130,16 @@ object StoreAccounts {
         tmp.setReadable(false, false); tmp.setReadable(true, true)
         tmp.setWritable(false, false); tmp.setWritable(true, true)
         return try {
-            java.nio.file.Files.move(tmp.toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            replace(tmp, f)
             true
         } catch (e: java.io.IOException) {
             tmp.delete()
             false
         }
+    }
+
+    /** One rename(2) over the old file: it is replaced whole or, on failure, left as it was (a non-atomic move deletes it first). */
+    @Volatile internal var replace: (File, File) -> Unit = { from, to ->
+        java.nio.file.Files.move(from.toPath(), to.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
     }
 }

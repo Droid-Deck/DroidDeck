@@ -145,12 +145,31 @@ class HumbleLibrarySessionTest {
         HumbleAuth.save(app, mapOf("ory_session_a" to "a"), "a@example.com", "ua")
         val file = StoreAccounts.credentialsFile(app, Store.HUMBLE)
         val before = file.readBytes()
-        val blocker = java.io.File(file.path + ".tmp").apply { mkdirs(); java.io.File(this, "x").writeText("x") }
-        val failed = runCatching { HumbleAuth.save(app, mapOf("ory_session_b" to "b"), "b@example.com", "ua") }.isFailure
-        blocker.deleteRecursively()
+        val saved = StoreAccounts.replace
+        StoreAccounts.replace = { _, _ -> throw java.io.IOException("rename failed") }
+        val failed = try {
+            runCatching { HumbleAuth.save(app, mapOf("ory_session_b" to "b"), "b@example.com", "ua") }.isFailure
+        } finally {
+            StoreAccounts.replace = saved
+        }
         assertTrue(failed)
         assertTrue(before.contentEquals(file.readBytes()))
+        assertFalse(java.io.File(file.path + ".tmp").exists())
         assertEquals("a@example.com", HumbleAuth.email(app))
+    }
+
+    @Test fun signInsLandInClaimOrderAndASignOutOvertakesOlderClaims() {
+        val base = com.droiddeck.launcher.stores.StoreLoginActivity.claims.addAndGet(10)
+        assertEquals(true, HumbleAuth.save(app, mapOf("ory_session_b" to "b"), "b@example.com", "ua", claim = base))
+        assertNull(HumbleAuth.save(app, mapOf("ory_session_a" to "a"), "a@example.com", "ua", claim = base - 1))
+        assertEquals("b@example.com", HumbleAuth.email(app))
+        val pending = com.droiddeck.launcher.stores.StoreLoginActivity.claims.incrementAndGet()
+        HumbleAuth.clear(app)
+        assertNull(HumbleAuth.save(app, mapOf("ory_session_c" to "c"), "c@example.com", "ua", claim = pending))
+        assertFalse(HumbleAuth.signedIn(app))
+        val next = com.droiddeck.launcher.stores.StoreLoginActivity.claims.incrementAndGet()
+        assertEquals(true, HumbleAuth.save(app, mapOf("ory_session_d" to "d"), "d@example.com", "ua", claim = next))
+        assertEquals("d@example.com", HumbleAuth.email(app))
     }
 
     @Test fun signingInAgainAsTheSameAccountKeepsItsLibrary() {

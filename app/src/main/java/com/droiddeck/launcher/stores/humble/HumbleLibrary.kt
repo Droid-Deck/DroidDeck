@@ -295,7 +295,14 @@ internal object HumbleLibrary {
     fun refresh(context: Context, itemId: String): List<HumbleVariant>? {
         val app = context.applicationContext
         val session = HumbleAuth.generation
-        val d = runCatching { HumbleApi.downloads(app, itemId) }.getOrNull() ?: return null
+        val d = try {
+            HumbleApi.downloads(app, itemId)
+        } catch (e: HumbleApi.SessionExpired) {
+            HumbleAuth.markExpired(session)
+            return null
+        } catch (e: Exception) {
+            return null
+        }
         if (session != HumbleAuth.generation) return null
         synchronized(lock) {
             val details = loadDetails(app)

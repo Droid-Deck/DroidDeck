@@ -302,14 +302,17 @@ internal class HumbleInstaller(
         val setup = HumbleSetup.kind(archive)
         when {
             setup == "inno" -> if (!HumbleSetup.innoextract(app, archive, work, cancelled, handle::log)) {
+                if (stopped()) return
                 handle.log("Humble: innoextract could not read ${archive.name}, keeping the installer")
                 archive.copyTo(File(work, filename), overwrite = true)
             }
             setup == "nsis" -> if (!HumbleSetup.nsis(app, archive, work, cancelled, handle::log)) {
+                if (stopped()) return
                 handle.log("Humble: 7-Zip could not read ${archive.name}, keeping the installer")
                 archive.copyTo(File(work, filename), overwrite = true)
             }
             setup == "msi" -> if (!HumbleSetup.msi(app, archive, work, item.title, cancelled, handle::log)) {
+                if (stopped()) return
                 throw IllegalStateException(app.getString(R.string.stores_humble_no_exe))
             }
             setup == "pe" -> archive.copyTo(File(work, filename), overwrite = true)
