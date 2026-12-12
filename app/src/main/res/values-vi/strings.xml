@@ -1375,6 +1375,10 @@
     <string name="setup_frost_card_transparency_hint">Mức hình nền hiện qua các thẻ.</string>
     <string name="setup_low_storage_warning">Cảnh báo khi dung lượng lưu trữ thấp</string>
     <string name="setup_low_storage_warning_hint">Hỏi trước khi khởi động Steam khi dung lượng trống dưới 10 GB.</string>
+    <string name="setup_discord_presence">Hiển thị trò chơi của tôi trên Discord</string>
+    <string name="setup_discord_presence_hint">Trạng thái Discord của bạn hiển thị trò chơi bạn đang chơi trong phiên. Cần cài đặt và đăng nhập ứng dụng Discord trên thiết bị này.</string>
+    <string name="discord_presence_steam">Trong Steam</string>
+    <string name="discord_presence_desktop">Trên màn hình nền</string>
     <string name="ctrl_layout">Bố cục</string>
     <string name="ctrl_edit">Sửa</string>
     <string name="ctrl_reset">Đặt lại</string>
@@ -3835,6 +3839,7 @@
     <string name="sync_not_running">Syncthing không chạy.</string>
     <string name="session_end_steam_sigill">Steam đã dừng do lệnh không hợp lệ (SIGILL). Đây có thể là vấn đề tương thích lệnh CPU hoặc client bị lỗi. Hãy chia sẻ nhật ký cùng thông tin thiết bị của bạn.</string>
     <string name="session_end_steam_try_x64">Bạn có thể thử Thiết lập Steam → Client Steam → x86-64 (thử nghiệm). Cần tải thêm và có thể chạy chậm hơn.</string>
+    <string name="session_end_fex_kernel">Các chương trình x86 và ứng dụng Steam x86-64 chạy qua FEX, nhưng FEX không thể chạy trên nhân Linux của thiết bị này (%1$s).</string>
     <string name="session_end_vulkan_device">Driver đồ họa Linux không tìm thấy thiết bị Vulkan dùng được. Hãy kiểm tra driver GPU Linux đã chọn có hỗ trợ GPU này không.</string>
     <string name="session_end_gpu_unsupported">Không thể bắt đầu phiên vì GPU này không có driver Vulkan Linux tương thích trong thiết lập hiện tại. Driver Adreno Turnip không thể bật hỗ trợ cho GPU MediaTek/Mali.</string>
     <string name="setup_group_memory">Bộ nhớ</string>
@@ -4047,6 +4052,13 @@
     <string name="stores_gamejolt_build_open">Mở trên Game Jolt</string>
     <string name="stores_gamejolt_archive">Không hỗ trợ tệp %1$s</string>
     <string name="stores_gamejolt_extract_failed">Không thể giải nén bản tải xuống (mã %1$d)</string>
+    <string name="stores_humble_not_owned">Không có trong thư viện Humble của bạn</string>
+    <string name="stores_humble_no_build">Trò chơi này không có bản tải xuống cho Windows hoặc Linux</string>
+    <string name="stores_humble_no_exe">Không tìm thấy trò chơi Windows trong bản tải xuống</string>
+    <string name="stores_humble_no_linux_exe">Không tìm thấy chương trình Linux x86 trong bản tải xuống</string>
+    <string name="stores_humble_no_link">Humble không cung cấp liên kết tải xuống</string>
+    <string name="stores_humble_download_failed">Humble trả về HTTP %1$d</string>
+    <string name="stores_humble_checksum">Bản tải xuống không khớp với checksum của Humble. Hãy thử lại.</string>
     <string name="stores_gamejolt_download_unreachable">Không thể kết nối với Game Jolt</string>
     <string name="stores_gamejolt_download_no_link">Game Jolt không cung cấp liên kết tải xuống</string>
     <string name="stores_gamejolt_section_featured">Nổi bật</string>

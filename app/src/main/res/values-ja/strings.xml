@@ -1375,6 +1375,10 @@
     <string name="setup_frost_card_transparency_hint">カード越しに壁紙がどれだけ透けて見えるか。</string>
     <string name="setup_low_storage_warning">ストレージ残量が少ないときに警告する</string>
     <string name="setup_low_storage_warning_hint">空き容量が 10 GB 未満のとき、Steam を起動する前に確認します。</string>
+    <string name="setup_discord_presence">Discord にプレイ中のゲームを表示</string>
+    <string name="setup_discord_presence_hint">セッションでプレイ中のゲームを Discord のステータスに表示します。この端末に Discord アプリをインストールしてログインしておく必要があります。</string>
+    <string name="discord_presence_steam">Steam を利用中</string>
+    <string name="discord_presence_desktop">デスクトップを利用中</string>
     <string name="ctrl_layout">レイアウト</string>
     <string name="ctrl_edit">編集</string>
     <string name="ctrl_reset">リセット</string>
@@ -3834,6 +3838,7 @@
     <string name="sync_not_running">Syncthingは実行されていません。</string>
     <string name="session_end_steam_sigill">Steamが不正な命令（SIGILL）で停止しました。CPU命令の互換性の問題か、クライアントのクラッシュの可能性があります。デバイスの詳細とあわせてログを共有してください。</string>
     <string name="session_end_steam_try_x64">Steamの設定 → Steamクライアント → x86-64（試験運用）を試すことができます。追加のダウンロードが必要で、動作が遅くなる場合があります。</string>
+    <string name="session_end_fex_kernel">x86プログラムとx86-64版SteamクライアントはFEXで動作しますが、このデバイスのLinuxカーネル（%1$s）はCPU IDレジスタ（cpuid）を公開しないため、FEXは動作できません。</string>
     <string name="session_end_vulkan_device">Linuxグラフィックスドライバーが使用可能なVulkanデバイスを見つけられませんでした。選択したLinux GPUドライバーがこのGPUに対応しているか確認してください。</string>
     <string name="session_end_gpu_unsupported">現在の構成ではこのGPUに対応するLinux Vulkanドライバーがないため、このセッションを開始できません。Adreno TurnipドライバーではMediaTek/Mali GPUに対応させることはできません。</string>
     <string name="tracking_recovery_look">明るい部屋でゆっくりと周囲を見回してください。\nトラッキングカメラを遮るものがないように、家具などの見えるものに顔を向けてください。</string>
@@ -4047,6 +4052,13 @@
     <string name="stores_gamejolt_build_open">Game Jolt で開く</string>
     <string name="stores_gamejolt_archive">%1$s 形式のアーカイブには対応していません</string>
     <string name="stores_gamejolt_extract_failed">ダウンロードを展開できませんでした (終了コード %1$d)</string>
+    <string name="stores_humble_not_owned">Humble ライブラリにありません</string>
+    <string name="stores_humble_no_build">このゲームには Windows 版も Linux 版のダウンロードもありません</string>
+    <string name="stores_humble_no_exe">ダウンロードに Windows ゲームが見つかりません</string>
+    <string name="stores_humble_no_linux_exe">ダウンロードに x86 Linux プログラムが見つかりません</string>
+    <string name="stores_humble_no_link">Humble がダウンロードリンクを返しませんでした</string>
+    <string name="stores_humble_download_failed">Humble が HTTP %1$d を返しました</string>
+    <string name="stores_humble_checksum">ダウンロードが Humble のチェックサムと一致しません。もう一度お試しください。</string>
     <string name="stores_gamejolt_download_unreachable">Game Jolt に接続できませんでした</string>
     <string name="stores_gamejolt_download_no_link">Game Jolt がダウンロードリンクを提供しませんでした</string>
     <string name="stores_gamejolt_section_featured">注目</string>

@@ -52,6 +52,7 @@ class FexTestCase(unittest.TestCase):
             "FONT_RULES": str(self.tmp / "66-droiddeck-device-fonts.conf"),
             "OWN_FEX": str(self.tmp / "own"),
             "OWN_FEX_TAG": str(self.tmp / "own/share/fex-emu/.droiddeck-tag"),
+            "CPUINFO": str(self.tmp / "cpuinfo"),
         }
         patcher = mock.patch.dict(G, patches)
         patcher.start()
@@ -375,6 +376,34 @@ class PrepareTest(FexTestCase):
         self.assertTrue((self.home / ".config/droiddeck/fex-wanted").is_file())
         status = json.loads((self.home / ".local/share/droiddeck-fex/status.json").read_text())
         self.assertFalse(status["ready"])
+
+    def test_a_kernel_without_cpuid_stops_before_fex_is_installed(self):
+        self.write(self.tmp / "cpuinfo", "processor : 0\nFeatures : fp asimd evtstrm aes pmull sha1 sha2 crc32\n")
+        installs = []
+        with mock.patch.dict(G, {"fex_install": lambda: installs.append(1), "update_own_fex": lambda: installs.append(1)}):
+            fex, said = self.quiet(FEX["prepare"])
+        self.assertIsNone(fex)
+        self.assertEqual(installs, [])
+        self.assertTrue(said.startswith("droiddeck-fex: DROIDDECK_FEX_KERNEL_REJECTED: x86 Linux programs require kernel support for reading CPU ID registers"))
+        self.assertIn("no cpuid", said)
+
+    def test_every_core_must_report_the_exact_cpuid_flag(self):
+        for features in ("Features : fp asimd cpuid\nFeatures : fp asimd\n", "Features : fp nocpuid cpuid_x\n",
+                         "Features :\n"):
+            self.write(self.tmp / "cpuinfo", features)
+            self.assertTrue(FEX["kernel_hides_cpu_features"](), features)
+
+    def test_cpuid_or_no_feature_data_prepares_as_before(self):
+        tool = self.fex_tool()
+        self.runtime()
+        for cpuinfo in ("Features : fp asimd evtstrm aes pmull sha1 sha2 crc32 cpuid\n", "processor : 0\n", None):
+            with contextlib.suppress(FileNotFoundError):
+                (self.tmp / "cpuinfo").unlink()
+            if cpuinfo is not None:
+                self.write(self.tmp / "cpuinfo", cpuinfo)
+            fex, said = self.quiet(FEX["prepare"])
+            self.assertEqual(fex["bin"], str(tool / "usr/bin/FEX"), cpuinfo)
+            self.assertNotIn("4.11", said)
 
     def test_a_missing_steam_runtime_4_is_named(self):
         self.fex_tool()
@@ -1505,6 +1534,59 @@ class AppInfoTest(unittest.TestCase):
             self.COMPAT["register_default"](str(config), ["10", "20", "30", "40"], catalog=catalog, directory=str(state))
             self.assertEqual(self.COMPAT["read_config_mapping"](str(config)),
                              {"0": tool, "10": tool, "20": tool, "30": fex, "40": fex})
+
+    def linux_shortcut_mapping(self, **options):
+        with tempfile.TemporaryDirectory() as tmp:
+            steam = Path(tmp) / "Steam"
+            (steam / "appcache").mkdir(parents=True)
+            (steam / "appcache/appinfo.vdf").write_bytes(self.appinfo({}))
+            self.COMPAT["APPINFO_CACHE"].clear()
+            tool = self.COMPAT["TOOL"]
+            state = Path(tmp) / "state"
+            state.mkdir()
+            catalog = [{"name": tool, "display": "Proton Experimental ARM64", "dir": "Proton Experimental (ARM64)", "valve": True}]
+            config = steam / "config/config.vdf"
+            config.parent.mkdir()
+            config.write_text('"InstallConfigStore" { "Software" { "Valve" { "Steam" { "CompatToolMapping" { '
+                              '"0" { "name" "%s" "config" "" "priority" "75" } } } } } }' % tool)
+            self.COMPAT["register_default"](str(config), ["3141378902", "2147483650", "2147483651"], catalog=catalog, directory=str(state), **options)
+            return self.COMPAT["read_config_mapping"](str(config)), tool
+
+    def test_a_linux_shortcut_goes_to_fex_and_the_other_shortcuts_keep_the_default(self):
+        mapping, tool = self.linux_shortcut_mapping(linux=["3141378902"], owned=["3141378902", "2147483650", "2147483651"])
+        self.assertEqual(mapping.get("3141378902"), "droiddeck-fex")
+        self.assertEqual(mapping.get("2147483650", tool), tool)
+        self.assertEqual(mapping.get("2147483651", tool), tool)
+
+    def test_a_linux_shortcut_goes_to_the_given_linux_tool_in_the_x64_client(self):
+        mapping, tool = self.linux_shortcut_mapping(linux=["3141378902"], linux_tool="droiddeck-direct")
+        self.assertEqual(mapping.get("3141378902"), "droiddeck-direct")
+        self.assertEqual(mapping.get("2147483650", tool), tool)
+
+    def test_a_shortcut_no_longer_linux_returns_to_the_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            steam = Path(tmp) / "Steam"
+            (steam / "appcache").mkdir(parents=True)
+            (steam / "appcache/appinfo.vdf").write_bytes(self.appinfo({}))
+            self.COMPAT["APPINFO_CACHE"].clear()
+            tool = self.COMPAT["TOOL"]
+            state = Path(tmp) / "state"
+            state.mkdir()
+            catalog = [{"name": tool, "display": "Proton Experimental ARM64", "dir": "Proton Experimental (ARM64)", "valve": True}]
+            config = steam / "config/config.vdf"
+            config.parent.mkdir()
+            config.write_text('"InstallConfigStore" { "Software" { "Valve" { "Steam" { "CompatToolMapping" { '
+                              '"0" { "name" "%s" "config" "" "priority" "75" } '
+                              '"3141378902" { "name" "droiddeck-fex" "config" "" "priority" "250" } } } } } }' % tool)
+            apps = ["3141378902", "2147483650"]
+            self.COMPAT["register_default"](str(config), apps, catalog=catalog, directory=str(state), owned=apps, linux=["3141378902"])
+            self.assertEqual(self.COMPAT["read_config_mapping"](str(config)).get("3141378902"), "droiddeck-fex")
+            self.COMPAT["register_default"](str(config), apps, catalog=catalog, directory=str(state), owned=apps, linux=[])
+            self.assertEqual(self.COMPAT["read_config_mapping"](str(config)).get("3141378902"), tool)
+
+    def test_without_the_linux_list_nothing_changes(self):
+        mapping, tool = self.linux_shortcut_mapping()
+        self.assertEqual(mapping.get("3141378902", tool), tool)
 
     def test_tools_are_fetched_until_fully_installed_and_up_to_date(self):
         with tempfile.TemporaryDirectory() as tmp:

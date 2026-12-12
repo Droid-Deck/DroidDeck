@@ -1379,6 +1379,10 @@
     <string name="setup_frost_card_transparency_hint">Quanto do fundo se vê através dos cartões.</string>
     <string name="setup_low_storage_warning">Avisar quando o armazenamento estiver baixo</string>
     <string name="setup_low_storage_warning_hint">Perguntar antes de iniciar o Steam quando o espaço livre for inferior a 10 GB.</string>
+    <string name="setup_discord_presence">Mostrar o meu jogo no Discord</string>
+    <string name="setup_discord_presence_hint">O seu estado no Discord mostra o que está a jogar numa sessão. Requer a app Discord instalada e com sessão iniciada neste dispositivo.</string>
+    <string name="discord_presence_steam">No Steam</string>
+    <string name="discord_presence_desktop">No ambiente de trabalho</string>
     <string name="ctrl_layout">Esquema</string>
     <string name="ctrl_edit">Editar</string>
     <string name="ctrl_reset">Repor</string>
@@ -3917,6 +3921,7 @@
     <string name="sync_not_running">O Syncthing não está em execução.</string>
     <string name="session_end_steam_sigill">O Steam parou com uma instrução ilegal (SIGILL). Pode ser um problema de compatibilidade de instruções da CPU ou uma falha do cliente. Partilhe os registos com os detalhes do seu dispositivo.</string>
     <string name="session_end_steam_try_x64">Pode experimentar Definições do Steam → Cliente Steam → x86-64 (experimental). Requer uma transferência adicional e pode ser mais lento.</string>
+    <string name="session_end_fex_kernel">Os programas x86 e o cliente Steam x86-64 funcionam através do FEX, que não consegue arrancar porque o kernel Linux deste dispositivo (%1$s) não expõe os registos de identificação da CPU (falta cpuid).</string>
     <string name="session_end_vulkan_device">O controlador gráfico Linux não encontrou um dispositivo Vulkan utilizável. Verifique se o controlador de GPU Linux selecionado suporta esta GPU.</string>
     <string name="session_end_gpu_unsupported">Esta sessão não pode iniciar porque esta GPU não tem nenhum controlador Vulkan Linux compatível na configuração atual. Os controladores Adreno Turnip não conseguem ativar o suporte para GPUs MediaTek/Mali.</string>
     <string name="setup_group_memory">Memória</string>
@@ -4131,6 +4136,13 @@
     <string name="stores_gamejolt_build_open">Abrir no Game Jolt</string>
     <string name="stores_gamejolt_archive">Ficheiros %1$s não são suportados</string>
     <string name="stores_gamejolt_extract_failed">Não foi possível extrair a transferência (código %1$d)</string>
+    <string name="stores_humble_not_owned">Não está na sua biblioteca da Humble</string>
+    <string name="stores_humble_no_build">Nenhuma transferência para Windows ou Linux deste jogo</string>
+    <string name="stores_humble_no_exe">Nenhum jogo de Windows encontrado na transferência</string>
+    <string name="stores_humble_no_linux_exe">Nenhum programa Linux x86 encontrado na transferência</string>
+    <string name="stores_humble_no_link">A Humble não forneceu uma ligação de transferência</string>
+    <string name="stores_humble_download_failed">A Humble respondeu HTTP %1$d</string>
+    <string name="stores_humble_checksum">A transferência não corresponde ao checksum da Humble. Tente novamente.</string>
     <string name="stores_gamejolt_download_unreachable">Não foi possível aceder ao Game Jolt</string>
     <string name="stores_gamejolt_download_no_link">O Game Jolt não forneceu uma ligação de transferência</string>
     <string name="stores_gamejolt_section_featured">Em destaque</string>

@@ -1375,6 +1375,10 @@
     <string name="setup_frost_card_transparency_hint">ปริมาณวอลเปเปอร์ที่มองทะลุการ์ดได้</string>
     <string name="setup_low_storage_warning">เตือนเมื่อพื้นที่เก็บข้อมูลเหลือน้อย</string>
     <string name="setup_low_storage_warning_hint">ถามก่อนเริ่ม Steam เมื่อพื้นที่ว่างน้อยกว่า 10 GB</string>
+    <string name="setup_discord_presence">แสดงเกมของฉันบน Discord</string>
+    <string name="setup_discord_presence_hint">สถานะ Discord ของคุณจะแสดงเกมที่คุณเล่นอยู่ในเซสชัน ต้องติดตั้งและลงชื่อเข้าใช้แอป Discord บนอุปกรณ์นี้</string>
+    <string name="discord_presence_steam">อยู่ใน Steam</string>
+    <string name="discord_presence_desktop">อยู่บนเดสก์ท็อป</string>
     <string name="ctrl_layout">การจัดวาง</string>
     <string name="ctrl_edit">แก้ไข</string>
     <string name="ctrl_reset">รีเซ็ต</string>
@@ -3835,6 +3839,7 @@
     <string name="sync_not_running">Syncthing ไม่ได้ทำงานอยู่</string>
     <string name="session_end_steam_sigill">Steam หยุดทำงานเพราะคำสั่งที่ไม่ถูกต้อง (SIGILL) อาจเป็นปัญหาความเข้ากันได้ของคำสั่ง CPU หรือไคลเอนต์ขัดข้อง แชร์บันทึกพร้อมรายละเอียดอุปกรณ์ของคุณ</string>
     <string name="session_end_steam_try_x64">คุณสามารถลองการตั้งค่า Steam → ไคลเอนต์ Steam → x86-64 (ทดลอง) ต้องดาวน์โหลดเพิ่มเติมและอาจทำงานช้าลง</string>
+    <string name="session_end_fex_kernel">โปรแกรม x86 และไคลเอนต์ Steam x86-64 ทำงานผ่าน FEX ซึ่งไม่สามารถทำงานได้ เนื่องจากเคอร์เนล Linux ของอุปกรณ์นี้ (%1$s) ไม่เปิดเผยรีจิสเตอร์ระบุ CPU (ไม่มี cpuid)</string>
     <string name="session_end_vulkan_device">ไดรเวอร์กราฟิก Linux ไม่พบอุปกรณ์ Vulkan ที่ใช้งานได้ ตรวจสอบว่าไดรเวอร์ GPU ของ Linux ที่เลือกรองรับ GPU นี้</string>
     <string name="session_end_gpu_unsupported">เซสชันนี้เริ่มไม่ได้เพราะ GPU นี้ไม่มีไดรเวอร์ Linux Vulkan ที่เข้ากันได้ในการตั้งค่าปัจจุบัน ไดรเวอร์ Adreno Turnip ไม่สามารถเปิดการรองรับ GPU ของ MediaTek/Mali ได้</string>
     <string name="setup_group_memory">หน่วยความจำ</string>
@@ -4047,6 +4052,13 @@
     <string name="stores_gamejolt_build_open">เปิดบน Game Jolt</string>
     <string name="stores_gamejolt_archive">ไม่รองรับไฟล์ %1$s</string>
     <string name="stores_gamejolt_extract_failed">แตกไฟล์ที่ดาวน์โหลดไม่ได้ (รหัส %1$d)</string>
+    <string name="stores_humble_not_owned">ไม่มีในคลัง Humble ของคุณ</string>
+    <string name="stores_humble_no_build">ไม่มีไฟล์ดาวน์โหลดสำหรับ Windows หรือ Linux ของเกมนี้</string>
+    <string name="stores_humble_no_exe">ไม่พบเกม Windows ในไฟล์ดาวน์โหลด</string>
+    <string name="stores_humble_no_linux_exe">ไม่พบโปรแกรม Linux x86 ในไฟล์ดาวน์โหลด</string>
+    <string name="stores_humble_no_link">Humble ไม่ได้ให้ลิงก์ดาวน์โหลด</string>
+    <string name="stores_humble_download_failed">Humble ตอบกลับ HTTP %1$d</string>
+    <string name="stores_humble_checksum">ไฟล์ดาวน์โหลดไม่ตรงกับ checksum ของ Humble ลองอีกครั้ง</string>
     <string name="stores_gamejolt_download_unreachable">ไม่สามารถเชื่อมต่อ Game Jolt ได้</string>
     <string name="stores_gamejolt_download_no_link">Game Jolt ไม่ได้ให้ลิงก์ดาวน์โหลด</string>
     <string name="stores_gamejolt_section_featured">แนะนำ</string>

@@ -1395,6 +1395,10 @@
     <string name="setup_frost_card_transparency_hint">Kolik tapety prosvítá kartami.</string>
     <string name="setup_low_storage_warning">Upozornit na nedostatek úložiště</string>
     <string name="setup_low_storage_warning_hint">Zeptat se před spuštěním Steamu, když je volné místo pod 10 GB.</string>
+    <string name="setup_discord_presence">Zobrazovat mou hru na Discordu</string>
+    <string name="setup_discord_presence_hint">Váš stav na Discordu ukazuje, co v relaci hrajete. Vyžaduje aplikaci Discord nainstalovanou a přihlášenou v tomto zařízení.</string>
+    <string name="discord_presence_steam">Ve Steamu</string>
+    <string name="discord_presence_desktop">Na ploše</string>
     <string name="ctrl_layout">Rozložení</string>
     <string name="ctrl_edit">Upravit</string>
     <string name="ctrl_reset">Obnovit</string>
@@ -3943,6 +3947,7 @@
     <string name="sync_not_running">Syncthing neběží.</string>
     <string name="session_end_steam_sigill">Steam se zastavil na neplatné instrukci (SIGILL). Může jít o problém s kompatibilitou instrukcí CPU nebo o pád klienta. Sdílejte protokoly s údaji o zařízení.</string>
     <string name="session_end_steam_try_x64">Můžete zkusit Nastavení Steamu → Klient Steam → x86-64 (experimentální). Vyžaduje další stahování a může běžet pomaleji.</string>
+    <string name="session_end_fex_kernel">Programy x86 a klient Steam x86-64 běží přes FEX, který nelze spustit, protože linuxové jádro tohoto zařízení (%1$s) nezpřístupňuje registry identifikace CPU (chybí cpuid).</string>
     <string name="session_end_vulkan_device">Grafický ovladač Linuxu nenašel použitelné zařízení Vulkan. Zkontrolujte, zda vybraný ovladač GPU pro Linux toto GPU podporuje.</string>
     <string name="session_end_gpu_unsupported">Tuto relaci nelze spustit, protože toto GPU nemá v aktuálním nastavení kompatibilní ovladač Vulkan pro Linux. Ovladače Adreno Turnip nemohou zapnout podporu GPU MediaTek/Mali.</string>
     <string name="setup_group_memory">Paměť</string>
@@ -4157,6 +4162,13 @@
     <string name="stores_gamejolt_build_open">Otevřít na Game Jolt</string>
     <string name="stores_gamejolt_archive">Archivy %1$s nejsou podporovány</string>
     <string name="stores_gamejolt_extract_failed">Stažený soubor nelze rozbalit (kód %1$d)</string>
+    <string name="stores_humble_not_owned">Není ve vaší knihovně Humble</string>
+    <string name="stores_humble_no_build">Pro tuto hru není ke stažení verze pro Windows ani Linux</string>
+    <string name="stores_humble_no_exe">Ve staženém souboru nebyla nalezena hra pro Windows</string>
+    <string name="stores_humble_no_linux_exe">Ve staženém souboru nebyl nalezen program pro Linux x86</string>
+    <string name="stores_humble_no_link">Humble neposkytl odkaz ke stažení</string>
+    <string name="stores_humble_download_failed">Humble odpověděl HTTP %1$d</string>
+    <string name="stores_humble_checksum">Stažený soubor neodpovídá kontrolnímu součtu Humble. Zkuste to znovu.</string>
     <string name="stores_gamejolt_download_unreachable">Game Jolt není dostupný</string>
     <string name="stores_gamejolt_download_no_link">Game Jolt neposkytl odkaz ke stažení</string>
     <string name="stores_gamejolt_section_featured">Doporučené</string>
