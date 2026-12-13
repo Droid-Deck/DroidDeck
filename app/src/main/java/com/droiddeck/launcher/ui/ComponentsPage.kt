@@ -942,6 +942,10 @@ fun ComponentsPage(
         if (!protons.runtimeReady) EmptyLine(stringResource(R.string.content_needs_runtime))
         if (protons.sessionRunning) EmptyLine(stringResource(R.string.proton_stop_first))
         if (views.isEmpty()) EmptyLine(stringResource(if (snapshot == null) R.string.comp_reading else R.string.comp_no_proton))
+        // FEX builds belong to the device, so they stay reachable with no Proton installed.
+        if (views.isEmpty() && snapshot != null) TabCard(Modifier.padding(bottom = 10.dp)) {
+            ComponentLine(LayerTitle(FEX_TAB), compValue(null, FEX_TAB), modeFor(null, FEX_TAB), false, divider = false) { tab = PROTON_TAB; onComp(FEX_TAB) }
+        }
         views.forEachIndexed { i, v ->
             val viewed = v.proton.id == view?.proton?.id
             val isDefault = v.proton.id == defaultId

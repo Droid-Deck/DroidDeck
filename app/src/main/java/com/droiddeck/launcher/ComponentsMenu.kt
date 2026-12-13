@@ -117,6 +117,7 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
 
     fun refreshComponents(snapshotFirst: Boolean = false) {
         Thread({
+            val defaultsAtStart = defaultChoices
             if (snapshotFirst) runCatching { ComponentsManager.snapshotAll(activity) }
             runCatching { ComponentsManager.applyQueued(activity) }
             val snap = runCatching { ComponentsManager.snapshot(activity) }.onFailure { Log.w(TAG, "components", it) }.getOrNull()
@@ -134,7 +135,8 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
                 compAutoHeld = held
                 compSnapshot = snap ?: ComponentsManager.Snapshot(emptyList(), emptyList())
                 if (cat != null && cat.fetchedAt > 0) { compCatalog = cat.items; compCatalogAt = cat.fetchedAt }
-                compDefault = chosen
+                // A Make default started after this read began reconciles the badge itself when it completes.
+                if (defaultChoices == defaultsAtStart) compDefault = chosen
                 if (chosen != null && chosen != shownDefault) {
                     shownDefault = chosen
                     compProton = chosen
@@ -174,13 +176,17 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
         }, "component-updates").start()
     }
 
+    private var defaultChoices = 0
+
     fun chooseProton(id: String) {
-        val proton = compSnapshot?.protons?.firstOrNull { it.proton.id == id }?.proton ?: return
-        val previous = compDefault
+        val snapshot = compSnapshot ?: return
+        val proton = snapshot.protons.firstOrNull { it.proton.id == id }?.proton ?: return
+        val choice = ++defaultChoices
         compProton = id
         compDefault = id
         Thread({
             val outcome = runCatching { ProtonDefault.request(activity, proton) }
+            val selected = runCatching { ProtonDefault.selectedId(activity, snapshot.protons.map { it.proton }) }.getOrNull()
             val message = outcome.map {
                 when (it) {
                     ProtonDefault.Outcome.LIVE -> activity.getString(R.string.comp_default_live, proton.name)
@@ -188,9 +194,9 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
                     ProtonDefault.Outcome.NOT_RUNNABLE -> activity.getString(R.string.comp_default_not_runnable, proton.name)
                 }
             }.getOrElse { e -> activity.getString(R.string.comp_default_failed, e.message ?: e.javaClass.simpleName) }
-            val accepted = outcome.getOrNull().let { it != null && it != ProtonDefault.Outcome.NOT_RUNNABLE }
             ui.post {
-                if (!accepted && compDefault == id) compDefault = previous
+                // Only the latest choice settles the badge, from what is on disk, so an overlapping or rejected one can't leave a stale default.
+                if (choice == defaultChoices) compDefault = selected
                 android.widget.Toast.makeText(activity, message, android.widget.Toast.LENGTH_LONG).show()
             }
         }, "components-default").start()
