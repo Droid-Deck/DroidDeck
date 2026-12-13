@@ -4653,7 +4653,6 @@
     <string name="game_upscaler_sharpness">Scherpte</string>
     <string name="game_upscaler_sharpness_value">%1$d%%</string>
     <string name="game_upscaler_sigfix">DLSS-signatuurfix</string>
-    <string name="game_upscaler_npu_sync">NPU-synchronisatie</string>
     <string name="game_upscaler_files">Opschalerbestanden</string>
     <string name="game_upscaler_files_ready">Gereed</string>
     <string name="game_upscaler_files_missing">Niet gedownload</string>
@@ -4668,6 +4667,14 @@
     <string name="game_upscaler_npu_prep_failed">NPU voorbereiden mislukt</string>
     <string name="game_upscaler_npu_prep_progress">Voorbereiden… %1$d%%</string>
     <string name="game_upscaler_npu_prep_button_ready">Gereed · %1$d%%</string>
+    <string name="game_upscaler_npu_off">NPU uit</string>
+    <string name="game_upscaler_bionic_next">Gebruikt DroidDeck-Bionic vanaf de volgende start</string>
+    <string name="game_upscaler_render">Renderformaat</string>
+    <string name="game_upscaler_render_game">Keuze van de game</string>
+    <string name="game_upscaler_render_quality">Kwaliteit</string>
+    <string name="game_upscaler_render_balanced">Gebalanceerd</string>
+    <string name="game_upscaler_render_performance">Prestaties</string>
+    <string name="game_upscaler_render_ultra">Ultraprestaties</string>
     <string name="hud_metric_upscale">Opschaler in de game</string>
     <string name="upd_published_on">Uitgebracht %1$s · %2$s</string>
     <string name="games_files_android">Openen in Android Bestanden</string>

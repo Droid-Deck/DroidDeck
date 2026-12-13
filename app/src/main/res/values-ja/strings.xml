@@ -4622,7 +4622,6 @@
     <string name="game_upscaler_sharpness">シャープネス</string>
     <string name="game_upscaler_sharpness_value">%1$d%%</string>
     <string name="game_upscaler_sigfix">DLSSシグネチャ修正</string>
-    <string name="game_upscaler_npu_sync">NPU同期</string>
     <string name="game_upscaler_files">アップスケーラーのファイル</string>
     <string name="game_upscaler_files_ready">準備完了</string>
     <string name="game_upscaler_files_missing">未ダウンロード</string>
@@ -4637,6 +4636,14 @@
     <string name="game_upscaler_npu_prep_failed">NPUの準備に失敗しました</string>
     <string name="game_upscaler_npu_prep_progress">準備中… %1$d%%</string>
     <string name="game_upscaler_npu_prep_button_ready">準備完了 · %1$d%%</string>
+    <string name="game_upscaler_npu_off">NPU オフ</string>
+    <string name="game_upscaler_bionic_next">次回の起動から DroidDeck-Bionic を使用</string>
+    <string name="game_upscaler_render">レンダリング解像度</string>
+    <string name="game_upscaler_render_game">ゲームの設定</string>
+    <string name="game_upscaler_render_quality">品質</string>
+    <string name="game_upscaler_render_balanced">バランス</string>
+    <string name="game_upscaler_render_performance">パフォーマンス</string>
+    <string name="game_upscaler_render_ultra">ウルトラパフォーマンス</string>
     <string name="hud_metric_upscale">ゲーム内アップスケーラー</string>
     <string name="upd_published_on">公開 %1$s · %2$s</string>
     <string name="games_files_android">Androidのファイルで開く</string>

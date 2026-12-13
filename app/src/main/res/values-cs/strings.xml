@@ -4735,7 +4735,6 @@
     <string name="game_upscaler_sharpness">Ostrost</string>
     <string name="game_upscaler_sharpness_value">%1$d%%</string>
     <string name="game_upscaler_sigfix">Oprava podpisu DLSS</string>
-    <string name="game_upscaler_npu_sync">Synchronizace NPU</string>
     <string name="game_upscaler_files">Soubory škálování</string>
     <string name="game_upscaler_files_ready">Připraveno</string>
     <string name="game_upscaler_files_missing">Nestaženo</string>
@@ -4750,6 +4749,14 @@
     <string name="game_upscaler_npu_prep_failed">Příprava NPU selhala</string>
     <string name="game_upscaler_npu_prep_progress">Příprava… %1$d%%</string>
     <string name="game_upscaler_npu_prep_button_ready">Připraveno · %1$d%%</string>
+    <string name="game_upscaler_npu_off">NPU vypnuta</string>
+    <string name="game_upscaler_bionic_next">Od příštího spuštění použije DroidDeck-Bionic</string>
+    <string name="game_upscaler_render">Velikost vykreslení</string>
+    <string name="game_upscaler_render_game">Volba hry</string>
+    <string name="game_upscaler_render_quality">Kvalita</string>
+    <string name="game_upscaler_render_balanced">Vyvážené</string>
+    <string name="game_upscaler_render_performance">Výkon</string>
+    <string name="game_upscaler_render_ultra">Ultra výkon</string>
     <string name="hud_metric_upscale">Škálování ve hře</string>
     <string name="upd_published_on">Vydáno %1$s · %2$s</string>
     <string name="games_files_android">Otevřít v aplikaci Soubory</string>

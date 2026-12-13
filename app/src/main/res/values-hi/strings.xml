@@ -4653,7 +4653,6 @@
     <string name="game_upscaler_sharpness">शार्पनेस</string>
     <string name="game_upscaler_sharpness_value">%1$d%%</string>
     <string name="game_upscaler_sigfix">DLSS सिग्नेचर फ़िक्स</string>
-    <string name="game_upscaler_npu_sync">NPU सिंक</string>
     <string name="game_upscaler_files">अपस्केलर फ़ाइलें</string>
     <string name="game_upscaler_files_ready">तैयार</string>
     <string name="game_upscaler_files_missing">डाउनलोड नहीं हुआ</string>
@@ -4668,6 +4667,14 @@
     <string name="game_upscaler_npu_prep_failed">NPU तैयार नहीं हो सका</string>
     <string name="game_upscaler_npu_prep_progress">तैयार हो रहा है… %1$d%%</string>
     <string name="game_upscaler_npu_prep_button_ready">तैयार · %1$d%%</string>
+    <string name="game_upscaler_npu_off">NPU बंद</string>
+    <string name="game_upscaler_bionic_next">अगली शुरुआत से DroidDeck-Bionic का उपयोग</string>
+    <string name="game_upscaler_render">रेंडर आकार</string>
+    <string name="game_upscaler_render_game">गेम की पसंद</string>
+    <string name="game_upscaler_render_quality">गुणवत्ता</string>
+    <string name="game_upscaler_render_balanced">संतुलित</string>
+    <string name="game_upscaler_render_performance">परफ़ॉर्मेंस</string>
+    <string name="game_upscaler_render_ultra">अल्ट्रा परफ़ॉर्मेंस</string>
     <string name="hud_metric_upscale">गेम के अंदर अपस्केलर</string>
     <string name="upd_published_on">प्रकाशित %1$s · %2$s</string>
     <string name="games_files_android">Android Files में खोलें</string>

@@ -4623,7 +4623,6 @@
     <string name="game_upscaler_sharpness">Ketajaman</string>
     <string name="game_upscaler_sharpness_value">%1$d%%</string>
     <string name="game_upscaler_sigfix">Perbaikan tanda tangan DLSS</string>
-    <string name="game_upscaler_npu_sync">Sinkronisasi NPU</string>
     <string name="game_upscaler_files">File penskala</string>
     <string name="game_upscaler_files_ready">Siap</string>
     <string name="game_upscaler_files_missing">Belum diunduh</string>
@@ -4638,6 +4637,14 @@
     <string name="game_upscaler_npu_prep_failed">Penyiapan NPU gagal</string>
     <string name="game_upscaler_npu_prep_progress">Menyiapkan… %1$d%%</string>
     <string name="game_upscaler_npu_prep_button_ready">Siap · %1$d%%</string>
+    <string name="game_upscaler_npu_off">NPU mati</string>
+    <string name="game_upscaler_bionic_next">Memakai DroidDeck-Bionic sejak peluncuran berikutnya</string>
+    <string name="game_upscaler_render">Ukuran render</string>
+    <string name="game_upscaler_render_game">Pilihan game</string>
+    <string name="game_upscaler_render_quality">Kualitas</string>
+    <string name="game_upscaler_render_balanced">Seimbang</string>
+    <string name="game_upscaler_render_performance">Performa</string>
+    <string name="game_upscaler_render_ultra">Performa ultra</string>
     <string name="hud_metric_upscale">Penskala dalam gim</string>
     <string name="upd_published_on">Diterbitkan %1$s · %2$s</string>
     <string name="games_files_android">Buka di File Android</string>

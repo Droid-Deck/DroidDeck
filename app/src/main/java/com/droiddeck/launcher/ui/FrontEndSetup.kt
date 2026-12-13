@@ -1102,6 +1102,27 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
     }
 }
 
+/**
+ * An NPU engine was switched on for [scope]: the game moves to DroidDeck-Bionic (installed first when missing), the only
+ * Proton the NPU engines run in. Off the main thread; a toast says when the game moved or why it could not.
+ */
+internal fun moveToBionicForNpu(context: android.content.Context, scope: String) {
+    val app = context.applicationContext
+    val main = android.os.Handler(android.os.Looper.getMainLooper())
+    fun toast(text: String) = main.post { android.widget.Toast.makeText(app, text, android.widget.Toast.LENGTH_SHORT).show() }
+    Thread({
+        val (result, problem) = com.droiddeck.launcher.session.UpscaleRunner.ensureBionic(app, scope) {
+            toast(app.getString(R.string.pextra_installing, "DroidDeck-Bionic"))
+        }
+        when (result) {
+            com.droiddeck.launcher.session.UpscaleRunner.Result.MOVED -> toast(app.getString(R.string.game_upscaler_bionic_next))
+            com.droiddeck.launcher.session.UpscaleRunner.Result.FAILED ->
+                toast(app.getString(R.string.game_upscaler_bionic_failed, problem ?: "?"))
+            else -> Unit
+        }
+    }, "upscaler-npu-bionic").start()
+}
+
 internal class GameSettingsState(private val appContext: android.content.Context, val scope: String) {
     var config by mutableStateOf(runCatching { com.droiddeck.launcher.session.GameEnvironmentStore.read(appContext) }.getOrNull())
     var saving by mutableStateOf(false)
@@ -1187,9 +1208,18 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
     val upKey = "game-settings-upscale"
     val upEngineKey = "game-settings-upscale-engine"
     val upSharpKey = "game-settings-upscale-sharp"
+    val upRenderKey = "game-settings-upscale-render"
     val upscale = current?.let { com.droiddeck.launcher.core.GameUpscaler.choice(it, scope) }
     // Checked again each time this menu opens: the NPU can be switched on while the app runs (Odin 3 Portal).
     val npuHere = remember(host.open == key) { com.droiddeck.launcher.session.UpscaleComponent.npuArch() != null }
+    // The chip's NPU is switched off now (Odin 3 Portal at stock): NPU engines stay listed, marked off, and run on the
+    // GPU until it is switched on (droiddeck-game-env checks FastRPC again at each launch).
+    val npuOff = remember(host.open == key) { !npuHere && com.droiddeck.launcher.session.UpscaleComponent.npuSwitchedOff() }
+    val npuOffLabel = stringResource(R.string.game_upscaler_npu_off)
+    // An NPU engine needs DroidDeck-Bionic (offered with Run without proot): the default engine where both are there.
+    val npuDefault = remember(host.open == key) {
+        (npuHere || npuOff) && com.droiddeck.launcher.runtime.NativeGuest.enabled(appContext)
+    }
     val npuPrep = if (upscale != null && upscale.engine.npu && npuHere) rememberNpuPrep() else null
     val upFiles by com.droiddeck.launcher.session.UpscaleComponent.state.collectAsState()
     val modeLabels = mapOf(
@@ -1208,6 +1238,21 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
         com.droiddeck.launcher.core.GameUpscaler.Engine.FSR4_LITE_NPU to stringResource(R.string.game_upscaler_engine_fsr4_lite_npu),
     )
     val upOff = stringResource(R.string.game_upscaler_off)
+    // Render sizes are labelled with real sizes: for the output this game last ran the upscaler at, else the game
+    // resolution DroidDeck gives it.
+    val renderOutput = remember(host.open == key, resolution, noSteam) {
+        com.droiddeck.launcher.session.UpscaleComponent.lastOutput(appContext, scope)
+            ?: if (noSteam && resolution != null) com.droiddeck.launcher.core.GameResolution.resolve(resolution, screen) else screen
+    }
+    val renderGame = stringResource(R.string.game_upscaler_render_game)
+    val renderNames = mapOf(
+        com.droiddeck.launcher.core.GameUpscaler.RenderSize.QUALITY to stringResource(R.string.game_upscaler_render_quality),
+        com.droiddeck.launcher.core.GameUpscaler.RenderSize.BALANCED to stringResource(R.string.game_upscaler_render_balanced),
+        com.droiddeck.launcher.core.GameUpscaler.RenderSize.PERFORMANCE to stringResource(R.string.game_upscaler_render_performance),
+        com.droiddeck.launcher.core.GameUpscaler.RenderSize.ULTRA to stringResource(R.string.game_upscaler_render_ultra),
+    )
+    fun renderLabel(render: com.droiddeck.launcher.core.GameUpscaler.RenderSize?): String =
+        render?.let { val (w, h) = it.size(renderOutput); "$w×$h · ${renderNames.getValue(it)}" } ?: renderGame
     val filesLabel = when (val f = upFiles) {
         is com.droiddeck.launcher.session.UpscaleComponent.State.Downloading -> stringResource(R.string.game_upscaler_files_downloading, (f.progress * 100).toInt())
         is com.droiddeck.launcher.session.UpscaleComponent.State.Failed -> stringResource(R.string.game_upscaler_files_failed, f.message)
@@ -1216,7 +1261,9 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
             stringResource(R.string.game_upscaler_files_ready) else stringResource(R.string.game_upscaler_files_missing)
     }
     fun pickUpscale(choice: com.droiddeck.launcher.core.GameUpscaler.Choice?) {
+        val toNpu = choice != null && choice.engine.npu && (npuHere || npuOff) && upscale?.engine?.npu != true
         save { com.droiddeck.launcher.session.GameEnvironmentStore.setGameUpscaler(it, scope, choice) }
+        if (toNpu) moveToBionicForNpu(appContext, scope)
         if (choice != null) com.droiddeck.launcher.session.UpscaleComponent.ensure(appContext,
             com.droiddeck.launcher.session.UpscaleComponent.groups(choice.engine, npuHere)) { ok ->
             if (ok) com.droiddeck.launcher.session.UpscaleNpuCache.afterFiles(appContext, prep = choice.engine.npu && npuHere)
@@ -1261,7 +1308,8 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
             if (upscale != null) {
                 MenuItem(
                     stringResource(R.string.game_upscaler_engine), checked = false, enabled = ready,
-                    detail = engineLabels[com.droiddeck.launcher.core.GameUpscaler.effectiveEngine(upscale.engine, npuHere)],
+                    detail = if (upscale.engine.npu && npuOff) "${engineLabels[upscale.engine]} · $npuOffLabel"
+                        else engineLabels[com.droiddeck.launcher.core.GameUpscaler.effectiveEngine(upscale.engine, npuHere)],
                     trailing = { Text("›", fontSize = 16.sp, color = colors.onSurfaceVariant) },
                 ) { host.open = upEngineKey }
                 MenuItem(
@@ -1269,14 +1317,14 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
                     detail = stringResource(R.string.game_upscaler_sharpness_value, upscale.sharpness),
                     trailing = { Text("›", fontSize = 16.sp, color = colors.onSurfaceVariant) },
                 ) { host.open = upSharpKey }
+                MenuItem(
+                    stringResource(R.string.game_upscaler_render), checked = false, enabled = ready,
+                    detail = renderLabel(upscale.render),
+                    trailing = { Text("›", fontSize = 16.sp, color = colors.onSurfaceVariant) },
+                ) { host.open = upRenderKey }
                 if (upscale.mode == com.droiddeck.launcher.core.GameUpscaler.Mode.DLSS || upscale.mode == com.droiddeck.launcher.core.GameUpscaler.Mode.AUTO) {
                     MenuItem(stringResource(R.string.game_upscaler_sigfix), checked = upscale.signatureFix, enabled = ready) {
                         pickUpscale(upscale.copy(signatureFix = !upscale.signatureFix))
-                    }
-                }
-                if (upscale.engine.npu && npuHere) {
-                    MenuItem(stringResource(R.string.game_upscaler_npu_sync), checked = upscale.npuSync, enabled = ready) {
-                        pickUpscale(upscale.copy(npuSync = !upscale.npuSync))
                     }
                 }
                 MenuItem(stringResource(R.string.game_upscaler_files), checked = false, enabled = ready, detail = filesLabel) {
@@ -1313,7 +1361,9 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
             MenuItem(modeLabels.getValue(mode), checked = upscale?.mode == mode, enabled = ready,
                 focusRequester = if (index == 0) first else null) {
                 host.open = key
-                pickUpscale((upscale ?: com.droiddeck.launcher.core.GameUpscaler.Choice(mode)).copy(mode = mode))
+                pickUpscale((upscale ?: com.droiddeck.launcher.core.GameUpscaler.Choice(mode,
+                    engine = if (npuDefault) com.droiddeck.launcher.core.GameUpscaler.Engine.FSR4_LITE_NPU
+                    else com.droiddeck.launcher.core.GameUpscaler.DEFAULT_ENGINE)).copy(mode = mode))
             }
             if (mode == com.droiddeck.launcher.core.GameUpscaler.Mode.AUTO) MenuItem(upOff, checked = upscale == null, enabled = ready) {
                 host.open = key
@@ -1322,12 +1372,26 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
         }
     }
     AnchoredMenu(host.open == upEngineKey, onDismiss = { if (host.open == upEngineKey) host.open = null }, title = stringResource(R.string.game_upscaler_engine)) { first ->
-        // NPU engines are listed only where the NPU works (not on chips without one or with it switched off).
-        com.droiddeck.launcher.core.GameUpscaler.Engine.entries.filter { !it.npu || npuHere }.forEachIndexed { index, engine ->
+        // NPU engines are listed where the NPU works, and marked off where the chip's NPU is switched off; not on chips
+        // without one.
+        com.droiddeck.launcher.core.GameUpscaler.Engine.entries.filter { !it.npu || npuHere || npuOff }.forEachIndexed { index, engine ->
             MenuItem(engineLabels.getValue(engine), checked = upscale?.engine == engine, enabled = ready && upscale != null,
+                detail = npuOffLabel.takeIf { engine.npu && npuOff },
                 focusRequester = if (index == 0) first else null) {
                 host.open = key
                 upscale?.let { pickUpscale(it.copy(engine = engine)) }
+            }
+        }
+    }
+    AnchoredMenu(host.open == upRenderKey, onDismiss = { if (host.open == upRenderKey) host.open = null }, title = stringResource(R.string.game_upscaler_render)) { first ->
+        MenuItem(renderGame, checked = upscale?.render == null, enabled = ready && upscale != null, focusRequester = first) {
+            host.open = key
+            upscale?.let { pickUpscale(it.copy(render = null)) }
+        }
+        com.droiddeck.launcher.core.GameUpscaler.RenderSize.entries.forEach { render ->
+            MenuItem(renderLabel(render), checked = upscale?.render == render, enabled = ready && upscale != null) {
+                host.open = key
+                upscale?.let { pickUpscale(it.copy(render = render)) }
             }
         }
     }
