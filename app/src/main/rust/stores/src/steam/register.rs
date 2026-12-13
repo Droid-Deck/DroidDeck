@@ -740,7 +740,7 @@ pub fn uninstall(
                 report.kept_shared.push(depot_id);
                 continue;
             }
-            if remove_shared_depot(depot_id, from_app, libraries, shared_files)? {
+            if remove_shared_depot(depot_id, from_app, libraries, &acf_path, shared_files)? {
                 report.removed_shared.push(depot_id);
             } else {
                 report.kept_shared.push(depot_id);
@@ -764,12 +764,19 @@ fn remove_shared_depot(
     depot_id: u32,
     from_app: u32,
     libraries: &[LibraryRoot],
+    uninstalled: &Path,
     shared_files: &dyn Fn(u32, u32, u64) -> Option<Vec<String>>,
 ) -> Result<bool, String> {
     let _guard = SHARED_ACF_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     if shared_held(depot_id) {
+        return Ok(false);
+    }
+    // Read again under the lock: an install that finished since the caller's read has released
+    // its hold, and its manifest now lists the depot.
+    let (others, complete) = all_app_manifests(libraries, &[uninstalled.to_path_buf()]);
+    if !complete || shared_depot_in_use(&others, depot_id) {
         return Ok(false);
     }
     let Some(lib) = libraries.iter().find(|l| l.acf_path(from_app).exists()) else {
@@ -1186,6 +1193,29 @@ mod tests {
             installed_manifest(&redist, 228988),
             Some(6645201662696499616)
         );
+        let _ = fs::remove_dir_all(&fx.base);
+    }
+
+    #[test]
+    fn a_removal_rereads_the_manifests_under_its_lock() {
+        let fx = Fixture::new("shared_reread");
+        register_brawlhalla(&fx);
+        // As if another install finished after the uninstall listed the other manifests.
+        let other = BRAWLHALLA_ACF
+            .replace("291550", "993090")
+            .replace("\"Brawlhalla\"", "\"Lossless Scaling\"");
+        fs::write(fx.internal.acf_path(993090), other).unwrap();
+        let removed = remove_shared_depot(
+            228988,
+            228980,
+            &fx.libraries(),
+            &fx.sd.acf_path(291550),
+            &|_, _, _| Some(vec!["_CommonRedist/vcredist/2019/VC_redist.x64.exe".into()]),
+        )
+        .unwrap();
+        assert!(!removed);
+        let redist = kv::parse_file(&fx.internal.acf_path(228980)).unwrap();
+        assert_eq!(installed_manifest(&redist, 228988), Some(6645201662696499616));
         let _ = fs::remove_dir_all(&fx.base);
     }
 

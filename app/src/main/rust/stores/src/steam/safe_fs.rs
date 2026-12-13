@@ -56,7 +56,8 @@ fn fd_stat(fd: RawFd) -> io::Result<libc::stat> {
 }
 
 /// Renames without replacing what is at the destination; false when something is there.
-/// Filesystems without `RENAME_NOREPLACE` get a plain rename, after the caller's own check.
+/// Without `RENAME_NOREPLACE` the file is hard-linked to its new name (which fails if the name is
+/// taken) and then unlinked; a filesystem that supports neither leaves the file where it is.
 fn rename_new(from: RawFd, from_name: &CString, to: RawFd, to_name: &CString) -> io::Result<bool> {
     let ret = unsafe {
         libc::syscall(
@@ -75,7 +76,14 @@ fn rename_new(from: RawFd, from_name: &CString, to: RawFd, to_name: &CString) ->
     match err.raw_os_error() {
         Some(libc::EEXIST) => Ok(false),
         Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP) => {
-            check(unsafe { libc::renameat(from, from_name.as_ptr(), to, to_name.as_ptr()) })?;
+            let linked = unsafe { libc::linkat(from, from_name.as_ptr(), to, to_name.as_ptr(), 0) };
+            if linked < 0 {
+                return Ok(false);
+            }
+            if unsafe { libc::unlinkat(from, from_name.as_ptr(), 0) } < 0 {
+                let _ = unsafe { libc::unlinkat(to, to_name.as_ptr(), 0) };
+                return Ok(false);
+            }
             Ok(true)
         }
         _ => Err(err),
