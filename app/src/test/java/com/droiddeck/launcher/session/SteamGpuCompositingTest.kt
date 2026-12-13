@@ -94,4 +94,9 @@ class SteamGpuCompositingTest {
     @Test fun systemDriverPathIsOffOnDevicesWithoutThePowerVrDriver() {
         assertFalse(SessionPrefs.systemDriverSteamPath(context))
     }
+
+    @Test fun theCapturedRouteDecidesNotTheCurrentPreference() {
+        assertFalse(SessionPrefs.systemDriverSteamPath(bridge = true, venus = false, linuxDriverId = ""))
+        assertFalse(SessionPrefs.systemDriverSteamPath(bridge = false, venus = true, linuxDriverId = ""))
+    }
 }
