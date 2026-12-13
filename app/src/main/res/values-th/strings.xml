@@ -63,6 +63,8 @@
     <string name="lsfg_npu_unavailable">แอปไม่สามารถใช้ NPU ของอุปกรณ์นี้ได้</string>
     <string name="lsfg_npu_dll">Lossless Scaling เวอร์ชันนี้ใช้กับ NPU ไม่ได้</string>
     <string name="lsfg_npu_failed">เอนจิน NPU ไม่เริ่มทำงาน</string>
+    <string name="lsfg_flow_scale">สเกลโฟลว์ %1$d%%</string>
+    <string name="lsfg_flow_scale_hint">ใช้กับทุกเกม ค่าที่สูงขึ้นแสดงสิ่งแปลกปลอมน้อยลงและใช้ GPU มากขึ้น</string>
     <string name="hud_fg_unsupported">%1$s: ไม่รองรับ</string>
     <string name="hud_fg_failed">%1$s: เอนจินล้มเหลว</string>
     <string name="hud_fg_needs_lossless">%1$s: ต้องใช้ Lossless Scaling</string>

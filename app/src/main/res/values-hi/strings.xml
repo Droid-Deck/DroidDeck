@@ -63,6 +63,8 @@
     <string name="lsfg_npu_unavailable">ऐप्स इस डिवाइस के NPU का उपयोग नहीं कर सकते</string>
     <string name="lsfg_npu_dll">Lossless Scaling का यह संस्करण NPU के साथ काम नहीं करता</string>
     <string name="lsfg_npu_failed">NPU इंजन शुरू नहीं हुआ</string>
+    <string name="lsfg_flow_scale">फ़्लो स्केल %1$d%%</string>
+    <string name="lsfg_flow_scale_hint">सभी गेम पर लागू होता है। अधिक मान पर कम आर्टिफ़ैक्ट दिखते हैं और GPU का उपयोग बढ़ता है</string>
     <string name="hud_fg_unsupported">%1$s: असमर्थित</string>
     <string name="hud_fg_failed">%1$s: इंजन विफल</string>
     <string name="hud_fg_needs_lossless">%1$s: को Lossless Scaling चाहिए</string>

@@ -1883,6 +1883,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         readPrefs()
         applyFrameGen(force = true)
     }
+    private val menuOnLsfgFlowScale: () -> Unit = { applyFrameGen(force = true) }
     private val menuOnAirTriggers: (Boolean) -> Unit = { on -> AirTriggerPrefs.setEnabled(this@SessionActivity, on); refreshAirTriggers() }
     private val menuOnAirTriggerButton: (AirTrigger, String) -> Unit = { trigger, id ->
         AirTriggerPrefs.setButton(this@SessionActivity, primaryInputLayout?.id.orEmpty(), trigger, id)
@@ -2110,6 +2111,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onHdr = { on -> com.droiddeck.launcher.session.SessionHdr.set(this@SessionActivity, hdrPrefMode(), on); hdrWanted = on },
             onFrameGenPick = menuOnFrameGenPick,
             onFrameGenReset = menuOnFrameGenReset,
+            onLsfgFlowScale = menuOnLsfgFlowScale,
             onKeyboard = { drawerOpen = false; pcKeyboardOpen = false; togglePrimaryKeyboard() },
             onHardwareKeyboard = ::togglePcKeyboard,
             wowChatShown = com.droiddeck.launcher.ui.WowChat.isWow(AgentGuest.gameProgram),

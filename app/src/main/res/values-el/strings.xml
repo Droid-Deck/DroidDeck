@@ -63,6 +63,8 @@
     <string name="lsfg_npu_unavailable">Οι εφαρμογές δεν μπορούν να χρησιμοποιήσουν την NPU αυτής της συσκευής</string>
     <string name="lsfg_npu_dll">Αυτή η έκδοση του Lossless Scaling δεν λειτουργεί με την NPU</string>
     <string name="lsfg_npu_failed">Η μηχανή της NPU δεν ξεκίνησε</string>
+    <string name="lsfg_flow_scale">Κλίμακα ροής %1$d%%</string>
+    <string name="lsfg_flow_scale_hint">Ισχύει για όλα τα παιχνίδια. Υψηλότερη τιμή δίνει λιγότερα σφάλματα εικόνας και χρησιμοποιεί περισσότερη GPU</string>
     <string name="hud_fg_unsupported">%1$s: μη υποστηριζόμενο</string>
     <string name="hud_fg_failed">%1$s: αποτυχία μηχανής</string>
     <string name="hud_fg_needs_lossless">%1$s: απαιτεί το Lossless Scaling</string>

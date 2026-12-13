@@ -63,6 +63,8 @@
     <string name="lsfg_npu_unavailable">应用无法使用此设备的 NPU</string>
     <string name="lsfg_npu_dll">此版本的 Lossless Scaling 不支持 NPU</string>
     <string name="lsfg_npu_failed">NPU 引擎未能启动</string>
+    <string name="lsfg_flow_scale">光流比例 %1$d%%</string>
+    <string name="lsfg_flow_scale_hint">适用于所有游戏。数值越高，伪影越少，GPU 占用越高</string>
     <string name="hud_fg_unsupported">%1$s：不支持</string>
     <string name="hud_fg_failed">%1$s：引擎失败</string>
     <string name="hud_fg_needs_lossless">%1$s：需要 Lossless Scaling</string>
