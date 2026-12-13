@@ -55,6 +55,22 @@ class Armsx2Bios(unittest.TestCase):
         self.assertEqual(values["Folders/Bios"], str(self.roms / "bios"))
         self.assertEqual(values["Filenames/BIOS"], BIOS)
 
+    def test_bios_folder_is_saved_when_the_ini_has_none(self):
+        self.ini.parent.mkdir(parents=True)
+        self.ini.write_text("[UI]\nSettingsVersion = 1\nSetupWizardIncomplete = false\n")
+        self.bios(self.roms / "bios")
+        values = self.run_script()
+        self.assertEqual(values["Folders/Bios"], str(self.roms / "bios"))
+        self.assertEqual(values["Filenames/BIOS"], BIOS)
+
+    def test_saved_bios_filename_gets_its_folder_written(self):
+        self.ini.parent.mkdir(parents=True)
+        self.ini.write_text(f"[UI]\nSettingsVersion = 1\n\n[Filenames]\nBIOS = {BIOS}\n")
+        self.bios(self.roms / "bios")
+        values = self.run_script()
+        self.assertEqual(values["Folders/Bios"], str(self.roms / "bios"))
+        self.assertEqual(values["Filenames/BIOS"], BIOS)
+
     def test_ps2_bios_folder_is_preferred(self):
         self.bios(self.roms / "ps2/bios")
         self.bios(self.roms / "bios")

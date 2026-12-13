@@ -453,11 +453,14 @@ def bios_dumps(folder):
 
 
 def armsx2_bios(ini):
-    folder = ini_get(ini, "Folders", "Bios") or ps2_bios_folder()
+    configured = ini_get(ini, "Folders", "Bios")
+    folder = configured or ps2_bios_folder()
     if not os.path.isabs(folder):
         folder = os.path.join(os.path.dirname(os.path.dirname(ini)), folder)
     current = ini_get(ini, "Filenames", "BIOS")
     if current and os.path.isfile(os.path.join(folder, current)):
+        if not configured:
+            ini_set(ini, "Folders", "Bios", folder)
         return
     dumps = bios_dumps(folder)
     if not dumps:
@@ -471,6 +474,8 @@ def armsx2_bios(ini):
         return
     us = [f for f in dumps if any(t in f.lower() for t in ("usa", "(us)", "(us,", "ntsc-u"))]
     pick = (us or dumps)[0]
+    if not configured:
+        ini_set(ini, "Folders", "Bios", folder)
     ini_set(ini, "Filenames", "BIOS", pick)
     print(f"droiddeck-pad-defaults: ARMSX2: BIOS {pick} ({folder})")
 
