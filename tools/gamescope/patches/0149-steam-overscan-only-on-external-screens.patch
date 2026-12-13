@@ -1,38 +1,59 @@
 diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
-index c2e392e..1ef5951 100644
+index c2e392e..9392fbf 100644
 --- a/src/steamcompmgr.cpp
 +++ b/src/steamcompmgr.cpp
-@@ -4224,6 +4224,15 @@ get_prop(xwayland_ctx_t *ctx, Window win, Atom prop, unsigned int def, bool *fou
+@@ -4224,6 +4224,21 @@ get_prop(xwayland_ctx_t *ctx, Window win, Atom prop, unsigned int def, bool *fou
  	return def;
  }
  
-+static float
-+steam_overscan_scale( xwayland_ctx_t *ctx )
++static bool
++update_steam_overscan_scale( xwayland_ctx_t *ctx )
 +{
-+	if ( GetBackend()->GetScreenType() != gamescope::GAMESCOPE_SCREEN_TYPE_EXTERNAL )
-+		return 1.0f;
++	float flOldOverscanScale = overscanScaleRatio;
 +
-+	return get_prop(ctx, ctx->root, ctx->atoms.screenScaleAtom, 0xFFFFFFFF) / (double)0xFFFFFFFF;
++	if ( GetBackend()->GetScreenType() == gamescope::GAMESCOPE_SCREEN_TYPE_EXTERNAL )
++		overscanScaleRatio = get_prop(ctx, ctx->root, ctx->atoms.screenScaleAtom, 0xFFFFFFFF) / (double)0xFFFFFFFF;
++	else
++		overscanScaleRatio = 1.0f;
++
++	globalScaleRatio = overscanScaleRatio * zoomScaleRatio;
++
++	return overscanScaleRatio != flOldOverscanScale;
 +}
 +
  // vectored version, return value is whether anything was found
  __attribute__((__no_sanitize_address__)) // x11 broken :(
  bool get_prop( xwayland_ctx_t *ctx, Window win, Atom prop, std::vector< uint32_t > &vecResult )
-@@ -7562,7 +7571,7 @@ handle_property_notify(xwayland_ctx_t *ctx, XPropertyEvent *ev)
+@@ -7562,9 +7577,7 @@ handle_property_notify(xwayland_ctx_t *ctx, XPropertyEvent *ev)
  	}
  	if (ev->atom == ctx->atoms.screenScaleAtom)
  	{
 -		overscanScaleRatio = get_prop(ctx, ctx->root, ctx->atoms.screenScaleAtom, 0xFFFFFFFF) / (double)0xFFFFFFFF;
-+		overscanScaleRatio = steam_overscan_scale(ctx);
+-
+-		globalScaleRatio = overscanScaleRatio * zoomScaleRatio;
++		update_steam_overscan_scale(ctx);
  
- 		globalScaleRatio = overscanScaleRatio * zoomScaleRatio;
- 
-@@ -10575,7 +10584,7 @@ steamcompmgr_main(int argc, char **argv)
+ 		for ( auto &iter : g_VirtualConnectorFocuses )
+ 		{
+@@ -10575,10 +10588,9 @@ steamcompmgr_main(int argc, char **argv)
  	xwayland_ctx_t *root_ctx = root_server->ctx.get();
  
  	gamesRunningCount = get_prop(root_ctx, root_ctx->root, root_ctx->atoms.gamesRunningAtom, 0);
 -	overscanScaleRatio = get_prop(root_ctx, root_ctx->root, root_ctx->atoms.screenScaleAtom, 0xFFFFFFFF) / (double)0xFFFFFFFF;
-+	overscanScaleRatio = steam_overscan_scale(root_ctx);
  	zoomScaleRatio = get_prop(root_ctx, root_ctx->root, root_ctx->atoms.screenZoomAtom, 0xFFFF) / (double)0xFFFF;
  
- 	globalScaleRatio = overscanScaleRatio * zoomScaleRatio;
+-	globalScaleRatio = overscanScaleRatio * zoomScaleRatio;
++	update_steam_overscan_scale(root_ctx);
+ 
+ 	static constexpr uint64_t k_unSingleOutputVirtualConnectorKey = 0;
+ 	g_VirtualConnectorFocuses[ k_unSingleOutputVirtualConnectorKey ] = global_focus_t
+@@ -10872,6 +10884,9 @@ steamcompmgr_main(int argc, char **argv)
+ 			hasRepaint = true;
+ 
+ 			update_mode_atoms(root_ctx, &flush_root);
++
++			if ( update_steam_overscan_scale(root_ctx) )
++				MakeFocusDirty();
+ 		}
+ 
+ 		g_uCompositeDebug = cv_composite_debug;

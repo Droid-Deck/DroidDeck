@@ -23,7 +23,7 @@ def removed(hunk):
 
 def helper_source():
     text = "\n".join(line for hunk in hunks() for line in added(hunk))
-    start = text.index("static float")
+    start = text.index("static bool")
     return text[start:text.index("\n}\n", start) + 3]
 
 
@@ -51,6 +51,10 @@ struct backend_t {
 static backend_t g_backend;
 static backend_t *GetBackend() { return &g_backend; }
 
+static float overscanScaleRatio = 1.0f;
+static float zoomScaleRatio = 1.0f;
+static float globalScaleRatio = 1.0f;
+
 static unsigned int get_prop(xwayland_ctx_t *, Window, Atom, unsigned int def, bool * = nullptr) {
     return g_prop_set ? g_prop : def;
 }
@@ -61,20 +65,37 @@ static bool close_to(float a, float b) { return a - b < 0.0001f && b - a < 0.000
 
 int main() {
     xwayland_ctx_t ctx{};
-    assert(close_to(steam_overscan_scale(&ctx), 1.0f));
+    assert(!update_steam_overscan_scale(&ctx));
+    assert(close_to(overscanScaleRatio, 1.0f));
 
     g_prop_set = true;
     g_prop = 0xDC28F5C2u;
-    assert(close_to(steam_overscan_scale(&ctx), 1.0f));
+    zoomScaleRatio = 1.5f;
+    assert(!update_steam_overscan_scale(&ctx));
+    assert(close_to(overscanScaleRatio, 1.0f));
+    assert(close_to(globalScaleRatio, 1.5f));
 
     g_screen = gamescope::GAMESCOPE_SCREEN_TYPE_EXTERNAL;
-    assert(close_to(steam_overscan_scale(&ctx), 0.86f));
+    assert(update_steam_overscan_scale(&ctx));
+    assert(close_to(overscanScaleRatio, 0.86f));
+    assert(close_to(zoomScaleRatio, 1.5f));
+    assert(close_to(globalScaleRatio, 0.86f * 1.5f));
+    assert(!update_steam_overscan_scale(&ctx));
 
+    g_screen = gamescope::GAMESCOPE_SCREEN_TYPE_INTERNAL;
+    assert(update_steam_overscan_scale(&ctx));
+    assert(close_to(overscanScaleRatio, 1.0f));
+    assert(close_to(globalScaleRatio, 1.5f));
+
+    g_screen = gamescope::GAMESCOPE_SCREEN_TYPE_EXTERNAL;
+    zoomScaleRatio = 1.0f;
     g_prop = 0xFFFFFFFFu;
-    assert(close_to(steam_overscan_scale(&ctx), 1.0f));
+    assert(!update_steam_overscan_scale(&ctx));
+    assert(close_to(overscanScaleRatio, 1.0f));
 
     g_prop_set = false;
-    assert(close_to(steam_overscan_scale(&ctx), 1.0f));
+    assert(!update_steam_overscan_scale(&ctx));
+    assert(close_to(globalScaleRatio, 1.0f));
     puts("ok");
     return 0;
 }
@@ -95,24 +116,38 @@ class OverscanScreenTypeRuleTest(unittest.TestCase):
 class OverscanCallSitesTest(unittest.TestCase):
     RAW = "get_prop({0}, {0}->root, {0}->atoms.screenScaleAtom, 0xFFFFFFFF) / (double)0xFFFFFFFF;"
 
-    def call_site(self, function, ctx):
-        hunk = next(h for h in hunks() if function in h.split("\n", 1)[0])
-        self.assertIn("overscanScaleRatio = " + self.RAW.format(ctx), [line.strip() for line in removed(hunk)])
-        self.assertIn(f"overscanScaleRatio = steam_overscan_scale({ctx});", [line.strip() for line in added(hunk)])
-        self.assertIn("globalScaleRatio = overscanScaleRatio * zoomScaleRatio;",
-                      [line[1:].strip() for line in hunk.splitlines() if line.startswith(" ")])
+    def hunks_of(self, function):
+        return [h for h in hunks() if function in h.split("\n", 1)[0]]
 
     def test_property_change_goes_through_the_screen_type_rule(self):
-        self.call_site("handle_property_notify(", "ctx")
+        hunk = self.hunks_of("handle_property_notify(")[0]
+        self.assertIn("overscanScaleRatio = " + self.RAW.format("ctx"), [line.strip() for line in removed(hunk)])
+        self.assertEqual(["update_steam_overscan_scale(ctx);"], [line.strip() for line in added(hunk)])
 
-    def test_startup_value_goes_through_the_screen_type_rule(self):
-        self.call_site("steamcompmgr_main(", "root_ctx")
+    def test_startup_value_goes_through_the_screen_type_rule_after_magnification(self):
+        hunk = next(h for h in self.hunks_of("steamcompmgr_main(") if "gamesRunningAtom" in h)
+        self.assertIn("overscanScaleRatio = " + self.RAW.format("root_ctx"), [line.strip() for line in removed(hunk)])
+        body = [line[1:].strip() for line in hunk.splitlines()[1:] if line[:1] in " +"]
+        self.assertLess(body.index(next(line for line in body if line.startswith("zoomScaleRatio = "))),
+                        body.index("update_steam_overscan_scale(root_ctx);"))
+
+    def test_connector_change_refreshes_the_overscan_scale(self):
+        hunk = next(h for h in self.hunks_of("steamcompmgr_main(") if "update_mode_atoms" in h)
+        self.assertEqual([], removed(hunk))
+        self.assertIn("update_mode_atoms(root_ctx, &flush_root);",
+                      [line[1:].strip() for line in hunk.splitlines() if line.startswith(" ")])
+        self.assertEqual(["if ( update_steam_overscan_scale(root_ctx) )", "MakeFocusDirty();"],
+                         [line.strip() for line in added(hunk) if line.strip()])
+
+    def test_only_the_helper_writes_the_overscan_scale(self):
+        text = "\n".join(line for hunk in hunks() for line in added(hunk))
+        self.assertEqual(2, text.count("overscanScaleRatio ="))
+        self.assertEqual(1, text.count("globalScaleRatio ="))
 
     def test_magnification_is_still_read_as_before(self):
         text = PATCH.read_text()
         self.assertNotIn("screenZoomAtom", "\n".join(line for hunk in hunks() for line in added(hunk) + removed(hunk)))
         self.assertIn("zoomScaleRatio = get_prop(root_ctx, root_ctx->root, root_ctx->atoms.screenZoomAtom", text)
-
 
 if __name__ == "__main__":
     unittest.main()
