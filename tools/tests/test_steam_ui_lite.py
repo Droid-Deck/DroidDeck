@@ -269,7 +269,7 @@ class HelperTest(unittest.TestCase):
     def test_auto_decides_again_for_a_new_browser_only(self):
         helper = self.helper()
         a, b = ({"webSocketDebuggerUrl": "ws://127.0.0.1:1/devtools/browser/" + i} for i in "ab")
-        version = mock.Mock(side_effect=[a, a, OSError("refused"), b])
+        version = mock.Mock(side_effect=[a, a, OSError("refused"), TimeoutError("trickled"), b])
         answers = mock.Mock(side_effect=[False, True])
         old = mock.Mock()
         with mock.patch.dict(helper.wants.__globals__, {"http_get": version, "software_ui": mock.Mock(return_value=False),
@@ -281,7 +281,8 @@ class HelperTest(unittest.TestCase):
             helper.lite_pages, helper.download_pause_undone = {"w": old}, True
             helper.note_browser()
             helper.note_browser()
-            self.assertTrue(helper.software_ui, "kept for the same browser, and while DevTools gives no answer")
+            helper.note_browser()
+            self.assertTrue(helper.software_ui, "kept for the same browser, and while DevTools gives no answer in time")
             self.assertEqual(helper.lite_pages, {"w": old})
             helper.note_browser()
             self.assertIsNone(helper.software_ui, "Steam started a new browser")
@@ -293,6 +294,9 @@ class HelperTest(unittest.TestCase):
             self.assertFalse(helper.wants(helper.ui_lite), "the new browser composites on the GPU")
             self.assertTrue(helper.wants("1"))
         self.assertEqual(answers.call_count, 2)
+        for call in version.call_args_list:
+            self.assertEqual(call.args[1], "/json/version")
+            self.assertLessEqual(call.args[2] - time.monotonic(), 5, "a trickling DevTools cannot hold attach")
 
     def test_the_serve_loops_do_not_wait_for_chrome(self):
         helper = self.helper()

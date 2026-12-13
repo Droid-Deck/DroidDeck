@@ -1288,7 +1288,7 @@ class Helper:
         """Auto's answer holds for one browser process. When Steam starts a new one, forget it, a pending question and
         the windows lightened in the old one, and undo a leftover download pause again if the new answer is off."""
         try:
-            browser = http_get(self.port, "/json/version").get("webSocketDebuggerUrl") or None
+            browser = http_get(self.port, "/json/version", time.monotonic() + 5).get("webSocketDebuggerUrl") or None
         except (OSError, ValueError, AttributeError):
             return
         if browser is None or browser == self.browser:
