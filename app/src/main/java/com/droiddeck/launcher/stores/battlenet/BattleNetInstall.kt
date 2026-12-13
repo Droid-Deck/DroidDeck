@@ -117,6 +117,25 @@ object BattleNetInstall {
         return named.distinct().size != 1
     }
 
+    /** The language (`enUS`, `deDE`, …) a `.build.info` lists in its active row's tags; null when it names none. */
+    internal fun localeOf(text: String): String? {
+        val rows = text.lines().filter { it.isNotBlank() && !it.startsWith("#") }
+        if (rows.size < 2) return null
+        val head = rows[0].split('|').map { it.substringBefore('!') }
+        val tags = head.indexOf("Tags")
+        val active = head.indexOf("Active")
+        if (tags < 0) return null
+        val row = rows.drop(1).map { it.split('|') }.firstOrNull { active < 0 || it.getOrNull(active) == "1" } ?: return null
+        return Regex("(?<![A-Za-z])[a-z]{2}[A-Z]{2}(?![A-Za-z])").find(row.getOrNull(tags).orEmpty())?.value
+    }
+
+    /** The language a folder's game is installed in: its record's, else its `.build.info`'s (in the folder or the root above it). */
+    internal fun installedLocale(folder: File, recorded: String?): String? =
+        recorded?.takeIf { it.isNotEmpty() }
+            ?: listOf(folder, gameRoot(folder)).distinct().firstNotNullOfOrNull { dir ->
+                runCatching { localeOf(File(dir, BUILD_INFO).readText()) }.getOrNull()
+            }
+
     /** The branch (`us`, `eu`, …) a `.build.info` lists, read on its own: it does not need a valid build key. */
     internal fun branchOf(text: String): String? {
         val rows = text.lines().filter { it.isNotBlank() && !it.startsWith("#") }

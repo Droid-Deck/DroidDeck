@@ -197,7 +197,14 @@ object BattleNetBackend : StoreBackend {
         val cookies = java.util.concurrent.CountDownLatch(1)
         BattleNetAuth.signOut(context) { cookies.countDown() }
         if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
-            runCatching { cookies.await(10, java.util.concurrent.TimeUnit.SECONDS) }
+            var cleared = runCatching { cookies.await(10, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(false)
+            if (!cleared) {
+                // Expire them once more and wait longer; the next sign-in also clears the web session before it opens.
+                val again = java.util.concurrent.CountDownLatch(1)
+                BattleNetAuth.forget { again.countDown() }
+                cleared = runCatching { again.await(30, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(false)
+            }
+            if (!cleared) StoresState.logLine("Battle.net: the web session could not be cleared in time; the next sign-in clears it first")
         }
         BattleNetClient.signOut(context)
         StoresState.post { StoresState.shelves.remove(store); StoresState.found.remove(store) }
@@ -235,7 +242,8 @@ object BattleNetBackend : StoreBackend {
 
     private fun nativeInstalls(context: Context): List<InstalledStoreGame> =
         (StoreInstallRoot.gameFolders(context).mapNotNull { folder ->
-            StoreGameSidecar.read(folder)?.takeIf { it.store == store && it.isInstalled }?.let { InstalledStoreGame(it, folder) }
+            // An update in progress still lists the game; one that never finished (INSTALLING) does not.
+            StoreGameSidecar.read(folder)?.takeIf { it.store == store && (it.isInstalled || it.state == StoreGameSidecar.STATE_UPDATING) }?.let { InstalledStoreGame(it, folder) }
         } + adoptedInstalls(context)).distinctBy { it.folder.absolutePath }
 
     /** The sidecar the store engine keeps for a game the Agent lists, and its folder: the game's own or the root above. */
@@ -283,7 +291,9 @@ object BattleNetBackend : StoreBackend {
         // Agent folder of the same name, and one holding several products stays with the Agent.
         val resolved = BattleNetInstall.updateFolder(item)?.let(BattleNetInstall::gameRoot)
             ?: StoreInstallRoot.folderFor(app, store, BattleNet.title(item.id)?.uid ?: item.id, item.title, root)
-        if (BattleNetNative.ready() && !BattleNetInstall.sharedRoot(BattleNetInstall.gameRoot(resolved))) {
+        // An update whose installed branch or language cannot be read stays with the Agent rather than change either.
+        if (BattleNetNative.ready() && !BattleNetInstall.sharedRoot(BattleNetInstall.gameRoot(resolved)) &&
+            BattleNetDownload.installedBranchAndLanguageKnown(item, resolved)) {
             val folder = resolved
             val entry = DownloadEntry(
                 store, item.id, item.title, cover = item.tallImageUrl ?: item.imageUrl,

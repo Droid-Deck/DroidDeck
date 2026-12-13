@@ -230,6 +230,8 @@ object StoresState {
             }
             main.post {
                 if (store == Store.XBOX && StoreAccounts.signedInAs(app, store) != null) return@post
+                // A sign-in that finished while the sign-out waited keeps its ticket: its account stays shown.
+                if (store == Store.BATTLENET && StoreAccounts.hasSavedLogin(app, store)) return@post
                 accounts.remove(store); library.remove(store); status.remove(store); problems.remove(store); libraryAsked.remove(store)
                 if (store == Store.GOG) com.droiddeck.launcher.stores.gog.GogMaintenance.reset()
                 logLine("${store.label}: signed out")

@@ -154,10 +154,13 @@ class StoreLoginActivity : ComponentActivity() {
         })
         val start = flow!!.startUrl
         signInCleared = savedInstanceState?.getBoolean(KEY_SIGN_IN_CLEARED) == true
+        val opening = flow
         if (signInCleared) webView.loadUrl(start)
-        else flow!!.forgetSignIn {
+        else opening!!.forgetSignIn {
             signInCleared = true
-            if (!isDestroyed) webView.loadUrl(start)
+            // Only the attempt this clear was for may start navigation: a Reload asked for meanwhile waited for it.
+            if (reloadWhenCleared) { reloadWhenCleared = false; if (!isDestroyed) reloadLogin() }
+            else if (!isDestroyed && flow === opening) webView.loadUrl(start)
         }
     }
 
@@ -249,7 +252,10 @@ class StoreLoginActivity : ComponentActivity() {
 
     private fun clearError() { runOnUiThread { errorPanel.visibility = View.GONE } }
 
+    private var reloadWhenCleared = false
+
     private fun reloadLogin() {
+        if (!signInCleared) { reloadWhenCleared = true; return }
         dismissPopup(); clearError()
         pendingBrowserStep = null
         captured.set(false)

@@ -182,6 +182,17 @@ class BattleNetNativeTest {
         dir.deleteRecursively()
     }
 
+    @Test fun theInstalledLanguageIsReadFromTheActiveRowsTags() {
+        val table = "Branch!STRING:0|Active!DEC:1|Tags!STRING:0\neu|0|Windows x86_64 EU? enUS speech?\neu|1|Windows x86_64 EU? deDE speech?:Windows x86_64 EU? deDE text?\n"
+        assertEquals("deDE", BattleNetInstall.localeOf(table))
+        assertNull(BattleNetInstall.localeOf("Branch!STRING:0|Active!DEC:1\neu|1\n"))
+    }
+
+    @Test fun aWowForeverEntitlementIsNotAlsoRetail() {
+        val codes = BattleNetLibrary.titles(listOf("World of Warcraft: Forever")).map { it.code }
+        assertEquals(1, codes.size)
+    }
+
     @Test fun theInstalledBranchIsReadWithoutAValidBuildKey() {
         assertEquals("eu", BattleNetInstall.branchOf("Branch!STRING:0|Active!DEC:1|Build Key!HEX:16\neu|1|nothex\n"))
         assertNull(BattleNetInstall.branchOf("Active!DEC:1\n1\n"))

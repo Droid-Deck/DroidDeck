@@ -71,16 +71,22 @@ object BattleNetLibrary {
     class Account(val battleTag: String, val titles: List<BattleNet.Title>)
 
     /** What was read, when, and under which account ([BattleNetAuth.generation]). */
-    private class Read(val at: Long, val account: Account, val generation: Long)
+    private class Read(val at: Long, val account: Account, val generation: Long, val email: String, val country: String) {
+        /** Whether the profile (BattleTag, email, country) is on disk; a read answered from the cache tries again until it is. */
+        @Volatile var profiled = false
+    }
 
     @Volatile private var cached: Read? = null
 
-    private fun current(maxAge: Long): Account? =
-        cached?.takeIf { it.generation == BattleNetAuth.generation && System.currentTimeMillis() - it.at < maxAge }?.account
+    private fun current(context: Context, maxAge: Long): Account? {
+        val read = cached?.takeIf { it.generation == BattleNetAuth.generation && System.currentTimeMillis() - it.at < maxAge } ?: return null
+        if (!read.profiled) read.profiled = BattleNetAuth.rememberProfile(context, read.generation, read.account.battleTag, read.email, read.country)
+        return read.account
+    }
 
     fun owned(context: Context, force: Boolean): List<BattleNet.Title>? {
         if (!BattleNetAuth.signedIn(context)) return null
-        if (!force) current(KEEP_MS)?.let { return it.titles }
+        if (!force) current(context, KEEP_MS)?.let { return it.titles }
         // A read that fails keeps what was last read for this account; with nothing read yet it is null, so the caller can ask again.
         return account(context, force)?.titles ?: cached?.takeIf { it.generation == BattleNetAuth.generation }?.account?.titles
     }
@@ -90,7 +96,7 @@ object BattleNetLibrary {
     /** Reads the account pages; null when they do not answer or the account page is signed out. */
     @Synchronized
     fun account(context: Context, force: Boolean = false): Account? {
-        if (!force) current(FRESH_MS)?.let { return it }
+        if (!force) current(context, FRESH_MS)?.let { return it }
         val generation = BattleNetAuth.generation
         val body = read(context.applicationContext) ?: return null
         if (generation != BattleNetAuth.generation) return null
@@ -116,8 +122,9 @@ object BattleNetLibrary {
         val unknown = names.filter { n -> titles.none { matches(it, n) } }.distinct()
         StoresState.logLine("battlenet: ${titles.size} installable game(s) on the account" + if (unknown.isEmpty()) "" else "; also ${unknown.joinToString()}")
         val account = Account(json.optString("battleTag"), titles)
-        cached = Read(System.currentTimeMillis(), account, generation)
-        BattleNetAuth.rememberProfile(context, generation, account.battleTag, json.optString("email"), json.optString("country"))
+        val read = Read(System.currentTimeMillis(), account, generation, json.optString("email"), json.optString("country"))
+        cached = read
+        read.profiled = BattleNetAuth.rememberProfile(context, generation, account.battleTag, read.email, read.country)
         return account
     }
 
@@ -137,8 +144,21 @@ object BattleNetLibrary {
     /** Every game the account can own, whatever the storefront lists: its Classic entitlement is not a storefront card. */
     private val OWNABLE get() = BattleNet.TITLES.distinctBy { it.code }.filter { it.uid != "d3cn" }
 
-    internal fun titles(names: List<String>): List<BattleNet.Title> =
-        OWNABLE.filter { t -> t.product != null && names.any { matches(t, it) } }
+    internal fun titles(names: List<String>): List<BattleNet.Title> {
+        val owned = OWNABLE.filter { it.product != null }
+        // A name that is exactly a title's own belongs to that title alone: "World of Warcraft: Forever"
+        // is not also Retail's "World of Warcraft:" prefix match.
+        val matched = names.flatMap { name ->
+            val exact = owned.filter { exactly(it, name) }
+            exact.ifEmpty { owned.filter { matches(it, name) } }
+        }.toSet()
+        return owned.filter { it in matched }
+    }
+
+    private fun exactly(title: BattleNet.Title, name: String): Boolean {
+        val have = name.lowercase().replace("®", "").replace("™", "").trim()
+        return (listOf(title.name.lowercase()) + ALIASES[title.product].orEmpty()).any { have == it }
+    }
 
     internal fun titles(body: String): List<BattleNet.Title> {
         val json = runCatching { JSONObject(body) }.getOrNull() ?: return emptyList()
@@ -168,7 +188,7 @@ object BattleNetLibrary {
                         val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return
                         val path = uri.path.orEmpty()
                         if (path.startsWith("/login") || path.contains("/login/")) {
-                            main.postDelayed({ if (!started && v.url == url) { result.set("{\"authenticated\":false}"); done.countDown() } }, 3000)
+                            main.postDelayed({ if (!cancelled.get() && !started && v.url == url) { result.set("{\"authenticated\":false}"); done.countDown() } }, 3000)
                             return
                         }
                         if (!onAccountPage(url, root = true) || started) return

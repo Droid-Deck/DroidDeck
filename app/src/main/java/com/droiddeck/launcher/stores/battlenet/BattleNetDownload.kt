@@ -66,7 +66,12 @@ internal class BattleNetDownload(
             throw IllegalStateException(app.getString(R.string.bnet_dl_failed, "the installed branch is unknown"))
         }
         val region = installed ?: BattleNetAuth.account(app)?.region ?: BattleNetAuth.defaultRegion()
-        val locale = previous?.extra?.get(LOCALE) ?: BattleNetInstall.localeTag(app)
+        // An update keeps the language the game is installed in; only a new install takes the device's.
+        val installedLocale = BattleNetInstall.installedLocale(folder, previous?.extra?.get(LOCALE))
+        if (needsInstalledBranch(item, folder, previous?.isInstalled == true) && installedLocale == null) {
+            throw IllegalStateException(app.getString(R.string.bnet_dl_failed, "the installed language is unknown"))
+        }
+        val locale = installedLocale ?: BattleNetInstall.localeTag(app)
         val tier = StoreDownloadTier.current(app)
         handle.log("battlenet: \"${item.title}\" product=$product region=$region locale=$locale tier=${tier.id}")
         val request = JSONObject()
@@ -172,6 +177,15 @@ internal class BattleNetDownload(
         const val LOCALE = "locale"
         const val PRODUCT = "product"
         const val BUILD = "buildConfig"
+
+        /** Whether the engine can update this folder without changing its branch or language: they are known, or it is not an update. */
+        internal fun installedBranchAndLanguageKnown(item: CatalogItem, folder: File): Boolean {
+            val record = StoreGameSidecar.read(folder)
+            if (!needsInstalledBranch(item, folder, record?.isInstalled == true)) return true
+            val branch = record?.extra?.get(REGION)
+                ?: runCatching { BattleNetInstall.branchOf(File(folder, BattleNetInstall.BUILD_INFO).readText()) }.getOrNull()
+            return branch != null && BattleNetInstall.installedLocale(folder, record?.extra?.get(LOCALE)) != null
+        }
 
         /** An update, whether named by the request, recorded as installed or shown by a `.build.info`, never falls back to the account's region. */
         internal fun needsInstalledBranch(item: CatalogItem, folder: File, recordedInstalled: Boolean): Boolean =

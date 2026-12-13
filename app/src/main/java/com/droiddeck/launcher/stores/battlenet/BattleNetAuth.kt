@@ -133,6 +133,8 @@ object BattleNetAuth {
         floor = maxOf(floor, com.droiddeck.launcher.stores.StoreLoginActivity.lastClaim())
         generation++
         StoreAccounts.clear(context.applicationContext, Store.BATTLENET)
+        // The game detail's sign-in action follows the saved ticket: tell it the ticket is gone.
+        if (!StoreAccounts.hasSavedLogin(context.applicationContext, Store.BATTLENET)) com.droiddeck.launcher.stores.StoresState.post { saved.intValue++ }
         forget(done)
     }
 
@@ -177,17 +179,22 @@ object BattleNetAuth {
      * country the Battle.net app writes into a game's launch options beside its ticket.
      */
     @Synchronized
-    internal fun rememberProfile(context: Context, readUnder: Long, tag: String, email: String, country: String) {
-        if (readUnder != generation) return
+    internal fun rememberProfile(context: Context, readUnder: Long, tag: String, email: String, country: String): Boolean {
+        if (readUnder != generation) return true
         val app = context.applicationContext
-        val json = StoreAccounts.read(app, Store.BATTLENET)?.takeIf { it.optString("kind") == KIND } ?: return
+        val json = StoreAccounts.read(app, Store.BATTLENET)?.takeIf { it.optString("kind") == KIND } ?: return true
         val shown = json.optString("battle_tag")
-        if (shown == tag && json.optString("email") == email && json.optString("country") == country) return
+        if (shown == tag && json.optString("email") == email && json.optString("country") == country) return true
         if (tag.isNotEmpty()) json.put("battle_tag", tag).put("display_name", tag)
         if (email.isNotEmpty()) json.put("email", email)
         if (country.isNotEmpty()) json.put("country", country)
         StoreAccounts.write(app, Store.BATTLENET, json)
-        if (tag.isNotEmpty() && tag != shown) com.droiddeck.launcher.stores.StoresState.post { com.droiddeck.launcher.stores.StoresState.refresh(app) }
+        // A failed replacement leaves the old file in place: it is read back, and the caller tries again.
+        val kept = StoreAccounts.read(app, Store.BATTLENET)
+        val written = kept != null && (tag.isEmpty() || kept.optString("battle_tag") == tag) &&
+            (email.isEmpty() || kept.optString("email") == email) && (country.isEmpty() || kept.optString("country") == country)
+        if (written && tag.isNotEmpty() && tag != shown) com.droiddeck.launcher.stores.StoresState.post { com.droiddeck.launcher.stores.StoresState.refresh(app) }
+        return written
     }
 
     /** The ticket a launch writes: the one kept for the game's code, else the newest kept. */
