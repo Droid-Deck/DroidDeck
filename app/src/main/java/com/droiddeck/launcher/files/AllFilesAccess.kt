@@ -24,10 +24,14 @@ object AllFilesAccess {
         covers(path) && missing(sdk, granted)
 
     /** Whether reading [path] takes all-files access: shared storage, outside the per-app folders directly under a volume's root, which Android always lets the app use. */
-    fun covers(path: String): Boolean {
-        val inside = VOLUME.matchEntire(path)?.groupValues?.get(2) ?: return false
+    fun covers(path: String, primary: String? = primaryRoot()): Boolean {
+        val inside = VOLUME.matchEntire(path)?.groupValues?.get(2)
+            ?: primary?.trimEnd('/')?.takeIf { it.isNotEmpty() && (path == it || path.startsWith("$it/")) }?.let { path.removePrefix(it) }
+            ?: return false
         return APP_FOLDERS.none { inside == it || inside.startsWith("$it/") }
     }
+
+    private fun primaryRoot(): String? = runCatching { Environment.getExternalStorageDirectory()?.path }.getOrNull()
 
     fun open(context: Context) {
         val app = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + context.packageName))

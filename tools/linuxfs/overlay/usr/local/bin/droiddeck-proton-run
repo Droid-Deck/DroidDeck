@@ -134,27 +134,51 @@ def state_default():
         return None
 
 
-def newest_own(available):
+BIONIC = "DroidDeck-Bionic"
+
+
+def family(name, available):
+    """Which kind of DroidDeck build a tool name is: "bionic", "x86_64" (x86-64 DroidDeck-Proton), "own" (ARM64
+    DroidDeck-Proton) or None. A removed build is known only by its name."""
     c = compat()
-    builds = c["own_builds"]([{"name": name, "dir": os.path.basename(folder)} for name, (folder, _) in available.items()])
-    return max(builds, key=lambda t: (c["build_key"](t["dir"]), t["dir"]))["name"] if builds else None
+    if not isinstance(name, str):
+        return None
+    if name.startswith(BIONIC):
+        return "bionic"
+    if not name.startswith(c["OWN_PROTON"]):
+        return None
+    folder = available.get(name, (None, None))[0]
+    x86 = c["x86_64_layout"](folder) if folder else re.search(r"(?i)x86[-_]64", name) is not None
+    return "x86_64" if x86 else "own"
+
+
+def newest_of(kind, available):
+    """The newest installed build of one kind, so a removed pick is replaced by its own kind: Bionic by Bionic,
+    x86-64 by x86-64, ARM64 DroidDeck-Proton by ARM64 DroidDeck-Proton."""
+    if kind is None:
+        return None
+    c = compat()
+    builds = [(name, os.path.basename(folder)) for name, (folder, _) in available.items() if family(name, available) == kind]
+    return max(builds, key=lambda b: (c["build_key"](b[1]), b[1]))[0] if builds else None
 
 
 def choose_tool(appid, current, available):
     c = compat()
-    newest = newest_own(available)
     for key, why in ((appid, "Steam's choice for this title"), ("0", "Steam's default")):
         name = current.get(key)
         if name in available:
             return name, why
-        if newest and isinstance(name, str) and name.startswith(c["OWN_PROTON"]):
-            return newest, "%s, replacing the removed %s" % (why, name)
+        same = newest_of(family(name, available), available)
+        if same:
+            return same, "%s, replacing the removed %s" % (why, name)
     default = state_default()
-    if newest and isinstance(default, str) and default.startswith(c["OWN_PROTON"]) and default not in available:
-        return newest, "the default, replacing the removed %s" % default
+    same = newest_of(family(default, available), available)
+    if same and default not in available:
+        return same, "the default, replacing the removed %s" % default
     for name in (default, c["TOOL"], c["TOOL_11"]):
         if name in available:
             return name, "the default ARM64 Proton"
+    newest = newest_of("own", available)
     if newest:
         return newest, "the newest DroidDeck-Proton"
     return (sorted(available)[0], "the only one installed") if available else (None, None)
