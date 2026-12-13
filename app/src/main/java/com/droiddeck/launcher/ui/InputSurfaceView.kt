@@ -137,7 +137,7 @@ class InputSurfaceView(
         val views = owners.values.distinct()
         owners.clear()
         for (view in views) {
-            if (view is HoldButton) { view.cancel(); continue }
+            if (view is HoldButton) { view.cancelTouches(); continue }
             val cancel = MotionEvent.obtain(event.downTime, event.eventTime, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
             try { view.dispatchTouchEvent(cancel) } finally { cancel.recycle() }
         }
@@ -176,8 +176,21 @@ class InputSurfaceView(
         val now = android.os.SystemClock.uptimeMillis()
         val cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
         try { cancelOwners(cancel) } finally { cancel.recycle() }
+        customCanvas?.let { canvas -> for (i in 0 until canvas.childCount) (canvas.getChildAt(i) as? HoldButton)?.cancel() }
         forwardedPointers = 0
         elementSources.forEach { it.release() }
+    }
+
+    /** Presses a button as a finger would, for input from outside the screen; [holder] tells holds apart. */
+    fun hold(elementId: String, holder: Int, held: Boolean, cancelled: Boolean = false): Boolean {
+        val canvas = customCanvas ?: return false
+        for (i in 0 until canvas.childCount) {
+            val button = canvas.getChildAt(i) as? HoldButton ?: continue
+            if ((button.tag as? InputSurfaceElement)?.id != elementId) continue
+            button.press(-1 - holder, held, cancelled)
+            return true
+        }
+        return false
     }
 
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
@@ -223,11 +236,11 @@ class InputSurfaceView(
                 super.dispatchDraw(canvas)
             }
         }
-        canvas.clipChildren = customLayout.none { it.kind == InputElementKind.STICK && (classic(it) || adaptive(it)) }
+        canvas.clipChildren = customLayout.none { it.kind == InputElementKind.STICK && (classic(it) || it.adaptiveStick) }
         for (element in customLayout) {
             val source = pad?.let { InputSurfaceSource(it, inputRole, element).also { s -> elementSources += s } }
             canvas.addView(when (element.kind) {
-                InputElementKind.STICK -> StickView(context, element, source, element.floating, element.hideWhenIdle && pad != null)
+                InputElementKind.STICK -> StickView(context, element, source, element.floating, element.hideStickAtRest && pad != null)
                 InputElementKind.TRACKPAD -> TrackpadView(context, element.control == InputControl.RIGHT_PAD, captioned = element.showLabel,
                     stock = element.id == "legacy:${element.control.id}", source = source)
                 InputElementKind.DPAD -> DirectionPad(context, element, source)
@@ -482,17 +495,22 @@ class InputSurfaceView(
 
         fun press(pointer: Int, pressed: Boolean, cancelled: Boolean = false) {
             if (pressed) pointers.add(pointer) else pointers.remove(pointer)
-            set(pointers.isNotEmpty(), cancelled)
+            set(pointers.isNotEmpty(), cancelled, touch = pointer >= 0)
         }
 
         fun cancel() { pointers.clear(); set(false, cancelled = true); source?.release() }
 
+        fun cancelTouches() {
+            pointers.removeAll { it >= 0 }
+            if (pointers.isEmpty()) cancel()
+        }
+
         override fun onDetachedFromWindow() { cancel(); super.onDetachedFromWindow() }
 
-        private fun set(pressed: Boolean, cancelled: Boolean = false) {
+        private fun set(pressed: Boolean, cancelled: Boolean = false, touch: Boolean = true) {
             if (down == pressed) return
             down = pressed
-            if (pressed) feedback(this, HapticFeedbackConstants.VIRTUAL_KEY)
+            if (pressed && touch) feedback(this, HapticFeedbackConstants.VIRTUAL_KEY)
             if (!pressed && cancelled) source?.cancel() else source?.update(if (pressed) 1f else 0f)
             invalidate()
             if (artwork != null && this in artworkDpad) customCanvas?.invalidate()
@@ -623,7 +641,7 @@ class InputSurfaceView(
         private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         private val knob = Paint(Paint.ANTI_ALIAS_FLAG)
 
-        val adaptive get() = adaptive(element)
+        val adaptive get() = element.adaptiveStick
 
         fun reach() = min(width, height) * if (classic(element)) CLASSIC_REACH else PANEL_REACH
 
@@ -840,8 +858,6 @@ class InputSurfaceView(
         internal val TEXT = Color.rgb(0xF2, 0xF4, 0xF7)
         private val TEXT_DIM = Color.rgb(0x7A, 0x80, 0x8A)
         private val KNOB = Color.rgb(0x2A, 0x2D, 0x33)
-
-        private fun adaptive(element: InputSurfaceElement) = element.kind == InputElementKind.STICK && element.floating && element.hideWhenIdle
 
         private fun classic(element: InputSurfaceElement) = (element.id == "legacy:${element.control.id}" || element.id == "builtin:keyboard") &&
             (element.buttonShape == InputButtonShape.CIRCLE || element.buttonShape == InputButtonShape.PILL)
