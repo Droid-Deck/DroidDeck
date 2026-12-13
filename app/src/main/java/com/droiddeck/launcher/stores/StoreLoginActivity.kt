@@ -229,6 +229,9 @@ class StoreLoginActivity : ComponentActivity() {
         retryButton.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(16) }
     }
 
+    /** For a flow that finds, from the page it was sent to, that its sign-in cannot finish. */
+    internal fun reportProblem(message: String) = showError(message)
+
     private fun showError(message: String) {
         runOnUiThread { errorText.text = message; errorPanel.visibility = View.VISIBLE; errorPanel.bringToFront(); progressBar.visibility = View.GONE }
     }

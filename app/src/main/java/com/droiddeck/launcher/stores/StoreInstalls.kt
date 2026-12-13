@@ -120,9 +120,10 @@ object StoreInstalls {
         return into
     }
 
-    fun discard(context: Context, folder: File, caches: List<File>) {
+    /** [ready] runs on the cleanup thread first, and may wait for whatever is still writing the folder. */
+    fun discard(context: Context, folder: File, caches: List<File>, ready: () -> Boolean = { true }) {
         val app = context.applicationContext
-        inBackground(folder) { discardNow(app, folder, caches) }
+        inBackground(folder) { if (ready()) discardNow(app, folder, caches) }
     }
 
     fun deleteLater(dir: File) = inBackground(dir) { deleteTree(dir) }

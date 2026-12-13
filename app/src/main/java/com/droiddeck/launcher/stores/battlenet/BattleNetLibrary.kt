@@ -70,21 +70,29 @@ object BattleNetLibrary {
 
     class Account(val battleTag: String, val titles: List<BattleNet.Title>)
 
-    @Volatile private var cached: Pair<Long, Account>? = null
+    /** What was read, when, and under which account ([BattleNetAuth.generation]). */
+    private class Read(val at: Long, val account: Account, val generation: Long)
+
+    @Volatile private var cached: Read? = null
+
+    private fun current(maxAge: Long): Account? =
+        cached?.takeIf { it.generation == BattleNetAuth.generation && System.currentTimeMillis() - it.at < maxAge }?.account
 
     fun owned(context: Context, force: Boolean): List<BattleNet.Title>? {
         if (!BattleNetAuth.signedIn(context)) return null
-        cached?.takeIf { !force && System.currentTimeMillis() - it.first < KEEP_MS }?.let { return it.second.titles }
-        return account(context)?.titles
+        if (!force) current(KEEP_MS)?.let { return it.titles }
+        return account(context, force)?.titles
     }
 
     private const val FRESH_MS = 30_000L
 
     /** Reads the account pages; null when they do not answer or the account page is signed out. */
     @Synchronized
-    fun account(context: Context): Account? {
-        cached?.takeIf { System.currentTimeMillis() - it.first < FRESH_MS }?.let { return it.second }
+    fun account(context: Context, force: Boolean = false): Account? {
+        if (!force) current(FRESH_MS)?.let { return it }
+        val generation = BattleNetAuth.generation
         val body = read(context.applicationContext) ?: return null
+        if (generation != BattleNetAuth.generation) return null
         val json = runCatching { JSONObject(body) }.getOrNull() ?: return null
         if (!json.optBoolean("authenticated")) {
             StoresState.logLine("battlenet: the account page is signed out${json.optString("error").takeIf { it.isNotEmpty() }?.let { " ($it)" }.orEmpty()}")
@@ -95,8 +103,8 @@ object BattleNetLibrary {
         val unknown = names.filter { n -> titles.none { matches(it, n) } }.distinct()
         StoresState.logLine("battlenet: ${titles.size} installable game(s) on the account" + if (unknown.isEmpty()) "" else "; also ${unknown.joinToString()}")
         val account = Account(json.optString("battleTag"), titles)
-        cached = System.currentTimeMillis() to account
-        BattleNetAuth.rememberProfile(context, account.battleTag, json.optString("email"), json.optString("country"))
+        cached = Read(System.currentTimeMillis(), account, generation)
+        BattleNetAuth.rememberProfile(context, generation, account.battleTag, json.optString("email"), json.optString("country"))
         return account
     }
 

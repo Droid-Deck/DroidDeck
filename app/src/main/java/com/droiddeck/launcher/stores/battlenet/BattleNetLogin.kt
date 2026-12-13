@@ -28,9 +28,10 @@ internal class BattleNetLogin(private val region: String, override val userAgent
     override fun finish(activity: StoreLoginActivity, view: WebView, url: String): String? {
         val ticket = BattleNetAuth.ticket(url) ?: return activity.getString(R.string.stores_login_error_verification)
         return try {
-            BattleNetAuth.save(activity, ticket, BattleNetAuth.SIGN_IN_CODE)
+            val kept = activity.commitIfCurrent(this) { claim -> BattleNetAuth.save(activity, ticket, BattleNetAuth.SIGN_IN_CODE, claim = claim) }
+            if (!kept) return StoreLoginActivity.NOT_KEPT
             val app = activity.applicationContext
-            Thread({ runCatching { BattleNetLibrary.account(app) } }, "battlenet-account").start()
+            Thread({ runCatching { BattleNetLibrary.account(app, force = true) } }, "battlenet-account").start()
             null
         } catch (e: Exception) {
             Log.w("BattleNetLogin", "saving the sign-in failed: ${e.javaClass.simpleName}")

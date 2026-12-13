@@ -85,8 +85,25 @@ object BattleNetAuth {
     /** Bumped whenever a ticket is kept, so screens that show what is missing look again. */
     val saved = androidx.compose.runtime.mutableIntStateOf(0)
 
+    /** The newest sign-in claim stored or overtaken by a sign-out ([com.droiddeck.launcher.stores.StoreLoginActivity.lastClaim]). */
+    private var floor = 0L
+
+    /**
+     * Counts the account changes (a sign-out, or a sign-in as another account). What was read for one
+     * account (its games, its profile) carries the generation it was read under, so it is never kept
+     * for the next.
+     */
+    @Volatile var generation = 0L
+        private set
+
+    /**
+     * Keeps a ticket. Returns false, keeping nothing, when [claim] is older than a sign-out or a sign-in
+     * stored since (a login screen that was closed or replaced finishing late); throws when the ticket
+     * could not be stored.
+     */
     @Synchronized
-    internal fun save(context: Context, ticket: String, code: String, battleTag: String? = null) {
+    internal fun save(context: Context, ticket: String, code: String, battleTag: String? = null, claim: Long = Long.MAX_VALUE): Boolean {
+        if (claim <= floor) return false
         val app = context.applicationContext
         val old = StoreAccounts.read(app, Store.BATTLENET)?.takeIf { it.optString("kind") == KIND }
         val account = ticket.substringAfterLast('-')
@@ -98,10 +115,18 @@ object BattleNetAuth {
             .put("display_name", tag.ifEmpty { app.getString(R.string.bnet_name) }).put("tickets", tickets)
         if (sameAccount) for (key in listOf("email", "country")) old?.optString(key)?.takeIf { it.isNotEmpty() }?.let { record.put(key, it) }
         StoreAccounts.write(app, Store.BATTLENET, record)
+        val kept = StoreAccounts.read(app, Store.BATTLENET)?.optJSONObject("tickets")?.optJSONObject(code)?.optString("st")
+        if (kept != ticket) throw java.io.IOException("the ticket could not be stored")
+        if (claim != Long.MAX_VALUE) floor = claim
+        if (!sameAccount) generation++
         com.droiddeck.launcher.stores.StoresState.post { saved.intValue++ }
+        return true
     }
 
+    @Synchronized
     fun signOut(context: Context, done: () -> Unit = {}) {
+        floor = maxOf(floor, com.droiddeck.launcher.stores.StoreLoginActivity.lastClaim())
+        generation++
         StoreAccounts.clear(context.applicationContext, Store.BATTLENET)
         forget(done)
     }
@@ -110,8 +135,23 @@ object BattleNetAuth {
         "https://account.battle.net/", "https://us.account.battle.net/", "https://eu.account.battle.net/", "https://kr.account.battle.net/",
         "https://oauth.battle.net/", "https://identity.battle.net/", "https://battle.net/")
 
+    /**
+     * Clears the game-ticket login's own cookies (its host's, not the account pages'), so its page
+     * shows a login for the game's code instead of sending a live session to the account overview.
+     */
+    internal fun forgetTicketSession(region: String, done: () -> Unit) {
+        val host = host(region)
+        runCatching { WebCookies.expire(listOf("https://$host/login/", "https://$host/"), host, listOf("/")) { done() } }.onFailure { done() }
+    }
+
+    private val CN_SIGN_IN_URLS = listOf("https://account.battlenet.com.cn/", "https://www.battlenet.com.cn/", "https://battlenet.com.cn/")
+
     internal fun forget(done: () -> Unit) {
-        runCatching { WebCookies.expire(SIGN_IN_URLS, ".battle.net", listOf("/")) { done() } }.onFailure { done() }
+        runCatching {
+            WebCookies.expire(SIGN_IN_URLS, ".battle.net", listOf("/")) {
+                runCatching { WebCookies.expire(CN_SIGN_IN_URLS, ".battlenet.com.cn", listOf("/")) { done() } }.onFailure { done() }
+            }
+        }.onFailure { done() }
     }
 
     /**
@@ -119,7 +159,8 @@ object BattleNetAuth {
      * country the Battle.net app writes into a game's launch options beside its ticket.
      */
     @Synchronized
-    internal fun rememberProfile(context: Context, tag: String, email: String, country: String) {
+    internal fun rememberProfile(context: Context, readUnder: Long, tag: String, email: String, country: String) {
+        if (readUnder != generation) return
         val app = context.applicationContext
         val json = StoreAccounts.read(app, Store.BATTLENET)?.takeIf { it.optString("kind") == KIND } ?: return
         val shown = json.optString("battle_tag")
@@ -132,8 +173,9 @@ object BattleNetAuth {
     }
 
     /** The ticket a launch writes: the one kept for the game's code, else the newest kept. */
-    fun launchTicket(context: Context, code: String): String? {
-        val tickets = account(context)?.tickets ?: return null
-        return (tickets[code] ?: tickets.values.maxByOrNull { it.second })?.first
-    }
+    fun launchTicket(context: Context, code: String): String? = account(context)?.let { launchTicket(it, code) }
+
+    /** From an account already read, so a launch never mixes one account's profile with another's ticket. */
+    fun launchTicket(account: Account, code: String): String? =
+        (account.tickets[code] ?: account.tickets.values.maxByOrNull { it.second })?.first
 }

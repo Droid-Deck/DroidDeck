@@ -22,6 +22,7 @@ use serde_json::{json, Value};
 
 use super::casc::Writer;
 use super::tact::{self, hex, key_from_hex, Config, DownloadManifest, InstallManifest, Key};
+use crate::md5_small::md5;
 use crate::amazon::install::{Events, Stop};
 use crate::fetch_core::{run_fetch, FetchItem, FetchOptions, FetchSink, SinkError};
 
@@ -100,8 +101,32 @@ fn client() -> Result<reqwest::Client, String> {
         .map_err(|e| format!("http client: {}", e.without_url()))
 }
 
+/// The longest one metadata request may take, however slowly its body arrives.
+const REQUEST_DEADLINE: Duration = Duration::from_secs(120);
+
+async fn request(http: &reqwest::Client, url: &str) -> Result<Vec<u8>, String> {
+    let response = http.get(url).send().await.map_err(|e| format!("{}", e.without_url()))?;
+    let status = response.status().as_u16();
+    if status != 200 {
+        return Err(format!("HTTP {status}"));
+    }
+    response.bytes().await.map(|b| b.to_vec()).map_err(|e| format!("{}", e.without_url()))
+}
+
+async fn cancel_requested(cancel: &AtomicBool) {
+    while !cancel.load(Ordering::SeqCst) {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
 /// GETs the first of `urls` that answers, trying each a few times.
 pub fn get(urls: &[String], cancel: &AtomicBool) -> Result<Vec<u8>, Stop> {
+    get_checked(urls, cancel, &|_| true)
+}
+
+/// GETs the first of `urls` whose body `accept`s. A body that fails is the mirror's fault, like an
+/// error: the next one is tried. Cancelling stops the request in flight, not just the next one.
+pub fn get_checked(urls: &[String], cancel: &AtomicBool, accept: &dyn Fn(&[u8]) -> bool) -> Result<Vec<u8>, Stop> {
     let rt = runtime().map_err(Stop::Failed)?;
     let http = client().map_err(Stop::Failed)?;
     let mut last = String::from("no server");
@@ -111,19 +136,27 @@ pub fn get(urls: &[String], cancel: &AtomicBool) -> Result<Vec<u8>, Stop> {
                 return Err(Stop::Cancelled);
             }
             let answer = rt.block_on(async {
-                let response = http.get(url).send().await.map_err(|e| format!("{}", e.without_url()))?;
-                let status = response.status().as_u16();
-                if status != 200 {
-                    return Err(format!("HTTP {status}"));
+                let work = Box::pin(tokio::time::timeout(REQUEST_DEADLINE, request(&http, url)));
+                let stop = Box::pin(cancel_requested(cancel));
+                match futures_util::future::select(work, stop).await {
+                    futures_util::future::Either::Left((done, _)) => Some(done),
+                    futures_util::future::Either::Right(_) => None,
                 }
-                response.bytes().await.map(|b| b.to_vec()).map_err(|e| format!("{}", e.without_url()))
             });
             match answer {
-                Ok(body) => return Ok(body),
-                Err(e) => last = e,
+                None => return Err(Stop::Cancelled),
+                Some(Ok(Ok(body))) if accept(&body) => return Ok(body),
+                Some(Ok(Ok(_))) => last = "the file did not match its checksum".into(),
+                Some(Ok(Err(e))) => last = e,
+                Some(Err(_)) => last = "timed out".into(),
             }
         }
-        std::thread::sleep(Duration::from_millis(500 << attempt));
+        for _ in 0..(10u32 << attempt) {
+            if cancel.load(Ordering::SeqCst) {
+                return Err(Stop::Cancelled);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
     Err(Stop::Failed(format!("Blizzard's servers did not answer ({last})")))
 }
@@ -193,16 +226,20 @@ impl Live {
         self.servers.iter().map(|s| format!("{s}/{}/{kind}/{}{suffix}", self.path, split(hash))).collect()
     }
 
+    /// A build file the version service names by its checksum: the MD5 of a config, the encoded key of
+    /// a data blob. The version service answers over HTTPS and the CDN often does not, so a body that
+    /// does not match its name is refused and the next mirror tried.
     fn fetch(&self, kind: &str, hash: &str, cancel: &AtomicBool) -> Result<Vec<u8>, Stop> {
-        get(&self.urls(kind, hash, ""), cancel)
+        let key = tact::key_from_hex(hash).ok_or_else(|| Stop::Failed(format!("{hash} is not a file key")))?;
+        let blob = kind == "data";
+        get_checked(&self.urls(kind, hash, ""), cancel, &|body| if blob { tact::blte_verify(body, &key).is_ok() } else { md5(body) == key })
     }
 
     pub fn product_config(&self, cancel: &AtomicBool) -> Result<Value, Stop> {
-        if !tact::is_key_hex(&self.product_config) {
-            return Err(Stop::Failed("Blizzard names no product configuration".into()));
-        }
+        let key = tact::key_from_hex(&self.product_config).ok_or_else(|| Stop::Failed("Blizzard names no product configuration".into()))?;
         let urls: Vec<String> = self.servers.iter().map(|s| format!("{s}/{}/{}", self.config_path, split(&self.product_config))).collect();
-        serde_json::from_slice(&get(&urls, cancel)?).map_err(|_| Stop::Failed("The product configuration could not be read".into()))
+        let body = get_checked(&urls, cancel, &|body| md5(body) == key)?;
+        serde_json::from_slice(&body).map_err(|_| Stop::Failed("The product configuration could not be read".into()))
     }
 }
 
@@ -663,7 +700,9 @@ pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finish
     if !items.is_empty() || loose.iter().any(|l| l.archive < 0) {
         ev.status("Fetching the download indexes…");
         fs::create_dir_all(&index_dir).map_err(|e| Stop::Failed(format!("Could not create the index folder: {e}")))?;
-        let missing: Vec<&String> = archives.iter().filter(|a| !index_dir.join(format!("{a}.index")).is_file()).collect();
+        // A cached index that does not parse (cut short by an interrupted write) is fetched again.
+        let usable = |a: &String| fs::read(index_dir.join(format!("{a}.index"))).is_ok_and(|d| tact::archive_index(&d, |_, _, _| false).is_ok());
+        let missing: Vec<&String> = archives.iter().filter(|a| !usable(a)).collect();
         if !missing.is_empty() {
             struct IndexSink<'a> {
                 names: &'a [&'a String],
@@ -811,8 +850,37 @@ pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finish
     Ok(Finished { version: live.version, build_config: live.build_config, layout, bytes: checked + storage_bytes, files: wanted_loose.len() })
 }
 
+const BUILD_INFO_HEADER: &str = "Branch!STRING:0|Active!DEC:1|Build Key!HEX:16|CDN Key!HEX:16|Install Key!HEX:16|IM Size!DEC:4|CDN Path!STRING:0|CDN Hosts!STRING:0|CDN Servers!STRING:0|Tags!STRING:0|Armadillo!STRING:0|Last Activated!STRING:0|Version!STRING:0|KeyRing!HEX:16|Product!STRING:0";
+
+/// The `.build.info` table with `row` as `product`'s row. Other products' rows are kept, mapped by
+/// column name from whatever layout the table had, so a table another program wrote keeps its values.
+fn merge_build_info(old: Option<&str>, row: &str, product: &str) -> String {
+    let names = |header: &str| header.split('|').map(|c| c.split('!').next().unwrap_or("").to_string()).collect::<Vec<_>>();
+    let new_names = names(BUILD_INFO_HEADER);
+    let mut rows: Vec<String> = Vec::new();
+    if let Some(text) = old {
+        let mut lines = text.lines();
+        let old_names = names(lines.next().unwrap_or(""));
+        for line in lines.filter(|l| !l.is_empty() && !l.starts_with('#')) {
+            let fields: Vec<&str> = line.split('|').collect();
+            let value = |name: &str| old_names.iter().position(|n| n == name).and_then(|i| fields.get(i)).copied().unwrap_or("");
+            if value("Product") == product {
+                continue;
+            }
+            rows.push(new_names.iter().map(|n| value(n)).collect::<Vec<_>>().join("|"));
+        }
+    }
+    rows.push(row.to_string());
+    let mut out = String::from(BUILD_INFO_HEADER);
+    out.push('\n');
+    for r in rows {
+        out.push_str(&r);
+        out.push('\n');
+    }
+    out
+}
+
 fn write_build_info(root: &Path, req: &Request, live: &Live, tags: &str) -> Result<(), Stop> {
-    const HEADER: &str = "Branch!STRING:0|Active!DEC:1|Build Key!HEX:16|CDN Key!HEX:16|Install Key!HEX:16|IM Size!DEC:4|CDN Path!STRING:0|CDN Hosts!STRING:0|CDN Servers!STRING:0|Tags!STRING:0|Armadillo!STRING:0|Last Activated!STRING:0|Version!STRING:0|KeyRing!HEX:16|Product!STRING:0";
     let row = [
         req.region.as_str(),
         "1",
@@ -832,23 +900,12 @@ fn write_build_info(root: &Path, req: &Request, live: &Live, tags: &str) -> Resu
     ]
     .join("|");
     let path = root.join(".build.info");
-    let mut rows: Vec<String> = fs::read_to_string(&path)
-        .map(|t| {
-            t.lines()
-                .skip(1)
-                .filter(|l| !l.is_empty() && !l.starts_with('#') && l.rsplit('|').next() != Some(req.product.as_str()))
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default();
-    rows.push(row);
-    let mut out = String::from(HEADER);
-    out.push('\n');
-    for r in rows {
-        out.push_str(&r);
-        out.push('\n');
-    }
-    write_atomic(&path, out.as_bytes())
+    let old = match fs::read_to_string(&path) {
+        Ok(text) => Some(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(Stop::Failed(format!("Could not read .build.info: {e}"))),
+    };
+    write_atomic(&path, merge_build_info(old.as_deref(), &row, &req.product).as_bytes())
 }
 
 /// The live build and the launch layout of a product, for update checks and for launching a game
@@ -949,6 +1006,21 @@ mod tests {
             Err(Stop::Cancelled) => panic!("cancelled"),
             Err(Stop::Failed(e)) => panic!("{e}"),
         }
+    }
+
+    #[test]
+    fn build_info_rows_of_other_layouts_keep_their_values() {
+        let old = "Branch!STRING:0|Active!DEC:1|Build Key!HEX:16|CDN Key!HEX:16|Version!STRING:0|Product!STRING:0\n\
+                   us|1|aa|bb|1.2.3|wow\n\
+                   us|1|cc|dd|9.9|hsb\n";
+        let row = "us|1|ee|ff|||/tpr/x|h|s|tags|||2.0|ring|hsb";
+        let merged = merge_build_info(Some(old), row, "hsb");
+        let lines: Vec<&str> = merged.lines().collect();
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[0], BUILD_INFO_HEADER);
+        assert_eq!(lines[1], "us|1|aa|bb|||||||||1.2.3||wow");
+        assert_eq!(lines[2], row);
+        assert_eq!(merge_build_info(None, row, "hsb").lines().count(), 2);
     }
 
     #[test]

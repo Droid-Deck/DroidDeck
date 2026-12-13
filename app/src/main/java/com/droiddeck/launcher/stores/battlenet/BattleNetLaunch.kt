@@ -49,7 +49,7 @@ object BattleNetLaunch {
         val title = BattleNet.title(id) ?: return JSONObject().put("ok", false).put("reason", "unknown-game")
         val user = request.optString("user").takeIf { USER.matches(it) } ?: "steamuser"
         val account = BattleNetAuth.account(app) ?: return JSONObject().put("ok", false).put("reason", "signed-out")
-        val ticket = BattleNetAuth.launchTicket(app, title.code) ?: return JSONObject().put("ok", false).put("reason", "no-ticket")
+        val ticket = BattleNetAuth.launchTicket(account, title.code) ?: return JSONObject().put("ok", false).put("reason", "no-ticket")
         val locale = request.optString("locale").takeIf { it.matches(Regex("^[a-z]{2}[A-Z]{2}$")) } ?: BattleNetInstall.localeTag(app)
         val country = account.country.ifEmpty { BattleNetInstall.country(Locale.getDefault()).first }
         val values = values(ticket, account.email, country, locale, user, System.currentTimeMillis() / 1000)

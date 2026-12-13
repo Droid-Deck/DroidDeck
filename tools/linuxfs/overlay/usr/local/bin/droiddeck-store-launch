@@ -985,11 +985,47 @@ def battlenet_options(compat_data, answer):
             return "answer-unusable"
         written.append((code, lines))
     reg = Path(compat_data) / "pfx" / "user.reg"
-    for code, lines in written:
-        key = BATTLENET_OPTIONS % code
-        for name, line in lines:
-            set_line(reg, key, name, line)
+    set_lines(reg, [(BATTLENET_OPTIONS % code, lines) for code, lines in written])
     return "launch options for %s written (%d values, %d keys)" % (written[0][0], len(written[0][1]), len(written))
+
+
+def set_lines(reg, entries, now=None):
+    """Appends every changed value of every key in one write, so a reader sees all of a launch's options or none."""
+    current, inside = {}, None
+    for row in reg.read_text(errors="replace").splitlines():
+        if row.startswith("["):
+            inside = row.rsplit(" ", 1)[0] if row.rsplit(" ", 1)[-1].isdigit() else row
+        elif inside is not None and row.startswith('"') and "=" in row:
+            current[(inside, row.split("=", 1)[0])] = row
+    stamp = int(now if now is not None else time.time())
+    blob = ""
+    for key, lines in entries:
+        changed = [line for name, line in lines if current.get((key, '"%s"' % name)) != line]
+        if changed:
+            blob += "\n%s %d\n%s\n" % (key, stamp, "\n".join(changed))
+    if blob:
+        with open(reg, "a") as out:
+            out.write(blob)
+            out.flush()
+            os.fsync(out.fileno())
+
+
+class prefix_lock:
+    """One launch at a time prepares a prefix: a second launch of the same prefix waits for the first."""
+
+    def __init__(self, compat_data):
+        self.path = Path(compat_data) / "pfx" / ".droiddeck-launch.lock"
+
+    def __enter__(self):
+        import fcntl
+        self.handle = open(self.path, "a")
+        fcntl.flock(self.handle, fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *exc):
+        import fcntl
+        fcntl.flock(self.handle, fcntl.LOCK_UN)
+        self.handle.close()
 
 
 def prepare_battlenet(folder, sidecar, compat_data, launch_dir, proton="", ask_app=None):
@@ -1001,6 +1037,11 @@ def prepare_battlenet(folder, sidecar, compat_data, launch_dir, proton="", ask_a
         return "prefix " + made
     if not launch_dir:
         return "no-channel"
+    with prefix_lock(compat_data):
+        return prepare_battlenet_locked(sidecar, compat_data, launch_dir, ask_app)
+
+
+def prepare_battlenet_locked(sidecar, compat_data, launch_dir, ask_app):
     if not wait_for_server(Path(compat_data) / "pfx"):
         return "prefix-in-use"
     extra = sidecar.get("extra") if isinstance(sidecar.get("extra"), dict) else {}

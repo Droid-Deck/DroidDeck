@@ -90,7 +90,8 @@ object StoresState {
                 val found = Store.entries.mapNotNull { store -> StoreAccounts.displayName(app, store)?.let { store to it } }
                 val onDisk = StoreInstallRoot.gameFolders(app).mapNotNull { folder ->
                     StoreGameSidecar.read(folder)?.takeIf { it.isInstalled || it.state == StoreGameSidecar.STATE_UPDATING }?.let { InstalledStoreGame(it, folder) }
-                } + runCatching { com.droiddeck.launcher.stores.battlenet.BattleNetBackend.installedGames(app) }.getOrDefault(emptyList())
+                } + runCatching { com.droiddeck.launcher.stores.battlenet.BattleNetBackend.installedGames(app) }.getOrDefault(emptyList()) +
+                    runCatching { com.droiddeck.launcher.stores.battlenet.BattleNetBackend.adoptedInstalls(app) }.getOrDefault(emptyList())
                 val partial = StoreInstallRoot.unfinished(app)
                 val version = if (StoresNative.available) StoresNative.version ?: "" else ""
                 main.post {
@@ -343,6 +344,15 @@ object StoresState {
     }
 
     private fun uninstallHeld(app: Context, game: InstalledStoreGame, key: String, onDone: () -> Unit) {
+        if (game.sidecar.store == Store.BATTLENET &&
+            com.droiddeck.launcher.stores.battlenet.BattleNetInstall.sharedRoot(com.droiddeck.launcher.stores.battlenet.BattleNetInstall.gameRoot(game.folder))) {
+            // Another product lives in this root: only this game's record goes, and the Agent removes the product.
+            runCatching { StoreGameSidecar.file(game.folder).delete() }
+            runCatching { com.droiddeck.launcher.stores.battlenet.BattleNetInstall.uninstall(app, game) }
+            main.post { installed = installed.filterNot { it.folder.absolutePath == game.folder.absolutePath }; uninstalling.remove(key); onDone() }
+            StoreInstalls.register(app)
+            return
+        }
         runCatching { backends[game.sidecar.store]?.uninstall(app, game) }
         if (game.sidecar.store == Store.BATTLENET && StoreGameSidecar.read(game.folder)?.store != Store.BATTLENET &&
             com.droiddeck.launcher.runtime.BattleNet.games(app).any { it.folder.absolutePath == game.folder.absolutePath }) {

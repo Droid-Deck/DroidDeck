@@ -98,9 +98,22 @@ object BattleNetInstall {
     fun gameRoot(folder: File): File =
         generateSequence(folder) { it.parentFile }.take(2).firstOrNull { File(it, BUILD_INFO).isFile } ?: folder
 
+    /**
+     * Whether more than one product is installed in a root (WoW's retail and Classic share one). The
+     * store engine adopts a root as one game, with one sidecar, one listing and one uninstall, so a
+     * shared root stays with the Agent.
+     */
+    internal fun sharedRoot(root: File): Boolean {
+        val rows = runCatching { File(root, BUILD_INFO).readLines() }.getOrDefault(emptyList()).filter { it.isNotBlank() && !it.startsWith("#") }
+        if (rows.size < 2) return false
+        val product = rows[0].split('|').map { it.substringBefore('!') }.indexOf("Product")
+        if (product < 0) return false
+        return rows.drop(1).mapNotNull { it.split('|').getOrNull(product)?.takeIf(String::isNotEmpty) }.distinct().size > 1
+    }
+
     fun update(context: Context, game: InstalledStoreGame) {
         val app = context.applicationContext
-        if (BattleNetNative.ready()) {
+        if (BattleNetNative.ready() && !sharedRoot(gameRoot(game.folder))) {
             val item = updateItem(game, game.sidecar.id)
             val root = gameRoot(game.folder)
             game.folder.parentFile?.parentFile?.let { com.droiddeck.launcher.stores.download.SavedQueue.remember(app, item, it) }

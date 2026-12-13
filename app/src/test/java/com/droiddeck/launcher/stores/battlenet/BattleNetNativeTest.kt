@@ -110,6 +110,42 @@ class BattleNetNativeTest {
         assertEquals(listOf("-launch", "-uid", "s1"), sc.args)
     }
 
+    private val context get() = org.robolectric.RuntimeEnvironment.getApplication()
+
+    @Test fun aSignInOlderThanOneAlreadyKeptIsRefused() {
+        val base = System.nanoTime()
+        assertTrue(BattleNetAuth.save(context, ticket, "WoW", claim = base + 2))
+        val other = "US-fedcba9876543210fedcba9876543210-123456789"
+        assertEquals(false, BattleNetAuth.save(context, other, "WoW", claim = base + 1))
+        assertEquals(ticket, BattleNetAuth.account(context)!!.tickets["WoW"]!!.first)
+    }
+
+    @Test fun aProfileReadForAnEarlierAccountIsNotKeptForTheNext() {
+        val base = System.nanoTime()
+        BattleNetAuth.save(context, ticket, "WoW", battleTag = "First#1", claim = base + 1)
+        val readUnder = BattleNetAuth.generation
+        BattleNetAuth.save(context, "US-fedcba9876543210fedcba9876543210-987654321", "WoW", battleTag = "Second#2", claim = base + 2)
+        BattleNetAuth.rememberProfile(context, readUnder, "First#1", "first@example.com", "USA")
+        val account = BattleNetAuth.account(context)!!
+        assertEquals("Second#2", account.battleTag)
+        assertEquals("", account.email)
+    }
+
+    @Test fun theLaunchTicketComesFromTheSnapshotItIsGiven() {
+        val account = BattleNetAuth.Account("us", "1", "A#1", mapOf("WoW" to ("US-aa-1" to 5L), "S1" to ("US-bb-1" to 9L)))
+        assertEquals("US-aa-1", BattleNetAuth.launchTicket(account, "WoW"))
+        assertEquals("US-bb-1", BattleNetAuth.launchTicket(account, "D3"))
+    }
+
+    @Test fun anInstallOfARootWithTwoProductsStaysWithTheAgent() {
+        val dir = java.nio.file.Files.createTempDirectory("wow").toFile()
+        java.io.File(dir, ".build.info").writeText("Branch!STRING:0|Active!DEC:1|Build Key!HEX:16|Product!STRING:0\nus|1|a|wow\nus|1|b|wow_classic\n")
+        assertTrue(BattleNetInstall.sharedRoot(dir))
+        java.io.File(dir, ".build.info").writeText("Branch!STRING:0|Active!DEC:1|Build Key!HEX:16|Product!STRING:0\nus|1|a|hsb\n")
+        assertEquals(false, BattleNetInstall.sharedRoot(dir))
+        dir.deleteRecursively()
+    }
+
     @Test fun accountPagesAreMatchedToInstallableTitles() {
         val body = """{"gameAccounts":[{"localizedGameName":"StarCraft II","gameAccountStatus":"Good"},{"localizedGameName":"Overwatch®"},
             {"localizedGameName":"World of Warcraft®"}],"classicGames":[{"localizedGameName":"Diablo III"}]}"""

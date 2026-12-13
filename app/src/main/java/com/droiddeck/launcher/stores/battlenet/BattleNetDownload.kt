@@ -26,13 +26,33 @@ internal class BattleNetDownload(
 ) : DownloadQueue.DownloadJob {
     private val cancelled = AtomicBoolean(false)
 
+    /** An update of a folder the Battle.net Agent installed: its files are the player's, whatever happens to this job. */
+    private val adopting = BattleNetInstall.updateFolder(item) != null
+
+    private val lock = Any()
+    private val stopped = java.util.concurrent.CountDownLatch(1)
+    private var started = false
+    private var committing = false
+
     override fun run(handle: DownloadQueue.JobHandle): String? {
+        synchronized(lock) {
+            if (cancelled.get()) return null
+            started = true
+        }
+        try {
+            return install(handle)
+        } finally {
+            stopped.countDown()
+        }
+    }
+
+    private fun install(handle: DownloadQueue.JobHandle): String? {
         val title = BattleNet.title(item.id) ?: throw IllegalStateException(app.getString(R.string.bnet_dl_failed, item.id))
         val product = title.product ?: throw IllegalStateException(app.getString(R.string.bnet_dl_failed, item.id))
         handle.stage(DownloadStage.MANIFEST, app.getString(R.string.bnet_dl_starting))
         val previous = StoreGameSidecar.read(folder)
         val cover = item.tallImageUrl ?: item.imageUrl
-        if (previous == null) StoreInstalls.begin(folder, Store.BATTLENET, title.uid, item.title, cover, item.imageUrl)
+        if (previous == null && !adopting) StoreInstalls.begin(folder, Store.BATTLENET, title.uid, item.title, cover, item.imageUrl)
         if (cancelled.get()) return null
         val region = BattleNetAuth.account(app)?.region ?: previous?.extra?.get(REGION) ?: BattleNetAuth.defaultRegion()
         val locale = previous?.extra?.get(LOCALE) ?: BattleNetInstall.localeTag(app)
@@ -75,6 +95,12 @@ internal class BattleNetDownload(
         if (outcome.cancelled || cancelled.get() && !outcome.success) return null
         if (!outcome.success) throw IllegalStateException(app.getString(R.string.bnet_dl_failed, outcome.error.ifEmpty { "?" }))
         val result = outcome.result ?: JSONObject()
+        // One decision: a cancel that came before this point wins and cleans up; after it the install is
+        // registered and a cancel leaves the finished game alone.
+        synchronized(lock) {
+            if (cancelled.get()) return null
+            committing = true
+        }
         handle.stage(DownloadStage.INSTALL, app.getString(R.string.stores_registering))
         val sidecar = sidecar(title, result, region, locale, cover, previous)
         StoreInstalls.complete(app, folder, sidecar, onStep = { done, steps -> handle.stageProgress(done.toLong(), steps.toLong()) })
@@ -98,8 +124,14 @@ internal class BattleNetDownload(
     }
 
     override fun cancel(deleteFiles: Boolean) {
-        cancelled.set(true)
-        if (deleteFiles && StoreGameSidecar.read(folder)?.isInstalled != true) StoreInstalls.discard(app, folder, emptyList())
+        val running = synchronized(lock) {
+            cancelled.set(true)
+            if (committing) return
+            started
+        }
+        if (!deleteFiles || adopting || StoreGameSidecar.read(folder)?.isInstalled == true) return
+        // The files go only once the native install has stopped writing them.
+        StoreInstalls.discard(app, folder, emptyList(), ready = { if (running) stopped.await(); true })
     }
 
     class Launch(val exe: String, val workdir: String, val args: List<String>)

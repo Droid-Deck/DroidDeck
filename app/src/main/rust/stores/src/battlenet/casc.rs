@@ -9,6 +9,7 @@
 //! The layouts and checksums follow Waypoint's description of Agent-written storage (0BSD,
 //! https://github.com/wowlocal/waypoint-launcher). `shmem` is left for the game to rebuild.
 
+use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -349,9 +350,21 @@ pub struct Writer {
     end: u64,
     file: Option<File>,
     journal: File,
+    journal_len: u64,
+    /// Set when a failed journal write could not be undone: the next open repairs it.
+    broken: bool,
     stored: Vec<Key9>,
-    added: Vec<Key9>,
+    added: HashSet<Key9>,
     unsynced: u64,
+}
+
+/// The journal's bytes; a journal that is not there is an install that has not started.
+fn read_journal(path: &Path) -> Result<Vec<u8>, String> {
+    match fs::read(path) {
+        Ok(data) => Ok(data),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(format!("Could not read the game data journal: {e}")),
+    }
 }
 
 fn random_key() -> Key {
@@ -396,8 +409,22 @@ impl Writer {
     pub fn open(dir: &Path) -> Result<Writer, String> {
         fs::create_dir_all(dir).map_err(|e| format!("Could not create the game data folder: {e}"))?;
         let journal_path = dir.join(JOURNAL);
-        let saved = fs::read(&journal_path).unwrap_or_default();
-        let state = scan(dir)?;
+        let saved = read_journal(&journal_path)?;
+        let fresh_journal = saved.len() >= 16 && records(&saved[16..]).first().map_or(true, |r| r.key != MARKER);
+        let state = match scan(dir) {
+            // A fresh install interrupted while it published its index files holds only some of the
+            // 16: they are ours, and the journal has every blob they list.
+            Err(_) if fresh_journal => {
+                for entry in fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    if name.ends_with(".idx") || name.ends_with(".idx.tmp") {
+                        fs::remove_file(entry.path()).map_err(|e| format!("Could not clear a partial index file: {e}"))?;
+                    }
+                }
+                None
+            }
+            other => other?,
+        };
         let mut versions = [0u32; 16];
         let mut stored: Vec<Key9> = Vec::new();
         let (base, start) = if saved.len() >= 16 {
@@ -430,12 +457,20 @@ impl Writer {
         if let Some(state) = &state {
             versions = state.versions;
             for (b, v) in state.versions.iter().enumerate() {
-                stored.extend(load_bucket(dir, b, *v)?.into_iter().map(|e| e.key));
+                // An entry past the end of its archive (missing or cut short) is not stored: it is
+                // downloaded again, and the index written at the end replaces it.
+                let sizes = &state.archive_sizes;
+                stored.extend(
+                    load_bucket(dir, b, *v)?
+                        .into_iter()
+                        .filter(|e| sizes.get(e.archive as usize).is_some_and(|len| e.offset as u64 + e.size as u64 <= *len))
+                        .map(|e| e.key),
+                );
             }
             stored.sort_unstable();
             stored.dedup();
         }
-        let saved = fs::read(&journal_path).unwrap_or_default();
+        let saved = read_journal(&journal_path)?;
         let skip = if start.is_some() { 1 } else { 0 };
         let recs = records(saved.get(16..).unwrap_or(&[]));
         let (mut archive, mut end) = match start {
@@ -443,7 +478,7 @@ impl Writer {
             None => (-1, 0),
         };
         let mut kept = skip;
-        let mut added = Vec::new();
+        let mut added = HashSet::new();
         for r in recs.iter().skip(skip) {
             let len = fs::metadata(archive_path(dir, r.archive)).map(|m| m.len()).unwrap_or(0);
             let next = r.archive as i32 == archive && r.offset == end || r.archive as i32 == archive + 1 && r.offset == SEGMENT_HEADERS;
@@ -452,12 +487,14 @@ impl Writer {
             }
             archive = r.archive as i32;
             end = r.offset + r.size as u64;
-            added.push(key9(&r.key));
+            added.insert(key9(&r.key));
             kept += 1;
         }
-        if kept < recs.len() {
+        let journal_len = (16 + kept * RECORD) as u64;
+        if saved.len() as u64 != journal_len {
+            // Records past the last one that holds, and a record a failed write left half written.
             let f = OpenOptions::new().write(true).open(&journal_path).map_err(|e| e.to_string())?;
-            f.set_len((16 + kept * RECORD) as u64).map_err(|e| e.to_string())?;
+            f.set_len(journal_len).map_err(|e| e.to_string())?;
         }
         let first_new = start.map_or(0, |(a, _)| a as i32 + 1);
         let mut next_archive = archive.max(first_new - 1) + 1;
@@ -475,7 +512,6 @@ impl Writer {
             f.set_len(end).map_err(|e| format!("Could not trim the game data: {e}"))?;
             file = Some(f);
         }
-        added.sort_unstable();
         let journal = OpenOptions::new().append(true).open(&journal_path).map_err(|e| e.to_string())?;
         Ok(Writer {
             dir: dir.to_path_buf(),
@@ -487,6 +523,8 @@ impl Writer {
             end,
             file,
             journal,
+            journal_len,
+            broken: false,
             stored,
             added,
             unsynced: 0,
@@ -499,7 +537,7 @@ impl Writer {
 
     pub fn contains(&self, key: &Key) -> bool {
         let k = key9(key);
-        self.stored.binary_search(&k).is_ok() || self.added.binary_search(&k).is_ok()
+        self.stored.binary_search(&k).is_ok() || self.added.contains(&k)
     }
 
     fn start_archive(&mut self) -> Result<(), String> {
@@ -526,6 +564,9 @@ impl Writer {
     /// Appends one BLTE blob as the CDN served it. Keys already stored are skipped. A failed write
     /// leaves nothing behind.
     pub fn append(&mut self, key: &Key, blob: &[u8], full: bool) -> Result<bool, String> {
+        if self.broken {
+            return Err("The game data journal needs repair: start the install again".into());
+        }
         if self.contains(key) {
             return Ok(false);
         }
@@ -548,12 +589,14 @@ impl Writer {
             .and_then(|_| self.journal.write_all(&rec));
         if let Err(e) = written {
             let _ = file.set_len(offset);
+            if self.journal.set_len(self.journal_len).is_err() {
+                self.broken = true;
+            }
             return Err(format!("Could not write the game data: {e}"));
         }
+        self.journal_len += RECORD as u64;
         self.end += size;
-        let k = key9(key);
-        let at = self.added.binary_search(&k).unwrap_or_else(|i| i);
-        self.added.insert(at, k);
+        self.added.insert(key9(key));
         self.unsynced += size;
         if self.unsynced > 64 << 20 {
             self.sync()?;
@@ -707,6 +750,85 @@ mod tests {
             }
             assert_eq!(&back[..9], &k[..9]);
         }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("dd-casc-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn a_fresh_install_interrupted_while_publishing_its_indexes_resumes() {
+        let dir = scratch("publish");
+        let (k1, k2) = ([1u8; 16], [2u8; 16]);
+        {
+            let mut w = Writer::open(&dir).unwrap();
+            w.append(&k1, b"BLTE-one", false).unwrap();
+            w.append(&k2, b"BLTE-two", false).unwrap();
+        }
+        let first = index_name(0, 1);
+        fs::write(dir.join(&first), b"left by an interrupted publish").unwrap();
+        assert!(scan(&dir).is_err());
+        let mut w = Writer::open(&dir).unwrap();
+        assert!(w.contains(&k1) && w.contains(&k2));
+        assert!(!dir.join(&first).exists());
+        w.finish().unwrap();
+        assert_eq!(scan(&dir).unwrap().unwrap().versions, [1; 16]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn incomplete_indexes_without_a_journal_are_still_refused() {
+        let dir = scratch("nojournal");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(index_name(0, 1)), b"x").unwrap();
+        assert!(Writer::open(&dir).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_half_written_journal_record_is_cut_off_on_reopen() {
+        let dir = scratch("torn");
+        let (k1, k2) = ([1u8; 16], [2u8; 16]);
+        {
+            let mut w = Writer::open(&dir).unwrap();
+            w.append(&k1, b"BLTE-one", false).unwrap();
+        }
+        let journal = dir.join(JOURNAL);
+        let mut f = OpenOptions::new().append(true).open(&journal).unwrap();
+        f.write_all(&[7u8; 11]).unwrap();
+        drop(f);
+        let mut w = Writer::open(&dir).unwrap();
+        assert_eq!(fs::metadata(&journal).unwrap().len(), (16 + RECORD) as u64);
+        w.append(&k2, b"BLTE-two", false).unwrap();
+        w.finish().unwrap();
+        let all: Vec<Entry> = (0..16).flat_map(|b| load_bucket(&dir, b, 1).unwrap()).collect();
+        for k in [k1, k2] {
+            assert_eq!(all.iter().filter(|e| e.key == key9(&k)).count(), 1);
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_entry_past_the_end_of_its_archive_is_downloaded_again() {
+        let dir = scratch("short");
+        let (k1, k2) = ([1u8; 16], [2u8; 16]);
+        let mut w = Writer::open(&dir).unwrap();
+        w.append(&k1, b"BLTE-one", false).unwrap();
+        w.append(&k2, b"BLTE-two", false).unwrap();
+        w.finish().unwrap();
+        let archive = archive_path(&dir, 0);
+        let len = fs::metadata(&archive).unwrap().len();
+        OpenOptions::new().write(true).open(&archive).unwrap().set_len(len - 4).unwrap();
+        let mut w = Writer::open(&dir).unwrap();
+        assert!(w.contains(&k1));
+        assert!(!w.contains(&k2));
+        assert!(w.append(&k2, b"BLTE-two", false).unwrap());
+        w.finish().unwrap();
+        let all: Vec<Entry> = (0..16).flat_map(|b| load_bucket(&dir, b, 2).unwrap()).collect();
+        assert_eq!(all.iter().filter(|e| e.key == key9(&k2)).count(), 1);
         let _ = fs::remove_dir_all(&dir);
     }
 }

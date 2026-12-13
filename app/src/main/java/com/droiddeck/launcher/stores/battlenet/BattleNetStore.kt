@@ -166,7 +166,7 @@ object BattleNetBackend : StoreBackend {
     fun needsTicket(context: Context, game: InstalledStoreGame): Boolean {
         if (game.sidecar.extra[BattleNetDownload.PRODUCT].isNullOrEmpty()) return false
         val code = BattleNet.title(game.sidecar.id)?.code ?: return false
-        val account = BattleNetAuth.account(context) ?: return false
+        val account = BattleNetAuth.account(context) ?: return true
         return code !in account.tickets
     }
 
@@ -200,21 +200,41 @@ object BattleNetBackend : StoreBackend {
         val app = context.applicationContext
         Thread({
             val owned = runCatching { BattleNetLibrary.owned(app, force) }.getOrNull()
-            val have = (installed(app).map { it.title } + nativeInstalls(app).mapNotNull { BattleNet.title(it.sidecar.id) } +
-                owned.orEmpty()).distinctBy { it.code }
-            val items = runCatching { have.map { item(app, it, owned = true) } }.getOrDefault(emptyList())
+            val items = runCatching { libraryItems(app, owned.orEmpty()) }.getOrDefault(emptyList())
             StoresState.post { StoresState.library[store] = items }
         }, "battlenet-library").start()
     }
 
+    /** What the library lists: the games the account owns and every game installed here, by either installer. */
+    private fun libraryItems(context: Context, owned: List<BattleNet.Title>): List<CatalogItem> {
+        val have = (installed(context).map { it.title } + nativeInstalls(context).mapNotNull { BattleNet.title(it.sidecar.id) } + owned)
+            .distinctBy { it.code }
+        return have.map { item(context, it, owned = true) }
+    }
+
     private fun nativeInstalls(context: Context): List<InstalledStoreGame> =
-        StoreInstallRoot.gameFolders(context).mapNotNull { folder ->
+        (StoreInstallRoot.gameFolders(context).mapNotNull { folder ->
             StoreGameSidecar.read(folder)?.takeIf { it.store == store && it.isInstalled }?.let { InstalledStoreGame(it, folder) }
+        } + adoptedInstalls(context)).distinctBy { it.folder.absolutePath }
+
+    /** The sidecar the store engine keeps for a game the Agent lists, and its folder: the game's own or the root above. */
+    private fun adoption(game: BattleNet.Game): Pair<StoreGameSidecar, java.io.File>? =
+        generateSequence(game.folder) { it.parentFile }.take(2).firstNotNullOfOrNull { folder ->
+            StoreGameSidecar.read(folder)?.takeIf { it.store == store && BattleNet.title(it.id)?.code == game.title.code }?.let { it to folder }
         }
 
-    /** Whether a folder Battle.net's Agent lists is one the store engine installed or adopted (its own sidecar says so). */
-    internal fun adopted(folder: java.io.File): Boolean =
-        generateSequence(folder) { it.parentFile }.take(2).any { StoreGameSidecar.read(it)?.store == store }
+    /** Whether the store engine installed or adopted this game the Agent lists (its sidecar names this game, not just the store). */
+    internal fun adopted(game: BattleNet.Game): Boolean = adoption(game) != null
+
+    internal fun adoptedFolder(game: BattleNet.Game): java.io.File? = adoption(game)?.second
+
+    /** Adopted games live where the Agent put them, outside the store folders the folder scans walk. */
+    internal fun adoptedInstalls(context: Context): List<InstalledStoreGame> {
+        if (!BattleNet.installed(context)) return emptyList()
+        return BattleNet.games(context).mapNotNull(::adoption)
+            .filter { (sidecar, _) -> sidecar.isInstalled || sidecar.state == StoreGameSidecar.STATE_UPDATING }
+            .map { (sidecar, folder) -> InstalledStoreGame(sidecar, folder) }
+    }
 
     override fun loadShelves(context: Context, force: Boolean) {
         val app = context.applicationContext
@@ -223,7 +243,8 @@ object BattleNetBackend : StoreBackend {
             StoresState.post { StoresState.shelves[store] = known }
             if (runCatching { BattleNet.fetchCovers(app) }.getOrDefault(false)) {
                 val covered = shelves(app)
-                val items = runCatching { installed(app).map { item(app, it.title, owned = true) } }.getOrDefault(emptyList())
+                val owned = runCatching { BattleNetLibrary.owned(app, false) }.getOrNull().orEmpty()
+                val items = runCatching { libraryItems(app, owned) }.getOrDefault(emptyList())
                 StoresState.post {
                     StoresState.shelves[store] = covered
                     StoresState.library[store] = items
@@ -239,7 +260,8 @@ object BattleNetBackend : StoreBackend {
     override fun install(context: Context, item: CatalogItem, root: File) {
         if (!BattleNetInstall.headless(item)) return BattleNetClient.installGame(context, item.id, root)
         val app = context.applicationContext
-        if (BattleNetNative.ready()) {
+        val shared = BattleNetInstall.updateFolder(item)?.let { BattleNetInstall.sharedRoot(BattleNetInstall.gameRoot(it)) } == true
+        if (BattleNetNative.ready() && !shared) {
             val folder = BattleNetInstall.updateFolder(item)?.let(BattleNetInstall::gameRoot)
                 ?: StoreInstallRoot.folderFor(app, store, BattleNet.title(item.id)?.uid ?: item.id, item.title, root)
             val entry = DownloadEntry(
@@ -259,7 +281,7 @@ object BattleNetBackend : StoreBackend {
     }
 
     fun installed(context: Context): List<BattleNet.Game> =
-        if (BattleNet.installed(context)) BattleNet.games(context).filterNot { adopted(it.folder) } else emptyList()
+        if (BattleNet.installed(context)) BattleNet.games(context).filterNot(::adopted) else emptyList()
 
     fun installedGames(context: Context): List<InstalledStoreGame> = installed(context).map { game ->
         val art = BattleNet.art(context, game.title)

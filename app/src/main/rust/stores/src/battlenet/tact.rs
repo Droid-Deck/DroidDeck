@@ -181,9 +181,14 @@ pub fn blte_decode_bytes(blob: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// Reads exactly `n` bytes, growing the buffer as they arrive: a length a truncated or hostile
+/// stream declares is never reserved up front.
 fn read_exact<R: Read>(input: &mut R, n: usize) -> Result<Vec<u8>, String> {
-    let mut buf = vec![0u8; n];
-    input.read_exact(&mut buf).map_err(|e| format!("BLTE read: {e}"))?;
+    let mut buf = Vec::with_capacity(n.min(1 << 20));
+    input.take(n as u64).read_to_end(&mut buf).map_err(|e| format!("BLTE read: {e}"))?;
+    if buf.len() != n {
+        return Err("BLTE read: unexpected end of data".into());
+    }
     Ok(buf)
 }
 
@@ -208,6 +213,9 @@ fn decode_into<R: Read>(input: &mut R, emit: &mut dyn FnMut(&[u8]) -> Result<(),
         return Err(format!("BLTE table flags {flags}"));
     }
     let count = r.be(3)? as usize;
+    if count.checked_mul(24).map_or(true, |n| n > table.len()) {
+        return Err("BLTE chunk table".into());
+    }
     let mut chunks = Vec::with_capacity(count);
     for _ in 0..count {
         let compressed = r.be(4)? as usize;
@@ -370,7 +378,7 @@ pub fn select(tag_string: &str, tags: &[Tag], entries: usize) -> Vec<u8> {
                 selected[i] &= any[i];
             }
         }
-        if !names.is_empty() && !names.iter().all(|n| n.is_empty()) {
+        if tags.iter().any(|t| names.contains(t.name.as_str())) {
             for tag in tags.iter().filter(|t| t.kind & 0x4000 != 0 && !names.contains(t.name.as_str())) {
                 for (i, b) in tag.mask.iter().take(size).enumerate() {
                     selected[i] &= !b;
@@ -416,7 +424,7 @@ impl InstallManifest {
             return Err(format!("install manifest key size {hash}"));
         }
         let tags = read_tags(&mut r, tag_count, count)?;
-        let mut entries = Vec::with_capacity(count);
+        let mut entries = Vec::with_capacity(count.min(data.len() / 21));
         for _ in 0..count {
             let path = r.cstring()?.replace('\\', "/");
             let mut content = [0u8; 16];
@@ -578,6 +586,25 @@ mod tests {
         assert_eq!(mask, vec![0b1000_0000]);
         let mask = select("Windows enUS HighRes", &tags, 4);
         assert_eq!(mask, vec![0b1100_0000]);
+        let only_unknown = select("unknown?", &tags, 4);
+        assert_eq!(only_unknown, select("", &tags, 4));
+        assert_eq!(only_unknown, vec![0b1111_0000]);
+    }
+
+    #[test]
+    fn a_declared_length_the_input_does_not_hold_is_an_error() {
+        let mut blob = b"BLTE".to_vec();
+        blob.extend_from_slice(&(0x7FFF_FFF0u32).to_be_bytes());
+        assert!(blte_decode_bytes(&blob).is_err());
+        let mut chunks = b"BLTE".to_vec();
+        chunks.extend_from_slice(&36u32.to_be_bytes());
+        chunks.extend_from_slice(&[0x0F, 0xFF, 0xFF, 0xFF]);
+        chunks.extend_from_slice(&[0u8; 24]);
+        assert!(blte_decode_bytes(&chunks).is_err());
+        assert!(read_exact(&mut &b"abc"[..], 1 << 40).is_err());
+        let mut manifest = b"IN\x01\x10\x00\x00\xFF\xFF\xFF\xFF".to_vec();
+        manifest.push(0);
+        assert!(InstallManifest::parse(&manifest).is_err());
     }
 
     #[test]

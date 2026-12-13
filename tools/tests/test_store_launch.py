@@ -1357,6 +1357,23 @@ class BattleNet(unittest.TestCase):
         self.assertIn('"WEB_TOKEN"=hex:' + ','.join(['01'] * 120), reg)
         self.assertIn(r'[Software\\Blizzard Entertainment\\Battle.net\\Launch Options\\BNA]', reg)
 
+    def test_every_key_is_written_in_one_append_and_an_unchanged_launch_adds_nothing(self):
+        answer = {'ok': True, 'code': 'S1', 'values': self.VALUES, 'keys': [{'code': 'BNA', 'values': [['REGION', 'sz', 'EU']]}]}
+        reg = self.compat_data / 'pfx/user.reg'
+        opened = []
+        real = open
+
+        def spy(path, mode='r', *args, **kwargs):
+            if str(path) == str(reg) and 'a' in mode:
+                opened.append(path)
+            return real(path, mode, *args, **kwargs)
+        with patch('builtins.open', spy):
+            self.prepare(answer)
+        self.assertEqual(1, len(opened))
+        first = reg.read_text()
+        self.prepare(answer)
+        self.assertEqual(first, reg.read_text())
+
     def test_a_refused_sign_in_leaves_the_prefix_alone(self):
         state, _ = self.prepare({'ok': False, 'reason': 'signed-out'})
         self.assertEqual('sign-in signed-out', state)

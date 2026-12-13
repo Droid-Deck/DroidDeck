@@ -10,13 +10,13 @@ the store falls back to it entirely.
 | Piece | Where | What it does |
 |---|---|---|
 | Sign-in | `BattleNetAuth.kt`, `BattleNetLogin.kt` | Two sessions in the store login WebView. First the account pages (`account.battle.net/oauth2/authorization/account-settings`), which the library reads; once they show the account (a Google sign-in lands on the bare `account.battle.net/` and moves on inside the page), the ticket login (`https://<region>.battle.net/login/en/?externalChallenge=login&app=WoW`). That ends on `http://localhost:0/?ST=<REGION>-<32 hex>-<account id>`, the ticket a Blizzard game takes from the Battle.net app. |
-| Tickets | `BattleNetTicketLogin.kt`, game page "Sign in to <title>" | A game accepts only a ticket issued for its own code, and Blizzard issues one only when a login for that code is submitted: with a live session the ticket page redirects to the account overview instead, so tickets cannot be fetched silently. Each game is signed in once from its page; tickets are kept per code, and a game without its own starts with the newest. Some codes get the login with Google (WoW, WTCG on `identity.battle.net`), others the password-only page (S1). |
+| Tickets | `BattleNetTicketLogin.kt`, game page "Sign in to <title>" | A game accepts only a ticket issued for its own code, and Blizzard issues one only when a login for that code is submitted: with a live session the ticket page redirects to the account overview instead, so tickets cannot be fetched silently. When Blizzard answers a game's login with the account overview anyway, the game's own cookies are cleared and the login opened once more; if the overview comes back again the sign-in reports that it could not be verified. A native install offers its sign-in from its page even when no account is signed in. Each game is signed in once from its page; tickets are kept per code, and a game without its own starts with the newest. Some codes get the login with Google (WoW, WTCG on `identity.battle.net`), others the password-only page (S1). |
 | Catalog | `runtime/BattleNet.kt` `TITLES` | The installable titles: install uid, launch code, product code, flavor folder. |
 | Library | `BattleNetLibrary.kt` | The account's game list from the account pages, with the web cookies, matched to the titles by name. Installed games are always listed. |
 | Downloads | Rust `src/battlenet/` in `libdroiddeckstores.so`, `BattleNetDownload.kt` | TACT from Blizzard's CDN into the folder layout the Battle.net Agent writes (below). |
 | Updates | `BattleNetInstall.check` | Compares `.build.info`'s build key with the version service. Update reruns the install: storage files already present are skipped, loose files are compared by MD5. |
 | Launch, app | `BattleNetLaunch.kt`, `WineDpapi.kt` | Answers `battlenet-launch` with the launch options as `[name, "sz" \| "hex", value]`, the protected ones protected the way Wine's DPAPI protects them for the prefix's Windows user. |
-| Launch, guest | `droiddeck-store-launch` (`prepare_battlenet`) | Writes them under `HKCU\Software\Blizzard Entertainment\Battle.net\Launch Options\<code>` in the game's own prefix, before the game starts, after checking every name, type and value. |
+| Launch, guest | `droiddeck-store-launch` (`prepare_battlenet`) | Writes them under `HKCU\Software\Blizzard Entertainment\Battle.net\Launch Options\<code>` in the game's own prefix, before the game starts, after checking every name, type and value, in one append under a lock per prefix so a second launch of the same prefix waits. |
 
 ## Install layout
 
@@ -64,6 +64,11 @@ parser:
 
 A folder the Agent already installed into (same name under the Battle.net store folder) is adopted:
 the engine appends to its storage, and from then on the sidecar's launch is used.
+Adoption is per game: the sidecar's id must name the game the Agent lists, so a retail record does not hide
+Classic. An adopted folder may lie outside the store folders (the Agent's own location), so the
+sidecars of the games the Agent lists are read directly. A root that holds more than one product (WoW's
+`.build.info` lists several) is never installed into or updated by the engine; removing it forgets the game's
+record and leaves the files to the Agent's product-aware uninstall.
 
 ## Launch
 
