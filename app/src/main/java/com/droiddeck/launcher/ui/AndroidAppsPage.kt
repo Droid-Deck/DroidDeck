@@ -138,6 +138,7 @@ import com.droiddeck.launcher.HomeWidgets
 import com.droiddeck.launcher.R
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import org.json.JSONArray
 
 private sealed interface AppEntry : AppEntryKey {
     val key: String
@@ -236,14 +237,21 @@ internal object AppsView {
         val p = prefs(context)
         filter = p.getString("filter", ALL)?.takeIf { it in FILTERS } ?: ALL
         sort = p.getString("sort", NAME_ASC)?.takeIf { it in SORTS } ?: NAME_ASC
-        order = p.getString("customOrder", null)?.split('\n')?.filter { it.isNotEmpty() } ?: emptyList()
+        order = decodeCustomOrder(p.getString("customOrder", null))
+    }
+
+    internal fun resetForTest() {
+        loaded = false
+        filter = ALL
+        sort = NAME_ASC
+        order = emptyList()
     }
 
     /** Stores [shown] as the arranged order; arranged entries that are not on screen now keep their place after it. */
     fun setOrder(context: Context, shown: List<String>) {
         val seen = shown.toSet()
         order = shown + order.filter { it !in seen }
-        prefs(context).edit().putString("customOrder", order.joinToString("\n")).apply()
+        prefs(context).edit().putString("customOrder", encodeCustomOrder(order)).apply()
     }
 
     fun setFilter(context: Context, value: String) {
@@ -273,6 +281,20 @@ internal object AppsView {
         UPDATED -> compareByDescending<AppEntryKey> { it.updatedAt }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.label }
         else -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.label }
     }
+}
+
+internal fun encodeCustomOrder(order: List<String>): String = JSONArray(order).toString()
+
+internal fun decodeCustomOrder(raw: String?): List<String> {
+    if (raw.isNullOrEmpty()) return emptyList()
+    if (raw == "[]" || raw.startsWith("[\"")) {
+        val parsed = runCatching {
+            val array = JSONArray(raw)
+            (0 until array.length()).map { array.getString(it) }
+        }.getOrNull()
+        if (parsed != null) return parsed
+    }
+    return raw.split('\n').filter { it.isNotEmpty() }
 }
 
 internal object AppsGrid {
@@ -851,22 +873,31 @@ private fun HeaderChoiceButton(
  * Scrolls the least that shows item [index] whole inside the padding, a row at a time while it is still outside the laid out items.
  * It keeps going however many rows a burst of presses moved the target, and stops once the grid cannot scroll any further.
  */
+internal fun revealItemDelta(offsetY: Int, height: Int, usableHeight: Int): Pair<Int, Boolean> {
+    if (usableHeight <= 0) return 0 to true
+    val bottom = offsetY + height - usableHeight
+    val by = if (offsetY < 0) offsetY else maxOf(bottom, 0)
+    // An item taller than the usable viewport cannot fit both edges at once; align one edge once and stop.
+    if (height > usableHeight) return by to true
+    return by to (by == 0)
+}
+
 private suspend fun LazyGridState.reveal(index: Int) {
     while (true) {
         val info = layoutInfo
+        val usable = info.viewportEndOffset - info.afterContentPadding
+        if (usable <= 0) return
         val shown = info.visibleItemsInfo
         val item = shown.firstOrNull { it.index == index }
-        val by = when {
-            item != null -> {
-                val bottom = item.offset.y + item.size.height - (info.viewportEndOffset - info.afterContentPadding)
-                if (item.offset.y < 0) item.offset.y else maxOf(bottom, 0)
-            }
-            index > (shown.lastOrNull() ?: return).index -> shown.last().size.height
-            index < shown.first().index -> -shown.first().size.height
+        val (by, finish) = when {
+            item != null -> revealItemDelta(item.offset.y, item.size.height, usable)
+            index > (shown.lastOrNull() ?: return).index -> shown.last().size.height to false
+            index < shown.first().index -> -shown.first().size.height to false
             else -> return
         }
         if (by == 0) return
-        if (scrollBy(by.toFloat()) == 0f) return
+        val scrolled = scrollBy(by.toFloat())
+        if (finish || scrolled == 0f) return
     }
 }
 
