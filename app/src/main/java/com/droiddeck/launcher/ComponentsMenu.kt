@@ -89,17 +89,23 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
 
     fun chooseProton(id: String) {
         val proton = compSnapshot?.protons?.firstOrNull { it.proton.id == id }?.proton ?: return
+        val previous = compDefault
         compProton = id
         compDefault = id
         Thread({
-            val message = runCatching {
-                when (ProtonDefault.request(activity, proton)) {
+            val outcome = runCatching { ProtonDefault.request(activity, proton) }
+            val message = outcome.map {
+                when (it) {
                     ProtonDefault.Outcome.LIVE -> activity.getString(R.string.comp_default_live, proton.name)
                     ProtonDefault.Outcome.NEXT_START -> activity.getString(R.string.comp_default_next, proton.name)
                     ProtonDefault.Outcome.NOT_RUNNABLE -> activity.getString(R.string.comp_default_not_runnable, proton.name)
                 }
             }.getOrElse { e -> activity.getString(R.string.comp_default_failed, e.message ?: e.javaClass.simpleName) }
-            ui.post { android.widget.Toast.makeText(activity, message, android.widget.Toast.LENGTH_LONG).show() }
+            val accepted = outcome.getOrNull().let { it != null && it != ProtonDefault.Outcome.NOT_RUNNABLE }
+            ui.post {
+                if (!accepted && compDefault == id) compDefault = previous
+                android.widget.Toast.makeText(activity, message, android.widget.Toast.LENGTH_LONG).show()
+            }
         }, "components-default").start()
     }
 

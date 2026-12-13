@@ -4314,5 +4314,5 @@
     <string name="comp_games_hint">Kaikki, mitä ei aseteta tässä, noudattaa oletuksia.</string>
     <string name="comp_games_none">Yhdelläkään pelillä ei ole vielä omia asetuksia.</string>
     <string name="comp_games_add">Lisää peli</string>
-    <string name="comp_auto_other_protons">Autolla on versiot kohteelle %1$s</string>
+    <string name="comp_auto_other_protons">Automaattitilassa on versioita seuraaville: %1$s</string>
 </resources>

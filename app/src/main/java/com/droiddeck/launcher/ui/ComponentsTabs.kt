@@ -35,6 +35,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -152,11 +153,19 @@ internal fun TabCard(
             .then(
                 if (onClick != null) Modifier.hoverable(src)
                     .clickable(interactionSource = src, indication = null, role = Role.Button, onClick = onClick)
-                    .controllerConfirm(onClick = onClick)
+                    .confirmAfterChildren(onClick)
                 else Modifier,
             ),
         content = content,
     )
+}
+
+// A card holds its own buttons and rows, which take A first; controllerConfirm is a preview handler and would take it from them.
+private fun Modifier.confirmAfterChildren(onClick: () -> Unit): Modifier = onKeyEvent { event ->
+    val key = event.nativeKeyEvent
+    if (key.keyCode != android.view.KeyEvent.KEYCODE_BUTTON_A) return@onKeyEvent false
+    if (key.action == android.view.KeyEvent.ACTION_DOWN && key.repeatCount == 0) onClick()
+    true
 }
 
 @Composable

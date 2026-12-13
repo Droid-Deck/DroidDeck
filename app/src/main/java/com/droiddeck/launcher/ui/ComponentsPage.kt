@@ -97,6 +97,7 @@ import com.droiddeck.launcher.frontend.Library
 import com.droiddeck.launcher.session.GameEnvironmentStore
 import com.droiddeck.launcher.session.GameProfileManager
 import com.droiddeck.launcher.session.ProtonDefault
+import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.WinComponents
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -167,7 +168,7 @@ fun ComponentsPage(
     compAutoChecking: Boolean = false,
     onCompMode: (String, String) -> Unit = { _, _ -> },
     defaultProtonId: String? = null,
-    onViewProton: (String) -> Unit = onProton,
+    onViewProton: (String) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
@@ -384,7 +385,7 @@ fun ComponentsPage(
     val views = snapshot?.protons ?: emptyList()
     val view = views.firstOrNull { it.proton.id == protonId } ?: views.firstOrNull()
 
-    val defaultView = views.firstOrNull { it.proton.id == defaultProtonId } ?: view
+    val defaultView = views.firstOrNull { it.proton.id == defaultProtonId }
     val rowsAt = remember { HashMap<String, Rect>() }
     var pageAt by remember { mutableStateOf(Offset.Zero) }
     val nightlyPicked = remember { mutableStateMapOf<String, Boolean>() }
@@ -786,6 +787,10 @@ fun ComponentsPage(
                     }
                     val picks = WinComponents.picks(ctx, key)
                     if (picks.isNotEmpty()) chips += ctx.getString(R.string.wincomp_title) + " · " + picks.size
+                    if (GameEnvironment.validScope(key)) {
+                        val texture = SessionPrefs.gameTextureFiltering(ctx, key)
+                        if (texture.anisotropy != null || texture.lodBias != null) chips += ctx.getString(R.string.drawer_texture)
+                    }
                     chips
                 }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { g to it }
             }.sortedBy { it.first.name.lowercase() }
@@ -823,7 +828,7 @@ fun ComponentsPage(
                         cardHeading(stringResource(R.string.comp_overview_windows)) {
                             Text(stringResource(R.string.comp_overview_installed, views.size), fontSize = 12.sp, color = colors.onSurfaceVariant)
                         }
-                        TwoLine(defaultView?.proton?.name ?: stringResource(if (snapshot == null) R.string.comp_reading else R.string.comp_no_proton),
+                        TwoLine(defaultView?.proton?.name ?: stringResource(if (snapshot == null) R.string.comp_reading else if (views.isEmpty()) R.string.comp_no_proton else R.string.comp_proton),
                             stringResource(R.string.comp_default_hint), titleSize = 17)
                     }
                     defaultView?.let { componentLines(it, true) }
@@ -960,10 +965,12 @@ fun ComponentsPage(
                             if (v.proton.id == defaultId) TagPill(stringResource(R.string.comp_default_pill), pal.good)
                             else SmallButton(stringResource(R.string.comp_make_default), enabled = protons.busyId == null) { onProton(v.proton.id) }
                         }
-                        Text(
-                            if (v.proton.id == defaultId) stringResource(R.string.comp_default_hint) else stringResource(R.string.comp_not_default_hint, defaultView?.proton?.name ?: ""),
-                            fontSize = 13.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp, bottom = 12.dp),
-                        )
+                        val hint = when {
+                            v.proton.id == defaultId -> stringResource(R.string.comp_default_hint)
+                            defaultView != null -> stringResource(R.string.comp_not_default_hint, defaultView.proton.name)
+                            else -> ""
+                        }
+                        Text(hint, fontSize = 13.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp, bottom = 12.dp))
                         TabCard { Spacer(Modifier.height(6.dp)); componentLines(v, false) }
                         Spacer(Modifier.height(8.dp))
                         removeViewed()
