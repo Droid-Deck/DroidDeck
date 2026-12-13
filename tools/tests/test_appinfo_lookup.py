@@ -1,4 +1,5 @@
 import contextlib
+import json
 import os
 from pathlib import Path
 import runpy
@@ -483,16 +484,34 @@ class AppInfoEquivalenceAndPlatformsTest(unittest.TestCase):
         self.assertEqual(platforms, {"42": ({"linux"}, "64", "game")})
         self.assertGreater(len(calls), 0)
         self.assertLessEqual(len(calls), 8)
-        # Missing / non-numeric / leading-zero IDs return empty without decoding
+        # Missing / non-numeric / non-ASCII digit / leading-zero / >uint32 IDs return empty without decoding
         COMPAT["APPINFO_CACHE"].clear()
         with decoded_sections() as calls:
-            self.assertEqual(COMPAT["appinfo_platforms"](str(self.path), {"042", "abc", "999"}), {})
+            self.assertEqual(
+                COMPAT["appinfo_platforms"](str(self.path), {"042", "abc", "\u00b2", "4294967296", "999"}), {})
         self.assertEqual(calls, [])
+        # Single-use iterator for wanted must not be consumed twice
+        COMPAT["APPINFO_CACHE"].clear()
+        self.assertEqual(COMPAT["appinfo_platforms"](str(self.path), iter(["42"])),
+                         {"42": ({"linux"}, "64", "game")})
         # wanted=None returns all apps
         COMPAT["APPINFO_CACHE"].clear()
         all_platforms = COMPAT["appinfo_platforms"](str(self.path))
         self.assertEqual(len(all_platforms), 100)
         self.assertEqual(all_platforms["42"], ({"linux"}, "64", "game"))
+
+    def test_corrupt_v29_key_index_inside_skipped_depots_subtree_skips_entry(self):
+        blob = bytearray(build_rich_appinfo(self.rich_records(), 0x07564429))
+        marker = struct.pack("<Q", 1 << 35)
+        idx = blob.index(marker)
+        # 4-byte v29 string table key index immediately precedes the uint64 value
+        blob[idx - 4:idx] = struct.pack("<I", 0xFFFFFFFF)
+        self.path.write_bytes(bytes(blob))
+        expected = reference_full_parse(bytes(blob))
+        self.assertNotIn("10", expected)
+        self.assertIn("20", expected)
+        COMPAT["APPINFO_CACHE"].clear()
+        self.assertEqual(COMPAT["appinfo_entries"](str(self.path)), expected)
 
 
 class AppInfoDiskCacheTest(unittest.TestCase):
@@ -543,11 +562,26 @@ class AppInfoDiskCacheTest(unittest.TestCase):
         self.assertEqual(set(full), {"1", "2"})
         self.assertTrue(self.cache_file().is_file())
 
-    def test_disk_cache_invalidates_on_size_mtime_inode_and_same_size_content_change(self):
+    def test_partial_then_full_in_same_process_promotes_disk_cache(self):
+        self.write({1: entry("One"), 2: entry("Two")})
+        selected = COMPAT["appinfo_entries"](str(self.path), wanted={"1"})
+        self.assertEqual(set(selected), {"1"})
+        self.assertFalse(self.cache_file().exists())
+        # Promote partial snapshot to full scan in the same process
+        full = COMPAT["appinfo_entries"](str(self.path))
+        self.assertEqual(set(full), {"1", "2"})
+        self.assertTrue(self.cache_file().is_file())
+        # Fresh process hits the promoted disk cache without decoding
+        COMPAT["APPINFO_CACHE"].clear()
+        with decoded_sections() as calls:
+            self.assertEqual(COMPAT["appinfo_entries"](str(self.path)), full)
+        self.assertEqual(calls, [])
+
+    def test_disk_cache_invalidates_on_size_mtime_ctime_inode_and_same_size_content_change(self):
         self.write({1: entry("Alpha")})
         COMPAT["appinfo_entries"](str(self.path))
         self.assertTrue(self.cache_file().is_file())
-        # 1. Same-size, same-mtime in-place content mutation (caught by fingerprint)
+        # 1. Same-size, same-mtime in-place content mutation (caught by fingerprint & ctime_ns)
         st = self.path.stat()
         self.write({1: entry("Bravo")})
         os.utime(self.path, ns=(st.st_mtime_ns, st.st_mtime_ns))
@@ -557,21 +591,61 @@ class AppInfoDiskCacheTest(unittest.TestCase):
         self.write({1: entry("Charlie"), 2: entry("Delta")})
         COMPAT["APPINFO_CACHE"].clear()
         self.assertEqual(set(COMPAT["appinfo_entries"](str(self.path))), {"1", "2"})
-        # 3. Atomic replacement (new inode)
+        # 3. Atomic replacement with identical bytes & restored mtime_ns (new inode, same size & fingerprint)
+        raw_bytes = self.path.read_bytes()
+        st = self.path.stat()
         tmp_vdf = self.root / "appinfo.vdf.new"
-        tmp_vdf.write_bytes(APPINFO({1: entry("Echo")}))
+        tmp_vdf.write_bytes(raw_bytes)
+        os.utime(tmp_vdf, ns=(st.st_mtime_ns, st.st_mtime_ns))
         tmp_vdf.replace(self.path)
+        self.assertNotEqual(self.path.stat().st_ino, st.st_ino)
         COMPAT["APPINFO_CACHE"].clear()
-        self.assertEqual(COMPAT["appinfo_entries"](str(self.path))["1"]["launch"][0], "echo.exe")
+        with decoded_sections() as calls:
+            self.assertEqual(set(COMPAT["appinfo_entries"](str(self.path))), {"1", "2"})
+        self.assertTrue(calls)
+        # 4. Changing only ino or only ctime_ns in cached JSON metadata forces a cache miss
+        for field in ("ino", "ctime_ns"):
+            with self.subTest(field=field):
+                payload = json.loads(self.cache_file().read_text())
+                payload[field] = payload[field] + 1
+                self.cache_file().write_text(json.dumps(payload))
+                COMPAT["APPINFO_CACHE"].clear()
+                with decoded_sections() as calls:
+                    self.assertEqual(set(COMPAT["appinfo_entries"](str(self.path))), {"1", "2"})
+                self.assertTrue(calls)
 
-    def test_corrupt_or_wrong_version_disk_cache_recovers_cleanly(self):
+    def test_corrupt_or_invalid_schema_disk_cache_recovers_cleanly(self):
         self.write({1: entry("One"), 2: entry("Two")})
         expected = COMPAT["appinfo_entries"](str(self.path))
-        for bad in (b"{not-json", b'{"v": 999, "entries": {}}', b'{"v": 1, "entries": "bad"}', b""):
-            with self.subTest(bad=bad):
+        valid_payload = json.loads(self.cache_file().read_text())
+
+        bad_key = json.loads(json.dumps(valid_payload))
+        bad_key["entries"]["01"] = bad_key["entries"].pop("1")
+        bad_nonnumeric = json.loads(json.dumps(valid_payload))
+        bad_nonnumeric["entries"]["abc"] = bad_nonnumeric["entries"].pop("1")
+        bad_launch_opt_null = json.loads(json.dumps(valid_payload))
+        bad_launch_opt_null["entries"]["1"][7] = [None]
+        bad_launch_opt_shape = json.loads(json.dumps(valid_payload))
+        bad_launch_opt_shape["entries"]["1"][7] = [{"key": "0", "executable": 123}]
+
+        deep_json = ("[" * 2000 + "]" * 2000).encode("utf-8")
+        for bad in (
+            b"{not-json",
+            b'{"v": 999, "entries": {}}',
+            b'{"v": 1, "entries": "bad"}',
+            b"",
+            deep_json,
+            json.dumps(bad_key).encode("utf-8"),
+            json.dumps(bad_nonnumeric).encode("utf-8"),
+            json.dumps(bad_launch_opt_null).encode("utf-8"),
+            json.dumps(bad_launch_opt_shape).encode("utf-8"),
+        ):
+            with self.subTest(bad=bad[:40]):
                 self.cache_file().write_bytes(bad)
                 COMPAT["APPINFO_CACHE"].clear()
-                actual = COMPAT["appinfo_entries"](str(self.path))
+                with decoded_sections() as calls:
+                    actual = COMPAT["appinfo_entries"](str(self.path))
+                self.assertTrue(calls)
                 self.assertEqual(actual, expected)
 
     def test_readonly_cache_dir_falls_back_silently(self):

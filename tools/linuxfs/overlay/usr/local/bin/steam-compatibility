@@ -956,6 +956,14 @@ def appinfo_data_fingerprint(data):
     return h.hexdigest()[:16]
 
 
+_LAUNCH_OPTION_KEYS = frozenset(("key", "executable", "arguments", "workingdir", "type", "oslist", "betakey"))
+
+
+def _canonical_uint32(value):
+    return (isinstance(value, str) and value.isascii() and value.isdigit()
+            and (value == "0" or not value.startswith("0")) and int(value) <= 0xFFFFFFFF)
+
+
 def read_appinfo_disk_cache(path, stamp_info):
     cache_file = appinfo_cache_path(path)
     try:
@@ -970,14 +978,15 @@ def read_appinfo_disk_cache(path, stamp_info):
         finally:
             os.close(fd)
         raw = json.loads(b"".join(chunks).decode("utf-8"))
-    except (OSError, ValueError, UnicodeDecodeError):
+    except (OSError, ValueError, TypeError, RecursionError):
         return None
     if (not isinstance(raw, dict)
             or raw.get("v") != APPINFO_DISK_CACHE_VERSION
             or raw.get("mtime_ns") != stamp_info[0]
-            or raw.get("size") != stamp_info[1]
-            or raw.get("ino") != stamp_info[2]
-            or raw.get("fp") != stamp_info[3]):
+            or raw.get("ctime_ns") != stamp_info[1]
+            or raw.get("size") != stamp_info[2]
+            or raw.get("ino") != stamp_info[3]
+            or raw.get("fp") != stamp_info[4]):
         return None
     raw_entries = raw.get("entries")
     if not isinstance(raw_entries, dict):
@@ -985,11 +994,15 @@ def read_appinfo_disk_cache(path, stamp_info):
     entries = {}
     try:
         for app, row in raw_entries.items():
-            if not isinstance(app, str) or not isinstance(row, list) or len(row) not in (8, 9):
+            if not _canonical_uint32(app) or not isinstance(row, list) or len(row) not in (8, 9):
                 return None
             if not (isinstance(row[0], str) and isinstance(row[1], str) and isinstance(row[2], list)
+                    and all(isinstance(x, str) for x in row[2])
                     and isinstance(row[3], str) and isinstance(row[4], str) and isinstance(row[5], str)
-                    and isinstance(row[6], list) and isinstance(row[7], list)):
+                    and isinstance(row[6], list) and all(isinstance(x, str) for x in row[6])
+                    and isinstance(row[7], list)
+                    and all(isinstance(opt, dict) and opt.keys() == _LAUNCH_OPTION_KEYS
+                            and all(isinstance(v, str) for v in opt.values()) for opt in row[7])):
                 return None
             entry = {
                 "name": row[0],
@@ -1002,7 +1015,8 @@ def read_appinfo_disk_cache(path, stamp_info):
                 "launch_options": row[7],
             }
             if len(row) == 9:
-                if not isinstance(row[8], dict):
+                if not (isinstance(row[8], dict)
+                        and all(isinstance(k, str) and isinstance(v, str) for k, v in row[8].items())):
                     return None
                 entry["app_mappings"] = row[8]
             entries[app] = entry
@@ -1027,9 +1041,10 @@ def write_appinfo_disk_cache(path, stamp_info, entries):
         payload = {
             "v": APPINFO_DISK_CACHE_VERSION,
             "mtime_ns": stamp_info[0],
-            "size": stamp_info[1],
-            "ino": stamp_info[2],
-            "fp": stamp_info[3],
+            "ctime_ns": stamp_info[1],
+            "size": stamp_info[2],
+            "ino": stamp_info[3],
+            "fp": stamp_info[4],
             "entries": compact,
         }
         encoded = json.dumps(payload, separators=(",", ":")).encode("utf-8")
@@ -1122,18 +1137,20 @@ def appinfo_entries(path, wanted=None):
     except OSError:
         return {}
     cached = APPINFO_CACHE.get(path)
+    source_id = None
     if cached and cached[0] == stamp:
         covered = cached[2]
         if covered is None or (wanted is not None and wanted <= covered):
             return cached[1] if wanted is None else {app: cached[1][app] for app in wanted if app in cached[1]}
         data = cached[3]
+        source_id = cached[4] if len(cached) > 4 else None
         needed = None if wanted is None else wanted - covered
     else:
         cached = None
         needed = wanted
         fp = appinfo_fingerprint(path, st)
         if fp is not None:
-            disk_entries = read_appinfo_disk_cache(path, (stamp, st.st_size, st.st_ino, fp))
+            disk_entries = read_appinfo_disk_cache(path, (stamp, st.st_ctime_ns, st.st_size, st.st_ino, fp))
             if disk_entries is not None:
                 APPINFO_CACHE[path] = (stamp, disk_entries, None, None)
                 return disk_entries if wanted is None else {app: disk_entries[app] for app in wanted if app in disk_entries}
@@ -1142,6 +1159,8 @@ def appinfo_entries(path, wanted=None):
                 data = f.read()
         except OSError:
             return {}
+        if len(data) == st.st_size:
+            source_id = (stamp, st.st_ctime_ns, st.st_size, st.st_ino)
     data_len = len(data)
     if data_len < 8:
         return {}
@@ -1162,7 +1181,7 @@ def appinfo_entries(path, wanted=None):
 
     matched = None
     if needed is not None:
-        needed_ints = {int(a) for a in needed if a.isdigit() and str(int(a)) == a}
+        needed_ints = {int(a) for a in needed if _canonical_uint32(a)}
         matched = {}
         if needed_ints:
             while offset + 8 <= data_len:
@@ -1199,17 +1218,19 @@ def appinfo_entries(path, wanted=None):
                     if kind == 8:
                         depth -= 1
                         continue
+                    if unpack_u32(data, position)[0] >= string_count:
+                        raise ValueError("string index out of range")
+                    position += 4
                     if kind == 1:
-                        position = find_nul(b"\0", position + 4) + 1
+                        position = find_nul(b"\0", position) + 1
                     elif kind == 0:
-                        position += 4
                         depth += 1
                     elif kind == 2:
-                        position += 8
+                        position += 4
                         if position > data_len:
                             raise struct.error("truncated int32")
                     elif kind == 7:
-                        position += 12
+                        position += 8
                         if position > data_len:
                             raise struct.error("truncated uint64")
                     else:
@@ -1364,17 +1385,23 @@ def appinfo_entries(path, wanted=None):
         found = cached[1]
         covered = cached[2] | wanted
     # None coverage is complete; partial entries keep one immutable file snapshot.
-    APPINFO_CACHE[path] = (stamp, found, covered, data if covered is not None else None)
-    if cached is None and wanted is None and data_len == st.st_size:
-        write_appinfo_disk_cache(path, (stamp, data_len, st.st_ino, appinfo_data_fingerprint(data)), found)
+    if covered is not None:
+        APPINFO_CACHE[path] = (stamp, found, covered, data, source_id)
+    else:
+        APPINFO_CACHE[path] = (stamp, found, None, None)
+    if wanted is None and source_id == (stamp, st.st_ctime_ns, st.st_size, st.st_ino) and data_len == st.st_size:
+        write_appinfo_disk_cache(
+            path, (stamp, st.st_ctime_ns, data_len, st.st_ino, appinfo_data_fingerprint(data)), found)
     return found if wanted is None else {app: found[app] for app in wanted if app in found}
 
 
 def appinfo_platforms(path, wanted=None):
-    entries = appinfo_entries(path, wanted)
-    if wanted is None:
+    wanted_items = None if wanted is None else list(wanted)
+    entries = appinfo_entries(path, wanted_items)
+    if wanted_items is None:
         return {app: (entry["oslist"], entry["osarch"], entry["type"]) for app, entry in entries.items()}
-    return {app: (entries[app]["oslist"], entries[app]["osarch"], entries[app]["type"]) for app in wanted if app in entries}
+    return {app: (entries[app]["oslist"], entries[app]["osarch"], entries[app]["type"])
+            for app in wanted_items if app in entries}
 
 
 def valve_picks(steam_root):
