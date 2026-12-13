@@ -1120,13 +1120,14 @@ def apply_config(env, config, app_id, fixes=None):
     # must act on the inherited value before fixes and the game's own value are merged into it.
     if "WINEDLLOVERRIDES" in entries and entries["WINEDLLOVERRIDES"] in (None, ""):
         result.pop("WINEDLLOVERRIDES", None)
-    compact = None
+    compact = fixed = None
     for name, value in (fixes or {}).items():
         if name == "WINEDLLOVERRIDES" and entries.get(name) and isinstance(value, str):
             merged = merge_overrides(entries[name], value)
             # Splitting a compact comma list expands it; past the value limit the merge would abort
-            # the launch, so that case keeps the plain concatenation it always had. Keep that
-            # concatenation too: normalising can fit here and then fail the game merge below.
+            # the launch, so that case keeps the plain concatenation it always had. Keep the
+            # pieces too: normalising can fit here and then fail the game merge below.
+            fixed = value
             compact = entries[name] + ";" + value
             value = merged if len(merged) <= 8192 else compact
         elif name == "WINEPATH":
@@ -1152,6 +1153,9 @@ def apply_config(env, config, app_id, fixes=None):
             game = dict(game, WINEDLLOVERRIDES=stored + ";" + own)
         elif compact is not None and len(compact + ";" + own) <= 8192:
             game = dict(game, WINEDLLOVERRIDES=compact + ";" + own)
+        elif fixed is not None and len(fixed + ";" + own) <= 8192:
+            # No shared combination fits; drop the shared layer but keep the automatic fix.
+            game = dict(game, WINEDLLOVERRIDES=fixed + ";" + own)
         else:
             print("droiddeck-game-env: game WINEDLLOVERRIDES too long to combine; using both as stored", file=sys.stderr)
     fix_path = (fixes or {}).get("WINEPATH")

@@ -3107,6 +3107,14 @@ class GameEnvironmentTest(unittest.TestCase):
         result = MODULE["apply_config"]({}, config, "42", {"WINEDLLOVERRIDES": "d3dgear64=d"})
         self.assertEqual(result["WINEDLLOVERRIDES"], compact + ";d3dgear64=d;foo=b")
 
+    def test_the_game_merge_keeps_the_fix_when_only_the_fix_and_game_override_fit(self):
+        compact = ",".join("d%04d" % i for i in range(1300)) + "=n"
+        own = ";".join("g%03d=b" % i for i in range(60))
+        config = {"version": 1, "shared": {"WINEDLLOVERRIDES": compact},
+                  "games": {"42": {"WINEDLLOVERRIDES": own}}}
+        result = MODULE["apply_config"]({}, config, "42", {"WINEDLLOVERRIDES": "d3dgear64=d"})
+        self.assertEqual(result["WINEDLLOVERRIDES"], "d3dgear64=d;" + own)
+
     def test_game_texture_filtering_overrides_default_without_leaking(self):
         default = "d3d9.samplerAnisotropy = 16"
         game = "d3d9.samplerAnisotropy = 4"
