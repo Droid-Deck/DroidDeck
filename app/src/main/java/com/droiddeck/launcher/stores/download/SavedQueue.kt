@@ -17,8 +17,8 @@ object SavedQueue {
     private const val TAG = "StoreDownloads"
     private const val FILE = "store-queue.json"
 
-    private class Wanted(val item: CatalogItem, val root: File?, val xboxAttempt: XboxInstallReceipt.Attempt?)
-    private data class Restored(val item: CatalogItem, val root: File?, val paused: Boolean, val xboxStarted: Boolean)
+    private class Wanted(val item: CatalogItem?, val root: File?, val xboxAttempt: XboxInstallReceipt.Attempt?, val job: JSONObject? = null)
+    internal class Restored(val key: String, val item: CatalogItem?, val root: File?, val paused: Boolean, val xboxStarted: Boolean, val job: JSONObject?)
 
     private val wanted = HashMap<String, Wanted>()
     private val writer = Executors.newSingleThreadExecutor { r -> Thread(r, "store-queue-save") }
@@ -35,6 +35,12 @@ object SavedQueue {
         wanted[key(item)] = Wanted(item, root, xboxAttempt)
     }
 
+    @Synchronized
+    internal fun rememberJob(context: Context, key: String, job: JSONObject) {
+        app = context.applicationContext
+        wanted[key] = Wanted(null, null, null, job)
+    }
+
     internal fun save(entries: List<DownloadEntry>): Future<Boolean>? {
         val context = app ?: return null
         val rows = synchronized(this) {
@@ -43,9 +49,14 @@ object SavedQueue {
         val out = JSONArray()
         for ((e, w) in rows) out.put(JSONObject().apply {
             put("paused", e.state == DownloadState.PAUSED)
-            put("root", w.root?.absolutePath ?: "")
-            put("item", itemJson(w.item))
-            if (w.xboxAttempt?.started == true) put("xboxStarted", true)
+            if (w.job != null) {
+                put("key", e.key)
+                put("job", w.job)
+            } else {
+                put("root", w.root?.absolutePath ?: "")
+                put("item", itemJson(w.item!!))
+                if (w.xboxAttempt?.started == true) put("xboxStarted", true)
+            }
         })
         return writer.submit(Callable {
             runCatching {
@@ -64,30 +75,37 @@ object SavedQueue {
         this.app = app
         rows ?: return
         Thread({
-            val back = (0 until rows.length()).mapNotNull { i ->
-                runCatching {
-                    val o = rows.getJSONObject(i)
-                    Restored(itemOf(o.getJSONObject("item")), o.optString("root").takeIf { it.isNotEmpty() }?.let(::File),
-                        o.optBoolean("paused"), o.optBoolean("xboxStarted"))
-                }.getOrNull()
-            }
+            val back = (0 until rows.length()).mapNotNull { i -> runCatching { rowOf(rows.getJSONObject(i)) }.getOrNull() }
             if (back.isEmpty()) return@Thread
             StoresState.post {
-                for ((item, root, paused, xboxStarted) in back) {
-                    if (DownloadQueue.entry(key(item)) != null) continue
-                    if (paused) DownloadQueue.holdPaused(key(item))
+                for (row in back) {
+                    if (DownloadQueue.entry(row.key) != null) continue
+                    if (row.paused) DownloadQueue.holdPaused(row.key)
+                    val job = row.job
+                    if (job != null) {
+                        runCatching { com.droiddeck.launcher.ports.PortsState.resumeStore(app, job) }
+                            .onFailure { DownloadQueue.dropHeld(row.key); Log.w(TAG, "could not restore ${row.key}", it) }
+                        continue
+                    }
+                    val item = row.item ?: continue
                     if (item.store == Store.GOG && item.extra.containsKey(com.droiddeck.launcher.stores.gog.GogMaintenance.OPERATION)) {
                         Thread({
                             runCatching { com.droiddeck.launcher.stores.gog.GogMaintenance.restore(app, item) }
                                 .onFailure { DownloadQueue.recordFailed(app, DownloadEntry(item.store, item.id, item.title), it.message ?: "GOG recovery failed") }
                         }, "gog-restore").start()
-                    } else StoresState.install(app, item, root, xboxStarted = xboxStarted)
+                    } else StoresState.install(app, item, row.root, xboxStarted = row.xboxStarted)
                 }
             }
         }, "store-queue-restore").start()
     }
 
-    private fun itemJson(i: CatalogItem) = JSONObject().apply {
+    internal fun rowOf(o: JSONObject): Restored {
+        o.optJSONObject("job")?.let { return Restored(o.getString("key"), null, null, o.optBoolean("paused"), false, it) }
+        val item = itemOf(o.getJSONObject("item"))
+        return Restored(key(item), item, o.optString("root").takeIf { it.isNotEmpty() }?.let(::File), o.optBoolean("paused"), o.optBoolean("xboxStarted"), null)
+    }
+
+    internal fun itemJson(i: CatalogItem) = JSONObject().apply {
         put("store", i.store.id); put("id", i.id); put("title", i.title)
         put("image", i.imageUrl ?: ""); put("tall", i.tallImageUrl ?: "")
         i.logoUrl?.let { put("logo", it) }
@@ -96,7 +114,7 @@ object SavedQueue {
         put("extra", JSONObject(i.extra))
     }
 
-    private fun itemOf(o: JSONObject): CatalogItem {
+    internal fun itemOf(o: JSONObject): CatalogItem {
         val extra = o.optJSONObject("extra")
         return CatalogItem(
             store = Store.byId(o.getString("store")) ?: error("unknown store"),

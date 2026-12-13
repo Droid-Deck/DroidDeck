@@ -1,10 +1,15 @@
 package com.droiddeck.launcher.ports
 
+import com.droiddeck.launcher.stores.CatalogItem
 import com.droiddeck.launcher.stores.Store
+import com.droiddeck.launcher.stores.download.DownloadEntry
+import com.droiddeck.launcher.stores.download.DownloadState
+import com.droiddeck.launcher.stores.download.SavedQueue
 import com.droiddeck.launcher.ui.PortFilter
 import com.droiddeck.launcher.ui.PortRow
 import com.droiddeck.launcher.ui.plainText
 import com.droiddeck.launcher.ui.visiblePorts
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -16,6 +21,8 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import java.io.File
 import java.io.StringReader
 import java.util.zip.ZipFile
@@ -712,5 +719,63 @@ class PortsTest {
         )
         assertEquals(listOf(all[2].id), visiblePorts(rows, "", PortFilter.YOURS).map { it.port.id })
         assertEquals(listOf(all[1].id), visiblePorts(rows, "", PortFilter.INSTALLED).map { it.port.id })
+    }
+
+    private fun savedRows(entries: List<DownloadEntry>): JSONArray {
+        assertTrue(SavedQueue.save(entries)!!.get())
+        return JSONArray(File(RuntimeEnvironment.getApplication().filesDir, "store-queue.json").readText())
+    }
+
+    @Test fun aRecompsStoreDownloadIsSavedForTheNextStartWithItsTarget() {
+        val app = RuntimeEnvironment.getApplication()
+        val port = ports().first { it.id == "sonic-cd" }
+        val target = tmp.newFolder("gta")
+        val job = PortsState.storeJob(port, port.needs.first(), target, "Sonic CD (Steam)", 4096).put("appId", 200940).put("os", "windows").put("branch", "public")
+        val entry = DownloadEntry(Store.STEAM, PortsState.jobId(port.id, PortsState.JobKind.STORE), "Sonic CD (Steam)", state = DownloadState.PAUSED)
+        SavedQueue.rememberJob(app, entry.key, job)
+        val back = SavedQueue.rowOf(savedRows(listOf(entry)).getJSONObject(0))
+        assertEquals(entry.key, back.key)
+        assertTrue(back.paused)
+        assertNull(back.item)
+        assertEquals(target.path, back.job!!.getString("target"))
+        assertEquals(PortsState.deliveryKey(port.id, port.needs.first()), back.job!!.getString("delivery"))
+        assertEquals(200940, back.job!!.getInt("appId"))
+        assertEquals(4096L, back.job!!.getLong("bytes"))
+        assertEquals(0, savedRows(listOf(entry.copy(state = DownloadState.CANCELLED))).length())
+    }
+
+    @Test fun aStoreInstallStillRestoresAsItsCatalogItem() {
+        val app = RuntimeEnvironment.getApplication()
+        val item = CatalogItem(Store.GOG, "1207658924", "Some Game", null, owned = true, sizeBytes = 10)
+        val root = tmp.newFolder("library")
+        SavedQueue.remember(app, item, root)
+        val back = SavedQueue.rowOf(savedRows(listOf(DownloadEntry(Store.GOG, item.id, item.title))).getJSONObject(0))
+        assertEquals("gog:1207658924", back.key)
+        assertNull(back.job)
+        assertEquals(item.id, back.item!!.id)
+        assertEquals(root.absolutePath, back.root!!.absolutePath)
+        assertFalse(back.paused)
+    }
+
+    @Test fun aFolderBeingWrittenNeverReadsAsDeliveredUntilItsJobFinishes() {
+        val app = RuntimeEnvironment.getApplication()
+        val looper = shadowOf(android.os.Looper.getMainLooper())
+        val target = tmp.newFolder("partial-target")
+        val other = tmp.newFolder("other-target")
+        File(target, "x.rpf").writeText("half")
+        val key = PortsState.deliveryKey("partial-port", null)
+        PortsState.markDelivered(app, key, target.path)
+        looper.idle()
+        assertTrue(PortsState.deliveredAny("partial-port"))
+        PortsState.markPartial(app, target.path)
+        looper.idle()
+        assertTrue(PortsState.isPartial(target.path))
+        assertFalse(PortsState.isPartial(other.path))
+        assertFalse(PortsState.deliveredAny("partial-port"))
+        assertTrue(File(app.filesDir, "ports/partial.json").readText().contains(target.name))
+        PortsState.markDelivered(app, key, target.path)
+        looper.idle()
+        assertFalse(PortsState.isPartial(target.path))
+        assertTrue(PortsState.deliveredAny("partial-port"))
     }
 }

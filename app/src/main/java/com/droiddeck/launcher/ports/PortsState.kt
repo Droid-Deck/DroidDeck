@@ -46,7 +46,47 @@ object PortsState {
 
     fun deliveryKey(portId: String, need: PortCatalog.DataNeed?) = "$portId|${need?.id ?: ""}"
 
-    fun deliveredAny(portId: String) = delivered.keys.any { it.startsWith("$portId|") }
+    fun deliveredAny(portId: String) = delivered.any { (key, path) -> key.startsWith("$portId|") && !isPartial(path) }
+
+    var partial by mutableStateOf<Set<String>>(emptySet())
+        private set
+
+    fun isPartial(path: String) = File(path).absolutePath in partial
+
+    private val partialLock = Any()
+    private var partialVersion = 0L
+    private var partialShown = 0L
+
+    private fun partialFile(app: Context) = File(app.filesDir, "ports/partial.json")
+
+    private fun readPartial(app: Context): Set<String> = runCatching {
+        val json = org.json.JSONArray(String(android.util.AtomicFile(partialFile(app)).readFully()))
+        (0 until json.length()).map { json.getString(it) }.toSet()
+    }.getOrDefault(emptySet())
+
+    private fun editPartial(app: Context, edit: (Set<String>) -> Set<String>) {
+        val (version, next) = synchronized(partialLock) {
+            val before = readPartial(app)
+            val next = edit(before)
+            if (next != before) runCatching { writeAtomic(partialFile(app), org.json.JSONArray(next.toList()).toString()) }.onFailure { Log.w(TAG, "partial: $it") }
+            ++partialVersion to next
+        }
+        main.post { if (version > partialShown) { partialShown = version; partial = next } }
+    }
+
+    internal fun markPartial(app: Context, path: String) = editPartial(app) { it + File(path).absolutePath }
+
+    private fun writeAtomic(target: File, text: String) {
+        val file = android.util.AtomicFile(target.apply { parentFile?.mkdirs() })
+        val out = file.startWrite()
+        try {
+            out.write(text.toByteArray())
+            file.finishWrite(out)
+        } catch (e: Exception) {
+            file.failWrite(out)
+            throw e
+        }
+    }
 
     private fun deliveredFile(app: Context) = File(app.filesDir, "ports/delivered.json")
 
@@ -64,23 +104,15 @@ object PortsState {
     private var marks = 0L
     private val markedAt = mutableMapOf<String, Long>()
 
-    private fun markDelivered(app: Context, port: PortCatalog.Port, need: PortCatalog.DataNeed?, path: String) = main.post {
-        val key = deliveryKey(port.id, need)
-        markedAt[key] = ++marks
-        delivered = delivered + (key to path)
-        val snapshot = delivered
-        worker.execute {
-            runCatching {
-                val file = android.util.AtomicFile(deliveredFile(app).apply { parentFile?.mkdirs() })
-                val out = file.startWrite()
-                try {
-                    out.write(org.json.JSONObject(snapshot).toString().toByteArray())
-                    file.finishWrite(out)
-                } catch (e: Exception) {
-                    file.failWrite(out)
-                    throw e
-                }
-            }.onFailure { Log.w(TAG, "delivered: $it") }
+    internal fun markDelivered(app: Context, key: String, path: String) {
+        editPartial(app) { it - File(path).absolutePath }
+        main.post {
+            markedAt[key] = ++marks
+            delivered = delivered + (key to path)
+            val snapshot = delivered
+            worker.execute {
+                runCatching { writeAtomic(deliveredFile(app), org.json.JSONObject(snapshot).toString()) }.onFailure { Log.w(TAG, "delivered: $it") }
+            }
         }
     }
 
@@ -148,6 +180,8 @@ object PortsState {
             val inst = all.mapValues { it.value.first() }
             val bad = PortApk.incompatible(app)
             val (copied, gone) = readDelivered(app)
+            val sees = runCatching { !com.droiddeck.launcher.files.AllFilesAccess.missing() }.getOrDefault(false)
+            editPartial(app) { paths -> if (sees) paths.filterTo(HashSet()) { File(it).exists() } else paths }
             main.post {
                 ports = list; found = matches; installed = inst; installedAll = all; incompatible = bad
                 // A record made since the check stays.
@@ -259,12 +293,15 @@ object PortsState {
     }
 
     private fun enqueue(context: Context, port: PortCatalog.Port, kind: JobKind, name: String, bytes: Long, folders: List<File> = emptyList(),
-                        job: () -> DownloadQueue.DownloadJob) {
-        setError(port.id, null)
+                        job: () -> DownloadQueue.DownloadJob) = enqueue(context, port.id, port.cover, kind, name, bytes, folders, {}, job)
+
+    private fun enqueue(context: Context, portId: String, cover: String?, kind: JobKind, name: String, bytes: Long, folders: List<File>,
+                        remember: () -> Unit, job: () -> DownloadQueue.DownloadJob) {
+        setError(portId, null)
         val app = context.applicationContext
         DownloadQueue.enqueue(app, DownloadEntry(
-            store = Store.STEAM, id = jobId(port.id, kind), name = name, cover = port.cover, bytesTotal = bytes, origin = origin(port.id),
-        )) { job().let { if (folders.isNotEmpty()) exclusive(app, port.id, folders, it) else it } }
+            store = Store.STEAM, id = jobId(portId, kind), name = name, cover = cover, bytesTotal = bytes, origin = origin(portId),
+        ), remember) { job().let { if (folders.isNotEmpty()) exclusive(app, portId, folders, it) else it } }
     }
 
     // Folders a copy or store download is writing to. A job whose folder is one of them, or inside or around one, waits
@@ -406,6 +443,7 @@ object PortsState {
                         }
                         val record = File(app.filesDir, "ports/copies/%08x.json".format(target.absolutePath.hashCode()))
                         val plan = PortData.plan(port, need, source, target, shape, named, record, move, origin?.keep.orEmpty())
+                        if (plan.result == plan.target) markPartial(app, plan.target.path)
                         PortData.copy(plan, { stop.get() || handle.isCancelled }) { p -> handle.progress(p.done, p.total, p.file) }
                     } catch (e: InterruptedException) {
                         finish(port.id, null, app)
@@ -420,7 +458,7 @@ object PortsState {
                         finish(port.id, message, app)
                         throw IllegalStateException(message)
                     }
-                    markDelivered(app, port, need, out.absolutePath)
+                    markDelivered(app, deliveryKey(port.id, need), out.absolutePath)
                     origin?.takeIf { it.exact }?.let { o ->
                         Log.i(TAG, "moved ${o.title} into ${out.path}; uninstalling what is left of it")
                         main.post { o.remove(app) }
@@ -471,43 +509,40 @@ object PortsState {
     }
 
     // The game's files straight from Steam into [target]: the build for [os] on [branch], no install and copy.
-    fun downloadFromSteam(context: Context, port: PortCatalog.Port, need: PortCatalog.DataNeed?, appId: Int, os: String, branch: String, target: File, bytes: Long, label: String) {
-        val app = context.applicationContext
-        enqueue(app, port, JobKind.STORE, label, bytes, listOf(target)) {
-            val inner = com.droiddeck.launcher.stores.steam.SteamExportJob(app, appId, os, branch, target)
-            object : DownloadQueue.DownloadJob {
-                override fun run(handle: DownloadQueue.JobHandle): String? {
-                    val out = try {
-                        inner.run(handle)
-                    } catch (e: Exception) {
-                        finish(port.id, e.message ?: e.toString(), app)
-                        throw e
-                    } ?: run { finish(port.id, null, app); return null }
-                    markDelivered(app, port, need, out)
-                    finish(port.id, null, app)
-                    return out
-                }
-
-                override fun cancel(deleteFiles: Boolean) = inner.cancel(deleteFiles)
-            }
-        }
-    }
+    fun downloadFromSteam(context: Context, port: PortCatalog.Port, need: PortCatalog.DataNeed?, appId: Int, os: String, branch: String, target: File, bytes: Long, label: String) =
+        storeDownload(context.applicationContext, storeJob(port, need, target, label, bytes).put("appId", appId).put("os", os).put("branch", branch))
 
     // An owned GOG game straight into [target], for ports that use its Windows build.
-    fun downloadFromGog(context: Context, port: PortCatalog.Port, need: PortCatalog.DataNeed?, item: com.droiddeck.launcher.stores.CatalogItem, target: File, label: String) {
-        val app = context.applicationContext
-        enqueue(app, port, JobKind.STORE, label, item.sizeBytes, listOf(target)) {
-            val inner = com.droiddeck.launcher.stores.gog.GogExportJob(app, item, target)
+    fun downloadFromGog(context: Context, port: PortCatalog.Port, need: PortCatalog.DataNeed?, item: com.droiddeck.launcher.stores.CatalogItem, target: File, label: String) =
+        storeDownload(context.applicationContext, storeJob(port, need, target, label, item.sizeBytes).put("gog", com.droiddeck.launcher.stores.download.SavedQueue.itemJson(item)))
+
+    internal fun storeJob(port: PortCatalog.Port, need: PortCatalog.DataNeed?, target: File, label: String, bytes: Long): org.json.JSONObject =
+        org.json.JSONObject().put("port", port.id).put("cover", port.cover.orEmpty()).put("delivery", deliveryKey(port.id, need))
+            .put("target", target.path).put("label", label).put("bytes", bytes)
+
+    internal fun resumeStore(context: Context, job: org.json.JSONObject) = storeDownload(context.applicationContext, job)
+
+    private fun storeDownload(app: Context, job: org.json.JSONObject) {
+        val portId = job.getString("port")
+        val key = job.getString("delivery")
+        val target = File(job.getString("target"))
+        val gog = job.optJSONObject("gog")?.let { com.droiddeck.launcher.stores.download.SavedQueue.itemOf(it) }
+        val entryKey = "${Store.STEAM.id}:${jobId(portId, JobKind.STORE)}"
+        enqueue(app, portId, job.optString("cover").ifEmpty { null }, JobKind.STORE, job.getString("label"), job.optLong("bytes"), listOf(target),
+            { com.droiddeck.launcher.stores.download.SavedQueue.rememberJob(app, entryKey, job) }) {
+            val inner = gog?.let { com.droiddeck.launcher.stores.gog.GogExportJob(app, it, target) }
+                ?: com.droiddeck.launcher.stores.steam.SteamExportJob(app, job.getInt("appId"), job.getString("os"), job.getString("branch"), target)
             object : DownloadQueue.DownloadJob {
                 override fun run(handle: DownloadQueue.JobHandle): String? {
+                    markPartial(app, target.path)
                     val out = try {
                         inner.run(handle)
                     } catch (e: Exception) {
-                        finish(port.id, e.message ?: e.toString(), app)
+                        finish(portId, e.message ?: e.toString(), app)
                         throw e
-                    } ?: run { finish(port.id, null, app); return null }
-                    markDelivered(app, port, need, out)
-                    finish(port.id, null, app)
+                    } ?: run { finish(portId, null, app); return null }
+                    markDelivered(app, key, out)
+                    finish(portId, null, app)
                     return out
                 }
 

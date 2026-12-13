@@ -750,13 +750,14 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
         // A copy into another build's private folder doesn't serve this one.
         ?.takeUnless { appFolder.containsMatchIn(it) && (portTarget == null || (it != portTarget.path && !it.startsWith(portTarget.path.trimEnd('/') + "/"))) }
     var onDisk by remember(key, portTarget?.path) { mutableStateOf<String?>(null) }
-    LaunchedEffect(key, portTarget?.path, PortsView.resumes, recorded) {
+    val unfinished = PortsState.partial
+    LaunchedEffect(key, portTarget?.path, PortsView.resumes, recorded, unfinished) {
         onDisk = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching { listOfNotNull(portTarget, staging).firstOrNull { holdsGame(it, need) }?.path
+            runCatching { listOfNotNull(portTarget, staging).firstOrNull { !PortsState.isPartial(it.path) && holdsGame(it, need) }?.path
                 ?: File(staging.path + ".zip").takeIf { zipFits && zipHoldsGame(it, need) }?.path }.getOrNull()
         }
     }
-    val out = (recorded ?: onDisk)?.takeIf { running == null }
+    val out = (recorded?.takeUnless(PortsState::isPartial) ?: onDisk)?.takeIf { running == null }
     val stepTitle: (Int) -> String = { res -> if (several && need != null) "${ctx.getString(res)}: ${need.label}" else ctx.getString(res) }
     val error = failed(p.id, PortsState.JobKind.DATA) ?: failed(p.id, PortsState.JobKind.STORE)
     val steps = buildList {
