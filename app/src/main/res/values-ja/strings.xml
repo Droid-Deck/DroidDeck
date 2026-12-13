@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+<?xml version='1.0' encoding='utf-8'?>
 <resources>
     <string name="steamvr_recovery_title">SteamVR のグラフィックが停止しました</string>
     <string name="steamvr_recovery_countdown">グラフィックをリセットして SteamVR を開き直すため、DroidDeck は%1$d秒後に再起動します。実行中のゲームは終了し、保存されていない進行状況は復元できません。</string>
@@ -22,7 +22,6 @@
         <item>SDカード、USBドライブ、SSDからSteamライブラリを追加でき、DroidDeckはゲームをライブラリにまとめて表示します。</item>
         <item>ストアでは、Epic Games、GOG、Xbox、EA、Battle.net、Ubisoft Connect、Amazon Games、itch.io、Game Joltにサインインして、DroidDeckからそれらのゲームをインストール・更新できます。</item>
         <item>FEX、DXVK、VKD3D-Protonなどのコンポーネントは自動で更新されます。既定はProton Experimental ARM64で、Proton 11.0 ARM64がインストールされている場合はそちらになります。</item>
-        <item>ゲーム実行中はSteamを圧縮すると、メモリが少ない端末でRAMを確保できます。</item>
         <item>画面の右端から内側にスワイプするとセッションメニューが開きます。タッチパッドモード、PCキーボード、低遅延モード、ゲームプロファイルなどがあります。</item>
         <item>ゲームが重い場合は、クイックアクセスでフレームレートを制限し、ゲームのコンポーネントで別のProtonバージョンやFEXプリセットを試してください。</item>
         <item>ゲームの音が割れる、または出ない場合は、Steam設定のオーディオにある「ゲームでDirectAudioを使用」を試してください。</item>
@@ -55,19 +54,17 @@
     <string name="frame_gen_ddfg">DD-FG %1$d×</string>
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG アダプティブ %1$d</string>
+    <string name="frame_gen_adaptive">アダプティブ</string>
     <string name="lsfg_needs_steam">Steam版のLossless Scalingが必要です</string>
-    <string name="lsfg_needs_install">SteamでLossless Scalingをインストールするか、Lossless.dllをインポートしてください</string>
-    <string name="lsfg_import">Lossless.dllをインポート…</string>
-    <string name="lsfg_using_steam">Steam版を使用中</string>
-    <string name="lsfg_using_import">インポート版を使用中</string>
-    <string name="lsfg_pick_title">Lossless.dllファイルを選択</string>
-    <string name="lsfg_imported">Lossless.dllをインポートしました</string>
-    <string name="lsfg_import_unchanged">このLossless.dllはすでに使用されています</string>
-    <string name="lsfg_import_not_owned">このSteamアカウントはLossless Scalingを所有していません</string>
-    <string name="lsfg_import_invalid">このファイルはLossless ScalingのLossless.dllではありません</string>
-    <string name="lsfg_import_failed">このLossless.dllからLSFGを準備できませんでした</string>
-    <string name="lsfg_problem_missing">LSFGにはSteam版のLossless Scaling、またはインポートされたLossless.dllファイルが必要です</string>
     <string name="lsfg_problem_failed">LSFGはこのLossless.dllからシェーダーを準備できませんでした</string>
+    <string name="lsfg_npu_title">NPUを使用</string>
+    <string name="lsfg_npu_hint">LSFGの動き計算をGPUからNPUに移します。1フレーム分の遅延が加わります。</string>
+    <string name="lsfg_npu_checking">NPUを確認中</string>
+    <string name="lsfg_npu_unavailable">このデバイスのNPUはアプリから使用できません</string>
+    <string name="lsfg_npu_dll">このバージョンのLossless ScalingはNPUに対応していません</string>
+    <string name="lsfg_npu_failed">NPUエンジンを起動できませんでした</string>
+    <string name="lsfg_flow_scale">フロースケール %1$d%%</string>
+    <string name="lsfg_flow_scale_hint">すべてのゲームに適用されます。高いほどアーティファクトが減り、GPU 負荷が増えます</string>
     <string name="hud_fg_unsupported">%1$s：サポート外</string>
     <string name="hud_fg_failed">%1$s：エンジンエラー</string>
     <string name="hud_fg_needs_lossless">%1$s：Lossless Scalingが必要です</string>
@@ -203,6 +200,8 @@
     <string name="app_fex_not_ready">このプログラムは%1$s PC向けにビルドされており、FEX経由で実行されますが、FEXはまだセットアップされていません。ログインした状態で一度Steamを開いてください。DroidDeckがFEXと必要なSteam Linux Runtimeをダウンロードした後、このプログラムが開きます。</string>
     <string name="session_proot_missing">DroidDeckのprootをダウンロードできませんでした。接続を確認して、もう一度お試しください。代替のprootではプレイするには遅すぎるため、セッションは開始されませんでした。</string>
     <string name="session_powervr_missing">PowerVRのグラフィックス環境をダウンロードできませんでした。接続を確認して、もう一度お試しください。</string>
+    <string name="session_graphics_runtime_failed">グラフィックス環境を準備できなかったため、セッションを開始しませんでした。</string>
+    <string name="session_game_environment_failed">ゲーム環境を設定できなかったため、セッションを開始しませんでした。</string>
     <string name="session_directaudio_missing">DirectAudioをダウンロードできなかったため、このセッションではゲーム音声に低速な経路を使用します。</string>
     <string name="session_end_program">このプログラム</string>
     <string name="session_end_present_fault">セッションが画面に描画できませんでした: %1$s。黒い画面の代わりに、この画面で理由を表示しています。詳細はセッションログにあります。</string>
@@ -280,7 +279,6 @@
     <string name="mode_hdr">HDR</string>
     <string name="mode_hdr10">HDR10出力</string>
     <string name="mode_hdr_unavailable">利用不可：%1$s。</string>
-    <string name="mode_hdr_restart">アプリの再起動後に有効になります。</string>
     <string name="mode_drivers">ドライバー</string>
     <string name="mode_gpu_drivers">GPUドライバー</string>
     <string name="mode_gpu_drivers_hint">Steamとデスクトップで共有されます。「コンポーネント」ページで設定してください。</string>
@@ -294,7 +292,6 @@
     <string name="mode_pen_touch">タッチ</string>
     <string name="mode_pen_button">サイドボタン</string>
     <string name="mode_osc">画面コントローラー</string>
-    <string name="mode_osc_qam">Steam + QAM</string>
     <string name="mode_osc_note">自動では、コントローラーが接続されていないときに画面コントローラーを表示します。</string>
     <string name="osc_steam_touch">Steamタッチ（ベータ版）</string>
     <string name="osc_style_next_session">Steamのタッチコントロールは次回のSteamセッションから有効になります</string>
@@ -328,11 +325,25 @@
     <string name="mode_suspend_steam_note">自動では一時停止し、表示すると再開します。ネイティブでは先にSteamをスリープに備えさせます。手動では「再開」をタップするまで待機します。「しない」では実行し続けます。</string>
     <string name="mode_background_downloads">ダウンロードを継続</string>
     <string name="mode_background_downloads_hint">Steamがダウンロード中は、バックグラウンドでの一時停止を遅らせます。</string>
+    <string name="session_snapshots">ステートセーブ</string>
+    <string name="session_snapshots_hint">セッションメニューに「ステートセーブして終了」を追加します。ゲームを含むセッション全体が、再起動後でもロードするまで「ステートセーブ」で待機します。次回の起動から有効になります。</string>
+    <string name="drawer_save_quit">ステートセーブして終了</string>
+    <string name="snapshot_saving">ステートセーブ中…</string>
+    <string name="snapshot_freezing">ステートセーブ中…</string>
+    <string name="snapshot_frozen">ステートセーブしました</string>
+    <string name="snapshot_thawing">ステートロード中…</string>
+    <string name="frozen_session">ステートセーブ</string>
+    <string name="frozen_thaw">ステートロード</string>
+    <string name="frozen_thaw_game">%1$s をステートロード</string>
+    <string name="frozen_discard">破棄</string>
+    <string name="frozen_detail">%1$sにセーブ · %2$s</string>
+    <string name="frozen_empty">ステートセーブはまだありません。セッションのメニューからステートセーブすると、ロードまたは破棄するまでここで待機します。アプリを更新するとステートセーブは破棄されます。</string>
+    <string name="frozen_busy">このステートをロードするには、実行中のセッションを停止してください。</string>
+    <string name="snapshot_save_failed">セッションを保存できませんでした: %1$s</string>
     <string name="mode_suspend_note">自動ではバックグラウンドで一時停止し、表示すると再開します。手動では「再開」をタップするまで待機します。「しない」では実行し続けます。</string>
     <string name="mode_startup">起動</string>
     <string name="mode_startup_session">起動時に開く</string>
     <string name="mode_startup_session_hint">DroidDeck の起動時にこのセッションを開始します。</string>
-    <string name="mode_decky">Decky</string>
     <string name="mode_decky_checking">リリースを確認中…</string>
     <string name="mode_decky_ready">%1$sをインストールする準備ができました。</string>
     <string name="mode_decky_none">互換性のあるバージョンが見つかりません。後でもう一度お試しください。</string>
@@ -341,14 +352,10 @@
     <string name="mode_decky_current">最新です · %1$s</string>
     <string name="mode_decky_loader">ローダー</string>
     <string name="mode_decky_install_latest">最新バージョンをインストール</string>
-    <string name="decky_channel">アップデートチャンネル</string>
-    <string name="decky_channel_hint">インストールするDecky Loaderのリリースです。Decky自身のアップデーターも同じチャンネルを使用します。</string>
     <string name="decky_channel_stable">安定版</string>
     <string name="decky_channel_prerelease">プレリリース版</string>
     <string name="decky_channel_testing">テスト版</string>
     <string name="decky_channel_failed">Deckyのアップデートチャンネルを保存できませんでした</string>
-    <string name="mode_decky_on">Steamと共に起動します。有効にすると、このデバイス上の他のアプリがSteamを制御できる場合があります。</string>
-    <string name="mode_decky_off">オフ。Steamのリモートデバッグポートは閉じたままになります。</string>
     <string name="mode_decky_remove_title">Decky Loaderをアンインストールしますか？</string>
     <string name="mode_decky_remove_text">ローダーを削除します。プラグインと設定は保持されます。</string>
     <string name="mode_client">クライアント</string>
@@ -357,7 +364,7 @@
     <string name="mode_return_after_game">ゲーム終了後にDroidDeckへ戻る</string>
     <string name="mode_return_after_game_hint">DroidDeckや他のランチャーから起動したゲームを閉じると、Steamが正しく終了し（クラウドセーブの同期を先に完了）、起動元に戻ります。オフ：Steamに留まります。</string>
     <string name="mode_shader_precache">シェーダーの事前キャッシュ</string>
-    <string name="mode_shader_precache_hint">Steamがゲーム用にビルド済みのシェーダーをダウンロードしてバックグラウンドで処理するため、ゲームのカクつきが減ります。オフにするとデータ通信量、ストレージ、バッテリーを節約できますが、ゲームはプレイ中にシェーダーをビルドします。Steamの「ダウンロード」>「シェーダーの事前キャッシュ」と同じ設定です。次回のセッションから適用されます。</string>
+    <string name="mode_shader_precache_hint">Steamがゲーム用にビルド済みのシェーダーをダウンロードしてバックグラウンドで処理するため、ゲームのカクつきが減ります。オフにするとデータ通信量、ストレージ、バッテリーを節約できますが、ゲームはプレイ中にシェーダーをビルドします。Steamの「ダウンロード」&gt;「シェーダーの事前キャッシュ」と同じ設定です。次回のセッションから適用されます。</string>
     <string name="mode_steam_repair">Steamクライアントを修復</string>
     <string name="mode_steam_repair_hint">次回Steamの起動時にSteamクライアントを再ダウンロードします。Steamが読み込み画面のまま進まない場合に使用してください。ゲーム、ログイン情報、設定は保持されます。</string>
     <string name="mode_steam_repair_queued">次回Steamの起動時にSteamクライアントを再ダウンロードします。</string>
@@ -613,6 +620,11 @@
     <string name="perf_pace_cores">安定したゲームで省電力</string>
     <string name="perf_pace_cores_hint">フレームレートが安定している間はゲームを低速コアで動かし、遅れ始めたら元のコアに戻します。</string>
     <string name="perf_client_ui">クライアントUI</string>
+    <string name="perf_steam_ui">Steamインターフェース</string>
+    <string name="perf_steam_ui_lite">Steamインターフェースを軽量化</string>
+    <string name="perf_steam_ui_lite_hint">Steamのぼかしと長い装飾アニメーションをオフにします。SteamがGPUなしで描画する場合（多くのMali端末）、これらがBig Pictureを遅くします。自動ではその場合にオフにします。Steamの起動時に適用されます。</string>
+    <string name="perf_steam_download_pause">操作中はダウンロードを一時停止</string>
+    <string name="perf_steam_download_pause_hint">ボタンを押すとSteamのダウンロードが一時停止し、最後に押してから30秒後に再開するので、Big Pictureが快適に動きます。ダウンロードページを開いている間は除きます。自動では、SteamがGPUなしで描画する場合にこうします。Steamの起動時に適用されます。</string>
     <string name="perf_glthread">GLマルチスレッド</string>
     <string name="perf_glthread_hint">Steamメニューの応答が速くなる可能性があります。</string>
     <string name="perf_zink">Zink：遅延ディスクリプタ</string>
@@ -622,20 +634,10 @@
     <string name="perf_gsrealtime">gamescope：リアルタイムGPUキュー</string>
     <string name="perf_gsrealtime_hint">コンポジタのGPU作業の優先度を上げます。フレームタイムの安定性が向上する場合がありますが、ゲームのパフォーマンスの一部を消費します。</string>
     <string name="perf_gpu">GPU</string>
-    <string name="perf_memory">メモリ</string>
     <string name="perf_cap_off">オフ</string>
-    <string name="perf_cap_auto">ドライバーのデフォルト</string>
-    <string name="perf_zram_client">ゲーム実行中はSteamを圧縮</string>
-    <string name="perf_zram_idle">ゲームのアイドルメモリを圧縮</string>
-    <string name="perf_zram_idle_hint">RAMが少ないときにゲームのアイドルメモリを圧縮します。ゲームが30秒ごとに数秒止まる場合はオフにしてください。次回のセッション開始時に適用されます。</string>
-    <string name="perf_zram_client_hint">ゲーム開始の20秒後、SteamクライアントをzRAMに圧縮してゲームに使えるメモリを増やし、ゲーム終了時に読み戻します。ゲーム開始直後にセッションが終了する場合はオフにしてください。上のRAM上限を設定している場合は、セッションが上限を超えるとSteamは引き続き圧縮されます。</string>
-    <string name="perf_ram_cap">RAM上限</string>
-    <string name="perf_ram_cap_hint">Steamモードでもデスクトップからでも、Steamクライアントの実行中に適用されます。セッションの使用量がこの値を超えると、Steam、次にセッション内の対応する他のプロセスがzRAMに圧縮されます。ソフトな上限のため何も終了されませんが、ページの読み戻し中にゲームがカクつくことがあります。</string>
-    <string name="perf_ram_cap_unavailable">zRAMスワップが必要ですが、このデバイスにはありません。</string>
-    <string name="perf_vram_cap">VRAM上限</string>
-    <string name="perf_vram_cap_hint">Direct3D 9～12のゲームにこのビデオメモリ予算を通知し、メモリ使用量の削減を促します。ゲームは予算を超える場合があります。GPUのページングを追加するものではなく、メモリ不足によるクラッシュの防止は保証されません。次のセッションから有効になります。</string>
     <string name="perf_gpuclock">GPUを最高クロックに保つ</string>
-    <string name="perf_gpuclock_hint">Adrenoのみ。スタッターは減りますが、消費電力と発熱が増えます。</string>
+    <string name="perf_menu_fan_off">DroidDeckのメニューではファンを止める</string>
+    <string name="perf_menu_fan_off_hint">Game SpaceはDroidDeckが開いている間ファンを回します。この設定でホーム画面とSteamのメニューではファンが止まります。ゲームが始まるとGame Spaceのファン設定に戻ります。</string>
     <string name="perf_fixes">セッション修正</string>
     <string name="perf_sysmem">Turnip：sysmemレンダリング</string>
     <string name="perf_sysmem_hint">Steamクライアントとゲームに適用。Adreno 710/720/722では必須です。</string>
@@ -661,6 +663,9 @@
     <string name="perf_hostname">ホスト名</string>
     <string name="perf_hostname_hint">Steamがこのデバイスを認識する名前。空にすると%1$sに戻ります。</string>
     <string name="perf_hostname_invalid">英数字と中間のハイフンのみ使用でき、最大63文字です。</string>
+    <string name="perf_desktop_as_user">デスクトップをユーザーとして実行</string>
+    <string name="perf_desktop_as_user_hint">デスクトップとそのアプリやターミナルを root ではなく一般ユーザー deck として実行します。root を拒否するアプリ向けです。sudo は引き続き使えます。次回のデスクトップから適用されます。</string>
+    <string name="perf_desktop_as_user_needs_native">proot なしで実行が必要です。</string>
     <string name="perf_phantom_warning">Androidがこのセッションを終了するように設定されています</string>
     <string name="driver_installed">インストール済み</string>
     <string name="driver_available">ダウンロード可能</string>
@@ -708,7 +713,10 @@
     <string name="hud_size_mega">メガ</string>
     <string name="hud_size_strip">バー</string>
     <string name="hud_locked">位置を固定</string>
-    <string name="hud_locked_hint">HUDはドラッグで移動できます。長押しで固定または解除します。固定中も、下にある画面上のコントロールは使えます。</string>
+    <string name="hud_locked_hint">HUDはドラッグで移動できます。固定中も、下にある画面上のコントロールは使えます。</string>
+    <string name="hud_hold">長押し</string>
+    <string name="hud_hold_collapse">折りたたみ／展開</string>
+    <string name="hud_hold_lock">固定／解除</string>
     <string name="hud_snap">左右に吸着</string>
     <string name="hud_snap_hint">HUD を離すと、画面の近い方の端に移動します。はじくとその方向へ飛びます。</string>
     <string name="hud_group_look">外観</string>
@@ -810,7 +818,6 @@
     <string name="drawer_pc_keyboard">PCキーボード</string>
     <string name="drawer_android_keyboard">Android</string>
     <string name="drawer_second_screen">セカンドスクリーン</string>
-    <string name="drawer_second_screen_mode">モード</string>
     <string name="drawer_second_screen_shows">表示</string>
     <string name="drawer_android_apps">Androidアプリ</string>
     <string name="drawer_launch_app">アプリを起動</string>
@@ -899,7 +906,6 @@
     <string name="setup_game_debug_logs_hint">次回のゲーム起動時にProton、Wine、グラフィックスの診断情報を含めます。パフォーマンスが低下し、ストレージを多く使用する場合があります。</string>
     <string name="setup_game_debug_logs_restart">ゲームのデバッグログを保存するにはこのセッションを再起動してください</string>
     <string name="setup_logging_update_failed">ログ設定を更新できませんでした。スイッチを確認して、もう一度お試しください。</string>
-    <string name="setup_agent_commands">デバッグツール</string>
     <string name="setup_graphics_logs">詳細なグラフィックスログ</string>
     <string name="setup_steam_gpu_drawing">Steam インターフェース: GPU 描画</string>
     <string name="setup_steam_gpu_drawing_hint">Xclipse ドライバーの組み合わせでは、Steam はソフトウェアでページを描画します (GPU 描画ではタイルが乱れました)。この端末で表示が正しければ、オンにすると Steam インターフェースが高速化します。</string>
@@ -934,6 +940,7 @@
     <string name="setup_reset_settings_session_running">設定をリセットする前にセッションを停止してください。</string>
     <string name="setup_reset_settings_partial">設定はリセットされましたが、一部をリセットできませんでした。詳細はログを確認してください。</string>
     <string name="setup_offline">オフラインモード</string>
+    <string name="setup_offline_auto">自動オフラインモード</string>
     <string name="setup_sign_in_first">先にSteamにログインしてください</string>
     <string name="setup_launcher">ランチャー</string>
     <string name="setup_language">言語</string>
@@ -959,13 +966,15 @@
     <string name="setup_launcher_orientation_auto">デバイスの回転に合わせる</string>
     <string name="setup_orientation_portrait">縦向き</string>
     <string name="setup_session_orientation">セッションの向き</string>
-    <string name="setup_session_orientation_hint">Steam、ゲーム、デスクトップ、コントローラーエディターに適用されます。解像度プリセットはセッションに合わせて回転し、カスタムの幅と高さは入力したとおりになります。</string>
+    <string name="setup_session_orientation_hint">Steam、ゲーム、デスクトップ、コントローラーエディターに適用されます。解像度プリセットはセッションに合わせて回転し、一方の向きがもう一方に従う場合、カスタムの幅と高さは向きに合わせて入れ替わります。</string>
     <string name="setup_orientation_auto">横向き（自動回転）</string>
     <string name="setup_orientation_landscape">横向き</string>
     <string name="setup_orientation_reverse">横向き（反転）</string>
     <string name="setup_fullscreen">全画面</string>
     <string name="setup_fullscreen_on">Androidのステータスバーとナビゲーションバーを非表示</string>
     <string name="setup_fullscreen_off">Androidのステータスバーとナビゲーションバーを表示</string>
+    <string name="setup_page_swipe">スワイプでページを切り替え</string>
+    <string name="setup_page_swipe_hint">ページを横切るようにスワイプすると、タブを切り替えます。</string>
     <string name="setup_dual_screen_launcher">デュアルスクリーンランチャー</string>
     <string name="setup_dual_screen_launcher_hint">自動では、内蔵セカンドスクリーンを搭載した携帯ゲーム機で、ランチャーの各セクション（Steam、ライブラリ、ストアなど）を2画面目に表示します。オンでは任意のセカンドディスプレイを使用します。オフではランチャーを1画面に留めます。</string>
     <string name="setup_dual_screen_sessions">デュアルスクリーンセッション</string>
@@ -1142,7 +1151,7 @@
     <string name="lab_off_title">Lab ビルドをオフにしました</string>
     <string name="lab_off_other_install">別のバージョンの DroidDeck 用にビルドされました。アップデートに保管されています。</string>
     <string name="lab_off_did_not_start">そのビルドで DroidDeck が 2 回起動しませんでした</string>
-    <string name="rail_agent">エージェント</string>
+    <string name="rail_agent">Dev Harness</string>
     <string name="agent_channel_name">エージェント</string>
     <string name="agent_working">エージェントが作業中です</string>
     <string name="agent_missing">エージェントを使うには、Linux ユーザーランドに Claude Code をインストールしてください。</string>
@@ -1185,6 +1194,11 @@
     <string name="agent_tools_missing">エージェントのツールが未インストール: %1$s</string>
     <string name="agent_unqueue">送信しない</string>
     <string name="agent_attach">添付</string>
+    <string name="agent_attach_files">ファイル</string>
+    <string name="agent_photos_allow">写真へのアクセスを許可</string>
+    <string name="agent_photos_more">写真をさらに選択</string>
+    <string name="agent_photos_empty">まだ写真がありません</string>
+    <string name="agent_keyboard">キーボード</string>
     <string name="agent_remove_attachment">削除</string>
     <string name="agent_model_default">デフォルト</string>
     <string name="agent_effort">推論レベル</string>
@@ -1258,6 +1272,11 @@
     <string name="agent_action_prepare">準備</string>
     <string name="agent_connection_off">ワイヤレスデバッグに接続できません。ペアリングで有効になります</string>
     <string name="agent_action_pair">ペアリング</string>
+    <string name="agent_step_connection_quest_hint">Quest にはペア設定画面がありません。パソコンから一度だけ adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS と adb tcpip 5555 を実行し、[許可] をタップしてヘッドセットの確認を承認してください</string>
+    <string name="agent_action_allow">許可</string>
+    <string name="agent_connection_quest_waiting">ヘッドセットで「デバッグを許可しますか？」を、[常に許可] にチェックを入れて承認してください</string>
+    <string name="agent_connection_quest_failed">接続できませんでした。ヘッドセットでデバッグの確認を承認してください。表示されなかった場合は、パソコンから adb tcpip 5555 を実行してもう一度お試しください</string>
+    <string name="agent_connection_quest_off">ワイヤレス デバッグに接続できません。[許可] をタップして設定し直してください</string>
     <string name="agent_action_install">インストール</string>
     <string name="agent_action_sign_in">サインイン</string>
     <string name="upd_pr">PR #%1$d</string>
@@ -1283,8 +1302,6 @@
     <string name="gate_open_dev">開発者向けオプションを開く</string>
     <string name="gate_no_toggle">このAndroidバージョンにはこのスイッチがないため、DroidDeckはワイヤレスデバッグを介して変更します。約1分かかり、PCは不要です。</string>
     <string name="gate_needs_wifi">ワイヤレスデバッグにはWi-Fiが必要です。ネットワークは何でもよく、インターネットは不要です。</string>
-    <string name="gate_needs_notifications">ペアリングコードは通知に表示されます。DroidDeckに通知を許可するか、「他の方法」を使用してください。</string>
-    <string name="gate_allow_notifications">通知を許可</string>
     <string name="gate_step1">設定 → 開発者向けオプション → ワイヤレスデバッグを開き、オンにする</string>
     <string name="gate_step2">「ペアリングコードでデバイスをペア設定」をタップ</string>
     <string name="gate_step3">DroidDeckの通知にペアリングコードを入力</string>
@@ -1301,47 +1318,13 @@
     <string name="gate_status">ステータス</string>
     <string name="gate_polling">2秒ごとに確認します。このスイッチをオフにすると、このページは自動的に閉じます。</string>
     <string name="gate_other_ways">他の方法</string>
-    <string name="gate_other_toggle">ワイヤレスデバッグ、手動でアドレス入力、PC ADB</string>
-    <string name="gate_other_no_toggle">手動でアドレス入力、PC ADB、開発者向けオプション</string>
     <string name="gate_use_wireless_instead">代わりにワイヤレスデバッグを使用</string>
     <string name="gate_some_roms">一部のROMではこのスイッチが提供されています。開発者向けオプションで「子プロセス」を検索してください。</string>
-    <string name="gate_manual_hint">通知方法が機能しない場合は、ポップアップのアドレスとペアリングコードを手動で入力してください。</string>
-    <string name="gate_enter_manually">手動でアドレスを入力</string>
     <string name="gate_from_computer">PCでADBを使用：</string>
     <string name="gate_copy_command">コマンドをコピー</string>
+    <string name="gate_sidequest_steps">ヘッドセットをパソコンにつないで SideQuest を開きます。「Run ADB Command」→「Custom Command」を選び、下に表示されたコマンドを入力して「Run Command」を選びます。</string>
     <string name="gate_choose_display">Android設定をどの画面で開くか選択してください。</string>
     <string name="gate_main_screen">メイン画面</string>
-    <string name="wadb_finding_port">ペアリング済み。ワイヤレスデバッグのポートを検索中…</string>
-    <string name="wadb_enter_port">ペアリング済み。設定のポートを入力してください。</string>
-    <string name="wadb_applying">デバイスが見つかりました。設定を適用中…</string>
-    <string name="wadb_apply_failed">自動適用できませんでした。以下のアドレスを確認して再試行してください。 %1$s</string>
-    <string name="wadb_title_wireless">ワイヤレスデバッグ</string>
-    <string name="wadb_title_done">子プロセス制限を更新しました</string>
-    <string name="wadb_title">子プロセス制限の変更</string>
-    <string name="wadb_lede_compact0">オプションがない場合は、ワイヤレスデバッグでペアリングしてください。</string>
-    <string name="wadb_lede_compact1">ペアリング済み。ワイヤレスデバッグのIPアドレスとポートを確認してください。</string>
-    <string name="wadb_lede_done">子プロセス制限を更新しました。</string>
-    <string name="wadb_lede0">開発者向けオプションに子プロセス設定がない場合は、手順2を使用してください。開発者向けオプション → ワイヤレスデバッグ → ペアリングコードでデバイスをペア設定を開きます。</string>
-    <string name="wadb_lede1">ペアリング済み。以下のアドレスを使用するか、ワイヤレスデバッグ → IPアドレスとポートで更新してください。</string>
-    <string name="wadb_lede_done_long">ワイヤレスデバッグを介して子プロセス制限を更新しました。</string>
-    <string name="wadb_confirmed_on">Androidは制限がオンであることを確認しました。</string>
-    <string name="wadb_confirmed_off">Androidは制限がオフであることを確認しました。</string>
-    <string name="wadb_pair_group">2 · ワイヤレスデバッグのペアリング</string>
-    <string name="wadb_pair_address">ポップアップのIPアドレスとポート</string>
-    <string name="wadb_pin">ペアリングコード（PIN）</string>
-    <string name="wadb_pin_placeholder">6桁の数字</string>
-    <string name="wadb_pair">ペアリング</string>
-    <string name="wadb_apply_group">2 · ワイヤレスデバッグで適用</string>
-    <string name="wadb_connect_address">接続先のIPアドレスとポート</string>
-    <string name="wadb_pair_again">再ペアリング</string>
-    <string name="wadb_turn_off">制限をオフにする</string>
-    <string name="wadb_other_ways">その他の変更方法</string>
-    <string name="wadb_dev_try_first">1 · 開発者向けオプション（最初に試す）</string>
-    <string name="wadb_restrict_on">「子プロセスの制限を無効化」をオフにします。</string>
-    <string name="wadb_restrict_off">「子プロセスの制限を無効化」をオンにします。</string>
-    <string name="wadb_computer_last">3 · PC ADB（最終手段）</string>
-    <string name="wadb_only_if">ワイヤレスデバッグが利用できない場合にのみ使用してください。</string>
-    <string name="wadb_computer_group">3 · PC ADB（最終手段）</string>
     <string name="ctrl_color">色</string>
     <string name="ctrl_custom">カスタム</string>
     <string name="ctrl_opacity">不透明度</string>
@@ -1349,6 +1332,32 @@
     <string name="ctrl_size">ボタンのサイズ</string>
     <string name="ctrl_adaptive">アダプティブスティック</string>
     <string name="ctrl_rumble">ゲームの振動</string>
+    <string name="ctrl_direct_controller">ダイレクトコントローラー</string>
+    <string name="air_triggers_title">Redmagic エアトリガー</string>
+    <string name="air_triggers_open">開く</string>
+    <string name="air_triggers_use">エアトリガーを使う</string>
+    <string name="air_triggers_use_hint">RedMagic のトリガーパネルやマーカーを出さずにショルダートリガーをオンにし、タッチレイアウトのボタンを押します。</string>
+    <string name="air_trigger_left">左エアトリガー</string>
+    <string name="air_trigger_right">右エアトリガー</string>
+    <string name="air_trigger_button_hint">このレイアウトに保存されます</string>
+    <string name="air_triggers_vibration">バイブレーション</string>
+    <string name="air_triggers_vibration_hint">エアトリガーに触れると振動します</string>
+    <string name="air_triggers_screen_light">画面のライト効果</string>
+    <string name="air_triggers_screen_light_hint">エアトリガーに触れると、その下の画面の端が光ります</string>
+    <string name="air_triggers_led">タッチ時のアンビエントLED効果</string>
+    <string name="air_triggers_led_off">オフ</string>
+    <string name="air_triggers_led_steady">常時点灯</string>
+    <string name="air_triggers_led_pulse">パルス</string>
+    <string name="air_trigger_left_action">左エアトリガーの動作</string>
+    <string name="air_trigger_right_action">右エアトリガーの動作</string>
+    <string name="air_trigger_action_tap">シングルタップ</string>
+    <string name="air_trigger_action_hold">長押し</string>
+    <string name="air_trigger_action_rapid">連射</string>
+    <string name="air_trigger_rapid_settings">連射の設定</string>
+    <string name="air_trigger_rapid_frequency">クリック頻度</string>
+    <string name="air_trigger_rate_low">低</string>
+    <string name="air_trigger_rate_normal">標準</string>
+    <string name="air_trigger_rate_high">高</string>
     <string name="ctrl_dead_zone">スティックのデッドゾーン</string>
     <string name="ctrl_steam_button">Steamボタン</string>
     <string name="ctrl_qam_button">QAMボタン</string>
@@ -1356,8 +1365,22 @@
     <string name="ctrl_joycon_vr">Joy-ConをVRコントローラーとして使う</string>
     <string name="ctrl_joycon_vr_hint">SteamVRの実行中は各Joy-Conが手になります。前に向けてHOMEボタンかキャプチャーボタンを長押しすると、向きを合わせ直します。</string>
     <string name="setup_animations">アニメーション</string>
+    <string name="setup_frosted_background">すりガラス</string>
+    <string name="setup_frosted_background_hint">ランチャーの背後に壁紙をぼかして表示します。バッテリーの消費が増えます。</string>
+    <string name="setup_frosted_wallpaper">すりガラスの壁紙</string>
+    <string name="setup_frosted_cards">すりガラスのカード</string>
+    <string name="setup_frosted_cards_hint">カードやグループから壁紙が少し透けて見えます。メニューとダイアログは不透明のままです。</string>
+    <string name="setup_frosted_cards_needs_wallpaper">すりガラスの壁紙が必要です。</string>
+    <string name="setup_frost_transparency">壁紙の透明度</string>
+    <string name="setup_frost_transparency_hint">壁紙がどれだけ透けて見えるか。</string>
+    <string name="setup_frost_card_transparency">カードの透明度</string>
+    <string name="setup_frost_card_transparency_hint">カード越しに壁紙がどれだけ透けて見えるか。</string>
     <string name="setup_low_storage_warning">ストレージ残量が少ないときに警告する</string>
     <string name="setup_low_storage_warning_hint">空き容量が 10 GB 未満のとき、Steam を起動する前に確認します。</string>
+    <string name="setup_discord_presence">Discord にプレイ中のゲームを表示</string>
+    <string name="setup_discord_presence_hint">セッションでプレイ中のゲームを Discord のステータスに表示します。この端末に Discord アプリをインストールしてログインしておく必要があります。</string>
+    <string name="discord_presence_steam">Steam を利用中</string>
+    <string name="discord_presence_desktop">デスクトップを利用中</string>
     <string name="ctrl_layout">レイアウト</string>
     <string name="ctrl_edit">編集</string>
     <string name="ctrl_reset">リセット</string>
@@ -1501,6 +1524,7 @@
     <string name="rail_percent">%1$d%%</string>
     <string name="rail_resume_named">%1$sを再開</string>
     <string name="roms_text">各セッションで /root/ROMs として表示されます。内部ストレージは /root/Storage にあります。</string>
+    <string name="roms_text_unmounted">各セッションで /root/ROMs として表示されます。</string>
     <string name="roms_none">フォルダが選択されていません</string>
     <string name="roms_applies">次回のセッションで有効になります。SDカードをサポートしています。</string>
     <string name="roms_choose">フォルダを選択</string>
@@ -1562,6 +1586,8 @@
     <string name="pip_unavailable">Androidがピクチャーインピクチャーを開けませんでした。</string>
     <string name="game_more">その他</string>
     <string name="game_edit_art">アートを編集</string>
+    <string name="game_unhide">非表示を解除</string>
+    <string name="game_hide_failed">Steamと同期できませんでした。Steamを終了してもう一度お試しください。</string>
     <string name="stores_in_steam_label">Steamに追加済み</string>
     <string name="game_shortcut">ショートカット</string>
     <string name="game_shortcut_add">ホーム画面に追加</string>
@@ -1583,7 +1609,6 @@
     <string name="game_file_folder">フロントエンドゲームファイル用のフォルダを選択</string>
     <string name="game_file_exported">ゲームファイルを %1$s に保存しました</string>
     <string name="game_frontend_files">フロントエンドファイル</string>
-
     <string name="main_wait_runtime">実行環境の処理が完了するまでお待ちください</string>
     <string name="main_wait_proton_install">互換性ツールのインストールが完了するまでお待ちください</string>
     <string name="load_compat_title">互換性ツールを準備しています</string>
@@ -1622,8 +1647,6 @@
     <plurals name="main_logs_cleared">
         <item quantity="other">%1$d個のセッションログフォルダを消去しました。</item>
     </plurals>
-    <string name="main_wadb_pair_failed">ワイヤレスデバッグのペアリングに失敗しました</string>
-    <string name="main_wadb_command_failed">ワイヤレスデバッグのコマンドに失敗しました</string>
     <string name="main_wadb_unavailable">ワイヤレスデバッグは利用できません</string>
     <string name="main_adb_copied">ADBコマンドをコピーしました</string>
     <string name="main_pick_roms">ROMフォルダを選択</string>
@@ -1664,7 +1687,6 @@
     <string name="main_removing_runtime">Linux実行環境を削除中</string>
     <string name="main_settings_main_screen">下部画面で設定を開けなかったため、メイン画面で開きました。</string>
     <string name="main_open_dev_options">設定で開発者向けオプションを開いてください</string>
-
     <string name="upd_unknown_apps_failed">Androidの「不明なアプリのインストール」設定を開けませんでした</string>
     <string name="upd_couldnt_check">確認できませんでした：%1$s</string>
     <string name="upd_no_download">このビルドには、このDroidDeckコピー用のダウンロードがありません</string>
@@ -1676,12 +1698,10 @@
     <string name="stores_login_in_browser">ブラウザ</string>
     <string name="upd_failed">アップデートに失敗しました</string>
     <string name="upd_not_offered">Androidがアップデートのインストールを表示しませんでした</string>
-
     <string name="decky_install_failed">Deckyのインストールに失敗しました：%1$s</string>
     <string name="decky_plugin_starting">プラグインのインポートを開始中…</string>
     <string name="decky_plugin_failed">プラグインのインポートに失敗しました：%1$s</string>
     <string name="decky_plugin_installed">プラグインをインストールしました。読み込むにはSteamを再起動してください。</string>
-
     <string name="drivers_not_checked">未確認 - 更新をタップして新しいドライバーを検索</string>
     <string name="drivers_bundle_sets_display">Android + Linux：ディスプレイドライバーも一緒に設定されます</string>
     <string name="drivers_bundle_sets_runtime">Android + Linux：ランタイムドライバーも一緒に設定されます</string>
@@ -1731,7 +1751,6 @@
     <string name="drivers_check_failed">確認に失敗</string>
     <string name="drivers_installed_pick_either">%1$sをインストールしました - どちらかの一覧で選択すると両方のドライバーが設定されます</string>
     <string name="drivers_installed_pick">%1$sをインストールしました - メニューで選択してください</string>
-
     <string name="session_wait_removal">実行環境の削除が完了するまでお待ちください</string>
     <string name="session_title_game">ゲーム</string>
     <string name="session_touch_auto_touchpad">トラックパッド</string>
@@ -1775,7 +1794,6 @@
     <plurals name="session_hint_enosys">
         <item quantity="other">ログに「Function not implemented」エラーが%1$d件あります。このデバイスでは、prootのseccomp高速化が補助プロセスの処理に失敗しています。%2$s →「%3$s」（または「%4$s」）を試してから、もう一度起動してください。</item>
     </plurals>
-
     <string name="mode_decky_plugins">プラグイン</string>
     <string name="mode_decky_plugins_hint">次回のSteamセッション用にプラグインのzipをインストールします。</string>
     <string name="mode_decky_plugin_downloading">ダウンロード中…</string>
@@ -1822,6 +1840,8 @@
     <string name="theme_gradient_detail">自分で選んだプライマリとセカンダリの色を、ボタンやハイライトにグラデーションで使います。</string>
     <string name="theme_gradient_primary">プライマリ</string>
     <string name="theme_gradient_secondary">セカンダリ</string>
+    <string name="theme_gradient_system">Androidの色を使う</string>
+    <string name="theme_gradient_system_hint">どちらの色も、壁紙とAndroidの色の設定に合わせて変わります。</string>
     <string name="theme_color_hue">色相</string>
     <string name="theme_color_saturation">彩度</string>
     <string name="theme_color_brightness">明度</string>
@@ -1852,7 +1872,6 @@
     <string name="game_sync_err_steam_library">Steamライブラリを利用できません</string>
     <string name="game_sync_err_previous_sd">以前のSDライブラリを利用できません</string>
     <string name="game_sync_err_game_storage">ゲームストレージを利用できません</string>
-    <string name="game_sync_err_added_games">追加したゲームのフォルダを利用できません</string>
     <string name="game_sync_err_manifests">Steamのマニフェストを利用できません</string>
     <string name="content_system_many">多数のシステム</string>
     <string name="fm_drive_internal">内部</string>
@@ -2081,6 +2100,13 @@
     <string name="stats_hud_red_mark">赤いマークは、HUD が温度を赤で表示する位置です。</string>
     <string name="stats_hud_whole_device">デバイス全体</string>
     <string name="stats_hud_battery_temp">バッテリー</string>
+    <string name="bottom_art_title">ゲームアート</string>
+    <string name="bottom_art_playing">プレイ中</string>
+    <string name="bottom_idle_selected">Steam で選択中</string>
+    <string name="bottom_idle_recent">最近プレイ</string>
+    <string name="bottom_idle_never">未プレイ</string>
+    <string name="bottom_idle_minutes">%1$d 分プレイ</string>
+    <string name="bottom_idle_hours">%1$d 時間プレイ</string>
     <string name="bottom_telemetry_send_title">ダッシュボード用データを送信</string>
     <string name="bottom_telemetry_send_auto">自動</string>
     <string name="bottom_telemetry_send_auto_hint">ここに表示されているすべてのゲーム（後から見つかったゲームを含む）でオンにします。オフにしたゲームはオフのままです。</string>
@@ -2103,6 +2129,96 @@
     <string name="bottom_chat_mic_off">マイク オフ</string>
     <string name="bottom_chat_mic_unavailable">このゲームではマイクがオフです。話すには、DroidDeckのSteam設定（オーディオ）でマイクをオンにして、ゲームを再起動してください。</string>
     <string name="bottom_chat_volume">音量 %1$d%%</string>
+    <string name="bottom_bar_hide">バーを隠す</string>
+    <string name="bottom_bar_show">バーを表示</string>
+    <string name="bottom_brightness">下画面の明るさ</string>
+    <string name="bottom_screen_off">下の画面をオフにする</string>
+    <string name="bottom_page_guides">ガイド</string>
+    <string name="bottom_guides_no_game">ゲームを起動すると、ここに Steam ガイドが表示されます。</string>
+    <string name="bottom_guides_continue">続きを読む</string>
+    <string name="bottom_guides_empty">このゲームの Steam ガイドはまだありません。</string>
+    <string name="bottom_guides_failed">Steam ガイドを読み込めませんでした。オンラインになってから再度お試しください。</string>
+    <string name="bottom_page_companion">コンパニオン</string>
+    <string name="bottom_companion_stardew_missing">農場をここに表示するには、SMAPI 用の Stardew Valley デュアルスクリーン MOD をインストールしてください。</string>
+    <string name="bottom_companion_title_screen">セーブデータを読み込むと、ここに農場が表示されます。</string>
+    <string name="bottom_companion_energy">スタミナ</string>
+    <string name="bottom_companion_health">体力</string>
+    <string name="bottom_companion_birthdays">今週の誕生日</string>
+    <string name="bottom_companion_quests">クエスト</string>
+    <string name="bottom_companion_skyrim_missing">キャラクターをここに表示するには、SKSE プラグイン SkyrimWebSocket をインストールしてください。</string>
+    <string name="bottom_companion_pipboy_missing">Pip-Boy をここに表示するには、F4SE プラグイン Thor Pip-Boy をインストールしてください。</string>
+    <string name="bottom_companion_level">レベル %1$d</string>
+    <string name="bottom_companion_magicka">マジカ</string>
+    <string name="bottom_companion_stamina">スタミナ</string>
+    <string name="bottom_companion_action_points">アクションポイント</string>
+    <string name="bottom_companion_caps">キャップ</string>
+    <string name="bottom_companion_rads">放射線</string>
+    <string name="bottom_companion_favorites">お気に入り</string>
+    <string name="companion_packages">パッケージ</string>
+    <string name="companion_for_game">このゲーム用</string>
+    <string name="companion_none_for_game">このゲーム用のコンパニオンパッケージはまだありません</string>
+    <string name="companion_import">インポート</string>
+    <string name="companion_import_empty">.ddcompanion ファイルをここに置くとインポートできます</string>
+    <string name="companion_import_action">インポート</string>
+    <string name="companion_imported">%1$s %2$s をインポートしました</string>
+    <string name="companion_installed">インストール済み</string>
+    <string name="companion_remove">削除</string>
+    <string name="companion_game_files">ゲームファイル</string>
+    <string name="companion_restart_game">起動設定の変更を適用するにはゲームを再起動してください</string>
+    <string name="companion_port_busy">別のアプリがポート %1$d を使用しているため、ゲームからこのページに接続できません</string>
+    <string name="companion_page_stopped">コンパニオンページが停止しました。</string>
+    <string name="bottom_page_mirror">ミラー</string>
+    <string name="bottom_mirror_pick">ミニマップなど、ここに表示したいゲーム画面の部分をドラッグで選びます。</string>
+    <string name="bottom_mirror_save">範囲を保存</string>
+    <string name="bottom_mirror_sharp">シャープ</string>
+    <string name="bottom_mirror_smooth">なめらか</string>
+    <string name="bottom_mirror_no_frame">現在ゲーム画面をコピーできません。</string>
+    <string name="bottom_guides_wiki">Wiki と修正</string>
+    <string name="bottom_guides_maps">マップ</string>
+    <string name="bottom_guides_saved">保存済み</string>
+    <string name="bottom_guides_tag_all">すべて</string>
+    <string name="bottom_guides_tag_walkthroughs">攻略</string>
+    <string name="bottom_guides_tag_secrets">秘密</string>
+    <string name="bottom_guides_pinned">マップをこのゲームのマップにピン留めしました。</string>
+    <string name="bottom_guides_pin_failed">その画像を保存できませんでした。</string>
+    <string name="bottom_guides_saved_note">オフラインで読めるようにページを保存しました。</string>
+    <string name="bottom_guides_search">ウェブを検索</string>
+    <string name="bottom_guides_markers">マーカー: %1$d</string>
+    <string name="bottom_guides_find_maps">マップを探す</string>
+    <string name="bottom_guides_saved_hint">リーダーで保存すると、ページをオフラインで読めます。</string>
+    <string name="bottom_guides_pin">マップとしてピン留め</string>
+    <string name="bottom_guides_pin_hint">画像を長押しするとマップとしてピン留めできます。</string>
+    <string name="bottom_guides_marker_hint">ピンチでズーム。長押しでマーカーを追加、タップで削除します。</string>
+    <string name="bottom_guides_link_wiki">ゲームの Wiki</string>
+    <string name="bottom_guides_link_pcgw">PCGamingWiki の修正</string>
+    <string name="bottom_guides_search_youtube">YouTube の攻略</string>
+    <string name="bottom_mirror_hide_off">表示</string>
+    <string name="bottom_mirror_hide_black">非表示</string>
+    <string name="bottom_mirror_hide_dim">暗く</string>
+    <string name="bottom_guides_steam">Steam ガイド</string>
+    <string name="bottom_guides_category">カテゴリ</string>
+    <string name="bottom_guides_maps_empty">ピン留めしたマップはまだありません</string>
+    <string name="bottom_guides_map_name">マップ %1$d</string>
+    <string name="bottom_guides_saved_empty">保存したページはまだありません</string>
+    <string name="bottom_mirror_options">ミラーの設定</string>
+    <string name="bottom_mirror_region">範囲</string>
+    <string name="bottom_mirror_top">上画面</string>
+    <string name="bottom_mirror_scaling">スケーリング</string>
+    <string name="bottom_companion_today">今日</string>
+    <string name="bottom_companion_gold">ゴールド</string>
+    <string name="bottom_companion_hotbar">ホットバー</string>
+    <string name="bottom_companion_in_days">%1$d 日後</string>
+    <string name="bottom_companion_character">キャラクター</string>
+    <string name="bottom_companion_weight">所持重量</string>
+    <string name="bottom_companion_radio">ラジオ</string>
+    <string name="bottom_qam_title">クイックアクセス</string>
+    <string name="bottom_qam_layout">レイアウト: %1$s</string>
+    <string name="bottom_qam_layout_full">全幅</string>
+    <string name="bottom_qam_layout_left">左</string>
+    <string name="bottom_qam_layout_center">中央</string>
+    <string name="bottom_qam_layout_right">右</string>
+    <string name="bottom_qam_layout_split">分割</string>
+    <string name="bottom_qam_unavailable">Steam のクイックアクセスメニューはまだ使えません。</string>
     <string name="bottom_page_telemetry">ゲーム内統計</string>
     <string name="bottom_hud_group">下部画面の HUD</string>
     <string name="bottom_strip_tabs">すべてのタブにストリップを表示</string>
@@ -2125,7 +2241,6 @@
     <string name="bottom_telemetry_elite">Elite Dangerous</string>
     <string name="bottom_telemetry_unknown_format">ポート%1$dでデータを受信していますが（%3$dバイトのパケット%2$d個）、このページではまだ読み取れない形式です。</string>
     <string name="bottom_telemetry_port_busy">別のプログラムがすでにポート%1$sを使用しているため、そのゲームはここに表示できません。</string>
-
     <string name="rtinst_removing">Linux実行環境を削除中</string>
     <plurals name="rtinst_removing_entries">
         <item quantity="other">Linux実行環境を削除中 · %1$d項目</item>
@@ -2139,7 +2254,6 @@
     <string name="rtinst_channel_description">Linux実行環境のインストール中または削除中に表示</string>
     <string name="rtinst_title_installing">Linux実行環境をインストール中</string>
     <string name="rtinst_title_removing">Linux実行環境を削除中</string>
-
     <string name="deskpkg_runtime_missing">Linux実行環境がインストールされていません</string>
     <string name="deskpkg_no_checksum">カタログに%1$sのチェックサムがありません</string>
     <string name="deskpkg_checksum_mismatch">チェックサムが一致しません - 何も変更されていません</string>
@@ -2147,7 +2261,6 @@
     <string name="deskpkg_place_failed">AppImageを配置できませんでした</string>
     <string name="deskpkg_extract_failed">展開に失敗しました</string>
     <string name="deskpkg_install_failed">インストールに失敗しました</string>
-
     <string name="flatpakmgr_setup_failed">Flatpakのセットアップに失敗しました（終了コード %1$d）</string>
     <string name="flatpakmgr_setup_unfinished">Flatpakのセットアップが完了しませんでした</string>
     <string name="flatpakmgr_busy">別のストアのタスクを実行中です</string>
@@ -2166,7 +2279,6 @@
     <string name="flatpakmgr_ref_media_codecs">メディアコーデック</string>
     <string name="flatpakmgr_ref_runtime">%1$sランタイム</string>
     <string name="flatpakmgr_ref_runtime_branch">%1$s実行環境 %2$s</string>
-
     <string name="appimg_too_small">ファイルが小さすぎるため、AppImageではありません</string>
     <string name="appimg_unreadable">ファイルを読み取れません：%1$s</string>
     <string name="appimg_not_linux">AppImageではありません（Linuxプログラムではありません）</string>
@@ -2181,7 +2293,6 @@
     <string name="appimg_extracting">%1$sを展開中</string>
     <string name="appimg_extract_failed">AppImageを展開できませんでした</string>
     <string name="appimg_extract_failed_detail">AppImageを展開できませんでした：%1$s</string>
-
     <string name="deckymgr_stop_session_loader">Decky Loaderをインストールする前に、実行中のセッションを停止してください</string>
     <string name="deckymgr_download_failed">Decky Loaderのダウンロードに失敗しました</string>
     <string name="deckymgr_size_mismatch">Decky Loaderのサイズがリリース情報と一致しません</string>
@@ -2230,13 +2341,11 @@
     <string name="deckymgr_activate_failed">インポートしたプラグインを有効にできませんでした</string>
     <string name="deckymgr_settings_failed">Deckyのプラグイン設定を更新できませんでした</string>
     <string name="deckymgr_restore_failed">既存のプラグインを復元できませんでした</string>
-
     <string name="adbfix_save_failed">ワイヤレスデバッグの識別情報を保存できませんでした</string>
     <string name="adbfix_command_failed">ADBコマンドに失敗しました（%1$d）</string>
     <string name="adbfix_not_confirmed">Androidは子プロセス制限の変更を確認しませんでした：%1$s</string>
     <string name="adbfix_no_pairing">ワイヤレスデバッグのペアリング情報が保存されていません</string>
     <string name="adbfix_enter_address">現在のワイヤレスデバッグのIPアドレスとポートを入力してください</string>
-
     <string name="adbpair_timed_out">ペアリングのポップアップを待機中にタイムアウトしました。DroidDeckからもう一度お試しください。</string>
     <string name="adbpair_discovery_failed_code">ペアリングのポップアップを検索できませんでした（%1$d）。Wi-Fiがオンになっているか確認してください。</string>
     <string name="adbpair_discovery_failed">ペアリングのポップアップを検索できませんでした：%1$s</string>
@@ -2254,7 +2363,6 @@
     <string name="adbpair_waiting_text">ワイヤレスデバッグをオンにして、「ペアリングコードでデバイスをペア設定」をタップしてください。</string>
     <string name="adbpair_waiting_long">ワイヤレスデバッグをオンにして、「ペアリングコードでデバイスをペア設定」をタップしてください。設定画面のままにしてください：コードはこの通知に入力します。</string>
     <string name="adbpair_code_label">6桁のペアリングコード</string>
-    <string name="adbpair_code_hint">「コードを入力」をタップし、設定に表示された6桁の数字を入力してください。</string>
     <string name="adbpair_title_code">Wi-Fiペアリングコードを入力</string>
     <string name="adbpair_title_retry">コードをもう一度入力</string>
     <string name="adbpair_enter_code">コードを入力</string>
@@ -2262,7 +2370,6 @@
     <string name="adbpair_title_done">Steamの準備ができました</string>
     <string name="adbpair_done_text">タップしてDroidDeckに戻ります。ワイヤレスデバッグはオフにしてかまいません。</string>
     <string name="adbpair_title_failed">ワイヤレスデバッグのセットアップが中断しました</string>
-
     <string name="selfinst_download_failed">ダウンロードに失敗しました</string>
     <string name="selfinst_size_mismatch">ダウンロードしたファイルのサイズが公開されているAPKと一致しないため、破棄しました。もう一度お試しください</string>
     <string name="selfinst_checksum_mismatch">ダウンロードしたファイルがチェックサムと一致しないため、破棄しました。もう一度お試しください</string>
@@ -2275,16 +2382,15 @@
     <string name="selfinst_no_signing">ダウンロードしたAPKに署名情報がありません</string>
     <string name="selfinst_wrong_signer">ダウンロードしたAPKはDroidDeckのリリースキーで署名されていません</string>
     <string name="appupd_http">アップデートカタログがHTTP %1$dを返しました</string>
-
     <string name="loadstate_starting">セッションを開始中…</string>
     <string name="loadstate_elapsed">%1$d:%2$02d 経過 · 処理中</string>
     <string name="loadstate_steam_update">Steamクライアントのアップデートをダウンロード中 · %1$d%%</string>
     <string name="loadstate_steam_update_applying">Steam クライアントの更新を適用しています…</string>
     <string name="loadstate_steam_client">Steamクライアントをダウンロード中 · %1$s</string>
-
     <string name="pextra_busy">互換性ツールのインストールはすでに実行中です</string>
     <string name="pextra_stop_session">互換性ツールをインストールする前に、実行中のセッションを停止してください</string>
-    <string name="pextra_no_release">%1$sのARM64リリースが見つかりませんでした</string>
+    <string name="pextra_no_release">%1$sの%2$sリリースが見つかりませんでした</string>
+    <string name="pextra_anticheat">アンチチート</string>
     <string name="pextra_no_space">%1$sのインストールには、ダウンロードサイズに加えて4GB以上の空き容量が必要です</string>
     <string name="pextra_downloading">%1$s %2$sをダウンロード中</string>
     <string name="pextra_retrying">ダウンロードを再試行中 · %1$d / %2$d回目</string>
@@ -2298,10 +2404,20 @@
     <string name="pextra_checksum_mismatch">チェックサムが一致しないため、ダウンロードを削除しました</string>
     <string name="pextra_session_started">ダウンロード中にセッションが開始されました。停止してから互換性ツールをインストールしてください</string>
     <string name="pextra_installing">%1$sをインストール中</string>
+    <string name="xproton_title">試験版ビルド</string>
+    <string name="xproton_install_file">ファイルからインストール</string>
+    <string name="xproton_archive_unsafe">アーカイブに安全でないリンクまたはパスが含まれています</string>
+    <string name="xproton_archive_invalid">未対応または無効なアーカイブ</string>
+    <string name="xproton_no_space">このProtonビルド用の空き容量が足りません</string>
+    <string name="xproton_unpacking">Protonを展開中（数分かかります）</string>
+    <string name="xproton_untar_failed">展開に失敗しました（tar %1$d）</string>
+    <string name="xproton_no_tree">アーカイブにProtonビルドが含まれていません</string>
+    <string name="xproton_place_failed">Protonビルドを配置できませんでした</string>
+    <string name="xproton_remove_failed">%1$sを完全に削除できませんでした</string>
+    <string name="xproton_installed">試験版Protonをインストールしました。Steam → プロパティ → 互換性 で選択してください。</string>
     <string name="pextra_install_failed">%1$sのインストールに失敗しました（終了コード %2$d）</string>
     <string name="pextra_could_not_install">%1$sをインストールできませんでした</string>
     <string name="esync_fetching">droiddeck-esyncパックを取得中</string>
-
     <string name="cmgr_fex_linux_helpers">Linux補助プログラム付き</string>
     <string name="cmgr_fex_dlls_only">DLLのみ</string>
     <string name="cmgr_original_proton_updated">元（前回の置き換え以降にProtonが更新されました）</string>
@@ -2324,13 +2440,11 @@
     <string name="cmgr_nightly_replaced">ダウンロードに失敗しました：このナイトリービルドは新しいビルドに置き換えられた可能性があります。一覧を更新してもう一度お試しください。</string>
     <string name="cmgr_list_predates_checksums">このパッケージ一覧はチェックサム導入前のものです。更新してからもう一度お試しください</string>
     <string name="cmgr_checksum_mismatch">チェックサムが一致しません</string>
-
     <string name="sprefs_upscaler_linear">リニア</string>
     <string name="sprefs_upscaler_nearest">ニアレスト</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR（品質）</string>
     <string name="sprefs_upscaler_sharpen">シャープのみ</string>
     <string name="sprefs_lod_bias_auto">自動（スケーリングに合わせる）</string>
-
     <string name="look_off_desc">何も適用されません。</string>
     <string name="look_game_clarity">ゲームクラリティ</string>
     <string name="look_game_clarity_desc">シャープ化に少しコントラストを加えた、普段使い向け。</string>
@@ -2354,7 +2468,6 @@
     <string name="look_pixel_clean_desc">2Dや古いタイトル向けのくっきりしたピクセル。</string>
     <string name="look_anime_edge">アニメエッジ</string>
     <string name="look_anime_edge_desc">トゥーン輪郭線とシャープ化。</string>
-
     <string name="gpuinfo_not_adreno">Adreno GPUではありません</string>
     <string name="gpuinfo_powervr">システムの PowerVR ドライバー: 互換性はデバイスによって異なります</string>
     <string name="gpuinfo_xclipse">実験的: RADV またはシステムの Xclipse ドライバー</string>
@@ -2374,12 +2487,10 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK はシステムの PowerVR ランタイムによって提供されます。他の DXVK パッケージは保存できますが、このドライバーでは適用されません。</string>
     <string name="gpuinfo_supported">サポート対象</string>
     <string name="gpuinfo_experimental">実験的：ドライバーはテストビルドです</string>
-    <string name="gpuinfo_a850_experimental">Adreno 850の実験的サポート：互換性のある実験版のディスプレイドライバーとゲームドライバーが必要です。このデバイスでは未検証です</string>
     <string name="gpuinfo_below_tested">テスト済みハードウェア（Adreno 725以降）未満：動作しない可能性があります</string>
     <string name="gpuinfo_unsupported">サポート対象外：このGPUで利用できる互換グラフィックスバックエンドがありません</string>
     <string name="gpuinfo_bridge">Mali ブリッジを経由して、端末内蔵の Vulkan ドライバー上で動作します</string>
     <string name="gpuinfo_bridge_off">Mali ブリッジがオフの場合はサポートされません。Turnip には Adreno (Snapdragon) GPU が必要です</string>
-
     <string name="turnip_rate_limited">GitHubのレート制限に達しました。後でもう一度お試しください</string>
     <string name="turnip_github_http">GitHubがHTTP %1$dを返しました</string>
     <string name="turnip_download_failed">ダウンロードに失敗しました</string>
@@ -2400,16 +2511,12 @@
     <string name="bundle_no_manifest">ドライバーバンドルではありません：androidドライバーとlinuxドライバーを指定するmanifest.jsonがありません</string>
     <string name="bundle_entry_outside">ドライバーバンドルではありません：%1$sがバンドルの外を指しています</string>
     <string name="bundle_too_large">ドライバーバンドルではありません：展開後のサイズが%1$d MBを超えます</string>
-
     <string name="gstore_sd_card">SDカード</string>
     <string name="gstore_folder">フォルダ</string>
-
     <string name="logshare_chooser">セッションログを共有</string>
-
     <string name="hdr_needs_android_10">Android 10以降が必要です（色空間付きのディスプレイレイヤー）</string>
     <string name="hdr_none">このディスプレイはHDRに対応していません</string>
     <string name="hdr_not_hdr10">このディスプレイは%1$sに対応していますが、HDR10には対応していません</string>
-
     <string name="gpu_this_gpu">このGPU</string>
     <string name="phantom_title_on">子プロセス制限がオンです</string>
     <string name="phantom_title_unset">子プロセス制限が未設定です</string>
@@ -2419,6 +2526,8 @@
     <string name="phantom_instructions_fix">%1$s それができない場合は、このデバイスをADBが使えるPCに接続し、以下のコマンドを実行してください。その後ここに戻って再確認してください。</string>
     <string name="phantom_instructions_off">Steamセッションを開始できます。</string>
     <string name="phantom_instructions_not_applicable">このAndroidバージョンではこの制限は使用されません。</string>
+    <string name="phantom_title_uncounted">子プロセスの制限は DroidDeck が対処します</string>
+    <string name="phantom_instructions_uncounted">DroidDeck はセッションのほとんどのプログラムを Android が数えないプロセスで実行するため、セッションは上限を大きく下回り、開発者向けオプションはオフのままでかまいません。Steam とその補助プロセスの一部は引き続き数えられます。</string>
     <string name="phantom_fix_toggle">開発者向けオプションで「子プロセスの制限を無効化」をオンにし、その後も開発者向けオプションをオンのままにしてください。</string>
     <string name="phantom_fix_no_toggle">このAndroidバージョンにはこのスイッチがありません。ワイヤレスデバッグを使って、このデバイスから変更してください。</string>
     <string name="upd_block_no_apk">このビルドには、このDroidDeckコピー用のダウンロードがありません。</string>
@@ -2458,10 +2567,16 @@
     <string name="driver_tag_bundle">ANDROID + LINUX</string>
     <string name="phantom_warning">%1$s。%2$s\n\n%3$s</string>
     <string name="display_session">セッションの表示</string>
-    <string name="display_resolution">解像度</string>
+    <string name="display_zero_copy">ゼロコピー表示</string>
+    <string name="display_resolution_landscape">横向きの解像度</string>
+    <string name="display_resolution_portrait">縦向きの解像度</string>
+    <string name="display_follow_landscape">横向きに合わせる (%1$d×%2$d)</string>
+    <string name="display_follow_portrait">縦向きに合わせる (%1$d×%2$d)</string>
     <string name="display_game_fit">16:9ゲームの表示</string>
     <string name="display_game_fit_hint">16:9のゲームをこのディスプレイにどう合わせるか。次回のセッションから。</string>
     <string name="display_game_fit_unavailable">「画面に合わせる」か、16:9より縦長のカスタムサイズを選んでください。</string>
+    <string name="display_avoid_notch">ノッチを避ける</string>
+    <string name="display_avoid_notch_hint">映像をカメラの切り欠きから離します。セッションに戻ると反映されます。</string>
     <string name="display_preserve">縦横比を保持</string>
     <string name="display_stretch">画面いっぱいに引き伸ばす</string>
     <string name="display_image_scaling">画像のスケーリング</string>
@@ -2483,7 +2598,6 @@
     <string name="device_info_copied">コピーしました。</string>
     <string name="force_ssbs_title">SSBSを強制</string>
     <string name="force_ssbs_hint">Wineがオフにし続けるCPUの速度設定をオンに保ちます。Snapdragon 8 EliteではWindowsゲームが速くなることがあります。古いチップではほとんど変化がありません。次のゲーム起動時に反映されます。</string>
-
     <string name="rail_stores">ストア</string>
     <string name="source_steam">Steam</string>
     <string name="source_added">カスタム</string>
@@ -2591,6 +2705,7 @@
     <string name="library_display_smaller">小さいカード</string>
     <string name="library_display_title">タイトルを表示</string>
     <string name="library_display_size">サイズを表示</string>
+    <string name="library_display_ratings">評価を表示</string>
     <string name="stores_sort_last_played">最近プレイ</string>
     <string name="stores_sort_recently_installed">最近インストール</string>
     <string name="stores_sort_title_asc">タイトル A–Z</string>
@@ -2598,6 +2713,8 @@
     <string name="stores_sort_size_desc">サイズ: 大きい順</string>
     <string name="stores_sort_size_asc">サイズ: 小さい順</string>
     <string name="stores_sort_release_date">リリース日</string>
+    <string name="stores_sort_metacritic">Metacritic スコア</string>
+    <string name="stores_sort_steam_rating">Steam の評価</string>
     <string name="stores_view_list">リスト表示</string>
     <string name="stores_view_cards">カード表示</string>
     <string name="stores_view_capsules">パッケージ表示</string>
@@ -2749,6 +2866,7 @@
     <string name="stores_login_error_ssl">ログインページへの接続は安全ではありません。</string>
     <string name="stores_login_error_verification">ログインを確認できませんでした。もう一度お試しください。</string>
     <string name="stores_login_error_generic">ログインに失敗しました。もう一度お試しください。</string>
+    <string name="stores_login_continue_in_browser">%1$s で追加の手順が必要です。開いたブラウザーで完了してから、もう一度お試しください。</string>
     <string name="common_close">閉じる</string>
     <string name="common_back">戻る</string>
     <string name="common_edit">編集</string>
@@ -2834,6 +2952,19 @@
     <string name="gpu_mode_pair_detail">1 つの組み合わせを選び、両方のドライバーをまとめて設定します</string>
     <string name="gpu_mode_mix">個別に選ぶ</string>
     <string name="gpu_mode_mix_detail">ディスプレイドライバーとランタイムドライバーを別々に選びます</string>
+    <string name="fex_builds_title">FEX ビルド</string>
+    <string name="fex_mode_title">FEX の選び方</string>
+    <string name="fex_mode_auto_detail">最新ビルドを常に使用</string>
+    <string name="fex_mode_pair_detail">1 つのビルドを選択；両方に適用</string>
+    <string name="fex_mode_mix_detail">Linux と Windows を個別に選択</string>
+    <string name="fex_slot_linux">Linux FEX</string>
+    <string name="fex_slot_windows">Windows DLL</string>
+    <string name="fex_pair_title">ビルドを選択</string>
+    <string name="fex_mix_title">それぞれ選択</string>
+    <string name="fex_change_linux">Linux FEX を変更</string>
+    <string name="fex_change_windows">Windows DLL を変更</string>
+    <string name="fex_builds_group">ビルド</string>
+    <string name="fex_none_listed">ビルドはまだありません。更新して探してください。</string>
     <string name="gpu_mode_pair_short">ペア</string>
     <string name="gpu_mode_mix_short">個別</string>
     <string name="gpu_src_auto">自動</string>
@@ -2966,7 +3097,6 @@
     <string name="touch_icon_color">アイコンの色</string>
     <string name="touch_button_color">ボタンの色</string>
     <string name="touch_no_icon">アイコンなし</string>
-
     <string name="stores_sync_sign_in">サインインを確認中…</string>
     <string name="stores_sync_library">ライブラリを取得中…</string>
     <string name="stores_sync_game_list">ゲームリストを取得中…</string>
@@ -3130,7 +3260,7 @@
     <string name="hand_camera_done">完了</string>
     <string name="glasses_xreal_network_missing">グラスの USB Ethernet 接続を待っています。このスマートフォンでは、アプリがこの接続を利用できない場合があります。</string>
     <string name="glasses_xreal_connection_failed">XREAL との接続が中断されたか、サポートされていない応答が返されました。再試行しています…</string>
-    <string name="glasses_xreal_experimental">1S のサポートは試験運用中です。グラスのメニューで Follow モードを使い、安定化をオフにしてください。トラッキングの方向と表示モードは、まだ実機でのテストが必要です。</string>
+    <string name="glasses_xreal_experimental">XREAL 1S、One、One Pro、One Pro+、Auraの試験的なサポートです。グラスのメニューでFollowモードを使用し、安定化をオフにしてください。AuraではSpatial Anchorもオフにしてください。ヘッドトラッキングと2D/3D切り替えは、AuraとOne Pro+でテスト済みです。</string>
     <string name="glasses_pro2_experimental">Pro 2 のヘッドトラッキングは試験運用中です。明るさと音量の調整、および表示モードの切り替えにはまだ対応していません。</string>
     <string name="stores_fact_developer">開発元</string>
     <string name="stores_fact_publisher">パブリッシャー</string>
@@ -3168,9 +3298,11 @@
     <string name="drawer_component_downloads_hint">ダウンロードは「コンポーネント」ページと共有されます。上でダウンロード済みのバージョンを選ぶと、次回のゲーム起動時に使用されます。</string>
     <string name="drawer_component_choose_download">ダウンロードするバージョンを選択</string>
     <string name="display_picture_position">画面の位置</string>
+    <string name="display_picture_position_landscape">画面の位置（横向き）</string>
+    <string name="display_picture_position_portrait">画面の位置（縦向き）</string>
     <string name="display_position_top">上</string>
     <string name="display_position_bottom">下</string>
-    <string name="display_position_center">中央（既定）</string>
+    <string name="display_position_center">中央</string>
     <string name="display_position_left">左</string>
     <string name="display_position_right">右</string>
     <string name="setup_tab_storage">ストレージ</string>
@@ -3189,6 +3321,8 @@
     <string name="storage_default_group">インストール先</string>
     <string name="storage_default_title">デフォルトのストレージ</string>
     <string name="storage_default_hint">ストアからの新しいインストールは選択した場所に保存されます。既存のゲームはそのままです。Steamライブラリは独自の設定を使用します。</string>
+    <string name="storage_shared_mount">Linux でのスマホのストレージ</string>
+    <string name="storage_shared_mount_hint">スマホの内部ストレージを /root/Storage にマウントします。オフにすると、そこから追加したゲームフォルダーだけがマウントされます。SD カードには影響しません。次のセッションから適用されます。</string>
     <string name="storage_default_ask">毎回確認する</string>
     <string name="storage_default_ask_detail">インストールごとに保存先を選択します</string>
     <string name="storage_default_internal">内部ストレージ</string>
@@ -3337,10 +3471,19 @@
     <string name="storage_shared_prefix">Steam の共有プレフィックス</string>
     <string name="storage_shared_prefix_detail">Steam が独自の Windows ヘルパーをここで実行します</string>
     <string name="storage_reset_shared_confirm">削除します（%1$s）。次に必要になったとき Steam が新しく作成します。</string>
+    <string name="storage_remove_launcher_confirm">このストアアプリの Wine プレフィックスとシェーダーキャッシュ（%1$s）を、サインイン情報やそこにしかないセーブデータごと削除します。中で動くゲームは新しいプレフィックスで始まり、アプリの再セットアップが必要になる場合があります。クラウドのセーブデータはアカウントに残ります。</string>
+    <string name="storage_system_clearable">%1$s を消去できます</string>
+    <string name="storage_item_system_caches">Linux と Steam のキャッシュ</string>
+    <string name="storage_item_system_caches_detail">古い一時ファイル、ダウンロード済みパッケージ、Steam のウェブキャッシュ</string>
+    <string name="storage_cache_temp">古い一時ファイル</string>
+    <string name="storage_cache_packages">ダウンロード済みパッケージ</string>
+    <string name="storage_cache_steam_web">Steam のウェブキャッシュ</string>
+    <string name="storage_cache_steam_corrupt">破損した Steam ダウンロード</string>
+    <string name="storage_cache_detail">必要なときに再作成されます</string>
+    <string name="storage_clear">消去</string>
     <string name="storage_launcher_prefix">ストアアプリとそれで動くゲーム</string>
     <string name="storage_launcher_used_by">%1$s が使用</string>
     <string name="storage_shortcut_app">Steam 以外のゲーム %1$s</string>
-    <string name="storage_unknown_prefix_detail">どのゲームにも一致しないため保持されます</string>
     <string name="storage_remove_selected">選択項目を削除 · %1$s</string>
     <string name="storage_uninstall_selected">選択項目をアンインストール · %1$s</string>
     <string name="storage_bulk_prefixes">Wineプレフィックス</string>
@@ -3457,6 +3600,7 @@
     <string name="glasses_resolution_auto">自動</string>
     <string name="glasses_resolution_inherit">2D/3Dと同じ</string>
     <string name="glasses_resolution_hint">片目あたりの出力解像度</string>
+    <string name="glasses_resolution_3d_hint">左右並びの信号全体。片目ごとに半分を表示します。</string>
     <string name="glasses_refresh_30_hint">スマートグラスでゲームを有効にすると、ディスプレイのネイティブ30Hzモードが選択されます。</string>
     <string name="glasses_3dof_hint">平面ゲームを目の前に固定して、周囲を見渡せるようにします。3Dに切り替えずにスマートグラスでゲームを有効にします。</string>
     <string name="glasses_quick_actions">クイックアクション</string>
@@ -3751,6 +3895,7 @@
     <string name="sync_not_running">Syncthingは実行されていません。</string>
     <string name="session_end_steam_sigill">Steamが不正な命令（SIGILL）で停止しました。CPU命令の互換性の問題か、クライアントのクラッシュの可能性があります。デバイスの詳細とあわせてログを共有してください。</string>
     <string name="session_end_steam_try_x64">Steamの設定 → Steamクライアント → x86-64（試験運用）を試すことができます。追加のダウンロードが必要で、動作が遅くなる場合があります。</string>
+    <string name="session_end_fex_kernel">x86プログラムとx86-64版SteamクライアントはFEXで動作しますが、このデバイスのLinuxカーネル（%1$s）はCPU IDレジスタ（cpuid）を公開しないため、FEXは動作できません。</string>
     <string name="session_end_vulkan_device">Linuxグラフィックスドライバーが使用可能なVulkanデバイスを見つけられませんでした。選択したLinux GPUドライバーがこのGPUに対応しているか確認してください。</string>
     <string name="session_end_gpu_unsupported">現在の構成ではこのGPUに対応するLinux Vulkanドライバーがないため、このセッションを開始できません。Adreno TurnipドライバーではMediaTek/Mali GPUに対応させることはできません。</string>
     <string name="tracking_recovery_look">明るい部屋でゆっくりと周囲を見回してください。\nトラッキングカメラを遮るものがないように、家具などの見えるものに顔を向けてください。</string>
@@ -3802,6 +3947,7 @@
     <string name="stores_owned_in_library">ライブラリの所有ゲーム</string>
     <string name="library_filter_added">追加したゲーム</string>
     <string name="library_filter">フィルター</string>
+    <string name="library_random">ランダムにゲームを選ぶ</string>
     <string name="library_filter_installed">インストール済みのみ</string>
     <string name="library_filter_all_owned">所有するすべてのゲーム</string>
     <string name="library_no_installed_matches">フィルターに一致するインストール済みのゲームはありません。</string>
@@ -3963,6 +4109,13 @@
     <string name="stores_gamejolt_build_open">Game Jolt で開く</string>
     <string name="stores_gamejolt_archive">%1$s 形式のアーカイブには対応していません</string>
     <string name="stores_gamejolt_extract_failed">ダウンロードを展開できませんでした (終了コード %1$d)</string>
+    <string name="stores_humble_not_owned">Humble ライブラリにありません</string>
+    <string name="stores_humble_no_build">このゲームには Windows 版も Linux 版のダウンロードもありません</string>
+    <string name="stores_humble_no_exe">ダウンロードに Windows ゲームが見つかりません</string>
+    <string name="stores_humble_no_linux_exe">ダウンロードに x86 Linux プログラムが見つかりません</string>
+    <string name="stores_humble_no_link">Humble がダウンロードリンクを返しませんでした</string>
+    <string name="stores_humble_download_failed">Humble が HTTP %1$d を返しました</string>
+    <string name="stores_humble_checksum">ダウンロードが Humble のチェックサムと一致しません。もう一度お試しください。</string>
     <string name="stores_gamejolt_download_unreachable">Game Jolt に接続できませんでした</string>
     <string name="stores_gamejolt_download_no_link">Game Jolt がダウンロードリンクを提供しませんでした</string>
     <string name="stores_gamejolt_section_featured">注目</string>
@@ -3995,16 +4148,15 @@
     <string name="addons_sort_downloads">ダウンロード数順</string>
     <string name="addons_category_all">すべてのカテゴリ</string>
     <string name="addons_none_found">アドオンが見つかりません</string>
+    <string name="addons_curse_busy">先に CurseForge を閉じてください</string>
     <string name="addons_unreachable">%1$s に接続できませんでした</string>
     <string name="addons_no_file">このゲームバージョン用のファイルがありません</string>
     <string name="input_reset_positions">位置をリセット</string>
     <string name="input_show_label">ラベルを表示</string>
     <string name="input_layout_import_failed">このレイアウトをインポートできませんでした</string>
     <string name="epic_third_party_managed">%1$s からインストールします</string>
-
     <string name="theme_white_red">緋色の雪</string>
     <string name="theme_white_red_detail">白いサーフェスに赤のアクセント。</string>
-
     <string name="rail_soundtracks">サウンドトラック</string>
     <string name="rail_music">音楽</string>
     <string name="soundtracks_options">再生オプション</string>
@@ -4081,7 +4233,58 @@
     <string name="hud_readings_shown">表示中</string>
     <string name="hud_readings_count">%2$d 中 %1$d</string>
     <string name="exit_hint_back">もう一度戻るを押すと終了します</string>
-
     <string name="display_integer_scaling">整数スケーリング</string>
-    <string name="display_integer_scaling_hint">収まる最大の整数倍率を使用します。元の画像が大きすぎる場合は、切り抜きを避けるため画像全体を収めます。解像度は別途設定します。</string>
+    <string name="display_integer_scaling_hint">画面に収まる最大の整数倍率を使用します。画面の端が切れる場合があります。元画像が出力より大きい場合、小数倍率で画像全体を表示します。解像度は別途設定します。</string>
+    <string name="display_scaling_integer">整数</string>
+    <string name="display_scaling_fit">画面に合わせる</string>
+    <string name="drawer_antialiasing">アンチエイリアス</string>
+    <string name="theme_custom">カスタム</string>
+    <string name="theme_custom_detail">インターフェースの各色を個別に選択します。</string>
+    <string name="theme_custom_background">背景</string>
+    <string name="theme_custom_surface">パネル</string>
+    <string name="theme_custom_surface_variant">浮き上がったパネル</string>
+    <string name="theme_custom_line">区切り線</string>
+    <string name="theme_custom_line2">境界線</string>
+    <string name="theme_custom_on_background">メインテキスト</string>
+    <string name="theme_custom_on_surface_variant">サブテキスト</string>
+    <string name="theme_custom_primary">ボタンとメインアクセント</string>
+    <string name="theme_custom_on_primary">ボタンのテキスト</string>
+    <string name="theme_custom_signal">強調表示</string>
+    <string name="theme_custom_good">成功</string>
+    <string name="theme_custom_error">エラー</string>
+    <string name="theme_custom_warning">警告</string>
+    <string name="hud_only_during_game">ゲーム中のみHUDを表示</string>
+    <string name="hud_only_during_game_hint">ゲームのフレームが検出されないときはHUDを非表示にする。</string>
+    <string name="steam_store_close_steam">先に Steam を閉じてください</string>
+    <string name="steam_store_session_wait">先に Steam のダウンロードを一時停止してください</string>
+    <string name="steam_store_linux_build">このゲームは Linux 版をインストールします。Steam からインストールしてください。</string>
+    <string name="game_zoom_title">ゲームズーム</string>
+    <string name="game_zoom_hint">ゲームの拡大率を100%から300%の間で調整します</string>
+    <string name="glasses_shortcut_group">ゲーム内ショートカット</string>
+    <string name="glasses_show_shortcut">Smart Glasses のショートカットを表示</string>
+    <string name="glasses_show_shortcut_hint">ゲーム画面上に Smart Glasses のフローティングボタンを表示します。</string>
+    <string name="display_filter_game_profile">%1$s プロファイルを使用中: %2$s</string>
+    <string name="display_filter_default_profile">デフォルトプロファイルを使用中: %1$s</string>
+    <string name="settings_search_history">検索履歴</string>
+    <string name="settings_search_history_clear">検索履歴を消去</string>
+    <string name="theme_custom_rgb">RGB モード</string>
+    <string name="theme_custom_rgb_hint">メインカラーと強調表示の色を虹色に切り替えます。</string>
+    <string name="theme_custom_rgb_locked">有効時は RGB モードによって制御されます。</string>
+    <string name="shader_prep_title">シェーダーを準備</string>
+    <string name="shader_prep_complete">完了</string>
+    <string name="shader_prep_waiting">待機中</string>
+    <string name="shader_prep_failed">失敗: %1$s</string>
+    <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
+    <string name="shader_prep_manual">手動で準備</string>
+    <string name="shader_prep_start">準備</string>
+    <string name="shader_prep_preparing">シェーダーを準備中</string>
+    <string name="shader_prep_clear">シェーダーキャッシュを消去</string>
+    <string name="display_upscale_order">アップスケールの順序</string>
+    <string name="display_upscale_order_before">フレーム生成の前</string>
+    <string name="display_upscale_order_after">フレーム生成の後</string>
+    <string name="display_upscale_order_auto_after">「自動」は現在、フレーム生成の後にアップスケールしています（ゲームの映像がHDRの間はフレーム生成の前）。</string>
+    <string name="display_upscale_order_auto_before">「自動」は現在、フレーム生成の前にアップスケールしています。</string>
+    <string name="display_upscale_order_rule_after">デフォルトのフィルターとフレーム生成では、「自動」はフレーム生成の後にアップスケールします。画面エフェクトがオンのとき、ゲームの映像がHDRのとき、VR、サイドバイサイド3D、または仮想スクリーンの表示がオンのときは、フレーム生成の前にアップスケールします。</string>
+    <string name="display_upscale_order_rule_before">デフォルトのフィルターとフレーム生成では、「自動」はフレーム生成の前にアップスケールします。</string>
+    <string name="display_upscale_order_note">「フレーム生成の前」は、ゲームの各フレームを1回アップスケールしてからフレーム生成を行います。「フレーム生成の後」は、ゲームの解像度でフレーム生成を実行し、出力される各フレームをアップスケールします。ポストプロセスの画面エフェクトが有効なとき、ゲームの映像がHDRのとき、VR、サイドバイサイド3D、または仮想スクリーンの表示がオンのときは無視されます。</string>
 </resources>

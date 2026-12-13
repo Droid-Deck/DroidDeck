@@ -26,7 +26,7 @@ HARNESS = textwrap.dedent("""\
 
 
 class FexSelectTest(unittest.TestCase):
-    def run_select(self, installed=None, loads=False, catalog=None, installable=()):
+    def run_select(self, installed=None, loads=False, catalog=None, installable=(), previous=None):
         with tempfile.TemporaryDirectory() as root:
             if installed:
                 Path(root, "tag").write_text(installed + "\n")
@@ -37,9 +37,12 @@ class FexSelectTest(unittest.TestCase):
                     .replace("/usr/local/bin/FEX", "$ROOT/FEX"))
             script = HARNESS + body + 'if fex_ready; then echo "NOW $FEX_NOW|$FEX_FROM"; else echo FAILED; fi\n'
             env = dict(os.environ, ROOT=root, LOADS="1" if loads else "0", INSTALLABLE=" ".join(installable))
-            env.pop("BL_FEX_TAG", None)
+            for key in ("DD_FEX_TAG", "DD_FEX_PREVIOUS_TAG", "DD_FEX_PREVIOUS_SHA256", "DD_FEX_PREVIOUS_URLS"):
+                env.pop(key, None)
+            if previous:
+                env.update(DD_FEX_PREVIOUS_TAG=previous, DD_FEX_PREVIOUS_SHA256="prevsha", DD_FEX_PREVIOUS_URLS="c d")
             if catalog:
-                env.update(BL_FEX_TAG=catalog, BL_FEX_SHA256="catsha", BL_FEX_URLS="a b")
+                env.update(DD_FEX_TAG=catalog, DD_FEX_SHA256="catsha", DD_FEX_URLS="a b")
             out = subprocess.run(["bash", "-c", script], env=env, text=True, capture_output=True, timeout=10)
             self.assertEqual(0, out.returncode, out.stderr)
             lines = out.stdout.splitlines()
@@ -73,6 +76,22 @@ class FexSelectTest(unittest.TestCase):
     def test_a_first_install_falls_back_to_the_built_in_build(self):
         installs, now = self.run_select(catalog="fex-2610-r6", installable=["fex-2610-r5"])
         self.assertEqual(["INSTALL fex-2610-r6 catsha a b", "INSTALL fex-2610-r5 builtin builtin-url"], installs)
+        self.assertEqual("NOW fex-2610-r5|built-in", now)
+
+    def test_a_chosen_build_that_does_not_install_falls_back_to_the_previous_one(self):
+        installs, now = self.run_select(catalog="fex-2610-r7", previous="fex-2610-r6", installable=["fex-2610-r6"])
+        self.assertEqual(["INSTALL fex-2610-r7 catsha a b", "INSTALL fex-2610-r6 prevsha c d"], installs)
+        self.assertEqual("NOW fex-2610-r6|previous; fex-2610-r7 did not install", now)
+
+    def test_a_working_build_wins_over_the_previous_one(self):
+        installs, now = self.run_select(installed="fex-2610-r5", loads=True, catalog="fex-2610-r7", previous="fex-2610-r6",
+                                        installable=["fex-2610-r6"])
+        self.assertEqual(["INSTALL fex-2610-r7 catsha a b"], installs)
+        self.assertEqual("NOW fex-2610-r5|kept; fex-2610-r7 did not install", now)
+
+    def test_a_previous_build_that_does_not_install_falls_back_to_the_built_in_build(self):
+        installs, now = self.run_select(catalog="fex-2610-r7", previous="fex-2610-r6", installable=["fex-2610-r5"])
+        self.assertEqual(["INSTALL fex-2610-r7 catsha a b", "INSTALL fex-2610-r6 prevsha c d", "INSTALL fex-2610-r5 builtin builtin-url"], installs)
         self.assertEqual("NOW fex-2610-r5|built-in", now)
 
     def test_nothing_usable_fails(self):
