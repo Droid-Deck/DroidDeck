@@ -35,6 +35,8 @@ public:
                       VkImage targetImage, VkImageView targetView,
                       uint32_t width, uint32_t height);
 
+    void commitRecorded();
+    void discardRecorded();
     void reset();
     void timingSubmitted();
     void timingCompleted();
@@ -44,7 +46,7 @@ public:
 
 private:
     struct Slot { VkImage img = VK_NULL_HANDLE; VkDeviceMemory mem = VK_NULL_HANDLE;
-                  VkImageView view = VK_NULL_HANDLE; bool valid = false; };
+                  VkImageView view = VK_NULL_HANDLE; bool valid = false; uint64_t frameId = 0; };
     bool  makeSlot(Slot& s, uint32_t w, uint32_t h, VkFormat fmt);
     void  destroySlot(Slot& s);
     bool  destroyRing(bool deviceIdleConfirmed = false, bool* deviceLost = nullptr);
@@ -72,6 +74,14 @@ private:
     uint32_t builtW_ = 0, builtH_ = 0;
     VkFormat builtFmt_ = VK_FORMAT_UNDEFINED;
     uint64_t frames_ = 0;
+    uint64_t nextFrameId_ = 0;
+    bool     processPending_ = false;
+    bool     recordPendingSubmit_ = false;
+    bool     recordAwaitingCompletion_ = false;
+    int      savedCurr_ = 0;
+    uint32_t savedHistory_ = 0;
+    bool     savedSlotValid_ = false;
+    uint64_t savedSlotFrameId_ = 0;
     static constexpr uint32_t kTimingSlots = 8;
     VkQueryPool timingPool_ = VK_NULL_HANDLE;
     float timestampPeriodNs_ = 0.0f;

@@ -6,7 +6,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertHasClickAction
-import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onAllNodesWithText
@@ -93,7 +92,7 @@ class StoragePanelScanStateTest {
         StorageSummary.file(RuntimeEnvironment.getApplication().filesDir).delete()
     }
 
-    @Test fun savedOverviewWithFailedScanDisablesTilesShowsRetryAndRecovers() {
+    @Test fun savedOverviewWithFailedScanShowsRetryOpensWaitingSectionAndRecovers() {
         val ctx = RuntimeEnvironment.getApplication()
         val live = sampleReport()
         val saved = StorageSummary.of(live)
@@ -117,18 +116,22 @@ class StoragePanelScanStateTest {
 
         compose.onNodeWithText(ctx.getString(R.string.storage_clean_up)).assertIsNotEnabled()
         compose.onNodeWithText(ctx.getString(R.string.storage_failed, "disk unreadable")).assertExists()
-        compose.onAllNodesWithText(ctx.getString(R.string.storage_tools)).onLast().assertHasNoClickAction()
+
+        // Opening a category while report == null shows its waiting header and retry UI instead of staying on Overview.
+        compose.onAllNodesWithText(ctx.getString(R.string.storage_tools)).onLast().assertHasClickAction()
+        compose.onAllNodesWithText(ctx.getString(R.string.storage_tools)).onLast().performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(ctx.getString(R.string.storage_back)).assertExists()
+        compose.onNodeWithText(ctx.getString(R.string.storage_failed, "disk unreadable")).assertExists()
 
         shouldFail.set(false)
         compose.onNodeWithText(ctx.getString(R.string.store_try_again)).performClick()
         awaitCondition { !StorageState.scanning && StorageState.report != null }
 
-        compose.onNodeWithText(ctx.getString(R.string.storage_clean_up)).assertIsEnabled()
-        compose.onAllNodesWithText(ctx.getString(R.string.storage_tools)).onLast().assertHasClickAction()
-        compose.onAllNodesWithText(ctx.getString(R.string.storage_tools)).onLast().performScrollTo().performClick()
-        compose.waitForIdle()
-        compose.onNodeWithText(ctx.getString(R.string.storage_back)).assertExists()
         compose.onNodeWithText(ctx.getString(R.string.storage_in_use), ignoreCase = true).assertExists()
+        compose.onNodeWithText(ctx.getString(R.string.storage_back)).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(ctx.getString(R.string.storage_clean_up)).assertIsEnabled()
     }
 
     @Test fun initialScanFailureWithoutSavedSummaryShowsRetryButton() {

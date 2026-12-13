@@ -28,12 +28,14 @@ class StoresStateUninstallTest {
 
     @Before fun setUp() {
         StoresState.uninstalling.clear()
+        StoresState.resetRefreshForTest()
         StoresState.workerStarter = defaultStarter
         StorageState.resetForTest()
     }
 
     @After fun tearDown() {
         StoresState.uninstalling.clear()
+        StoresState.resetRefreshForTest()
         StoresState.workerStarter = defaultStarter
         StorageState.resetForTest()
     }

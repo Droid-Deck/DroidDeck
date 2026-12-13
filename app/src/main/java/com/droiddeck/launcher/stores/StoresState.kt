@@ -77,12 +77,15 @@ object StoresState {
 
     private val refreshRequests = java.util.concurrent.atomic.AtomicInteger()
 
+    internal fun resetRefreshForTest() { refreshRequests.set(0) }
+
     fun refresh(context: Context) {
         val app = context.applicationContext
         com.droiddeck.launcher.stores.download.SavedQueue.restore(app)
         if (refreshRequests.getAndIncrement() > 0) return
         var seen = 0
-        background("stores-refresh", onFailure = { if (refreshRequests.getAndSet(0) > seen) main.post { refresh(app) } }) {
+        try {
+            background("stores-refresh", onFailure = { if (refreshRequests.getAndSet(0) > seen) main.post { refresh(app) } }) {
             do {
                 seen = refreshRequests.get()
                 runCatching { com.droiddeck.launcher.stores.battlenet.BattleNetClient.syncAccount(app) }
@@ -106,6 +109,10 @@ object StoresState {
                     com.droiddeck.launcher.stores.gog.GogMaintenance.checkInstalled(app, onDisk)
                 }
             } while (!refreshRequests.compareAndSet(seen, 0))
+        }
+        } catch (t: Throwable) {
+            refreshRequests.set(0)
+            throw t
         }
     }
 
@@ -240,6 +247,7 @@ object StoresState {
     var pendingInstall by mutableStateOf<CatalogItem?>(null)
     var itchPicking by mutableStateOf<CatalogItem?>(null)
     var gameJoltPicking by mutableStateOf<CatalogItem?>(null)
+    var humblePicking by mutableStateOf<CatalogItem?>(null)
 
     /** Store cards whose free game is being added to the account. */
     val claiming = mutableStateMapOf<String, Boolean>()
@@ -267,6 +275,7 @@ object StoresState {
         if (item.store == Store.STEAM) { com.droiddeck.launcher.stores.steam.SteamStore.requestInstall(context, item); return }
         if (item.store == Store.ITCH && item.extra["uploadId"].isNullOrEmpty()) { itchPicking = item; return }
         if (item.store == Store.GAMEJOLT && item.extra["buildId"].isNullOrEmpty()) { gameJoltPicking = item; return }
+        if (com.droiddeck.launcher.ui.humbleNeedsPicker(item)) { humblePicking = item; return }
         if (isUnfinished(item)) { install(context, item); return }
         val targets = StoreInstallRoot.targets(context)
         val preferred = StoreInstallRoot.defaultTarget(context)
@@ -357,6 +366,7 @@ object StoresState {
                 uninstalling.remove(key)
                 if (game.sidecar.store == Store.ITCH) com.droiddeck.launcher.stores.itch.ItchUpdates.applied(app, key)
                 if (game.sidecar.store == Store.GAMEJOLT) com.droiddeck.launcher.stores.gamejolt.GameJoltUpdates.applied(app, key)
+                if (game.sidecar.store == Store.HUMBLE) com.droiddeck.launcher.stores.humble.HumbleUpdates.applied(app, key)
             }
         })
         main.post {
