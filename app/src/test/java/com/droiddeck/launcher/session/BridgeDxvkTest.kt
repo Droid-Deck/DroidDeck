@@ -206,6 +206,41 @@ class BridgeDxvkTest {
         assertTrue("the player's own queued swap stays", q.has("vkd3d"))
     }
 
+    @Test fun aChoiceQueuedDuringTheDownloadIsNotOverwritten() {
+        proton("proton-exp")
+        val d3d11 = File(protonDir("proton-exp"), "files/lib/wine/dxvk/aarch64-windows/d3d11.dll")
+        writePackage(old, "DXVK 1.10.3")
+        val picked = JSONObject().put("kind", "package").put("file", "dxvk-3.1-linux.wcp").put("label", "3.1")
+        val f = File(context.filesDir, "components/state.json")
+        f.parentFile!!.mkdirs()
+        f.writeText(JSONObject().put("active", JSONObject()).put("queued", JSONObject()).toString())
+        val auto: (String, String) -> String = { id, file ->
+            f.writeText(state().put("queued", JSONObject().put("proton-exp", JSONObject().put("dxvk", picked))).toString())
+            ComponentsManager.swap(context, id, file, auto = true)
+        }
+        val result = run(g710, applyAuto = auto)
+        assertTrue(result!!, result.contains("keeps 3.1"))
+        assertEquals("bundled DXVK experimental-11", d3d11.readText())
+        val q = state().getJSONObject("queued").getJSONObject("proton-exp").getJSONObject("dxvk")
+        assertEquals("dxvk-3.1-linux.wcp", q.getString("file"))
+        assertFalse(q.optBoolean("auto"))
+        assertNull(state().getJSONObject("active").optJSONObject("proton-exp")?.optJSONObject("dxvk"))
+    }
+
+    @Test fun anAutomaticSwapStillReplacesAnEarlierAutomaticQueueEntry() {
+        proton("proton-exp")
+        val d3d11 = File(protonDir("proton-exp"), "files/lib/wine/dxvk/aarch64-windows/d3d11.dll")
+        writePackage(old, "DXVK 1.10.3")
+        val f = File(context.filesDir, "components/state.json")
+        f.parentFile!!.mkdirs()
+        f.writeText(JSONObject().put("active", JSONObject()).put("queued", JSONObject().put("proton-exp", JSONObject()
+            .put("dxvk", JSONObject().put("kind", "package").put("file", mid).put("auto", true)))).toString())
+        ComponentsManager.swap(context, "proton-exp", old, auto = true)
+        assertEquals("DXVK 1.10.3", d3d11.readText())
+        assertFalse(state().getJSONObject("queued").optJSONObject("proton-exp")?.has("dxvk") == true)
+        assertTrue(state().getJSONObject("active").getJSONObject("proton-exp").getJSONObject("dxvk").getBoolean("auto"))
+    }
+
     @Test fun whenAutomaticChoicesAreUndone() {
         val rule = ComponentsManager.bridgeDxvk(g710)
         assertTrue(ComponentsManager.autoDxvkUndoWanted(false, false, null, null))

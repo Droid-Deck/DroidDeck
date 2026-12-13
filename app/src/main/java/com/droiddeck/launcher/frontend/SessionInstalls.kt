@@ -73,6 +73,12 @@ object SessionInstalls {
 
     internal fun isProton(m: Manifest): Boolean = ComponentsManager.isProtonTree(File(m.steamapps, "common/${m.installDir}"))
 
+    private fun applyQueued(context: Context) {
+        runCatching { ComponentsManager.applyQueued(context) }
+            .onSuccess { if (it.isNotEmpty()) Log.i(TAG, "applied queued components: ${it.joinToString(", ")}") }
+            .onFailure { Log.w(TAG, "queued components", it) }
+    }
+
     fun watch(context: Context) {
         val app = context.applicationContext
         Thread({
@@ -93,6 +99,7 @@ object SessionInstalls {
                     }
                     val now = SteamGameProcess.running()
                     if (changes.installed.isNotEmpty() || (playing && !now)) ShaderPrecompManager.request(app)
+                    if (!now) applyQueued(app)
                     playing = now
                     Thread.sleep(POLL_MS)
                 }

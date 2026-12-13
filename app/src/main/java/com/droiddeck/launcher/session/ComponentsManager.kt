@@ -782,6 +782,8 @@ object ComponentsManager {
         requireSelectable(context, info.comp)
         requireFits(p, info)
         val state = loadState(context)
+        val waiting = state.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(info.comp)
+        if (auto && manualQueued(waiting)) return "${LABEL[info.comp]}: ${p.name} keeps ${waiting?.optString("label")}"
         if (inUse(context, p)) {
             state.sub("queued").sub(p.id).put(info.comp, JSONObject().put("kind", "package").put("file", wcp.name).put("label", info.version)
                 .apply { if (auto) put("auto", true) })
