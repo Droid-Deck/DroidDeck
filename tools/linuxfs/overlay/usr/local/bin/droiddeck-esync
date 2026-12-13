@@ -39,7 +39,7 @@ MIN_NOFILE = 8192
 LOG_LINES = 200
 LIVE_FILE = "prefixes.json"
 LIVE_ROWS = 200
-LIVE_KEYS = ("WINESERVER", "DD_SYNC_PACK", "WINEESYNC", "PROTON_NO_ESYNC", "PROTON_NO_FSYNC", "DD_SYNC", "DD_FSYNC", "WINEFSYNC", "DD_SEMPOOL")
+LIVE_KEYS = ("WINESERVER", "DD_SYNC_PACK", "WINEESYNC", "PROTON_NO_ESYNC", "PROTON_NO_FSYNC", "PROTON_NO_NTSYNC", "DD_SYNC", "DD_FSYNC", "WINEFSYNC", "DD_SEMPOOL")
 USER_KEYS = ("DD_SEMPOOL",)
 CACHE_ROWS = 512
 TEMP_AGE = 3600
@@ -902,6 +902,7 @@ def with_fsync(root, command, env, tool, reason):
     env["DD_FSYNC"] = "1"
     env["DD_SYNC"] = "0"
     env["WINEFSYNC"] = "1"
+    env.setdefault("PROTON_NO_NTSYNC", "1")
     say("droiddeck-fsync: %s; stock binaries with Proton's fsync" % reason)
     log_launch(root, command, env, tool, None)
     return command, env
@@ -965,8 +966,12 @@ def choose(root, command, env, tool, stock):
         if wants_fsync and fsync_ready(env, measured):
             return with_fsync(root, command, env, tool, "chosen for %s" % name)
         if env.get("DD_SYNC_FALLBACK") != "1":
+            if env.get("DD_SYNC") == "0":
+                stock_env = dict(stock[1])
+                stock_env.setdefault("PROTON_NO_NTSYNC", "1")
+                stock = (stock[0], stock_env)
             say("droiddeck-esync: off")
-            log_launch(root, command, env, tool, None)
+            log_launch(root, stock[0], stock[1], tool, None)
             return stock
         if esync_unwanted(env) and fsync_ready(env, measured):
             return with_fsync(root, command, env, tool, "esync is off for this game")
@@ -975,8 +980,13 @@ def choose(root, command, env, tool, stock):
                 env["PROTON_NO_ESYNC"] = "1"
                 env["WINEESYNC"] = "0"
                 return stand_in(root, command, env, tool, "esync is off for this game on %s" % name, measured)
+            if env.get("DD_SYNC") == "0":
+                stock_env = dict(stock[1])
+                stock_env.setdefault("PROTON_NO_NTSYNC", "1")
+                stock_env.setdefault("PROTON_NO_FSYNC", "1")
+                stock = (stock[0], stock_env)
             say("droiddeck-esync: %s has esync built in" % name)
-            log_launch(root, command, env, tool, None)
+            log_launch(root, stock[0], stock[1], tool, None)
             return stock
         pack = find_pack(load_packs(root), measured)
         if pack is None:
@@ -998,8 +1008,10 @@ def choose(root, command, env, tool, stock):
             env["DD_SYNC"] = "1"
     elif not env.get("WINEESYNC"):
         env["WINEESYNC"] = "1"
-    if truthy(env["WINEESYNC"]) and "PROTON_NO_FSYNC" not in env:
-        env["PROTON_NO_FSYNC"] = "1"
+    if truthy(env["WINEESYNC"]):
+        env.setdefault("PROTON_NO_FSYNC", "1")
+        if env.get("DD_SYNC") == "0":
+            env.setdefault("PROTON_NO_NTSYNC", "1")
     env["WINESERVER"] = os.path.join(dist, WINESERVER)
     env["DD_SYNC_PACK"] = pack["id"]
     command[0] = os.path.join(dist, os.path.basename(command[0]))
