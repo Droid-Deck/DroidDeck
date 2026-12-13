@@ -632,16 +632,28 @@ fn options(req: &Request, label: &str) -> FetchOptions {
 /// the in-flight budget before the request is sent, so what a body can buffer is what was admitted.
 const MAX_INDEX_BYTES: u64 = 8 << 20;
 
-/// A standalone data file is as long as the index or build config says; double it, and never less than
-/// this, covers a size that was guessed because nothing listed it.
-const MIN_BLOB_LIMIT: u64 = 512 << 20;
+/// The size given to a standalone file nothing listed.
+const UNKNOWN_SIZE_GUESS: u64 = 1 << 20;
+
+/// What a standalone file nothing listed may buffer.
+const UNKNOWN_BLOB_LIMIT: u64 = 64 << 20;
+
+/// What a standalone request reserves against the in-flight budget, and the most its body may buffer:
+/// the listed size with room for the BLTE framing, or a fixed allowance when no size was listed.
+fn standalone_reserve(size: u64) -> u64 {
+    if size == UNKNOWN_SIZE_GUESS {
+        UNKNOWN_BLOB_LIMIT
+    } else {
+        size.saturating_add(size / 8).saturating_add(1 << 20)
+    }
+}
 
 fn index_limit(_: &FetchItem) -> Option<u64> {
     Some(MAX_INDEX_BYTES)
 }
 
 fn blob_limit(item: &FetchItem) -> Option<u64> {
-    Some(item.reserve.saturating_mul(2).max(MIN_BLOB_LIMIT))
+    Some(item.reserve)
 }
 
 fn locate(items: &mut [Item], loose: &mut [Loose], archives: &[String], index_dir: &Path) -> Result<(), Stop> {
@@ -831,7 +843,7 @@ pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finish
         }
         locate(&mut items, &mut loose, &archives, &index_dir)?;
         for item in items.iter_mut().filter(|i| i.archive < 0 && i.size == 0) {
-            item.size = 1 << 20;
+            item.size = UNKNOWN_SIZE_GUESS;
         }
         for l in loose.iter_mut().filter(|l| l.archive < 0) {
             l.blob = l.size.max(1);
@@ -886,7 +898,7 @@ pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finish
                         }
                     } else {
                         let it = &items[members[0]];
-                        FetchItem { id: n as u64, urls: live.urls("data", &hex(&it.key), ""), reserve: it.size, range: None }
+                        FetchItem { id: n as u64, urls: live.urls("data", &hex(&it.key), ""), reserve: standalone_reserve(it.size), range: None }
                     }
                 })
                 .collect();
@@ -913,7 +925,7 @@ pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finish
                         range: Some((l.offset, l.offset + l.blob - 1)),
                     }
                 } else {
-                    FetchItem { id: n as u64, urls: live.urls("data", &hex(&l.encoded), ""), reserve: l.blob, range: None }
+                    FetchItem { id: n as u64, urls: live.urls("data", &hex(&l.encoded), ""), reserve: standalone_reserve(l.blob), range: None }
                 }
             })
             .collect();
@@ -1031,6 +1043,15 @@ impl Finished {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_standalone_request_reserves_what_its_body_may_buffer() {
+        let item = |size| FetchItem { id: 0, urls: Vec::new(), reserve: standalone_reserve(size), range: None };
+        assert_eq!(blob_limit(&item(8 << 20)), Some((8 << 20) + (1 << 20) + (1 << 20)));
+        assert_eq!(blob_limit(&item(UNKNOWN_SIZE_GUESS)), Some(UNKNOWN_BLOB_LIMIT));
+        assert_eq!(index_limit(&item(0)), Some(MAX_INDEX_BYTES));
+        assert_eq!(standalone_reserve(u64::MAX), u64::MAX);
+    }
 
     #[test]
     fn batches_merge_neighbours_and_split_far_ones() {

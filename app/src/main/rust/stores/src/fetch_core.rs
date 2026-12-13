@@ -662,9 +662,8 @@ async fn fetch_once(
         let mut response = send_checked(http, url, range, None).await?;
         *ttfb = Some(started.elapsed());
         let content_length = response.content_length();
-        let mut body = Vec::with_capacity(content_length.unwrap_or(0).min(64 << 20) as usize);
-        // What the request is owed: the range asked for, else the length the server declared. A body past
-        // it is refused while it is read, not after it has all been buffered.
+        // What the request is owed: the range asked for, else the length the server declared, never past
+        // the item's own limit. A body past it is refused while it is read, not after it has all been buffered.
         let limit = match range.and_then(range_len) {
             Some(n) => Some(n),
             None => match (content_length, max_body) {
@@ -672,6 +671,7 @@ async fn fetch_once(
                 (n, m) => n.or(m),
             },
         };
+        let mut body = Vec::with_capacity(content_length.unwrap_or(0).min(limit.unwrap_or(u64::MAX)).min(64 << 20) as usize);
         loop {
             match response.chunk().await {
                 Ok(Some(piece)) => {
