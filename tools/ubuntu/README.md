@@ -50,3 +50,5 @@ At run time:
 `.github/workflows/build-ubuntu-runtime.yml` builds it and, run with a new tag (`ubuntu-rN`),
 publishes the runtime and its desktop pack in Droid-Deck/DroidDeck-Components; `linuxfs-ubuntu.json` there names the release the
 app installs.
+
+Build the scrcpy server with `tools/ubuntu/build-scrcpy-server.sh out/scrcpy-server.jar`. It requires JDK 17, Android platform 36 and build-tools 35.0.0. Pass the resulting jar as the fourth argument to `tools/ubuntu/build.sh` when building a runtime locally.
