@@ -113,6 +113,8 @@
     <string name="input_back_taps_hint">Tindakan pertama: satu ketikan. Tindakan kedua: dua ketikan.</string>
     <string name="input_toggle_button">Butang togol</string>
     <string name="input_toggle_button_hint">Ketik untuk menahan, ketik lagi untuk melepaskan. Membuka menu atau menukar profil melepaskan butang.</string>
+    <string name="input_turbo_button">Turbo</string>
+    <string name="input_turbo_button_hint">Menekan butang kira-kira sepuluh kali sesaat selagi anda menahannya.</string>
     <string name="input_button_shape">Bentuk</string>
     <string name="input_shape_rounded">Bulat</string>
     <string name="input_shape_pill">Pil</string>
@@ -126,4 +128,6 @@
     <string name="input_diagonal_neighbors">Arah jiran</string>
     <string name="input_imported_keys_hint">Kekunci skrin lama anda disimpan sebagai profil diimport di bawah. Pilih satu untuk digunakan atau disunting. Pilihan profil semasa anda dikekalkan.</string>
     <string name="input_import_failed">Kekunci skrin lama tidak dapat diimport secara automatik. Tetapan asal dikekalkan.</string>
+    <string name="input_adaptive_capture">Kawasan sentuhan adaptif</string>
+    <string name="input_library_recovery_saved">Tetapan pengawal terdahulu disimpan dalam salinan pemulihan. Anda boleh terus menyunting profil semasa.</string>
 </resources>

@@ -14,6 +14,7 @@
 
 #if defined(__aarch64__)
 
+#include <dlfcn.h>
 #include <elf.h>
 #include <linux/filter.h>
 #include <linux/seccomp.h>
@@ -32,6 +33,7 @@
 
 static int64_t g_shift_mono_ns, g_shift_boot_ns;
 static int g_shift_vdso_done, g_shift_filter_done;
+static uintptr_t g_shift_vdso_entry;
 
 static long shift_syscall(long nr, long a, long b, long c, long d, long e, long f) {
     register long x8 __asm__("x8") = nr;
@@ -207,6 +209,7 @@ static void shift_patch_vdso(void) {
     memcpy(&code[3], &to, sizeof(to));
     uintptr_t page = (uintptr_t)entry & ~(uintptr_t)4095;
     size_t span = ((uintptr_t)entry + sizeof(code) - page + 4095) & ~(size_t)4095;
+    g_shift_vdso_entry = (uintptr_t)entry;
     if (shift_syscall(226, (long)page, (long)span, PROT_READ | PROT_WRITE, 0, 0, 0) != 0) return;
     memcpy(entry, code, sizeof(code));
     // Not guarded again: some kernels' vDSO functions have no landing pads, and guarding the page would
@@ -214,6 +217,27 @@ static void shift_patch_vdso(void) {
     shift_syscall(226, (long)page, (long)span, PROT_READ | PROT_EXEC, 0, 0, 0);
     __builtin___clear_cache((char *)entry, (char *)entry + sizeof(code));
     g_shift_vdso_done = 1;
+}
+
+// A sealed vDSO (CONFIG_MSEAL_SYSTEM_MAPPINGS) cannot be written. glibc keeps the address of its
+// clock_gettime in ld.so's read-only data, where libc's readers of the clock find it: that is routed instead.
+// Programs that look the vDSO up themselves still read the kernel's clock. Not from a restore: dlsym() would
+// run on the restorer's thread pointer.
+static void shift_route_libc(void) {
+    if (g_shift_vdso_done || !g_shift_vdso_entry) return;
+    void *ro = dlsym(RTLD_DEFAULT, "_rtld_global_ro");
+    Dl_info info;
+    const Elf64_Sym *sym = NULL;
+    if (!ro || !dladdr1(ro, &info, (void **)&sym, RTLD_DL_SYMENT) || !sym || !sym->st_size) return;
+    uintptr_t to = (uintptr_t)ddh_shifted_clock_gettime;
+    for (uintptr_t *slot = ro; (char *)(slot + 1) <= (char *)ro + sym->st_size; slot++) {
+        if (*slot != g_shift_vdso_entry) continue;
+        uintptr_t size = getauxval(AT_PAGESZ) ? getauxval(AT_PAGESZ) : 4096, page = (uintptr_t)slot & ~(size - 1);
+        if (shift_syscall(226, (long)page, (long)size, PROT_READ | PROT_WRITE, 0, 0, 0) != 0) return;
+        *slot = to;
+        shift_syscall(226, (long)page, (long)size, PROT_READ, 0, 0, 0);
+        g_shift_vdso_done = 1;
+    }
 }
 
 #define SHIFT_ARG_LO(n) (offsetof(struct seccomp_data, args) + 8 * (n))
@@ -344,7 +368,9 @@ __attribute__((constructor(102))) static void clockshift_start(void) {
     int64_t shifts[2] = {0, 0};
     long got = shift_syscall(63, fd, (long)shifts, sizeof(shifts), 0, 0, 0);
     shift_syscall(57, fd, 0, 0, 0, 0, 0);
-    if (got == (long)sizeof(shifts)) ddh_clock_shift(shifts[0], shifts[1]);
+    if (got != (long)sizeof(shifts)) return;
+    ddh_clock_shift(shifts[0], shifts[1]);
+    if (shifts[0] || shifts[1]) shift_route_libc();
 }
 
 #else

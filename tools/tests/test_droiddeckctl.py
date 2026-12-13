@@ -189,6 +189,9 @@ class FakeAdbTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.dir = Path(self.temp.name)
         self.adb = self.dir / "adb"
+        guard = unittest.mock.patch("device_reservation.guard")
+        guard.start()
+        self.addCleanup(guard.stop)
         self.adb.write_text(FAKE_ADB)
         self.adb.chmod(self.adb.stat().st_mode | stat.S_IEXEC)
         self.config = self.dir / "config.json"
