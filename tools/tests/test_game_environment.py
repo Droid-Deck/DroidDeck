@@ -3100,6 +3100,13 @@ class GameEnvironmentTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 MODULE["apply_config"]({}, {**config, "dxvkConfig": bad}, "42")
 
+    def test_a_compact_list_keeps_the_fix_when_only_the_compact_form_fits_the_game_merge(self):
+        compact = ",".join("d%04d" % i for i in range(1022)) + "=n"
+        config = {"version": 1, "shared": {"WINEDLLOVERRIDES": compact},
+                  "games": {"42": {"WINEDLLOVERRIDES": "foo=b"}}}
+        result = MODULE["apply_config"]({}, config, "42", {"WINEDLLOVERRIDES": "d3dgear64=d"})
+        self.assertEqual(result["WINEDLLOVERRIDES"], compact + ";d3dgear64=d;foo=b")
+
     def test_game_texture_filtering_overrides_default_without_leaking(self):
         default = "d3d9.samplerAnisotropy = 16"
         game = "d3d9.samplerAnisotropy = 4"
