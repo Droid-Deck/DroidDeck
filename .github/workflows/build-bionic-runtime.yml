@@ -28,6 +28,13 @@ jobs:
         with:
           path: ~/.cache/llvm-mingw-bylaws-20250920
           key: llvm-mingw-bylaws-20250920-x86_64
+      # dd-directcontroller's DirectInput DLLs: the Rust release dd-directcontroller/dinput/build.sh pins (no crates to
+      # cache), with the Windows targets it links
+      - name: Rust 1.99.1 for dd-directcontroller dinput
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.99.1 --profile minimal --target i686-pc-windows-gnullvm,aarch64-pc-windows-gnullvm,arm64ec-pc-windows-msvc
+          rustup run 1.99.1 rustc -V
       - name: Build
         run: |
           set -euo pipefail
@@ -38,3 +45,33 @@ jobs:
         with:
           name: droiddeck-bionic-runtime-${{ github.sha }}
           path: out/*
+
+  # dd-directcontroller's i386 dinput8.dll under the runner's Wine: loading, forwarding to Wine's DirectInput, the pad
+  # sources Wine's paths give, the mode file (dd-directcontroller/dinput/test/smoke.sh)
+  dinput-wine-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: llvm-mingw for dd-directcontroller
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/llvm-mingw-bylaws-20250920
+          key: llvm-mingw-bylaws-20250920-x86_64
+      - name: Rust 1.99.1 for dd-directcontroller dinput
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.99.1 --profile minimal --target i686-pc-windows-gnullvm,aarch64-pc-windows-gnullvm,arm64ec-pc-windows-msvc
+          rustup run 1.99.1 rustc -V
+      - name: Wine (64-bit + 32-bit)
+        run: |
+          set -euo pipefail
+          sudo dpkg --add-architecture i386
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends wine wine64 wine32:i386 >/dev/null
+          wine --version
+      - name: dd-directcontroller dinput DLLs under Wine
+        run: |
+          set -euo pipefail
+          tools/bionic-runtime/dd-directcontroller/dinput/build.sh dlls "$RUNNER_TEMP/dinput"
+          tools/bionic-runtime/dd-directcontroller/dinput/build.sh smoke "$RUNNER_TEMP/dinput"

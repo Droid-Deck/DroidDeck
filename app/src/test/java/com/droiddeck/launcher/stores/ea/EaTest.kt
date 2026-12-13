@@ -635,8 +635,87 @@ class EaTest {
 
     @Test fun cloudKeysFollowTheMultiplayerId() {
         assertEquals(listOf("195133_195133"), EaCloud.keys("195133", "195133"))
-        assertEquals(listOf("52209", "52209_52209"), EaCloud.keys("52209", ""))
+        assertEquals(listOf("52209", "52209_52209", "52209_"), EaCloud.keys("52209", ""))
         assertEquals("https://x/y?a=1&b=2", EaCloud.manifestUrl("<sync><manifest>https://x/y?a=1&amp;b=2</manifest></sync>"))
         assertTrue(CloudSaves.supports(Store.EA))
+    }
+
+    @Test fun steamFolderFindsGamesInsideAndOutsideTheRootfs() {
+        val dir = Files.createTempDirectory("ea").toFile()
+        val rootfs = File(dir, "linuxfs")
+        val internal = File(rootfs, "root/.local/share/Steam/steamapps/common/Game").apply { mkdirs() }
+        val library = File(dir, "storage/Winlator/Games/steamapps/common/Game").apply { mkdirs() }
+        assertEquals(internal.canonicalFile, EaLaunch.steamFolder(rootfs, internal))
+        assertEquals(library.canonicalFile, EaLaunch.steamFolder(rootfs, library))
+        assertNull(EaLaunch.steamFolder(rootfs, File(dir, "storage/Winlator/Games/steamapps/common/Missing")))
+        assertNull(EaLaunch.steamFolder(rootfs, File(rootfs, "mnt/droiddeck-lib/1/steamapps/common/Game")))
+        assertNull(EaLaunch.steamFolder(rootfs, rootfs))
+        assertNull(EaLaunch.steamFolder(rootfs, null))
+        val link = File(rootfs, "root/escape")
+        Files.createSymbolicLink(link.toPath(), library.toPath())
+        assertNull(EaLaunch.steamFolder(rootfs, link))
+        dir.deleteRecursively()
+    }
+
+    @Test fun aSteamCopysSaveFolderComesFromTheOffersRulesInItsSteamPrefix() {
+        val dir = Files.createTempDirectory("ea").toFile()
+        val prefix = File(dir, "compatdata/1774580/pfx").apply { File(this, "drive_c/users/steamuser").mkdirs() }
+        val install = File(dir, "steamapps/common/Jedi Survivor").apply { mkdirs() }
+        val rules = """<saveFileCriteria><include order="0">%SavedGames%/Respawn/JediSurvivor/*.sav</include></saveFileCriteria>"""
+        val (folder, reason) = com.droiddeck.launcher.stores.CloudSaves.steamSaveFolder(rules, "198300", prefix, install)
+        assertEquals("ok", reason)
+        assertEquals(File(prefix, "drive_c/users/steamuser/Saved Games/Respawn/JediSurvivor").canonicalPath, folder!!.canonicalPath)
+        assertEquals(null to "no-cloud-saves", com.droiddeck.launcher.stores.CloudSaves.steamSaveFolder("", "198300", prefix, install))
+        assertEquals(null to "unresolved", com.droiddeck.launcher.stores.CloudSaves.steamSaveFolder(rules, "", prefix, install))
+        assertEquals(listOf("198300", "198300_198300", "198300_"), EaCloud.keys("198300", ""))
+        dir.deleteRecursively()
+    }
+
+    @Test fun aSteamCopyUsesThePrefixOfItsOwnLibraryAndKeepsStatePerSaveFolder() {
+        val dir = Files.createTempDirectory("ea").toFile()
+        val files = File(dir, "files").apply { mkdirs() }
+        val library = File(dir, "storage/Winlator/Games")
+        val install = File(library, "steamapps/common/Jedi Survivor").apply { mkdirs() }
+        val other = File(dir, "linuxfs/root/.local/share/Steam/steamapps/compatdata/1774580/pfx").apply { mkdirs() }
+        assertNull(com.droiddeck.launcher.stores.CloudSaves.steamPrefix(files, install, 1774580))
+        val own = File(library, "steamapps/compatdata/1774580/pfx").apply { mkdirs() }
+        assertEquals(own, com.droiddeck.launcher.stores.CloudSaves.steamPrefix(files, install, 1774580))
+        val privatePfx = File(com.droiddeck.launcher.session.SecondaryLibrary.privateRoot(files, library), "steamapps/compatdata/1774580/pfx").apply { mkdirs() }
+        assertEquals(privatePfx, com.droiddeck.launcher.stores.CloudSaves.steamPrefix(files, install, 1774580))
+        assertNull(com.droiddeck.launcher.stores.CloudSaves.steamPrefix(files, install, 0))
+        assertNull(com.droiddeck.launcher.stores.CloudSaves.steamPrefix(files, File(dir, "Games/Jedi Survivor").apply { mkdirs() }, 1774580))
+        assertTrue(other.isDirectory)
+        val a = com.droiddeck.launcher.stores.CloudSaves.steamScope("Origin.OFR.50.0004640", File(own, "drive_c"))
+        val b = com.droiddeck.launcher.stores.CloudSaves.steamScope("Origin.OFR.50.0004640", File(privatePfx, "drive_c"))
+        assertTrue(a.startsWith("Origin.OFR.50.0004640@steam-"))
+        assertFalse(a == b)
+        dir.deleteRecursively()
+    }
+
+    @Test fun aFirstSyncWithAnEmptyBaselineKeepsDifferingLocalSaves() {
+        val local = mapOf("SaveGame00.sav" to com.droiddeck.launcher.stores.CloudPlan.Local("aa"), "Same.sav" to com.droiddeck.launcher.stores.CloudPlan.Local("cc"))
+        val remote = mapOf(
+            "SaveGame00.sav" to com.droiddeck.launcher.stores.CloudPlan.Remote("bb", 1L),
+            "Same.sav" to com.droiddeck.launcher.stores.CloudPlan.Remote("cc", 1L),
+            "Missing.sav" to com.droiddeck.launcher.stores.CloudPlan.Remote("dd", 1L),
+        )
+        val plan = com.droiddeck.launcher.stores.CloudPlan.down(local, remote, emptyMap())
+        assertEquals(listOf("SaveGame00.sav"), plan.conflicts)
+        assertEquals(listOf("Missing.sav"), plan.transfer)
+        assertEquals(listOf("Same.sav"), plan.same)
+    }
+
+    @Test fun theSnapshotIdMatchesWhatTheEaAppLogs() {
+        // States and ids from EA Desktop's own log (STAR WARS Jedi: Survivor, five saves each).
+        fun b64(hex: String) = android.util.Base64.encodeToString(ByteArray(16) { i -> hex.substring(i * 2, i * 2 + 2).toInt(16).toByte() }, android.util.Base64.NO_WRAP)
+        val pushed = listOf("96c03db8a8608b7d165c4e9a57a2a30d", "f145601ad6e7f99b05188f65fcf5e93a", "0e676fef132e9ed10e6c637c5d3a53c0",
+            "b35eb7916bb1107995caf3b93ebacae2", "e8ee7201ee7f5de7191dbc113debac93").map(::b64)
+        assertEquals("QSW6XasW/2QWqwAjX/6+/w==", EaCloud.snapshot(pushed))
+        val earlier = listOf("f145601ad6e7f99b05188f65fcf5e93a", "63695b5f516928ae473546fa4408c8c9", "b35eb7916bb1107995caf3b93ebacae2",
+            "e8ee7201ee7f5de7191dbc113debac93", "f154637fc702b10165e84648935aa71c").map(::b64)
+        assertEquals("+53QxmciNDMvaet5ZZYvjg==", EaCloud.snapshot(earlier))
+        assertEquals("+53QxmciNDMvaet5ZZYvjg==", EaCloud.snapshot(earlier.reversed()))
+        assertEquals("1B2M2Y8AsgTpgAmY7PhCfg==", EaCloud.snapshot(emptyList()))
+        assertNull(EaCloud.snapshot(listOf("not-a-checksum")))
     }
 }
