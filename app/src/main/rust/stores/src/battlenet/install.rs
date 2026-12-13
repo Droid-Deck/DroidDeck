@@ -894,13 +894,14 @@ pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finish
     let storage_bytes: u64 = items.iter().map(|i| i.size).sum();
     let loose_bytes: u64 = loose.iter().map(|l| l.blob).sum();
     let total = storage_bytes + loose_bytes;
-    ev.sizes(total, total + checked + reused_bytes);
+    ev.sizes(total, checked + storage_bytes + reused_bytes);
     // Disk is spent at the files' decoded size, beside the copies an update replaces; the download
     // totals above stay in encoded bytes.
     let loose_on_disk: u64 = loose.iter().map(|l| l.size.max(l.blob)).sum();
     let needed = storage_bytes + loose_on_disk;
-    // With nothing left to download or write, only the build and flavor files remain.
-    let spare = if items.is_empty() && loose.is_empty() { METADATA_SPARE } else { SPARE };
+    // A containerless game with nothing left to download only has the build and flavor files to write;
+    // a storage game still publishes its replacement indexes beside the old ones.
+    let spare = if layout.containerless && loose.is_empty() { METADATA_SPARE } else { SPARE };
     if let Some(free) = free_bytes(&req.game_dir) {
         if free < needed + spare {
             return Err(Stop::Failed(format!("Not enough free space: need {}, only {} free", gib(needed + spare), gib(free))));

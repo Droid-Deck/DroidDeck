@@ -110,9 +110,9 @@ object BattleNetAuth {
     internal fun save(context: Context, ticket: String, code: String, battleTag: String? = null, claim: Long = Long.MAX_VALUE): Boolean {
         if (claim <= floor) return false
         val app = context.applicationContext
-        val read = StoreAccounts.read(app, Store.BATTLENET)
+        val (read, unreadable) = StoreAccounts.readWithStatus(app, Store.BATTLENET)
         // A saved login that cannot be read right now is not an absent one: replacing it would lose its tickets.
-        if (read == null && StoreAccounts.isUnavailable(Store.BATTLENET)) throw java.io.IOException("the saved login is temporarily unreadable")
+        if (unreadable) throw java.io.IOException("the saved login is temporarily unreadable")
         val old = read?.takeIf { it.optString("kind") == KIND }
         val account = ticket.substringAfterLast('-')
         val sameAccount = old?.optString("account") == account
@@ -123,8 +123,18 @@ object BattleNetAuth {
             .put("display_name", tag.ifEmpty { app.getString(R.string.bnet_name) }).put("tickets", tickets)
         if (sameAccount) for (key in listOf("email", "country")) old?.optString(key)?.takeIf { it.isNotEmpty() }?.let { record.put(key, it) }
         StoreAccounts.write(app, Store.BATTLENET, record)
-        val kept = StoreAccounts.read(app, Store.BATTLENET)?.optJSONObject("tickets")?.optJSONObject(code)?.optString("st")
-        if (kept != ticket) throw java.io.IOException("the ticket could not be stored")
+        val (back, backUnreadable) = StoreAccounts.readWithStatus(app, Store.BATTLENET)
+        val kept = back?.optJSONObject("tickets")?.optJSONObject(code)?.optString("st")
+        if (kept != ticket) {
+            // A read-back that failed for now may be hiding a replacement that was stored: the old account's
+            // games must not outlive it. One that read the old file back found nothing replaced.
+            if (!sameAccount && backUnreadable) {
+                generation++
+                com.droiddeck.launcher.stores.StoresState.post { saved.intValue++ }
+                com.droiddeck.launcher.stores.StoresState.invalidateLibrary(app, Store.BATTLENET)
+            }
+            throw java.io.IOException("the ticket could not be stored")
+        }
         if (claim != Long.MAX_VALUE) floor = claim
         if (!sameAccount) generation++
         com.droiddeck.launcher.stores.StoresState.post { saved.intValue++ }
@@ -188,9 +198,9 @@ object BattleNetAuth {
     internal fun rememberProfile(context: Context, readUnder: Long, tag: String, email: String, country: String): Boolean {
         if (readUnder != generation) return true
         val app = context.applicationContext
-        val read = StoreAccounts.read(app, Store.BATTLENET)
+        val (read, unreadable) = StoreAccounts.readWithStatus(app, Store.BATTLENET)
         // Unreadable for now is not gone: the profile is kept for the next read to try again.
-        if (read == null && StoreAccounts.isUnavailable(Store.BATTLENET)) return false
+        if (unreadable) return false
         val json = read?.takeIf { it.optString("kind") == KIND } ?: return true
         val shown = json.optString("battle_tag")
         if (shown == tag && json.optString("email") == email && json.optString("country") == country) return true

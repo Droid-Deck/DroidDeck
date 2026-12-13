@@ -47,6 +47,16 @@ object StoreAccounts {
 
     fun isUnavailable(store: Store): Boolean = store in unavailable
 
+    /**
+     * The credentials and whether a null answer means they cannot be read right now (rather than are
+     * absent), taken together: no other read can change the status between the two.
+     */
+    @Synchronized
+    fun readWithStatus(context: Context, store: Store): Pair<JSONObject?, Boolean> {
+        val json = read(context, store)
+        return json to (json == null && isUnavailable(store))
+    }
+
     private fun unreadable(f: File, store: Store, e: Exception): JSONObject? {
         Log.w(TAG, "stores: credentials for ${store.id} cannot be opened (${e.javaClass.simpleName}); signed out")
         f.delete()

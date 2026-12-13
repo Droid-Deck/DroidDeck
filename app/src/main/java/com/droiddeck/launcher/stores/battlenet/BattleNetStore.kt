@@ -70,7 +70,7 @@ object BattleNetClient {
     fun syncAccount(context: Context): Boolean = synchronized(BattleNetAuth) {
         if (BattleNetAuth.signedIn(context)) return@synchronized false
         // A native login that cannot be read right now is not a missing one: the client's account must not replace it.
-        if (StoreAccounts.isUnavailable(Store.BATTLENET)) return@synchronized false
+        if (StoreAccounts.readWithStatus(context, Store.BATTLENET).second) return@synchronized false
         val name = signedInAs(context)
         if (name == StoreAccounts.signedInAs(context, Store.BATTLENET)) return@synchronized false
         if (name == null) StoreAccounts.clear(context, Store.BATTLENET)
