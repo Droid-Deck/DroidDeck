@@ -696,6 +696,23 @@ class LaunchSettingsRecordTest(unittest.TestCase):
         self.assertEqual("game 42 launch: /games/tokens/game.exe -passes 2 -skipintro -width=1280 -user player",
                          MODULE["launch_settings"]("42", None, command, {})[2])
 
+    def test_colon_form_credential_values_are_redacted(self):
+        command = ["/proton", "waitforexitandrun", "/games/game.exe", "/password:hunter2", "-token:xyz",
+                   "-res:1280x720", "C:\\Games\\game.exe"]
+        record = MODULE["launch_settings"]("42", None, command, {})
+        self.assertEqual("game 42 launch: /games/game.exe /password:<redacted> -token:<redacted> -res:1280x720 "
+                         "'C:\\Games\\game.exe'", record[2])
+        self.assertNotIn("hunter2", "\n".join(record))
+        self.assertNotIn("xyz", "\n".join(record))
+
+    def test_credential_named_fex_values_are_redacted_on_the_fex_line(self):
+        config = {"version": 1, "games": {"42": {"FEX_TOKEN": "abc", "FEX_MULTIBLOCK": "0"}}}
+        record = MODULE["launch_settings"]("42", config, ["/proton", "waitforexitandrun"],
+                                           {"FEX_TOKEN": "abc", "FEX_MULTIBLOCK": "0"})
+        self.assertEqual("game 42 settings: FEX_MULTIBLOCK=0 FEX_TOKEN=<redacted>", record[0])
+        self.assertEqual("game 42 FEX: FEX_MULTIBLOCK=0 FEX_TOKEN=<redacted>", record[3])
+        self.assertNotIn("abc", "\n".join(record))
+
     def test_a_game_without_own_settings_or_valid_configuration_says_so(self):
         for config in (None, {"version": 1}, {"version": 1, "games": []}, [], {"version": 1, "games": {"42": "x"}}):
             with self.subTest(config=config):
@@ -715,7 +732,7 @@ class LaunchSettingsRecordTest(unittest.TestCase):
                                           "games": {"42": {"FEX_MULTIBLOCK": "0", "FEX_TSOENABLED": "1"},
                                                     "43": {"FEX_X87REDUCEDPRECISION": "1"}}}))
             probe = home / "proton"
-            probe.write_text("#!" + sys.executable + "\nimport os\nprint(os.environ['FEX_MULTIBLOCK'])\n")
+            probe.write_text("#!" + sys.executable + "\nimport os\nprint(os.environ.get('FEX_MULTIBLOCK', ''))\n")
             probe.chmod(0o755)
             env = {key: value for key, value in os.environ.items() if not key.startswith("FEX_")}
             env.update(HOME=tmp, STEAM_COMPAT_DATA_PATH=str(home / "compatdata/42"))

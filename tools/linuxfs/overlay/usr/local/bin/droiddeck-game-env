@@ -1571,12 +1571,17 @@ def wait_forwarding_signals(process):
 
 SECRET_NAME = re.compile(r"[\w.-]*(?:password|passwd|pwd|token|secret|ticket|authcode|api[_-]?key)[\w.-]*", re.IGNORECASE)
 REDACTED = "<redacted>"
+ARGUMENT_VALUE = re.compile(r"([^=:]*)([=:]?)(.*)", re.DOTALL)
+
+
+def shown_value(name, value):
+    return REDACTED if SECRET_NAME.fullmatch(name) else shlex.quote(str(value))
 
 
 def shown_arguments(args):
     shown, hide_next = [], False
     for arg in args:
-        name, assigned, value = arg.lstrip("-+/").partition("=")
+        name, assigned, value = ARGUMENT_VALUE.fullmatch(arg.lstrip("-+/")).groups()
         if hide_next:
             shown.append(REDACTED)
             hide_next = False
@@ -1592,10 +1597,10 @@ def launch_settings(app_id, config, command, env):
     games = config.get("games") if isinstance(config, dict) else None
     game = games.get(app_id) if isinstance(games, dict) else None
     own = sorted(game.items()) if isinstance(game, dict) else []
-    settings = " ".join(name + " unset" if value is None
-                        else "%s=%s" % (name, REDACTED if SECRET_NAME.fullmatch(name) else shlex.quote(str(value)))
+    settings = " ".join(name + " unset" if value is None else "%s=%s" % (name, shown_value(name, value))
                         for name, value in own)
-    fex = " ".join("%s=%s" % (name, shlex.quote(value)) for name, value in sorted(env.items()) if name.startswith("FEX_"))
+    fex = " ".join("%s=%s" % (name, shown_value(name, value)) for name, value in sorted(env.items())
+                   if name.startswith("FEX_"))
     return [
         "game %s settings: %s" % (app_id, settings or "none"),
         "game %s tool: %s" % (app_id, command[0]),
