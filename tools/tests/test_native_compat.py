@@ -8,6 +8,7 @@ import subprocess
 import tarfile
 import tempfile
 import unittest
+import zipfile
 from unittest import mock
 
 
@@ -63,6 +64,63 @@ class NativeCompatibilityTest(unittest.TestCase):
             self.assertTrue(json.loads((direct / "profile.json").read_text())["direct_pad"])
             self.assertEqual(steam, INSTALL(self.steam, "584400", self.pkg, apk_core=True))
 
+    def test_cloud_seed_requires_matching_account_and_synced_cache(self):
+        seed = runpy.run_path(str(SOURCE / "droiddeck-native-run"))["import_mania_save"]
+        (self.steam / "config").mkdir()
+        (self.steam / "config/loginusers.vdf").write_text(
+            '"76561197960265770" { "AccountName" "player" }')
+        cache = self.steam / "userdata/42/584400"
+        (cache / "remote").mkdir(parents=True)
+        src = cache / "remote/SaveData.bin"
+        data = b"x" * 65536
+        meta = ('"SaveData.bin" { "root" "0" "syncstate" "1" "size" "65536" '
+                '"sha" "' + hashlib.sha1(data).hexdigest() + '" }')
+        (cache / "remotecache.vdf").write_text(meta)
+        src.write_bytes(b"y" * 65536)
+        self.assertFalse(seed(self.steam, "player", self.game))
+        src.write_bytes(data)
+        self.assertFalse(seed(self.steam, "another", self.game))
+        (cache / "remotecache.vdf").write_text(meta.replace('"1"', '"0"'))
+        self.assertFalse(seed(self.steam, "player", self.game))
+        (cache / "remotecache.vdf").write_text(meta)
+        self.assertTrue(seed(self.steam, "player", self.game))
+        dest = self.game / "SaveData.bin"
+        self.assertEqual(dest.read_bytes(), data)
+        dest.write_bytes(b"local")
+        self.assertFalse(seed(self.steam, "player", self.game))
+        self.assertEqual(src.read_bytes(), data)
+        self.assertEqual(dest.read_bytes(), b"local")
+
+    def test_first_launch_imports_only_pinned_game_library(self):
+        spec = INSTALLER["APK_CORE"]["584400"]
+        host = self.home / ".local/share/droiddeck-native/hosts/584400-host.tar.gz"
+        host.parent.mkdir(parents=True)
+        self.profile = dict(spec, libraries=[x for x in spec["libraries"] if x != "libGame.so"])
+        host.write_bytes(self.archive())
+        apk = io.BytesIO()
+        with zipfile.ZipFile(apk, "w") as bundle:
+            bundle.writestr("lib/arm64-v8a/libGame.so", b"core")
+            bundle.writestr("../outside", b"ignored")
+        raw = apk.getvalue()
+        with mock.patch.dict(os.environ, HOME=str(self.home), DDNATV_ROOT="/guest"), \
+                mock.patch("urllib.request.urlopen") as fetch, mock.patch.dict(spec, {
+                    "host_sha256": hashlib.sha256(host.read_bytes()).hexdigest(),
+                    "actions_engine_sha256": hashlib.sha256(b"\x7fELF\x02\x01" + bytes(12) + b"\xb7\x00").hexdigest(),
+                    "core_sha256": hashlib.sha256(b"core").hexdigest(),
+                    "apk_sha256": hashlib.sha256(raw).hexdigest()}):
+            fetch.return_value = io.BytesIO(b"invalid")
+            with self.assertRaisesRegex(ValueError, "APK checksum"):
+                INSTALLER["ensure"](self.steam, "584400")
+            self.assertFalse(self.tool.exists())
+            fetch.return_value = io.BytesIO(raw)
+            release = INSTALLER["ensure"](self.steam, "584400")
+            self.assertEqual((release / "lib/libGame.so").read_bytes(), b"core")
+            self.assertTrue(json.loads((release / "profile.json").read_text())["steam_actions"])
+            host.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "archive checksum"):
+                INSTALLER["ensure"](self.steam, "584400")
+            self.assertEqual(fetch.call_count, 2)
+
     def test_android_paths_and_loader(self):
         runner = runpy.run_path(str(SOURCE / "droiddeck-native-run"))
         convert = runner["android_path"]
@@ -108,7 +166,7 @@ class NativeCompatibilityTest(unittest.TestCase):
 
     def archive(self, extra=None):
         output = io.BytesIO()
-        names = ["proto-native", *("lib/" + name for name in self.profile["libraries"])]
+        names = [self.profile["engine"], *("lib/" + name for name in self.profile["libraries"])]
         if extra:
             names.append(extra)
         with tarfile.open(fileobj=output, mode="w:gz") as bundle:

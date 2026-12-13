@@ -61,11 +61,17 @@ reliability, save migration, overlay and Cloud still need validation.
 
 ### Android ARM64 alternative
 
-Build the [Bionic package](https://github.com/Droid-Deck/DroidDeck-Native-Runtimes/tree/main/recipes/584400/bionic)
-and transfer it to the guest. For the controller mode tested on Thor, run
+Build the [Bionic host](https://github.com/Droid-Deck/DroidDeck-Native-Runtimes/tree/main/recipes/584400/bionic)
+with `--host-only`. Copy `584400-host.tar.gz` to
+`~/.local/share/droiddeck-native/hosts/` in the guest. Select DroidDeck Native
+in Steam. On a new installation the first launch checks the game data
+and host, downloads the pinned upstream APK, verifies its digest and extracts
+only the matching arm64-v8a game library. Later launches use the installed
+runtime. Existing native installations stay selected. To update or install
+offline, build the full archive and run
 
 ```sh
-droiddeck-native --apk-core --direct-pad 584400 /path/to/584400-android-arm64.tar.gz --sha256 CHECKSUM
+droiddeck-native --apk-core 584400 /path/to/584400-android-arm64.tar.gz --sha256 CHECKSUM
 ```
 
 Choose DroidDeck Native in Steam. The no-proot session launches an Android
@@ -76,12 +82,19 @@ Settings.ini and SaveData.bin in the account's android/ directory, separate
 from the combined Linux profile and Proton. Switching back only requires
 selecting Proton. Reinstall either package to change the native profile.
 
-Omit --direct-pad to use Steam's virtual controller. On Thor it opened but
-received no events. The workaround reads DroidDeck's first pad directly
-and bypasses Steam Input layouts for gameplay. Guide still opened the
-Big Picture menu. We verified movement, jump, pause, local save reload and
-Steam Stop. Cloud sync, Steamworks integration and overlay injection are
-unverified. The game may continue while the menu is open. Pause first.
+The pinned host receives nine digital actions from the first Steam Input
+controller through a pipe from a guest helper. The helper exits on pipe
+closure. The official layout sent named actions while its emulated Xbox
+pad stayed silent. The Thor verified menu navigation, movement, pause,
+Guide and Steam Stop. For older hosts or troubleshooting, --direct-pad
+reads DroidDeck's first pad directly and bypasses Steam Input remaps.
+Pause before opening Guide since gameplay may continue in the menu.
+
+With an empty Android save slot the launcher looks up SteamAppUser in
+loginusers.vdf and copies a 64 KiB SaveData.bin only when its digest and
+sync state match Steam's local Remote Storage metadata. It never overwrites
+a private save or writes to Steam's cache. Further progress stays local.
+Two-way Cloud, achievements and overlay injection are unverified.
 
 ## Session snapshots
 

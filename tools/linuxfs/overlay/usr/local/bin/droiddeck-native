@@ -10,6 +10,7 @@ import shutil
 import tarfile
 import tempfile
 import urllib.request
+import zipfile
 
 
 SOURCE = Path(__file__).resolve().parent
@@ -49,6 +50,10 @@ PROFILES = {
 
 APK_CORE = {
     "584400": dict(PROFILES["584400"], engine="mania-host", bionic=True,
+                   host_sha256="83cc6cc4797283f80d440c22ad54421c8024a95f376160aa6c491a1e51bf629f",
+                   actions_engine_sha256="6e66134a359e5b62b6cd7bb39364d009140fcc0cc4c765d3ab87698e63e6e7e4",
+                   apk_url="https://github.com/awkto/sonicmania-mobile/releases/download/v0.8.6/mania-mobile-0.8.6.apk",
+                   apk_sha256="a81ee23a201ad68938910ad99bbac5e221df0f3eb2b26c461cacdbe69b99e69d",
                    libraries=["libGame.so", "libSDL2-2.0.so", "libX11.so", "libX11.so.6",
                               "libXau.so.6", "libXext.so", "libXext.so.6", "libXfixes.so",
                               "libXi.so", "libXrandr.so", "libXrender.so.1", "libandroid-sysvshm.so",
@@ -85,7 +90,9 @@ def register(steam):
         raise ValueError(f"Unmanaged directory: {tool}")
     tool.mkdir(parents=True, exist_ok=True)
     (tool / ".ddnative").touch(exist_ok=True)
-    write_file(SOURCE / "droiddeck-native-run", tool / "native-run", 0o755)
+    if SOURCE != tool.resolve():
+        write_file(SOURCE / "droiddeck-native-run", tool / "native-run", 0o755)
+        write_file(SOURCE / "droiddeck-native", tool / "native-install", 0o755)
     return tool
 
 
@@ -112,18 +119,49 @@ def unpack(archive, spec, dest, expected):
         raise ValueError("Incomplete runtime archive")
 
 
+def fetch(url, dest, limit):
+    with urllib.request.urlopen(url, timeout=15) as source, dest.open("xb") as output:
+        while chunk := source.read(1024 * 1024):
+            if output.tell() + len(chunk) > limit:
+                raise ValueError("Oversize runtime")
+            output.write(chunk)
+
+
+def apk_install(steam, app, host):
+    spec = APK_CORE[app]
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        host_spec = dict(spec, libraries=[lib for lib in spec["libraries"] if lib != "libGame.so"])
+        unpack(host, host_spec, root, spec["host_sha256"])
+        apk = root / "release.apk"
+        fetch(spec["apk_url"], apk, 32 * 1024 * 1024)
+        if digest(apk) != spec["apk_sha256"]:
+            raise ValueError("Unexpected APK checksum")
+        target = root / "lib/libGame.so"
+        try:
+            with zipfile.ZipFile(apk) as bundle:
+                member = bundle.getinfo("lib/arm64-v8a/libGame.so")
+                if member.file_size > 32 * 1024 * 1024:
+                    raise ValueError("Oversize APK game library")
+                with bundle.open(member) as source, target.open("xb") as output:
+                    shutil.copyfileobj(source, output)
+        except (KeyError, zipfile.BadZipFile) as exc:
+            raise ValueError("Invalid Android runtime APK") from exc
+        return install(steam, app, root, apk_core=True)
+
+
 def ensure(steam, app):
+    if app in APK_CORE:
+        host = Path.home() / ".local/share/droiddeck-native/hosts" / f"{app}-host.tar.gz"
+        if host.is_file() and os.getenv("DDNATV_ROOT"):
+            return apk_install(steam, app, host)
     if app not in PINS:
         return
     tag, asset, sha = PINS[app]
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         archive = root / "runtime.tar.gz"
-        with urllib.request.urlopen(f"{RELEASES}/{tag}/{asset}", timeout=15) as source, archive.open("xb") as output:
-            while chunk := source.read(1024 * 1024):
-                if output.tell() + len(chunk) > MAX_SIZE:
-                    raise ValueError("Oversize runtime")
-                output.write(chunk)
+        fetch(f"{RELEASES}/{tag}/{asset}", archive, MAX_SIZE)
         unpack(archive, PROFILES[app], root, sha)
         install(steam, app, root)
 
@@ -141,6 +179,8 @@ def install(steam, app, package, *, apk_core=False, direct_pad=False):
     for lib in spec["libraries"]:
         sources[f"lib/{lib}"] = package / "lib" / lib
     hashes = {name: digest(path) for name, path in sources.items()}
+    if apk_core and not direct_pad and hashes[spec["engine"]] == spec["actions_engine_sha256"]:
+        spec = dict(spec, steam_actions=True)
     if apk_core and hashes["lib/libGame.so"] != spec["core_sha256"]:
         raise ValueError("Unexpected APK game library")
     profile = (json.dumps(spec, sort_keys=True) + "\n").encode()

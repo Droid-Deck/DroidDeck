@@ -9,6 +9,7 @@ import runpy
 import subprocess
 import sys
 import tarfile
+import tempfile
 
 
 def digest(path):
@@ -89,7 +90,106 @@ def android_path(path, root, binds):
     return Path(root) / path.relative_to("/")
 
 
-def launch_bionic(release, engine, game):
+def import_mania_save(steam, account, game):
+    """Seed an empty Android profile from a matching Steam Remote Storage cache."""
+    dest = game / "SaveData.bin"
+    if not account or dest.exists() or dest.is_symlink():
+        return False
+    users = (steam / "config/loginusers.vdf").read_text()
+    matches = [int(sid) - 76561197960265728
+               for sid, block in re.findall(r'"(\d{17})"\s*\{([^{}]*)\}', users)
+               if re.search(r'"AccountName"\s*"' + re.escape(account) + '"', block, re.I)]
+    if len(matches) != 1 or not 0 < matches[0] < 2**32:
+        return False
+    cache = steam / "userdata" / str(matches[0]) / "584400"
+    meta = (cache / "remotecache.vdf").read_text()
+    entry = re.search(r'"SaveData\.bin"\s*\{([^{}]*)\}', meta)
+    if not entry:
+        return False
+    fields = dict(re.findall(r'"(\w+)"\s*"([^"]*)"', entry[1]))
+    if fields.get("root") != "0" or fields.get("syncstate") != "1" or fields.get("size") != "65536":
+        return False
+    source = cache / "remote/SaveData.bin"
+    if source.is_symlink() or source.stat().st_size != 65536:
+        return False
+    data = source.read_bytes()
+    if len(data) != 65536 or hashlib.sha1(data).hexdigest() != fields.get("sha"):
+        return False
+    with tempfile.NamedTemporaryFile(dir=game) as tmp:
+        tmp.write(data)
+        tmp.flush()
+        os.link(tmp.name, dest)
+    return True
+
+
+def steam_actions(output):
+    """Read Sonic Mania's native Steam Input actions in the glibc guest."""
+    import ctypes as c
+    import select
+    import time
+
+    method = runpy.run_path("/usr/local/bin/droiddeck-steam-games")["method"]
+    sdk = Path.home() / ".local/share/Steam/steamrtarm64/steamclient.so"
+    library = c.CDLL(str(sdk))
+    library.CreateInterface.argtypes = [c.c_char_p, c.c_void_p]
+    library.CreateInterface.restype = c.c_void_p
+    client = library.CreateInterface(b"SteamClient020", None)
+    pipe = method(client, 0, c.c_int)(client)
+    if not pipe:
+        raise RuntimeError("No Steam pipe")
+    user = 0
+    pad = None
+    try:
+        user = method(client, 2, c.c_int, c.c_int)(client, pipe)
+        if not user:
+            raise RuntimeError("Steam user unavailable")
+        utils = method(client, 9, c.c_void_p, c.c_int, c.c_char_p)(client, pipe, b"SteamUtils010")
+        if method(utils, 9, c.c_uint)(utils) != 584400:
+            raise RuntimeError("Unexpected Steam Input game")
+        interface = method(client, 12, c.c_void_p, c.c_int, c.c_int, c.c_char_p)
+        inputs = interface(client, user, pipe, b"SteamInput006")
+        if not method(inputs, 0, c.c_bool, c.c_bool)(inputs, True):
+            raise RuntimeError("Steam Input initialization failed")
+        pad = inputs
+        handle = c.c_uint64
+        devices = (handle * 16)()
+        frame = method(pad, 3, None, c.c_bool)
+        connected = method(pad, 6, c.c_int, c.POINTER(handle))
+        get_set = method(pad, 9, handle, c.c_char_p)
+        activate = method(pad, 10, None, handle, handle)
+        action = method(pad, 16, handle, c.c_char_p)
+        # InputDigitalActionData_t has a state byte followed by an active byte.
+        data = method(pad, 17, c.c_uint16, handle, handle)
+        names = b"up Down left right button1 button2 button3 button4 start".split()
+        monitor = select.poll()
+        monitor.register(output, select.POLLERR | select.POLLHUP)
+        previous = controls = None
+        while not monitor.poll(0):
+            frame(pad, True)
+            mask = 0
+            if connected(pad, devices):
+                if not controls:
+                    controls = get_set(pad, b"controls")
+                    keys = [action(pad, key) for key in names]
+                    if not all(keys):
+                        controls = None
+                if controls:
+                    activate(pad, devices[0], controls)
+                    mask = sum(1 << i for i, key in enumerate(keys)
+                               if data(pad, devices[0], key) == 0x101)
+            if mask != previous:
+                os.write(output, mask.to_bytes(2, "little"))
+                previous = mask
+            time.sleep(.008)
+    finally:
+        if pad:
+            method(pad, 1, c.c_bool)(pad)
+        if user:
+            method(client, 4, None, c.c_int, c.c_int)(client, user, pipe)
+        method(client, 1, c.c_bool, c.c_int)(client, pipe)
+
+
+def launch_bionic(release, engine, game, actions=False):
     root = os.environ["DDNATV_ROOT"]
     binds = os.getenv("DDNATV_BINDS", "")
     work = android_path(game, root, binds)
@@ -100,9 +200,27 @@ def launch_bionic(release, engine, game):
         ("Steam", "STEAM_", "ANDROID_", "FAKE_", "SDL_")) or k in ("DISPLAY", "TZ")}
     env.update(HOME=str(work), PATH="/system/bin", TMPDIR=root + "/tmp",
                SDL_RENDER_DRIVER="software", SDL_VIDEODRIVER="x11")
+    if actions:
+        # Keep the guest's glibc and path translation in the Steam SDK process.
+        fd, output = os.pipe()
+        if os.fork() == 0:
+            os.close(fd)
+            try:
+                steam_actions(output)
+            except BrokenPipeError:
+                pass
+            except Exception as exc:
+                print(f"Steam Input unavailable: {exc}", flush=True)
+            finally:
+                os._exit(0)
+        os.close(output)
+        os.set_blocking(fd, False)
+        os.set_inheritable(fd, True)
+        env["DD_ACTION_FD"] = str(fd)
     script = ('cd "$1" || exit 1\n'
               'export LD_LIBRARY_PATH="$2:/system/lib64"\n'
               'export LD_PRELOAD="libnotag.so:libfakeinput.so"\n'
+              'if [ -n "$DD_ACTION_FD" ]; then export LD_PRELOAD=libnotag.so; fi\n'
               'exec /system/bin/linker64 "$3"')
     os.execve("/system/bin/sh", ["sh", "-c", script, "native", str(work), str(libs), str(binary)], env)
 
@@ -158,12 +276,19 @@ def dispatch(args):
     tool = Path(__file__).resolve().parent
     try:
         app = os.getenv("SteamAppId", "")
-        installer = Path("/usr/local/bin/droiddeck-native")
+        installer = tool / "native-install"
         if (app.isdecimal() and args and args[0] in ("run", "waitforexitandrun") and
                 not (tool / "apps" / app / "current").is_symlink() and installer.is_file()):
             runtime = runpy.run_path(str(installer))
             spec = runtime["PROFILES"].get(app)
             if spec and len(args) > 1 and Path(args[1]).name.lower() == spec["target"].lower():
+                target = Path(args[1])
+                src = Path(os.getenv("STEAM_COMPAT_INSTALL_PATH") or target.parent).absolute()
+                if not (src / spec["target"]).is_file():
+                    src = target.absolute().parent
+                if not (src / spec["target"]).is_file():
+                    raise ValueError("Steam game executable missing")
+                game_files(src, spec, app)
                 runtime["ensure"](tool.parent.parent, app)
         _, _, profile, _ = resolve_launch(args)
         if profile.get("direct_vulkan"):
@@ -229,14 +354,19 @@ def main(args):
                 os.environ[ignore] = ",".join(
                     item for item in os.environ[ignore].split(",")
                     if item.lower() != "0x045e/0x028e")
-    os.environ["LD_LIBRARY_PATH"] = os.pathsep.join(filter(None, [str(release / "lib"), os.getenv("LD_LIBRARY_PATH")]))
     engine = release / profile["engine"]
     if profile.get("bionic"):
+        try:
+            if import_mania_save(Path.home() / ".local/share/Steam", os.getenv("SteamAppUser"), game):
+                print("Imported a copy of Steam's cached Sonic Mania save", flush=True)
+        except (OSError, UnicodeError):
+            print("Steam save cache unavailable, using private Android state", flush=True)
         if profile.get("direct_pad"):
             # Limit the override to this child. Steam still owns the Guide menu.
             os.environ.update(FAKE_EVDEV_DECK="0", FAKE_EVDEV_UINPUT="0",
                               SDL_JOYSTICK_DEVICE="/dev/input/event0", SDL_JOYSTICK_DISABLE_UDEV="1")
-        launch_bionic(release, engine, game)
+        launch_bionic(release, engine, game, actions=profile.get("steam_actions", False))
+    os.environ["LD_LIBRARY_PATH"] = os.pathsep.join(filter(None, [str(release / "lib"), os.getenv("LD_LIBRARY_PATH")]))
     if app == "584400":
         # RSDK reads Data.rsdk and writes settings and saves in its working directory.
         os.chdir(game)
