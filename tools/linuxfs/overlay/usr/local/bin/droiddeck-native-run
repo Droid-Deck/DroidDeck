@@ -36,8 +36,8 @@ def game_files(src, profile, app):
     return files
 
 
-def prepare(state, files):
-    game = state / "game"
+def prepare(state, files, folder="game"):
+    game = state / folder
     game.mkdir(exist_ok=True)
     for old in game.iterdir():
         if old.is_symlink() and old.name not in files:
@@ -71,6 +71,42 @@ def direct_vulkan(env, *, check=False):
     print("Using session Vulkan driver directly, game snapshots unavailable", flush=True)
 
 
+def android_path(path, root, binds):
+    # Match the longest no-proot bind, like DroidDeck-Bionic's Proton entry.
+    path = Path(os.path.normpath(path))
+    if not path.is_absolute():
+        raise ValueError("Expected an absolute guest path")
+    best = None
+    for bind in binds.split("|"):
+        host, sep, guest = bind.partition(":")
+        if sep and guest.startswith("/") and host.startswith("/") and path.is_relative_to(guest):
+            if best is None or len(guest) > len(best[0]):
+                best = guest, host
+    if best:
+        return Path(best[1]) / path.relative_to(best[0])
+    if path.parts[1:2] in (("data",), ("storage",), ("sdcard",), ("system",)):
+        return path
+    return Path(root) / path.relative_to("/")
+
+
+def launch_bionic(release, engine, game):
+    root = os.environ["DDNATV_ROOT"]
+    binds = os.getenv("DDNATV_BINDS", "")
+    work = android_path(game, root, binds)
+    binary = android_path(engine, root, binds)
+    libs = android_path(release / "lib", root, binds)
+    # Let the Android shell set the Bionic loader paths after leaving the guest.
+    env = {k: v for k, v in os.environ.items() if k.startswith(
+        ("Steam", "STEAM_", "ANDROID_", "FAKE_", "SDL_")) or k in ("DISPLAY", "TZ")}
+    env.update(HOME=str(work), PATH="/system/bin", TMPDIR=root + "/tmp",
+               SDL_RENDER_DRIVER="software", SDL_VIDEODRIVER="x11")
+    script = ('cd "$1" || exit 1\n'
+              'export LD_LIBRARY_PATH="$2:/system/lib64"\n'
+              'export LD_PRELOAD="libnotag.so:libfakeinput.so"\n'
+              'exec /system/bin/linker64 "$3"')
+    os.execve("/system/bin/sh", ["sh", "-c", script, "native", str(work), str(libs), str(binary)], env)
+
+
 def resolve_launch(args):
     app = os.environ.get("SteamAppId", "")
     if not app.isdecimal() or len(args) < 2 or args[0] not in ("run", "waitforexitandrun"):
@@ -95,6 +131,13 @@ def resolve_launch(args):
     if not (src / profile["target"]).is_file():
         raise ValueError("Steam game executable missing")
     files = game_files(src, profile, app)
+    if profile.get("bionic"):
+        if not os.getenv("DDNATV_ROOT") or not Path("/system/bin/linker64").is_file():
+            raise ValueError("Android game libraries require the no-proot guest")
+        if app != "584400" or digest(release / "lib/libGame.so") != profile["core_sha256"]:
+            raise ValueError("Unexpected APK game library")
+        files = {name: android_path(p, os.environ["DDNATV_ROOT"], os.getenv("DDNATV_BINDS", ""))
+                 for name, p in files.items()}
     return app, release, profile, files
 
 
@@ -150,7 +193,7 @@ def main(args):
     lock = os.open(state / "running.lock", os.O_CREAT | os.O_RDWR, 0o600)
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     os.set_inheritable(lock, True)
-    game = prepare(state, files)
+    game = prepare(state, files, "android" if profile.get("bionic") else "game")
     if app == "10150" and profile.get("defaults"):
         try:
             with (state / "protodroid.ini").open("x") as ini:
@@ -188,6 +231,12 @@ def main(args):
                     if item.lower() != "0x045e/0x028e")
     os.environ["LD_LIBRARY_PATH"] = os.pathsep.join(filter(None, [str(release / "lib"), os.getenv("LD_LIBRARY_PATH")]))
     engine = release / profile["engine"]
+    if profile.get("bionic"):
+        if profile.get("direct_pad"):
+            # Limit the override to this child. Steam still owns the Guide menu.
+            os.environ.update(FAKE_EVDEV_DECK="0", FAKE_EVDEV_UINPUT="0",
+                              SDL_JOYSTICK_DEVICE="/dev/input/event0", SDL_JOYSTICK_DISABLE_UDEV="1")
+        launch_bionic(release, engine, game)
     if app == "584400":
         # RSDK reads Data.rsdk and writes settings and saves in its working directory.
         os.chdir(game)

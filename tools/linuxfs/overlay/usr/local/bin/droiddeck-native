@@ -47,6 +47,17 @@ PROFILES = {
 }
 
 
+APK_CORE = {
+    "584400": dict(PROFILES["584400"], engine="mania-host", bionic=True,
+                   libraries=["libGame.so", "libSDL2-2.0.so", "libX11.so", "libX11.so.6",
+                              "libXau.so.6", "libXext.so", "libXext.so.6", "libXfixes.so",
+                              "libXi.so", "libXrandr.so", "libXrender.so.1", "libandroid-sysvshm.so",
+                              "libfakeinput.so", "libiconv.so", "libnotag.so", "libogg.so.0",
+                              "libtheoradec.so.1", "libxcb.so.1"],
+                   core_sha256="1013ee965658d032e743bb552216f152029a9d7b2e62a898c91dfb26319405fb"),
+}
+
+
 def digest(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
@@ -117,14 +128,21 @@ def ensure(steam, app):
         install(steam, app, root)
 
 
-def install(steam, app, package):
-    if app not in PROFILES:
+def install(steam, app, package, *, apk_core=False, direct_pad=False):
+    profiles = APK_CORE if apk_core else PROFILES
+    if app not in profiles:
         raise ValueError("No approved native profile for this AppID")
-    spec = PROFILES[app]
+    spec = profiles[app]
+    if direct_pad:
+        if not apk_core:
+            raise ValueError("Direct controller mode requires --apk-core")
+        spec = dict(spec, direct_pad=True)
     sources = {spec["engine"]: package / spec["engine"]}
     for lib in spec["libraries"]:
         sources[f"lib/{lib}"] = package / "lib" / lib
     hashes = {name: digest(path) for name, path in sources.items()}
+    if apk_core and hashes["lib/libGame.so"] != spec["core_sha256"]:
+        raise ValueError("Unexpected APK game library")
     profile = (json.dumps(spec, sort_keys=True) + "\n").encode()
     hashes["profile.json"] = hashlib.sha256(profile).hexdigest()
     version = hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest()[:20]
@@ -161,15 +179,18 @@ if __name__ == "__main__":
     parser.add_argument("appid")
     parser.add_argument("package", type=Path)
     parser.add_argument("--sha256", help="required for a local .tar.gz package")
+    parser.add_argument("--apk-core", action="store_true", help="install a Bionic host and pinned Android game library")
+    parser.add_argument("--direct-pad", action="store_true", help="use DroidDeck pad 1 when Steam Input is silent")
     parser.add_argument("--steam", type=Path, default=Path.home() / ".local/share/Steam")
     args = parser.parse_args()
-    if args.appid not in PROFILES:
+    profiles = APK_CORE if args.apk_core else PROFILES
+    if args.appid not in profiles:
         parser.error("unknown AppID")
     if args.package.is_dir() and not args.sha256:
-        print(install(args.steam, args.appid, args.package))
+        print(install(args.steam, args.appid, args.package, apk_core=args.apk_core, direct_pad=args.direct_pad))
     elif args.sha256:
         with tempfile.TemporaryDirectory() as temp:
-            unpack(args.package, PROFILES[args.appid], Path(temp), args.sha256)
-            print(install(args.steam, args.appid, Path(temp)))
+            unpack(args.package, profiles[args.appid], Path(temp), args.sha256)
+            print(install(args.steam, args.appid, Path(temp), apk_core=args.apk_core, direct_pad=args.direct_pad))
     else:
         parser.error("archive requires --sha256")

@@ -47,6 +47,40 @@ class NativeCompatibilityTest(unittest.TestCase):
     def install(self):
         return INSTALL(self.steam, "10150", self.pkg)
 
+    def test_apk_game_identity_and_controller_modes(self):
+        spec = INSTALLER["APK_CORE"]["584400"]
+        for lib in spec["libraries"]:
+            (self.pkg / "lib" / lib).write_bytes(b"fixture")
+        (self.pkg / spec["engine"]).write_bytes(b"host")
+        with self.assertRaisesRegex(ValueError, "Unexpected APK"):
+            INSTALL(self.steam, "584400", self.pkg, apk_core=True)
+        with self.assertRaisesRegex(ValueError, "Direct controller"):
+            INSTALL(self.steam, "10150", self.pkg, direct_pad=True)
+        with mock.patch.dict(spec, core_sha256=hashlib.sha256(b"fixture").hexdigest()):
+            steam = INSTALL(self.steam, "584400", self.pkg, apk_core=True)
+            direct = INSTALL(self.steam, "584400", self.pkg, apk_core=True, direct_pad=True)
+            self.assertNotEqual(steam, direct)
+            self.assertTrue(json.loads((direct / "profile.json").read_text())["direct_pad"])
+            self.assertEqual(steam, INSTALL(self.steam, "584400", self.pkg, apk_core=True))
+
+    def test_android_paths_and_loader(self):
+        runner = runpy.run_path(str(SOURCE / "droiddeck-native-run"))
+        convert = runner["android_path"]
+        root = "/data/guest"
+        binds = "/storage/shared:/mnt|/storage/card:/mnt/sd"
+        self.assertEqual(convert("/mnt/sd/A B", root, binds), Path("/storage/card/A B"))
+        self.assertEqual(convert("/mnt/sd2", root, binds), Path("/storage/shared/sd2"))
+        self.assertEqual(convert("/data/guest/bin", root, binds), Path("/data/guest/bin"))
+        with mock.patch.dict(os.environ, {"DDNATV_ROOT": root, "DDNATV_BINDS": binds,
+                                          "LD_PRELOAD": "guest.so", "DISPLAY": ":1"}), mock.patch("os.execve") as execute:
+            runner["launch_bionic"](self.tool, self.tool / "mania-host", self.game)
+        shell, args, env = execute.call_args.args
+        self.assertEqual(shell, "/system/bin/sh")
+        self.assertIn('LD_PRELOAD="libnotag.so:libfakeinput.so"', args[2])
+        self.assertIn("DroidDeck Native/lib", args[-2])
+        self.assertNotIn("LD_PRELOAD", env)
+        self.assertEqual(env["DISPLAY"], ":1")
+
     def test_mania_uses_private_working_directory_and_checks_data(self):
         profile = INSTALLER["PROFILES"]["584400"]
         exe = self.game / profile["target"]

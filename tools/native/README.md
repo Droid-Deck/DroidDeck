@@ -59,6 +59,30 @@ Use keyboard A to confirm and Enter to pause if controller buttons do not
 respond. Steam Stop ended the game. Controller-only navigation, first-launch
 reliability, save migration, overlay and Cloud still need validation.
 
+### Android ARM64 alternative
+
+Build the [Bionic package](https://github.com/Droid-Deck/DroidDeck-Native-Runtimes/tree/main/recipes/584400/bionic)
+and transfer it to the guest. For the controller mode tested on Thor, run
+
+```sh
+droiddeck-native --apk-core --direct-pad 584400 /path/to/584400-android-arm64.tar.gz --sha256 CHECKSUM
+```
+
+Choose DroidDeck Native in Steam. The no-proot session launches an Android
+NDK host through /system/bin/linker64. It loads the unmodified arm64-v8a
+libGame.so from sonicmania-mobile v0.8.6. The host supplies X11 video and
+AAudio. Steam tracks the process under 584400. The Android profile keeps
+Settings.ini and SaveData.bin in the account's android/ directory, separate
+from the combined Linux profile and Proton. Switching back only requires
+selecting Proton. Reinstall either package to change the native profile.
+
+Omit --direct-pad to use Steam's virtual controller. On Thor it opened but
+received no events. The workaround reads DroidDeck's first pad directly
+and bypasses Steam Input layouts for gameplay. Guide still opened the
+Big Picture menu. We verified movement, jump, pause, local save reload and
+Steam Stop. Cloud sync, Steamworks integration and overlay injection are
+unverified. The game may continue while the menu is open. Pause first.
+
 ## Session snapshots
 
 Do not freeze or restore a session while this pilot is running. On the Thor,
