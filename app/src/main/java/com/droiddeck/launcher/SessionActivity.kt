@@ -729,7 +729,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var dualScreenSessionMode by mutableStateOf(com.droiddeck.launcher.input.DualScreen.MODE_AUTO)
     private var backActionsInverted by mutableStateOf(false)
     private var backDoubleTapMs by mutableStateOf(500)
-    private var lowLatency by mutableStateOf(true)
+    private var lowLatency by mutableStateOf(SessionPrefs.LOW_LATENCY_DEFAULT)
     private var evdevMouseOn by mutableStateOf(false)
     private var directCursorOn by mutableStateOf(false)
     private var mouseWriter: com.droiddeck.launcher.input.FakeInputWriter? = null
