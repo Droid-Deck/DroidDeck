@@ -165,6 +165,7 @@ object BuildWatermark {
                     return
                 }
                 requestLayout()
+                invalidate()
                 postDelayed(this, 1000)
             }
         }

@@ -27,7 +27,10 @@ class LeaseError(DeviceResolutionError):
 ROOT = "/data/local/tmp/droiddeck-reservations"
 SNAPSHOT = f"""set -e
 read up rest < /proc/uptime
-echo "${{up%%.*}} $(cat /proc/sys/kernel/random/boot_id) $(date +%s)"
+boot=$(cat /proc/sys/kernel/random/boot_id)
+[ -n "$boot" ]
+workers=$(ps -A -o PID,NAME | awk '$2 ~ /^com[.]droiddeck[.].*:g[0-9]+$/ {{printf "%s,", $1}}')
+echo "${{up%%.*}} $boot $(date +%s) pids:$workers"
 if [ -f {ROOT}/state ]; then cat {ROOT}/state; else echo empty; fi"""
 HARDWARE = """soc=$(getprop ro.soc.model)
 echo "${soc:-unknown}"
@@ -38,7 +41,6 @@ gpu=$(dumpsys SurfaceFlinger | grep -m1 'GLES:' | cut -d, -f2)
 echo "${gpu:-unknown}"
 df -k /data | tail -1 | awk '{print $4}'
 command -v su || echo no
-ps -A -o NAME | grep -Ec '^com[.]droiddeck[.].*:g[0-9]+$' || true
 """
 
 
@@ -55,12 +57,13 @@ def shell(adb, serial, script):
 
 def snapshot(adb, serial):
     lines = shell(adb, serial, SNAPSHOT).splitlines()
-    now, boot, wall = lines[0].split()
+    now, boot, wall, workers = lines[0].split()
     revision = lines[1]
     state = {} if revision == "empty" else json.loads(lines[2])
     if state.get("boot") != boot:
         state = {"boot": boot}
     now = int(now)
+    state["workers"] = workers.removeprefix("pids:").strip(",").split(",") if workers != "pids:" else []
     state["queue"] = [q for q in state.get("queue", []) if q["until"] > now]
     if state.get("lease", {}).get("until", 0) <= now:
         state.pop("lease", None)
@@ -112,6 +115,8 @@ echo saved
 def public(state, now, wall):
     lease = state.get("lease")
     result = {"status": "available", "waiting": [q["owner"] for q in state["queue"]]}
+    if set(state.get("workers", [])) - set(state.get("releasedWorkers", [])):
+        result["status"] = "check-active-session"
     if lease:
         result.update({k: v for k, v in lease.items() if k not in ("id", "until", "hidden", "beat")})
         result.update(status="human" if lease["human"] else "reserved", remaining=lease["until"] - now,
@@ -120,10 +125,14 @@ def public(state, now, wall):
     return result
 
 
-def change(state, now, wall, key, action, *, info=None, seconds=900, queue=False):
+def change(state, now, wall, key, action, *, info=None, seconds=900, queue=False, adopt=False):
     lease = state.get("lease")
     line = state["queue"]
-    if action == "reserve":
+    if action == "cancel":
+        state["queue"] = [q for q in line if q["id"] != key]
+    elif action == "reserve":
+        if not adopt and public(state, now, wall)["status"] == "check-active-session":
+            return False
         if lease or (line and line[0]["id"] != key):
             if queue:
                 entry = next((q for q in line if q["id"] == key), None)
@@ -134,20 +143,18 @@ def change(state, now, wall, key, action, *, info=None, seconds=900, queue=False
                     entry["until"] = now + 45
             return False
         state["queue"] = [q for q in line if q["id"] != key]
-        state.pop("released", None)
+        state.pop("releasedWorkers", None)
         state["lease"] = dict(info, id=key, startedAt=wall, until=now + seconds, beat=now)
     elif not lease or lease["id"] != key:
         raise LeaseError(f"Reservation missing, expired or owned by another session: {public(state, now, wall)}")
     elif action == "release":
         state.pop("lease")
-        state["released"] = True
+        state["releasedWorkers"] = list(state.get("workers", []))
     else:
         lease["beat"] = now
         if action == "hide":
             lease["hidden"] = now + seconds
-        elif action == "hold":
-            lease["until"] = now + seconds
-        elif action == "touch":
+        elif action in ("touch", "hold"):
             lease["until"] = max(lease["until"], now + seconds)
         else:
             raise ValueError(action)
@@ -171,10 +178,8 @@ def probe(adb, group):
     for serial in group["transports"]:
         try:
             _, state, now, wall = snapshot(adb, serial)
-            soc, android, ram, displays, gpu, free, root, workers = shell(adb, serial, HARDWARE).splitlines()
+            soc, android, ram, displays, gpu, free, root = shell(adb, serial, HARDWARE).splitlines()
             status = public(state, now, wall)
-            if int(workers) and not state.get("lease") and not state.get("released"):
-                status["status"] = "check-active-session"
             return dict(group, serial=serial, soc=soc, android=android, ramMiB=int(ram),
                         screens=int(displays), gpu=gpu.strip(), freeMiB=int(free) // 1024,
                         suPresent=root != "no", reservation=status)
@@ -196,7 +201,20 @@ def matches(group, args):
 
 def reserve(adb, args, package):
     token = secrets.token_urlsafe(24)
-    owner = f"{args.agent}@{socket.gethostname()}/{args.session or secrets.token_hex(3)}"
+    queued = set()
+    try:
+        return acquire(adb, args, package, token, queued)
+    finally:
+        for serial in queued:
+            try:
+                update(adb, serial, package, token, "cancel")
+            except DeviceResolutionError:
+                pass  # A disconnected waiter's queue position expires on the device.
+
+
+def acquire(adb, args, package, token, queued):
+    host = os.getenv("DD_HOST_LABEL") or socket.gethostname()
+    owner = f"{args.agent}@{host}/{args.session or secrets.token_hex(3)}"
     try:
         branch = subprocess.run(["git", "branch", "--show-current"], capture_output=True, text=True).stdout.strip()
     except OSError:
@@ -216,9 +234,13 @@ def reserve(adb, args, package):
             if group["reservation"]["status"] == "check-active-session" and not (target and args.adopt):
                 continue
             serial = group["serial"]
+            queue = args.wait > 0 and bool(target)
+            if queue:
+                queued.add(serial)
             status = update(adb, serial, package, token, "reserve", info=info, seconds=args.minutes * 60,
-                            queue=args.wait > 0 and bool(target))
+                            adopt=bool(target and args.adopt), queue=queue)
             if status:
+                queued.discard(serial)
                 return {"deviceSerial": serial, "reservation": status, "lease": token}
         remaining = deadline - time.monotonic()
         if remaining <= 0:

@@ -19,11 +19,11 @@ if a == ["get-state"]:
     print("device")
 elif a[:1] == ["shell"]:
     a = shlex.split(a[1])
-    if "flock -x" in a[0] or "flock -x" in sys.argv[-1]:
+    if "flock -x" in sys.argv[-1]:
         print("saved")
     elif a[:1] == ["set"]:
         import hashlib
-        print("100 boot 1000")
+        print("100 boot 1000 pids:")
         print("revision")
         print(json.dumps({"boot":"boot","lease":{"id":hashlib.sha256(b"smoke").hexdigest(),
               "until":1000,"beat":90,"human":False}}))

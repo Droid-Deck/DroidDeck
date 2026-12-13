@@ -27,7 +27,7 @@ EOF
 }
 
 pkg=com.droiddeck.launcher
-serial=${ANDROID_SERIAL:-}
+serial=${ADB_SERIAL:-${ANDROID_SERIAL:-}}
 apk=
 do_density=1
 do_size=1

@@ -4,6 +4,8 @@ The only shared state lives on each Android device. Each host needs Python 3.10+
 
 ## One task per reservation
 
+The countdown includes the host name by default. Set `DD_HOST_LABEL` to a recognizable alias before reserving to avoid publishing a private host name in indicator screenshots.
+
 ```sh
 ctl=tools/droiddeckctl
 claim=$("$ctl" reserve --any --purpose 'Check settings navigation' --agent Claude --session a7e1 --wait 300) || exit 1

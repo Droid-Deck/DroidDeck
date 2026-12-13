@@ -35,11 +35,19 @@ class ReservationTest(unittest.TestCase):
     def test_uptime_and_boot(self):
         self.take("linux", queue=True)
         for now, boot, expected in ((150, "a", "reserved"), (1000, "a", "available"), (1, "b", "available")):
-            raw = f"{now} {boot} 42\nrev\n{json.dumps(self.state)}"
+            raw = f"{now} {boot} 42 pids:\nrev\n{json.dumps(self.state)}"
             with patch.object(lease, "shell", return_value=raw):
                 status = lease.public(*lease.snapshot("adb", "test")[1:])
             self.assertEqual(expected, status["status"])
             self.assertFalse(status["waiting"])
+
+    def test_cancel_only_drops_own_position(self):
+        self.take("mac", queue=True)
+        self.take("linux", queue=True)
+        lease.change(self.state, 110, 1010, "mac", "cancel")
+        status = lease.public(self.state, 110, 1010)
+        self.assertEqual(["linux"], status["waiting"])
+        self.assertEqual("windows", status["owner"])
 
     def test_hold_and_hidden_do_not_shorten_on_activity(self):
         for op, duration in (("hold", 1800), ("hide", 300), ("touch", 900)):
@@ -64,3 +72,12 @@ class ReservationTest(unittest.TestCase):
         self.assertTrue(lease.matches(group, args))
         self.assertFalse(lease.matches(dict(group, screens=1), args))
         self.assertFalse(lease.matches({}, args))
+
+    def test_new_game_after_release_needs_explicit_adoption(self):
+        self.state["workers"] = ["123"]
+        lease.change(self.state, 120, 1000, "windows", "release")
+        self.assertEqual("available", lease.public(self.state, 121, 1001)["status"])
+        self.state["workers"].append("456")
+        self.assertFalse(self.take("linux"))
+        self.assertTrue(lease.change(self.state, 122, 1002, "linux", "reserve", adopt=True,
+                                     info={"owner": "linux", "human": False}))

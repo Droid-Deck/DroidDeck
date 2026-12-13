@@ -2346,7 +2346,7 @@ def main(argv: list[str] | None = None) -> int:
             elif args.command in ("release", "hold", "hide"):
                 status = leases.guard(adb, serial, PACKAGE, args.command, getattr(args, "minutes", 0) * 60)
                 result = {"ok": True, "reservation": status}
-            elif args.command in ("displays", "thermal", "screenshot", "logs", "pacing"):
+            elif args.command in ("displays", "thermal", "screenshot"):
                 result = execute(args, adb, serial)
             else:
                 with leases.working(adb, serial, PACKAGE):
