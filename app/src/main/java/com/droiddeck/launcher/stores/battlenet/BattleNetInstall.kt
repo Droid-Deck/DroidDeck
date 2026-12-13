@@ -114,8 +114,12 @@ object BattleNetInstall {
     internal const val UPDATE_FOLDER = "updateFolder"
     internal const val STALLED = "stalled"
 
-    internal fun registered(context: Context, id: String): BattleNet.Game? =
-        runCatching { BattleNet.games(context).firstOrNull { it.uid == id } }.getOrNull()
+    internal fun registered(context: Context, id: String): BattleNet.Game? {
+        val product = BattleNet.title(id)?.product
+        return runCatching {
+            BattleNet.games(context).firstOrNull { if (product != null) it.title.product == product else it.uid == id }
+        }.getOrNull()
+    }
 
     internal fun installUid(context: Context, game: InstalledStoreGame): String =
         registered(context, game.sidecar.id)?.installUid ?: game.sidecar.id
