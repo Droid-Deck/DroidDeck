@@ -259,10 +259,23 @@ drive_z() {
   rm -f "$z" && ln -s / "$z" && echo "$(date +%H:%M:%S) drive z: -> / (was ${old:-missing})"
 }
 
-merge_user_dir() { # src dst: merges real dir src into dst without overwriting newer files or dereferencing links
-  local src dst e name d target tmp
+prefix_busy() { # a process of this prefix is running
+  for p in /proc/[0-9]*; do
+    [ "${p#/proc/}" = "$$" ] && continue
+    tr '\0' '\n' 2>/dev/null < "$p/environ" | grep -qx "WINEPREFIX=$COMPAT/pfx" && return 0
+  done
+  return 1
+}
+
+merge_user_dir() { # src dst src_root: merges real dir src into dst without overwriting newer files or dereferencing links
+  local src dst src_root dst_real e name d target tmp
   src=$1
   dst=$2
+  src_root=$3
+  dst_real=$(cd "$dst" && pwd -P) || return 1
+  case "$dst_real" in
+    "$src_root"|"$src_root"/*) return 1 ;;
+  esac
   for e in "$src"/* "$src"/.[!.]* "$src"/..?*; do
     [ -e "$e" ] || [ -L "$e" ] || continue
     name=${e##*/}
@@ -281,10 +294,10 @@ merge_user_dir() { # src dst: merges real dir src into dst without overwriting n
       elif [ ! -d "$d" ]; then
         return 1
       fi
-      merge_user_dir "$e" "$d" || return 1
+      merge_user_dir "$e" "$d" "$src_root" || return 1
     elif [ -f "$e" ]; then
       if [ -L "$d" ] && [ -e "$d" ]; then
-        continue
+        return 1
       elif [ -d "$d" ]; then
         return 1
       elif [ -f "$d" ] && [ ! -L "$d" ]; then
@@ -307,13 +320,18 @@ merge_user_dir() { # src dst: merges real dir src into dst without overwriting n
 # and settings are the same whichever tool runs the game. When both exist as real directories, merge xuser into
 # steamuser without overwriting newer files, then replace xuser with a symlink to steamuser.
 unify_user_profiles() {
-  local u backup
+  local u backup src_root
   u=$1/drive_c/users
   [ -d "$u" ] || return 0
   [ -L "$u/xuser" ] && [ ! -e "$u/xuser" ] && rm -f "$u/xuser"
   [ -L "$u/steamuser" ] && [ ! -e "$u/steamuser" ] && rm -f "$u/steamuser"
   if [ -d "$u/steamuser" ] && [ ! -L "$u/steamuser" ] && [ -d "$u/xuser" ] && [ ! -L "$u/xuser" ]; then
-    if ! merge_user_dir "$u/xuser" "$u/steamuser"; then
+    if prefix_busy; then
+      echo "$(date +%H:%M:%S) Wine running in this prefix; deferring xuser -> steamuser merge"
+      return 0
+    fi
+    src_root=$(cd "$u/xuser" && pwd -P) || return 1
+    if ! merge_user_dir "$u/xuser" "$u/steamuser" "$src_root"; then
       echo "$(date +%H:%M:%S) xuser -> steamuser merge failed; keeping xuser"
       return 1
     fi
@@ -365,14 +383,6 @@ prepare_prefix() {
   # one from a newer Proton (which would delete its tracked files).
   [ -e "$COMPAT/tracked_files" ] || : > "$COMPAT/tracked_files"
   echo "$(date +%H:%M:%S) prefix ready"
-}
-
-prefix_busy() { # a process of this prefix is running
-  for p in /proc/[0-9]*; do
-    [ "${p#/proc/}" = "$$" ] && continue
-    tr '\0' '\n' 2>/dev/null < "$p/environ" | grep -qx "WINEPREFIX=$COMPAT/pfx" && return 0
-  done
-  return 1
 }
 
 programs_left() { # a program of this prefix is still running, apart from Wine's own services and this script's helpers

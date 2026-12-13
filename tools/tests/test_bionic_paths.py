@@ -524,8 +524,9 @@ class UserProfiles(unittest.TestCase):
         text = LAUNCH.read_text()
         return text[text.index('merge_user_dir() {'):text.index('prepare_prefix() {')]
 
-    def run_unify(self, shell='sh', check=True, **env):
-        script = self._functions() + '\nunify_user_profiles "$1"\n'
+    def run_unify(self, shell='sh', check=True, busy=False, **env):
+        busy_stub = 'prefix_busy() { return 0; }\n' if busy else 'prefix_busy() { return 1; }\n'
+        script = busy_stub + self._functions() + '\nunify_user_profiles "$1"\n'
         run_env = dict(os.environ, **env)
         return subprocess.run([shell, '-c', script, 'launch.sh', str(self.pfx)],
                               env=run_env, capture_output=True, text=True, check=check)
@@ -682,9 +683,66 @@ class UserProfiles(unittest.TestCase):
         self.assertEqual('dir-in-xuser', (self.users / 'xuser/conflict/nested.sav').read_text())
         self.assertEqual('file-in-steamuser', (self.users / 'steamuser/conflict').read_text())
 
+    def test_destination_dir_symlink_into_xuser_aborts_safely(self):
+        save = self.write_file(
+            self.users / 'xuser/Documents/Saved Games/Hades/Profile1.sav',
+            'only-copy-in-xuser', mtime=1790000000)
+        (self.users / 'steamuser').mkdir(parents=True)
+        os.symlink('../xuser/Documents', self.users / 'steamuser/Documents')
+
+        res = self.run_unify(check=False)
+        self.assertNotEqual(0, res.returncode)
+        self.assertIn('merge failed; keeping xuser', res.stdout)
+        self.assertFalse((self.users / 'xuser').is_symlink())
+        self.assertTrue((self.users / 'xuser').is_dir())
+        self.assertEqual('only-copy-in-xuser', save.read_text())
+
+    def test_regular_file_colliding_with_live_destination_symlink_aborts_safely(self):
+        external_file = self.write_file(self.root / 'external.sav', 'older-external', mtime=1770000000)
+        external_dir = self.root / 'external_dir'
+        external_dir.mkdir()
+        cases = (
+            ('newer-file-vs-file-symlink', str(external_file)),
+            ('file-vs-dir-symlink', str(external_dir)),
+            ('file-vs-symlink-into-xuser', '../xuser/save.sav'),
+        )
+        for label, target in cases:
+            with self.subTest(case=label):
+                shutil.rmtree(self.users)
+                self.users.mkdir(parents=True)
+                (self.users / 'steamuser').mkdir()
+                save = self.write_file(self.users / 'xuser/save.sav', 'newer-bionic', mtime=1790000000)
+                os.symlink(target, self.users / 'steamuser/save.sav')
+
+                res = self.run_unify(check=False)
+                self.assertNotEqual(0, res.returncode)
+                self.assertIn('merge failed; keeping xuser', res.stdout)
+                self.assertFalse((self.users / 'xuser').is_symlink())
+                self.assertEqual('newer-bionic', save.read_text())
+                self.assertEqual('older-external', external_file.read_text())
+
+    def test_busy_prefix_defers_merge_until_idle(self):
+        cloud = self.write_file(self.users / 'steamuser/save.sav', 'cloud', mtime=1790000000)
+        bionic = self.write_file(self.users / 'xuser/local.sav', 'bionic', mtime=1785000000)
+
+        res = self.run_unify(busy=True)
+        self.assertEqual(0, res.returncode)
+        self.assertIn('deferring xuser -> steamuser merge', res.stdout)
+        self.assertFalse((self.users / 'xuser').is_symlink())
+        self.assertTrue((self.users / 'xuser').is_dir())
+        self.assertEqual('bionic', bionic.read_text())
+        self.assertFalse((self.users / 'steamuser/local.sav').exists())
+
+        res = self.run_unify(busy=False)
+        self.assertIn('merged xuser into steamuser', res.stdout)
+        self.assertTrue((self.users / 'xuser').is_symlink())
+        self.assertEqual('steamuser', os.readlink(self.users / 'xuser'))
+        self.assertEqual('cloud', cloud.read_text())
+        self.assertEqual('bionic', (self.users / 'steamuser/local.sav').read_text())
+
     def test_prepare_prefix_unifies_already_stamped_prefix(self):
         text = LAUNCH.read_text()
-        block = text[text.index('drive_z() {'):text.index('prefix_busy() {')]
+        block = text[text.index('drive_z() {'):text.index('programs_left() {')]
         (self.pfx / '.droiddeck-bionic').write_text('r297\n')
         (self.compat / 'version').write_text('r297\n')
         self.write_file(self.users / 'steamuser/Saved Games/Hades II/Profile1.sav', 'cloud', mtime=1790000000)
