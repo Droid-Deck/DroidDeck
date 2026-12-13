@@ -125,10 +125,6 @@ class DeathStrandingAllocatorTest(unittest.TestCase):
         self.assertIn("not applied", message)
 
 
-def pe_image(machine, body=b""):
-    return b"MZ" + bytes(58) + (64).to_bytes(4, "little") + b"PE\0\0" + machine.to_bytes(2, "little") + body
-
-
 class AppLocalUcrtbaseTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -3575,11 +3571,11 @@ class UbisoftCompositionTest(unittest.TestCase):
 
 
 
-def pe_image(machine):
+def pe_image(machine, body=b""):
     head = bytearray(64)
     head[:2] = b"MZ"
     head[60:64] = (64).to_bytes(4, "little")
-    return bytes(head) + b"PE\0\0" + machine.to_bytes(2, "little") + b"\0" * 32
+    return bytes(head) + b"PE\0\0" + machine.to_bytes(2, "little") + b"\0" * 32 + body
 
 
 def arm64ec_pe_image():
