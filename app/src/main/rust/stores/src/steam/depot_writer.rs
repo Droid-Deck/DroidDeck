@@ -188,7 +188,7 @@ impl DepotFiles {
         let slot = &self.slots[idx];
         let file = self
             .root
-            .open_rw(&slot.rel, slot.mode)
+            .open_write(&slot.rel, slot.mode)
             .map_err(|err| format!("open '{}': {err}", slot.path.display()))?;
         set_file_mode(&file, &slot.path, slot.mode)?;
         let current = file.metadata().map(|m| m.len()).unwrap_or(u64::MAX);
@@ -296,10 +296,7 @@ fn prepare(
         let rel = PathBuf::from(&file.filename);
         let regular = is_regular(file.flags, &file.linktarget);
         let len = if regular {
-            root.open_read(&rel)
-                .and_then(|f| f.metadata())
-                .map(|m| m.len())
-                .unwrap_or(0)
+            root.file_len(&rel).ok().flatten().unwrap_or(0)
         } else {
             0
         };
@@ -347,6 +344,10 @@ fn prepare(
                     .map_err(|err| format!("symlink '{}': {err}", file.filename))
             }
         } else if (file.flags & DEPOT_FILE_FLAG_DIRECTORY) != 0 {
+            // A record naming the install folder itself ("." or empty) has nothing to create.
+            if rel.components().all(|c| matches!(c, std::path::Component::CurDir)) {
+                continue;
+            }
             root.make_dirs(rel)
                 .map_err(|err| format!("mkdir '{}': {err}", file.filename))
         } else {
@@ -957,6 +958,33 @@ mod tests {
             let err = mode_result(Err(std::io::Error::from_raw_os_error(errno)), path).unwrap_err();
             assert!(err.starts_with("chmod '/mnt/media_rw/card/game/boot/idmaplist.idm': "));
         }
+    }
+
+    #[test]
+    fn a_directory_record_naming_the_install_folder_is_accepted() {
+        let dir = std::env::temp_dir().join(format!("droiddeck_steam_dot_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let key = [5u8; 32];
+        let manifest = ContentManifest {
+            files: vec![
+                FileMapping { filename: ".".into(), flags: DEPOT_FILE_FLAG_DIRECTORY, ..Default::default() },
+                FileMapping { filename: "sub".into(), flags: DEPOT_FILE_FLAG_DIRECTORY, ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        let request = DepotWriteRequest {
+            manifest: &manifest,
+            depot_key: &key,
+            servers: &[],
+            target_dir: &dir,
+            ca_bundle_path: "",
+            max_workers: 1,
+            process_workers: 1,
+            skip_symlinks: false,
+        };
+        assert!(prepare(&request, &AtomicBool::new(false)).is_ok());
+        assert!(dir.join("sub").is_dir());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[cfg(unix)]

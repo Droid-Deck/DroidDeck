@@ -397,6 +397,11 @@ static SHARED_HELD: std::sync::Mutex<Vec<(u32, usize)>> = std::sync::Mutex::new(
 pub struct SharedHold(Vec<u32>);
 
 pub fn hold_shared(depots: &[u32]) -> SharedHold {
+    // Taken under the lock a shared-depot removal holds from its decision to its manifest write:
+    // a removal already under way finishes first, and the install then reads what it left.
+    let _removal = SHARED_ACF_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut held = SHARED_HELD.lock().unwrap_or_else(|p| p.into_inner());
     for depot in depots {
         match held.iter_mut().find(|(id, _)| id == depot) {
@@ -795,8 +800,18 @@ fn remove_shared_depot(
         let rel = Path::new(&rel);
         // Walked below the shared app's folder without following links; a linked folder on the
         // way leaves the file alone. The file itself is unlinked, never followed.
-        if base.kind(rel).ok().flatten().is_some_and(|kind| kind != libc::S_IFDIR) {
-            match base.remove_file(rel) {
+        let found = match base.kind(rel) {
+            Ok(found) => Ok(found),
+            Err(err) if matches!(err.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR)) => Ok(None),
+            Err(err) => Err(err),
+        };
+        let removal = match found {
+            Ok(Some(kind)) if kind != libc::S_IFDIR => Some(base.remove_file(rel)),
+            Ok(_) => None,
+            Err(err) => Some(Err(err)),
+        };
+        if let Some(result) = removal {
+            match result {
                 Ok(()) => removed_any = true,
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
                 // Untouched, the depot stays recorded so a later uninstall can retry. Once files
@@ -1260,6 +1275,18 @@ mod tests {
         fs::write(library.acf_path(42), "\"AppState\"\n{\n\t\"StateFlags\"\t\t\"6\"\n}\n").unwrap();
         assert_eq!(adopt_staged(&library, 42, "Game"), 0);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_hold_waits_for_a_removal_already_deciding() {
+        let removal = SHARED_ACF_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let holder = std::thread::spawn(|| hold_shared(&[999_002]));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(!shared_held(999_002));
+        drop(removal);
+        let hold = holder.join().unwrap();
+        assert!(shared_held(999_002));
+        drop(hold);
     }
 
     #[test]

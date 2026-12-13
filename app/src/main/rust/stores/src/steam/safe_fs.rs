@@ -49,6 +49,39 @@ fn names(rel: &Path) -> io::Result<Vec<CString>> {
         .collect()
 }
 
+fn fd_stat(fd: RawFd) -> io::Result<libc::stat> {
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    check(unsafe { libc::fstat(fd, &mut st) })?;
+    Ok(st)
+}
+
+/// Renames without replacing what is at the destination; false when something is there.
+/// Filesystems without `RENAME_NOREPLACE` get a plain rename, after the caller's own check.
+fn rename_new(from: RawFd, from_name: &CString, to: RawFd, to_name: &CString) -> io::Result<bool> {
+    let ret = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            from,
+            from_name.as_ptr(),
+            to,
+            to_name.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    if ret == 0 {
+        return Ok(true);
+    }
+    let err = io::Error::last_os_error();
+    match err.raw_os_error() {
+        Some(libc::EEXIST) => Ok(false),
+        Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP) => {
+            check(unsafe { libc::renameat(from, from_name.as_ptr(), to, to_name.as_ptr()) })?;
+            Ok(true)
+        }
+        _ => Err(err),
+    }
+}
+
 impl Root {
     /// Opens (creating it if needed) the folder `path`. The folder itself may be reached through
     /// symlinks (library aliases); only what is below it is confined.
@@ -127,21 +160,40 @@ impl Root {
         Ok(unsafe { File::from_raw_fd(fd) })
     }
 
-    /// Opens the existing file `rel` for reading.
+    /// Opens the existing file `rel` for writing only, creating it (and its folders) when missing.
+    pub fn open_write(&self, rel: &Path, mode: u32) -> io::Result<File> {
+        let (dir, last) = self.parent(rel, true)?;
+        let fd = check(unsafe {
+            libc::openat(
+                dir.as_raw_fd(),
+                last.as_ptr(),
+                libc::O_WRONLY | libc::O_CREAT | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                mode as libc::c_uint,
+            )
+        })?;
+        Ok(unsafe { File::from_raw_fd(fd) })
+    }
+
+    /// Opens the existing regular file `rel` for reading. Opened non-blocking, so a FIFO put in
+    /// its place cannot stall the caller; anything but a regular file is refused.
     pub fn open_read(&self, rel: &Path) -> io::Result<File> {
         let (dir, last) = self.parent(rel, false)?;
         let fd = check(unsafe {
             libc::openat(
                 dir.as_raw_fd(),
                 last.as_ptr(),
-                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
             )
         })?;
-        Ok(unsafe { File::from_raw_fd(fd) })
+        let file = unsafe { File::from_raw_fd(fd) };
+        if fd_stat(file.as_raw_fd())?.st_mode & libc::S_IFMT != libc::S_IFREG {
+            return Err(io::Error::from_raw_os_error(libc::EINVAL));
+        }
+        Ok(file)
     }
 
-    /// The type of `rel` without following a final symlink; `None` when it does not exist.
-    pub fn kind(&self, rel: &Path) -> io::Result<Option<libc::mode_t>> {
+    /// `rel`'s status without following a final symlink; `None` when it does not exist.
+    fn stat(&self, rel: &Path) -> io::Result<Option<libc::stat>> {
         let (dir, last) = match self.parent(rel, false) {
             Ok(found) => found,
             Err(err) if err.raw_os_error() == Some(libc::ENOENT) => return Ok(None),
@@ -164,7 +216,21 @@ impl Root {
                 Err(err)
             };
         }
-        Ok(Some(st.st_mode & libc::S_IFMT))
+        Ok(Some(st))
+    }
+
+    /// The type of `rel` without following a final symlink; `None` when it does not exist.
+    pub fn kind(&self, rel: &Path) -> io::Result<Option<libc::mode_t>> {
+        Ok(self.stat(rel)?.map(|st| st.st_mode & libc::S_IFMT))
+    }
+
+    /// The size of the regular file `rel`, without opening it; `None` when it is missing or is
+    /// anything but a regular file.
+    pub fn file_len(&self, rel: &Path) -> io::Result<Option<u64>> {
+        Ok(self
+            .stat(rel)?
+            .filter(|st| st.st_mode & libc::S_IFMT == libc::S_IFREG)
+            .map(|st| st.st_size as u64))
     }
 
     /// Replaces whatever is at `rel` (never following it) with a symlink to `target`.
@@ -188,22 +254,28 @@ impl Root {
     }
 
     /// Moves the regular file `rel` of this folder to `dest_rel` in `dest` when nothing is there yet.
-    /// Returns false when the destination exists or the source is not a regular file.
+    /// Returns false when the destination exists or the source is not a regular file. The rename
+    /// acts on a name, so what it moved is compared with the file checked before; anything else
+    /// swapped in meanwhile is moved back.
     pub fn move_new(&self, rel: &Path, dest: &Root, dest_rel: &Path) -> io::Result<bool> {
-        if self.kind(rel)? != Some(libc::S_IFREG) || dest.kind(dest_rel)?.is_some() {
+        let (from, from_name) = self.parent(rel, false)?;
+        let checked = match self.open_read(rel) {
+            Ok(file) => fd_stat(file.as_raw_fd())?,
+            Err(_) => return Ok(false),
+        };
+        if dest.kind(dest_rel)?.is_some() {
             return Ok(false);
         }
-        let (from, from_name) = self.parent(rel, false)?;
         let (to, to_name) = dest.parent(dest_rel, true)?;
-        check(unsafe {
-            libc::renameat(
-                from.as_raw_fd(),
-                from_name.as_ptr(),
-                to.as_raw_fd(),
-                to_name.as_ptr(),
-            )
-        })?;
-        Ok(true)
+        if !rename_new(from.as_raw_fd(), &from_name, to.as_raw_fd(), &to_name)? {
+            return Ok(false);
+        }
+        let moved = dest.stat(dest_rel)?;
+        if moved.is_some_and(|st| st.st_dev == checked.st_dev && st.st_ino == checked.st_ino) {
+            return Ok(true);
+        }
+        let _ = rename_new(to.as_raw_fd(), &to_name, from.as_raw_fd(), &from_name);
+        Ok(false)
     }
 
     /// Every regular file below this folder, as relative paths; symlinks are neither followed
@@ -298,6 +370,34 @@ mod tests {
         assert!(!from.move_new(Path::new("b.bin"), &to, Path::new("b.bin")).unwrap());
         assert!(!from.move_new(Path::new("link"), &to, Path::new("link")).unwrap());
         assert!(dir.join("game/sub/a.bin").is_file());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reads_and_measures_only_regular_files() {
+        let dir = base("fifo");
+        let root = Root::open(&dir.join("game"), true).unwrap();
+        let mut f = root.open_rw(Path::new("a.bin"), 0o644).unwrap();
+        std::io::Write::write_all(&mut f, b"abc").unwrap();
+        let fifo = CString::new(dir.join("game/pipe").as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o644) }, 0);
+        assert_eq!(root.file_len(Path::new("a.bin")).unwrap(), Some(3));
+        assert_eq!(root.file_len(Path::new("pipe")).unwrap(), None);
+        assert_eq!(root.file_len(Path::new("missing")).unwrap(), None);
+        // A FIFO with no writer would block a plain open; this returns at once.
+        assert!(root.open_read(Path::new("pipe")).is_err());
+        assert!(!root.move_new(Path::new("pipe"), &root, Path::new("moved")).unwrap());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn opens_a_write_only_file_for_writing() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = base("wronly");
+        let root = Root::open(&dir.join("game"), true).unwrap();
+        root.open_rw(Path::new("w.bin"), 0o644).unwrap();
+        fs::set_permissions(dir.join("game/w.bin"), fs::Permissions::from_mode(0o200)).unwrap();
+        assert!(root.open_write(Path::new("w.bin"), 0o644).is_ok());
         let _ = fs::remove_dir_all(&dir);
     }
 }
