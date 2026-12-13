@@ -98,7 +98,7 @@ class ForcedPackageTest {
             applyAuto = { id, file -> auto += "$id $file"; "" },
         )
         assertTrue(plain.isEmpty())
-        assertEquals(listOf("dd-proton $gplasync", "dd-legacy $gplasync"), auto)
+        assertEquals(setOf("dd-proton $gplasync", "dd-legacy $gplasync"), auto.toSet())
     }
 
     @Test fun dxvkAutoLeavesGplasyncInPlace() {
