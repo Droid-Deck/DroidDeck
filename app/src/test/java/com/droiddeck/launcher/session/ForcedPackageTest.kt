@@ -55,7 +55,7 @@ class ForcedPackageTest {
         assertTrue(ComponentsManager.FORCED_PACKAGES.none { GpuInfo.Family.A7XX in it.families })
     }
 
-    @Test fun onlyAdreno6xxPinsDxvkAutoToGplasyncArm64ec() {
+    @Test fun onlyAdreno6xxPinsDxvk6xxAutoToGplasyncArm64ec() {
         val rule = ComponentsManager.autoDxvk(gpu(644, GpuInfo.Family.A6XX))!!
         assertEquals(gplasync, rule.file)
         assertEquals("Dxvk-gplasync-Linux", rule.release)
