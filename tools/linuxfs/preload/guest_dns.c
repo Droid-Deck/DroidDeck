@@ -115,10 +115,13 @@ enum nss_status _nss_droiddeck_proot_gethostbyname_r(const char *name, struct ho
 }
 
 // With a stock nscd client, a transient negative reply looks like NXDOMAIN.
-// Change the glibc lookup only in a managed PRoot guest that has the NSS module.
+// FEX inherits DDNATV_ROOT from its ARM host, but the x86 program uses its own glibc.
 __attribute__((constructor)) static void configure_guest_dns(void) {
+#if defined(__aarch64__)
+    if (getenv("DDNATV_ROOT")) return;
+#endif
     struct stat st;
-    if (getenv("DDNATV_ROOT") || stat(DD_GUEST_DNS_MARKER, &st) != 0 || !S_ISREG(st.st_mode)) return;
+    if (stat(DD_GUEST_DNS_MARKER, &st) != 0 || !S_ISREG(st.st_mode)) return;
 
     int (*configure)(const char *, const char *) = dlsym(RTLD_DEFAULT, "__nss_configure_lookup");
     if (!configure) return;

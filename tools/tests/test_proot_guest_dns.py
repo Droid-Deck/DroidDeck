@@ -78,6 +78,8 @@ class ProotGuestDnsTest(unittest.TestCase):
                 worker.start()
                 env = dict(os.environ, LD_LIBRARY_PATH=d, LD_PRELOAD=str(preload))
                 env.pop("DDNATV_ROOT", None)
+                if platform.machine().lower() in ("x86_64", "amd64", "i386", "i686"):
+                    env["DDNATV_ROOT"] = str(root)  # Inherited from FEX's native ARM launcher.
                 out = subprocess.run([sys.executable, "-c", PROBE], check=True, capture_output=True,
                                      text=True, timeout=10, env=env)
                 worker.join(6)
