@@ -740,6 +740,26 @@ class UserProfiles(unittest.TestCase):
         self.assertEqual('cloud', cloud.read_text())
         self.assertEqual('bionic', (self.users / 'steamuser/local.sav').read_text())
 
+    def test_prefix_busy_matches_regex_metacharacters_literally(self):
+        text = LAUNCH.read_text()
+        fn = text[text.index('prefix_busy() {'):text.index('merge_user_dir() {')]
+        compat = self.root / '[Steam]/1145360'
+        (compat / 'pfx').mkdir(parents=True)
+        holder = subprocess.Popen(
+            ['sleep', '10'],
+            env=dict(os.environ, WINEPREFIX=str(compat / 'pfx')),
+        )
+        try:
+            res = subprocess.run(
+                ['sh', '-c', fn + '\nprefix_busy\n'],
+                env=dict(os.environ, COMPAT=str(compat)),
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(0, res.returncode)
+        finally:
+            holder.terminate()
+            holder.wait()
+
     def test_prepare_prefix_unifies_already_stamped_prefix(self):
         text = LAUNCH.read_text()
         block = text[text.index('drive_z() {'):text.index('programs_left() {')]
