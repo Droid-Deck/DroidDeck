@@ -144,6 +144,20 @@ class VkLinearDmabufTest(unittest.TestCase):
         self.assertLess(guard, body.index("calloc(1, sizeof(*img))"))
         self.assertLess(guard, body.index("VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT"))
 
+    def test_implicit_client_buffer_takes_the_linear_path_without_drm_modifiers(self):
+        body = function((SRC / "vk_present.c").read_text(), "vkp_image_import_dmabuf")
+        relabel = body.index(
+            "if (vkp_implicit_dmabuf_reads_linear(g_drm_modifiers, modifier == MOD_INVALID, as_blit_dst)) "
+            "modifier = MOD_LINEAR;")
+        refuse = body.index("if (modifier == MOD_INVALID) return NULL;")
+        self.assertEqual(body.count("MOD_INVALID"), 2)
+        self.assertLess(body.index("dev_init()"), relabel)
+        self.assertLess(relabel, refuse)
+        self.assertLess(refuse, body.index("as_blit_dst && !vkp_dmabuf_layout_describable("))
+        self.assertLess(refuse, body.index("vkp_linear_dmabuf_through_buffer(g_drm_modifiers, modifier, as_blit_dst)"))
+        self.assertLess(refuse, body.index("if (stride == 0 && modifier == 0)"))
+        self.assertLess(refuse, body.index("image_track_dmabuf(img, fd, drm_format, modifier, stride, offset);"))
+
     def test_staged_client_image_stays_layer_candidate(self):
         vk = (SRC / "vk_present.c").read_text()
         comp = (SRC / "compositor.c").read_text()

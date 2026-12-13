@@ -56,6 +56,15 @@ static void check_path_choice(void) {
     assert(!vkp_linear_dmabuf_through_buffer(1, linear, 1));
 }
 
+static void check_implicit_reads_linear(void) {
+    assert(vkp_implicit_dmabuf_reads_linear(0, 1, 0));
+    assert(!vkp_implicit_dmabuf_reads_linear(1, 1, 0));
+    assert(!vkp_implicit_dmabuf_reads_linear(0, 1, 1));
+    assert(!vkp_implicit_dmabuf_reads_linear(1, 1, 1));
+    assert(!vkp_implicit_dmabuf_reads_linear(0, 0, 0));
+    assert(!vkp_implicit_dmabuf_reads_linear(1, 0, 0));
+}
+
 static void check_describable_layouts(void) {
     const uint64_t linear = 0;
     const uint64_t qcom_compressed = 0x0500000000000001ULL;
@@ -128,6 +137,7 @@ int main(void) {
     check_offset_and_wide_texels();
     check_rejected_layouts();
     check_path_choice();
+    check_implicit_reads_linear();
     check_padded_layer_targets();
     check_describable_layouts();
     check_foreign_image();
