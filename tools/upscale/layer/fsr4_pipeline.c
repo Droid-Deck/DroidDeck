@@ -679,27 +679,6 @@ static int pipe_dispatch_locked(WlFsr4Pipeline *p, VkCommandBuffer cb,
         }
     }
 
-    // FSR 4.1 (Lite and Full, GPU and NPU) always reconstructs a fixed 1920x1080 picture (L4_OUT_W/H, F411_UW/UH, the
-    // NPU graphs) and resizes it to the output afterwards: at any other output it does the 1080p work and throws part
-    // of it away. As GameNative does, it runs only for a 1080p output; any other output gets Snapdragon GSR 2, which
-    // works at the real size. DROIDDECK_UPSCALE_FSR4_ANY_SIZE=1 keeps FSR 4.1 at every size.
-    int fsr4_size_switch = 0;
-    if ((backend == WL_FSR_BACKEND_FSR4_1_LITE_NPU || backend == WL_FSR_BACKEND_FSR4_1_LITE_GPU ||
-         backend == WL_FSR_BACKEND_FSR4_1_FULL_NPU || backend == WL_FSR_BACKEND_FSR4_1_FULL_GPU) &&
-        (ow != 1920u || oh != 1080u)) {
-        const char *any = dd_upscale_env("FSR4_ANY_SIZE");
-        if (!(any && any[0] == '1')) {
-            static uint32_t logged_w, logged_h;
-            if (logged_w != ow || logged_h != oh) {
-                logged_w = ow;
-                logged_h = oh;
-                F4_LOGI("FSR 4.1 needs a 1920x1080 output, the game outputs %ux%u: Snapdragon GSR 2 stands in", ow, oh);
-            }
-            backend = WL_FSR_BACKEND_SGSR2_GPU;
-            fsr4_size_switch = 1;
-        }
-    }
-
     // Handle live backend switching with clean history reset (no ghost frames on mode change)
     int switched = p->last_engine >= 0 && p->last_engine != backend;
     if (switched)
@@ -772,8 +751,8 @@ static int pipe_dispatch_locked(WlFsr4Pipeline *p, VkCommandBuffer cb,
                 res->gpu_us = gpu_us;
                 res->htp_us = 0u;
                 res->dispatches = disps;
-                res->backend_tag = fsr4_size_switch ? "SGSR2-Adreno (FSR 4 needs 1080p)" : "SGSR2-Adreno";
-                res->reason = fsr4_size_switch ? "ok_sgsr2_fsr4_needs_1080p" : (s2_reason ? s2_reason : "ok_sgsr2");
+                res->backend_tag = "SGSR2-Adreno";
+                res->reason = s2_reason ? s2_reason : "ok_sgsr2";
                 rc = 2;
             }
         }
