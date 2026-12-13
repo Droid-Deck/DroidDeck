@@ -31,6 +31,8 @@ const MAX_BATCH: u64 = 16 << 20;
 const MAX_GAP: u64 = 256 << 10;
 const REPORT_EVERY_MS: u64 = 100;
 const SPARE: u64 = 512 << 20;
+/// What the build and flavor files need once every payload is already in place.
+const METADATA_SPARE: u64 = 16 << 20;
 
 pub struct Request {
     pub product: String,
@@ -42,6 +44,8 @@ pub struct Request {
     pub process_workers: usize,
     pub ca_bundle: String,
     pub arm64: bool,
+    /// An update: the language the game is installed in is kept or the install stops, never changed.
+    pub keep_locale: bool,
 }
 
 impl Request {
@@ -66,6 +70,7 @@ impl Request {
             process_workers: v.get("processWorkers").and_then(Value::as_u64).unwrap_or(2).clamp(1, 16) as usize,
             ca_bundle: text("caBundle"),
             arm64: v.get("arm64").and_then(Value::as_bool).unwrap_or(false),
+            keep_locale: v.get("keepLocale").and_then(Value::as_bool).unwrap_or(false),
         })
     }
 }
@@ -119,13 +124,29 @@ fn no_downgrade() -> reqwest::redirect::Policy {
 /// The longest one metadata request may take, however slowly its body arrives.
 const REQUEST_DEADLINE: Duration = Duration::from_secs(120);
 
-async fn request(http: &reqwest::Client, url: &str) -> Result<Vec<u8>, String> {
-    let response = http.get(url).send().await.map_err(|e| format!("{}", e.without_url()))?;
+/// What a metadata body may hold, by kind: a version or CDN table, a build or CDN config, a compressed
+/// manifest (the encoding file is the largest, a hundred megabytes or so for the biggest games).
+pub const TABLE_LIMIT: u64 = 1 << 20;
+pub const CONFIG_LIMIT: u64 = 8 << 20;
+pub const MANIFEST_LIMIT: u64 = 768 << 20;
+
+async fn request(http: &reqwest::Client, url: &str, limit: u64) -> Result<Vec<u8>, String> {
+    let mut response = http.get(url).send().await.map_err(|e| format!("{}", e.without_url()))?;
     let status = response.status().as_u16();
     if status != 200 {
         return Err(format!("HTTP {status}"));
     }
-    response.bytes().await.map(|b| b.to_vec()).map_err(|e| format!("{}", e.without_url()))
+    if response.content_length().is_some_and(|n| n > limit) {
+        return Err(format!("the body is longer than the {limit} bytes expected"));
+    }
+    let mut body = Vec::with_capacity(response.content_length().unwrap_or(0).min(limit).min(64 << 20) as usize);
+    while let Some(piece) = response.chunk().await.map_err(|e| format!("{}", e.without_url()))? {
+        if body.len() as u64 + piece.len() as u64 > limit {
+            return Err(format!("the body is longer than the {limit} bytes expected"));
+        }
+        body.extend_from_slice(&piece);
+    }
+    Ok(body)
 }
 
 async fn cancel_requested(cancel: &AtomicBool) {
@@ -135,13 +156,13 @@ async fn cancel_requested(cancel: &AtomicBool) {
 }
 
 /// GETs the first of `urls` that answers, trying each a few times.
-pub fn get(urls: &[String], cancel: &AtomicBool) -> Result<Vec<u8>, Stop> {
-    get_checked(urls, cancel, &|_| true)
+pub fn get(urls: &[String], cancel: &AtomicBool, limit: u64) -> Result<Vec<u8>, Stop> {
+    get_checked(urls, cancel, limit, &|_| true)
 }
 
 /// GETs the first of `urls` whose body `accept`s. A body that fails is the mirror's fault, like an
 /// error: the next one is tried. Cancelling stops the request in flight, not just the next one.
-pub fn get_checked(urls: &[String], cancel: &AtomicBool, accept: &dyn Fn(&[u8]) -> bool) -> Result<Vec<u8>, Stop> {
+pub fn get_checked(urls: &[String], cancel: &AtomicBool, limit: u64, accept: &dyn Fn(&[u8]) -> bool) -> Result<Vec<u8>, Stop> {
     let rt = runtime().map_err(Stop::Failed)?;
     let http = client().map_err(Stop::Failed)?;
     let mut last = String::from("no server");
@@ -151,7 +172,7 @@ pub fn get_checked(urls: &[String], cancel: &AtomicBool, accept: &dyn Fn(&[u8]) 
                 return Err(Stop::Cancelled);
             }
             let answer = rt.block_on(async {
-                let work = Box::pin(tokio::time::timeout(REQUEST_DEADLINE, request(&http, url)));
+                let work = Box::pin(tokio::time::timeout(REQUEST_DEADLINE, request(&http, url, limit)));
                 let stop = Box::pin(cancel_requested(cancel));
                 match futures_util::future::select(work, stop).await {
                     futures_util::future::Either::Left((done, _)) => Some(done),
@@ -184,12 +205,12 @@ fn text(body: Vec<u8>) -> String {
 /// the tags, `.build.info` and the install record all name this region.
 pub fn live(product: &str, region: &str, cancel: &AtomicBool) -> Result<Live, Stop> {
     let base = version_host(region);
-    let versions = tact::bpsv(&text(get(&[format!("{base}/v2/products/{product}/versions")], cancel)?));
+    let versions = tact::bpsv(&text(get(&[format!("{base}/v2/products/{product}/versions")], cancel, TABLE_LIMIT)?));
     let row = versions
         .iter()
         .find(|r| r.get("Region").map(String::as_str) == Some(region))
         .ok_or_else(|| Stop::Failed(format!("Blizzard lists no {region} version of {product}")))?;
-    let cdns = tact::bpsv(&text(get(&[format!("{base}/v2/products/{product}/cdns")], cancel)?));
+    let cdns = tact::bpsv(&text(get(&[format!("{base}/v2/products/{product}/cdns")], cancel, TABLE_LIMIT)?));
     let cdn = cdns
         .iter()
         .find(|r| r.get("Name").map(String::as_str) == Some(region))
@@ -247,13 +268,14 @@ impl Live {
     fn fetch(&self, kind: &str, hash: &str, cancel: &AtomicBool) -> Result<Vec<u8>, Stop> {
         let key = tact::key_from_hex(hash).ok_or_else(|| Stop::Failed(format!("{hash} is not a file key")))?;
         let blob = kind == "data";
-        get_checked(&secure_first(self.urls(kind, hash, "")), cancel, &|body| if blob { tact::blte_verify(body, &key).is_ok() } else { md5(body) == key })
+        let limit = if blob { MANIFEST_LIMIT } else { CONFIG_LIMIT };
+        get_checked(&secure_first(self.urls(kind, hash, "")), cancel, limit, &|body| if blob { tact::blte_verify(body, &key).is_ok() } else { md5(body) == key })
     }
 
     pub fn product_config(&self, cancel: &AtomicBool) -> Result<Value, Stop> {
         let key = tact::key_from_hex(&self.product_config).ok_or_else(|| Stop::Failed("Blizzard names no product configuration".into()))?;
         let urls: Vec<String> = self.servers.iter().map(|s| format!("{s}/{}/{}", self.config_path, split(&self.product_config))).collect();
-        let body = get_checked(&secure_first(urls), cancel, &|body| md5(body) == key)?;
+        let body = get_checked(&secure_first(urls), cancel, CONFIG_LIMIT, &|body| md5(body) == key)?;
         serde_json::from_slice(&body).map_err(|_| Stop::Failed("The product configuration could not be read".into()))
     }
 }
@@ -381,6 +403,8 @@ pub struct Finished {
     pub layout: Layout,
     pub bytes: u64,
     pub files: usize,
+    /// The language that was installed: the requested one, or the fallback a new install took.
+    pub locale: String,
 }
 
 fn cancelled(cancel: &AtomicBool) -> Result<(), Stop> {
@@ -477,15 +501,20 @@ struct Counter<'a> {
     files_total: usize,
     last: AtomicU64,
     started: Instant,
+    /// Held while a figure is read and published, so a sample read earlier is never published after a later one.
+    publishing: Mutex<()>,
 }
 
 impl Counter<'_> {
     fn add(&self, bytes: u64, files: usize) {
         let done = self.done.fetch_add(bytes, Ordering::SeqCst) + bytes;
-        let files = self.files.fetch_add(files, Ordering::SeqCst) + files;
+        self.files.fetch_add(files, Ordering::SeqCst);
         let now = self.started.elapsed().as_millis() as u64;
         let last = self.last.load(Ordering::Relaxed);
         if now >= last + REPORT_EVERY_MS && self.last.compare_exchange(last, now, Ordering::SeqCst, Ordering::Relaxed).is_ok() || done >= self.total {
+            let _turn = self.publishing.lock().unwrap_or_else(|e| e.into_inner());
+            let done = self.done.load(Ordering::SeqCst);
+            let files = self.files.load(Ordering::SeqCst);
             self.events.progress(done.min(self.total), self.total, files as u32, self.files_total as u32);
         }
     }
@@ -697,7 +726,11 @@ pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finish
     ev.status("Asking Blizzard for the build…");
     let live = live(&req.product, &req.region, cancel)?;
     let layout = layout(&live.product_config(cancel)?).map_err(Stop::Failed)?;
-    let locale = if layout.locales.is_empty() || layout.locales.contains(&req.locale) { req.locale.clone() } else { "enUS".to_string() };
+    let offered = layout.locales.is_empty() || layout.locales.contains(&req.locale);
+    if !offered && req.keep_locale {
+        return Err(Stop::Failed(format!("The installed language {} is not offered by this build", req.locale)));
+    }
+    let locale = if offered { req.locale.clone() } else { "enUS".to_string() };
     let tags = layout.tag_string(&req.region, &locale);
     ev.log(&format!(
         "{} version={} build={} tags=\"{tags}\" containerless={}",
@@ -753,6 +786,7 @@ pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finish
     loose_keys.sort_unstable();
 
     let mut items: Vec<Item> = Vec::new();
+    let mut reused_bytes = 0u64;
     let writer = if layout.containerless {
         None
     } else {
@@ -786,6 +820,12 @@ pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finish
             items.push(Item { key, size: download.size(i), archive: -1, offset: 0, full: false });
         }
         let listed = items.len();
+        // What the game already holds still counts toward its installed size, once per distinct file.
+        let mut held: HashMap<Key, u64> = HashMap::new();
+        for i in items.iter().filter(|i| w.contains(&i.key)) {
+            held.entry(i.key).or_insert(i.size);
+        }
+        reused_bytes = held.values().sum();
         items.retain(|i| !w.contains(&i.key));
         items.sort_by(|a, b| a.key.cmp(&b.key));
         items.dedup_by(|a, b| a.key == b.key);
@@ -854,14 +894,16 @@ pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finish
     let storage_bytes: u64 = items.iter().map(|i| i.size).sum();
     let loose_bytes: u64 = loose.iter().map(|l| l.blob).sum();
     let total = storage_bytes + loose_bytes;
-    ev.sizes(total, total + checked);
+    ev.sizes(total, total + checked + reused_bytes);
     // Disk is spent at the files' decoded size, beside the copies an update replaces; the download
     // totals above stay in encoded bytes.
     let loose_on_disk: u64 = loose.iter().map(|l| l.size.max(l.blob)).sum();
     let needed = storage_bytes + loose_on_disk;
+    // With nothing left to download or write, only the build and flavor files remain.
+    let spare = if items.is_empty() && loose.is_empty() { METADATA_SPARE } else { SPARE };
     if let Some(free) = free_bytes(&req.game_dir) {
-        if free < needed + SPARE {
-            return Err(Stop::Failed(format!("Not enough free space: need {}, only {} free", gib(needed + SPARE), gib(free))));
+        if free < needed + spare {
+            return Err(Stop::Failed(format!("Not enough free space: need {}, only {} free", gib(needed + spare), gib(free))));
         }
     }
     ev.log(&format!(
@@ -878,6 +920,7 @@ pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finish
         files: AtomicUsize::new(0),
         files_total: items.len() + loose.len(),
         last: AtomicU64::new(0),
+        publishing: Mutex::new(()),
         started: Instant::now(),
     };
     ev.status("Downloading…");
@@ -955,7 +998,7 @@ pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finish
         write_atomic(&flavor.join(".flavor.info"), format!("Product Flavor!STRING:0\n{}\n", req.product).as_bytes())?;
     }
     ev.log(&format!("installed {} {} in {:.0}s storage_entries={stored}", req.product, live.version, started.elapsed().as_secs_f64()));
-    Ok(Finished { version: live.version, build_config: live.build_config, layout, bytes: checked + storage_bytes, files: wanted_loose.len() })
+    Ok(Finished { version: live.version, build_config: live.build_config, layout, bytes: checked + storage_bytes + reused_bytes, files: wanted_loose.len(), locale })
 }
 
 const BUILD_INFO_HEADER: &str = "Branch!STRING:0|Active!DEC:1|Build Key!HEX:16|CDN Key!HEX:16|Install Key!HEX:16|IM Size!DEC:4|CDN Path!STRING:0|CDN Hosts!STRING:0|CDN Servers!STRING:0|Tags!STRING:0|Armadillo!STRING:0|Last Activated!STRING:0|Version!STRING:0|KeyRing!HEX:16|Product!STRING:0";
@@ -1035,7 +1078,7 @@ impl Finished {
     pub fn to_json(&self) -> Value {
         json!({
             "version": self.version, "buildConfig": self.build_config, "layout": self.layout.to_json(),
-            "totalBytes": self.bytes, "files": self.files,
+            "totalBytes": self.bytes, "files": self.files, "locale": self.locale,
         })
     }
 }

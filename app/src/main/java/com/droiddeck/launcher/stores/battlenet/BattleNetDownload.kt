@@ -79,6 +79,7 @@ internal class BattleNetDownload(
             .put("uid", title.uid)
             .put("region", region)
             .put("locale", locale)
+            .put("keepLocale", installedLocale != null)
             .put("gameDir", folder.absolutePath)
             .put("maxWorkers", tier.networkWindow.coerceIn(1, 64))
             .put("processWorkers", tier.processWorkers)
@@ -105,7 +106,9 @@ internal class BattleNetDownload(
             }
             override fun onLog(line: String) { handle.log("battlenet: $line") }
             override fun beforeReplace(): Boolean = try {
-                val marked = previous?.isInstalled != true || StoreInstalls.markUpdatingChecked(folder)
+                // Anything that replaces an existing install, a retry of an interrupted update included, needs its record switched.
+                val replaces = previous?.let { it.isInstalled || it.state == StoreGameSidecar.STATE_UPDATING } == true || BattleNetInstall.updateFolder(item) != null
+                val marked = !replaces || StoreInstalls.markUpdatingChecked(folder)
                 if (!marked) handle.log("battlenet: the install record is missing or unreadable, so no file is replaced")
                 marked
             } catch (e: Exception) {
@@ -131,7 +134,8 @@ internal class BattleNetDownload(
             committing = true
         }
         handle.stage(DownloadStage.INSTALL, app.getString(R.string.stores_registering))
-        val sidecar = sidecar(title, result, region, locale, cover, previous)
+        // The record names the language that was installed, which a new install may have had to fall back from.
+        val sidecar = sidecar(title, result, region, result.optString("locale").ifEmpty { locale }, cover, previous)
         try {
             StoreInstalls.complete(app, folder, sidecar, onStep = { done, steps -> handle.stageProgress(done.toLong(), steps.toLong()) })
         } catch (e: Exception) {

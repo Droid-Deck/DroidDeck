@@ -43,8 +43,11 @@ internal class BattleNetLogin(private val region: String, override val userAgent
     override fun finish(activity: StoreLoginActivity, view: WebView, url: String): String? {
         val ticket = BattleNetAuth.ticket(url) ?: return activity.getString(R.string.stores_login_error_verification)
         return try {
+            val before = BattleNetAuth.generation
             val kept = activity.commitIfCurrent(this) { claim -> BattleNetAuth.save(activity, ticket, BattleNetAuth.SIGN_IN_CODE, claim = claim) }
             if (!kept) return StoreLoginActivity.NOT_KEPT
+            // Another account's sign-in changes who the published library belongs to.
+            if (BattleNetAuth.generation != before) com.droiddeck.launcher.stores.StoresState.invalidateLibrary(activity, com.droiddeck.launcher.stores.Store.BATTLENET)
             val app = activity.applicationContext
             Thread({ runCatching { BattleNetLibrary.account(app, force = true) } }, "battlenet-account").start()
             null

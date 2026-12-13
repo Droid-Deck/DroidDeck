@@ -290,7 +290,7 @@ pub fn scan(dir: &Path) -> Result<Option<State>, String> {
     let mut highest: Option<u16> = None;
     for entry in read.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.len() == 14 && name.ends_with(".idx") {
+        if name.len() == 14 && name.is_ascii() && name.ends_with(".idx") {
             if let (Ok(b), Ok(v)) = (usize::from_str_radix(&name[..2], 16), u32::from_str_radix(&name[2..10], 16)) {
                 if b < 16 {
                     latest[b] = Some(latest[b].map_or(v, |o| o.max(v)));
@@ -512,7 +512,7 @@ impl Writer {
             // from what is really there, and the file is never extended back to a stale offset.
             let len = fs::metadata(archive_path(dir, archive as u16)).map(|m| m.len()).map_err(|e| format!("Could not open the game data: {e}"))?;
             if len < end {
-                if kept != skip || start.is_none() {
+                if kept != skip || start.is_none() || len < SEGMENT_HEADERS {
                     return Err("The game data is shorter than its journal says".into());
                 }
                 end = len;
@@ -917,6 +917,29 @@ mod tests {
         assert_eq!(fs::metadata(&archive).unwrap().len(), len - 4);
         drop(Writer::open(&dir).unwrap());
         assert_eq!(fs::metadata(&archive).unwrap().len(), len - 4);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_archive_cut_into_its_segment_headers_is_not_resumed() {
+        let dir = scratch("headers-cut");
+        let mut w = Writer::open(&dir).unwrap();
+        w.append(&[1u8; 16], b"BLTE-one", false).unwrap();
+        w.finish().unwrap();
+        let archive = archive_path(&dir, 0);
+        drop(Writer::open(&dir).unwrap());
+        OpenOptions::new().write(true).open(&archive).unwrap().set_len(100).unwrap();
+        assert!(Writer::open(&dir).is_err());
+        assert_eq!(fs::metadata(&archive).unwrap().len(), 100);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_index_name_with_a_multibyte_character_is_ignored() {
+        let dir = scratch("odd-names");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("a\u{e9}bcdefgh.idx"), b"").unwrap();
+        assert_eq!(scan(&dir).unwrap().is_none(), true);
         let _ = fs::remove_dir_all(&dir);
     }
 

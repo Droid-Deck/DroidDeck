@@ -384,11 +384,9 @@ pub fn select(tag_string: &str, tags: &[Tag], entries: usize) -> Vec<u8> {
                 selected[i] &= any[i];
             }
         }
-        if tags.iter().any(|t| names.contains(t.name.as_str())) {
-            for tag in tags.iter().filter(|t| t.kind & 0x4000 != 0 && !names.contains(t.name.as_str())) {
-                for (i, b) in tag.mask.iter().take(size).enumerate() {
-                    selected[i] &= !b;
-                }
+        for tag in tags.iter().filter(|t| t.kind & 0x4000 != 0 && !names.contains(t.name.as_str())) {
+            for (i, b) in tag.mask.iter().take(size).enumerate() {
+                selected[i] &= !b;
             }
         }
         for i in 0..size {
@@ -542,6 +540,18 @@ pub fn archive_index(data: &[u8], mut visit: impl FnMut(&Key, u64, u64) -> bool)
     if held != listed {
         return Err(format!("archive index lists {listed} entries but holds {held}"));
     }
+    // Each block's checksum is the start of its MD5, kept behind the last keys: an offset or size
+    // damaged in place, with the count and length unchanged, is found here and not by every retry.
+    if checksum == 0 || checksum > 16 {
+        return Err("archive index footer".into());
+    }
+    let sums = blocks * block + blocks * key_size;
+    for b in 0..blocks {
+        let want = &data[sums + b * checksum..sums + (b + 1) * checksum];
+        if md5(&data[b * block..(b + 1) * block])[..checksum] != *want {
+            return Err(format!("archive index block {b} does not match its checksum"));
+        }
+    }
     for b in 0..blocks {
         let mut at = b * block;
         let end = at + block;
@@ -619,7 +629,7 @@ mod tests {
         assert_eq!(mask, vec![0b1100_0000]);
         let only_unknown = select("unknown?", &tags, 4);
         assert_eq!(only_unknown, select("", &tags, 4));
-        assert_eq!(only_unknown, vec![0b1111_0000]);
+        assert_eq!(only_unknown, vec![0b1011_0000]);
     }
 
     #[test]
@@ -677,7 +687,10 @@ mod tests {
             }
             data.extend_from_slice(&block);
         }
-        data.extend(vec![1u8; blocks * (16 + 8)]);
+        data.extend(vec![1u8; blocks * 16]);
+        for block in data[..blocks * 4096].to_vec().chunks(4096) {
+            data.extend_from_slice(&md5(block)[..8]);
+        }
         data.extend_from_slice(&[0u8; 8]);
         let mut footer = vec![1, 0, 0, 4, 4, 4, 16, 8];
         footer.extend_from_slice(&listed.to_le_bytes());
@@ -706,6 +719,25 @@ mod tests {
         // Same length, same footer: one entry zeroed at the end of the last block.
         let erased = index_of(&[170, 2], 173);
         assert!(archive_index(&erased, |_, _, _| true).is_err());
+    }
+
+    #[test]
+    fn an_offset_damaged_in_place_is_found_by_the_block_checksum() {
+        let mut data = index_of(&[170, 3], 173);
+        assert!(archive_index(&data, |_, _, _| true).is_ok());
+        data[20] ^= 0x55;
+        assert!(archive_index(&data, |_, _, _| true).is_err());
+    }
+
+    #[test]
+    fn a_selection_that_names_no_manifest_tag_still_leaves_out_option_files() {
+        let tags = vec![
+            Tag { name: "HighRes".into(), kind: 0x4001, mask: vec![0b0100_0000] },
+            Tag { name: "Windows".into(), kind: 1, mask: vec![0b1111_1111] },
+        ];
+        // Entry 1 is HighRes: left out of a selection that does not name it, kept in one that does.
+        assert_eq!(select("enUS", &tags, 2)[0] & 0b1100_0000, 0b1000_0000);
+        assert_eq!(select("HighRes", &tags, 2)[0] & 0b0100_0000, 0b0100_0000);
     }
 
     #[test]

@@ -110,7 +110,10 @@ object BattleNetAuth {
     internal fun save(context: Context, ticket: String, code: String, battleTag: String? = null, claim: Long = Long.MAX_VALUE): Boolean {
         if (claim <= floor) return false
         val app = context.applicationContext
-        val old = StoreAccounts.read(app, Store.BATTLENET)?.takeIf { it.optString("kind") == KIND }
+        val read = StoreAccounts.read(app, Store.BATTLENET)
+        // A saved login that cannot be read right now is not an absent one: replacing it would lose its tickets.
+        if (read == null && StoreAccounts.isUnavailable(Store.BATTLENET)) throw java.io.IOException("the saved login is temporarily unreadable")
+        val old = read?.takeIf { it.optString("kind") == KIND }
         val account = ticket.substringAfterLast('-')
         val sameAccount = old?.optString("account") == account
         val tickets = if (sameAccount) old?.optJSONObject("tickets") ?: JSONObject() else JSONObject()
@@ -185,7 +188,10 @@ object BattleNetAuth {
     internal fun rememberProfile(context: Context, readUnder: Long, tag: String, email: String, country: String): Boolean {
         if (readUnder != generation) return true
         val app = context.applicationContext
-        val json = StoreAccounts.read(app, Store.BATTLENET)?.takeIf { it.optString("kind") == KIND } ?: return true
+        val read = StoreAccounts.read(app, Store.BATTLENET)
+        // Unreadable for now is not gone: the profile is kept for the next read to try again.
+        if (read == null && StoreAccounts.isUnavailable(Store.BATTLENET)) return false
+        val json = read?.takeIf { it.optString("kind") == KIND } ?: return true
         val shown = json.optString("battle_tag")
         if (shown == tag && json.optString("email") == email && json.optString("country") == country) return true
         if (tag.isNotEmpty()) json.put("battle_tag", tag).put("display_name", tag)

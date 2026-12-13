@@ -150,7 +150,8 @@ object BattleNetInstall {
 
     fun update(context: Context, game: InstalledStoreGame) {
         val app = context.applicationContext
-        if (BattleNetNative.ready() && !sharedRoot(gameRoot(game.folder))) {
+        if (BattleNetNative.ready() && !sharedRoot(gameRoot(game.folder)) &&
+            BattleNetDownload.installedBranchAndLanguageKnown(updateItem(game, game.sidecar.id), gameRoot(game.folder))) {
             val item = updateItem(game, game.sidecar.id)
             val root = gameRoot(game.folder)
             game.folder.parentFile?.parentFile?.let { com.droiddeck.launcher.stores.download.SavedQueue.remember(app, item, it) }
