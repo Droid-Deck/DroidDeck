@@ -128,4 +128,6 @@
     <string name="input_diagonal_neighbors">Arah jiran</string>
     <string name="input_imported_keys_hint">Kekunci skrin lama anda disimpan sebagai profil diimport di bawah. Pilih satu untuk digunakan atau disunting. Pilihan profil semasa anda dikekalkan.</string>
     <string name="input_import_failed">Kekunci skrin lama tidak dapat diimport secara automatik. Tetapan asal dikekalkan.</string>
+    <string name="input_adaptive_capture">Kawasan sentuhan adaptif</string>
+    <string name="input_library_recovery_saved">Tetapan pengawal terdahulu disimpan dalam salinan pemulihan. Anda boleh terus menyunting profil semasa.</string>
 </resources>
