@@ -268,19 +268,80 @@ class HelperTest(unittest.TestCase):
 
     def test_the_serve_loops_do_not_wait_for_chrome(self):
         helper = self.helper()
-        release = threading.Event()
-        slow = mock.Mock(side_effect=lambda port: release.wait(5) and False)
-        with mock.patch.dict(helper.wants.__globals__, {"software_ui": mock.Mock(return_value=False), "say": mock.Mock(),
-                                                        "gpu_compositing": slow}):
-            start = time.monotonic()
-            for _ in range(3):
-                self.assertFalse(helper.wants(helper.ui_lite))
-                self.assertFalse(helper.wants(helper.download_pause))
-            self.assertLess(time.monotonic() - start, 1, "both features answer while Chrome is silent")
-            self.assertEqual(slow.call_count, 1, "one question shared by both features")
+        entered, release = threading.Event(), threading.Event()
+
+        def silent(port):
+            entered.set()
+            release.wait(5)
+            return False
+
+        slow = mock.Mock(side_effect=silent)
+        try:
+            with mock.patch.dict(helper.wants.__globals__, {"software_ui": mock.Mock(return_value=False), "say": mock.Mock(),
+                                                            "gpu_compositing": slow}):
+                start = time.monotonic()
+                for _ in range(3):
+                    self.assertFalse(helper.wants(helper.ui_lite))
+                    self.assertFalse(helper.wants(helper.download_pause))
+                self.assertLess(time.monotonic() - start, 1, "both features answer while Chrome is silent")
+                self.assertTrue(entered.wait(5), "the probe asks Chrome")
+                self.assertEqual(slow.call_count, 1, "one question shared by both features")
+                release.set()
+                self.finish_probe(helper)
+                self.assertTrue(helper.wants(helper.ui_lite))
+        finally:
             release.set()
             self.finish_probe(helper)
-            self.assertTrue(helper.wants(helper.ui_lite))
+
+    def trickle(self, start):
+        """A DevTools that sends `start`, then one header byte every 50 ms and never ends its headers."""
+        server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        server.bind(("127.0.0.1", 0))
+        server.listen(1)
+        stop = threading.Event()
+
+        def serve():
+            try:
+                conn, _ = server.accept()
+            except OSError:
+                return
+            with conn:
+                try:
+                    conn.sendall(start)
+                    while not stop.wait(0.05):
+                        conn.sendall(b"x")
+                except OSError:
+                    pass
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+
+        def close():
+            stop.set()
+            server.close()
+            thread.join(5)
+
+        self.addCleanup(close)
+        return server.getsockname()[1]
+
+    def test_slow_discovery_ends_at_the_deadline(self):
+        port = self.trickle(b"HTTP/1.1 200 OK\r\nX: ")
+        start = time.monotonic()
+        with self.assertRaises(OSError):
+            LIVE["http_get"](port, "/json/version", time.monotonic() + 0.3)
+        self.assertLess(time.monotonic() - start, 2)
+
+    def test_a_slow_handshake_ends_at_the_deadline_and_closes(self):
+        port = self.trickle(b"HTTP/1.1 101 Switching Protocols\r\nX: ")
+        opened = []
+        real = LIVE["connect"]
+        start = time.monotonic()
+        with mock.patch.dict(LIVE["WebSocket"].__init__.__globals__,
+                             {"connect": lambda *a: opened.append(real(*a)) or opened[-1]}):
+            with self.assertRaises(OSError):
+                LIVE["WebSocket"](port, "/devtools/browser/x", time.monotonic() + 0.3)
+        self.assertLess(time.monotonic() - start, 2)
+        self.assertEqual(opened[0].fileno(), -1, "the connection is closed")
 
     def test_a_half_sent_answer_ends_at_the_deadline(self):
         ours, chrome = socket.socketpair()
@@ -303,10 +364,13 @@ class HelperTest(unittest.TestCase):
         for value, expected in cases.items():
             page = mock.Mock()
             page.call.return_value = {"gpu": {"featureStatus": {"gpu_compositing": value}}}
-            with mock.patch.dict(LIVE["gpu_compositing"].__globals__, {"http_get": mock.Mock(return_value=version),
-                                                                      "Page": mock.Mock(return_value=page)}):
+            get, opened = mock.Mock(return_value=version), mock.Mock(return_value=page)
+            with mock.patch.dict(LIVE["gpu_compositing"].__globals__, {"http_get": get, "Page": opened}):
                 self.assertIs(LIVE["gpu_compositing"](8080), expected, value)
-            page.call.assert_called_once_with("SystemInfo.getInfo", timeout=10)
+            deadline = get.call_args.args[2]
+            self.assertEqual(opened.call_args.args, (8080, "/devtools/browser/abc", deadline), "one deadline throughout")
+            self.assertEqual(page.call.call_args.args, ("SystemInfo.getInfo",))
+            self.assertTrue(0 < page.call.call_args.kwargs["timeout"] <= 10)
             page.ws.close.assert_called_once()
 
     def test_chromes_compositing_status_is_unknown_without_an_answer(self):

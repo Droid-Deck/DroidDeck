@@ -804,13 +804,22 @@ def connect(port, timeout=5):
     return sock
 
 
-def http_get(port, path):
-    sock = connect(port)
+def time_left(deadline):
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise TimeoutError("devtools did not finish its answer in time")
+    return left
+
+
+def http_get(port, path, deadline=None):
+    sock = connect(port) if deadline is None else connect(port, time_left(deadline))
     try:
         sock.sendall(("GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nConnection: close\r\n\r\n" % (path, port)).encode())
         data = b""
         length = None
         while length is None or len(data) < length:
+            if deadline is not None:
+                sock.settimeout(time_left(deadline))
             chunk = sock.recv(65536)
             if not chunk:
                 break
@@ -832,18 +841,22 @@ def http_get(port, path):
 
 
 class WebSocket:
-    def __init__(self, port, path):
-        self.sock = connect(port)
-        self.deadline = None
-        key = base64.b64encode(os.urandom(16)).decode()
-        self.sock.sendall(("GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-                           "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n" % (path, port, key)).encode())
-        self.buffer = b""
-        while b"\r\n\r\n" not in self.buffer:
-            self.fill()
-        head, _, self.buffer = self.buffer.partition(b"\r\n\r\n")
-        if not head.startswith(b"HTTP/1.1 101"):
-            raise OSError("devtools refused the websocket: %r" % head[:60])
+    def __init__(self, port, path, deadline=None):
+        self.sock = connect(port) if deadline is None else connect(port, time_left(deadline))
+        self.deadline = deadline
+        try:
+            key = base64.b64encode(os.urandom(16)).decode()
+            self.sock.sendall(("GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                               "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n" % (path, port, key)).encode())
+            self.buffer = b""
+            while b"\r\n\r\n" not in self.buffer:
+                self.fill()
+            head, _, self.buffer = self.buffer.partition(b"\r\n\r\n")
+            if not head.startswith(b"HTTP/1.1 101"):
+                raise OSError("devtools refused the websocket: %r" % head[:60])
+        except BaseException:
+            self.sock.close()
+            raise
         self.sock.settimeout(None)
 
     def fileno(self):
@@ -851,10 +864,7 @@ class WebSocket:
 
     def fill(self):
         if self.deadline is not None:
-            left = self.deadline - time.monotonic()
-            if left <= 0:
-                raise TimeoutError("devtools did not finish its answer in time")
-            self.sock.settimeout(left)
+            self.sock.settimeout(time_left(self.deadline))
         chunk = self.sock.recv(65536)
         if not chunk:
             raise Closed("devtools closed the connection")
@@ -914,8 +924,8 @@ class WebSocket:
 
 
 class Page:
-    def __init__(self, port, path):
-        self.ws = WebSocket(port, path)
+    def __init__(self, port, path, deadline=None):
+        self.ws = WebSocket(port, path, deadline)
         self.next_id = 0
         self.events = []
 
@@ -965,15 +975,17 @@ def gpu_compositing(port):
     """Chrome's own word on its compositor: True on the GPU, False on the CPU, None while it cannot tell. A web helper
     started without --disable-gpu can still composite on the CPU: on the Mali bridge its EGL window surface fails
     (EGL_BAD_CONFIG) and every frame, blur included, is put together by one CPU thread."""
+    # One deadline for discovery, the handshake and every read: a DevTools that trickles out half an answer cannot
+    # hold the probe, so Auto gets to ask again.
+    deadline = time.monotonic() + 10
     try:
-        url = http_get(port, "/json/version").get("webSocketDebuggerUrl") or ""
-        page = Page(port, "/" + url.split("/", 3)[3])
+        url = http_get(port, "/json/version", deadline).get("webSocketDebuggerUrl") or ""
+        page = Page(port, "/" + url.split("/", 3)[3], deadline)
     except (OSError, ValueError, IndexError, Closed):
         return None
     try:
-        # Reads inside a frame keep to the same deadline, so a half-sent answer cannot hold the probe.
-        page.ws.deadline = time.monotonic() + 10
-        status = (page.call("SystemInfo.getInfo", timeout=10).get("gpu") or {}).get("featureStatus") or {}
+        answer = page.call("SystemInfo.getInfo", timeout=deadline - time.monotonic())
+        status = (answer.get("gpu") or {}).get("featureStatus") or {}
     except (OSError, ValueError, RuntimeError, Closed):
         return None
     finally:
