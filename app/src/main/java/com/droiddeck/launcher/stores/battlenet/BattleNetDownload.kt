@@ -1,0 +1,138 @@
+package com.droiddeck.launcher.stores.battlenet
+
+import android.content.Context
+import com.droiddeck.launcher.R
+import com.droiddeck.launcher.runtime.BattleNet
+import com.droiddeck.launcher.stores.CatalogItem
+import com.droiddeck.launcher.stores.Store
+import com.droiddeck.launcher.stores.StoreGameSidecar
+import com.droiddeck.launcher.stores.StoreInstalls
+import com.droiddeck.launcher.stores.StoresState
+import com.droiddeck.launcher.stores.amazon.AmazonNative
+import com.droiddeck.launcher.stores.download.DownloadQueue
+import com.droiddeck.launcher.stores.download.DownloadStage
+import com.droiddeck.launcher.stores.download.StoreDownloadTier
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+
+/** Installs, updates or repairs a Battle.net game from Blizzard's CDN with the store engine. */
+internal class BattleNetDownload(
+    private val app: Context,
+    private val item: CatalogItem,
+    private val folder: File,
+) : DownloadQueue.DownloadJob {
+    private val cancelled = AtomicBoolean(false)
+
+    override fun run(handle: DownloadQueue.JobHandle): String? {
+        val title = BattleNet.title(item.id) ?: throw IllegalStateException(app.getString(R.string.bnet_dl_failed, item.id))
+        val product = title.product ?: throw IllegalStateException(app.getString(R.string.bnet_dl_failed, item.id))
+        handle.stage(DownloadStage.MANIFEST, app.getString(R.string.bnet_dl_starting))
+        val previous = StoreGameSidecar.read(folder)
+        val cover = item.tallImageUrl ?: item.imageUrl
+        if (previous == null) StoreInstalls.begin(folder, Store.BATTLENET, title.uid, item.title, cover, item.imageUrl)
+        if (cancelled.get()) return null
+        val region = BattleNetAuth.account(app)?.region ?: previous?.extra?.get(REGION) ?: BattleNetAuth.defaultRegion()
+        val locale = previous?.extra?.get(LOCALE) ?: BattleNetInstall.localeTag(app)
+        val tier = StoreDownloadTier.current(app)
+        handle.log("battlenet: \"${item.title}\" product=$product region=$region locale=$locale tier=${tier.id}")
+        val request = JSONObject()
+            .put("product", product)
+            .put("uid", title.uid)
+            .put("region", region)
+            .put("locale", locale)
+            .put("gameDir", folder.absolutePath)
+            .put("maxWorkers", tier.networkWindow.coerceIn(1, 64))
+            .put("processWorkers", tier.processWorkers)
+            .put("caBundle", "")
+        val shown = AtomicLong(-1)
+        val downloading = AtomicBoolean(false)
+        val listener = object : AmazonNative.InstallListener {
+            override fun onStatus(text: String) { handle.stage(DownloadStage.MANIFEST, text) }
+            override fun onCheck(doneBytes: Long, totalBytes: Long, files: Int, filesTotal: Int) {
+                handle.stageProgress(doneBytes, totalBytes, files, filesTotal, bytes = true)
+            }
+            override fun onSizes(pendingBytes: Long, totalBytes: Long) { handle.diskSize(totalBytes) }
+            override fun onProgress(done: Long, total: Long, files: Int, filesTotal: Int) {
+                if (downloading.compareAndSet(false, true)) {
+                    handle.stage(DownloadStage.DOWNLOAD)
+                    if (previous?.isInstalled == true) runCatching { StoreInstalls.markUpdating(folder) }
+                }
+                while (true) {
+                    val before = shown.get()
+                    if (done < before) return
+                    if (shown.compareAndSet(before, done)) break
+                }
+                handle.progress(done, total, "Downloading ($files/$filesTotal files)")
+            }
+            override fun onLog(line: String) { handle.log("battlenet: $line") }
+            override fun beforeReplace(): Boolean = true
+            override fun onComplete(success: Boolean, cancelled: Boolean, error: String, result: String) = Unit
+        }
+        val outcome = BattleNetNative.install(request, listener, cancelled)
+        if (outcome.cancelled || cancelled.get() && !outcome.success) return null
+        if (!outcome.success) throw IllegalStateException(app.getString(R.string.bnet_dl_failed, outcome.error.ifEmpty { "?" }))
+        val result = outcome.result ?: JSONObject()
+        handle.stage(DownloadStage.INSTALL, app.getString(R.string.stores_registering))
+        val sidecar = sidecar(title, result, region, locale, cover, previous)
+        StoreInstalls.complete(app, folder, sidecar, onStep = { done, steps -> handle.stageProgress(done.toLong(), steps.toLong()) })
+        StoresState.post {
+            BattleNetInstall.updates.remove(title.uid)
+            StoresState.notifyLibraryChanged(app)
+        }
+        return folder.path
+    }
+
+    private fun sidecar(title: BattleNet.Title, result: JSONObject, region: String, locale: String, cover: String?, previous: StoreGameSidecar?): StoreGameSidecar {
+        val layout = result.optJSONObject("layout") ?: JSONObject()
+        val launch = launchOf(title, layout)
+        return StoreGameSidecar(
+            Store.BATTLENET, title.uid, item.title, exe = launch.exe, workdir = launch.workdir, args = launch.args,
+            installVersion = result.optString("version"), installedAt = previous?.installedAt?.takeIf { it > 0 } ?: System.currentTimeMillis(),
+            cover = cover ?: previous?.cover, hero = item.imageUrl ?: previous?.hero, cloud = false,
+            extra = mapOf(REGION to region, LOCALE to locale, PRODUCT to (title.product ?: ""), BUILD to result.optString("buildConfig"))
+                .filterValues { it.isNotEmpty() },
+        )
+    }
+
+    override fun cancel(deleteFiles: Boolean) {
+        cancelled.set(true)
+        if (deleteFiles && StoreGameSidecar.read(folder)?.isInstalled != true) StoreInstalls.discard(app, folder, emptyList())
+    }
+
+    class Launch(val exe: String, val workdir: String, val args: List<String>)
+
+    companion object {
+        const val REGION = "region"
+        const val LOCALE = "locale"
+        const val PRODUCT = "product"
+        const val BUILD = "buildConfig"
+
+        /** The uid Battle.net passes as `-uid`: the install uid, which for WoW Forever is its product code. */
+        fun launchUid(title: BattleNet.Title): String = if (title.product == "wowf") "wowf" else title.uid
+
+        /**
+         * How Battle.net starts a game from its product configuration: the sign-on argument first when
+         * the configuration has one, WoW's `-launcherlogin`, the binary's own arguments, then `-uid`.
+         */
+        /** Products whose 64-bit client stops in its ClientSdk.dll under Proton here, while the 32-bit one runs. */
+        private val THIRTY_TWO_BIT = setOf("s1")
+
+        fun launchOf(title: BattleNet.Title, layout: JSONObject): Launch {
+            val subfolder = layout.optString("subfolder").trim('/')
+            val pick = layout.optString("exe32").takeIf { title.product in THIRTY_TWO_BIT && it.isNotEmpty() } ?: layout.optString("exe")
+            val exe = pick.replace('\\', '/').trimStart('/')
+            val args = ArrayList<String>()
+            layout.optString("sso").takeIf { it.isNotEmpty() }?.let(args::add)
+            if (title.code.startsWith("WoW")) args.add("-launcherlogin")
+            val own = layout.optJSONArray("args") ?: JSONArray()
+            for (i in 0 until own.length()) own.optString(i).takeIf { it.isNotEmpty() && it !in args }?.let(args::add)
+            if (title.product == "wow_anniversary") args.add("-initialgamemode=bccfresh")
+            args.add("-uid")
+            args.add(launchUid(title))
+            return Launch(if (subfolder.isEmpty()) exe else "$subfolder/$exe", subfolder, args)
+        }
+    }
+}

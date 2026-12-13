@@ -922,6 +922,96 @@ def prepare_ubisoft(folder, sidecar, compat_data, launch_dir, proton="", ask_app
     os.replace(tmp, launch)
     return "runtime %s, %s, %d manifest value(s), session ready" % (runtime, registry, written)
 
+BATTLENET_OPTIONS = "[Software\\\\Blizzard Entertainment\\\\Battle.net\\\\Launch Options\\\\%s]"
+BATTLENET_ASK_WAIT = 45.0
+BATTLENET_CODE = re.compile(r"[A-Za-z0-9_]{1,16}")
+BATTLENET_HEX = re.compile(r"(?:[0-9a-f]{2}){16,4096}")
+BATTLENET_NAME = re.compile(r"[A-Z][A-Z0-9_]{0,31}")
+
+
+def prefix_user(compat_data):
+    """The Windows user whose name Wine's DPAPI mixes into the key: Proton's is steamuser."""
+    try:
+        names = sorted(p.name for p in (Path(compat_data) / "pfx/drive_c/users").iterdir()
+                       if p.is_dir() and p.name.lower() != "public")
+    except OSError:
+        names = []
+    return "steamuser" if not names or "steamuser" in names else names[0]
+
+
+def set_line(reg, key, name, line, now=None):
+    inside, last = False, None
+    for row in reg.read_text(errors="replace").splitlines():
+        if row.startswith("["):
+            inside = row.startswith(key + " ") or row == key
+        elif inside and row.startswith('"%s"=' % name):
+            last = row
+    if last != line:
+        with open(reg, "a") as out:
+            out.write("\n%s %d\n%s\n" % (key, int(now if now is not None else time.time()), line))
+
+
+def battlenet_lines(values):
+    """The registry lines for the app's [name, "sz" | "hex", value] list, or None when one is not plainly valid."""
+    if not isinstance(values, list) or not values:
+        return None
+    lines = []
+    for item in values:
+        if not isinstance(item, list) or len(item) != 3:
+            return None
+        name, kind, value = (str(part) for part in item)
+        if not BATTLENET_NAME.fullmatch(name):
+            return None
+        if kind == "hex" and BATTLENET_HEX.fullmatch(value):
+            lines.append((name, '"%s"=hex:%s' % (name, ",".join(value[i:i + 2] for i in range(0, len(value), 2)))))
+        elif kind == "sz" and not any(c in value for c in '"\\\r\n'):
+            lines.append((name, '"%s"="%s"' % (name, value)))
+        else:
+            return None
+    return lines
+
+
+def battlenet_options(compat_data, answer):
+    """The game's launch options, then the other keys the app sends (the Battle.net app's own)."""
+    keys = [{"code": answer.get("code"), "values": answer.get("values")}]
+    extra = answer.get("keys")
+    if isinstance(extra, list):
+        keys += [k for k in extra if isinstance(k, dict)]
+    written = []
+    for entry in keys:
+        code = str(entry.get("code") or "")
+        lines = battlenet_lines(entry.get("values"))
+        if not BATTLENET_CODE.fullmatch(code) or lines is None:
+            return "answer-unusable"
+        written.append((code, lines))
+    reg = Path(compat_data) / "pfx" / "user.reg"
+    for code, lines in written:
+        key = BATTLENET_OPTIONS % code
+        for name, line in lines:
+            set_line(reg, key, name, line)
+    return "launch options for %s written (%d values, %d keys)" % (written[0][0], len(written[0][1]), len(written))
+
+
+def prepare_battlenet(folder, sidecar, compat_data, launch_dir, proton="", ask_app=None):
+    """Hands the game Battle.net's sign-in the way the Battle.net app does, through its launch options."""
+    if not compat_data:
+        return "no-prefix"
+    made = create_prefix(compat_data, proton) if not (Path(compat_data) / "pfx/user.reg").is_file() else "present"
+    if made not in ("present", "created"):
+        return "prefix " + made
+    if not launch_dir:
+        return "no-channel"
+    if not wait_for_server(Path(compat_data) / "pfx"):
+        return "prefix-in-use"
+    extra = sidecar.get("extra") if isinstance(sidecar.get("extra"), dict) else {}
+    answer = (ask_app or ask)(Path(launch_dir) / "stores", {"op": "battlenet-launch", "store": "battlenet", "id": str(sidecar.get("id")),
+                                                          "user": prefix_user(compat_data), "locale": str(extra.get("locale") or "")},
+                              timeout=BATTLENET_ASK_WAIT)
+    if not isinstance(answer, dict) or not answer.get("ok"):
+        return "sign-in " + ("timeout" if answer is None else str(answer.get("reason") or "refused"))
+    return battlenet_options(compat_data, answer)
+
+
 COMET_DIR = Path("/usr/local/lib/droiddeck-comet")
 
 
@@ -2055,6 +2145,11 @@ def main(argv):
         log("epic prefix=%s %s" % (prefix_id or "?", provision_prefix(compat_data)))
     if store == "ea":
         prepare_ea(folder, sidecar, compat_data, launch_dir)
+    if store == "battlenet":
+        try:
+            log("battlenet %s: %s" % (game, prepare_battlenet(folder, sidecar, compat_data, launch_dir, os.environ.get("DD_STORE_PROTON", ""))))
+        except OSError as e:
+            log("battlenet %s: launch options not written (%s)" % (game, type(e).__name__))
     if not cloud_on(sidecar):
         if store in CLOUD_STORES:
             log("cloud %s %s down result=skipped reason=off" % (store, game))

@@ -17,7 +17,11 @@ internal object LoginFlows {
         Store.UBISOFT -> ubisoftFlow(browserUserAgent)
         Store.EA -> eaFlow(browserUserAgent)
         Store.ROCKSTAR -> rockstarFlow(browserUserAgent)
-        Store.ITCH, Store.XBOX, Store.BATTLENET, Store.STEAM -> null
+        Store.BATTLENET -> com.droiddeck.launcher.stores.battlenet.BattleNetBackend.let { b ->
+            b.ticketCode?.let { com.droiddeck.launcher.stores.battlenet.BattleNetTicketLogin(b.signInRegion, it, browserUserAgent) }
+                ?: com.droiddeck.launcher.stores.battlenet.BattleNetLogin(b.signInRegion, browserUserAgent)
+        }
+        Store.ITCH, Store.XBOX, Store.STEAM -> null
     }
 
     @Volatile var epicFlow: () -> StoreLoginActivity.Flow? = { null }

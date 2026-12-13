@@ -246,7 +246,8 @@ object AddedGames {
         for (folder in libraryDepotInstalls(context)) if (folder.path !in removed) scanGame(context, folder, out, reuse = true)
         for (folder in StoreInstallRoot.gameFolders(context)) if (StoreInstallRoot.isFinished(folder)) scanGame(context, folder, out, reuse = true)
         for (game in com.droiddeck.launcher.runtime.BattleNet.games(context)) {
-            if (game.folder.path !in removed) com.droiddeck.launcher.runtime.BattleNet.shortcut(context, game)?.let(out::add)
+            if (game.folder.path in removed || com.droiddeck.launcher.stores.battlenet.BattleNetBackend.adopted(game.folder)) continue
+            com.droiddeck.launcher.runtime.BattleNet.shortcut(context, game)?.let(out::add)
         }
         return out.distinctBy { it.folder.canonicalPath }
     }

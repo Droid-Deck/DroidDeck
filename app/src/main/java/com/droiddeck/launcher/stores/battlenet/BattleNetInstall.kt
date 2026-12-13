@@ -94,8 +94,20 @@ object BattleNetInstall {
         DownloadQueue.enqueue(app, entry) { BattleNetInstaller(app, item, folder, update) }
     }
 
+    /** The folder holding `.build.info`: an Agent install lists a WoW flavor's own folder, one level down. */
+    fun gameRoot(folder: File): File =
+        generateSequence(folder) { it.parentFile }.take(2).firstOrNull { File(it, BUILD_INFO).isFile } ?: folder
+
     fun update(context: Context, game: InstalledStoreGame) {
         val app = context.applicationContext
+        if (BattleNetNative.ready()) {
+            val item = updateItem(game, game.sidecar.id)
+            val root = gameRoot(game.folder)
+            game.folder.parentFile?.parentFile?.let { com.droiddeck.launcher.stores.download.SavedQueue.remember(app, item, it) }
+            val entry = DownloadEntry(Store.BATTLENET, item.id, item.title, cover = item.tallImageUrl ?: item.imageUrl, location = StoreInstallRoot.labelFor(app, root))
+            DownloadQueue.enqueue(app, entry) { BattleNetDownload(app, item, root) }
+            return
+        }
         Thread({
             val item = updateItem(game, installUid(app, game))
             game.folder.parentFile?.parentFile?.let { com.droiddeck.launcher.stores.download.SavedQueue.remember(app, item, it) }

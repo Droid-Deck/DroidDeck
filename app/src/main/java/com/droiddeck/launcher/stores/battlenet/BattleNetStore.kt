@@ -67,6 +67,7 @@ object BattleNetClient {
         else account(runCatching { config(context).readText() }.getOrNull())?.let(StoreAccounts::maskEmail)
 
     fun syncAccount(context: Context): Boolean {
+        if (BattleNetAuth.signedIn(context)) return false
         val name = signedInAs(context)
         if (name == StoreAccounts.signedInAs(context, Store.BATTLENET)) return false
         if (name == null) StoreAccounts.clear(context, Store.BATTLENET)
@@ -155,9 +156,42 @@ object BattleNetClient {
 object BattleNetBackend : StoreBackend {
     override val store: Store = Store.BATTLENET
 
-    override fun signIn(context: Context) = BattleNetClient.signIn(context)
+    /** The region the next web sign-in opens Battle.net's login page for. */
+    @Volatile var signInRegion: String = BattleNetAuth.defaultRegion()
+
+    /** The game code the next sign-in screen fetches a ticket for; null for the account sign-in. */
+    @Volatile var ticketCode: String? = null
+
+    /** Whether a game installed by the store engine still needs its own ticket. */
+    fun needsTicket(context: Context, game: InstalledStoreGame): Boolean {
+        if (game.sidecar.extra[BattleNetDownload.PRODUCT].isNullOrEmpty()) return false
+        val code = BattleNet.title(game.sidecar.id)?.code ?: return false
+        val account = BattleNetAuth.account(context) ?: return false
+        return code !in account.tickets
+    }
+
+    fun signInFor(context: Context, game: InstalledStoreGame) {
+        val code = BattleNet.title(game.sidecar.id)?.code ?: return
+        open(context, code)
+    }
+
+    override fun signIn(context: Context) {
+        if (!BattleNetNative.ready()) return BattleNetClient.signIn(context)
+        open(context, null)
+    }
+
+    private fun open(context: Context, code: String?) {
+        ticketCode = code
+        signInRegion = BattleNetAuth.account(context)?.region ?: BattleNetAuth.defaultRegion()
+        context.startActivity(
+            android.content.Intent(context, com.droiddeck.launcher.stores.StoreLoginActivity::class.java)
+                .putExtra(com.droiddeck.launcher.stores.StoreLoginActivity.EXTRA_STORE, store.id)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }
 
     override fun signOut(context: Context) {
+        BattleNetAuth.signOut(context)
         BattleNetClient.signOut(context)
         StoresState.post { StoresState.shelves.remove(store); StoresState.found.remove(store) }
     }
@@ -165,10 +199,22 @@ object BattleNetBackend : StoreBackend {
     override fun syncLibrary(context: Context, force: Boolean) {
         val app = context.applicationContext
         Thread({
-            val items = runCatching { installed(app).map { item(app, it.title, owned = true) } }.getOrDefault(emptyList())
+            val owned = runCatching { BattleNetLibrary.owned(app, force) }.getOrNull()
+            val have = (installed(app).map { it.title } + nativeInstalls(app).mapNotNull { BattleNet.title(it.sidecar.id) } +
+                owned.orEmpty()).distinctBy { it.code }
+            val items = runCatching { have.map { item(app, it, owned = true) } }.getOrDefault(emptyList())
             StoresState.post { StoresState.library[store] = items }
         }, "battlenet-library").start()
     }
+
+    private fun nativeInstalls(context: Context): List<InstalledStoreGame> =
+        StoreInstallRoot.gameFolders(context).mapNotNull { folder ->
+            StoreGameSidecar.read(folder)?.takeIf { it.store == store && it.isInstalled }?.let { InstalledStoreGame(it, folder) }
+        }
+
+    /** Whether a folder Battle.net's Agent lists is one the store engine installed or adopted (its own sidecar says so). */
+    internal fun adopted(folder: java.io.File): Boolean =
+        generateSequence(folder) { it.parentFile }.take(2).any { StoreGameSidecar.read(it)?.store == store }
 
     override fun loadShelves(context: Context, force: Boolean) {
         val app = context.applicationContext
@@ -193,15 +239,27 @@ object BattleNetBackend : StoreBackend {
     override fun install(context: Context, item: CatalogItem, root: File) {
         if (!BattleNetInstall.headless(item)) return BattleNetClient.installGame(context, item.id, root)
         val app = context.applicationContext
+        if (BattleNetNative.ready()) {
+            val folder = BattleNetInstall.updateFolder(item)?.let(BattleNetInstall::gameRoot)
+                ?: StoreInstallRoot.folderFor(app, store, BattleNet.title(item.id)?.uid ?: item.id, item.title, root)
+            val entry = DownloadEntry(
+                store, item.id, item.title, cover = item.tallImageUrl ?: item.imageUrl,
+                location = StoreInstallRoot.labelFor(app, folder),
+            )
+            DownloadQueue.enqueue(app, entry) { BattleNetDownload(app, item, folder) }
+            return
+        }
         BattleNetInstall.updateFolder(item)?.let { return BattleNetInstall.enqueue(app, item, it, update = true) }
         BattleNetInstall.enqueue(app, item, StoreInstallRoot.folderFor(app, store, item.id, item.title, root))
     }
 
     override fun uninstall(context: Context, game: InstalledStoreGame) {
+        if (StoreGameSidecar.read(game.folder)?.store == store) return
         if (!BattleNetInstall.uninstall(context, game)) BattleNetClient.open(emptyList())
     }
 
-    fun installed(context: Context): List<BattleNet.Game> = if (BattleNet.installed(context)) BattleNet.games(context) else emptyList()
+    fun installed(context: Context): List<BattleNet.Game> =
+        if (BattleNet.installed(context)) BattleNet.games(context).filterNot { adopted(it.folder) } else emptyList()
 
     fun installedGames(context: Context): List<InstalledStoreGame> = installed(context).map { game ->
         val art = BattleNet.art(context, game.title)

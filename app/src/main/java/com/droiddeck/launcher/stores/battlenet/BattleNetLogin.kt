@@ -1,0 +1,40 @@
+package com.droiddeck.launcher.stores.battlenet
+
+import android.util.Log
+import android.webkit.WebView
+import com.droiddeck.launcher.R
+import com.droiddeck.launcher.stores.StoreLoginActivity
+
+/**
+ * Signs in on Blizzard's account page first, so the account pages (BattleTag, games) have a session,
+ * then opens the game-ticket login, which hands out its ticket from that session without a second
+ * form.
+ */
+internal class BattleNetLogin(private val region: String, override val userAgent: String) : StoreLoginActivity.Flow {
+    override val startUrl: String get() = BattleNetLibrary.START
+
+    private var handedOff = false
+
+    override fun isRedirect(url: String): Boolean = BattleNetAuth.isRedirect(url)
+
+    override fun forgetSignIn(done: () -> Unit) = BattleNetAuth.forget(done)
+
+    override fun pageFinished(view: WebView, url: String) {
+        if (handedOff || !BattleNetLibrary.onAccountPage(url, root = true)) return
+        handedOff = true
+        view.loadUrl(BattleNetAuth.loginUrl(region, BattleNetAuth.SIGN_IN_CODE))
+    }
+
+    override fun finish(activity: StoreLoginActivity, view: WebView, url: String): String? {
+        val ticket = BattleNetAuth.ticket(url) ?: return activity.getString(R.string.stores_login_error_verification)
+        return try {
+            BattleNetAuth.save(activity, ticket, BattleNetAuth.SIGN_IN_CODE)
+            val app = activity.applicationContext
+            Thread({ runCatching { BattleNetLibrary.account(app) } }, "battlenet-account").start()
+            null
+        } catch (e: Exception) {
+            Log.w("BattleNetLogin", "saving the sign-in failed: ${e.javaClass.simpleName}")
+            activity.getString(R.string.stores_login_error_generic)
+        }
+    }
+}

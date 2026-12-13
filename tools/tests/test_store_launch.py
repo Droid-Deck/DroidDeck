@@ -1309,3 +1309,72 @@ class Ubisoft(unittest.TestCase):
         self.assertIn('"Language"="en-US"', reg)
         folder = store.windows_path(str(self.folder)).replace('\\', '\\\\')
         self.assertIn('"GamePath"="%s\\\\"' % folder, reg)
+
+
+class BattleNet(unittest.TestCase):
+    TOKEN = '01' * 120
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.compat_data = self.root / 'compatdata/3000000001'
+        (self.compat_data / 'pfx/drive_c/users/steamuser').mkdir(parents=True)
+        (self.compat_data / 'pfx/drive_c/users/Public').mkdir(parents=True)
+        (self.compat_data / 'pfx/user.reg').write_text('WINE REGISTRY Version 2\n')
+        self.folder = self.root / 'Games/Battle.net/StarCraft'
+        (self.folder / 'x86_64').mkdir(parents=True)
+        self.sidecar = {'store': 'battlenet', 'id': 's1', 'exe': 'x86_64/StarCraft.exe', 'extra': {'locale': 'deDE'}}
+        patcher = patch.object(store, 'wait_for_server', return_value=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def prepare(self, answer):
+        asked = []
+
+        def ask_app(channel, request, timeout):
+            asked.append(request)
+            return answer
+        state = store.prepare_battlenet(self.folder, self.sidecar, str(self.compat_data), str(self.root / 'launch'), '/proton', ask_app=ask_app)
+        return state, asked
+
+    VALUES = [['ACCOUNT', 'hex', '02' * 40], ['ACCOUNT_TS', 'sz', '1797000000'], ['CONNECTION_STRING', 'sz', ''],
+              ['LOCALE', 'sz', 'deDE'], ['REGION', 'sz', 'EU'], ['WEB_TOKEN', 'hex', TOKEN]]
+
+    def test_the_launch_options_go_into_the_games_prefix(self):
+        state, asked = self.prepare({'ok': True, 'code': 'S1', 'values': self.VALUES,
+                                     'keys': [{'code': 'BNA', 'values': [['REGION', 'sz', 'EU']]}]})
+        self.assertEqual('launch options for S1 written (6 values, 2 keys)', state)
+        self.assertEqual({'op': 'battlenet-launch', 'store': 'battlenet', 'id': 's1', 'user': 'steamuser', 'locale': 'deDE'}, asked[0])
+        reg = (self.compat_data / 'pfx/user.reg').read_text()
+        self.assertIn(r'[Software\\Blizzard Entertainment\\Battle.net\\Launch Options\\S1]', reg)
+        self.assertIn('"REGION"="EU"', reg)
+        self.assertIn('"LOCALE"="deDE"', reg)
+        self.assertIn('"CONNECTION_STRING"=""', reg)
+        self.assertIn('"ACCOUNT"=hex:' + ','.join(['02'] * 40), reg)
+        self.assertIn('"WEB_TOKEN"=hex:' + ','.join(['01'] * 120), reg)
+        self.assertIn(r'[Software\\Blizzard Entertainment\\Battle.net\\Launch Options\\BNA]', reg)
+
+    def test_a_refused_sign_in_leaves_the_prefix_alone(self):
+        state, _ = self.prepare({'ok': False, 'reason': 'signed-out'})
+        self.assertEqual('sign-in signed-out', state)
+        self.assertNotIn('Launch Options', (self.compat_data / 'pfx/user.reg').read_text())
+
+    def test_an_unusable_answer_is_not_written(self):
+        for answer in ({'ok': True, 'code': 'S1"]', 'values': self.VALUES},
+                       {'ok': True, 'code': 'S1', 'values': [['WEB_TOKEN', 'hex', 'zz']]},
+                       {'ok': True, 'code': 'S1', 'values': [['LOCALE', 'sz', 'a"\nb']]},
+                       {'ok': True, 'code': 'S1', 'values': [['bad name', 'sz', 'x']]},
+                       {'ok': True, 'code': 'S1', 'values': []},
+                       {'ok': True, 'code': 'S1', 'values': self.VALUES, 'keys': [{'code': 'B"NA', 'values': self.VALUES}]}):
+            state, _ = self.prepare(answer)
+            self.assertEqual('answer-unusable', state)
+        self.assertNotIn('Launch Options', (self.compat_data / 'pfx/user.reg').read_text())
+
+    def test_the_prefix_user_is_the_one_wine_reports(self):
+        self.assertEqual('steamuser', store.prefix_user(str(self.compat_data)))
+        other = self.root / 'other'
+        (other / 'pfx/drive_c/users/kurt').mkdir(parents=True)
+        self.assertEqual('kurt', store.prefix_user(str(other)))

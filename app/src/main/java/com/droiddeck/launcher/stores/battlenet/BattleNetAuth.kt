@@ -1,0 +1,139 @@
+package com.droiddeck.launcher.stores.battlenet
+
+import android.content.Context
+import android.net.Uri
+import com.droiddeck.launcher.R
+import com.droiddeck.launcher.stores.Store
+import com.droiddeck.launcher.stores.StoreAccounts
+import com.droiddeck.launcher.stores.WebCookies
+import org.json.JSONObject
+import java.util.Locale
+
+/**
+ * Battle.net's web sign-in. Its login page, opened for a game's code, ends on a redirect to
+ * `http://localhost:0/?ST=<region>-<hex>-<account>`: the ticket a Blizzard game takes from the
+ * Battle.net app to sign in. A game takes only a ticket made for its own code, and Blizzard makes
+ * one only for a login done for that code, so each game is signed in once (its tickets last).
+ */
+object BattleNetAuth {
+    private val TICKET = Regex("^[A-Z]{2}-[0-9a-fA-F]{32}-[0-9]+$")
+    const val SIGN_IN_CODE = "WoW"
+    private val EU = setOf(
+        "AD", "AL", "AT", "BA", "BE", "BG", "BY", "CH", "CY", "CZ", "DE", "DK", "EE", "ES", "FI", "FO", "FR", "GB", "GI", "GR", "HR", "HU",
+        "IE", "IS", "IT", "LI", "LT", "LU", "LV", "MC", "MD", "ME", "MK", "MT", "NL", "NO", "PL", "PT", "RO", "RS", "RU", "SE", "SI", "SK",
+        "SM", "UA", "VA", "TR", "IL", "SA", "AE", "QA", "KW", "BH", "OM", "JO", "LB", "EG", "MA", "DZ", "TN", "ZA", "NG", "KE",
+    )
+
+    /**
+     * The game-ticket login's host. Its session is not the account pages' (their login is on
+     * `<region>.account.battle.net`), so the sign-in passes both.
+     */
+    fun host(region: String): String = if (region == "cn") "account.battlenet.com.cn" else "$region.battle.net"
+
+    fun loginUrl(region: String, code: String): String =
+        "https://${host(region)}/login/${if (region == "cn") "zh" else "en"}/?externalChallenge=login&app=${Uri.encode(code)}"
+
+    internal fun defaultRegion(locale: Locale = Locale.getDefault()): String = when (locale.country.uppercase(Locale.ROOT)) {
+        "CN" -> "cn"
+        "KR", "TW", "HK", "MO" -> "kr"
+        in EU -> "eu"
+        else -> "us"
+    }
+
+    internal fun ticket(url: String): String? {
+        val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return null
+        if (uri.host != "localhost") return null
+        return uri.rawQuery.orEmpty().split('&').map { it.split('=', limit = 2) }
+            .firstOrNull { it.size == 2 && it[0] == "ST" }?.get(1)?.trim()?.takeIf { TICKET.matches(it) }
+    }
+
+    internal fun isRedirect(url: String): Boolean = url.startsWith("http://localhost", ignoreCase = true)
+
+    /** The ticket's region prefix, as a version-service region (`us`, `eu`, `kr`, `cn`). */
+    internal fun regionOf(ticket: String): String = when (val r = ticket.take(2).lowercase(Locale.ROOT)) {
+        "us", "eu", "kr", "cn" -> r
+        "tw" -> "kr"
+        else -> "us"
+    }
+
+    class Account(
+        val region: String,
+        val accountId: String,
+        val battleTag: String,
+        val tickets: Map<String, Pair<String, Long>>,
+        val email: String = "",
+        val country: String = "",
+    )
+
+    fun account(context: Context): Account? {
+        val json = StoreAccounts.read(context.applicationContext, Store.BATTLENET) ?: return null
+        if (json.optString("kind") != KIND) return null
+        val tickets = HashMap<String, Pair<String, Long>>()
+        json.optJSONObject("tickets")?.let { t ->
+            t.keys().forEach { code -> t.optJSONObject(code)?.let { o -> tickets[code] = o.optString("st") to o.optLong("at") } }
+        }
+        return Account(
+            json.optString("region", "us"), json.optString("account"), json.optString("battle_tag"), tickets,
+            json.optString("email"), json.optString("country"),
+        )
+    }
+
+    fun signedIn(context: Context): Boolean = account(context) != null
+
+    private const val KIND = "web"
+
+    /** Bumped whenever a ticket is kept, so screens that show what is missing look again. */
+    val saved = androidx.compose.runtime.mutableIntStateOf(0)
+
+    @Synchronized
+    internal fun save(context: Context, ticket: String, code: String, battleTag: String? = null) {
+        val app = context.applicationContext
+        val old = StoreAccounts.read(app, Store.BATTLENET)?.takeIf { it.optString("kind") == KIND }
+        val account = ticket.substringAfterLast('-')
+        val sameAccount = old?.optString("account") == account
+        val tickets = if (sameAccount) old?.optJSONObject("tickets") ?: JSONObject() else JSONObject()
+        tickets.put(code, JSONObject().put("st", ticket).put("at", System.currentTimeMillis()))
+        val tag = battleTag ?: old?.optString("battle_tag")?.takeIf { sameAccount && it.isNotEmpty() }.orEmpty()
+        val record = JSONObject().put("kind", KIND).put("region", regionOf(ticket)).put("account", account).put("battle_tag", tag)
+            .put("display_name", tag.ifEmpty { app.getString(R.string.bnet_name) }).put("tickets", tickets)
+        if (sameAccount) for (key in listOf("email", "country")) old?.optString(key)?.takeIf { it.isNotEmpty() }?.let { record.put(key, it) }
+        StoreAccounts.write(app, Store.BATTLENET, record)
+        com.droiddeck.launcher.stores.StoresState.post { saved.intValue++ }
+    }
+
+    fun signOut(context: Context, done: () -> Unit = {}) {
+        StoreAccounts.clear(context.applicationContext, Store.BATTLENET)
+        forget(done)
+    }
+
+    private val SIGN_IN_URLS = listOf("https://us.battle.net/login/", "https://eu.battle.net/login/", "https://kr.battle.net/login/",
+        "https://account.battle.net/", "https://us.account.battle.net/", "https://eu.account.battle.net/", "https://kr.account.battle.net/",
+        "https://oauth.battle.net/", "https://identity.battle.net/", "https://battle.net/")
+
+    internal fun forget(done: () -> Unit) {
+        runCatching { WebCookies.expire(SIGN_IN_URLS, ".battle.net", listOf("/")) { done() } }.onFailure { done() }
+    }
+
+    /**
+     * Keeps what the account page tells: the BattleTag the account shows as, and the email and
+     * country the Battle.net app writes into a game's launch options beside its ticket.
+     */
+    @Synchronized
+    internal fun rememberProfile(context: Context, tag: String, email: String, country: String) {
+        val app = context.applicationContext
+        val json = StoreAccounts.read(app, Store.BATTLENET)?.takeIf { it.optString("kind") == KIND } ?: return
+        val shown = json.optString("battle_tag")
+        if (shown == tag && json.optString("email") == email && json.optString("country") == country) return
+        if (tag.isNotEmpty()) json.put("battle_tag", tag).put("display_name", tag)
+        if (email.isNotEmpty()) json.put("email", email)
+        if (country.isNotEmpty()) json.put("country", country)
+        StoreAccounts.write(app, Store.BATTLENET, json)
+        if (tag.isNotEmpty() && tag != shown) com.droiddeck.launcher.stores.StoresState.post { com.droiddeck.launcher.stores.StoresState.refresh(app) }
+    }
+
+    /** The ticket a launch writes: the one kept for the game's code, else the newest kept. */
+    fun launchTicket(context: Context, code: String): String? {
+        val tickets = account(context)?.tickets ?: return null
+        return (tickets[code] ?: tickets.values.maxByOrNull { it.second })?.first
+    }
+}
