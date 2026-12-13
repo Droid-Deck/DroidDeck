@@ -8,6 +8,7 @@ import java.nio.file.Files
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -63,6 +64,35 @@ class NativeGuestPrepareTest {
         NativeGuest.sessionMode = true
         NativeGuest.processBuilder(ApplicationProvider.getApplicationContext(), root, emptyList(), listOf("/usr/bin/true"))
         assertArrayEquals(before, loader.readBytes())
+    }
+
+    @Test
+    fun theBrowserNameServiceUsesTheSameHookAfterRestaging() {
+        val (root, _) = rootWithUnpatchedLoader()
+        val hook = NativeGuest.hook(root).apply { writeText("initial") }
+        val module = File(hook.parentFile, "libnss_droiddeck_android.so.2")
+        NativeGuest.prepareNameService(root)
+        assertEquals(hook.toPath().fileName, Files.readSymbolicLink(module.toPath()))
+        val updated = File(hook.parentFile, "new-hook").apply { writeText("updated") }
+        Files.move(updated.toPath(), hook.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        NativeGuest.prepareNameService(root)
+        assertEquals("updated", module.readText())
+    }
+
+    @Test
+    fun theProotNameServiceUsesTheSessionPreload() {
+        val (root, _) = rootWithUnpatchedLoader()
+        val preload = File(root, "usr/local/lib/libddsession.so")
+        val module = File(root, "usr/lib/aarch64-linux-gnu/libnss_droiddeck_proot.so.2")
+        NativeGuest.prepareProotNameService(root)
+        assertFalse(Files.isSymbolicLink(module.toPath()))
+        preload.parentFile!!.mkdirs()
+        preload.writeText("preload")
+        NativeGuest.prepareProotNameService(root)
+        assertEquals(preload.canonicalPath, module.canonicalPath)
+        val updated = File(preload.parentFile, "new-preload").apply { writeText("updated") }
+        Files.move(updated.toPath(), preload.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        assertEquals("updated", module.readText())
     }
 
     @Test
