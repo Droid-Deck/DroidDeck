@@ -13,12 +13,16 @@ def hunks():
     return PATCH.read_text().split("\n@@ ")[1:]
 
 
+def body(hunk):
+    return hunk.splitlines()[1:]
+
+
 def added(hunk):
-    return [line[1:] for line in hunk.splitlines() if line.startswith("+") and not line.startswith("+++")]
+    return [line[1:] for line in body(hunk) if line.startswith("+") and not line.startswith("+++")]
 
 
 def removed(hunk):
-    return [line[1:] for line in hunk.splitlines() if line.startswith("-") and not line.startswith("---")]
+    return [line[1:] for line in body(hunk) if line.startswith("-") and not line.startswith("---")]
 
 
 def helper_source():
@@ -127,15 +131,15 @@ class OverscanCallSitesTest(unittest.TestCase):
     def test_startup_value_goes_through_the_screen_type_rule_after_magnification(self):
         hunk = next(h for h in self.hunks_of("steamcompmgr_main(") if "gamesRunningAtom" in h)
         self.assertIn("overscanScaleRatio = " + self.RAW.format("root_ctx"), [line.strip() for line in removed(hunk)])
-        body = [line[1:].strip() for line in hunk.splitlines()[1:] if line[:1] in " +"]
-        self.assertLess(body.index(next(line for line in body if line.startswith("zoomScaleRatio = "))),
-                        body.index("update_steam_overscan_scale(root_ctx);"))
+        kept = [line[1:].strip() for line in body(hunk) if line[:1] in " +"]
+        self.assertLess(kept.index(next(line for line in kept if line.startswith("zoomScaleRatio = "))),
+                        kept.index("update_steam_overscan_scale(root_ctx);"))
 
     def test_connector_change_refreshes_the_overscan_scale(self):
         hunk = next(h for h in self.hunks_of("steamcompmgr_main(") if "update_mode_atoms" in h)
         self.assertEqual([], removed(hunk))
         self.assertIn("update_mode_atoms(root_ctx, &flush_root);",
-                      [line[1:].strip() for line in hunk.splitlines() if line.startswith(" ")])
+                      [line[1:].strip() for line in body(hunk) if line.startswith(" ")])
         self.assertEqual(["if ( update_steam_overscan_scale(root_ctx) )", "MakeFocusDirty();"],
                          [line.strip() for line in added(hunk) if line.strip()])
 
