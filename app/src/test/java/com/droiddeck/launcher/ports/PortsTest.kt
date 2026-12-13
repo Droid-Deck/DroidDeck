@@ -958,6 +958,35 @@ class PortsTest {
         looper.idle()
     }
 
+    @Test fun aRejectedMarkKeepsTheUnsavedRemovalsOfFinishedFolders() {
+        val app = RuntimeEnvironment.getApplication()
+        val looper = shadowOf(android.os.Looper.getMainLooper())
+        val first = tmp.newFolder("rejected-mark-a")
+        val second = tmp.newFolder("rejected-mark-b")
+        val key = PortsState.deliveryKey("rejected-mark-port", null)
+        PortsState.markPartial(app, first.path)
+        PortsState.markPartial(app, second.path)
+        val blocker = File(app.filesDir, "ports/partial.json.new")
+        try {
+            assertTrue(File(blocker, "busy").apply { parentFile!!.mkdirs() }.createNewFile())
+            PortsState.markDelivered(app, key, first.path)
+            PortsState.markDelivered(app, PortsState.deliveryKey("rejected-mark-port-2", null), second.path)
+            looper.idle()
+            assertThrows(Exception::class.java) { PortsState.markPartial(app, first.path) }
+            PortsState.loadPartial(app, prune = true)
+            looper.idle()
+            assertFalse(PortsState.isPartial(first.path))
+            assertFalse(PortsState.isPartial(second.path))
+            assertTrue(PortsState.deliveredAny("rejected-mark-port"))
+        } finally {
+            blocker.deleteRecursively()
+        }
+        PortsState.loadPartial(app, prune = false)
+        looper.idle()
+        assertFalse(first.absolutePath in partialOnDisk(app))
+        assertFalse(second.absolutePath in partialOnDisk(app))
+    }
+
     @Test fun aGogDownloadIntoAnEmptyFolderIsMarkedBeforeTheInstallerTouchesIt() {
         val app = RuntimeEnvironment.getApplication()
         val item = CatalogItem(Store.GOG, "1207658924", "Some Game", null, owned = true, sizeBytes = 10)

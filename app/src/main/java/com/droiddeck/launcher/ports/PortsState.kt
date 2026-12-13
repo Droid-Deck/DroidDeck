@@ -69,8 +69,8 @@ object PortsState {
         val (version, next) = synchronized(partialLock) {
             val before = readPartial(app)
             val next = edit(before - unsavedRemovals)
-            unsavedRemovals -= next
-            if (next != before) runCatching { writeAtomic(partialFile(app), org.json.JSONArray(next.toList()).toString()) }
+            if (next == before) unsavedRemovals -= next
+            else runCatching { writeAtomic(partialFile(app), org.json.JSONArray(next.toList()).toString()) }
                 .onSuccess { unsavedRemovals.clear() }
                 .onFailure { Log.w(TAG, "partial: $it"); unsavedRemovals += before - next; if (required) throw it }
             ++partialVersion to next
