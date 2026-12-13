@@ -831,7 +831,7 @@ fun ComponentsPage(
     val componentLines: @Composable (ComponentsManager.ProtonView, Boolean, Modifier?) -> Unit = { v, firstDivider, tracked ->
         compOrder.forEachIndexed { i, l ->
             ComponentLine(
-                ComponentsManager.LABEL[l] ?: l, compValue(v, l), modeFor(v, l), swappedIn(v, l), divider = i > 0 || firstDivider,
+                LayerTitle(l), compValue(v, l), modeFor(v, l), swappedIn(v, l), divider = i > 0 || firstDivider,
                 modifier = Modifier.padding(bottom = if (i == compOrder.lastIndex) 6.dp else 0.dp)
                     .then(if (tracked != null) tracked.focusRequester(lineFocus.getValue(l)) else Modifier),
             ) { openComponent(v.proton.id, l) }
