@@ -1697,6 +1697,8 @@
     <string name="upd_stage_downloading">다운로드 중</string>
     <string name="upd_stage_installing">설치 중</string>
     <string name="upd_stage_confirm">확인 대기 중</string>
+    <string name="epic_copy_code">authorizationCode 뒤의 문자와 숫자를 길게 눌러 복사한 다음 여기로 돌아오세요</string>
+    <string name="stores_login_in_browser">브라우저</string>
     <string name="upd_failed">업데이트 실패</string>
     <string name="upd_not_offered">Android에서 업데이트 설치를 진행하지 않았습니다</string>
     <string name="decky_install_failed">Decky 설치 실패: %1$s</string>
@@ -4964,4 +4966,17 @@
     <string name="power_sleep">화면이 꺼져 있을 때 전력 절약</string>
     <string name="power_sleep_hint">세션 중 화면이 꺼지면 클럭이 최저로 내려가고 팬이 조용해집니다. 기기를 다시 켜면 모두 원래대로 돌아갑니다.</string>
     <string name="power_sleep_active">화면 꺼짐</string>
+    <string name="comp_overview_drivers">그래픽 드라이버</string>
+    <string name="comp_overview_drivers_hint">모든 게임, Steam 및 데스크톱</string>
+    <string name="comp_overview_windows">Windows 게임</string>
+    <string name="comp_overview_installed">%1$d개 설치됨</string>
+    <string name="comp_default_pill">기본값</string>
+    <string name="comp_make_default">기본값으로 설정</string>
+    <string name="comp_default_hint">자체 Proton을 선택하지 않은 모든 게임이 사용합니다</string>
+    <string name="comp_not_default_hint">자체 Proton을 선택하지 않으면 게임은 %1$s을(를) 사용합니다</string>
+    <string name="comp_games_heading">자체 설정이 있는 게임</string>
+    <string name="comp_games_hint">여기서 설정하지 않은 항목은 기본값을 따릅니다.</string>
+    <string name="comp_games_none">아직 자체 설정이 있는 게임이 없습니다.</string>
+    <string name="comp_games_add">게임 추가</string>
+    <string name="comp_auto_other_protons">자동 빌드가 있는 대상: %1$s</string>
 </resources>

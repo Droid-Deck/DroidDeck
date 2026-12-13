@@ -1710,6 +1710,8 @@
     <string name="upd_stage_downloading">Laster ned</string>
     <string name="upd_stage_installing">Installerer</string>
     <string name="upd_stage_confirm">Venter på at du bekrefter</string>
+    <string name="epic_copy_code">Trykk lenge på bokstavene og tallene etter authorizationCode, kopier dem, og kom så tilbake hit</string>
+    <string name="stores_login_in_browser">Nettleser</string>
     <string name="upd_failed">Oppdateringen mislyktes</string>
     <string name="upd_not_offered">Android tilbød ikke å installere oppdateringen</string>
     <string name="decky_install_failed">Decky-installasjon mislyktes: %1$s</string>
@@ -4995,4 +4997,17 @@
     <string name="power_sleep">Spar strøm når skjermen er av</string>
     <string name="power_sleep_hint">Med skjermen av i en økt faller klokkene til det laveste og viften blir stille. Alt kommer tilbake når du vekker enheten.</string>
     <string name="power_sleep_active">Skjerm av</string>
+    <string name="comp_overview_drivers">Grafikkdrivere</string>
+    <string name="comp_overview_drivers_hint">Alle spill, Steam og skrivebordet</string>
+    <string name="comp_overview_windows">Windows-spill</string>
+    <string name="comp_overview_installed">%1$d installert</string>
+    <string name="comp_default_pill">Standard</string>
+    <string name="comp_make_default">Gjør til standard</string>
+    <string name="comp_default_hint">Det alle spill bruker, med mindre de har sitt eget</string>
+    <string name="comp_not_default_hint">Spill bruker %1$s, med mindre de har sitt eget</string>
+    <string name="comp_games_heading">Spill med egne innstillinger</string>
+    <string name="comp_games_hint">Alt som ikke er angitt her, følger standarden.</string>
+    <string name="comp_games_none">Ingen spill har egne innstillinger ennå.</string>
+    <string name="comp_games_add">Legg til et spill</string>
+    <string name="comp_auto_other_protons">Auto har bygg for %1$s</string>
 </resources>

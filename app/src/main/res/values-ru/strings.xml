@@ -1739,6 +1739,8 @@
     <string name="upd_stage_downloading">Загрузка</string>
     <string name="upd_stage_installing">Установка</string>
     <string name="upd_stage_confirm">Ожидание вашего подтверждения</string>
+    <string name="epic_copy_code">Нажмите и удерживайте буквы и цифры после authorizationCode, скопируйте их и вернитесь сюда</string>
+    <string name="stores_login_in_browser">Браузер</string>
     <string name="upd_failed">Ошибка обновления</string>
     <string name="upd_not_offered">Android не предложил установить обновление</string>
     <string name="decky_install_failed">Ошибка установки Decky: %1$s</string>
@@ -5077,4 +5079,17 @@
     <string name="power_sleep">Экономить энергию при выключенном экране</string>
     <string name="power_sleep_hint">Когда экран во время сеанса выключен, частоты опускаются до минимума, а вентилятор затихает. Всё возвращается, когда вы включаете устройство.</string>
     <string name="power_sleep_active">Экран выключен</string>
+    <string name="comp_overview_drivers">Графические драйверы</string>
+    <string name="comp_overview_drivers_hint">Все игры, Steam и рабочий стол</string>
+    <string name="comp_overview_windows">Игры для Windows</string>
+    <string name="comp_overview_installed">Установлено: %1$d</string>
+    <string name="comp_default_pill">По умолчанию</string>
+    <string name="comp_make_default">Сделать основным</string>
+    <string name="comp_default_hint">Используется всеми играми, если у них нет своего</string>
+    <string name="comp_not_default_hint">Игры используют %1$s, если у них нет своего</string>
+    <string name="comp_games_heading">Игры со своими настройками</string>
+    <string name="comp_games_hint">Всё, что не задано здесь, берётся из настроек по умолчанию.</string>
+    <string name="comp_games_none">Пока ни у одной игры нет своих настроек.</string>
+    <string name="comp_games_add">Добавить игру</string>
+    <string name="comp_auto_other_protons">У «Авто» есть сборки для %1$s</string>
 </resources>

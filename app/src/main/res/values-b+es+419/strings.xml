@@ -1794,6 +1794,8 @@
     <string name="upd_stage_downloading">Descargando</string>
     <string name="upd_stage_installing">Instalando</string>
     <string name="upd_stage_confirm">Esperando tu confirmación</string>
+    <string name="epic_copy_code">Mantén presionadas las letras y números después de authorizationCode, cópialos y vuelve aquí</string>
+    <string name="stores_login_in_browser">Navegador</string>
     <string name="upd_failed">La actualización falló</string>
     <string name="upd_not_offered">Android no ofreció instalar la actualización</string>
     <string name="decky_install_failed">Falló la instalación de Decky: %1$s</string>
@@ -5036,4 +5038,17 @@
     <string name="power_sleep">Ahorrar energía con la pantalla apagada</string>
     <string name="power_sleep_hint">Con la pantalla apagada durante una sesión, los relojes bajan al mínimo y el ventilador se calla. Todo vuelve cuando despiertas el dispositivo.</string>
     <string name="power_sleep_active">Pantalla apagada</string>
+    <string name="comp_overview_drivers">Controladores gráficos</string>
+    <string name="comp_overview_drivers_hint">Todos los juegos, Steam y el escritorio</string>
+    <string name="comp_overview_windows">Juegos de Windows</string>
+    <string name="comp_overview_installed">%1$d instalados</string>
+    <string name="comp_default_pill">Predeterminado</string>
+    <string name="comp_make_default">Usar como predeterminado</string>
+    <string name="comp_default_hint">Lo que usa cada juego salvo que tenga uno propio</string>
+    <string name="comp_not_default_hint">Los juegos usan %1$s salvo que tengan uno propio</string>
+    <string name="comp_games_heading">Juegos con ajustes propios</string>
+    <string name="comp_games_hint">Lo que no se configure aquí sigue los valores predeterminados.</string>
+    <string name="comp_games_none">Ningún juego tiene ajustes propios todavía.</string>
+    <string name="comp_games_add">Agregar un juego</string>
+    <string name="comp_auto_other_protons">Auto tiene versiones para %1$s</string>
 </resources>

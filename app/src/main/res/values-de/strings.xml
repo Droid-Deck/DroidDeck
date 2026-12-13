@@ -1702,6 +1702,8 @@
     <string name="upd_stage_downloading">Herunterladen</string>
     <string name="upd_stage_installing">Installieren</string>
     <string name="upd_stage_confirm">Warte auf deine Bestätigung</string>
+    <string name="epic_copy_code">Halte die Buchstaben und Zahlen nach authorizationCode gedrückt, kopiere sie und komm dann hierher zurück</string>
+    <string name="stores_login_in_browser">Browser</string>
     <string name="upd_failed">Das Update ist fehlgeschlagen</string>
     <string name="upd_not_offered">Android hat die Installation des Updates nicht angeboten</string>
     <string name="decky_install_failed">Decky-Installation fehlgeschlagen: %1$s</string>
@@ -4995,4 +4997,17 @@
     <string name="power_sleep">Energie sparen bei ausgeschaltetem Bildschirm</string>
     <string name="power_sleep_hint">Bei ausgeschaltetem Bildschirm während einer Sitzung sinken die Takte auf das Minimum und der Lüfter wird leise. Alles kommt zurück, wenn du das Gerät aufweckst.</string>
     <string name="power_sleep_active">Bildschirm aus</string>
+    <string name="comp_overview_drivers">Grafiktreiber</string>
+    <string name="comp_overview_drivers_hint">Alle Spiele, Steam und der Desktop</string>
+    <string name="comp_overview_windows">Windows-Spiele</string>
+    <string name="comp_overview_installed">%1$d installiert</string>
+    <string name="comp_default_pill">Standard</string>
+    <string name="comp_make_default">Als Standard festlegen</string>
+    <string name="comp_default_hint">Wird von jedem Spiel genutzt, sofern es kein eigenes hat</string>
+    <string name="comp_not_default_hint">Spiele nutzen %1$s, sofern sie kein eigenes haben</string>
+    <string name="comp_games_heading">Spiele mit eigenen Einstellungen</string>
+    <string name="comp_games_hint">Alles, was hier nicht festgelegt ist, folgt den Standards.</string>
+    <string name="comp_games_none">Noch kein Spiel hat eigene Einstellungen.</string>
+    <string name="comp_games_add">Spiel hinzufügen</string>
+    <string name="comp_auto_other_protons">Auto hat Builds für %1$s</string>
 </resources>

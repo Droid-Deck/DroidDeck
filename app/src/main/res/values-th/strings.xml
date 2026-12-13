@@ -1697,6 +1697,8 @@
     <string name="upd_stage_downloading">กำลังดาวน์โหลด</string>
     <string name="upd_stage_installing">กำลังติดตั้ง</string>
     <string name="upd_stage_confirm">กำลังรอให้คุณยืนยัน</string>
+    <string name="epic_copy_code">กดค้างที่ตัวอักษรและตัวเลขหลัง authorizationCode คัดลอก แล้วกลับมาที่นี่</string>
+    <string name="stores_login_in_browser">เบราว์เซอร์</string>
     <string name="upd_failed">การอัปเดตล้มเหลว</string>
     <string name="upd_not_offered">Android ไม่ได้เสนอให้ติดตั้งอัปเดต</string>
     <string name="decky_install_failed">ติดตั้ง Decky ล้มเหลว: %1$s</string>
@@ -4964,4 +4966,17 @@
     <string name="power_sleep">ประหยัดพลังงานขณะปิดหน้าจอ</string>
     <string name="power_sleep_hint">เมื่อปิดหน้าจอระหว่างเซสชัน ความเร็วสัญญาณนาฬิกาจะลดลงต่ำสุดและพัดลมจะเงียบ ทุกอย่างจะกลับมาเมื่อคุณปลุกอุปกรณ์</string>
     <string name="power_sleep_active">ปิดหน้าจอ</string>
+    <string name="comp_overview_drivers">ไดรเวอร์กราฟิก</string>
+    <string name="comp_overview_drivers_hint">ทุกเกม, Steam และเดสก์ท็อป</string>
+    <string name="comp_overview_windows">เกม Windows</string>
+    <string name="comp_overview_installed">ติดตั้งแล้ว %1$d</string>
+    <string name="comp_default_pill">ค่าเริ่มต้น</string>
+    <string name="comp_make_default">ตั้งเป็นค่าเริ่มต้น</string>
+    <string name="comp_default_hint">ที่ทุกเกมใช้ เว้นแต่เกมนั้นมีของตัวเอง</string>
+    <string name="comp_not_default_hint">เกมใช้ %1$s เว้นแต่มีของตัวเอง</string>
+    <string name="comp_games_heading">เกมที่มีการตั้งค่าของตัวเอง</string>
+    <string name="comp_games_hint">สิ่งที่ไม่ได้ตั้งค่าที่นี่จะใช้ค่าเริ่มต้น</string>
+    <string name="comp_games_none">ยังไม่มีเกมที่มีการตั้งค่าของตัวเอง</string>
+    <string name="comp_games_add">เพิ่มเกม</string>
+    <string name="comp_auto_other_protons">อัตโนมัติมีบิลด์สำหรับ %1$s</string>
 </resources>

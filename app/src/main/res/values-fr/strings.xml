@@ -1723,6 +1723,8 @@
     <string name="upd_stage_downloading">Téléchargement</string>
     <string name="upd_stage_installing">Installation</string>
     <string name="upd_stage_confirm">En attente de votre confirmation</string>
+    <string name="epic_copy_code">Appuyez longuement sur les lettres et chiffres après authorizationCode, copiez-les, puis revenez ici</string>
+    <string name="stores_login_in_browser">Navigateur</string>
     <string name="upd_failed">La mise à jour a échoué</string>
     <string name="upd_not_offered">Android n\'a pas proposé d\'installer la mise à jour</string>
     <string name="decky_install_failed">Échec de l\'installation de Decky : %1$s</string>
@@ -5034,4 +5036,17 @@
     <string name="power_sleep">Économiser l’énergie quand l’écran est éteint</string>
     <string name="power_sleep_hint">Écran éteint pendant une session, les fréquences passent au minimum et le ventilateur se calme. Tout revient au réveil de l’appareil.</string>
     <string name="power_sleep_active">Écran éteint</string>
+    <string name="comp_overview_drivers">Pilotes graphiques</string>
+    <string name="comp_overview_drivers_hint">Tous les jeux, Steam et le bureau</string>
+    <string name="comp_overview_windows">Jeux Windows</string>
+    <string name="comp_overview_installed">%1$d installés</string>
+    <string name="comp_default_pill">Par défaut</string>
+    <string name="comp_make_default">Définir par défaut</string>
+    <string name="comp_default_hint">Utilisé par chaque jeu, sauf s\'il a le sien</string>
+    <string name="comp_not_default_hint">Les jeux utilisent %1$s, sauf s\'ils ont le leur</string>
+    <string name="comp_games_heading">Jeux avec leurs propres réglages</string>
+    <string name="comp_games_hint">Tout ce qui n\'est pas défini ici suit les réglages par défaut.</string>
+    <string name="comp_games_none">Aucun jeu n\'a encore ses propres réglages.</string>
+    <string name="comp_games_add">Ajouter un jeu</string>
+    <string name="comp_auto_other_protons">Auto a des versions pour %1$s</string>
 </resources>

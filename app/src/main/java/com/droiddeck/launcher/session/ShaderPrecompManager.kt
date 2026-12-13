@@ -1,14 +1,15 @@
 package com.droiddeck.launcher.session
 
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.droiddeck.launcher.core.DeviceSupport
-import com.droiddeck.launcher.frontend.AutoComponents
 import com.droiddeck.launcher.frontend.Library
 import com.droiddeck.launcher.gpu.LinuxVulkanDriver
 import com.droiddeck.launcher.runtime.GuestCommand
@@ -38,6 +39,9 @@ object ShaderPrecompManager {
     @Volatile private var manualRun = false
     @Volatile private var activeFlag: AtomicBoolean? = null
     private const val GUEST_REPLAY = "/$REPLAY"
+    internal const val REPLAY_WRAPPER =
+        "[ -z \"\$1\" ] || taskset -cp \"\$1\" \"\$\$\" >/dev/null 2>&1 || true; renice -n 19 \"\$\$\" >/dev/null 2>&1 || true; shift; exec \"\$@\""
+    private val CPU_DIR = Regex("""cpu(\d+)""")
 
     data class Game(
         val key: String, val name: String, val shaderDir: File, val archives: List<File>, val env: Map<String, String>,
@@ -116,13 +120,44 @@ object ShaderPrecompManager {
             "VK_LOADER_LAYERS_DISABLE" to "~implicit~",
         )
 
-    internal fun threads(cpus: Int = Runtime.getRuntime().availableProcessors()): Int = (cpus / 2).coerceIn(1, 4)
+    internal fun threads(cpus: Int = Runtime.getRuntime().availableProcessors(), auto: Boolean = false): Int =
+        if (auto) (cpus / 4).coerceIn(1, 2) else (cpus / 2).coerceIn(1, 4)
 
     internal fun replayFailed(rc: Int): Boolean = rc != 0 && rc != PARTIAL_EXIT
 
-    internal fun replayCommand(env: Map<String, String>, archives: List<String>, threads: Int): List<String> =
+    // Excludes the prime cluster on 3+ tier SoCs and 2-tier perf+prime SoCs (lower tier >= half of max).
+    internal fun backgroundCpus(cpuDir: File = File("/sys/devices/system/cpu")): String? {
+        val entries = cpuDir.listFiles { f -> f.isDirectory && CPU_DIR.matches(f.name) }
+            ?.mapNotNull { dir -> dir.name.removePrefix("cpu").toIntOrNull()?.let { it to dir } }
+            ?.sortedBy { it.first }
+            .orEmpty()
+        if (entries.size < 2) return null
+        for (metric in listOf("cpu_capacity", "cpufreq/cpuinfo_max_freq")) {
+            val speeds = entries.mapNotNull { (idx, dir) ->
+                runCatching { File(dir, metric).readText().trim().toLongOrNull() }.getOrNull()
+                    ?.takeIf { it > 0L }?.let { idx to it }
+            }
+            if (speeds.size != entries.size) continue
+            val min = speeds.minOf { it.second }
+            val max = speeds.maxOf { it.second }
+            if (min >= max) return null
+            val nonPrime = speeds.filter { it.second < max }
+            val hasMid = nonPrime.any { it.second > min }
+            if (!hasMid && (metric != "cpu_capacity" || min * 2L < max)) return null
+            return nonPrime.joinToString(",") { it.first.toString() }.ifEmpty { null }
+        }
+        return null
+    }
+
+    internal fun replayCommand(
+        env: Map<String, String>,
+        archives: List<String>,
+        threads: Int,
+        cpus: String? = null,
+    ): List<String> =
         listOf("/usr/bin/env") + env.toSortedMap().map { (k, v) -> "$k=$v" } +
-            listOf(GUEST_REPLAY, "--progress", "--num-threads", threads.toString(), "--timeout-seconds", "30") + archives
+            listOf("/bin/sh", "-c", REPLAY_WRAPPER, "_", cpus.orEmpty(), GUEST_REPLAY,
+                "--progress", "--num-threads", threads.toString(), "--timeout-seconds", "30") + archives
 
     internal fun pipelineCount(line: String): Pair<Int, Int>? =
         PIPELINES.find(line)?.let { m -> m.groupValues[1].toIntOrNull()?.let { done -> m.groupValues[2].toIntOrNull()?.let { done to it } } }
@@ -286,11 +321,35 @@ object ShaderPrecompManager {
         true
     }
 
-    internal fun programActive(sessionRunning: Boolean, mode: String, steamGame: Boolean): Boolean =
-        steamGame || (sessionRunning && mode != SessionService.MODE_STEAM)
+    internal fun programActive(
+        sessionRunning: Boolean,
+        mode: String,
+        steamGame: Boolean,
+        auto: Boolean = true,
+    ): Boolean = steamGame || (sessionRunning && (auto || mode != SessionService.MODE_STEAM))
 
-    private fun mustWait(context: Context): Boolean =
-        programActive(SessionState.running, SessionState.mode, SteamGameProcess.running()) || AutoComponents.deviceBusy(context)
+    internal fun thermalBusy(powerSave: Boolean, thermalStatus: Int, auto: Boolean): Boolean {
+        if (powerSave) return true
+        val limit = if (auto) PowerManager.THERMAL_STATUS_LIGHT else PowerManager.THERMAL_STATUS_MODERATE
+        return thermalStatus >= limit
+    }
+
+    private fun thermalBusy(context: Context, auto: Boolean): Boolean {
+        val power = context.getSystemService(PowerManager::class.java)
+        val powerSave = power?.isPowerSaveMode == true
+        val status = if (Build.VERSION.SDK_INT >= 29) {
+            power?.currentThermalStatus ?: PowerManager.THERMAL_STATUS_NONE
+        } else PowerManager.THERMAL_STATUS_NONE
+        return thermalBusy(powerSave, status, auto)
+    }
+
+    private fun mustWait(context: Context, auto: Boolean): Boolean {
+        val running = SessionState.running
+        val mode = SessionState.mode
+        if (programActive(running, mode, steamGame = false, auto = auto)) return true
+        if (running && SteamGameProcess.running()) return true
+        return thermalBusy(context, auto)
+    }
 
     fun request(context: Context, manual: Boolean = false) {
         val app = context.applicationContext
@@ -332,8 +391,12 @@ object ShaderPrecompManager {
         }
     }
 
-    private fun prepareInBackground(context: Context): Boolean =
-        prepare(context, "shader-precomp-auto", auto = true) { runCatching { Library.steamGames(it) }.getOrDefault(emptyList()) }
+    private fun prepareInBackground(context: Context): Boolean {
+        val auto = synchronized(admission) { !manualRun }
+        return prepare(context, "shader-precomp-auto", auto = auto, checkHalted = true) {
+            runCatching { Library.steamGames(it) }.getOrDefault(emptyList())
+        }
+    }
 
     fun prepareGame(context: Context, game: Library.SteamGame) {
         val app = context.applicationContext
@@ -343,7 +406,7 @@ object ShaderPrecompManager {
         Thread({
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
             try {
-                while (!prepare(app, "shader-precomp-game", auto = false) { listOf(game) }) Thread.sleep(RETRY_MS)
+                while (!prepare(app, "shader-precomp-game", auto = false, checkHalted = false) { listOf(game) }) Thread.sleep(RETRY_MS)
             } catch (e: InterruptedException) {
             } finally {
                 synchronized(admission) { queued.remove(key) }
@@ -360,14 +423,20 @@ object ShaderPrecompManager {
     fun pending(context: Context, game: Library.SteamGame): Boolean =
         supported(context) && scan(context, listOf(game)).ready.any { !it.prepared }
 
-    private fun prepare(context: Context, name: String, auto: Boolean, games: (Context) -> List<Library.SteamGame>): Boolean {
+    private fun prepare(
+        context: Context,
+        name: String,
+        auto: Boolean,
+        checkHalted: Boolean,
+        games: (Context) -> List<Library.SteamGame>,
+    ): Boolean {
         val app = context.applicationContext
         val flag = AtomicBoolean(false)
         val started = synchronized(lock) {
             if (!supported(app)) return true
-            if (worker?.isAlive == true || mustWait(app)) return false
+            if (worker?.isAlive == true || mustWait(app, auto)) return false
             synchronized(admission) {
-                if (auto && halted(app)) return true
+                if (checkHalted && halted(app)) return true
                 activeFlag = flag
             }
             val launched = launch(name) {
@@ -375,13 +444,13 @@ object ShaderPrecompManager {
                 val guard = Thread({
                     try {
                         while (!flag.get()) {
-                            if (mustWait(app)) flag.set(true) else Thread.sleep(GUARD_MS)
+                            if (mustWait(app, auto)) flag.set(true) else Thread.sleep(GUARD_MS)
                         }
                     } catch (e: InterruptedException) {
                     }
                 }, "shader-precomp-guard").apply { isDaemon = true; start() }
                 try {
-                    run(app, games(app), flag)
+                    run(app, games(app), flag, auto)
                 } finally {
                     guard.interrupt()
                 }
@@ -395,7 +464,7 @@ object ShaderPrecompManager {
 
     private fun post(update: (UiState) -> UiState) = mainHandler.post { uiState = update(uiState) }
 
-    private fun run(context: Context, games: List<Library.SteamGame>, cancelled: AtomicBoolean) {
+    private fun run(context: Context, games: List<Library.SteamGame>, cancelled: AtomicBoolean, auto: Boolean) {
         val failures = ArrayList<String>()
         try {
             val selected = driver(context)
@@ -418,7 +487,7 @@ object ShaderPrecompManager {
                 val rc = try {
                     GuestCommand.run(
                         context = context,
-                        argv = replayCommand(replayEnv(game.env, shaderDir, driver), archives, threads()),
+                        argv = replayCommand(replayEnv(game.env, shaderDir, driver), archives, threads(auto = auto), backgroundCpus()),
                         logName = "shader-precomp-${game.key}",
                         extraBinds = binds.takeIf { it.isNotEmpty() },
                         cancelled = cancelled,
