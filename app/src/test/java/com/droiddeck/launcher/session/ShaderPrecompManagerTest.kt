@@ -79,6 +79,14 @@ class ShaderPrecompManagerTest {
         )
     }
 
+    @Test fun aRunWithADeadWorkerIsNeitherFailedNorStamped() {
+        assertFalse(ShaderPrecompManager.replayFailed(0))
+        assertFalse(ShaderPrecompManager.replayFailed(ShaderPrecompManager.PARTIAL_EXIT))
+        assertTrue(ShaderPrecompManager.replayFailed(1))
+        assertTrue(ShaderPrecompManager.replayFailed(2))
+        assertTrue(ShaderPrecompManager.replayFailed(-1))
+    }
+
     @Test fun progressLinesGivePipelinesDoneAndTotal() {
         assertEquals(340448 to 1028873, ShaderPrecompManager.pipelineCount("Fossilize INFO: Pipelines 340448 / 1028873"))
         assertEquals(0 to 0, ShaderPrecompManager.pipelineCount("Pipelines 0 / 0"))

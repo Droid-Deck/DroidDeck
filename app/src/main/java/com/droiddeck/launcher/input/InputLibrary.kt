@@ -82,7 +82,9 @@ data class SavedInputProfile(val id: String, val name: String, val base: String,
 }
 
 /** One game's own controls: a profile it always uses, and parts copied from that profile and then changed for it alone. */
-data class GameInput(val name: String, val profile: String? = null, val parts: Map<InputRole, InputPart> = emptyMap())
+data class GameInput(val name: String, val profile: String? = null, val parts: Map<InputRole, InputPart> = emptyMap(), val deadZone: Int? = null) {
+    val empty get() = profile == null && parts.isEmpty() && deadZone == null
+}
 
 data class InputLibrary(
     val profiles: List<SavedInputProfile>, val layouts: List<SavedInputLayout>, val bindings: List<SavedInputBindings>,
@@ -198,14 +200,21 @@ data class InputLibrary(
         require(profile == null || profiles.any { it.id == profile })
         val current = games[game] ?: GameInput(inputName(name))
         val next = current.copy(profile = profile)
-        return copy(games = if (next.profile == null && next.parts.isEmpty()) games - game else games + (game to next))
+        return copy(games = if (next.empty) games - game else games + (game to next))
+    }
+
+    /** Sets [game]'s own stick dead zone, or with null lets it follow the global one. */
+    fun withGameDeadZone(game: String, name: String, percent: Int?): InputLibrary {
+        require(percent == null || percent in ControllerPrefs.deadZones)
+        val next = (games[game] ?: GameInput(inputName(name))).copy(deadZone = percent)
+        return copy(games = if (next.empty) games - game else games + (game to next))
     }
 
     /** Drops [game]'s own controls (one part, or all of them) and the copies nothing else uses. */
     fun resetGame(game: String, role: InputRole? = null): InputLibrary {
         val current = games[game] ?: return this
         val dropped = if (role == null) current.parts.values.toList() else listOfNotNull(current.parts[role])
-        val remaining = if (role == null) null else current.copy(parts = current.parts - role).takeIf { it.profile != null || it.parts.isNotEmpty() }
+        val remaining = if (role == null) null else current.copy(parts = current.parts - role).takeUnless { it.empty }
         var result = copy(games = if (remaining == null) games - game else games + (game to remaining))
         for (part in dropped) {
             if (result.usersOfBindings(part.bindings).isEmpty() && !result.selectedBindings(part.bindings))
@@ -319,7 +328,7 @@ data class InputLibrary(
         return copy(profiles = profiles.filterNot { it.id == id }, selected = selected.takeUnless { it == id } ?: InputProfiles.AUTO,
             steam = steam.takeUnless { it == id } ?: InputProfile.GAME, desktop = desktop.takeUnless { it == id } ?: InputProfile.DESKTOP,
             selections = selections.mapValues { (_, selection) -> if (selection.profile == id) selection.copy(profile = InputProfiles.AUTO) else selection },
-            games = games.mapValues { (_, game) -> if (game.profile == id) game.copy(profile = null) else game }.filterValues { it.profile != null || it.parts.isNotEmpty() })
+            games = games.mapValues { (_, game) -> if (game.profile == id) game.copy(profile = null) else game }.filterValues { !it.empty })
     }
 
     fun removeLayout(id: String): InputLibrary {
@@ -361,7 +370,8 @@ data class InputLibrary(
             require(layout.style.opacity in 1..100 && layout.style.hidden.all { it in QUICK_BUTTONS })
             require(layout.aspect == 0f || layout.aspect.isFinite() && layout.aspect in .05f..20f)
             require(layout.rotated.isEmpty() || layout.rotatedAspect.isFinite() && layout.rotatedAspect in .05f..20f && layout.rotatedScale.isFinite() && layout.rotatedScale in .5f..2f)
-            require(layout.rotated.size <= 64 && layout.rotated.all { r -> listOf(r.x, r.y, r.width, r.height).all { it.isFinite() } })
+            require(layout.rotated.size <= 64 && layout.rotated.all { r -> listOf(r.x, r.y, r.width, r.height).all { it.isFinite() } &&
+                (!r.turbo || r.kind == InputElementKind.BUTTON || r.kind == InputElementKind.TRIGGER) })
             require(layout.scale.isFinite() && layout.scale in .5f..2f)
             inputName(layout.name); require(layout.elements.size <= 64); unique(layout.elements.map { it.id })
             for (e in layout.elements) {
@@ -369,7 +379,7 @@ data class InputLibrary(
                 require(e.icon == 0 || InputButtonIcons.has(e.icon))
                 require(e.image.isEmpty() || e.image.matches(Regex("[A-Za-z0-9_.-]{1,128}")) && e.image != "." && e.image != "..")
                 require(e.opacity.isFinite() && e.opacity in 0.01f..1f)
-                require(!e.toggle || e.kind == InputElementKind.BUTTON || e.kind == InputElementKind.TRIGGER)
+                require(!e.toggle && !e.turbo || e.kind == InputElementKind.BUTTON || e.kind == InputElementKind.TRIGGER)
                 require(listOf(e.x, e.y, e.width, e.height).all { it.isFinite() })
                 require(e == e.bounded())
                 require(if (e.id.startsWith("legacy:")) e.id == "legacy:${e.control.id}" && e.kind == InputElementKind.from(e.control)
@@ -404,7 +414,7 @@ data class InputLibrary(
             require(key.isNotBlank() && key.length <= MAX_INPUT_GAME_KEY_LENGTH)
             inputName(game.name)
             require(game.profile == null || profiles.any { it.id == game.profile })
-            require(game.profile != null || game.parts.isNotEmpty())
+            require(!game.empty && (game.deadZone == null || game.deadZone in ControllerPrefs.deadZones))
             for ((role, part) in game.parts) {
                 val binding = preset(part.bindings)
                 require(binding.physical == (role == InputRole.PHYSICAL))
@@ -431,6 +441,7 @@ fun newInputId(): String = UUID.randomUUID().toString()
 
 internal fun InputAction.validFor(element: InputSurfaceElement): Boolean = when {
     this !is InputAction.Native -> validFor(element.control)
+    element.id.startsWith("legacy:") && element.kind == InputElementKind.BUTTON && target in setOf(InputControl.L3, InputControl.R3) -> true
     element.id.startsWith("legacy:") -> validFor(element.control)
     element.kind == InputElementKind.DPAD -> target == null
     target == null -> false

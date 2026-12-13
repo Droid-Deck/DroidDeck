@@ -20,12 +20,24 @@
 
 # Driving the app and device
 
-- Do it yourself with `tools/droiddeckctl` (see `docs/agent-control.md`) instead of asking the user: `cdp eval` for Steam's UI (`SteamClient.Apps.TerminateApp('<appid>', false)` quits a game, including on a Remote Play host), `input`, `quit`, `displays`, `screenshot --display <id>`.
+- When a device reports `handoffRequested`, finish the current operation and release promptly. Do not start another test. After a takeover, stop issuing commands and reserve another compatible device.
+- The reservation label is visible on screen. Set `--purpose` to a short, screenshot-safe task like `Library ratings` and pass `--pr 4114` separately when known. Keep host and agent names out of the task.
+
+- Shared hardware spans multiple hosts. Before using hardware, read [device reservations](docs/device-reservations.md). Build first, then run `tools/droiddeckctl devices` and `reserve --any --purpose "..." --agent <name> --session <short-id> --wait 300`. Prefer the least specialized compatible device. Use capability filters or `--serial` when required. Installed builds and local agent lists do not establish ownership.
+- Export the returned `deviceSerial` as `ADB_SERIAL` and `lease` as `DD_LEASE` in your task only. Use `droiddeckctl install` and `droiddeckctl adb` for changes. Never bypass a reservation with raw adb. Share the lease only with workers on the same task. Respect personal holds and active games, work on other tasks while waiting, and retry without asking the user to schedule devices.
+- Use `hold --minutes 30` for manual steps or longer measurements. Clean up and `release` immediately after validation, including on failure. After losing a lease, stop driving the device and acquire again.
+
+- Do it yourself with `tools/droiddeckctl` (see `docs/agent-control.md`) instead of asking the user: `cdp eval` for Steam's UI (`SteamClient.Apps.TerminateApp('<appid>', false)` quits a game, including on a Remote Play host), `input`, `quit`, `displays`, `screenshot --display <id|bottom>`.
+- With several devices connected, pick one with `--serial <serial or model>` (`--serial Retroid`); `droiddeckctl devices` lists them.
+- Change settings with `droiddeckctl settings set "<label>" <value>` (it opens the page or drawer page that holds the setting and runs the app's own code), not by tapping through pages or `prefs set`. `drawer open|close|page <page>` drives the in-game menu; `steam status|online|offline` covers Steam offline mode, sign-in and cloud sync.
+- Wait on state, not `sleep`: `ui wait <tag>`, `wait frames --count N`, `wait screen-change`, `--wait-change` on `input`/`android`. Reach the bottom screen with `ui click`/`ui tap` or `android tap|key --display bottom`, and DroidDeck itself with `app front|restart`.
 - A stream has started only when the session state reads `Streaming`. `SteamClient.Apps.StreamGame` alone can leave Steam on its menu, so open the game page and press Stream.
 - Test controller navigation with `tools/droiddeckctl input gamepad ...`, a real uinput pad. `adb shell input keyevent DPAD_*` does not arrive as a joystick event and hides d-pad/stick bugs.
 - A release-signed build installs over a release-signed install with `adb install -r`. Don't back up, uninstall or clear data to update. Scope `pm` and permission resets to `com.droiddeck.launcher`, never the whole device.
 
 # CI
+
+- Every PR with visual changes must embed screenshots or video of the changed UI directly in the PR description, including relevant displays and modes. Use `tools/droiddeckctl hide --minutes 5` before capture and verify the result. Show the indicator when it is itself the subject. Check for personal data before uploading.
 
 - Before pushing a PR, run `tools/pre_pr.sh`. It checks authorship and the merge onto `main`, then, when app sources change, compiles and runs lint as CI does. It picks tests by name: `<File>*Test` for changed Kotlin files, and `tools/tests` modules that mention a changed path. Add any other tests that cover your change, and leave the full suites to CI.
 - CI builds the PR merged onto `main`. Before pushing, merge or rebase onto `origin/main` and compile: most "works locally" Kotlin failures come from that merge.
