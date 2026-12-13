@@ -451,7 +451,7 @@ internal fun LibraryPage(s: FrontEndState, a: FrontEndActions, selected: String,
     var savedDialog by remember { mutableStateOf(false) }
     val candidates = if (listUninstalled || source == LIBRARY_HIDDEN) matching else matching.filter { it.installed }
     val hiddenUninstalled = if (listUninstalled || source == LIBRARY_HIDDEN) 0 else matching.count { !it.installed }
-    val sort = s.storesSort
+    val sort = librarySort(s.storesSort, ratings = !soundMode)
     val sizeSort = sort == "sizeAsc" || sort == "sizeDesc"
     val installedAt = StoresState.installed.associate { it.key to it.sidecar.installedAt }
     val lastPlayed = s.steamGames.filter { it.storeId != null }.associate { "${it.source}:${it.storeId}" to it.lastPlayed }
@@ -488,7 +488,13 @@ internal fun LibraryPage(s: FrontEndState, a: FrontEndActions, selected: String,
     val ratingSort = !soundMode && sort in SessionPrefs.RATING_SORTS
     val wantRatings = ratingSort || (!soundMode && LibraryDisplay.ratings)
     LaunchedEffect(wantRatings, candidates.map { it.key }) {
-        if (wantRatings) LibraryScores.request(ctx, candidates.map { scoreWant(it) })
+        if (!wantRatings) return@LaunchedEffect
+        val wants = candidates.map { scoreWant(it) }
+        var token = 0
+        try {
+            // Asking again retries the lookups that failed (offline, rate-limited); remembered scores are skipped.
+            while (true) { token = LibraryScores.request(ctx, wants); kotlinx.coroutines.delay(60_000) }
+        } finally { LibraryScores.release(token) }
     }
     var ratingsWaited by remember(ratingSort) { mutableStateOf(false) }
     LaunchedEffect(ratingSort) { if (ratingSort) { kotlinx.coroutines.delay(8_000); ratingsWaited = true } }
@@ -1501,13 +1507,17 @@ internal fun DisplayButton(ratings: Boolean = false) {
     }
 }
 
+/** The sort the Library uses: Soundtracks have no ratings, so a saved rating sort falls back to the first sort there. */
+internal fun librarySort(saved: String, ratings: Boolean): String =
+    saved.takeIf { ratings || it !in SessionPrefs.RATING_SORTS } ?: SessionPrefs.STORES_SORTS.first()
+
 @Composable
 private fun SortButton(s: FrontEndState, a: FrontEndActions, ratings: Boolean) {
     val pal = LocalPalette.current
     val title = stringResource(R.string.stores_sort)
     var at by remember { mutableStateOf<Rect?>(null) }
     val sorts = if (ratings) SessionPrefs.STORES_SORTS else SessionPrefs.STORES_SORTS - SessionPrefs.RATING_SORTS
-    val current = s.storesSort.takeIf { it in sorts } ?: sorts.first()
+    val current = librarySort(s.storesSort, ratings)
     Box(Modifier.onGloballyPositioned { at = it.boundsInRoot() }) {
         HeaderIconButton(title, Icons.Filled.Sort, "sort") {
             val from = at ?: return@HeaderIconButton

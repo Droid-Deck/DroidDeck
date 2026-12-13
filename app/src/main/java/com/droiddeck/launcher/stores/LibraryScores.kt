@@ -31,23 +31,33 @@ object LibraryScores {
     private val queued = HashSet<String>()
     private val reviewCache = HashMap<Long, Pair<Reviews?, Long>>()
     private var reviewsLoaded = false
+    // Keys the Library currently shows; a batch skips the rest between lookups, so an old tab's scan ends early.
+    @Volatile private var demand: Set<String> = emptySet()
+    private var generation = 0
 
     fun known(key: String): Boolean = metacritic.containsKey(key) && steam.containsKey(key)
 
-    fun request(context: Context, wants: List<Want>) {
-        val fresh = synchronized(queued) { wants.filter { !known(it.key) && queued.add(it.key) } }
-        if (fresh.isEmpty()) return
+    /**
+     * Looks up the scores [wants] still lack and makes them the current demand. Failed lookups stay unknown, so calling
+     * again later retries them. Returns a token for [release].
+     */
+    fun request(context: Context, wants: List<Want>): Int {
+        val (token, fresh) = synchronized(queued) {
+            demand = wants.mapTo(HashSet()) { it.key }
+            ++generation to wants.filter { !known(it.key) && queued.add(it.key) }
+        }
+        if (fresh.isEmpty()) return token
         val app = context.applicationContext
         worker.execute {
             runCatching { resolve(app, fresh) }.onFailure { Log.w(TAG, "score lookup failed", it) }
-            StoresState.post {
-                for (w in fresh) {
-                    if (!metacritic.containsKey(w.key)) metacritic[w.key] = 0
-                    if (!steam.containsKey(w.key)) steam[w.key] = null
-                }
-            }
             synchronized(queued) { queued.removeAll(fresh.map { it.key }.toSet()) }
         }
+        return token
+    }
+
+    /** Ends the demand of the [request] that returned [token], unless a newer request replaced it. */
+    fun release(token: Int) {
+        synchronized(queued) { if (token == generation) demand = emptySet() }
     }
 
     private fun resolve(context: Context, wants: List<Want>) {
@@ -70,31 +80,50 @@ object LibraryScores {
         publish(context, wants.filter { it.key in apps }, apps, scores)
         val pending = ArrayList<Want>()
         for (w in later) {
-            val app = if (w.key in apps) apps[w.key] else w.steamAppId ?: GameFacts.steamApp(context, w.title)
-            apps[w.key] = app
-            if (w.key !in scores) scores[w.key] = GameFacts.metacritic(context, w.title, app)?.score ?: 0
+            if (w.key !in demand) continue
+            if (w.key !in apps) {
+                val app = GameFacts.steamApp(context, w.title)
+                // A null answer is "no Steam match" only when it was remembered; otherwise the lookup failed.
+                if (app == null && GameFacts.cachedSteamApp(context, w.title) != Lookup.None) continue
+                apps[w.key] = app
+            }
+            if (w.key !in scores) {
+                val score = GameFacts.metacritic(context, w.title, apps[w.key])?.score
+                    ?: (if (GameFacts.cachedMetacritic(context, w.title) == Lookup.None) 0 else null)
+                if (score != null) scores[w.key] = score
+            }
             pending += w
             if (pending.size >= PUBLISH_EVERY) { publish(context, pending, apps, scores); pending.clear() }
         }
         publish(context, pending, apps, scores)
     }
 
+    /** Posts what is remembered straight away, then refreshes stale Steam reviews and posts again. */
     private fun publish(context: Context, wants: List<Want>, apps: Map<String, Long?>, scores: Map<String, Int>) {
         if (wants.isEmpty()) return
-        val reviews = reviews(context, wants.mapNotNull { apps[it.key] }.distinct())
-        val found = wants.map { w -> Triple(w.key, scores[w.key], apps[w.key]?.let { reviews[it] }) }
+        loadReviews(context)
+        post(wants, apps, scores)
+        if (refreshReviews(context, wants.mapNotNull { apps[it.key] }.distinct())) post(wants, apps, scores)
+    }
+
+    private fun post(wants: List<Want>, apps: Map<String, Long?>, scores: Map<String, Int>) {
+        // A game with no Steam app has no reviews; one whose reviews never loaded stays unknown.
+        val found = wants.map { w ->
+            val app = apps[w.key]
+            Triple(w.key, scores[w.key], if (app == null) (w.key in apps) to null else reviewCache[app]?.let { true to it.first } ?: (false to null))
+        }
         StoresState.post {
             for ((key, score, review) in found) {
                 score?.let { metacritic[key] = it }
-                steam[key] = review
+                if (review.first) steam[key] = review.second
             }
         }
     }
 
     private fun reviewFile(context: Context) = File(context.filesDir, "game-facts/steam-reviews.json")
 
-    private fun reviews(context: Context, appIds: List<Long>): Map<Long, Reviews?> {
-        loadReviews(context)
+    /** Fetches the reviews that are missing or older than a week; true when any arrived. */
+    private fun refreshReviews(context: Context, appIds: List<Long>): Boolean {
         val now = System.currentTimeMillis()
         val stale = appIds.filter { id -> reviewCache[id]?.let { now - it.second < REVIEWS_TTL_MS } != true }
         var changed = false
@@ -104,7 +133,7 @@ object LibraryScores {
             changed = true
         }
         if (changed) saveReviews(context)
-        return appIds.associateWith { reviewCache[it]?.first }
+        return changed
     }
 
     private fun fetchReviews(appIds: List<Long>): Map<Long, Reviews?>? {

@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.ui
 
 import android.content.Context
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -34,5 +35,11 @@ class LibraryDisplayTest {
         assertTrue(LibraryDisplay.title)
         assertTrue(LibraryDisplay.size)
         assertTrue(LibraryDisplay.ratings)
+    }
+
+    @Test fun soundtracksFallBackFromARatingSortButGamesKeepIt() {
+        assertEquals("metacriticDesc", librarySort("metacriticDesc", ratings = true))
+        assertEquals("lastPlayed", librarySort("steamRatingDesc", ratings = false))
+        assertEquals("titleAsc", librarySort("titleAsc", ratings = false))
     }
 }
