@@ -594,6 +594,26 @@ class ReconcileTest(unittest.TestCase):
                 self.assertEqual(page.sets, [], config)
                 self.assertEqual(page.mapping[app], COMPAT["FEX_TOOL"], config)
 
+    def test_a_custom_proton_named_tool_picked_live_for_a_cleared_valve_proton_game_is_kept(self):
+        app, page = self.dual_platform_game({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "native_choices": ["892970"]})
+        build = "proton-cachyos-10.0-arm64"
+        (self.steam / "compatibilitytools.d" / build).mkdir(parents=True)
+        (self.steam / "compatibilitytools.d" / build / COMPAT["EXTRA_WRAPPER"]).write_text("")
+        page.known.append(build)
+        with mock.patch.dict(COMPAT, {"valve_proton_picks": lambda _root: [app]}):
+            for config in (True, False):
+                if not config:
+                    (self.steam / "config/config.vdf").unlink()
+                (self.state / "state.json").write_text(json.dumps(
+                    {"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "native_choices": [app]}))
+                page.mapping[app] = build
+                page.sets.clear()
+                state = self.reconcile(page)
+                self.assertEqual(page.sets, [], config)
+                self.assertEqual(page.mapping[app], build, config)
+                self.assertNotIn(app, state["auto"], config)
+                self.assertEqual(state["native_choices"], [], config)
+
     def test_the_default_picked_live_for_a_cleared_valve_proton_game_stays_picked_and_does_not_follow(self):
         app, page = self.dual_platform_game({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "native_choices": ["892970"]})
         with mock.patch.dict(COMPAT, {"valve_proton_picks": lambda _root: [app]}):

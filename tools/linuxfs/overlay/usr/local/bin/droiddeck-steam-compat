@@ -1466,7 +1466,7 @@ class Helper:
             proton_picks = set(COMPAT["valve_proton_picks"](self.steam_root))
             chosen_live = {app for app in native_choices if current.get(app) in self.known
                            and (current[app] != current["0"] or app in proton_picks)
-                           and not current[app].lower().startswith("proton")}
+                           and not COMPAT["unrunnable"](current[app], runnable)}
             if raw_mapping is None:
                 for app in native_choices - chosen_live:
                     current[app] = ""
