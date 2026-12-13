@@ -7,9 +7,11 @@ trap 'rm -rf "$work"' EXIT
 index=0
 while read -r file; do
   module=$(basename "$file" .py)
-  # Build APK runs this module on its required ARM64 job instead of under QEMU.
-  if [[ ${PYTHON_TEST_NATIVE_SEMAPHORES:-0} == 1 && $module == test_native_hook_named_semaphores ]]; then
-    continue
+  # Build APK runs these modules on its required ARM64 job instead of under QEMU.
+  if [[ ${PYTHON_TEST_NATIVE_HOOKS:-0} == 1 ]]; then
+    case "$module" in
+      test_native_hook_handoff|test_native_hook_named_semaphores) continue ;;
+    esac
   fi
   echo "$module" >> "$work/group-$((index % groups)).list"
   index=$((index + 1))
