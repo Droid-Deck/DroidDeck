@@ -28,6 +28,7 @@ class MacGamesTest {
         File(pack, "machlator").writeText("one")
         File(pack, "version").writeText("linux-1")
         val target = File(tmp.root, "rootfs/" + MacGames.DIR)
+        target.parentFile!!.mkdirs()
 
         assertTrue(MacGames.stageFrom(pack, target))
         assertEquals("one", File(target, "machlator").readText())
@@ -42,5 +43,16 @@ class MacGamesTest {
         assertTrue(MacGames.stageFrom(pack, target))
         assertEquals("two", File(target, "machlator").readText())
         assertEquals("linux-2", File(target, "version").readText())
+    }
+
+    @Test
+    fun aRootfsMovedAwayByARuntimeUpdateIsNotRecreated() {
+        val pack = tmp.newFolder("pack")
+        File(pack, "machlator").writeText("one")
+        File(pack, "version").writeText("linux-1")
+        val root = File(tmp.root, "rootfs")
+
+        assertFalse(MacGames.stageFrom(pack, File(root, MacGames.DIR)))
+        assertFalse(root.exists())
     }
 }

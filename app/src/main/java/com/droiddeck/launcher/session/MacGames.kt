@@ -48,7 +48,9 @@ object MacGames {
         val packaged = File(pack, "version").readText()
         val runtime = File(target, "machlator")
         if (runtime.canExecute() && runCatching { File(target, "version").readText() }.getOrNull() == packaged) return true
-        target.mkdirs()
+        // Never create the rootfs above the target: during a runtime update the root is renamed away, and recreating
+        // it makes the installer's swap fail. Every write below fails instead while the root is missing.
+        if (!target.isDirectory && !target.mkdir()) return false
         val staged = File(target, "machlator.staged")
         File(pack, "machlator").inputStream().use { input -> staged.outputStream().use { input.copyTo(it) } }
         staged.setExecutable(true, false)
