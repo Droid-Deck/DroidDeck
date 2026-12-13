@@ -31,7 +31,7 @@ class ForcedPackageTest {
     }
 
     @Test fun unpackedCacheNameCannotEscapeStoreDirectory() {
-        assertEquals("dxvk-2.7.1-linux", ComponentsManager.unpackedCacheKey(dxvk2))
+        assertEquals("dxvk-gplasync-3.2.1-a6xx-1-linux", ComponentsManager.unpackedCacheKey(dxvk2))
         for (filename in listOf("..wcp", "...wcp")) {
             try {
                 ComponentsManager.unpackedCacheKey(filename)
@@ -45,7 +45,7 @@ class ForcedPackageTest {
         val rule = ComponentsManager.FORCED_PACKAGES.single { GpuInfo.Family.A6XX in it.families }
         assertEquals("dxvk", rule.comp)
         assertEquals(dxvk2, rule.file)
-        assertEquals("Dxvk-Linux", rule.release)
+        assertEquals("Dxvk-gplasync-Linux", rule.release)
         assertTrue(rule.models.isEmpty())
         assertTrue(rule.matches(gpu(650, GpuInfo.Family.A6XX)))
         assertTrue(rule.matches(gpu(610, GpuInfo.Family.A6XX)))
@@ -130,7 +130,7 @@ class ForcedPackageTest {
         assertTrue(rule.matches(gpu(710, GpuInfo.Family.A7XX_LOW)))
         assertFalse(rule.matches(gpu(720, GpuInfo.Family.A7XX_LOW)))
         assertFalse(rule.matches(gpu(710, GpuInfo.Family.A6XX)))
-        assertFalse(ComponentsManager.ForcedPackage(emptySet(), "dxvk", dxvk2, "Dxvk-Linux").matches(gpu(650, GpuInfo.Family.A6XX)))
+        assertFalse(ComponentsManager.ForcedPackage(emptySet(), "dxvk", dxvk2, "Dxvk-gplasync-Linux").matches(gpu(650, GpuInfo.Family.A6XX)))
     }
 
     @Test fun aShippedComponentIsReplacedUntilTheUserChoosesOne() {
@@ -145,12 +145,12 @@ class ForcedPackageTest {
     }
 
     @Test fun catalogMatchPicksTheReleaseAndIgnoresAnother() {
-        val wanted = item(dxvk2, "Dxvk-Linux")
+        val wanted = item(dxvk2, "Dxvk-gplasync-Linux")
         val otherRelease = item(dxvk2, "Dxvk-gplasync-Linux")
         val otherFile = item("dxvk-3.1-linux.wcp", "Dxvk-Linux")
-        assertEquals(wanted, ComponentsManager.catalogMatch(listOf(otherFile, otherRelease, wanted), dxvk2, "Dxvk-Linux"))
-        assertNull(ComponentsManager.catalogMatch(listOf(otherFile, otherRelease), dxvk2, "Dxvk-Linux"))
-        assertNull(ComponentsManager.catalogMatch(emptyList(), dxvk2, "Dxvk-Linux"))
+        assertEquals(wanted, ComponentsManager.catalogMatch(listOf(otherFile, otherRelease, wanted), dxvk2, "Dxvk-gplasync-Linux"))
+        assertNull(ComponentsManager.catalogMatch(listOf(otherFile, otherRelease), dxvk2, "Dxvk-gplasync-Linux"))
+        assertNull(ComponentsManager.catalogMatch(emptyList(), dxvk2, "Dxvk-gplasync-Linux"))
     }
 
     @Test fun thisMachineIsNotForced() {
@@ -507,8 +507,8 @@ class ForcedPackageTest {
         assertEquals(listOf(dxvk2), fetched)
         assertEquals(listOf("other $dxvk2", "proton-exp $dxvk2"), applied)
         assertEquals(
-            "DXVK 2.7.1 is now in other. It applies the next time a game starts.; " +
-                "DXVK 2.7.1 is now in proton-exp. It applies the next time a game starts.",
+            "DXVK 3.2.1-a6xx is now in other. It applies the next time a game starts.; " +
+                "DXVK 3.2.1-a6xx is now in proton-exp. It applies the next time a game starts.",
             result,
         )
     }
@@ -525,8 +525,8 @@ class ForcedPackageTest {
         )
         assertEquals(listOf("one", "two"), applied)
         assertEquals(
-            "DXVK 2.7.1 is now in one. It applies the next time a game starts.; " +
-                "DXVK 2.7.1 is now in two. It applies the next time a game starts.",
+            "DXVK 3.2.1-a6xx is now in one. It applies the next time a game starts.; " +
+                "DXVK 3.2.1-a6xx is now in two. It applies the next time a game starts.",
             result,
         )
     }
@@ -562,18 +562,18 @@ class ForcedPackageTest {
 
     @Test fun theCachedListingIsUsedBeforeRefreshing() {
         writeCatalog()
-        assertEquals(cachedUrl, ComponentsManager.catalogItem(context, dxvk2, "Dxvk-Linux")?.url)
+        assertEquals(cachedUrl, ComponentsManager.catalogItem(context, dxvk2, "Dxvk-gplasync-Linux")?.url)
     }
 
     @Test fun aCacheMissReadsTheRefreshedListingOnce() {
         var refreshes = 0
-        val refreshed = item(dxvk2, "Dxvk-Linux")
+        val refreshed = item(dxvk2, "Dxvk-gplasync-Linux")
         val found = ComponentsManager.resolveCatalogItem(dxvk2, "Dxvk-Linux", { emptyList() }, { refreshes += 1; listOf(refreshed) })
         assertEquals(refreshed, found)
         assertEquals(1, refreshes)
         assertNull(ComponentsManager.resolveCatalogItem("missing.wcp", "Dxvk-Linux", { emptyList() }, { refreshes += 1; emptyList() }))
         assertEquals(2, refreshes)
-        val cached = item(dxvk2, "Dxvk-Linux")
+        val cached = item(dxvk2, "Dxvk-gplasync-Linux")
         assertEquals(cached, ComponentsManager.resolveCatalogItem(dxvk2, "Dxvk-Linux", { listOf(cached) }, { error("refresh") }))
     }
 
@@ -664,7 +664,7 @@ class ForcedPackageTest {
         state.writeText(JSONObject().put("active", active).put("queued", JSONObject()).toString())
     }
 
-    private val cachedUrl = "https://github.com/The412Banner/Nightlies/releases/download/Dxvk-Linux/$dxvk2?cached=1"
+    private val cachedUrl = "https://github.com/The412Banner/Nightlies/releases/download/Dxvk-gplasync-Linux/$dxvk2?cached=1"
 
     private fun writeCatalog() {
         val cache = File(context.filesDir, "components/catalog.json")
@@ -672,7 +672,7 @@ class ForcedPackageTest {
         cache.writeText(JSONObject()
             .put("fetchedAt", 1)
             .put("items", JSONArray().put(JSONObject()
-                .put("file", dxvk2).put("comp", "dxvk").put("release", "Dxvk-Linux")
+                .put("file", dxvk2).put("comp", "dxvk").put("release", "Dxvk-gplasync-Linux")
                 .put("url", cachedUrl).put("size", 4).put("digest", "sha256:" + "ab".repeat(32))))
             .toString())
     }
