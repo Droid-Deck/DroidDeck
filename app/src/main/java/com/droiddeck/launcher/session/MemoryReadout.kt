@@ -16,7 +16,7 @@ internal object MemoryReadout {
         val swapUsedKb get() = (swapTotalKb - swapFreeKb).coerceAtLeast(0)
     }
 
-    data class Split(val gameKb: Long, val droiddeckKb: Long, val gpuKb: Long?)
+    data class Split(val gameKb: Long, val droiddeckKb: Long, val gpuKb: Long?, val kgslGpuKb: Long? = null)
 
     fun parseMeminfo(text: String): Device? {
         fun field(name: String) = Regex("""(?m)^$name:\s+(\d+) kB""").find(text)?.groupValues?.get(1)?.toLongOrNull()
@@ -47,7 +47,7 @@ internal object MemoryReadout {
     }
 
     fun androidKb(device: Device, split: Split): Long =
-        (device.usedKb - split.gameKb - split.droiddeckKb - (split.gpuKb ?: 0)).coerceAtLeast(0)
+        (device.usedKb - split.gameKb - split.droiddeckKb - (split.kgslGpuKb ?: 0)).coerceAtLeast(0)
 
     fun gb(kb: Long): String = String.format(Locale.US, "%.1f", kb / (1024.0 * 1024.0))
 
@@ -77,7 +77,7 @@ internal object MemoryReadout {
             }
             children[pid]?.let(queue::addAll)
         }
-        return Split(game, droiddeck, gpuKb() ?: mappedGpuKb(seen))
+        val kgslGpuKb = gpuKb()\n        return Split(game, droiddeck, kgslGpuKb ?: mappedGpuKb(seen), kgslGpuKb)
     }
 
     fun gpuMappedKb(maps: Sequence<String>): Long {
