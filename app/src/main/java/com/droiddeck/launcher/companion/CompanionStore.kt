@@ -61,8 +61,11 @@ object CompanionStore {
             prefs(context).edit().remove("app.$appId").commit()
             throw error
         } finally {
-            publishLaunch(context)
-            revision.intValue++
+            try {
+                publishLaunch(context)
+            } finally {
+                revision.intValue++
+            }
         }
     }
 
@@ -75,6 +78,7 @@ object CompanionStore {
             require(File(incoming, manifest.page).isFile) { "The package has no ${manifest.page}" }
             for (copy in manifest.install.files) require(File(incoming, copy.from).exists()) { "The package has no ${copy.from}" }
             val games = enabledGames(context).filterValues { it == manifest.id }.keys
+            for (game in games) checkNotNull(CompanionGameFiles.gameDir(context, game)) { "The storage of app $game is not available" }
             for (game in games) CompanionGameFiles.remove(context, game)
             val target = File(packagesDir(context), manifest.id)
             target.deleteRecursively()

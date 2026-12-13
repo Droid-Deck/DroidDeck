@@ -10,7 +10,6 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
-import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.coroutines.resume
@@ -24,19 +23,18 @@ class CompanionBridge(private val link: CompanionManifest.Link) {
 
     private val out = AtomicReference<OutputStream?>(null)
     private val ws = AtomicReference<CompanionLink?>(null)
-    private val sender = Executors.newSingleThreadExecutor { r -> Thread(r, "companion-send-${link.port}").apply { isDaemon = true } }
+    private val sender = sender("companion-send-${link.port}")
 
     fun send(text: String): Boolean {
         if (text.length > MAX_LINE || '\n' in text || '\r' in text) return false
         ws.get()?.let { return it.send(text) }
         val stream = out.get() ?: return false
-        sender.execute {
+        return sender.offer {
             runCatching {
                 stream.write((text + "\n").toByteArray(Charsets.UTF_8))
                 stream.flush()
             }
         }
-        return true
     }
 
     fun close() = sender.shutdown()
@@ -100,6 +98,7 @@ class CompanionBridge(private val link: CompanionManifest.Link) {
             blocking({ socket.close() }) { readLines(socket.getInputStream(), onMessage) }
         } finally {
             out.set(null)
+            sender.queue.clear()
             runCatching { socket.close() }
             onStatus(Status.WAITING)
         }

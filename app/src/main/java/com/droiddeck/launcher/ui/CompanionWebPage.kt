@@ -135,13 +135,16 @@ private class Inbox(private val web: WebView) {
     fun add(message: String) {
         if (closed) return
         queue.add(message)
-        if (queued.addAndGet(message.length.toLong()) > MAX_QUEUED_CHARS) {
-            while (queued.get() > MAX_QUEUED_CHARS) queued.addAndGet(-(queue.poll() ?: break).length.toLong())
+        if (queued.addAndGet(cost(message)) > MAX_QUEUED_CHARS) {
+            while (queued.get() > MAX_QUEUED_CHARS) queued.addAndGet(-cost(queue.poll() ?: break))
         }
         if (scheduled) return
         scheduled = true
         main.postDelayed(::flush, 16)
     }
+
+    /** Empty lines are messages too, so each one costs something. */
+    private fun cost(message: String) = message.length + 64L
 
     fun close() {
         closed = true
@@ -153,7 +156,7 @@ private class Inbox(private val web: WebView) {
         scheduled = false
         if (closed) return
         val batch = JSONArray()
-        while (batch.length() < MAX_BATCH) batch.put((queue.poll() ?: break).also { queued.addAndGet(-it.length.toLong()) })
+        while (batch.length() < MAX_BATCH) batch.put((queue.poll() ?: break).also { queued.addAndGet(-cost(it)) })
         if (batch.length() > 0) web.evaluateJavascript("window.droiddeck&&droiddeck._receive($batch)", null)
         if (queue.isNotEmpty() && !scheduled) {
             scheduled = true

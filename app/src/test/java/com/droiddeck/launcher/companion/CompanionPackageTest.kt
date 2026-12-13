@@ -164,6 +164,27 @@ class CompanionPackageTest {
     }
 
     @Test
+    fun filesNamedLikeAStagingCopyAreRestoredToo() {
+        val pkgDir = tmp.newFolder("package")
+        File(pkgDir, "game").mkdirs()
+        File(pkgDir, "game/save.part").writeText("new part")
+        File(pkgDir, "game/save").writeText("new save")
+        val pkg = CompanionStore.Installed(CompanionManifest.parse(manifest {
+            getJSONObject("install").put("files", org.json.JSONArray().put(JSONObject().put("from", "game").put("to", "data")))
+        }), pkgDir)
+        val game = tmp.newFolder("game")
+        File(game, "data").mkdirs()
+        File(game, "data/save.part").writeText("old part")
+        File(game, "data/save").writeText("old save")
+        val state = tmp.newFolder("state")
+
+        CompanionGameFiles.apply(pkg, game, state, "1", tmp.newFolder("downloads"))
+        CompanionGameFiles.remove(game, state, "1")
+        assertEquals("old part", File(game, "data/save.part").readText())
+        assertEquals("old save", File(game, "data/save").readText())
+    }
+
+    @Test
     fun linesAreSplitAndOversizedOnesDropped() {
         val lines = ArrayList<String>()
         val big = "x".repeat(CompanionBridge.MAX_LINE + 10)

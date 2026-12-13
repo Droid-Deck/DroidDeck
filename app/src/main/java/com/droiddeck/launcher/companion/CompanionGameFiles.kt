@@ -18,6 +18,8 @@ import java.util.zip.ZipInputStream
 object CompanionGameFiles {
     private const val STATE = "games"
     private const val MAX_DOWNLOAD = 512L * 1024 * 1024
+    private const val MAX_UNZIPPED = 2048L * 1024 * 1024
+    private const val MAX_UNZIP_ENTRIES = 20_000
 
     /** The Steam install folder of [appId] in any library DroidDeck knows. */
     fun gameDir(context: Context, appId: Long): File? = Library.steamLibraries(context).firstNotNullOfOrNull { (library, _) ->
@@ -50,6 +52,8 @@ object CompanionGameFiles {
 
     internal fun apply(pkg: CompanionStore.Installed, game: File, state: File, key: String, downloads: File, fetch: (String, File) -> Unit = ::download) {
         if (File(state, "$key.json").isFile) remove(game, state, key)
+        // Backups left by a removal cut short after its record was retired belong to no install.
+        File(state, "$key.backup").deleteRecursively()
         val record = Record(pkg.manifest.id, game.canonicalFile, File(state, "$key.backup"), File(state, "$key.json"))
         for (copy in pkg.manifest.install.files) {
             val source = File(pkg.dir, copy.from)
@@ -106,20 +110,35 @@ object CompanionGameFiles {
                 }
             }
         }
+        // The record goes first: once the files are back, a backup without a record is never restored again.
+        check(file.delete()) { "Could not retire the companion record" }
         backups.deleteRecursively()
-        file.delete()
     }
 
     private fun recordedRoot(state: File, key: String): File? =
         runCatching { JSONObject(File(state, "$key.json").readText()).optString("root").takeIf { it.isNotEmpty() }?.let(::File) }.getOrNull()
 
     private fun unzipInto(zipFile: File, to: String, record: Record) {
+        var total = 0L
+        var count = 0
         ZipInputStream(zipFile.inputStream().buffered()).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
                 if (entry.isDirectory) continue
+                check(++count <= MAX_UNZIP_ENTRIES) { "$to has too many files" }
                 val name = CompanionManifest.relative(entry.name, "download entry")
-                record.write("$to/$name") { out -> out.outputStream().use { zip.copyTo(it) } }
+                record.write("$to/$name") { out ->
+                    out.outputStream().use { sink ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = zip.read(buffer)
+                            if (n < 0) break
+                            total += n
+                            check(total <= MAX_UNZIPPED) { "$to unpacks to more than ${MAX_UNZIPPED / (1024 * 1024)} MiB" }
+                            sink.write(buffer, 0, n)
+                        }
+                    }
+                }
             }
         }
     }
@@ -142,7 +161,7 @@ object CompanionGameFiles {
                     val kept = File(backups, clean)
                     if (!kept.exists()) {
                         kept.parentFile!!.mkdirs()
-                        val partial = File(kept.path + ".part")
+                        val partial = File(backups.path + ".part")
                         target.copyTo(partial, overwrite = true)
                         check(partial.renameTo(kept)) { "Could not keep $clean aside" }
                     }
