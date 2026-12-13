@@ -622,6 +622,8 @@ static void test_descriptor_set_limit(void)
     assert(properties2.properties.limits.maxBoundDescriptorSets == 15);
 }
 
+static VkPipelineCreateFlags depth_pipeline_flags;
+
 static VkPipeline create_depth_pipeline(VkDevice device, const VkPipelineDepthStencilStateCreateInfo *depth,
                                   const VkDynamicState *dynamic, uint32_t dynamic_count)
 {
@@ -636,6 +638,7 @@ static VkPipeline create_depth_pipeline(VkDevice device, const VkPipelineDepthSt
     VkPipelineDynamicStateCreateInfo states = {VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, NULL, 0,
                                                dynamic_count, dynamic};
     VkGraphicsPipelineCreateInfo info = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .stageCount = 1,
+                                         .flags = depth_pipeline_flags,
                                          .pStages = &stage, .pDepthStencilState = depth, .pColorBlendState = &blend,
                                          .pDynamicState = dynamic_count ? &states : NULL};
     VkPipeline pipeline;
@@ -755,6 +758,27 @@ static void test_depth_compare_op(void)
     assert(driver_depth_op == VK_COMPARE_OP_ALWAYS);
     set_test(cmd, VK_TRUE);
     assert(driver_depth_op == VK_COMPARE_OP_GREATER);
+
+    /* A pipeline without depth/stencil state leaves the enable alone; the enable set before it still applies. */
+    VkPipeline no_depth_state = create_depth_pipeline(device, NULL, NULL, 0);
+    assert(begin(cmd, &begin_info) == VK_SUCCESS);
+    bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, dynamic_both);
+    set_test(cmd, VK_TRUE);
+    bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, no_depth_state);
+    set_op(cmd, VK_COMPARE_OP_LESS);
+    assert(driver_depth_op == VK_COMPARE_OP_LESS);
+    bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, dynamic_both);
+    assert(driver_depth_op == VK_COMPARE_OP_LESS);
+
+    /* A pipeline library takes its depth state from elsewhere: the layer leaves such a pipeline alone. */
+    depth_pipeline_flags = VK_PIPELINE_CREATE_LIBRARY_BIT_KHR;
+    VkPipeline library = create_depth_pipeline(device, &depth, op_only, 1);
+    depth_pipeline_flags = 0;
+    assert(begin(cmd, &begin_info) == VK_SUCCESS);
+    driver_depth_op_calls = 0;
+    bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, library);
+    set_test(cmd, VK_FALSE);
+    assert(driver_depth_op_calls == 0);
 
     /* A destroyed pipeline is forgotten and reaches the driver. */
     destroy(device, on_static, NULL);

@@ -471,7 +471,7 @@ enum {
 };
 
 /* Per pipeline, same packing: bit 0 always set. */
-enum { PIPE_VALID = 1, PIPE_TEST_DYNAMIC = 2, PIPE_OP_DYNAMIC = 4, PIPE_TEST_ON = 8 };
+enum { PIPE_VALID = 1, PIPE_TEST_DYNAMIC = 2, PIPE_OP_DYNAMIC = 4, PIPE_TEST_ON = 8, PIPE_DEPTH_STATE = 16 };
 
 static uintptr_t depth_state(struct device *dev, VkCommandBuffer cmd)
 {
@@ -488,6 +488,15 @@ void depth_state_forget(struct device *dev, VkCommandBuffer cmd)
 
 void depth_pipeline_record(struct device *dev, VkPipeline pipeline, const VkGraphicsPipelineCreateInfo *info)
 {
+    /* A pipeline library, or an executable linked from libraries, takes its depth state from the libraries. Leave it
+     * unrecorded: the layer then neither tracks nor sets anything for it, as for a pipeline it never saw. */
+    if (info->flags & VK_PIPELINE_CREATE_LIBRARY_BIT_KHR)
+        return;
+    for (const VkBaseInStructure *link = info->pNext; link; link = link->pNext) {
+        if (link->sType == VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR &&
+            ((const VkPipelineLibraryCreateInfoKHR *)link)->libraryCount)
+            return;
+    }
     uintptr_t flags = PIPE_VALID;
     for (uint32_t i = 0; info->pDynamicState && i < info->pDynamicState->dynamicStateCount; i++) {
         VkDynamicState state = info->pDynamicState->pDynamicStates[i];
@@ -496,8 +505,12 @@ void depth_pipeline_record(struct device *dev, VkPipeline pipeline, const VkGrap
         else if (state == VK_DYNAMIC_STATE_DEPTH_COMPARE_OP)
             flags |= PIPE_OP_DYNAMIC;
     }
-    if (info->pDepthStencilState && info->pDepthStencilState->depthTestEnable)
-        flags |= PIPE_TEST_ON;
+    /* Without depth/stencil state (rasterizer discard, no depth attachment) the pipeline specifies no static enable. */
+    if (info->pDepthStencilState) {
+        flags |= PIPE_DEPTH_STATE;
+        if (info->pDepthStencilState->depthTestEnable)
+            flags |= PIPE_TEST_ON;
+    }
     pthread_mutex_lock(&dev->lock);
     map_put(&dev->depth_pipelines, (uint64_t)(uintptr_t)pipeline, (void *)flags);
     pthread_mutex_unlock(&dev->lock);
@@ -525,9 +538,9 @@ VKAPI_ATTR void VKAPI_CALL CmdBindPipeline(VkCommandBuffer cmd, VkPipelineBindPo
     uintptr_t next = state & ~(uintptr_t)DEPTH_OP_DYNAMIC;
     if (flags & PIPE_OP_DYNAMIC)
         next |= DEPTH_OP_DYNAMIC;
-    if (flags && !(flags & PIPE_TEST_DYNAMIC)) {
+    if ((flags & PIPE_DEPTH_STATE) && !(flags & PIPE_TEST_DYNAMIC)) {
         next = (next & ~(uintptr_t)DEPTH_ON) | DEPTH_KNOWN | DEPTH_FROM_PIPELINE | ((flags & PIPE_TEST_ON) ? DEPTH_ON : 0);
-    } else if (flags && (next & DEPTH_FROM_PIPELINE)) {
+    } else if ((flags & PIPE_TEST_DYNAMIC) && (next & DEPTH_FROM_PIPELINE)) {
         /* A static enable made the dynamic value undefined until the application sets it again. */
         next &= ~(uintptr_t)(DEPTH_KNOWN | DEPTH_ON | DEPTH_FROM_PIPELINE);
     }
