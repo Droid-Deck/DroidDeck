@@ -3156,6 +3156,15 @@ class GameEnvironmentTest(unittest.TestCase):
         self.assertEqual(result["WINEDLLOVERRIDES"],
                          "steam_api64=n,b;lsteamclient=d;" + compact + ";foo=b")
 
+    def test_the_raw_candidate_is_skipped_when_it_contains_a_nul(self):
+        compact = ",".join("d%04d" % i for i in range(1022)) + '=n;bad="\0"'
+        config = {"version": 1, "shared": {"WINEDLLOVERRIDES": compact},
+                  "games": {"42": {"WINEDLLOVERRIDES": "foo=b"}}}
+        result = MODULE["apply_config"]({"WINEDLLOVERRIDES": "steam_api64=n,b;lsteamclient=d"},
+                                        config, "42")
+        self.assertNotIn("\0", result["WINEDLLOVERRIDES"])
+        self.assertEqual(len(result["WINEDLLOVERRIDES"]), 8181)
+
     def test_game_texture_filtering_overrides_default_without_leaking(self):
         default = "d3d9.samplerAnisotropy = 16"
         game = "d3d9.samplerAnisotropy = 4"

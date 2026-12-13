@@ -875,8 +875,8 @@ def merge_overrides(*values):
 
 
 def first_fitting(candidates):
-    """The first candidate that fits the value limit."""
-    return next((text for text in candidates if len(text) <= 8192), None)
+    """The first candidate that fits the value limit and holds no NUL, so it passed validation."""
+    return next((text for text in candidates if "\0" not in text and len(text) <= 8192), None)
 
 
 def engine_fixes(exe, args, app_id=""):
