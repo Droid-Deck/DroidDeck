@@ -405,23 +405,30 @@ object PowerManager {
     }
 
     private fun recover(context: Context) {
-        val stale = PowerSnapshot.decode(PowerStore.snapshot(context)) ?: return
+        if (PowerStore.snapshot(context) == null) return
         val w = PowerWriters.pick(context)
         val hw = HardwareProbe.read(if (w != null) PrivilegedSysFs(w) else RealSysFs)
         if (w == null || !hw.supported) {
             Log.w(TAG, "state left over from an earlier session; kept until it can be restored")
             return
         }
+        recover(context, w, hw)
+    }
+
+    /** Restores a snapshot an earlier restore left behind. True when nothing is left over. */
+    private fun recover(context: Context, w: PowerWriter, hw: Hardware): Boolean {
+        val stale = PowerSnapshot.decode(PowerStore.snapshot(context)) ?: return true
         var ok = w.run(PowerScripts.restore(hw, stale).joinToString("\n")) && restored(w, hw, stale, limits = true)
         stale.performanceMode?.let { ok = PowerDevice.set(w, it) && ok }
         stale.fan?.let { ok = PowerFan.restore(w, it) && ok }
         if (!ok) {
             Log.w(TAG, "could not restore all the state left over from an earlier session; trying again next time")
-            return
+            return false
         }
         w.exec("rm -f $WATCH_MARKER $WATCH_FILE $WATCH_LOOP")
         PowerStore.setSnapshot(context, null)
         Log.w(TAG, "restored state left over from an earlier session")
+        return true
     }
 
     /** Any display that is on counts, so a game shown on an external display is not put to sleep with the phone. */
@@ -808,7 +815,13 @@ object PowerManager {
             if (touchedFan) before.fan?.let { ok = PowerFan.restore(w, it) && ok }
             // A restore that did not fully run keeps the watchdog and the snapshot, so a later start tries again.
             if (ok) w.exec("rm -f $WATCH_MARKER $WATCH_FILE $WATCH_LOOP")
-        } else if (before != null) ok = false
+        } else if (before != null) {
+            ok = false
+        } else if (hw != null && hw.supported && w != null && PowerStore.snapshot(context) != null) {
+            // An earlier restore that did not finish kept its snapshot; nothing is held in memory any more, so try that
+            // one again instead of clearing it (Resume, Back to stock and the session's end all come through here).
+            ok = recover(context, w, hw)
+        }
         val wasActive = before != null
         ownershipLost = false
         sleepApplied = false
