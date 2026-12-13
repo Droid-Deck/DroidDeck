@@ -3132,6 +3132,21 @@ class GameEnvironmentTest(unittest.TestCase):
         self.assertEqual(result["WINEDLLOVERRIDES"],
                          "steam_api64=n,b;lsteamclient=d;" + compact + ";d3dgear64=d;foo=b")
 
+    def test_the_inherited_merge_keeps_a_game_value_that_alone_fits(self):
+        own = ",".join("g%04d" % i for i in range(1365)) + "=n"
+        config = {"version": 1, "shared": {"WINEDLLOVERRIDES": "foo=n"},
+                  "games": {"42": {"WINEDLLOVERRIDES": own}}}
+        result = MODULE["apply_config"]({"WINEDLLOVERRIDES": "steam_api64=n,b;lsteamclient=d"},
+                                        config, "42", {"WINEDLLOVERRIDES": "d3dgear64=d"})
+        self.assertEqual(len(own), 8191)
+        self.assertEqual(result["WINEDLLOVERRIDES"], own)
+        small = {"version": 1, "shared": {"WINEDLLOVERRIDES": "foo=n"},
+                 "games": {"42": {"WINEDLLOVERRIDES": "foo=b"}}}
+        result = MODULE["apply_config"]({"WINEDLLOVERRIDES": "steam_api64=n,b;lsteamclient=d"},
+                                        small, "42", {"WINEDLLOVERRIDES": "d3dgear64=d"})
+        self.assertEqual(result["WINEDLLOVERRIDES"],
+                         "steam_api64=n,b;lsteamclient=d;foo=b;d3dgear64=d")
+
     def test_game_texture_filtering_overrides_default_without_leaking(self):
         default = "d3d9.samplerAnisotropy = 16"
         game = "d3d9.samplerAnisotropy = 4"

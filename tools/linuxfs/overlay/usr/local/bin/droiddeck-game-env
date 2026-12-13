@@ -874,6 +874,11 @@ def merge_overrides(*values):
     return ";".join([name + "=" + mode for name, mode in modes.items()] + kept)
 
 
+def first_fitting(candidates):
+    """The first candidate that fits the value limit."""
+    return next((text for text in candidates if len(text) <= 8192), None)
+
+
 def engine_fixes(exe, args, app_id=""):
     game = Game(exe, args, app_id)
     env, extra, notes = {}, [], []
@@ -1147,29 +1152,25 @@ def apply_config(env, config, app_id, fixes=None):
     stored, own = entries.get("WINEDLLOVERRIDES"), game.get("WINEDLLOVERRIDES")
     game_merged = False
     if isinstance(stored, str) and isinstance(own, str) and stored and own:
-        merged = merge_overrides(stored, own)
-        if len(merged) <= 8192:
-            game = dict(game, WINEDLLOVERRIDES=merged)
-            game_merged = True
-        elif len(stored + ";" + own) <= 8192:
-            game = dict(game, WINEDLLOVERRIDES=stored + ";" + own)
-            game_merged = True
-        elif compact is not None and len(compact + ";" + own) <= 8192:
-            game = dict(game, WINEDLLOVERRIDES=compact + ";" + own)
-            game_merged = True
-        elif fixed is not None and len(fixed + ";" + own) <= 8192:
+        candidates = [merge_overrides(stored, own), stored + ";" + own]
+        if compact is not None:
+            candidates.append(compact + ";" + own)
+        if fixed is not None:
             # No shared combination fits; drop the shared layer but keep the automatic fix.
-            game = dict(game, WINEDLLOVERRIDES=fixed + ";" + own)
-            game_merged = True
-        else:
+            candidates.append(fixed + ";" + own)
+        combined = first_fitting(candidates)
+        if combined is None:
             print("droiddeck-game-env: game WINEDLLOVERRIDES too long to combine; using both as stored", file=sys.stderr)
+        else:
+            game = dict(game, WINEDLLOVERRIDES=combined)
+            game_merged = True
     fix_path = (fixes or {}).get("WINEPATH")
     if fix_path and isinstance(game.get("WINEPATH"), str):
-        own = game["WINEPATH"]
-        combined = merge_winepath(own, fix_path) if own else fix_path
+        game_path = game["WINEPATH"]
+        combined = merge_winepath(game_path, fix_path) if game_path else fix_path
         if len(combined) > 8192:
             print("droiddeck-game-env: game WINEPATH too long to add DroidDeck's paths; using the game value only", file=sys.stderr)
-            combined = own
+            combined = game_path
         game = dict(game, WINEPATH=combined)
     entries.update(game)
     for name, value in entries.items():
@@ -1182,18 +1183,17 @@ def apply_config(env, config, app_id, fixes=None):
             # into them so each DLL keeps one entry and the stored setting has the last word. An
             # empty stored value keeps none of them.
             if name == "WINEDLLOVERRIDES" and value and result.get(name):
-                merged = merge_overrides(result[name], value)
-                if len(merged) <= 8192:
-                    value = merged
-                elif len(result[name] + ";" + value) <= 8192:
-                    value = result[name] + ";" + value
-                elif compact is not None:
-                    # The normalised form cannot be combined; keep the inherited settings with the
-                    # compact one instead of dropping them. Carry the game override the earlier
-                    # merge accepted, so no layer that already fit is lost here.
-                    fallback = compact + ";" + own if game_merged else compact
-                    if len(result[name] + ";" + fallback) <= 8192:
-                        value = result[name] + ";" + fallback
+                inherited = result[name]
+                candidates = [merge_overrides(inherited, value), inherited + ";" + value]
+                if compact is not None and (game_merged or not own):
+                    # A candidate that would drop an explicit game value is not offered.
+                    candidates.append(inherited + ";" + compact + (";" + own if game_merged else ""))
+                candidates.append(value)
+                combined = first_fitting(candidates)
+                if combined is None:
+                    print("droiddeck-game-env: game WINEDLLOVERRIDES too long to combine; using both as stored", file=sys.stderr)
+                else:
+                    value = combined
             result[name] = value
         else:
             raise ValueError("invalid environment value")
