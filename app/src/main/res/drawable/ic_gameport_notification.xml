@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The GamePort logo (the G ring with a play triangle of the launcher icon, branding/icon.svg), white on nothing, cropped to the glyph with its stroke (the ring is 124 around the centre plus half its 48 stroke, so 148 on each side): the small icon of GamePort's own notifications (the memory
+     that was freed, a game being installed). It is GamePort's own drawable: an icon taken from Android (android.R.drawable) is stored with the app's package and cannot be found by the process of
+     a headset's notification centre, which then draws a question mark. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="320"
+    android:viewportHeight="320">
+    <group android:translateX="-96" android:translateY="-96">
+        <path
+            android:pathData="M348.2,173 A124,124 0 1 0 380,256 L272,256"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="48"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <group android:translateX="-12">
+            <path
+                android:pathData="M206,214 L206,298 Q206,312 218,305 L284,263 Q294,256 284,249 L218,207 Q206,200 206,214 Z"
+                android:fillColor="#FFFFFFFF"
+                android:strokeColor="#FFFFFFFF"
+                android:strokeWidth="8"
+                android:strokeLineJoin="round" />
+        </group>
+    </group>
+</vector>

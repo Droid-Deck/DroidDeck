@@ -63,6 +63,7 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
@@ -593,5 +594,22 @@
         <service android:name=".runtime.GuestWorker125" android:exported="false" android:process=":g125" />
         <service android:name=".runtime.GuestWorker126" android:exported="false" android:process=":g126" />
         <service android:name=".runtime.GuestWorker127" android:exported="false" android:process=":g127" />
+
+        <!-- What patched GamePort games call at launch and while playing; each call is checked against the package Android reports for the caller. -->
+        <provider
+            android:name=".gameport.core.sync.CloudProvider"
+            android:authorities="${applicationId}.cloud"
+            android:exported="true" />
+        <receiver
+            android:name=".gameport.core.sync.AchievementDismissReceiver"
+            android:exported="false" />
+        <service
+            android:name=".gameport.core.install.InstallForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <service
+            android:name=".gameport.core.install.GameRunForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
     </application>
 </manifest>

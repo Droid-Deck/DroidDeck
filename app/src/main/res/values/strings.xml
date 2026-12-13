@@ -5153,4 +5153,37 @@
     <string name="comp_games_none">No game has its own settings yet.</string>
     <string name="comp_games_add">Add a game</string>
     <string name="comp_auto_other_protons">Auto has builds for %1$s</string>
+
+    <!-- Ported from GamePort core/install and core/sync -->
+    <string name="install_channel_name">Game installs</string>
+    <string name="memory_channel_name">Memory freed</string>
+    <string name="memory_freed">Memory freed: %1$s</string>
+    <string name="memory_nothing_to_free">Nothing to free: no app was left running in the background.</string>
+    <string name="install_notification_title">GamePort</string>
+    <string name="install_notification_text">Installing a game…</string>
+    <string name="game_run_channel_name">Game running</string>
+    <string name="game_run_notification_text">A game is running: GamePort stays awake for its Steam connection.</string>
+    <string name="achievement_channel">Achievements</string>
+    <string name="achievement_channel_description">Announces the achievements unlocked while playing a game.</string>
+    <string name="gameport_achievement_unlocked">Achievement unlocked</string>
+    <string name="achievement_channel_quiet">Achievements, silent</string>
+    <string name="achievement_channel_quiet_description">The same announcement shown again, without sound, so that it stays in view longer.</string>
+    <string name="achievement_channel_list">Achievements, kept</string>
+    <string name="achievement_channel_list_description">Brings back the achievements announced and not yet removed, with no pop-up, when GamePort starts again.</string>
+    <plurals name="achievement_group_count">
+        <item quantity="one">%d achievement unlocked</item>
+        <item quantity="other">%d achievements unlocked</item>
+    </plurals>
+    <string name="alert_channel">New Android games</string>
+    <string name="alert_channel_description">Tells when a game of the library or of the wishlist gets an Android version.</string>
+    <string name="alert_title">New Android game</string>
+    <string name="alert_text_one">%1$s now has an Android version.</string>
+    <string name="alert_text_many">%1$d games now have an Android version.</string>
+    <string name="sharpening_channel">Sharpening</string>
+    <string name="sharpening_stopped_title">Sharpening turned off</string>
+    <string name="sharpening_stopped_text">%1$s: it cost too many FPS.</string>
+    <string name="steadier_channel">Steadier image</string>
+    <string name="steadier_title">Uneven image</string>
+    <string name="steadier_text_rate">%1$d fps out of %2$d. %3$d Hz or a lower resolution would help.</string>
+    <string name="steadier_text_resolution">%1$d fps out of %2$d. A lower resolution would help.</string>
 </resources>
