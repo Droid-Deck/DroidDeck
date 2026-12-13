@@ -141,6 +141,21 @@ class WinCompSourcesTest {
               |</InstallActionList></CustomInstallActions>""".trimMargin()))
     }
 
+    @Test fun xboxInstallActionsIgnoreAttributeNamesInsideOtherValues() {
+        assertEquals(listOf("InstallGameInput" to "GameInputRedist.msi", "VC2010" to "vcredist_2010_x86.exe"),
+            WinCompSources.xboxInstallActions("""<CustomInstallActions><InstallActionList>
+              |<InstallAction Arguments="/quiet File='DXSETUP.exe'" File="GameInputRedist.msi" Name="InstallGameInput"/>
+              |<InstallAction Arguments='/q Name="DX9Install"' File="vcredist_2010_x86.exe" Name="VC2010"/>
+              |<InstallAction Arguments="/q File='DXSETUP.exe'" Name="NoFile"/>
+              |</InstallActionList></CustomInstallActions>""".trimMargin()))
+        val folder = tmp.newFolder("xbox-nested")
+        File(folder, "MicrosoftGame.config").writeText(
+            """<Game><CustomInstallActions><InstallActionList>
+              |<InstallAction Arguments="/quiet File='DXSETUP.exe'" File="GameInputRedist.msi" Name="InstallGameInput"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        assertEquals(listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14"), WinCompSources.xbox(folder))
+    }
+
     @Test fun findingsCachedByTheEarlierDetectorsAreRecomputed() {
         val folder = tmp.newFolder("xbox-cached")
         File(folder, "MicrosoftGame.config").writeText(

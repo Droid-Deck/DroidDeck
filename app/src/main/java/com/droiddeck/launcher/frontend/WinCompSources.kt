@@ -56,9 +56,11 @@ object WinCompSources {
     private val XBOX_FOLDER = Regex("""<Folder>\s*([^<]{1,260}?)\s*</Folder>""")
     private val XBOX_ACTION = Regex("""<InstallAction\b((?:[^>"']++|"[^"]*+"|'[^']*+')*+)>""")
     private val XML_COMMENT = Regex("""(?s)<!--.*?-->""")
+    private val XML_ATTRIBUTE = Regex("""([A-Za-z_][\w.:-]*)\s*=\s*(?:"([^"]*+)"|'([^']*+)')""")
 
     private fun xmlAttribute(tag: String, name: String): String =
-        Regex("""(?:^|\s)$name\s*=\s*(?:"([^"]{0,260})"|'([^']{0,260})')""").find(tag)?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() }?.trim().orEmpty()
+        XML_ATTRIBUTE.findAll(tag).firstOrNull { it.groupValues[1] == name }?.let { it.groupValues[2].ifEmpty { it.groupValues[3] } }
+            ?.trim()?.takeIf { it.length <= 260 }.orEmpty()
 
     internal fun xboxInstallActions(config: String): List<Pair<String, String>> = XBOX_ACTIONS.findAll(config.replace(XML_COMMENT, "")).flatMap { block ->
         val body = block.groupValues[1]
