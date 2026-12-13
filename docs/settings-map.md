@@ -19,8 +19,10 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Skip GL error checks | Settings › Performance (`droiddeck://settings/performance`) |  |
 | gamescope: realtime GPU queue | Settings › Performance (`droiddeck://settings/performance`) | gamescope |
 | Hold the GPU at its top clock | Settings › Performance (`droiddeck://settings/performance`) | gpu, clock, max |
+| Fan off on DroidDeck's menus | Settings › Performance (`droiddeck://settings/performance`) | fan, noise, redmagic, game space, cooling |
 | Lighter Steam interface | Settings › Performance (`droiddeck://settings/performance`) | blur, animations, big picture, slow, mali |
 | Pause downloads while you use the controls | Settings › Performance (`droiddeck://settings/performance`) | downloads, big picture, slow, lag |
+| Prepare shaders | Settings › Performance (`droiddeck://settings/performance`) | shader, precompile, pre-compile, fossilize, cache, stutter |
 | Clear cached apps before a session | Settings › Performance (`droiddeck://settings/performance`) | memory, ram, crash, sleep, killed |
 | Background apps during a session | Settings › Performance (`droiddeck://settings/performance`) | memory, ram, background apps |
 | Memory readout | Settings › Performance (`droiddeck://settings/performance`) | memory, ram, overlay |
@@ -51,6 +53,7 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Controller haptics | Settings › Launcher (`droiddeck://settings/launcher`) | vibration, rumble |
 | Dual screen launcher | Settings › Launcher (`droiddeck://settings/launcher`) | thor, second screen, bottom screen |
 | Warn when storage is low | Settings › Launcher (`droiddeck://settings/launcher`) |  |
+| Show my game on Discord | Settings › Launcher (`droiddeck://settings/launcher`) | discord, rich presence, status, activity |
 | SteamGridDB API key | Settings › Launcher (`droiddeck://settings/launcher`) | artwork, steamgriddb |
 | Source | Settings › Launcher (`droiddeck://settings/launcher`) | mirror, china |
 | HTTP proxy | Settings › Launcher (`droiddeck://settings/launcher`) |  |
@@ -85,9 +88,21 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Scaling filter | In-game menu › Display | upscale, fsr, sharpness |
 | Performance HUD | In-game menu › Performance HUD | fps, counter, overlay, performance |
 | Hold the GPU at its top clock | In-game menu › Performance HUD | gpu, clock, max |
+| Manage power for games | In-game menu › Power | tdp, power, clocks, fan, cooler, heat, battery |
+| Apply to | In-game menu › Power | per game, all games, power |
+| Lower clocks on the Steam menus | In-game menu › Power | steam menus, underclock, power |
+| Save power while the screen is off | In-game menu › Power | screen off, sleep, power |
+| Mode | In-game menu › Power | auto, cool, even, power, bias |
+| Frame target | In-game menu › Power | fps, frame target, power |
+| Keep the battery under | In-game menu › Power | battery temperature, power |
+| Power budget | In-game menu › Power | tdp, clock limits, power |
+| CPU governor | In-game menu › Power | cpu, governor, power |
+| Fan mode | In-game menu › Power | fan, quiet, smart, sport, power |
+| Back to stock | In-game menu › Power | reset, restore, power |
 | Touchscreen | In-game menu › Controller | touch, mouse, direct, touchpad, click |
-| On-screen controls | In-game menu › Controller | on-screen, controls, touch controls, buttons |
-| Steam touch layout | In-game menu › Controller | touch layout, edit layout, on-screen |
+| Touch controls | In-game menu › Controller | on-screen, controls, steam touch, visibility, opacity, size |
+| On-screen layout | In-game menu › Controller | touch layout, edit layout, on-screen, osc |
+| Controller mappings | In-game menu › Controller | remap, mapping, bindings, buttons, per game, profile |
 | PC keyboard | In-game menu › Controller | keyboard, typing |
 | Report a problem | In-game menu › Session | logs, log, bug, crash, share, zip |
 | Background behavior | In-game menu › Session | sleep, background, native, resume |
