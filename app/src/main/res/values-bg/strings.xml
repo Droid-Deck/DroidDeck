@@ -4986,4 +4986,17 @@
     <string name="power_sleep">Пестене на енергия при изключен екран</string>
     <string name="power_sleep_hint">При изключен екран по време на сесия честотите падат до най-ниските, а вентилаторът замлъква. Всичко се връща, когато събудите устройството.</string>
     <string name="power_sleep_active">Изключен екран</string>
+    <string name="comp_overview_drivers">Графични драйвери</string>
+    <string name="comp_overview_drivers_hint">Всички игри, Steam и работният плот</string>
+    <string name="comp_overview_windows">Игри за Windows</string>
+    <string name="comp_overview_installed">%1$d инсталирани</string>
+    <string name="comp_default_pill">По подразбиране</string>
+    <string name="comp_make_default">Задай по подразбиране</string>
+    <string name="comp_default_hint">Използва се от всяка игра, освен ако няма собствен</string>
+    <string name="comp_not_default_hint">Игрите използват %1$s, освен ако нямат собствен</string>
+    <string name="comp_games_heading">Игри със собствени настройки</string>
+    <string name="comp_games_hint">Всичко, което не е зададено тук, следва настройките по подразбиране.</string>
+    <string name="comp_games_none">Още няма игра със собствени настройки.</string>
+    <string name="comp_games_add">Добави игра</string>
+    <string name="comp_auto_other_protons">Авто има версии за %1$s</string>
 </resources>
