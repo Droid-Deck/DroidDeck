@@ -340,6 +340,8 @@
     <string name="frozen_empty">Nog geen opgeslagen statussen. Sla de status op via het menu van een sessie en hij wacht hier tot je hem laadt of weggooit. Een app-update gooit opgeslagen statussen weg.</string>
     <string name="frozen_busy">Stop de actieve sessie om deze status te laden.</string>
     <string name="snapshot_save_failed">De sessie kon niet worden opgeslagen: %1$s</string>
+    <string name="mode_disk_spill">Slaapstand naar opslag</string>
+    <string name="mode_disk_spill_hint">Terwijl een sessie slaapt, wordt het geheugen naar opslag geschreven in plaats van in het RAM te blijven, zodat Android de sessie minder snel beëindigt. Wakker worden duurt iets langer.</string>
     <string name="mode_suspend_note">Automatisch pauzeert op de achtergrond en hervat zodra de app weer zichtbaar is. Handmatig wacht op Hervatten. Nooit laat alles doorlopen.</string>
     <string name="mode_startup">Opstarten</string>
     <string name="mode_startup_session">Openen bij start</string>

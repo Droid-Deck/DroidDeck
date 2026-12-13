@@ -340,6 +340,8 @@
     <string name="frozen_empty">ยังไม่มีเซฟสเตท เซฟสเตทจากเมนูของเซสชัน แล้วสเตทจะรออยู่ที่นี่จนกว่าคุณจะโหลดหรือทิ้ง การอัปเดตแอปจะลบเซฟสเตท</string>
     <string name="frozen_busy">หยุดเซสชันที่กำลังทำงานอยู่เพื่อโหลดสเตทนี้</string>
     <string name="snapshot_save_failed">บันทึกเซสชันไม่ได้: %1$s</string>
+    <string name="mode_disk_spill">สลีปไปยังที่เก็บข้อมูล</string>
+    <string name="mode_disk_spill_hint">ขณะเซสชันสลีป หน่วยความจำจะถูกเขียนลงที่เก็บข้อมูลแทนการอยู่ใน RAM ทำให้ Android ปิดเซสชันได้ยากขึ้น การปลุกใช้เวลานานขึ้นเล็กน้อย</string>
     <string name="mode_suspend_note">อัตโนมัติจะหยุดชั่วคราวเมื่ออยู่ในพื้นหลังและดำเนินการต่อเมื่อแสดงผล กำหนดเองรอการกดดำเนินการต่อ ไม่มีวันทำงานต่อเนื่องตลอด</string>
     <string name="mode_startup">การเริ่มทำงาน</string>
     <string name="mode_startup_session">เปิดเมื่อเริ่มต้น</string>

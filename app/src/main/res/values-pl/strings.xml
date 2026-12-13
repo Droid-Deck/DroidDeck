@@ -340,6 +340,8 @@
     <string name="frozen_empty">Brak zapisanych stanów. Zapisz stan z menu sesji, a będzie tu czekać, aż go wczytasz lub odrzucisz. Aktualizacja aplikacji odrzuca zapisane stany.</string>
     <string name="frozen_busy">Zatrzymaj uruchomioną sesję, aby wczytać ten stan.</string>
     <string name="snapshot_save_failed">Nie udało się zapisać sesji: %1$s</string>
+    <string name="mode_disk_spill">Uśpienie w pamięci masowej</string>
+    <string name="mode_disk_spill_hint">Gdy sesja śpi, jej pamięć jest zapisywana w pamięci masowej zamiast pozostawać w RAM, więc Android rzadziej ją kończy. Wybudzenie trwa trochę dłużej.</string>
     <string name="mode_suspend_note">„Auto” wstrzymuje w tle i wznawia po powrocie. „Ręcznie” czeka na „Wznów”. „Nigdy” nie przerywa działania.</string>
     <string name="mode_startup">Uruchamianie</string>
     <string name="mode_startup_session">Otwórz przy uruchomieniu</string>
