@@ -1125,16 +1125,16 @@ def apply_config(env, config, app_id, fixes=None):
     # must act on the inherited value before fixes and the game's own value are merged into it.
     if "WINEDLLOVERRIDES" in entries and entries["WINEDLLOVERRIDES"] in (None, ""):
         result.pop("WINEDLLOVERRIDES", None)
-    compact = fixed = None
+    shared_raw = entries.get("WINEDLLOVERRIDES")
+    fixed = None
     for name, value in (fixes or {}).items():
-        if name == "WINEDLLOVERRIDES" and entries.get(name) and isinstance(value, str):
-            merged = merge_overrides(entries[name], value)
-            # Splitting a compact comma list expands it; past the value limit the merge would abort
-            # the launch, so that case keeps the plain concatenation it always had. Keep the
-            # pieces too: normalising can fit here and then fail the game merge below.
+        if name == "WINEDLLOVERRIDES" and isinstance(value, str):
             fixed = value
-            compact = entries[name] + ";" + value
-            value = merged if len(merged) <= 8192 else compact
+            if entries.get(name):
+                merged = merge_overrides(entries[name], value)
+                # Splitting a compact comma list expands it; past the value limit the merge would
+                # abort the launch, so that case keeps the plain concatenation it always had.
+                value = merged if len(merged) <= 8192 else entries[name] + ";" + value
         elif name == "WINEPATH":
             if name in entries and not isinstance(entries[name], str):
                 continue
@@ -1150,11 +1150,12 @@ def apply_config(env, config, app_id, fixes=None):
         entries[name] = value
     game = split_game_gpu(config.get("games", {}).get(app_id, {}))
     stored, own = entries.get("WINEDLLOVERRIDES"), game.get("WINEDLLOVERRIDES")
-    game_merged = False
+    # The layers as written, so a candidate can keep every one without normalising the list.
+    raw = ";".join(layer for layer in (shared_raw, fixed, own) if isinstance(layer, str) and layer)
     if isinstance(stored, str) and isinstance(own, str) and stored and own:
         candidates = [merge_overrides(stored, own), stored + ";" + own]
-        if compact is not None:
-            candidates.append(compact + ";" + own)
+        if raw:
+            candidates.append(raw)
         if fixed is not None:
             # No shared combination fits; drop the shared layer but keep the automatic fix.
             candidates.append(fixed + ";" + own)
@@ -1163,7 +1164,6 @@ def apply_config(env, config, app_id, fixes=None):
             print("droiddeck-game-env: game WINEDLLOVERRIDES too long to combine; using both as stored", file=sys.stderr)
         else:
             game = dict(game, WINEDLLOVERRIDES=combined)
-            game_merged = True
     fix_path = (fixes or {}).get("WINEPATH")
     if fix_path and isinstance(game.get("WINEPATH"), str):
         game_path = game["WINEPATH"]
@@ -1185,9 +1185,8 @@ def apply_config(env, config, app_id, fixes=None):
             if name == "WINEDLLOVERRIDES" and value and result.get(name):
                 inherited = result[name]
                 candidates = [merge_overrides(inherited, value), inherited + ";" + value]
-                if compact is not None and (game_merged or not own):
-                    # A candidate that would drop an explicit game value is not offered.
-                    candidates.append(inherited + ";" + compact + (";" + own if game_merged else ""))
+                if raw:
+                    candidates.append(inherited + ";" + raw)
                 candidates.append(value)
                 combined = first_fitting(candidates)
                 if combined is None:

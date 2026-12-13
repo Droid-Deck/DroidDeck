@@ -3147,6 +3147,15 @@ class GameEnvironmentTest(unittest.TestCase):
         self.assertEqual(result["WINEDLLOVERRIDES"],
                          "steam_api64=n,b;lsteamclient=d;foo=b;d3dgear64=d")
 
+    def test_the_inherited_merge_keeps_its_entries_without_a_fix(self):
+        compact = ",".join("d%04d" % i for i in range(1022)) + "=n"
+        config = {"version": 1, "shared": {"WINEDLLOVERRIDES": compact},
+                  "games": {"42": {"WINEDLLOVERRIDES": "foo=b"}}}
+        result = MODULE["apply_config"]({"WINEDLLOVERRIDES": "steam_api64=n,b;lsteamclient=d"},
+                                        config, "42")
+        self.assertEqual(result["WINEDLLOVERRIDES"],
+                         "steam_api64=n,b;lsteamclient=d;" + compact + ";foo=b")
+
     def test_game_texture_filtering_overrides_default_without_leaking(self):
         default = "d3d9.samplerAnisotropy = 16"
         game = "d3d9.samplerAnisotropy = 4"
