@@ -54,6 +54,43 @@ internal object PowerScripts {
         return lines
     }
 
+    /**
+     * What a finished restore leaves behind: each saved ceiling and governor value, and the saved mode of every node the
+     * restore writes. Floors are left out of the values because the vendor moves them every second or two. Without
+     * [limits], only governors. A snapshot whose limits were given up to another tool has no limits, so their nodes'
+     * modes are not checked either: nothing writes them back.
+     */
+    fun expected(hw: Hardware, saved: Saved, limits: Boolean = true): Pair<Map<String, String>, Map<String, String>> {
+        val values = LinkedHashMap<String, String>()
+        val written = HashSet<String>()
+        if (limits) {
+            for (c in hw.clusters) saved.limits.cpu[c.policy]?.let {
+                values[PowerNodes.scalingMax(c.policy)] = it.maxKhz.toString()
+                written += PowerNodes.scalingMax(c.policy)
+                written += PowerNodes.scalingMin(c.policy)
+            }
+            if (hw.gpu != null) saved.limits.gpu?.let {
+                values[PowerNodes.GPU_MAX_LEVEL] = it.maxLevel.toString()
+                written += PowerNodes.GPU_MAX_LEVEL
+                written += PowerNodes.GPU_MIN_LEVEL
+            }
+        }
+        for (c in hw.clusters) saved.governors[c.policy]?.let {
+            values[PowerNodes.governor(c.policy)] = it
+            written += PowerNodes.governor(c.policy)
+        }
+        return values to saved.modes.filterKeys { it in written }
+    }
+
+    /** Nodes whose value or mode is not what [expected] wants; reading nothing back counts as a mismatch. */
+    fun mismatches(
+        expected: Pair<Map<String, String>, Map<String, String>>,
+        values: Map<String, String?>,
+        modes: Map<String, String?>,
+    ): List<String> =
+        expected.first.filter { (path, want) -> values[path]?.trim() != want }.keys.toList() +
+            expected.second.filter { (path, want) -> modes[path]?.trim() != want }.keys.map { "$it (mode)" }
+
     /** Every node a session may touch, for reading their modes before the first write. */
     fun nodes(hw: Hardware): List<String> =
         hw.clusters.flatMap { listOf(PowerNodes.scalingMax(it.policy), PowerNodes.scalingMin(it.policy), PowerNodes.governor(it.policy)) } +

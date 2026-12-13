@@ -137,6 +137,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var percent by mutableIntStateOf(-1)
     private var failed by mutableStateOf(false)
     private var frameGenLabel by mutableStateOf("")
+    private var frameGenMode by mutableStateOf(FrameGen.Mode.OFF)
     private var lossless by mutableStateOf(Lossless.State.NONE)
     private var showRemove by mutableStateOf(false)
     private var showRuntimeActions by mutableStateOf<LinuxRuntimeInstaller.Release?>(null)
@@ -623,6 +624,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var producerAcquireFences by mutableStateOf(false)
     private var upscaler by mutableStateOf(0)
     private var upscaleSharpness by mutableStateOf(75)
+    private var upscaleFrameGenOrder by mutableStateOf(SessionPrefs.UPSCALE_ORDER_AUTO)
     private var hdrReason by mutableStateOf<String?>(null)
     private var hdrDisplay by mutableStateOf(true)
     private var touchMode by mutableStateOf(SessionPrefs.TOUCH_AUTO)
@@ -1347,6 +1349,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        setTheme(R.style.AppTheme)
         super.onCreate(savedInstanceState)
         drivers.restartBlocked = ::runtimeChangesBlocked
         drivers.loadTpUbwcMode()
@@ -1377,6 +1380,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         if (!SessionState.running) com.droiddeck.launcher.core.BackgroundAppLimit.restoreAsync(this)
         theme = SessionPrefs.theme(this)
         frameGenLabel = getString(R.string.frame_gen_off)
+        frameGenMode = FrameGen.Mode.OFF
         appScale = com.droiddeck.launcher.core.AppUiPrefs.scale(this)
         val (cached, cachedX64) = com.droiddeck.launcher.frontend.LibraryCache.snapshot(this)
         steamGames = if (shortcutPicker) emptyList() else cached
@@ -1681,6 +1685,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         },
                         onFrameGenPick = { mode ->
                             FrameGen.set(this, mode)
+                            frameGenMode = FrameGen.mode(this)
                             frameGenLabel = FrameGen.label(this)
                         },
                         onProtons = { openProtons() },
@@ -2808,12 +2813,19 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             compAutoHeld = components.compAutoHeld,
             compAutoChecking = components.compAutoChecking,
             onCompMode = { comp, mode -> components.chooseComponentMode(comp, mode) },
+            fex = components.fexBuilds.copy(checking = components.fexChecking || components.compAutoChecking),
+            fexActions = com.droiddeck.launcher.ui.FexBuildsActions(
+                onMode = { m -> components.chooseFexMode(m) },
+                onPair = { tag -> components.chooseFexPair(tag) },
+                onLinux = { tag -> components.chooseFexLinux(tag) },
+                onWindows = { file -> components.chooseFexWindows(file) },
+                onRefresh = { components.refreshFexBuilds() },
+            ),
             onImport = { pickComponent.launch(InAppFilePicker.buildIntent(this, WCP_EXT, getString(R.string.comp_pick_wcp))) },
             onBack = { if (!com.droiddeck.launcher.ui.Hops.back { showComponents = false }) showComponents = false },
             games = steamGames,
             initialGameKey = componentsGameKey,
             generalFexPreset = fexPreset,
-            onGeneralFexPreset = { id -> SessionPrefs.setFexPreset(this, id); fexPreset = id },
             gpu = drivers.state(),
             gpuActions = com.droiddeck.launcher.ui.GpuDriversActions(
                 onAuto = { on -> drivers.setMode(on) },
@@ -2991,6 +3003,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         com.droiddeck.launcher.runtime.FrameAcquireWorkerProbe.available(this)
                 },
                 upscaler = upscaler, upscaleSharpness = upscaleSharpness,
+                upscaleFrameGenOrder = upscaleFrameGenOrder, frameGen = frameGenMode,
                 gpuDrivers = drivers.summary(),
                 touchMode = touchMode,
                 pen = pen,
@@ -3062,6 +3075,12 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 onGpuDrivers = { openComponents(focusContent = true, tab = com.droiddeck.launcher.ui.GPU_TAB) },
                 onUpscaler = { m -> SessionPrefs.setUpscaler(this, m); upscaler = m },
                 onUpscaleSharpness = { pct -> SessionPrefs.setUpscaleSharpness(this, pct); upscaleSharpness = pct },
+                onUpscaleFrameGenOrder = { order ->
+                    SessionPrefs.setUpscaleFrameGenOrder(this, order)
+                    upscaleFrameGenOrder = SessionPrefs.upscaleFrameGenOrder(this)
+                    if (com.droiddeck.launcher.wayland.CompositorHost.isStarted)
+                        com.droiddeck.launcher.wayland.WaylandCompositor.nativeSetUpscaleFrameGenOrder(upscaleFrameGenOrder)
+                },
                 onTouch = { t -> SessionPrefs.setTouchMode(this, t); touchMode = t },
                 onPen = { key, value -> SessionPrefs.setPenSetting(this, key, value); pen = SessionPrefs.pen(this) },
                 onSuspendPolicy = { policy -> SessionPrefs.setSuspendPolicy(this, mode, policy); suspendPolicy = policy },
@@ -3434,6 +3453,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         producerAcquireFences = SessionPrefs.producerAcquireFences(this)
         upscaler = SessionPrefs.upscaler(this)
         upscaleSharpness = SessionPrefs.upscaleSharpness(this)
+        upscaleFrameGenOrder = SessionPrefs.upscaleFrameGenOrder(this)
+        frameGenMode = FrameGen.mode(this)
         hdrReason = com.droiddeck.launcher.wayland.HdrSupport.blocked(this)
         hdrDisplay = com.droiddeck.launcher.wayland.HdrSupport.probe(this).reason == null
         touchMode = SessionPrefs.touchMode(this)
@@ -3589,6 +3610,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         removalPending = LinuxRuntimeInstaller.hasRemovalPending(this)
         ui.post { autoUpdateRuntime() }
         Thread({ com.droiddeck.launcher.session.Onboarding.recheck(this) }, "onboarding-recheck").start()
+        frameGenMode = FrameGen.mode(this)
         frameGenLabel = FrameGen.label(this)
         romsDir = SessionPrefs.romsDir(this).takeIf { it.isNotEmpty() }
         logsEnabled = SessionPrefs.logsEnabled(this)

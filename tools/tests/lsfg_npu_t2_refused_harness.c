@@ -75,6 +75,7 @@ uint32_t fge_pacer_plan(uint32_t m, int64_t p, int64_t v, int64_t i, uint32_t g,
     (void)m; (void)p; (void)v; (void)i; (void)g; (void)at; (void)ph; n.engine++; return 0;
 }
 void fge_pacer_completed(int64_t issue_ns, int64_t done_ns) { (void)issue_ns; (void)done_ns; n.engine++; }
+void fge_pacer_last(uint32_t *skipped, int *held) { *skipped = 0; *held = 0; }
 void fge_pacer_shown(int64_t planned_ns, int64_t shown_ns) { (void)planned_ns; (void)shown_ns; n.engine++; }
 void fge_pacer_reset(void) { n.engine++; }
 void fge_telemetry(float *a, float *s, float *t) { (void)a; (void)s; (void)t; n.engine++; }
@@ -174,6 +175,8 @@ int vkp_effects_upscaling(void) { return 1; }
 int vkp_effects_sharpening(void) { return 1; }
 int vkp_effects_postprocessing(void) { return 0; }
 int vkp_effects_light_upscaler(void) { return 0; }
+/* Upscale order Auto: the rule for LSFG on the NPU decides, as before the setting existed. */
+int vkp_effects_framegen_order(void) { return 0; }
 int vkp_effects_prepare_generated(int in_w, int in_h, int out_w, int out_h) {
     (void)in_w; (void)in_h; (void)out_w; (void)out_h; return 1;
 }
