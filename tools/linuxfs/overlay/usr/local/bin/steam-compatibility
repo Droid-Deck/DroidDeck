@@ -660,6 +660,53 @@ fi
 exec ${DD_TASKSET:-} /usr/local/bin/droiddeck-fex steam "$verb" "$@"
 """
 
+# Machlator runs a game's macOS arm64 build: "from_oslist" "macos" makes Steam install the title's macOS depot when the
+# tool is picked, and its macOS launch entry (the .app bundle) comes here. The runtime is staged from its add-on pack.
+MAC_TOOL = "machlator"
+MAC_LAUNCHER = "machlator-tool"
+MAC_FILES = ("toolmanifest.vdf", "compatibilitytool.vdf", MAC_LAUNCHER)
+MAC_RUNTIME = "/usr/local/lib/droiddeck-machlator/machlator"
+MAC_COMPAT_TOOL_VDF = """"compatibilitytools"
+{
+	"compat_tools"
+	{
+		"%s"
+		{
+			"install_path" "."
+			"display_name" "%s"
+			"from_oslist" "macos"
+			"to_oslist" "linux"
+		}
+	}
+}
+"""
+MAC_MANIFEST_VDF = """"manifest"
+{
+	"version" "2"
+	"commandline" "/%s %%verb%%"
+	"use_tool_subprocess_reaper" "1"
+}
+""" % MAC_LAUNCHER
+MAC_LAUNCHER_SH = """#!/bin/bash
+verb=$1; shift
+case $verb in
+  getcompatpath | getnativepath) printf '%s\\n' "$1"; exit 0 ;;
+  run | waitforexitandrun) ;;
+  *) exit 0 ;;
+esac
+""" + DD_GAME_CPUS_SETUP + """
+dd_game_cpus
+# Fossilize follows the runtime's pipeline creation into an invalid jump, and gamescope's WSI layer crashed Turnip under
+# the runtime's present thread; the runtime keeps its own pipeline cache and presents through Xwayland.
+export DISABLE_VK_LAYER_VALVE_steam_fossilize_1=1 ENABLE_GAMESCOPE_WSI=0
+data=${STEAM_COMPAT_DATA_PATH:-$HOME/.local/share/machlator/${SteamAppId:-0}}/machlator
+mkdir -p "$data/logs"
+if [ -z "${MACHLATOR_STEAM_LIBDIR:-}" ] && [ -f "${STEAM_COMPAT_CLIENT_INSTALL_PATH:-$HOME/.local/share/Steam}/linuxarm64/steamclient.so" ]; then
+  export MACHLATOR_STEAM_LIBDIR=${STEAM_COMPAT_CLIENT_INSTALL_PATH:-$HOME/.local/share/Steam}/linuxarm64
+fi
+exec ${DD_TASKSET:-} @RUNTIME@ --data "$data" "$@" > "$data/logs/last-run.txt" 2>&1
+""".replace("@RUNTIME@", MAC_RUNTIME)
+
 
 TOKEN = re.compile(r'\s*(?:"((?:[^"\\]|\\.)*)"|([{}])|//[^\n]*)')
 
@@ -794,7 +841,7 @@ def adopt_extras(tools):
     except OSError:
         return adopted
     for entry in entries:
-        if entry in dict(OWN_TOOLS) or entry == FEX_TOOL or entry.startswith("."):
+        if entry in dict(OWN_TOOLS) or entry in (FEX_TOOL, MAC_TOOL) or entry.startswith("."):
             continue
         tool_dir = os.path.join(tools, entry)
         manifest = os.path.join(tool_dir, "toolmanifest.vdf")
@@ -1952,6 +1999,23 @@ def build_fex_tool(tool_dir):
     write_changed(os.path.join(tool_dir, FEX_LAUNCHER), FEX_LAUNCHER_SH, 0o755)
 
 
+def build_mac_tool(tool_dir, runtime=MAC_RUNTIME):
+    """Registers Machlator while its runtime is staged, and takes the tool away once it is not."""
+    if os.path.islink(tool_dir):
+        os.unlink(tool_dir)
+    elif os.path.isdir(tool_dir) and set(os.listdir(tool_dir)) - set(MAC_FILES):
+        shutil.rmtree(tool_dir)
+    if not os.access(runtime, os.X_OK):
+        if os.path.isdir(tool_dir):
+            shutil.rmtree(tool_dir)
+        return False
+    os.makedirs(tool_dir, exist_ok=True)
+    write_changed(os.path.join(tool_dir, "toolmanifest.vdf"), MAC_MANIFEST_VDF)
+    write_changed(os.path.join(tool_dir, "compatibilitytool.vdf"), MAC_COMPAT_TOOL_VDF % (MAC_TOOL, display_name("Machlator macOS")))
+    write_changed(os.path.join(tool_dir, MAC_LAUNCHER), MAC_LAUNCHER_SH, 0o755)
+    return True
+
+
 def remove_tool(tool_dir):
     if os.path.isdir(tool_dir) and not os.path.islink(tool_dir) and not set(os.listdir(tool_dir)) - set(OWN_FILES) - {LEGACY_LAUNCHER}:
         shutil.rmtree(tool_dir)
@@ -2040,6 +2104,8 @@ def main():
             "no ARM64 Proton depot yet; the session asks the client to fetch it"))
     build_fex_tool(os.path.join(tools, FEX_TOOL))
     print("steam-compatibility: registered %s" % FEX_TOOL)
+    if build_mac_tool(os.path.join(tools, MAC_TOOL)):
+        print("steam-compatibility: registered %s" % MAC_TOOL)
     extras = adopt_extras(tools)
     for name, directory in sorted(extras.items()):
         print("steam-compatibility: adopted %s as %s" % (directory, name))

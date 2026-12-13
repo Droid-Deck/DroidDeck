@@ -1,0 +1,56 @@
+package com.droiddeck.launcher.session
+
+import android.content.Context
+import android.util.Log
+import com.droiddeck.launcher.core.AddonPack
+import com.droiddeck.launcher.gpu.GpuInfo
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+
+/**
+ * macOS arm64 games through Steam: stages the Machlator runtime from its add-on pack into the rootfs, where
+ * steam-compatibility registers it as the "Machlator macOS" compatibility tool. Machlator needs an Adreno 7xx or 8xx.
+ */
+object MacGames {
+    private const val TAG = "MacGames"
+    internal const val DIR = "usr/local/lib/droiddeck-machlator"
+
+    internal fun supported(family: GpuInfo.Family): Boolean =
+        family == GpuInfo.Family.A7XX || family == GpuInfo.Family.A8XX
+
+    /** Before the session's steam-compatibility runs. A pack still downloading is staged at the next session start. */
+    fun stage(context: Context, root: File) {
+        val target = File(root, DIR)
+        val pack = AddonPack.MACHLATOR
+        if (!pack.available || !supported(GpuInfo.detect().family)) {
+            if (target.exists()) target.deleteRecursively()
+            return
+        }
+        if (!pack.installed(context)) {
+            pack.ensure(context)
+            return
+        }
+        stageFrom(pack.dir(context), target)
+    }
+
+    internal fun stageFrom(pack: File, target: File): Boolean {
+        val packaged = File(pack, "version").readText()
+        val runtime = File(target, "machlator")
+        if (runtime.canExecute() && runCatching { File(target, "version").readText() }.getOrNull() == packaged) return true
+        target.mkdirs()
+        val staged = File(target, "machlator.staged")
+        File(pack, "machlator").inputStream().use { input -> staged.outputStream().use { input.copyTo(it) } }
+        staged.setExecutable(true, false)
+        val moved = runCatching {
+            Files.move(staged.toPath(), runtime.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        }
+        if (moved.isFailure) {
+            staged.delete()
+            Log.w(TAG, "could not stage the runtime into $target", moved.exceptionOrNull())
+            return false
+        }
+        File(target, "version").writeText(packaged)
+        return true
+    }
+}

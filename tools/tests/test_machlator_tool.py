@@ -1,0 +1,73 @@
+import os
+import runpy
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+BIN = Path(__file__).resolve().parents[1] / "linuxfs/overlay/usr/local/bin"
+COMPAT = runpy.run_path(str(BIN / "steam-compatibility"))
+
+
+class MachlatorToolTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.tools = self.tmp / "compatibilitytools.d"
+        self.tools.mkdir()
+        self.tool = self.tools / COMPAT["MAC_TOOL"]
+        self.runtime = self.tmp / "runtime" / "machlator"
+        self.runtime.parent.mkdir()
+
+    def make_runtime(self, body="#!/bin/sh\nexit 0\n"):
+        self.runtime.write_text(body)
+        self.runtime.chmod(0o755)
+
+    def test_registered_as_a_macos_tool_once_the_runtime_is_staged(self):
+        self.make_runtime()
+        self.assertTrue(COMPAT["build_mac_tool"](str(self.tool), str(self.runtime)))
+        self.assertEqual(sorted(os.listdir(self.tool)), sorted(COMPAT["MAC_FILES"]))
+        vdf = (self.tool / "compatibilitytool.vdf").read_text()
+        self.assertIn('"from_oslist" "macos"', vdf)
+        self.assertIn('"to_oslist" "linux"', vdf)
+        self.assertIn('"/machlator-tool %verb%"', (self.tool / "toolmanifest.vdf").read_text())
+        self.assertTrue(os.access(self.tool / COMPAT["MAC_LAUNCHER"], os.X_OK))
+
+    def test_taken_away_when_the_runtime_is_not_staged(self):
+        self.tool.mkdir()
+        (self.tool / "compatibilitytool.vdf").write_text("old")
+        self.assertFalse(COMPAT["build_mac_tool"](str(self.tool), str(self.runtime)))
+        self.assertFalse(self.tool.exists())
+
+    def test_never_adopted_as_a_proton(self):
+        self.make_runtime()
+        COMPAT["build_mac_tool"](str(self.tool), str(self.runtime))
+        before = (self.tool / "compatibilitytool.vdf").read_text()
+        self.assertEqual(COMPAT["adopt_extras"](str(self.tools)), {})
+        self.assertEqual((self.tool / "compatibilitytool.vdf").read_text(), before)
+        self.assertFalse((self.tool / COMPAT["EXTRA_WRAPPER"]).exists())
+
+    def test_launcher_starts_the_runtime_with_the_titles_compatdata(self):
+        if shutil.which("bash") is None or os.name == "nt":
+            self.skipTest("needs bash")
+        out = self.tmp / "args"
+        self.make_runtime('#!/bin/sh\nprintf "%%s\\n" "$@" > %s\nenv > %s.env\n' % (out, out))
+        launcher = self.tmp / "machlator-tool"
+        launcher.write_text(COMPAT["MAC_LAUNCHER_SH"].replace(COMPAT["MAC_RUNTIME"], str(self.runtime)))
+        launcher.chmod(0o755)
+        compat = self.tmp / "compatdata" / "1562430"
+        env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(compat), SteamAppId="1562430", HOME=str(self.tmp))
+        game = "/games/DREDGE/DREDGE.app"
+        self.assertEqual(subprocess.run([str(launcher), "getcompatpath", game], env=env, capture_output=True,
+                                        text=True).stdout, game + "\n")
+        subprocess.run([str(launcher), "waitforexitandrun", game, "-arg"], env=env, check=True)
+        self.assertEqual(out.read_text().split("\n")[:4], ["--data", str(compat / "machlator"), game, "-arg"])
+        environment = (self.tmp / "args.env").read_text()
+        self.assertIn("ENABLE_GAMESCOPE_WSI=0", environment)
+        self.assertIn("DISABLE_VK_LAYER_VALVE_steam_fossilize_1=1", environment)
+        self.assertTrue((compat / "machlator" / "logs").is_dir())
+
+
+if __name__ == "__main__":
+    unittest.main()
