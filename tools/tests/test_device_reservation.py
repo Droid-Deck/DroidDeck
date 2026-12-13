@@ -28,8 +28,38 @@ class ReservationTest(unittest.TestCase):
         self.state["lease"].update(owner="Claude@desktop/abc", purpose="  Library\nratings ", pr=4114, hidden=140)
         self.take("linux", queue=True)
         self.assertEqual({"owner": "#4114 · Library ratings", "pr": 4114, "until": 1000,
+                          "claim": self.state["lease"]["claim"], "beat": 100, "generation": "",
                           "waiting": 1, "hidden": 140, "human": False}, lease.watermark(self.state))
         self.assertEqual("Claude@desktop/abc", lease.public(self.state, 110, 900)["owner"])
+
+    def controlled(self, policy, now=110, boot=4):
+        raw = f"{now} a 1000 pids:\nrev\n{json.dumps(self.state)}\ncontrol:{boot}\n{json.dumps(policy)}"
+        with patch.object(lease, "shell", return_value=raw):
+            return lease.snapshot("adb", "test")[1]
+
+    def test_takeback_fences_old_token_even_after_release(self):
+        for policy in ({"forever": True}, {"blocked": True}, {"boot": 4, "until": 120}):
+            state = self.controlled(dict(policy, generation="new"))
+            self.assertEqual("human", lease.public(state, 110, 1000)["status"])
+            self.assertFalse(lease.change(state, 110, 1000, "linux", "reserve", adopt=True, queue=True))
+        for boot in (4, 5):
+            state = self.controlled({"boot": 4, "until": 120, "generation": "new"}, now=121, boot=boot)
+            with self.assertRaises(lease.LeaseError):
+                lease.change(state, 121, 1000, "windows", "touch")
+            self.assertTrue(lease.change(state, 121, 1000, "linux", "reserve", info={"human": False}))
+            self.assertEqual("new", state["lease"]["generation"])
+
+    def test_handoff_beats_waiters_on_release_or_timeout(self):
+        self.take("linux", queue=True)
+        policy = {"request": self.state["lease"]["claim"]}
+        state = self.controlled(policy)
+        self.assertTrue(lease.public(state, 110, 1000)["handoffRequested"])
+        lease.change(state, 120, 1000, "windows", "hold", seconds=3600)
+        self.assertEqual(1000, state["lease"]["until"])
+        lease.change(state, 130, 1000, "windows", "release")
+        for held in (state, self.controlled(policy, now=1001)):
+            self.assertEqual("human", lease.public(held, 1001, 1000)["status"])
+            self.assertFalse(lease.change(held, 1001, 1000, "linux", "reserve"))
 
     def test_task_only_and_fallback_labels(self):
         data = self.state["lease"]
