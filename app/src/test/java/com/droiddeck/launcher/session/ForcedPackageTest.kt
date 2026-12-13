@@ -81,11 +81,13 @@ class ForcedPackageTest {
         assertEquals(listOf(dxvk2, gplasync), fetched)
     }
 
-    @Test fun dxvkAutoReplacesTheForcedDxvk2ButKeepsAUserChoice() {
+    @Test fun dxvkAutoReplacesLegacyAndPlainPackagesButKeepsAUserChoice() {
         proton("dd-proton")
+        proton("dd-legacy")
         proton("dd-picked")
         proton("valve")
         writeState("dd-proton", dxvk2, "experimental-11")
+        writeState("dd-legacy", "dxvk-2.7.1-linux.wcp", "experimental-11")
         writeState("dd-picked", "dxvk-3.1-linux.wcp", "experimental-11")
         writeState("valve", dxvk2, "experimental-11")
         val plain = mutableListOf<String>()
@@ -96,7 +98,7 @@ class ForcedPackageTest {
             applyAuto = { id, file -> auto += "$id $file"; "" },
         )
         assertTrue(plain.isEmpty())
-        assertEquals(listOf("dd-proton $gplasync"), auto)
+        assertEquals(listOf("dd-proton $gplasync", "dd-legacy $gplasync"), auto)
     }
 
     @Test fun dxvkAutoLeavesGplasyncInPlace() {
