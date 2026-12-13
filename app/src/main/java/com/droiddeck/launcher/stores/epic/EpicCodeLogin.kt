@@ -30,6 +30,9 @@ internal object EpicCodeLogin {
 
     private val main = Handler(Looper.getMainLooper())
 
+    /** The code Epic last refused: the automatic read leaves it alone until something else is copied. */
+    @Volatile private var rejected = ""
+
     /** The deadline lives in preferences, so a copied code still counts after Android recreated the process. */
     private fun prefs(context: Context) = context.applicationContext.getSharedPreferences("epic_code_login", Context.MODE_PRIVATE)
     private fun pendingUntil(context: Context) = prefs(context).getLong("pendingUntil", 0L)
@@ -69,7 +72,7 @@ internal object EpicCodeLogin {
         if (System.currentTimeMillis() > until) {
             // Too late for that attempt. Only someone who copied a code is told; a closed card just lets it lapse.
             setPendingUntil(activity, 0)
-            DeviceCodeActivity.close()
+            DeviceCodeActivity.close(Store.EPIC.label)
             val copied = text?.trim()?.let { t ->
                 chooseCode(EpicNative.call("auth.codeFromPage", JSONObject().put("text", t))?.optString("code").orEmpty(), t, explicit = false)
             }.orEmpty()
@@ -92,18 +95,24 @@ internal object EpicCodeLogin {
         val trimmed = text.trim()
         val parsed = EpicNative.call("auth.codeFromPage", JSONObject().put("text", trimmed))?.optString("code").orEmpty()
         val code = chooseCode(parsed, trimmed, explicit)
-        if (code.isEmpty()) return false
+        if (code.isEmpty() || (!explicit && code == rejected)) return false
         setPendingUntil(context, 0)
         val app = context.applicationContext
-        DeviceCodeActivity.close()
+        DeviceCodeActivity.close(Store.EPIC.label)
         Thread({
             val problem = signIn(app, code)
             main.post {
                 if (problem == null) {
-                    // Only a code Epic took is taken off the clipboard.
-                    runCatching { app.getSystemService(ClipboardManager::class.java)?.clearPrimaryClip() }
+                    rejected = ""
+                    // Only a code Epic took is taken off the clipboard, and only if nothing else was copied meanwhile.
+                    runCatching {
+                        val clipboard = app.getSystemService(ClipboardManager::class.java)
+                        val now = clipboard?.primaryClip?.getItemAt(0)?.coerceToText(app)?.toString()?.trim()
+                        if (now == null || now == trimmed) clipboard?.clearPrimaryClip()
+                    }
                     StoresState.refresh(app)
                 } else {
+                    rejected = code
                     // Epic's codes last only minutes; the page in the signed-in browser hands out a fresh one.
                     Toast.makeText(app, problem, Toast.LENGTH_LONG).show()
                     begin(app)

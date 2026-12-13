@@ -199,8 +199,9 @@ class DeviceCodeActivity : ComponentActivity() {
             }.isSuccess
         }
 
-        fun close() {
-            current?.get()?.finish()
+        /** Closes the card, or with [label] only a card showing that label (the GitHub sign-in shares this activity). */
+        fun close(label: String? = null) {
+            current?.get()?.takeIf { label == null || it.label == label }?.finish()
         }
     }
 
