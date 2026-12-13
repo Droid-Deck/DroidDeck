@@ -294,6 +294,21 @@ class StoreGameSidecarTest {
             assertTrue(failed)
             assertEquals(existing, launcher.readText())
             assertTrue(folder.listFiles().orEmpty().none { it.name.endsWith(".tmp") })
+
+            var replaceFailed = false
+            try {
+                StoreLaunch.writeLauncherAtomically(
+                    folder,
+                    launcher,
+                    "@echo off\r\nnew\r\n",
+                    replace = { _, _ -> throw java.io.IOException("rename failed") },
+                )
+            } catch (_: java.io.IOException) {
+                replaceFailed = true
+            }
+            assertTrue(replaceFailed)
+            assertEquals(existing, launcher.readText())
+            assertTrue(folder.listFiles().orEmpty().none { it.name.endsWith(".tmp") })
         } finally {
             folder.deleteRecursively()
         }

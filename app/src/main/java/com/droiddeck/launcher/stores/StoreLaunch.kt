@@ -169,13 +169,19 @@ object StoreLaunch {
         file: File,
         text: String,
         write: (File, String) -> Unit = { target, content -> target.writeText(content) },
+        replace: (File, File) -> Unit = { src, dst ->
+            java.nio.file.Files.move(
+                src.toPath(),
+                dst.toPath(),
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+            )
+        },
     ) {
         val tmp = java.nio.file.Files.createTempFile(folder.toPath(), "$LAUNCHER.", ".tmp").toFile()
         try {
             write(tmp, text)
-            if (!tmp.renameTo(file)) {
-                java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-            }
+            replace(tmp, file)
         } catch (e: Exception) {
             tmp.delete()
             throw e
