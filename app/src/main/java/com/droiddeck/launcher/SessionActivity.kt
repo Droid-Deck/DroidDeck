@@ -1972,6 +1972,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         effectsEditorProfileId: String?,
         effectsEditorTarget: String?,
     ) {
+        val effectsTargets = screenEffectsTargetOptions()
         SessionDrawer(drawerOpen || (docked && drawerPinned), drawerPage, drawerControllerActive, onPageChange = { drawerPage = it }, docked = docked,
             backRequest = drawerBackRequests, onLayerChange = { drawerLayerOpen = it }, a = DrawerActions(
             steam = SessionState.mode == SessionService.MODE_STEAM,
@@ -1988,8 +1989,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             gpuClockPin = gpuClockPin,
             upscaler = upscaler, upscaleSharpness = upscaleSharpness, upscaleFrameGenOrder = upscaleFrameGenOrder,
             effects = effects,
-            screenEffectsTarget = screenEffectsTarget,
-            screenEffectsTargets = screenEffectsTargetOptions(),
+            // The selection as the list names it: a kept game entry may now be listed under its other id.
+            screenEffectsTarget = SessionPrefs.listedScreenEffectsTarget(
+                screenEffectsTarget, effectsTargets.map { it.first }),
+            screenEffectsTargets = effectsTargets,
             screenEffectsCanDelete = screenEffectsProfileRevision.let {
                 screenEffectsProfileIdForTarget(screenEffectsTarget)?.let {
                 SessionPrefs.hasScreenEffectsOverride(this@SessionActivity, it) ||

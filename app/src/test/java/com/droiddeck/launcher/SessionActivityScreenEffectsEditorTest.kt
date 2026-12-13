@@ -57,4 +57,23 @@ class SessionActivityScreenEffectsEditorTest {
         assertTrue("a stale entry edit reloads the controls", reload > guard)
         assertTrue("and is checked before the entry's save", save > reload)
     }
+
+    @Test fun theMenuNamesAKeptSelectionByTheEntryItIsListedUnder() {
+        val menu = body("private fun SessionMenu(")
+        assertTrue(
+            "the menu's options are read once",
+            menu.contains("val effectsTargets = screenEffectsTargetOptions()") &&
+                menu.contains("screenEffectsTargets = effectsTargets,"),
+        )
+        assertTrue(
+            "the menu's selection is the listed entry for the kept target",
+            Regex("""screenEffectsTarget = SessionPrefs\.listedScreenEffectsTarget\(\s*screenEffectsTarget,\s*""" +
+                """effectsTargets\.map \{ it\.first \}\),""").containsMatchIn(menu),
+        )
+        assertFalse("not the raw target", menu.contains("screenEffectsTarget = screenEffectsTarget,"))
+        // What the controls edit, delete and apply live still follows the kept target itself.
+        assertTrue(menu.contains("screenEffectsProfileIdForTarget(screenEffectsTarget)"))
+        assertTrue(menu.contains("screenEffectsUpscalerTargetAppliesToLiveOutput(screenEffectsTarget)"))
+        assertTrue(menu.contains("screenEffectsTargetAppliesToLiveOutput(screenEffectsTarget)"))
+    }
 }

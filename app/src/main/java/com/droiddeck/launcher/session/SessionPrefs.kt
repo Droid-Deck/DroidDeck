@@ -2172,6 +2172,15 @@ object SessionPrefs {
         return kept.toList()
     }
 
+    /**
+     * The entry of [listed] the menu shows as selected for [target]: [target] itself, or the same added game's entry
+     * under its other id when only that one is listed. Which id lists the game can change while the selection is kept
+     * (a library scan adds its library id, or a save drops the other id's entry). This only names the selection; the
+     * profile the controls edit is still [target]'s.
+     */
+    fun listedScreenEffectsTarget(target: String, listed: Collection<String>): String =
+        if (target in listed) target else listed.firstOrNull { sameScreenEffectsProfile(target, it) } ?: target
+
     private fun screenEffectsProfileIdsFor(profileId: String): List<String> =
         listOfNotNull(profileId, screenEffectsProfileAlias(profileId))
 
