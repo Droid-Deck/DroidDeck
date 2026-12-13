@@ -17,6 +17,10 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.DesktopWindows
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.foundation.layout.ColumnScope
+import com.droiddeck.launcher.session.ComponentUpdater
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -139,6 +143,30 @@ class GpuDriversState(
     val activePair: PairRow? get() = pairs.firstOrNull { it.active }
 }
 
+data class FexBuildsState(
+    val mode: String = GPU_MODE_AUTO,
+    val linux: DriverSlot = DriverSlot(),
+    val windows: DriverSlot = DriverSlot(),
+    val pairs: List<PairRow> = emptyList(),
+    val linuxRows: List<DriverRow> = emptyList(),
+    val linuxSelected: String = "",
+    val windowsRows: List<DriverRow> = emptyList(),
+    val windowsSelected: String = "",
+    val auto: List<ComponentUpdater.Status> = emptyList(),
+    val checking: Boolean = false,
+    val status: String = "",
+    val checkedAt: Long = 0L,
+    val summary: String = "",
+)
+
+class FexBuildsActions(
+    val onMode: (String) -> Unit = {},
+    val onPair: (String) -> Unit = {},
+    val onLinux: (String) -> Unit = {},
+    val onWindows: (String) -> Unit = {},
+    val onRefresh: () -> Unit = {},
+)
+
 class GpuDriversActions(
     val onAuto: (Boolean) -> Unit = {},
     val onPair: (String) -> Unit = {},
@@ -226,6 +254,82 @@ internal fun GpuDriversBody(
     LaunchedEffect(Unit) {
         if (!gpu.checking && gpu.busy == null && System.currentTimeMillis() - gpu.checkedAt > STALE_MS) actions.onRefresh()
     }
+    ModePanel(
+        stringResource(R.string.gpu_mode_title),
+        listOf(
+            Triple(GPU_MODE_AUTO, R.string.common_auto, R.string.gpu_mode_auto_detail),
+            Triple(GPU_MODE_PAIR, R.string.gpu_mode_pair, R.string.gpu_mode_pair_detail),
+            Triple(GPU_MODE_MIX, R.string.gpu_mode_mix, R.string.gpu_mode_mix_detail),
+        ),
+        gpu.mode, single, first, actions.onMode,
+        inUse = { InUseCard(gpu, actions, first, onTile = if (gpu.mode == GPU_MODE_MIX) onOpenSlot else null) },
+    ) { mode ->
+        when (mode) {
+            GPU_MODE_AUTO -> AutoBody(gpu, actions)
+            GPU_MODE_PAIR -> PairBody(gpu, actions)
+            else -> MixBody(single, actions, slotFocus, onOpenSlot)
+        }
+    }
+}
+
+@Composable
+internal fun FexBuildsBody(
+    fex: FexBuildsState,
+    actions: FexBuildsActions,
+    single: Boolean,
+    first: FocusRequester,
+    slotFocus: Map<String, FocusRequester>,
+    onOpenSlot: (String, Rect) -> Unit,
+) {
+    LaunchedEffect(Unit) {
+        if (!fex.checking && System.currentTimeMillis() - fex.checkedAt > STALE_MS) actions.onRefresh()
+    }
+    ModePanel(
+        stringResource(R.string.fex_mode_title),
+        listOf(
+            Triple(GPU_MODE_AUTO, R.string.common_auto, R.string.fex_mode_auto_detail),
+            Triple(GPU_MODE_PAIR, R.string.gpu_mode_pair, R.string.fex_mode_pair_detail),
+            Triple(GPU_MODE_MIX, R.string.gpu_mode_mix, R.string.fex_mode_mix_detail),
+        ),
+        fex.mode, single, first, actions.onMode,
+        inUse = {
+            SlotsCard(listOf(
+                SlotSpec(SLOT_FEX_LINUX, Icons.Outlined.Terminal, stringResource(R.string.fex_slot_linux), fex.linux),
+                SlotSpec(SLOT_FEX_WINDOWS, Icons.Outlined.DesktopWindows, stringResource(R.string.fex_slot_windows), fex.windows),
+            ), onTile = if (fex.mode == GPU_MODE_MIX) onOpenSlot else null)
+        },
+    ) { mode ->
+        when (mode) {
+            GPU_MODE_AUTO -> AutoComponentBody(stringResource(R.string.fex_builds_title), fex.auto, fex.checking)
+            GPU_MODE_PAIR -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PanelTitle(stringResource(R.string.fex_pair_title), "")
+                if (fex.pairs.isEmpty()) Text(
+                    stringResource(if (fex.checking) R.string.comp_auto_checking else R.string.fex_none_listed),
+                    fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                PairRows(fex.pairs, null, -1, download = false) { if (!it.active) actions.onPair(it.key) }
+            }
+            else -> SlotButtons(
+                stringResource(R.string.fex_mix_title), "", single,
+                listOf(SLOT_FEX_LINUX to R.string.fex_change_linux, SLOT_FEX_WINDOWS to R.string.fex_change_windows),
+                slotFocus, onOpenSlot,
+            )
+        }
+    }
+}
+
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@Composable
+internal fun ModePanel(
+    title: String,
+    modes: List<Triple<String, Int, Int>>,
+    mode: String,
+    single: Boolean,
+    first: FocusRequester,
+    onMode: (String) -> Unit,
+    inUse: @Composable () -> Unit,
+    body: @Composable (String) -> Unit,
+) {
     val scroll = rememberScrollState()
     val scope = rememberCoroutineScope()
     val placed = remember { arrayOfNulls<LayoutCoordinates>(2) }
@@ -241,43 +345,43 @@ internal fun GpuDriversBody(
         modifier = Modifier.fillMaxSize().onGloballyPositioned { placed[0] = it }.verticalScroll(scroll).padding(bottom = 16.dp)
             .focusProperties { enter = { first } }.focusGroup(),
     ) {
-        InUseCard(gpu, actions, first, single, onTile = if (gpu.mode == GPU_MODE_MIX) onOpenSlot else null)
-        PanelHeading(stringResource(R.string.gpu_mode_title))
-        val modes = listOf(
-            Triple(GPU_MODE_AUTO, R.string.common_auto, R.string.gpu_mode_auto_detail),
-            Triple(GPU_MODE_PAIR, R.string.gpu_mode_pair, R.string.gpu_mode_pair_detail),
-            Triple(GPU_MODE_MIX, R.string.gpu_mode_mix, R.string.gpu_mode_mix_detail),
-        )
-        ModeChoices(modes, gpu.mode, single, first, onPick = actions.onMode) { i ->
+        inUse()
+        PanelHeading(title)
+        ModeChoices(modes, mode, single, first, onPick = onMode) { i ->
             if (i == 0) Modifier.onGloballyPositioned { placed[1] = it }.onFocusChanged { if (it.isFocused) revealCard() } else Modifier
         }
-        when (gpu.mode) {
-            GPU_MODE_AUTO -> AutoBody(gpu, actions)
-            GPU_MODE_PAIR -> PairBody(gpu, actions)
-            else -> MixBody(single, actions, slotFocus, onOpenSlot)
-        }
+        body(mode)
+    }
+}
+
+private class SlotSpec(val key: String, val icon: ImageVector, val label: String, val slot: DriverSlot)
+
+@Composable
+private fun InUseCard(gpu: GpuDriversState, actions: GpuDriversActions, first: FocusRequester, onTile: ((String, Rect) -> Unit)?) {
+    SlotsCard(listOf(
+        SlotSpec(SLOT_DISPLAY, Icons.Outlined.Monitor, stringResource(R.string.comp_display_driver), gpu.display),
+        SlotSpec(SLOT_RUNTIME, Icons.Outlined.SportsEsports, stringResource(R.string.comp_runtime_driver), gpu.runtime),
+    ), onTile) {
+        if (gpu.busy != null) LinearProgressIndicator(
+            progress = { (gpu.percent.coerceAtLeast(0)) / 100f }, modifier = Modifier.fillMaxWidth(),
+        )
+        if (gpu.display.pending) RestartBanner(gpu.display.name, gpu.canRestart, first, actions.onRestart)
     }
 }
 
 @Composable
-private fun InUseCard(gpu: GpuDriversState, actions: GpuDriversActions, first: FocusRequester, single: Boolean, onTile: ((String, Rect) -> Unit)?) {
+private fun SlotsCard(slots: List<SlotSpec>, onTile: ((String, Rect) -> Unit)?, footer: @Composable ColumnScope.() -> Unit = {}) {
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
         val stacked = maxWidth < 320.dp
-        val tile: @Composable (Modifier, String, ImageVector, String, DriverSlot) -> Unit = { mod, slot, icon, label, value ->
-            SlotTile(mod, icon, label, value, onTile?.let { f -> { at: Rect -> f(slot, at) } })
+        val tile: @Composable (Modifier, SlotSpec) -> Unit = { mod, s ->
+            SlotTile(mod, s.icon, s.label, s.slot, onTile?.let { f -> { at: Rect -> f(s.key, at) } })
         }
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (stacked) {
-                tile(Modifier.fillMaxWidth(), SLOT_DISPLAY, Icons.Outlined.Monitor, stringResource(R.string.comp_display_driver), gpu.display)
-                tile(Modifier.fillMaxWidth(), SLOT_RUNTIME, Icons.Outlined.SportsEsports, stringResource(R.string.comp_runtime_driver), gpu.runtime)
-            } else Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-                tile(Modifier.weight(1f).fillMaxHeight(), SLOT_DISPLAY, Icons.Outlined.Monitor, stringResource(R.string.comp_display_driver), gpu.display)
-                tile(Modifier.weight(1f).fillMaxHeight(), SLOT_RUNTIME, Icons.Outlined.SportsEsports, stringResource(R.string.comp_runtime_driver), gpu.runtime)
+            if (stacked) slots.forEach { tile(Modifier.fillMaxWidth(), it) }
+            else Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                slots.forEach { tile(Modifier.weight(1f).fillMaxHeight(), it) }
             }
-            if (gpu.busy != null) LinearProgressIndicator(
-                progress = { (gpu.percent.coerceAtLeast(0)) / 100f }, modifier = Modifier.fillMaxWidth(),
-            )
-            if (gpu.display.pending) RestartBanner(gpu.display.name, gpu.canRestart, first, actions.onRestart)
+            footer()
         }
     }
 }
@@ -379,19 +483,8 @@ private fun PairBody(gpu: GpuDriversState, actions: GpuDriversActions) {
             stringResource(if (gpu.checking) R.string.gpu_checking else R.string.gpu_none_listed),
             fontSize = 13.sp, color = colors.onSurfaceVariant,
         )
-        for (p in rows) PanelRow(
-            p.name, "${p.version} · " + (p.update?.let { stringResource(R.string.proton_update_available, it) } ?: p.detail), selected = p.active,
-            badge = if (p.recommended) stringResource(R.string.gpu_autos_pick) else null,
-            trailing = when {
-                gpu.busy == p.key -> "${gpu.percent.coerceAtLeast(0)}%"
-                p.update != null -> stringResource(R.string.common_update)
-                p.installed -> stringResource(R.string.gpu_installed)
-                else -> stringResource(R.string.common_download)
-            },
-            enabled = gpu.busy == null,
-            // A rebuilt open non-Adreno pair (same release, newer build) is updated in place.
-            onClick = { if (p.update != null) actions.onPairUpdate(p.key) else if (!p.active) actions.onPair(p.key) },
-        )
+        // A rebuilt open non-Adreno pair (same release, newer build) is updated in place.
+        PairRows(rows, gpu.busy, gpu.percent) { p -> if (p.update != null) actions.onPairUpdate(p.key) else if (!p.active) actions.onPair(p.key) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (gpu.pairs.any { !it.suits }) FocusText(stringResource(if (showAll) R.string.gpu_hide_other else R.string.gpu_show_other), pal.signal) { showAll = !showAll }
             FocusText(stringResource(R.string.comp_import_zip), pal.signal, onClick = actions.onImportZip)
@@ -400,10 +493,46 @@ private fun PairBody(gpu: GpuDriversState, actions: GpuDriversActions) {
 }
 
 @Composable
+private fun PairRows(rows: List<PairRow>, busy: String?, percent: Int, download: Boolean = true, onPick: (PairRow) -> Unit) {
+    for (p in rows) PanelRow(
+        p.name, "${p.version} · " + (p.update?.let { stringResource(R.string.proton_update_available, it) } ?: p.detail), selected = p.active,
+        badge = if (p.recommended) stringResource(R.string.gpu_autos_pick) else null,
+        trailing = when {
+            busy == p.key -> "${percent.coerceAtLeast(0)}%"
+            p.update != null -> stringResource(R.string.common_update)
+            p.installed -> stringResource(R.string.gpu_installed)
+            download -> stringResource(R.string.common_download)
+            else -> null
+        },
+        enabled = busy == null,
+        onClick = { onPick(p) },
+    )
+}
+
+@Composable
 private fun MixBody(single: Boolean, actions: GpuDriversActions, slotFocus: Map<String, FocusRequester>, onOpenSlot: (String, Rect) -> Unit) {
     val pal = LocalPalette.current
+    SlotButtons(
+        stringResource(R.string.gpu_mix_title), stringResource(R.string.gpu_mix_hint), single,
+        listOf(SLOT_DISPLAY to R.string.gpu_change_display, SLOT_RUNTIME to R.string.gpu_change_runtime),
+        slotFocus, onOpenSlot,
+    ) {
+        FocusText(stringResource(R.string.comp_import_zip), pal.signal, onClick = actions.onImportZip)
+    }
+}
+
+@Composable
+private fun SlotButtons(
+    title: String,
+    hint: String,
+    single: Boolean,
+    slots: List<Pair<String, Int>>,
+    slotFocus: Map<String, FocusRequester>,
+    onOpenSlot: (String, Rect) -> Unit,
+    footer: @Composable () -> Unit = {},
+) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        PanelTitle(stringResource(R.string.gpu_mix_title), stringResource(R.string.gpu_mix_hint))
+        PanelTitle(title, hint)
         val at = remember { mutableMapOf<String, Rect>() }
         val slotButton: @Composable (String, Int, Modifier) -> Unit = { slot, label, mod ->
             SecondaryButton(
@@ -411,18 +540,17 @@ private fun MixBody(single: Boolean, actions: GpuDriversActions, slotFocus: Map<
                 modifier = mod.focusRequester(slotFocus.getValue(slot)).onGloballyPositioned { at[slot] = it.boundsInRoot() },
             ) { onOpenSlot(slot, at[slot] ?: Rect.Zero) }
         }
-        val buttons: @Composable (Modifier) -> Unit = { mod ->
-            slotButton(SLOT_DISPLAY, R.string.gpu_change_display, mod)
-            slotButton(SLOT_RUNTIME, R.string.gpu_change_runtime, mod)
-        }
+        val buttons: @Composable (Modifier) -> Unit = { mod -> for ((slot, label) in slots) slotButton(slot, label, mod) }
         if (single) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { buttons(Modifier.fillMaxWidth()) }
         else Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { buttons(Modifier.weight(1f)) }
-        FocusText(stringResource(R.string.comp_import_zip), pal.signal, onClick = actions.onImportZip)
+        footer()
     }
 }
 
 internal const val SLOT_DISPLAY = "panel"
 internal const val SLOT_RUNTIME = "rt"
+internal const val SLOT_FEX_LINUX = "fexLinux"
+internal const val SLOT_FEX_WINDOWS = "fexWindows"
 
 @Composable
 internal fun ModeChoices(
@@ -481,7 +609,7 @@ internal fun PanelHeading(text: String) {
 internal fun PanelTitle(title: String, hint: String) {
     Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.padding(top = 4.dp)) {
         Text(title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
-        Text(hint, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (hint.isNotEmpty()) Text(hint, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

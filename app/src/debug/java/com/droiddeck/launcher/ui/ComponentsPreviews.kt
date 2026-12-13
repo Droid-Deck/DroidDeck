@@ -38,6 +38,12 @@ private val previewGpu = GpuDriversState(
     runtime = DriverSlot("DD-Turnip 1.5.0", "Auto", status = "Used by games and the desktop."),
 )
 
+private val previewFex = FexBuildsState(
+    summary = "DD-2612+49-nightly",
+    linux = DriverSlot("FEX 2612", "Auto", status = "Runs the Linux side of every game."),
+    windows = DriverSlot("DD-2612+49-nightly", "Auto", status = "Loaded by Proton for Windows games."),
+)
+
 @Composable
 private fun Components(start: String) = PreviewHost {
     var comp by remember { mutableStateOf(start) }
@@ -48,7 +54,7 @@ private fun Components(start: String) = PreviewHost {
             downloads = emptyMap(), onProton = {}, onViewProton = { viewed = it }, onComp = { comp = it }, onSwap = {}, onRestore = {},
             onCancelQueued = {}, onDeletePackage = {}, onDeleteOriginal = {}, onDownload = {}, onRefresh = {}, onImport = {}, onBack = {},
             games = sampleGames, requestInitialFocus = false, gpu = previewGpu,
-            compModes = ComponentsManager.COMPONENTS.associateWith { ComponentUpdates.AUTO }, defaultProtonId = "dd-11",
+            compModes = ComponentsManager.COMPONENTS.associateWith { ComponentUpdates.AUTO }, defaultProtonId = "dd-11", fex = previewFex,
         )
     }
 }
@@ -61,5 +67,6 @@ internal val componentsPreviewCases: List<PreviewCase> = listOf(
     PreviewCase("components-drivers") { Components(GPU_TAB) },
     PreviewCase("components-proton") { Components(PROTON_TAB) },
     PreviewCase("components-proton-dxvk") { Components("dxvk") },
+    PreviewCase("components-proton-fex") { Components(FEX_TAB) },
     PreviewCase("components-games") { Components(COMP_GAMES_TAB) },
 )

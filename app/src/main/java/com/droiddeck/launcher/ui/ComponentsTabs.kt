@@ -52,7 +52,7 @@ internal val PAGE_TABS = listOf(COMP_OVERVIEW_TAB, GPU_TAB, PROTON_TAB, COMP_GAM
 
 internal fun pageTab(comp: String): String = when (comp) {
     in PAGE_TABS -> comp
-    in com.droiddeck.launcher.session.ComponentsManager.COMPONENTS -> PROTON_TAB
+    in com.droiddeck.launcher.session.ComponentsManager.COMPONENTS, in COMPONENT_LINES -> PROTON_TAB
     else -> COMP_OVERVIEW_TAB
 }
 

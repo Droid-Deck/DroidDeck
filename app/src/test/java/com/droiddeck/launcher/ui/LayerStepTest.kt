@@ -22,6 +22,7 @@ class LayerStepTest {
         assertEquals(PROTON_TAB, pageTab("dxvk"))
         assertEquals(COMP_GAMES_TAB, layerStep("vkd3d", 1))
         assertEquals(GPU_TAB, layerStep("fex", -1))
+        assertEquals(PROTON_TAB, pageTab(FEX_TAB))
     }
 
     @Test fun anUnknownTabStartsFromOverview() {

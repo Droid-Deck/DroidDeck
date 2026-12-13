@@ -20,6 +20,7 @@
 
 # Driving the app and device
 
+- When a device reports `handoffRequested`, finish the current operation and release promptly. Do not start another test. After a takeover, stop issuing commands and reserve another compatible device.
 - The reservation label is visible on screen. Set `--purpose` to a short, screenshot-safe task like `Library ratings` and pass `--pr 4114` separately when known. Keep host and agent names out of the task.
 
 - Shared hardware spans multiple hosts. Before using hardware, read [device reservations](docs/device-reservations.md). Build first, then run `tools/droiddeckctl devices` and `reserve --any --purpose "..." --agent <name> --session <short-id> --wait 300`. Prefer the least specialized compatible device. Use capability filters or `--serial` when required. Installed builds and local agent lists do not establish ownership.

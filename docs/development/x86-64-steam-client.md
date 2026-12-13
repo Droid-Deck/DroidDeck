@@ -320,10 +320,13 @@ alone would then read as an installed client.
     them with the host stack at the top; without the patch 3 of 25 were corrupted.
 - **Building and publishing.** Droid-Deck/DroidDeck-Components' `build-fex.yml` builds `tools/fex` from
   this repository at a chosen ref (default `main`) with host thunks, in the same Arch Linux ARM container
-  with a read-only token, then a separate job replaces `fex.tzst` on Components' single `fex` release,
-  checks the digest GitHub stored, and records the build's version, sha256 and size in its `fex.json`
-  (in that order: a device that reads the old `fex.json` meanwhile gets a mismatching archive and keeps
-  its FEX). This repository's `build-fex.yml` only builds `tools/fex` when it changes (and on dispatch,
+  with a read-only token, plus the matching Windows DLLs (`DD-FEXCore-<series>.wcp`, the series being
+  the FEX release and the short source commit). A separate job then creates an immutable `fex-<version>`
+  release with both files, replaces `fex.tzst` on Components' moving `fex` release, checks the digests
+  GitHub stored, and records the build in its `fex.json`: the top-level version, sha256 and size still
+  name the moving release (so older app builds read it unchanged), and a `builds` list, newest first,
+  names each immutable release with its `series`, `linux` archive and `windows` package. A device that
+  reads the old `fex.json` meanwhile gets a mismatching archive and keeps its FEX. This repository's `build-fex.yml` only builds `tools/fex` when it changes (and on dispatch,
   for diagnostic builds such as `-DDEBUG_STRACE`); nothing is published from it. It builds FEX's latest
   release, point releases (`FEX-2611.1`) included; `build-in-arch.sh` takes the tag from `FEX_VERSION`
   and compares only its four-digit release against a patch's `Fixed-upstream`.
@@ -337,14 +340,22 @@ alone would then read as an installed client.
 - **Where the app gets it.** The app downloads FEX from Droid-Deck/DroidDeck-Components, where nothing is
   uploaded by hand. The app follows its `fex.json`: it reads it from
   Components' `main` (directly, at most every ten minutes) and keeps the last copy, and every session passes
-  that build to `droiddeck-fex-update` (`DD_FEX_TAG`, `DD_FEX_SHA256`, `DD_FEX_URLS` with the download
-  source's mirrors). The script installs a build only after its archive matches the sha256 and every
+  the chosen build to `droiddeck-fex-update` (`DD_FEX_TAG`, `DD_FEX_SHA256`, `DD_FEX_URLS` with the download
+  source's mirrors, and the older build to fall back to as `DD_FEX_PREVIOUS_TAG`, `DD_FEX_PREVIOUS_SHA256`
+  and `DD_FEX_PREVIOUS_URLS`). Components > This device > FEX builds chooses it like the GPU drivers:
+  Auto takes the newest listed build for Linux FEX and the newest series package for the Windows DLLs,
+  and goes back one build when a game that started before closes twice within 30 seconds on the new one
+  (Linux FEX is judged on the x86-64 client and on x86 Proton tools); a matched pair takes both parts from
+  one build; mix and match chooses each part on its own, and the Windows DLLs page there also imports a
+  `.wcp` and goes back to each Proton's original DLLs. The Windows DLLs choice is installed into every
+  DroidDeck Proton (DroidDeck-Bionic follows its own Android builds) and replaces an earlier per-Proton
+  pick; packages stored before stay stored. The script installs a build only after its archive matches the sha256 and every
   program in it loads (`ld-linux --list`); the files it replaces are kept aside until the installed copy
   loads too and put back otherwise, and the tag is written last. Otherwise it keeps the installed one while that still loads,
-  then falls back to `FEX_TAG`/`FEX_SHA256` built in, which stay the first-start default when no copy
+  then tries the previous build, then falls back to `FEX_TAG`/`FEX_SHA256` built in, which stay the first-start default when no copy
   of `fex.json` has been read. Components' `watch-fex.yml` starts that run by itself every six hours once FEX-Emu
-  tags a release or `tools/fex` changes on `main`. Publishing a FEX build therefore takes a Components run only; a
-  replaced archive cannot be pointed back to, so undoing a build means building an earlier ref. The rootfs is
+  tags a release or `tools/fex` changes on `main`. Publishing a FEX build therefore takes a Components run only;
+  every build keeps its own `fex-<version>` release, so an earlier one can be chosen again. The rootfs is
   FEX-Emu's own image, unmodified: `fex-rootfs.json` there names its rootfs.fex-emu.gg link, sha256 and
   size, and `mirror-upstream.yml` fetches it into the catalog's release only when both match. A newer
   image is a new catalog release; `ROOTFS_URL` and `ROOTFS_SHA256` then move to it, and a device that
