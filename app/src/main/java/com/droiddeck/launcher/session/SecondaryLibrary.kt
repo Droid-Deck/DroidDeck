@@ -46,7 +46,16 @@ object SecondaryLibrary {
     }
 
     fun privateRoot(files: File, library: File): File {
-        val digest = MessageDigest.getInstance("SHA-256").digest(library.canonicalPath.toByteArray())
+        val own = privateDir(files, library.canonicalPath)
+        if (own.exists()) return own
+        val raw = UsbLink.rawPath(library.absolutePath)
+        val alias = if (raw != library.absolutePath) raw else UsbLink.storagePath(library.absolutePath)
+        if (alias == library.absolutePath) return own
+        return privateDir(files, runCatching { File(alias).canonicalPath }.getOrDefault(alias)).takeIf { it.exists() } ?: own
+    }
+
+    private fun privateDir(files: File, path: String): File {
+        val digest = MessageDigest.getInstance("SHA-256").digest(path.toByteArray())
             .joinToString("") { "%02x".format(it.toInt() and 255) }
         return File(files, "steam-libraries/$digest")
     }

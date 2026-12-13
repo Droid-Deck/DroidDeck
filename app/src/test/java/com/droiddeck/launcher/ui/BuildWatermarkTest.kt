@@ -6,6 +6,12 @@ import org.junit.Test
 
 class BuildWatermarkTest {
     @Test
+    fun leaseTimeUsesWholeMinutesAndPaddedSeconds() {
+        assertEquals("0:09", BuildWatermark.countdown(9))
+        assertEquals("120:01", BuildWatermark.countdown(7201))
+    }
+
+    @Test
     fun stableAndPreviewBuildsHaveNoWatermark() {
         assertNull(BuildWatermark.lines(pr = 0, ci = true, commit = "abcdef0123", title = "", branch = ""))
     }

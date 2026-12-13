@@ -7,10 +7,12 @@ Steam on the desktop). The app installs it into `files/linuxfs` and runs it unde
 - `build-debs.sh` (run in an `ubuntu:26.04` container on an arm64 runner) rebuilds two Ubuntu source
   packages: Mesa with `-Dfreedreno-kmds=msm,kgsl`, so Turnip and freedreno reach Android's
   `/dev/kgsl-3d0`, and KWin with `patches/kwin` (nested desktop scale, an explicit render node,
-  scroll source/discrete forwarding). Both get a `+droiddeck` version. `patches/mesa` adds KGSL
-  UBWC 5/6 (backported from upstream Mesa) and the KGSL device numbers for WSI (from
-  [Droid-Deck/Drivers](https://github.com/Droid-Deck/Drivers)). It also carries Icenowy Zheng's upstream
-  Zink fix that keeps the Imagination depth/stencil swizzle off colour views (Mesa d55418dae7).
+  scroll source/discrete forwarding). Both get a `+droiddeck` version. `patches/mesa` adds the KGSL
+  device numbers for WSI (from [Droid-Deck/Drivers](https://github.com/Droid-Deck/Drivers)).
+  KGSL UBWC 5/6 and Icenowy Zheng's Zink fix that keeps the Imagination depth/stencil swizzle off
+  colour views (Mesa d55418dae7) are in Ubuntu's Mesa 26.2 and no longer patched.
+  Zink also reclaims the memory a client freed once it has been idle for a second: otherwise only its
+  next allocation does, and Steam's UI behind a game held 250 MiB more of unswappable GPU memory.
 - The runtime's built-in Vulkan driver is DroidDeck's DD-Turnip Linux build (`DD_TURNIP_URL` and
   `DD_TURNIP_SHA256` in `base.env`): Ubuntu's Turnip is diverted to `libvulkan_freedreno.so.distrib`
   because it lacks the Adreno 8xx fixes. Zink, EGL and llvmpipe stay Ubuntu's.
@@ -48,3 +50,5 @@ At run time:
 `.github/workflows/build-ubuntu-runtime.yml` builds it and, run with a new tag (`ubuntu-rN`),
 publishes the runtime and its desktop pack in Droid-Deck/DroidDeck-Components; `linuxfs-ubuntu.json` there names the release the
 app installs.
+
+Build the scrcpy server with `tools/ubuntu/build-scrcpy-server.sh out/scrcpy-server.jar`. It requires JDK 17, Android platform 36 and build-tools 35.0.0. Pass the resulting jar as the fourth argument to `tools/ubuntu/build.sh` when building a runtime locally.

@@ -58,7 +58,7 @@ class GpuDetectionTest {
         assertEquals(Support.TESTED, info(true, 740).support)
         assertEquals(Support.TESTED, info(true, 750).support)
         assertEquals(Support.TESTED, info(true, 830).support)
-        assertEquals(Support.UNTESTED, info(true, 850).support)
+        assertEquals(Support.TESTED, info(true, 850).support)
         assertEquals(Support.UNSUPPORTED, info(false, 0).support)
         assertEquals(Support.UNSUPPORTED, info(false, 830).support)
     }
@@ -77,7 +77,7 @@ class GpuDetectionTest {
 
     @Test fun userFacingTextPerTier() {
         assertEquals("Supported", info(true, 830).supportText)
-        assertEquals("Experimental Adreno 850 support: requires compatible experimental display and game drivers; not verified on this device", info(true, 850).supportText)
+        assertEquals("Supported", info(true, 850).supportText)
         assertEquals("Experimental: its drivers are test builds", info(true, 720).supportText)
         assertEquals("Outside tested hardware (Adreno 650, 725 and newer): it may not run", info(true, 618).supportText)
         assertEquals("Not supported: no compatible graphics backend is available for this GPU", info(false, 0).supportText)
@@ -94,6 +94,8 @@ class GpuDetectionTest {
         assertEquals(830, GpuInfo.platformModel("Sun"))
         assertEquals(0, GpuInfo.platformModel(""))
         assertEquals(0, GpuInfo.platformModel("exynos2400"))
+        assertEquals(0, GpuInfo.platformModel("sm6150"))
+        assertEquals(0, GpuInfo.platformModel("sm7150"))
         assertEquals(0, GpuInfo.platformModel(" kona "))
     }
 }
