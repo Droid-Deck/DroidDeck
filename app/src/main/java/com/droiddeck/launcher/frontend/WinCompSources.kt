@@ -55,11 +55,12 @@ object WinCompSources {
     private val XBOX_ACTIONS = Regex("""(?s)<CustomInstallActions\b(.*?)</CustomInstallActions>""")
     private val XBOX_FOLDER = Regex("""<Folder>\s*([^<]{1,260}?)\s*</Folder>""")
     private val XBOX_ACTION = Regex("""<InstallAction\b([^>]{0,4096})>""")
+    private val XML_COMMENT = Regex("""(?s)<!--.*?-->""")
 
     private fun xmlAttribute(tag: String, name: String): String =
-        Regex("""(?:^|\s)$name\s*=\s*"([^"]{0,260})"""").find(tag)?.groupValues?.get(1)?.trim().orEmpty()
+        Regex("""(?:^|\s)$name\s*=\s*(?:"([^"]{0,260})"|'([^']{0,260})')""").find(tag)?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() }?.trim().orEmpty()
 
-    internal fun xboxInstallActions(config: String): List<Pair<String, String>> = XBOX_ACTIONS.findAll(config).flatMap { block ->
+    internal fun xboxInstallActions(config: String): List<Pair<String, String>> = XBOX_ACTIONS.findAll(config.replace(XML_COMMENT, "")).flatMap { block ->
         val body = block.groupValues[1]
         val folder = XBOX_FOLDER.find(body)?.groupValues?.get(1).orEmpty()
         XBOX_ACTION.findAll(body).map { it.groupValues[1] }.mapNotNull { tag ->
@@ -70,7 +71,7 @@ object WinCompSources {
 
     fun xbox(folder: File?): List<Pair<String, String>> {
         val config = folder?.listFiles().orEmpty().firstOrNull { it.isFile && it.name.equals("MicrosoftGame.config", ignoreCase = true) && it.length() < 1L shl 20 }
-        val text = config?.let { file -> runCatching { file.readText() }.getOrNull() }.orEmpty()
+        val text = config?.let { file -> runCatching { file.readText() }.getOrNull() }.orEmpty().replace(XML_COMMENT, "")
         val declared = XBOX_KNOWN.findAll(text).map { it.groupValues[1] }.toList()
         val runtimes = (listOf("VC14") + declared).flatMap { name -> XBOX_COMPONENTS[name].orEmpty().map { it to name } }
         val actions = xboxInstallActions(text).flatMap { (name, path) -> installer(path).ifEmpty { gog(name) }.map { it to name } }
