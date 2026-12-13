@@ -41,6 +41,9 @@ class LogRedactorTest {
             LogRedactor.redact("Steam Controller Configs/52075506/config/x.vdf"),
         )
         assertEquals("userdata/0/config", LogRedactor.redact("userdata/0/config"))
+        assertEquals("userdata/<redacted:account>/config", LogRedactor.redact("userdata/12/config"))
+        assertEquals("Steam Controller Configs/<redacted:account>/x", LogRedactor.redact("Steam Controller Configs/1/x"))
+        assertEquals("userdata/<redacted:account>/config", LogRedactor.redact("userdata/76561198012341234/config"))
     }
 
     @Test fun spacedAccountAndFamilyGroupIdsAreRedacted() {
