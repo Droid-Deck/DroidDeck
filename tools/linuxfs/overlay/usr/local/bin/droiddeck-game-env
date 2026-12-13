@@ -2,6 +2,7 @@
 import fcntl
 import hashlib
 import json
+import mmap
 import os
 import platform
 import re
@@ -120,6 +121,87 @@ def is_inno_setup(path):
     except OSError:
         pass
     return False
+
+
+# OpenSSL 1.0.2 to 1.0.2h (fixed in 1.0.2i): the Win64 SHA-1 code for CPUs with SHA extensions restores the stack
+# pointer from a register its loop reuses, so the first SHA-1 hash returns to a garbage address. 1.0.2 reads those
+# features only on Intel vendor strings, which FEX reports along with SHA-NI.
+OPENSSL_SHA_NI_BUG = re.compile(rb"OpenSSL 1\.0\.2[a-h]? {1,2}[0-9]{1,2} [A-Z][a-z]{2} 20[0-9]{2}")
+OPENSSL_DLLS = {"libeay32.dll", "libeay64.dll"}
+OPENSSL_SCAN_CACHE = Path.home() / ".cache/droiddeck/openssl-sha-ni.json"
+
+
+def is_pe64(path):
+    try:
+        with open(path, "rb") as exe:
+            head = exe.read(4096)
+    except OSError:
+        return False
+    pe = int.from_bytes(head[0x3C:0x40], "little")
+    return head[:2] == b"MZ" and head[pe:pe + 4] == b"PE\0\0" and int.from_bytes(head[pe + 4:pe + 6], "little") == 0x8664
+
+
+def openssl_candidates(exe):
+    """The 64-bit binaries that may carry the game's OpenSSL: the executable, an OpenSSL DLL beside it and, for an
+    Unreal root launcher, the shipping executables in <project>/Binaries/Win64 (the project need not share its name)."""
+    folder = os.path.dirname(exe)
+    found = [exe]
+    try:
+        with os.scandir(folder) as top:
+            for entry in top:
+                if entry.name.lower() in OPENSSL_DLLS:
+                    found.append(entry.path)
+                elif entry.is_dir(follow_symlinks=False):
+                    try:
+                        with os.scandir(os.path.join(entry.path, "Binaries", "Win64")) as binaries:
+                            found += [b.path for b in binaries if b.name.lower().endswith("-shipping.exe")]
+                    except OSError:
+                        pass
+    except OSError:
+        pass
+    return [path for path in found if is_pe64(path)]
+
+
+def has_sha_ni_openssl(path, cache):
+    try:
+        info = os.stat(path)
+    except OSError:
+        return False
+    key = os.path.realpath(path)
+    stamp = [info.st_size, info.st_mtime_ns]
+    known = cache.get(key)
+    if isinstance(known, dict) and known.get("stamp") == stamp:
+        return known.get("bug") is True
+    try:
+        with open(path, "rb") as binary, mmap.mmap(binary.fileno(), 0, access=mmap.ACCESS_READ) as data:
+            bug = OPENSSL_SHA_NI_BUG.search(data) is not None
+    except (OSError, ValueError):
+        return False
+    cache[key] = {"stamp": stamp, "bug": bug}
+    return bug
+
+
+def sha_ni_openssl(exe):
+    try:
+        with open(OPENSSL_SCAN_CACHE) as source:
+            cache = json.load(source)
+        if not isinstance(cache, dict):
+            cache = {}
+    except (OSError, ValueError):
+        cache = {}
+    before = json.dumps(cache, sort_keys=True)
+    found = any([has_sha_ni_openssl(path, cache) for path in openssl_candidates(exe)])
+    if json.dumps(cache, sort_keys=True) != before:
+        cache = {key: value for key, value in cache.items() if os.path.exists(key)}
+        try:
+            OPENSSL_SCAN_CACHE.parent.mkdir(parents=True, exist_ok=True)
+            staged = "%s.%d" % (OPENSSL_SCAN_CACHE, os.getpid())
+            with open(staged, "w") as target:
+                json.dump(cache, target)
+            os.replace(staged, OPENSSL_SCAN_CACHE)
+        except OSError:
+            pass
+    return found
 
 
 STORE_LAUNCHER = ".droiddeck-launch.bat"
@@ -343,6 +425,12 @@ def split_second_x87_fip(game):
 def inno_setup_stability(game):
     if is_inno_setup(game.exe):
         return STABILITY_FEX, [], "Inno Setup installer: FEX Stability settings (under Performance + TSO the 32-bit setup stub corrupts its own paths)"
+
+
+@fix
+def openssl_sha_ni(game):
+    if sha_ni_openssl(game.exe):
+        return {"FEX_HOSTFEATURES": "disablecrypto"}, [], "OpenSSL 1.0.2 to 1.0.2h: FEX hides the CPU crypto extensions (its SHA-NI SHA-1 code crashes at the first HTTPS request)"
 
 
 @fix
