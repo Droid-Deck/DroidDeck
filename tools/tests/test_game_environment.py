@@ -3672,14 +3672,16 @@ class ProtonDefaultTest(unittest.TestCase):
     def test_a_listed_title_with_a_bundled_arm64_linux_build_defaults_to_fex(self):
         globals_ = COMPAT["native_targets"].__globals__
         original_platforms = globals_["appinfo_platforms"]
+        app_kinds = {"4385780": "game", "4415500": "demo", "42": "game"}
         globals_["appinfo_platforms"] = lambda _path, wanted: {
-            app: ({"linux", "windows"}, "64", "game") for app in ("4385780", "42") if app in wanted
+            app: ({"linux", "windows"}, "64", kind) for app, kind in app_kinds.items() if app in wanted
         }
         try:
-            native = COMPAT["native_targets"]("/nonexistent", ["4385780", "42"])
+            native = COMPAT["native_targets"]("/nonexistent", ["4385780", "4415500", "42"])
         finally:
             globals_["appinfo_platforms"] = original_platforms
         self.assertEqual(native["4385780"], COMPAT["FEX_TOOL"])
+        self.assertEqual(native["4415500"], COMPAT["FEX_TOOL"])
         self.assertIs(native["42"], COMPAT["NATIVE_CHOICE"])
 
         changes, auto = COMPAT["plan_mapping"](

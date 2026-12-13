@@ -34,7 +34,7 @@ ARM64_TOOL_DEPENDENCIES = (("1826330", "Proton EasyAntiCheat Runtime"),
 VALVE_PROTON_ENV = "DD_VALVE_PROTON"
 # Linux builds that bundle an arm64 binary their launcher starts; Steamworks offers no arm64
 # launch-option architecture, so appinfo cannot say so (#1774).
-FEX_DEFAULT_APPS = frozenset({"4385780"})
+FEX_DEFAULT_APPS = frozenset({"4385780", "4415500"})
 FULLY_INSTALLED = 4
 UPDATE_REQUIRED = 2
 REQUEST_HANDOFF_SECONDS = 30
