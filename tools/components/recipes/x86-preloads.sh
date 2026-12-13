@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-docker run --rm -v "$PWD:/src" -w /src public.ecr.aws/docker/library/debian:bullseye bash -c '
+. tools/linuxfs/debian-image.env
+docker run --rm --pull never --platform linux/amd64 -v "$PWD:/src" -w /src "$DEBIAN_IMAGE" bash -c '
   set -euo pipefail
   install_compilers() {
     apt-get -o Acquire::Check-Valid-Until=false update -qq &&

@@ -78,7 +78,7 @@ class ProtonExtrasTest {
 
     @Test
     fun theSourcesInOrder() {
-        assertEquals(listOf("ge", "cachyos", "droiddeck", "bionic"), ProtonExtras.tools.map { it.id })
+        assertEquals(listOf("ge", "cachyos", "droiddeck", "anticheat", "bionic"), ProtonExtras.tools.map { it.id })
         val droiddeck = tool("droiddeck")
         assertEquals("DroidDeck-Proton", droiddeck.name)
         assertEquals("DroidDeck-Proton", droiddeck.prefix)
@@ -88,6 +88,13 @@ class ProtonExtrasTest {
         assertFalse(droiddeck.assetPattern.containsMatchIn("DroidDeck-Proton-11-7.5-aarch64.sha512sum"))
         assertFalse(droiddeck.assetPattern.containsMatchIn("DroidDeck-Proton-11-7.5-aarch64.build-info.json"))
         assertFalse(tool("cachyos").assetPattern.containsMatchIn("proton-cachyos-11.0-20261005-slr-x86_64.tar.xz"))
+        val antiCheat = tool("anticheat")
+        assertEquals("Droid-Deck/DroidDeck-Proton", antiCheat.repo)
+        assertEquals("DroidDeck-Proton", antiCheat.prefix)
+        assertTrue(antiCheat.assetPattern.containsMatchIn("DroidDeck-Proton-11-14.3-x86_64.tar.gz"))
+        assertFalse(antiCheat.assetPattern.containsMatchIn("DroidDeck-Proton-11-14.3-x86_64.sha512sum"))
+        assertFalse(antiCheat.assetPattern.containsMatchIn("DroidDeck-Proton-11-14.3-aarch64.tar.gz"))
+        assertFalse(droiddeck.assetPattern.containsMatchIn("DroidDeck-Proton-11-14.3-x86_64.tar.gz"))
     }
 
     @Test
@@ -182,6 +189,55 @@ class ProtonExtrasTest {
     }
 
     @Test
+    fun x86_64BuildsAreNotTakenForTheArm64Tool() {
+        val tools = temp.newFolder("compatibilitytools.d")
+        for (name in listOf("DroidDeck-Proton 11-7.5", "DroidDeck-Proton-11-14.2-x86_64")) installTool(tools, name)
+        File(tools, "DroidDeck-Proton-11-14.2-x86_64/files/lib/wine/x86_64-unix").mkdirs()
+        File(tools, "DroidDeck-Proton 11-7.5/files/lib/wine/x86_64-unix").mkdirs()
+        File(tools, "DroidDeck-Proton 11-7.5/files/bin-arm64").mkdirs()
+        assertEquals(listOf("DroidDeck-Proton 11-7.5"), ProtonExtras.installedIn(tools, tool("droiddeck")))
+        assertTrue(ProtonExtras.x86_64Build(File(tools, "DroidDeck-Proton-11-14.2-x86_64")))
+        assertEquals(listOf("DroidDeck-Proton-11-14.2-x86_64"), ProtonExtras.installedIn(tools, tool("anticheat")))
+    }
+
+    @Test
+    fun theX86_64BuildIsFetchedOnlyForAnInstalledAntiCheatRuntimeUnlessTheUserRemovedIt() {
+        val context = RuntimeEnvironment.getApplication()
+        val tools = File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/compatibilitytools.d")
+        tools.deleteRecursively()
+        File(context.filesDir, "proton-latest.json").writeText(
+            """{"anticheat":{"tag":"DroidDeck-Proton-11-14.3","at":1}}""")
+        val antiCheat = tool("anticheat")
+        ProtonExtras.setDeclined(context, false, "anticheat")
+        assertNull(ProtonExtras.missing(context, antiCheat) { false })
+        assertEquals("DroidDeck-Proton-11-14.3", ProtonExtras.missing(context, antiCheat) { true })
+        ProtonExtras.setDeclined(context, true, "anticheat")
+        assertNull(ProtonExtras.missing(context, antiCheat) { true })
+        assertFalse(ProtonExtras.declined(context))
+        ProtonExtras.setDeclined(context, false, "anticheat")
+        installTool(tools, "DroidDeck-Proton 11-14.2")
+        File(tools, "DroidDeck-Proton 11-14.2/files/bin-arm64").mkdirs()
+        assertEquals("DroidDeck-Proton-11-14.3", ProtonExtras.missing(context, antiCheat) { true })
+        installTool(tools, "DroidDeck-Proton-11-14.2-x86_64")
+        File(tools, "DroidDeck-Proton-11-14.2-x86_64/files/lib/wine/x86_64-unix").mkdirs()
+        assertNull(ProtonExtras.missing(context, antiCheat) { true })
+    }
+
+    @Test
+    fun anAntiCheatRuntimeInAnyLibraryCounts() {
+        val first = temp.newFolder("library-a")
+        val second = temp.newFolder("library-b")
+        File(second, "steamapps").mkdirs()
+        assertFalse(ProtonExtras.antiCheatRuntimeIn(listOf(first, second)))
+        File(second, "steamapps/appmanifest_1161040.acf").writeText("")
+        assertTrue(ProtonExtras.antiCheatRuntimeIn(listOf(first, second)))
+        assertFalse(ProtonExtras.antiCheatRuntimeIn(listOf(first)))
+        File(first, "steamapps").mkdirs()
+        File(first, "steamapps/appmanifest_1826330.acf").writeText("")
+        assertTrue(ProtonExtras.antiCheatRuntimeIn(listOf(first)))
+    }
+
+    @Test
     fun interruptedBuildsAreNotReportedAsInstalled() {
         val tools = temp.newFolder("compatibilitytools.d")
         installTool(tools, "GE-Proton11-10")
@@ -218,6 +274,7 @@ class ProtonExtrasTest {
             .put("ge", JSONObject().put("tag", "GE-Proton11-7").put("at", now - 60_000))
             .put("cachyos", JSONObject().put("tag", "cachyos-11.0-20261005-slr").put("at", now - 60_000))
             .put("droiddeck", JSONObject().put("tag", "DroidDeck-Proton-11-7.6").put("at", now - ProtonExtras.CHECK_EVERY_MS + 60_000))
+            .put("anticheat", JSONObject().put("tag", "DroidDeck-Proton-11-7.6").put("at", now - 60_000))
         File(context.filesDir, "proton-latest.json").writeText(latest.toString())
         assertFalse(ProtonExtras.checkLatest(context, now = now))
         assertEquals("DroidDeck-Proton-11-7.6", ProtonExtras.update(context, tool("droiddeck")))
@@ -318,6 +375,37 @@ class ProtonExtrasTest {
     }
 
     @Test
+    fun aSavedSessionKeepsOlderBuildsUntilItIsGone() {
+        val context = RuntimeEnvironment.getApplication()
+        val tools = File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/compatibilitytools.d")
+        tools.deleteRecursively()
+        installTool(tools, "DroidDeck-Proton 11-11.4")
+        installTool(tools, "DroidDeck-Proton 11-11.5")
+        installTool(tools, "DroidDeck-Bionic-12.8-r3")
+        installTool(tools, "DroidDeck-Bionic-12.8-r5")
+        val slot = File(SessionSnapshots.hostDir(context), "fA").apply {
+            mkdirs()
+            File(this, "set").writeText("saved")
+            File(this, "meta.json").writeText(JSONObject().put("build", com.droiddeck.launcher.BuildConfig.SOURCE_COMMIT).put("savedAt", 1L).toString())
+        }
+        try {
+            assertTrue(ProtonExtras.heldBySave(context))
+            ProtonExtras.tidy(context)
+            assertEquals(listOf("DroidDeck-Proton 11-11.4", "DroidDeck-Proton 11-11.5"), ProtonExtras.installedAll(context, tool("droiddeck")))
+            assertEquals(listOf("DroidDeck-Bionic-12.8-r3", "DroidDeck-Bionic-12.8-r5"), ProtonExtras.installedAll(context, tool("bionic")))
+            assertEquals(setOf("DroidDeck-Proton 11-11.4", "DroidDeck-Bionic-12.8-r3"), ProtonExtras.untidy(context))
+        } finally {
+            slot.deleteRecursively()
+        }
+        assertFalse(ProtonExtras.heldBySave(context))
+        ProtonExtras.tidy(context)
+        assertEquals(listOf("DroidDeck-Proton 11-11.5"), ProtonExtras.installedAll(context, tool("droiddeck")))
+        // a Bionic update made while the session was saved is tidied as well
+        assertEquals(listOf("DroidDeck-Bionic-12.8-r5"), ProtonExtras.installedAll(context, tool("bionic")))
+        assertTrue(ProtonExtras.untidy(context).isEmpty())
+    }
+
+    @Test
     fun droidDeckProtonIsFetchedWhenMissingUnlessTheUserRemovedIt() {
         val context = RuntimeEnvironment.getApplication()
         val tools = File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/compatibilitytools.d")
@@ -405,5 +493,72 @@ class ProtonExtrasTest {
         }
         assertTrue(result!!.complete)
         assertEquals(listOf(1), asked)
+    }
+
+    @Test
+    fun interruptedDeleteStillHidesTheRemovedBuildAndTidyReclaimsIt() {
+        val context = RuntimeEnvironment.getApplication()
+        val tools = File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/compatibilitytools.d")
+        tools.deleteRecursively()
+        installTool(tools, "DroidDeck-Proton 11-14.2")
+        installTool(tools, "DroidDeck-Proton 11-14.5")
+        val original = File(context.filesDir, "components/originals/DroidDeck-Proton_11-14.2/dxvk.wcp").apply {
+            parentFile?.mkdirs(); writeText("x")
+        }
+        var seenDoomed: File? = null
+        assertTrue(ProtonExtras.deleteTool(context, "DroidDeck-Proton 11-14.2") { doomed -> seenDoomed = doomed })
+        val trash = File(tools, ProtonExtras.REMOVED)
+        assertEquals(File(trash, "DroidDeck-Proton 11-14.2"), seenDoomed)
+        assertTrue(seenDoomed!!.isDirectory)
+        assertFalse(File(tools, "DroidDeck-Proton 11-14.2").exists())
+        assertFalse(original.exists())
+        assertEquals(listOf("DroidDeck-Proton 11-14.5"), ProtonExtras.installedAll(context, tool("droiddeck")))
+
+        ProtonExtras.tidy(context)
+        assertFalse(trash.exists())
+    }
+
+    @Test
+    fun deleteToolAndTidyDoNothingWhileASessionIsRunning() {
+        val context = RuntimeEnvironment.getApplication()
+        val tools = File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/compatibilitytools.d")
+        tools.deleteRecursively()
+        val build = installTool(tools, "DroidDeck-Proton 11-14.2")
+        val trash = File(tools, "${ProtonExtras.REMOVED}/stale").apply { mkdirs() }
+        SessionState.running = true
+        try {
+            assertFalse(ProtonExtras.deleteTool(context, build.name))
+            assertTrue(build.isDirectory)
+            ProtonExtras.tidy(context)
+            assertTrue(trash.isDirectory)
+        } finally {
+            SessionState.running = false
+        }
+        ProtonExtras.tidy(context)
+        assertFalse(File(tools, ProtonExtras.REMOVED).exists())
+    }
+
+    @Test
+    fun cleanRemovedStopsWhenCancelledAndLeavesRestForNextCleanup() {
+        val tools = temp.newFolder("tools")
+        val stale = File(tools, "${ProtonExtras.REMOVED}/stale").apply { mkdirs() }
+        val files = listOf(
+            File(stale, "a"),
+            File(stale, "b"),
+            File(stale, "c"),
+            File(stale, "nested/d").apply { parentFile?.mkdirs() },
+        ).onEach { it.writeText("x") }
+
+        ProtonExtras.cleanRemoved(tools) { true }
+        assertTrue(files.all { it.isFile })
+
+        var checks = 0
+        ProtonExtras.cleanRemoved(tools) { ++checks > 12 }
+        assertTrue(File(tools, ProtonExtras.REMOVED).exists())
+        assertTrue(files.any { !it.exists() })
+        assertTrue(files.any { it.isFile })
+
+        ProtonExtras.cleanRemoved(tools)
+        assertFalse(File(tools, ProtonExtras.REMOVED).exists())
     }
 }
