@@ -96,8 +96,9 @@ internal class BattleNetDownload(
             }
             override fun onLog(line: String) { handle.log("battlenet: $line") }
             override fun beforeReplace(): Boolean = try {
-                if (previous?.isInstalled == true) StoreInstalls.markUpdating(folder)
-                true
+                val marked = previous?.isInstalled != true || StoreInstalls.markUpdatingChecked(folder)
+                if (!marked) handle.log("battlenet: the install record is missing or unreadable, so no file is replaced")
+                marked
             } catch (e: Exception) {
                 handle.log("battlenet: the install record could not be switched to updating (${e.javaClass.simpleName})")
                 false

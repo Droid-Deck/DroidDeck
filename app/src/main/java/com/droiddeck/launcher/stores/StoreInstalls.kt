@@ -23,6 +23,19 @@ object StoreInstalls {
     fun markUpdating(folder: File) {
         val before = StoreGameSidecar.read(folder) ?: return
         if (!before.isInstalled) return
+        writeUpdating(folder, before)
+    }
+
+    /** True once the record says the game is being updated; false when the record cannot be read or is neither installed nor updating. */
+    fun markUpdatingChecked(folder: File): Boolean {
+        val before = StoreGameSidecar.read(folder) ?: return false
+        if (before.state == StoreGameSidecar.STATE_UPDATING) return true
+        if (!before.isInstalled) return false
+        writeUpdating(folder, before)
+        return StoreGameSidecar.read(folder)?.state == StoreGameSidecar.STATE_UPDATING
+    }
+
+    private fun writeUpdating(folder: File, before: StoreGameSidecar) {
         val stage = File.createTempFile(".droiddeck-update-", ".stage", folder)
         try {
             java.io.FileOutputStream(stage).use {

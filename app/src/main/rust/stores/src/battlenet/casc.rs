@@ -356,6 +356,12 @@ pub struct Writer {
     stored: Vec<Key9>,
     added: HashSet<Key9>,
     unsynced: u64,
+    /// Per archive, the end of the data the installed index may still point at.
+    limits: Vec<u64>,
+}
+
+fn entry_within(limits: &[u64], e: &Entry) -> bool {
+    limits.get(e.archive as usize).is_some_and(|len| e.offset as u64 + e.size as u64 <= *len)
 }
 
 /// The journal's bytes; a journal that is not there is an install that has not started.
@@ -425,7 +431,9 @@ impl Writer {
         fs::create_dir_all(dir).map_err(|e| format!("Could not create the game data folder: {e}"))?;
         let journal_path = dir.join(JOURNAL);
         let saved = read_journal(&journal_path)?;
-        let fresh_journal = saved.len() >= 16 && records(&saved[16..]).first().map_or(true, |r| r.key != MARKER);
+        // A journal with no whole record, beside index files that do not scan, says nothing about
+        // which of them are ours: nothing is removed.
+        let fresh_journal = saved.len() >= 16 && records(&saved[16..]).first().is_some_and(|r| r.key != MARKER);
         let state = match scan(dir) {
             // A fresh install interrupted while it published its index files holds only some of the
             // 16: they are ours, and the journal has every blob they list.
@@ -474,22 +482,6 @@ impl Writer {
             publish_journal(&journal_path, &base)?;
             (base, None)
         };
-        if let Some(state) = &state {
-            versions = state.versions;
-            for (b, v) in state.versions.iter().enumerate() {
-                // An entry past the end of its archive (missing or cut short) is not stored: it is
-                // downloaded again, and the index written at the end replaces it.
-                let sizes = &state.archive_sizes;
-                stored.extend(
-                    load_bucket(dir, b, *v)?
-                        .into_iter()
-                        .filter(|e| sizes.get(e.archive as usize).is_some_and(|len| e.offset as u64 + e.size as u64 <= *len))
-                        .map(|e| e.key),
-                );
-            }
-            stored.sort_unstable();
-            stored.dedup();
-        }
         let saved = read_journal(&journal_path)?;
         let skip = if start.is_some() { 1 } else { 0 };
         let recs = records(saved.get(16..).unwrap_or(&[]));
@@ -512,6 +504,7 @@ impl Writer {
         }
         let mut journal_len = (16 + kept * RECORD) as u64;
         let mut saved = saved;
+        let mut marker_end = start.map(|s| s.1);
         if archive >= 0 {
             // An archive that shrank below where the update began has lost data: the update resumes
             // from what is really there, and the file is never extended back to a stale offset.
@@ -521,6 +514,7 @@ impl Writer {
                     return Err("The game data is shorter than its journal says".into());
                 }
                 end = len;
+                marker_end = Some(len);
                 let mut head = base.to_vec();
                 head.extend_from_slice(&record(&MARKER, archive as u16, end, 0, 2));
                 publish_journal(&journal_path, &head)?;
@@ -532,6 +526,24 @@ impl Writer {
             // Records past the last one that holds, and a record a failed write left half written.
             let f = OpenOptions::new().write(true).open(&journal_path).map_err(|e| e.to_string())?;
             f.set_len(journal_len).map_err(|e| e.to_string())?;
+        }
+        // How far into each archive the installed index may point. Whatever lies past the end of the
+        // archive the update began in, or past where it now stops, is gone for good: later appends
+        // reuse that space, so an old entry there would name another blob's bytes.
+        let mut limits: Vec<u64> = Vec::new();
+        if let Some(state) = &state {
+            versions = state.versions;
+            limits = state.archive_sizes.clone();
+            if let (Some((a, _)), Some(m)) = (start, marker_end) {
+                if let Some(l) = limits.get_mut(a as usize) {
+                    *l = (*l).min(m);
+                }
+            }
+            for (b, v) in state.versions.iter().enumerate() {
+                stored.extend(load_bucket(dir, b, *v)?.into_iter().filter(|e| entry_within(&limits, e)).map(|e| e.key));
+            }
+            stored.sort_unstable();
+            stored.dedup();
         }
         let first_new = start.map_or(0, |(a, _)| a as i32 + 1);
         let mut next_archive = archive.max(first_new - 1) + 1;
@@ -565,6 +577,7 @@ impl Writer {
             stored,
             added,
             unsynced: 0,
+            limits,
         })
     }
 
@@ -668,7 +681,13 @@ impl Writer {
         let mut written = Vec::new();
         let mut count = 0;
         for b in 0..16 {
-            let mut entries = if self.update { load_bucket(&self.dir, b, self.versions[b])? } else { Vec::new() };
+            let mut entries = if self.update {
+                let mut old = load_bucket(&self.dir, b, self.versions[b])?;
+                old.retain(|e| entry_within(&self.limits, e));
+                old
+            } else {
+                Vec::new()
+            };
             entries.append(&mut segments[b]);
             let additions: Vec<Entry> = recs
                 .iter()
@@ -886,6 +905,46 @@ mod tests {
         assert_eq!(fs::metadata(&archive).unwrap().len(), len - 4);
         drop(Writer::open(&dir).unwrap());
         assert_eq!(fs::metadata(&archive).unwrap().len(), len - 4);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_cut_entry_is_not_revived_by_a_later_blob_that_fills_its_space() {
+        let dir = scratch("revive");
+        let (k1, k2, k3) = ([1u8; 16], [2u8; 16], [3u8; 16]);
+        let mut w = Writer::open(&dir).unwrap();
+        w.append(&k1, b"BLTE-one", false).unwrap();
+        w.append(&k2, b"BLTE-two", false).unwrap();
+        w.finish().unwrap();
+        let archive = archive_path(&dir, 0);
+        let len = fs::metadata(&archive).unwrap().len();
+        OpenOptions::new().write(true).open(&archive).unwrap().set_len(len - 4).unwrap();
+        let mut w = Writer::open(&dir).unwrap();
+        assert!(!w.contains(&k2));
+        assert!(w.append(&k3, &[9u8; 64], false).unwrap());
+        drop(w);
+        let w = Writer::open(&dir).unwrap();
+        assert!(w.contains(&k1) && w.contains(&k3));
+        assert!(!w.contains(&k2));
+        w.finish().unwrap();
+        let all: Vec<Entry> = (0..16).flat_map(|b| load_bucket(&dir, b, 2).unwrap()).collect();
+        assert_eq!(all.iter().filter(|e| e.key == key9(&k2)).count(), 0);
+        assert_eq!(all.iter().filter(|e| e.key == key9(&k3)).count(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_short_journal_beside_some_index_files_removes_nothing() {
+        let dir = scratch("partial");
+        let mut w = Writer::open(&dir).unwrap();
+        w.append(&[1u8; 16], b"BLTE-one", false).unwrap();
+        w.finish().unwrap();
+        let idx: Vec<_> = fs::read_dir(&dir).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".idx")).collect();
+        fs::remove_file(idx[0].path()).unwrap();
+        fs::write(dir.join(JOURNAL), [7u8; 20]).unwrap();
+        assert!(Writer::open(&dir).is_err());
+        assert!(archive_path(&dir, 0).exists());
+        assert_eq!(fs::read_dir(&dir).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".idx")).count(), idx.len() - 1);
         let _ = fs::remove_dir_all(&dir);
     }
 

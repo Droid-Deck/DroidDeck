@@ -540,7 +540,8 @@ struct CancelWriter<'a, W: std::io::Write>(W, &'a AtomicBool);
 impl<W: std::io::Write> std::io::Write for CancelWriter<'_, W> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         if self.1.load(Ordering::SeqCst) {
-            return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "cancelled"));
+            // Not Interrupted: write_all retries that kind, and the decode would never stop.
+            return Err(std::io::Error::new(std::io::ErrorKind::Other, "cancelled"));
         }
         self.0.write(buf)
     }
@@ -1078,6 +1079,17 @@ mod tests {
             Err(Stop::Cancelled) => panic!("cancelled"),
             Err(Stop::Failed(e)) => panic!("{e}"),
         }
+    }
+
+    #[test]
+    fn a_cancelled_decode_stops_instead_of_being_retried_by_write_all() {
+        use std::io::Write;
+        let cancel = AtomicBool::new(true);
+        let mut out = CancelWriter(Vec::new(), &cancel);
+        let started = std::time::Instant::now();
+        assert!(out.write_all(b"data").is_err());
+        assert!(started.elapsed().as_secs() < 5);
+        assert!(out.0.is_empty());
     }
 
     #[test]
