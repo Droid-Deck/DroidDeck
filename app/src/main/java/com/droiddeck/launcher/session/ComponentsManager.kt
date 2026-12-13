@@ -1486,14 +1486,15 @@ object ComponentsManager {
             }
         }
         for ((rule, auto, covers, replaces, label) in rules) {
-            val state = loadState(context)
-            val targets = installed.filter { p ->
+            fun wanted(state: JSONObject, p: Proton): Boolean {
                 val active = state.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(rule.comp)
                 val current = active?.optString("protonVersion") == p.version
                 val queued = state.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(rule.comp)
-                covers(p) && !manualQueued(queued) && (forcedPackageWanted(active?.optString("file"), current) ||
+                return covers(p) && !manualQueued(queued) && (forcedPackageWanted(active?.optString("file"), current) ||
                     (auto && autoChoiceStale(active, rule.file)) || (replaces.isNotEmpty() && current && active?.optString("file").orEmpty() in replaces))
             }
+            val selected = loadState(context)
+            val targets = installed.filter { wanted(selected, it) }
             if (targets.isEmpty()) continue
             val missing = runCatching { missingPackage(context, rule, lookup, fetch) }.getOrElse { e ->
                 Log.w(TAG, "${rule.file}: ${e.message}", e)
@@ -1504,7 +1505,20 @@ object ComponentsManager {
                 continue
             }
             if (label != null) lines.add(label)
-            lines.add(targets.joinToString("; ") { p -> if (auto) each(p) { applyAuto(p.id, rule.file) } else apply(p.id, rule.file) })
+            lines.add(targets.joinToString("; ") { p ->
+                synchronized(lock) {
+                    val state = loadState(context)
+                    when {
+                        !wanted(state, p) -> {
+                            val kept = state.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(rule.comp)?.takeIf { manualQueued(it) }
+                                ?: state.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(rule.comp)
+                            "${LABEL[rule.comp]}: ${p.name} keeps ${kept?.optString("label").orEmpty()}"
+                        }
+                        auto -> each(p) { applyAuto(p.id, rule.file) }
+                        else -> apply(p.id, rule.file)
+                    }
+                }
+            })
         }
         return lines.filter { it.isNotEmpty() }.joinToString("; ").ifEmpty { null }
     }
