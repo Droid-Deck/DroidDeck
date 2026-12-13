@@ -147,6 +147,39 @@ class SessionEndHintTest {
     }
 
     @Test
+    fun fexMissingInFailedSessionWinsOverGpuDeviceLost() {
+        val prevProgram = SessionState.program
+        SessionState.program = null
+        try {
+            val expectedFex = activity.getString(R.string.session_end_fex_missing, activity.getString(R.string.session_end_program))
+            assertEquals(
+                expectedFex,
+                hintText(log("== droiddeck-session Thu Dec 10 10:00:00 mode=steam\ndroiddeck-fex: x86 Linux programs need FEX\n[gamescope] [Error] vulkan: vk.WaitSemaphores( device(), &waitInfo, ~0ull ) failed! (VkResult: -4)\n")),
+            )
+            assertEquals(
+                "test GPU\n" + activity.getString(R.string.session_end_gpu_device_lost),
+                hintText(log("== droiddeck-session Thu Dec 10 10:00:00 mode=steam\ndroiddeck-fex: x86 Linux programs need FEX\n== droiddeck-session Thu Dec 10 10:01:00 mode=steam\n[gamescope] [Error] vulkan: vk.WaitSemaphores( device(), &waitInfo, ~0ull ) failed! (VkResult: -4)\n")),
+            )
+        } finally {
+            SessionState.program = prevProgram
+        }
+    }
+
+    @Test
+    fun gpuDeviceLostDoesNotSuggestVenusWhenAlreadyEnabledInPrefs() {
+        val prevVenus = SessionPrefs.venus(activity)
+        SessionPrefs.setVenus(activity, true)
+        try {
+            assertEquals(
+                "test GPU\n" + activity.getString(R.string.session_end_gpu_device_lost),
+                hintText(log("[gamescope] [Error] vulkan: vk.WaitSemaphores( device(), &waitInfo, ~0ull ) failed! (VkResult: -4)\n")),
+            )
+        } finally {
+            SessionPrefs.setVenus(activity, prevVenus)
+        }
+    }
+
+    @Test
     fun missingEmptyAndUnrelatedLogsHaveNoHint() {
         assertNull(hint(null))
         assertNull(hint(File(temporary.root, "missing.log")))

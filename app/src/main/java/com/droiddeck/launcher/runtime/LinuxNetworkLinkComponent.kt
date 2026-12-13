@@ -305,7 +305,7 @@ class LinuxNetworkLinkComponent(
             val existing = if (hosts.isFile) hosts.readText() else null
             val wanted = hostsText(existing)
             if (wanted != existing) replace(hosts, wanted)
-            Log.i(TAG, "resolver: " + servers.joinToString(" "))
+            Log.i(TAG, "resolver: " + com.droiddeck.launcher.core.LogRedactor.describeAddresses(servers.joinToString(" ")))
         } catch (e: IOException) {
             Log.w(TAG, "Could not write the resolver", e)
         }
