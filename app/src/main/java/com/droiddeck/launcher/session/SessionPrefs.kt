@@ -768,7 +768,9 @@ object SessionPrefs {
     private fun mangoappSession(context: Context) =
         SessionState.mode == SessionService.MODE_STEAM && mangoapp(context)
 
-    fun lowLatency(context: Context): Boolean = prefs(context).getBoolean("lowLatency", true)
+    const val LOW_LATENCY_DEFAULT = false
+
+    fun lowLatency(context: Context): Boolean = prefs(context).getBoolean("lowLatency", LOW_LATENCY_DEFAULT)
 
     fun setLowLatency(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("lowLatency", on).apply()
