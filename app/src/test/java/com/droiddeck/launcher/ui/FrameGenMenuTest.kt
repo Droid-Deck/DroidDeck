@@ -109,4 +109,38 @@ class FrameGenMenuTest {
             compose.onNodeWithText(context.getString(R.string.lsfg_flow_scale, percent)).assertIsNotEnabled()
         }
     }
+
+    @Test fun sessionMenuShowsFlowScaleOnlyForLsfgAndWorksInAdaptiveMode() {
+        val mode = mutableStateOf(FrameGen.Mode(FrameGen.ENGINE_ZEROFG, 2))
+        var applied = 0
+        compose.setContent {
+            DroidDeckTheme {
+                FrameGenMenu(
+                    mode = mode.value,
+                    lossless = Lossless.State(owned = true, ready = true),
+                    onPick = { mode.value = it },
+                    onLsfgFlowScale = { applied++ },
+                    sessionHost = rememberMenuHost(),
+                )
+            }
+        }
+
+        val scale100 = context.getString(R.string.lsfg_flow_scale, 100)
+        val hint = context.getString(R.string.lsfg_flow_scale_hint)
+        compose.onNodeWithText(scale100).assertDoesNotExist()
+        compose.onNodeWithText(hint).assertDoesNotExist()
+
+        compose.runOnIdle { mode.value = FrameGen.Mode(FrameGen.ENGINE_LSFG, target = 90) }
+
+        FrameGen.LSFG_FLOW_PERCENTS.forEach { percent ->
+            compose.onNodeWithText(context.getString(R.string.lsfg_flow_scale, percent)).assertIsEnabled()
+        }
+        compose.onNodeWithText(hint).assertExists()
+
+        compose.onNodeWithText(scale100).performClick()
+        compose.runOnIdle {
+            assertEquals(100, FrameGen.lsfgFlowPercent(context))
+            assertEquals(1, applied)
+        }
+    }
 }
