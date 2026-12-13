@@ -1,0 +1,178 @@
+#!/usr/bin/python3
+"""Opt-in Steam compatibility tool for an Android Machlator session."""
+import argparse
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import shutil
+import struct
+import sys
+import tempfile
+
+TOOL = "DroidDeck Machlator"
+PACKAGE = "com.K1rAQu.Machlator"
+APP_ID = "1091500"
+TOOL_ID = "dd-machlator"
+LAUNCH = "/usr/local/bin/droiddeck-android-app"
+VDF = """\"compatibilitytools\"
+{
+    \"compat_tools\"
+    {
+        \"dd-machlator\"
+        {
+            \"install_path\" \".\"
+            \"display_name\" \"DroidDeck Machlator (Experimental)\"
+            \"from_oslist\" \"windows\"
+            \"to_oslist\" \"linux\"
+        }
+    }
+}
+"""
+MANIFEST = """\"manifest\"
+{
+    \"version\" \"2\"
+    \"commandline\" \"/dd-machlator %verb%\"
+    \"use_sessions\" \"1\"
+}
+"""
+
+def has_arm64(stream):
+    magic = stream.read(4)
+    if magic == bytes.fromhex("cffaedfe"):
+        return stream.read(4) == struct.pack("<I", 0x0100000C)
+    formats = {bytes.fromhex(signature): (endian, size) for signature, endian, size in (
+        ("cafebabe", ">", 20), ("cafebabf", ">", 32),
+        ("bebafeca", "<", 20), ("bfbafeca", "<", 32),
+    )}
+    if magic not in formats:
+        return False
+    endian, size = formats[magic]
+    header = stream.read(4)
+    if len(header) != 4:
+        return False
+    count, = struct.unpack(endian + "I", header)
+    if count > 64:
+        return False
+    for _ in range(count):
+        entry = stream.read(size)
+        if len(entry) != size:
+            return False
+        cpu, = struct.unpack(endian + "I", entry[:4])
+        if cpu == 0x0100000C:
+            return True
+    return False
+
+
+def game_folder(folder):
+    folder = Path(folder).resolve(strict=True)
+    bundle = folder / "Cyberpunk2077.app"
+    if folder.name == bundle.name:
+        bundle, folder = folder, folder.parent
+    contents = (bundle / "Contents").resolve(strict=True)
+    if not contents.is_relative_to(folder):
+        raise ValueError("The game bundle points outside the selected folder")
+    info = (contents / "Info.plist").resolve(strict=True)
+    if not info.is_relative_to(contents) or not info.is_file() or info.stat().st_size > (1 << 20):
+        raise ValueError("Invalid Mac app Info.plist")
+    with info.open("rb") as stream:
+        metadata = plistlib.load(stream)
+    name = metadata.get("CFBundleExecutable") if isinstance(metadata, dict) else None
+    if not isinstance(name, str) or name in ("", ".", "..") or Path(name).name != name:
+        raise ValueError("Invalid Mac app executable name")
+    binary = (contents / "MacOS" / name).resolve(strict=True)
+    if not binary.is_relative_to(contents) or not binary.is_file():
+        raise ValueError("The game executable points outside its bundle")
+    with binary.open("rb") as stream:
+        if not has_arm64(stream):
+            raise ValueError("Cyberpunk needs its Apple Silicon Mac build, not x86 or Windows files")
+    return folder
+
+
+def register(steam, folder):
+    folder = game_folder(folder)
+    root = Path(steam).resolve(strict=True)
+    if not (root / "steamapps").is_dir():
+        raise ValueError("Choose a Steam install with a steamapps folder")
+    tools = root / "compatibilitytools.d"
+    tools.mkdir(exist_ok=True)
+    target = tools / TOOL
+    if target.exists() or target.is_symlink():
+        raise ValueError("A Machlator tool is already installed; move that tool aside first")
+    # Prepare a complete tool before Steam discovers it.
+    with tempfile.TemporaryDirectory(prefix=".dd-machlator-", dir=tools) as scratch:
+        staged = Path(scratch) / TOOL
+        staged.mkdir()
+        shutil.copyfile(__file__, staged / TOOL_ID)
+        (staged / TOOL_ID).chmod(0o755)
+        (staged / "compatibilitytool.vdf").write_text(VDF)
+        (staged / "toolmanifest.vdf").write_text(MANIFEST)
+        (staged / "game.json").write_text(json.dumps({"folder": str(folder)}) + "\n")
+        staged.rename(target)
+    return target
+
+
+def proton(tools):
+    eligible = []
+    for folder in tools.glob("DroidDeck-Proton*"):
+        wrapper = folder / "droiddeck-proton-wrap"
+        if ((folder / "bionic/launch.sh").exists() or not os.access(wrapper, os.X_OK)
+                or not (folder / "proton").is_file() or not (folder / "files/bin-arm64").is_dir()):
+            continue
+        eligible.append((tuple(map(int, re.findall(r"\d+", folder.name))), folder.name, wrapper))
+    if eligible:
+        return max(eligible)[2]
+    valve = tools / "droiddeck-proton-arm64/droiddeck-proton"
+    return valve if os.access(valve, os.X_OK) else None
+
+
+def preflight(tool, env, helper):
+    if env.get("SteamAppId") != APP_ID:
+        raise ValueError("The Machlator pilot is only for Cyberpunk 2077 (1091500)")
+    config = json.loads((tool / "game.json").read_text())
+    folder = game_folder(config["folder"])
+    if not os.access(helper, os.X_OK):
+        raise ValueError("DroidDeck's Android app bridge is not installed")
+    if not env.get("DD_ANDROID_ADB_SERIAL", "").startswith("127.0.0.1:") or not os.access(
+        env.get("DD_ANDROID_ADB_KEY", ""), os.R_OK
+    ):
+        raise ValueError("Pair Wireless debugging in DroidDeck before using Machlator")
+    return folder
+
+
+def launch(tool, args, env=os.environ, helper=LAUNCH, execute=os.execv):
+    try:
+        if not args or args[0] not in ("run", "waitforexitandrun") or len(args) < 2:
+            raise ValueError("Not a Steam game launch")
+        folder = preflight(tool, env, helper)
+    except (OSError, ValueError, KeyError, TypeError, plistlib.InvalidFileException,
+            OverflowError, struct.error) as exc:
+        wrapper = proton(tool.parent)
+        if not wrapper:
+            raise ValueError(f"{exc}. Select an installed Proton tool and try again") from None
+        print(f"{TOOL}: {exc}. Using {wrapper.parent.name} for this launch.", file=sys.stderr, flush=True)
+        return execute(str(wrapper), [str(wrapper), *args])
+    print(f"{TOOL}: in Machlator, add and open Cyberpunk from {folder}.", flush=True)
+    # The mirror owns Steam's launch lifetime. Do not start Proton after an Android launch has begun.
+    return execute(helper, [helper, PACKAGE])
+
+
+def main():
+    args = sys.argv[1:]
+    if args and args[0] == "--register":
+        parser = argparse.ArgumentParser(description="Register the experimental Cyberpunk compatibility tool")
+        parser.add_argument("--register", action="store_true")
+        parser.add_argument("--steam-root", type=Path, default=Path.home() / ".local/share/Steam")
+        parser.add_argument("--game-folder", type=Path, required=True)
+        opts = parser.parse_args(args)
+        print(f"Installed {register(opts.steam_root, opts.game_folder)}. Restart Steam to see it.")
+    else:
+        launch(Path(__file__).resolve().parent, args)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, plistlib.InvalidFileException) as exc:
+        sys.exit(f"{TOOL}: {exc}")

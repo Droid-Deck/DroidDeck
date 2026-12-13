@@ -797,6 +797,8 @@ def adopt_extras(tools):
         if entry in dict(OWN_TOOLS) or entry == FEX_TOOL or entry.startswith("."):
             continue
         tool_dir = os.path.join(tools, entry)
+        if entry == "DroidDeck Machlator" and os.path.isfile(os.path.join(tool_dir, "dd-machlator")):
+            continue
         manifest = os.path.join(tool_dir, "toolmanifest.vdf")
         if not os.path.isdir(tool_dir) or not os.path.isfile(manifest):
             continue
