@@ -168,11 +168,16 @@ object BattleNetInstall {
 
     internal fun updateItem(game: InstalledStoreGame, uid: String) = CatalogItem(
         Store.BATTLENET, game.sidecar.id, game.sidecar.title, game.sidecar.hero, tallImageUrl = game.sidecar.cover, owned = true,
-        extra = mapOf(INSTALL_UID to uid, UPDATE_FOLDER to game.folder.absolutePath),
+        // Known when the update is queued: a record of ours that is later missing is then a failure, not an adoption.
+        extra = mapOf(INSTALL_UID to uid, UPDATE_FOLDER to game.folder.absolutePath) +
+            (if (BattleNetBackend.engineOwned(game.folder, game.sidecar.id)) mapOf(ENGINE_UPDATE to "1") else emptyMap()),
     )
 
     internal fun updateFolder(item: CatalogItem): File? = item.extra[UPDATE_FOLDER]?.let(::File)
 
+    internal fun isEngineUpdate(item: CatalogItem): Boolean = item.extra[ENGINE_UPDATE] == "1"
+
+    internal const val ENGINE_UPDATE = "engineUpdate"
     internal const val INSTALL_UID = "installUid"
     internal const val UPDATE_FOLDER = "updateFolder"
     internal const val STALLED = "stalled"

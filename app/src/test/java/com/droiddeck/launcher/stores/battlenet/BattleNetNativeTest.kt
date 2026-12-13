@@ -182,6 +182,16 @@ class BattleNetNativeTest {
         dir.deleteRecursively()
     }
 
+    @Test fun anUpdateQueuedAgainstOurRecordStaysAnEngineUpdate() {
+        val dir = java.nio.file.Files.createTempDirectory("eng").toFile()
+        val sidecar = StoreGameSidecar(Store.BATTLENET, "wow", "World of Warcraft", "Wow.exe")
+        val agent = BattleNetInstall.updateItem(InstalledStoreGame(sidecar, dir), "wow_enus")
+        assertEquals(false, BattleNetInstall.isEngineUpdate(agent))
+        StoreGameSidecar.file(dir).writeText(sidecar.toJson().toString())
+        assertTrue(BattleNetInstall.isEngineUpdate(BattleNetInstall.updateItem(InstalledStoreGame(sidecar, dir), "wow_enus")))
+        dir.deleteRecursively()
+    }
+
     @Test fun theInstalledLanguageIsReadFromTheActiveRowsTags() {
         val table = "Branch!STRING:0|Active!DEC:1|Tags!STRING:0\neu|0|Windows x86_64 EU? enUS speech?\neu|1|Windows x86_64 EU? deDE speech?:Windows x86_64 EU? deDE text?\n"
         assertEquals("deDE", BattleNetInstall.localeOf(table))

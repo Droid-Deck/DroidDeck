@@ -108,7 +108,9 @@ internal class BattleNetDownload(
             override fun beforeReplace(): Boolean = try {
                 // Anything that replaces an existing install, a retry of an interrupted update included, needs its record switched.
                 // A game the Agent installed has no record of ours yet: its first native update adopts it, so there is nothing to switch.
-                val replaces = previous?.let { it.store == Store.BATTLENET && (it.isInstalled || it.state == StoreGameSidecar.STATE_UPDATING) } == true
+                // An update queued against a record of ours stays one if the record has since gone missing.
+                val replaces = previous?.let { it.store == Store.BATTLENET && (it.isInstalled || it.state == StoreGameSidecar.STATE_UPDATING) } == true ||
+                    BattleNetInstall.isEngineUpdate(item)
                 val marked = !replaces || StoreInstalls.markUpdatingChecked(folder)
                 if (!marked) handle.log("battlenet: the install record is missing or unreadable, so no file is replaced")
                 marked
