@@ -143,6 +143,7 @@ class DefaultFocusHighlightTest {
             screen.create()
             assertFalse(screen.window!!.decorView.defaultFocusHighlightEnabled)
             assertFalse(screen.surfaceView.defaultFocusHighlightEnabled)
+            assertFalse(screen.trackingRecovery.defaultFocusHighlightEnabled)
             assertFalse((screen.surfaceView.parent as View).defaultFocusHighlightEnabled)
         } finally {
             screen.dismiss()
