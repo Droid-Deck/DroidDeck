@@ -105,6 +105,9 @@ class QueuedFramesTest(unittest.TestCase):
     def test_tier2_presents_directly_with_zero_second_gpu_pass(self):
         self.check('tier2')
 
+    def test_tier2_portrait_prerotation_preserves_zoom_crop(self):
+        self.check('tier2-rot-crop')
+
     def test_tier2_falls_back_cleanly_to_tier1_and_post_upscale(self):
         self.check('tier2-fallback')
 

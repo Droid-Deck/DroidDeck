@@ -7,7 +7,7 @@ import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
-// Copies a PC game's files from where a store installed them to where its Android port reads them.
+// Copies (or moves) a PC game's files from where a store installed them to where its Android port reads them.
 object PortData {
     enum class Shape { FOLDER, ZIP }
 
@@ -16,8 +16,13 @@ object PortData {
     // `main.pak` and `properties`" mean); empty takes the whole game folder.
     // [record]: where this copy notes which source file each output came from (in DroidDeck's own storage, since some
     // ports check their folder's file list); a stopped copy reuses only outputs it can prove are the same file.
-    class Plan(val source: File, val target: File, val shape: Shape, val only: List<File> = emptyList(), val record: File? = null) {
-        val onlyFile: File? get() = only.singleOrNull()?.takeIf { it.isFile }
+    // [move]: each source file is removed once its output is in place (renamed when both sit on one volume), so the
+    // game never takes twice its size; folders it leaves empty are removed too. [keep]: source paths a move leaves
+    // where they are (a store's install record, which its uninstall removes with the rest).
+    // [oneFile]: [only] is a single file (decided when planned, since a move takes it out of the source).
+    class Plan(val source: File, val target: File, val shape: Shape, val only: List<File> = emptyList(), val record: File? = null,
+               val move: Boolean = false, val keep: Set<String> = emptySet(), val oneFile: Boolean = only.size == 1 && only[0].isFile) {
+        val onlyFile: File? = only.singleOrNull()?.takeIf { oneFile }
         val zipFile: File get() = if (target.name.endsWith(".zip", ignoreCase = true)) target else File(target.parentFile, target.name + ".zip")
         val result: File get() = if (shape == Shape.ZIP) zipFile else onlyFile?.let { File(target, it.name) } ?: target
     }
@@ -90,13 +95,17 @@ object PortData {
     class Overlap : IOException("the target is inside the source or the source inside the target")
 
     fun plan(port: PortCatalog.Port, need: PortCatalog.DataNeed?, source: File, target: File, shape: Shape, named: List<String> = emptyList(),
-             record: File? = null): Plan {
+             record: File? = null, move: Boolean = false, keep: Set<String> = emptySet()): Plan {
+        // A stopped move already took what is gone from the source and sits in the target: it stays in the plan, as a
+        // path that no longer exists, so the plan keeps its shape and the rest is still taken.
+        fun find(name: String): File = PortMatch.locate(source, name)
+            ?: if (move && shape == Shape.FOLDER && PortMatch.locate(target, name) != null) File(source, File(name).name) else throw MissingFile(name)
         need?.fileName?.let { name ->
-            val only = PortMatch.locate(source, name)?.takeIf { it.isFile } ?: throw MissingFile(name)
-            return Plan(source, target, shape, listOf(only), record)
+            val only = find(name).takeIf { it.isFile || !it.exists() } ?: throw MissingFile(name)
+            return Plan(source, target, shape, listOf(only), record, move, keep, oneFile = true)
         }
         // Every name picked must still be there; an empty list here would otherwise mean the whole folder.
-        return Plan(source, target, shape, named.map { PortMatch.locate(source, it) ?: throw MissingFile(it) }.distinct(), record)
+        return Plan(source, target, shape, named.map { find(it) }.distinct(), record, move, keep)
     }
 
     // Which of the names a port's instructions mention this copy of the game has, so the page can offer them alone.
@@ -109,7 +118,7 @@ object PortData {
         val roots = plan.only.ifEmpty { null }
         val out = mutableListOf<Item>()
         if (roots == null) walk(plan.source, plan.source, out)
-        else roots.forEach { r -> if (r.isFile) out += Item(r, r.name, r.length()) else walk(r, r.parentFile ?: r, out) }
+        else roots.forEach { r -> if (r.isFile) out += Item(r, r.name, r.length()) else if (r.exists()) walk(r, r.parentFile ?: r, out) }
         return out.distinctBy { it.rel }.sortedBy { it.rel }
     }
 
@@ -182,8 +191,12 @@ object PortData {
     fun copy(plan: Plan, cancelled: () -> Boolean = { false }, progress: (Progress) -> Unit = {}): File {
         val out = if (plan.shape == Shape.ZIP) plan.zipFile else plan.target
         if (overlaps(plan.source, out)) throw Overlap()
-        val list = files(plan)
-        if (list.isEmpty()) throw IOException("no files in ${plan.source}")
+        val list = if (plan.move && plan.only.isEmpty() && !plan.source.exists()) emptyList() else files(plan)
+        // A stopped move may already have taken every file; what it left in the target is the result.
+        if (list.isEmpty()) {
+            if (plan.move && plan.result.exists()) return plan.result
+            throw IOException("no files in ${plan.source}")
+        }
         val total = list.sumOf { it.size }
         var done = 0L
         val buf = ByteArray(1 shl 20)
@@ -197,6 +210,12 @@ object PortData {
         }
         if (plan.shape == Shape.ZIP) {
             val zip = plan.zipFile
+            // A move whose archive was published but whose clean-up stopped: rebuilding it from what is left would drop
+            // the files already taken, so the archive stays and only the clean-up is finished.
+            if (plan.move && zip.isFile && zipHolds(zip, list)) {
+                list.forEach { if (it.rel !in plan.keep) remove(it.file) }; pruneEmpty(plan)
+                return zip
+            }
             publish(zip) { part ->
                 ZipOutputStream(part.outputStream().buffered(1 shl 20)).use { z ->
                     z.setLevel(Deflater.BEST_SPEED)
@@ -211,6 +230,8 @@ object PortData {
                     }
                 }
             }
+            // The archive is complete before anything is taken from the source.
+            if (plan.move) { list.forEach { if (it.rel !in plan.keep) remove(it.file) }; pruneEmpty(plan) }
             return zip
         }
         if (!plan.target.isDirectory && !plan.target.mkdirs()) throw IOException("could not create ${plan.target}")
@@ -227,9 +248,20 @@ object PortData {
                 if (!inside(folder, plan.target) && folder.canonicalPath != plan.target.canonicalPath) {
                     throw IOException("${item.rel} would be written outside ${plan.target}")
                 }
-                if (alreadyCopied(dest, item, record)) { done += item.size; progress(Progress(done, total, item.rel)); continue }
+                val taken = plan.move && item.rel !in plan.keep
+                // Before a source is deleted, its output must hold the same bytes, not only the same size.
+                if (alreadyCopied(dest, item, record) && (!taken || sameBytes(item.file, dest))) {
+                    if (taken) remove(item.file)
+                    done += item.size; progress(Progress(done, total, item.rel)); continue
+                }
                 // Forget the old output before replacing it, so a stop between the two can't vouch for the new bytes.
                 if (record.remove(item.rel) != null) writeRecord(plan.record, record)
+                // On one volume a move is a rename: instant, and the file is never in two places.
+                if (taken && rename(item.file, dest)) {
+                    done += item.size; progress(Progress(done, total, item.rel))
+                    if (cancelled()) throw InterruptedException()
+                    continue
+                }
                 // The source's revision before reading. One that changed while it was read is never published, so the
                 // existing file stays as it was and the next copy tries again.
                 val before = sourceKey(item)
@@ -240,10 +272,82 @@ object PortData {
                 dest.setLastModified(item.file.lastModified())
                 record[item.rel] = before
                 if (++unsaved >= 50) { writeRecord(plan.record, record); unsaved = 0 }
+                // Taken from the source only once its copy is in place, so a stop never loses a file.
+                if (taken) remove(item.file)
             }
         } finally {
             writeRecord(plan.record, record)
         }
+        if (plan.move) pruneEmpty(plan)
         return plan.result
+    }
+
+    // Whether every file is in [zip] with the same size and CRC, so the archive already holds them.
+    internal fun zipHolds(zip: File, list: List<Item>): Boolean = runCatching {
+        java.util.zip.ZipFile(zip).use { z ->
+            list.all { item ->
+                val entry = z.getEntry(item.rel) ?: return@all false
+                entry.size == item.size && entry.crc == crc(item.file)
+            }
+        }
+    }.getOrDefault(false)
+
+    private fun crc(file: File): Long {
+        val c = java.util.zip.CRC32()
+        val buf = ByteArray(1 shl 20)
+        file.inputStream().use { input -> while (true) { val n = input.read(buf); if (n < 0) break; c.update(buf, 0, n) } }
+        return c.value
+    }
+
+    internal fun sameBytes(a: File, b: File): Boolean = runCatching {
+        if (a.length() != b.length()) return@runCatching false
+        val x = ByteArray(1 shl 20)
+        val y = ByteArray(1 shl 20)
+        a.inputStream().use { ia ->
+            b.inputStream().use { ib ->
+                while (true) {
+                    val n = fill(ia, x)
+                    if (fill(ib, y) != n) return@runCatching false
+                    if (n == 0) return@runCatching true
+                    for (i in 0 until n) if (x[i] != y[i]) return@runCatching false
+                }
+                @Suppress("UNREACHABLE_CODE") false
+            }
+        }
+    }.getOrDefault(false)
+
+    // Reads until [buf] is full or the stream ends; the count read.
+    private fun fill(input: java.io.InputStream, buf: ByteArray): Int {
+        var n = 0
+        while (n < buf.size) { val r = input.read(buf, n, buf.size - n); if (r < 0) break; n += r }
+        return n
+    }
+
+    // A rename over [dest]; false when the two are on different volumes (or the rename is refused), so the file is copied.
+    internal fun rename(from: File, dest: File): Boolean {
+        val dir = dest.parentFile ?: return false
+        if (!dir.isDirectory && !dir.mkdirs()) return false
+        return try {
+            java.nio.file.Files.move(from.toPath(), dest.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            true
+        } catch (e: IOException) {
+            false
+        } catch (e: UnsupportedOperationException) {
+            false
+        }
+    }
+
+    private fun remove(file: File) {
+        if (!file.delete() && file.exists()) throw IOException("could not remove ${file.path} after copying it")
+    }
+
+    // The folders a move emptied, deepest first; a folder with anything left in it (a kept file) stays.
+    private fun pruneEmpty(plan: Plan) {
+        val roots = plan.only.filter { it.isDirectory }.ifEmpty { if (plan.only.isEmpty()) listOf(plan.source) else emptyList() }
+        roots.forEach { root ->
+            root.walkBottomUp().onEnter { !java.nio.file.Files.isSymbolicLink(it.toPath()) }
+                .filter { !java.nio.file.Files.isSymbolicLink(it.toPath()) && it.isDirectory && it.list()?.isEmpty() == true }.forEach { it.delete() }
+        }
     }
 }
