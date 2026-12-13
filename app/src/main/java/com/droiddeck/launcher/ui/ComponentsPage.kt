@@ -469,8 +469,37 @@ fun ComponentsPage(
     LaunchedEffect(tab) {
         if (seenTab[0] == tab) return@LaunchedEffect
         seenTab[0] = tab
-        if (!pageFocused || inputMode.inputMode != InputMode.Keyboard) return@LaunchedEffect
+        if (!pageFocused || inputMode.inputMode != InputMode.Keyboard || (tab == PROTON_TAB && openComp != null)) return@LaunchedEffect
         focusSoon { tabFocus.getValue(tab) }
+    }
+    val subPage = remember { FocusRequester() }
+    val viewedCard = remember { FocusRequester() }
+    val lineFocus = remember { ComponentsManager.COMPONENTS.associateWith { FocusRequester() } }
+    val gameCardFocus = remember { HashMap<String, FocusRequester>() }
+    val addGameFocus = remember { FocusRequester() }
+    val seenOpen = remember { arrayOf(openComp) }
+    LaunchedEffect(openComp) {
+        val closed = seenOpen[0]
+        seenOpen[0] = openComp
+        if (closed == openComp || inputMode.inputMode != InputMode.Keyboard) return@LaunchedEffect
+        if (openComp != null) focusSoon { subPage }
+        else if (closed != null && tab == PROTON_TAB) focusSoon { lineFocus[closed] ?: tabFocus.getValue(tab) }
+    }
+    val stackedNow = remember { booleanArrayOf(narrow) }
+    val seenView = remember { arrayOf(view?.proton?.id) }
+    LaunchedEffect(view?.proton?.id) {
+        val before = seenView[0]
+        seenView[0] = view?.proton?.id
+        if (before == null || before == view?.proton?.id || !stackedNow[0] || tab != PROTON_TAB || openComp != null) return@LaunchedEffect
+        if (inputMode.inputMode == InputMode.Keyboard) focusSoon { lineFocus.getValue("dxvk") }
+    }
+    val seenGame = remember { arrayOf(selectedGameKey) }
+    LaunchedEffect(selectedGameKey) {
+        val closed = seenGame[0]
+        seenGame[0] = selectedGameKey
+        if (closed == selectedGameKey || inputMode.inputMode != InputMode.Keyboard || tab != COMP_GAMES_TAB) return@LaunchedEffect
+        if (selectedGameKey != null) focusSoon { subPage }
+        else if (closed != null) focusSoon { gameCardFocus[closed] ?: addGameFocus }
     }
 
     val compState = { l: String -> view?.components?.get(l) }
@@ -803,14 +832,16 @@ fun ComponentsPage(
             trailing?.invoke()
         }
     }
-    val componentLines: @Composable (ComponentsManager.ProtonView, Boolean) -> Unit = { v, firstDivider ->
+    val componentLines: @Composable (ComponentsManager.ProtonView, Boolean, Modifier?) -> Unit = { v, firstDivider, tracked ->
         compOrder.forEachIndexed { i, l ->
             ComponentLine(
                 ComponentsManager.LABEL[l] ?: l, compValue(v, l), modeFor(v, l), swappedIn(v, l), divider = i > 0 || firstDivider,
-                modifier = Modifier.padding(bottom = if (i == compOrder.lastIndex) 6.dp else 0.dp),
+                modifier = Modifier.padding(bottom = if (i == compOrder.lastIndex) 6.dp else 0.dp)
+                    .then(if (tracked != null) tracked.focusRequester(lineFocus.getValue(l)) else Modifier),
             ) { openComponent(v.proton.id, l) }
         }
     }
+    val besideCards = Modifier.focusProperties { left = viewedCard }
 
     val overviewTab: @Composable () -> Unit = {
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -831,7 +862,7 @@ fun ComponentsPage(
                         TwoLine(defaultView?.proton?.name ?: stringResource(if (snapshot == null) R.string.comp_reading else if (views.isEmpty()) R.string.comp_no_proton else R.string.comp_proton),
                             stringResource(R.string.comp_default_hint), titleSize = 17)
                     }
-                    defaultView?.let { componentLines(it, true) }
+                    defaultView?.let { componentLines(it, true, null) }
                 }
             }
             val gamesCard: @Composable (Modifier) -> Unit = { m ->
@@ -885,13 +916,13 @@ fun ComponentsPage(
         }
     }
 
-    val removeViewed: @Composable () -> Unit = {
+    val removeViewed: @Composable (Boolean) -> Unit = { beside ->
         view?.let { v ->
             val key = "proton:${v.proton.id}"
             val extra = protons.rows.firstOrNull { v.proton.dir.name in it.installedAll }
             val experimental = v.proton.dir.name in protons.experimental
             val removable = (extra != null || experimental) && protons.busyId == null && protons.runtimeReady && !protons.sessionRunning
-            if (removable) Box(Modifier.trackRow("remove:$key", rowsAt)) {
+            if (removable) Box(Modifier.trackRow("remove:$key", rowsAt).then(if (beside) besideCards else Modifier)) {
                 FocusText(stringResource(R.string.store_remove) + " " + v.proton.name, colors.error) {
                     ask("remove:$key", false, ctx.getString(R.string.proton_remove_title, v.proton.name), ctx.getString(R.string.proton_remove_body), ctx.getString(R.string.store_remove), true, v.proton.name) {
                         if (experimental) protonActions.onRemoveExperimental(v.proton.dir.name)
@@ -919,20 +950,22 @@ fun ComponentsPage(
             val viewed = v.proton.id == view?.proton?.id
             val isDefault = v.proton.id == defaultId
             TabCard(
-                Modifier.padding(bottom = 10.dp).trackRow("proton:${v.proton.id}", rowsAt).then(if (i == 0) Modifier.focusRequester(firstRow) else Modifier),
+                Modifier.padding(bottom = 10.dp).trackRow("proton:${v.proton.id}", rowsAt).then(if (i == 0) Modifier.focusRequester(firstRow) else Modifier)
+                    .then(if (viewed) Modifier.focusRequester(viewedCard) else Modifier),
                 selected = viewed && (!inline || views.size > 1),
-                onClick = { if (!viewed) onViewProton(v.proton.id) },
+                // An opened card holds its rows; a focusable card would keep the controller's focus off them.
+                onClick = if (viewed && inline) null else ({ if (!viewed) onViewProton(v.proton.id) }),
             ) {
                 TwoLine(v.proton.name, protonSubtitle(v), chevron = false) {
                     if (isDefault) TagPill(stringResource(R.string.comp_default_pill), pal.good)
                     else SmallButton(stringResource(R.string.comp_make_default), enabled = protons.busyId == null) { onProton(v.proton.id) }
                 }
-                if (inline && viewed) componentLines(v, true)
+                if (inline && viewed) componentLines(v, true, Modifier)
             }
         }
     }
     val componentPage: @Composable (String, Boolean) -> Unit = { l, single ->
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().focusRequester(subPage).focusGroup()) {
             BackLink(view?.proton?.name ?: stringResource(R.string.comp_proton), compact = true) { onComp(PROTON_TAB) }
             Text(
                 LayerTitle(l), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = colors.onBackground,
@@ -941,13 +974,13 @@ fun ComponentsPage(
             Box(Modifier.weight(1f).fillMaxWidth()) { detail(l, single) }
         }
     }
-    val protonTab: @Composable () -> Unit = {
+    val protonTab: @Composable (Boolean) -> Unit = { stacked ->
         val open = openComp
-        if (narrow) {
+        if (stacked) {
             if (open != null) componentPage(open, true)
             else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
                 protonCards(true)
-                removeViewed()
+                removeViewed(false)
                 Spacer(Modifier.height(12.dp))
                 protonExtras()
             }
@@ -971,9 +1004,9 @@ fun ComponentsPage(
                             else -> ""
                         }
                         Text(hint, fontSize = 13.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp, bottom = 12.dp))
-                        TabCard { Spacer(Modifier.height(6.dp)); componentLines(v, false) }
+                        TabCard { Spacer(Modifier.height(6.dp)); componentLines(v, false, besideCards) }
                         Spacer(Modifier.height(8.dp))
-                        removeViewed()
+                        removeViewed(true)
                         Spacer(Modifier.height(14.dp))
                     }
                     protonExtras()
@@ -984,7 +1017,7 @@ fun ComponentsPage(
 
     val gamesTab: @Composable () -> Unit = {
         val g = selectedGame
-        if (g != null) Column(Modifier.fillMaxSize()) {
+        if (g != null) Column(Modifier.fillMaxSize().focusRequester(subPage).focusGroup()) {
             BackLink(g.name, compact = true) { selectedGameKey = null }
             GameComponentOverrides(
                 game = g,
@@ -1028,7 +1061,8 @@ fun ComponentsPage(
             if (gameSummaries.isEmpty()) EmptyLine(stringResource(R.string.comp_games_none))
             gameSummaries.forEachIndexed { i, (game, chips) ->
                 TabCard(
-                    Modifier.padding(bottom = 10.dp).then(if (i == 0) Modifier.focusRequester(firstRow) else Modifier),
+                    Modifier.padding(bottom = 10.dp).then(if (i == 0) Modifier.focusRequester(firstRow) else Modifier)
+                        .focusRequester(gameCardFocus.getOrPut(game.profileKey) { FocusRequester() }),
                     onClick = { selectedGameKey = game.profileKey },
                 ) {
                     TwoLine(game.name, null)
@@ -1039,7 +1073,7 @@ fun ComponentsPage(
                 }
             }
             if (games.isNotEmpty()) Box(Modifier.padding(top = 4.dp)) {
-                AddButton(stringResource(R.string.comp_games_add)) { scopeMenu = true }
+                AddButton(stringResource(R.string.comp_games_add), Modifier.focusRequester(addGameFocus)) { scopeMenu = true }
                 AnchoredMenu(scopeMenu, onDismiss = { scopeMenu = false }, title = stringResource(R.string.comp_profile_configure)) { first ->
                     games.sortedBy { it.name.lowercase() }.forEachIndexed { i, game ->
                         MenuItem(game.name, checked = gameSummaries.any { it.first.profileKey == game.profileKey }, focusRequester = if (i == 0) first else null) {
@@ -1052,14 +1086,17 @@ fun ComponentsPage(
         }
     }
 
-    Box(Modifier.fillMaxSize().onGloballyPositioned { pageAt = it.positionInRoot() }.onFocusChanged { pageFocused = it.hasFocus }) {
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { pageAt = it.positionInRoot() }.onFocusChanged { pageFocused = it.hasFocus }) {
+        // The tab row needs about 720 dp beside the title; below that the Proton list also leaves its components too little room.
+        val stacked = narrow || maxWidth < 720.dp
+        stackedNow[0] = stacked
         Column(
             Modifier.fillMaxSize().padding(horizontal = if (narrow) 16.dp else 22.dp).padding(top = if (narrow) 12.dp else 18.dp)
                 .bumpers(onPrevious = { pickTab(layerStep(tab, -1)) }, onNext = { pickTab(layerStep(tab, 1)) }),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.comp_title), fontSize = if (narrow) 22.sp else 26.sp, fontWeight = FontWeight.Bold, color = colors.onBackground, maxLines = 1)
-                if (!narrow) PageTabs(tab, tabFocus, fill = false, modifier = Modifier.padding(start = 10.dp)) { pickTab(it) }
+                if (!stacked) PageTabs(tab, tabFocus, fill = false, modifier = Modifier.padding(start = 10.dp)) { pickTab(it) }
                 Spacer(Modifier.weight(1f))
                 HopBackChip(onBack)
                 val refreshing = checking || gpu.checking
@@ -1067,14 +1104,14 @@ fun ComponentsPage(
                     onRefresh(); gpuActions.onRefresh()
                 }
             }
-            if (narrow) PageTabs(tab, tabFocus, fill = true, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) { pickTab(it) }
+            if (stacked) PageTabs(tab, tabFocus, fill = true, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) { pickTab(it) }
             Spacer(Modifier.height(14.dp))
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 AnimatedContent(tab, transitionSpec = { fadeIn(Motion.tw(200)) togetherWith fadeOut(Motion.tw(120)) }, label = "compTab") { t ->
                     when (t) {
                         COMP_OVERVIEW_TAB -> overviewTab()
                         GPU_TAB -> driversTab()
-                        PROTON_TAB -> protonTab()
+                        PROTON_TAB -> protonTab(stacked)
                         else -> gamesTab()
                     }
                 }
