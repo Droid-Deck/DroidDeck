@@ -117,5 +117,5 @@ pack butler "$work/butler" version butler 7z.so libc7zip.so
 mkdir "$work/machlator"
 fetch "https://github.com/$MACHLATOR_REPO/releases/download/$MACHLATOR_VERSION/machlator-linux-arm64.tar.gz" \
     "$MACHLATOR_SHA256" "$work/machlator.tar.gz"
-tar -xzf "$work/machlator.tar.gz" -C "$work/machlator" machlator version
+tar -xzf "$work/machlator.tar.gz" -C "$work/machlator" --strip-components=1 machlator/machlator machlator/version
 pack machlator "$work/machlator" version machlator
