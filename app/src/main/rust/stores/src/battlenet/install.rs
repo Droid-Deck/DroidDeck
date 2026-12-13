@@ -247,15 +247,22 @@ impl Live {
     fn fetch(&self, kind: &str, hash: &str, cancel: &AtomicBool) -> Result<Vec<u8>, Stop> {
         let key = tact::key_from_hex(hash).ok_or_else(|| Stop::Failed(format!("{hash} is not a file key")))?;
         let blob = kind == "data";
-        get_checked(&self.urls(kind, hash, ""), cancel, &|body| if blob { tact::blte_verify(body, &key).is_ok() } else { md5(body) == key })
+        get_checked(&secure_first(self.urls(kind, hash, "")), cancel, &|body| if blob { tact::blte_verify(body, &key).is_ok() } else { md5(body) == key })
     }
 
     pub fn product_config(&self, cancel: &AtomicBool) -> Result<Value, Stop> {
         let key = tact::key_from_hex(&self.product_config).ok_or_else(|| Stop::Failed("Blizzard names no product configuration".into()))?;
         let urls: Vec<String> = self.servers.iter().map(|s| format!("{s}/{}/{}", self.config_path, split(&self.product_config))).collect();
-        let body = get_checked(&urls, cancel, &|body| md5(body) == key)?;
+        let body = get_checked(&secure_first(urls), cancel, &|body| md5(body) == key)?;
         serde_json::from_slice(&body).map_err(|_| Stop::Failed("The product configuration could not be read".into()))
     }
+}
+
+/// The mirrors a metadata request may use: HTTPS ones when the CDN lists any (a request is then
+/// never made in the clear), else the list as it is, where the hash check is what vouches for the body.
+fn secure_first(urls: Vec<String>) -> Vec<String> {
+    let secure: Vec<String> = urls.iter().filter(|u| u.starts_with("https://")).cloned().collect();
+    if secure.is_empty() { urls } else { secure }
 }
 
 /// The parts of a product configuration an install and a launch follow, for Windows.
@@ -1071,6 +1078,14 @@ mod tests {
             Err(Stop::Cancelled) => panic!("cancelled"),
             Err(Stop::Failed(e)) => panic!("{e}"),
         }
+    }
+
+    #[test]
+    fn metadata_goes_to_https_mirrors_when_there_are_any() {
+        let mixed = vec!["http://a/x".to_string(), "https://b/x".to_string()];
+        assert_eq!(secure_first(mixed), vec!["https://b/x".to_string()]);
+        let plain = vec!["http://a/x".to_string()];
+        assert_eq!(secure_first(plain.clone()), plain);
     }
 
     #[test]

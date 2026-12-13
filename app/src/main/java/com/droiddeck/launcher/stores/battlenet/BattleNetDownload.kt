@@ -58,7 +58,9 @@ internal class BattleNetDownload(
         // An update stays on the branch that is installed (the record's, else .build.info's); the account's
         // region is for a new install.
         val installed = previous?.extra?.get(REGION)
-            ?: runCatching { BattleNetInstall.buildKey(File(folder, BattleNetInstall.BUILD_INFO).readText())?.first }.getOrNull()
+            ?: runCatching { BattleNetInstall.branchOf(File(folder, BattleNetInstall.BUILD_INFO).readText()) }.getOrNull()
+        val updating = previous?.isInstalled == true || File(folder, BattleNetInstall.BUILD_INFO).isFile
+        if (updating && installed == null) throw IllegalStateException(app.getString(R.string.bnet_dl_failed, "the installed branch is unknown"))
         val region = installed ?: BattleNetAuth.account(app)?.region ?: BattleNetAuth.defaultRegion()
         val locale = previous?.extra?.get(LOCALE) ?: BattleNetInstall.localeTag(app)
         val tier = StoreDownloadTier.current(app)

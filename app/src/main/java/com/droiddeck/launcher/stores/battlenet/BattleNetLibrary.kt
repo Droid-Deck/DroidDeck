@@ -102,11 +102,15 @@ object BattleNetLibrary {
         val classic = json.optJSONObject("classic")
         // A page that answered without its lists (a 503 in their place) is not an empty account: the
         // last good read of the same account stays, and nothing partial is cached.
-        if (games == null || classic?.optJSONArray("classicGames") == null && classic?.optInt("status") != 404) {
+        val classicList = classic?.optJSONArray("classicGames")
+        if (games == null || classicList == null) {
             StoresState.logLine("battlenet: the account pages did not return the game lists; keeping the last read")
-            return cached?.takeIf { it.generation == generation }?.account
+            val last = cached?.takeIf { it.generation == generation }?.account
+            if (last != null || games == null) return last
+            // Only the Classic list is missing and nothing earlier is kept: the games list stands for this call, uncached.
+            return Account(json.optString("battleTag"), titles(names(games)))
         }
-        val names = names(games) + names(classic?.optJSONArray("classicGames"))
+        val names = names(games) + names(classicList)
         val titles = titles(names)
         val unknown = names.filter { n -> titles.none { matches(it, n) } }.distinct()
         StoresState.logLine("battlenet: ${titles.size} installable game(s) on the account" + if (unknown.isEmpty()) "" else "; also ${unknown.joinToString()}")

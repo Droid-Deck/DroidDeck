@@ -157,7 +157,14 @@ class BattleNetNativeTest {
         assertTrue(BattleNetInstall.sharedRoot(dir))
         java.io.File(dir, ".build.info").writeText("Branch!STRING:0|Active!DEC:1\nus|1\n")
         assertTrue(BattleNetInstall.sharedRoot(dir))
+        java.io.File(dir, ".build.info").writeText("Branch!STRING:0|Product!STRING:0\nus|\n")
+        assertTrue(BattleNetInstall.sharedRoot(dir))
         dir.deleteRecursively()
+    }
+
+    @Test fun theInstalledBranchIsReadWithoutAValidBuildKey() {
+        assertEquals("eu", BattleNetInstall.branchOf("Branch!STRING:0|Active!DEC:1|Build Key!HEX:16\neu|1|nothex\n"))
+        assertNull(BattleNetInstall.branchOf("Active!DEC:1\n1\n"))
     }
 
     @Test fun anInstallOfARootWithTwoProductsStaysWithTheAgent() {

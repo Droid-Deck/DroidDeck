@@ -111,7 +111,21 @@ object BattleNetInstall {
         if (rows.isEmpty()) return true
         val product = rows[0].split('|').map { it.substringBefore('!') }.indexOf("Product")
         if (product < 0) return true
-        return rows.drop(1).mapNotNull { it.split('|').getOrNull(product)?.takeIf(String::isNotEmpty) }.distinct().size > 1
+        val products = rows.drop(1).mapNotNull { it.split('|').getOrNull(product)?.takeIf(String::isNotEmpty) }.distinct()
+        // No product named at all is an unknown state, not a single product.
+        return products.size != 1
+    }
+
+    /** The branch (`us`, `eu`, …) a `.build.info` lists, read on its own: it does not need a valid build key. */
+    internal fun branchOf(text: String): String? {
+        val rows = text.lines().filter { it.isNotBlank() && !it.startsWith("#") }
+        if (rows.size < 2) return null
+        val head = rows[0].split('|').map { it.substringBefore('!') }
+        val branch = head.indexOf("Branch")
+        val active = head.indexOf("Active")
+        if (branch < 0) return null
+        val row = rows.drop(1).map { it.split('|') }.firstOrNull { active < 0 || it.getOrNull(active) == "1" } ?: return null
+        return row.getOrNull(branch)?.takeIf { it.matches(Regex("[a-z]{2}")) }
     }
 
     fun update(context: Context, game: InstalledStoreGame) {
