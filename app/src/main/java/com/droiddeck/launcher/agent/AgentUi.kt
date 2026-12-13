@@ -25,7 +25,7 @@ object AgentUi {
 
     fun handle(request: JSONObject): JSONObject = when (val op = request.optString("op", "dump")) {
         "dump" -> onMain { dump(request.optBoolean("all")) }
-        "click" -> onMain { act(request) { node -> perform(node, SemanticsActions.OnClick) } }
+        "click" -> onMain { act(request) { node -> perform(clickTarget(node), SemanticsActions.OnClick) } }
         "set-text" -> onMain {
             val text = request.optString("text")
             act(request) { node ->
@@ -122,6 +122,23 @@ object AgentUi {
         requireUnprotected(node)
         action(node)
         return JSONObject().put("matches", matches.size).put("node", describe(node, origin))
+    }
+
+    /**
+     * The node a click on [node] means: itself when it has a click action, else its first clickable descendant (a
+     * tagged row whose switch or button holds the action), else its nearest clickable ancestor (a label inside a
+     * button).
+     */
+    internal fun clickTarget(node: SemanticsNode): SemanticsNode {
+        if (node.config.contains(SemanticsActions.OnClick)) return node
+        val queue = ArrayDeque(node.children)
+        while (queue.isNotEmpty()) {
+            val next = queue.removeFirst()
+            if (next.config.contains(SemanticsActions.OnClick)) return next
+            queue.addAll(next.children)
+        }
+        return generateSequence(node.parent) { it.parent }.firstOrNull { it.config.contains(SemanticsActions.OnClick) }
+            ?: throw AgentException("NOT_CLICKABLE", "That node, its contents and its parents have no click action")
     }
 
     internal fun requireUnprotected(node: SemanticsNode) {

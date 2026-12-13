@@ -35,6 +35,7 @@ static _Atomic int   g_t2_on, g_t2_said;
 static _Atomic int   g_t2_rot;
 static char *g_npu_dsp_dir, *g_npu_params_dir;
 static float g_flow = 0.8f, g_refresh_hz;
+static _Atomic int   g_flow_gen;
 static char *g_cache_path;
 static _Atomic int   g_cache_gen;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -64,9 +65,11 @@ static struct {
 
 static int g_engine_kind = -1;
 static int g_engine_cache_gen = -1;
+static _Atomic int g_engine_flow_gen = -1;
 static int g_engine_ok;
 static _Atomic int g_failed_kind = -1;
 static _Atomic int g_failed_cache_gen = -1;
+static _Atomic int g_failed_flow_gen = -1;
 
 struct ring_image { VkImage img; VkDeviceMemory mem; VkImageView view; int fresh; };
 static struct ring_image g_ring[VKP_FG_MAX_GENERATIONS];
@@ -81,6 +84,7 @@ static VkImage g_direct_lent_img;
 static int g_was_armed, g_generating_logged;
 static uint32_t g_built_w, g_built_h;
 static VkFormat g_built_fmt;
+static int g_built_flow_gen = -1;
 static VkFormat g_refused_fmt[4];
 static int g_refused_n;
 static int format_refused(VkFormat f) {
@@ -245,10 +249,12 @@ void vkp_framegen_set_tuning(float flow_scale, float refresh_hz) {
     if (flow_scale < 0.25f) flow_scale = 0.25f;
     if (flow_scale > 1.0f) flow_scale = 1.0f;
     pthread_mutex_lock(&g_lock);
+    int flow_changed = flow_scale != g_flow;
     g_flow = flow_scale;
     g_refresh_hz = refresh_hz > 1.0f ? refresh_hz : 0.0f;
-    pthread_mutex_unlock(&g_lock);
     atomic_store(&g_cfg_dirty, 1);
+    if (flow_changed) atomic_fetch_add(&g_flow_gen, 1);
+    pthread_mutex_unlock(&g_lock);
 }
 
 void vkp_framegen_set_ddfg_tuning(int model, int perf_preset) {
@@ -258,11 +264,14 @@ void vkp_framegen_set_ddfg_tuning(int model, int perf_preset) {
 }
 
 static int start_failed_for(int kind) {
-    return atomic_load(&g_failed_kind) == kind && atomic_load(&g_failed_cache_gen) == atomic_load(&g_cache_gen);
+    return atomic_load(&g_failed_kind) == kind
+        && atomic_load(&g_failed_cache_gen) == atomic_load(&g_cache_gen)
+        && atomic_load(&g_failed_flow_gen) == atomic_load(&g_flow_gen);
 }
 
-static void mark_failed(int kind) {
-    atomic_store(&g_failed_cache_gen, atomic_load(&g_cache_gen));
+static void mark_failed(int kind, int cache_gen, int flow_gen) {
+    atomic_store(&g_failed_cache_gen, cache_gen);
+    atomic_store(&g_failed_flow_gen, flow_gen);
     atomic_store(&g_failed_kind, kind);
 }
 
@@ -274,7 +283,9 @@ int vkp_framegen_problem(void) {
                   atomic_load(&g_caps_lsfg_ok);
     if (!caps_ok) return 1;
     if (start_failed_for(kind)) return 2;
-    if (g_engine_ok && g_engine_kind == kind && fge_unavailable()) return 2;
+    if (g_engine_ok && g_engine_kind == kind
+        && atomic_load(&g_engine_flow_gen) == atomic_load(&g_flow_gen)
+        && fge_unavailable()) return 2;
     return 0;
 }
 const char *vkp_framegen_caps_reason(void) { return fge_caps_reason(atomic_load(&g_kind)); }
@@ -334,7 +345,10 @@ static int framegen_count_loss(void) {
 void vkp_framegen_device_lost(void) {
     if (framegen_count_loss()) {
         int kind = atomic_load(&g_kind);
-        mark_failed(kind);
+        int cache_gen = g_engine_ok ? g_engine_cache_gen : atomic_load(&g_cache_gen);
+        int flow_gen = atomic_load(&g_engine_flow_gen);
+        if (flow_gen < 0) flow_gen = atomic_load(&g_flow_gen);
+        mark_failed(kind, cache_gen, flow_gen);
         FGLOG("%s lost the GPU %d times in a row before its frames completed; frame generation stays off "
               "until it is set again", fge_engine_name(kind), FG_HANG_STRIKES);
     }
@@ -353,8 +367,10 @@ void vkp_framegen_device_lost(void) {
     g_engine_ok = 0;
     g_engine_kind = -1;
     g_engine_cache_gen = -1;
+    atomic_store(&g_engine_flow_gen, -1);
     g_built_w = g_built_h = 0;
     g_built_fmt = VK_FORMAT_UNDEFINED;
+    g_built_flow_gen = -1;
     g_planned = 0;
     g_run_pending = 0;
     g_t2_active = 0;
@@ -449,7 +465,9 @@ static void refuse_format(VkFormat fmt, int kind, int w, int h, const char *what
           "it in 8 bits from the next frame", fge_engine_name(kind), what, (int)fmt, w, h);
     if (!destroy_ring()) return;
     fge_stop();
-    g_engine_ok = 0; g_engine_kind = -1;
+    g_engine_ok = 0; g_engine_kind = -1; g_engine_cache_gen = -1;
+    atomic_store(&g_engine_flow_gen, -1);
+    g_built_flow_gen = -1;
 }
 
 int vkp_framegen_active(void) {
@@ -463,8 +481,8 @@ int vkp_framegen_extra_images(void) {
 }
 
 static int ensure_engine(int kind) {
-    const int cache_gen = atomic_load(&g_cache_gen);
-    if (g_engine_ok && g_engine_kind == kind && (kind != VKP_FG_ENGINE_LSFG || g_engine_cache_gen == cache_gen))
+    const int cur_cache_gen = atomic_load(&g_cache_gen);
+    if (g_engine_ok && g_engine_kind == kind && (kind != VKP_FG_ENGINE_LSFG || g_engine_cache_gen == cur_cache_gen))
         return 1;
     if (start_failed_for(kind)) return 0;
     if (g_engine_ok) {
@@ -472,12 +490,15 @@ static int ensure_engine(int kind) {
         fge_stop(); g_engine_ok = 0; g_engine_kind = -1; g_t2_active = 0;
     }
     char *path = NULL;
+    int cache_gen, flow_gen;
     pthread_mutex_lock(&g_lock);
+    cache_gen = atomic_load(&g_cache_gen);
+    flow_gen = atomic_load(&g_flow_gen);
     if (g_cache_path) path = strdup(g_cache_path);
     pthread_mutex_unlock(&g_lock);
     if (kind == VKP_FG_ENGINE_LSFG && !path) {
         FGLOG("LSFG Native can't start: no shader cache from Lossless.dll");
-        mark_failed(kind);
+        mark_failed(kind, cache_gen, flow_gen);
         return 0;
     }
     int r = fge_start(kind, path);
@@ -485,12 +506,14 @@ static int ensure_engine(int kind) {
     if (r != 0) {
         FGLOG("%s failed to start on the compositor's driver; frame generation stays off",
               fge_engine_name(kind));
-        mark_failed(kind);
+        mark_failed(kind, cache_gen, flow_gen);
         return 0;
     }
     g_engine_ok = 1; g_engine_kind = kind; g_engine_cache_gen = cache_gen;
+    atomic_store(&g_engine_flow_gen, flow_gen);
     atomic_store(&g_cfg_dirty, 1);
     g_built_w = g_built_h = 0;
+    g_built_flow_gen = -1;
     g_run_pending = 0;
     FGLOG("%s engine ready (%s)", fge_engine_name(kind), fge_build_info());
     return 1;
@@ -538,14 +561,16 @@ static void log_generating(int w, int h, VkFormat fmt) {
 
 static int sync_engine_config(int mult) {
     float flow, hz;
+    int flow_gen;
     char *dsp_dir, *params_dir;
     pthread_mutex_lock(&g_lock);
-    flow = g_flow; hz = g_refresh_hz;
+    flow = g_flow; hz = g_refresh_hz; flow_gen = atomic_load(&g_flow_gen);
     dsp_dir = g_npu_dsp_dir ? strdup(g_npu_dsp_dir) : NULL;
     params_dir = g_npu_params_dir ? strdup(g_npu_params_dir) : NULL;
     pthread_mutex_unlock(&g_lock);
     const int configured = fge_configure((uint32_t)mult, (uint32_t)atomic_load(&g_target), flow, hz,
                                          atomic_load(&g_model), atomic_load(&g_preset));
+    if (configured) atomic_store(&g_engine_flow_gen, flow_gen);
     fge_configure_lsfg_npu(atomic_load(&g_lsfg_npu), dsp_dir, params_dir);
     fge_lsfg_npu_set_hud_hold(atomic_load(&g_lsfg_npu) && atomic_load(&g_lsfg_npu_hud_hold));
     free(dsp_dir);
@@ -582,7 +607,8 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
 
     if (!lent && atomic_exchange(&g_cfg_dirty, 0)) sync_engine_config(mult);
     const int size_changed = g_built_w != (uint32_t)w || g_built_h != (uint32_t)h || g_built_fmt != fmt;
-    if ((!lent || size_changed) && !fge_prepare((uint32_t)w, (uint32_t)h, fmt)) {
+    const int flow_changed = g_built_flow_gen != atomic_load(&g_engine_flow_gen);
+    if ((!lent || size_changed || flow_changed) && !fge_prepare((uint32_t)w, (uint32_t)h, fmt)) {
         if (vkp_completion_unknown()) return 0;
         if (fmt != VK_FORMAT_R8G8B8A8_UNORM && fge_unavailable()) {
             refuse_format(fmt, kind, w, h, "build its chain");
@@ -590,7 +616,7 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
         }
         if (fge_unavailable()) {
             FGLOG("%s could not build its chain at %dx%d; frame generation stays off", fge_engine_name(kind), w, h);
-            mark_failed(kind);
+            mark_failed(kind, g_engine_cache_gen, atomic_load(&g_engine_flow_gen));
         }
         return 0;
     }
@@ -598,13 +624,14 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
         g_built_w = (uint32_t)w; g_built_h = (uint32_t)h; g_built_fmt = fmt;
         g_generating_logged = 0;
     }
+    if (!lent || size_changed || flow_changed) g_built_flow_gen = atomic_load(&g_engine_flow_gen);
     uint32_t want = (lent && g_ring_n > 0) ? g_ring_n : (uint32_t)(mult - 1);
     const int ring = ensure_ring((uint32_t)w, (uint32_t)h, fmt, want);
     if (!ring) {
         if (vkp_completion_unknown()) return 0;
         if (fmt != VK_FORMAT_R8G8B8A8_UNORM) { refuse_format(fmt, kind, w, h, "make its generation ring"); return 0; }
         FGLOG("no memory for the generation ring (%dx%d x%u); frame generation stays off", w, h, want);
-        mark_failed(kind);
+        mark_failed(kind, g_engine_cache_gen, atomic_load(&g_engine_flow_gen));
         return 0;
     }
     if (size_changed || ring == 2) {
@@ -738,7 +765,8 @@ VkImage vkp_framegen_queued_image(int w, int h, VkFormat fmt) {
         g_engine_cache_gen != atomic_load(&g_cache_gen) ||
         !vkp_framegen_active() || !vkp_framegen_lsfg_npu() ||
         w <= 0 || h <= 0 || atomic_load(&g_cfg_dirty) ||
-        g_built_w != (uint32_t)w || g_built_h != (uint32_t)h || g_built_fmt != fmt)
+        g_built_w != (uint32_t)w || g_built_h != (uint32_t)h || g_built_fmt != fmt ||
+        g_built_flow_gen != atomic_load(&g_engine_flow_gen))
         return VK_NULL_HANDLE;
     /* A lent frame keeps the generation ring at its size, and the Tier 2 check may already have taken the
      * multiplier change (g_cfg_dirty) above: lend nothing until a drawn frame has grown the ring to the multiplier. */
@@ -825,18 +853,20 @@ int vkp_framegen_t2_supported(int w, int h) {
     if (!ensure_engine(kind)) return 0;
     if (atomic_exchange(&g_cfg_dirty, 0) && !sync_engine_config(atomic_load(&g_mult)))
         atomic_store(&g_cfg_dirty, 1);
-    if (g_built_w != (uint32_t)w || g_built_h != (uint32_t)h || g_built_fmt != VK_FORMAT_R8G8B8A8_UNORM) {
+    if (g_built_w != (uint32_t)w || g_built_h != (uint32_t)h || g_built_fmt != VK_FORMAT_R8G8B8A8_UNORM ||
+        g_built_flow_gen != atomic_load(&g_engine_flow_gen)) {
         if (!fge_prepare((uint32_t)w, (uint32_t)h, VK_FORMAT_R8G8B8A8_UNORM)) {
             if (vkp_completion_unknown()) return 0;
             if (fge_unavailable()) {
                 FGLOG("%s could not build its chain at %dx%d; frame generation stays off", fge_engine_name(kind), w, h);
-                mark_failed(kind);
+                mark_failed(kind, g_engine_cache_gen, atomic_load(&g_engine_flow_gen));
             }
             return 0;
         }
         g_built_w = (uint32_t)w;
         g_built_h = (uint32_t)h;
         g_built_fmt = VK_FORMAT_R8G8B8A8_UNORM;
+        g_built_flow_gen = atomic_load(&g_engine_flow_gen);
         g_generating_logged = 0;
     }
     fge_lsfg_npu_t2_set_rot(atomic_load(&g_t2_rot));
