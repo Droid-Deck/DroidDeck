@@ -61,6 +61,7 @@ data class CustomThemeColors(
 
 object Themes {
     const val GRAPHITE = "graphite"
+    const val CARBON_SLATE = "carbon_slate"
     const val PAPER = "paper"
     const val ICON_BLUE = "blue"
     const val ELECTRIC = "electric"
@@ -212,6 +213,13 @@ object Themes {
             onBackground = Color(0xFFF2F4F7), onSurfaceVariant = Color(0xFF9AA3AF),
             primary = Color(0xFF1A9FFF), primary2 = Color(0xFF1487DB), onPrimary = Color(0xFF03111F), signal = Color(0xFF1A9FFF),
             good = Color(0xFF4CD37F),
+        ),
+        Palette(
+            CARBON_SLATE, R.string.theme_carbon_slate, R.string.theme_carbon_slate_detail,
+            background = Color(0xFF0E141B), surface = Color(0xFF1A2029), surfaceVariant = Color(0xFF232B38), line = Color(0xFF2E3846), line2 = Color(0xFF3E4A5E),
+            onBackground = Color(0xFFF4F6F8), onSurfaceVariant = Color(0xFFA8B3C2),
+            primary = Color(0xFF1A9FFF), primary2 = Color(0xFF33B1FF), onPrimary = Color(0xFF03111F), signal = Color(0xFF1A9FFF),
+            good = Color(0xFF42BE65), error = Color(0xFFFA4D56), warning = Color(0xFFF1C21B),
         ),
         Palette(
             PAPER, R.string.theme_paper, R.string.theme_paper_detail,

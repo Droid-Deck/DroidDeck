@@ -2186,6 +2186,8 @@
     <string name="content_rom_folder">folder</string>
     <string name="theme_graphite">Graphite</string>
     <string name="theme_graphite_detail">Graphite surfaces, with the logo\'s own orb blue for everything selected, focused or pressed.</string>
+    <string name="theme_carbon_slate">Carbon Slate</string>
+    <string name="theme_carbon_slate_detail">IBM Carbon structure paired with Deep Slate surfaces and Steam Blue accents (DroidDeckOS default).</string>
     <string name="theme_paper">Paper on black</string>
     <string name="theme_paper_detail">White is the primary, the icon\'s blue is the signal for rules, rings and dots.</string>
     <string name="theme_icon_blue">Icon blue</string>
