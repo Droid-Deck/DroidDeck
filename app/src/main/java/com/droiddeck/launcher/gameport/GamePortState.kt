@@ -41,16 +41,16 @@ object GamePortState {
     // Package of each game installed from here, by Steam app id.
     val installed = mutableStateMapOf<Int, String>()
     val errors = mutableStateMapOf<Int, String>()
-    // Games the player chose to install as Steam built them, without the Steamworks stand-in.
-    val unpatched = mutableStateMapOf<Int, Boolean>()
+    // Games the player chose to install with the Steamworks stand-in. Off unless asked: the one game tried with it quit at once.
+    val patched = mutableStateMapOf<Int, Boolean>()
 
     private fun prefs(context: Context) = context.getSharedPreferences("gameport", Context.MODE_PRIVATE)
 
-    fun patchEnabled(appId: Int) = unpatched[appId] != true
+    fun patchEnabled(appId: Int) = patched[appId] == true
 
     fun setPatch(context: Context, appId: Int, on: Boolean) {
-        if (on) unpatched.remove(appId) else unpatched[appId] = true
-        prefs(context).edit().putStringSet("unpatched", unpatched.keys.map { it.toString() }.toSet()).apply()
+        if (on) patched[appId] = true else patched.remove(appId)
+        prefs(context).edit().putStringSet("patched", patched.keys.map { it.toString() }.toSet()).apply()
     }
 
     fun jobId(appId: Int) = "gameport-$appId"
@@ -66,7 +66,7 @@ object GamePortState {
     fun refresh(context: Context, force: Boolean = false) {
         val app = context.applicationContext
         if (signedIn()) StoresState.loadLibrary(app, Store.STEAM)
-        prefs(app).getStringSet("unpatched", emptySet()).orEmpty().mapNotNull { it.toIntOrNull() }.forEach { unpatched[it] = true }
+        prefs(app).getStringSet("patched", emptySet()).orEmpty().mapNotNull { it.toIntOrNull() }.forEach { patched[it] = true }
         Thread({
             val offline = GamePortCatalog.load(app, offline = true)
             if (offline.isNotEmpty() && games.isEmpty()) main.post { games = offline; loaded = true }
@@ -90,15 +90,29 @@ object GamePortState {
         }, "gameport-installed").start()
     }
 
+    // The catalog's "updated" date of the build installed from here, kept beside the package record.
+    private fun builtFile(context: Context, appId: Int) = File(recordsDir(context), "$appId.built")
+
+    fun built(context: Context, appId: Int): String? = builtFile(context, appId).takeIf { it.isFile }?.readText()?.trim()?.takeIf { it.isNotEmpty() }
+
+    // Steam published a build after the one installed. A game installed before this was recorded is not offered one.
+    internal fun updateAvailable(installedBuild: String?, catalogUpdated: String): Boolean =
+        installedBuild != null && catalogUpdated.isNotBlank() && catalogUpdated > installedBuild
+
     private fun recordsDir(context: Context) = File(context.filesDir, "gameport/installed").apply { mkdirs() }
     private fun record(context: Context, appId: Int) = File(recordsDir(context), appId.toString())
+
+    val builds = mutableStateMapOf<Int, String>()
 
     private fun readInstalled(context: Context, list: List<GamePortCatalog.Game>): Map<Int, String> {
         val out = HashMap<Int, String>()
         val pm = context.packageManager
         for (game in list) {
             val pkg = record(context, game.appId).takeIf { it.isFile }?.readText()?.trim()?.takeIf { it.isNotEmpty() } ?: continue
-            if (runCatching { pm.getPackageInfo(pkg, 0) }.isSuccess) out[game.appId] = pkg
+            if (runCatching { pm.getPackageInfo(pkg, 0) }.isSuccess) {
+                out[game.appId] = pkg
+                built(context, game.appId)?.let { b -> main.post { builds[game.appId] = b } }
+            }
         }
         return out
     }
@@ -137,6 +151,7 @@ object GamePortState {
 
     fun forget(context: Context, appId: Int) {
         record(context, appId).delete()
+        builtFile(context, appId).delete()
         installed.remove(appId)
     }
 
@@ -186,6 +201,7 @@ object GamePortState {
             }
             if (answer.status != PackageInstaller.STATUS_SUCCESS) fail(game.appId, answer.message ?: app.getString(R.string.ports_download_failed))
 
+            runCatching { builtFile(app, game.appId).writeText(game.updated) }
             val moved = placeExpansionFiles(dir, pkg)
             if (moved != null) main.post { errors[game.appId] = moved }
             dir.deleteRecursively()

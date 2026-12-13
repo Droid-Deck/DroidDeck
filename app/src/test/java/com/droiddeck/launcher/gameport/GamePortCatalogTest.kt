@@ -35,4 +35,12 @@ class GamePortCatalogTest {
         assertTrue(flat.flat && !flat.vr)
         assertFalse(flat.ready)
     }
+
+    @Test
+    fun anUpdateIsOfferedOnlyForAnInstallWithARecordedBuild() {
+        assertTrue(GamePortState.updateAvailable("2026-10-01", "2026-11-02"))
+        assertFalse(GamePortState.updateAvailable("2026-11-02", "2026-11-02"))
+        assertFalse(GamePortState.updateAvailable(null, "2026-11-02"))
+        assertFalse(GamePortState.updateAvailable("2026-10-01", ""))
+    }
 }

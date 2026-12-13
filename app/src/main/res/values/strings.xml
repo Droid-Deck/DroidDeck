@@ -4804,7 +4804,8 @@
     <string name="shader_prep_clear">Clear shader cache</string>
     <string name="gameport_patch_on">Steam support: on</string>
     <string name="gameport_patch_off">Steam support: off</string>
-    <string name="gameport_patch_note">Adds a stand-in for the Steam client, so games that check for Steam start and see your account. Some games do better without it. Changing it after installing means uninstalling first.</string>
+    <string name="gameport_patch_note">Adds a stand-in for the Steam client, so a game that quits without Steam can start and see your account. Off by default: a game that starts fine can quit with it. Changing it after installing means uninstalling first.</string>
+    <string name="gameport_update">Update</string>
     <string name="gameport_patching">Adding Steam to the app…</string>
     <string name="gameport_open">Open in GamePort</string>
     <string name="rail_gameport">GamePort</string>

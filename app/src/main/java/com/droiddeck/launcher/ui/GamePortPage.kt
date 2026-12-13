@@ -232,8 +232,16 @@ private fun GamePortDetail(row: GamePortRow, modifier: Modifier) {
                         job != null -> SecondaryButton(stringResource(R.string.ports_cancel), enabled = job.interruptible, progress = job.fraction.takeIf { it > 0f },
                             modifier = lead.testTag("gameport-cancel")) { GamePortState.cancel(ctx, g.appId) }
                         row.pkg != null -> {
-                            PrimaryButton(stringResource(R.string.ports_play), main = true, modifier = lead.testTag("gameport-play-${g.appId}")) {
+                            val update = GamePortState.updateAvailable(GamePortState.builds[g.appId], g.updated)
+                            val play: () -> Unit = {
                                 if (!GamePortState.launch(ctx, g.appId)) Toast.makeText(ctx, R.string.ports_cannot_open, Toast.LENGTH_LONG).show()
+                            }
+                            if (update) {
+                                PrimaryButton(stringResource(R.string.gameport_update) + g.installBytes.takeIf { it > 0 }?.let { " · " + formatBytes(it) }.orEmpty(),
+                                    main = true, modifier = lead.testTag("gameport-update-${g.appId}")) { GamePortState.install(ctx, g) }
+                                SecondaryButton(stringResource(R.string.ports_play), modifier = Modifier.testTag("gameport-play-${g.appId}"), onClick = play)
+                            } else {
+                                PrimaryButton(stringResource(R.string.ports_play), main = true, modifier = lead.testTag("gameport-play-${g.appId}"), onClick = play)
                             }
                             SecondaryButton(stringResource(R.string.gameport_uninstall), modifier = Modifier.testTag("gameport-uninstall")) { GamePortState.uninstall(ctx, g.appId) }
                         }
