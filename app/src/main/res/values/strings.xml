@@ -5140,4 +5140,17 @@
     <string name="power_sleep">Save power while the screen is off</string>
     <string name="power_sleep_hint">With the screen off during a session, clocks drop to their lowest. The fan is left to the device, which stops it on its own. Everything comes back when you wake the device.</string>
     <string name="power_sleep_active">Screen off</string>
+    <string name="comp_overview_drivers">Graphics drivers</string>
+    <string name="comp_overview_drivers_hint">Every game, Steam and the desktop</string>
+    <string name="comp_overview_windows">Windows games</string>
+    <string name="comp_overview_installed">%1$d installed</string>
+    <string name="comp_default_pill">Default</string>
+    <string name="comp_make_default">Make default</string>
+    <string name="comp_default_hint">What every game uses unless it has its own</string>
+    <string name="comp_not_default_hint">Games use %1$s unless they have their own</string>
+    <string name="comp_games_heading">Games with own settings</string>
+    <string name="comp_games_hint">Anything not set here follows the defaults.</string>
+    <string name="comp_games_none">No game has its own settings yet.</string>
+    <string name="comp_games_add">Add a game</string>
+    <string name="comp_auto_other_protons">Auto has builds for %1$s</string>
 </resources>

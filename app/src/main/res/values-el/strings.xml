@@ -4986,4 +4986,17 @@
     <string name="power_sleep">Εξοικονόμηση ενέργειας όταν η οθόνη είναι κλειστή</string>
     <string name="power_sleep_hint">Με την οθόνη κλειστή κατά τη διάρκεια μιας συνεδρίας, οι συχνότητες πέφτουν στο ελάχιστο και ο ανεμιστήρας ησυχάζει. Τα πάντα επανέρχονται όταν ξυπνήσετε τη συσκευή.</string>
     <string name="power_sleep_active">Οθόνη κλειστή</string>
+    <string name="comp_overview_drivers">Προγράμματα οδήγησης γραφικών</string>
+    <string name="comp_overview_drivers_hint">Όλα τα παιχνίδια, το Steam και η επιφάνεια εργασίας</string>
+    <string name="comp_overview_windows">Παιχνίδια Windows</string>
+    <string name="comp_overview_installed">%1$d εγκατεστημένα</string>
+    <string name="comp_default_pill">Προεπιλογή</string>
+    <string name="comp_make_default">Ορισμός ως προεπιλογή</string>
+    <string name="comp_default_hint">Αυτό που χρησιμοποιεί κάθε παιχνίδι, εκτός αν έχει δικό του</string>
+    <string name="comp_not_default_hint">Τα παιχνίδια χρησιμοποιούν το %1$s, εκτός αν έχουν δικό τους</string>
+    <string name="comp_games_heading">Παιχνίδια με δικές τους ρυθμίσεις</string>
+    <string name="comp_games_hint">Ό,τι δεν ορίζεται εδώ ακολουθεί τις προεπιλογές.</string>
+    <string name="comp_games_none">Κανένα παιχνίδι δεν έχει ακόμη δικές του ρυθμίσεις.</string>
+    <string name="comp_games_add">Προσθήκη παιχνιδιού</string>
+    <string name="comp_auto_other_protons">Το Auto έχει εκδόσεις για %1$s</string>
 </resources>
