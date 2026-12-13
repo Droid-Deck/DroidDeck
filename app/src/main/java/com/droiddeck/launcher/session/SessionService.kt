@@ -1873,6 +1873,22 @@ class SessionService : Service() {
 
     private fun saveSnapshot() {
         if (!SessionState.running || !SessionState.snapshotsOn || snapshotSaving) return
+        val nativeSaveGuard = runCatching { SessionSnapshots.nativeSaveGuard(this) }.getOrElse { e ->
+            Log.w(TAG, "could not check the native game snapshot lock", e)
+            null
+        }
+        if (nativeSaveGuard == null) {
+            val reason = "a native game is running, or its snapshot lock is unavailable"
+            Log.i(TAG, "session snapshot refused: $reason")
+            SessionSnapshots.pendingFrame = null
+            com.droiddeck.launcher.ui.FrozenHandoff.failed()
+            SessionState.snapshotFailure = reason
+            SessionState.snapshotSaves++
+            mainHandler.post {
+                Toast.makeText(this, getString(R.string.snapshot_save_failed, reason), Toast.LENGTH_LONG).show()
+            }
+            return
+        }
         val gen = sessionGen
         val root = SessionState.guestPid
         // A thawed session's programs still name the session they were first started in.
@@ -1912,22 +1928,24 @@ class SessionService : Service() {
             // A process that ends while it is being saved fails the save; the session goes on (its GPU state
             // built again), so a second attempt usually gets it.
             // The activity waits on the hand-off until this thread reports the end of the save, whatever it was.
-            val failure = when {
-                noRelay -> SessionSnapshots.Failure("the session's display relay did not start", untouched = true)
-                noShim -> SessionSnapshots.Failure("the session's Vulkan programs run without the snapshot shim", untouched = true)
-                asleep() -> SessionSnapshots.Failure("the session did not wake up", untouched = true)
-                // ddsnap takes the guest's preloaded processes, not only this session's
-                gen != sessionGen || !SessionState.running -> SessionSnapshots.Failure("the session ended", untouched = true)
-                else -> {
-                    snapshotSaved = true
-                    runCatching {
-                        SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress, frame)?.let { first ->
-                            if (first.final || gen != sessionGen || !SessionState.running) first
-                            else SessionSnapshots.retried(first, SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress, frame))
+            val failure = nativeSaveGuard.use {
+                when {
+                    noRelay -> SessionSnapshots.Failure("the session's display relay did not start", untouched = true)
+                    noShim -> SessionSnapshots.Failure("the session's Vulkan programs run without the snapshot shim", untouched = true)
+                    asleep() -> SessionSnapshots.Failure("the session did not wake up", untouched = true)
+                    // ddsnap takes the guest's preloaded processes, not only this session's
+                    gen != sessionGen || !SessionState.running -> SessionSnapshots.Failure("the session ended", untouched = true)
+                    else -> {
+                        snapshotSaved = true
+                        runCatching {
+                            SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress, frame)?.let { first ->
+                                if (first.final || gen != sessionGen || !SessionState.running) first
+                                else SessionSnapshots.retried(first, SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress, frame))
+                            }
+                        }.getOrElse { e ->
+                            Log.w(TAG, "saving the session failed", e)
+                            SessionSnapshots.Failure(e.message ?: e.javaClass.simpleName, untouched = false)
                         }
-                    }.getOrElse { e ->
-                        Log.w(TAG, "saving the session failed", e)
-                        SessionSnapshots.Failure(e.message ?: e.javaClass.simpleName, untouched = false)
                     }
                 }
             }

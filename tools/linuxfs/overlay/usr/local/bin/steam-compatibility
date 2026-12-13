@@ -822,7 +822,11 @@ def adopt_extras(tools):
         name = first_key(compat_vdf, ["compatibilitytools", "compat_tools"]) or entry
         wrapper = os.path.join(tool_dir, EXTRA_WRAPPER)
         try:
-            write_changed(wrapper, extra_wrapper_sh(entry_point), 0o755)
+            if entry == "DroidDeck Native" and entry_point == "native-run" and os.path.isfile(os.path.join(tool_dir, ".ddnative")):
+                write_changed(os.path.join(tool_dir, "native-environment"), extra_wrapper_sh(entry_point), 0o755)
+                write_changed(wrapper, '#!/bin/bash\nexec "$(dirname "$0")/native-run" --dispatch "$@"\n', 0o755)
+            else:
+                write_changed(wrapper, extra_wrapper_sh(entry_point), 0o755)
             write_changed(manifest, EXTRA_MANIFEST_VDF)
             write_changed(compat_vdf, EXTRA_COMPAT_TOOL_VDF % (name, display_name(entry)))
             legacy_wrapper = os.path.join(tool_dir, LEGACY_EXTRA_WRAPPER)
@@ -1917,6 +1921,22 @@ def build_tool(tool_dir, depot, sources=SOURCES, name=TOOL):
     write_changed(os.path.join(tool_dir, LAUNCHER), launcher_sh(sources), 0o755)
 
 
+def register_native(steam_root):
+    helper = os.path.join(os.path.dirname(os.path.realpath(__file__)), "droiddeck-native")
+    if not os.path.isfile(helper):
+        return
+    try:
+        from pathlib import Path
+        tool = runpy.run_path(helper)["register"](Path(steam_root))
+        write_changed(str(tool / ("toolmanifest.vdf" + ORIGINAL_SUFFIX)),
+                      TOOL_MANIFEST_VDF.replace("/" + LAUNCHER + " ", "/native-run "))
+        write_changed(str(tool / "toolmanifest.vdf"), EXTRA_MANIFEST_VDF)
+        write_changed(str(tool / "compatibilitytool.vdf"),
+                      COMPAT_TOOL_VDF % ("droiddeck-native", display_name("DroidDeck Native")))
+    except (OSError, ValueError) as e:
+        print("steam-compatibility: could not register DroidDeck Native (%s)" % e)
+
+
 def build_fex_tool(tool_dir):
     if os.path.islink(tool_dir):
         os.unlink(tool_dir)
@@ -2016,6 +2036,7 @@ def main():
             "no ARM64 Proton depot yet; the session asks the client to fetch it"))
     build_fex_tool(os.path.join(tools, FEX_TOOL))
     print("steam-compatibility: registered %s" % FEX_TOOL)
+    register_native(steam_root)
     extras = adopt_extras(tools)
     for name, directory in sorted(extras.items()):
         print("steam-compatibility: adopted %s as %s" % (directory, name))

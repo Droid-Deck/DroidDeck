@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""Install a locally built native engine in a Steam library."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import tarfile
+import tempfile
+import urllib.request
+
+
+SOURCE = Path(__file__).resolve().parent
+RELEASES = "https://github.com/Droid-Deck/DroidDeck-Native-Runtimes/releases/download"
+MAX_SIZE = 512 * 1024 * 1024
+PINS = {}
+PROFILES = {
+    "10150": {
+        "name": "Prototype",
+        "build": "19788432",
+        "target": "prototypef.exe",
+        "engine": "proto-native",
+        "direct_vulkan": True,
+        "defaults": {
+            "render_height": 540,
+            "texture_skip_mips": 1,
+            "texture_skip_min_size": 256,
+            "shadow_map_resolution": 512,
+            "fps_limit": 30,
+            "dxvk_config": "dxvk.numCompilerThreads = 1, d3d9.maxFrameLatency = 1",
+        },
+        "libraries": ["libdxvk_d3d9.so.0", "libFAudio.so.0", "libstb.so.0"],
+        "assets": ["prototypeenginef.dll", "proto_uv.dat", "art", "audio", "scripts", "*.rcf", "*.p3d"],
+        "sha256": {"prototypeenginef.dll": "d331be205bdde99897952ee88261ab7e63c5c65e36a4660e2a367886a3537071"},
+    }
+}
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def write_file(src, dest, mode):
+    if dest.is_file() and not dest.is_symlink() and digest(src) == digest(dest):
+        dest.chmod(mode)
+        return
+    with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as stream:
+        tmp = Path(stream.name)
+        try:
+            with src.open("rb") as source:
+                shutil.copyfileobj(source, stream)
+            stream.flush()
+            tmp.chmod(mode)
+            tmp.replace(dest)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+def register(steam):
+    tool = steam / "compatibilitytools.d" / "DroidDeck Native"
+    if tool.is_symlink() or (tool.exists() and not (tool / ".ddnative").is_file()):
+        raise ValueError(f"Unmanaged directory: {tool}")
+    tool.mkdir(parents=True, exist_ok=True)
+    (tool / ".ddnative").touch(exist_ok=True)
+    write_file(SOURCE / "droiddeck-native-run", tool / "native-run", 0o755)
+    return tool
+
+
+def unpack(archive, spec, dest, expected):
+    if not re.fullmatch("[0-9a-f]{64}", expected) or digest(archive) != expected:
+        raise ValueError("Runtime archive checksum mismatch")
+    wanted = {spec["engine"], *("lib/" + lib for lib in spec["libraries"])}
+    remaining = MAX_SIZE
+    with tarfile.open(archive, mode="r:gz") as bundle:
+        for member in bundle:
+            if member.name not in wanted or not member.isfile() or not 20 <= member.size <= remaining:
+                raise ValueError("Unexpected runtime archive entry")
+            remaining -= member.size
+            wanted.remove(member.name)
+            path = dest / member.name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with bundle.extractfile(member) as source, path.open("xb") as output:
+                header = source.read(20)
+                if header[:6] != b"\x7fELF\x02\x01" or header[18:20] != b"\xb7\x00":
+                    raise ValueError("Expected a Linux ARM64 runtime")
+                output.write(header)
+                shutil.copyfileobj(source, output)
+    if wanted:
+        raise ValueError("Incomplete runtime archive")
+
+
+def ensure(steam, app):
+    if app not in PINS:
+        return
+    tag, asset, sha = PINS[app]
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        archive = root / "runtime.tar.gz"
+        with urllib.request.urlopen(f"{RELEASES}/{tag}/{asset}", timeout=15) as source, archive.open("xb") as output:
+            while chunk := source.read(1024 * 1024):
+                if output.tell() + len(chunk) > MAX_SIZE:
+                    raise ValueError("Oversize runtime")
+                output.write(chunk)
+        unpack(archive, PROFILES[app], root, sha)
+        install(steam, app, root)
+
+
+def install(steam, app, package):
+    if app not in PROFILES:
+        raise ValueError("No approved native profile for this AppID")
+    spec = PROFILES[app]
+    sources = {spec["engine"]: package / spec["engine"]}
+    for lib in spec["libraries"]:
+        sources[f"lib/{lib}"] = package / "lib" / lib
+    hashes = {name: digest(path) for name, path in sources.items()}
+    profile = (json.dumps(spec, sort_keys=True) + "\n").encode()
+    hashes["profile.json"] = hashlib.sha256(profile).hexdigest()
+    version = hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest()[:20]
+    tool = register(steam)
+    slot = tool / "apps" / app
+    release = slot / version
+    slot.mkdir(parents=True, exist_ok=True)
+    if release.exists():
+        if any(digest(release / name) != value for name, value in hashes.items()):
+            raise ValueError(f"Damaged engine cache: {release}")
+    else:
+        with tempfile.TemporaryDirectory(dir=slot) as stage:
+            base = Path(stage) / "release"
+            (base / "lib").mkdir(parents=True)
+            (base / "profile.json").write_bytes(profile)
+            for name, src in sources.items():
+                dest = base / name
+                shutil.copyfile(src, dest)
+                dest.chmod(0o755 if name == spec["engine"] else 0o644)
+                if digest(dest) != hashes[name]:
+                    raise ValueError(f"Package changed while installing: {name}")
+            base.rename(release)
+    current = slot / "current"
+    if not current.is_symlink() or current.readlink() != Path(version):
+        with tempfile.TemporaryDirectory(dir=slot) as tmp:
+            link = Path(tmp) / "new"
+            link.symlink_to(version)
+            os.replace(link, current)
+    return release
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("appid")
+    parser.add_argument("package", type=Path)
+    parser.add_argument("--sha256", help="required for a local .tar.gz package")
+    parser.add_argument("--steam", type=Path, default=Path.home() / ".local/share/Steam")
+    args = parser.parse_args()
+    if args.appid not in PROFILES:
+        parser.error("unknown AppID")
+    if args.package.is_dir() and not args.sha256:
+        print(install(args.steam, args.appid, args.package))
+    elif args.sha256:
+        with tempfile.TemporaryDirectory() as temp:
+            unpack(args.package, PROFILES[args.appid], Path(temp), args.sha256)
+            print(install(args.steam, args.appid, Path(temp)))
+    else:
+        parser.error("archive requires --sha256")

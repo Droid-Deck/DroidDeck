@@ -1,0 +1,57 @@
+# DroidDeck Native pilot
+
+Steam registers **DroidDeck Native** as a Windows-to-Linux compatibility tool.
+Select it per game in Properties → Compatibility. Steam starts and tracks the
+game under its original AppID. The tool does not replace the Windows executable.
+
+When the AppID, launch target, game build, required files, driver or engine do
+not match, the launcher delegates the original command line to the newest
+installed ARM64 DroidDeck-Proton wrapper, then Valve's ARM64 wrapper if no
+DroidDeck build is present. It writes the reason to stderr and tries a desktop
+notification. The Steam selection stays unchanged. A missing Valve depot may
+require installing Proton. An engine crash never triggers a second launch.
+
+Only releases explicitly pinned by tag, filename and SHA-256 in the app can
+be fetched on demand. The initial list is empty. Catalog candidates cannot
+enable an executable download. For a local build use a trusted source and
+verify the hash on the machine where it was built.
+
+## Prototype (10150)
+
+1. Install Prototype build 19788432 from Steam. Build its Linux ARM64 package
+   locally using the [runtime recipes](https://github.com/Droid-Deck/DroidDeck-Native-Runtimes).
+2. Copy the archive to the Linux guest and run
+   `droiddeck-native 10150 /path/to/runtime.tar.gz --sha256 HASH` with the
+   digest from your build. A trusted unpacked build directory also works with
+   `droiddeck-native 10150 /path/to/package`. The profile in
+   `tools/linuxfs/overlay/usr/local/bin/droiddeck-native` specifies the DLL
+   digest, assets and local libraries. The Android APK cannot serve as this package.
+3. Restart the DroidDeck Steam session. Under Properties → Compatibility,
+   force **DroidDeck Native** for Prototype, then press Play.
+4. To return to the Windows version, select your previous Proton version.
+   The installer and launcher leave the Windows executable in place.
+
+Reinstalling a package checks the cached files and reuses a matching version.
+Installing a different package changes the current version via an atomic link
+replacement. Reinstall the previous package to roll back. Old versions remain
+in Steam's compatibilitytools.d/DroidDeck Native/apps/10150 directory.
+
+Logs and game state live under
+`~/.local/share/droiddeck-native/10150/<account hash>/`. The launcher uses
+SteamAppUser, then SteamUser, falling back to a shared local slot if absent.
+The game directory links to Steam assets, so writes through those links would
+affect the originals. Saves under native_c are separate from Proton.
+Steam Cloud and save migration are outside this pilot. The first launch seeds
+protodroid.ini at 540p and 30 FPS and preserves later user edits.
+
+## Session snapshots
+
+Do not freeze or restore a session while this pilot is running. On the Thor,
+Vulkan snapshot recording coincided with rapid memory growth at the first
+mission and Android killed the compositor. When the snapshot ICD is selected,
+the Prototype profile uses the active driver's adjacent icd.json directly
+for the game process. It checks the library path and refuses an unknown
+manifest. The Steam client and global driver configuration stay unchanged.
+
+Run the Linux tests from the repository root with
+`python3 -m unittest discover -s tools/tests -p test_native_compat.py -v`.

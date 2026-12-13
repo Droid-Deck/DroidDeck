@@ -6,6 +6,10 @@ import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.runtime.NativeGuest
 import org.json.JSONObject
 import java.io.File
+import java.io.RandomAccessFile
+import java.nio.channels.FileChannel
+import java.nio.channels.FileLock
+import java.nio.channels.OverlappingFileLockException
 import java.util.concurrent.TimeUnit
 
 /**
@@ -29,6 +33,37 @@ object SessionSnapshots {
      */
     private const val STAGE = "vk"
     private val lock = Any()
+
+    /** Held by the native game launcher from before exec until the game exits. */
+    private const val NATIVE_GAME_LOCK = "root/.local/share/droiddeck-native/snapshot.lock"
+
+    internal class NativeSaveGuard(private val channel: FileChannel, private val fileLock: FileLock) : AutoCloseable {
+        override fun close() {
+            runCatching { fileLock.release() }
+            runCatching { channel.close() }
+        }
+    }
+
+    /** Excludes native games from DDSnap while preserving the snapshot setting for other games. */
+    internal fun nativeSaveGuard(root: File): NativeSaveGuard? {
+        val marker = File(root, NATIVE_GAME_LOCK)
+        marker.parentFile?.mkdirs()
+        val channel = RandomAccessFile(marker, "rw").channel
+        val acquired = try {
+            channel.tryLock()
+        } catch (_: OverlappingFileLockException) {
+            null
+        } catch (e: Exception) {
+            channel.close()
+            throw e
+        }
+        return acquired?.let { NativeSaveGuard(channel, it) } ?: run {
+            channel.close()
+            null
+        }
+    }
+
+    internal fun nativeSaveGuard(context: Context): NativeSaveGuard? = nativeSaveGuard(LinuxRuntime.rootDir(context))
 
     /**
      * The slot the running session was thawed from. Its files are read while the session comes up, and its

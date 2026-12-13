@@ -1,0 +1,250 @@
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import tarfile
+import tempfile
+import unittest
+from unittest import mock
+
+
+SOURCE = Path(__file__).resolve().parents[1] / "linuxfs/overlay/usr/local/bin"
+INSTALLER = runpy.run_path(str(SOURCE / "droiddeck-native"))
+INSTALL = INSTALLER["install"]
+DIRECT = runpy.run_path(str(SOURCE / "droiddeck-native-run"))["direct_vulkan"]
+COMPAT = runpy.run_path(str(SOURCE / "steam-compatibility"))
+
+
+@unittest.skipUnless(os.name == "posix", "Steam's Linux guest")
+class NativeCompatibilityTest(unittest.TestCase):
+    def setUp(self):
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        self.home = Path(root.name)
+        self.steam = self.home / "Steam"
+        self.game = self.steam / "steamapps/common/Test Game"
+        self.game.mkdir(parents=True)
+        self.pkg = self.home / "package"
+        (self.pkg / "lib").mkdir(parents=True)
+        self.tool = self.steam / "compatibilitytools.d/DroidDeck Native"
+        self.profile = json.loads(json.dumps(INSTALLER["PROFILES"]["10150"]))
+        for lib in self.profile["libraries"]:
+            (self.pkg / "lib" / lib).write_bytes(b"library")
+        self.engine = self.pkg / "proto-native"
+        self.engine.write_text('#!/bin/sh\ncat "$1/proto_uv.dat" > observed\n')
+        self.exe = self.game / "prototypef.exe"
+        self.exe.write_bytes(b"original")
+        self.manifest = self.game.parents[1] / "appmanifest_10150.acf"
+        self.manifest.write_text('"buildid" "19788432"')
+        for name in ["art", "audio", "scripts"]:
+            (self.game / name).mkdir()
+        for name in ["proto_uv.dat", "movie.rcf", "info.p3d", "prototypeenginef.dll"]:
+            (self.game / name).write_bytes(b"sample")
+
+    def install(self):
+        return INSTALL(self.steam, "10150", self.pkg)
+
+    def archive(self, extra=None):
+        output = io.BytesIO()
+        names = ["proto-native", *("lib/" + name for name in self.profile["libraries"])]
+        if extra:
+            names.append(extra)
+        with tarfile.open(fileobj=output, mode="w:gz") as bundle:
+            for name in names:
+                item = tarfile.TarInfo(name)
+                payload = b"\x7fELF\x02\x01" + bytes(12) + b"\xb7\x00"
+                item.size = len(payload)
+                bundle.addfile(item, io.BytesIO(payload))
+        return output.getvalue()
+
+    def test_only_pinned_packages_download_and_reject_unexpected_files(self):
+        ensure = INSTALLER["ensure"]
+        with mock.patch("urllib.request.urlopen") as fetch:
+            ensure(self.steam, "42")
+            ensure(self.steam, "10150")
+            fetch.assert_not_called()
+            with mock.patch.dict(INSTALLER["PINS"], {}):
+                for extra in ("../outside", "data.rcf", "proto-native", None):
+                    archive = self.archive(extra)
+                    sha = hashlib.sha256(archive).hexdigest()
+                    INSTALLER["PINS"]["10150"] = ("test", "test.tar.gz", sha)
+                    fetch.return_value = io.BytesIO(archive)
+                    if extra:
+                        with self.assertRaisesRegex(ValueError, "Unexpected"):
+                            ensure(self.steam, "10150")
+                        self.assertFalse(self.tool.exists())
+                    else:
+                        ensure(self.steam, "10150")
+                        current = self.tool / "apps/10150/current"
+                        self.assertTrue((current / "proto-native").is_file())
+                        before = current.resolve()
+                        fetch.return_value = io.BytesIO(b"truncated")
+                        with self.assertRaisesRegex(ValueError, "checksum"):
+                            ensure(self.steam, "10150")
+                        self.assertEqual(current.resolve(), before)
+
+    def test_game_holds_snapshot_guard_until_exit(self):
+        import fcntl
+        self.engine.write_text('#!/bin/sh\necho ready\nread input\n')
+        release = self.install()
+        self.profile["sha256"]["prototypeenginef.dll"] = hashlib.sha256(b"sample").hexdigest()
+        (release / "profile.json").write_text(json.dumps(self.profile))
+        import time
+        state = self.home / ".local/share/droiddeck-native"
+        with subprocess.Popen([self.tool / "native-run", "run", self.exe], stdin=subprocess.PIPE,
+                              env=dict(os.environ, HOME=str(self.home), SteamAppId="10150")) as proc:
+            try:
+                for _ in range(100):
+                    if any("ready" in f.read_text() for f in state.glob("10150/*/console.log")):
+                        break
+                    time.sleep(.02)
+                else:
+                    self.fail("game did not start")
+                with (state / "snapshot.lock").open("r+") as guard:
+                    with self.assertRaises(BlockingIOError):
+                        fcntl.lockf(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    proc.communicate(b"quit\n", timeout=3)
+                    fcntl.lockf(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+
+    def register(self):
+        COMPAT["register_native"](str(self.steam))
+        adopted = COMPAT["adopt_extras"](str(self.tool.parent))
+        self.assertEqual(adopted["droiddeck-native"], self.tool.name)
+
+    def route(self, app, *args):
+        env = dict(os.environ, HOME=str(self.home), SteamAppId=app)
+        env.pop("DBUS_SESSION_BUS_ADDRESS", None)
+        return subprocess.run([self.tool / "droiddeck-proton-wrap", *args],
+                              capture_output=True, text=True, timeout=5, env=env)
+
+    def test_unsupported_game_routes_before_game_env_without_remapping(self):
+        self.register()
+        self.register()
+        for version in ("9", "11", "12-x86_64"):
+            base = self.tool.parent / f"DroidDeck-Proton-{version}"
+            (base / "files").mkdir(parents=True)
+            if "x86" not in version:
+                (base / "files/bin-arm64").mkdir()
+            (base / "proton").touch()
+            wrapper = base / "droiddeck-proton-wrap"
+            wrapper.write_text('#!/bin/sh\necho ' + version + '\nprintf "%s\\n" "$@"\nexit 17\n')
+            wrapper.chmod(0o755)
+        arguments = ["waitforexitandrun", "/a game/game.exe", "a b", "--flag", "a&b"]
+        result = self.route("42", *arguments)
+        self.assertEqual(result.returncode, 17, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["11", *arguments])
+        self.assertIn("No native runtime for 42", result.stderr)
+        self.assertFalse((self.steam / "config/config.vdf").exists())
+        self.assertFalse((self.home / ".local/share/droiddeck-native").exists())
+
+    def test_supported_launch_and_mismatched_build_choose_different_wrappers(self):
+        self.register()
+        release = self.install()
+        self.profile["sha256"]["prototypeenginef.dll"] = hashlib.sha256(b"sample").hexdigest()
+        (release / "profile.json").write_text(json.dumps(self.profile))
+        valve = self.tool.parent / "droiddeck-proton-arm64/droiddeck-proton"
+        valve.parent.mkdir()
+        for wrapper in (valve, self.tool / "native-environment"):
+            wrapper.write_text('#!/bin/sh\necho "${0##*/}"\n')
+            wrapper.chmod(0o755)
+        args = ["waitforexitandrun", str(self.exe)]
+        self.assertEqual(self.route("10150", *args).stdout.strip(), "native-environment")
+        self.manifest.write_text('"buildid" "2"')
+        self.assertEqual(self.route("10150", *args).stdout.strip(), "droiddeck-proton")
+        self.assertEqual(self.route("10150", "getcompatpath", "p").stdout.strip(), "droiddeck-proton")
+
+    def test_direct_driver_is_scoped_to_selected_icd(self):
+        driver = self.home / "driver.so"
+        driver.touch()
+        manifest = self.home / "icd.json"
+        env = {"DD_VKSHIM_DRIVER": str(driver), "VK_DRIVER_FILES": "other"}
+        DIRECT(env)
+        self.assertEqual(env["VK_DRIVER_FILES"], "other")
+        env["VK_DRIVER_FILES"] = "/usr/local/lib/droiddeck-snapshot/vkshim_icd.json"
+        with self.assertRaises(ValueError):
+            DIRECT(env)
+        manifest.write_text('{"ICD":{"library_path":"other"}}')
+        with self.assertRaisesRegex(ValueError, "mismatch"):
+            DIRECT(env)
+        manifest.write_text(json.dumps({"ICD": {"library_path": str(driver)}}))
+        DIRECT(env)
+        self.assertEqual(env["VK_DRIVER_FILES"], str(manifest))
+        self.assertEqual(env["VK_ICD_FILENAMES"], str(manifest))
+
+    def launch(self, app="10150", exe=None):
+        return subprocess.run(
+            [self.tool / "native-run", "waitforexitandrun", exe or self.exe],
+            env=dict(os.environ, HOME=str(self.home), SteamAppId=app,
+                     STEAM_COMPAT_INSTALL_PATH=str(self.game), SteamAppUser="tester"),
+            capture_output=True, text=True, timeout=5)
+
+    def test_install_repeat_update_and_rollback(self):
+        first = self.install()
+        current = first.parent / "current"
+        self.assertEqual(current.resolve(), first)
+        ino = current.lstat().st_ino
+        self.assertEqual(first, self.install())
+        self.assertEqual(ino, current.lstat().st_ino)
+        original = self.engine.read_bytes()
+        self.engine.write_bytes(b"update")
+        second = self.install()
+        self.assertNotEqual(first, second)
+        self.assertEqual(current.resolve(), second)
+        self.assertEqual((first / "proto-native").read_bytes(), original)
+        self.engine.write_bytes(original)
+        self.assertEqual(self.install(), first)
+        self.assertEqual(current.resolve(), first)
+        self.engine.unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.install()
+        self.assertEqual(current.resolve(), first)
+
+    def test_reinstall_preserves_droiddeck_wrapper_and_checks_cache(self):
+        COMPAT["register_native"](str(self.steam))
+        COMPAT["adopt_extras"](str(self.tool.parent))
+        release = self.install()
+        manifest = self.tool / "toolmanifest.vdf"
+        manifest.write_text("adopted")
+        self.install()
+        self.assertEqual(manifest.read_text(), "adopted")
+        (release / "proto-native").write_bytes(b"corrupt")
+        with self.assertRaisesRegex(ValueError, "Damaged engine cache"):
+            self.install()
+
+    def test_wrong_app_launcher_build_and_binary(self):
+        self.install()
+        self.assertIn("No native runtime", self.launch("2").stderr)
+        self.assertIn("Unexpected launch target", self.launch(exe="setup.exe").stderr)
+        self.assertIn("Unexpected prototypeenginef.dll", self.launch().stderr)
+        self.manifest.write_text('"buildid" "19788433"')
+        self.assertIn("Unsupported Steam build", self.launch().stderr)
+        self.assertFalse((self.home / ".local/share/droiddeck-native").exists())
+
+    def test_launch_reuses_state_and_leaves_originals_in_place(self):
+        release = self.install()
+        profile = release / "profile.json"
+        self.profile["sha256"]["prototypeenginef.dll"] = hashlib.sha256(b"sample").hexdigest()
+        profile.write_text(json.dumps(self.profile))
+        result = self.launch()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        state, = (self.home / ".local/share/droiddeck-native/10150").iterdir()
+        self.assertEqual((state / "observed").read_bytes(), b"sample")
+        settings = state / "protodroid.ini"
+        self.assertIn("fps_limit = 30", settings.read_text())
+        settings.write_text("fps_limit = 45")
+        (state / "native_c").mkdir()
+        save = state / "native_c/save"
+        save.write_text("saved")
+        (self.game / "movie.rcf").rename(self.game / "movie2.rcf")
+        self.assertEqual(self.launch().returncode, 0)
+        self.assertFalse((state / "game/movie.rcf").is_symlink())
+        self.assertEqual(save.read_text(), "saved")
+        self.assertEqual(settings.read_text(), "fps_limit = 45")
+        self.assertFalse((state / "game/prototypef.exe").exists())
+        self.assertEqual(self.exe.read_bytes(), b"original")

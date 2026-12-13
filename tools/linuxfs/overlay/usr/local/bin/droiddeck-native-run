@@ -1,0 +1,198 @@
+#!/usr/bin/python3
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import subprocess
+import sys
+import tarfile
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def game_files(src, profile, app):
+    manifest = src.parent.parent / f"appmanifest_{app}.acf"
+    build = re.search(r'(?i)"buildid"\s+"(\d+)"', manifest.read_text())
+    if not build or build[1] != profile["build"]:
+        raise ValueError("Unsupported Steam build")
+    files = {}
+    for pattern in profile["assets"]:
+        matches = list(src.glob(pattern))
+        if not matches:
+            raise ValueError(f"Missing {pattern}")
+        for item in matches:
+            if item.is_symlink() or not item.stat().st_size and not item.is_dir():
+                raise ValueError(f"Incomplete or linked asset: {item.name}")
+            files[item.name] = item
+    for name, expected in profile["sha256"].items():
+        if digest(files[name]) != expected:
+            raise ValueError(f"Unexpected {name}")
+    return files
+
+
+def prepare(state, files):
+    game = state / "game"
+    game.mkdir(exist_ok=True)
+    for old in game.iterdir():
+        if old.is_symlink() and old.name not in files:
+            old.unlink()
+    for name, item in files.items():
+        target = game / name
+        if target.is_symlink():
+            if target.readlink() == item:
+                continue
+            target.unlink()
+        target.symlink_to(item)
+    return game
+
+
+def direct_vulkan(env, *, check=False):
+    # Snapshot command recording grows by ~200 MiB/s in the first mission.
+    # Only use the manifest belonging to the session's selected driver.
+    shim = "/usr/local/lib/droiddeck-snapshot/vkshim_icd.json"
+    if env.get("VK_DRIVER_FILES") != shim:
+        return
+    driver = Path(env.get("DD_VKSHIM_DRIVER", ""))
+    manifest = driver.with_name("icd.json") if driver.is_absolute() and driver.name else None
+    if not manifest or not manifest.is_file() or not driver.is_file():
+        raise ValueError("Disable session snapshots for this game or select Proton")
+    icd = json.loads(manifest.read_text()).get("ICD", {})
+    if icd.get("library_path") != str(driver):
+        raise ValueError("Session Vulkan driver mismatch")
+    if check:
+        return
+    env["VK_DRIVER_FILES"] = env["VK_ICD_FILENAMES"] = str(manifest)
+    print("Using session Vulkan driver directly, game snapshots unavailable", flush=True)
+
+
+def resolve_launch(args):
+    app = os.environ.get("SteamAppId", "")
+    if not app.isdecimal() or len(args) < 2 or args[0] not in ("run", "waitforexitandrun"):
+        raise ValueError("Expected a Steam game launch")
+    tool = Path(__file__).resolve().parent
+    slot = tool / "apps" / app
+    if not (slot / "current").is_symlink():
+        raise ValueError(f"No native runtime for {app}")
+    release = (slot / "current").resolve(strict=True)
+    if release.parent != slot.resolve() or not re.fullmatch("[a-f0-9]{20}", release.name):
+        raise ValueError("Unexpected runtime directory")
+    profile = json.loads((release / "profile.json").read_text())
+    if not os.access(release / profile["engine"], os.X_OK) or not all(
+            (release / "lib" / name).is_file() for name in profile["libraries"]):
+        raise ValueError("Incomplete native package")
+    target = Path(args[1].replace("\\", "/"))
+    if target.name.lower() != profile["target"].lower():
+        raise ValueError(f"Unexpected launch target: {target.name}")
+    src = Path(os.environ.get("STEAM_COMPAT_INSTALL_PATH") or target.parent).absolute()
+    if not (src / profile["target"]).is_file():
+        src = target.absolute().parent
+    if not (src / profile["target"]).is_file():
+        raise ValueError("Steam game executable missing")
+    files = game_files(src, profile, app)
+    return app, release, profile, files
+
+
+def proton(tools):
+    candidates = []
+    for path in tools.glob("DroidDeck-Proton*"):
+        wrapper = path / "droiddeck-proton-wrap"
+        if ((path / "bionic/launch.sh").exists() or not os.access(wrapper, os.X_OK)
+                or not (path / "proton").is_file() or not (path / "files/bin-arm64").is_dir()):
+            continue
+        candidates.append((tuple(map(int, re.findall(r"\d+", path.name))), path.name, wrapper))
+    if candidates:
+        return max(candidates)[2]
+    return tools / "droiddeck-proton-arm64/droiddeck-proton"
+
+
+def dispatch(args):
+    tool = Path(__file__).resolve().parent
+    try:
+        app = os.getenv("SteamAppId", "")
+        installer = Path("/usr/local/bin/droiddeck-native")
+        if (app.isdecimal() and args and args[0] in ("run", "waitforexitandrun") and
+                not (tool / "apps" / app / "current").is_symlink() and installer.is_file()):
+            runtime = runpy.run_path(str(installer))
+            spec = runtime["PROFILES"].get(app)
+            if spec and len(args) > 1 and Path(args[1]).name.lower() == spec["target"].lower():
+                runtime["ensure"](tool.parent.parent, app)
+        _, _, profile, _ = resolve_launch(args)
+        if profile.get("direct_vulkan"):
+            direct_vulkan(os.environ, check=True)
+    except (OSError, ValueError, KeyError, TypeError, tarfile.TarError, EOFError) as exc:
+        wrapper = proton(tool.parent)
+        message = f"{exc}. Using {wrapper.parent.name} for this launch."
+        print(f"DroidDeck Native: {message}", file=sys.stderr, flush=True)
+        if args and args[0] == "waitforexitandrun" and os.getenv("DBUS_SESSION_BUS_ADDRESS"):
+            try:
+                subprocess.run(["notify-send", "DroidDeck Native", message], timeout=1, check=False)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+    else:
+        wrapper = tool / "native-environment"
+    os.execv(wrapper, [str(wrapper), *args])
+
+
+def main(args):
+    if args and args[0] == "--dispatch":
+        dispatch(args[1:])
+    app, release, profile, files = resolve_launch(args)
+    account = os.environ.get("SteamAppUser") or os.environ.get("SteamUser") or "local"
+    key = hashlib.sha256(account.encode()).hexdigest()[:16]
+    state = Path.home() / ".local/share/droiddeck-native" / app / key
+    state.mkdir(parents=True, exist_ok=True)
+    lock = os.open(state / "running.lock", os.O_CREAT | os.O_RDWR, 0o600)
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    os.set_inheritable(lock, True)
+    game = prepare(state, files)
+    if app == "10150" and profile.get("defaults"):
+        try:
+            with (state / "protodroid.ini").open("x") as ini:
+                for option, value in profile["defaults"].items():
+                    print(f"{option} = {value}", file=ini)
+        except FileExistsError:
+            pass
+    os.chdir(state)
+    with open("console.log", "w") as out:
+        os.dup2(out.fileno(), 1)
+        os.dup2(out.fileno(), 2)
+    print(f"AppID={app} build={profile['build']} runtime={release.name} pid={os.getpid()}", flush=True)
+    if profile.get("direct_vulkan"):
+        guard = os.open(state.parents[1] / "snapshot.lock", os.O_CREAT | os.O_RDWR, 0o600)
+        fcntl.lockf(guard, fcntl.LOCK_SH)
+        os.set_inheritable(guard, True)
+        direct_vulkan(os.environ)
+    os.environ["SDL_VIDEODRIVER"] = "x11"
+    os.environ["SDL_VIDEO_X11_WMCLASS"] = "DroidDeckNative"
+    # SDL2 ignores Steam's virtual pad identity on this guest. Expose only
+    # the game's side of Steam Input as a standard evdev controller.
+    if os.getenv("FAKE_EVDEV_UINPUT") == "1":
+        os.environ["FAKE_EVDEV_STEAM_PAD_AS_X360"] = "1"
+        os.environ["SDL_JOYSTICK_DISABLE_UDEV"] = "1"
+        pads = [f"/dev/input/event{i}" for i in range(16, 64)
+                if Path(f"/dev/input/.uinput-event{i}").exists()]
+        if pads:
+            os.environ["SDL_JOYSTICK_DEVICE"] = ":".join(pads)
+            # Steam excludes physical Xbox pads. The guest's virtual pad
+            # now shares that ID, so allow that specific mapping for SDL2.
+            ignore = "SDL_GAMECONTROLLER_IGNORE_DEVICES"
+            if ignore in os.environ:
+                os.environ[ignore] = ",".join(
+                    item for item in os.environ[ignore].split(",")
+                    if item.lower() != "0x045e/0x028e")
+    os.environ["LD_LIBRARY_PATH"] = os.pathsep.join(filter(None, [str(release / "lib"), os.getenv("LD_LIBRARY_PATH")]))
+    engine = release / profile["engine"]
+    os.execv(engine, [str(engine), str(game)])
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except (OSError, ValueError) as exc:
+        sys.exit(f"DroidDeck Native: {exc}")
