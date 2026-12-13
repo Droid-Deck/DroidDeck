@@ -169,12 +169,12 @@ internal object GuestNameService {
             var foundLocal = false
             val wanted = name.trimEnd('.')
             val result = file.useLines { lines ->
-                lines.mapNotNull { line ->
+                GuestNameProtocol.addressesForReply(lines.mapNotNull { line ->
                     val words = line.substringBefore('#').trim().split(Regex("\\s+"))
                     if (words.size < 2 || words.drop(1).none { it.equals(wanted, ignoreCase = true) }) null
                     else (Os.inet_pton(OsConstants.AF_INET, words[0]) ?: Os.inet_pton(OsConstants.AF_INET6, words[0]))
                         ?.address?.also { foundLocal = true }
-                }.filter { addressSize == 0 || it.size == addressSize }.take(32).toList()
+                }, addressSize)
             }
             if (foundLocal) result else null
         } catch (_: IOException) {
@@ -193,6 +193,29 @@ internal object GuestNameProtocol {
     private const val AF_INET6 = 10
     private const val HOST_NOT_FOUND = 1
     private const val TRY_AGAIN = 2
+    private const val MAX_ADDRESSES = 32
+
+    internal fun addressesForReply(addresses: Sequence<ByteArray>, addressSize: Int): List<ByteArray> {
+        val selected = ArrayList<ByteArray>(MAX_ADDRESSES)
+        var families = 0
+        for (address in addresses) {
+            val family = when (address.size) {
+                4 -> 1
+                16 -> 2
+                else -> continue
+            }
+            if (addressSize != 0 && address.size != addressSize) continue
+            if (selected.size == MAX_ADDRESSES) {
+                if ((families and family) != 0) continue
+                selected[MAX_ADDRESSES - 1] = address
+                break
+            }
+            selected += address
+            families = families or family
+            if (selected.size == MAX_ADDRESSES && (addressSize != 0 || families == 3)) break
+        }
+        return selected
+    }
 
     // A null lookup result indicates a temporary failure, not an authoritative miss.
     fun respond(input: DataInputStream, lookup: (String, Int) -> List<ByteArray>?): ByteArray? {
@@ -211,9 +234,7 @@ internal object GuestNameProtocol {
             else -> 0
         }
         val resolved = if (valid) lookup(key.decodeToString(0, size - 1), expectedSize) else emptyList()
-        val addresses = resolved.orEmpty().filter {
-            (it.size == 4 || it.size == 16) && (expectedSize == 0 || it.size == expectedSize)
-        }.take(32)
+        val addresses = addressesForReply(resolved.orEmpty().asSequence(), expectedSize)
         val found = if (addresses.isEmpty()) 0 else 1
         val bytes = addresses.sumOf { it.size }
         val error = when {

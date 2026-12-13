@@ -37,6 +37,17 @@ class GuestNameProtocolTest {
         assertArrayEquals(v6 + v4 + byteArrayOf(10, 2), response.copyOfRange(24, response.size))
     }
 
+    @Test fun getaddrinfoRetainsTheOtherFamilyAtTheAddressLimit() {
+        for ((leading, trailing) in listOf(v4 to v6, v6 to v4)) {
+            val addresses = List(32) { leading } + listOf(trailing)
+            val response = GuestNameProtocol.respond(packet(14, "mixed.invalid\u0000")) { _, _ -> addresses }!!
+            val fields = ByteBuffer.wrap(response).order(ByteOrder.LITTLE_ENDIAN)
+            assertEquals(listOf(2, 1, 32, 31 * leading.size + trailing.size, 0, 0), List(6) { fields.int })
+            assertEquals(if (trailing.size == 16) 10 else 2, response.last().toInt())
+            assertArrayEquals(trailing, GuestNameProtocol.addressesForReply(addresses.asSequence(), trailing.size).single())
+        }
+    }
+
     @Test fun legacyHostLookupSendsOnlyTheRequestedFamily() {
         val name = "test.invalid\u0000"
         val response = GuestNameProtocol.respond(packet(4, name)) { _, family ->

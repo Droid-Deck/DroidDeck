@@ -194,6 +194,19 @@ class LinuxNetworkLinkComponentTest {
         assertEquals(LinuxNetworkLinkComponent.GUEST_RESOLVER, flatpakResolver.readText())
     }
 
+    @Test fun aFlatpakMirrorWriteFailureDoesNotSkipTheHostsUpdate() {
+        val component = LinuxNetworkLinkComponent(ApplicationProvider.getApplicationContext<Context>(), temporary.root)
+        temporary.root.resolve("etc").mkdirs()
+        val flatpakResolver = temporary.root.resolve("run/host/monitor/resolv.conf").apply {
+            parentFile!!.mkdirs()
+            writeText("nameserver 8.8.8.8\n")
+        }
+        assertTrue(java.io.File(flatpakResolver.path + ".staged").mkdir())
+        ReflectionHelpers.callInstanceMethod<Unit>(component, "writeResolver")
+        assertEquals(LinuxNetworkLinkComponent.GUEST_RESOLVER, temporary.root.resolve("etc/resolv.conf").readText())
+        assertTrue(temporary.root.resolve("etc/hosts").readText().contains(telemetryLine))
+    }
+
     @Test fun anUnchangedFileIsNotRewritten() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val component = LinuxNetworkLinkComponent(context, temporary.root)

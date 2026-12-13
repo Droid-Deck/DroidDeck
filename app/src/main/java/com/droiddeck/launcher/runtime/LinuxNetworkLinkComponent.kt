@@ -48,6 +48,9 @@ class LinuxNetworkLinkComponent(
     @Volatile private var lastNamesAllowed = false
     private val scanRequests = object : Runnable {
         override fun run() {
+            if (wifiReceiver == null) return
+            // A short-lived process such as Xbox sign-in may have owned the socket.
+            GuestNameService.ensureStarted(rootDir)
             if (canReadWifiNames() != lastNamesAllowed) {
                 synchronized(lock) { writeNetworkState(currentProperties, currentCapabilities) }
                 requestWifiScan()
@@ -273,7 +276,11 @@ class LinuxNetworkLinkComponent(
             replace(File(etc, "resolv.conf"), GUEST_RESOLVER)
             // Flatpak's existing host monitor copy can predate the Android resolver migration.
             val flatpakResolver = File(rootDir, "run/host/monitor/resolv.conf")
-            if (flatpakResolver.isFile) replace(flatpakResolver, GUEST_RESOLVER)
+            try {
+                if (flatpakResolver.isFile) replace(flatpakResolver, GUEST_RESOLVER)
+            } catch (e: IOException) {
+                Log.w(TAG, "Could not refresh the Flatpak resolver copy", e)
+            }
             val hosts = File(etc, "hosts")
             val existing = if (hosts.isFile) hosts.readText() else null
             val wanted = hostsText(existing)
