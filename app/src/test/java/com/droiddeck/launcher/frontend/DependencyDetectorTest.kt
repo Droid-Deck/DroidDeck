@@ -50,4 +50,12 @@ class DependencyDetectorTest {
         assertEquals(listOf("d3dx9"), DependencyDetector.componentsFor("_CommonRedist/DirectX/Jun2010/install.exe"))
         assertEquals(emptyList<String>(), DependencyDetector.componentsFor("Agility/DXSETUP.exe"))
     }
+
+    @Test fun aDirectXFolderInsideAVcredistFolderWins() {
+        assertEquals(listOf("d3dx9"), DependencyDetector.componentsFor("vcredist/DirectX/install.exe"))
+        assertEquals(listOf("d3dx9"), DependencyDetector.componentsFor("_CommonRedist/vcredist/2010/DirectX/install.exe"))
+        assertEquals(listOf("vcredist2010"), DependencyDetector.componentsFor("vcredist/DirectX/vcredist_2010_x86.exe"))
+        assertEquals(listOf("vcredist2022"), DependencyDetector.componentsFor("DirectX/vcredist/install.exe"))
+        assertEquals(listOf("vcredist2022"), DependencyDetector.componentsFor("vcredist/DirectX/msvcp140.dll"))
+    }
 }

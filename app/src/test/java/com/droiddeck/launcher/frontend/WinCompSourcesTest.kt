@@ -167,6 +167,16 @@ class WinCompSourcesTest {
             WinCompSources.xbox(folder))
     }
 
+    @Test fun xboxDirectXActionNestedInAVcredistFolderTurnsOnD3dx9() {
+        val folder = tmp.newFolder("xbox-nested-directx")
+        File(folder, "MicrosoftGame.config").writeText(
+            """<Game><CustomInstallActions><Folder>vcredist</Folder><InstallActionList>
+              |<InstallAction File="DirectX\install.exe" Name="DX9Install"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        assertEquals(listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14", "d3dx9" to "DX9Install"),
+            WinCompSources.xbox(folder))
+    }
+
     @Test fun findingsCachedByTheEarlierDetectorsAreRecomputed() {
         val folder = tmp.newFolder("xbox-cached")
         File(folder, "MicrosoftGame.config").writeText(
