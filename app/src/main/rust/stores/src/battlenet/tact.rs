@@ -181,9 +181,16 @@ pub fn blte_decode_bytes(blob: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// The largest header table or chunk read into memory: far above what a real manifest or file chunk
+/// holds, far below what a hostile length could ask for.
+const MAX_BLOCK: usize = 256 << 20;
+
 /// Reads exactly `n` bytes, growing the buffer as they arrive: a length a truncated or hostile
-/// stream declares is never reserved up front.
+/// stream declares is never reserved up front, and one past [`MAX_BLOCK`] is refused.
 fn read_exact<R: Read>(input: &mut R, n: usize) -> Result<Vec<u8>, String> {
+    if n > MAX_BLOCK {
+        return Err("BLTE block is larger than any Blizzard serves".into());
+    }
     let mut buf = Vec::with_capacity(n.min(1 << 20));
     input.take(n as u64).read_to_end(&mut buf).map_err(|e| format!("BLTE read: {e}"))?;
     if buf.len() != n {
@@ -338,8 +345,7 @@ fn read_tags(r: &mut Reader, count: usize, entries: usize) -> Result<Vec<Tag>, S
     for _ in 0..count {
         let name = r.cstring()?;
         let kind = r.be(2)? as u16;
-        let n = size.min(r.data.len() - r.at);
-        tags.push(Tag { name, kind, mask: r.take(n)?.to_vec() });
+        tags.push(Tag { name, kind, mask: r.take(size)?.to_vec() });
     }
     Ok(tags)
 }
@@ -511,6 +517,9 @@ pub fn archive_index(data: &[u8], mut visit: impl FnMut(&Key, u64, u64) -> bool)
         return Err("archive index footer".into());
     }
     let blocks = (data.len() - FOOTER) / (block + key_size + checksum);
+    if blocks == 0 {
+        return Err("archive index has no blocks".into());
+    }
     for b in 0..blocks {
         let mut at = b * block;
         let end = at + block;
@@ -605,6 +614,34 @@ mod tests {
         let mut manifest = b"IN\x01\x10\x00\x00\xFF\xFF\xFF\xFF".to_vec();
         manifest.push(0);
         assert!(InstallManifest::parse(&manifest).is_err());
+    }
+
+    #[test]
+    fn a_stream_that_supplies_more_than_the_block_limit_is_refused() {
+        let mut endless = std::io::repeat(7u8);
+        assert!(read_exact(&mut endless, MAX_BLOCK + 1).is_err());
+        assert_eq!(read_exact(&mut endless, 1000).unwrap().len(), 1000);
+    }
+
+    #[test]
+    fn a_tag_whose_mask_is_cut_short_is_an_error() {
+        // Nine entries need two mask bytes per tag; the last tag has one.
+        let mut data = Vec::new();
+        data.extend_from_slice(b"a\0\0\x01\xFF\xFF");
+        data.extend_from_slice(b"b\0\0\x01\xFF");
+        let mut r = Reader::new(&data);
+        assert!(read_tags(&mut r, 2, 9).is_err());
+        let mut whole = data.clone();
+        whole.push(0xFF);
+        let mut r = Reader::new(&whole);
+        assert_eq!(read_tags(&mut r, 2, 9).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn an_archive_index_with_only_a_footer_is_rejected() {
+        let mut footer = vec![0u8; 8];
+        footer.extend_from_slice(&[1, 0, 0, 4, 4, 4, 16, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(archive_index(&footer, |_, _, _| true).is_err());
     }
 
     #[test]

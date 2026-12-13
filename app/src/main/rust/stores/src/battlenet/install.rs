@@ -97,8 +97,23 @@ fn client() -> Result<reqwest::Client, String> {
         .user_agent(crate::amazon::net::user_agent())
         .connect_timeout(Duration::from_secs(20))
         .read_timeout(Duration::from_secs(60))
+        .redirect(no_downgrade())
         .build()
         .map_err(|e| format!("http client: {}", e.without_url()))
+}
+
+/// Follows redirects, but never from HTTPS to plain HTTP: the version service's keys are what the
+/// CDN's files are checked against, so they must not travel over a downgraded hop.
+fn no_downgrade() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 10 {
+            attempt.error("too many redirects")
+        } else if attempt.url().scheme() != "https" && attempt.previous().iter().any(|u| u.scheme() == "https") {
+            attempt.error("a redirect from HTTPS to HTTP")
+        } else {
+            attempt.follow()
+        }
+    })
 }
 
 /// The longest one metadata request may take, however slowly its body arrives.
@@ -507,10 +522,45 @@ struct LooseSink<'a> {
     files: &'a [Loose],
     root: &'a Path,
     counter: &'a Counter<'a>,
+    cancel: &'a AtomicBool,
+    /// Whether the game was told, before its first file was replaced, that it is being updated.
+    marked: Mutex<Option<bool>>,
+}
+
+/// A writer that stops the decode as soon as the install is cancelled.
+struct CancelWriter<'a, W: std::io::Write>(W, &'a AtomicBool);
+
+impl<W: std::io::Write> std::io::Write for CancelWriter<'_, W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.1.load(Ordering::SeqCst) {
+            return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "cancelled"));
+        }
+        self.0.write(buf)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
+impl LooseSink<'_> {
+    /// Tells the game once, before the first file replaces another, that an update is under way; a
+    /// game that cannot be marked is left as it is.
+    fn begin_replacing(&self) -> Result<(), SinkError> {
+        let mut marked = self.marked.lock().unwrap_or_else(|e| e.into_inner());
+        let ok = *marked.get_or_insert_with(|| self.counter.events.before_replace());
+        if ok {
+            Ok(())
+        } else {
+            Err(SinkError::Fatal("The install record could not be switched to updating".into()))
+        }
+    }
 }
 
 impl FetchSink for LooseSink<'_> {
     fn process(&self, item: &FetchItem, body: Vec<u8>) -> Result<u64, SinkError> {
+        if self.cancel.load(Ordering::SeqCst) {
+            return Err(SinkError::Fatal("cancelled".into()));
+        }
         let file = &self.files[item.id as usize];
         tact::blte_verify(&body, &file.encoded).map_err(SinkError::Retry)?;
         let relative = safe_relative(&file.path).ok_or_else(|| SinkError::Fatal(format!("unsafe path {}", file.path)))?;
@@ -520,13 +570,16 @@ impl FetchSink for LooseSink<'_> {
         }
         let tmp = dest.with_file_name(format!(".{}.droiddeck-part", dest.file_name().unwrap_or_default().to_string_lossy()));
         let out = File::create(&tmp).map_err(|e| SinkError::Fatal(format!("Could not write {}: {e}", file.path)))?;
-        let mut out = BufWriter::new(out);
+        let mut out = CancelWriter(BufWriter::new(out), self.cancel);
         let decoded = tact::blte_decode(&mut BufReader::new(&body[..]), &mut out);
-        let finished = out.into_inner().map_err(|e| e.to_string()).and_then(|f| f.sync_all().map_err(|e| e.to_string()));
+        let finished = out.0.into_inner().map_err(|e| e.to_string()).and_then(|f| f.sync_all().map_err(|e| e.to_string()));
         let (sum, len) = match decoded {
             Ok(v) => v,
             Err(e) => {
                 let _ = fs::remove_file(&tmp);
+                if self.cancel.load(Ordering::SeqCst) {
+                    return Err(SinkError::Fatal("cancelled".into()));
+                }
                 return Err(if e.starts_with("write") { SinkError::Fatal(format!("{}: {e}", file.path)) } else { SinkError::Retry(e) });
             }
         };
@@ -537,6 +590,14 @@ impl FetchSink for LooseSink<'_> {
         if sum != file.content || len != file.size {
             let _ = fs::remove_file(&tmp);
             return Err(SinkError::Retry(format!("{} does not match the manifest", file.path)));
+        }
+        if self.cancel.load(Ordering::SeqCst) {
+            let _ = fs::remove_file(&tmp);
+            return Err(SinkError::Fatal("cancelled".into()));
+        }
+        if let Err(e) = self.begin_replacing() {
+            let _ = fs::remove_file(&tmp);
+            return Err(e);
         }
         fs::rename(&tmp, &dest).map_err(|e| SinkError::Fatal(format!("Could not place {}: {e}", file.path)))?;
         self.counter.add(file.blob, 1);
@@ -757,9 +818,13 @@ pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finish
     let loose_bytes: u64 = loose.iter().map(|l| l.blob).sum();
     let total = storage_bytes + loose_bytes;
     ev.sizes(total, total + checked);
+    // Disk is spent at the files' decoded size, beside the copies an update replaces; the download
+    // totals above stay in encoded bytes.
+    let loose_on_disk: u64 = loose.iter().map(|l| l.size.max(l.blob)).sum();
+    let needed = storage_bytes + loose_on_disk;
     if let Some(free) = free_bytes(&req.game_dir) {
-        if free < total + SPARE {
-            return Err(Stop::Failed(format!("Not enough free space: need {}, only {} free", gib(total + SPARE), gib(free))));
+        if free < needed + SPARE {
+            return Err(Stop::Failed(format!("Not enough free space: need {}, only {} free", gib(needed + SPARE), gib(free))));
         }
     }
     ev.log(&format!(
@@ -827,7 +892,7 @@ pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finish
                 }
             })
             .collect();
-        let sink = LooseSink { files: &loose, root: &flavor, counter: &counter };
+        let sink = LooseSink { files: &loose, root: &flavor, counter: &counter, cancel, marked: Mutex::new(None) };
         let outcome = run_fetch(fetch, &live.servers, &options(req, "battlenet-files"), &sink, cancel, &|_, _| {}, &log);
         cancelled(cancel)?;
         if let Some(e) = outcome.error {

@@ -40,14 +40,19 @@ object BattleNetAuth {
         else -> "us"
     }
 
-    internal fun ticket(url: String): String? {
+    /** The one endpoint the login ends on: `http://localhost:0/`. */
+    private fun endpoint(url: String): java.net.URI? {
         val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return null
-        if (uri.host != "localhost") return null
+        return uri.takeIf { it.scheme.equals("http", ignoreCase = true) && it.host.equals("localhost", ignoreCase = true) && it.port == 0 }
+    }
+
+    internal fun ticket(url: String): String? {
+        val uri = endpoint(url) ?: return null
         return uri.rawQuery.orEmpty().split('&').map { it.split('=', limit = 2) }
             .firstOrNull { it.size == 2 && it[0] == "ST" }?.get(1)?.trim()?.takeIf { TICKET.matches(it) }
     }
 
-    internal fun isRedirect(url: String): Boolean = url.startsWith("http://localhost", ignoreCase = true)
+    internal fun isRedirect(url: String): Boolean = endpoint(url) != null
 
     /** The ticket's region prefix, as a version-service region (`us`, `eu`, `kr`, `cn`). */
     internal fun regionOf(ticket: String): String = when (val r = ticket.take(2).lowercase(Locale.ROOT)) {
@@ -141,15 +146,28 @@ object BattleNetAuth {
      */
     internal fun forgetTicketSession(region: String, done: () -> Unit) {
         val host = host(region)
-        runCatching { WebCookies.expire(listOf("https://$host/login/", "https://$host/"), host, listOf("/")) { done() } }.onFailure { done() }
+        runCatching { WebCookies.expireOnMain(listOf("https://$host/login/", "https://$host/"), host, listOf("/")) { done() } }.onFailure { done() }
+    }
+
+    /**
+     * Opens [url] again after the game-ticket login's cookies are gone, unless the sign-in screen has
+     * since been closed or replaced by a reload of its own.
+     */
+    internal fun reopenLogin(view: android.webkit.WebView, flow: com.droiddeck.launcher.stores.StoreLoginActivity.Flow, region: String, url: String) {
+        forgetTicketSession(region) {
+            view.post {
+                val screen = view.context as? com.droiddeck.launcher.stores.StoreLoginActivity
+                if (screen != null && screen.isCurrent(flow)) view.loadUrl(url)
+            }
+        }
     }
 
     private val CN_SIGN_IN_URLS = listOf("https://account.battlenet.com.cn/", "https://www.battlenet.com.cn/", "https://battlenet.com.cn/")
 
     internal fun forget(done: () -> Unit) {
         runCatching {
-            WebCookies.expire(SIGN_IN_URLS, ".battle.net", listOf("/")) {
-                runCatching { WebCookies.expire(CN_SIGN_IN_URLS, ".battlenet.com.cn", listOf("/")) { done() } }.onFailure { done() }
+            WebCookies.expireOnMain(SIGN_IN_URLS, ".battle.net", listOf("/")) {
+                runCatching { WebCookies.expireOnMain(CN_SIGN_IN_URLS, ".battlenet.com.cn", listOf("/")) { done() } }.onFailure { done() }
             }
         }.onFailure { done() }
     }

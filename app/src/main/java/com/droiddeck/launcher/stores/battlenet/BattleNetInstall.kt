@@ -33,7 +33,7 @@ object BattleNetInstall {
     internal const val DONE = "BNET_DONE "
     internal const val ERROR = "BNET_ERROR "
     private const val CN = "cn"
-    private const val BUILD_INFO = ".build.info"
+    internal const val BUILD_INFO = ".build.info"
     private const val CHECK_AGAIN_MS = 30 * 60_000L
     private const val START_WAIT_MS = 60_000L
 
@@ -104,10 +104,13 @@ object BattleNetInstall {
      * shared root stays with the Agent.
      */
     internal fun sharedRoot(root: File): Boolean {
-        val rows = runCatching { File(root, BUILD_INFO).readLines() }.getOrDefault(emptyList()).filter { it.isNotBlank() && !it.startsWith("#") }
-        if (rows.size < 2) return false
+        val file = File(root, BUILD_INFO)
+        if (!file.exists()) return false
+        // A table that cannot be read or does not name its products is not proof of a single product.
+        val rows = runCatching { file.readLines() }.getOrNull()?.filter { it.isNotBlank() && !it.startsWith("#") } ?: return true
+        if (rows.isEmpty()) return true
         val product = rows[0].split('|').map { it.substringBefore('!') }.indexOf("Product")
-        if (product < 0) return false
+        if (product < 0) return true
         return rows.drop(1).mapNotNull { it.split('|').getOrNull(product)?.takeIf(String::isNotEmpty) }.distinct().size > 1
     }
 

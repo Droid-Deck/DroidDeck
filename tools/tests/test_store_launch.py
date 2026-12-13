@@ -5,6 +5,7 @@ import shlex
 import subprocess
 import os
 from pathlib import Path
+import shutil
 import tempfile
 import threading
 import time
@@ -1311,7 +1312,7 @@ class Ubisoft(unittest.TestCase):
         self.assertIn('"GamePath"="%s\\\\"' % folder, reg)
 
 
-class BattleNet(unittest.TestCase):
+class BattleNetLaunchOptions(unittest.TestCase):
     TOKEN = '01' * 120
 
     def setUp(self):
@@ -1357,22 +1358,55 @@ class BattleNet(unittest.TestCase):
         self.assertIn('"WEB_TOKEN"=hex:' + ','.join(['01'] * 120), reg)
         self.assertIn(r'[Software\\Blizzard Entertainment\\Battle.net\\Launch Options\\BNA]', reg)
 
-    def test_every_key_is_written_in_one_append_and_an_unchanged_launch_adds_nothing(self):
+    def test_every_key_is_published_in_one_replacement_and_an_unchanged_launch_adds_nothing(self):
         answer = {'ok': True, 'code': 'S1', 'values': self.VALUES, 'keys': [{'code': 'BNA', 'values': [['REGION', 'sz', 'EU']]}]}
         reg = self.compat_data / 'pfx/user.reg'
-        opened = []
-        real = open
+        real = os.replace
+        replaced = []
 
-        def spy(path, mode='r', *args, **kwargs):
-            if str(path) == str(reg) and 'a' in mode:
-                opened.append(path)
-            return real(path, mode, *args, **kwargs)
-        with patch('builtins.open', spy):
+        def spy(src, dst):
+            replaced.append(str(dst))
+            return real(src, dst)
+        with patch.object(store.os, 'replace', spy):
             self.prepare(answer)
-        self.assertEqual(1, len(opened))
-        first = reg.read_text()
-        self.prepare(answer)
+            self.assertEqual([str(reg)], replaced)
+            first = reg.read_text()
+            self.prepare(answer)
+            self.assertEqual(1, len(replaced))
         self.assertEqual(first, reg.read_text())
+
+    def test_a_failed_write_leaves_the_registry_as_it_was(self):
+        reg = self.compat_data / 'pfx/user.reg'
+        before = reg.read_text()
+        with patch.object(store.os, 'replace', side_effect=OSError('disk full')):
+            with self.assertRaises(OSError):
+                self.prepare({'ok': True, 'code': 'S1', 'values': self.VALUES})
+        self.assertEqual(before, reg.read_text())
+        self.assertEqual([], [p.name for p in reg.parent.iterdir() if p.name.endswith('.droiddeck-tmp')])
+
+    def test_a_signed_out_launch_does_not_keep_the_last_accounts_token(self):
+        self.prepare({'ok': True, 'code': 'S1', 'values': self.VALUES, 'keys': [{'code': 'BNA', 'values': [['REGION', 'sz', 'EU']]}]})
+        reg = self.compat_data / 'pfx/user.reg'
+        reg.write_text(reg.read_text() + '\n[Software\\\\Other] 1\n"Keep"="me"\n')
+        state, _ = self.prepare({'ok': False, 'reason': 'signed-out'})
+        self.assertEqual('sign-in signed-out', state)
+        text = reg.read_text()
+        self.assertNotIn('Launch Options', text)
+        self.assertNotIn('WEB_TOKEN', text)
+        self.assertIn('"Keep"="me"', text)
+
+    def test_malformed_extra_keys_are_refused_whole(self):
+        for keys in ('BNA', ['BNA'], [{'code': 'BNA', 'values': [['REGION', 'sz', 'EU']]}, 'junk']):
+            state, _ = self.prepare({'ok': True, 'code': 'S1', 'values': self.VALUES, 'keys': keys})
+            self.assertEqual('answer-unusable', state)
+        self.assertNotIn('Launch Options', (self.compat_data / 'pfx/user.reg').read_text())
+
+    def test_no_launch_channel_is_found_before_a_prefix_is_made(self):
+        shutil.rmtree(self.compat_data / 'pfx')
+        with patch.object(store, 'create_prefix') as create:
+            state = store.prepare_battlenet(self.folder, self.sidecar, str(self.compat_data), '', '/proton')
+        self.assertEqual('no-channel', state)
+        create.assert_not_called()
 
     def test_a_refused_sign_in_leaves_the_prefix_alone(self):
         state, _ = self.prepare({'ok': False, 'reason': 'signed-out'})

@@ -975,8 +975,10 @@ def battlenet_options(compat_data, answer):
     """The game's launch options, then the other keys the app sends (the Battle.net app's own)."""
     keys = [{"code": answer.get("code"), "values": answer.get("values")}]
     extra = answer.get("keys")
-    if isinstance(extra, list):
-        keys += [k for k in extra if isinstance(k, dict)]
+    if extra is not None:
+        if not isinstance(extra, list) or not all(isinstance(k, dict) for k in extra):
+            return "answer-unusable"
+        keys += extra
     written = []
     for entry in keys:
         code = str(entry.get("code") or "")
@@ -1004,10 +1006,41 @@ def set_lines(reg, entries, now=None):
         if changed:
             blob += "\n%s %d\n%s\n" % (key, stamp, "\n".join(changed))
     if blob:
-        with open(reg, "a") as out:
-            out.write(blob)
+        replace_registry(reg, reg.read_text(errors="replace") + blob)
+
+
+def replace_registry(reg, text):
+    """Swaps in a whole new registry file: a write that fails leaves the live one as it was."""
+    tmp = reg.with_name(reg.name + ".droiddeck-tmp")
+    try:
+        with open(tmp, "w") as out:
+            out.write(text)
             out.flush()
             os.fsync(out.fileno())
+        shutil.copymode(reg, tmp)
+        os.replace(tmp, reg)
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def clear_launch_options(reg):
+    """Removes every Battle.net launch-options key, so a launch that cannot sign in starts with no earlier account's token."""
+    prefix = BATTLENET_OPTIONS.split("%s")[0]
+    kept, skipping, removed = [], False, False
+    for row in reg.read_text(errors="replace").splitlines(keepends=True):
+        if row.startswith("["):
+            skipping = row.startswith(prefix)
+        if skipping:
+            removed = True
+        else:
+            kept.append(row)
+    if removed:
+        replace_registry(reg, "".join(kept))
+    return removed
 
 
 class prefix_lock:
@@ -1032,11 +1065,11 @@ def prepare_battlenet(folder, sidecar, compat_data, launch_dir, proton="", ask_a
     """Hands the game Battle.net's sign-in the way the Battle.net app does, through its launch options."""
     if not compat_data:
         return "no-prefix"
+    if not launch_dir:
+        return "no-channel"
     made = create_prefix(compat_data, proton) if not (Path(compat_data) / "pfx/user.reg").is_file() else "present"
     if made not in ("present", "created"):
         return "prefix " + made
-    if not launch_dir:
-        return "no-channel"
     with prefix_lock(compat_data):
         return prepare_battlenet_locked(sidecar, compat_data, launch_dir, ask_app)
 
@@ -1049,7 +1082,14 @@ def prepare_battlenet_locked(sidecar, compat_data, launch_dir, ask_app):
                                                           "user": prefix_user(compat_data), "locale": str(extra.get("locale") or "")},
                               timeout=BATTLENET_ASK_WAIT)
     if not isinstance(answer, dict) or not answer.get("ok"):
-        return "sign-in " + ("timeout" if answer is None else str(answer.get("reason") or "refused"))
+        reason = "timeout" if answer is None else str(answer.get("reason") or "refused")
+        if reason in ("signed-out", "no-ticket"):
+            # The app says there is no sign-in to hand over: the last account's token must not stay behind.
+            try:
+                clear_launch_options(Path(compat_data) / "pfx" / "user.reg")
+            except OSError as e:
+                return "sign-in %s (earlier launch options not cleared: %s)" % (reason, type(e).__name__)
+        return "sign-in " + reason
     return battlenet_options(compat_data, answer)
 
 

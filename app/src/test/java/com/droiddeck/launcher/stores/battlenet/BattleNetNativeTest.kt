@@ -137,6 +137,29 @@ class BattleNetNativeTest {
         assertEquals("US-bb-1", BattleNetAuth.launchTicket(account, "D3"))
     }
 
+    @Test fun theLoginEndsOnlyOnTheDocumentedEndpoint() {
+        assertEquals(true, BattleNetAuth.isRedirect("http://localhost:0/?ST=$ticket"))
+        assertEquals(false, BattleNetAuth.isRedirect("http://localhost:8080/?ST=$ticket"))
+        assertEquals(false, BattleNetAuth.isRedirect("http://localhost.example.com:0/?ST=$ticket"))
+        assertEquals(false, BattleNetAuth.isRedirect("https://localhost:0/?ST=$ticket"))
+        assertNull(BattleNetAuth.ticket("http://localhost:8080/?ST=$ticket"))
+    }
+
+    @Test fun anOwnedClassicEntitlementIsMatchedToAClassicTitle() {
+        val codes = BattleNetLibrary.titles("""{"classicGames":[{"localizedGameName":"World of Warcraft Classic"}]}""").map { it.code }
+        assertEquals(listOf("WoWC"), codes)
+    }
+
+    @Test fun aRootWhoseBuildInfoCannotBeReadIsNotTakenForASingleProduct() {
+        val dir = java.nio.file.Files.createTempDirectory("wow").toFile()
+        assertEquals(false, BattleNetInstall.sharedRoot(dir))
+        java.io.File(dir, ".build.info").writeText("")
+        assertTrue(BattleNetInstall.sharedRoot(dir))
+        java.io.File(dir, ".build.info").writeText("Branch!STRING:0|Active!DEC:1\nus|1\n")
+        assertTrue(BattleNetInstall.sharedRoot(dir))
+        dir.deleteRecursively()
+    }
+
     @Test fun anInstallOfARootWithTwoProductsStaysWithTheAgent() {
         val dir = java.nio.file.Files.createTempDirectory("wow").toFile()
         java.io.File(dir, ".build.info").writeText("Branch!STRING:0|Active!DEC:1|Build Key!HEX:16|Product!STRING:0\nus|1|a|wow\nus|1|b|wow_classic\n")

@@ -206,6 +206,7 @@ object StoresState {
             val backend = backends[store]
             backend?.signOut(app)
             if (store == Store.GOG) com.droiddeck.launcher.stores.gog.GogComet.replaceAccount { StoreAccounts.clear(app, store) }
+            else if (store == Store.BATTLENET && backend != null) Unit
             else if (store != Store.XBOX || backend == null) StoreAccounts.clear(app, store)
             StoreLibraryCache.clear(app, store)
             if (store == Store.GAMEJOLT) {

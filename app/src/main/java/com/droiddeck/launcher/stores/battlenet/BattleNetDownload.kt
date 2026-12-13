@@ -27,7 +27,7 @@ internal class BattleNetDownload(
     private val cancelled = AtomicBoolean(false)
 
     /** An update of a folder the Battle.net Agent installed: its files are the player's, whatever happens to this job. */
-    private val adopting = BattleNetInstall.updateFolder(item) != null
+    private val adopting = BattleNetInstall.updateFolder(item) != null || File(folder, BattleNetInstall.BUILD_INFO).isFile
 
     private val lock = Any()
     private val stopped = java.util.concurrent.CountDownLatch(1)
@@ -36,7 +36,8 @@ internal class BattleNetDownload(
 
     override fun run(handle: DownloadQueue.JobHandle): String? {
         synchronized(lock) {
-            if (cancelled.get()) return null
+            // The queue's own flag too: a cancel that came before this job was attached never reached cancel().
+            if (cancelled.get() || handle.isCancelled) return null
             started = true
         }
         try {
@@ -54,7 +55,11 @@ internal class BattleNetDownload(
         val cover = item.tallImageUrl ?: item.imageUrl
         if (previous == null && !adopting) StoreInstalls.begin(folder, Store.BATTLENET, title.uid, item.title, cover, item.imageUrl)
         if (cancelled.get()) return null
-        val region = BattleNetAuth.account(app)?.region ?: previous?.extra?.get(REGION) ?: BattleNetAuth.defaultRegion()
+        // An update stays on the branch that is installed (the record's, else .build.info's); the account's
+        // region is for a new install.
+        val installed = previous?.extra?.get(REGION)
+            ?: runCatching { BattleNetInstall.buildKey(File(folder, BattleNetInstall.BUILD_INFO).readText())?.first }.getOrNull()
+        val region = installed ?: BattleNetAuth.account(app)?.region ?: BattleNetAuth.defaultRegion()
         val locale = previous?.extra?.get(LOCALE) ?: BattleNetInstall.localeTag(app)
         val tier = StoreDownloadTier.current(app)
         handle.log("battlenet: \"${item.title}\" product=$product region=$region locale=$locale tier=${tier.id}")
@@ -88,15 +93,27 @@ internal class BattleNetDownload(
                 handle.progress(done, total, "Downloading ($files/$filesTotal files)")
             }
             override fun onLog(line: String) { handle.log("battlenet: $line") }
-            override fun beforeReplace(): Boolean = true
+            override fun beforeReplace(): Boolean = try {
+                if (previous?.isInstalled == true) StoreInstalls.markUpdating(folder)
+                true
+            } catch (e: Exception) {
+                handle.log("battlenet: the install record could not be switched to updating (${e.javaClass.simpleName})")
+                false
+            }
             override fun onComplete(success: Boolean, cancelled: Boolean, error: String, result: String) = Unit
         }
         val outcome = BattleNetNative.install(request, listener, cancelled)
         if (outcome.cancelled || cancelled.get() && !outcome.success) return null
         if (!outcome.success) throw IllegalStateException(app.getString(R.string.bnet_dl_failed, outcome.error.ifEmpty { "?" }))
         val result = outcome.result ?: JSONObject()
-        // One decision: a cancel that came before this point wins and cleans up; after it the install is
-        // registered and a cancel leaves the finished game alone.
+        // One decision, made with the queue: a cancel or pause that came before this point wins and
+        // cleans up; after it the queue refuses them, the install is registered and the queue records
+        // it as installed. The queue's lock is not taken inside this job's.
+        try {
+            handle.interruptible(false)
+        } catch (_: IllegalStateException) {
+            return null
+        }
         synchronized(lock) {
             if (cancelled.get()) return null
             committing = true

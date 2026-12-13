@@ -25,7 +25,7 @@ object BattleNetLaunch {
     /** The launch options, as `[name, "sz" | "hex", value]`, in the order the Battle.net app writes them. */
     internal fun values(ticket: String, email: String, country: String, locale: String, user: String, now: Long): JSONArray {
         fun protect(text: String) = hex(WineDpapi.protect(text.toByteArray(Charsets.UTF_8), ENTROPY, user))
-        val accountId = ticket.substringAfterLast('-')
+        val accountId = ticket.substringAfterLast('-').trimStart('0').ifEmpty { "0" }
         val state = "{\"account_country\":${JSONObject.quote(country)},\"account_id\":$accountId,\"game_account\":{\"has_game_time\":false," +
             "\"id\":0,\"is_trial\":false,\"name\":\"\",\"region\":\"\"},\"igr_detected\":false,\"ratings_board_min_age\":0,\"timestamp\":$now}"
         val out = JSONArray()

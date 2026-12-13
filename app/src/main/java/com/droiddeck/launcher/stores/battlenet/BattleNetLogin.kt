@@ -19,10 +19,25 @@ internal class BattleNetLogin(private val region: String, override val userAgent
 
     override fun forgetSignIn(done: () -> Unit) = BattleNetAuth.forget(done)
 
+    private var retried = false
+
     override fun pageFinished(view: WebView, url: String) {
-        if (handedOff || !BattleNetLibrary.onAccountPage(url, root = true)) return
-        handedOff = true
-        view.loadUrl(BattleNetAuth.loginUrl(region, BattleNetAuth.SIGN_IN_CODE))
+        val ticketLogin = BattleNetAuth.loginUrl(region, BattleNetAuth.SIGN_IN_CODE)
+        if (!handedOff) {
+            if (!BattleNetLibrary.onAccountPage(url, root = true)) return
+            handedOff = true
+            view.loadUrl(ticketLogin)
+            return
+        }
+        // The ticket login came back to the account overview: once more with its own cookies cleared,
+        // then the sign-in says it could not be verified.
+        if (!BattleNetLibrary.onAccountPage(url)) return
+        if (!retried) {
+            retried = true
+            BattleNetAuth.reopenLogin(view, this, region, ticketLogin)
+        } else {
+            (view.context as? StoreLoginActivity)?.let { it.reportProblem(it.getString(R.string.stores_login_error_verification)) }
+        }
     }
 
     override fun finish(activity: StoreLoginActivity, view: WebView, url: String): String? {

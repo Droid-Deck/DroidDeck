@@ -27,7 +27,7 @@ internal class BattleNetTicketLogin(private val region: String, private val code
         if (!BattleNetLibrary.onAccountPage(url)) return
         if (!retried) {
             retried = true
-            BattleNetAuth.forgetTicketSession(region) { view.post { view.loadUrl(startUrl) } }
+            BattleNetAuth.reopenLogin(view, this, region, startUrl)
         } else {
             (view.context as? StoreLoginActivity)?.let { it.reportProblem(it.getString(R.string.stores_login_error_verification)) }
         }

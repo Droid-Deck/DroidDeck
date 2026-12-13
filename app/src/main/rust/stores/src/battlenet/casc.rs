@@ -367,6 +367,21 @@ fn read_journal(path: &Path) -> Result<Vec<u8>, String> {
     }
 }
 
+/// Publishes a whole journal at once: a reader finds the old one or the new one, never a start of it.
+fn publish_journal(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let tmp = path.with_extension("tmp");
+    let write = || -> std::io::Result<()> {
+        let mut f = File::create(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        fs::rename(&tmp, path)
+    };
+    write().map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("Could not start the game data journal: {e}")
+    })
+}
+
 fn random_key() -> Key {
     let mut key = [0u8; 16];
     rand::Rng::fill(&mut rand::thread_rng(), &mut key[..]);
@@ -435,13 +450,18 @@ impl Writer {
             if start.is_some() && state.is_none() {
                 return Err("The game data an update was adding to is gone".into());
             }
+            // Published game data beside a journal that says nothing about it: which archives are
+            // ours cannot be told, so none is removed.
+            if start.is_none() && state.is_some() && recs.is_empty() {
+                return Err("The game data journal does not say which archives belong to this install".into());
+            }
             (base, start)
         } else if let Some(state) = &state {
             let last = state.archive_sizes.len().checked_sub(1).ok_or("The game data has no archives")? as u16;
             let base = state.base.unwrap_or_else(random_key);
             let mut head = base.to_vec();
             head.extend_from_slice(&record(&MARKER, last, state.archive_sizes[last as usize], 0, 2));
-            fs::write(&journal_path, head).map_err(|e| format!("Could not start the game data journal: {e}"))?;
+            publish_journal(&journal_path, &head)?;
             (base, Some((last, state.archive_sizes[last as usize])))
         } else {
             for entry in fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
@@ -451,7 +471,7 @@ impl Writer {
                 }
             }
             let base = random_key();
-            fs::write(&journal_path, base).map_err(|e| format!("Could not start the game data journal: {e}"))?;
+            publish_journal(&journal_path, &base)?;
             (base, None)
         };
         if let Some(state) = &state {
@@ -490,7 +510,24 @@ impl Writer {
             added.insert(key9(&r.key));
             kept += 1;
         }
-        let journal_len = (16 + kept * RECORD) as u64;
+        let mut journal_len = (16 + kept * RECORD) as u64;
+        let mut saved = saved;
+        if archive >= 0 {
+            // An archive that shrank below where the update began has lost data: the update resumes
+            // from what is really there, and the file is never extended back to a stale offset.
+            let len = fs::metadata(archive_path(dir, archive as u16)).map(|m| m.len()).map_err(|e| format!("Could not open the game data: {e}"))?;
+            if len < end {
+                if kept != skip || start.is_none() {
+                    return Err("The game data is shorter than its journal says".into());
+                }
+                end = len;
+                let mut head = base.to_vec();
+                head.extend_from_slice(&record(&MARKER, archive as u16, end, 0, 2));
+                publish_journal(&journal_path, &head)?;
+                journal_len = head.len() as u64;
+                saved = head;
+            }
+        }
         if saved.len() as u64 != journal_len {
             // Records past the last one that holds, and a record a failed write left half written.
             let f = OpenOptions::new().write(true).open(&journal_path).map_err(|e| e.to_string())?;
@@ -771,7 +808,7 @@ mod tests {
         let first = index_name(0, 1);
         fs::write(dir.join(&first), b"left by an interrupted publish").unwrap();
         assert!(scan(&dir).is_err());
-        let mut w = Writer::open(&dir).unwrap();
+        let w = Writer::open(&dir).unwrap();
         assert!(w.contains(&k1) && w.contains(&k2));
         assert!(!dir.join(&first).exists());
         w.finish().unwrap();
@@ -829,6 +866,39 @@ mod tests {
         w.finish().unwrap();
         let all: Vec<Entry> = (0..16).flat_map(|b| load_bucket(&dir, b, 2).unwrap()).collect();
         assert_eq!(all.iter().filter(|e| e.key == key9(&k2)).count(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_archive_that_shrank_below_the_update_marker_is_not_extended_again() {
+        let dir = scratch("shrunk");
+        let k1 = [1u8; 16];
+        let mut w = Writer::open(&dir).unwrap();
+        w.append(&k1, b"BLTE-one", false).unwrap();
+        w.finish().unwrap();
+        let archive = archive_path(&dir, 0);
+        let len = fs::metadata(&archive).unwrap().len();
+        drop(Writer::open(&dir).unwrap());
+        OpenOptions::new().write(true).open(&archive).unwrap().set_len(len - 4).unwrap();
+        let w = Writer::open(&dir).unwrap();
+        assert!(!w.contains(&k1));
+        drop(w);
+        assert_eq!(fs::metadata(&archive).unwrap().len(), len - 4);
+        drop(Writer::open(&dir).unwrap());
+        assert_eq!(fs::metadata(&archive).unwrap().len(), len - 4);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_journal_with_no_records_beside_published_data_is_not_trusted_to_delete_archives() {
+        let dir = scratch("ambiguous");
+        let mut w = Writer::open(&dir).unwrap();
+        w.append(&[1u8; 16], b"BLTE-one", false).unwrap();
+        w.finish().unwrap();
+        let archive = archive_path(&dir, 0);
+        fs::write(dir.join(JOURNAL), [7u8; 16]).unwrap();
+        assert!(Writer::open(&dir).is_err());
+        assert!(archive.exists());
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -16,7 +16,7 @@ the store falls back to it entirely.
 | Downloads | Rust `src/battlenet/` in `libdroiddeckstores.so`, `BattleNetDownload.kt` | TACT from Blizzard's CDN into the folder layout the Battle.net Agent writes (below). |
 | Updates | `BattleNetInstall.check` | Compares `.build.info`'s build key with the version service. Update reruns the install: storage files already present are skipped, loose files are compared by MD5. |
 | Launch, app | `BattleNetLaunch.kt`, `WineDpapi.kt` | Answers `battlenet-launch` with the launch options as `[name, "sz" \| "hex", value]`, the protected ones protected the way Wine's DPAPI protects them for the prefix's Windows user. |
-| Launch, guest | `droiddeck-store-launch` (`prepare_battlenet`) | Writes them under `HKCU\Software\Blizzard Entertainment\Battle.net\Launch Options\<code>` in the game's own prefix, before the game starts, after checking every name, type and value, in one append under a lock per prefix so a second launch of the same prefix waits. |
+| Launch, guest | `droiddeck-store-launch` (`prepare_battlenet`) | Writes them under `HKCU\Software\Blizzard Entertainment\Battle.net\Launch Options\<code>` in the game's own prefix, before the game starts, after checking every name, type and value, in one replacement of `user.reg` (a failed write leaves it as it was) under a lock per prefix, so a second launch of the same prefix waits. When the app answers that there is no sign-in (`signed-out`, `no-ticket`), the launch-options keys are removed, so the last account's token does not stay in the prefix. |
 
 ## Install layout
 

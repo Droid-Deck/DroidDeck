@@ -248,9 +248,11 @@ object AddedGames {
         for (game in com.droiddeck.launcher.runtime.BattleNet.games(context)) {
             if (game.folder.path in removed) continue
             val adopted = com.droiddeck.launcher.stores.battlenet.BattleNetBackend.adoptedFolder(game)
-            if (adopted != null) {
-                // The store engine's record is the listing; the folder may sit outside the store folders.
-                if (adopted.path !in removed && StoreInstallRoot.isFinished(adopted)) scanGame(context, adopted, out, reuse = true)
+            // The store engine's finished record is the listing (the folder may sit outside the store
+            // folders). A game being updated keeps the Agent's entry, so it stays in the library
+            // without its half-replaced files becoming launchable directly.
+            if (adopted != null && StoreInstallRoot.isFinished(adopted)) {
+                if (adopted.path !in removed) scanGame(context, adopted, out, reuse = true)
                 continue
             }
             com.droiddeck.launcher.runtime.BattleNet.shortcut(context, game)?.let(out::add)

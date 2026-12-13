@@ -156,11 +156,11 @@ object BattleNetClient {
 object BattleNetBackend : StoreBackend {
     override val store: Store = Store.BATTLENET
 
-    /** The region the next web sign-in opens Battle.net's login page for. */
-    @Volatile var signInRegion: String = BattleNetAuth.defaultRegion()
-
-    /** The game code the next sign-in screen fetches a ticket for; null for the account sign-in. */
-    @Volatile var ticketCode: String? = null
+    /** The sign-in flow for a game's [code] (null: the account sign-in) in [region] (null: the account's, else the device's). */
+    internal fun loginFlow(code: String?, region: String?, userAgent: String): com.droiddeck.launcher.stores.StoreLoginActivity.Flow {
+        val where = region?.takeIf { it in setOf("us", "eu", "kr", "cn") } ?: BattleNetAuth.defaultRegion()
+        return if (code != null) BattleNetTicketLogin(where, code, userAgent) else BattleNetLogin(where, userAgent)
+    }
 
     /** Whether a game installed by the store engine still needs its own ticket. */
     fun needsTicket(context: Context, game: InstalledStoreGame): Boolean {
@@ -181,17 +181,23 @@ object BattleNetBackend : StoreBackend {
     }
 
     private fun open(context: Context, code: String?) {
-        ticketCode = code
-        signInRegion = BattleNetAuth.account(context)?.region ?: BattleNetAuth.defaultRegion()
+        val region = BattleNetAuth.account(context)?.region ?: BattleNetAuth.defaultRegion()
         context.startActivity(
             android.content.Intent(context, com.droiddeck.launcher.stores.StoreLoginActivity::class.java)
                 .putExtra(com.droiddeck.launcher.stores.StoreLoginActivity.EXTRA_STORE, store.id)
+                .putExtra(com.droiddeck.launcher.stores.StoreLoginActivity.EXTRA_BNET_REGION, region)
+                .apply { code?.let { putExtra(com.droiddeck.launcher.stores.StoreLoginActivity.EXTRA_BNET_CODE, it) } }
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
         )
     }
 
     override fun signOut(context: Context) {
-        BattleNetAuth.signOut(context)
+        // The sign-out clears the account under the claim lock, once; it ends when the web cookies are gone.
+        val cookies = java.util.concurrent.CountDownLatch(1)
+        BattleNetAuth.signOut(context) { cookies.countDown() }
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            runCatching { cookies.await(10, java.util.concurrent.TimeUnit.SECONDS) }
+        }
         BattleNetClient.signOut(context)
         StoresState.post { StoresState.shelves.remove(store); StoresState.found.remove(store) }
     }
@@ -199,10 +205,25 @@ object BattleNetBackend : StoreBackend {
     override fun syncLibrary(context: Context, force: Boolean) {
         val app = context.applicationContext
         Thread({
+            val generation = BattleNetAuth.generation
             val owned = runCatching { BattleNetLibrary.owned(app, force) }.getOrNull()
-            val items = runCatching { libraryItems(app, owned.orEmpty()) }.getOrDefault(emptyList())
-            StoresState.post { StoresState.library[store] = items }
+            publishLibrary(app, generation, owned.orEmpty())
         }, "battlenet-library").start()
+    }
+
+    /**
+     * Publishes the library built for the account read under [generation]. If the account changed
+     * (a sign-out) while it was being read, only what is installed here is published: those games are
+     * the device's, not the account's.
+     */
+    private fun publishLibrary(app: Context, generation: Long, owned: List<BattleNet.Title>, alsoShelves: StoreShelves? = null) {
+        val full = runCatching { libraryItems(app, owned) }.getOrDefault(emptyList())
+        val local = runCatching { libraryItems(app, emptyList()) }.getOrDefault(emptyList())
+        StoresState.post {
+            StoresState.library[store] = if (generation == BattleNetAuth.generation) full else local
+            alsoShelves?.let { StoresState.shelves[store] = it }
+            if (alsoShelves != null) StoresState.notifyLibraryChanged(app)
+        }
     }
 
     /** What the library lists: the games the account owns and every game installed here, by either installer. */
@@ -220,7 +241,11 @@ object BattleNetBackend : StoreBackend {
     /** The sidecar the store engine keeps for a game the Agent lists, and its folder: the game's own or the root above. */
     private fun adoption(game: BattleNet.Game): Pair<StoreGameSidecar, java.io.File>? =
         generateSequence(game.folder) { it.parentFile }.take(2).firstNotNullOfOrNull { folder ->
-            StoreGameSidecar.read(folder)?.takeIf { it.store == store && BattleNet.title(it.id)?.code == game.title.code }?.let { it to folder }
+            // The one rule for hiding the Agent's entry and for publishing the engine's: a finished
+            // or updating record of this game. A record of an install that never finished hides nothing.
+            StoreGameSidecar.read(folder)?.takeIf {
+                it.store == store && BattleNet.title(it.id)?.code == game.title.code && (it.isInstalled || it.state == StoreGameSidecar.STATE_UPDATING)
+            }?.let { it to folder }
         }
 
     /** Whether the store engine installed or adopted this game the Agent lists (its sidecar names this game, not just the store). */
@@ -231,9 +256,7 @@ object BattleNetBackend : StoreBackend {
     /** Adopted games live where the Agent put them, outside the store folders the folder scans walk. */
     internal fun adoptedInstalls(context: Context): List<InstalledStoreGame> {
         if (!BattleNet.installed(context)) return emptyList()
-        return BattleNet.games(context).mapNotNull(::adoption)
-            .filter { (sidecar, _) -> sidecar.isInstalled || sidecar.state == StoreGameSidecar.STATE_UPDATING }
-            .map { (sidecar, folder) -> InstalledStoreGame(sidecar, folder) }
+        return BattleNet.games(context).mapNotNull(::adoption).map { (sidecar, folder) -> InstalledStoreGame(sidecar, folder) }
     }
 
     override fun loadShelves(context: Context, force: Boolean) {
@@ -242,14 +265,10 @@ object BattleNetBackend : StoreBackend {
             val known = shelves(app)
             StoresState.post { StoresState.shelves[store] = known }
             if (runCatching { BattleNet.fetchCovers(app) }.getOrDefault(false)) {
+                val generation = BattleNetAuth.generation
                 val covered = shelves(app)
                 val owned = runCatching { BattleNetLibrary.owned(app, false) }.getOrNull().orEmpty()
-                val items = runCatching { libraryItems(app, owned) }.getOrDefault(emptyList())
-                StoresState.post {
-                    StoresState.shelves[store] = covered
-                    StoresState.library[store] = items
-                    StoresState.notifyLibraryChanged(app)
-                }
+                publishLibrary(app, generation, owned, alsoShelves = covered)
             }
         }, "battlenet-shelves").start()
     }
@@ -260,10 +279,12 @@ object BattleNetBackend : StoreBackend {
     override fun install(context: Context, item: CatalogItem, root: File) {
         if (!BattleNetInstall.headless(item)) return BattleNetClient.installGame(context, item.id, root)
         val app = context.applicationContext
-        val shared = BattleNetInstall.updateFolder(item)?.let { BattleNetInstall.sharedRoot(BattleNetInstall.gameRoot(it)) } == true
-        if (BattleNetNative.ready() && !shared) {
-            val folder = BattleNetInstall.updateFolder(item)?.let(BattleNetInstall::gameRoot)
-                ?: StoreInstallRoot.folderFor(app, store, BattleNet.title(item.id)?.uid ?: item.id, item.title, root)
+        // The folder the install would write into, resolved first: a catalog install can land in an
+        // Agent folder of the same name, and one holding several products stays with the Agent.
+        val resolved = BattleNetInstall.updateFolder(item)?.let(BattleNetInstall::gameRoot)
+            ?: StoreInstallRoot.folderFor(app, store, BattleNet.title(item.id)?.uid ?: item.id, item.title, root)
+        if (BattleNetNative.ready() && !BattleNetInstall.sharedRoot(BattleNetInstall.gameRoot(resolved))) {
+            val folder = resolved
             val entry = DownloadEntry(
                 store, item.id, item.title, cover = item.tallImageUrl ?: item.imageUrl,
                 location = StoreInstallRoot.labelFor(app, folder),

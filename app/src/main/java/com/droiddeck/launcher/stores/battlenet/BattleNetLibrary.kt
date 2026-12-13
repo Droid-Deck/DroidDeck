@@ -98,7 +98,15 @@ object BattleNetLibrary {
             StoresState.logLine("battlenet: the account page is signed out${json.optString("error").takeIf { it.isNotEmpty() }?.let { " ($it)" }.orEmpty()}")
             return null
         }
-        val names = names(json.optJSONObject("games")?.optJSONArray("gameAccounts")) + names(json.optJSONObject("classic")?.optJSONArray("classicGames"))
+        val games = json.optJSONObject("games")?.optJSONArray("gameAccounts")
+        val classic = json.optJSONObject("classic")
+        // A page that answered without its lists (a 503 in their place) is not an empty account: the
+        // last good read of the same account stays, and nothing partial is cached.
+        if (games == null || classic?.optJSONArray("classicGames") == null && classic?.optInt("status") != 404) {
+            StoresState.logLine("battlenet: the account pages did not return the game lists; keeping the last read")
+            return cached?.takeIf { it.generation == generation }?.account
+        }
+        val names = names(games) + names(classic?.optJSONArray("classicGames"))
         val titles = titles(names)
         val unknown = names.filter { n -> titles.none { matches(it, n) } }.distinct()
         StoresState.logLine("battlenet: ${titles.size} installable game(s) on the account" + if (unknown.isEmpty()) "" else "; also ${unknown.joinToString()}")
@@ -121,8 +129,11 @@ object BattleNetLibrary {
         }
     }
 
+    /** Every game the account can own, whatever the storefront lists: its Classic entitlement is not a storefront card. */
+    private val OWNABLE get() = BattleNet.TITLES.distinctBy { it.code }.filter { it.uid != "d3cn" }
+
     internal fun titles(names: List<String>): List<BattleNet.Title> =
-        BattleNet.STORE.filter { t -> t.product != null && names.any { matches(t, it) } }
+        OWNABLE.filter { t -> t.product != null && names.any { matches(t, it) } }
 
     internal fun titles(body: String): List<BattleNet.Title> {
         val json = runCatching { JSONObject(body) }.getOrNull() ?: return emptyList()
@@ -135,7 +146,9 @@ object BattleNetLibrary {
         val result = AtomicReference<String?>(null)
         val done = CountDownLatch(1)
         val view = AtomicReference<WebView?>(null)
+        val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
         main.post {
+            if (cancelled.get()) return@post
             runCatching {
                 val web = WebView(app)
                 view.set(web)
@@ -146,6 +159,7 @@ object BattleNetLibrary {
                 var started = false
                 web.webViewClient = object : WebViewClient() {
                     override fun onPageFinished(v: WebView, url: String) {
+                        if (cancelled.get()) return
                         val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return
                         val path = uri.path.orEmpty()
                         if (path.startsWith("/login") || path.contains("/login/")) {
@@ -159,7 +173,8 @@ object BattleNetLibrary {
 
                     /** Waits for the page to move itself past the bare root, which it does without a page load. */
                     fun settle(v: WebView, left: Int) {
-                        if (onAccountPage(v.url) || left == 0) v.evaluateJavascript(SCRIPT) { poll(main, v, READ_TRIES, result, done) }
+                        if (cancelled.get()) return
+                        if (onAccountPage(v.url) || left == 0) v.evaluateJavascript(SCRIPT) { poll(main, v, READ_TRIES, result, done, cancelled) }
                         else main.postDelayed({ settle(v, left - 1) }, READ_EVERY_MS)
                     }
                 }
@@ -169,18 +184,25 @@ object BattleNetLibrary {
                 done.countDown()
             }
         }
-        if (!done.await(WAIT_S, TimeUnit.SECONDS)) StoresState.logLine("battlenet: the account page did not answer in ${WAIT_S}s")
-        main.post { view.getAndSet(null)?.let { it.stopLoading(); it.destroy() } }
+        try {
+            if (!done.await(WAIT_S, TimeUnit.SECONDS)) StoresState.logLine("battlenet: the account page did not answer in ${WAIT_S}s")
+        } finally {
+            // Success, timeout or interruption: no queued callback touches the view after this.
+            cancelled.set(true)
+            main.post { view.getAndSet(null)?.let { it.stopLoading(); it.destroy() } }
+        }
         return result.get()
     }
 
     /** Off screen, the WebView's own post queue never runs, so retries go through the main handler. */
-    private fun poll(main: Handler, view: WebView, left: Int, result: AtomicReference<String?>, done: CountDownLatch) {
+    private fun poll(main: Handler, view: WebView, left: Int, result: AtomicReference<String?>, done: CountDownLatch, cancelled: java.util.concurrent.atomic.AtomicBoolean) {
+        if (cancelled.get()) return
         view.evaluateJavascript("window.__ddAccount") { value ->
+            if (cancelled.get()) return@evaluateJavascript
             val text = runCatching { JSONArray("[$value]").optString(0) }.getOrNull()
             when {
                 !text.isNullOrEmpty() && text != "null" -> { result.set(text); done.countDown() }
-                left > 0 -> main.postDelayed({ poll(main, view, left - 1, result, done) }, READ_EVERY_MS)
+                left > 0 -> main.postDelayed({ poll(main, view, left - 1, result, done, cancelled) }, READ_EVERY_MS)
                 else -> done.countDown()
             }
         }
