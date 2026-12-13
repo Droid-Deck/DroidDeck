@@ -18,12 +18,14 @@ internal class GogExportJob(private val app: Context, private val item: CatalogI
 
     override fun run(handle: DownloadQueue.JobHandle): String? {
         handle.stage(DownloadStage.MANIFEST)
+        val fresh = folder.list().isNullOrEmpty()
         if (!folder.isDirectory && !folder.mkdirs()) throw IllegalStateException("could not create $folder")
         val game = GogGame(item.id, item.title, item.imageUrl ?: "", item.description, item.developer, item.tags, 2, item.tallImageUrl, item.releaseDate, item.publisher)
         val language = item.extra[StoreLanguage.EXTRA] ?: StoreLanguage.preferredCode(app)
         var downloading = false
         val writing = AtomicBoolean(false)
         fun write() { if (!writing.get()) { starting(); writing.set(true) } }
+        if (fresh) write()
         GogDownloadManager.install(app, game, folder, object : GogDownloadManager.Callback {
             override fun onProgress(message: String, pct: Int) {
                 when {

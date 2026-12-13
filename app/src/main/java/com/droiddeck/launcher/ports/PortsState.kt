@@ -51,9 +51,10 @@ object PortsState {
     var partial by mutableStateOf<Set<String>>(emptySet())
         private set
 
-    fun isPartial(path: String) = File(path).absolutePath in partial
+    fun isPartial(path: String) = partial.isNotEmpty() && generateSequence(File(path).absoluteFile) { it.parentFile }.any { it.path in partial }
 
     private val partialLock = Any()
+    private val unsavedRemovals = HashSet<String>()
     private var partialVersion = 0L
     private var partialShown = 0L
 
@@ -67,9 +68,11 @@ object PortsState {
     private fun editPartial(app: Context, required: Boolean = false, edit: (Set<String>) -> Set<String>) {
         val (version, next) = synchronized(partialLock) {
             val before = readPartial(app)
-            val next = edit(before)
+            val next = edit(before - unsavedRemovals)
+            unsavedRemovals -= next
             if (next != before) runCatching { writeAtomic(partialFile(app), org.json.JSONArray(next.toList()).toString()) }
-                .onFailure { Log.w(TAG, "partial: $it"); if (required) throw it }
+                .onSuccess { unsavedRemovals.clear() }
+                .onFailure { Log.w(TAG, "partial: $it"); unsavedRemovals += before - next; if (required) throw it }
             ++partialVersion to next
         }
         main.post { if (version > partialShown) { partialShown = version; partial = next } }

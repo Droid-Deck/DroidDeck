@@ -907,4 +907,69 @@ class PortsTest {
         SavedQueue.settle("${Store.STEAM.id}:restored-second")
         assertEquals(listOf(entry.key), keys())
     }
+
+    @Test fun aFileRecordedInsideAFolderBeingWrittenIsNotDelivered() {
+        val app = RuntimeEnvironment.getApplication()
+        val looper = shadowOf(android.os.Looper.getMainLooper())
+        val target = tmp.newFolder("rsdk-target")
+        val sibling = tmp.newFolder("rsdk-target-2")
+        val file = File(target, "Data.rsdk").apply { writeText("whole") }
+        val key = PortsState.deliveryKey("nested-port", null)
+        PortsState.markDelivered(app, key, file.path)
+        PortsState.markPartial(app, target.path)
+        looper.idle()
+        assertTrue(PortsState.isPartial(file.path))
+        assertFalse(PortsState.isPartial(File(sibling, "Data.rsdk").path))
+        assertFalse(PortsState.deliveredAny("nested-port"))
+        PortsState.markDelivered(app, key, target.path)
+        looper.idle()
+        assertFalse(PortsState.isPartial(file.path))
+        assertTrue(PortsState.deliveredAny("nested-port"))
+    }
+
+    @Test fun aFinishedFolderStaysUnmarkedWhenItsMarkCannotBeRemovedAndIsRemovedOnALaterSave() {
+        val app = RuntimeEnvironment.getApplication()
+        val looper = shadowOf(android.os.Looper.getMainLooper())
+        val target = tmp.newFolder("unsaved-removal")
+        val key = PortsState.deliveryKey("unsaved-removal-port", null)
+        PortsState.markPartial(app, target.path)
+        val blocker = File(app.filesDir, "ports/partial.json.new")
+        try {
+            assertTrue(File(blocker, "busy").apply { parentFile!!.mkdirs() }.createNewFile())
+            PortsState.markDelivered(app, key, target.path)
+            looper.idle()
+            assertTrue(target.absolutePath in partialOnDisk(app))
+            assertFalse(PortsState.isPartial(target.path))
+            assertTrue(PortsState.deliveredAny("unsaved-removal-port"))
+            PortsState.loadPartial(app, prune = false)
+            looper.idle()
+            assertFalse(PortsState.isPartial(target.path))
+        } finally {
+            blocker.deleteRecursively()
+        }
+        PortsState.loadPartial(app, prune = false)
+        looper.idle()
+        assertFalse(target.absolutePath in partialOnDisk(app))
+        assertFalse(PortsState.isPartial(target.path))
+        PortsState.markPartial(app, target.path)
+        looper.idle()
+        assertTrue(PortsState.isPartial(target.path))
+        PortsState.markDelivered(app, key, target.path)
+        looper.idle()
+    }
+
+    @Test fun aGogDownloadIntoAnEmptyFolderIsMarkedBeforeTheInstallerTouchesIt() {
+        val app = RuntimeEnvironment.getApplication()
+        val item = CatalogItem(Store.GOG, "1207658924", "Some Game", null, owned = true, sizeBytes = 10)
+        for (folder in listOf(File(tmp.root, "gog-missing"), tmp.newFolder("gog-empty"))) {
+            var starts = 0
+            var existed: Boolean? = null
+            assertThrows(Exception::class.java) {
+                com.droiddeck.launcher.stores.gog.GogExportJob(app, item, folder) { starts++; existed = folder.list()?.isNotEmpty() == true }
+                    .run(DownloadQueue.JobHandle("gog-fresh", java.util.concurrent.atomic.AtomicBoolean()))
+            }
+            assertEquals(1, starts)
+            assertEquals(false, existed)
+        }
+    }
 }
