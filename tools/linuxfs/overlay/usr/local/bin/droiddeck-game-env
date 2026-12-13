@@ -1145,17 +1145,22 @@ def apply_config(env, config, app_id, fixes=None):
         entries[name] = value
     game = split_game_gpu(config.get("games", {}).get(app_id, {}))
     stored, own = entries.get("WINEDLLOVERRIDES"), game.get("WINEDLLOVERRIDES")
+    game_merged = False
     if isinstance(stored, str) and isinstance(own, str) and stored and own:
         merged = merge_overrides(stored, own)
         if len(merged) <= 8192:
             game = dict(game, WINEDLLOVERRIDES=merged)
+            game_merged = True
         elif len(stored + ";" + own) <= 8192:
             game = dict(game, WINEDLLOVERRIDES=stored + ";" + own)
+            game_merged = True
         elif compact is not None and len(compact + ";" + own) <= 8192:
             game = dict(game, WINEDLLOVERRIDES=compact + ";" + own)
+            game_merged = True
         elif fixed is not None and len(fixed + ";" + own) <= 8192:
             # No shared combination fits; drop the shared layer but keep the automatic fix.
             game = dict(game, WINEDLLOVERRIDES=fixed + ";" + own)
+            game_merged = True
         else:
             print("droiddeck-game-env: game WINEDLLOVERRIDES too long to combine; using both as stored", file=sys.stderr)
     fix_path = (fixes or {}).get("WINEPATH")
@@ -1182,10 +1187,13 @@ def apply_config(env, config, app_id, fixes=None):
                     value = merged
                 elif len(result[name] + ";" + value) <= 8192:
                     value = result[name] + ";" + value
-                elif compact is not None and len(result[name] + ";" + compact) <= 8192:
+                elif compact is not None:
                     # The normalised form cannot be combined; keep the inherited settings with the
-                    # compact one instead of dropping them.
-                    value = result[name] + ";" + compact
+                    # compact one instead of dropping them. Carry the game override the earlier
+                    # merge accepted, so no layer that already fit is lost here.
+                    fallback = compact + ";" + own if game_merged else compact
+                    if len(result[name] + ";" + fallback) <= 8192:
+                        value = result[name] + ";" + fallback
             result[name] = value
         else:
             raise ValueError("invalid environment value")
