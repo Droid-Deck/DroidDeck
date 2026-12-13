@@ -332,6 +332,16 @@ class PrepareTest(FexTestCase):
         FEX["install_preloads"](str(root))
         self.assertEqual((root / "etc/ld.so.preload").read_text(), "/usr/$LIB/droiddeck/libddsession.so\n")
 
+    def test_proot_name_service_resolves_to_each_guest_preload(self):
+        root = self.tmp / "root"
+        for arch, _ in FEX["GUEST_LIBDIRS"]:
+            self.write(self.tmp / "preloads" / arch / "libddsession.so", arch)
+        FEX["install_preloads"](str(root))
+        for arch, directory in FEX["GUEST_LIBDIRS"]:
+            module = root / directory / "libnss_droiddeck_proot.so.2"
+            self.assertEqual("droiddeck/libddsession.so", os.readlink(module))
+            self.assertEqual(arch, module.read_text())
+
     def test_only_x86_loaders_preload_the_fault_report(self):
         root = self.tmp / "root"
         self.write(self.tmp / "preloads/x86_64/libfaultreport.so", b"report64")
