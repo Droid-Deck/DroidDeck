@@ -68,3 +68,12 @@ The workflow dispatch `rebuild_preloads` option forces source compilation even
 when an approved snapshot matches. Use it when refreshing a compiler or system
 header revision. Runner image updates do not silently replace an approved binary;
 the producing run remains the record of its compiler environment.
+
+## DXVK and VKD3D-Proton patch series
+
+`tools/dxvk/patches` and `tools/vkd3d-proton/patches` are the only DroidDeck patch series for
+these two components. Each holds the patches in apply order and a `release` file with the upstream
+tag they are made for. `apply-series.sh <series> <source>` applies a whole series, or only the
+patches named after the source directory. The `DXVK and VKD3D-Proton patch series` workflow applies
+both at their release and runs the DXVK checks. `tools/powervr/dxvk.env` records the upstream commit
+and patches the shipped PowerVR pack DLLs were built from.

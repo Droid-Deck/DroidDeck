@@ -133,11 +133,11 @@
         "repository_commit": "aee0ebd43557ef9964ba7f6a11d7d30efaf983ac"
       },
       "recipe_inputs": {
-        "tools/dxvk/build.sh": "88b656292a6a8c92974f1c014dd685e104818ef45af5fa4e62b729452c969d6e",
+        "tools/dxvk/build.sh": "868caf666dae28aed1ad4f8356d74b85ecb607cca46acd0ba237165d596a88dd",
         "tools/dxvk/check_present_sync.py": "42e2a590e17c1f53e5cd4100ef3d19a5bdcce31a6d7a18fbf9961f4ef27d5063",
-        "tools/dxvk/patches/0001-check-direct3d-bc-formats.patch": "d38fc4d773b7974498dcb377dbaa883c9bba36aefa3235b39bca69d6dd220c77",
-        "tools/dxvk/patches/0002-present-semaphore-per-swapchain-image.patch": "c802789a33099d3efc3413a297e2b752f8eb84c18cbfbdfc04e188f4090410d0",
-        "tools/dxvk/source.env": "e49b0757f203f88783360c06118f60945242fde8738419e0b27cf2531bf3a365"
+        "tools/dxvk/patches/0013-check-direct3d-bc-formats.patch": "d38fc4d773b7974498dcb377dbaa883c9bba36aefa3235b39bca69d6dd220c77",
+        "tools/dxvk/patches/0014-present-semaphore-per-swapchain-image.patch": "c802789a33099d3efc3413a297e2b752f8eb84c18cbfbdfc04e188f4090410d0",
+        "tools/powervr/dxvk.env": "a63941446746c23fa6d5e3ab8c6196b11d560d0dc3caf096c13cc8d565204f3c"
       },
       "sha256": "d08dd962ced3482883ad9e9eb4903a4d27a3756b4f989a97ecdfcccb53fbee66",
       "size": 24063241,

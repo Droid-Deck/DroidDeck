@@ -2,7 +2,13 @@
 # CI component build; this does not change the APK or an installed Proton depot.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
-. "$root/tools/dxvk/source.env"
+series=$root/tools/dxvk/patches
+if [ -n "${2:-}" ]; then
+  . "$2"
+else
+  DXVK_REVISION=$(cat "$series/release")
+  DXVK_PATCHES=
+fi
 mkdir -p "${1:?output directory required}"
 out=$(cd "$1" && pwd)
 # Refuse to mix a pinned build with prior DLLs or an incomplete previous build.
@@ -19,12 +25,12 @@ trap 'rm -rf "$work"' EXIT
 git init -q "$work/source"
 git -C "$work/source" fetch --depth=1 https://github.com/doitsujin/dxvk.git "$DXVK_REVISION"
 git -C "$work/source" checkout -q --detach FETCH_HEAD
-test "$(git -C "$work/source" rev-parse HEAD)" = "$DXVK_REVISION"
+case $DXVK_REVISION in
+  *[!0-9a-f]*) ;;
+  *) test "$(git -C "$work/source" rev-parse HEAD)" = "$DXVK_REVISION" ;;
+esac
 git -C "$work/source" submodule update --init --recursive --depth=1
-for patch in "$root"/tools/dxvk/patches/*.patch; do
-  git -C "$work/source" apply --check "$patch"
-  git -C "$work/source" apply "$patch"
-done
+bash "$root/tools/components/apply-series.sh" "$series" "$work/source" $DXVK_PATCHES
 python3 "$root/tools/dxvk/check_present_sync.py" "$work/source/src/dxvk/dxvk_presenter.cpp"
 python3 "$root/tools/dxvk/check_hud_storage_format.py" "$work/source/src/dxvk/hud/shaders/hud_frame_time_eval.comp"
 python3 "$root/tools/dxvk/check_d3d9_single_sample.py" "$work/source"
