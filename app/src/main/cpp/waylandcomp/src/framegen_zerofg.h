@@ -15,6 +15,8 @@ const char *zfg_caps_reason(void);
 int zfg_start(void);
 void zfg_stop(void);
 int zfg_unavailable(void);
+/* The backend the live engine runs on: "Auto", "Compat" after a fallback, or "none". */
+const char *zfg_backend_name(void);
 int zfg_format_ok(VkFormat format);
 int zfg_prepare(uint32_t width, uint32_t height, VkFormat format);
 void zfg_configure(uint32_t multiplier, float refresh_hz);

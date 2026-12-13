@@ -113,6 +113,8 @@
     <string name="input_back_taps_hint">1 つ目のアクション: シングルタップ。2 つ目のアクション: ダブルタップ。</string>
     <string name="input_toggle_button">トグルボタン</string>
     <string name="input_toggle_button_hint">タップで保持、もう一度タップで解放。メニューを開くかプロファイルを切り替えるとボタンは解放されます。</string>
+    <string name="input_turbo_button">連射</string>
+    <string name="input_turbo_button_hint">押している間、ボタンを1秒に約10回押します。</string>
     <string name="input_button_shape">形</string>
     <string name="input_shape_rounded">角丸</string>
     <string name="input_shape_pill">ピル</string>

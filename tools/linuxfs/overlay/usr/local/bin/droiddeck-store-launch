@@ -348,12 +348,15 @@ def exited(argv, code=0):
     compat_data = os.environ.get("STEAM_COMPAT_DATA_PATH", "").rstrip("/")
     if found is None and launch_dir and compat_data and steam_ea_link(argv):
         try:
-            game = str(json.loads((Path(compat_data) / STEAM_EA_STATE).read_text()).get("id") or "")
+            state = json.loads((Path(compat_data) / STEAM_EA_STATE).read_text())
+            game = str(state.get("id") or "")
         except (OSError, ValueError, AttributeError):
-            game = ""
+            state, game = {}, ""
         if game:
             ask(Path(launch_dir) / "stores", {"op": "ea-exited", "store": "ea", "id": game}, timeout=1.0)
             log("steam ea %s exited" % game)
+            if state.get("folder"):
+                steam_ea_cloud(launch_dir, "up", game, state.get("appId") or steam_ea_app_id(argv), state["folder"])
         return 0
     if found is not None and launch_dir and str(found[1].get("store")) == "rockstar":
         ask(Path(launch_dir) / "stores", {"op": "rockstar-exited", "store": "rockstar", "id": str(found[1].get("id"))}, timeout=1.0)
@@ -1730,12 +1733,43 @@ def prepare_steam_ea(argv, compat_data, launch_dir):
         os.chmod(secret, 0o600)
         os.replace(secret, data / STEAM_EA_ENV)
         (data / STEAM_EA_LAUNCHER).write_bytes(steam_ea_launcher(folder, exe, manifest["parameters"], compat_data).encode())
-        (data / STEAM_EA_STATE).write_text(json.dumps({"id": str(answer.get("id") or offers[0])}))
+        game = str(answer.get("id") or offers[0])
+        (data / STEAM_EA_STATE).write_text(json.dumps({"id": game, "appId": steam_ea_app_id(argv), "folder": str(folder)}))
     except OSError as error:
         log("steam ea: launcher not written (%s), left to the EA app" % type(error).__name__)
         return 0
-    log("steam ea: %s starts %s directly as %s" % (manifest["title"], exe.name, answer.get("id") or offers[0]))
+    log("steam ea: %s starts %s directly as %s" % (manifest["title"], exe.name, game))
+    steam_ea_cloud(launch_dir, "down", game, steam_ea_app_id(argv), folder)
     return REPLACED
+
+
+def steam_ea_app_id(argv):
+    link = steam_ea_link(argv)
+    found = STEAM_EA_LINK.match(link.strip().strip('"')) if link else None
+    return int(found.group(1)) if found else 0
+
+
+def steam_ea_cloud(launch_dir, way, game, app_id, folder):
+    """EA cloud saves for Steam's copy: the app finds the prefix from the Steam app id and the offer's rules from EA."""
+    request = {"op": "cloud-" + way, "store": "ea", "id": game, "steam": {"appId": app_id, "folder": str(folder)}}
+    channel = Path(launch_dir) / "stores"
+    if way == "up":
+        try:
+            ask(channel, request, timeout=1.0)
+        except OSError as error:
+            log("cloud ea %s up not requested (%s)" % (game, type(error).__name__))
+            return
+        log("cloud ea %s up requested" % game)
+        return
+    try:
+        answer = ask(channel, request, timeout=CLOUD_TIMEOUT, claim=True)
+    except OSError as error:
+        log("cloud ea %s down result=failed reason=%s" % (game, type(error).__name__))
+        return
+    if answer is None:
+        log("cloud ea %s down result=timeout" % game)
+    else:
+        log("cloud ea %s down result=%s files=%s reason=%s" % (game, answer.get("result", "?"), answer.get("files", 0), answer.get("reason", "")))
 
 
 def gog_script_actions(folder, name):

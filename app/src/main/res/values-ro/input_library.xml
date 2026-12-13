@@ -113,6 +113,8 @@
     <string name="input_back_taps_hint">Prima acțiune: o atingere. A doua acțiune: atingere dublă.</string>
     <string name="input_toggle_button">Buton de comutare</string>
     <string name="input_toggle_button_hint">Atinge pentru a ține, atinge din nou pentru a elibera. Deschiderea unui meniu sau schimbarea profilului eliberează butonul.</string>
+    <string name="input_turbo_button">Turbo</string>
+    <string name="input_turbo_button_hint">Apasă butonul de aproximativ zece ori pe secundă cât timp îl ții apăsat.</string>
     <string name="input_button_shape">Formă</string>
     <string name="input_shape_rounded">Rotunjit</string>
     <string name="input_shape_pill">Capsulă</string>
