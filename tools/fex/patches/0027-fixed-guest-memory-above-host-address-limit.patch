@@ -1,0 +1,3258 @@
+From 4e237204720bf57c8e4b7dae1ff74b5e341763e6 Mon Sep 17 00:00:00 2001
+From: maxjivi05 <maxjividen@gmail.com>
+Date: Wed, 2 Dec 2026 20:01:44 -0500
+Subject: [PATCH] Map fixed guest memory above a small host address space
+
+Hosts with 39-bit or 42-bit user address spaces cannot place x86-64
+mappings that ask for a fixed address above that limit. Such mappings
+are now backed by host memory at any address, and guest accesses to
+them are redirected through a per-thread single-instruction trampoline.
+Syscall arguments that point into these mappings are translated, and
+writes to code in them invalidate translated blocks.
+
+Builds on StonkGuy's anti-cheat emulation from https://github.com/StonkGuy/FEX (eac-2611, MIT).
+---
+ Source/Tools/LinuxEmulation/CMakeLists.txt    |    1 +
+ .../LinuxSyscalls/GuestHighMemory.cpp         | 2754 +++++++++++++++++
+ .../LinuxSyscalls/GuestHighMemory.h           |   74 +
+ .../LinuxSyscalls/SignalDelegator.cpp         |    5 +
+ .../LinuxEmulation/LinuxSyscalls/Syscalls.cpp |   53 +-
+ .../LinuxSyscalls/Syscalls/Memory.cpp         |   30 +
+ .../LinuxSyscalls/SyscallsSMCTracking.cpp     |   61 +-
+ .../LinuxSyscalls/ThreadManager.cpp           |    2 +
+ .../LinuxSyscalls/ThreadManager.h             |   34 +
+ 9 files changed, 2984 insertions(+), 30 deletions(-)
+ create mode 100644 Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
+ create mode 100644 Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
+
+diff --git a/Source/Tools/LinuxEmulation/CMakeLists.txt b/Source/Tools/LinuxEmulation/CMakeLists.txt
+index 3f02104..acf4c4c 100644
+--- a/Source/Tools/LinuxEmulation/CMakeLists.txt
++++ b/Source/Tools/LinuxEmulation/CMakeLists.txt
+@@ -18,6 +18,7 @@ add_library(LinuxEmulation STATIC
+   LinuxSyscalls/Seccomp/BPFEmitter.cpp
+   LinuxSyscalls/Seccomp/Dumper.cpp
+   LinuxSyscalls/SignalDelegator.cpp
++  LinuxSyscalls/GuestHighMemory.cpp
+   LinuxSyscalls/Syscalls.cpp
+   LinuxSyscalls/SyscallsSMCTracking.cpp
+   LinuxSyscalls/SyscallsVMATracking.cpp
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
+new file mode 100644
+index 0000000..4483499
+--- /dev/null
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
+@@ -0,0 +1,2754 @@
++#include "LinuxSyscalls/GuestHighMemory.h"
++#include "LinuxSyscalls/Syscalls.h"
++#include "LinuxSyscalls/SignalDelegator.h"
++#include "LinuxSyscalls/ThreadManager.h"
++#include "LinuxSyscalls/x64/SyscallsEnum.h"
++#include "ArchHelpers/MContext.h"
++
++#include <FEXCore/Debug/InternalThreadState.h>
++#include <FEXCore/Utils/Allocator.h>
++#include <FEXCore/Utils/AllocatorHooks.h>
++#include <FEXCore/Utils/MathUtils.h>
++#include <FEXCore/Utils/SignalScopeGuards.h>
++#include <FEXCore/Utils/TypeDefines.h>
++#include <FEXCore/fextl/list.h>
++#include <FEXCore/fextl/memory.h>
++#include <FEXCore/fextl/unordered_map.h>
++
++#include <algorithm>
++#include <array>
++#include <atomic>
++#include <cerrno>
++#include <csignal>
++#include <cstddef>
++#include <cstring>
++#include <ctime>
++#include <fcntl.h>
++#include <initializer_list>
++#include <iterator>
++#include <mutex>
++#include <shared_mutex>
++#include <sys/mman.h>
++#include <sys/syscall.h>
++#include <unistd.h>
++#include <utility>
++
++namespace FEX::HLE::GuestHighMemory {
++namespace {
++  constexpr uint64_t TaskTop = (1ULL << 47) - FEXCore::Utils::FEX_PAGE_SIZE;
++  constexpr uint32_t MaxRegions = 1024;
++
++  struct Region {
++    std::atomic<uint64_t> Guest;
++    std::atomic<uint64_t> Size;
++    std::atomic<uint64_t> Host;
++    std::atomic<bool> Code;
++    std::atomic<uint8_t> Prot;
++  };
++
++  struct RegionView {
++    uint64_t Guest;
++    uint64_t Size;
++    uint64_t Host;
++    uint32_t Index;
++    bool Code;
++    uint8_t Prot;
++  };
++
++  struct HostRange {
++    uint64_t Start;
++    uint64_t Size;
++  };
++
++  constexpr uint32_t MaxAccessPieces = 2;
++
++  struct AccessPiece {
++    uint64_t Guest;
++    uint64_t Host;
++    uint64_t Size;
++    uint8_t Prot;
++    bool Code;
++  };
++
++  Region Regions[MaxRegions];
++  std::atomic<uint32_t> Count {0};
++  HostRange Retired[MaxRegions];
++  uint32_t RetiredCount {};
++  std::atomic<uint32_t> Sequence {0};
++
++  uint64_t HostLimit() {
++    static const uint64_t Limit = [] {
++      const auto Bits = FEXCore::Allocator::GetHostVABits();
++      return Bits >= 47 ? TaskTop : (1ULL << Bits);
++    }();
++    return Limit;
++  }
++
++  void BeginWrite() {
++    Sequence.fetch_add(1, std::memory_order_acq_rel);
++  }
++
++  void EndWrite() {
++    Sequence.fetch_add(1, std::memory_order_release);
++  }
++
++  bool FindLocked(uint64_t Address, RegionView* Out) {
++    const auto Entries = Count.load(std::memory_order_acquire);
++    for (uint32_t i = 0; i < Entries; ++i) {
++      const auto Guest = Regions[i].Guest.load(std::memory_order_relaxed);
++      const auto Size = Regions[i].Size.load(std::memory_order_relaxed);
++      if (Address >= Guest && Address - Guest < Size) {
++        Out->Guest = Guest;
++        Out->Size = Size;
++        Out->Host = Regions[i].Host.load(std::memory_order_relaxed);
++        Out->Code = Regions[i].Code.load(std::memory_order_relaxed);
++        Out->Prot = Regions[i].Prot.load(std::memory_order_relaxed);
++        Out->Index = i;
++        return true;
++      }
++    }
++    return false;
++  }
++
++  template<typename Fn>
++  auto ReadConsistent(Fn&& Body) {
++    for (;;) {
++      const auto Before = Sequence.load(std::memory_order_acquire);
++      if (Before & 1) {
++        continue;
++      }
++      const auto Result = Body();
++      std::atomic_thread_fence(std::memory_order_acquire);
++      if (Sequence.load(std::memory_order_relaxed) == Before) {
++        return Result;
++      }
++    }
++  }
++
++  bool SpanLocked(uint64_t Address, uint64_t Length, uint64_t* Host) {
++    RegionView View;
++    if (!FindLocked(Address, &View)) {
++      *Host = Address;
++      return true;
++    }
++    *Host = View.Host + (Address - View.Guest);
++    if (Length > TaskTop - Address) {
++      return false;
++    }
++    const auto End = Address + Length;
++    auto GuestEnd = View.Guest + View.Size;
++    auto HostEnd = View.Host + View.Size;
++    while (End > GuestEnd) {
++      if (!FindLocked(GuestEnd, &View) || View.Host != HostEnd) {
++        return false;
++      }
++      GuestEnd += View.Size;
++      HostEnd += View.Size;
++    }
++    return true;
++  }
++
++  uint32_t PlanAccessLocked(uint64_t Address, uint64_t Size, AccessPiece* Pieces) {
++    uint32_t Parts = 0;
++    uint64_t Done = 0;
++    while (Done < Size) {
++      RegionView View;
++      if (Parts == MaxAccessPieces || !FindLocked(Address + Done, &View)) {
++        return 0;
++      }
++      const auto Offset = Address + Done - View.Guest;
++      const auto Length = std::min(Size - Done, View.Size - Offset);
++      Pieces[Parts++] = {Address + Done, View.Host + Offset, Length, View.Prot, View.Code};
++      Done += Length;
++    }
++    return Parts;
++  }
++
++  template<typename Fn>
++  uint64_t ApplyToRegionsLocked(uint64_t Address, uint64_t Length, uint64_t WrapError, Fn&& Apply) {
++    if (Address & (FEXCore::Utils::FEX_PAGE_SIZE - 1)) {
++      return -EINVAL;
++    }
++    if (Length == 0) {
++      return 0;
++    }
++    const auto Size = FEXCore::AlignUp(Length, FEXCore::Utils::FEX_PAGE_SIZE);
++    if (Size == 0 || Size > UINT64_MAX - Address) {
++      return WrapError;
++    }
++    const auto End = Address + std::min(Size, TaskTop - Address);
++    uint64_t Covered = 0;
++    const auto Entries = Count.load(std::memory_order_acquire);
++    for (uint32_t i = 0; i < Entries; ++i) {
++      const auto Guest = Regions[i].Guest.load(std::memory_order_relaxed);
++      const auto RegionEnd = Guest + Regions[i].Size.load(std::memory_order_relaxed);
++      if (RegionEnd <= Address || Guest >= End) {
++        continue;
++      }
++      const auto OverlapStart = std::max(Guest, Address);
++      const auto OverlapEnd = std::min(RegionEnd, End);
++      const auto Host = Regions[i].Host.load(std::memory_order_relaxed) + (OverlapStart - Guest);
++      if (Apply(reinterpret_cast<void*>(Host), OverlapEnd - OverlapStart, i) != 0) {
++        return -errno;
++      }
++      Covered += OverlapEnd - OverlapStart;
++    }
++    return Covered == Size ? 0 : -ENOMEM;
++  }
++
++  uint64_t NeighbourHint(uint64_t Address, uint64_t Size) {
++    const auto Entries = Count.load(std::memory_order_relaxed);
++    for (uint32_t i = 0; i < Entries; ++i) {
++      const auto Guest = Regions[i].Guest.load(std::memory_order_relaxed);
++      const auto RegionSize = Regions[i].Size.load(std::memory_order_relaxed);
++      const auto Host = Regions[i].Host.load(std::memory_order_relaxed);
++      if (Guest + RegionSize == Address) {
++        return Host + RegionSize;
++      }
++      if (Guest == Address + Size && Host >= Size) {
++        return Host - Size;
++      }
++    }
++    return 0;
++  }
++
++  void SetEntry(uint32_t i, uint64_t Guest, uint64_t Size, uint64_t Host, bool Code, uint8_t Prot) {
++    Regions[i].Guest.store(Guest, std::memory_order_relaxed);
++    Regions[i].Size.store(Size, std::memory_order_relaxed);
++    Regions[i].Host.store(Host, std::memory_order_relaxed);
++    Regions[i].Code.store(Code, std::memory_order_relaxed);
++    Regions[i].Prot.store(Prot, std::memory_order_relaxed);
++  }
++
++  void RemoveEntry(uint32_t i) {
++    const auto Last = Count.load(std::memory_order_relaxed) - 1;
++    if (i != Last) {
++      SetEntry(i, Regions[Last].Guest.load(std::memory_order_relaxed), Regions[Last].Size.load(std::memory_order_relaxed),
++               Regions[Last].Host.load(std::memory_order_relaxed), Regions[Last].Code.load(std::memory_order_relaxed),
++               Regions[Last].Prot.load(std::memory_order_relaxed));
++    }
++    Count.store(Last, std::memory_order_release);
++  }
++
++  bool AddEntry(uint64_t Guest, uint64_t Size, uint64_t Host, bool Code, uint8_t Prot) {
++    const auto Entries = Count.load(std::memory_order_relaxed);
++    if (Entries >= MaxRegions) {
++      return false;
++    }
++    SetEntry(Entries, Guest, Size, Host, Code, Prot);
++    Count.store(Entries + 1, std::memory_order_release);
++    return true;
++  }
++
++  bool HasRoomLocked(uint64_t Address, uint64_t Length, uint32_t Added) {
++    const auto End = Address + Length;
++    const auto Entries = Count.load(std::memory_order_relaxed);
++    uint64_t After = Entries + Added;
++    for (uint32_t i = 0; i < Entries; ++i) {
++      const auto Guest = Regions[i].Guest.load(std::memory_order_relaxed);
++      const auto RegionEnd = Guest + Regions[i].Size.load(std::memory_order_relaxed);
++      if (RegionEnd <= Address || Guest >= End) {
++        continue;
++      }
++      if (Guest >= Address && RegionEnd <= End) {
++        --After;
++      } else if (Guest < Address && RegionEnd > End) {
++        ++After;
++      }
++    }
++    return After <= MaxRegions;
++  }
++
++  void ReleaseRetiredLocked() {
++    uint32_t i = 0;
++    while (i < RetiredCount) {
++      if (::munmap(reinterpret_cast<void*>(Retired[i].Start), Retired[i].Size) == 0) {
++        Retired[i] = Retired[--RetiredCount];
++      } else {
++        ++i;
++      }
++    }
++  }
++
++  void UnmapHost(uint64_t Start, uint64_t Size) {
++    if (::munmap(reinterpret_cast<void*>(Start), Size) == 0) {
++      return;
++    }
++    ::madvise(reinterpret_cast<void*>(Start), Size, MADV_DONTNEED);
++    for (uint32_t i = 0; i < RetiredCount; ++i) {
++      if (Retired[i].Start + Retired[i].Size == Start) {
++        Retired[i].Size += Size;
++        return;
++      }
++      if (Start + Size == Retired[i].Start) {
++        Retired[i] = {Start, Retired[i].Size + Size};
++        return;
++      }
++    }
++    if (RetiredCount < MaxRegions) {
++      Retired[RetiredCount++] = {Start, Size};
++    }
++  }
++
++  int UnmapLocked(uint64_t Address, uint64_t Length) {
++    ReleaseRetiredLocked();
++    if (!HasRoomLocked(Address, Length, 0)) {
++      return -ENOMEM;
++    }
++    const auto End = Address + Length;
++    uint32_t Overlapping = 0;
++    for (uint32_t i = 0; i < Count.load(std::memory_order_relaxed); ++i) {
++      const auto Guest = Regions[i].Guest.load(std::memory_order_relaxed);
++      if (Guest < End && Guest + Regions[i].Size.load(std::memory_order_relaxed) > Address) {
++        ++Overlapping;
++      }
++    }
++    if (RetiredCount + Overlapping > MaxRegions) {
++      return -ENOMEM;
++    }
++    uint32_t i = 0;
++    while (i < Count.load(std::memory_order_relaxed)) {
++      const auto Guest = Regions[i].Guest.load(std::memory_order_relaxed);
++      const auto Size = Regions[i].Size.load(std::memory_order_relaxed);
++      const auto Host = Regions[i].Host.load(std::memory_order_relaxed);
++      const auto Code = Regions[i].Code.load(std::memory_order_relaxed);
++      const auto Prot = Regions[i].Prot.load(std::memory_order_relaxed);
++      const auto RegionEnd = Guest + Size;
++      if (RegionEnd <= Address || Guest >= End) {
++        ++i;
++        continue;
++      }
++      const auto OverlapStart = std::max(Guest, Address);
++      const auto OverlapEnd = std::min(RegionEnd, End);
++      UnmapHost(Host + (OverlapStart - Guest), OverlapEnd - OverlapStart);
++
++      if (OverlapStart == Guest && OverlapEnd == RegionEnd) {
++        RemoveEntry(i);
++        continue;
++      }
++      if (OverlapStart == Guest) {
++        SetEntry(i, OverlapEnd, RegionEnd - OverlapEnd, Host + (OverlapEnd - Guest), Code, Prot);
++      } else if (OverlapEnd == RegionEnd) {
++        SetEntry(i, Guest, OverlapStart - Guest, Host, Code, Prot);
++      } else {
++        if (!AddEntry(OverlapEnd, RegionEnd - OverlapEnd, Host + (OverlapEnd - Guest), Code, Prot)) {
++          return -ENOMEM;
++        }
++        SetEntry(i, Guest, OverlapStart - Guest, Host, Code, Prot);
++      }
++      ++i;
++    }
++    return 0;
++  }
++
++  constexpr uint8_t TrackedProt(int Prot) {
++    return Prot & (PROT_READ | PROT_WRITE | PROT_EXEC);
++  }
++
++  int SplitLocked(uint64_t Address, uint64_t Length) {
++    const auto Size = FEXCore::AlignUp(Length, FEXCore::Utils::FEX_PAGE_SIZE);
++    if (Size == 0) {
++      return 0;
++    }
++    const uint64_t Boundaries[] = {Address, Address + std::min(Size, TaskTop - Address)};
++    uint32_t Needed = 0;
++    const auto Entries = Count.load(std::memory_order_relaxed);
++    for (const auto Boundary : Boundaries) {
++      for (uint32_t i = 0; i < Entries; ++i) {
++        const auto Guest = Regions[i].Guest.load(std::memory_order_relaxed);
++        if (Boundary > Guest && Boundary - Guest < Regions[i].Size.load(std::memory_order_relaxed)) {
++          ++Needed;
++        }
++      }
++    }
++    if (Entries + Needed > MaxRegions) {
++      return -ENOMEM;
++    }
++    for (const auto Boundary : Boundaries) {
++      for (uint32_t i = 0; i < Count.load(std::memory_order_relaxed); ++i) {
++        const auto Guest = Regions[i].Guest.load(std::memory_order_relaxed);
++        const auto RegionSize = Regions[i].Size.load(std::memory_order_relaxed);
++        if (Boundary <= Guest || Boundary - Guest >= RegionSize) {
++          continue;
++        }
++        const auto Host = Regions[i].Host.load(std::memory_order_relaxed);
++        const auto Code = Regions[i].Code.load(std::memory_order_relaxed);
++        const auto Prot = Regions[i].Prot.load(std::memory_order_relaxed);
++        AddEntry(Boundary, Guest + RegionSize - Boundary, Host + (Boundary - Guest), Code, Prot);
++        SetEntry(i, Guest, Boundary - Guest, Host, Code, Prot);
++        break;
++      }
++    }
++    return 0;
++  }
++
++  void CoalesceLocked(uint64_t Address, uint64_t End) {
++    uint32_t i = 0;
++    while (i < Count.load(std::memory_order_relaxed)) {
++      const auto Entries = Count.load(std::memory_order_relaxed);
++      const auto Size = Regions[i].Size.load(std::memory_order_relaxed);
++      const auto RegionEnd = Regions[i].Guest.load(std::memory_order_relaxed) + Size;
++      const auto HostEnd = Regions[i].Host.load(std::memory_order_relaxed) + Size;
++      const auto Code = Regions[i].Code.load(std::memory_order_relaxed);
++      const auto Prot = Regions[i].Prot.load(std::memory_order_relaxed);
++      uint32_t Next = Entries;
++      if (RegionEnd >= Address && RegionEnd <= End) {
++        for (uint32_t j = 0; j < Entries; ++j) {
++          if (Regions[j].Guest.load(std::memory_order_relaxed) == RegionEnd && Regions[j].Host.load(std::memory_order_relaxed) == HostEnd &&
++              Regions[j].Code.load(std::memory_order_relaxed) == Code && Regions[j].Prot.load(std::memory_order_relaxed) == Prot) {
++            Next = j;
++            break;
++          }
++        }
++      }
++      if (Next == Entries) {
++        ++i;
++        continue;
++      }
++      Regions[i].Size.store(Size + Regions[Next].Size.load(std::memory_order_relaxed), std::memory_order_relaxed);
++      RemoveEntry(Next);
++      if (i == Entries - 1 || Next < i) {
++        i = Next;
++      }
++    }
++  }
++
++  constexpr uint32_t RtField(uint32_t Insn) {
++    return Insn & 0x1f;
++  }
++
++  constexpr uint32_t RnField(uint32_t Insn) {
++    return (Insn >> 5) & 0x1f;
++  }
++
++  constexpr uint32_t Rt2Field(uint32_t Insn) {
++    return (Insn >> 10) & 0x1f;
++  }
++
++  constexpr uint32_t RsField(uint32_t Insn) {
++    return (Insn >> 16) & 0x1f;
++  }
++
++  constexpr bool IsLoadStore(uint32_t Insn) {
++    return (Insn & 0x0a000000) == 0x08000000;
++  }
++
++  constexpr bool IsLiteralLoad(uint32_t Insn) {
++    return (Insn & 0x3b000000) == 0x18000000;
++  }
++
++  constexpr bool IsExclusive(uint32_t Insn) {
++    if ((Insn & 0x3f800000) != 0x08000000) {
++      return false;
++    }
++    return (Insn & (1U << 21)) == 0 || (Insn & (1U << 31)) != 0;
++  }
++
++  constexpr bool IsSingleRegister(uint32_t Insn) {
++    return (Insn & 0x3a000000) == 0x38000000 || (Insn & 0x3f200c00) == 0x19000000;
++  }
++
++  constexpr bool IsWrite(uint32_t Insn) {
++    if ((Insn & 0x3b200c00) == 0x38200000) {
++      return ((Insn >> 12) & 0xf) != 0xc;
++    }
++    if ((Insn & 0x3f200000) == 0x08200000 && Rt2Field(Insn) == 0x1f) {
++      return true;
++    }
++    if (IsSingleRegister(Insn)) {
++      const auto Opc = (Insn >> 22) & 3;
++      return ((Insn >> 26) & 1) ? (Opc & 1) == 0 : Opc == 0;
++    }
++    return (Insn & (1U << 22)) == 0;
++  }
++
++  constexpr bool IsOrderedAccess(uint32_t Insn) {
++    if ((Insn & 0x3f200c00) == 0x19000000) {
++      const auto Opc = (Insn >> 22) & 3;
++      const auto SizeBits = Insn >> 30;
++      return Opc < 2 || (Opc == 2 && SizeBits < 3) || (Opc == 3 && SizeBits < 2);
++    }
++    return (Insn & 0x3fbf7c00) == 0x089f7c00 || (Insn & 0x3ffffc00) == 0x38bfc000;
++  }
++
++  constexpr uint64_t ExtendOrdered(uint32_t Insn, uint64_t Value) {
++    const auto Bits = 8U << (Insn >> 30);
++    const auto Opc = (Insn >> 22) & 3;
++    if ((Insn & 0x3f200c00) != 0x19000000 || Bits == 64 || Opc < 2) {
++      return Value;
++    }
++    const auto Signed = static_cast<uint64_t>(static_cast<int64_t>(Value << (64 - Bits)) >> (64 - Bits));
++    return Opc == 3 ? Signed & 0xffffffffULL : Signed;
++  }
++
++  constexpr uint32_t ProbeInstruction(uint32_t Scratch) {
++    return 0x39400000 | (Scratch << 5) | Scratch;
++  }
++
++  constexpr bool IsExclusiveLoad(uint32_t Insn) {
++    return (Insn & (1U << 22)) != 0;
++  }
++
++  constexpr bool IsExclusivePair(uint32_t Insn) {
++    return (Insn & (1U << 21)) != 0;
++  }
++
++  constexpr bool ExclusiveReachable(uint32_t Insn, uint8_t Prot) {
++    if (IsExclusiveLoad(Insn)) {
++      return (Prot & (PROT_READ | PROT_WRITE)) != 0;
++    }
++    return (Prot & PROT_WRITE) != 0;
++  }
++
++  constexpr uint32_t ExclusiveElementSize(uint32_t Insn) {
++    return 1U << (Insn >> 30);
++  }
++
++  uint64_t ReadReg(void* UContext, uint32_t Reg) {
++    return Reg == 31 ? 0 : ArchHelpers::Context::GetArmReg(UContext, Reg);
++  }
++
++  void WriteReg(void* UContext, uint32_t Reg, uint64_t Value) {
++    if (Reg != 31) {
++      ArchHelpers::Context::SetArmReg(UContext, Reg, Value);
++    }
++  }
++
++  uint64_t ElementMask(uint32_t Size) {
++    return Size == 8 ? ~0ULL : (1ULL << (Size * 8)) - 1;
++  }
++
++  uint64_t LoadElement(uint64_t Host, uint32_t Size) {
++    switch (Size) {
++    case 1: return __atomic_load_n(reinterpret_cast<const uint8_t*>(Host), __ATOMIC_SEQ_CST);
++    case 2: return __atomic_load_n(reinterpret_cast<const uint16_t*>(Host), __ATOMIC_SEQ_CST);
++    case 4: return __atomic_load_n(reinterpret_cast<const uint32_t*>(Host), __ATOMIC_SEQ_CST);
++    default: return __atomic_load_n(reinterpret_cast<const uint64_t*>(Host), __ATOMIC_SEQ_CST);
++    }
++  }
++
++  bool CompareExchange(uint64_t Host, uint32_t Size, uint64_t ExpectedLow, uint64_t ExpectedHigh, uint64_t Low, uint64_t High) {
++    switch (Size) {
++    case 1: {
++      auto Expected = static_cast<uint8_t>(ExpectedLow);
++      return __atomic_compare_exchange_n(reinterpret_cast<uint8_t*>(Host), &Expected, static_cast<uint8_t>(Low), false,
++                                         __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
++    }
++    case 2: {
++      auto Expected = static_cast<uint16_t>(ExpectedLow);
++      return __atomic_compare_exchange_n(reinterpret_cast<uint16_t*>(Host), &Expected, static_cast<uint16_t>(Low), false,
++                                         __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
++    }
++    case 4: {
++      auto Expected = static_cast<uint32_t>(ExpectedLow);
++      return __atomic_compare_exchange_n(reinterpret_cast<uint32_t*>(Host), &Expected, static_cast<uint32_t>(Low), false,
++                                         __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
++    }
++    case 8: {
++      auto Expected = ExpectedLow;
++      return __atomic_compare_exchange_n(reinterpret_cast<uint64_t*>(Host), &Expected, Low, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
++    }
++    default: {
++      auto Expected = (static_cast<unsigned __int128>(ExpectedHigh) << 64) | ExpectedLow;
++      const auto Desired = (static_cast<unsigned __int128>(High) << 64) | Low;
++      return __atomic_compare_exchange_n(reinterpret_cast<unsigned __int128*>(Host), &Expected, Desired, false, __ATOMIC_SEQ_CST,
++                                         __ATOMIC_SEQ_CST);
++    }
++    }
++  }
++
++  template<typename MonitorType>
++  bool EmulateExclusive(MonitorType& Monitor, uint32_t Insn, uint64_t Host, void* UContext) {
++    const auto Element = ExclusiveElementSize(Insn);
++    const bool Pair = IsExclusivePair(Insn);
++    const auto Size = Pair ? Element * 2 : Element;
++    if (Host & (Size - 1)) {
++      return false;
++    }
++
++    if (IsExclusiveLoad(Insn)) {
++      uint64_t Low {};
++      uint64_t High {};
++      if (Pair && Element == 8) {
++        Low = LoadElement(Host, 8);
++        High = LoadElement(Host + 8, 8);
++        WriteReg(UContext, RtField(Insn), Low);
++        WriteReg(UContext, Rt2Field(Insn), High);
++      } else if (Pair) {
++        Low = LoadElement(Host, 8);
++        WriteReg(UContext, RtField(Insn), Low & 0xffffffffULL);
++        WriteReg(UContext, Rt2Field(Insn), Low >> 32);
++      } else {
++        Low = LoadElement(Host, Element);
++        WriteReg(UContext, RtField(Insn), Low);
++      }
++      Monitor.Host = Host;
++      Monitor.Size = Size;
++      Monitor.Low = Low;
++      Monitor.High = High;
++      Monitor.Valid = true;
++      return true;
++    }
++
++    uint64_t Low {};
++    uint64_t High {};
++    if (Pair && Element == 8) {
++      Low = ReadReg(UContext, RtField(Insn));
++      High = ReadReg(UContext, Rt2Field(Insn));
++    } else if (Pair) {
++      Low = (ReadReg(UContext, RtField(Insn)) & 0xffffffffULL) | (ReadReg(UContext, Rt2Field(Insn)) << 32);
++    } else {
++      Low = ReadReg(UContext, RtField(Insn)) & ElementMask(Element);
++    }
++    const bool Stored = Monitor.Valid && Monitor.Host == Host && Monitor.Size == Size &&
++                        CompareExchange(Host, Size, Monitor.Low, Monitor.High, Low, High);
++    Monitor.Valid = false;
++    WriteReg(UContext, RsField(Insn), Stored ? 0 : 1);
++    return true;
++  }
++
++  int64_t SignedField(uint32_t Insn, uint32_t Shift, uint32_t Bits) {
++    return static_cast<int64_t>(static_cast<uint64_t>(Insn >> Shift) << (64 - Bits)) >> (64 - Bits);
++  }
++
++  bool DecodeAccess(uint32_t Insn, void* UContext, uint64_t* Address, uint32_t* Size, bool* Plain) {
++    const auto Base = ArchHelpers::Context::GetArmReg(UContext, RnField(Insn));
++    const auto SizeBits = Insn >> 30;
++    const bool Vector = (Insn >> 26) & 1;
++    const auto Scale = Vector && ((Insn >> 23) & 1) && SizeBits == 0 ? 4U : SizeBits;
++    *Address = Base;
++    *Plain = false;
++    if ((Insn & 0x3f000000) == 0x08000000) {
++      const bool Pair = (Insn & (1U << 21)) && !(Insn & (1U << 23));
++      *Size = Pair ? 8U << (SizeBits & 1) : 1U << SizeBits;
++      return true;
++    }
++    if ((Insn & 0x3f200c00) == 0x19000000) {
++      *Address = Base + SignedField(Insn, 12, 9);
++      *Size = 1U << SizeBits;
++      return true;
++    }
++    if ((Insn & 0x3b200c00) == 0x38200000) {
++      *Size = 1U << SizeBits;
++      return !Vector;
++    }
++    *Plain = true;
++    if ((Insn & 0x3b000000) == 0x39000000) {
++      *Address = Base + (static_cast<uint64_t>((Insn >> 10) & 0xfff) << Scale);
++      *Size = 1U << Scale;
++      return true;
++    }
++    if ((Insn & 0x3b200000) == 0x38000000) {
++      *Address = ((Insn >> 10) & 3) == 1 ? Base : Base + SignedField(Insn, 12, 9);
++      *Size = 1U << Scale;
++      return true;
++    }
++    if ((Insn & 0x3b200c00) == 0x38200800) {
++      const auto Option = (Insn >> 13) & 7;
++      if ((Option & 2) == 0) {
++        return false;
++      }
++      auto Offset = ReadReg(UContext, RsField(Insn));
++      if ((Option & 1) == 0) {
++        Offset = (Option & 4) ? static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(Offset))) : static_cast<uint32_t>(Offset);
++      }
++      *Address = Base + (Offset << (((Insn >> 12) & 1) ? Scale : 0));
++      *Size = 1U << Scale;
++      return true;
++    }
++    if ((Insn & 0x3a000000) == 0x28000000) {
++      if (SizeBits == 3) {
++        return false;
++      }
++      const auto Element = Vector ? 4U << SizeBits : (SizeBits == 2 ? 8U : 4U);
++      *Address = ((Insn >> 23) & 3) == 1 ? Base : Base + SignedField(Insn, 15, 7) * static_cast<int64_t>(Element);
++      *Size = 2 * Element;
++      return true;
++    }
++    if ((Insn & 0xbfbf0000) == 0x0c000000 || (Insn & 0xbfa00000) == 0x0c800000) {
++      uint32_t Registers = 0;
++      switch ((Insn >> 12) & 0xf) {
++      case 0x0:
++      case 0x2: Registers = 4; break;
++      case 0x4:
++      case 0x6: Registers = 3; break;
++      case 0x7: Registers = 1; break;
++      case 0x8:
++      case 0xa: Registers = 2; break;
++      default: return false;
++      }
++      *Size = Registers * ((Insn & (1U << 30)) ? 16U : 8U);
++      return true;
++    }
++    if ((Insn & 0xbf9f0000) == 0x0d000000 || (Insn & 0xbf800000) == 0x0d800000) {
++      const auto Opcode = (Insn >> 13) & 7;
++      const auto Elements = (((Opcode & 1) << 1) | ((Insn >> 21) & 1)) + 1;
++      const auto Bits = (Insn >> 10) & 3;
++      uint32_t Element = 0;
++      switch (Opcode >> 1) {
++      case 0: Element = 1; break;
++      case 1: Element = (Bits & 1) ? 0 : 2; break;
++      case 2: Element = Bits == 0 ? 4 : (Bits == 1 && !((Insn >> 12) & 1) ? 8 : 0); break;
++      default: Element = 1U << Bits; break;
++      }
++      *Size = Elements * Element;
++      return Element != 0;
++    }
++    return false;
++  }
++
++  bool HostContiguous(const AccessPiece* Pieces, uint32_t Parts) {
++    for (uint32_t i = 1; i < Parts; ++i) {
++      if (Pieces[i - 1].Host + Pieces[i - 1].Size != Pieces[i].Host) {
++        return false;
++      }
++    }
++    return true;
++  }
++
++  bool PiecesReachable(const AccessPiece* Pieces, uint32_t Parts, bool Write) {
++    const uint8_t Need = Write ? PROT_WRITE : PROT_READ | PROT_WRITE;
++    for (uint32_t i = 0; i < Parts; ++i) {
++      if ((Pieces[i].Prot & Need) == 0) {
++        return false;
++      }
++    }
++    return true;
++  }
++
++  template<typename PieceType>
++  uint32_t CopyPieces(uint8_t* Bounce, const PieceType* Pieces, uint32_t Parts, bool Gather) {
++    uint64_t Offset = 0;
++    for (uint32_t i = 0; i < Parts; ++i) {
++      auto* Host = reinterpret_cast<uint8_t*>(Pieces[i].Host);
++      const auto Failed = Gather ? FaultSafeUserMemAccess::CopyFromUser(Bounce + Offset, Host, Pieces[i].Size) :
++                                   FaultSafeUserMemAccess::CopyToUser(Host, Bounce + Offset, Pieces[i].Size);
++      if (Failed != 0) {
++        return i;
++      }
++      Offset += Pieces[i].Size;
++    }
++    return Parts;
++  }
++
++  template<typename PieceType>
++  uint32_t EmulateOrdered(uint32_t Insn, const PieceType* Pieces, uint32_t Parts, void* UContext) {
++    const auto Size = 1U << (Insn >> 30);
++    uint8_t Bytes[8] {};
++    std::atomic_thread_fence(std::memory_order_seq_cst);
++    const auto Gathered = CopyPieces(Bytes, Pieces, Parts, true);
++    if (Gathered != Parts) {
++      return Gathered;
++    }
++    uint64_t Value {};
++    if (IsWrite(Insn)) {
++      Value = ReadReg(UContext, RtField(Insn));
++      memcpy(Bytes, &Value, Size);
++      const auto Scattered = CopyPieces(Bytes, Pieces, Parts, false);
++      std::atomic_thread_fence(std::memory_order_seq_cst);
++      return Scattered;
++    }
++    memcpy(&Value, Bytes, Size);
++    std::atomic_thread_fence(std::memory_order_seq_cst);
++    WriteReg(UContext, RtField(Insn), ExtendOrdered(Insn, Value));
++    return Parts;
++  }
++
++  constexpr int HeldSignals[] = {SIGSEGV, SIGBUS, SIGTRAP};
++
++  constexpr uint64_t HeldSignalMask() {
++    uint64_t Mask = 0;
++    for (int Sig : HeldSignals) {
++      Mask |= 1ULL << (Sig - 1);
++    }
++    return Mask;
++  }
++
++  constexpr int HeldSignalSlot(int Signal) {
++    for (int Slot = 0; Slot < static_cast<int>(std::size(HeldSignals)); ++Slot) {
++      if (HeldSignals[Slot] == Signal) {
++        return Slot;
++      }
++    }
++    return -1;
++  }
++
++  template<typename HoldState>
++  bool DeferWhileHeld(HoldState& Hold, int Signal, const siginfo_t* Info) {
++    const int Slot = HeldSignalSlot(Signal);
++    if (!Hold.Held || Info->si_code > SI_USER || Slot < 0) {
++      return false;
++    }
++    Hold.Deferred |= 1U << Slot;
++    Hold.DeferredInfo[Slot] = *Info;
++    return true;
++  }
++
++  template<typename HoldState>
++  uint64_t ReleaseMappings(HoldState& Hold) {
++    if (!Hold.Held) {
++      return 0;
++    }
++    FEX::HLE::_SyscallHandler->VMATracking.Mutex.unlock_shared();
++    Hold.Held = false;
++    uint64_t Requeued = 0;
++    for (int Slot = 0; Slot < static_cast<int>(std::size(HeldSignals)); ++Slot) {
++      if (Hold.Deferred & (1U << Slot)) {
++        Requeued |= 1ULL << (HeldSignals[Slot] - 1);
++      }
++    }
++    if (Requeued == 0) {
++      return 0;
++    }
++    ::syscall(SYS_rt_sigprocmask, SIG_BLOCK, &Requeued, nullptr, sizeof(Requeued));
++    const auto Process = ::syscall(SYS_getpid);
++    const auto Self = ::syscall(SYS_gettid);
++    for (int Slot = 0; Slot < static_cast<int>(std::size(HeldSignals)); ++Slot) {
++      if (Hold.Deferred & (1U << Slot)) {
++        ::syscall(SYS_rt_tgsigqueueinfo, Process, Self, HeldSignals[Slot], &Hold.DeferredInfo[Slot]);
++      }
++    }
++    Hold.Deferred = 0;
++    return Requeued;
++  }
++
++  template<typename HoldState>
++  class MappingHold final {
++  public:
++    explicit MappingHold(HoldState& Hold, bool Deliver = false)
++      : Hold {Hold}
++      , Deliver {Deliver} {
++      const uint64_t All = ~0ULL;
++      ::syscall(SYS_rt_sigprocmask, SIG_SETMASK, &All, &Mask, sizeof(Mask));
++      FEX::HLE::_SyscallHandler->VMATracking.Mutex.lock_shared();
++      Hold.Held = true;
++      const uint64_t Blocked = ~HeldSignalMask();
++      ::syscall(SYS_rt_sigprocmask, SIG_SETMASK, &Blocked, nullptr, sizeof(Blocked));
++    }
++    MappingHold(const MappingHold&) = delete;
++    MappingHold& operator=(const MappingHold&) = delete;
++    ~MappingHold() {
++      if (!Kept) {
++        const uint64_t Requeued = ReleaseMappings(Hold);
++        const uint64_t Restored = Deliver ? Mask : Mask | Requeued;
++        ::syscall(SYS_rt_sigprocmask, SIG_SETMASK, &Restored, nullptr, sizeof(Restored));
++      }
++    }
++    void Keep() {
++      Kept = true;
++    }
++
++  private:
++    HoldState& Hold;
++    uint64_t Mask {};
++    bool Deliver {};
++    bool Kept {};
++  };
++
++  int PickScratch(uint32_t Insn) {
++    constexpr int Candidates[] = {16, 17, 9, 10, 11, 12, 13, 14, 15, 8, 7, 6, 5, 4, 3, 2};
++    for (auto Reg : Candidates) {
++      const auto R = static_cast<uint32_t>(Reg);
++      if (R != RtField(Insn) && R != RnField(Insn) && R != Rt2Field(Insn) && R != RsField(Insn)) {
++        return Reg;
++      }
++    }
++    return -1;
++  }
++
++  constexpr uint32_t TrapInstruction = 0xd4200000 | (0xf3e << 5);
++
++  using TrapState = decltype(FEX::HLE::ThreadStateObject::HighMemoryTrap);
++
++  bool EnsureTrapCode(TrapState& Trap) {
++    if (!Trap.Code) {
++      void* Page = FEXCore::Allocator::VirtualAlloc(FEXCore::Utils::FEX_PAGE_SIZE, true);
++      if (Page == MAP_FAILED || Page == nullptr) {
++        return false;
++      }
++      Trap.Code = static_cast<uint8_t*>(Page);
++    }
++    return true;
++  }
++
++  void ArmTrap(TrapState& Trap, void* UContext, uint32_t Instruction, uint64_t ScratchValue, bool Probe) {
++    auto* Code = reinterpret_cast<uint32_t*>(Trap.Code);
++    Code[0] = Instruction;
++    Code[1] = TrapInstruction;
++    __builtin___clear_cache(reinterpret_cast<char*>(Code), reinterpret_cast<char*>(Code + 2));
++    Trap.Probe = Probe;
++    ArchHelpers::Context::SetArmReg(UContext, Trap.Scratch, ScratchValue);
++    ArchHelpers::Context::SetPc(UContext, reinterpret_cast<uint64_t>(Code));
++    Trap.Active = true;
++  }
++
++  void ArmProbe(TrapState& Trap, void* UContext, uint64_t Guest, uint64_t Host) {
++    Trap.Parts = 0;
++    Trap.Delta = Host - Guest;
++    ArmTrap(Trap, UContext, ProbeInstruction(Trap.Scratch), Host, true);
++  }
++
++  void LeaveTrap(TrapState& Trap, void* UContext, uint64_t ResumePC) {
++    memcpy(&ArchHelpers::Context::GetUContext(UContext)->uc_sigmask, &Trap.SavedMask, sizeof(Trap.SavedMask));
++    ArchHelpers::Context::SetPc(UContext, ResumePC);
++    Trap.Parts = 0;
++    Trap.Probe = false;
++    Trap.Active = false;
++    ReleaseMappings(Trap.Mappings);
++  }
++
++  void RedeliverFromTrap(TrapState& Trap, siginfo_t* SigInfo, void* UContext) {
++    ArchHelpers::Context::SetArmReg(UContext, Trap.Scratch, Trap.SavedScratch);
++    ArchHelpers::Context::SetArmReg(UContext, Trap.Base, Trap.BaseBefore);
++    SigInfo->si_addr = reinterpret_cast<void*>(reinterpret_cast<uint64_t>(SigInfo->si_addr) - Trap.Delta);
++    LeaveTrap(Trap, UContext, Trap.ResumePC - 4);
++  }
++
++  constexpr uint64_t MaxIoVectors = 1024;
++
++  enum class VectorKind : uint8_t {
++    None,
++    Io,
++    SentMessage,
++    ReceivedMessage,
++    SentMessageArray,
++    ReceivedMessageArray,
++    IoSubmit,
++    IoEvents,
++    PageList,
++    FutexWaiters,
++    FutexRequeue,
++    FileControl,
++    Capabilities,
++    PerfAttribute,
++    SchedulerAttribute,
++    HandleAt,
++    OpenHandle,
++    MountRequest,
++    LandlockRule,
++  };
++
++  constexpr uint8_t BitmapElements = 0xff;
++  constexpr uint8_t MessageElements = 0xfe;
++  constexpr uint8_t PageElements = 0xfd;
++
++  struct Layout {
++    uint8_t Pointers;
++    uint64_t Lengths;
++    VectorKind Vector {VectorKind::None};
++    uint64_t ElementSizes {};
++    uint64_t FixedSizes {};
++    uint8_t Strings {};
++  };
++
++  struct LayoutEntry {
++    uint32_t Syscall;
++    Layout Arguments;
++  };
++
++  constexpr uint8_t Ptr(uint32_t Arg) {
++    return 1U << Arg;
++  }
++
++  constexpr uint64_t CountWord = 0x10;
++  constexpr uint64_t CountSigned = 0x20;
++
++  constexpr uint64_t Sized(uint32_t Pointer, uint32_t Length) {
++    return static_cast<uint64_t>(Length + 1) << (Pointer * 8);
++  }
++
++  constexpr uint64_t IntSized(uint32_t Pointer, uint32_t Length) {
++    return Sized(Pointer, Length) | ((CountWord | CountSigned) << (Pointer * 8));
++  }
++
++  constexpr uint64_t UintSized(uint32_t Pointer, uint32_t Length) {
++    return Sized(Pointer, Length) | (CountWord << (Pointer * 8));
++  }
++
++  constexpr uint64_t LongSized(uint32_t Pointer, uint32_t Length) {
++    return Sized(Pointer, Length) | (CountSigned << (Pointer * 8));
++  }
++
++  constexpr uint64_t Through(uint32_t Pointer, uint32_t Length) {
++    return static_cast<uint64_t>(Length + 9) << (Pointer * 8);
++  }
++
++  constexpr uint32_t LengthArgument(const Layout& Arguments, uint32_t Pointer) {
++    return (Arguments.Lengths >> (Pointer * 8)) & 0x7;
++  }
++
++  constexpr bool LengthThroughPointer(const Layout& Arguments, uint32_t Pointer) {
++    return (Arguments.Lengths >> (Pointer * 8)) & 0x8;
++  }
++
++  constexpr uint64_t CountKind(const Layout& Arguments, uint32_t Pointer) {
++    return (Arguments.Lengths >> (Pointer * 8)) & (CountWord | CountSigned);
++  }
++
++  constexpr uint64_t CountValue(const Layout& Arguments, uint32_t Pointer, uint64_t Raw) {
++    const auto Kind = CountKind(Arguments, Pointer);
++    int64_t Value = static_cast<int64_t>(Raw);
++    if (Kind == (CountWord | CountSigned)) {
++      Value = static_cast<int32_t>(Raw);
++    } else if (Kind == CountWord) {
++      return static_cast<uint32_t>(Raw);
++    } else if (Kind == 0) {
++      return Raw;
++    }
++    return Value < 0 ? 0 : static_cast<uint64_t>(Value);
++  }
++
++  constexpr uint64_t Fixed(uint32_t Pointer, uint64_t Bytes) {
++    return Bytes << (Pointer * 10);
++  }
++
++  constexpr uint64_t FixedSize(const Layout& Arguments, uint32_t Pointer) {
++    return (Arguments.FixedSizes >> (Pointer * 10)) & 0x3ff;
++  }
++
++  constexpr uint8_t Text(uint32_t Arg) {
++    return 1U << Arg;
++  }
++
++  constexpr uint64_t Each(uint32_t Pointer, uint8_t Size) {
++    return static_cast<uint64_t>(Size) << (Pointer * 8);
++  }
++
++  constexpr uint8_t ElementSize(const Layout& Arguments, uint32_t Pointer) {
++    return (Arguments.ElementSizes >> (Pointer * 8)) & 0xff;
++  }
++
++  constexpr uint64_t PollFdSize = 8;
++  constexpr uint64_t EpollEventSize = 12;
++  constexpr uint64_t GroupIdSize = 4;
++  constexpr uint64_t IntSize = 4;
++  constexpr uint64_t PointerSize = 8;
++  constexpr uint64_t SemaphoreOpSize = 6;
++  constexpr uint64_t IoEventSize = 32;
++  constexpr uint64_t FutexWaitSize = 24;
++  constexpr uint64_t StatSize = 144;
++  constexpr uint64_t StatfsSize = 120;
++  constexpr uint64_t StatxSize = 256;
++  constexpr uint64_t TimeSize = 16;
++  constexpr uint64_t TimePairSize = 32;
++  constexpr uint64_t TimezoneSize = 8;
++  constexpr uint64_t LongSize = 8;
++  constexpr uint64_t FdPairSize = 8;
++  constexpr uint64_t UtimbufSize = 16;
++  constexpr uint64_t SigactionSize = 32;
++  constexpr uint64_t SiginfoSize = 128;
++  constexpr uint64_t SigeventSize = 64;
++  constexpr uint64_t StackSize = 24;
++  constexpr uint64_t RlimitSize = 16;
++  constexpr uint64_t RusageSize = 144;
++  constexpr uint64_t SysinfoSize = 112;
++  constexpr uint64_t TmsSize = 32;
++  constexpr uint64_t UtsnameSize = 390;
++  constexpr uint64_t TimexSize = 208;
++  constexpr uint64_t UstatSize = 32;
++  constexpr uint64_t UserDescSize = 16;
++  constexpr uint64_t MqAttrSize = 64;
++  constexpr uint64_t IoControlBlockSize = 64;
++  constexpr uint64_t IoEventObjectOffset = 8;
++  constexpr uint64_t CapHeaderSize = 8;
++  constexpr uint64_t CapDataSize = 12;
++  constexpr uint32_t CapVersion1 = 0x19980330;
++  constexpr uint32_t CapVersion2 = 0x20071026;
++  constexpr uint32_t CapVersion3 = 0x20080522;
++  constexpr uint64_t FileLockSize = 32;
++  constexpr uint64_t IoUringParamsSize = 120;
++  constexpr uint64_t CachestatRangeSize = 16;
++  constexpr uint64_t CachestatSize = 40;
++  constexpr uint64_t LandlockPathRuleSize = 12;
++  constexpr uint64_t LandlockPortRuleSize = 16;
++  constexpr uint64_t KcmpSlotSize = 12;
++  constexpr uint64_t KexecSegmentSize = 32;
++  constexpr uint64_t SigsetArgumentSize = 16;
++  constexpr uint64_t SocketAddressSize = 128;
++  constexpr uint64_t MessageHeaderSize = 8;
++  constexpr uint64_t MaxString = 4096;
++  constexpr uint64_t StringChunk = 256;
++  constexpr uint64_t MaxPageList = 65536;
++  constexpr uint64_t MaxFutexWaiters = 128;
++  constexpr uint64_t MaxElements = 1ULL << 32;
++
++  bool ByteLength(const Layout& Arguments, uint32_t Pointer, uint64_t Count, uint64_t* Bytes) {
++    const auto Size = ElementSize(Arguments, Pointer);
++    if (Size == 0) {
++      *Bytes = Count;
++      return true;
++    }
++    if (Size == BitmapElements) {
++      const auto Elements = static_cast<uint32_t>(Count);
++      *Bytes = (static_cast<uint64_t>(Elements) + 63) / 64 * 8;
++      return true;
++    }
++    if (Size == PageElements) {
++      *Bytes = Count / FEXCore::Utils::FEX_PAGE_SIZE + (Count % FEXCore::Utils::FEX_PAGE_SIZE != 0);
++      return true;
++    }
++    if (Count >= MaxElements) {
++      return false;
++    }
++    if (Size == MessageElements) {
++      *Bytes = Count + MessageHeaderSize;
++      return true;
++    }
++    *Bytes = Count * Size;
++    return true;
++  }
++
++  constexpr LayoutEntry LayoutEntries[] = {
++    {x64::SYSCALL_x64_read, {Ptr(1), Sized(1, 2)}},
++    {x64::SYSCALL_x64_write, {Ptr(1), Sized(1, 2)}},
++    {x64::SYSCALL_x64_open, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_stat, {Ptr(0) | Ptr(1), 0, VectorKind::None, 0, Fixed(1, StatSize), Text(0)}},
++    {x64::SYSCALL_x64_fstat, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, StatSize)}},
++    {x64::SYSCALL_x64_lstat, {Ptr(0) | Ptr(1), 0, VectorKind::None, 0, Fixed(1, StatSize), Text(0)}},
++    {x64::SYSCALL_x64_poll, {Ptr(0), UintSized(0, 1), VectorKind::None, Each(0, PollFdSize)}},
++    {x64::SYSCALL_x64_rt_sigaction, {Ptr(1) | Ptr(2), 0, VectorKind::None, 0, Fixed(1, SigactionSize) | Fixed(2, SigactionSize)}},
++    {x64::SYSCALL_x64_rt_sigprocmask, {Ptr(1) | Ptr(2), Sized(1, 3) | Sized(2, 3)}},
++    {x64::SYSCALL_x64_ioctl, {Ptr(2)}},
++    {x64::SYSCALL_x64_pread_64, {Ptr(1), Sized(1, 2)}},
++    {x64::SYSCALL_x64_pwrite_64, {Ptr(1), Sized(1, 2)}},
++    {x64::SYSCALL_x64_readv, {0, 0, VectorKind::Io}},
++    {x64::SYSCALL_x64_writev, {0, 0, VectorKind::Io}},
++    {x64::SYSCALL_x64_access, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_pipe, {Ptr(0), 0, VectorKind::None, 0, Fixed(0, FdPairSize)}},
++    {x64::SYSCALL_x64_select, {Ptr(1) | Ptr(2) | Ptr(3) | Ptr(4), IntSized(1, 0) | IntSized(2, 0) | IntSized(3, 0), VectorKind::None, Each(1, BitmapElements) | Each(2, BitmapElements) | Each(3, BitmapElements), Fixed(4, TimeSize)}},
++    {x64::SYSCALL_x64_msync, {Ptr(0), Sized(0, 1)}},
++    {x64::SYSCALL_x64_mincore, {Ptr(0) | Ptr(2), Sized(0, 1) | Sized(2, 1), VectorKind::None, Each(2, PageElements)}},
++    {x64::SYSCALL_x64_shmctl, {Ptr(2)}},
++    {x64::SYSCALL_x64_nanosleep, {Ptr(0) | Ptr(1), 0, VectorKind::None, 0, Fixed(0, TimeSize) | Fixed(1, TimeSize)}},
++    {x64::SYSCALL_x64_getitimer, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, TimePairSize)}},
++    {x64::SYSCALL_x64_setitimer, {Ptr(1) | Ptr(2), 0, VectorKind::None, 0, Fixed(1, TimePairSize) | Fixed(2, TimePairSize)}},
++    {x64::SYSCALL_x64_sendfile, {Ptr(2), 0, VectorKind::None, 0, Fixed(2, LongSize)}},
++    {x64::SYSCALL_x64_connect, {Ptr(1), IntSized(1, 2)}},
++    {x64::SYSCALL_x64_accept, {Ptr(1) | Ptr(2), Through(1, 2), VectorKind::None, 0, Fixed(1, SocketAddressSize) | Fixed(2, IntSize)}},
++    {x64::SYSCALL_x64_sendto, {Ptr(1) | Ptr(4), Sized(1, 2) | IntSized(4, 5)}},
++    {x64::SYSCALL_x64_recvfrom, {Ptr(1) | Ptr(4) | Ptr(5), Sized(1, 2) | Through(4, 5), VectorKind::None, 0, Fixed(4, SocketAddressSize) | Fixed(5, IntSize)}},
++    {x64::SYSCALL_x64_sendmsg, {0, 0, VectorKind::SentMessage}},
++    {x64::SYSCALL_x64_recvmsg, {0, 0, VectorKind::ReceivedMessage}},
++    {x64::SYSCALL_x64_bind, {Ptr(1), IntSized(1, 2)}},
++    {x64::SYSCALL_x64_getsockname, {Ptr(1) | Ptr(2), Through(1, 2), VectorKind::None, 0, Fixed(1, SocketAddressSize) | Fixed(2, IntSize)}},
++    {x64::SYSCALL_x64_getpeername, {Ptr(1) | Ptr(2), Through(1, 2), VectorKind::None, 0, Fixed(1, SocketAddressSize) | Fixed(2, IntSize)}},
++    {x64::SYSCALL_x64_socketpair, {Ptr(3), 0, VectorKind::None, 0, Fixed(3, FdPairSize)}},
++    {x64::SYSCALL_x64_setsockopt, {Ptr(3), IntSized(3, 4)}},
++    {x64::SYSCALL_x64_getsockopt, {Ptr(3) | Ptr(4), Through(3, 4), VectorKind::None, 0, Fixed(4, IntSize)}},
++    {x64::SYSCALL_x64_execve, {Ptr(0) | Ptr(1) | Ptr(2), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_wait4, {Ptr(1) | Ptr(3), 0, VectorKind::None, 0, Fixed(1, IntSize) | Fixed(3, RusageSize)}},
++    {x64::SYSCALL_x64_uname, {Ptr(0), 0, VectorKind::None, 0, Fixed(0, UtsnameSize)}},
++    {x64::SYSCALL_x64_semop, {Ptr(1), UintSized(1, 2), VectorKind::None, Each(1, SemaphoreOpSize)}},
++    {x64::SYSCALL_x64_semctl, {Ptr(3)}},
++    {x64::SYSCALL_x64_msgsnd, {Ptr(1), Sized(1, 2), VectorKind::None, Each(1, MessageElements)}},
++    {x64::SYSCALL_x64_msgrcv, {Ptr(1), Sized(1, 2), VectorKind::None, Each(1, MessageElements)}},
++    {x64::SYSCALL_x64_msgctl, {Ptr(2)}},
++    {x64::SYSCALL_x64_fcntl, {0, 0, VectorKind::FileControl}},
++    {x64::SYSCALL_x64_truncate, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_getdents, {Ptr(1), UintSized(1, 2)}},
++    {x64::SYSCALL_x64_getcwd, {Ptr(0), Sized(0, 1)}},
++    {x64::SYSCALL_x64_chdir, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_rename, {Ptr(0) | Ptr(1), 0, VectorKind::None, 0, 0, Text(0) | Text(1)}},
++    {x64::SYSCALL_x64_mkdir, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_rmdir, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_creat, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_link, {Ptr(0) | Ptr(1), 0, VectorKind::None, 0, 0, Text(0) | Text(1)}},
++    {x64::SYSCALL_x64_unlink, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_symlink, {Ptr(0) | Ptr(1), 0, VectorKind::None, 0, 0, Text(0) | Text(1)}},
++    {x64::SYSCALL_x64_readlink, {Ptr(0) | Ptr(1), IntSized(1, 2), VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_chmod, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_chown, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_lchown, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_gettimeofday, {Ptr(0) | Ptr(1), 0, VectorKind::None, 0, Fixed(0, TimeSize) | Fixed(1, TimezoneSize)}},
++    {x64::SYSCALL_x64_getrlimit, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, RlimitSize)}},
++    {x64::SYSCALL_x64_getrusage, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, RusageSize)}},
++    {x64::SYSCALL_x64_sysinfo, {Ptr(0), 0, VectorKind::None, 0, Fixed(0, SysinfoSize)}},
++    {x64::SYSCALL_x64_times, {Ptr(0), 0, VectorKind::None, 0, Fixed(0, TmsSize)}},
++    {x64::SYSCALL_x64_syslog, {Ptr(1), IntSized(1, 2)}},
++    {x64::SYSCALL_x64_getgroups, {Ptr(1), IntSized(1, 0), VectorKind::None, Each(1, GroupIdSize)}},
++    {x64::SYSCALL_x64_setgroups, {Ptr(1), IntSized(1, 0), VectorKind::None, Each(1, GroupIdSize)}},
++    {x64::SYSCALL_x64_getresuid, {Ptr(0) | Ptr(1) | Ptr(2), 0, VectorKind::None, 0, Fixed(0, IntSize) | Fixed(1, IntSize) | Fixed(2, IntSize)}},
++    {x64::SYSCALL_x64_getresgid, {Ptr(0) | Ptr(1) | Ptr(2), 0, VectorKind::None, 0, Fixed(0, IntSize) | Fixed(1, IntSize) | Fixed(2, IntSize)}},
++    {x64::SYSCALL_x64_capget, {Ptr(0), 0, VectorKind::Capabilities, 0, Fixed(0, CapHeaderSize)}},
++    {x64::SYSCALL_x64_capset, {Ptr(0), 0, VectorKind::Capabilities, 0, Fixed(0, CapHeaderSize)}},
++    {x64::SYSCALL_x64_rt_sigpending, {Ptr(0), Sized(0, 1)}},
++    {x64::SYSCALL_x64_rt_sigtimedwait, {Ptr(0) | Ptr(1) | Ptr(2), Sized(0, 3), VectorKind::None, 0, Fixed(1, SiginfoSize) | Fixed(2, TimeSize)}},
++    {x64::SYSCALL_x64_rt_sigqueueinfo, {Ptr(2), 0, VectorKind::None, 0, Fixed(2, SiginfoSize)}},
++    {x64::SYSCALL_x64_rt_sigsuspend, {Ptr(0), Sized(0, 1)}},
++    {x64::SYSCALL_x64_sigaltstack, {Ptr(0) | Ptr(1), 0, VectorKind::None, 0, Fixed(0, StackSize) | Fixed(1, StackSize)}},
++    {x64::SYSCALL_x64_utime, {Ptr(0) | Ptr(1), 0, VectorKind::None, 0, Fixed(1, UtimbufSize), Text(0)}},
++    {x64::SYSCALL_x64_mknod, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_uselib, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_ustat, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, UstatSize)}},
++    {x64::SYSCALL_x64_statfs, {Ptr(0) | Ptr(1), 0, VectorKind::None, 0, Fixed(1, StatfsSize), Text(0)}},
++    {x64::SYSCALL_x64_fstatfs, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, StatfsSize)}},
++    {x64::SYSCALL_x64_sysfs, {Ptr(1) | Ptr(2), 0, VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_sched_setparam, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, IntSize)}},
++    {x64::SYSCALL_x64_sched_getparam, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, IntSize)}},
++    {x64::SYSCALL_x64_sched_setscheduler, {Ptr(2), 0, VectorKind::None, 0, Fixed(2, IntSize)}},
++    {x64::SYSCALL_x64_sched_rr_get_interval, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, TimeSize)}},
++    {x64::SYSCALL_x64_mlock, {Ptr(0), Sized(0, 1)}},
++    {x64::SYSCALL_x64_munlock, {Ptr(0), Sized(0, 1)}},
++    {x64::SYSCALL_x64_modify_ldt, {Ptr(1), Sized(1, 2)}},
++    {x64::SYSCALL_x64_pivot_root, {Ptr(0) | Ptr(1), 0, VectorKind::None, 0, 0, Text(0) | Text(1)}},
++    {x64::SYSCALL_x64__sysctl, {Ptr(0)}},
++    {x64::SYSCALL_x64_adjtimex, {Ptr(0), 0, VectorKind::None, 0, Fixed(0, TimexSize)}},
++    {x64::SYSCALL_x64_setrlimit, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, RlimitSize)}},
++    {x64::SYSCALL_x64_chroot, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_acct, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_settimeofday, {Ptr(0) | Ptr(1), 0, VectorKind::None, 0, Fixed(0, TimeSize) | Fixed(1, TimezoneSize)}},
++    {x64::SYSCALL_x64_mount, {Ptr(0) | Ptr(1) | Ptr(2) | Ptr(4), 0, VectorKind::None, 0, 0, Text(0) | Text(1) | Text(2)}},
++    {x64::SYSCALL_x64_umount2, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_swapon, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_swapoff, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_reboot, {Ptr(3), 0, VectorKind::None, 0, 0, Text(3)}},
++    {x64::SYSCALL_x64_sethostname, {Ptr(0), IntSized(0, 1)}},
++    {x64::SYSCALL_x64_setdomainname, {Ptr(0), IntSized(0, 1)}},
++    {x64::SYSCALL_x64_create_module, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_init_module, {Ptr(0) | Ptr(2), Sized(0, 1), VectorKind::None, 0, 0, Text(2)}},
++    {x64::SYSCALL_x64_delete_module, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_get_kernel_syms, {Ptr(0)}},
++    {x64::SYSCALL_x64_query_module, {Ptr(0) | Ptr(2) | Ptr(4), Sized(2, 3)}},
++    {x64::SYSCALL_x64_quotactl, {Ptr(1) | Ptr(3), 0, VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_nfsservctl, {Ptr(1) | Ptr(2)}},
++    {x64::SYSCALL_x64_setxattr, {Ptr(0) | Ptr(1) | Ptr(2), Sized(2, 3), VectorKind::None, 0, 0, Text(0) | Text(1)}},
++    {x64::SYSCALL_x64_lsetxattr, {Ptr(0) | Ptr(1) | Ptr(2), Sized(2, 3), VectorKind::None, 0, 0, Text(0) | Text(1)}},
++    {x64::SYSCALL_x64_fsetxattr, {Ptr(1) | Ptr(2), Sized(2, 3), VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_getxattr, {Ptr(0) | Ptr(1) | Ptr(2), Sized(2, 3), VectorKind::None, 0, 0, Text(0) | Text(1)}},
++    {x64::SYSCALL_x64_lgetxattr, {Ptr(0) | Ptr(1) | Ptr(2), Sized(2, 3), VectorKind::None, 0, 0, Text(0) | Text(1)}},
++    {x64::SYSCALL_x64_fgetxattr, {Ptr(1) | Ptr(2), Sized(2, 3), VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_listxattr, {Ptr(0) | Ptr(1), Sized(1, 2), VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_llistxattr, {Ptr(0) | Ptr(1), Sized(1, 2), VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_flistxattr, {Ptr(1), Sized(1, 2)}},
++    {x64::SYSCALL_x64_removexattr, {Ptr(0) | Ptr(1), 0, VectorKind::None, 0, 0, Text(0) | Text(1)}},
++    {x64::SYSCALL_x64_lremovexattr, {Ptr(0) | Ptr(1), 0, VectorKind::None, 0, 0, Text(0) | Text(1)}},
++    {x64::SYSCALL_x64_fremovexattr, {Ptr(1), 0, VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_time, {Ptr(0), 0, VectorKind::None, 0, Fixed(0, LongSize)}},
++    {x64::SYSCALL_x64_futex, {Ptr(0) | Ptr(3) | Ptr(4), 0, VectorKind::None, 0, Fixed(0, IntSize) | Fixed(3, TimeSize) | Fixed(4, IntSize)}},
++    {x64::SYSCALL_x64_sched_setaffinity, {Ptr(2), UintSized(2, 1)}},
++    {x64::SYSCALL_x64_sched_getaffinity, {Ptr(2), UintSized(2, 1)}},
++    {x64::SYSCALL_x64_set_thread_area, {Ptr(0), 0, VectorKind::None, 0, Fixed(0, UserDescSize)}},
++    {x64::SYSCALL_x64_io_setup, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, LongSize)}},
++    {x64::SYSCALL_x64_io_getevents, {Ptr(3) | Ptr(4), LongSized(3, 2), VectorKind::IoEvents, Each(3, IoEventSize), Fixed(4, TimeSize)}},
++    {x64::SYSCALL_x64_io_submit, {Ptr(2), LongSized(2, 1), VectorKind::IoSubmit, Each(2, PointerSize)}},
++    {x64::SYSCALL_x64_io_cancel, {Ptr(1) | Ptr(2), 0, VectorKind::None, 0, Fixed(1, IoControlBlockSize) | Fixed(2, IoEventSize)}},
++    {x64::SYSCALL_x64_get_thread_area, {Ptr(0), 0, VectorKind::None, 0, Fixed(0, UserDescSize)}},
++    {x64::SYSCALL_x64_lookup_dcookie, {Ptr(1), Sized(1, 2)}},
++    {x64::SYSCALL_x64_remap_file_pages, {Ptr(0), Sized(0, 1)}},
++    {x64::SYSCALL_x64_getdents64, {Ptr(1), UintSized(1, 2)}},
++    {x64::SYSCALL_x64_semtimedop, {Ptr(1) | Ptr(3), UintSized(1, 2), VectorKind::None, Each(1, SemaphoreOpSize), Fixed(3, TimeSize)}},
++    {x64::SYSCALL_x64_timer_create, {Ptr(1) | Ptr(2), 0, VectorKind::None, 0, Fixed(1, SigeventSize) | Fixed(2, IntSize)}},
++    {x64::SYSCALL_x64_timer_settime, {Ptr(2) | Ptr(3), 0, VectorKind::None, 0, Fixed(2, TimePairSize) | Fixed(3, TimePairSize)}},
++    {x64::SYSCALL_x64_timer_gettime, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, TimePairSize)}},
++    {x64::SYSCALL_x64_clock_settime, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, TimeSize)}},
++    {x64::SYSCALL_x64_clock_gettime, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, TimeSize)}},
++    {x64::SYSCALL_x64_clock_getres, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, TimeSize)}},
++    {x64::SYSCALL_x64_clock_nanosleep, {Ptr(2) | Ptr(3), 0, VectorKind::None, 0, Fixed(2, TimeSize) | Fixed(3, TimeSize)}},
++    {x64::SYSCALL_x64_epoll_wait, {Ptr(1), IntSized(1, 2), VectorKind::None, Each(1, EpollEventSize)}},
++    {x64::SYSCALL_x64_epoll_ctl, {Ptr(3), 0, VectorKind::None, 0, Fixed(3, EpollEventSize)}},
++    {x64::SYSCALL_x64_utimes, {Ptr(0) | Ptr(1), 0, VectorKind::None, 0, Fixed(1, TimePairSize), Text(0)}},
++    {x64::SYSCALL_x64_mbind, {Ptr(0) | Ptr(3), Sized(0, 1)}},
++    {x64::SYSCALL_x64_set_mempolicy, {Ptr(1)}},
++    {x64::SYSCALL_x64_get_mempolicy, {Ptr(0) | Ptr(1) | Ptr(3), 0, VectorKind::None, 0, Fixed(0, IntSize)}},
++    {x64::SYSCALL_x64_mq_open, {Ptr(0) | Ptr(3), 0, VectorKind::None, 0, Fixed(3, MqAttrSize), Text(0)}},
++    {x64::SYSCALL_x64_mq_unlink, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_mq_timedsend, {Ptr(1) | Ptr(4), Sized(1, 2), VectorKind::None, 0, Fixed(4, TimeSize)}},
++    {x64::SYSCALL_x64_mq_timedreceive, {Ptr(1) | Ptr(3) | Ptr(4), Sized(1, 2), VectorKind::None, 0, Fixed(3, IntSize) | Fixed(4, TimeSize)}},
++    {x64::SYSCALL_x64_mq_notify, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, SigeventSize)}},
++    {x64::SYSCALL_x64_mq_getsetattr, {Ptr(1) | Ptr(2), 0, VectorKind::None, 0, Fixed(1, MqAttrSize) | Fixed(2, MqAttrSize)}},
++    {x64::SYSCALL_x64_kexec_load, {Ptr(2), Sized(2, 1), VectorKind::None, Each(2, KexecSegmentSize)}},
++    {x64::SYSCALL_x64_waitid, {Ptr(2) | Ptr(4), 0, VectorKind::None, 0, Fixed(2, SiginfoSize) | Fixed(4, RusageSize)}},
++    {x64::SYSCALL_x64_add_key, {Ptr(0) | Ptr(1) | Ptr(2), Sized(2, 3), VectorKind::None, 0, 0, Text(0) | Text(1)}},
++    {x64::SYSCALL_x64_request_key, {Ptr(0) | Ptr(1) | Ptr(2), 0, VectorKind::None, 0, 0, Text(0) | Text(1) | Text(2)}},
++    {x64::SYSCALL_x64_keyctl, {Ptr(1) | Ptr(2) | Ptr(3) | Ptr(4)}},
++    {x64::SYSCALL_x64_inotify_add_watch, {Ptr(1), 0, VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_migrate_pages, {Ptr(2) | Ptr(3)}},
++    {x64::SYSCALL_x64_openat, {Ptr(1), 0, VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_mkdirat, {Ptr(1), 0, VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_mknodat, {Ptr(1), 0, VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_fchownat, {Ptr(1), 0, VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_futimesat, {Ptr(1) | Ptr(2), 0, VectorKind::None, 0, Fixed(2, TimePairSize), Text(1)}},
++    {x64::SYSCALL_x64_newfstatat, {Ptr(1) | Ptr(2), 0, VectorKind::None, 0, Fixed(2, StatSize), Text(1)}},
++    {x64::SYSCALL_x64_unlinkat, {Ptr(1), 0, VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_renameat, {Ptr(1) | Ptr(3), 0, VectorKind::None, 0, 0, Text(1) | Text(3)}},
++    {x64::SYSCALL_x64_linkat, {Ptr(1) | Ptr(3), 0, VectorKind::None, 0, 0, Text(1) | Text(3)}},
++    {x64::SYSCALL_x64_symlinkat, {Ptr(0) | Ptr(2), 0, VectorKind::None, 0, 0, Text(0) | Text(2)}},
++    {x64::SYSCALL_x64_readlinkat, {Ptr(1) | Ptr(2), IntSized(2, 3), VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_fchmodat, {Ptr(1), 0, VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_faccessat, {Ptr(1), 0, VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_pselect6, {Ptr(1) | Ptr(2) | Ptr(3) | Ptr(4) | Ptr(5), IntSized(1, 0) | IntSized(2, 0) | IntSized(3, 0), VectorKind::None, Each(1, BitmapElements) | Each(2, BitmapElements) | Each(3, BitmapElements), Fixed(4, TimeSize) | Fixed(5, SigsetArgumentSize)}},
++    {x64::SYSCALL_x64_ppoll, {Ptr(0) | Ptr(2) | Ptr(3), UintSized(0, 1) | Sized(3, 4), VectorKind::None, Each(0, PollFdSize), Fixed(2, TimeSize)}},
++    {x64::SYSCALL_x64_get_robust_list, {Ptr(1) | Ptr(2), 0, VectorKind::None, 0, Fixed(1, PointerSize) | Fixed(2, PointerSize)}},
++    {x64::SYSCALL_x64_splice, {Ptr(1) | Ptr(3), 0, VectorKind::None, 0, Fixed(1, LongSize) | Fixed(3, LongSize)}},
++    {x64::SYSCALL_x64_vmsplice, {0, 0, VectorKind::Io}},
++    {x64::SYSCALL_x64_move_pages, {Ptr(2) | Ptr(3) | Ptr(4), Sized(2, 1) | Sized(3, 1) | Sized(4, 1), VectorKind::PageList, Each(2, PointerSize) | Each(3, IntSize) | Each(4, IntSize)}},
++    {x64::SYSCALL_x64_utimensat, {Ptr(1) | Ptr(2), 0, VectorKind::None, 0, Fixed(2, TimePairSize), Text(1)}},
++    {x64::SYSCALL_x64_epoll_pwait, {Ptr(1) | Ptr(4), IntSized(1, 2) | Sized(4, 5), VectorKind::None, Each(1, EpollEventSize)}},
++    {x64::SYSCALL_x64_signalfd, {Ptr(1), Sized(1, 2)}},
++    {x64::SYSCALL_x64_timerfd_settime, {Ptr(2) | Ptr(3), 0, VectorKind::None, 0, Fixed(2, TimePairSize) | Fixed(3, TimePairSize)}},
++    {x64::SYSCALL_x64_timerfd_gettime, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, TimePairSize)}},
++    {x64::SYSCALL_x64_accept4, {Ptr(1) | Ptr(2), Through(1, 2), VectorKind::None, 0, Fixed(1, SocketAddressSize) | Fixed(2, IntSize)}},
++    {x64::SYSCALL_x64_signalfd4, {Ptr(1), Sized(1, 2)}},
++    {x64::SYSCALL_x64_pipe2, {Ptr(0), 0, VectorKind::None, 0, Fixed(0, FdPairSize)}},
++    {x64::SYSCALL_x64_preadv, {0, 0, VectorKind::Io}},
++    {x64::SYSCALL_x64_pwritev, {0, 0, VectorKind::Io}},
++    {x64::SYSCALL_x64_rt_tgsigqueueinfo, {Ptr(3), 0, VectorKind::None, 0, Fixed(3, SiginfoSize)}},
++    {x64::SYSCALL_x64_perf_event_open, {0, 0, VectorKind::PerfAttribute}},
++    {x64::SYSCALL_x64_recvmmsg, {Ptr(4), 0, VectorKind::ReceivedMessageArray, 0, Fixed(4, TimeSize)}},
++    {x64::SYSCALL_x64_fanotify_mark, {Ptr(4), 0, VectorKind::None, 0, 0, Text(4)}},
++    {x64::SYSCALL_x64_prlimit_64, {Ptr(2) | Ptr(3), 0, VectorKind::None, 0, Fixed(2, RlimitSize) | Fixed(3, RlimitSize)}},
++    {x64::SYSCALL_x64_name_to_handle_at, {Ptr(1) | Ptr(3), 0, VectorKind::HandleAt, 0, Fixed(3, IntSize), Text(1)}},
++    {x64::SYSCALL_x64_open_by_handle_at, {0, 0, VectorKind::OpenHandle}},
++    {x64::SYSCALL_x64_clock_adjtime, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, TimexSize)}},
++    {x64::SYSCALL_x64_sendmmsg, {0, 0, VectorKind::SentMessageArray}},
++    {x64::SYSCALL_x64_getcpu, {Ptr(0) | Ptr(1), 0, VectorKind::None, 0, Fixed(0, IntSize) | Fixed(1, IntSize)}},
++    {x64::SYSCALL_x64_kcmp, {Ptr(4), 0, VectorKind::None, 0, Fixed(4, KcmpSlotSize)}},
++    {x64::SYSCALL_x64_finit_module, {Ptr(1), 0, VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_sched_setattr, {0, 0, VectorKind::SchedulerAttribute}},
++    {x64::SYSCALL_x64_sched_getattr, {Ptr(1), UintSized(1, 2)}},
++    {x64::SYSCALL_x64_renameat2, {Ptr(1) | Ptr(3), 0, VectorKind::None, 0, 0, Text(1) | Text(3)}},
++    {x64::SYSCALL_x64_seccomp, {Ptr(2)}},
++    {x64::SYSCALL_x64_getrandom, {Ptr(0), Sized(0, 1)}},
++    {x64::SYSCALL_x64_memfd_create, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_kexec_file_load, {Ptr(3), Sized(3, 2)}},
++    {x64::SYSCALL_x64_bpf, {Ptr(1), UintSized(1, 2)}},
++    {x64::SYSCALL_x64_execveat, {Ptr(1) | Ptr(2) | Ptr(3), 0, VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_mlock2, {Ptr(0), Sized(0, 1)}},
++    {x64::SYSCALL_x64_copy_file_range, {Ptr(1) | Ptr(3), 0, VectorKind::None, 0, Fixed(1, LongSize) | Fixed(3, LongSize)}},
++    {x64::SYSCALL_x64_preadv2, {0, 0, VectorKind::Io}},
++    {x64::SYSCALL_x64_pwritev2, {0, 0, VectorKind::Io}},
++    {x64::SYSCALL_x64_pkey_mprotect, {Ptr(0), Sized(0, 1)}},
++    {x64::SYSCALL_x64_statx, {Ptr(1) | Ptr(4), 0, VectorKind::None, 0, Fixed(4, StatxSize), Text(1)}},
++    {x64::SYSCALL_x64_io_pgetevents, {Ptr(3) | Ptr(4) | Ptr(5), LongSized(3, 2), VectorKind::IoEvents, Each(3, IoEventSize), Fixed(4, TimeSize) | Fixed(5, SigsetArgumentSize)}},
++    {x64::SYSCALL_x64_rseq, {Ptr(0), UintSized(0, 1)}},
++    {x64::SYSCALL_x64_pidfd_send_signal, {Ptr(2), 0, VectorKind::None, 0, Fixed(2, SiginfoSize)}},
++    {x64::SYSCALL_x64_io_uring_setup, {Ptr(1), 0, VectorKind::None, 0, Fixed(1, IoUringParamsSize)}},
++    {x64::SYSCALL_x64_io_uring_enter, {Ptr(4), Sized(4, 5)}},
++    {x64::SYSCALL_x64_io_uring_register, {Ptr(2)}},
++    {x64::SYSCALL_x64_open_tree, {Ptr(1), 0, VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_move_mount, {Ptr(1) | Ptr(3), 0, VectorKind::None, 0, 0, Text(1) | Text(3)}},
++    {x64::SYSCALL_x64_fsopen, {Ptr(0), 0, VectorKind::None, 0, 0, Text(0)}},
++    {x64::SYSCALL_x64_fsconfig, {Ptr(2) | Ptr(3), 0, VectorKind::None, 0, 0, Text(2)}},
++    {x64::SYSCALL_x64_fspick, {Ptr(1), 0, VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_openat2, {Ptr(1) | Ptr(2), Sized(2, 3), VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_faccessat2, {Ptr(1), 0, VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_process_madvise, {Ptr(1)}},
++    {x64::SYSCALL_x64_epoll_pwait2, {Ptr(1) | Ptr(3) | Ptr(4), IntSized(1, 2) | Sized(4, 5), VectorKind::None, Each(1, EpollEventSize), Fixed(3, TimeSize)}},
++    {x64::SYSCALL_x64_mount_setattr, {Ptr(1) | Ptr(3), Sized(3, 4), VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_quotactl_fd, {Ptr(3)}},
++    {x64::SYSCALL_x64_landlock_create_ruleset, {Ptr(0), Sized(0, 1)}},
++    {x64::SYSCALL_x64_landlock_add_rule, {0, 0, VectorKind::LandlockRule}},
++    {x64::SYSCALL_x64_futex_waitv, {Ptr(0) | Ptr(3), UintSized(0, 1), VectorKind::FutexWaiters, Each(0, FutexWaitSize), Fixed(3, TimeSize)}},
++    {x64::SYSCALL_x64_set_mempolicy_home_node, {Ptr(0), Sized(0, 1)}},
++    {x64::SYSCALL_x64_cachestat, {Ptr(1) | Ptr(2), 0, VectorKind::None, 0, Fixed(1, CachestatRangeSize) | Fixed(2, CachestatSize)}},
++    {x64::SYSCALL_x64_fchmodat2, {Ptr(1), 0, VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_futex_wake, {Ptr(0), 0, VectorKind::None, 0, Fixed(0, IntSize)}},
++    {x64::SYSCALL_x64_futex_wait, {Ptr(0) | Ptr(4), 0, VectorKind::None, 0, Fixed(0, IntSize) | Fixed(4, TimeSize)}},
++    {x64::SYSCALL_x64_futex_requeue, {Ptr(0), 0, VectorKind::FutexRequeue, 0, Fixed(0, 2 * FutexWaitSize)}},
++    {x64::SYSCALL_x64_statmount, {Ptr(1), Sized(1, 2), VectorKind::MountRequest}},
++    {x64::SYSCALL_x64_listmount, {Ptr(1), Sized(1, 2), VectorKind::MountRequest, Each(1, PointerSize)}},
++    {x64::SYSCALL_x64_lsm_get_self_attr, {Ptr(1) | Ptr(2), Through(1, 2), VectorKind::None, 0, Fixed(2, IntSize)}},
++    {x64::SYSCALL_x64_lsm_set_self_attr, {Ptr(1), UintSized(1, 2)}},
++    {x64::SYSCALL_x64_lsm_list_modules, {Ptr(0) | Ptr(1), Through(0, 1), VectorKind::None, 0, Fixed(1, IntSize)}},
++    {x64::SYSCALL_x64_mseal, {Ptr(0), Sized(0, 1)}},
++    {x64::SYSCALL_x64_setxattrat, {Ptr(1) | Ptr(3) | Ptr(4), Sized(4, 5), VectorKind::None, 0, 0, Text(1) | Text(3)}},
++    {x64::SYSCALL_x64_getxattrat, {Ptr(1) | Ptr(3) | Ptr(4), Sized(4, 5), VectorKind::None, 0, 0, Text(1) | Text(3)}},
++    {x64::SYSCALL_x64_listxattrat, {Ptr(1) | Ptr(3), Sized(3, 4), VectorKind::None, 0, 0, Text(1)}},
++    {x64::SYSCALL_x64_removexattrat, {Ptr(1) | Ptr(3), 0, VectorKind::None, 0, 0, Text(1) | Text(3)}},
++  };
++
++  constexpr uint32_t LayoutCount() {
++    uint32_t Max = 0;
++    for (const auto& Entry : LayoutEntries) {
++      Max = std::max(Max, Entry.Syscall);
++    }
++    return Max + 1;
++  }
++
++  constexpr std::array<Layout, LayoutCount()> BuildLayouts() {
++    std::array<Layout, LayoutCount()> Table {};
++    for (const auto& Entry : LayoutEntries) {
++      Table[Entry.Syscall] = Entry.Arguments;
++    }
++    return Table;
++  }
++
++  constexpr auto Layouts = BuildLayouts();
++
++  constexpr bool LayoutsAreConsistent() {
++    for (size_t i = 0; i < std::size(LayoutEntries); ++i) {
++      for (size_t j = i + 1; j < std::size(LayoutEntries); ++j) {
++        if (LayoutEntries[i].Syscall == LayoutEntries[j].Syscall) {
++          return false;
++        }
++      }
++      const auto& Arguments = LayoutEntries[i].Arguments;
++      if ((Arguments.Strings & ~Arguments.Pointers) != 0) {
++        return false;
++      }
++      for (uint32_t Arg = 0; Arg < 6; ++Arg) {
++        const bool Pointer = Arguments.Pointers & Ptr(Arg);
++        const auto Length = LengthArgument(Arguments, Arg);
++        const bool Indirect = LengthThroughPointer(Arguments, Arg);
++        const auto Bytes = FixedSize(Arguments, Arg);
++        const bool String = Arguments.Strings & Ptr(Arg);
++        const bool Elements = ElementSize(Arguments, Arg) != 0;
++        if (CountKind(Arguments, Arg) != 0 && (Length == 0 || Indirect)) {
++          return false;
++        }
++        if (!Pointer && (Length != 0 || Indirect || Bytes != 0 || Elements)) {
++          return false;
++        }
++        if (String && (Length != 0 || Indirect || Bytes != 0)) {
++          return false;
++        }
++        if (Elements && (Length == 0 || Indirect)) {
++          return false;
++        }
++        if (Length == 0) {
++          if (Indirect) {
++            return false;
++          }
++          continue;
++        }
++        if (Length > 6) {
++          return false;
++        }
++        const bool Target = Arguments.Pointers & Ptr(Length - 1);
++        if (Indirect ? !Target : (Target || Bytes != 0)) {
++          return false;
++        }
++      }
++    }
++    return true;
++  }
++
++  constexpr bool LeavesUntranslated(std::initializer_list<uint32_t> Syscalls) {
++    for (const auto Syscall : Syscalls) {
++      if (Syscall < Layouts.size() && (Layouts[Syscall].Pointers != 0 || Layouts[Syscall].Vector != VectorKind::None)) {
++        return false;
++      }
++    }
++    return true;
++  }
++
++  static_assert(LayoutsAreConsistent());
++  static_assert(LeavesUntranslated({
++    x64::SYSCALL_x64_mmap,
++    x64::SYSCALL_x64_mprotect,
++    x64::SYSCALL_x64_munmap,
++    x64::SYSCALL_x64_brk,
++    x64::SYSCALL_x64_rt_sigreturn,
++    x64::SYSCALL_x64_mremap,
++    x64::SYSCALL_x64_madvise,
++    x64::SYSCALL_x64_shmat,
++    x64::SYSCALL_x64_clone,
++    x64::SYSCALL_x64_shmdt,
++    x64::SYSCALL_x64_ptrace,
++    x64::SYSCALL_x64_prctl,
++    x64::SYSCALL_x64_arch_prctl,
++    x64::SYSCALL_x64_set_tid_address,
++    x64::SYSCALL_x64_set_robust_list,
++    x64::SYSCALL_x64_process_vm_readv,
++    x64::SYSCALL_x64_process_vm_writev,
++    x64::SYSCALL_x64_clone3,
++    x64::SYSCALL_x64_map_shadow_stack,
++  }));
++
++  struct iovec* VectorCopy(ArgumentStorage* Storage, uint64_t Entries) {
++    if (Entries <= std::size(Storage->Inline)) {
++      return Storage->Inline;
++    }
++    Storage->Heap.resize(std::min(Entries, MaxIoVectors));
++    return Storage->Heap.data();
++  }
++
++  uint64_t TranslateIoVector(uint64_t Vector, uint64_t Entries, struct iovec* Copy, uint64_t* Out, bool* Copied = nullptr) {
++    if (Entries == 0 || Entries > MaxIoVectors) {
++      return 0;
++    }
++    const auto Bytes = Entries * sizeof(struct iovec);
++    uint64_t HostVector {};
++    if (!TranslateRange(Vector, Bytes, &HostVector)) {
++      return -EFAULT;
++    }
++    *Out = HostVector;
++    if (FaultSafeUserMemAccess::CopyFromUser(Copy, reinterpret_cast<const void*>(HostVector), Bytes) != 0) {
++      return 0;
++    }
++    if (Copied) {
++      *Copied = true;
++    }
++    bool Changed = false;
++    for (uint64_t i = 0; i < Entries; ++i) {
++      const auto Base = reinterpret_cast<uint64_t>(Copy[i].iov_base);
++      uint64_t Host {};
++      if (!TranslateRange(Base, Copy[i].iov_len, &Host)) {
++        return -EFAULT;
++      }
++      if (Host != Base) {
++        Copy[i].iov_base = reinterpret_cast<void*>(Host);
++        Changed = true;
++      }
++    }
++    if (Changed) {
++      *Out = reinterpret_cast<uint64_t>(Copy);
++    }
++    return 0;
++  }
++
++  uint64_t TranslateMessageFields(struct msghdr* Message, struct iovec* Copy, bool* Changed, bool* Copied = nullptr) {
++    const auto Name = reinterpret_cast<uint64_t>(Message->msg_name);
++    const auto Control = reinterpret_cast<uint64_t>(Message->msg_control);
++    const auto Vector = reinterpret_cast<uint64_t>(Message->msg_iov);
++    uint64_t HostName {};
++    uint64_t HostControl {};
++    uint64_t HostVector = Vector;
++    if (!TranslateRange(Name, Message->msg_namelen, &HostName) || !TranslateRange(Control, Message->msg_controllen, &HostControl)) {
++      return -EFAULT;
++    }
++    if (const auto Result = TranslateIoVector(Vector, Message->msg_iovlen, Copy, &HostVector, Copied); Result != 0) {
++      return Result;
++    }
++    *Changed = HostName != Name || HostControl != Control || HostVector != Vector;
++    Message->msg_name = reinterpret_cast<void*>(HostName);
++    Message->msg_control = reinterpret_cast<void*>(HostControl);
++    Message->msg_iov = reinterpret_cast<struct iovec*>(HostVector);
++    return 0;
++  }
++
++  uint64_t TranslateMessage(uint64_t* Header, bool Received, ArgumentStorage* Storage) {
++    const auto GuestHeader = *Header;
++    uint64_t HostHeader {};
++    if (!TranslateRange(GuestHeader, sizeof(struct msghdr), &HostHeader)) {
++      return -EFAULT;
++    }
++    *Header = HostHeader;
++    auto* Message = &Storage->Message;
++    if (FaultSafeUserMemAccess::CopyFromUser(Message, reinterpret_cast<const void*>(HostHeader), sizeof(*Message)) != 0) {
++      return 0;
++    }
++    bool Changed = false;
++    if (const auto Result = TranslateMessageFields(Message, VectorCopy(Storage, Message->msg_iovlen), &Changed); Result != 0 || !Changed) {
++      return Result;
++    }
++    if (Received) {
++      Storage->ReceivedHeader = GuestHeader;
++    }
++    *Header = reinterpret_cast<uint64_t>(Message);
++    return 0;
++  }
++
++  template<typename Fn>
++  bool WithStableMapping(uint64_t Address, Fn&& Body) {
++    auto* Thread = Contains(Address) ? FEX::HLE::ThreadManager::GetCurrentThreadObject() : nullptr;
++    if (Thread == nullptr || Thread->HighMemoryTrap.Mappings.Held) {
++      return Body();
++    }
++    MappingHold Hold {Thread->HighMemoryTrap.Mappings, true};
++    return Body();
++  }
++
++  bool CopyToGuest(uint64_t Address, const void* Value, uint64_t Size) {
++    return WithStableMapping(Address, [&] {
++      uint64_t Host {};
++      return TranslateRange(Address, Size, &Host) && FaultSafeUserMemAccess::CopyToUser(reinterpret_cast<void*>(Host), Value, Size) == 0;
++    });
++  }
++
++  uint64_t TranslateMessages(uint64_t* Args, bool Received, ArgumentStorage* Storage) {
++    auto* Array = &Args[1];
++    auto* Entries = &Args[2];
++    const uint64_t Messages = std::min<uint64_t>(static_cast<uint32_t>(*Entries), MaxIoVectors);
++    if (Messages == 0) {
++      return 0;
++    }
++    constexpr uint64_t Size = sizeof(struct mmsghdr);
++    const auto GuestArray = *Array;
++    uint64_t HostArray {};
++    if (!TranslateRange(GuestArray, Size, &HostArray)) {
++      return -EFAULT;
++    }
++    Storage->Messages.resize(Messages);
++    auto* Copy = Storage->Messages.data();
++    uint64_t Ready = 0;
++    bool Contiguous = true;
++    uint64_t Whole {};
++    if (TranslateRange(GuestArray, Messages * Size, &Whole) &&
++        FaultSafeUserMemAccess::CopyFromUser(Copy, reinterpret_cast<const void*>(Whole), Messages * Size) == 0) {
++      Ready = Messages;
++    } else {
++      for (; Ready < Messages; ++Ready) {
++        uint64_t Host {};
++        if (!TranslateRange(GuestArray + Ready * Size, Size, &Host) ||
++            FaultSafeUserMemAccess::CopyFromUser(&Copy[Ready], reinterpret_cast<const void*>(Host), Size) != 0) {
++          break;
++        }
++        Contiguous = Contiguous && Host == HostArray + Ready * Size;
++      }
++    }
++    if (Ready == 0) {
++      *Array = HostArray;
++      return 0;
++    }
++    uint64_t Vectors = 0;
++    for (uint64_t i = 0; i < Ready; ++i) {
++      if (Copy[i].msg_hdr.msg_iovlen <= MaxIoVectors) {
++        Vectors += Copy[i].msg_hdr.msg_iovlen;
++      }
++    }
++    Storage->Heap.resize(Vectors);
++    Storage->MessageLengths.assign(Ready, 0);
++    bool Changed = !Contiguous;
++    uint64_t Offset = 0;
++    for (uint64_t i = 0; i < Ready; ++i) {
++      const auto Length = Copy[i].msg_hdr.msg_iovlen;
++      auto* Local = Storage->Heap.data() + Offset;
++      bool Translated = false;
++      bool Copied = false;
++      if (const auto Result = TranslateMessageFields(&Copy[i].msg_hdr, Local, &Translated, &Copied); Result != 0) {
++        if (i == 0) {
++          return Result;
++        }
++        Ready = i;
++        break;
++      }
++      if (!Received && Length != 0 && !Copied) {
++        if (i == 0) {
++          *Array = HostArray;
++          return 0;
++        }
++        Ready = i;
++        break;
++      }
++      if (Copied && !Received) {
++        Copy[i].msg_hdr.msg_iov = Local;
++        for (uint64_t j = 0; j < Length; ++j) {
++          Storage->MessageLengths[i] += Local[j].iov_len;
++        }
++      }
++      if (Length <= MaxIoVectors) {
++        Offset += Length;
++      }
++      Changed = Changed || Translated;
++    }
++    Storage->Messages.resize(Ready);
++    Storage->MessageLengths.resize(Ready);
++    if (!Changed) {
++      *Array = HostArray;
++      if (HostArray != GuestArray || Ready < static_cast<uint32_t>(*Entries)) {
++        *Entries = Ready;
++      }
++      return 0;
++    }
++    *Array = reinterpret_cast<uint64_t>(Copy);
++    *Entries = Received ? Ready : 1;
++    Storage->GuestMessages = GuestArray;
++    Storage->ReceivedMessages = Received;
++    Storage->SendFlags = static_cast<int>(Args[3]);
++    if (!Received && Ready > 1) {
++      Storage->Socket = fcntl(static_cast<int>(Args[0]), F_DUPFD_CLOEXEC, 0);
++      if (Storage->Socket >= 0) {
++        Args[0] = static_cast<uint64_t>(Storage->Socket);
++      }
++    }
++    return 0;
++  }
++
++  bool ReturnMessageFields(uint64_t Guest, const struct msghdr& Message) {
++    return (Message.msg_name == nullptr ||
++            CopyToGuest(Guest + offsetof(struct msghdr, msg_namelen), &Message.msg_namelen, sizeof(Message.msg_namelen))) &&
++           CopyToGuest(Guest + offsetof(struct msghdr, msg_flags), &Message.msg_flags, sizeof(Message.msg_flags)) &&
++           CopyToGuest(Guest + offsetof(struct msghdr, msg_controllen), &Message.msg_controllen, sizeof(Message.msg_controllen));
++  }
++
++  uint64_t StringLength(uint64_t Address) {
++    uint64_t Length = 0;
++    while (Length < MaxString) {
++      const auto Here = Address + Length;
++      const auto Chunk = std::min<uint64_t>({FEXCore::Utils::FEX_PAGE_SIZE - (Here & (FEXCore::Utils::FEX_PAGE_SIZE - 1)), MaxString - Length, StringChunk});
++      char Chars[StringChunk];
++      uint64_t Host {};
++      if (!TranslateRange(Here, Chunk, &Host) || (Host == Here && Contains(Here)) ||
++          FaultSafeUserMemAccess::CopyFromUser(Chars, reinterpret_cast<const void*>(Host), Chunk) != 0) {
++        return Length + 1;
++      }
++      if (const auto* End = static_cast<const char*>(memchr(Chars, 0, Chunk)); End != nullptr) {
++        return Length + (End - Chars) + 1;
++      }
++      Length += Chunk;
++    }
++    return MaxString;
++  }
++
++  bool PointerLength(const Layout& Arguments, uint32_t Pointer, const uint64_t* Args, uint32_t NumArgs, uint64_t* Length) {
++    if (Arguments.Strings & Ptr(Pointer)) {
++      *Length = StringLength(Args[Pointer]);
++      return true;
++    }
++    const auto LengthArg = LengthArgument(Arguments, Pointer);
++    const auto Cap = FixedSize(Arguments, Pointer);
++    if (LengthArg == 0 || LengthArg > NumArgs) {
++      *Length = Cap;
++      return true;
++    }
++    const auto Source = Args[LengthArg - 1];
++    if (!LengthThroughPointer(Arguments, Pointer)) {
++      return ByteLength(Arguments, Pointer, CountValue(Arguments, Pointer, Source), Length);
++    }
++    *Length = 0;
++    uint32_t Value {};
++    uint64_t Host {};
++    if (Source == 0 || !TranslateRange(Source, sizeof(Value), &Host) ||
++        FaultSafeUserMemAccess::CopyFromUser(&Value, reinterpret_cast<const void*>(Host), sizeof(Value)) != 0) {
++      return true;
++    }
++    *Length = Cap != 0 ? std::min<uint64_t>(Value, Cap) : Value;
++    return true;
++  }
++
++  uint64_t FileControlSize(uint64_t Command) {
++    switch (static_cast<int>(Command)) {
++    case F_GETLK:
++    case F_SETLK:
++    case F_SETLKW:
++    case F_OFD_GETLK:
++    case F_OFD_SETLK:
++    case F_OFD_SETLKW: return FileLockSize;
++    case F_GETOWN_EX:
++    case F_SETOWN_EX:
++    case F_GET_RW_HINT:
++    case F_SET_RW_HINT:
++    case F_GET_FILE_RW_HINT:
++    case F_SET_FILE_RW_HINT: return LongSize;
++    default: return 0;
++    }
++  }
++
++  struct IoControlBlock {
++    uint64_t Data;
++    uint32_t Key;
++    int32_t ReadWriteFlags;
++    uint16_t Opcode;
++    int16_t Priority;
++    uint32_t File;
++    uint64_t Buffer;
++    uint64_t Bytes;
++    int64_t Offset;
++    uint64_t Reserved;
++    uint32_t Flags;
++    uint32_t ResultFile;
++  };
++  static_assert(sizeof(IoControlBlock) == IoControlBlockSize);
++
++  constexpr uint16_t IoRead = 0;
++  constexpr uint16_t IoWrite = 1;
++  constexpr uint16_t IoReadVector = 7;
++  constexpr uint16_t IoWriteVector = 8;
++
++  uint64_t TranslateIoBuffer(const IoControlBlock& Block, struct iovec* Copy, uint64_t* Out) {
++    *Out = Block.Buffer;
++    switch (Block.Opcode) {
++    case IoRead:
++    case IoWrite: return TranslateRange(Block.Buffer, Block.Bytes, Out) ? 0 : -EFAULT;
++    case IoReadVector:
++    case IoWriteVector: return TranslateIoVector(Block.Buffer, Block.Bytes, Copy, Out);
++    default: return 0;
++    }
++  }
++
++  struct IoCopy {
++    IoControlBlock Block;
++    uint64_t Context;
++    uint64_t Guest;
++    uint64_t Generation;
++    bool Used;
++  };
++  static_assert(offsetof(IoCopy, Block) == 0);
++
++  constexpr size_t MaxIoCopies = 1024;
++  std::mutex IoCopyMutex;
++  std::array<IoCopy, MaxIoCopies> IoCopies {};
++  size_t IoCopyNext {};
++  std::atomic<size_t> IoCopyCount {0};
++
++  struct AioContextState {
++    uint64_t Generation;
++    uint64_t Active;
++    bool Live;
++    fextl::list<fextl::vector<uint64_t>> Batches;
++  };
++
++  using AioContextTable = fextl::unordered_map<uint64_t, AioContextState>;
++
++  AioContextTable& AioContextsLocked() {
++    static auto* Table = fextl::make_unique<AioContextTable>().release();
++    return *Table;
++  }
++
++  uint64_t AioGeneration {};
++
++  uint64_t ContextGenerationLocked(uint64_t Context) {
++    const auto& Table = AioContextsLocked();
++    const auto Found = Table.find(Context);
++    return Found == Table.end() ? AioGeneration : Found->second.Generation;
++  }
++
++  IoCopy* FindIoCopyLocked(uint64_t Address) {
++    const auto First = reinterpret_cast<uint64_t>(IoCopies.data());
++    if (Address < First || Address - First >= sizeof(IoCopies) || (Address - First) % sizeof(IoCopy) != 0) {
++      return nullptr;
++    }
++    auto* Copy = &IoCopies[(Address - First) / sizeof(IoCopy)];
++    return Copy->Used ? Copy : nullptr;
++  }
++
++  void ReleaseIoCopyLocked(IoCopy* Copy) {
++    Copy->Used = false;
++    IoCopyCount.fetch_sub(1, std::memory_order_release);
++  }
++
++  uint64_t ClaimIoCopy(const IoControlBlock& Block, uint64_t Context, uint64_t Guest) {
++    auto lk = FEXCore::MaskSignalsAndLockMutex(IoCopyMutex, ~HeldSignalMask());
++    for (size_t Tried = 0; Tried < MaxIoCopies; ++Tried) {
++      auto& Copy = IoCopies[IoCopyNext];
++      IoCopyNext = (IoCopyNext + 1) % MaxIoCopies;
++      if (!Copy.Used) {
++        Copy = {Block, Context, Guest, ContextGenerationLocked(Context), true};
++        IoCopyCount.fetch_add(1, std::memory_order_release);
++        return reinterpret_cast<uint64_t>(&Copy);
++      }
++    }
++    return 0;
++  }
++
++  void ReleaseIoCopies(const uint64_t* Copies, uint64_t Entries) {
++    auto lk = FEXCore::MaskSignalsAndLockMutex(IoCopyMutex, ~HeldSignalMask());
++    for (uint64_t i = 0; i < Entries; ++i) {
++      if (auto* Copy = Copies[i] ? FindIoCopyLocked(Copies[i]) : nullptr) {
++        ReleaseIoCopyLocked(Copy);
++      }
++    }
++  }
++
++  uint64_t ContextGeneration(uint64_t Context) {
++    auto lk = FEXCore::MaskSignalsAndLockMutex(IoCopyMutex, ~HeldSignalMask());
++    return ContextGenerationLocked(Context);
++  }
++
++  void ReleaseContext(uint64_t Context, uint64_t Generation) {
++    auto lk = FEXCore::MaskSignalsAndLockMutex(IoCopyMutex, ~HeldSignalMask());
++    for (auto& Copy : IoCopies) {
++      if (Copy.Used && Copy.Context == Context && Copy.Generation <= Generation) {
++        ReleaseIoCopyLocked(&Copy);
++      }
++    }
++    auto& Table = AioContextsLocked();
++    const auto Found = Table.find(Context);
++    if (Found != Table.end() && Found->second.Generation <= Generation) {
++      Table.erase(Found);
++    }
++  }
++
++  uint64_t BeginContext(uint64_t Context) {
++    auto lk = FEXCore::MaskSignalsAndLockMutex(IoCopyMutex, ~HeldSignalMask());
++    auto& Table = AioContextsLocked();
++    Table.erase(Context);
++    Table[Context] = {++AioGeneration, 0, true, {}};
++    return AioGeneration;
++  }
++
++  uint64_t ReportedObject(uint64_t Object) {
++    if (IoCopyCount.load(std::memory_order_acquire) != 0) {
++      auto lk = FEXCore::MaskSignalsAndLockMutex(IoCopyMutex, ~HeldSignalMask());
++      if (auto* Copy = FindIoCopyLocked(Object)) {
++        const auto Guest = Copy->Guest;
++        ReleaseIoCopyLocked(Copy);
++        return Guest;
++      }
++    }
++    return ToGuest(Object);
++  }
++
++  uint64_t CancelTarget(uint64_t Context, uint64_t Guest, uint64_t Host) {
++    uint32_t Key {};
++    if (IoCopyCount.load(std::memory_order_acquire) == 0 ||
++        FaultSafeUserMemAccess::CopyFromUser(&Key, reinterpret_cast<const void*>(Host + offsetof(IoControlBlock, Key)), sizeof(Key)) != 0 ||
++        Key != 0) {
++      return Host;
++    }
++    auto lk = FEXCore::MaskSignalsAndLockMutex(IoCopyMutex, ~HeldSignalMask());
++    for (auto& Copy : IoCopies) {
++      if (Copy.Used && Copy.Context == Context && Copy.Guest == Guest) {
++        return reinterpret_cast<uint64_t>(&Copy);
++      }
++    }
++    return Host;
++  }
++
++  constexpr uint64_t MaxIoEvents = 65536;
++  constexpr uint64_t IoEventWords = IoEventSize / sizeof(uint64_t);
++  constexpr uint64_t AioRingMagicOffset = 16;
++  constexpr uint32_t AioRingMagic = 0xa10a10a1;
++
++  constexpr int64_t NanosPerSecond = 1'000'000'000;
++  constexpr int64_t ReapSlice = 20'000'000;
++  constexpr int64_t MaxWaitSeconds = 1LL << 32;
++
++  struct StashTicket {
++    uint64_t Taken;
++    uint64_t Generation;
++  };
++
++  uint64_t TakeEventsLocked(AioContextState& State, uint64_t* Words, uint64_t Events) {
++    uint64_t Taken = 0;
++    while (Taken < Events && !State.Batches.empty()) {
++      auto& Batch = State.Batches.front();
++      const auto Count = std::min<uint64_t>(Batch.size() / IoEventWords, Events - Taken);
++      std::copy_n(Batch.begin(), Count * IoEventWords, Words + Taken * IoEventWords);
++      Taken += Count;
++      if (Count * IoEventWords == Batch.size()) {
++        State.Batches.pop_front();
++      } else {
++        Batch.erase(Batch.begin(), Batch.begin() + Count * IoEventWords);
++      }
++    }
++    return Taken;
++  }
++
++  StashTicket ReserveEvents(uint64_t Context, uint64_t* Words, uint64_t Events, bool Take) {
++    auto lk = FEXCore::MaskSignalsAndLockMutex(IoCopyMutex, ~HeldSignalMask());
++    auto& State = AioContextsLocked()[Context];
++    if (State.Generation == 0) {
++      State.Generation = ++AioGeneration;
++    }
++    ++State.Active;
++    return {Take ? TakeEventsLocked(State, Words, Events) : 0, State.Generation};
++  }
++
++  uint64_t TopUpEvents(uint64_t Context, uint64_t Generation, uint64_t* Words, uint64_t Events) {
++    auto lk = FEXCore::MaskSignalsAndLockMutex(IoCopyMutex, ~HeldSignalMask());
++    auto& Table = AioContextsLocked();
++    const auto Found = Table.find(Context);
++    if (Found == Table.end() || Found->second.Generation != Generation) {
++      return 0;
++    }
++    return TakeEventsLocked(Found->second, Words, Events);
++  }
++
++  void SettleEvents(uint64_t Context, uint64_t Generation, ArgumentStorage* Storage, uint64_t Kept, bool Forget) {
++    auto lk = FEXCore::MaskSignalsAndLockMutex(IoCopyMutex, ~HeldSignalMask());
++    auto& Table = AioContextsLocked();
++    const auto Found = Table.find(Context);
++    if (Found == Table.end() || Found->second.Generation != Generation) {
++      return;
++    }
++    auto& State = Found->second;
++    --State.Active;
++    if (Kept != 0) {
++      auto& Batch = Storage->Recovery.front();
++      Batch.swap(Storage->EventBuffer);
++      Batch.resize(Kept * IoEventWords);
++      State.Batches.splice(State.Batches.begin(), Storage->Recovery);
++    }
++    if (Forget && !State.Live && State.Active == 0 && State.Batches.empty()) {
++      Table.erase(Found);
++    }
++  }
++
++  uint64_t WritableEvents(uint64_t Host, uint64_t Events) {
++    Events = std::min<uint64_t>(Events, (~0ULL - Host) / IoEventSize);
++    const auto End = Host + Events * IoEventSize;
++    auto Probe = Host;
++    while (Probe < End) {
++      uint8_t Byte {};
++      if (FaultSafeUserMemAccess::CopyFromUser(&Byte, reinterpret_cast<const void*>(Probe), sizeof(Byte)) != 0 ||
++          FaultSafeUserMemAccess::CopyToUser(reinterpret_cast<void*>(Probe), &Byte, sizeof(Byte)) != 0) {
++        break;
++      }
++      Probe = (Probe | (FEXCore::Utils::FEX_PAGE_SIZE - 1)) + 1;
++    }
++    return (std::min(Probe, End) - Host) / IoEventSize;
++  }
++
++  int64_t MonotonicNanos() {
++    struct timespec Now {};
++    clock_gettime(CLOCK_MONOTONIC, &Now);
++    return Now.tv_sec * NanosPerSecond + Now.tv_nsec;
++  }
++
++  void SetWait(ArgumentStorage* Storage, int64_t Left) {
++    const auto Wait = std::clamp<int64_t>(Left, 0, ReapSlice);
++    Storage->Wait[0] = Wait / NanosPerSecond;
++    Storage->Wait[1] = Wait % NanosPerSecond;
++  }
++
++  bool StartWait(uint64_t Timeout, ArgumentStorage* Storage) {
++    int64_t Given[2] {};
++    if (Timeout != 0 && (FaultSafeUserMemAccess::CopyFromUser(Given, reinterpret_cast<const void*>(Timeout), sizeof(Given)) != 0 ||
++                         Given[0] < 0 || Given[1] < 0 || Given[1] >= NanosPerSecond)) {
++      return false;
++    }
++    const auto Now = MonotonicNanos();
++    Storage->Deadline = Timeout != 0 && Given[0] < MaxWaitSeconds ? Now + Given[0] * NanosPerSecond + Given[1] : -1;
++    SetWait(Storage, Storage->Deadline < 0 ? ReapSlice : Storage->Deadline - Now);
++    Storage->Blocking = true;
++    return true;
++  }
++
++  bool ContinueWait(ArgumentStorage* Storage) {
++    if (Storage->Deadline < 0) {
++      SetWait(Storage, ReapSlice);
++      return true;
++    }
++    const auto Left = Storage->Deadline - MonotonicNanos();
++    SetWait(Storage, Left);
++    return Left > 0;
++  }
++
++  uint64_t WaitForEvents(ArgumentStorage* Storage, uint64_t* Words, uint64_t Events, uint64_t Reaped) {
++    if (!FEX::HLE::ThreadManager::GetCurrentThreadObject()->SignalInfo.DeferredSignalFrames.empty()) {
++      return -EINTR;
++    }
++    const auto Result = ::syscall(Storage->EventSyscall, Storage->EventContext, Storage->Least - Reaped, Events - Reaped,
++                                  Words + Reaped * IoEventWords, Storage->Wait, Storage->EventMask);
++    return Result == -1 ? -errno : Result;
++  }
++
++  uint64_t StartContext(uint64_t ContextPointer, uint64_t Ring) {
++    const auto Generation = BeginContext(Ring);
++    uint32_t Magic {};
++    if (FaultSafeUserMemAccess::CopyFromUser(&Magic, reinterpret_cast<const void*>(Ring + AioRingMagicOffset), sizeof(Magic)) == 0 &&
++        Magic == AioRingMagic) {
++      Magic = 0;
++      static_cast<void>(FaultSafeUserMemAccess::CopyToUser(reinterpret_cast<void*>(Ring + AioRingMagicOffset), &Magic, sizeof(Magic)));
++    }
++    if (CopyToGuest(ContextPointer, &Ring, sizeof(Ring))) {
++      return 0;
++    }
++    static_cast<void>(::syscall(SYS_io_destroy, Ring));
++    ReleaseContext(Ring, Generation);
++    return -EFAULT;
++  }
++
++  uint64_t TrackIoCopies(uint64_t Syscall, const uint64_t* Guest, uint64_t* Args, ArgumentStorage* Storage) {
++    switch (Syscall) {
++    case x64::SYSCALL_x64_io_setup:
++      if (FaultSafeUserMemAccess::CopyFromUser(&Storage->SetupId, reinterpret_cast<const void*>(Args[1]), sizeof(Storage->SetupId)) != 0) {
++        return -EFAULT;
++      }
++      Storage->SetupContext = Guest[1];
++      Args[1] = reinterpret_cast<uint64_t>(&Storage->SetupId);
++      break;
++    case x64::SYSCALL_x64_io_getevents:
++    case x64::SYSCALL_x64_io_pgetevents: {
++      const auto Wanted = static_cast<int64_t>(Args[2]);
++      if (Wanted <= 0 || Guest[3] == 0) {
++        break;
++      }
++      const auto Events = std::max<uint64_t>(WritableEvents(Args[3], std::min<uint64_t>(Wanted, MaxIoEvents)), 1);
++      if (static_cast<uint64_t>(Wanted) > Events) {
++        if (static_cast<int64_t>(Args[1]) > static_cast<int64_t>(Events) && static_cast<int64_t>(Args[1]) <= Wanted) {
++          Args[1] = Events;
++        }
++        Args[2] = Events;
++      }
++      Storage->EventBuffer.resize(Events * IoEventWords);
++      Storage->Recovery.emplace_back();
++      Storage->Events = Guest[3];
++      Storage->EventContext = Args[0];
++      const auto Least = static_cast<int64_t>(Args[1]);
++      const bool Valid = Least >= 0 && Least <= static_cast<int64_t>(Events);
++      const auto Ticket = ReserveEvents(Args[0], Storage->EventBuffer.data(), Events, Valid);
++      Storage->Stashed = Ticket.Taken;
++      Storage->StashGeneration = Ticket.Generation;
++      if (Valid) {
++        Storage->Least = Least;
++        Args[1] = Ticket.Taken >= Storage->Least ? 0 : Storage->Least - Ticket.Taken;
++        if (Args[1] != 0 && StartWait(Args[4], Storage)) {
++          Storage->EventSyscall = Syscall == x64::SYSCALL_x64_io_pgetevents ? SYS_io_pgetevents : SYS_io_getevents;
++          Storage->EventMask = Args[5];
++          Args[4] = reinterpret_cast<uint64_t>(Storage->Wait);
++        }
++      }
++      Args[2] = Events - Ticket.Taken;
++      Args[3] = reinterpret_cast<uint64_t>(Storage->EventBuffer.data() + Ticket.Taken * IoEventWords);
++      break;
++    }
++    case x64::SYSCALL_x64_io_cancel: Args[1] = CancelTarget(Args[0], Guest[1], Args[1]); break;
++    case x64::SYSCALL_x64_io_destroy:
++      Storage->DestroyedContext = Args[0];
++      Storage->DestroyedGeneration = ContextGeneration(Args[0]);
++      Storage->Destroying = true;
++      break;
++    default: break;
++    }
++    return 0;
++  }
++
++  uint64_t TranslateIoSubmit(uint64_t Context, uint64_t* Entries, uint64_t* Array, ArgumentStorage* Storage) {
++    const auto Requested = static_cast<int64_t>(*Entries);
++    if (Requested <= 0) {
++      return 0;
++    }
++    const auto Blocks = std::min<uint64_t>(Requested, MaxIoVectors);
++    Storage->Words.resize(Blocks);
++    auto* List = Storage->Words.data();
++    if (FaultSafeUserMemAccess::CopyFromUser(List, reinterpret_cast<const void*>(*Array), Blocks * PointerSize) != 0) {
++      return 0;
++    }
++    Storage->IoCopies.reserve(Blocks);
++    Storage->IoKeys.reserve(Blocks);
++    Storage->IoKeyValues.reserve(Blocks);
++    bool Refused = false;
++    bool Changed = false;
++    uint64_t Vectors = 0;
++    uint64_t Usable = 0;
++    for (; Usable < Blocks; ++Usable) {
++      IoControlBlock Block {};
++      uint64_t Host {};
++      if (!TranslateRange(List[Usable], sizeof(Block), &Host) ||
++          FaultSafeUserMemAccess::CopyFromUser(&Block, reinterpret_cast<const void*>(Host), sizeof(Block)) != 0) {
++        break;
++      }
++      const bool Vectored = (Block.Opcode == IoReadVector || Block.Opcode == IoWriteVector) && Block.Bytes <= MaxIoVectors;
++      if (Vectored) {
++        if (Block.Bytes > MaxIoVectors - Vectors) {
++          break;
++        }
++        Storage->Heap.resize(MaxIoVectors);
++      }
++      uint64_t Buffer {};
++      if (TranslateIoBuffer(Block, Storage->Heap.data() + Vectors, &Buffer) != 0) {
++        break;
++      }
++      uint64_t Submitted = Host;
++      if (Buffer != Block.Buffer) {
++        if (FaultSafeUserMemAccess::CopyToUser(reinterpret_cast<void*>(Host + offsetof(IoControlBlock, Key)), &Block.Key, sizeof(Block.Key)) != 0) {
++          Storage->IoCopies.push_back(0);
++          Storage->IoKeys.push_back(0);
++          Storage->IoKeyValues.push_back(Block.Key);
++          Changed = Changed || Host != List[Usable];
++          List[Usable++] = Host;
++          break;
++        }
++        Block.Buffer = Buffer;
++        Submitted = ClaimIoCopy(Block, Context, List[Usable]);
++        if (Submitted == 0) {
++          Refused = true;
++          break;
++        }
++      }
++      if (Vectored) {
++        Vectors += Block.Bytes;
++      }
++      Storage->IoCopies.push_back(Submitted != Host ? Submitted : 0);
++      Storage->IoKeys.push_back(Submitted != Host ? List[Usable] + offsetof(IoControlBlock, Key) : 0);
++      Storage->IoKeyValues.push_back(Block.Key);
++      Changed = Changed || Submitted != List[Usable];
++      List[Usable] = Submitted;
++    }
++    if (Usable == 0) {
++      return Refused ? -EAGAIN : -EFAULT;
++    }
++    if (Changed) {
++      *Array = reinterpret_cast<uint64_t>(List);
++    }
++    *Entries = Usable;
++    return 0;
++  }
++
++  uint64_t TranslatePageList(uint64_t* Args, ArgumentStorage* Storage) {
++    const auto Process = static_cast<int32_t>(Args[0]);
++    const auto Pages = Args[1];
++    if ((Process != 0 && Process != getpid()) || Pages == 0 || Pages > MaxPageList) {
++      return 0;
++    }
++    Storage->Words.resize(Pages);
++    auto* List = Storage->Words.data();
++    if (FaultSafeUserMemAccess::CopyFromUser(List, reinterpret_cast<const void*>(Args[2]), Pages * PointerSize) != 0) {
++      return 0;
++    }
++    bool Changed = false;
++    for (uint64_t i = 0; i < Pages; ++i) {
++      uint64_t Host {};
++      if (!TranslateRange(List[i], 1, &Host)) {
++        return -EFAULT;
++      }
++      Changed = Changed || Host != List[i];
++      List[i] = Host;
++    }
++    if (Changed) {
++      Args[2] = reinterpret_cast<uint64_t>(List);
++    }
++    return 0;
++  }
++
++  struct EmbeddedSize {
++    uint64_t Offset;
++    uint64_t Header;
++    uint64_t Default;
++    uint64_t Minimum;
++    uint64_t Maximum;
++  };
++
++  constexpr EmbeddedSize PerfAttributeSize {4, 0, 64, 64, FEXCore::Utils::FEX_PAGE_SIZE};
++  constexpr EmbeddedSize SchedulerAttributeSize {0, 0, 48, 48, FEXCore::Utils::FEX_PAGE_SIZE};
++  constexpr EmbeddedSize FileHandleSize {0, 8, 0, 0, 128};
++  constexpr EmbeddedSize MountRequestSize {0, 0, 0, 24, FEXCore::Utils::FEX_PAGE_SIZE};
++
++  uint64_t TranslateEmbedded(uint64_t* Argument, const EmbeddedSize& Rule) {
++    if (!Contains(*Argument)) {
++      return 0;
++    }
++    const uint64_t Field = Rule.Offset + sizeof(uint32_t);
++    uint64_t Host {};
++    if (!TranslateRange(*Argument, Field, &Host)) {
++      return -EFAULT;
++    }
++    uint64_t Span = std::max(Field, Rule.Header);
++    uint32_t Raw {};
++    if (FaultSafeUserMemAccess::CopyFromUser(&Raw, reinterpret_cast<const void*>(Host + Rule.Offset), sizeof(Raw)) == 0) {
++      const uint64_t Value = Raw == 0 ? Rule.Default : Raw;
++      if (Value >= Rule.Minimum && Value <= Rule.Maximum) {
++        Span = std::max(Field, Rule.Header + Value);
++      }
++    }
++    return TranslateRange(*Argument, Span, Argument) ? 0 : -EFAULT;
++  }
++
++  uint64_t TranslateCapabilities(uint64_t* Header, uint64_t GuestHeader, uint64_t* Data, ArgumentStorage* Storage) {
++    if (!Contains(*Data)) {
++      return 0;
++    }
++    uint64_t Bytes = 0;
++    auto* Copy = Storage->CapabilityHeader;
++    if (FaultSafeUserMemAccess::CopyFromUser(Copy, reinterpret_cast<const void*>(*Header), sizeof(Storage->CapabilityHeader)) == 0) {
++      const auto Version = Copy[0];
++      Bytes = Version == CapVersion1 ? CapDataSize : (Version == CapVersion2 || Version == CapVersion3) ? 2 * CapDataSize : 0;
++      Storage->CapabilityVersion = Version;
++      Storage->GuestCapabilityHeader = GuestHeader;
++      *Header = reinterpret_cast<uint64_t>(Copy);
++    }
++    return TranslateRange(*Data, Bytes, Data) ? 0 : -EFAULT;
++  }
++
++  uint64_t TranslateLandlockRule(uint64_t Type, uint64_t* Rule) {
++    const uint64_t Bytes = Type == 1 ? LandlockPathRuleSize : Type == 2 ? LandlockPortRuleSize : 0;
++    return TranslateRange(*Rule, Bytes, Rule) ? 0 : -EFAULT;
++  }
++
++  uint64_t TranslateWaiters(uint64_t* Waiters, uint64_t Entries, ArgumentStorage* Storage) {
++    constexpr uint64_t Words = FutexWaitSize / sizeof(uint64_t);
++    if (Entries == 0 || Entries > MaxFutexWaiters) {
++      return 0;
++    }
++    Storage->Words.resize(Entries * Words);
++    auto* Copy = Storage->Words.data();
++    if (FaultSafeUserMemAccess::CopyFromUser(Copy, reinterpret_cast<const void*>(*Waiters), Entries * FutexWaitSize) != 0) {
++      return 0;
++    }
++    bool Changed = false;
++    for (uint64_t i = 0; i < Entries; ++i) {
++      auto& Address = Copy[i * Words + 1];
++      uint64_t Host {};
++      if (!TranslateRange(Address, 1ULL << (Copy[i * Words + 2] & 3), &Host)) {
++        return -EFAULT;
++      }
++      Changed = Changed || Host != Address;
++      Address = Host;
++    }
++    if (Changed) {
++      *Waiters = reinterpret_cast<uint64_t>(Copy);
++    }
++    return 0;
++  }
++} // namespace
++
++bool Contains(uint64_t Address) {
++  return Address >= HostLimit() && Address < TaskTop;
++}
++
++bool ClaimsMapping(uint64_t Address, uint64_t Length, int Flags) {
++  if (!(Flags & MAP_FIXED) || (Flags & MAP_FIXED_NOREPLACE) || Length == 0) {
++    return false;
++  }
++  if (Address & (FEXCore::Utils::FEX_PAGE_SIZE - 1)) {
++    return false;
++  }
++  const auto Size = FEXCore::AlignUp(Length, FEXCore::Utils::FEX_PAGE_SIZE);
++  return Contains(Address) && Size <= TaskTop - Address;
++}
++
++uint64_t Map(uint64_t Address, uint64_t Length, int Prot, int Flags, int FD, off_t Offset) {
++  const auto Size = FEXCore::AlignUp(Length, FEXCore::Utils::FEX_PAGE_SIZE);
++  const int HostFlags = Flags & ~MAP_FIXED;
++  void* Host = MAP_FAILED;
++  if (const auto Hint = NeighbourHint(Address, Size); Hint != 0) {
++    Host = ::mmap(reinterpret_cast<void*>(Hint), Size, Prot, HostFlags | MAP_FIXED_NOREPLACE, FD, Offset);
++  }
++  if (Host == MAP_FAILED) {
++    Host = ::mmap(nullptr, Size, Prot, HostFlags, FD, Offset);
++  }
++  if (Host == MAP_FAILED) {
++    return -errno;
++  }
++
++  BeginWrite();
++  int Result = 0;
++  if (!HasRoomLocked(Address, Size, 1)) {
++    Result = -ENOMEM;
++  } else {
++    Result = UnmapLocked(Address, Size);
++  }
++  if (Result == 0 && !AddEntry(Address, Size, reinterpret_cast<uint64_t>(Host), false, TrackedProt(Prot))) {
++    Result = -ENOMEM;
++  }
++  if (Result == 0) {
++    CoalesceLocked(Address, Address + Size);
++  }
++  EndWrite();
++  if (Result != 0) {
++    ::munmap(Host, Size);
++    return Result;
++  }
++  return Address;
++}
++
++uint64_t Unmap(uint64_t Address, uint64_t Length) {
++  if (Address & (FEXCore::Utils::FEX_PAGE_SIZE - 1)) {
++    return -EINVAL;
++  }
++  const auto Size = FEXCore::AlignUp(Length, FEXCore::Utils::FEX_PAGE_SIZE);
++  if (Size == 0 || Size > TaskTop - Address) {
++    return -EINVAL;
++  }
++  BeginWrite();
++  const int Result = UnmapLocked(Address, Size);
++  EndWrite();
++  return Result;
++}
++
++uint64_t Protect(uint64_t Address, uint64_t Length, int Prot) {
++  BeginWrite();
++  uint64_t Result = ApplyToRegionsLocked(Address, Length, -ENOMEM, [](void*, uint64_t, uint32_t) { return 0; });
++  if (Result == 0) {
++    Result = SplitLocked(Address, Length);
++  }
++  if (Result == 0) {
++    Result = ApplyToRegionsLocked(Address, Length, -ENOMEM, [Prot](void* Host, uint64_t Size, uint32_t i) {
++      const int Applied = ::mprotect(Host, Size, Prot);
++      if (Applied == 0) {
++        Regions[i].Prot.store(TrackedProt(Prot), std::memory_order_relaxed);
++      }
++      return Applied;
++    });
++    CoalesceLocked(Address, Address + std::min(FEXCore::AlignUp(Length, FEXCore::Utils::FEX_PAGE_SIZE), TaskTop - Address));
++  }
++  EndWrite();
++  return Result;
++}
++
++uint64_t Advise(uint64_t Address, uint64_t Length, int Advice, bool* Applied) {
++  *Applied = false;
++  return ApplyToRegionsLocked(Address, Length, -EINVAL, [Advice, Applied](void* Host, uint64_t Size, uint32_t) {
++    const int Result = ::madvise(Host, Size, Advice);
++    if (Result == 0) {
++      *Applied = true;
++    }
++    return Result;
++  });
++}
++
++bool DiscardsContents(int Advice) {
++  switch (Advice) {
++  case MADV_DONTNEED:
++  case MADV_FREE:
++  case MADV_REMOVE:
++  case MADV_DONTNEED_LOCKED: return true;
++  default: return false;
++  }
++}
++
++uint64_t ToGuest(uint64_t Address) {
++  if (Count.load(std::memory_order_relaxed) == 0) [[likely]] {
++    return Address;
++  }
++  return ReadConsistent([&] {
++    const auto Entries = Count.load(std::memory_order_acquire);
++    for (uint32_t i = 0; i < Entries; ++i) {
++      const auto Host = Regions[i].Host.load(std::memory_order_relaxed);
++      const auto Size = Regions[i].Size.load(std::memory_order_relaxed);
++      if (Address >= Host && Address - Host < Size) {
++        return Regions[i].Guest.load(std::memory_order_relaxed) + (Address - Host);
++      }
++    }
++    return Address;
++  });
++}
++
++bool TranslateRange(uint64_t Address, uint64_t Length, uint64_t* Host) {
++  if (Count.load(std::memory_order_relaxed) == 0 || !Contains(Address)) [[likely]] {
++    *Host = Address;
++    return true;
++  }
++  return ReadConsistent([&] { return SpanLocked(Address, Length, Host); });
++}
++
++void MarkCode(uint64_t Address, uint64_t Length) {
++  const auto End = Address + Length;
++  const auto Entries = Count.load(std::memory_order_acquire);
++  for (uint32_t i = 0; i < Entries; ++i) {
++    const auto Guest = Regions[i].Guest.load(std::memory_order_relaxed);
++    const auto RegionEnd = Guest + Regions[i].Size.load(std::memory_order_relaxed);
++    if (RegionEnd > Address && Guest < End) {
++      Regions[i].Code.store(true, std::memory_order_relaxed);
++    }
++  }
++}
++
++uint64_t TranslateSyscallArguments(uint64_t Syscall, uint64_t* Args, uint32_t NumArgs, ArgumentStorage* Storage) {
++  if (Count.load(std::memory_order_relaxed) == 0) [[likely]] {
++    return TrackIoCopies(Syscall, Args, Args, Storage);
++  }
++  if (Syscall >= Layouts.size()) {
++    return 0;
++  }
++  const auto& Arguments = Layouts[Syscall];
++  const auto Used = std::min<uint32_t>(NumArgs, 6);
++  uint64_t Guest[6] {};
++  std::copy_n(Args, Used, Guest);
++  uint64_t Lengths[6] {};
++  for (uint32_t i = 0; i < Used; ++i) {
++    if ((Arguments.Pointers & Ptr(i)) && Contains(Args[i]) && !PointerLength(Arguments, i, Args, Used, &Lengths[i])) {
++      return -EFAULT;
++    }
++  }
++  for (uint32_t i = 0; i < Used; ++i) {
++    if ((Arguments.Pointers & Ptr(i)) && !TranslateRange(Args[i], Lengths[i], &Args[i])) {
++      return -EFAULT;
++    }
++  }
++  if (const auto Failed = TrackIoCopies(Syscall, Guest, Args, Storage); Failed != 0) {
++    return Failed;
++  }
++  if (Used < 6) {
++    return 0;
++  }
++  switch (Arguments.Vector) {
++  case VectorKind::Io: return TranslateIoVector(Args[1], Args[2], VectorCopy(Storage, Args[2]), &Args[1]);
++  case VectorKind::SentMessage: return TranslateMessage(&Args[1], false, Storage);
++  case VectorKind::ReceivedMessage: return TranslateMessage(&Args[1], true, Storage);
++  case VectorKind::SentMessageArray: return TranslateMessages(Args, false, Storage);
++  case VectorKind::ReceivedMessageArray: return TranslateMessages(Args, true, Storage);
++  case VectorKind::IoSubmit: return TranslateIoSubmit(Args[0], &Args[1], &Args[2], Storage);
++  case VectorKind::IoEvents: return 0;
++  case VectorKind::PageList: return TranslatePageList(Args, Storage);
++  case VectorKind::FutexWaiters: return TranslateWaiters(&Args[0], static_cast<uint32_t>(Args[1]), Storage);
++  case VectorKind::FutexRequeue: return TranslateWaiters(&Args[0], 2, Storage);
++  case VectorKind::FileControl: return TranslateRange(Args[2], FileControlSize(Args[1]), &Args[2]) ? 0 : -EFAULT;
++  case VectorKind::Capabilities: return TranslateCapabilities(&Args[0], Guest[0], &Args[1], Storage);
++  case VectorKind::PerfAttribute: return TranslateEmbedded(&Args[0], PerfAttributeSize);
++  case VectorKind::SchedulerAttribute: return TranslateEmbedded(&Args[1], SchedulerAttributeSize);
++  case VectorKind::HandleAt: return TranslateEmbedded(&Args[2], FileHandleSize);
++  case VectorKind::OpenHandle: return TranslateEmbedded(&Args[1], FileHandleSize);
++  case VectorKind::MountRequest: return TranslateEmbedded(&Args[0], MountRequestSize);
++  case VectorKind::LandlockRule: return TranslateLandlockRule(static_cast<uint32_t>(Args[1]), &Args[2]);
++  case VectorKind::None: break;
++  }
++  return 0;
++}
++
++bool HoldsMappings(FEXCore::Core::InternalThreadState* Thread) {
++  return FEX::HLE::ThreadManager::GetStateObjectFromFEXCoreThread(Thread)->HighMemoryTrap.Mappings.Held;
++}
++
++uint64_t FinishSyscallArguments(uint64_t Result, ArgumentStorage* Storage) {
++  struct PinnedSocket {
++    int FD;
++    ~PinnedSocket() {
++      if (FD >= 0) {
++        close(FD);
++      }
++    }
++  } Socket {std::exchange(Storage->Socket, -1)};
++  if (!Storage->IoCopies.empty()) {
++    const auto Submitted = FEX::HLE::HasSyscallError(Result) ? 0 : std::min<uint64_t>(Result, Storage->IoCopies.size());
++    const auto Examined = std::min<uint64_t>(Submitted + 1, Storage->IoCopies.size());
++    for (uint64_t i = 0; i < Examined; ++i) {
++      if (Storage->IoKeys[i] == 0) {
++        continue;
++      }
++      const uint32_t Key = i < Submitted ? 0 : reinterpret_cast<const IoControlBlock*>(Storage->IoCopies[i])->Key;
++      if (Key != Storage->IoKeyValues[i]) {
++        static_cast<void>(CopyToGuest(Storage->IoKeys[i], &Key, sizeof(Key)));
++      }
++    }
++    ReleaseIoCopies(Storage->IoCopies.data() + Submitted, Storage->IoCopies.size() - Submitted);
++  }
++  if (Storage->SetupContext != 0 && Result == 0) {
++    Result = StartContext(Storage->SetupContext, Storage->SetupId);
++  }
++  if (Storage->Destroying && Result == 0) {
++    ReleaseContext(Storage->DestroyedContext, Storage->DestroyedGeneration);
++  }
++  if (Storage->GuestCapabilityHeader != 0 && Storage->CapabilityHeader[0] != Storage->CapabilityVersion &&
++      !CopyToGuest(Storage->GuestCapabilityHeader, &Storage->CapabilityHeader[0], sizeof(Storage->CapabilityHeader[0]))) {
++    return -EFAULT;
++  }
++  if (Storage->Events != 0) {
++    const auto Taken = Storage->Stashed;
++    auto* Words = Storage->EventBuffer.data();
++    if (FEX::HLE::HasSyscallError(Result) && (Result != static_cast<uint64_t>(-EINTR) || Taken == 0)) {
++      SettleEvents(Storage->EventContext, Storage->StashGeneration, Storage, Taken, Result == static_cast<uint64_t>(-EINVAL));
++      return Result;
++    }
++    const auto Events = Storage->EventBuffer.size() / IoEventWords;
++    auto Reaped = Taken;
++    while (!FEX::HLE::HasSyscallError(Result)) {
++      const auto Fresh = std::min(Result, Events - Reaped);
++      for (uint64_t i = Reaped; i < Reaped + Fresh; ++i) {
++        auto& Object = Words[i * IoEventWords + IoEventObjectOffset / sizeof(uint64_t)];
++        Object = ReportedObject(Object);
++      }
++      Reaped += Fresh;
++      if (!Storage->Blocking || Reaped >= Storage->Least) {
++        break;
++      }
++      Reaped += TopUpEvents(Storage->EventContext, Storage->StashGeneration, Words + Reaped * IoEventWords, Events - Reaped);
++      if (Reaped >= Storage->Least || !ContinueWait(Storage)) {
++        break;
++      }
++      Result = WaitForEvents(Storage, Words, Events, Reaped);
++      if (FEX::HLE::HasSyscallError(Result) && Reaped == 0) {
++        SettleEvents(Storage->EventContext, Storage->StashGeneration, Storage, 0, Result == static_cast<uint64_t>(-EINVAL));
++        return Result;
++      }
++    }
++    const bool Delivered = Reaped == 0 || CopyToGuest(Storage->Events, Words, Reaped * IoEventSize);
++    SettleEvents(Storage->EventContext, Storage->StashGeneration, Storage, Delivered ? 0 : Reaped, false);
++    if (!Delivered) {
++      return -EFAULT;
++    }
++    Result = Reaped;
++  }
++  if (FEX::HLE::HasSyscallError(Result)) {
++    return Result;
++  }
++  if (Storage->GuestMessages != 0) {
++    const bool FollowUps = !Storage->ReceivedMessages && Socket.FD >= 0;
++    const auto Total = FollowUps ? Storage->Messages.size() : std::min<uint64_t>(Result, Storage->Messages.size());
++    uint64_t Done = 0;
++    for (; Done < Total; ++Done) {
++      auto& Message = Storage->Messages[Done];
++      if (Done >= Result && ::sendmmsg(Socket.FD, &Message, 1, Storage->SendFlags) != 1) {
++        break;
++      }
++      const auto Guest = Storage->GuestMessages + Done * sizeof(struct mmsghdr);
++      if ((Storage->ReceivedMessages && !ReturnMessageFields(Guest + offsetof(struct mmsghdr, msg_hdr), Message.msg_hdr)) ||
++          !CopyToGuest(Guest + offsetof(struct mmsghdr, msg_len), &Message.msg_len, sizeof(Message.msg_len))) {
++        return Done == 0 ? -EFAULT : Done;
++      }
++      if (FollowUps && Message.msg_len < Storage->MessageLengths[Done]) {
++        return Done + 1;
++      }
++    }
++    return Done;
++  }
++  if (Storage->ReceivedHeader != 0 && !ReturnMessageFields(Storage->ReceivedHeader, Storage->Message)) {
++    return -EFAULT;
++  }
++  return Result;
++}
++
++bool HandleFault(FEXCore::Core::InternalThreadState* Thread, int Signal, void* Info, void* UContext) {
++  auto* SigInfo = static_cast<siginfo_t*>(Info);
++  const auto FaultAddress = reinterpret_cast<uint64_t>(SigInfo->si_addr);
++  auto ThreadObject = FEX::HLE::ThreadManager::GetStateObjectFromFEXCoreThread(Thread);
++  auto& Trap = ThreadObject->HighMemoryTrap;
++  const auto PC = ArchHelpers::Context::GetPc(UContext);
++
++  if (DeferWhileHeld(Trap.Mappings, Signal, SigInfo)) {
++    return true;
++  }
++  if (Trap.Active && PC == reinterpret_cast<uint64_t>(Trap.Code)) {
++    RedeliverFromTrap(Trap, SigInfo, UContext);
++    return false;
++  }
++
++  if (SigInfo->si_code <= SI_USER || !Contains(FaultAddress) || Trap.Active || Trap.Mappings.Held) {
++    return false;
++  }
++
++  const auto Insn = *reinterpret_cast<const uint32_t*>(PC);
++  if (!IsLoadStore(Insn) || IsLiteralLoad(Insn) || RnField(Insn) == 31) {
++    return false;
++  }
++
++  uint64_t Address {};
++  uint32_t Size {};
++  bool Plain {};
++  if (!DecodeAccess(Insn, UContext, &Address, &Size, &Plain)) {
++    return false;
++  }
++
++  MappingHold Hold {Trap.Mappings};
++  AccessPiece Pieces[MaxAccessPieces] {};
++  const auto Parts = ReadConsistent([&] { return PlanAccessLocked(Address, Size, Pieces); });
++  if (Parts == 0) {
++    return false;
++  }
++
++  const bool Write = IsWrite(Insn);
++  if (Write && std::any_of(Pieces, Pieces + Parts, [](const AccessPiece& Piece) { return Piece.Code; })) {
++    auto& VMATracking = FEX::HLE::_SyscallHandler->VMATracking;
++    for (uint32_t i = 0; i < Parts; ++i) {
++      if (!Pieces[i].Code) {
++        continue;
++      }
++      const auto Last = Pieces[i].Guest + Pieces[i].Size - 1;
++      for (auto FaultBase = FEXCore::AlignDown(Pieces[i].Guest, FEXCore::Utils::FEX_PAGE_SIZE); FaultBase <= Last;
++           FaultBase += FEXCore::Utils::FEX_PAGE_SIZE) {
++        const auto Entry = VMATracking.FindVMAEntry(FaultBase);
++        if (Entry != VMATracking.VMAs.end()) {
++          FEX::HLE::SyscallHandler::InvalidateWrittenCodePage(Thread, FaultBase, Entry->first, Entry->second);
++        } else {
++          FEX::HLE::_SyscallHandler->TM.InvalidateGuestCodeRange(Thread, FaultBase, FEXCore::Utils::FEX_PAGE_SIZE);
++        }
++      }
++    }
++
++    constexpr uint64_t MaxStoreSize = 64;
++    const uint64_t StoreWindowStart = FaultAddress - MaxStoreSize;
++    auto CTX = Thread->CTX;
++    if (CTX->IsAddressInCodeBuffer(Thread, PC) && !CTX->IsCurrentBlockSingleInst(Thread) &&
++        CTX->IsAddressInCurrentBlock(Thread, StoreWindowStart, 2 * MaxStoreSize)) {
++      ThreadObject->SignalInfo.Delegator->SpillSRA(Thread, UContext, Thread->CurrentFrame->InSyscallInfo & 0xFFFF);
++      const auto& Config = ThreadObject->SignalInfo.Delegator->GetConfig();
++      ArchHelpers::Context::SetPc(UContext, Config.AbsoluteLoopTopAddressFillSRA);
++      ArchHelpers::Context::SetArmReg(UContext, 1, 1);
++      return true;
++    }
++  }
++
++  if (IsExclusive(Insn)) {
++    if (Parts != 1 || !ExclusiveReachable(Insn, Pieces[0].Prot) ||
++        !EmulateExclusive(Trap.Monitor, Insn, Pieces[0].Host, UContext)) {
++      return false;
++    }
++    ArchHelpers::Context::SetPc(UContext, PC + 4);
++    return true;
++  }
++
++  const bool Bounced = !HostContiguous(Pieces, Parts);
++  if (Bounced && (!PiecesReachable(Pieces, Parts, Write) || (!Plain && !IsOrderedAccess(Insn)))) {
++    return false;
++  }
++
++  const int Scratch = PickScratch(Insn);
++  if (Scratch < 0 || !EnsureTrapCode(Trap)) {
++    return false;
++  }
++
++  Trap.Scratch = Scratch;
++  Trap.Base = RnField(Insn);
++  Trap.SavedScratch = ArchHelpers::Context::GetArmReg(UContext, Scratch);
++  Trap.BaseBefore = ArchHelpers::Context::GetArmReg(UContext, Trap.Base);
++  Trap.ResumePC = PC + 4;
++  Trap.Parts = 0;
++  Trap.Delta = Pieces[0].Host - Address;
++
++  uint32_t Failed = Parts;
++  if (Bounced && !Plain) {
++    Failed = EmulateOrdered(Insn, Pieces, Parts, UContext);
++    if (Failed == Parts) {
++      ArchHelpers::Context::SetPc(UContext, PC + 4);
++      return true;
++    }
++  } else if (Bounced) {
++    Trap.BounceOffset = Address & 15;
++    Trap.Store = Write;
++    Trap.Parts = Parts;
++    for (uint32_t i = 0; i < Parts; ++i) {
++      Trap.Pieces[i].Guest = Pieces[i].Guest;
++      Trap.Pieces[i].Host = Pieces[i].Host;
++      Trap.Pieces[i].Size = Pieces[i].Size;
++    }
++    auto* Window = Trap.Bounce + Trap.BounceOffset;
++    Failed = CopyPieces(Window, Trap.Pieces, Parts, true);
++    Trap.Delta = reinterpret_cast<uint64_t>(Window) - Address;
++  }
++
++  auto* Mask = &ArchHelpers::Context::GetUContext(UContext)->uc_sigmask;
++  memcpy(&Trap.SavedMask, Mask, sizeof(Trap.SavedMask));
++  const uint64_t Blocked = ~HeldSignalMask();
++  memcpy(Mask, &Blocked, sizeof(Blocked));
++  if (Failed != Parts) {
++    ArmProbe(Trap, UContext, Pieces[Failed].Guest, Pieces[Failed].Host);
++  } else {
++    ArmTrap(Trap, UContext, (Insn & ~(0x1fU << 5)) | (static_cast<uint32_t>(Scratch) << 5), Trap.BaseBefore + Trap.Delta, false);
++  }
++  Hold.Keep();
++  return true;
++}
++
++bool HandleBusFault(FEXCore::Core::InternalThreadState* Thread, int Signal, void* Info, void* UContext) {
++  auto* SigInfo = static_cast<siginfo_t*>(Info);
++  auto& Trap = FEX::HLE::ThreadManager::GetStateObjectFromFEXCoreThread(Thread)->HighMemoryTrap;
++  const auto PC = ArchHelpers::Context::GetPc(UContext);
++  if (DeferWhileHeld(Trap.Mappings, Signal, SigInfo)) {
++    return true;
++  }
++  if (Trap.Active && PC == reinterpret_cast<uint64_t>(Trap.Code)) {
++    RedeliverFromTrap(Trap, SigInfo, UContext);
++    return false;
++  }
++  if (SigInfo->si_code <= SI_USER || !FaultSafeUserMemAccess::IsFaultLocation(PC)) {
++    return false;
++  }
++  ArchHelpers::Context::SetArmReg(UContext, 0, EFAULT);
++  ArchHelpers::Context::SetPc(UContext, ArchHelpers::Context::GetArmReg(UContext, 30));
++  return true;
++}
++
++bool HandleTrap(FEXCore::Core::InternalThreadState* Thread, int Signal, void* Info, void* UContext) {
++  auto ThreadObject = FEX::HLE::ThreadManager::GetStateObjectFromFEXCoreThread(Thread);
++  auto& Trap = ThreadObject->HighMemoryTrap;
++  auto* SigInfo = static_cast<siginfo_t*>(Info);
++  if (DeferWhileHeld(Trap.Mappings, Signal, SigInfo)) {
++    return true;
++  }
++  if (!Trap.Active || SigInfo->si_code != TRAP_BRKPT || ArchHelpers::Context::GetPc(UContext) != reinterpret_cast<uint64_t>(Trap.Code) + 4) {
++    return false;
++  }
++
++  if (Trap.Probe) {
++    ArchHelpers::Context::SetArmReg(UContext, Trap.Scratch, Trap.SavedScratch);
++    LeaveTrap(Trap, UContext, Trap.ResumePC - 4);
++    return true;
++  }
++
++  const auto ScratchAfter = ArchHelpers::Context::GetArmReg(UContext, Trap.Scratch);
++  if (ScratchAfter != Trap.BaseBefore + Trap.Delta) {
++    ArchHelpers::Context::SetArmReg(UContext, Trap.Base, ScratchAfter - Trap.Delta);
++  }
++  if (Trap.Parts != 0 && Trap.Store) {
++    const auto Failed = CopyPieces(Trap.Bounce + Trap.BounceOffset, Trap.Pieces, Trap.Parts, false);
++    if (Failed != Trap.Parts) {
++      ArchHelpers::Context::SetArmReg(UContext, Trap.Base, Trap.BaseBefore);
++      ArmProbe(Trap, UContext, Trap.Pieces[Failed].Guest, Trap.Pieces[Failed].Host);
++      return true;
++    }
++  }
++  ArchHelpers::Context::SetArmReg(UContext, Trap.Scratch, Trap.SavedScratch);
++  LeaveTrap(Trap, UContext, Trap.ResumePC);
++  return true;
++}
++
++void ReleaseThread(FEX::HLE::ThreadStateObject* Thread) {
++  if (Thread->HighMemoryTrap.Code) {
++    FEXCore::Allocator::munmap(Thread->HighMemoryTrap.Code, FEXCore::Utils::FEX_PAGE_SIZE);
++    Thread->HighMemoryTrap.Code = nullptr;
++  }
++}
++} // namespace FEX::HLE::GuestHighMemory
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
+new file mode 100644
+index 0000000..661b200
+--- /dev/null
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
+@@ -0,0 +1,74 @@
++#pragma once
++
++#include <FEXCore/fextl/list.h>
++#include <FEXCore/fextl/vector.h>
++
++#include <cstdint>
++#include <sys/socket.h>
++#include <sys/types.h>
++#include <sys/uio.h>
++
++namespace FEXCore::Core {
++struct InternalThreadState;
++}
++
++namespace FEX::HLE {
++struct ThreadStateObject;
++}
++
++namespace FEX::HLE::GuestHighMemory {
++struct ArgumentStorage {
++  struct iovec Inline[8];
++  fextl::vector<struct iovec> Heap;
++  struct msghdr Message;
++  uint64_t ReceivedHeader {};
++  fextl::vector<struct mmsghdr> Messages;
++  fextl::vector<uint64_t> MessageLengths;
++  uint64_t GuestMessages {};
++  bool ReceivedMessages {};
++  int Socket {-1};
++  int SendFlags {};
++  uint32_t CapabilityHeader[2] {};
++  uint32_t CapabilityVersion {};
++  uint64_t GuestCapabilityHeader {};
++  fextl::vector<uint64_t> Words;
++  fextl::vector<uint64_t> IoCopies;
++  fextl::vector<uint64_t> IoKeys;
++  fextl::vector<uint32_t> IoKeyValues;
++  fextl::vector<uint64_t> EventBuffer;
++  fextl::list<fextl::vector<uint64_t>> Recovery;
++  uint64_t Events {};
++  uint64_t EventContext {};
++  uint64_t Stashed {};
++  uint64_t StashGeneration {};
++  uint64_t Least {};
++  int64_t Deadline {};
++  int64_t Wait[2] {};
++  long EventSyscall {};
++  uint64_t EventMask {};
++  bool Blocking {};
++  uint64_t SetupContext {};
++  uint64_t SetupId {};
++  uint64_t DestroyedContext {};
++  uint64_t DestroyedGeneration {};
++  bool Destroying {};
++};
++
++bool Contains(uint64_t Address);
++bool ClaimsMapping(uint64_t Address, uint64_t Length, int Flags);
++uint64_t Map(uint64_t Address, uint64_t Length, int Prot, int Flags, int FD, off_t Offset);
++uint64_t Unmap(uint64_t Address, uint64_t Length);
++uint64_t Protect(uint64_t Address, uint64_t Length, int Prot);
++uint64_t Advise(uint64_t Address, uint64_t Length, int Advice, bool* Applied);
++bool DiscardsContents(int Advice);
++uint64_t ToGuest(uint64_t Address);
++bool TranslateRange(uint64_t Address, uint64_t Length, uint64_t* Host);
++void MarkCode(uint64_t Address, uint64_t Length);
++uint64_t TranslateSyscallArguments(uint64_t Syscall, uint64_t* Args, uint32_t Count, ArgumentStorage* Storage);
++uint64_t FinishSyscallArguments(uint64_t Result, ArgumentStorage* Storage);
++bool HoldsMappings(FEXCore::Core::InternalThreadState* Thread);
++bool HandleFault(FEXCore::Core::InternalThreadState* Thread, int Signal, void* Info, void* UContext);
++bool HandleBusFault(FEXCore::Core::InternalThreadState* Thread, int Signal, void* Info, void* UContext);
++bool HandleTrap(FEXCore::Core::InternalThreadState* Thread, int Signal, void* Info, void* UContext);
++void ReleaseThread(FEX::HLE::ThreadStateObject* Thread);
++} // namespace FEX::HLE::GuestHighMemory
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/SignalDelegator.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/SignalDelegator.cpp
+index 87b890e..ababed9 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/SignalDelegator.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/SignalDelegator.cpp
+@@ -7,6 +7,7 @@ $end_info$
+ */
+ 
+ #include "LinuxSyscalls/SignalDelegator.h"
++#include "LinuxSyscalls/GuestHighMemory.h"
+ #include "LinuxSyscalls/Syscalls.h"
+ #include "LinuxSyscalls/PtraceEmu.h"
+ #include "LinuxSyscalls/SignalTrace.h"
+@@ -765,6 +766,10 @@ uint64_t SignalDelegator::GetNewSigMask(int Signal) const {
+ }
+ 
+ bool SignalDelegator::HandleFrontendSIGSEGV(FEXCore::Core::InternalThreadState* Thread, int Signal, void* Info, void* UContext) {
++  if (FEX::HLE::GuestHighMemory::HandleFault(Thread, Signal, Info, UContext)) {
++    return true;
++  }
++
+   auto SigInfo = *static_cast<siginfo_t*>(Info);
+ 
+   if (FaultSafeUserMemAccess::TryHandleSafeFault(Signal, SigInfo, UContext)) {
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
+index 607ab0b..5e684c4 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
+@@ -16,6 +16,7 @@ $end_info$
+ #include "LinuxSyscalls/LinuxAllocator.h"
+ #include "LinuxSyscalls/SignalDelegator.h"
+ #include "LinuxSyscalls/PtraceEmu.h"
++#include "LinuxSyscalls/GuestHighMemory.h"
+ #include <limits.h>
+ #include "LinuxSyscalls/Syscalls.h"
+ #include "LinuxSyscalls/Syscalls/Thread.h"
+@@ -820,6 +821,8 @@ SyscallHandler::SyscallHandler(FEXCore::Context::Context* _CTX, FEX::HLE::Signal
+ 
+   SignalDelegation->RegisterHostSignalHandler(SIGSEGV, HandleSegfault, true);
+ 
++  SignalDelegation->RegisterHostSignalHandler(SIGTRAP, FEX::HLE::GuestHighMemory::HandleTrap, true);
++  SignalDelegation->RegisterHostSignalHandler(SIGBUS, FEX::HLE::GuestHighMemory::HandleBusFault, true);
+   SignalDelegation->RegisterHostSignalHandler(
+     SIGTRAP, [](FEXCore::Core::InternalThreadState*, int, void*, void*) { return false; }, true);
+ 
+@@ -894,30 +897,34 @@ void SyscallHandler::HandleSyscallImpl(FEXCore::Core::CpuStateFrame* Frame, uint
+   }
+ 
+   auto& Def = Definitions[SyscallNum];
++  uint64_t A[7] {};
++  for (unsigned i = 1; i < 7; ++i) {
++    A[i] = GetArg(Is64Bit, Frame, i);
++  }
++  FEX::HLE::GuestHighMemory::ArgumentStorage HighMemoryArguments;
+   uint64_t Result {};
+-  switch (Def.NumArgs) {
+-  case 0: Result = std::invoke(Def.Ptr0, Frame); break;
+-  case 1: Result = std::invoke(Def.Ptr1, Frame, GetArg(Is64Bit, Frame, 1)); break;
+-  case 2: Result = std::invoke(Def.Ptr2, Frame, GetArg(Is64Bit, Frame, 1), GetArg(Is64Bit, Frame, 2)); break;
+-  case 3: Result = std::invoke(Def.Ptr3, Frame, GetArg(Is64Bit, Frame, 1), GetArg(Is64Bit, Frame, 2), GetArg(Is64Bit, Frame, 3)); break;
+-  case 4:
+-    Result =
+-      std::invoke(Def.Ptr4, Frame, GetArg(Is64Bit, Frame, 1), GetArg(Is64Bit, Frame, 2), GetArg(Is64Bit, Frame, 3), GetArg(Is64Bit, Frame, 4));
+-    break;
+-  case 5:
+-    Result = std::invoke(Def.Ptr5, Frame, GetArg(Is64Bit, Frame, 1), GetArg(Is64Bit, Frame, 2), GetArg(Is64Bit, Frame, 3),
+-                         GetArg(Is64Bit, Frame, 4), GetArg(Is64Bit, Frame, 5));
+-    break;
+-  case 6:
+-    Result = std::invoke(Def.Ptr6, Frame, GetArg(Is64Bit, Frame, 1), GetArg(Is64Bit, Frame, 2), GetArg(Is64Bit, Frame, 3),
+-                         GetArg(Is64Bit, Frame, 4), GetArg(Is64Bit, Frame, 5), GetArg(Is64Bit, Frame, 6));
+-    break;
+-  // for missing syscalls
+-  case 255: Result = std::invoke(Def.Ptr1, Frame, GetArg(Is64Bit, Frame, 0)); break;
+-  default:
+-    LOGMAN_MSG_A_FMT("Unhandled syscall: {}", GetArg(Is64Bit, Frame, 0));
+-    Result = -ENOSYS;
+-    break;
++  if constexpr (Is64Bit) {
++    Result = FEX::HLE::GuestHighMemory::TranslateSyscallArguments(SyscallNum, &A[1], 6, &HighMemoryArguments);
++  }
++  if (!FEX::HLE::HasSyscallError(Result)) {
++    switch (Def.NumArgs) {
++    case 0: Result = std::invoke(Def.Ptr0, Frame); break;
++    case 1: Result = std::invoke(Def.Ptr1, Frame, A[1]); break;
++    case 2: Result = std::invoke(Def.Ptr2, Frame, A[1], A[2]); break;
++    case 3: Result = std::invoke(Def.Ptr3, Frame, A[1], A[2], A[3]); break;
++    case 4: Result = std::invoke(Def.Ptr4, Frame, A[1], A[2], A[3], A[4]); break;
++    case 5: Result = std::invoke(Def.Ptr5, Frame, A[1], A[2], A[3], A[4], A[5]); break;
++    case 6: Result = std::invoke(Def.Ptr6, Frame, A[1], A[2], A[3], A[4], A[5], A[6]); break;
++    // for missing syscalls
++    case 255: Result = std::invoke(Def.Ptr1, Frame, GetArg(Is64Bit, Frame, 0)); break;
++    default:
++      LOGMAN_MSG_A_FMT("Unhandled syscall: {}", GetArg(Is64Bit, Frame, 0));
++      Result = -ENOSYS;
++      break;
++    }
++  }
++  if constexpr (Is64Bit) {
++    Result = FEX::HLE::GuestHighMemory::FinishSyscallArguments(Result, &HighMemoryArguments);
+   }
+ #ifdef DEBUG_STRACE
+   Strace(Frame, Result);
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Memory.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Memory.cpp
+index 9397c9e..6095bf3 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Memory.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Memory.cpp
+@@ -5,12 +5,19 @@ tags: LinuxSyscalls|syscalls-shared
+ $end_info$
+ */
+ 
++#include "LinuxSyscalls/GuestHighMemory.h"
+ #include "LinuxSyscalls/Syscalls.h"
+ #include "LinuxSyscalls/x64/Syscalls.h"
+ #include "LinuxSyscalls/x32/Syscalls.h"
+ 
+ #include <FEXCore/Debug/InternalThreadState.h>
++#include <FEXCore/Utils/LogManager.h>
++#include <FEXCore/Utils/MathUtils.h>
++#include <FEXCore/Utils/SignalScopeGuards.h>
++#include <FEXCore/Utils/TypeDefines.h>
+ 
++#include <algorithm>
++#include <shared_mutex>
+ #include <stddef.h>
+ #include <stdint.h>
+ #include <sys/mman.h>
+@@ -25,6 +32,29 @@ void RegisterMemory(FEX::HLE::SyscallHandler* Handler) {
+   });
+ 
+   REGISTER_SYSCALL_IMPL(madvise, [](FEXCore::Core::CpuStateFrame* Frame, void* addr, size_t length, int32_t advice) -> uint64_t {
++    if (FEX::HLE::GuestHighMemory::Contains(reinterpret_cast<uint64_t>(addr))) {
++      uint64_t Result {};
++      bool Applied {};
++      {
++        auto lk = FEXCore::GuardSignalDeferringSection<std::shared_lock>(FEX::HLE::_SyscallHandler->VMATracking.Mutex, Frame->Thread);
++        Result = FEX::HLE::GuestHighMemory::Advise(reinterpret_cast<uint64_t>(addr), length, advice, &Applied);
++      }
++      if (Applied && FEX::HLE::GuestHighMemory::DiscardsContents(advice)) {
++        const auto Base = reinterpret_cast<uint64_t>(addr);
++        const auto Size = std::min(FEXCore::AlignUp(length, FEXCore::Utils::FEX_PAGE_SIZE), UINT64_MAX - Base);
++        FEX::HLE::_SyscallHandler->TM.InvalidateGuestCodeRange(Frame->Thread, Base, Size, [](uintptr_t Start, uintptr_t Length) {
++          if (FEX::HLE::GuestHighMemory::Contains(Start)) {
++            return;
++          }
++          auto rv = mprotect(reinterpret_cast<void*>(Start), Length, PROT_READ | PROT_WRITE);
++          LogMan::Throw::AFmt(rv == 0, "mprotect({}, {}) failed", Start, Length);
++        });
++      }
++      if (!FEX::HLE::HasSyscallError(Result)) {
++        FEX::HLE::_SyscallHandler->TrackMadvise(Frame->Thread, (uintptr_t)addr, length, advice);
++      }
++      return Result;
++    }
+     uint64_t Result = ::madvise(addr, length, advice);
+ 
+     if (Result != -1) {
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp
+index f9e85a2..2dff836 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp
+@@ -21,6 +21,7 @@ $end_info$
+ 
+ #include "LinuxSyscalls/Syscalls.h"
+ #include "LinuxSyscalls/SignalDelegator.h"
++#include "LinuxSyscalls/GuestHighMemory.h"
+ 
+ #include <FEXCore/Debug/InternalThreadState.h>
+ #include <FEXCore/Utils/LogManager.h>
+@@ -45,6 +46,9 @@ static void HandleSegfaultForCodeCacheFinalization(FEXCore::Core::InternalThread
+ void SyscallHandler::InvalidateWrittenCodePage(FEXCore::Core::InternalThreadState* Thread, uint64_t FaultBase, uint64_t EntryBase,
+                                                const FEX::HLE::VMATracking::VMAEntry& Mapping) {
+   auto UnprotectRegionCallback = [](uintptr_t Start, uintptr_t Length) {
++    if (FEX::HLE::GuestHighMemory::Contains(Start)) {
++      return;
++    }
+     auto rv = mprotect((void*)Start, Length, PROT_READ | PROT_WRITE);
+     LogMan::Throw::AFmt(rv == 0, "mprotect({}, {}) failed", Start, Length);
+   };
+@@ -93,6 +97,10 @@ bool SyscallHandler::HandleSegfault(FEXCore::Core::InternalThreadState* Thread,
+     }
+   }
+ 
++  if (FEX::HLE::GuestHighMemory::Contains(FaultAddress) || FEX::HLE::GuestHighMemory::HoldsMappings(Thread)) {
++    return false;
++  }
++
+   {
+     // Can't use the deferred signal lock in the SIGSEGV handler.
+     auto lk = FEXCore::MaskSignalsAndLockMutex<std::shared_lock>(_SyscallHandler->VMATracking.Mutex);
+@@ -150,6 +158,7 @@ void SyscallHandler::PrepareGuestBufferForKernelWrite(FEXCore::Core::InternalThr
+     return;
+   }
+ 
++  Buf = reinterpret_cast<const void*>(FEX::HLE::GuestHighMemory::ToGuest(reinterpret_cast<uint64_t>(Buf)));
+   const uint64_t Start = FEXCore::AlignDown(reinterpret_cast<uint64_t>(Buf), FEXCore::Utils::FEX_PAGE_SIZE);
+   const uint64_t Last = reinterpret_cast<uint64_t>(Buf) + Length - 1 < reinterpret_cast<uint64_t>(Buf) ?
+                           UINT64_MAX :
+@@ -176,6 +185,9 @@ void SyscallHandler::PrepareGuestBufferForKernelWrite(FEXCore::Core::InternalThr
+       }
+     } else {
+       TM.InvalidateGuestCodeRange(Thread, From, To - From, [](uintptr_t Start, uintptr_t Length) {
++        if (FEX::HLE::GuestHighMemory::Contains(Start)) {
++          return;
++        }
+         auto rv = mprotect(reinterpret_cast<void*>(Start), Length, PROT_READ | PROT_WRITE);
+         LogMan::Throw::AFmt(rv == 0, "mprotect({}, {}) failed", Start, Length);
+       });
+@@ -227,6 +239,10 @@ void SyscallHandler::MarkGuestExecutableRange(FEXCore::Core::InternalThreadState
+         const auto ProtectBase = std::max(MapBase, Base);
+         const auto ProtectSize = std::min(MapTop, Top) - ProtectBase;
+ 
++        const bool HighRange = FEX::HLE::GuestHighMemory::Contains(ProtectBase);
++        if (HighRange) {
++          FEX::HLE::GuestHighMemory::MarkCode(ProtectBase, ProtectSize);
++        }
+         if (Mapping->second.Flags.Shared) {
+           LOGMAN_THROW_A_FMT(Mapping->second.Resource, "VMA tracking error");
+ 
+@@ -245,13 +261,17 @@ void SyscallHandler::MarkGuestExecutableRange(FEXCore::Core::InternalThreadState
+ 
+               const auto MirroredBase = std::max(VMAOffsetBase, OffsetBase);
+               const auto MirroredSize = std::min(OffsetTop, VMAOffsetTop) - MirroredBase;
++              if (FEX::HLE::GuestHighMemory::Contains(MirroredBase - VMAOffsetBase + VMABase)) {
++                FEX::HLE::GuestHighMemory::MarkCode(MirroredBase - VMAOffsetBase + VMABase, MirroredSize);
++                continue;
++              }
+ 
+               auto rv = mprotect((void*)(MirroredBase - VMAOffsetBase + VMABase), MirroredSize, PROT_READ);
+               LogMan::Throw::AFmt(rv == 0, "mprotect({}, {}) failed", MirroredBase, MirroredSize);
+             }
+           } while ((VMA = VMA->ResourceNextVMA));
+ 
+-        } else if (Mapping->second.Prot.Writable) {
++        } else if (!HighRange && Mapping->second.Prot.Writable) {
+           int rv = mprotect((void*)ProtectBase, ProtectSize, PROT_READ);
+ 
+           LogMan::Throw::AFmt(rv == 0, "mprotect({}, {}) failed", ProtectBase, ProtectSize);
+@@ -293,6 +313,10 @@ void SyscallHandler::ProtectWritableAliasOfCode(uint64_t Base, uint64_t Length)
+ 
+       const auto OverlapBase = std::max(VMA->Offset, OffsetBase);
+       const auto OverlapTop = std::min(VMA->Offset + VMA->Length, OffsetTop);
++      if (FEX::HLE::GuestHighMemory::Contains(MapBase + (OverlapBase - OffsetBase))) {
++        FEX::HLE::GuestHighMemory::MarkCode(MapBase + (OverlapBase - OffsetBase), OverlapTop - OverlapBase);
++        continue;
++      }
+       auto rv = mprotect((void*)(MapBase + (OverlapBase - OffsetBase)), OverlapTop - OverlapBase, PROT_READ);
+       LogMan::Throw::AFmt(rv == 0, "mprotect({}, {}) failed", OverlapBase, OverlapTop - OverlapBase);
+     }
+@@ -429,6 +453,11 @@ void* SyscallHandler::GuestMmap(bool Is64Bit, FEXCore::Core::InternalThreadState
+         return reinterpret_cast<void*>(Result);
+       }
+       LOGMAN_THROW_A_FMT(Is64Bit || (Result >> 32) == 0 || (Result >> 32) == 0xFFFFFFFF, "values must fit to 32 bits");
++    } else if (FEX::HLE::GuestHighMemory::ClaimsMapping(reinterpret_cast<uint64_t>(addr), length, flags)) {
++      Result = FEX::HLE::GuestHighMemory::Map(reinterpret_cast<uint64_t>(addr), length, prot, flags, fd, offset);
++      if (FEX::HLE::HasSyscallError(Result)) {
++        return reinterpret_cast<void*>(Result);
++      }
+     } else {
+       Result = reinterpret_cast<uint64_t>(::mmap(reinterpret_cast<void*>(addr), length, prot, flags, fd, offset));
+       if (Result == ~0ULL) {
+@@ -483,9 +512,16 @@ uint64_t SyscallHandler::GuestMunmap(bool Is64Bit, FEXCore::Core::InternalThread
+       if (Addr > X86_64TaskSizeMax || Size > X86_64TaskSizeMax - Addr || (length != 0 && Size == 0)) {
+         return -EINVAL;
+       }
+-      Result = ::munmap(addr, length);
+-      if (Result == -1) {
+-        return -errno;
++      if (FEX::HLE::GuestHighMemory::Contains(Addr)) {
++        Result = FEX::HLE::GuestHighMemory::Unmap(Addr, length);
++        if (FEX::HLE::HasSyscallError(Result)) {
++          return Result;
++        }
++      } else {
++        Result = ::munmap(addr, length);
++        if (Result == -1) {
++          return -errno;
++        }
+       }
+       if (reinterpret_cast<uintptr_t>(addr) < 0x1'0000'0000ULL) {
+         Get32BitAllocator()->TrackUnmapped(addr, length);
+@@ -511,6 +547,10 @@ uint64_t SyscallHandler::GuestMremap(bool Is64Bit, FEXCore::Core::InternalThread
+   {
+     auto lk = FEXCore::GuardSignalDeferringSection(VMATracking.Mutex, Thread);
+     if (Is64Bit) {
++      if (FEX::HLE::GuestHighMemory::Contains(reinterpret_cast<uint64_t>(old_address)) ||
++          ((flags & MREMAP_FIXED) && FEX::HLE::GuestHighMemory::Contains(reinterpret_cast<uint64_t>(new_address)))) {
++        return -EINVAL;
++      }
+       Result = reinterpret_cast<uint64_t>(::mremap(old_address, old_size, new_size, flags, new_address));
+       if (Result == -1) {
+         return -errno;
+@@ -602,9 +642,16 @@ uint64_t SyscallHandler::GuestMprotect(FEXCore::Core::InternalThreadState* Threa
+       }
+     }
+ 
+-    Result = ::mprotect(addr, len, prot);
+-    if (Result == -1) {
+-      return -errno;
++    if (FEX::HLE::GuestHighMemory::Contains(reinterpret_cast<uint64_t>(addr))) {
++      Result = FEX::HLE::GuestHighMemory::Protect(reinterpret_cast<uint64_t>(addr), len, prot);
++      if (FEX::HLE::HasSyscallError(Result)) {
++        return Result;
++      }
++    } else {
++      Result = ::mprotect(addr, len, prot);
++      if (Result == -1) {
++        return -errno;
++      }
+     }
+ 
+     TrackMprotect(Thread, addr, len, prot);
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.cpp
+index 2e59f2f..ee28680 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.cpp
+@@ -1,6 +1,7 @@
+ // SPDX-License-Identifier: MIT
+ 
+ #include "LinuxSyscalls/ThreadManager.h"
++#include "LinuxSyscalls/GuestHighMemory.h"
+ #include "LinuxSyscalls/SamplingProfiler.h"
+ 
+ #include "LinuxSyscalls/Syscalls.h"
+@@ -330,6 +331,7 @@ void ThreadManager::HandleThreadDeletion(FEX::HLE::ThreadStateObject* Thread, bo
+     FEXCore::Allocator::munmap(Thread->ldt_entries, Thread->ldt_entry_count * FEX::HLE::SyscallHandler::LDT_ENTRY_SIZE);
+   }
+ 
++  FEX::HLE::GuestHighMemory::ReleaseThread(Thread);
+   CTX->DestroyThread(Thread->Thread);
+   FEX::HLE::_SyscallHandler->SeccompEmulator.FreeSeccompFilters(Thread);
+ 
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.h b/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.h
+index 9c5f9f1..e43dfc7 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.h
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.h
+@@ -104,6 +104,40 @@ struct ThreadStateObject : public FEXCore::Allocator::FEXAllocOperators {
+     bool Enabled;
+   } SyscallUserDispatch {};
+ 
++  struct {
++    uint8_t* Code;
++    uint64_t ResumePC;
++    uint64_t SavedScratch;
++    uint64_t BaseBefore;
++    uint64_t Delta;
++    uint64_t SavedMask;
++    uint32_t Scratch;
++    uint32_t Base;
++    bool Active;
++    bool Store;
++    bool Probe;
++    struct {
++      bool Held;
++      uint32_t Deferred;
++      siginfo_t DeferredInfo[3];
++    } Mappings;
++    uint32_t Parts;
++    uint32_t BounceOffset;
++    struct {
++      uint64_t Guest;
++      uint64_t Host;
++      uint64_t Size;
++    } Pieces[2];
++    alignas(16) uint8_t Bounce[96];
++    struct {
++      uint64_t Host;
++      uint64_t Low;
++      uint64_t High;
++      uint32_t Size;
++      bool Valid;
++    } Monitor;
++  } HighMemoryTrap {};
++
+   uint64_t JITStackSP {};
+ 
+   struct TrapSignalFrame {
+-- 
+2.43.0
+
