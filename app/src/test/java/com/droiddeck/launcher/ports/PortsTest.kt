@@ -79,6 +79,32 @@ class PortsTest {
         return PortCatalog.merge(PortCatalog.fromRecompa(JSONObject(recompa), listOf("arm64-v8a")), PortCatalog.fromDecompBuddy(JSONObject(buddyCatalog), plans))
     }
 
+    @Test fun openSa2ZipHandoffUsesTheStagedCopyAndLeavesItIntact() {
+        val game = tmp.newFolder("Sonic Adventure 2")
+        val executable = game.resolve("sonic2app.exe").apply { writeText("exe") }
+        assertNull(PortData.openSa2Input(listOf(game)))
+        val asset = game.resolve("resource/model").apply { parentFile!!.mkdirs(); writeText("asset") }
+        assertEquals(PortData.OpenSa2Input(game, false), PortData.openSa2Input(listOf(game)))
+
+        val prior = tmp.newFile("Sonic Adventure 2.zip").apply { writeText("not a zip") }
+        assertNull(PortData.openSa2Input(listOf(prior)))
+        val target = PortData.openSa2ZipTarget(game)
+        assertEquals("Sonic Adventure 2 (2).zip", target.name)
+        val zip = PortData.copy(PortData.Plan(game, target, PortData.Shape.ZIP))
+        assertEquals(PortData.OpenSa2Input(zip, true), PortData.openSa2Input(listOf(prior, zip, game)))
+        assertEquals("exe", executable.readText())
+        assertEquals("asset", asset.readText())
+        assertEquals("not a zip", prior.readText())
+    }
+
+    @Test fun openSa2HandoffIsLimitedToTheOfficialApk() {
+        val apk = PortCatalog.Apk("kittycache9/OpenSA2", null, "https://example.invalid/sa2.apk", "sa2.apk",
+            10, null, "v0.1.0-alpha.7", "", "com.sa2recomp.app", emptySet())
+        assertTrue(PortData.openSa2UsesZip(apk))
+        assertFalse(PortData.openSa2UsesZip(ports().first().apks.single()))
+        assertFalse(PortData.openSa2UsesZip(null))
+    }
+
     @Test fun recompaKeepsOnlyPcPortsWithAReleasedApk() {
         val list = PortCatalog.fromRecompa(JSONObject(recompa), listOf("arm64-v8a"))
         assertEquals(listOf("sonic-cd", "balatro"), list.map { it.id })

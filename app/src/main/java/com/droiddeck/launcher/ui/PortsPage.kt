@@ -421,7 +421,8 @@ private fun PortDetail(row: PortRow, s: FrontEndState, modifier: Modifier) {
     val steps = appSteps(row, apk, inst, switching, update) + files.flatMap { it.steps }
     val ready = inst != null && files.all { it.done } && steps.none { it.state == CheckState.WARN && it.tag == "port-check-access" }
     val passing = steps.count { it.state == CheckState.OK }
-    var open by remember(p.id, ready) { mutableStateOf(!ready) }
+    val zipToImport = files.any { it.zipToImport }
+    var open by remember(p.id, ready) { mutableStateOf(!ready || zipToImport) }
     // A failed update leaves the port playable; its error opens the card rather than hide behind Details.
     val warning = steps.firstOrNull { it.state == CheckState.WARN }?.tag
     LaunchedEffect(warning) { if (warning != null) open = true }
@@ -456,7 +457,8 @@ private fun PortDetail(row: PortRow, s: FrontEndState, modifier: Modifier) {
                 else -> pending.orEmpty()
             }
             Box(Modifier.testTag("port-readiness")) {
-                ReadinessCard(passing, steps.size, line, open = open, onDetails = { open = !open }, ready = ready) {
+                ReadinessCard(passing, steps.size, line, open = open, onDetails = { open = !open },
+                    title = if (ready && zipToImport) stringResource(R.string.ports_zip_ready) else null, ready = ready) {
                     steps.forEachIndexed { i, step ->
                         Box(Modifier.testTag(step.tag)) {
                             CheckRow(step.state, step.title, step.detail, divider = i < steps.lastIndex, detailLines = 3, action = step.action)
@@ -584,7 +586,7 @@ private enum class Dest { PORT_FOLDER, NEW_FOLDER, ZIP, CUSTOM }
 
 // One thing the port needs from the PC game: its rows in the readiness card, and the "Game files" group that says
 // where they are copied from and to.
-private class Files(val steps: List<Step>, val done: Boolean, val group: @Composable () -> Unit)
+private class Files(val steps: List<Step>, val done: Boolean, val zipToImport: Boolean, val group: @Composable () -> Unit)
 
 @Composable
 private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortCatalog.Apk?, inst: PortApk.Installed?, several: Boolean): Files {
@@ -598,6 +600,7 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
     val ctx = LocalContext.current
     val p = row.port
     val key = "${p.id}/${need?.id}"
+    val zipImport = need?.fileName == null && PortData.openSa2UsesZip(apk)
     // DroidDeck's store installs are Windows builds, so a port that needs the macOS or Linux build is not offered them.
     // A port that runs only one store's build is never offered another store's copy, download or install.
     val onlyStore = PortCatalog.storeOnly(p, need)
@@ -653,8 +656,9 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
     val portWritable = portTarget != null && PortData.canWrite(portTarget, ownerInstalled = ownerInstalled)
     val zipFits = need == null || need.zipOk || need.delivery == PortCatalog.Delivery.IN_APP_PICKER
     // Picked again when the folder or whether it can be written changes (another build picked, its app installed).
-    var dest by remember(key, portTarget?.path, portWritable) {
+    var dest by remember(key, portTarget?.path, portWritable, zipImport) {
         mutableStateOf(when {
+            zipImport && remote == null -> Dest.ZIP
             portTarget != null && portWritable -> Dest.PORT_FOLDER
             need?.wantsZip == true && zipFits -> Dest.ZIP
             else -> Dest.NEW_FOLDER
@@ -749,14 +753,24 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
     val recorded = PortsState.delivered[PortsState.deliveryKey(p.id, need)]
         // A copy into another build's private folder doesn't serve this one.
         ?.takeUnless { appFolder.containsMatchIn(it) && (portTarget == null || (it != portTarget.path && !it.startsWith(portTarget.path.trimEnd('/') + "/"))) }
-    var onDisk by remember(key, portTarget?.path) { mutableStateOf<String?>(null) }
-    LaunchedEffect(key, portTarget?.path, PortsView.resumes, recorded) {
-        onDisk = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching { listOfNotNull(portTarget, staging).firstOrNull { holdsGame(it, need) }?.path
-                ?: File(staging.path + ".zip").takeIf { zipFits && zipHoldsGame(it, need) }?.path }.getOrNull()
+    var onDisk by remember(key, portTarget?.path, zipImport) { mutableStateOf<String?>(null) }
+    var openSa2Input by remember(key, zipImport, recorded) { mutableStateOf<PortData.OpenSa2Input?>(null) }
+    LaunchedEffect(key, portTarget?.path, PortsView.resumes, recorded, zipImport, running.takeIf { zipImport }) {
+        val zip = File(staging.path + ".zip")
+        if (zipImport) {
+            if (running != null) return@LaunchedEffect
+            openSa2Input = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                PortData.openSa2Input(listOfNotNull(recorded?.let(::File), zip).distinct())
+            }
+        } else {
+            onDisk = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { listOfNotNull(portTarget, staging).firstOrNull { holdsGame(it, need) }?.path
+                    ?: zip.takeIf { zipFits && zipHoldsGame(it, need) }?.path }.getOrNull()
+            }
         }
     }
-    val out = (recorded ?: onDisk)?.takeIf { running == null }
+    val zipInput = openSa2Input?.takeIf { zipImport && running == null }
+    val out = (if (zipImport) zipInput?.file?.path else recorded ?: onDisk)?.takeIf { running == null }
     val stepTitle: (Int) -> String = { res -> if (several && need != null) "${ctx.getString(res)}: ${need.label}" else ctx.getString(res) }
     val error = failed(p.id, PortsState.JobKind.DATA) ?: failed(p.id, PortsState.JobKind.STORE)
     val steps = buildList {
@@ -780,6 +794,17 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
                     }
                 }
             }
+            zipInput != null && !zipInput.isZip -> Step(CheckState.WARN, ctx.getString(R.string.ports_zip_needed),
+                error ?: ctx.getString(R.string.ports_zip_needed_detail), tag) {
+                SecondaryButton(stringResource(R.string.ports_make_zip), compact = true, modifier = Modifier.testTag("port-make-zip")) {
+                    withAccess {
+                        val folder = zipInput.file
+                        PortsState.copyData(ctx, p, need, folder, PortData.openSa2ZipTarget(folder), PortData.Shape.ZIP)
+                    }
+                }
+            }
+            zipInput?.isZip == true -> Step(CheckState.OK, ctx.getString(R.string.ports_zip_import),
+                ctx.getString(R.string.ports_zip_import_detail, zipInput.file.path), tag)
             out != null -> {
                 val picker = need?.delivery == PortCatalog.Delivery.IN_APP_PICKER || out.startsWith(staging.parent.orEmpty())
                 Step(CheckState.OK, stepTitle(R.string.ports_check_files_ok),
@@ -801,7 +826,7 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
         })
         // Files outside Download reach the port by path, which takes its own file access; Download is for its picker.
         val pkg = inst?.pkg
-        if (out != null && pkg != null && !out.startsWith(staging.parent.orEmpty())) {
+        if (!zipImport && out != null && pkg != null && !out.startsWith(staging.parent.orEmpty())) {
             val access = remember(pkg, out, PortsView.resumes) { PortApk.storageAccess(ctx, pkg) }
             if (access != null) {
                 // Android doesn't tell other apps whether all-files access was given, so that one is offered, not flagged.
@@ -823,7 +848,8 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
         var editHow by remember(key) { mutableStateOf(false) }
         val about = buildList {
             if (need != null) {
-                if (need.instructions.isNotBlank()) add(plainText(need.instructions))
+                if (zipImport) add(stringResource(R.string.ports_opensa2_instructions))
+                else if (need.instructions.isNotBlank()) add(plainText(need.instructions))
                 need.fileName?.let { add(stringResource(R.string.ports_needs_file, it)) }
             } else add(stringResource(R.string.ports_needs_unknown))
             need?.os?.let { add(stringResource(R.string.ports_needs_os, if (it == "macos") "macOS" else "Linux", p.game.ifBlank { p.name })) }
@@ -922,7 +948,7 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
             }
         }
     }
-    return Files(steps, done = out != null, group = group)
+    return Files(steps, done = out != null && (!zipImport || zipInput?.isZip == true), zipToImport = zipInput?.isZip == true, group = group)
 }
 
 // Whether [dir] has what [need] names: its file, every file its instructions list, or for a need that names none, anything.

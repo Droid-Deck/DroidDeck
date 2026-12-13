@@ -5,6 +5,7 @@ import java.io.File
 import java.io.IOException
 import java.util.zip.Deflater
 import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
 // Copies (or moves) a PC game's files from where a store installed them to where its Android port reads them.
@@ -26,6 +27,31 @@ object PortData {
         val zipFile: File get() = if (target.name.endsWith(".zip", ignoreCase = true)) target else File(target.parentFile, target.name + ".zip")
         val result: File get() = if (shape == Shape.ZIP) zipFile else onlyFile?.let { File(target, it.name) } ?: target
     }
+
+    internal fun openSa2UsesZip(apk: PortCatalog.Apk?): Boolean =
+        apk?.pkg == "com.sa2recomp.app" && apk.repo.equals("kittycache9/OpenSA2", ignoreCase = true)
+
+    internal data class OpenSa2Input(val file: File, val isZip: Boolean)
+
+    internal fun openSa2Input(files: List<File>): OpenSa2Input? = files.firstNotNullOfOrNull { file ->
+        when {
+            file.isDirectory && file.resolve("sonic2app.exe").let { it.isFile && it.length() > 0 } &&
+                File(file, "resource").list()?.isNotEmpty() == true -> OpenSa2Input(file, isZip = false)
+            file.isFile && file.extension.equals("zip", ignoreCase = true) && runCatching {
+                ZipFile(file).use { zip ->
+                    (zip.getEntry("sonic2app.exe")?.size ?: 0) > 0 && zip.entries().asSequence().any {
+                        !it.isDirectory && it.name.startsWith("resource/") && it.size > 0
+                    }
+                }
+            }.getOrDefault(false) -> OpenSa2Input(file, isZip = true)
+            else -> null
+        }
+    }
+
+    internal fun openSa2ZipTarget(folder: File): File = generateSequence(1) { it + 1 }.map { index ->
+        val suffix = if (index == 1) "" else " ($index)"
+        File(folder.parentFile, folder.name + suffix + ".zip")
+    }.first { !it.exists() }
 
     fun storageRoot(): File = Environment.getExternalStorageDirectory()
 
