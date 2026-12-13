@@ -113,6 +113,8 @@
     <string name="input_back_taps_hint">Pierwsza akcja: jedno dotknięcie. Druga akcja: dwukrotne dotknięcie.</string>
     <string name="input_toggle_button">Przycisk przełączania</string>
     <string name="input_toggle_button_hint">Dotknij, aby przytrzymać, dotknij ponownie, aby zwolnić. Otwarcie menu lub zmiana profilu zwalnia przycisk.</string>
+    <string name="input_turbo_button">Turbo</string>
+    <string name="input_turbo_button_hint">Naciska przycisk około dziesięciu razy na sekundę, dopóki go trzymasz.</string>
     <string name="input_button_shape">Kształt</string>
     <string name="input_shape_rounded">Zaokrąglony</string>
     <string name="input_shape_pill">Kapsułka</string>
