@@ -58,7 +58,7 @@ data class AirTriggerSetup(
     val rate: RapidFireRate = RapidFireRate.NORMAL,
 ) {
     /** Long press and rapid fire decide when the button is let go, so they press a toggle button as a plain one. */
-    internal val target get() = if (action != AirTriggerAction.TAP && element.toggle) element.copy(toggle = false) else element
+    internal val target get() = if (action != AirTriggerAction.TAP && (element.toggle || element.turbo)) element.copy(toggle = false, turbo = false) else element
 }
 
 object AirTriggerButtons {
@@ -104,6 +104,15 @@ object AirTriggerPrefs {
 
     private inline fun <reified E : Enum<E>> read(context: Context, key: String, default: E): E =
         prefs(context).getString(key, null)?.let { name -> enumValues<E>().firstOrNull { it.name == name } } ?: default
+
+    /** Gives a game's new copy of a layout the trigger mappings of the layout it was copied from. */
+    fun copyLayout(context: Context, from: String, to: String) {
+        val all = prefs(context).all
+        val copies = all.filterKeys { it.endsWith(".$from") }.mapKeys { (key, _) -> key.removeSuffix(".$from") + ".$to" }
+            .filterKeys { it !in all }
+        if (copies.isEmpty()) return
+        prefs(context).edit().apply { copies.forEach { (key, value) -> if (value is String) putString(key, value) } }.apply()
+    }
 
     private fun key(layoutId: String, trigger: AirTrigger, setting: String? = null) =
         listOfNotNull(trigger.name.lowercase(), setting).joinToString("-") + ".$layoutId"

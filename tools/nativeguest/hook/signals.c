@@ -63,6 +63,7 @@ static long sigsys_id_change(int nr, const unsigned long long *regs, long ret_va
 // Intercept SECCOMP blocked syscalls (SIGSYS), resolve sandbox/landlock gracefully, and advance PC
 static void ddnatv_sigsys_handler(int sig, siginfo_t *info, void *ctx) {
     if (!ctx || !info) return;
+    if (clockshift_sigsys(info, (ucontext_t *)ctx)) return;
     int host_trap = info->si_code == SYS_SECCOMP && info->si_errno == 0 && info->si_arch == DDNATV_HOST_AUDIT_ARCH;
     if (!host_trap && g_app_sigsys_set) {
         if (g_app_sigsys.sa_flags & SA_SIGINFO) g_app_sigsys.sa_sigaction(sig, info, ctx);

@@ -14,7 +14,7 @@ internal object DroidDeckHudConfig {
         "showLatency" to "1", "showAvg" to "1", "showLow1" to "1", "showLow01" to "0", "showLow001" to "0",
         "showEngine" to "1", "showRenderer" to "1",
         "showDisplay" to "1", "showHdr" to "1", "showNet" to "1", "showResolution" to "1",
-        "showProton" to "1", "showSession" to "1", "showClock" to "1", "hudOrder" to "",
+        "showProton" to "1", "showUpscale" to "1", "showSession" to "1", "showClock" to "1", "hudOrder" to "",
         "tempUnit" to "c", "tempBands" to "1", "tempAuto" to "1", "tempRedCpu" to "90", "tempRedGpu" to "90", "tempRedBat" to "48",
     )
 

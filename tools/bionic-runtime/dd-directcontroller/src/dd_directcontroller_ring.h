@@ -144,6 +144,81 @@ static inline void ddc_map(const ddc_snap *s, int guide, ddc_pad *p) {
     p->rt = ddc_trigger(s->axes[DDC_A_RT]);
 }
 
+/* The whole ring (header + events): a view this long can read the newest event's timestamp. */
+#define DDC_RING_FULL_SIZE (DDC_RING_HEADER_SIZE + DDC_RING_CAPACITY * DDC_RING_EVENT_SIZE) /* 98368 */
+#define DDC_OFF_WRITE_SEQ 16u /* low half */
+
+/* Unix microseconds of the newest event in a full-ring view (app rings: System.currentTimeMillis, Steam's
+ * virtual pads: gettimeofday), or 0 when there is none. Two 32-bit loads per field: the writer may be
+ * replacing the entry, so the caller checks the result is plausible. */
+static inline int64_t ddc_newest_event_us(const uint8_t *v) {
+    uint32_t w = ddc_ld32(v, DDC_OFF_WRITE_SEQ, __ATOMIC_ACQUIRE);
+    if (!w) return 0;
+    uint32_t off = DDC_RING_HEADER_SIZE + ((w - 1u) & (DDC_RING_CAPACITY - 1u)) * DDC_RING_EVENT_SIZE;
+    uint64_t sec = (uint64_t)ddc_ld32(v, off, __ATOMIC_RELAXED) | (uint64_t)ddc_ld32(v, off + 4u, __ATOMIC_RELAXED) << 32;
+    uint64_t usec = (uint64_t)ddc_ld32(v, off + 8u, __ATOMIC_RELAXED) | (uint64_t)ddc_ld32(v, off + 12u, __ATOMIC_RELAXED) << 32;
+    if (usec >= 1000000u) return 0;
+    return (int64_t)sec * 1000000 + (int64_t)usec;
+}
+
+/* Steam's virtual pads. Steam makes them through /dev/uinput; fakeinput_steam.cpp (publish_uinput) keeps
+ * each as <FAKE_EVDEV_DIR>/.uinput-event<K> (K = 16..63, the node <FAKE_EVDEV_DIR>/event<K>): a ring like
+ * the app's, with the same snapshot (flush_uinput), followed by fakeinput's UinputDescription:
+ *    0 u32 magic 0x46495544    8 input_id (bustype, vendor, product, version)   164 evbits[4]
+ *    4 i32 owner pid          16 u32 ff_effects_max  20 name[80]  100 phys[64]  168 keybits[96]  264 absbits[8]
+ * A Steam virtual pad reports sticks -32767..32767, triggers 0..255 and the hat -1..1, like the app's pads,
+ * so the snapshot reads the same way. */
+#define DDC_UINPUT_FIRST 16u
+#define DDC_UINPUT_LIMIT 64u
+#define DDC_UINPUT_DESC_OFF DDC_RING_FULL_SIZE
+#define DDC_UINPUT_DESC_SIZE 1824u
+#define DDC_UINPUT_FILE_SIZE (DDC_UINPUT_DESC_OFF + DDC_UINPUT_DESC_SIZE) /* 100192 */
+#define DDC_UINPUT_MAGIC 0x46495544u
+#define DDC_UD_EVBITS 164u
+#define DDC_UD_KEYBITS 168u
+#define DDC_UD_ABSBITS 264u
+#define DDC_UD_CHECK_LEN 272u
+
+static inline int ddc_bit(const uint8_t *bits, unsigned n) { return (bits[n >> 3] >> (n & 7u)) & 1; }
+
+/* 1 if the first DDC_UD_CHECK_LEN bytes of a UinputDescription describe a gamepad (fakeinput's
+ * is_gamepad: EV_KEY with BTN_SOUTH, EV_ABS with ABS_X). */
+static inline int ddc_uinput_gamepad(const uint8_t *d) {
+    uint32_t magic = (uint32_t)d[0] | (uint32_t)d[1] << 8 | (uint32_t)d[2] << 16 | (uint32_t)d[3] << 24;
+    return magic == DDC_UINPUT_MAGIC && ddc_bit(d + DDC_UD_EVBITS, 1u /* EV_KEY */) &&
+           ddc_bit(d + DDC_UD_EVBITS, 3u /* EV_ABS */) && ddc_bit(d + DDC_UD_KEYBITS, 0x130u /* BTN_SOUTH */) &&
+           ddc_bit(d + DDC_UD_ABSBITS, 0u /* ABS_X */);
+}
+
+/* Measurement (DD_DIRECTCONTROLLER_MEASURE): two answers count as the same pad state when the buttons
+ * match exactly and sticks / triggers are within these distances. Wine's path turns the evdev value into
+ * a HID value and back, which can move it by a few units. */
+#define DDC_MEASURE_STICK_TOL 512
+#define DDC_MEASURE_TRIGGER_TOL 3
+#define DDC_MEASURE_BUCKETS 256u /* 1 ms each; the last one holds everything from 255 ms */
+
+static inline int ddc_near(int a, int b, int tol) { return a - b <= tol && b - a <= tol; }
+
+static inline int ddc_pad_same(const ddc_pad *a, const ddc_pad *b) {
+    return a->buttons == b->buttons && ddc_near(a->lt, b->lt, DDC_MEASURE_TRIGGER_TOL) &&
+           ddc_near(a->rt, b->rt, DDC_MEASURE_TRIGGER_TOL) && ddc_near(a->lx, b->lx, DDC_MEASURE_STICK_TOL) &&
+           ddc_near(a->ly, b->ly, DDC_MEASURE_STICK_TOL) && ddc_near(a->rx, b->rx, DDC_MEASURE_STICK_TOL) &&
+           ddc_near(a->ry, b->ry, DDC_MEASURE_STICK_TOL);
+}
+
+/* The bucket holding the permille-th share of `total` samples in a DDC_MEASURE_BUCKETS histogram. */
+static inline unsigned ddc_hist_quantile(const uint32_t *hist, uint32_t total, unsigned permille) {
+    if (!total) return 0;
+    uint64_t want = ((uint64_t)total * permille + 999u) / 1000u;
+    if (!want) want = 1;
+    uint64_t seen = 0;
+    for (unsigned i = 0; i < DDC_MEASURE_BUCKETS; i++) {
+        seen += hist[i];
+        if (seen >= want) return i;
+    }
+    return DDC_MEASURE_BUCKETS - 1u;
+}
+
 /* FAKE_EVDEV_MEMFD_PATHS: "<slot>=<unix path>;..." -> take(ctx, slot, path, len) for slots 0..max-1. */
 #define DDC_DEFINE_PARSE_PATHS(fname, CH)                                                              \
     static void fname(const CH *s, void (*take)(void *, uint32_t, const CH *, size_t), void *ctx,     \

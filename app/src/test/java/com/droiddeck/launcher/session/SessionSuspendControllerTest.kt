@@ -124,6 +124,92 @@ class SessionSuspendControllerTest {
         assertEquals(1, fixture.pagedIn.size)
     }
 
+    @Test fun aSpillWritesThePreloadedGuestsToStorageBeforeTheyStop() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.controller.freeze(pageOut = true, spill = true) { assertTrue(it) }
+        assertEquals(listOf<String?>("4"), fixture.held)
+        assertTrue(fixture.signals.indexOfFirst { it.signal == URG } < fixture.signals.indexOfFirst { it.signal == STOP })
+        assertEquals(listOf(1 to 4_000_000L), fixture.spills)
+        assertTrue(fixture.pagedOut.isEmpty())
+        assertTrue(fixture.game.threads.all { it.state == 't' })
+        assertFalse(File(fixture.control.parentFile, ".dd-zram.ack.$GAME").exists())
+        assertFalse(File(fixture.control.parentFile, ".dd-zram.hold").exists())
+    }
+
+    @Test fun resumeMovesTheCounterBeforeContinuingAndWaitsForTheRestore() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.controller.freeze(pageOut = true, spill = true) { assertTrue(it) }
+        val before = fixture.signals.size
+        var reported = false
+        fixture.controller.resume {
+            assertTrue(it)
+            // reported once the helper has put the memory back and let the game go, not at SIGCONT
+            assertEquals(listOf(1 to 0), fixture.restores)
+            assertTrue(fixture.game.threads.none { thread -> thread.state == 't' })
+            reported = true
+        }
+        assertTrue(reported)
+        assertEquals(listOf<String?>("1"), fixture.resumeAtContinue)
+        assertFalse(fixture.signals.drop(before).any { it.signal == URG })
+        assertEquals(listOf(1 to 0), fixture.restores)
+        assertTrue(fixture.pagedIn.isEmpty())
+        assertFalse(File(fixture.control.parentFile, ".dd-zram.restored.$GAME").exists())
+        fixture.controller.freeze(pageOut = true, spill = true) { assertTrue(it) }
+        fixture.controller.resume { assertTrue(it) }
+        assertEquals(listOf<String?>("1", "2"), fixture.resumeAtContinue)
+        assertEquals(2, fixture.restores.size)
+    }
+
+    @Test fun aResumeWhoseCounterCannotMoveFailsAndCanBeRetried() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.controller.freeze(pageOut = true, spill = true) { assertTrue(it) }
+        val counter = File(fixture.control.parentFile, ".dd-zram.resume").apply { delete(); mkdirs() }
+        val before = fixture.signals.size
+        fixture.controller.resume { assertFalse(it) }
+        assertFalse(fixture.signals.drop(before).any { it.signal == CONT })
+        counter.delete()
+        fixture.controller.resume { assertTrue(it) }
+        assertEquals(listOf<String?>("1"), fixture.resumeAtContinue)
+        assertEquals(listOf(1 to 0), fixture.restores)
+    }
+
+    @Test fun aCancelledFreezeWaitsForASpillUnderWay() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.spillUnderWayPolls = 3
+        val ack = File(fixture.control.parentFile, ".dd-zram.ack.$GAME")
+        fixture.afterSleep = { if (ack.isFile && ack.readText() == "-1") fixture.controller.cancelFreeze() }
+        fixture.controller.freeze(pageOut = true, spill = true) { assertFalse(it) }
+        assertEquals(listOf(1 to 4_000_000L), fixture.spills)
+        assertEquals(listOf<String?>("1"), fixture.resumeAtContinue)
+        assertEquals(listOf(1 to 0), fixture.restores)
+    }
+
+    @Test fun aGuestThatCouldNotSpillIsReadBackFromZram() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.spillFallsBack = true
+        fixture.controller.freeze(pageOut = true, spill = true) { assertTrue(it) }
+        assertEquals(listOf(0 to 0L), fixture.spills)
+        val before = fixture.signals.size
+        fixture.controller.resume { assertTrue(it) }
+        assertEquals(listOf(GAME), fixture.signals.drop(before).filter { it.signal == URG }.map { it.pid })
+        assertTrue(fixture.restores.isEmpty())
+        assertEquals(1, fixture.pagedIn.size)
+    }
+
+    @Test fun aSpillCutShortByACancelledFreezeIsStillRestored() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.afterSleep = { if (fixture.spills.isNotEmpty()) fixture.controller.cancelFreeze() }
+        fixture.controller.freeze(pageOut = true, spill = true) { assertFalse(it) }
+        assertEquals(listOf<String?>("1"), fixture.resumeAtContinue)
+        assertEquals(listOf(1 to 0), fixture.restores)
+    }
+
     @Test fun theMonitorIsHeldOffWhilePagingOutAndReadingBack() {
         val fixture = fixture(17)
         fixture.control.writeText("0")
@@ -522,6 +608,16 @@ class SessionSuspendControllerTest {
         var unacknowledged = -1
         var handlerStalls = false
         var handlerReplaced = false
+        var spillFallsBack = false
+        var spillUnderWayPolls = 0
+        val spills = mutableListOf<Pair<Int, Long>>()
+        val restores = mutableListOf<Pair<Int, Int>>()
+        val resumeAtContinue = mutableListOf<String?>()
+        private var spilling = false
+        private var spilledBase: String? = null
+        private var restoring = false
+        private var restorePolls = 0
+        private val resume = File(tmp, ".dd-zram.resume")
         private var continuing = false
         val controller = SessionSuspendController(
             { rootPid }, { helpers }, { audioSuspends++ }, { audioResumes++ },
@@ -535,6 +631,8 @@ class SessionSuspendControllerTest {
                 this.unacknowledged = unacknowledged
             },
             pagedIn = { processes, swap, swapBefore, _, _ -> pagedIn += Triple(processes, swap, swapBefore) },
+            spilled = { processes, spilledKb, _, _ -> spills += processes to spilledKb },
+            restored = { processes, unacknowledged, _, _ -> restores += processes to unacknowledged },
         )
 
         init { sync() }
@@ -551,13 +649,16 @@ class SessionSuspendControllerTest {
                     it.state !in listOf('T', 't', 'Z', 'X') && !(neverStop && it == game.threads.last())
                 }?.state = 't'
             } else if (signal == URG) {
-                if (request == "0") { pagingOut = false; pagingIn = true } else pagingOut = true
+                if (request == "4") spilling = true
+                else if (request == "0") { pagingOut = false; pagingIn = true } else pagingOut = true
             } else if (signal == CONT) {
+                if (pid == GAME) resumeAtContinue += resume.takeIf { it.isFile }?.readText()
                 if (clockAtContinue == null && clock.isFile) {
                     clockAtContinue = ByteBuffer.wrap(clock.readBytes()).order(ByteOrder.LITTLE_ENDIAN).long
                 }
                 continuing = true
-                if (!(pid == GAME && blockGameContinue)) group.threads.forEach { if (it.state != 'Z') it.state = 'S' }
+                // a spilled game stays parked by its helper until the memory is back
+                if (!(pid == GAME && (blockGameContinue || restoring))) group.threads.forEach { if (it.state != 'Z') it.state = 'S' }
             }
             sync()
         }
@@ -573,6 +674,30 @@ class SessionSuspendControllerTest {
 
         private fun sleep(millis: Long) {
             now += millis
+            if (spilling && spillUnderWayPolls > 0) {
+                spillUnderWayPolls--
+                File(control.parentFile, "${control.name}.ack.$GAME").writeText("-1")
+            } else if (spilling) {
+                spilling = false
+                val ack = File(control.parentFile, "${control.name}.ack.$GAME")
+                if (spillFallsBack) {
+                    gameSwapKb += gameResidentKb
+                    gameResidentKb = 0L
+                    ack.writeText("0")
+                } else {
+                    spilledBase = resume.takeIf { it.isFile }?.readText()
+                    ack.writeText(gameResidentKb.toString())
+                    gameResidentKb = 0L
+                    restoring = true
+                    restorePolls = 0
+                }
+            }
+            if (restoring && continuing && resume.takeIf { it.isFile }?.readText() != spilledBase && ++restorePolls >= 5) {
+                restoring = false
+                gameResidentKb = 4_000_000L
+                File(control.parentFile, "${control.name}.restored.$GAME").writeText("120")
+                game.threads.forEach { if (it.state != 'Z') it.state = 'S' }
+            }
             if (pagingOut && !handlerReplaced) {
                 File(control.parentFile, "${control.name}.ack.$GAME").apply { if (!exists()) writeText("") }
             }
