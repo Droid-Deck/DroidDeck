@@ -103,7 +103,8 @@ object LibraryScores {
         if (wants.isEmpty()) return
         loadReviews(context)
         post(wants, apps, scores)
-        if (refreshReviews(context, wants.mapNotNull { apps[it.key] }.distinct())) post(wants, apps, scores)
+        val shown = { wants.filter { it.key in demand }.mapNotNullTo(HashSet()) { apps[it.key] } }
+        if (refreshReviews(context, wants.mapNotNull { apps[it.key] }.distinct(), shown)) post(wants, apps, scores)
     }
 
     private fun post(wants: List<Want>, apps: Map<String, Long?>, scores: Map<String, Int>) {
@@ -122,13 +123,19 @@ object LibraryScores {
 
     private fun reviewFile(context: Context) = File(context.filesDir, "game-facts/steam-reviews.json")
 
-    /** Fetches the reviews that are missing or older than a week; true when any arrived. */
-    private fun refreshReviews(context: Context, appIds: List<Long>): Boolean {
+    /**
+     * Fetches the reviews that are missing or older than a week, for the apps the Library still [shown]; true when any
+     * arrived. A failed request ends the round: the next request from the Library tries again a minute later.
+     */
+    private fun refreshReviews(context: Context, appIds: List<Long>, shown: () -> Set<Long>): Boolean {
         val now = System.currentTimeMillis()
         val stale = appIds.filter { id -> reviewCache[id]?.let { now - it.second < REVIEWS_TTL_MS } != true }
         var changed = false
-        for (chunk in stale.chunked(BATCH)) {
-            val got = fetchReviews(chunk) ?: continue
+        for (all in stale.chunked(BATCH)) {
+            val wanted = shown()
+            val chunk = all.filter { it in wanted }
+            if (chunk.isEmpty()) continue
+            val got = fetchReviews(chunk) ?: break
             for (id in chunk) reviewCache[id] = got[id] to now
             changed = true
         }
