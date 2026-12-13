@@ -71,15 +71,21 @@ object XboxBackend : StoreBackend {
                     "added=${added.size} (owned ${added.values.count { it == "owned" }}, gamepass ${added.values.count { it == "gamepass" }})")
                 val entitlements = licenses + added
                 val returned = java.util.concurrent.atomic.AtomicInteger()
+                val drops = java.util.TreeMap<String, Int>()
                 val supported = XboxCatalog.productBatches(entitlements.keys.toList(), market) { batch ->
                     returned.addAndGet(batch.size)
-                    batch.mapNotNull { XboxCatalog.product(it, entitlements, cloud) }
+                    batch.mapNotNull { product ->
+                        XboxCatalog.product(product, entitlements, cloud) { reason ->
+                            synchronized(drops) { drops[reason] = (drops[reason] ?: 0) + 1 }
+                        }
+                    }
                 }
                 val games = mergeEditions(supported).sortedBy { it.title.lowercase() }
                 StoresState.logLine("Xbox: library catalog requested=${entitlements.size} returned=${returned.get()} supported=${supported.size} " +
                     "shown=${games.size} backend-skipped=${response.optInt("skippedEntitlements")} " +
                     "pc=${games.count { it.xboxPc }} cloud=${games.count { it.xboxCloud }} cloud-only=${games.count { !it.xboxPc }} " +
-                    "cloud-lists=${cloud?.gamePass?.size ?: -1}/${cloud?.all?.size ?: -1}")
+                    "cloud-lists=${cloud?.gamePass?.size ?: -1}/${cloud?.all?.size ?: -1} folded=${supported.size - games.size}" +
+                    drops.entries.joinToString("") { " ${it.key}=${it.value}" })
                 synchronized(this) {
                     if (current != generation || StoreAccounts.signedInAs(app, store) != account) return@Thread
                     access = entitlements

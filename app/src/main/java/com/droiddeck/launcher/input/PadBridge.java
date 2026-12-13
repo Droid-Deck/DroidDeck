@@ -277,6 +277,14 @@ public final class PadBridge {
         return lower.startsWith("uinput-") || lower.startsWith("uinput_") || lower.equals("ui-input-xiaomi");
     }
 
+    private static boolean isVirtualInput(InputDevice device) {
+        // scrcpy's UHID pad is internal and reports the wired Xbox 360 USB identity.
+        return device.isVirtual() || isSystemVirtualInputName(device.getName())
+                || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !device.isExternal()
+                && device.getVendorId() == 0x045e && device.getProductId() == 0x028e
+                && "Microsoft X-Box 360 Pad".equals(device.getName()));
+    }
+
     private static boolean isDigitizer(InputDevice device) {
         return device.supportsSource(InputDevice.SOURCE_TOUCHSCREEN)
                 || device.supportsSource(InputDevice.SOURCE_STYLUS)
@@ -285,7 +293,7 @@ public final class PadBridge {
 
     public static boolean isFromController(InputDevice device) {
         if (device == null) return false;
-        if (device.isVirtual() || isSystemVirtualInputName(device.getName())) return false;
+        if (isVirtualInput(device)) return false;
         if (device.supportsSource(InputDevice.SOURCE_GAMEPAD)) return true;
         // Touch/stylus digitizers (e.g. Xiaomi tablet stylus nodes) can also advertise SOURCE_JOYSTICK.
         if (isDigitizer(device)) return false;
@@ -306,7 +314,7 @@ public final class PadBridge {
     }
 
     static boolean isControllerKeyEvent(KeyEvent event, InputDevice device) {
-        if (device == null || device.isVirtual() || isSystemVirtualInputName(device.getName())) return false;
+        if (device == null || isVirtualInput(device)) return false;
         if (KeyEvent.isGamepadButton(event.getKeyCode())) {
             return device.supportsSource(InputDevice.SOURCE_GAMEPAD)
                     || (device.supportsSource(InputDevice.SOURCE_JOYSTICK) && !isDigitizer(device));
@@ -334,8 +342,7 @@ public final class PadBridge {
     }
 
     static boolean isControllerMotionEvent(MotionEvent event, InputDevice device) {
-        return event.isFromSource(InputDevice.SOURCE_JOYSTICK) && device != null && !device.isVirtual()
-                && !isSystemVirtualInputName(device.getName())
+        return event.isFromSource(InputDevice.SOURCE_JOYSTICK) && device != null && !isVirtualInput(device)
                 && (device.supportsSource(InputDevice.SOURCE_GAMEPAD)
                 || (device.supportsSource(InputDevice.SOURCE_JOYSTICK) && !isDigitizer(device)));
     }

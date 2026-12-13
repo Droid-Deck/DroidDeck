@@ -103,6 +103,21 @@ case "$verb" in
     done
     # The HUD's GPU-load folder is a guest path; the bionic game writes to it by its Android path.
     [ -n "${DROIDDECK_GPU_LOAD_DIR:-}" ] && { DROIDDECK_GPU_LOAD_DIR=$(real "$DROIDDECK_GPU_LOAD_DIR"); export DROIDDECK_GPU_LOAD_DIR; }
+    # The in-game upscaler's folders and files (droiddeck-game-env sets them as guest paths); the bridge folder on
+    # WINEDLLPATH and the NPU skeleton folder at the head of ADSP_LIBRARY_PATH as well.
+    for v in DROIDDECK_UPSCALE_DIR DROIDDECK_UPSCALE_CTRL_FILE DROIDDECK_UPSCALE_STATUS_FILE DROIDDECK_UPSCALE_NATIVELIB_DIR; do
+      [ -n "${!v:-}" ] && { printf -v "$v" '%s' "$(real "${!v}")"; export "${v?}"; }
+    done
+    if [ -n "${DROIDDECK_UPSCALE:-}" ] && [ -n "${WINEDLLPATH:-}" ]; then
+      out=""
+      IFS=: read -r -a parts <<< "$WINEDLLPATH"
+      for part in "${parts[@]}"; do [ -n "$part" ] && out="${out:+$out:}$(real "$part")"; done
+      WINEDLLPATH=$out; export WINEDLLPATH
+    fi
+    if [ -n "${DROIDDECK_UPSCALE:-}" ] && [ -n "${ADSP_LIBRARY_PATH:-}" ]; then
+      head=${ADSP_LIBRARY_PATH%%;*}
+      ADSP_LIBRARY_PATH="$(real "$head")${ADSP_LIBRARY_PATH#"$head"}"; export ADSP_LIBRARY_PATH
+    fi
     # So are the graphics log locations Detailed graphics logs or game debugging set for this launch.
     for v in DXVK_LOG_PATH VKD3D_LOG_FILE MESA_LOG_FILE; do
       [ -n "${!v:-}" ] && { printf -v "$v" '%s' "$(real "${!v}")"; export "${v?}"; }

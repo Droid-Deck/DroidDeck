@@ -20,12 +20,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -45,6 +48,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.droiddeck.launcher.R
+import kotlinx.coroutines.flow.first
 
 class TypingRequest(
     initial: TextFieldValue,
@@ -75,7 +79,10 @@ class TypingRequest(
 
 internal val LocalBottomTyping = staticCompositionLocalOf { false }
 
-internal class BottomScreenTextInput(private val fallback: TextInputService) : PlatformTextInputService {
+internal class BottomScreenTextInput(
+    private val fallback: TextInputService,
+    private val onClose: () -> Unit,
+) : PlatformTextInputService {
     private var session: TextInputSession? = null
 
     override fun startInput(
@@ -84,8 +91,13 @@ internal class BottomScreenTextInput(private val fallback: TextInputService) : P
     ) {
         session?.let { fallback.stopInput(it) }
         session = null
-        if (DualScreenPanel.attached) DualScreenPanel.startTyping(TypingRequest(value, imeOptions, { onEditCommand(TypingRequest.editsFor(it)) }, onImeActionPerformed))
-        else session = fallback.startInput(value, imeOptions, onEditCommand, onImeActionPerformed)
+        if (DualScreenPanel.attached) {
+            DualScreenPanel.startTyping(TypingRequest(
+                value, imeOptions, { onEditCommand(TypingRequest.editsFor(it)) }, onImeActionPerformed, onClose,
+            ))
+        } else {
+            session = fallback.startInput(value, imeOptions, onEditCommand, onImeActionPerformed)
+        }
     }
 
     override fun stopInput() {
@@ -128,11 +140,13 @@ internal fun TypingPanel(
     }
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
-    LaunchedEffect(request) {
-        kotlinx.coroutines.delay(120)
+    val windowInfo = LocalWindowInfo.current
+    LaunchedEffect(request, showKeyboard, windowInfo) {
         if (!showKeyboard) return@LaunchedEffect
-        runCatching { focus.requestFocus() }
-        keyboard?.show()
+        snapshotFlow { windowInfo.isWindowFocused }.first { it }
+        focus.requestFocus()
+        withFrameNanos { }
+        if (windowInfo.isWindowFocused) keyboard?.show()
     }
     val options = request.imeOptions
     val secret = options.keyboardType == KeyboardType.Password || options.keyboardType == KeyboardType.NumberPassword
