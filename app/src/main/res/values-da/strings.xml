@@ -4669,6 +4669,7 @@
     <string name="game_upscaler_npu_prep_button_ready">Klar · %1$d%%</string>
     <string name="game_upscaler_npu_off">NPU slået fra</string>
     <string name="game_upscaler_bionic_next">Bruger DroidDeck-Bionic fra næste start</string>
+    <string name="game_upscaler_bionic_later">DroidDeck-Bionic installeres efter denne session</string>
     <string name="game_upscaler_render">Renderstørrelse</string>
     <string name="game_upscaler_render_game">Spillets valg</string>
     <string name="game_upscaler_render_quality">Kvalitet</string>

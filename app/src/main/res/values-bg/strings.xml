@@ -4669,6 +4669,7 @@
     <string name="game_upscaler_npu_prep_button_ready">Готово · %1$d%%</string>
     <string name="game_upscaler_npu_off">NPU е изключен</string>
     <string name="game_upscaler_bionic_next">Ще използва DroidDeck-Bionic от следващото стартиране</string>
+    <string name="game_upscaler_bionic_later">DroidDeck-Bionic ще се инсталира след тази сесия</string>
     <string name="game_upscaler_render">Размер на рендера</string>
     <string name="game_upscaler_render_game">Изборът на играта</string>
     <string name="game_upscaler_render_quality">Качество</string>

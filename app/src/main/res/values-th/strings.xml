@@ -4638,6 +4638,7 @@
     <string name="game_upscaler_npu_prep_button_ready">พร้อม · %1$d%%</string>
     <string name="game_upscaler_npu_off">NPU ปิดอยู่</string>
     <string name="game_upscaler_bionic_next">ใช้ DroidDeck-Bionic ตั้งแต่การเปิดครั้งถัดไป</string>
+    <string name="game_upscaler_bionic_later">DroidDeck-Bionic จะติดตั้งหลังจบเซสชันนี้</string>
     <string name="game_upscaler_render">ขนาดการเรนเดอร์</string>
     <string name="game_upscaler_render_game">ตามที่เกมเลือก</string>
     <string name="game_upscaler_render_quality">คุณภาพ</string>

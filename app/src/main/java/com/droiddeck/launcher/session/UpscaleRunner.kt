@@ -29,6 +29,35 @@ object UpscaleRunner {
 
     private val bionic: ProtonExtras.Tool get() = ProtonExtras.tools.first { it.id == ProtonExtras.BIONIC }
 
+    private const val PENDING_PREFS = "upscaler-bionic-pending"
+    private const val PENDING_KEY = "scopes"
+
+    /** Games whose move to DroidDeck-Bionic waited ([Result.BUSY]): retried by [runPending] when no session runs. */
+    fun addPending(context: Context, scope: String) {
+        val prefs = context.getSharedPreferences(PENDING_PREFS, Context.MODE_PRIVATE)
+        val now = prefs.getStringSet(PENDING_KEY, emptySet()).orEmpty()
+        if (scope !in now) prefs.edit().putStringSet(PENDING_KEY, now + scope).apply()
+    }
+
+    /**
+     * Retries the waiting moves for games that still have an NPU engine; a game switched off or to a GPU engine meanwhile
+     * is dropped. Blocks: call it off the main thread. [onResult] gets each game's result.
+     */
+    fun runPending(context: Context, onInstall: () -> Unit = {}, onResult: (Result, String?) -> Unit = { _, _ -> }) {
+        if (SessionState.running) return
+        val prefs = context.getSharedPreferences(PENDING_PREFS, Context.MODE_PRIVATE)
+        val waiting = prefs.getStringSet(PENDING_KEY, emptySet()).orEmpty()
+        if (waiting.isEmpty()) return
+        val config = runCatching { GameEnvironmentStore.read(context) }.getOrNull() ?: return
+        val left = waiting.filter { scope ->
+            if (com.droiddeck.launcher.core.GameUpscaler.choice(config, scope)?.engine?.npu != true) return@filter false
+            val (result, problem) = ensureBionic(context, scope, onInstall)
+            onResult(result, problem)
+            result == Result.BUSY
+        }.toSet()
+        prefs.edit().putStringSet(PENDING_KEY, left).apply()
+    }
+
     internal fun isBionic(dir: String?, prefix: String): Boolean = dir != null && dir.startsWith(prefix)
 
     /** The Proton folder name the game starts with: its own pick, else the default; null when neither is known. */

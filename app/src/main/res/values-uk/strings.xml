@@ -4751,6 +4751,7 @@
     <string name="game_upscaler_npu_prep_button_ready">Готово · %1$d%%</string>
     <string name="game_upscaler_npu_off">NPU вимкнено</string>
     <string name="game_upscaler_bionic_next">DroidDeck-Bionic з наступного запуску</string>
+    <string name="game_upscaler_bionic_later">DroidDeck-Bionic встановиться після цього сеансу</string>
     <string name="game_upscaler_render">Роздільність рендеру</string>
     <string name="game_upscaler_render_game">Як у грі</string>
     <string name="game_upscaler_render_quality">Якість</string>

@@ -2032,6 +2032,11 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
     var status by remember { mutableStateOf<com.droiddeck.launcher.core.GameUpscaler.Status?>(null) }
     var waiting by remember { mutableStateOf(false) }
     var hasFiles by remember(scope) { mutableStateOf(false) }
+    // Render size labels: the running game's live output only when it is the selected profile's game, else what was
+    // recorded for this game (refreshed every second), else the game resolution DroidDeck sets.
+    var liveOutput by remember(scope) { mutableStateOf<Pair<Int, Int>?>(null) }
+    var savedOutput by remember(scope) { mutableStateOf<Pair<Int, Int>?>(null) }
+    val outputGuess = remember(scope) { com.droiddeck.launcher.session.UpscaleComponent.gameOutputGuess(context, stored, scope) }
     LaunchedEffect(scope) {
         while (true) {
             val now = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -2042,9 +2047,14 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
                 )
             }
             status = now.first
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val outputs = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 com.droiddeck.launcher.session.UpscaleComponent.noteOutput(context, now.first)
+                val running = com.droiddeck.launcher.session.UpscaleComponent.launchScan(context)?.appId == scope
+                val live = now.first?.takeIf { running && it.active }?.let { com.droiddeck.launcher.session.UpscaleComponent.parseSize(it.output) }
+                live to com.droiddeck.launcher.session.UpscaleComponent.lastOutput(context, scope)
             }
+            liveOutput = outputs.first
+            savedOutput = outputs.second
             waiting = now.second
             hasFiles = now.third
             val npu = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -2084,8 +2094,7 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
     val sharpness = com.droiddeck.launcher.core.GameUpscaler.sharpnessSteps.map { it to stringResource(R.string.game_upscaler_sharpness_value, it) }
     // Render sizes labelled with the size the running game is upscaled to (else the one it last ran at); the choice
     // reaches the game at its next launch, when it asks the upscaler how small to draw.
-    val lastOutput = remember(scope) { com.droiddeck.launcher.session.UpscaleComponent.lastOutput(context, scope) }
-    val renderOutput = status?.takeIf { it.active }?.let { com.droiddeck.launcher.session.UpscaleComponent.parseSize(it.output) } ?: lastOutput
+    val renderOutput = liveOutput ?: savedOutput ?: outputGuess
     val renderSizes: List<Pair<com.droiddeck.launcher.core.GameUpscaler.RenderSize?, String>> =
         listOf<Pair<com.droiddeck.launcher.core.GameUpscaler.RenderSize?, String>>(null to stringResource(R.string.game_upscaler_render_game)) +
             com.droiddeck.launcher.core.GameUpscaler.RenderSize.entries.map { render ->
@@ -2095,7 +2104,7 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
                     com.droiddeck.launcher.core.GameUpscaler.RenderSize.PERFORMANCE -> R.string.game_upscaler_render_performance
                     com.droiddeck.launcher.core.GameUpscaler.RenderSize.ULTRA -> R.string.game_upscaler_render_ultra
                 })
-                render to (renderOutput?.let { out -> render.size(out).let { (w, h) -> "$w×$h · $name" } } ?: name)
+                render to render.size(renderOutput).let { (w, h) -> "$w×$h · $name" }
             }
     val waitingText = stringResource(R.string.game_upscaler_waiting)
     /** Saved for the game; when it is the game running, its layer follows engine and sharpness at once, and stays on in Auto. */

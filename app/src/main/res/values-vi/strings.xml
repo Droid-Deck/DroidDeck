@@ -4638,6 +4638,7 @@
     <string name="game_upscaler_npu_prep_button_ready">Sẵn sàng · %1$d%%</string>
     <string name="game_upscaler_npu_off">NPU đang tắt</string>
     <string name="game_upscaler_bionic_next">Dùng DroidDeck-Bionic từ lần chạy tới</string>
+    <string name="game_upscaler_bionic_later">DroidDeck-Bionic sẽ được cài sau phiên này</string>
     <string name="game_upscaler_render">Kích thước kết xuất</string>
     <string name="game_upscaler_render_game">Theo game</string>
     <string name="game_upscaler_render_quality">Chất lượng</string>

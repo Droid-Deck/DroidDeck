@@ -571,9 +571,35 @@ object UpscaleComponent {
         if (prefs.getString(app, null) != text) prefs.edit().putString(app, text).apply()
     }
 
-    /** The output size [noteOutput] saw for [scope], if any. */
-    fun lastOutput(context: Context, scope: String): Pair<Int, Int>? =
-        parseSize(context.getSharedPreferences(OUTPUT_PREFS, Context.MODE_PRIVATE).getString(scope, null))
+    /**
+     * The output size the layer last upscaled [scope] to, if known. For the game launched last it is read from the
+     * layer's status file, which keeps its last values after the game ends: so it is known even when neither the HUD
+     * row nor the drawer was open while the game ran ([noteOutput] only runs from those).
+     */
+    fun lastOutput(context: Context, scope: String): Pair<Int, Int>? {
+        val prefs = context.getSharedPreferences(OUTPUT_PREFS, Context.MODE_PRIVATE)
+        val scan = launchScan(context)
+        if (scan != null && scan.appId == scope) {
+            val file = File(runDir(context), "status")
+            val fromLayer = runCatching {
+                if (file.isFile && file.lastModified() >= scan.timestampMs) GameUpscaler.parseStatus(file.readText()) else null
+            }.getOrNull()?.let { parseSize(it.output) }
+            if (fromLayer != null) {
+                val text = "${fromLayer.first}x${fromLayer.second}"
+                if (prefs.getString(scope, null) != text) prefs.edit().putString(scope, text).apply()
+                return fromLayer
+            }
+        }
+        return parseSize(prefs.getString(scope, null))
+    }
+
+    /** The size Render size labels use before the game has run with the upscaler: the game resolution DroidDeck sets. */
+    fun gameOutputGuess(context: Context, config: GameEnvironment.Config?, scope: String): Pair<Int, Int> {
+        val screen = SessionDisplay.screenSize(SessionDisplay.panelSize(context))
+        val resolution = config?.let { runCatching { GameEnvironment.gameResolution(it, scope) }.getOrNull() }
+        val noSteam = config?.let { GameEnvironment.gameNoSteam(it, scope) } == true
+        return if (noSteam && resolution != null) com.droiddeck.launcher.core.GameResolution.resolve(resolution, screen) else screen
+    }
 
     /** What the layer reports, if it wrote in the last few seconds and since the last launch scan. */
     fun status(context: Context, nowMs: Long = System.currentTimeMillis()): GameUpscaler.Status? =

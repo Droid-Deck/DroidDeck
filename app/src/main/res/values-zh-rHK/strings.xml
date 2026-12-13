@@ -4640,6 +4640,7 @@
     <string name="game_upscaler_npu_prep_button_ready">就緒 · %1$d%%</string>
     <string name="game_upscaler_npu_off">NPU 已關閉</string>
     <string name="game_upscaler_bionic_next">下次啟動起使用 DroidDeck-Bionic</string>
+    <string name="game_upscaler_bionic_later">DroidDeck-Bionic 將在本次工作階段結束後安裝</string>
     <string name="game_upscaler_render">渲染尺寸</string>
     <string name="game_upscaler_render_game">由遊戲決定</string>
     <string name="game_upscaler_render_quality">品質</string>

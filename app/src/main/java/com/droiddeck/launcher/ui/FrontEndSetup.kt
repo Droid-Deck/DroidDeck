@@ -1109,18 +1109,43 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
 internal fun moveToBionicForNpu(context: android.content.Context, scope: String) {
     val app = context.applicationContext
     val main = android.os.Handler(android.os.Looper.getMainLooper())
-    fun toast(text: String) = main.post { android.widget.Toast.makeText(app, text, android.widget.Toast.LENGTH_SHORT).show() }
+    fun toast(text: String) { main.post { android.widget.Toast.makeText(app, text, android.widget.Toast.LENGTH_SHORT).show() } }
     Thread({
         val (result, problem) = com.droiddeck.launcher.session.UpscaleRunner.ensureBionic(app, scope) {
             toast(app.getString(R.string.pextra_installing, "DroidDeck-Bionic"))
         }
-        when (result) {
-            com.droiddeck.launcher.session.UpscaleRunner.Result.MOVED -> toast(app.getString(R.string.game_upscaler_bionic_next))
-            com.droiddeck.launcher.session.UpscaleRunner.Result.FAILED ->
-                toast(app.getString(R.string.game_upscaler_bionic_failed, problem ?: "?"))
-            else -> Unit
-        }
+        reportBionicMove(app, scope, result, problem, ::toast)
     }, "upscaler-npu-bionic").start()
+}
+
+private fun reportBionicMove(app: android.content.Context, scope: String?, result: com.droiddeck.launcher.session.UpscaleRunner.Result,
+                             problem: String?, toast: (String) -> Unit) {
+    when (result) {
+        com.droiddeck.launcher.session.UpscaleRunner.Result.MOVED -> toast(app.getString(R.string.game_upscaler_bionic_next))
+        com.droiddeck.launcher.session.UpscaleRunner.Result.FAILED ->
+            toast(app.getString(R.string.game_upscaler_bionic_failed, problem ?: "?"))
+        // A session runs (or another Proton install does): the move is kept and retried when the front end returns.
+        com.droiddeck.launcher.session.UpscaleRunner.Result.BUSY -> {
+            if (scope != null) com.droiddeck.launcher.session.UpscaleRunner.addPending(app, scope)
+            toast(app.getString(R.string.game_upscaler_bionic_later))
+        }
+        else -> Unit
+    }
+}
+
+/** Moves to DroidDeck-Bionic that had to wait for a session to end ([moveToBionicForNpu] got BUSY), off the main thread. */
+internal fun runPendingBionicMoves(context: android.content.Context) {
+    val app = context.applicationContext
+    val main = android.os.Handler(android.os.Looper.getMainLooper())
+    fun toast(text: String) { main.post { android.widget.Toast.makeText(app, text, android.widget.Toast.LENGTH_SHORT).show() } }
+    Thread({
+        com.droiddeck.launcher.session.UpscaleRunner.runPending(app,
+            onInstall = { toast(app.getString(R.string.pextra_installing, "DroidDeck-Bionic")) },
+            onResult = { result, problem ->
+                // Still waiting: it stays queued and says nothing more until it can run.
+                if (result != com.droiddeck.launcher.session.UpscaleRunner.Result.BUSY) reportBionicMove(app, null, result, problem, ::toast)
+            })
+    }, "upscaler-npu-bionic-pending").start()
 }
 
 internal class GameSettingsState(private val appContext: android.content.Context, val scope: String) {
@@ -1242,7 +1267,7 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
     // resolution DroidDeck gives it.
     val renderOutput = remember(host.open == key, resolution, noSteam) {
         com.droiddeck.launcher.session.UpscaleComponent.lastOutput(appContext, scope)
-            ?: if (noSteam && resolution != null) com.droiddeck.launcher.core.GameResolution.resolve(resolution, screen) else screen
+            ?: com.droiddeck.launcher.session.UpscaleComponent.gameOutputGuess(appContext, current, scope)
     }
     val renderGame = stringResource(R.string.game_upscaler_render_game)
     val renderNames = mapOf(

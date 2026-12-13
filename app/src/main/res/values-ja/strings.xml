@@ -4638,6 +4638,7 @@
     <string name="game_upscaler_npu_prep_button_ready">準備完了 · %1$d%%</string>
     <string name="game_upscaler_npu_off">NPU オフ</string>
     <string name="game_upscaler_bionic_next">次回の起動から DroidDeck-Bionic を使用</string>
+    <string name="game_upscaler_bionic_later">DroidDeck-Bionic はこのセッションの後にセットアップされます</string>
     <string name="game_upscaler_render">レンダリング解像度</string>
     <string name="game_upscaler_render_game">ゲームの設定</string>
     <string name="game_upscaler_render_quality">品質</string>

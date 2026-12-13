@@ -4669,6 +4669,7 @@
     <string name="game_upscaler_npu_prep_button_ready">तैयार · %1$d%%</string>
     <string name="game_upscaler_npu_off">NPU बंद</string>
     <string name="game_upscaler_bionic_next">अगली शुरुआत से DroidDeck-Bionic का उपयोग</string>
+    <string name="game_upscaler_bionic_later">DroidDeck-Bionic इस सत्र के बाद सेट होगा</string>
     <string name="game_upscaler_render">रेंडर आकार</string>
     <string name="game_upscaler_render_game">गेम की पसंद</string>
     <string name="game_upscaler_render_quality">गुणवत्ता</string>

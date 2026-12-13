@@ -4669,6 +4669,7 @@
     <string name="game_upscaler_npu_prep_button_ready">Έτοιμο · %1$d%%</string>
     <string name="game_upscaler_npu_off">NPU ανενεργή</string>
     <string name="game_upscaler_bionic_next">Χρήση DroidDeck-Bionic από την επόμενη εκκίνηση</string>
+    <string name="game_upscaler_bionic_later">Το DroidDeck-Bionic θα εγκατασταθεί μετά από αυτή τη συνεδρία</string>
     <string name="game_upscaler_render">Μέγεθος απόδοσης</string>
     <string name="game_upscaler_render_game">Επιλογή παιχνιδιού</string>
     <string name="game_upscaler_render_quality">Ποιότητα</string>

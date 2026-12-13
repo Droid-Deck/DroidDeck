@@ -174,8 +174,8 @@ static VkImage blank_depth_get(WlFsr4Pipeline *p, VkCommandBuffer cb, uint32_t w
 
 /*
  * HUD string for a frame an NPU engine left to the GPU, from that frame's reason: the NPU still starting (graph
- * load, first job), busy, a failed job, or no NPU at all (its start failed; always so in the PRoot/glibc build,
- * which has no QNN). Replaces the single "(NPU warmup)", which also showed when the NPU never ran.
+ * load, first job), busy, a failed job, a game image the NPU cannot be given, or no NPU at all (its start failed;
+ * always so in the PRoot/glibc build, which has no QNN). Replaces the single "(NPU warmup)", which also showed when the NPU never ran.
  */
 static const char *npu_gpu_tag(int full, const char *reason) {
 #ifdef DD_UPSCALE_NO_ANDROID
@@ -188,6 +188,10 @@ static const char *npu_gpu_tag(int full, const char *reason) {
         return full ? "FSR4.1-Full-GPU (NPU error)" : "FSR4.1-Lite-GPU (NPU error)";
     if (reason && strstr(reason, "npu_busy"))
         return full ? "FSR4.1-Full-GPU (NPU busy)" : "FSR4.1-Lite-GPU (NPU busy)";
+    // The game's color image cannot be copied (no TRANSFER_SRC, e.g. some native XeSS games): the NPU never gets
+    // this game's frames, so it is not "starting".
+    if (reason && strstr(reason, "color_no_transfer"))
+        return full ? "FSR4.1-Full-GPU (NPU not usable)" : "FSR4.1-Lite-GPU (NPU not usable)";
     return full ? "FSR4.1-Full-GPU (NPU starting)" : "FSR4.1-Lite-GPU (NPU starting)";
 #endif
 }
