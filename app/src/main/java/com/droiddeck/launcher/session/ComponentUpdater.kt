@@ -16,7 +16,7 @@ object ComponentUpdater {
     private const val TAG = "ComponentUpdater"
     private const val CHECK_EVERY_MS = 3_600_000L
     private const val BOOTED_KEPT = 200
-    private const val FEX_TAG_FILE = "usr/local/share/fex-emu/.droiddeck-tag"
+    private const val FEX_HISTORY_FILE = "usr/local/share/fex-emu/.droiddeck-history"
     private const val HANDED_BACK = "handedBack"
     private const val PINNED_NOTE = "pinnedNote"
     internal const val HAND_BACK_FILES = "handBackFiles"
@@ -108,6 +108,7 @@ object ComponentUpdater {
             .flatMap { f -> runCatching { f.readLines() }.getOrDefault(emptyList()).asSequence() }
     }
 
+    private val HISTORY = Regex("""(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) (\S+)""")
     private val STAMP = Regex("""^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)]""")
 
     private fun latestStamp(context: Context): String =
@@ -435,15 +436,16 @@ object ComponentUpdater {
         }
         val format = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
         val autoRuns = runs.filter { run -> (runCatching { format.parse(run.start)?.time }.getOrNull() ?: Long.MAX_VALUE) >= choiceAt / 1000 * 1000 }
-        val installed = runCatching { File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(context), FEX_TAG_FILE).readText().trim() }.getOrDefault("")
-        if (!ls.has("current") && installed.isNotEmpty()) ls.put("current", installed).put("previous", installed)
-        val ran = installed.isNotEmpty() && (installed == ls.optString("current") || installed == ls.optString("previous"))
-        if (ran && installed != ls.optString("current")) ls.put("since", fexStamp(x64, arm64))
-        if (autoRuns.isNotEmpty() && ran) {
+        val history = fexHistory(context)
+        if (!ls.has("current")) history.lastOrNull()?.let { ls.put("current", it.second).put("previous", it.second) }
+        fun builtAt(start: String) = history.lastOrNull { it.first <= start }?.second
+        val tracked = setOf(ls.optString("current"), ls.optString("previous"))
+        val judged = autoRuns.filter { builtAt(it.start) in tracked }
+        if (judged.isNotEmpty()) {
             val verdict = ComponentUpdates.judge(ComponentUpdates.Trial(
                 ls.optString("current"), ls.optString("previous"), ls.optString("since"),
                 ls.optJSONObject("booted").texts(), ls.optJSONObject("failed").ints(),
-            ), autoRuns)
+            ), judged) { builtAt(it.start).orEmpty() }
             ls.put("booted", JSONObject(verdict.booted.entries.toList().takeLast(BOOTED_KEPT).associate { it.key to it.value } as Map<*, *>))
             ls.put("failed", JSONObject(verdict.failed as Map<*, *>))
             if (verdict.rollBack) {
@@ -466,6 +468,10 @@ object ComponentUpdater {
         ls.put("previous", if (trial) current else back).put("current", target.tag).put("since", fexStamp(x64, arm64)).put("failed", JSONObject())
         if (trial) notes += context.getString(R.string.comp_auto_updated, context.getString(R.string.fex_slot_linux), target.tag).also { ls.put("note", it) }
     }
+
+    private fun fexHistory(context: Context): List<Pair<String, String>> =
+        runCatching { File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(context), FEX_HISTORY_FILE).readLines() }.getOrDefault(emptyList())
+            .mapNotNull { line -> HISTORY.matchEntire(line.trim())?.let { it.groupValues[1] to it.groupValues[2] } }
 
     private fun fexStamp(x64: Sequence<String>, arm64: Sequence<String>): String =
         (x64 + arm64).mapNotNull { STAMP.find(it)?.groupValues?.get(1) }.maxOrNull() ?: "0"

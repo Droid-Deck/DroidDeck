@@ -249,9 +249,12 @@ class ComponentUpdatesTest {
             .put("builds", JSONArray().put(entry("2612-r24")).put(entry("2612-r23"))).toString())
     }
 
-    private fun fexTrial(context: Context, closes: Int, installed: String = "fex-2612-r24") {
+    private fun fexHistory(context: Context, vararg lines: String) =
         File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(context), "usr/local/share/fex-emu").apply { mkdirs() }
-            .resolve(".droiddeck-tag").writeText("$installed\n")
+            .resolve(".droiddeck-history").writeText(lines.joinToString("") { "$it\n" })
+
+    private fun fexTrial(context: Context, closes: Int, installed: String = "fex-2612-r24") {
+        fexHistory(context, "2026-12-01 08:00:00 fex-2612-r23", "2026-12-01 10:00:00 $installed")
         val dir = File(context.filesDir, "components").apply { mkdirs() }
         File(dir, "updates.json").writeText(JSONObject().put("fexLinux", JSONObject().put("current", "fex-2612-r24")
             .put("previous", "fex-2612-r23").put("since", "2026-12-01 10:00:00")
@@ -277,8 +280,7 @@ class ComponentUpdatesTest {
     @Test fun linuxFexFirstTrialKeepsTheBootsOfTheInstalledBuild() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         fexCatalog(context)
-        File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(context), "usr/local/share/fex-emu").apply { mkdirs() }
-            .resolve(".droiddeck-tag").writeText("fex-2612-r23\n")
+        fexHistory(context, "2026-12-01 08:00:00 fex-2612-r23")
         val logs = File(SessionPrefs.steamRoot(context, "x86_64"), "logs").apply { mkdirs() }
         val tool = "/root/.local/share/Steam/compatibilitytools.d/Proton 10.0/proton waitforexitandrun"
         File(logs, "console_log.txt").writeText("[2026-12-01 09:00:00] Game process added : AppID 440 \"$tool\"\n[2026-12-01 09:05:00] Game process removed: AppID 440 \"$tool\"\n")
@@ -287,7 +289,7 @@ class ComponentUpdatesTest {
         assertEquals("fex-2612-r24", ls.getString("current"))
         assertEquals("fex-2612-r23", ls.getString("previous"))
         assertEquals("fex-2612-r23", ls.getJSONObject("booted").optString("440"))
-        File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(context), "usr/local/share/fex-emu/.droiddeck-tag").writeText("fex-2612-r24\n")
+        fexHistory(context, "2026-12-01 08:00:00 fex-2612-r23", "2026-12-01 09:30:00 fex-2612-r24")
         File(logs, "console_log.txt").appendText((1..2).joinToString("") { i ->
             "[2026-12-01 10:0$i:00] Game process added : AppID 440 \"$tool\"\n[2026-12-01 10:0$i:05] Game process removed: AppID 440 \"$tool\"\n"
         })
@@ -295,6 +297,19 @@ class ComponentUpdatesTest {
         ls = JSONObject(File(context.filesDir, "components/updates.json").readText()).getJSONObject("fexLinux")
         assertEquals("fex-2612-r23", ls.getString("current"))
         assertEquals(listOf("fex-2612-r24"), (0 until ls.getJSONArray("bad").length()).map { ls.getJSONArray("bad").getString(it) })
+    }
+
+    @Test fun linuxFexLaunchesBeforeTheInstalledBuildArrivedAreNotCounted() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        fexCatalog(context)
+        fexHistory(context, "2026-12-01 09:30:00 fex-2612-r23")
+        val logs = File(SessionPrefs.steamRoot(context, "x86_64"), "logs").apply { mkdirs() }
+        val tool = "/root/.local/share/Steam/compatibilitytools.d/Proton 10.0/proton waitforexitandrun"
+        File(logs, "console_log.txt").writeText("[2026-12-01 09:00:00] Game process added : AppID 440 \"$tool\"\n[2026-12-01 09:05:00] Game process removed: AppID 440 \"$tool\"\n")
+        ComponentUpdater.ensure(context, false)
+        val ls = JSONObject(File(context.filesDir, "components/updates.json").readText()).getJSONObject("fexLinux")
+        assertEquals("fex-2612-r23", ls.getString("previous"))
+        assertFalse(ls.optJSONObject("booted")?.has("440") ?: false)
     }
 
     @Test fun linuxFexClosesOnTheKeptPreviousBuildDoNotJudgeTheTrial() {

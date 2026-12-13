@@ -77,6 +77,20 @@ class FexInstallTest(unittest.TestCase):
         self.assertTrue((self.root / "usr/local/lib/libxxhash.so.0").is_file())
         self.assertEqual("fex-2610-r6", self.tag())
 
+    def test_an_installed_build_is_recorded_with_its_time(self):
+        history = self.root / "usr/local/share/fex-emu/.droiddeck-history"
+        history.write_text("2026-12-01 09:00:00 fex-2610-r5\n")
+        result, _ = self.install(installed_loads=True)
+        self.assertEqual("OK", result)
+        lines = history.read_text().splitlines()
+        self.assertEqual("2026-12-01 09:00:00 fex-2610-r5", lines[0])
+        self.assertRegex(lines[1], r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d fex-2610-r6$")
+
+    def test_a_failed_install_records_nothing(self):
+        result, _ = self.install(installed_loads=False)
+        self.assertEqual("FAILED", result)
+        self.assertFalse((self.root / "usr/local/share/fex-emu/.droiddeck-history").exists())
+
     def test_an_installed_copy_that_does_not_load_puts_the_old_files_back(self):
         result, err = self.install(installed_loads=False)
         self.assertEqual("FAILED", result)

@@ -48,6 +48,8 @@ fex_install() {
      ( while IFS= read -r f; do rm -f "$dst$f" || exit 1; done < "$tmp/stale" ) && fex_loads "$dst" &&
      mkdir -p "${dst}usr/local/share/fex-emu" && echo "$tag" > "${dst}usr/local/share/fex-emu/.droiddeck-tag"; then
     rm -rf "$tmp"
+    f="${dst}usr/local/share/fex-emu/.droiddeck-history"
+    { tail -n 49 "$f" 2>/dev/null; echo "$(date '+%Y-%m-%d %H:%M:%S') $tag"; } > "$f.new" && mv -f "$f.new" "$f" || rm -f "$f.new"
     return 0
   fi
   echo "== FEX $tag: the installed copy did not load or its tag was not written; putting the previous files back" >&2
@@ -64,6 +66,9 @@ fex_ready() {
   local have ok=
   have=$(cat /usr/local/share/fex-emu/.droiddeck-tag 2>/dev/null || true)
   [ -x /usr/local/bin/FEX ] && fex_loads / && ok=1
+  if [ -n "$ok" ] && [ -n "$have" ] && [ "$(tail -n 1 /usr/local/share/fex-emu/.droiddeck-history 2>/dev/null | cut -d' ' -f3)" != "$have" ]; then
+    echo "$(date '+%Y-%m-%d %H:%M:%S') $have" >> /usr/local/share/fex-emu/.droiddeck-history || true
+  fi
   if [ -n "${DD_FEX_TAG:-}" ]; then
     if [ -n "$ok" ] && [ "$have" = "$DD_FEX_TAG" ]; then FEX_NOW=$have FEX_FROM=catalog; return 0; fi
     step "downloading FEX ($DD_FEX_TAG)"
