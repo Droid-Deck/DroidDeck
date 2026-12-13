@@ -5143,7 +5143,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun inputGameKey(): String? = bottomGameKey()?.let(::boundedInputGameKey)
 
-    /** Opens the effective controls. Fork a per-game part only when the editor saves an actual change. */
+    /**
+     * Opens the effective controls. Button changes for a game are stored as overrides on top of them; an on-screen part is
+     * copied for the game only when the editor saves an actual change.
+     */
     private fun openInputEditor(role: InputRole) {
         val desktop = loadingMode() == SessionService.MODE_DESKTOP
         val game = inputGameKey()?.takeUnless { SessionState.inputForAllGames }
