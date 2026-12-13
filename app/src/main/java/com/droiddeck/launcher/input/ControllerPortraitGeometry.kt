@@ -46,7 +46,14 @@ internal class ControllerPortraitGeometry(
         }
         row(shoulders, top + pad + buttonHeight / 2f, buttonHeight, 4f * unit)
         var bodyTop = top + pad + buttonHeight + gap
-        if (presented.any { it.control in REAR && isStock(it) }) {
+        if (presented.any { it.control in REAR && isStock(it) } && docked) {
+            val chipHeight = 36f * unit
+            val cell = (w - 2f * pad - 5f * gap) / 6f
+            listOf(0, 1, 4, 5).zip(REAR).forEach { (index, control) ->
+                put(control, Box(safe.left + pad + cell / 2f + index * (cell + gap), bodyTop + chipHeight / 2f, cell, chipHeight))
+            }
+            bodyTop += chipHeight + gap
+        } else if (presented.any { it.control in REAR && isStock(it) }) {
             val rearHeight = min(56f * unit, (panel - bodyTop + top) * .12f).coerceAtLeast(buttonHeight)
             row(REAR, bodyTop + rearHeight / 2f, rearHeight, gap)
             bodyTop += rearHeight + gap

@@ -223,6 +223,9 @@ PROGRAM = r"""
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <link.h>
+#include <stdint.h>
+#include <sys/mman.h>
 #include <sys/sysmacros.h>
 #include <unistd.h>
 
@@ -257,6 +260,7 @@ static void *(*next)(void *);
 static void *(*by_name)(void *, const char *);
 static const char *(*name)(void *);
 static const char *(*value)(void *);
+static const char *(*sysattr)(void *, const char *);
 
 static void *sym(const char *symbol) { return dlsym(lib, symbol); }
 
@@ -460,10 +464,54 @@ static void run_every(int count, char **entries) {
   printf("pad %d real calls %d\n", pad != NULL, real_calls != NULL ? *real_calls : -1);
 }
 
+static void print_product(const char *label, void *device) {
+  const char *uevent = device != NULL ? sysattr(device, "uevent") : NULL;
+
+  printf("%s %.*s\n", label, uevent != NULL ? (int)strcspn(uevent, "\n") : 4, uevent != NULL ? uevent : "none");
+}
+
+static void run_identity(void) {
+  int udev;
+  void *device = new_device(&udev, PAD);
+
+  print_product("pad", device);
+  print_product("parent", device != NULL ? get_parent(device) : NULL);
+}
+
 static void run_probe(void) {
   int udev;
 
   printf("pad %d\n", new_device(&udev, PAD) != NULL);
+}
+
+static int loaded_span(struct dl_phdr_info *info, size_t size, void *data) {
+  uintptr_t *span = data;
+  int i;
+
+  (void)size;
+  if (info->dlpi_addr != span[0]) return 0;
+  for (i = 0; i < info->dlpi_phnum; i++)
+    if (info->dlpi_phdr[i].p_type == PT_LOAD && info->dlpi_phdr[i].p_vaddr + info->dlpi_phdr[i].p_memsz > span[1])
+      span[1] = info->dlpi_phdr[i].p_vaddr + info->dlpi_phdr[i].p_memsz;
+  return 1;
+}
+
+static void run_reload(const char *path) {
+  struct link_map *map = NULL;
+  uintptr_t span[2] = {0, 0};
+  void *first = enumerate_new(NULL);
+  void *second;
+
+  dlinfo(lib, RTLD_DI_LINKMAP, &map);
+  span[0] = map->l_addr;
+  dl_iterate_phdr(loaded_span, span);
+  dlclose(lib);
+  mmap((void *)span[0], span[1], PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+  lib = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+  enumerate_new = sym("udev_enumerate_new");
+  list = sym("udev_enumerate_get_list_entry");
+  second = enumerate_new(NULL);
+  printf("reload %s %s\n", entry_name(list(first)), entry_name(list(second)));
 }
 
 int main(int argc, char **argv) {
@@ -506,10 +554,13 @@ int main(int argc, char **argv) {
   by_name = sym("udev_list_entry_get_by_name");
   name = sym("udev_list_entry_get_name");
   value = sym("udev_list_entry_get_value");
+  sysattr = sym("udev_device_get_sysattr_value");
   if (strcmp(argv[1], "probe") == 0) run_probe();
+  else if (strcmp(argv[1], "identity") == 0) run_identity();
   else if (strcmp(argv[1], "every") == 0) run_every(argc - 3, argv + 3);
   else if (strcmp(argv[1], "stable") == 0) run_stable();
   else if (strcmp(argv[1], "enumerate") == 0) run_enumerate();
+  else if (strcmp(argv[1], "reload") == 0) run_reload(argv[2]);
   else run_udev();
   fflush(stdout);
   return 0;
@@ -563,10 +614,13 @@ class InputUdevPreloadTest(unittest.TestCase):
             (pads / node).write_text("")
         return pads
 
-    def run_program(self, mode, *preloads, pads=None, slots="0=/pad", program=None, args=()):
+    def run_program(self, mode, *preloads, pads=None, slots="0=/pad", program=None, args=(), extra=None):
         env = dict(os.environ, LD_PRELOAD=":".join(str(self.dir / name) for name in ("libddsession.so", *preloads)),
                    FAKE_EVDEV_MEMFD_PATHS=slots, FAKE_EVDEV_DIR=str(pads or self.pads))
-        env.pop("FAKE_EVDEV_UINPUT", None)
+        for key in ("FAKE_EVDEV_UINPUT", "FAKE_EVDEV_STEAM_VIRTUAL", "SDL_GAMECONTROLLER_IGNORE_DEVICES",
+                    "SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT"):
+            env.pop(key, None)
+        env.update(extra or {})
         result = subprocess.run([str(program or self.program), mode, str(self.udev), *args], env=env, capture_output=True, text=True,
                                 timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -650,9 +704,35 @@ class InputUdevPreloadTest(unittest.TestCase):
             "nothing added scan -1",
         ])
 
-    def test_only_the_steam_client_runtime_path_gets_the_real_libudev(self):
-        for path, pad in (("steamrt64/steam", 0), ("steamrtarm64/steam", 0), ("steamrt64/steam-probe", 1),
-                          ("xsteamrt64/steam", 1), ("steamrt64/xsteam", 1), ("steamrt/steam", 1)):
+    def identity(self, pads=None, **extra):
+        return self.run_program("identity", pads=pads, extra=extra)
+
+    def test_a_ring_pad_keeps_the_steam_input_identity_whatever_sdl_is_told(self):
+        steam = ["pad PRODUCT=6/28de/11ff/110", "parent PRODUCT=6/28de/11ff/110"]
+        for extra in ({}, {"FAKE_EVDEV_UINPUT": "1"}, {"FAKE_EVDEV_STEAM_VIRTUAL": "0"}, {"FAKE_EVDEV_STEAM_VIRTUAL": "1"},
+                      {"SDL_GAMECONTROLLER_IGNORE_DEVICES": "0x28de/0x1142"},
+                      {"SDL_GAMECONTROLLER_IGNORE_DEVICES": "0x28de/0x1142,0x045E/0x028E"},
+                      {"SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT": "0x045e/0x028e"},
+                      {"SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT": "0x28de/0x11ff"},
+                      {"SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT": ""},
+                      {"FAKE_EVDEV_UINPUT": "1", "SDL_GAMECONTROLLER_IGNORE_DEVICES": "0x045e/0x028e"}):
+            with self.subTest(**extra):
+                self.assertEqual(self.identity(**extra), steam)
+
+    def test_a_pad_under_steam_inputs_own_virtual_pad_stays_an_xbox_pad(self):
+        pads = self.pad_dir("under-virtual", "event0", "event16")
+        (pads / ".uinput-event16.uevent").write_text('PRODUCT=6/28de/11ff/1\nNAME="Microsoft X-Box 360 pad 0"\n')
+        self.assertEqual(self.identity(pads, FAKE_EVDEV_UINPUT="1", SDL_GAMECONTROLLER_IGNORE_DEVICES="0x045e/0x028e"),
+                         ["pad PRODUCT=3/45e/28e/110", "parent PRODUCT=3/45e/28e/110"])
+
+    def test_a_program_that_closes_and_reopens_libudev_keeps_working(self):
+        self.assertEqual(self.run_program("reload"), ["reload real0 real1"])
+
+    def test_only_the_steam_client_and_its_remote_play_client_get_the_real_libudev(self):
+        for path, pad in (("steamrt64/steam", 0), ("steamrtarm64/steam", 0), ("steamrt64/streaming_client", 0),
+                          ("steamrtarm64/streaming_client", 0), ("steamrt64/steam-probe", 1),
+                          ("steamrt64/streaming_client2", 1), ("xsteamrt64/steam", 1), ("steamrt64/xsteam", 1),
+                          ("steamrt/steam", 1), ("steamrt/streaming_client", 1)):
             with self.subTest(path=path):
                 client = self.dir / "clients" / path
                 client.parent.mkdir(parents=True, exist_ok=True)

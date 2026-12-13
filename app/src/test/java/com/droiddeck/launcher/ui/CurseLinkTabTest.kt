@@ -1,8 +1,12 @@
 package com.droiddeck.launcher.ui
 
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.runtime.AppImageManager
@@ -134,6 +138,88 @@ class CurseLinkTabTest {
     }
 
     @Test
+    fun anInstallHandsCurseForgesSettledListToTheNextReadWithoutARescan() {
+        val target = wow()
+        val link = CurseLink(app)
+        try {
+            link.installed(context, target, 0)
+            assertTrue(link.change(context, target) { CurseForgeApp.install(context, it.inspector, it.guid, "298842") })
+            assertEquals(listOf("298842"), link.installed(context, target, 1).map { it.id })
+            assertEquals(1, methods.count { it == "scanGameInstance" })
+            link.installed(context, target, 2)
+            assertEquals(2, methods.count { it == "scanGameInstance" })
+        } finally {
+            runBlocking { link.close(context).join() }
+        }
+    }
+
+    @Test
+    fun aFailedInstallLeavesTheNextReadToRescan() {
+        val target = wow()
+        val link = CurseLink(app)
+        try {
+            link.installed(context, target, 0)
+            assertFalse(link.change(context, target) { null })
+            link.installed(context, target, 1)
+            assertEquals(2, methods.count { it == "scanGameInstance" })
+        } finally {
+            runBlocking { link.close(context).join() }
+        }
+    }
+
+    @Test
+    fun aRefreshAfterAnInstallStillRescans() {
+        val target = wow()
+        val link = CurseLink(app)
+        try {
+            link.installed(context, target, 0)
+            assertTrue(link.change(context, target) { CurseForgeApp.install(context, it.inspector, it.guid, "298842") })
+            link.refresh()
+            link.installed(context, target, 1)
+            assertEquals(2, methods.count { it == "scanGameInstance" })
+        } finally {
+            runBlocking { link.close(context).join() }
+        }
+    }
+
+    @Test
+    fun aFailedChangeDropsAnEarlierSettledList() {
+        val target = wow()
+        val link = CurseLink(app)
+        try {
+            link.installed(context, target, 0)
+            assertTrue(link.change(context, target) { CurseForgeApp.install(context, it.inspector, it.guid, "298842") })
+            assertFalse(link.change(context, target) { null })
+            link.installed(context, target, 1)
+            assertEquals(2, methods.count { it == "scanGameInstance" })
+        } finally {
+            runBlocking { link.close(context).join() }
+        }
+    }
+
+    @Test
+    fun anOlderChangeFinishingLastDoesNotReplaceTheNewerList() {
+        val target = wow()
+        tocFolder(target.addOns, "Older", "1")
+        tocFolder(target.addOns, "Newer", "2")
+        val older = CurseForgeApp.Project("1", "11", listOf("Older"), false)
+        val newer = CurseForgeApp.Project("2", "22", listOf("Newer"), false)
+        val link = CurseLink(app)
+        try {
+            link.installed(context, target, 0)
+            assertTrue(link.change(context, target) {
+                assertTrue(link.change(context, target) { listOf(older, newer) })
+                listOf(older)
+            })
+            assertEquals(setOf("1", "2"), CurseLink.lastReported(target).keys)
+            assertEquals(listOf("1", "2"), link.installed(context, target, 1).map { it.id })
+            assertEquals(1, methods.count { it == "scanGameInstance" })
+        } finally {
+            runBlocking { link.close(context).join() }
+        }
+    }
+
+    @Test
     fun aFailedScanKeepsTheLastReportInsteadOfClearingIt() {
         val target = wow()
         val link = CurseLink(app)
@@ -214,18 +300,25 @@ class CurseLinkTabTest {
         onPlay = {}, onPlayDesktopUi = {}, onSteamGame = {}, onDesktop = {}, onEmulator = {},
         onRom = {}, onResume = {}, onSteamSettings = {}, onDesktopSettings = {},
         onInstallPackage = {}, onRemovePackage = {}, onRuntime = {}, onFrameGenPick = {},
-        onImportLossless = {}, onProtons = {}, onComponents = {}, onPerformance = {},
-        onRoms = {}, onFiles = {}, onLogs = {}, onOffline = {},
-        onWirelessAdbPair = { _, _, _, _ -> }, onWirelessAdbApply = { _, _, _, _ -> },
+        onProtons = {}, onComponents = {}, onPerformance = {},
+        onRoms = {}, onFiles = {}, onLogs = {},
+        
         onSetPhantomProcessLimit = { _, _ -> },
     )
 
-    private fun row(update: Boolean?, wowi: Boolean) {
+    private fun row(update: Boolean?, wowi: Boolean, progress: MutableMap<String, Int> = mutableMapOf()) {
         val target = WowAddons.Target("_retail_", temp.newFolder("AddOns"))
         val item = WowAddons.Installed("Leatrix_Maps", "1.60.35", null)
         val newer = WowAddonCatalog.Addon("1", "Leatrix Maps", "Leatrix", "1.60.36", 0, 0, null).takeIf { wowi }
         val curse = update?.let { CurseForgeApp.Project("298842", "m", listOf("Leatrix_Maps"), it) to CurseLink(app) }
-        compose.setContent { DroidDeckTheme { AddonRow(item, newer, target, actions, curse) } }
+        compose.setContent { DroidDeckTheme { AddonRow(item, newer, target, actions, progress, curse) } }
+    }
+
+    @Test
+    fun aRowUpdatedByUpdateAllShowsItsProgressAndCannotStartASecondUpdate() {
+        row(update = true, wowi = false, progress = mutableStateMapOf("Leatrix_Maps" to 0))
+        compose.onAllNodesWithText(RuntimeEnvironment.getApplication().getString(R.string.ctrl_percent, 0)).assertCountEquals(1)
+        compose.onNodeWithContentDescription(text(R.string.common_update)).assertIsNotEnabled()
     }
 
     @Test

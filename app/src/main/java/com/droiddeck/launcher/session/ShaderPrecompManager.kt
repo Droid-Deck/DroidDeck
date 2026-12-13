@@ -1,0 +1,486 @@
+package com.droiddeck.launcher.session
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.droiddeck.launcher.core.DeviceSupport
+import com.droiddeck.launcher.frontend.AutoComponents
+import com.droiddeck.launcher.frontend.Library
+import com.droiddeck.launcher.gpu.LinuxVulkanDriver
+import com.droiddeck.launcher.runtime.GuestCommand
+import com.droiddeck.launcher.runtime.LinuxRuntime
+import com.droiddeck.launcher.stores.StoreInstallRoot
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+
+object ShaderPrecompManager {
+    private const val TAG = "ShaderPrecomp"
+    internal const val REPLAY = "usr/local/bin/droiddeck-fossilize-replay"
+    internal const val ENV_FILE = "droiddeck-replay.env"
+    internal const val CACHE_DIR = "mesa_shader_cache_sf"
+    internal const val STAMP_FILE = "droiddeck-shaders-prepared"
+    internal const val RUNTIME_ICD = "usr/share/vulkan/icd.d/freedreno_icd.json"
+    internal const val PARTIAL_EXIT = 75
+    private const val GUARD_MS = 3_000L
+    private const val RETRY_MS = 15_000L
+    private const val SHORTCUT_FLAG = 0x02000000L
+    private val admission = Any()
+    private var waiting = false
+    private var requests = 0
+    @Volatile private var manualRun = false
+    @Volatile private var activeFlag: AtomicBoolean? = null
+    private const val GUEST_REPLAY = "/$REPLAY"
+
+    data class Game(
+        val key: String, val name: String, val shaderDir: File, val archives: List<File>, val env: Map<String, String>,
+        val stamp: String = "", val pending: List<File> = archives,
+    ) {
+        val prepared: Boolean get() = pending.isEmpty()
+    }
+
+    internal data class Driver(val env: Map<String, String>, val id: String)
+
+    data class UiState(
+        val ready: List<Game> = emptyList(),
+        val cacheBytes: Long = 0L,
+        val supported: Boolean = false,
+        val running: String? = null,
+        val runningKey: String? = null,
+        val done: Int = 0,
+        val total: Int = 0,
+        val pipelinesDone: Int = 0,
+        val pipelinesTotal: Int = 0,
+        val clearing: Boolean = false,
+        val failed: String? = null,
+    )
+
+    var uiState by mutableStateOf(UiState())
+        private set
+
+    var queuedKeys by mutableStateOf(emptySet<String>())
+        private set
+    private val queued = HashSet<String>()
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val lock = Any()
+    private var worker: Thread? = null
+    private val generation = AtomicInteger()
+    @Volatile private var latestGames: List<Library.SteamGame> = emptyList()
+
+    internal fun findArchives(shaderDir: File): List<File> {
+        val root = File(shaderDir, "fozpipelinesv6")
+        val found = ArrayList<File>()
+        fun walk(dir: File, depth: Int) {
+            for (child in dir.listFiles().orEmpty().sortedBy { it.name }) {
+                if (Files.isSymbolicLink(child.toPath())) continue
+                if (child.isFile && child.name.endsWith(".foz") && !LIST_DB.containsMatchIn(child.name) && child.length() > 0L) found.add(child)
+                else if (child.isDirectory && depth < 1) walk(child, depth + 1)
+            }
+        }
+        if (Files.isDirectory(root.toPath(), LinkOption.NOFOLLOW_LINKS)) walk(root, 0)
+        return found
+    }
+
+    internal fun readEnv(file: File): Map<String, String> {
+        if (!Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)) return emptyMap()
+        return runCatching { file.readLines() }.getOrDefault(emptyList()).mapNotNull { line ->
+            val key = line.substringBefore('=', "")
+            if (key.isEmpty() || key in OWN_KEYS || !ENV_KEY.matches(key)) null else key to line.substringAfter('=')
+        }.toMap()
+    }
+
+    private val ENV_KEY = Regex("""(VK_ICD_FILENAMES|VK_DRIVER_FILES|(TU|FD|IR3|MESA)_[A-Z0-9_]+)""")
+    private val OWN_KEYS = setOf("MESA_SHADER_CACHE_DIR", "MESA_SHADER_CACHE_DISABLE")
+    private val DRIVER_KEYS = setOf("VK_ICD_FILENAMES", "VK_DRIVER_FILES")
+    private val PIPELINES = Regex("""Pipelines (\d+) / (\d+)""")
+    private val LIBRARY_PATH = Regex(""""library_path"\s*:\s*"([^"]*)"""")
+    private val LIBRARY_DIRS = listOf("usr/lib/aarch64-linux-gnu", "usr/lib64", "usr/lib")
+    private val LIST_DB = Regex("""_(white|black)list\.foz$""")
+
+    internal fun usesSingleFileCache(env: Map<String, String>): Boolean =
+        env["MESA_DISK_CACHE_SINGLE_FILE"]?.trim()?.lowercase() in setOf("1", "true", "yes", "y")
+
+    internal fun replayEnv(recorded: Map<String, String>, guestShaderDir: String, driver: Map<String, String>): Map<String, String> =
+        recorded.filterKeys { it !in DRIVER_KEYS } + driver + mapOf(
+            "MESA_SHADER_CACHE_DIR" to guestShaderDir,
+            "MESA_SHADER_CACHE_DISABLE" to "false",
+            "DISABLE_GAMESCOPE_WSI" to "1",
+            "VK_LOADER_LAYERS_DISABLE" to "~implicit~",
+        )
+
+    internal fun threads(cpus: Int = Runtime.getRuntime().availableProcessors()): Int = (cpus / 2).coerceIn(1, 4)
+
+    internal fun replayFailed(rc: Int): Boolean = rc != 0 && rc != PARTIAL_EXIT
+
+    internal fun replayCommand(env: Map<String, String>, archives: List<String>, threads: Int): List<String> =
+        listOf("/usr/bin/env") + env.toSortedMap().map { (k, v) -> "$k=$v" } +
+            listOf(GUEST_REPLAY, "--progress", "--num-threads", threads.toString(), "--timeout-seconds", "30") + archives
+
+    internal fun pipelineCount(line: String): Pair<Int, Int>? =
+        PIPELINES.find(line)?.let { m -> m.groupValues[1].toIntOrNull()?.let { done -> m.groupValues[2].toIntOrNull()?.let { done to it } } }
+
+    internal fun dirBytes(dir: File): Long {
+        if (!Files.isDirectory(dir.toPath(), LinkOption.NOFOLLOW_LINKS)) return 0L
+        return runCatching {
+            Files.walk(dir.toPath()).use { paths ->
+                paths.filter { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) }.mapToLong { Files.size(it) }.sum()
+            }
+        }.getOrDefault(0L)
+    }
+
+    internal fun icdLibrary(icd: File, rootfs: File): File? {
+        val path = runCatching { LIBRARY_PATH.find(icd.readText())?.groupValues?.get(1)?.replace("\\/", "/") }.getOrNull() ?: return null
+        val direct = File(path)
+        return when {
+            !direct.isAbsolute && '/' !in path ->
+                (listOf(File(icd.parentFile, path)) + LIBRARY_DIRS.map { File(rootfs, "$it/$path") }).firstOrNull { it.isFile }
+            !direct.isAbsolute -> File(icd.parentFile, path)
+            direct.isFile -> direct
+            else -> File(rootfs, path.removePrefix("/"))
+        }?.takeIf { it.isFile }
+    }
+
+    internal fun identity(file: File): String = "${file.path}:${file.length()}:${file.lastModified()}"
+
+    internal fun driverFor(imported: String?, rootfs: File, adreno: Boolean): Driver {
+        val runtime = File(rootfs, RUNTIME_ICD).takeIf { imported == null && adreno && it.isFile }
+        val guest = imported ?: runtime?.let { "/$RUNTIME_ICD" } ?: return Driver(emptyMap(), "runtime")
+        val host = runtime ?: File(guest)
+        return Driver(mapOf("VK_DRIVER_FILES" to guest, "VK_ICD_FILENAMES" to guest), identity(icdLibrary(host, rootfs) ?: host))
+    }
+
+    private fun driver(context: Context): Driver = driverFor(
+        runCatching { LinuxVulkanDriver.resolveIcdPath(context, SessionPrefs.linuxDriver(context)) }.getOrNull(),
+        LinuxRuntime.rootDir(context), DeviceSupport.adreno(),
+    )
+
+    internal fun stamp(driver: Driver, env: Map<String, String>, shaderDir: File, archives: List<File>): String {
+        val text = buildString {
+            append(driver.id).append('\n')
+            env.filterKeys { it !in DRIVER_KEYS }.toSortedMap().forEach { (k, v) -> append(k).append('=').append(v).append('\n') }
+        }
+        val header = MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
+        return (listOf(header) + archives.map { archiveEntry(shaderDir, it) }).joinToString("\n")
+    }
+
+    private fun archiveEntry(shaderDir: File, archive: File): String = "${archive.relativeTo(shaderDir).path}:${archive.length()}"
+
+    internal fun pendingArchives(stored: String, stamp: String, shaderDir: File, archives: List<File>): List<File> {
+        val done = stored.lines()
+        if (done.first() != stamp.lines().first()) return archives
+        val entries = done.drop(1).toHashSet()
+        return archives.filter { archiveEntry(shaderDir, it) !in entries }
+    }
+
+    internal fun readStamp(shaderDir: File): String {
+        val file = File(shaderDir, STAMP_FILE)
+        if (!Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)) return ""
+        return runCatching { file.readText().trim() }.getOrDefault("")
+    }
+
+    internal fun writeStamp(shaderDir: File, stamp: String) {
+        val file = File(shaderDir, STAMP_FILE)
+        val staged = File(shaderDir, "$STAMP_FILE.tmp")
+        if (Files.isSymbolicLink(file.toPath()) || Files.isSymbolicLink(staged.toPath())) return
+        runCatching {
+            staged.writeText(stamp + "\n")
+            Files.move(staged.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+        }.onFailure { Log.w(TAG, "${shaderDir.name}: preparation not recorded", it) }
+    }
+
+    internal fun fallbackEnv(recorded: List<File>): Map<String, String> =
+        recorded.filter { Files.isRegularFile(it.toPath(), LinkOption.NOFOLLOW_LINKS) }
+            .sortedByDescending { it.lastModified() }
+            .map { readEnv(it) }.firstOrNull { usesSingleFileCache(it) }.orEmpty()
+
+    fun supported(context: Context): Boolean =
+        !VenusComponent.wanted(context) && !DeviceSupport.vkBridge(context) &&
+            (File(LinuxRuntime.rootDir(context), REPLAY).isFile ||
+                LinuxRuntime.isInstalled(context) && SessionFiles.bundled(context, REPLAY))
+
+    private fun shaderCacheRoots(context: Context): List<File> {
+        val roots = Library.steamLibraries(context, "arm64").map { it.first } +
+            Library.steamLibraries(context, "x86_64").map { it.first } +
+            listOf(SessionPrefs.steamRoot(context, "arm64"), SessionPrefs.steamRoot(context, "x86_64")) +
+            StoreInstallRoot.externalRoots(context).map { it.first }
+        return roots.map { File(it.toString()) }
+            .map { root -> SecondaryLibrary.privateRoot(context.filesDir, root).takeIf { File(it, "steamapps/shadercache").isDirectory } ?: root }
+            .map { File(it, "steamapps/shadercache") }
+    }
+
+    private fun realDirs(dirs: List<File>): List<File> =
+        dirs.filter { Files.isDirectory(it.toPath(), LinkOption.NOFOLLOW_LINKS) }
+            .distinctBy { runCatching { it.canonicalPath }.getOrDefault(it.path) }
+
+    private fun recordedEnvs(roots: List<File>): List<File> =
+        realDirs(roots).flatMap { root -> realDirs(root.listFiles()?.toList().orEmpty()) }.map { File(it, ENV_FILE) }
+
+    internal fun shaderKey(appId: Int, gameId: Long): String =
+        if (gameId and SHORTCUT_FLAG != 0L && gameId ushr 32 != 0L) (gameId ushr 32).toString() else Integer.toUnsignedString(appId)
+
+    val Library.SteamGame.shaderKey: String get() = shaderKey(appId, gameId)
+
+    private fun candidates(games: List<Library.SteamGame>) =
+        games.filter { !it.soundtrack && it.library != Library.EPIC_LAUNCHER && it.library != Library.BATTLENET_LAUNCHER }
+            .distinctBy { it.shaderKey }
+
+    internal fun scan(context: Context, games: List<Library.SteamGame>, driver: Driver = driver(context)): UiState {
+        val roots = shaderCacheRoots(context)
+        val found = candidates(games).flatMap { game -> realDirs(roots.map { File(it, game.shaderKey) }).map { game to it } }
+        val fallback = fallbackEnv(recordedEnvs(roots))
+        val ready = found.mapNotNull { (game, dir) ->
+            val archives = findArchives(dir)
+            if (archives.isEmpty()) return@mapNotNull null
+            val env = readEnv(File(dir, ENV_FILE)).ifEmpty { fallback }
+            if (!usesSingleFileCache(env)) {
+                val reason = if (env.isEmpty()) "no recorded launch settings" else "recorded launch does not use Mesa's single-file cache"
+                Log.i(TAG, "${game.name}: $reason; skipped")
+                return@mapNotNull null
+            }
+            val stamp = stamp(driver, env, dir, archives)
+            val cached = Files.isDirectory(File(dir, CACHE_DIR).toPath(), LinkOption.NOFOLLOW_LINKS)
+            val pending = if (cached) pendingArchives(readStamp(dir), stamp, dir, archives) else archives
+            Game(game.shaderKey, game.name, dir, archives, env, stamp, pending)
+        }
+        return UiState(ready = ready, cacheBytes = ready.sumOf { dirBytes(File(it.shaderDir, CACHE_DIR)) }, supported = supported(context))
+    }
+
+    fun refreshAsync(context: Context, games: List<Library.SteamGame>) {
+        val app = context.applicationContext
+        latestGames = games
+        val stamp = generation.incrementAndGet()
+        Thread({
+            val fresh = runCatching { scan(app, games) }.getOrNull() ?: return@Thread
+            mainHandler.post {
+                if (stamp == generation.get()) uiState = fresh.copy(
+                    running = uiState.running, runningKey = uiState.runningKey, done = uiState.done, total = uiState.total,
+                    pipelinesDone = uiState.pipelinesDone, pipelinesTotal = uiState.pipelinesTotal,
+                    clearing = uiState.clearing, failed = uiState.failed,
+                )
+            }
+        }, "shader-precomp-scan").start()
+    }
+
+    private fun guestPath(context: Context, rootfs: File, host: File, fallback: String, binds: MutableList<String>): String {
+        val root = runCatching { rootfs.canonicalPath }.getOrDefault(rootfs.path).trimEnd('/')
+        val files = runCatching { context.filesDir.canonicalPath }.getOrDefault(context.filesDir.path).trimEnd('/')
+        val target = runCatching { host.canonicalPath }.getOrDefault(host.path)
+        if (target.startsWith("$root/")) return target.removePrefix(root)
+        if (target == files || target.startsWith("$files/")) return target
+        binds.add("$target:$fallback")
+        return fallback
+    }
+
+    private fun launch(name: String, body: () -> Unit): Boolean = synchronized(lock) {
+        if (worker?.isAlive == true) return false
+        generation.incrementAndGet()
+        worker = Thread(body, name).also { it.start() }
+        true
+    }
+
+    internal fun programActive(sessionRunning: Boolean, mode: String, steamGame: Boolean): Boolean =
+        steamGame || (sessionRunning && mode != SessionService.MODE_STEAM)
+
+    private fun mustWait(context: Context): Boolean =
+        programActive(SessionState.running, SessionState.mode, SteamGameProcess.running()) || AutoComponents.deviceBusy(context)
+
+    fun request(context: Context, manual: Boolean = false) {
+        val app = context.applicationContext
+        synchronized(admission) {
+            if (manual) manualRun = true else if (SessionPrefs.shaderPrepManual(app)) return
+            requests++
+            if (waiting) return
+            waiting = true
+        }
+        Thread({
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            try {
+                while (true) {
+                    val seen = synchronized(admission) { requests }
+                    while (!halted(app) && !prepareInBackground(app)) Thread.sleep(RETRY_MS)
+                    synchronized(admission) {
+                        if (seen == requests) {
+                            manualRun = false
+                            waiting = false
+                            return@Thread
+                        }
+                    }
+                }
+            } catch (e: InterruptedException) {
+                synchronized(admission) {
+                    manualRun = false
+                    waiting = false
+                }
+            }
+        }, "shader-precomp-wait").apply { isDaemon = true; start() }
+    }
+
+    private fun halted(context: Context): Boolean = SessionPrefs.shaderPrepManual(context) && !manualRun
+
+    fun stop() {
+        synchronized(admission) {
+            manualRun = false
+            activeFlag?.set(true)
+        }
+    }
+
+    private fun prepareInBackground(context: Context): Boolean =
+        prepare(context, "shader-precomp-auto", auto = true) { runCatching { Library.steamGames(it) }.getOrDefault(emptyList()) }
+
+    fun prepareGame(context: Context, game: Library.SteamGame) {
+        val app = context.applicationContext
+        val key = game.shaderKey
+        synchronized(admission) { if (!queued.add(key)) return }
+        mainHandler.post { queuedKeys = queuedKeys + key }
+        Thread({
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            try {
+                while (!prepare(app, "shader-precomp-game", auto = false) { listOf(game) }) Thread.sleep(RETRY_MS)
+            } catch (e: InterruptedException) {
+            } finally {
+                synchronized(admission) { queued.remove(key) }
+                mainHandler.post { queuedKeys = queuedKeys - key }
+            }
+        }, "shader-precomp-game-wait").apply { isDaemon = true; start() }
+    }
+
+    internal fun offered(steamClientGame: Boolean, manualMode: Boolean): Boolean = !steamClientGame || manualMode
+
+    fun offered(context: Context, game: Library.SteamGame): Boolean =
+        offered(Library.fromSteamClient(game), SessionPrefs.shaderPrepManual(context))
+
+    fun pending(context: Context, game: Library.SteamGame): Boolean =
+        supported(context) && scan(context, listOf(game)).ready.any { !it.prepared }
+
+    private fun prepare(context: Context, name: String, auto: Boolean, games: (Context) -> List<Library.SteamGame>): Boolean {
+        val app = context.applicationContext
+        val flag = AtomicBoolean(false)
+        val started = synchronized(lock) {
+            if (!supported(app)) return true
+            if (worker?.isAlive == true || mustWait(app)) return false
+            synchronized(admission) {
+                if (auto && halted(app)) return true
+                activeFlag = flag
+            }
+            val launched = launch(name) {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                val guard = Thread({
+                    try {
+                        while (!flag.get()) {
+                            if (mustWait(app)) flag.set(true) else Thread.sleep(GUARD_MS)
+                        }
+                    } catch (e: InterruptedException) {
+                    }
+                }, "shader-precomp-guard").apply { isDaemon = true; start() }
+                try {
+                    run(app, games(app), flag)
+                } finally {
+                    guard.interrupt()
+                }
+            }
+            if (!launched) return false
+            worker
+        }
+        started?.join()
+        return !flag.get()
+    }
+
+    private fun post(update: (UiState) -> UiState) = mainHandler.post { uiState = update(uiState) }
+
+    private fun run(context: Context, games: List<Library.SteamGame>, cancelled: AtomicBoolean) {
+        val failures = ArrayList<String>()
+        try {
+            val selected = driver(context)
+            val state = scan(context, games, selected)
+            if (!state.supported) return
+            val rootfs = LinuxRuntime.rootDir(context)
+            val driver = selected.env
+            val todo = state.ready.filter { !it.prepared }
+            Log.i(TAG, "${games.size} game(s), ${state.ready.size} with recordings, ${todo.size} to prepare")
+            var knownBytes = state.cacheBytes
+            for ((index, game) in todo.withIndex()) {
+                if (cancelled.get()) break
+                post { it.copy(running = game.name, runningKey = game.key, done = index, total = todo.size, pipelinesDone = 0, pipelinesTotal = 0, failed = null) }
+                val binds = ArrayList<String>()
+                val shaderDir = guestPath(context, rootfs, game.shaderDir, "/mnt/dd-shader-cache/${game.key}", binds)
+                val archives = game.pending.map { "$shaderDir/${it.relativeTo(game.shaderDir).path}" }
+                val cache = File(game.shaderDir, CACHE_DIR).apply { mkdirs() }
+                val otherBytes = knownBytes - dirBytes(cache)
+                var last = ""
+                val rc = try {
+                    GuestCommand.run(
+                        context = context,
+                        argv = replayCommand(replayEnv(game.env, shaderDir, driver), archives, threads()),
+                        logName = "shader-precomp-${game.key}",
+                        extraBinds = binds.takeIf { it.isNotEmpty() },
+                        cancelled = cancelled,
+                    ) { line ->
+                        if (line.isNotBlank()) last = line.trim()
+                        pipelineCount(line)?.let { (done, total) ->
+                            val bytes = otherBytes + dirBytes(cache)
+                            post { it.copy(pipelinesDone = done, pipelinesTotal = total, cacheBytes = bytes) }
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "${game.name}: replay could not start", e)
+                    -1
+                }
+                knownBytes = otherBytes + dirBytes(cache)
+                if (cancelled.get()) break
+                if (rc == 0) writeStamp(game.shaderDir, game.stamp) else if (replayFailed(rc)) {
+                    failures.add(game.name)
+                    Log.w(TAG, "${game.name}: replay exited $rc: $last")
+                } else {
+                    Log.i(TAG, "${game.name}: a replay worker died, the next preparation finishes its pipelines")
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "shader preparation stopped", e)
+        } finally {
+            val fresh = runCatching { scan(context, games) }.getOrDefault(uiState)
+            val failed = failures.takeIf { it.isNotEmpty() }?.joinToString(", ")
+            mainHandler.post {
+                generation.incrementAndGet()
+                uiState = fresh.copy(running = null, runningKey = null, clearing = false, failed = failed)
+                if (latestGames.isNotEmpty() && latestGames != games) refreshAsync(context, latestGames)
+            }
+        }
+    }
+
+    fun clear(context: Context, games: List<Library.SteamGame>) {
+        val app = context.applicationContext
+        uiState = uiState.copy(clearing = true)
+        val started = launch("shader-precomp-clear") {
+            try {
+                runCatching { scan(app, games) }.getOrNull()?.ready?.forEach {
+                    ExperimentalProtons.deleteTree(File(it.shaderDir, CACHE_DIR))
+                    runCatching { Files.deleteIfExists(File(it.shaderDir, STAMP_FILE).toPath()) }
+                        .onFailure { e -> Log.w(TAG, "${it.name}: preparation record not removed", e) }
+                }
+            } finally {
+                val fresh = runCatching { scan(app, games) }.getOrDefault(uiState)
+                mainHandler.post {
+                    generation.incrementAndGet()
+                    uiState = fresh.copy(running = uiState.running, runningKey = uiState.runningKey, clearing = false, failed = null)
+                    if (latestGames.isNotEmpty() && latestGames != games) refreshAsync(app, latestGames)
+                    request(app)
+                }
+            }
+        }
+        if (!started) {
+            val busy = synchronized(lock) { worker }
+            Thread({
+                runCatching { busy?.join() }
+                mainHandler.post { clear(app, games) }
+            }, "shader-precomp-clear-wait").apply { isDaemon = true; start() }
+        }
+    }
+}

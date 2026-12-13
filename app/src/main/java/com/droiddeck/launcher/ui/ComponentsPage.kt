@@ -85,6 +85,7 @@ import com.droiddeck.launcher.session.ComponentUpdater
 import com.droiddeck.launcher.session.ComponentUpdates
 import com.droiddeck.launcher.session.ComponentsManager
 import com.droiddeck.launcher.session.ExperimentalProtons
+import com.droiddeck.launcher.session.FexCatalog
 import com.droiddeck.launcher.session.ComponentsManager.CatalogItem
 import com.droiddeck.launcher.session.ComponentsManager.Snapshot
 import kotlinx.coroutines.delay
@@ -108,7 +109,9 @@ const val GPU_TAB = "gpu"
 
 const val PROTON_TAB = "proton"
 
-internal val LAYERS = listOf(GPU_TAB, PROTON_TAB, "dxvk", "vkd3d", "fex")
+const val FEX_TAB = "fexBuilds"
+
+internal val LAYERS = listOf(GPU_TAB, FEX_TAB, PROTON_TAB, "dxvk", "vkd3d")
 
 internal fun layerStep(current: String, by: Int): String {
     val i = LAYERS.indexOf(current).coerceAtLeast(0)
@@ -159,7 +162,6 @@ fun ComponentsPage(
     games: List<Library.SteamGame> = emptyList(),
     initialGameKey: String? = null,
     generalFexPreset: String = "",
-    onGeneralFexPreset: (String) -> Unit = {},
     requestInitialFocus: Boolean = true,
     gpu: GpuDriversState = GpuDriversState(),
     gpuActions: GpuDriversActions = GpuDriversActions(),
@@ -171,6 +173,8 @@ fun ComponentsPage(
     compAutoHeld: Set<String> = emptySet(),
     compAutoChecking: Boolean = false,
     onCompMode: (String, String) -> Unit = { _, _ -> },
+    fex: FexBuildsState = FexBuildsState(),
+    fexActions: FexBuildsActions = FexBuildsActions(),
 ) {
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
@@ -432,7 +436,7 @@ fun ComponentsPage(
     var driverShown by remember { mutableStateOf<String?>(null) }
     var driverLeaving by remember { mutableStateOf(false) }
     var driverFrom by remember { mutableStateOf<Origin?>(null) }
-    val slotFocus = remember { mapOf(SLOT_DISPLAY to FocusRequester(), SLOT_RUNTIME to FocusRequester()) }
+    val slotFocus = remember { listOf(SLOT_DISPLAY, SLOT_RUNTIME, SLOT_FEX_LINUX, SLOT_FEX_WINDOWS).associateWith { FocusRequester() } }
     LaunchedEffect(driverPage) {
         val d = driverPage
         if (d != null) { driverLeaving = false; driverShown = d }
@@ -526,11 +530,11 @@ fun ComponentsPage(
     val availableTitle: @Composable (String) -> String = { l ->
         when (l) {
             PROTON_TAB -> stringResource(R.string.comp_available_count, protons.rows.count(ProtonRow::available))
-            else -> stringResource(R.string.comp_nightlies_count, availableRows(l, catalog, snapshot).size)
+            else -> stringResource(R.string.comp_nightlies_count, availableRows(l, catalog, snapshot, view?.proton?.dir?.name).size)
         }
     }
-    val followed = view?.proton?.let(ComponentUpdates::follows) == true
-    val moded: (String) -> Boolean = { followed && it in compModes && it !in compAutoHeld && !ComponentsManager.runtimeManaged(it, gpu.systemPowerVr) }
+    val followed: (String) -> Boolean = { l -> view?.proton?.let { ComponentUpdates.autoFollows(it, l) } == true }
+    val moded: (String) -> Boolean = { followed(it) && it in compModes && it !in compAutoHeld && !ComponentsManager.runtimeManaged(it, gpu.systemPowerVr) }
     val automatic: (String) -> Boolean = { moded(it) && compModes[it] == ComponentUpdates.AUTO }
     val installedRows: @Composable ColumnScope.(String, Boolean) -> Unit = { l, right ->
         when (l) {
@@ -614,7 +618,7 @@ fun ComponentsPage(
                 }
             }
             else -> {
-                val available = availableRows(l, catalog, snapshot)
+                val available = availableRows(l, catalog, snapshot, view?.proton?.dir?.name)
                 if (available.isEmpty()) EmptyLine(if (catalogAt == 0L) stringResource(R.string.comp_refresh_to_list) else stringResource(R.string.comp_nothing_new))
                 for ((stable, nightly) in available) {
                     val d = if (nightly != null && nightlyPicked[stable.file] == true) nightly else stable
@@ -676,6 +680,9 @@ fun ComponentsPage(
         if (l == GPU_TAB) GpuDriversBody(gpu, gpuActions, single, firstRow, slotFocus) { slot, at ->
             driverFrom = Origin(at.translate(-pageAt), 10f * density.density); driverPage = slot
         }
+        else if (l == FEX_TAB) FexBuildsBody(fex, fexActions, single, firstRow, slotFocus) { slot, at ->
+            driverFrom = Origin(at.translate(-pageAt), 10f * density.density); driverPage = slot
+        }
         else Column(Modifier.fillMaxSize()) {
             AnimatedContent(l, transitionSpec = { fadeIn(Motion.tw(240)) togetherWith fadeOut(Motion.tw(160)) }, label = "inUse") { k -> bar(k) }
             val detailScroll = androidx.compose.runtime.key(l) { rememberScrollState() }
@@ -722,21 +729,6 @@ fun ComponentsPage(
                         Column(Modifier.weight(1f)) { slide { k -> RowGroup(availableTitle(k)) { availableRows(k) } } }
                     }
                     Box(Modifier.padding(top = 14.dp)) { slide { k -> actions(k) } }
-                }
-                if (l == "fex") {
-                    SettingsGroup(stringResource(R.string.fex_preset_title)) {
-                        SettingsRow(stringResource(R.string.fex_preset_title), null) {
-                            FexPresetChip(
-                                preset = generalFexPreset,
-                                inherited = false,
-                                open = fexMenu,
-                                enabled = true,
-                                onToggle = { fexMenu = !fexMenu },
-                                onDismiss = { fexMenu = false },
-                                onPick = { it?.let(onGeneralFexPreset) },
-                            )
-                        }
-                    }
                 }
                 if (l == PROTON_TAB) {
                     Spacer(Modifier.height(12.dp))
@@ -858,7 +850,7 @@ fun ComponentsPage(
                         val tint = rememberUpdatedState(pal.signal)
                         val local = cardsAt[layer]?.translate(-stackAt)
                         Stack(
-                            layer, view, gpu, focus = layerFocus, landed = landed, rings = rings,
+                            layer, view, gpu, fex, focus = layerFocus, landed = landed, rings = rings,
                             onPlaced = { l, r -> cardsAt[l] = r },
                             onFocus = { l -> pick(l) },
                             onOpen = { l ->
@@ -893,7 +885,21 @@ fun ComponentsPage(
         driverShown?.let { d ->
             val body: @Composable () -> Unit = {
                 Box(Modifier.fillMaxSize().background(colors.background).pointerInput(Unit) { detectTapGestures { } }) {
-                    if (d == SLOT_RUNTIME) DriverPage(
+                    if (d == SLOT_FEX_LINUX || d == SLOT_FEX_WINDOWS) {
+                        val linux = d == SLOT_FEX_LINUX
+                        DriverPage(
+                            title = stringResource(if (linux) R.string.fex_slot_linux else R.string.fex_slot_windows), hint = "",
+                            rows = if (linux) fex.linuxRows else fex.windowsRows, selected = if (linux) fex.linuxSelected else fex.windowsSelected,
+                            downloads = emptyList(), status = fex.status, checking = fex.checking, checkedAt = fex.checkedAt,
+                            importLabel = if (linux) null else stringResource(R.string.comp_import_wcp),
+                            canRestore = !linux && fex.mode != FexCatalog.AUTO,
+                            onSelect = if (linux) fexActions.onLinux else fexActions.onWindows, onDelete = onDeletePackage, onRefresh = fexActions.onRefresh,
+                            onDownload = {}, onImport = onImport, onRestore = { fexActions.onMode(FexCatalog.AUTO) }, onBack = { driverPage = null },
+                            installedTitle = stringResource(R.string.fex_builds_group), showAvailable = false,
+                            restoreLabel = stringResource(R.string.common_auto),
+                        )
+                    }
+                    else if (d == SLOT_RUNTIME) DriverPage(
                         title = stringResource(R.string.comp_runtime_driver), hint = stringResource(R.string.comp_runtime_driver_hint),
                         rows = gpu.linuxRows, selected = gpu.linuxSelected, downloads = gpu.linuxDownloads,
                         status = gpu.releaseStatus, checking = gpu.checking, checkedAt = gpu.checkedAt, importLabel = stringResource(R.string.comp_import_turnip), canRestore = false,
@@ -974,18 +980,18 @@ private fun installedFor(l: String, view: ComponentsManager.ProtonView?, snapsho
             o.label.substringAfterLast(" · ", "").ifEmpty { o.label }.let { if (isCurrent) stringResource(R.string.comp_this_build, it) else stringResource(R.string.comp_earlier_build, it) },
             "ORIGINAL", activeIsOriginal && isCurrent, !isCurrent, null, o.protonVersion,
         )
-    } + (snapshot?.packages ?: emptyList()).filter { it.comp == l }.map { s ->
+    } + ComponentsManager.forTool(l, view.proton.dir.name, (snapshot?.packages ?: emptyList()).filter { it.comp == l }, st.activeFile) { it.file }.map { s ->
         InstalledItem(s.version, stringResource(R.string.common_size_mb, s.size / 1048576.0), "STORED", !runtimeManaged && s.file == st.activeFile, true, s.file, null)
     }
 }
 
-private fun availableFor(l: String, catalog: List<CatalogItem>, snapshot: Snapshot?): List<CatalogItem> {
+private fun availableFor(l: String, catalog: List<CatalogItem>, snapshot: Snapshot?, toolDir: String?): List<CatalogItem> {
     val stored = (snapshot?.packages ?: emptyList()).map { it.file }.toSet()
-    return catalog.filter { it.comp == l && ComponentsManager.safeName(it.file) !in stored }
+    return ComponentsManager.forTool(l, toolDir, catalog.filter { it.comp == l && ComponentsManager.safeName(it.file) !in stored }) { it.file }
 }
 
-private fun availableRows(l: String, catalog: List<CatalogItem>, snapshot: Snapshot?): List<Pair<CatalogItem, CatalogItem?>> {
-    val available = availableFor(l, catalog, snapshot)
+private fun availableRows(l: String, catalog: List<CatalogItem>, snapshot: Snapshot?, toolDir: String?): List<Pair<CatalogItem, CatalogItem?>> {
+    val available = availableFor(l, catalog, snapshot, toolDir)
     val pairs = ComponentsManager.nightlyPairs(available)
     val paired = pairs.values.toSet()
     return available.filter { it !in paired }.map { it to pairs[it] }
@@ -994,6 +1000,7 @@ private fun availableRows(l: String, catalog: List<CatalogItem>, snapshot: Snaps
 @Composable
 private fun LayerTitle(l: String): String = when (l) {
     GPU_TAB -> stringResource(R.string.comp_gpu_drivers)
+    FEX_TAB -> stringResource(R.string.fex_builds_title)
     PROTON_TAB -> stringResource(R.string.comp_proton)
     else -> ComponentsManager.LABEL[l] ?: l
 }
@@ -1002,7 +1009,7 @@ private fun Modifier.trackRow(key: String, into: HashMap<String, Rect>): Modifie
 
 @Composable
 private fun Stack(
-    layer: String, view: ComponentsManager.ProtonView?, gpu: GpuDriversState,
+    layer: String, view: ComponentsManager.ProtonView?, gpu: GpuDriversState, fex: FexBuildsState,
     focus: Map<String, FocusRequester>, landed: Map<String, Int>, rings: Map<String, Int>,
     onPlaced: (String, Rect) -> Unit, onFocus: (String) -> Unit, onOpen: (String) -> Unit,
 ) {
@@ -1015,6 +1022,7 @@ private fun Stack(
             title = LayerTitle(l),
             value = when (l) {
                 GPU_TAB -> if (gpu.systemPowerVr) stringResource(R.string.gpu_system_powervr) else gpuCardValue(gpu, auto)
+                FEX_TAB -> fex.summary
                 PROTON_TAB -> (view?.proton?.name ?: "") + " ▾"
                 else -> if (ComponentsManager.runtimeManaged(l, gpu.systemPowerVr)) stringResource(R.string.gpu_system_powervr)
                     else st?.let { if (it.activeFile == null) original else it.inUse } ?: ""
@@ -1029,13 +1037,14 @@ private fun Stack(
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
         StackHeading(stringResource(R.string.comp_this_device))
         card(GPU_TAB)
+        card(FEX_TAB)
         Spacer(Modifier.height(6.dp))
         StackHeading(stringResource(R.string.comp_this_proton))
         card(PROTON_TAB)
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
             Box(Modifier.padding(start = 8.dp, top = 4.dp, bottom = 4.dp).width(2.dp).fillMaxHeight().background(pal.line2))
             Column(Modifier.weight(1f).padding(start = 6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                card("dxvk"); card("vkd3d"); card("fex")
+                card("dxvk"); card("vkd3d")
             }
         }
     }
@@ -1115,7 +1124,7 @@ private fun RowGroup(title: String, content: @Composable ColumnScope.() -> Unit)
 }
 
 @Composable
-private fun AutoComponentBody(label: String, lines: List<ComponentUpdater.Status>, checking: Boolean) {
+internal fun AutoComponentBody(label: String, lines: List<ComponentUpdater.Status>, checking: Boolean) {
     val colors = MaterialTheme.colorScheme
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         PanelTitle(stringResource(R.string.comp_auto_title, label), stringResource(R.string.comp_auto_hint))
@@ -1201,7 +1210,7 @@ private fun GameComponentOverrides(
             }
             GamePackageRow(
                 comp = "fex",
-                packages = packages,
+                packages = ComponentsManager.forTool("fex", protonChoice?.dir ?: generalProton?.dir?.name, packages, componentChoices["fex"]) { it.file },
                 selectedFile = componentChoices["fex"],
                 open = componentMenu == "fex",
                 busy = busy,

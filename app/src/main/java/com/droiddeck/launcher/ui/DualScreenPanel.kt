@@ -90,7 +90,7 @@ object DualScreenPanel {
 
     fun startTyping(request: TypingRequest) {
         typing = request
-        typingShown = true
+        showTyping()
     }
 
     fun stopTyping() {
@@ -103,7 +103,10 @@ object DualScreenPanel {
     }
 
     fun showTyping() {
-        if (typing != null) typingShown = true
+        if (typing == null) return
+        // Android can keep the system launcher as the IME target behind a Presentation.
+        presentation?.let { replacePresentation(it.host, it) }
+        typingShown = true
     }
 
     fun finishTyping() {
@@ -148,7 +151,76 @@ object DualScreenPanel {
         }.onFailure { launching = false; displayId = -1 }
     }
 
+    /**
+     * The panel on a presentation window sits above every activity on its screen, so an app launched there stays hidden behind it.
+     * Swapping the panel for a task of its own puts the app above it, and closing the app shows the panel again.
+     * Launches requested while the swap is under way wait for it and run in the order they were asked for.
+     */
+    fun makeRoomForApp(context: Context, display: Int, launch: () -> Unit) {
+        pendingLaunches?.let { it.add(launch); return }
+        val shown = presentation
+        if (shown == null || displayId != display) { launch(); return }
+        replacePresentation(context, shown, launch)
+    }
+
+    private fun replacePresentation(
+        context: Context,
+        shown: DualScreenPresentation,
+        launch: (() -> Unit)? = null,
+    ) {
+        pendingLaunches = listOfNotNull(launch).toMutableList()
+        val generation = ++handoffGeneration
+        handoffWaited = 0
+        launching = true
+        val intent = Intent(context, DualScreenActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            .putExtra(EXTRA_HANDOFF, generation)
+        val started = runCatching {
+            context.startActivity(intent, ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle())
+        }.isSuccess
+        if (started || launch != null) {
+            presentation = null
+            shown.dismiss()
+        }
+        if (started) {
+            handoffPoll.run()
+        } else {
+            launching = false
+            if (presentation == null) displayId = -1
+            releaseLaunches()
+        }
+    }
+
+    private var pendingLaunches: MutableList<() -> Unit>? = null
+    private var handoffWaited = 0
+    private var handoffGeneration = 0
+    internal const val EXTRA_HANDOFF = "handoff"
+    private val handoffHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val handoffPoll = object : Runnable {
+        override fun run() {
+            if (pendingLaunches == null) return
+            if (activity != null || handoffWaited >= APP_WAIT_MS) releaseLaunches()
+            else { handoffWaited += APP_POLL_MS; handoffHandler.postDelayed(this, APP_POLL_MS.toLong()) }
+        }
+    }
+
+    private fun releaseLaunches() {
+        val waiting = pendingLaunches ?: return
+        pendingLaunches = null
+        handoffHandler.removeCallbacks(handoffPoll)
+        waiting.forEach { it() }
+    }
+
+    private fun dropLaunches() {
+        pendingLaunches = null
+        handoffHandler.removeCallbacks(handoffPoll)
+    }
+
+    private const val APP_POLL_MS = 100
+    private const val APP_WAIT_MS = 2000
+
     fun hide() {
+        dropLaunches()
         stopTyping()
         launching = false
         displayId = -1
@@ -169,6 +241,9 @@ object DualScreenPanel {
         if (activity !== host) activity?.finishAndRemoveTask()
         activity = host
         launching = false
+        val waiting = pendingLaunches
+        val generation = host.intent?.getIntExtra(EXTRA_HANDOFF, -1) ?: -1
+        handoffHandler.post { if (pendingLaunches === waiting && generation == handoffGeneration) releaseLaunches() }
         return true
     }
 
@@ -194,6 +269,10 @@ object DualScreenPanel {
 
     internal fun reclaimFocus(context: Context) {
         val task = focusTask(true) ?: return
+        moveTaskToFront(context, task)
+    }
+
+    fun moveTaskToFront(context: Context, task: Int) {
         val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
         runCatching {
             manager.appTasks.firstOrNull {
@@ -226,6 +305,7 @@ class DualScreenActivity : ComponentActivity() {
             return
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         applyImmersiveMode()
         setContent {
             val model = DualScreenPanel.model
