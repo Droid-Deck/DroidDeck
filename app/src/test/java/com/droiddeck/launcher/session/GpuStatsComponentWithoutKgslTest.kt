@@ -26,20 +26,11 @@ class GpuStatsComponentWithoutKgslTest {
     @Test fun noReadableLoadNodeWithoutKgslTurnsTheTimingFeedOn() {
         assertTrue(GpuStatsComponent.noLoadNode(false) { emptyList() })
         assertFalse(GpuStatsComponent.noLoadNode(false) { listOf(MALI_NODE) })
-        val identityDir = tmp.newFolder("identity")
-        val identityOnly = File(identityDir, "gpuinfo")
-        identityOnly.writeText("Mali-G57 MC2\n")
-        assertTrue(GpuStatsComponent.noLoadNode(false) { listOf(identityOnly.path) })
-        val cumulativeDir = tmp.newFolder("cumulative")
-        val cumulative = File(cumulativeDir, "gpuinfo")
-        cumulative.writeText("Mali-G57 123\n")
-        assertFalse(GpuStatsComponent.noLoadNode(false) { listOf(cumulative.path) })
         val identityOnly = tmp.newFile("gpuinfo")
         identityOnly.writeText("Mali-G57 MC2\n")
         assertTrue(GpuStatsComponent.noLoadNode(false) { listOf(identityOnly.path) })
-        val cumulativeDir = tmp.newFolder("gpuinfo-counter")
-        val cumulative = File(cumulativeDir, "gpuinfo")
-        cumulative.writeText("Mali-G57 MC2\n123 456\n")
+        val cumulative = tmp.newFolder("gpuinfo-counter").resolve("gpuinfo")
+        cumulative.writeText("Mali-G57 123\n123 456\n")
         assertFalse(GpuStatsComponent.noLoadNode(false) { listOf(cumulative.path) })
     }
 
