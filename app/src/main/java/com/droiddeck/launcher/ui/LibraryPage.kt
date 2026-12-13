@@ -1157,7 +1157,7 @@ private fun LibraryArt(e: LibraryEntry, wide: Any?, tall: Any?, download: Downlo
             Spacer(
                 Modifier.align(Alignment.TopStart).size(24.dp)
                     .background(color, RoundedCornerShape(bottomEnd = 24.dp))
-                    .semantics { contentDescription = label },
+                    .semantics { contentDescription = if (LibraryDisplay.title) "$title, $label" else label },
             )
         }) else null,
         showDetail = LibraryDisplay.size || LibraryDisplay.ratings || hot,
