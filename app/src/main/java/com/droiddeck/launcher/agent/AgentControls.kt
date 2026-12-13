@@ -11,7 +11,6 @@ import androidx.compose.ui.state.ToggleableState
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.session.OfflineMode
 import com.droiddeck.launcher.session.SessionPrefs
-import com.droiddeck.launcher.ui.DeveloperTools
 import com.droiddeck.launcher.ui.DownloadsNav
 import com.droiddeck.launcher.ui.MoreTabs
 import com.droiddeck.launcher.ui.NavTabs
@@ -79,7 +78,7 @@ object AgentSettings {
 
     private fun entries(context: Context, query: String): List<SettingsEntry> {
         val frost = SessionPrefs.launcherFrost(context)
-        return if (query.isBlank()) SettingsIndex.entries.filter { (!it.developer || DeveloperTools.on) && (!it.frost || frost) }
+        return if (query.isBlank()) SettingsIndex.entries.filter { it.shown(frost) }
         else SettingsIndex.search(context, query, frost)
     }
 

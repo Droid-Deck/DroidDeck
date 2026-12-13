@@ -407,6 +407,8 @@ struct obj_state {
   struct shim_rec *begin;
   int ended;
   uint64_t pool;           // command buffers and descriptor sets: their pool
+  uint64_t pool_prev, pool_next;
+  uint64_t members;
   uint64_t layout;         // descriptor sets: the layout they were allocated with
   uint32_t needed;         // set layouts: the live sets and pipeline layouts made with it
   int doomed;              // set layouts: destroyed by the application while still needed
@@ -553,6 +555,8 @@ static void saved_drop(struct obj_state *st) {
 }
 
 static void cb_clear(struct obj_state *st);
+static void state_drop(uint64_t h, struct obj_state *st);
+static void pool_join(uint64_t pool, uint64_t h);
 
 // Where a call keeps state when the table could not take its handle: the records are incomplete then, and no
 // checkpoint is made from them, but the program's own calls go on.
@@ -814,8 +818,7 @@ void shim_created(struct shim_rec *r, VkResult res, const uint64_t *handles, siz
       handle_died(handles[i]);
     }
     hput(handles[i], r, (uint32_t)i);
-    struct obj_state *st = state_get(handles[i], 1);
-    memset(st, 0, sizeof(*st));
+    state_drop(handles[i], state_get(handles[i], 1));
   }
   VkObjectType type = shim_cmd_objtype[r->cmd];
   if (type == VK_OBJECT_TYPE_DEVICE_MEMORY) {
@@ -828,7 +831,7 @@ void shim_created(struct shim_rec *r, VkResult res, const uint64_t *handles, siz
       if (s->sType == VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT) st->host_import = 1;
   } else if (type == VK_OBJECT_TYPE_COMMAND_BUFFER || type == VK_OBJECT_TYPE_DESCRIPTOR_SET) {
     uint64_t pool = create_info_pool(r);
-    for (size_t i = 0; i < n; i++) state_get(handles[i], 1)->pool = pool;
+    for (size_t i = 0; i < n; i++) pool_join(pool, handles[i]);
     if (type == VK_OBJECT_TYPE_DESCRIPTOR_SET) {
       const VkDescriptorSetAllocateInfo *ai = ((struct rec_vkAllocateDescriptorSets *)r)->pAllocateInfo;
       for (size_t i = 0; i < n && i < ai->descriptorSetCount; i++) {
@@ -883,6 +886,50 @@ static void cb_clear(struct obj_state *st) {
   rec_free(st->begin);
   st->begin = NULL;
   st->ended = 0;
+}
+
+static void pool_leave(uint64_t h) {
+  struct obj_state *st = state_get(h, 0);
+  if (!st || !st->pool) return;
+  struct obj_state *prev = st->pool_prev ? state_get(st->pool_prev, 0) : NULL;
+  struct obj_state *next = st->pool_next ? state_get(st->pool_next, 0) : NULL;
+  struct obj_state *ps = state_get(st->pool, 0);
+  if (prev) prev->pool_next = st->pool_next;
+  else if (ps && ps->members == h) ps->members = st->pool_next;
+  if (next) next->pool_prev = st->pool_prev;
+  st->pool = st->pool_prev = st->pool_next = 0;
+}
+
+static void pool_join(uint64_t pool, uint64_t h) {
+  if (!pool || !h) return;
+  state_get(pool, 1);
+  state_get(h, 1);
+  struct obj_state *ps = state_get(pool, 0), *st = state_get(h, 0);
+  if (!ps || !st) return;
+  pool_leave(h);
+  struct obj_state *head = ps->members ? state_get(ps->members, 0) : NULL;
+  if (head) head->pool_prev = h;
+  st->pool = pool;
+  st->pool_prev = 0;
+  st->pool_next = head ? ps->members : 0;
+  ps->members = h;
+}
+
+static void pool_release(struct obj_state *ps) {
+  for (uint64_t m = ps->members; m;) {
+    struct obj_state *ms = state_get(m, 0);
+    m = ms ? ms->pool_next : 0;
+    if (ms) ms->pool = ms->pool_prev = ms->pool_next = 0;
+  }
+  ps->members = 0;
+}
+
+static void state_drop(uint64_t h, struct obj_state *st) {
+  cb_clear(st);
+  pool_leave(h);
+  pool_release(st);
+  free(st->saved);
+  memset(st, 0, sizeof(*st));
 }
 
 // Descriptor updates in the order they were made (through cb_next). One update may write several sets,
@@ -953,11 +1000,7 @@ static void children_died(struct shim_rec *r) {
   for (size_t i = 0; r->children && i < hcap; i++) {
     if (htab[i].rec != r || !htab[i].handle) continue;
     struct obj_state *st = state_get(htab[i].handle, 0);
-    if (st) {
-      cb_clear(st);
-      free(st->saved);
-      memset(st, 0, sizeof(*st));
-    }
+    if (st) state_drop(htab[i].handle, st);
     htab[i].rec = NULL;
     r->children--;
   }
@@ -972,11 +1015,7 @@ static void handle_died(uint64_t h) {
   hdel(h);
   struct obj_state *st = state_get(h, 0);
   uint64_t set_layout = st ? st->layout : 0;
-  if (st) {
-    cb_clear(st);
-    free(st->saved);
-    memset(st, 0, sizeof(*st));
-  }
+  if (st) state_drop(h, st);
   VkObjectType type = shim_cmd_objtype[r->cmd];
   if (type == VK_OBJECT_TYPE_DESCRIPTOR_SET) {
     layout_unneeded(set_layout);
@@ -994,8 +1033,15 @@ static void handle_died(uint64_t h) {
 
 static void pool_died(uint64_t pool) {
   // command buffers and descriptor sets of a pool die with it or with its reset
-  for (size_t i = 0; i < scap; i++)
-    if (stab[i].handle && stab[i].st.pool == pool) handle_died(stab[i].handle);
+  for (;;) {
+    struct obj_state *ps = state_get(pool, 0);
+    uint64_t h = ps ? ps->members : 0;
+    if (!h) return;
+    handle_died(h);
+    pool_leave(h);
+    ps = state_get(pool, 0);
+    if (ps && ps->members == h) ps->members = 0;
+  }
 }
 
 void shim_destroyed(uint64_t owner, const uint64_t *handles, size_t hsize, size_t n) {
@@ -1129,9 +1175,13 @@ void shim_recorded(struct shim_rec *r, VkResult res) {
       cb_clear(state_get(r->owner, 1));
       break;
     case SHIM_vkResetCommandPool: {
-      uint64_t pool = (uint64_t)(uintptr_t)((struct rec_vkResetCommandPool *)r)->commandPool;
-      for (size_t i = 0; i < scap; i++)
-        if (stab[i].handle && stab[i].st.pool == pool) cb_clear(&stab[i].st);
+      struct obj_state *ps = state_get((uint64_t)(uintptr_t)((struct rec_vkResetCommandPool *)r)->commandPool, 0);
+      for (uint64_t m = ps ? ps->members : 0; m;) {
+        struct obj_state *ms = state_get(m, 0);
+        if (!ms) break;
+        cb_clear(ms);
+        m = ms->pool_next;
+      }
       break;
     }
     case SHIM_vkResetDescriptorPool:
