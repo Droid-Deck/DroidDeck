@@ -35,6 +35,8 @@ class UnconfirmedClaim(DeviceResolutionError):
 
 
 ROOT = "/data/local/tmp/droiddeck-reservations"
+STANDARD = "com.droiddeck.launcher"
+CONTROL = f"/sdcard/Android/data/{STANDARD}/files/.dd-personal"
 SNAPSHOT = f"""set -e
 read up rest < /proc/uptime
 boot=$(cat /proc/sys/kernel/random/boot_id)
@@ -42,7 +44,12 @@ boot=$(cat /proc/sys/kernel/random/boot_id)
 workers=$(ps -A -o PID,NAME | awk '$2 ~ /^com[.]droiddeck[.].*:g[0-9]+$/ {{printf "%s,", $1}}')
 sessions=$(dumpsys activity services SessionService | awk '/ServiceRecord.*com[.]droiddeck[.].*session[.]SessionService/ {{printf "%s,", $2}}')
 echo "${{up%%.*}} $boot $(date +%s) pids:$workers$sessions"
-if [ -f {ROOT}/state ]; then cat {ROOT}/state; else echo empty; fi"""
+if [ -f {ROOT}/state ]; then cat {ROOT}/state; else echo empty; fi
+echo
+if [ -f {CONTROL} ]; then
+    echo "control:$(settings get global boot_count)"
+    cat {CONTROL}
+fi"""
 HARDWARE = """soc=$(getprop ro.soc.model)
 echo "${soc:-unknown}"
 getprop ro.build.version.release
@@ -78,7 +85,36 @@ def snapshot(adb, serial):
     state["queue"] = [q for q in state.get("queue", []) if q["until"] > now]
     if state.get("lease", {}).get("until", 0) <= now:
         state.pop("lease", None)
+    suffix = [line for line in lines[2 if revision == "empty" else 3:] if line]
+    if suffix:
+        if len(suffix) != 2 or not suffix[0].startswith("control:"):
+            raise LeaseError("Incomplete personal reservation")
+        apply_control(state, now, int(suffix[0].split(":")[1]), suffix[1])
+    elif state.get("lease", {}).get("generation"):
+        state.pop("lease")  # Personal policy removed, e.g. app data was cleared.
     return revision, state, now, int(wall)
+
+
+def apply_control(state, now, boot, raw):
+    control = json.loads(raw)
+    if (not isinstance(control, dict) or type(control.get("until", 0)) is not int
+            or not isinstance(control.get("generation", ""), str)):
+        raise LeaseError("Invalid personal reservation")
+    state["_control"] = raw
+    state["_generation"] = control.get("generation", "")
+    lease = state.get("lease", {})
+    if lease.get("generation", "") != state["_generation"]:
+        state.pop("lease", None)
+        state.pop("releasedWorkers", None)
+        lease = {}
+    until = control.get("until", 0) if control.get("boot") == boot else 0
+    request = control.get("request")
+    if control.get("blocked") or control.get("forever") or until > now or request:
+        if request and request == lease.get("claim") and not control.get("blocked"):
+            state["_requested"] = True
+        else:
+            state.pop("lease", None)
+            state["_personal"] = {"blocked": bool(control.get("blocked")), "until": until}
 
 
 def encode(data):
@@ -87,7 +123,7 @@ def encode(data):
 
 def watermark(state):
     lease = state.get("lease", {})
-    display = {k: lease[k] for k in ("until", "hidden", "human", "pr") if k in lease}
+    display = {k: lease[k] for k in ("until", "hidden", "human", "pr", "beat", "claim", "generation") if k in lease}
     display["waiting"] = len(state["queue"])
     if lease:
         task = " ".join(lease.get("purpose", "").split()) or ("Personal use" if lease.get("human") else "Testing")
@@ -101,14 +137,18 @@ def watermark(state):
 
 def commit(adb, serial, revision, state, package, sampled):
     # Never hold the device lock across a network round trip. Compare revisions inside flock.
-    mirror = f"/sdcard/Android/data/{package}/files"
+    mirrors = " ".join(shlex.quote(f"/sdcard/Android/data/{name}/files") for name in sorted({package, STANDARD}))
     label = state.get("lease", {})
     display = watermark(state)
+    persistent = {k: v for k, v in state.items() if not k.startswith("_")}
+    expected = shlex.quote(state.get("_control", ""))
     script = f"""set -e
 mkdir -p {ROOT}
 cd {ROOT}
 (
 flock -x 9
+control() {{ if [ -f {CONTROL} ]; then cat {CONTROL}; fi; }}
+if [ "$(control)" != {expected} ]; then echo retry; exit 0; fi
 read up rest < /proc/uptime
 if [ "${{up%%.*}}" -gt {sampled + 5} ] || [ "${{up%%.*}}" -ge {int(label.get("until", sampled + 6))} ]; then
     echo retry
@@ -121,20 +161,30 @@ if [ "$rev" != {shlex.quote(revision)} ] || [ "$(cat /proc/sys/kernel/random/boo
     exit 0
 fi
 echo {secrets.token_hex(12)} > next
-echo {encode(state)} | base64 -d >> next
+echo {encode(persistent)} | base64 -d >> next
 mv next state
-dir={shlex.quote(mirror)}
+for dir in {mirrors}; do
 if [ -d "$dir" ]; then
     (settings get global boot_count > "$dir/.dd-lease-next" &&
      echo {encode(display)} | base64 -d >> "$dir/.dd-lease-next" &&
      mv "$dir/.dd-lease-next" "$dir/.dd-lease") 2>/dev/null || echo mirror-unavailable
 fi
+done
 echo saved
 ) 9>>lock
-am broadcast --receiver-registered-only -a com.droiddeck.launcher.RESERVATION_CHANGED -p {shlex.quote(package)} >/dev/null 2>&1 || true"""
+am broadcast -a com.droiddeck.launcher.RESERVATION_CHANGED -n {STANDARD}/.ui.ReservationRefresh >/dev/null 2>&1 || true
+am broadcast --receiver-registered-only -a com.droiddeck.launcher.RESERVATION_CHANGED -p {shlex.quote(package)} >/dev/null 2>&1 || true
+if [ "$(if [ -f {CONTROL} ]; then cat {CONTROL}; fi)" != {expected} ]; then echo changed; fi"""
     reply = shell(adb, serial, script)
-    if reply == "retry":
+    if reply.startswith("retry"):
         return False
+    if reply.endswith("saved\nchanged"):
+        # A local action raced the mirror or broadcast. Never grant a stale token.
+        _, current, now, wall = snapshot(adb, serial)
+        if label and current.get("lease", {}).get("id") != label["id"]:
+            raise LeaseError(f"Reservation changed on device: {public(current, now, wall)}")
+        state.update(current)
+        return True
     if not reply.endswith("saved"):
         raise LeaseError("Device did not confirm reservation update")
     if "mirror-unavailable" in reply:
@@ -145,10 +195,18 @@ am broadcast --receiver-registered-only -a com.droiddeck.launcher.RESERVATION_CH
 def public(state, now, wall):
     lease = state.get("lease")
     result = {"status": "available", "waiting": [q["owner"] for q in state["queue"]]}
+    if "_personal" in state:
+        hold = state["_personal"]
+        result.update(status="human", human=True, owner="Personal use", agentsDisabled=hold["blocked"])
+        if hold["until"] > now:
+            result.update(remaining=hold["until"] - now, expiresAt=wall + hold["until"] - now)
+        return result
     if set(state.get("workers", [])) - set(state.get("releasedWorkers", [])):
         result["status"] = "check-active-session"
     if lease:
-        result.update({k: v for k, v in lease.items() if k not in ("id", "until", "hidden", "beat")})
+        result.update({k: v for k, v in lease.items() if k not in ("id", "until", "hidden", "beat", "generation", "claim")})
+        if state.get("_requested"):
+            result["handoffRequested"] = True
         result.update(status="human" if lease["human"] else "reserved", remaining=lease["until"] - now,
                       expiresAt=wall + lease["until"] - now, heartbeatAge=now - lease["beat"],
                       hiddenSeconds=max(0, lease.get("hidden", 0) - now))
@@ -161,6 +219,8 @@ def change(state, now, wall, key, action, *, info=None, seconds=900, queue=False
     if action == "cancel":
         state["queue"] = [q for q in line if q["id"] != key]
     elif action == "reserve":
+        if "_personal" in state:
+            return False
         if not adopt and public(state, now, wall)["status"] == "check-active-session":
             return False
         if lease or (line and line[0]["id"] != key):
@@ -174,18 +234,22 @@ def change(state, now, wall, key, action, *, info=None, seconds=900, queue=False
             return False
         state["queue"] = [q for q in line if q["id"] != key]
         state.pop("releasedWorkers", None)
-        state["lease"] = dict(info, id=key, startedAt=wall, until=now + seconds, beat=now)
+        state["lease"] = dict(info, id=key, startedAt=wall, until=now + seconds, beat=now,
+                              generation=state.get("_generation", ""), claim=secrets.token_hex(12))
     elif not lease or lease["id"] != key:
         raise LeaseError(f"Reservation missing, expired or owned by another session: {public(state, now, wall)}")
     elif action == "release":
         state.pop("lease")
         state["releasedWorkers"] = list(state.get("workers", []))
+        if state.pop("_requested", False):
+            state["_personal"] = {"until": 0, "blocked": False}
     else:
         lease["beat"] = now
         if action == "hide":
             lease["hidden"] = now + seconds
         elif action in ("touch", "hold"):
-            lease["until"] = max(lease["until"], now + seconds)
+            if not state.get("_requested"):
+                lease["until"] = max(lease["until"], now + seconds)
         else:
             raise ValueError(action)
     return True
@@ -196,6 +260,10 @@ def update(adb, serial, package, token, action, **options):
     for _ in range(8):
         revision, state, now, wall = snapshot(adb, serial)
         acquired = change(state, now, wall, key, action, **options)
+        if state.get("_requested") and acquired:
+            print("Personal handoff requested. Finish current work and release now. Lease will not renew.", file=sys.stderr)
+        if "_personal" in state and action == "reserve":
+            return None
         if not acquired and not options.get("queue"):
             return None
         try:

@@ -2,6 +2,14 @@
 
 The only shared state lives on each Android device. Each host needs Python 3.10+, its own authorized ADB transport and the same version of the tools. Hosts need no access to each other. Use `tools/droiddeckctl devices` to see physical devices, transports, hardware and reservation status without launching DroidDeck.
 
+## Personal use on the device
+
+In the standard DroidDeck app open Settings → Developer, enable developer tools and select Device reservations → Manage. Reserve for 15, 30, 60 or 120 minutes, or until released. Extend a timed hold by 30 minutes or release it early. Turning off **Allow agent reservations** revokes the current task and excludes this device until switched back on. The watermark can be hidden for five minutes without releasing the device.
+
+During a task, tap its Android notification to open the panel, or expand it and choose **Take back now** to reserve indefinitely. The action only applies to that task. Notifications require Android permission and an updated host and app. **Request when finished** instead gives the current task until release or its existing deadline, then reserves the device for you ahead of the queue. Cancel a pending request to resume renewals. Agents seeing `handoffRequested` should finish and release promptly.
+
+Updated tools check the standard app’s external files (`.dd-personal`) on every guarded operation, including when targeting another package. A new generation invalidates earlier leases even after release. Timed holds end on reboot. Indefinite holds, handoff requests and the exclusion switch survive reboot but clearing app data or uninstalling removes this policy. Use updated tools on every host. Takeover does not interrupt an in-flight command or close a game.
+
 ## One task per reservation
 
 The countdown shows the task from `--purpose` and the optional `--pr` number, for example `#4114 · Library ratings`. Use a short, screenshot-safe task name. The display shortens labels over 48 characters. The full purpose and technical owner remain available through `droiddeckctl reservation`. Update the tools on each host, including those running older branches.

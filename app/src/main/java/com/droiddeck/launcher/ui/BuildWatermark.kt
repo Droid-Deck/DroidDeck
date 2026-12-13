@@ -15,8 +15,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.provider.Settings
-import java.io.File
 import org.json.JSONObject
 import android.text.TextPaint
 import android.text.TextUtils
@@ -32,25 +30,29 @@ import com.droiddeck.launcher.QuestXrActivity
 object BuildWatermark {
     private const val TITLE_LIMIT = 80
     private val activities = WeakHashMap<Activity, Unit>()
-    private const val MIRROR = ".dd-lease"
     private val handler by lazy { Handler(Looper.getMainLooper()) }
     private var reservation: JSONObject? = null
-    private val expire = Runnable { activities.keys.toList().forEach(::update) }
+    private var expire: Runnable? = null
+
+    internal fun reload(context: Context) {
+        readReservation(context)
+        refresh(context)
+    }
 
     private fun readReservation(context: Context) {
-        val dir = context.getExternalFilesDir(null) ?: return
-        reservation = runCatching {
-            val file = File(dir, MIRROR)
-            if (file.length() !in 1L..4096L) return@runCatching null
-            val (boot, json) = file.readLines()
-            if (boot.toInt() != Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT)) null
-            else JSONObject(json)
-        }.getOrNull()
-        handler.removeCallbacks(expire)
+        val state = runCatching { DeviceReservation.read(context) }.getOrNull()
+        reservation = state?.display()
+        expire?.let { handler.removeCallbacks(it) }
+        val app = context.applicationContext
+        if (app.packageName == DeviceReservation.STANDARD &&
+            (android.os.Build.VERSION.SDK_INT < 28 || Application.getProcessName() == app.packageName)) {
+            runCatching { ReservationRefresh.notify(app, state) }
+        }
         val now = SystemClock.elapsedRealtime()
-        reservation?.let { data ->
-            listOf("until", "hidden").map { data.optLong(it) * 1000 - now }
-                .filter { it > 0 }.forEach { handler.postDelayed(expire, it) }
+        val data = reservation
+        listOfNotNull(state?.deadline, data?.optLong("hidden")).map { it * 1000 - now }
+            .filter { it > 0 }.minOrNull()?.let { delay ->
+            expire = Runnable { reload(app) }.also { handler.postDelayed(it, delay) }
         }
     }
 
@@ -82,7 +84,7 @@ object BuildWatermark {
                     refresh(context)
                 }
             },
-            IntentFilter("com.droiddeck.launcher.RESERVATION_CHANGED"),
+            IntentFilter(DeviceReservation.CHANGED),
             android.Manifest.permission.DUMP,
             null,
             ContextCompat.RECEIVER_EXPORTED,
@@ -207,7 +209,8 @@ object BuildWatermark {
                 val remaining = (it.optLong("until") - SystemClock.elapsedRealtime() / 1000).coerceAtLeast(0)
                 val label = if (it.optBoolean("human")) "PERSONAL" else "RESERVED"
                 val waiting = it.optInt("waiting").takeIf { n -> n > 0 }?.let { n -> " | $n waiting" }.orEmpty()
-                "$label ${countdown(remaining)} | ${it.optString("owner")}$waiting"
+                if (it.optBoolean("forever")) "PERSONAL • Until released$waiting"
+                else "$label ${countdown(remaining)} | ${it.optString("owner")}$waiting"
             }
             shown = (lines + listOfNotNull(status)).map {
                 TextUtils.ellipsize(it, paint, limit, TextUtils.TruncateAt.END).toString()
