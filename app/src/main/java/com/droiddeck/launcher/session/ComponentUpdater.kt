@@ -465,7 +465,7 @@ object ComponentUpdater {
         if (target.tag == current) return
         val trial = ls.has("current")
         val back = FexCatalog.linux(builds, choice, target.tag, "", ls.strings("bad"))?.previous?.tag ?: target.tag
-        ls.put("previous", if (trial) current else back).put("current", target.tag).put("since", fexStamp(x64, arm64)).put("failed", JSONObject())
+        ls.put("previous", if (trial && builds.any { it.tag == current }) current else back).put("current", target.tag).put("since", fexStamp(x64, arm64)).put("failed", JSONObject())
         if (trial) notes += context.getString(R.string.comp_auto_updated, context.getString(R.string.fex_slot_linux), target.tag).also { ls.put("note", it) }
     }
 

@@ -277,6 +277,17 @@ class ComponentUpdatesTest {
         assertEquals("fex-2612-r24", ComponentUpdater.fexLinux(context)!!.build.tag)
     }
 
+    @Test fun linuxFexTrialNeverFallsBackToABuildMissingFromTheCatalog() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        fexCatalog(context)
+        fexHistory(context, "2026-12-01 08:00:00 fex-2610-r5")
+        ComponentUpdater.ensure(context, false)
+        val ls = JSONObject(File(context.filesDir, "components/updates.json").readText()).getJSONObject("fexLinux")
+        assertEquals("fex-2612-r24", ls.getString("current"))
+        assertEquals("fex-2612-r23", ls.getString("previous"))
+        assertEquals("fex-2612-r23", ComponentUpdater.fexLinux(context)!!.previous!!.tag)
+    }
+
     @Test fun linuxFexFirstTrialKeepsTheBootsOfTheInstalledBuild() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         fexCatalog(context)
