@@ -159,8 +159,26 @@ object StoreLaunch {
         val file = File(folder, LAUNCHER)
         val text = launcherText(sidecar)
         if (runCatching { file.readText() }.getOrNull() != text) {
-            file.writeText(text)
+            writeLauncherAtomically(folder, file, text)
             Log.i(TAG, "launcher rewritten for ${sidecar.id}")
+        }
+    }
+
+    internal fun writeLauncherAtomically(
+        folder: File,
+        file: File,
+        text: String,
+        write: (File, String) -> Unit = { target, content -> target.writeText(content) },
+    ) {
+        val tmp = java.nio.file.Files.createTempFile(folder.toPath(), "$LAUNCHER.", ".tmp").toFile()
+        try {
+            write(tmp, text)
+            if (!tmp.renameTo(file)) {
+                java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            }
+        } catch (e: Exception) {
+            tmp.delete()
+            throw e
         }
     }
 

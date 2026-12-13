@@ -274,5 +274,28 @@ class StoreGameSidecarTest {
         assertTrue("onReady did not run", ready.await(0, java.util.concurrent.TimeUnit.SECONDS))
         assertEquals(StoreLaunch.launcherText(sidecar), textAtReady)
         assertEquals(stale, firstLauncher.readText())
+        assertTrue(second.listFiles().orEmpty().none { it.name.endsWith(".tmp") })
+    }
+
+    @Test fun atomicLauncherWritePreservesExistingLauncherOnWriteFailure() {
+        val folder = java.nio.file.Files.createTempDirectory("store-launch-atomic").toFile()
+        try {
+            val existing = "@echo off\r\nsetlocal\r\n\"%~dp0game.exe\" -windowed\r\n"
+            val launcher = java.io.File(folder, StoreLaunch.LAUNCHER).apply { writeText(existing) }
+            var failed = false
+            try {
+                StoreLaunch.writeLauncherAtomically(folder, launcher, "@echo off\r\nnew\r\n") { tmp, _ ->
+                    tmp.writeText("@echo off\r\npartial")
+                    throw java.io.IOException("disk full")
+                }
+            } catch (_: java.io.IOException) {
+                failed = true
+            }
+            assertTrue(failed)
+            assertEquals(existing, launcher.readText())
+            assertTrue(folder.listFiles().orEmpty().none { it.name.endsWith(".tmp") })
+        } finally {
+            folder.deleteRecursively()
+        }
     }
 }
