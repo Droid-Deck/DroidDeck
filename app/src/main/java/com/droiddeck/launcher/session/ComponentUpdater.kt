@@ -436,6 +436,7 @@ object ComponentUpdater {
         val format = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
         val autoRuns = runs.filter { run -> (runCatching { format.parse(run.start)?.time }.getOrNull() ?: Long.MAX_VALUE) >= choiceAt / 1000 * 1000 }
         val installed = runCatching { File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(context), FEX_TAG_FILE).readText().trim() }.getOrDefault("")
+        if (!ls.has("current") && installed.isNotEmpty()) ls.put("current", installed).put("previous", installed)
         val ran = installed.isNotEmpty() && (installed == ls.optString("current") || installed == ls.optString("previous"))
         if (ran && installed != ls.optString("current")) ls.put("since", fexStamp(x64, arm64))
         if (autoRuns.isNotEmpty() && ran) {

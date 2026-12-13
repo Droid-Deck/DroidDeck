@@ -274,6 +274,29 @@ class ComponentUpdatesTest {
         assertEquals("fex-2612-r24", ComponentUpdater.fexLinux(context)!!.build.tag)
     }
 
+    @Test fun linuxFexFirstTrialKeepsTheBootsOfTheInstalledBuild() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        fexCatalog(context)
+        File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(context), "usr/local/share/fex-emu").apply { mkdirs() }
+            .resolve(".droiddeck-tag").writeText("fex-2612-r23\n")
+        val logs = File(SessionPrefs.steamRoot(context, "x86_64"), "logs").apply { mkdirs() }
+        val tool = "/root/.local/share/Steam/compatibilitytools.d/Proton 10.0/proton waitforexitandrun"
+        File(logs, "console_log.txt").writeText("[2026-12-01 09:00:00] Game process added : AppID 440 \"$tool\"\n[2026-12-01 09:05:00] Game process removed: AppID 440 \"$tool\"\n")
+        ComponentUpdater.ensure(context, false)
+        var ls = JSONObject(File(context.filesDir, "components/updates.json").readText()).getJSONObject("fexLinux")
+        assertEquals("fex-2612-r24", ls.getString("current"))
+        assertEquals("fex-2612-r23", ls.getString("previous"))
+        assertEquals("fex-2612-r23", ls.getJSONObject("booted").optString("440"))
+        File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(context), "usr/local/share/fex-emu/.droiddeck-tag").writeText("fex-2612-r24\n")
+        File(logs, "console_log.txt").appendText((1..2).joinToString("") { i ->
+            "[2026-12-01 10:0$i:00] Game process added : AppID 440 \"$tool\"\n[2026-12-01 10:0$i:05] Game process removed: AppID 440 \"$tool\"\n"
+        })
+        ComponentUpdater.ensure(context, false)
+        ls = JSONObject(File(context.filesDir, "components/updates.json").readText()).getJSONObject("fexLinux")
+        assertEquals("fex-2612-r23", ls.getString("current"))
+        assertEquals(listOf("fex-2612-r24"), (0 until ls.getJSONArray("bad").length()).map { ls.getJSONArray("bad").getString(it) })
+    }
+
     @Test fun linuxFexClosesOnTheKeptPreviousBuildDoNotJudgeTheTrial() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         fexCatalog(context)
