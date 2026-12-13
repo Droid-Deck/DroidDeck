@@ -6,7 +6,9 @@ import os
 from pathlib import Path
 import re
 import stat
+import sys
 import tempfile
+from urllib.error import HTTPError
 from urllib.request import urlopen
 from zipfile import ZipFile
 
@@ -47,6 +49,38 @@ def read_release(root):
     return pin
 
 
+def download(pin):
+    url = ('https://github.com/Droid-Deck/DroidDeck-Components/releases/download/'
+           + pin['tag'] + '/' + BUNDLE)
+    try:
+        with urlopen(url, timeout=60) as source:
+            return source.read(pin['size'] + 1)
+    except HTTPError as error:
+        artifact = pin.get('pr_artifact')
+        if (error.code != 404 or not artifact or os.getenv('GITHUB_ACTIONS') != 'true'
+                or os.getenv('GITHUB_REPOSITORY') != 'Droid-Deck/DroidDeck'
+                or os.getenv('GITHUB_EVENT_NAME') != 'pull_request'
+                or os.getenv('GITHUB_REF') != f"refs/pull/{artifact['pr']}/merge"):
+            raise
+        error.close()
+
+    # Anonymous cross-repo downloads need a public link. Verify the Actions ZIP before parsing it.
+    number = artifact['id']
+    if not (type(number) is int and number > 0 and 0 < artifact['size'] <= 32 * 1024 * 1024):
+        raise ValueError('Invalid Mali Xwayland artifact pin')
+    print(f'Mali Xwayland release unavailable, checking pinned Components artifact {number}', file=sys.stderr)
+    url = f'https://nightly.link/Droid-Deck/DroidDeck-Components/actions/artifacts/{number}.zip'
+    with urlopen(url, timeout=60) as source:
+        data = source.read(artifact['size'] + 1)
+    if not checked(data, artifact):
+        raise ValueError('Mali Xwayland Actions artifact size or SHA-256 mismatch')
+    with ZipFile(io.BytesIO(data)) as package:
+        archives = [entry for entry in package.infolist() if entry.filename == BUNDLE]
+        if len(archives) != 1 or archives[0].file_size != pin['size']:
+            raise ValueError('Expected one pinned Mali Xwayland archive')
+        return package.read(archives[0])
+
+
 def assets(root, pin, local=None, *, materialize=True):
     cache = root / 'build/mali-xwayland' / pin['sha256']
     paths = {cache / 'unpacked' / name: 'assets/' + name for name in sorted(MEMBERS)}
@@ -61,10 +95,7 @@ def assets(root, pin, local=None, *, materialize=True):
     elif valid_cache:
         data = cached
     else:
-        url = ('https://github.com/Droid-Deck/DroidDeck-Components/releases/download/'
-               + pin['tag'] + '/' + BUNDLE)
-        with urlopen(url, timeout=60) as source:
-            data = source.read(pin['size'] + 1)
+        data = download(pin)
     if not checked(data, pin):
         raise ValueError('Mali Xwayland archive size or SHA-256 mismatch')
 
