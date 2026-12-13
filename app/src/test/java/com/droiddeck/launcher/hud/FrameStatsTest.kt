@@ -6,6 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.random.Random
+import kotlin.math.roundToInt
 
 class FrameStatsTest {
     private class Mango {
@@ -153,6 +154,26 @@ class FrameStatsTest {
         stats.add(3_000_000_000L, now)
         assertEquals(100f, stats.lows(now).low01Fps, 0.01f)
         assertEquals(3000f, stats.graphMaxMs(), 0.01f)
+    }
+
+    @Test fun lowsUseOnlyTheLastWindowAfterWrapAndReset() {
+        val stats = FrameStats()
+        val random = Random(29)
+        var now = 1_000_000_000L
+        for (count in listOf(FrameStats.LOWS_FRAMES + 137, 321)) {
+            stats.reset()
+            val samples = List(count) { random.nextLong(1_000_000, 80_000_000) }
+            for (time in samples) {
+                now += time
+                stats.add(time, now)
+            }
+            val sorted = samples.takeLast(FrameStats.LOWS_FRAMES).sorted()
+            fun fps(p: Double) = (1e9 / sorted[(sorted.lastIndex * p).roundToInt()]).toFloat()
+            val lows = stats.lows(now)
+            assertEquals(fps(0.99), lows.low1Fps, 0f)
+            assertEquals(fps(0.999), lows.low01Fps, 0f)
+            assertEquals(fps(0.9999), lows.low001Fps, 0f)
+        }
     }
 
     @Test fun resetStartsOver() {
