@@ -508,5 +508,196 @@ class StorePaths(unittest.TestCase):
                              store.windows_path('/tmp/droiddeck-ea-1/probe.bat'))
 
 
+class UserProfiles(unittest.TestCase):
+    """launch.sh's C:\\users\\xuser and C:\\users\\steamuser unification and safe merge."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.compat = self.root / 'compatdata/1145360'
+        self.pfx = self.compat / 'pfx'
+        self.users = self.pfx / 'drive_c/users'
+        self.users.mkdir(parents=True)
+
+    def _functions(self):
+        text = LAUNCH.read_text()
+        return text[text.index('merge_user_dir() {'):text.index('prepare_prefix() {')]
+
+    def run_unify(self, shell='sh', check=True, **env):
+        script = self._functions() + '\nunify_user_profiles "$1"\n'
+        run_env = dict(os.environ, **env)
+        return subprocess.run([shell, '-c', script, 'launch.sh', str(self.pfx)],
+                              env=run_env, capture_output=True, text=True, check=check)
+
+    def write_file(self, path, content, mtime=None, mode=None):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+        if mtime is not None:
+            os.utime(path, (mtime, mtime))
+        if mode is not None:
+            path.chmod(mode)
+        return path
+
+    def test_only_steamuser_creates_xuser_symlink(self):
+        (self.users / 'steamuser').mkdir()
+        self.run_unify()
+        xuser = self.users / 'xuser'
+        self.assertTrue(xuser.is_symlink())
+        self.assertEqual('steamuser', os.readlink(xuser))
+
+    def test_only_xuser_creates_steamuser_symlink(self):
+        (self.users / 'xuser').mkdir()
+        self.run_unify()
+        steamuser = self.users / 'steamuser'
+        self.assertTrue(steamuser.is_symlink())
+        self.assertEqual('xuser', os.readlink(steamuser))
+
+    def test_already_linked_is_idempotent_noop(self):
+        (self.users / 'steamuser').mkdir()
+        os.symlink('steamuser', self.users / 'xuser')
+        res = self.run_unify()
+        self.assertEqual('', res.stdout)
+        self.assertEqual('steamuser', os.readlink(self.users / 'xuser'))
+
+        (self.users / 'xuser').unlink()
+        (self.users / 'steamuser').rmdir()
+        (self.users / 'xuser').mkdir()
+        os.symlink('xuser', self.users / 'steamuser')
+        res = self.run_unify()
+        self.assertEqual('', res.stdout)
+        self.assertEqual('xuser', os.readlink(self.users / 'steamuser'))
+
+    def test_dangling_xuser_symlink_is_repaired(self):
+        (self.users / 'steamuser').mkdir()
+        os.symlink('nonexistent', self.users / 'xuser')
+        self.run_unify()
+        self.assertTrue((self.users / 'xuser').is_symlink())
+        self.assertEqual('steamuser', os.readlink(self.users / 'xuser'))
+
+    def test_both_real_dirs_preserves_newer_steamuser_cloud_saves(self):
+        for shell in ('sh', 'bash'):
+            with self.subTest(shell=shell):
+                shutil.rmtree(self.users)
+                self.users.mkdir(parents=True)
+                cloud_save = self.write_file(
+                    self.users / 'steamuser/Documents/Saved Games/Hades/Profile1.sav',
+                    'cloud-progress', mtime=1790000000)
+                self.write_file(
+                    self.users / 'xuser/Documents/Saved Games/Hades/Profile1.sav',
+                    'stale-feb-save', mtime=1770000000)
+
+                res = self.run_unify(shell=shell)
+                self.assertIn('merged xuser into steamuser', res.stdout)
+                self.assertTrue((self.users / 'xuser').is_symlink())
+                self.assertEqual('steamuser', os.readlink(self.users / 'xuser'))
+                self.assertEqual('cloud-progress', cloud_save.read_text())
+                self.assertEqual('cloud-progress',
+                                 (self.users / 'xuser/Documents/Saved Games/Hades/Profile1.sav').read_text())
+                self.assertEqual([], [p.name for p in self.users.iterdir() if p.name.startswith('.xuser.dd-merged.')])
+                # Running a second time is a silent no-op
+                self.assertEqual('', self.run_unify(shell=shell).stdout)
+
+    def test_both_real_dirs_merges_unique_hidden_spaced_empty_and_readonly(self):
+        (self.users / 'steamuser').mkdir()
+        self.write_file(
+            self.users / 'xuser/Documents/Saved Games/Hades II/Profile 1.sav',
+            'bionic-save', mtime=1785000000)
+        self.write_file(self.users / 'xuser/.hidden-config', 'dotfile')
+        self.write_file(self.users / 'xuser/..double-dot', 'doubledot')
+        self.write_file(self.users / 'xuser/readonly.ini', 'ro-data', mode=0o444)
+        (self.users / 'xuser/Empty Dir').mkdir(parents=True)
+
+        self.run_unify()
+        self.assertTrue((self.users / 'xuser').is_symlink())
+        self.assertEqual('steamuser', os.readlink(self.users / 'xuser'))
+        merged_save = self.users / 'steamuser/Documents/Saved Games/Hades II/Profile 1.sav'
+        self.assertEqual('bionic-save', merged_save.read_text())
+        self.assertEqual(1785000000, int(merged_save.stat().st_mtime))
+        self.assertEqual('dotfile', (self.users / 'steamuser/.hidden-config').read_text())
+        self.assertEqual('doubledot', (self.users / 'steamuser/..double-dot').read_text())
+        self.assertEqual('ro-data', (self.users / 'steamuser/readonly.ini').read_text())
+        self.assertTrue((self.users / 'steamuser/Empty Dir').is_dir())
+
+    def test_both_real_dirs_xuser_strictly_newer_wins_over_older_readonly(self):
+        self.write_file(
+            self.users / 'steamuser/Saved Games/Hades II/Profile1.sav',
+            'older-cloud', mtime=1780000000, mode=0o444)
+        self.write_file(
+            self.users / 'xuser/Saved Games/Hades II/Profile1.sav',
+            'newer-bionic', mtime=1790000000)
+
+        self.run_unify()
+        target = self.users / 'steamuser/Saved Games/Hades II/Profile1.sav'
+        self.assertEqual('newer-bionic', target.read_text())
+        self.assertEqual([], [p.name for p in target.parent.iterdir() if '.dd-merge.' in p.name])
+
+    def test_both_real_dirs_symlinks_inside_xuser_are_not_dereferenced(self):
+        outside = self.root / 'host_desktop'
+        outside.mkdir()
+        secret = self.write_file(outside / 'secret.txt', 'host-file')
+
+        (self.users / 'steamuser/Documents').mkdir(parents=True)
+        (self.users / 'xuser/Documents').mkdir(parents=True)
+        os.symlink(str(outside), self.users / 'xuser/Desktop')
+        os.symlink('Documents', self.users / 'xuser/My Documents')
+        # Existing symlink in steamuser must stay untouched even if xuser also has one
+        os.symlink(str(outside), self.users / 'steamuser/ExistingLink')
+        os.symlink('/nonexistent/other', self.users / 'xuser/ExistingLink')
+
+        self.run_unify()
+        desktop = self.users / 'steamuser/Desktop'
+        self.assertTrue(desktop.is_symlink())
+        self.assertEqual(str(outside), os.readlink(desktop))
+        my_docs = self.users / 'steamuser/My Documents'
+        self.assertTrue(my_docs.is_symlink())
+        self.assertEqual('Documents', os.readlink(my_docs))
+        self.assertEqual(str(outside), os.readlink(self.users / 'steamuser/ExistingLink'))
+        self.assertEqual('host-file', secret.read_text())
+
+    def test_failed_copy_leaves_xuser_intact_and_no_partial_files(self):
+        self.write_file(self.users / 'steamuser/keep.sav', 'steam-data', mtime=1780000000)
+        self.write_file(self.users / 'xuser/new.sav', 'bionic-data', mtime=1790000000)
+        stub = self.root / 'stub'
+        stub.mkdir()
+        (stub / 'cp').write_text('#!/bin/sh\nprintf partial > "$3"\nexit 1\n')
+        (stub / 'cp').chmod(0o755)
+
+        res = self.run_unify(check=False, PATH=f'{stub}:{os.environ["PATH"]}')
+        self.assertNotEqual(0, res.returncode)
+        self.assertIn('merge failed; keeping xuser', res.stdout)
+        self.assertFalse((self.users / 'xuser').is_symlink())
+        self.assertTrue((self.users / 'xuser').is_dir())
+        self.assertEqual('bionic-data', (self.users / 'xuser/new.sav').read_text())
+        self.assertEqual('steam-data', (self.users / 'steamuser/keep.sav').read_text())
+        self.assertEqual([], [p.name for p in (self.users / 'steamuser').iterdir() if '.dd-merge.' in p.name])
+
+    def test_type_collision_leaves_xuser_intact(self):
+        self.write_file(self.users / 'steamuser/conflict', 'file-in-steamuser')
+        self.write_file(self.users / 'xuser/conflict/nested.sav', 'dir-in-xuser')
+
+        res = self.run_unify(check=False)
+        self.assertNotEqual(0, res.returncode)
+        self.assertFalse((self.users / 'xuser').is_symlink())
+        self.assertEqual('dir-in-xuser', (self.users / 'xuser/conflict/nested.sav').read_text())
+        self.assertEqual('file-in-steamuser', (self.users / 'steamuser/conflict').read_text())
+
+    def test_prepare_prefix_unifies_already_stamped_prefix(self):
+        text = LAUNCH.read_text()
+        block = text[text.index('drive_z() {'):text.index('prefix_busy() {')]
+        (self.pfx / '.droiddeck-bionic').write_text('r297\n')
+        (self.compat / 'version').write_text('r297\n')
+        self.write_file(self.users / 'steamuser/Saved Games/Hades II/Profile1.sav', 'cloud', mtime=1790000000)
+        self.write_file(self.users / 'xuser/Saved Games/Hades II/Profile1.sav', 'stale', mtime=1770000000)
+
+        script = block + '\nprepare_prefix\n'
+        subprocess.run(['sh', '-c', script],
+                       env=dict(os.environ, COMPAT=str(self.compat), VERSION='r297'),
+                       capture_output=True, text=True, check=True)
+        self.assertTrue((self.users / 'xuser').is_symlink())
+        self.assertEqual('steamuser', os.readlink(self.users / 'xuser'))
+        self.assertEqual('cloud', (self.users / 'steamuser/Saved Games/Hades II/Profile1.sav').read_text())
+
+
 if __name__ == '__main__':
     unittest.main()
