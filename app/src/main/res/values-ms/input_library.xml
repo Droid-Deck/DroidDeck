@@ -54,7 +54,6 @@
     <string name="input_edit_layout">Sunting pada skrin</string>
     <string name="input_saved_layouts">Susun atur tersimpan…</string>
     <string name="input_saved_layouts_hint">Pilih susun atur atau cipta sendiri</string>
-    <string name="input_second_screen_enable">Pilih Kawalan profil dalam menu sesi skrin kedua. Pemilih Profil dan Skrin kedua dalam menu pengawal menentukan kawalan yang dipaparkan.</string>
     <string name="input_assign_actions">Tindakan butang</string>
     <string name="input_shared_with">Dikongsi dengan %1$s. Suntingan juga terpakai pada profil tersebut.</string>
     <string name="input_reuse">Guna semula tetapan</string>
@@ -83,7 +82,6 @@
     <string name="input_profile">Profil</string>
     <string name="input_mouse_gestures">Gerak isyarat pad sentuh tetikus</string>
     <string name="input_mouse_gestures_hint">Apabila ditetapkan pada penuding tetikus: ketik untuk klik, tahan untuk seret, dan tatal dengan dua jari.</string>
-    <string name="input_quick_override_hint">%1$s mempunyai penggantian menu pantas. Pilih Auto di sana untuk menggunakan profil lalainya dan ketiga-tiga bahagian tersimpan.</string>
     <string name="input_route_local">Input DroidDeck</string>
     <string name="input_axis_action_hint" formatted="false">Ditetapkan semasa kayu digerakkan ke mana-mana arah: tekan melebihi 55%, lepas di bawah 35%. Gunakan Kekunci arah untuk menetapkan setiap arah secara berasingan. Perintah DroidDeck berjalan sekali setiap pesongan. Klik kayu ditetapkan secara berasingan.</string>
     <string name="input_contact_action_hint">Ditetapkan semasa menyentuh pad sentuh; dilepaskan apabila jari diangkat. Perintah DroidDeck berjalan sekali setiap sentuhan. Klik pad sentuh ditetapkan secara berasingan.</string>
@@ -115,6 +113,8 @@
     <string name="input_back_taps_hint">Tindakan pertama: satu ketikan. Tindakan kedua: dua ketikan.</string>
     <string name="input_toggle_button">Butang togol</string>
     <string name="input_toggle_button_hint">Ketik untuk menahan, ketik lagi untuk melepaskan. Membuka menu atau menukar profil melepaskan butang.</string>
+    <string name="input_turbo_button">Turbo</string>
+    <string name="input_turbo_button_hint">Menekan butang kira-kira sepuluh kali sesaat selagi anda menahannya.</string>
     <string name="input_button_shape">Bentuk</string>
     <string name="input_shape_rounded">Bulat</string>
     <string name="input_shape_pill">Pil</string>
@@ -128,4 +128,6 @@
     <string name="input_diagonal_neighbors">Arah jiran</string>
     <string name="input_imported_keys_hint">Kekunci skrin lama anda disimpan sebagai profil diimport di bawah. Pilih satu untuk digunakan atau disunting. Pilihan profil semasa anda dikekalkan.</string>
     <string name="input_import_failed">Kekunci skrin lama tidak dapat diimport secara automatik. Tetapan asal dikekalkan.</string>
+    <string name="input_adaptive_capture">Kawasan sentuhan adaptif</string>
+    <string name="input_library_recovery_saved">Tetapan pengawal terdahulu disimpan dalam salinan pemulihan. Anda boleh terus menyunting profil semasa.</string>
 </resources>

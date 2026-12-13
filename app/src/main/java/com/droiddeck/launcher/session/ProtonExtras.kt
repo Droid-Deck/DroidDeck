@@ -9,6 +9,8 @@ import com.droiddeck.launcher.core.Downloader
 import com.droiddeck.launcher.core.FileUtils
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.runtime.NativeGuest
+import com.droiddeck.launcher.storage.SteamStorage
+import com.droiddeck.launcher.stores.steam.SteamClient
 import java.io.File
 import java.util.Locale
 import org.json.JSONArray
@@ -16,6 +18,7 @@ import org.json.JSONObject
 
 object ProtonExtras {
     private const val TAG = "ProtonExtras"
+    internal const val REMOVED = ".droiddeck-proton-gone"
     private const val NEED_BYTES = 4L * 1024 * 1024 * 1024
     private const val RELEASE_PAGE_SIZE = 15
     private const val RELEASES = "https://api.github.com/repos/%s/releases?per_page=$RELEASE_PAGE_SIZE&page=%d"
@@ -24,6 +27,9 @@ object ProtonExtras {
     const val CHECK_EVERY_MS = 60L * 60 * 1000
     @Volatile
     var installInProgress = false
+        private set
+    private val installLock = java.util.concurrent.locks.ReentrantLock()
+    private val removeLock = java.util.concurrent.locks.ReentrantLock()
     @Volatile var prefetching = false
         private set
     @Volatile private var checkedArchive: Triple<String, Long, Long>? = null
@@ -34,7 +40,9 @@ object ProtonExtras {
     private var replacing = false
 
     class Tool(val id: String, val name: String, val prefix: String, val repo: String, val assetPattern: Regex,
-               val prereleases: Boolean = false)
+               val prereleases: Boolean = false, val x86_64: Boolean = false, val label: Int = 0) {
+        val arch: String get() = if (x86_64) "x86-64" else "ARM64"
+    }
 
     internal data class Asset(val tag: String, val name: String, val url: String, val sha512: String?, val size: Long,
                              val sha256: String? = null, val releaseName: String = tag)
@@ -42,11 +50,13 @@ object ProtonExtras {
 
     const val OWN = "droiddeck"
     const val BIONIC = "bionic"
+    const val ANTICHEAT = "anticheat"
 
     val tools = listOf(
         Tool("ge", "GE-Proton", "GE-Proton", "GloriousEggroll/proton-ge-custom", Regex("aarch64\\.tar\\.(gz|xz)$")),
         Tool("cachyos", "proton-cachyos", "proton-cachyos", "CachyOS/proton-cachyos", Regex("arm64\\.tar\\.(gz|xz)$")),
         Tool("droiddeck", "DroidDeck-Proton", "DroidDeck-Proton", "Droid-Deck/DroidDeck-Proton", Regex("^DroidDeck-Proton-.*aarch64\\.tar\\.(gz|xz)$")),
+        Tool(ANTICHEAT, "DroidDeck-Proton x86-64", "DroidDeck-Proton", "Droid-Deck/DroidDeck-Proton", Regex("^DroidDeck-Proton-.*x86_64\\.tar\\.(gz|xz)$"), x86_64 = true, label = R.string.pextra_anticheat),
         // Bionic (Android libc) Proton started outside the Linux userland; test builds are prereleases. No-proot only.
         Tool(BIONIC, "DroidDeck-Bionic", "DroidDeck-Bionic", "Droid-Deck/DroidDeck-Proton", Regex("^DroidDeck-Bionic-.*aarch64\\.tar\\.(gz|xz)$"), prereleases = true),
     )
@@ -66,10 +76,13 @@ object ProtonExtras {
 
     internal fun installedIn(dir: File, tool: Tool): List<String> =
         dir.listFiles()
-            ?.filter { it.isDirectory && it.name.startsWith(tool.prefix) && usable(it) }
+            ?.filter { it.isDirectory && it.name.startsWith(tool.prefix) && x86_64Build(it) == tool.x86_64 && usable(it) }
             ?.map { it.name }
             ?.sortedWith { a, b -> compareVersions(a, b) }
             ?: emptyList()
+
+    internal fun x86_64Build(dir: File): Boolean =
+        File(dir, "files/lib/wine/x86_64-unix").isDirectory && !File(dir, "files/bin-arm64").isDirectory
 
     private fun usable(dir: File): Boolean {
         val manifest = runCatching { File(dir, "toolmanifest.vdf").readText() }.getOrNull() ?: return false
@@ -108,15 +121,31 @@ object ProtonExtras {
 
     fun update(context: Context, tool: Tool): String? = updateFor(installedTags(context, tool), cachedLatest(context, tool))
 
-    fun missing(context: Context, tool: Tool): String? =
-        if (tool.id == OWN && !declined(context) && installedAll(context, tool).isEmpty()) cachedLatest(context, tool) else null
+    fun missing(context: Context, tool: Tool): String? = missing(context, tool) { antiCheatRuntimeInstalled(context) }
+
+    internal fun missing(context: Context, tool: Tool, antiCheat: () -> Boolean): String? = when {
+        declined(context, tool.id) || installedAll(context, tool).isNotEmpty() -> null
+        tool.id == OWN || tool.id == ANTICHEAT && antiCheat() -> cachedLatest(context, tool)
+        else -> null
+    }
+
+    private fun antiCheatRuntimeInstalled(context: Context): Boolean =
+        antiCheatRuntimeIn(listOf("arm64", SteamClient.X86_64).flatMap { arch ->
+            runCatching { SteamClient.libraries(context, arch).map { it.host } }.getOrDefault(emptyList())
+        } + listOfNotNull(GameStorage.effective(context)?.let { File(it.path) }, GameStorage.x64CardLibrary(context)))
+
+    internal fun antiCheatRuntimeIn(libraries: List<File>): Boolean = libraries.any { library ->
+        ANTICHEAT_RUNTIMES.any { File(library, "steamapps/appmanifest_$it.acf").isFile }
+    }
+
+    private val ANTICHEAT_RUNTIMES = listOf(SteamStorage.EAC_RUNTIME, SteamStorage.BATTLEYE_RUNTIME)
 
     private fun choices(context: Context) = context.getSharedPreferences("proton-auto-updates", Context.MODE_PRIVATE)
 
-    fun declined(context: Context): Boolean = choices(context).getBoolean("$OWN.declined", false)
+    fun declined(context: Context, id: String = OWN): Boolean = choices(context).getBoolean("$id.declined", false)
 
-    fun setDeclined(context: Context, declined: Boolean) {
-        choices(context).edit().putBoolean("$OWN.declined", declined).apply()
+    fun setDeclined(context: Context, declined: Boolean, id: String = OWN) {
+        choices(context).edit().putBoolean("$id.declined", declined).apply()
     }
 
     fun cachedLatest(context: Context, tool: Tool): String? =
@@ -128,6 +157,7 @@ object ProtonExtras {
     private var lastAttempt = 0L
 
     fun checkLatest(context: Context, force: Boolean = false, now: Long = System.currentTimeMillis()): Boolean {
+        cleanRemoved(toolsDir(context))
         keepBionicCurrent(context)
         synchronized(checkLock) {
             val file = latestFile(context)
@@ -182,21 +212,66 @@ object ProtonExtras {
 
     fun remove(context: Context, tool: Tool, dir: String? = null) {
         val name = if (dir != null) dir.takeIf { it in installedAll(context, tool) } ?: return else installed(context, tool) ?: return
-        if (deleteTool(context, name)) ComponentsManager.forgetProton(context, name)
+        deleteTool(context, name)
     }
 
-    // A tool folder can hold links that point out of it (a prefix template's dosdevices/z: -> /), and
-    // File.deleteRecursively() follows links into directories: remove each link itself, never what it points to.
-    private fun deleteTool(context: Context, name: String): Boolean {
-        val dir = File(toolsDir(context), name)
-        FileUtils.delete(dir)
-        return !dir.exists() && !java.nio.file.Files.isSymbolicLink(dir.toPath())
+    internal fun cleanRemoved(tools: File, cancelled: java.util.function.BooleanSupplier? = null) {
+        if (SessionState.running || cancelled?.asBoolean == true) return
+        if (!acquireProtonInstallLock(removeLock, cancelled)) return
+        try {
+            if (SessionState.running || cancelled?.asBoolean == true) return
+            deleteTree(File(tools, REMOVED), cancelled)
+        } finally {
+            removeLock.unlock()
+        }
+    }
+
+    private fun deleteTree(file: File, cancelled: java.util.function.BooleanSupplier?) {
+        if (cancelled?.asBoolean == true) return
+        val symlink = runCatching { java.nio.file.Files.isSymbolicLink(file.toPath()) }.getOrDefault(false)
+        if (!file.exists() && !symlink) return
+        if (file.isDirectory && !symlink) {
+            val children = file.listFiles()
+            if (children != null) {
+                for (child in children) {
+                    if (cancelled?.asBoolean == true) return
+                    deleteTree(child, cancelled)
+                }
+            }
+            if (cancelled?.asBoolean == true) return
+        }
+        file.delete()
+    }
+
+    // Move the build out of compatibilitytools.d before deleting so an interrupted removal never leaves a half-deleted
+    // tool registered. FileUtils.delete removes symlinks (such as dosdevices/z: -> /) without following them.
+    internal fun deleteTool(context: Context, name: String, delete: (File) -> Unit = FileUtils::delete): Boolean {
+        val tools = toolsDir(context)
+        val dir = File(tools, name)
+        removeLock.lock()
+        return try {
+            if (!dir.exists() && !java.nio.file.Files.isSymbolicLink(dir.toPath())) return true
+            val trash = File(tools, REMOVED)
+            if (java.nio.file.Files.isSymbolicLink(trash.toPath())) return false
+            if (!trash.isDirectory && !trash.mkdirs()) return false
+            val doomed = File(trash, name)
+            if (doomed.exists() || java.nio.file.Files.isSymbolicLink(doomed.toPath())) {
+                delete(doomed)
+                if (doomed.exists() || java.nio.file.Files.isSymbolicLink(doomed.toPath())) return false
+            }
+            val detached = synchronized(SessionState.startLock) { !SessionState.running && dir.renameTo(doomed) }
+            if (!detached) return false
+            ComponentsManager.forgetProton(context, name)
+            delete(doomed)
+            if (trash.list()?.isEmpty() == true) trash.delete()
+            true
+        } finally {
+            removeLock.unlock()
+        }
     }
 
     fun removeOlder(context: Context, tool: Tool) {
-        installedAll(context, tool).dropLast(1).forEach {
-            if (deleteTool(context, it)) ComponentsManager.forgetProton(context, it)
-        }
+        installedAll(context, tool).dropLast(1).forEach { deleteTool(context, it) }
     }
 
     // DroidDeck-Bionic: the default and the game picks name the installed build, also when they were left on one an
@@ -208,7 +283,13 @@ object ProtonExtras {
         runCatching { ProtonDefault.keepBionicCurrent(context, tool.prefix, newest) }.onFailure { Log.w(TAG, "bionic default and picks", it) }
     }
 
+    // A saved session's programs have their Proton build's files mapped by path and find them again when it is
+    // thawed (as ComponentsManager.inUse): while one is saved, or a save is putting its slot in place, no build is
+    // replaced or deleted automatically. The next tidy once the saves are gone removes the older builds.
+    fun heldBySave(context: Context): Boolean = SessionState.savingSnapshot || SessionSnapshots.any(context)
+
     private fun replaceOlder(context: Context, tool: Tool) {
+        if (heldBySave(context)) return
         val all = installedAll(context, tool)
         val newest = all.lastOrNull() ?: return
         val older = all.dropLast(1)
@@ -216,14 +297,13 @@ object ProtonExtras {
         replacing = true
         try {
             for (old in older.asReversed()) {
-                if (SessionState.running) break
+                if (SessionState.running || heldBySave(context)) break
                 if (runCatching { ComponentsManager.carryOver(context, old, newest) }.onFailure { Log.w(TAG, "components of $old", it) }.isFailure) continue
                 if (runCatching { keepUserSettings(context, old, newest) }.onFailure { Log.w(TAG, "user settings of $old", it) }.isFailure) continue
                 if (runCatching { ProtonDefault.moveGames(context, setOf(old), newest) }.onFailure { Log.w(TAG, "per-game picks of $old", it) }.isFailure) continue
-                // DroidDeck-Bionic only: the guest finds no default for a deleted Bionic build and falls back to DroidDeck-Proton
-                if (tool.id == BIONIC && runCatching { ProtonDefault.moveDefault(context, setOf(old), newest) }.onFailure { Log.w(TAG, "default pick of $old", it) }.isFailure) continue
-                if (deleteTool(context, old)) ComponentsManager.forgetProton(context, old)
-                else Log.w(TAG, "could not remove $old")
+                // DroidDeck-Bionic and the x86-64 build: the guest finds no default for a deleted build and falls back to DroidDeck-Proton
+                if ((tool.id == BIONIC || tool.id == ANTICHEAT) && runCatching { ProtonDefault.moveDefault(context, setOf(old), newest) }.onFailure { Log.w(TAG, "default pick of $old", it) }.isFailure) continue
+                if (!deleteTool(context, old)) Log.w(TAG, "could not remove $old")
             }
         } finally {
             replacing = false
@@ -236,9 +316,17 @@ object ProtonExtras {
         if (from.isFile && !to.exists()) from.copyTo(to)
     }
 
+    // The families an install replaces the older builds of (installNow); an update made while a session was saved
+    // leaves them for this.
+    private val REPLACED = setOf(OWN, BIONIC, ANTICHEAT)
+
+    /** The older builds an install left in place, which [tidy] removes. */
+    fun untidy(context: Context): Set<String> =
+        tools.filter { it.id in REPLACED }.flatMapTo(HashSet()) { installedAll(context, it).dropLast(1) }
+
     fun tidy(context: Context) {
-        val tool = tools.firstOrNull { it.id == OWN } ?: return
-        if (installedAll(context, tool).size > 1) replaceOlder(context, tool)
+        cleanRemoved(toolsDir(context))
+        for (tool in tools.filter { it.id in REPLACED }) if (installedAll(context, tool).size > 1) replaceOlder(context, tool)
     }
 
     fun awaitReplacement(timeoutMs: Long) {
@@ -248,12 +336,17 @@ object ProtonExtras {
         }
     }
 
-    @Synchronized
     fun install(context: Context, tool: Tool, cancelled: java.util.function.BooleanSupplier? = null,
-                onProgress: (String, Int) -> Unit): String? {
-        if (installInProgress || prefetching) return context.getString(R.string.pextra_busy)
-        installInProgress = true
-        return try { installNow(context, tool, cancelled, onProgress) } finally { installInProgress = false }
+                startingSession: Boolean = false, onProgress: (String, Int) -> Unit): String? {
+        if (!acquireProtonInstallLock(installLock, cancelled)) return context.getString(R.string.pextra_interrupted)
+        return try {
+            if (installInProgress || prefetching) return context.getString(R.string.pextra_busy)
+            if (startingSession && installed(context, tool) != null) return null
+            installInProgress = true
+            try { installNow(context, tool, cancelled, startingSession, onProgress) } finally { installInProgress = false }
+        } finally {
+            installLock.unlock()
+        }
     }
 
     private fun fetchArchive(context: Context, tool: Tool, asset: Asset, archive: File, onProgress: (String, Int) -> Unit,
@@ -280,15 +373,19 @@ object ProtonExtras {
     }
 
     /** Downloads the newest build of [tool] ahead of the runtime it installs into; [install] verifies and unpacks it later. */
-    @Synchronized
     fun prefetch(context: Context, tool: Tool, onProgress: (String, Int) -> Unit): String? {
-        if (installInProgress) return context.getString(R.string.pextra_busy)
-        prefetching = true
-        try { return prefetchNow(context, tool, onProgress) } finally { prefetching = false }
+        installLock.lock()
+        return try {
+            if (installInProgress || prefetching) return context.getString(R.string.pextra_busy)
+            prefetching = true
+            try { prefetchNow(context, tool, onProgress) } finally { prefetching = false }
+        } finally {
+            installLock.unlock()
+        }
     }
 
     private fun prefetchNow(context: Context, tool: Tool, onProgress: (String, Int) -> Unit): String? {
-        val asset = releases(tool)?.let { pickAsset(tool, it) } ?: return context.getString(R.string.pextra_no_release, tool.name)
+        val asset = releases(tool)?.let { pickAsset(tool, it) } ?: return context.getString(R.string.pextra_no_release, tool.name, tool.arch)
         val downloads = File(context.filesDir, "proton-downloads").apply { mkdirs() }
         val archive = File(downloads, "${tool.id}-${asset.name}")
         if (asset.size > 0 && archive.length() > asset.size) archive.delete()
@@ -301,11 +398,15 @@ object ProtonExtras {
     }
 
     private fun installNow(context: Context, tool: Tool, cancelled: java.util.function.BooleanSupplier?,
-                           onProgress: (String, Int) -> Unit): String? {
+                           startingSession: Boolean, onProgress: (String, Int) -> Unit): String? {
         if (SessionState.running) return context.getString(R.string.pextra_stop_session)
         if (!LinuxRuntime.isInstalled(context)) return context.getString(R.string.user_apps_runtime_required)
+        cleanRemoved(toolsDir(context), cancelled)
+        if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
 
-        val asset = releases(tool)?.let { pickAsset(tool, it) } ?: return context.getString(R.string.pextra_no_release, tool.name)
+        val asset = releases(tool, cancelled)?.let { pickAsset(tool, it) }
+        if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
+        if (asset == null) return context.getString(R.string.pextra_no_release, tool.name, tool.arch)
         val downloads = File(context.filesDir, "proton-downloads").apply { mkdirs() }
         val archive = File(downloads, "${tool.id}-${asset.name}")
         if (asset.size > 0 && archive.length() > asset.size) archive.delete()
@@ -330,8 +431,9 @@ object ProtonExtras {
             checked -> true
             asset.sha256 != null -> asset.sha256.equals(Hashes.sha256(archive), ignoreCase = true)
             asset.sha512 != null -> {
-                val expected = Downloader.downloadDirect(asset.sha512)?.let { Regex("(?i)\\b[0-9a-f]{128}\\b").find(it)?.value }
-                    ?: return context.getString(R.string.pextra_checksum_unreadable)
+                val expected = Downloader.downloadDirect(asset.sha512, cancelled)?.let { Regex("(?i)\\b[0-9a-f]{128}\\b").find(it)?.value }
+                if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
+                if (expected == null) return context.getString(R.string.pextra_checksum_unreadable)
                 expected.equals(Hashes.sha512(archive), ignoreCase = true)
             }
             else -> {
@@ -344,6 +446,8 @@ object ProtonExtras {
             return context.getString(R.string.pextra_checksum_mismatch)
         }
 
+        // Stop can arrive during archive verification; keep the archive for retry.
+        if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
         if (SessionState.running) return context.getString(R.string.pextra_session_started)
         val installing = context.getString(R.string.pextra_installing, tool.name)
         onProgress(installing, -1)
@@ -374,8 +478,10 @@ object ProtonExtras {
                 archive.delete()
                 unqueue(context, tool)
                 record(context, tool, placed, asset.tag)
-                if (tool.id == OWN || tool.id == BIONIC) replaceOlder(context, tool)
-                if (EsyncPacks.enabled(context)) {
+                if (tool.id in REPLACED) replaceOlder(context, tool)
+                // SessionService fetches these in the background once startup reaches the service.
+                // The optional network fetch should not hold the startup worker or its install lock.
+                if (!startingSession && EsyncPacks.enabled(context)) {
                     onProgress(context.getString(R.string.esync_fetching), -1)
                     try {
                         EsyncPacks.fetchWanted(context, root, onProgress)
@@ -410,8 +516,8 @@ object ProtonExtras {
         }
     }
 
-    internal fun releases(tool: Tool): JSONArray? = releases(tool) { page ->
-        Downloader.downloadString(RELEASES.format(Locale.ROOT, tool.repo, page))?.let { body ->
+    internal fun releases(tool: Tool, cancelled: java.util.function.BooleanSupplier? = null): JSONArray? = releases(tool) { page ->
+        Downloader.downloadString(RELEASES.format(Locale.ROOT, tool.repo, page), cancelled)?.let { body ->
             try {
                 JSONArray(body)
             } catch (e: Exception) {

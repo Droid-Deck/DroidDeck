@@ -51,7 +51,7 @@ object StoreInstalls {
         try { StoreArt.fetchInto(folder, finished) } catch (e: Exception) { Log.w(TAG, "art for ${folder.name}: ${e.message}") }
         onStep?.invoke(2, STEPS)
         register(app)
-        AddedGames.single(app, folder.path)?.let { com.droiddeck.launcher.frontend.AutoComponents.refreshLater(app, Library.addedGame(app, it)) }
+        AddedGames.single(app, folder.path)?.takeUnless { it.linux }?.let { com.droiddeck.launcher.frontend.AutoComponents.refreshLater(app, Library.addedGame(app, it)) }
         onStep?.invoke(STEPS, STEPS)
     }
 
@@ -122,10 +122,16 @@ object StoreInstalls {
 
     fun discard(context: Context, folder: File, caches: List<File>) {
         val app = context.applicationContext
+        inBackground(folder) { discardNow(app, folder, caches) }
+    }
+
+    fun deleteLater(dir: File) = inBackground(dir) { deleteTree(dir) }
+
+    private fun inBackground(folder: File, work: () -> Unit) {
         beginDiscard(folder)
         val worker = Thread({
             try {
-                discardNow(app, folder, caches)
+                work()
             } finally {
                 endDiscard(folder)
             }

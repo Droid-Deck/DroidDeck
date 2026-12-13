@@ -71,6 +71,18 @@ pub fn build_plan(
     language: &str,
     request_free_license: bool,
 ) -> Result<AppPlan, String> {
+    build_plan_for(session, app_id, language, "windows", "public", request_free_license)
+}
+
+/// [`build_plan`] for another OS's build or another unencrypted branch (an export, see `export.rs`).
+pub fn build_plan_for(
+    session: &Session,
+    app_id: u32,
+    language: &str,
+    os: &str,
+    branch: &str,
+    request_free_license: bool,
+) -> Result<AppPlan, String> {
     let appinfo = session
         .app_info(app_id)
         .ok_or_else(|| "appinfo unavailable".to_string())?;
@@ -91,12 +103,14 @@ pub fn build_plan(
     }
     // An app planned without its license (a free one, for sizes) has no granted depots to go by.
     let owned_depots = library.owns(app_id).then_some(&library.owned_depots);
-    let mut plan = crate::steam::plan::plan_app(
+    let mut plan = crate::steam::plan::plan_app_for(
         app_id,
         &appinfo,
         &library.owned_apps,
         owned_depots,
         language,
+        os,
+        branch,
     )?;
     crate::steam::plan::resolve_shared(&mut plan, &|from| session.app_info(from))?;
     Ok(plan)

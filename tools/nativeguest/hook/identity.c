@@ -5,20 +5,28 @@
 
 #ifndef DDNATV_HOST_TEST
 
-// Fakeroot identity hooks for APT and DPKG to operate without superuser restrictions
-uid_t getuid(void) { return 0; }
-uid_t geteuid(void) { return 0; }
-gid_t getgid(void) { return 0; }
-gid_t getegid(void) { return 0; }
+// Fakeroot identity hooks for APT and DPKG to operate without superuser restrictions. In app user
+// mode (hardlinks.c) the ids are the app's and may only be "changed" to themselves, as the kernel
+// allows an ordinary user; Android's seccomp filter refuses the real calls to apps.
+uid_t getuid(void) { return presented_uid(); }
+uid_t geteuid(void) { return presented_uid(); }
+gid_t getgid(void) { return presented_gid(); }
+gid_t getegid(void) { return presented_gid(); }
 
-int setuid(uid_t uid) { (void)uid; return 0; }
-int seteuid(uid_t uid) { (void)uid; return 0; }
-int setgid(gid_t gid) { (void)gid; return 0; }
-int setegid(gid_t gid) { (void)gid; return 0; }
-int setreuid(uid_t ruid, uid_t euid) { (void)ruid; (void)euid; return 0; }
-int setregid(gid_t rgid, gid_t egid) { (void)rgid; (void)egid; return 0; }
-int setresuid(uid_t ruid, uid_t euid, uid_t suid) { (void)ruid; (void)euid; (void)suid; return 0; }
-int setresgid(gid_t rgid, gid_t egid, gid_t sgid) { (void)rgid; (void)egid; (void)sgid; return 0; }
+static int set_own_ids(int group, uint32_t a, uint32_t b, uint32_t c) {
+    if (may_set_ids(group, a, b, c)) return 0;
+    errno = EPERM;
+    return -1;
+}
+
+int setuid(uid_t uid) { return set_own_ids(0, uid, -1, -1); }
+int seteuid(uid_t uid) { return set_own_ids(0, uid, -1, -1); }
+int setgid(gid_t gid) { return set_own_ids(1, gid, -1, -1); }
+int setegid(gid_t gid) { return set_own_ids(1, gid, -1, -1); }
+int setreuid(uid_t ruid, uid_t euid) { return set_own_ids(0, ruid, euid, -1); }
+int setregid(gid_t rgid, gid_t egid) { return set_own_ids(1, rgid, egid, -1); }
+int setresuid(uid_t ruid, uid_t euid, uid_t suid) { return set_own_ids(0, ruid, euid, suid); }
+int setresgid(gid_t rgid, gid_t egid, gid_t sgid) { return set_own_ids(1, rgid, egid, sgid); }
 
 int getgroups(int size, gid_t list[]) {
     if (size > 0 && list != NULL && syscall(__NR_getresgid, list, list, list) != 0) return -1;
@@ -32,8 +40,14 @@ int __getgroups_chk(int size, gid_t list[], size_t listlen) {
     if (size > 0 && (size_t)size * sizeof(gid_t) > listlen) __chk_fail();
     return getgroups(size, list);
 }
-int setgroups(size_t size, const gid_t *list) { (void)size; (void)list; return 0; }
-int initgroups(const char *user, gid_t group) { (void)user; (void)group; return 0; }
+int setgroups(size_t size, const gid_t *list) {
+    (void)size;
+    (void)list;
+    if (!app_user_mode()) return 0;
+    errno = EPERM;
+    return -1;
+}
+int initgroups(const char *user, gid_t group) { (void)user; return setgroups(1, &group); }
 
 int getgrouplist(const char *user, gid_t group, gid_t *groups, int *ngroups) {
     (void)user;
@@ -658,12 +672,60 @@ struct spwd *getspnam(const char *name) {
 }
 #endif /* !DDNATV_HOST_TEST */
 
+// In app user mode the app's ids are an ordinary user, "deck", whose home is root's (where the
+// session keeps everything). The rootfs lists the app's uid as root's for proot, so these come first.
+#define DDNATV_APP_USER "deck"
+
+static int app_user_passwd(const char *name, uid_t uid, int by_name, struct passwd *pwd, char *buf, size_t buflen) {
+    if (!app_user_mode()) return ENOENT;
+    if (by_name ? (!name || strcmp(name, DDNATV_APP_USER) != 0) : uid != app_uid_now()) return ENOENT;
+    static const char *const fields[] = {DDNATV_APP_USER, "x", "DroidDeck", "/root", "/bin/bash"};
+    size_t need = 0;
+    for (size_t i = 0; i < 5; i++) need += strlen(fields[i]) + 1;
+    if (!pwd || !buf || need > buflen) return ERANGE;
+    char *out[5];
+    char *cursor = buf;
+    for (size_t i = 0; i < 5; i++) {
+        size_t len = strlen(fields[i]) + 1;
+        memcpy(cursor, fields[i], len);
+        out[i] = cursor;
+        cursor += len;
+    }
+    pwd->pw_name = out[0];
+    pwd->pw_passwd = out[1];
+    pwd->pw_gecos = out[2];
+    pwd->pw_dir = out[3];
+    pwd->pw_shell = out[4];
+    pwd->pw_uid = app_uid_now();
+    pwd->pw_gid = app_gid_now();
+    return 0;
+}
+
+static int app_user_group(const char *name, gid_t gid, int by_name, struct group *grp, char *buf, size_t buflen) {
+    if (!app_user_mode()) return ENOENT;
+    if (by_name ? (!name || strcmp(name, DDNATV_APP_USER) != 0) : gid != app_gid_now()) return ENOENT;
+    size_t ptrs = 2 * sizeof(char *);
+    if (!grp || !buf || ptrs + sizeof(DDNATV_APP_USER) + 2 > buflen) return ERANGE;
+    char **members = (char **)buf;
+    char *cursor = buf + ptrs;
+    memcpy(cursor, DDNATV_APP_USER, sizeof(DDNATV_APP_USER));
+    grp->gr_name = cursor;
+    cursor += sizeof(DDNATV_APP_USER);
+    memcpy(cursor, "x", 2);
+    grp->gr_passwd = cursor;
+    members[0] = NULL;
+    grp->gr_mem = members;
+    grp->gr_gid = app_gid_now();
+    return 0;
+}
+
 static struct group s_grp_storage;
 static char s_grp_buf[2048];
 static struct passwd s_pwd_storage;
 static char s_pwd_buf[2048];
 
 struct group *DDNATV_NSS_SYM(getgrgid)(gid_t gid) {
+    if (app_user_group(NULL, gid, 0, &s_grp_storage, s_grp_buf, sizeof(s_grp_buf)) == 0) return &s_grp_storage;
 #ifndef DDNATV_HOST_TEST
     static struct group *(*orig_getgrgid)(gid_t) = NULL;
     if (!orig_getgrgid) orig_getgrgid = (struct group *(*)(gid_t))dlsym(RTLD_NEXT, "getgrgid");
@@ -677,6 +739,7 @@ struct group *DDNATV_NSS_SYM(getgrgid)(gid_t gid) {
 }
 
 struct group *DDNATV_NSS_SYM(getgrnam)(const char *name) {
+    if (app_user_group(name, 0, 1, &s_grp_storage, s_grp_buf, sizeof(s_grp_buf)) == 0) return &s_grp_storage;
 #ifndef DDNATV_HOST_TEST
     static struct group *(*orig_getgrnam)(const char *) = NULL;
     if (!orig_getgrnam) orig_getgrnam = (struct group *(*)(const char *))dlsym(RTLD_NEXT, "getgrnam");
@@ -690,6 +753,11 @@ struct group *DDNATV_NSS_SYM(getgrnam)(const char *name) {
 }
 
 int DDNATV_NSS_SYM(getgrgid_r)(gid_t gid, struct group *grp, char *buf, size_t buflen, struct group **result) {
+    int own = app_user_group(NULL, gid, 0, grp, buf, buflen);
+    if (own != ENOENT) {
+        if (result) *result = own == 0 ? grp : NULL;
+        return own;
+    }
 #ifndef DDNATV_HOST_TEST
     static int (*orig_getgrgid_r)(gid_t, struct group *, char *, size_t, struct group **) = NULL;
     if (!orig_getgrgid_r) orig_getgrgid_r = (int (*)(gid_t, struct group *, char *, size_t, struct group **))dlsym(RTLD_NEXT, "getgrgid_r");
@@ -714,6 +782,11 @@ int DDNATV_NSS_SYM(getgrgid_r)(gid_t gid, struct group *grp, char *buf, size_t b
 }
 
 int DDNATV_NSS_SYM(getgrnam_r)(const char *name, struct group *grp, char *buf, size_t buflen, struct group **result) {
+    int own = app_user_group(name, 0, 1, grp, buf, buflen);
+    if (own != ENOENT) {
+        if (result) *result = own == 0 ? grp : NULL;
+        return own;
+    }
 #ifndef DDNATV_HOST_TEST
     static int (*orig_getgrnam_r)(const char *, struct group *, char *, size_t, struct group **) = NULL;
     if (!orig_getgrnam_r) orig_getgrnam_r = (int (*)(const char *, struct group *, char *, size_t, struct group **))dlsym(RTLD_NEXT, "getgrnam_r");
@@ -756,6 +829,7 @@ static struct passwd *present_privsep_user_as_root(struct passwd *pwd) {
 }
 
 struct passwd *DDNATV_NSS_SYM(getpwuid)(uid_t uid) {
+    if (app_user_passwd(NULL, uid, 0, &s_pwd_storage, s_pwd_buf, sizeof(s_pwd_buf)) == 0) return &s_pwd_storage;
 #ifndef DDNATV_HOST_TEST
     static struct passwd *(*orig_getpwuid)(uid_t) = NULL;
     if (!orig_getpwuid) orig_getpwuid = (struct passwd *(*)(uid_t))dlsym(RTLD_NEXT, "getpwuid");
@@ -769,6 +843,7 @@ struct passwd *DDNATV_NSS_SYM(getpwuid)(uid_t uid) {
 }
 
 struct passwd *DDNATV_NSS_SYM(getpwnam)(const char *name) {
+    if (app_user_passwd(name, 0, 1, &s_pwd_storage, s_pwd_buf, sizeof(s_pwd_buf)) == 0) return &s_pwd_storage;
 #ifndef DDNATV_HOST_TEST
     static struct passwd *(*orig_getpwnam)(const char *) = NULL;
     if (!orig_getpwnam) orig_getpwnam = (struct passwd *(*)(const char *))dlsym(RTLD_NEXT, "getpwnam");
@@ -782,6 +857,11 @@ struct passwd *DDNATV_NSS_SYM(getpwnam)(const char *name) {
 }
 
 int DDNATV_NSS_SYM(getpwuid_r)(uid_t uid, struct passwd *pwd, char *buf, size_t buflen, struct passwd **result) {
+    int own = app_user_passwd(NULL, uid, 0, pwd, buf, buflen);
+    if (own != ENOENT) {
+        if (result) *result = own == 0 ? pwd : NULL;
+        return own;
+    }
 #ifndef DDNATV_HOST_TEST
     static int (*orig_getpwuid_r)(uid_t, struct passwd *, char *, size_t, struct passwd **) = NULL;
     if (!orig_getpwuid_r) orig_getpwuid_r = (int (*)(uid_t, struct passwd *, char *, size_t, struct passwd **))dlsym(RTLD_NEXT, "getpwuid_r");
@@ -810,6 +890,11 @@ int DDNATV_NSS_SYM(getpwuid_r)(uid_t uid, struct passwd *pwd, char *buf, size_t 
 }
 
 int DDNATV_NSS_SYM(getpwnam_r)(const char *name, struct passwd *pwd, char *buf, size_t buflen, struct passwd **result) {
+    int own = app_user_passwd(name, 0, 1, pwd, buf, buflen);
+    if (own != ENOENT) {
+        if (result) *result = own == 0 ? pwd : NULL;
+        return own;
+    }
 #ifndef DDNATV_HOST_TEST
     static int (*orig_getpwnam_r)(const char *, struct passwd *, char *, size_t, struct passwd **) = NULL;
     if (!orig_getpwnam_r) orig_getpwnam_r = (int (*)(const char *, struct passwd *, char *, size_t, struct passwd **))dlsym(RTLD_NEXT, "getpwnam_r");
