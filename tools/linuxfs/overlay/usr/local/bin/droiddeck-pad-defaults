@@ -382,12 +382,94 @@ def ps2_folder():
     return os.path.join(ROMS, "ps2")
 
 
+def has_ps2_romdir(path):
+    try:
+        with open(path, "rb") as f:
+            pos = 0
+            while pos < 8 << 20:
+                chunk = f.read(65536)
+                if not chunk:
+                    return False
+                idx = chunk.find(b"RESET\x00")
+                while idx != -1:
+                    if (pos + idx) % 16 == 0:
+                        f.seek(pos + idx)
+                        while True:
+                            entry = f.read(16)
+                            if len(entry) < 16 or entry[0] == 0:
+                                return False
+                            name = entry[:10]
+                            if b"\x00" not in name:
+                                return False
+                            if name.startswith(b"ROMVER\x00"):
+                                return True
+                    idx = chunk.find(b"RESET\x00", idx + 1)
+                pos += len(chunk)
+    except OSError:
+        return False
+    return False
+
+
+def ps2_bios_dumps(folder):
+    try:
+        entries = sorted(os.listdir(folder))
+    except OSError:
+        return []
+    dumps = []
+    for f in entries:
+        path = os.path.join(folder, f)
+        try:
+            if os.path.isfile(path) and (4 << 20) <= os.path.getsize(path) <= (8 << 20) and has_ps2_romdir(path):
+                dumps.append(f)
+        except OSError:
+            continue
+    return dumps
+
+
+def ps2_bios_candidates(root=None):
+    raw = []
+    for ps2_dir in (os.path.join(ROMS, "ps2"), os.path.join(ROMS, "PS2")):
+        for name in ("bios", "BIOS", "firmware"):
+            raw.append(os.path.join(ps2_dir, name))
+    for ps2_dir in (os.path.join(ROMS, "ps2"), os.path.join(ROMS, "PS2")):
+        raw.append(ps2_dir)
+    for name in ("bios", "BIOS", "firmware"):
+        raw.append(os.path.join(ROMS, name))
+    raw.append(ROMS)
+    if root:
+        raw.append(os.path.join(root, "bios"))
+    out = []
+    seen = set()
+    for d in raw:
+        norm = os.path.normpath(d)
+        if not os.path.isdir(norm):
+            continue
+        try:
+            st = os.stat(norm)
+            key = (st.st_dev, st.st_ino)
+        except OSError:
+            key = norm
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(norm)
+    return out
+
+
 def ps2_bios_folder():
+    for d in ps2_bios_candidates():
+        if ps2_bios_dumps(d):
+            return d
     base = ps2_folder()
     for name in ("bios", "BIOS", "firmware"):
         d = os.path.join(base, name)
         if os.path.isdir(d):
             return d
+    if not os.path.isdir(base):
+        for name in ("bios", "BIOS", "firmware"):
+            d = os.path.join(ROMS, name)
+            if os.path.isdir(d):
+                return d
     d = os.path.join(base, "bios")
     if os.path.isdir(ROMS):
         try:
@@ -438,23 +520,45 @@ def armsx2():
 
 
 def armsx2_bios(ini):
-    folder = ini_get(ini, "Folders", "Bios") or ps2_bios_folder()
-    if not os.path.isabs(folder):
-        folder = os.path.join(os.path.dirname(os.path.dirname(ini)), folder)
+    root = os.path.dirname(os.path.dirname(ini))
+    raw_folder = ini_get(ini, "Folders", "Bios")
+    if raw_folder:
+        configured = raw_folder if os.path.isabs(raw_folder) else os.path.join(root, raw_folder)
+    else:
+        configured = os.path.join(root, "bios")
+    configured = os.path.normpath(configured)
     current = ini_get(ini, "Filenames", "BIOS")
-    if current and os.path.isfile(os.path.join(folder, current)):
+    if current:
+        current_path = os.path.join(configured, current)
+        if os.path.isfile(current_path) and has_ps2_romdir(current_path):
+            return
+    candidates = []
+    seen = set()
+    for d in [configured] + ps2_bios_candidates(root):
+        norm = os.path.normpath(d)
+        if not os.path.isdir(norm):
+            continue
+        try:
+            st = os.stat(norm)
+            key = (st.st_dev, st.st_ino)
+        except OSError:
+            key = norm
+        if key in seen:
+            continue
+        seen.add(key)
+        candidates.append(norm)
+    for folder in candidates:
+        dumps = ps2_bios_dumps(folder)
+        if not dumps:
+            continue
+        us = [f for f in dumps if any(t in f.lower() for t in ("usa", "(us)", "(us,", "ntsc-u"))]
+        pick = (us or dumps)[0]
+        if folder != configured:
+            ini_set(ini, "Folders", "Bios", folder)
+        if pick != current:
+            ini_set(ini, "Filenames", "BIOS", pick)
+        print(f"droiddeck-pad-defaults: ARMSX2: BIOS {pick} ({folder})")
         return
-    try:
-        dumps = sorted(f for f in os.listdir(folder)
-                       if os.path.isfile(os.path.join(folder, f)) and 4 << 20 <= os.path.getsize(os.path.join(folder, f)) <= 8 << 20)
-    except OSError:
-        return
-    if not dumps:
-        return
-    us = [f for f in dumps if any(t in f.lower() for t in ("usa", "(us)", "(us,", "ntsc-u"))]
-    pick = (us or dumps)[0]
-    ini_set(ini, "Filenames", "BIOS", pick)
-    print(f"droiddeck-pad-defaults: ARMSX2: BIOS {pick}")
 
 
 DOLPHIN_GUIDE = "`SDL/0/Xbox 360 Controller:Guide`"
