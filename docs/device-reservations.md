@@ -8,13 +8,20 @@ The countdown includes the host name by default. Set `DD_HOST_LABEL` to a recogn
 
 ```sh
 ctl=tools/droiddeckctl
-claim=$("$ctl" reserve --any --purpose 'Check settings navigation' --agent Claude --session a7e1 --wait 300) || exit 1
+claim=$("$ctl" reserve --any --purpose 'Check settings navigation' --agent Claude --session a7e1 --wait 300) || {
+    echo "$claim" | jq .error >&2
+    # Retain the response locally if the device disconnected during acquisition.
+    if jq -e .lease >/dev/null <<<"$claim"; then
+        recovery=$(mktemp) && printf '%s\n' "$claim" > "$recovery" && echo "Recovery file: $recovery" >&2
+    fi
+    exit 1
+}
 export ADB_SERIAL=$(jq -r .deviceSerial <<<"$claim")
 export DD_LEASE=$(jq -r .lease <<<"$claim")
 trap '"$ctl" release' EXIT
-"$ctl" install "$apk"
-"$ctl" app front
-"$ctl" hide --minutes 5
+"$ctl" install "$apk" || exit 1
+"$ctl" app front || exit 1
+"$ctl" hide --minutes 5 || exit 1
 "$ctl" screenshot
 ```
 
@@ -36,6 +43,8 @@ try {
 ```
 
 Keep each lease in a separate task shell. Across individual tool calls, save the response privately outside the repository and reload both fields. Do not put it in a PR or global profile. If ADB reconnects on a new port, select the same hardware by model or serial and reuse the lease. A lease from another device will fail.
+
+If acquisition returns `RESERVATION_UNCONFIRMED`, keep the returned `lease` and `deviceSerial`. On reconnect use them with `hold` to confirm and continue or `release` to give up the device. An owner mismatch means you must stop. Remove any recovery file after use.
 
 - Use `--dual-screen`, `--gpu Adreno`, `--soc QCS8550`, `--root` (su present, verify permission separately), `--min-free 2048` (MiB) and optional `--pr 123`. Fewer screens and unrooted devices are preferred before free space. An explicit `--serial` precedes the command. `--any` ignores inherited ADB targets.
 - `--wait` is in seconds. Named targets queue in arrival order, abandoned positions expire after 45 seconds. Flexible requests poll for any match without holding queue positions. Run waits in the background while continuing other work.

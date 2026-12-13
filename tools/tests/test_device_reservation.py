@@ -65,6 +65,26 @@ class ReservationTest(unittest.TestCase):
                                            info={"owner": "linux", "human": False}))
             commit.assert_called_once()
 
+    def test_lost_acknowledgement_confirms_only_own_claim(self):
+        first = ("empty", {"boot": "a", "queue": []}, 100, 1000)
+        saved = ("new", first[1], 102, 1002)
+        with patch.object(lease, "snapshot", side_effect=[first, saved]), \
+                patch.object(lease, "commit", side_effect=lease.DeviceResolutionError("timeout")):
+            status = lease.update("adb", "test", "pkg", "linux", "reserve",
+                                  info={"owner": "linux", "human": False})
+        self.assertEqual("linux", status["owner"])
+
+    def test_disconnect_returns_recoverable_claim_without_releasing(self):
+        first = ("empty", {"boot": "a", "queue": []}, 100, 1000)
+        offline = lease.DeviceResolutionError("offline")
+        with patch.object(lease, "snapshot", side_effect=[first, offline]), \
+                patch.object(lease, "commit", side_effect=offline) as commit, \
+                self.assertRaises(lease.UnconfirmedClaim) as caught:
+            lease.update("adb", "test", "pkg", "claim-key", "reserve",
+                         info={"owner": "linux", "human": False})
+        self.assertEqual(("test", "claim-key"), (caught.exception.serial, caught.exception.token))
+        commit.assert_called_once()
+
     def test_filters_and_unknown_devices(self):
         from argparse import Namespace
         args = Namespace(dual_screen=True, root=True, gpu="adreno", soc="8550", min_free=512)

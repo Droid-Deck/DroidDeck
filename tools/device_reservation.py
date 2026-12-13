@@ -24,6 +24,16 @@ class LeaseError(DeviceResolutionError):
     code = "DEVICE_RESERVED"
 
 
+class UnconfirmedClaim(DeviceResolutionError):
+    code = "RESERVATION_UNCONFIRMED"
+
+    def __init__(self, serial, token):
+        super().__init__("ADB lost the claim response. Reconnect to this device and use the returned lease "
+                         "as DD_LEASE with hold or release. Do not assume ownership until confirmed.")
+        self.serial = serial
+        self.token = token
+
+
 ROOT = "/data/local/tmp/droiddeck-reservations"
 SNAPSHOT = f"""set -e
 read up rest < /proc/uptime
@@ -102,9 +112,7 @@ if [ -d "$dir" ]; then
 fi
 echo saved
 ) 9>>lock
-if pidof {shlex.quote(package)} >/dev/null; then
-    am broadcast --receiver-registered-only -a com.droiddeck.launcher.RESERVATION_CHANGED -p {shlex.quote(package)} >/dev/null 2>&1 || true
-fi"""
+am broadcast --receiver-registered-only -a com.droiddeck.launcher.RESERVATION_CHANGED -p {shlex.quote(package)} >/dev/null 2>&1 || true"""
     reply = shell(adb, serial, script)
     if reply == "retry":
         return False
@@ -171,7 +179,19 @@ def update(adb, serial, package, token, action, **options):
         acquired = change(state, now, wall, key, action, **options)
         if not acquired and not options.get("queue"):
             return None
-        if commit(adb, serial, revision, state, package):
+        try:
+            saved = commit(adb, serial, revision, state, package)
+        except DeviceResolutionError as exc:
+            if action != "reserve" or not acquired:
+                raise
+            try:
+                _, current, now, wall = snapshot(adb, serial)
+                if current.get("lease", {}).get("id") == key:
+                    return public(current, now, wall)
+            except (DeviceResolutionError, ValueError, IndexError):
+                pass
+            raise UnconfirmedClaim(serial, token) from exc
+        if saved:
             return public(state, now, wall) if acquired else None
         time.sleep(random.uniform(.04, .25))
     raise LeaseError(f"Concurrent reservation changes on {serial}, retry")
@@ -211,7 +231,7 @@ def reserve(adb, args, package):
         for serial in queued:
             try:
                 update(adb, serial, package, token, "cancel")
-            except DeviceResolutionError:
+            except (DeviceResolutionError, ValueError, IndexError):
                 pass  # A disconnected waiter's queue position expires on the device.
 
 

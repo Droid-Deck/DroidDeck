@@ -1491,6 +1491,11 @@ def steam(adb: str, serial: str, op: str) -> dict:
 
 def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
     command = args.command
+    if command == "reservation":
+        return {"ok": True, "reservation": leases.public(*leases.snapshot(adb, serial)[1:])}
+    if command in ("release", "hold", "hide"):
+        status = leases.guard(adb, serial, PACKAGE, command, getattr(args, "minutes", 0) * 60)
+        return {"ok": True, "reservation": status}
     if command == 'xr-frame':
         return xr_capture(adb, serial, Path(args.path), args.timeout)
 
@@ -2341,12 +2346,7 @@ def main(argv: list[str] | None = None) -> int:
             result = {"ok": True, **leases.reserve(adb, args, PACKAGE)}
         else:
             serial = resolve_serial(adb, args.serial, log=True)
-            if args.command == "reservation":
-                result = {"ok": True, "reservation": leases.public(*leases.snapshot(adb, serial)[1:])}
-            elif args.command in ("release", "hold", "hide"):
-                status = leases.guard(adb, serial, PACKAGE, args.command, getattr(args, "minutes", 0) * 60)
-                result = {"ok": True, "reservation": status}
-            elif args.command in ("displays", "thermal", "screenshot"):
+            if args.command in ("reservation", "release", "hold", "hide", "displays", "thermal", "screenshot"):
                 result = execute(args, adb, serial)
             else:
                 with leases.working(adb, serial, PACKAGE):
@@ -2357,6 +2357,10 @@ def main(argv: list[str] | None = None) -> int:
                     result = execute(args, adb, serial)
         print(json.dumps(result, indent=2, sort_keys=True))
         return 0
+    except leases.UnconfirmedClaim as exc:
+        print(json.dumps({"ok": False, "deviceSerial": exc.serial, "lease": exc.token,
+                          "error": {"code": exc.code, "message": str(exc)}}))
+        return 3
     except (ControlError, DeviceResolutionError) as exc:
         error = {"code": getattr(exc, "code", "DEVICE_RESOLUTION_FAILED"), "message": str(exc)}
         code = exit_code(exc)

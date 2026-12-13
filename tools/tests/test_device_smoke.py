@@ -75,7 +75,8 @@ class DeviceSmokeTest(unittest.TestCase):
             sleep.chmod(0o755)
             state = root / "state.json"
             state.write_text(json.dumps({"density": "", "size": "", "writes": [], **scenario}))
-            env = dict(os.environ, ADB=str(adb), ANDROID_SERIAL="test", DD_LEASE="smoke", SMOKE_STATE=str(state),
+            env = dict(os.environ, ADB=str(adb), ADB_SERIAL="test", ANDROID_SERIAL="test",
+                       DD_LEASE="smoke", SMOKE_STATE=str(state),
                        PATH=str(root) + os.pathsep + os.environ["PATH"])
             result = subprocess.run(["bash", str(SCRIPT), "--no-fold"], env=env, capture_output=True, text=True, timeout=30)
             return result, json.loads(state.read_text())
