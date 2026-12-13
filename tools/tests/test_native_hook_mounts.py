@@ -328,6 +328,13 @@ class NativeHookMountTest(unittest.TestCase):
         arg = "cd:/mnt/sys/kernel/"
         self.assertEqual(self.run_probe(arg, binds="/proc/self/root/proc/sys:/mnt/sys")[arg], ["/mnt/sys/kernel"])
 
+    def test_private_and_virtual_binds_do_not_read_the_mount_table(self):
+        paths = ["/mnt/private/missing", "/mnt/procs/kernel", "/mnt/device/null", "/mnt/system/class"]
+        binds = "/data/user/0:/mnt/private|/proc/sys:/mnt/procs|/dev:/mnt/device|/sys:/mnt/system"
+        result, trace = self.run_probe(*paths, binds=binds, mounts=[], syscalls=True)
+        self.assertEqual(set(paths), set(result))
+        self.assertNotIn("mountinfo-", trace)
+
     def test_drive_link_stored_as_rootfs_path_reaches_the_mount(self):
         path = f"/pfx/native/dosdevices/z:{GAME}/game.txt"
         self.assertEqual(self.run_probe(path)[path], ["1", "library"])

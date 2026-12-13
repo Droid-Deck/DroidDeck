@@ -423,6 +423,8 @@ public final class WaylandCompositor {
 
     public static native void nativeSetUpscaleSharpness(int sharpness);
 
+    public static native void nativeSetUpscaleFrameGenOrder(int order);
+
     public static native void nativeSetCas(boolean enabled, int sharpness);
 
     public static native void nativeSetHdr(boolean enabled);
@@ -471,6 +473,8 @@ public final class WaylandCompositor {
     public static native void nativeSetFrameGenPacer(boolean on);
 
     public static native void nativeSetLsfgCachePath(String path);
+
+    public static native void nativeSetLsfgNpu(boolean on, String dspDir, String paramsDir);
 
     public static native void nativeSetFrameGenTuning(float flowScale, float refreshHz);
 
