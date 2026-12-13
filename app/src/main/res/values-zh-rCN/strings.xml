@@ -4311,7 +4311,7 @@
     <string name="agent_done_channel">智能体回复</string>
     <string name="agent_done">智能体已完成</string>
     <string name="agent_done_failed">智能体因出错而停止</string>
-    <string name="agent_done_question">智能体有问题</string>
+    <string name="agent_done_question">智能体有个问题想问你</string>
     <string name="agent_done_approval">智能体正在等待你的确认</string>
     <string name="agent_copy">复制</string>
     <string name="agent_copy_reply">复制回复</string>

@@ -4311,7 +4311,7 @@
     <string name="agent_done_channel">代理回覆</string>
     <string name="agent_done">代理已完成</string>
     <string name="agent_done_failed">代理因錯誤而停止</string>
-    <string name="agent_done_question">代理有問題</string>
+    <string name="agent_done_question">代理有問題想問你</string>
     <string name="agent_done_approval">代理正在等待你的確認</string>
     <string name="agent_copy">複製</string>
     <string name="agent_copy_reply">複製回覆</string>
