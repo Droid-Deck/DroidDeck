@@ -4666,6 +4666,8 @@
     <string name="game_upscaler_npu_prep_failed">Forberedelsen av NPU mislyktes</string>
     <string name="game_upscaler_npu_prep_progress">Forbereder… %1$d%%</string>
     <string name="game_upscaler_npu_prep_button_ready">Klar · %1$d%%</string>
+    <string name="game_upscaler_npu_off">NPU av</string>
+    <string name="game_upscaler_bionic_next">Bruker DroidDeck-Bionic fra neste start</string>
     <string name="hud_metric_upscale">Spilloppskalering</string>
     <string name="upd_published_on">Publisert %1$s · %2$s</string>
     <string name="games_files_android">Åpne i Android Filer</string>

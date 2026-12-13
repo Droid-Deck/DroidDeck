@@ -4635,6 +4635,8 @@
     <string name="game_upscaler_npu_prep_failed">Chuẩn bị NPU thất bại</string>
     <string name="game_upscaler_npu_prep_progress">Đang chuẩn bị… %1$d%%</string>
     <string name="game_upscaler_npu_prep_button_ready">Sẵn sàng · %1$d%%</string>
+    <string name="game_upscaler_npu_off">NPU đang tắt</string>
+    <string name="game_upscaler_bionic_next">Dùng DroidDeck-Bionic từ lần chạy tới</string>
     <string name="hud_metric_upscale">Phóng to trong game</string>
     <string name="upd_published_on">Phát hành %1$s · %2$s</string>
     <string name="games_files_android">Mở trong Tệp của Android</string>

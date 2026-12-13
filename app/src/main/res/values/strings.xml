@@ -596,6 +596,9 @@
     <string name="game_upscaler_npu_prep_failed">NPU preparation failed</string>
     <string name="game_upscaler_npu_prep_progress">Preparing… %1$d%%</string>
     <string name="game_upscaler_npu_prep_button_ready">Ready · %1$d%%</string>
+    <string name="game_upscaler_npu_off">NPU off</string>
+    <string name="game_upscaler_bionic_next">Uses DroidDeck-Bionic from the next start</string>
+    <string name="game_upscaler_bionic_failed" translatable="false">DroidDeck-Bionic: %1$s</string>
     <string name="game_settings_card">Settings</string>
     <string name="game_settings_menu_title">%1$s Settings</string>
     <string name="game_settings_default">Default</string>

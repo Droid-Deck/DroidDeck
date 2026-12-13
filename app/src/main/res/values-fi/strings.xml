@@ -4666,6 +4666,8 @@
     <string name="game_upscaler_npu_prep_failed">NPU:n valmistelu epäonnistui</string>
     <string name="game_upscaler_npu_prep_progress">Valmistellaan… %1$d%%</string>
     <string name="game_upscaler_npu_prep_button_ready">Valmis · %1$d%%</string>
+    <string name="game_upscaler_npu_off">NPU pois päältä</string>
+    <string name="game_upscaler_bionic_next">Käyttää DroidDeck-Bionicia seuraavasta käynnistyksestä</string>
     <string name="hud_metric_upscale">Pelinaikainen skaalaus</string>
     <string name="upd_published_on">Julkaistu %1$s · %2$s</string>
     <string name="games_files_android">Avaa Androidin Tiedostot -sovelluksessa</string>

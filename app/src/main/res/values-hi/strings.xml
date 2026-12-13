@@ -4666,6 +4666,8 @@
     <string name="game_upscaler_npu_prep_failed">NPU तैयार नहीं हो सका</string>
     <string name="game_upscaler_npu_prep_progress">तैयार हो रहा है… %1$d%%</string>
     <string name="game_upscaler_npu_prep_button_ready">तैयार · %1$d%%</string>
+    <string name="game_upscaler_npu_off">NPU बंद</string>
+    <string name="game_upscaler_bionic_next">अगली शुरुआत से DroidDeck-Bionic का उपयोग</string>
     <string name="hud_metric_upscale">गेम के अंदर अपस्केलर</string>
     <string name="upd_published_on">प्रकाशित %1$s · %2$s</string>
     <string name="games_files_android">Android Files में खोलें</string>

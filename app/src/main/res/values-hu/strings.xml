@@ -4666,6 +4666,8 @@
     <string name="game_upscaler_npu_prep_failed">Az NPU előkészítése sikertelen</string>
     <string name="game_upscaler_npu_prep_progress">Előkészítés… %1$d%%</string>
     <string name="game_upscaler_npu_prep_button_ready">Kész · %1$d%%</string>
+    <string name="game_upscaler_npu_off">NPU kikapcsolva</string>
+    <string name="game_upscaler_bionic_next">A következő indítástól DroidDeck-Bionic</string>
     <string name="hud_metric_upscale">Felskálázó játék közben</string>
     <string name="upd_published_on">Közzétéve: %1$s · %2$s</string>
     <string name="games_files_android">Megnyitás az Android Fájlokban</string>

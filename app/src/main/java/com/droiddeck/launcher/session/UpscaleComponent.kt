@@ -219,6 +219,10 @@ object UpscaleComponent {
 
     fun npuArch(model: String = SocNames.model()): String? = npu(model)?.arch
 
+    /** The chip has an NPU these files serve but it is switched off now (the Odin 3 Portal at stock). */
+    fun npuSwitchedOff(model: String = SocNames.model(), fastRpc: Boolean = fastRpcNow()): Boolean =
+        npu(model, fastRpc) == null && npuOffArch(model, fastRpc) != null
+
     /**
      * The chip has an NPU these files serve but FastRPC is missing: the NPU is switched off (the Odin 3 Portal at
      * stock). Null when the NPU works or the chip has none.

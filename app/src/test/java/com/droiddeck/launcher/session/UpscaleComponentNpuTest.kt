@@ -69,4 +69,11 @@ class UpscaleComponentNpuTest {
         assertEquals(UpscaleComponent.Npu("v79", systemLibs = false), UpscaleComponent.npu("CQ8725S", fastRpc = true))
         assertNull(UpscaleComponent.npuOffArch("SM8650", fastRpc = false))
     }
+
+    @Test fun theOdinsNpuIsOffUntilFastRpcIsThere() {
+        assertTrue(UpscaleComponent.npuSwitchedOff("CQ8725S", fastRpc = false))
+        assertFalse(UpscaleComponent.npuSwitchedOff("CQ8725S", fastRpc = true))
+        // A chip without an NPU these files serve is never "off".
+        assertFalse(UpscaleComponent.npuSwitchedOff("SM8650", fastRpc = false))
+    }
 }

@@ -2026,7 +2026,9 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
     var choice by remember(scope) { mutableStateOf(com.droiddeck.launcher.core.GameUpscaler.choice(stored, scope)) }
     var saveFailed by remember(scope) { mutableStateOf<String?>(null) }
     val saveRequests = remember(scope) { java.util.concurrent.atomic.AtomicInteger() }
-    val npuHere = remember { com.droiddeck.launcher.session.UpscaleComponent.npuArch() != null }
+    // Checked every second with the status: the NPU can be switched on (or off) while the session runs (Odin 3 Portal).
+    var npuHere by remember { mutableStateOf(com.droiddeck.launcher.session.UpscaleComponent.npuArch() != null) }
+    var npuOff by remember { mutableStateOf(!npuHere && com.droiddeck.launcher.session.UpscaleComponent.npuSwitchedOff()) }
     var status by remember { mutableStateOf<com.droiddeck.launcher.core.GameUpscaler.Status?>(null) }
     var waiting by remember { mutableStateOf(false) }
     var hasFiles by remember(scope) { mutableStateOf(false) }
@@ -2042,6 +2044,12 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
             status = now.first
             waiting = now.second
             hasFiles = now.third
+            val npu = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val usable = com.droiddeck.launcher.session.UpscaleComponent.npuArch() != null
+                usable to (!usable && com.droiddeck.launcher.session.UpscaleComponent.npuSwitchedOff())
+            }
+            npuHere = npu.first
+            npuOff = npu.second
             delay(1000)
         }
     }
@@ -2058,7 +2066,8 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
         com.droiddeck.launcher.core.GameUpscaler.Mode.DLSS to stringResource(R.string.game_upscaler_mode_dlss),
         com.droiddeck.launcher.core.GameUpscaler.Mode.NATIVE_FSR4 to stringResource(R.string.game_upscaler_mode_native),
     )
-    val engines = com.droiddeck.launcher.core.GameUpscaler.Engine.entries.filter { !it.npu || npuHere }.map { engine ->
+    val npuOffLabel = stringResource(R.string.game_upscaler_npu_off)
+    val engines = com.droiddeck.launcher.core.GameUpscaler.Engine.entries.filter { !it.npu || npuHere || npuOff }.map { engine ->
         engine to stringResource(when (engine) {
             com.droiddeck.launcher.core.GameUpscaler.Engine.FSR4_LITE_GPU -> R.string.game_upscaler_engine_fsr4_lite
             com.droiddeck.launcher.core.GameUpscaler.Engine.FSR4_FULL_GPU -> R.string.game_upscaler_engine_fsr4_full
@@ -2067,12 +2076,14 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
             com.droiddeck.launcher.core.GameUpscaler.Engine.SGSR2 -> R.string.game_upscaler_engine_sgsr2
             com.droiddeck.launcher.core.GameUpscaler.Engine.FSR4_NPU -> R.string.game_upscaler_engine_fsr4_npu
             com.droiddeck.launcher.core.GameUpscaler.Engine.FSR4_LITE_NPU -> R.string.game_upscaler_engine_fsr4_lite_npu
-        })
+        }).let { label -> if (engine.npu && npuOff) "$label · $npuOffLabel" else label }
     }
     val sharpness = com.droiddeck.launcher.core.GameUpscaler.sharpnessSteps.map { it to stringResource(R.string.game_upscaler_sharpness_value, it) }
     val waitingText = stringResource(R.string.game_upscaler_waiting)
     /** Saved for the game; when it is the game running, its layer follows engine and sharpness at once, and stays on in Auto. */
     fun applyChoice(next: com.droiddeck.launcher.core.GameUpscaler.Choice?) {
+        // An NPU engine switched on moves the game to DroidDeck-Bionic from its next start (the only Proton it runs in).
+        if (next != null && next.engine.npu && (npuHere || npuOff) && current?.engine?.npu != true) moveToBionicForNpu(context, scope)
         choice = next
         saveFailed = null
         val request = saveRequests.incrementAndGet()
@@ -2113,7 +2124,13 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
         ChoiceRow(host, "upscale-mode", stringResource(R.string.game_upscaler_mode),
             saveFailed?.let { stringResource(R.string.comp_game_save_failed, it) },
             modes, current?.mode, chipModifier = track("upscale-mode")) { mode ->
-            applyChoice(mode?.let { (current ?: com.droiddeck.launcher.core.GameUpscaler.Choice(it)).copy(mode = it) })
+            // A first choice takes the NPU engine where it can run (NPU there or switched off, DroidDeck-Bionic offered).
+            val first = (npuHere || npuOff) && com.droiddeck.launcher.runtime.NativeGuest.enabled(context)
+            applyChoice(mode?.let {
+                (current ?: com.droiddeck.launcher.core.GameUpscaler.Choice(it,
+                    engine = if (first) com.droiddeck.launcher.core.GameUpscaler.Engine.FSR4_LITE_NPU
+                    else com.droiddeck.launcher.core.GameUpscaler.DEFAULT_ENGINE)).copy(mode = it)
+            })
         }
         if (current == null) return@SettingsGroup
         ChoiceRow(host, "upscale-engine", stringResource(R.string.game_upscaler_engine),

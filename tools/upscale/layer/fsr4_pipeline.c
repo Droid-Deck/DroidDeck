@@ -172,6 +172,26 @@ static VkImage blank_depth_get(WlFsr4Pipeline *p, VkCommandBuffer cb, uint32_t w
     return blank_depth_use(p, cb);
 }
 
+/*
+ * HUD string for a frame an NPU engine left to the GPU, from that frame's reason: the NPU still starting (graph
+ * load, first job), busy, a failed job, or no NPU at all (its start failed; always so in the PRoot/glibc build,
+ * which has no QNN). Replaces the single "(NPU warmup)", which also showed when the NPU never ran.
+ */
+static const char *npu_gpu_tag(int full, const char *reason) {
+#ifdef DD_UPSCALE_NO_ANDROID
+    (void)reason;
+    return full ? "FSR4.1-Full-GPU (NPU needs Bionic)" : "FSR4.1-Lite-GPU (NPU needs Bionic)";
+#else
+    if (reason && strstr(reason, "npu_failed"))
+        return full ? "FSR4.1-Full-GPU (no NPU)" : "FSR4.1-Lite-GPU (no NPU)";
+    if (reason && strstr(reason, "job_failed"))
+        return full ? "FSR4.1-Full-GPU (NPU error)" : "FSR4.1-Lite-GPU (NPU error)";
+    if (reason && strstr(reason, "npu_busy"))
+        return full ? "FSR4.1-Full-GPU (NPU busy)" : "FSR4.1-Lite-GPU (NPU busy)";
+    return full ? "FSR4.1-Full-GPU (NPU starting)" : "FSR4.1-Lite-GPU (NPU starting)";
+#endif
+}
+
 static const char *backend_display_name(int b) {
     switch (b) {
         case WL_FSR_BACKEND_FSR3_GPU:        return "FSR3.1-GPU";
@@ -455,7 +475,7 @@ static int run_fsr411_full(WlFsr4Pipeline *p, VkCommandBuffer cb,
         if (used_npu) {
             res->backend_tag = "FSR4.1-Full-NPU";
         } else if (use_npu) {
-            res->backend_tag = "FSR4.1-Full-GPU (NPU warmup)";
+            res->backend_tag = npu_gpu_tag(1, reason);
         } else {
             res->backend_tag = "FSR4.1-Full-GPU";
         }
@@ -532,7 +552,7 @@ static int run_fsr412_lite(WlFsr4Pipeline *p, VkCommandBuffer cb,
         if (used_npu) {
             res->backend_tag = "FSR4.1-Lite-NPU";
         } else if (use_npu) {
-            res->backend_tag = "FSR4.1-Lite-GPU (NPU warmup)";
+            res->backend_tag = npu_gpu_tag(0, reason);
         } else {
             res->backend_tag = "FSR4.1-Lite-GPU";
         }

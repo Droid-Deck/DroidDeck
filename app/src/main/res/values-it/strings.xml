@@ -4706,6 +4706,8 @@
     <string name="game_upscaler_npu_prep_failed">Preparazione della NPU non riuscita</string>
     <string name="game_upscaler_npu_prep_progress">Preparazione… %1$d%%</string>
     <string name="game_upscaler_npu_prep_button_ready">Pronto · %1$d%%</string>
+    <string name="game_upscaler_npu_off">NPU spenta</string>
+    <string name="game_upscaler_bionic_next">Userà DroidDeck-Bionic dal prossimo avvio</string>
     <string name="hud_metric_upscale">Upscaler in gioco</string>
     <string name="upd_published_on">Pubblicato %1$s · %2$s</string>
     <string name="games_files_android">Apri in File di Android</string>

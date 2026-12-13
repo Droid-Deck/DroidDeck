@@ -4748,6 +4748,8 @@
     <string name="game_upscaler_npu_prep_failed">Не вдалося підготувати NPU</string>
     <string name="game_upscaler_npu_prep_progress">Підготовка… %1$d%%</string>
     <string name="game_upscaler_npu_prep_button_ready">Готово · %1$d%%</string>
+    <string name="game_upscaler_npu_off">NPU вимкнено</string>
+    <string name="game_upscaler_bionic_next">DroidDeck-Bionic з наступного запуску</string>
     <string name="hud_metric_upscale">Масштабування в грі</string>
     <string name="upd_published_on">Опубліковано %1$s · %2$s</string>
     <string name="games_files_android">Відкрити у Файлах Android</string>
