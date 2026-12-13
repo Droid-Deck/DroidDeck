@@ -77,7 +77,8 @@ internal object MemoryReadout {
             }
             children[pid]?.let(queue::addAll)
         }
-        val kgslGpuKb = gpuKb()\n        return Split(game, droiddeck, kgslGpuKb ?: mappedGpuKb(seen), kgslGpuKb)
+        val kgslGpuKb = gpuKb()
+        return Split(game, droiddeck, kgslGpuKb ?: mappedGpuKb(seen), kgslGpuKb)
     }
 
     fun gpuMappedKb(maps: Sequence<String>): Long {
