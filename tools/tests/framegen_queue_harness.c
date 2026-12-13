@@ -312,6 +312,7 @@ int vkp_framegen_t2_supported(int w, int h) { return 0; }
 void vkp_framegen_t2_set_rot(int rot) {}
 int vkp_framegen_t2_take(int make_room, fge_t2_done *out) { return 0; }
 int vkp_effects_light_upscaler(void) { return 0; }
+int vkp_effects_framegen_order(void) { return 0; }
 
 /* ---------- what is not the subject ---------- */
 int __android_log_print(int p, const char *t, const char *f, ...) { return 0; }
