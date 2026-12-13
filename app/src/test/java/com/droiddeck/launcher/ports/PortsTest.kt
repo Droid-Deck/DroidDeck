@@ -835,7 +835,7 @@ class PortsTest {
         PortsState.exclusive(app, "prune-port", listOf(notYet), object : DownloadQueue.DownloadJob {
             override fun run(handle: DownloadQueue.JobHandle): String? {
                 PortsState.markPartial(app, notYet.path)
-                PortsState.prunePartial(app)
+                PortsState.loadPartial(app, prune = true)
                 whileRunning = partialOnDisk(app)
                 return null
             }
@@ -845,10 +845,48 @@ class PortsTest {
         assertTrue(notYet.absolutePath in whileRunning)
         assertTrue(half.absolutePath in whileRunning)
         assertFalse(gone.absolutePath in whileRunning)
-        PortsState.prunePartial(app)
+        PortsState.loadPartial(app, prune = true)
         assertFalse(notYet.absolutePath in partialOnDisk(app))
         assertTrue(half.absolutePath in partialOnDisk(app))
         shadowOf(android.os.Looper.getMainLooper()).idle()
+    }
+
+    @Test fun savedMarksLoadWithoutAllFilesAccessAndArePrunedOnlyWithIt() {
+        val app = RuntimeEnvironment.getApplication()
+        val looper = shadowOf(android.os.Looper.getMainLooper())
+        val unseen = File(tmp.root, "unseen-delivered")
+        val key = PortsState.deliveryKey("unseen-port", null)
+        PortsState.markDelivered(app, key, unseen.path)
+        looper.idle()
+        val saved = runCatching { partialOnDisk(app) }.getOrDefault(emptySet()) + unseen.absolutePath
+        File(app.filesDir, "ports").mkdirs()
+        File(app.filesDir, "ports/partial.json").writeText(JSONArray(saved.toList()).toString())
+        assertTrue(PortsState.deliveredAny("unseen-port"))
+        PortsState.loadPartial(app, prune = false)
+        looper.idle()
+        assertTrue(PortsState.isPartial(unseen.path))
+        assertFalse(PortsState.deliveredAny("unseen-port"))
+        assertTrue(unseen.absolutePath in partialOnDisk(app))
+        PortsState.loadPartial(app, prune = true)
+        looper.idle()
+        assertFalse(PortsState.isPartial(unseen.path))
+        assertFalse(unseen.absolutePath in partialOnDisk(app))
+        assertTrue(PortsState.deliveredAny("unseen-port"))
+    }
+
+    @Test fun aGogDownloadThatFailsBeforeWritingLeavesTheFolderUnmarked() {
+        val app = RuntimeEnvironment.getApplication()
+        val folder = tmp.newFolder("gog-delivered")
+        File(folder, "game.exe").writeText("whole")
+        val item = CatalogItem(Store.GOG, "1207658924", "Some Game", null, owned = true, sizeBytes = 10)
+        var starts = 0
+        assertThrows(Exception::class.java) {
+            com.droiddeck.launcher.stores.gog.GogExportJob(app, item, folder) { starts++ }
+                .run(DownloadQueue.JobHandle("gog-unsigned", java.util.concurrent.atomic.AtomicBoolean()))
+        }
+        assertEquals(0, starts)
+        assertEquals(listOf("game.exe"), folder.list()!!.toList())
+        assertEquals("whole", File(folder, "game.exe").readText())
     }
 
     @Test fun savedRowsNotYetRestoredSurviveASaveMadeDuringTheRestore() {

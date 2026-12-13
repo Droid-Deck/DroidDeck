@@ -77,7 +77,8 @@ object PortsState {
 
     internal fun markPartial(app: Context, path: String) = editPartial(app, required = true) { it + File(path).absolutePath }
 
-    internal fun prunePartial(app: Context) = editPartial(app) { paths -> paths.filterTo(HashSet()) { File(it).exists() || busy(File(it)) } }
+    internal fun loadPartial(app: Context, prune: Boolean) =
+        editPartial(app) { paths -> if (prune) paths.filterTo(HashSet()) { File(it).exists() || busy(File(it)) } else paths }
 
     private fun writeAtomic(target: File, text: String) {
         val file = android.util.AtomicFile(target.apply { parentFile?.mkdirs() })
@@ -184,7 +185,7 @@ object PortsState {
             val bad = PortApk.incompatible(app)
             val (copied, gone) = readDelivered(app)
             val sees = runCatching { !com.droiddeck.launcher.files.AllFilesAccess.missing() }.getOrDefault(false)
-            if (sees) prunePartial(app)
+            loadPartial(app, prune = sees)
             main.post {
                 ports = list; found = matches; installed = inst; installedAll = all; incompatible = bad
                 // A record made since the check stays.

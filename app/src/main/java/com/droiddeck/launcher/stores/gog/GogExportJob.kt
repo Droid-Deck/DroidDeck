@@ -18,25 +18,28 @@ internal class GogExportJob(private val app: Context, private val item: CatalogI
 
     override fun run(handle: DownloadQueue.JobHandle): String? {
         handle.stage(DownloadStage.MANIFEST)
-        starting()
         if (!folder.isDirectory && !folder.mkdirs()) throw IllegalStateException("could not create $folder")
         val game = GogGame(item.id, item.title, item.imageUrl ?: "", item.description, item.developer, item.tags, 2, item.tallImageUrl, item.releaseDate, item.publisher)
         val language = item.extra[StoreLanguage.EXTRA] ?: StoreLanguage.preferredCode(app)
         var downloading = false
+        val writing = AtomicBoolean(false)
+        fun write() { if (!writing.get()) { starting(); writing.set(true) } }
         GogDownloadManager.install(app, game, folder, object : GogDownloadManager.Callback {
             override fun onProgress(message: String, pct: Int) {
                 when {
-                    message.startsWith("Finishing") || message.startsWith("Extracting") -> handle.stage(DownloadStage.INSTALL, message)
+                    message.startsWith("Finishing") || message.startsWith("Extracting") -> { write(); handle.stage(DownloadStage.INSTALL, message) }
                     message.startsWith("Downloading") || message.startsWith("Verified") || message.startsWith("Resuming") -> {
+                        write()
                         if (!downloading) { downloading = true; handle.stage(DownloadStage.DOWNLOAD, message) } else handle.progress(-1, -1, message)
                     }
                     else -> handle.stage(DownloadStage.MANIFEST, message)
                 }
             }
-            override fun onBytes(done: Long, total: Long, speedBps: Long) { handle.progress(done, total, null, speedBps) }
+            override fun onBytes(done: Long, total: Long, speedBps: Long) { write(); handle.progress(done, total, null, speedBps) }
             override fun onLog(line: String) { handle.log(line) }
-            override fun onSizes(downloadBytes: Long, diskBytes: Long) { handle.diskSize(diskBytes) }
+            override fun onSizes(downloadBytes: Long, diskBytes: Long) { write(); handle.diskSize(diskBytes) }
             override fun onStage(stage: String, done: Long, total: Long, items: Int, itemsTotal: Int) {
+                write()
                 handle.stage(when (stage) { "check" -> DownloadStage.MANIFEST; "verify" -> DownloadStage.VERIFY; else -> DownloadStage.INSTALL })
                 handle.stageProgress(done, total, items, itemsTotal, bytes = stage == "install")
             }
