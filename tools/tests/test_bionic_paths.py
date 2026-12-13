@@ -522,7 +522,7 @@ class UserProfiles(unittest.TestCase):
 
     def _functions(self):
         text = LAUNCH.read_text()
-        return text[text.index('merge_user_dir() {'):text.index('prepare_prefix() {')]
+        return text[text.index('chmod_dirs_writable() {'):text.index('prepare_prefix() {')]
 
     def run_unify(self, shell='sh', check=True, busy=False, **env):
         busy_stub = 'prefix_busy() { return 0; }\n' if busy else 'prefix_busy() { return 1; }\n'
@@ -740,9 +740,49 @@ class UserProfiles(unittest.TestCase):
         self.assertEqual('cloud', cloud.read_text())
         self.assertEqual('bionic', (self.users / 'steamuser/local.sav').read_text())
 
+    def test_unreadable_source_dir_aborts_keeping_xuser_intact(self):
+        if os.geteuid() == 0:
+            self.skipTest('root bypasses 0111 directory read permissions')
+        (self.users / 'steamuser').mkdir()
+        locked = self.users / 'xuser/Documents/Locked'
+        save = self.write_file(locked / 'Profile1.sav', 'hidden-by-0111', mtime=1790000000)
+        locked.chmod(0o111)
+        self.addCleanup(lambda: locked.exists() and locked.chmod(0o755))
+
+        res = self.run_unify(check=False)
+        locked.chmod(0o755)
+        self.assertNotEqual(0, res.returncode)
+        self.assertIn('merge failed; keeping xuser', res.stdout)
+        self.assertFalse((self.users / 'xuser').is_symlink())
+        self.assertEqual('hidden-by-0111', save.read_text())
+
+    def test_readonly_subdir_in_xuser_merges_and_cleans_backup_without_touching_symlink_target(self):
+        outside = self.root / 'ro_outside'
+        outside.mkdir()
+        outside_file = self.write_file(outside / 'keep.txt', 'untouched')
+        outside.chmod(0o555)
+        self.addCleanup(lambda: outside.exists() and outside.chmod(0o755))
+
+        (self.users / 'steamuser').mkdir()
+        ro_dir = self.users / 'xuser/ReadOnlyDir'
+        self.write_file(ro_dir / 'save.sav', 'from-ro-dir', mtime=1790000000)
+        os.symlink(str(outside), ro_dir / 'ExtLink')
+        ro_dir.chmod(0o555)
+        self.addCleanup(lambda: ro_dir.exists() and ro_dir.chmod(0o755))
+
+        res = self.run_unify()
+        self.assertIn('merged xuser into steamuser', res.stdout)
+        self.assertNotIn('leftover backup', res.stdout)
+        self.assertTrue((self.users / 'xuser').is_symlink())
+        self.assertEqual('steamuser', os.readlink(self.users / 'xuser'))
+        self.assertEqual('from-ro-dir', (self.users / 'steamuser/ReadOnlyDir/save.sav').read_text())
+        self.assertEqual([], [p.name for p in self.users.iterdir() if p.name.startswith('.xuser.dd-merged.')])
+        self.assertEqual(0o555, outside.stat().st_mode & 0o777)
+        self.assertEqual('untouched', outside_file.read_text())
+
     def test_prefix_busy_matches_regex_metacharacters_literally(self):
         text = LAUNCH.read_text()
-        fn = text[text.index('prefix_busy() {'):text.index('merge_user_dir() {')]
+        fn = text[text.index('prefix_busy() {'):text.index('chmod_dirs_writable() {')]
         compat = self.root / '[Steam]/1145360'
         (compat / 'pfx').mkdir(parents=True)
         holder = subprocess.Popen(

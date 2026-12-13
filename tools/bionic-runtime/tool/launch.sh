@@ -267,11 +267,22 @@ prefix_busy() { # a process of this prefix is running
   return 1
 }
 
+chmod_dirs_writable() { # dir: makes real directories under dir writable without following symlinks
+  local dir e
+  dir=$1
+  chmod u+rwx "$dir" 2>/dev/null
+  for e in "$dir"/* "$dir"/.[!.]* "$dir"/..?*; do
+    [ -L "$e" ] && continue
+    [ -d "$e" ] && chmod_dirs_writable "$e"
+  done
+}
+
 merge_user_dir() { # src dst src_root: merges real dir src into dst without overwriting newer files or dereferencing links
   local src dst src_root dst_real e name d target tmp
   src=$1
   dst=$2
   src_root=$3
+  [ -r "$src" ] && [ -x "$src" ] || return 1
   dst_real=$(cd "$dst" && pwd -P) || return 1
   case "$dst_real" in
     "$src_root"|"$src_root"/*) return 1 ;;
@@ -338,8 +349,11 @@ unify_user_profiles() {
     backup=$u/.xuser.dd-merged.$$
     mv "$u/xuser" "$backup" || return 1
     if ln -s steamuser "$u/xuser"; then
-      rm -rf "$backup"
-      echo "$(date +%H:%M:%S) merged xuser into steamuser and linked xuser -> steamuser"
+      if rm -rf "$backup" 2>/dev/null || { chmod_dirs_writable "$backup"; rm -rf "$backup"; }; then
+        echo "$(date +%H:%M:%S) merged xuser into steamuser and linked xuser -> steamuser"
+      else
+        echo "$(date +%H:%M:%S) merged xuser into steamuser and linked xuser -> steamuser (leftover backup $backup)"
+      fi
     else
       mv "$backup" "$u/xuser"
       echo "$(date +%H:%M:%S) failed to link xuser -> steamuser; restored xuser"
