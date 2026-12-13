@@ -146,11 +146,15 @@ class PowerManagerPollingTest {
             override val access = PowerAccess.ROOT
             override fun exec(command: String): String? = ""
             override fun run(script: String): Boolean {
-                if (acceptWrites && "500000" in script) curMax = 500_000
+                if (acceptWrites) {
+                    Regex("echo (\\d+) > ${Regex.escape(PowerNodes.scalingMax(0))}").find(script)
+                        ?.groupValues?.get(1)?.toIntOrNull()?.let { curMax = it }
+                }
                 return acceptWrites
             }
+            // Modes read as 644; values read back what was written, so a restore is confirmed by reading it back.
             override fun readMany(paths: List<String>, op: String): Map<String, String?> =
-                paths.associateWith { "644" }
+                paths.associateWith { if (op.startsWith("stat")) "644" else fakeFs.read(it) }
         }
 
         PowerManager.appContext = context
@@ -188,6 +192,51 @@ class PowerManagerPollingTest {
     }
 
     @Test
+    fun aRestoreThatFailedIsTriedAgainLaterInsteadOfForgotten() {
+        val context = RuntimeEnvironment.getApplication()
+        val hw = Hardware(listOf(Cluster(0, "0-3", listOf(500_000, 1_200_000, 2_000_000))), null, emptyList())
+        val max0 = PowerNodes.scalingMax(0)
+        var maxMode = "600" // something keeps the ceiling's mode wrong, so the read-back fails
+        val fakeFs = object : SysFs {
+            override fun read(path: String): String? = when (path) {
+                max0 -> "2000000"
+                PowerNodes.scalingMin(0) -> "500000"
+                else -> null
+            }
+            override fun list(path: String): List<String> = emptyList()
+        }
+        val fakeWriter = object : PowerWriter {
+            override val access = PowerAccess.ROOT
+            override fun exec(command: String): String? = ""
+            override fun run(script: String): Boolean = true
+            override fun readMany(paths: List<String>, op: String): Map<String, String?> =
+                paths.associateWith { if (!op.startsWith("stat")) fakeFs.read(it) else if (it == max0) maxMode else "664" }
+        }
+        PowerManager.appContext = context
+        PowerManager.fs = fakeFs
+        PowerManager.writer = fakeWriter
+        PowerManager.ui.hardware = hw
+        // What a restore that could not be confirmed leaves: the snapshot on disk, nothing held in memory.
+        val left = Saved(Limits(mapOf(0 to ClusterLimit(500_000, 2_000_000)), null), mapOf(max0 to "664", PowerNodes.scalingMin(0) to "664"), null)
+        PowerStore.setSnapshot(context, PowerSnapshot.encode(left))
+
+        // Ending the session (or Resume, or Back to stock) must not forget it while the restore still fails...
+        PowerManager.onSessionStop(context)
+        assertTrue(PowerStore.snapshot(context) != null)
+
+        // Without access nothing can be restored, so it stays for later.
+        PowerManager.writer = null
+        PowerManager.onSessionStop(context)
+        assertTrue(PowerStore.snapshot(context) != null)
+        PowerManager.writer = fakeWriter
+
+        // ...and restores it once it works.
+        maxMode = "664"
+        PowerManager.onSessionStop(context)
+        assertNull(PowerStore.snapshot(context))
+    }
+
+    @Test
     fun wakeFromSuspendedSleepDetectsForeignCeilingChangeAndSkipsRestore() {
         val context = RuntimeEnvironment.getApplication()
         val hw = Hardware(listOf(Cluster(0, "0-3", listOf(500_000, 1_200_000, 2_000_000))), null, emptyList())
@@ -214,7 +263,7 @@ class PowerManagerPollingTest {
                 return true
             }
             override fun readMany(paths: List<String>, op: String): Map<String, String?> =
-                paths.associateWith { "644" }
+                paths.associateWith { if (op.startsWith("stat")) "644" else fakeFs.read(it) }
         }
 
         PowerManager.appContext = context
