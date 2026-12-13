@@ -382,13 +382,20 @@ def ps2_folder():
     return os.path.join(ROMS, "ps2")
 
 
+def bios_folders(base):
+    return [d for d in (os.path.join(base, n) for n in ("bios", "BIOS", "firmware")) if os.path.isdir(d)]
+
+
+def ps2_bios_folders():
+    # ROMs mounted straight at /root/ROMs have no ps2 subfolder, so a BIOS sits in <roms>/bios.
+    return bios_folders(ps2_folder()) + bios_folders(ROMS)
+
+
 def ps2_bios_folder():
-    base = ps2_folder()
-    for name in ("bios", "BIOS", "firmware"):
-        d = os.path.join(base, name)
-        if os.path.isdir(d):
-            return d
-    d = os.path.join(base, "bios")
+    found = ps2_bios_folders()
+    if found:
+        return found[0]
+    d = os.path.join(ps2_folder(), "bios")
     if os.path.isdir(ROMS):
         try:
             os.makedirs(d, exist_ok=True)
@@ -437,6 +444,14 @@ def armsx2():
     armsx2_bios(ini)
 
 
+def bios_dumps(folder):
+    try:
+        return sorted(f for f in os.listdir(folder)
+                      if os.path.isfile(os.path.join(folder, f)) and 4 << 20 <= os.path.getsize(os.path.join(folder, f)) <= 8 << 20)
+    except OSError:
+        return []
+
+
 def armsx2_bios(ini):
     folder = ini_get(ini, "Folders", "Bios") or ps2_bios_folder()
     if not os.path.isabs(folder):
@@ -444,17 +459,20 @@ def armsx2_bios(ini):
     current = ini_get(ini, "Filenames", "BIOS")
     if current and os.path.isfile(os.path.join(folder, current)):
         return
-    try:
-        dumps = sorted(f for f in os.listdir(folder)
-                       if os.path.isfile(os.path.join(folder, f)) and 4 << 20 <= os.path.getsize(os.path.join(folder, f)) <= 8 << 20)
-    except OSError:
-        return
+    dumps = bios_dumps(folder)
+    if not dumps:
+        for other in ps2_bios_folders():
+            dumps = bios_dumps(other)
+            if dumps:
+                folder = other
+                ini_set(ini, "Folders", "Bios", folder)
+                break
     if not dumps:
         return
     us = [f for f in dumps if any(t in f.lower() for t in ("usa", "(us)", "(us,", "ntsc-u"))]
     pick = (us or dumps)[0]
     ini_set(ini, "Filenames", "BIOS", pick)
-    print(f"droiddeck-pad-defaults: ARMSX2: BIOS {pick}")
+    print(f"droiddeck-pad-defaults: ARMSX2: BIOS {pick} ({folder})")
 
 
 DOLPHIN_GUIDE = "`SDL/0/Xbox 360 Controller:Guide`"
