@@ -239,4 +239,40 @@ class StoreGameSidecarTest {
         assertEquals(StoreLaunch.launcherText(sidecar), textAtReady)
         assertTrue(textAtReady.contains("\"%~dp0SinglePlayer\\Binaries\\Win32\\BatmanOrigins.exe\" -windowed %*\r\n"))
     }
+
+    @Test fun prepareForSelectedGameRefreshesSelectedInstallationFolder() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        com.droiddeck.launcher.session.SessionPrefs.setGameStorage(app, com.droiddeck.launcher.session.SessionPrefs.GAME_STORAGE_OFF, "")
+        val root = StoreInstallRoot.storeDir(StoreInstallRoot.installRoot(app), Store.GOG)
+        val first = java.io.File(root, "ArkhamOrigins-1").apply { mkdirs() }
+        val second = java.io.File(app.cacheDir, "sd-gog-copy/ArkhamOrigins").apply { mkdirs() }
+        val sidecar = StoreGameSidecar(
+            Store.GOG, "1207658999", "Batman: Arkham Origins", "SinglePlayer/Binaries/Win32/BatmanOrigins.exe",
+            launcher = StoreLaunch.LAUNCHER, args = listOf("-windowed"),
+        )
+        val stale = "@echo off\r\nsetlocal\r\n\"%~dp0SinglePlayer\\Binaries\\Win32\\BatmanOrigins.exe\" -windowed\r\n"
+        sidecar.write(first)
+        sidecar.write(second)
+        val firstLauncher = java.io.File(first, StoreLaunch.LAUNCHER).apply { writeText(stale) }
+        val secondLauncher = java.io.File(second, StoreLaunch.LAUNCHER).apply { writeText(stale) }
+        val selected = com.droiddeck.launcher.frontend.Library.SteamGame(
+            appId = 1, name = sidecar.title, art = null, library = com.droiddeck.launcher.frontend.Library.ADDED,
+            gameFiles = second, source = Store.GOG.id, storeId = sidecar.id,
+        )
+
+        val ready = java.util.concurrent.CountDownLatch(1)
+        var textAtReady = ""
+        StoreLaunch.prepare(app, selected) {
+            textAtReady = secondLauncher.readText()
+            ready.countDown()
+        }
+        val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
+        while (ready.count > 0 && System.nanoTime() < deadline) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+        assertTrue("onReady did not run", ready.await(0, java.util.concurrent.TimeUnit.SECONDS))
+        assertEquals(StoreLaunch.launcherText(sidecar), textAtReady)
+        assertEquals(stale, firstLauncher.readText())
+    }
 }

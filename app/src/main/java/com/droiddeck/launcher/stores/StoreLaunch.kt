@@ -164,19 +164,26 @@ object StoreLaunch {
         }
     }
 
-    fun prepare(context: Context, store: Store, id: String, onReady: () -> Unit) {
+    fun prepare(context: Context, store: Store, id: String, onReady: () -> Unit) =
+        prepare(context, store, id, null, onReady)
+
+    fun prepare(context: Context, store: Store, id: String, folder: File?, onReady: () -> Unit) {
         if (store != Store.EPIC && store != Store.GOG) { onReady(); return }
         val app = context.applicationContext
         Thread({
-            if (store == Store.EPIC) epicCode(app, id) else refreshInstalledLauncher(app, Store.GOG, id)
+            if (store == Store.EPIC) epicCode(app, id) else refreshInstalledLauncher(app, Store.GOG, id, folder)
             StoresState.post(onReady)
         }, "stores-launch-prep").start()
     }
 
-    internal fun refreshInstalledLauncher(context: Context, store: Store, id: String) {
+    internal fun refreshInstalledLauncher(context: Context, store: Store, id: String, folder: File? = null) {
         try {
-            val match = StoreInstallRoot.gameFolders(context).firstNotNullOfOrNull { folder ->
+            val match = if (folder != null) {
                 StoreGameSidecar.read(folder)?.takeIf { it.store == store && it.id == id }?.let { folder to it }
+            } else {
+                StoreInstallRoot.gameFolders(context).firstNotNullOfOrNull { candidate ->
+                    StoreGameSidecar.read(candidate)?.takeIf { it.store == store && it.id == id }?.let { candidate to it }
+                }
             } ?: return
             refreshLauncher(match.first, match.second)
         } catch (e: Exception) {
@@ -221,7 +228,7 @@ object StoreLaunch {
         val store = Store.byId(game.source)
         val id = game.storeId
         if (store == null || id == null) { onReady(); return }
-        prepare(context, store, id, onReady)
+        prepare(context, store, id, game.gameFiles, onReady)
     }
 }
 
