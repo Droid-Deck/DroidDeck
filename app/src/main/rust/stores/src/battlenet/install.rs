@@ -42,8 +42,6 @@ pub struct Request {
     pub process_workers: usize,
     pub ca_bundle: String,
     pub arm64: bool,
-    /// An update: the installed branch's own version row, never another region's.
-    pub exact_region: bool,
 }
 
 impl Request {
@@ -68,7 +66,6 @@ impl Request {
             process_workers: v.get("processWorkers").and_then(Value::as_u64).unwrap_or(2).clamp(1, 16) as usize,
             ca_bundle: text("caBundle"),
             arm64: v.get("arm64").and_then(Value::as_bool).unwrap_or(false),
-            exact_region: v.get("exactRegion").and_then(Value::as_bool).unwrap_or(false),
         })
     }
 }
@@ -183,17 +180,15 @@ fn text(body: Vec<u8>) -> String {
     String::from_utf8_lossy(&body).into_owned()
 }
 
-pub fn live(product: &str, region: &str, exact: bool, cancel: &AtomicBool) -> Result<Live, Stop> {
+/// The live build of `product` on `region`'s own branch. Another region's build is never substituted:
+/// the tags, `.build.info` and the install record all name this region.
+pub fn live(product: &str, region: &str, cancel: &AtomicBool) -> Result<Live, Stop> {
     let base = version_host(region);
     let versions = tact::bpsv(&text(get(&[format!("{base}/v2/products/{product}/versions")], cancel)?));
-    let own = versions.iter().find(|r| r.get("Region").map(String::as_str) == Some(region));
-    let row = if exact {
-        own.ok_or_else(|| Stop::Failed(format!("Blizzard lists no {region} version of {product} to update to")))?
-    } else {
-        own.or_else(|| versions.iter().find(|r| r.get("Region").map(String::as_str) == Some("us")))
-            .or_else(|| versions.first())
-            .ok_or_else(|| Stop::Failed(format!("Blizzard lists no version of {product}")))?
-    };
+    let row = versions
+        .iter()
+        .find(|r| r.get("Region").map(String::as_str) == Some(region))
+        .ok_or_else(|| Stop::Failed(format!("Blizzard lists no {region} version of {product}")))?;
     let cdns = tact::bpsv(&text(get(&[format!("{base}/v2/products/{product}/cdns")], cancel)?));
     let cdn = cdns
         .iter()
@@ -629,8 +624,12 @@ fn options(req: &Request, label: &str) -> FetchOptions {
         process_workers: req.process_workers.max(cores / 2).max(1),
         label: label.to_string(),
         stream: false,
+        max_body: None,
     }
 }
+
+/// The largest archive index the CDN serves is a few megabytes: one that runs past this is not one.
+const MAX_INDEX_BYTES: u64 = 64 << 20;
 
 fn locate(items: &mut [Item], loose: &mut [Loose], archives: &[String], index_dir: &Path) -> Result<(), Stop> {
     items.sort_by(|a, b| a.key.cmp(&b.key));
@@ -671,7 +670,7 @@ fn locate(items: &mut [Item], loose: &mut [Loose], archives: &[String], index_di
 pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finished, Stop> {
     let started = Instant::now();
     ev.status("Asking Blizzard for the build…");
-    let live = live(&req.product, &req.region, req.exact_region, cancel)?;
+    let live = live(&req.product, &req.region, cancel)?;
     let layout = layout(&live.product_config(cancel)?).map_err(Stop::Failed)?;
     let locale = if layout.locales.is_empty() || layout.locales.contains(&req.locale) { req.locale.clone() } else { "enUS".to_string() };
     let tags = layout.tag_string(&req.region, &locale);
@@ -803,7 +802,7 @@ pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finish
             let outcome = run_fetch(
                 fetch,
                 &live.servers,
-                &options(req, "battlenet-index"),
+                &FetchOptions { max_body: Some(MAX_INDEX_BYTES), ..options(req, "battlenet-index") },
                 &IndexSink { names: &missing, dir: &index_dir },
                 cancel,
                 &|_, _| {
@@ -1000,7 +999,7 @@ pub fn describe(product: &str, region: &str) -> Result<Value, String> {
         Stop::Failed(e) => e,
         Stop::Cancelled => "cancelled".into(),
     };
-    let live = live(product, region, false, &cancel).map_err(stop)?;
+    let live = live(product, region, &cancel).map_err(stop)?;
     let layout = layout(&live.product_config(&cancel).map_err(stop)?)?;
     Ok(json!({
         "version": live.version, "buildConfig": live.build_config, "cdnConfig": live.cdn_config, "layout": layout.to_json(),

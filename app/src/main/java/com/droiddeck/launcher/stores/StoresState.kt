@@ -374,7 +374,7 @@ object StoresState {
             return
         }
         runCatching { backends[game.sidecar.store]?.uninstall(app, game) }
-        if (game.sidecar.store == Store.BATTLENET && !com.droiddeck.launcher.stores.battlenet.BattleNetBackend.engineOwned(game.folder) &&
+        if (game.sidecar.store == Store.BATTLENET && !com.droiddeck.launcher.stores.battlenet.BattleNetBackend.engineOwned(game.folder, game.sidecar.id) &&
             com.droiddeck.launcher.runtime.BattleNet.games(app).any { it.folder.absolutePath == game.folder.absolutePath }) {
             main.post { uninstalling.remove(key); onDone() }
             return

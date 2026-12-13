@@ -1447,6 +1447,26 @@ class BattleNetLaunchOptions(unittest.TestCase):
                 state, _ = self.prepare(answer)
                 self.assertTrue(state.startswith(store.STALE_TOKEN), state)
 
+    def test_a_launch_with_no_channel_does_not_keep_the_last_accounts_options(self):
+        self.prepare({'ok': True, 'code': 'S1', 'values': self.VALUES})
+        reg = self.compat_data / 'pfx/user.reg'
+        self.assertIn('Launch Options', reg.read_text())
+        state = store.prepare_battlenet(self.folder, self.sidecar, str(self.compat_data), '', '/proton')
+        self.assertTrue(state.startswith('no-channel'), state)
+        self.assertNotIn('Launch Options', reg.read_text())
+        self.prepare({'ok': True, 'code': 'S1', 'values': self.VALUES})
+        with patch.object(store, 'clear_launch_options', side_effect=OSError('read-only')):
+            state = store.prepare_battlenet(self.folder, self.sidecar, str(self.compat_data), '', '/proton')
+        self.assertTrue(state.startswith(store.STALE_TOKEN), state)
+
+    def test_an_answer_that_is_not_an_object_clears_the_options_instead_of_raising(self):
+        self.prepare({'ok': True, 'code': 'S1', 'values': self.VALUES})
+        reg = self.compat_data / 'pfx/user.reg'
+        for answer in ([1, 2], 'yes', 7):
+            state, _ = self.prepare(answer)
+            self.assertTrue(state.startswith('sign-in unusable-answer'), state)
+            self.assertNotIn('Launch Options', reg.read_text())
+
     def test_the_prefix_user_is_the_one_wine_reports(self):
         self.assertEqual('steamuser', store.prefix_user(str(self.compat_data)))
         other = self.root / 'other'

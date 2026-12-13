@@ -78,7 +78,6 @@ internal class BattleNetDownload(
             .put("product", product)
             .put("uid", title.uid)
             .put("region", region)
-            .put("exactRegion", needsInstalledBranch(item, folder, previous?.isInstalled == true))
             .put("locale", locale)
             .put("gameDir", folder.absolutePath)
             .put("maxWorkers", tier.networkWindow.coerceIn(1, 64))

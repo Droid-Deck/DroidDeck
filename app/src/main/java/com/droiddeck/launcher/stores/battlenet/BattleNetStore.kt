@@ -307,11 +307,15 @@ object BattleNetBackend : StoreBackend {
     }
 
     /** The one rule for who owns a folder: the engine does when it holds a finished or updating record of this store; anything else is the Agent's. */
-    internal fun engineOwned(folder: File): Boolean =
-        StoreGameSidecar.read(folder)?.let { it.store == store && (it.isInstalled || it.state == StoreGameSidecar.STATE_UPDATING) } == true
+    internal fun engineOwned(folder: File, gameId: String): Boolean {
+        val code = BattleNet.title(gameId)?.code ?: return false
+        return StoreGameSidecar.read(folder)?.let {
+            it.store == store && BattleNet.title(it.id)?.code == code && (it.isInstalled || it.state == StoreGameSidecar.STATE_UPDATING)
+        } == true
+    }
 
     override fun uninstall(context: Context, game: InstalledStoreGame) {
-        if (engineOwned(game.folder)) return
+        if (engineOwned(game.folder, game.sidecar.id)) return
         if (!BattleNetInstall.uninstall(context, game)) BattleNetClient.open(emptyList())
     }
 

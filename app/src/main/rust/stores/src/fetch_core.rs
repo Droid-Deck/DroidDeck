@@ -55,6 +55,9 @@ pub struct FetchOptions {
     pub process_workers: usize,
     pub label: String,
     pub stream: bool,
+    /// The most a buffered body that names no size of its own (no range) may hold; a body past its
+    /// range or declared length is refused whatever this says. None leaves such bodies unbounded.
+    pub max_body: Option<u64>,
 }
 
 impl Default for FetchOptions {
@@ -68,6 +71,7 @@ impl Default for FetchOptions {
             process_workers: 2,
             label: String::new(),
             stream: false,
+            max_body: None,
         }
     }
 }
@@ -648,6 +652,7 @@ async fn fetch_once(
     http: &Http,
     url: &str,
     range: Option<(u64, u64)>,
+    max_body: Option<u64>,
     timeout: Duration,
     host_rx: &AtomicU64,
     started: Instant,
@@ -660,7 +665,13 @@ async fn fetch_once(
         let mut body = Vec::with_capacity(content_length.unwrap_or(0).min(64 << 20) as usize);
         // What the request is owed: the range asked for, else the length the server declared. A body past
         // it is refused while it is read, not after it has all been buffered.
-        let limit = range.and_then(range_len).or(content_length);
+        let limit = match range.and_then(range_len) {
+            Some(n) => Some(n),
+            None => match (content_length, max_body) {
+                (Some(n), Some(m)) => Some(n.min(m)),
+                (n, m) => n.or(m),
+            },
+        };
         loop {
             match response.chunk().await {
                 Ok(Some(piece)) => {
@@ -889,6 +900,7 @@ async fn run_driver(ctx: DriverCtx<'_>) {
     } = ctx;
     let timeout = opts.timeout;
     let stream = opts.stream;
+    let max_body = opts.max_body;
 
     let http = match build_http(opts, per_host_cap) {
         Ok(http) => http,
@@ -1089,7 +1101,7 @@ async fn run_driver(ctx: DriverCtx<'_>) {
                             .await
                             .map(Fetched::Streamed)
                         } else {
-                            fetch_once(http, &url, range, timeout, rx_counter, started, &mut ttfb)
+                            fetch_once(http, &url, range, max_body, timeout, rx_counter, started, &mut ttfb)
                                 .await
                                 .map(Fetched::Body)
                         }
@@ -2279,6 +2291,7 @@ mod tests {
             process_workers: 2,
             label: label.to_string(),
             stream: false,
+            max_body: None,
         }
     }
 
