@@ -1905,7 +1905,8 @@ static int dmabuf_storage_supported(VkFormat fmt, uint64_t modifier) {
 struct vkp_image *vkp_image_import_dmabuf(int fd, uint32_t drm_format, uint64_t modifier, int w, int h,
                                           uint32_t stride, uint32_t offset, int as_blit_dst) {
     if (w <= 0 || h <= 0 || dev_init() != 0) return NULL;
-    if (vkp_implicit_dmabuf_reads_linear(g_drm_modifiers, modifier == MOD_INVALID, as_blit_dst)) modifier = MOD_LINEAR;
+    const int implicit_linear = vkp_implicit_dmabuf_reads_linear(g_drm_modifiers, modifier == MOD_INVALID, as_blit_dst);
+    if (implicit_linear) modifier = MOD_LINEAR;
     if (modifier == MOD_INVALID) return NULL;
     if (as_blit_dst && !vkp_dmabuf_layout_describable(g_drm_modifiers, modifier)) {
         LOGE("layer: the driver has no VK_EXT_image_drm_format_modifier to lay out the %s %dx%d dma-buf",
@@ -1958,7 +1959,7 @@ struct vkp_image *vkp_image_import_dmabuf(int fd, uint32_t drm_format, uint64_t 
             image_track_dmabuf(img, fd, drm_format, modifier, stride, offset);
             return img;
         }
-        if (padded_target) { free(img); return NULL; }
+        if (padded_target || implicit_linear) { free(img); return NULL; }
         img->sampled = modifier_sampled;
     }
     VkSubresourceLayout plane = {.offset = offset, .rowPitch = stride};
