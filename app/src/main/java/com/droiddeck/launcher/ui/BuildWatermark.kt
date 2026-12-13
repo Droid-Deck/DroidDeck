@@ -12,6 +12,13 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.os.Bundle
+import android.os.FileObserver
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.provider.Settings
+import java.io.File
+import org.json.JSONObject
 import android.text.TextPaint
 import android.text.TextUtils
 import android.util.TypedValue
@@ -26,6 +33,40 @@ import com.droiddeck.launcher.QuestXrActivity
 object BuildWatermark {
     private const val TITLE_LIMIT = 80
     private val activities = WeakHashMap<Activity, Unit>()
+    private const val MIRROR = ".dd-lease"
+    private var observer: FileObserver? = null
+    private val handler by lazy { Handler(Looper.getMainLooper()) }
+    private var reservation: JSONObject? = null
+    private val expire = Runnable { activities.keys.toList().forEach(::update) }
+
+    private fun readReservation(context: Context) {
+        val dir = context.getExternalFilesDir(null) ?: return
+        reservation = runCatching {
+            val file = File(dir, MIRROR)
+            if (file.length() !in 1L..4096L) return@runCatching null
+            val (boot, json) = file.readLines()
+            if (boot.toInt() != Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT)) null
+            else JSONObject(json)
+        }.getOrNull()
+        handler.removeCallbacks(expire)
+        val now = SystemClock.elapsedRealtime()
+        reservation?.let { data ->
+            listOf("until", "hidden").map { data.optLong(it) * 1000 - now }
+                .filter { it > 0 }.forEach { handler.postDelayed(expire, it) }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun watchReservations(app: Application) {
+        val dir = app.getExternalFilesDir(null) ?: return
+        observer?.stopWatching()
+        observer = object : FileObserver(dir.path, MOVED_TO or DELETE) {
+            override fun onEvent(event: Int, path: String?) {
+                if (path == MIRROR) handler.post { readReservation(app); refresh(app) }
+            }
+        }.also { it.startWatching() }
+        readReservation(app)
+    }
     internal var lineProvider: () -> List<String>? = { lines() }
 
     fun lines(
@@ -46,6 +87,7 @@ object BuildWatermark {
         if (text.length <= TITLE_LIMIT) text else text.take(TITLE_LIMIT - 1).trimEnd() + "…"
 
     fun install(app: Application) {
+        watchReservations(app)
         ContextCompat.registerReceiver(
             app,
             object : BroadcastReceiver() {
@@ -64,7 +106,10 @@ object BuildWatermark {
             }
 
             override fun onActivityStarted(activity: Activity) = Unit
-            override fun onActivityResumed(activity: Activity) { update(activity) }
+            override fun onActivityResumed(activity: Activity) {
+                readReservation(activity)
+                update(activity)
+            }
             override fun onActivityPaused(activity: Activity) = Unit
             override fun onActivityStopped(activity: Activity) = Unit
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
@@ -83,14 +128,20 @@ object BuildWatermark {
         decor.findViewWithTag<View>(TAG)?.let(decor::removeView)
         val prefs = com.droiddeck.launcher.session.SessionPrefs
         val debugLogs = if (prefs.logsEnabled(activity) && prefs.gameDebugLogsEnabled(activity)) DEBUG_LOGS_LINE else null
-        val build = if (prefs.buildWatermarkEnabled(activity)) {
+        val now = SystemClock.elapsedRealtime() / 1000
+        val lease = reservation?.takeIf { it.optLong("until") > now }
+        if ((lease?.optLong("hidden") ?: 0) > now) return
+        val enabled = prefs.buildWatermarkEnabled(activity)
+        val build = if (enabled) {
             listOfNotNull(com.droiddeck.launcher.lab.LabOverlay.active?.let { "LAB | ${truncate(it.label)}" }) +
                 lineProvider().orEmpty()
         } else emptyList()
-        val content = (build + listOfNotNull(debugLogs)).ifEmpty { return }
+        val active = lease?.takeIf { enabled }
+        val content = build + listOfNotNull(debugLogs)
+        if (content.isEmpty() && active == null) return
         val margin = (8 * activity.resources.displayMetrics.density).toInt()
         decor.addView(
-            MarkView(activity, content).apply { tag = TAG },
+            MarkView(activity, content, active).apply { tag = TAG },
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -103,7 +154,31 @@ object BuildWatermark {
 
     private const val TAG = "build-watermark"
 
-    private class MarkView(context: Context, private val lines: List<String>) : View(context) {
+    internal fun countdown(seconds: Long) = "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
+
+    private class MarkView(context: Context, private val lines: List<String>, private val lease: JSONObject?) : View(context) {
+        private val tick = object : Runnable {
+            override fun run() {
+                if (lease == null) return
+                if (lease.optLong("until") <= SystemClock.elapsedRealtime() / 1000) {
+                    (context as? Activity)?.let(::update)
+                    return
+                }
+                requestLayout()
+                postDelayed(this, 1000)
+            }
+        }
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            if (lease != null) postDelayed(tick, 1000)
+        }
+
+        override fun onDetachedFromWindow() {
+            removeCallbacks(tick)
+            super.onDetachedFromWindow()
+        }
+
         private var shown = lines
         private val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = 0xE6FFFFFF.toInt()
@@ -128,7 +203,15 @@ object BuildWatermark {
             val pad = paddingForShadow() * 2
             val limit = if (MeasureSpec.getMode(widthSpec) == MeasureSpec.UNSPECIFIED) Float.MAX_VALUE
                 else (MeasureSpec.getSize(widthSpec) - pad).coerceAtLeast(0).toFloat()
-            shown = lines.map { TextUtils.ellipsize(it, paint, limit, TextUtils.TruncateAt.END).toString() }
+            val status = lease?.let {
+                val remaining = (it.optLong("until") - SystemClock.elapsedRealtime() / 1000).coerceAtLeast(0)
+                val label = if (it.optBoolean("human")) "PERSONAL" else "RESERVED"
+                val waiting = it.optInt("waiting").takeIf { n -> n > 0 }?.let { n -> " | $n waiting" }.orEmpty()
+                "$label ${countdown(remaining)} | ${it.optString("owner")}$waiting"
+            }
+            shown = (lines + listOfNotNull(status)).map {
+                TextUtils.ellipsize(it, paint, limit, TextUtils.TruncateAt.END).toString()
+            }
             val width = shown.maxOf { paint.measureText(it) }.toInt() + pad
             setMeasuredDimension(width, (lineHeight * shown.size).toInt() + pad)
         }

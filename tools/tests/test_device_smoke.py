@@ -13,11 +13,21 @@ from pathlib import Path
 p = Path(os.environ["SMOKE_STATE"])
 s = json.loads(p.read_text())
 a = sys.argv[1:]
+if a[:2] == ["-s", "test"]:
+    a = a[2:]
 if a == ["get-state"]:
     print("device")
 elif a[:1] == ["shell"]:
     a = shlex.split(a[1])
-    if a[:1] == ["wm"]:
+    if "flock -x" in a[0] or "flock -x" in sys.argv[-1]:
+        print("saved")
+    elif a[:1] == ["set"]:
+        import hashlib
+        print("100 boot 1000")
+        print("revision")
+        print(json.dumps({"boot":"boot","lease":{"id":hashlib.sha256(b"smoke").hexdigest(),
+              "until":1000,"beat":90,"human":False}}))
+    elif a[:1] == ["wm"]:
         kind = a[1]
         if len(a) == 2:
             if s.get("unreadable") == kind:
@@ -65,7 +75,8 @@ class DeviceSmokeTest(unittest.TestCase):
             sleep.chmod(0o755)
             state = root / "state.json"
             state.write_text(json.dumps({"density": "", "size": "", "writes": [], **scenario}))
-            env = dict(os.environ, ADB=str(adb), SMOKE_STATE=str(state), PATH=str(root) + os.pathsep + os.environ["PATH"])
+            env = dict(os.environ, ADB=str(adb), ANDROID_SERIAL="test", DD_LEASE="smoke", SMOKE_STATE=str(state),
+                       PATH=str(root) + os.pathsep + os.environ["PATH"])
             result = subprocess.run(["bash", str(SCRIPT), "--no-fold"], env=env, capture_output=True, text=True, timeout=30)
             return result, json.loads(state.read_text())
 

@@ -1,5 +1,7 @@
 # Agent control
 
+Before running app commands, [reserve a device](device-reservations.md) and set `ADB_SERIAL` and `DD_LEASE` in your task shell.
+
 `tools/droiddeckctl` drives DroidDeck on a real device over ADB, for agents and scripts that test
 the app end to end: start and stop sessions, launch and quit Steam games, wait for a game to have
 focus, send input, inspect the app's UI and gamescope's windows, run commands inside the session,

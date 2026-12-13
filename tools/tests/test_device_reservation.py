@@ -1,0 +1,66 @@
+import json
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import device_reservation as lease
+
+
+class ReservationTest(unittest.TestCase):
+    def setUp(self):
+        self.state = {"boot": "a", "queue": []}
+        self.take("windows")
+
+    def take(self, key, queue=False):
+        return lease.change(self.state, 100, 1000, key, "reserve",
+                            info={"owner": key, "human": False}, queue=queue)
+
+    def test_owner_only(self):
+        for action in ("touch", "release", "hold", "hide"):
+            with self.assertRaises(lease.LeaseError):
+                lease.change(self.state, 105, 1005, "linux", action)
+        self.assertFalse(self.take("linux"))
+        self.assertNotIn("id", lease.public(self.state, 110, 900))
+
+    def test_fifo_and_release(self):
+        for key in ("linux", "mac", "linux"):
+            self.assertFalse(self.take(key, queue=True))
+        lease.change(self.state, 110, 1010, "windows", "release")
+        self.assertFalse(self.take("mac"))
+        self.assertTrue(self.take("linux"))
+        self.assertEqual(["mac"], lease.public(self.state, 110, 1010)["waiting"])
+
+    def test_uptime_and_boot(self):
+        self.take("linux", queue=True)
+        for now, boot, expected in ((150, "a", "reserved"), (1000, "a", "available"), (1, "b", "available")):
+            raw = f"{now} {boot} 42\nrev\n{json.dumps(self.state)}"
+            with patch.object(lease, "shell", return_value=raw):
+                status = lease.public(*lease.snapshot("adb", "test")[1:])
+            self.assertEqual(expected, status["status"])
+            self.assertFalse(status["waiting"])
+
+    def test_hold_and_hidden_do_not_shorten_on_activity(self):
+        for op, duration in (("hold", 1800), ("hide", 300), ("touch", 900)):
+            lease.change(self.state, 120, 0, "windows", op, seconds=duration)
+        status = lease.public(self.state, 130, 10)
+        self.assertEqual(1790, status["remaining"])
+        self.assertEqual(290, status["hiddenSeconds"])
+
+    def test_lost_race_reads_winner_before_retry(self):
+        first = ("empty", {"boot": "a", "queue": []}, 100, 1000)
+        second = ("rev", self.state, 101, 1001)
+        with patch.object(lease, "snapshot", side_effect=[first, second]), \
+                patch.object(lease, "commit", return_value=False) as commit:
+            self.assertIsNone(lease.update("adb", "test", "pkg", "linux", "reserve",
+                                           info={"owner": "linux", "human": False}))
+            commit.assert_called_once()
+
+    def test_filters_and_unknown_devices(self):
+        from argparse import Namespace
+        args = Namespace(dual_screen=True, root=True, gpu="adreno", soc="8550", min_free=512)
+        group = dict(serial="thor", screens=2, suPresent=True, soc="QCS8550", gpu="Adreno 740", freeMiB=1024)
+        self.assertTrue(lease.matches(group, args))
+        self.assertFalse(lease.matches(dict(group, screens=1), args))
+        self.assertFalse(lease.matches({}, args))

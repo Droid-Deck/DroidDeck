@@ -4,7 +4,7 @@ export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
 
 usage() {
   cat <<'EOF'
-Smoke test of a DroidDeck build on a real device, over plain adb (no python, no root).
+Smoke test of a DroidDeck build on a reserved device (Python 3, adb, no root).
 
 What it does, in order, and restores afterwards:
   1. prints the device (model, Android, kernel, page size, SoC);
@@ -76,6 +76,7 @@ if [ "$state" != "device" ]; then
   exit 2
 fi
 
+python3 "$(dirname "$0")/droiddeckctl" --adb "$adb_bin" --serial "$serial" adb shell true || exit 2
 density_snapshot=$(sh_ wm density) || density_snapshot=
 size_snapshot=$(sh_ wm size) || size_snapshot=
 orig_density=$(echo "$density_snapshot" | sed -n 's/.*Physical density: \([0-9]*\).*/\1/p' | head -1)
