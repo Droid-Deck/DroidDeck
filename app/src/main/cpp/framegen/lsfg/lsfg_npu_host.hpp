@@ -94,16 +94,20 @@ public:
     struct T2Done {
         VkExtent2D extent{};
         int ngen{};
+        int outRot{};
         bool realReady{true};
         lsfg_npu_t2_buf gen[LSFG_NPU_GENS]{};
         lsfg_npu_t2_buf real{};
+        lsfg_npu_t2_buf realRot{-1, 0, 0, -1, nullptr};
     };
     void setT2Callbacks(const lsfg_npu_t2_cb* cb);
+    void setT2Rot(int rot);
     bool t2Supported(VkExtent2D extent);
     bool t2Submit(const lsfg_npu_t2_buf* in, VkFence gpuFence, VkExtent2D extent, uint32_t planned, uint32_t serial);
     bool t2Take(bool makeRoom, T2Done* out);
     void t2ForgetFd(int fd);
     void t2Drop();
+    static constexpr int kT2MaxRefusals = 4;   // refused Tier 2 maps in one engine session before Tier 1 until the next
 
     // A frame that is not queued: `count` is this frame's number, `planned` the generated frames the pacer wants for it
     // (shown with the next frame). Records the frames generated between count - 2 and count - 1 into images[0 ..], this frame's
@@ -202,9 +206,15 @@ private:
     VkFormat format_{};
 
     // Tier 2 direct linear AHB ring.
+    // A buffer's fd is the compositor's: it frees the buffer, and the number can then name another file, while a flight
+    // still holds it. So a flight also keeps the file the number named when it was handed over.
+    struct FileId {
+        uint64_t dev{}, ino{};
+    };
     struct T2Flight {
         lsfg_npu_t2_buf in{};
         lsfg_npu_t2_buf prev{};
+        FileId inFile{}, prevFile{};
         bool hasPrev{};
         uint64_t number{};
         int generations{1};
@@ -216,9 +226,15 @@ private:
     lsfg_npu_t2_cb t2Cb_{};
     uint64_t t2In_{}, t2Posted_{}, t2Out_{}, t2Count_{};
     int t2Owed_{};
+    // t2Last_: the frame before was a Tier 2 frame; t2Break_ says why it is not (null: an ordinary start).
     bool t2Failed_{}, t2Refused_{}, t2Last_{};
-    int t2MapTimeouts_{};
-    double t2CooldownUntilMs_{};
+    const char* t2Break_{};
+    uint64_t t2Restarts_{};
+    void t2EndHistory(const char* why);
+    void t2NoteRefusal();
+    int t2MapTimeouts_{}, t2MapRefusals_{};
+    double t2CooldownUntilMs_{}, t2RefusedUntilMs_{};
+    uint64_t t2ConnId_{};   // the READY connection the refusal state above belongs to
     uint32_t budgetMult_{2};
     uint32_t budgetTarget_{};
     float budgetRefreshHz_{};
@@ -226,6 +242,8 @@ private:
     uint32_t t2BudgetLoggedNgen_{};
     int t2BudgetLoggedHz_{};
     int t2BudgetLoggedThreads_{};
+    int t2OutRot_{};
+    int t2BudgetLoggedRot_{-1};
 };
 
 }

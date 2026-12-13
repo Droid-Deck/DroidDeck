@@ -50,6 +50,9 @@ void Engine::abandon() {
     fg_.abandon();
     ring_[0] = Slot{};
     ring_[1] = Slot{};
+    processPending_ = false;
+    recordPendingSubmit_ = false;
+    recordAwaitingCompletion_ = false;
     timingPool_ = VK_NULL_HANDLE;
     timingActive_ = false;
     timingPendingSubmit_ = false;
@@ -195,6 +198,9 @@ bool Engine::prepare(uint32_t w, uint32_t h, VkFormat fmt) {
     }
     builtW_ = w; builtH_ = h; builtFmt_ = fmt;
     history_ = 0; curr_ = 0; frames_ = 0;
+    processPending_ = false;
+    recordPendingSubmit_ = false;
+    recordAwaitingCompletion_ = false;
     timingActive_ = false;
     timingPendingSubmit_ = false;
     timingAwaitingCompletion_ = false;
@@ -215,6 +221,12 @@ uint32_t Engine::plan(uint32_t capacity) const {
 void Engine::process(VkCommandBuffer cmd, VkImage source, uint32_t w, uint32_t h,
                      uint32_t generations) {
     if (!valid()) return;
+    if (processPending_ || recordPendingSubmit_ || recordAwaitingCompletion_) {
+        processPending_ = false;
+        recordPendingSubmit_ = false;
+        recordAwaitingCompletion_ = false;
+        fg_.invalidatePyramids();
+    }
     timingActive_ = false;
     if (timingPool_ && dd_.CmdResetQueryPool && dd_.CmdWriteTimestamp) {
         activeTimingSlot_ = (uint32_t)(frames_ % kTimingSlots);
@@ -223,8 +235,15 @@ void Engine::process(VkCommandBuffer cmd, VkImage source, uint32_t w, uint32_t h
         dd_.CmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, timingPool_, activeTimingSlot_ * 2);
         timingActive_ = true;
     }
+    savedCurr_ = curr_;
+    savedHistory_ = history_;
     curr_ = 1 - curr_;
     Slot& dst = ring_[curr_];
+    savedSlotValid_ = dst.valid;
+    savedSlotFrameId_ = dst.frameId;
+    processPending_ = true;
+    recordPendingSubmit_ = true;
+    recordAwaitingCompletion_ = false;
 
     VkImageMemoryBarrier pre[2] = {
         bar(source, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
@@ -253,6 +272,7 @@ void Engine::process(VkCommandBuffer cmd, VkImage source, uint32_t w, uint32_t h
         VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
         0, 0, nullptr, 0, nullptr, 2, post);
     dst.valid = true;
+    dst.frameId = ++nextFrameId_;
     if (history_ < 2) history_++;
     if (generations == 0) writeTimingEnd(cmd);
     frames_++;
@@ -316,10 +336,31 @@ void Engine::generateInto(VkCommandBuffer cmd, uint32_t generation, uint32_t cou
         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &toWrite);
 
     if (!fg_.record(cmd, prev.view, curr.view, targetView, alphaFor(generation, count), gmSlot_,
-                    generation, generation > 0)) {
+                    generation, generation > 0, prev.frameId, curr.frameId)) {
         (void)fallbackCopy();
     }
     finishGeneration();
+}
+
+void Engine::commitRecorded() {
+    processPending_ = false;
+    recordPendingSubmit_ = false;
+    recordAwaitingCompletion_ = false;
+    fg_.commitRecorded();
+}
+
+void Engine::discardRecorded() {
+    if (processPending_) {
+        Slot& aborted = ring_[curr_];
+        aborted.valid = savedSlotValid_;
+        aborted.frameId = savedSlotFrameId_;
+        curr_ = savedCurr_;
+        history_ = savedHistory_;
+        processPending_ = false;
+    }
+    recordPendingSubmit_ = false;
+    recordAwaitingCompletion_ = false;
+    fg_.invalidatePyramids();
 }
 
 void Engine::writeTimingEnd(VkCommandBuffer cmd) {
@@ -330,15 +371,26 @@ void Engine::writeTimingEnd(VkCommandBuffer cmd) {
 }
 
 void Engine::timingSubmitted() {
-    if (!timingPendingSubmit_) return;
-    timingPendingSubmit_ = false;
-    timingAwaitingCompletion_ = true;
+    if (timingPendingSubmit_) {
+        timingPendingSubmit_ = false;
+        timingAwaitingCompletion_ = true;
+    }
+    if (recordPendingSubmit_) {
+        recordPendingSubmit_ = false;
+        recordAwaitingCompletion_ = true;
+        processPending_ = false;
+    }
 }
 
 void Engine::timingCompleted() {
-    if (!timingAwaitingCompletion_) return;
-    timingExpected_[activeTimingSlot_] = true;
-    timingAwaitingCompletion_ = false;
+    if (timingAwaitingCompletion_) {
+        timingExpected_[activeTimingSlot_] = true;
+        timingAwaitingCompletion_ = false;
+    }
+    if (recordAwaitingCompletion_) {
+        recordAwaitingCompletion_ = false;
+        commitRecorded();
+    }
 }
 
 void Engine::timingAborted() {
@@ -347,6 +399,9 @@ void Engine::timingAborted() {
     timingActive_ = false;
     timingPendingSubmit_ = false;
     timingAwaitingCompletion_ = false;
+    if (recordPendingSubmit_ || recordAwaitingCompletion_ || processPending_) {
+        discardRecorded();
+    }
 }
 
 void Engine::updateGpuTiming() {
@@ -418,6 +473,14 @@ void Engine::updateGpuTiming() {
 void Engine::reset() {
     history_ = 0;
     frames_ = 0;
+    processPending_ = false;
+    recordPendingSubmit_ = false;
+    recordAwaitingCompletion_ = false;
+    ring_[0].valid = false;
+    ring_[0].frameId = 0;
+    ring_[1].valid = false;
+    ring_[1].frameId = 0;
+    fg_.invalidatePyramids();
     timingActive_ = false;
     timingPendingSubmit_ = false;
     timingAwaitingCompletion_ = false;

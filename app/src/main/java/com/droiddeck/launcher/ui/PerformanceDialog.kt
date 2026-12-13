@@ -19,9 +19,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -29,6 +31,8 @@ import androidx.compose.ui.unit.sp
 import com.droiddeck.launcher.frontend.Library
 import com.droiddeck.launcher.session.GpuClockPin
 import com.droiddeck.launcher.session.SessionPrefs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class CoreRow(val core: Int, val label: String)
 
@@ -122,6 +126,7 @@ fun PerformancePage(
                 host, "gpuclock", stringResource(R.string.perf_gpuclock), null,
                 gpuClockPin, sideBySide = true, onChange = onGpuClockPin,
             )
+            GameSpaceFanRow(host)
             ShaderPrecompRows(host, games)
         }
         SettingsGroup(stringResource(R.string.perf_steam_ui)) {
@@ -254,5 +259,22 @@ internal fun GpuClockGroup(host: MenuHost, on: Boolean, chipModifier: Modifier =
             null,
             on, chipModifier = chipModifier, onChange = onChange,
         )
+    }
+}
+
+@Composable
+private fun GameSpaceFanRow(host: MenuHost) {
+    val context = LocalContext.current
+    val supported by produceState(false) {
+        value = withContext(Dispatchers.IO) { com.droiddeck.launcher.power.GameSpaceFan.supported(context) }
+    }
+    if (!supported) return
+    var on by remember { mutableStateOf(com.droiddeck.launcher.power.GameSpaceFan.enabled(context)) }
+    ToggleRow(
+        host, "menuFanOff", stringResource(R.string.perf_menu_fan_off), stringResource(R.string.perf_menu_fan_off_hint),
+        on, sideBySide = true,
+    ) {
+        com.droiddeck.launcher.power.GameSpaceFan.setEnabled(context, it)
+        on = it
     }
 }
