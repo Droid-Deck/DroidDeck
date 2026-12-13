@@ -62,6 +62,7 @@ PROVIDED_NEEDS = {
 GLIBC_BUILD = re.compile(r"^(?:ld|lib[A-Za-z_]+)-2\.[0-9]+\.so$|^libSegFault\.so$")
 GUEST_LIBDIRS = (("x86_64", "lib/x86_64-linux-gnu"), ("i386", "lib/i386-linux-gnu"))
 PRELOAD_NAMES = ("libddsession.so", "libfakeinput.so")
+PROOT_NSS = "libnss_droiddeck_proot.so.2"
 FAULT_REPORT = "libfaultreport.so"
 VULKAN_PIN = "libvulkan-thunk.so"
 VULKAN_PIN_DIR = "lib/x86_64-linux-gnu/droiddeck/vulkan"
@@ -81,6 +82,7 @@ STEAM_VERBS = ("run", "waitforexitandrun")
 ESCAPE = re.compile(rb"\\([0-7]{3})")
 DEVICE_FONTS = "/usr/local/share/fonts/android"
 FONT_RULES = "/etc/fonts/conf.d/66-droiddeck-device-fonts.conf"
+CPUINFO = "/proc/cpuinfo"
 
 
 def say(message):
@@ -434,6 +436,16 @@ def install_preloads(root):
             if os.path.isfile(source):
                 copy_if_changed(source, os.path.join(root, libdir, "droiddeck", name))
                 shipped.setdefault(name, set()).add(arch)
+                if name == "libddsession.so":
+                    link = os.path.join(root, libdir, PROOT_NSS)
+                    target = "droiddeck/libddsession.so"
+                    if not os.path.islink(link) or os.readlink(link) != target:
+                        try:
+                            if os.path.lexists(link):
+                                os.unlink(link)
+                            os.symlink(target, link)
+                        except OSError as error:
+                            say("could not stage the PRoot name service (%s)" % error)
     pin = os.path.join(PRELOADS, "x86_64", VULKAN_PIN)
     if os.path.isfile(pin):
         copy_if_changed(pin, os.path.join(root, VULKAN_PIN_DIR, "libvulkan.so.1"))
@@ -550,7 +562,16 @@ def describe(fex, platform, graphics=None):
     }
 
 
+def kernel_hides_cpu_features():
+    cores = [line.partition(":")[2].split() for line in (read_text(CPUINFO) or "").splitlines()
+             if line.partition(":")[0].strip() == "Features"]
+    return any("cpuid" not in features for features in cores)
+
+
 def prepare(app=SNIPER_APPID):
+    if kernel_hides_cpu_features():
+        say("DROIDDECK_FEX_KERNEL_REJECTED: x86 Linux programs require kernel support for reading CPU ID registers: Linux %s does not expose them (no cpuid in %s)" % (os.uname().release, CPUINFO))
+        return None
     with locked():
         update_own_fex()
         fex = fex_install()
@@ -784,7 +805,7 @@ def launch(command, env, mode, decide=None, keep_compat=False):
     return os.execve(fex["bin"], [fex["bin"], program] + command[1:], guest)
 
 
-def game_environment(env, command):
+def game_environment(env, command, proton=None):
     try:
         game_env = runpy.run_path(os.path.join(BIN_DIR, "droiddeck-game-env"))
         env = game_env["game_gpu"](env)
@@ -803,7 +824,17 @@ def game_environment(env, command):
                 config = json.load(source)
         except FileNotFoundError:
             config = {"version": 1}
-        return game_env["apply_config"](env, config, str(app), fixes)
+        env = game_env["apply_config"](env, config, str(app), fixes)
+        if proton and len(proton) > 2 and proton[1] == "waitforexitandrun":
+            note = game_env["mono_code_tracking"](game.exe, env)
+            if note:
+                say(note)
+            logged = game_env["apply_game_debug_logs"](env, config)
+            if logged is not env:
+                say("game debug logs enabled for this launch")
+            env = game_env["game_logs"](proton, logged, str(app))
+            game_env["GAME_DEBUG"]["cap_proton_log"](env)
+        return env
     except FileNotFoundError:
         return env
     except Exception as error:
@@ -981,7 +1012,7 @@ def main(argv):
     if action == "proton":
         if len(args) < 2:
             return 2
-        return launch(args, game_environment(dict(os.environ), args[2:] or args), "on", keep_compat=True)
+        return launch(args, game_environment(dict(os.environ), args[2:] or args, args), "on", keep_compat=True)
     if action == "run":
         try:
             mode, decide, command = parse_run(args)

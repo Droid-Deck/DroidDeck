@@ -251,6 +251,10 @@ private fun Content(
         }
         return
     }
+    if (selected == "frozen") {
+        FrozenTabPage(s, a, modifier.padding(horizontal = padH).padding(top = padV))
+        return
+    }
     if (selected == "downloads") {
         DownloadsPage(s, a, modifier.padding(horizontal = padH).padding(top = padV))
         return
@@ -310,6 +314,10 @@ private fun Content(
     }
     if (selected == "agent") {
         AgentPage(modifier.padding(horizontal = padH).padding(top = padV))
+        return
+    }
+    if (selected == PORTS_TAB) {
+        PortsPage(s, a, modifier.padding(horizontal = padH).padding(top = padV))
         return
     }
     if (selected == "android-apps") {

@@ -128,6 +128,20 @@ class ThemeColorsTest {
         assertEquals(Color(0xFF00FF00), Themes.current(app).primary)
     }
 
+    @Test fun theGradientTakesAndroidsColoursWhileTheSwitchIsOnAndKeepsItsOwn() {
+        Themes.setGradient(app, 0xFFFF5722.toInt(), 0xFF3F51B5.toInt())
+        val own = Themes.byId(Themes.GRADIENT).primary
+        Themes.loadGradient(app)
+        val (primary, secondary) = Themes.systemColors!!
+        Themes.setGradientFromSystem(app, true)
+        Themes.loadGradient(app)
+        val system = Themes.byId(Themes.GRADIENT)
+        assertEquals(ThemeColors.palette(primary, secondary, 0, 0).primary, system.primary)
+        assertEquals(ThemeColors.palette(primary, secondary, 0, 0).primary2, system.primary2)
+        Themes.setGradientFromSystem(app, false)
+        assertEquals(own, Themes.byId(Themes.GRADIENT).primary)
+    }
+
     @Test fun theGradientIsAChoiceInTheThemeList() {
         assertTrue(Themes.all.any { it.id == Themes.GRADIENT })
         assertEquals(Themes.GRAPHITE, Themes.byId("nonsense").id)
