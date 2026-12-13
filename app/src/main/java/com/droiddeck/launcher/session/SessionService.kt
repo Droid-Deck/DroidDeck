@@ -1429,6 +1429,7 @@ class SessionService : Service() {
         bridge.attach(this)
         components.add(bridge)
         guest.add("DD_VKBRIDGE=1")
+        guest.addAll(com.droiddeck.launcher.gpu.VkBridgeComponent.GUEST_ENV)
         // The Mali compat layer (an implicit layer for the Venus route, on in every Wine process) stays out of bridge sessions:
         // it would sit over the bridge's own ICD. The loader does not load it at all.
         MaliCompatLayer.env(true).forEach { guest.add(it) }

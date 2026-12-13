@@ -226,5 +226,6 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
         const val BINARY = "libvkbridge_server.so"
         const val GUEST_ICD = "/usr/local/share/vkbridge/droidbridge_icd.json"
         const val GUEST_LIB = "/usr/local/lib/vkbridge/libvulkan_droidbridge.so"
+        val GUEST_ENV: List<String> = listOf("ANGLE_FEATURE_OVERRIDES_DISABLED=supportsProtectedMemory")
     }
 }
