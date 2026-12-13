@@ -101,7 +101,10 @@ if [ -d "$dir" ]; then
      mv "$dir/.dd-lease-next" "$dir/.dd-lease") 2>/dev/null || echo mirror-unavailable
 fi
 echo saved
-) 9>>lock"""
+) 9>>lock
+if pidof {shlex.quote(package)} >/dev/null; then
+    am broadcast --receiver-registered-only -a com.droiddeck.launcher.RESERVATION_CHANGED -p {shlex.quote(package)} >/dev/null 2>&1 || true
+fi"""
     reply = shell(adb, serial, script)
     if reply == "retry":
         return False

@@ -12,7 +12,6 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.os.Bundle
-import android.os.FileObserver
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -34,7 +33,6 @@ object BuildWatermark {
     private const val TITLE_LIMIT = 80
     private val activities = WeakHashMap<Activity, Unit>()
     private const val MIRROR = ".dd-lease"
-    private var observer: FileObserver? = null
     private val handler by lazy { Handler(Looper.getMainLooper()) }
     private var reservation: JSONObject? = null
     private val expire = Runnable { activities.keys.toList().forEach(::update) }
@@ -56,17 +54,6 @@ object BuildWatermark {
         }
     }
 
-    @Suppress("DEPRECATION")
-    private fun watchReservations(app: Application) {
-        val dir = app.getExternalFilesDir(null) ?: return
-        observer?.stopWatching()
-        observer = object : FileObserver(dir.path, MOVED_TO or DELETE) {
-            override fun onEvent(event: Int, path: String?) {
-                if (path == MIRROR) handler.post { readReservation(app); refresh(app) }
-            }
-        }.also { it.startWatching() }
-        readReservation(app)
-    }
     internal var lineProvider: () -> List<String>? = { lines() }
 
     fun lines(
@@ -87,7 +74,19 @@ object BuildWatermark {
         if (text.length <= TITLE_LIMIT) text else text.take(TITLE_LIMIT - 1).trimEnd() + "…"
 
     fun install(app: Application) {
-        watchReservations(app)
+        ContextCompat.registerReceiver(
+            app,
+            object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    readReservation(context)
+                    refresh(context)
+                }
+            },
+            IntentFilter("com.droiddeck.launcher.RESERVATION_CHANGED"),
+            android.Manifest.permission.DUMP,
+            null,
+            ContextCompat.RECEIVER_EXPORTED,
+        )
         ContextCompat.registerReceiver(
             app,
             object : BroadcastReceiver() {
