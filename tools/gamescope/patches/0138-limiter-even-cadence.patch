@@ -2,12 +2,15 @@ diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
 index d7d11b3..cfec551 100644
 --- a/src/steamcompmgr.cpp
 +++ b/src/steamcompmgr.cpp
-@@ -7188,6 +7188,19 @@ init_runtime_info()
+@@ -7188,6 +7188,22 @@ init_runtime_info()
  	update_runtime_info();
  }
  
 +static uint64_t limiter_latch_target( uint64_t ulPreviousTarget, uint64_t ulLatched, uint64_t ulLimitedCycle, uint64_t ulRefreshCycle )
 +{
++	// A limit the refresh rate divides is paced from each frame's own latch: a line kept at the nominal rate drifts off the real vblanks.
++	if ( ulLimitedCycle % ulRefreshCycle == 0 )
++		return ulLatched;
 +	const uint64_t ulTarget = ulPreviousTarget + ulLimitedCycle;
 +	const bool bLate = ulTarget + ulRefreshCycle * 3 / 4 < ulLatched;
 +	const bool bEarly = ulTarget > ulLatched + ulRefreshCycle;
@@ -22,7 +25,7 @@ index d7d11b3..cfec551 100644
  static void
  steamcompmgr_flush_frame_done( steamcompmgr_win_t *w )
  {
-@@ -7206,6 +7219,9 @@ steamcompmgr_flush_frame_done( steamcompmgr_win_t *w )
+@@ -7206,6 +7222,9 @@ steamcompmgr_flush_frame_done( steamcompmgr_win_t *w )
  
  		w->last_commit_first_latch_time = timespec_to_nanos(now);
  
@@ -32,7 +35,7 @@ index d7d11b3..cfec551 100644
  		// Acknowledge commit once.
  		wlserver_lock();
  
-@@ -7258,8 +7274,7 @@ static bool steamcompmgr_should_vblank_window( bool bShouldLimitFPS, uint64_t vb
+@@ -7258,8 +7277,7 @@ static bool steamcompmgr_should_vblank_window( bool bShouldLimitFPS, uint64_t vb
  		{
  			if ( w && now )
  			{
@@ -42,7 +45,7 @@ index d7d11b3..cfec551 100644
  					bSendCallback = false;
  			}
  			else
-@@ -11047,9 +11062,7 @@ steamcompmgr_main(int argc, char **argv)
+@@ -11047,9 +11065,7 @@ steamcompmgr_main(int argc, char **argv)
  				}
  				else
  				{
