@@ -147,6 +147,7 @@ class LinuxNetworkLinkComponentTest {
         ReflectionHelpers.callInstanceMethod<Unit>(component, "write",
             from(LinkProperties::class.java, link), from(NetworkCapabilities::class.java, capabilities()))
         assertEquals(description, temporary.root.resolve("etc/droiddeck-net").readText())
+        assertEquals(LinuxNetworkLinkComponent.GUEST_RESOLVER, temporary.root.resolve("etc/resolv.conf").readText())
         val state = org.json.JSONObject(temporary.root.resolve("etc/droiddeck-network.json").readText())
         assertEquals("tun0", state.getString("interface"))
         assertEquals("vpn", state.getString("transport"))
@@ -176,6 +177,34 @@ class LinuxNetworkLinkComponentTest {
         assertEquals(0, failures.get())
         assertFalse(temporary.root.resolve("etc/droiddeck-net.staged").exists())
         assertEquals("if tun0 24\n", temporary.root.resolve("etc/droiddeck-net").readText())
+    }
+
+    @Test fun upgradesReplaceTheOldFlatpakDnsMirror() {
+        val component = LinuxNetworkLinkComponent(ApplicationProvider.getApplicationContext<Context>(), temporary.root)
+        val rootResolver = temporary.root.resolve("etc/resolv.conf").apply {
+            parentFile!!.mkdirs()
+            writeText("nameserver 8.8.8.8\n")
+        }
+        val flatpakResolver = temporary.root.resolve("run/host/monitor/resolv.conf").apply {
+            parentFile!!.mkdirs()
+            writeText("nameserver 8.8.8.8\nnameserver 1.1.1.1\n")
+        }
+        ReflectionHelpers.callInstanceMethod<Unit>(component, "writeResolver")
+        assertEquals(LinuxNetworkLinkComponent.GUEST_RESOLVER, rootResolver.readText())
+        assertEquals(LinuxNetworkLinkComponent.GUEST_RESOLVER, flatpakResolver.readText())
+    }
+
+    @Test fun aFlatpakMirrorWriteFailureDoesNotSkipTheHostsUpdate() {
+        val component = LinuxNetworkLinkComponent(ApplicationProvider.getApplicationContext<Context>(), temporary.root)
+        temporary.root.resolve("etc").mkdirs()
+        val flatpakResolver = temporary.root.resolve("run/host/monitor/resolv.conf").apply {
+            parentFile!!.mkdirs()
+            writeText("nameserver 8.8.8.8\n")
+        }
+        assertTrue(java.io.File(flatpakResolver.path + ".staged").mkdir())
+        ReflectionHelpers.callInstanceMethod<Unit>(component, "writeResolver")
+        assertEquals(LinuxNetworkLinkComponent.GUEST_RESOLVER, temporary.root.resolve("etc/resolv.conf").readText())
+        assertTrue(temporary.root.resolve("etc/hosts").readText().contains(telemetryLine))
     }
 
     @Test fun anUnchangedFileIsNotRewritten() {
