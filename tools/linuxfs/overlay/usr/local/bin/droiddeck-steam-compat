@@ -1184,6 +1184,7 @@ class Helper:
         self.software_ui = None
         self.compositing_probe = None
         self.compositing_next = 0
+        self.browser = None
         self.download_pause_undone = False
         self.download_pause_state = None
         self.download_pause_next = 0
@@ -1282,6 +1283,24 @@ class Helper:
         if not gpu:
             say("Steam's web helper runs on the GPU but composites on the CPU")
         return not gpu
+
+    def note_browser(self):
+        """Auto's answer holds for one browser process. When Steam starts a new one, forget it, a pending question and
+        the windows lightened in the old one, and undo a leftover download pause again if the new answer is off."""
+        try:
+            browser = http_get(self.port, "/json/version").get("webSocketDebuggerUrl") or None
+        except (OSError, ValueError, AttributeError):
+            return
+        if browser is None or browser == self.browser:
+            return
+        self.browser = browser
+        self.software_ui = None
+        self.compositing_probe = None
+        self.compositing_next = 0
+        self.download_pause_undone = False
+        for page in self.lite_pages.values():
+            page.ws.close()
+        self.lite_pages = {}
 
     def sync_ui_lite(self):
         if time.monotonic() < self.lite_retry:
@@ -1450,6 +1469,7 @@ class Helper:
                 page.evaluate(FILE_JS)
                 page.evaluate(LIBRARY_ART_JS)
                 self.page = page
+                self.note_browser()
                 self.controls_state = None
                 self.controls_installed = False
                 self.sync_controls()
@@ -1472,6 +1492,7 @@ class Helper:
             page.ws.close()
             raise
         self.page = page
+        self.note_browser()
         self.controls_state = None
         self.controls_installed = False
         self.frame_limit_state = None

@@ -266,6 +266,34 @@ class HelperTest(unittest.TestCase):
             self.assertTrue(helper.wants(helper.ui_lite))
         self.assertEqual(answers.call_count, 2)
 
+    def test_auto_decides_again_for_a_new_browser_only(self):
+        helper = self.helper()
+        a, b = ({"webSocketDebuggerUrl": "ws://127.0.0.1:1/devtools/browser/" + i} for i in "ab")
+        version = mock.Mock(side_effect=[a, a, OSError("refused"), b])
+        answers = mock.Mock(side_effect=[False, True])
+        old = mock.Mock()
+        with mock.patch.dict(helper.wants.__globals__, {"http_get": version, "software_ui": mock.Mock(return_value=False),
+                                                        "say": mock.Mock(), "gpu_compositing": answers}):
+            helper.note_browser()
+            self.assertFalse(helper.wants(helper.ui_lite))
+            self.finish_probe(helper)
+            self.assertTrue(helper.wants(helper.ui_lite), "the first browser composites on the CPU")
+            helper.lite_pages, helper.download_pause_undone = {"w": old}, True
+            helper.note_browser()
+            helper.note_browser()
+            self.assertTrue(helper.software_ui, "kept for the same browser, and while DevTools gives no answer")
+            self.assertEqual(helper.lite_pages, {"w": old})
+            helper.note_browser()
+            self.assertIsNone(helper.software_ui, "Steam started a new browser")
+            self.assertEqual(helper.lite_pages, {})
+            old.ws.close.assert_called_once()
+            self.assertFalse(helper.download_pause_undone, "a leftover pause is checked again")
+            self.assertFalse(helper.wants(helper.ui_lite))
+            self.finish_probe(helper)
+            self.assertFalse(helper.wants(helper.ui_lite), "the new browser composites on the GPU")
+            self.assertTrue(helper.wants("1"))
+        self.assertEqual(answers.call_count, 2)
+
     def test_the_serve_loops_do_not_wait_for_chrome(self):
         helper = self.helper()
         entered, release = threading.Event(), threading.Event()
