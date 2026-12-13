@@ -125,6 +125,141 @@ class DeathStrandingAllocatorTest(unittest.TestCase):
         self.assertIn("not applied", message)
 
 
+def pe_image(machine, body=b""):
+    return b"MZ" + bytes(58) + (64).to_bytes(4, "little") + b"PE\0\0" + machine.to_bytes(2, "little") + body
+
+
+class AppLocalUcrtbaseTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        self.game = root / "common/FINAL FANTASY XII THE ZODIAC AGE"
+        self.exe = self.game / "x64/FFXII_TZA.exe"
+        self.exe.parent.mkdir(parents=True)
+        self.exe.write_bytes(pe_image(0x8664))
+        self.installer = self.game / "_CommonRedist/vcredist/2015/vc_redist.x64.exe"
+        self.installer.parent.mkdir(parents=True)
+        self.installer.write_bytes(b"MZ bundle")
+        self.target = self.exe.parent / "ucrtbase.dll"
+        self.proton = root / "Proton/proton"
+        (self.proton.parent / "files/lib/wine/aarch64-unix").mkdir(parents=True)
+        self.proton.write_text("")
+        self.calls = []
+        self.payload = {
+            "container1/packages/Patch/x86/ucrtbase.dll": pe_image(0x14C, b"x86"),
+            "container1/packages/vcRuntimeMinimum_amd64/cab1.cab.nested/ucrtbase.dll": pe_image(0x8664, b"microsoft x64"),
+        }
+
+    def unpack(self, args, **kwargs):
+        self.calls.append(args)
+        out = Path(args[3])
+        for name, data in self.payload.items():
+            (out / name).parent.mkdir(parents=True, exist_ok=True)
+            (out / name).write_bytes(data)
+        return subprocess.CompletedProcess(args, 0, b"", b"")
+
+    def run_fix(self, app_id="595520", exe=None, env=None):
+        errors = io.StringIO()
+        with mock.patch("subprocess.run", side_effect=self.unpack), mock.patch("sys.stderr", errors):
+            placed = MODULE["app_local_ucrtbase"](app_id, str(exe or self.exe), str(self.proton), env or {})
+        return placed, errors.getvalue()
+
+    def test_places_the_x64_ucrtbase_from_the_games_own_installer(self):
+        placed, message = self.run_fix()
+        self.assertTrue(placed)
+        self.assertEqual(pe_image(0x8664, b"microsoft x64"), self.target.read_bytes())
+        self.assertEqual([[str(MODULE["MSI_INSTALL"]), "--unpack", str(self.exe.parent / "../_CommonRedist/vcredist/2015/vc_redist.x64.exe")]],
+                         [call[:3] for call in self.calls])
+        self.assertEqual(self.installer.resolve(), Path(self.calls[0][2]).resolve())
+        self.assertIn("ucrtbase", message)
+        self.assertEqual(["FFXII_TZA.exe", "ucrtbase.dll"], sorted(os.listdir(self.exe.parent)))
+
+    def test_a_second_launch_reuses_the_placed_file(self):
+        self.assertTrue(self.run_fix()[0])
+        self.calls.clear()
+        self.assertTrue(self.run_fix()[0])
+        self.assertEqual([], self.calls)
+
+    def test_a_ucrtbase_that_is_not_x64_is_left_alone(self):
+        self.target.write_bytes(pe_image(0xAA64))
+        self.assertEqual((False, ""), self.run_fix())
+        self.assertEqual(pe_image(0xAA64), self.target.read_bytes())
+        self.assertEqual([], self.calls)
+
+    def test_an_installer_without_an_x64_ucrtbase_places_nothing(self):
+        self.payload = {"container1/packages/Patch/x86/ucrtbase.dll": pe_image(0x14C)}
+        placed, message = self.run_fix()
+        self.assertFalse(placed)
+        self.assertIn("no x64 ucrtbase.dll", message)
+        self.assertEqual(["FFXII_TZA.exe"], os.listdir(self.exe.parent))
+
+    def test_a_missing_installer_places_nothing(self):
+        self.installer.unlink()
+        self.assertEqual((False, ""), self.run_fix())
+        self.assertEqual([], self.calls)
+        self.assertFalse(self.target.exists())
+
+    def test_a_failed_copy_leaves_no_partial_file(self):
+        with mock.patch("shutil.copyfile", side_effect=OSError("no space")):
+            placed, message = self.run_fix()
+        self.assertFalse(placed)
+        self.assertIn("not placed (no space)", message)
+        self.assertEqual(["FFXII_TZA.exe"], os.listdir(self.exe.parent))
+
+    def test_other_games_and_executables_are_not_touched(self):
+        other = self.exe.with_name("launcher.exe")
+        other.write_bytes(pe_image(0x8664))
+        for app_id, exe in (("440", None), ("", None), (None, None), ("595520", other)):
+            self.assertEqual((False, ""), self.run_fix(app_id, exe))
+        self.assertEqual([], self.calls)
+        self.assertFalse(self.target.exists())
+
+    def test_x64_proton_keeps_the_builtin_ucrtbase(self):
+        (self.proton.parent / "files/lib/wine/aarch64-unix").rmdir()
+        (self.proton.parent / "files/lib/wine/x86_64-unix").mkdir()
+        self.assertEqual((False, ""), self.run_fix())
+        (self.proton.parent / "files/lib/wine/aarch64-unix").mkdir()
+        self.assertEqual((False, ""), self.run_fix(env={"PROTON_USE_ARM64": "0"}))
+        self.assertEqual([], self.calls)
+        self.assertFalse(self.target.exists())
+
+    def test_the_file_name_check_ignores_case(self):
+        exe = self.exe.with_name("ffxii_tza.EXE")
+        self.exe.rename(exe)
+        self.assertTrue(self.run_fix(exe=exe)[0])
+
+    def launch(self, app_id, settings=None):
+        prefix = Path(self.tmp.name) / "compatdata" / app_id
+        prefix.mkdir(parents=True)
+        self.target.write_bytes(pe_image(0x8664))
+        self.proton.write_text("#!" + sys.executable + "\nimport os\nprint(os.environ.get('WINEDLLOVERRIDES', ''))\n")
+        self.proton.chmod(0o755)
+        home = Path(self.tmp.name) / ("home-" + app_id)
+        if settings is not None:
+            (home / ".config/droiddeck").mkdir(parents=True)
+            (home / ".config/droiddeck/game-environment.json").write_text(json.dumps(settings))
+        else:
+            home.mkdir()
+        result = subprocess.run([sys.executable, str(BIN / "droiddeck-game-env"), str(self.proton), "waitforexitandrun", str(self.exe)],
+            env={**os.environ, "HOME": str(home), "STEAM_COMPAT_DATA_PATH": str(prefix)}, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.splitlines()[-1].split(";"), result.stderr
+
+    def test_launch_loads_the_native_ucrtbase_only_for_the_game(self):
+        note = MODULE["APP_LOCAL_UCRTBASE"]["595520"][2]
+        overrides, errors = self.launch("595520")
+        self.assertIn("ucrtbase=n,b", overrides)
+        self.assertIn(note, errors)
+        overrides, errors = self.launch("440")
+        self.assertNotIn("ucrtbase=n,b", overrides)
+        self.assertNotIn(note, errors)
+
+    def test_the_users_own_game_override_still_wins(self):
+        overrides, _ = self.launch("595520", {"version": 1, "games": {"595520": {"WINEDLLOVERRIDES": "ucrtbase=b"}}})
+        self.assertLess(overrides.index("ucrtbase=n,b"), overrides.index("ucrtbase=b"))
+
+
 def mapping_of(text):
     tokens = COMPAT["tokenize"](text)
     return COMPAT["read_mapping"](tokens, COMPAT["mapping_block"](tokens))
