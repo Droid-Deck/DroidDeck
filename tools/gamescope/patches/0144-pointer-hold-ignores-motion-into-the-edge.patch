@@ -1,0 +1,28 @@
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index e98d320..85af598 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -3245,6 +3245,11 @@ static bool pointer_hold_step( PointerHold &state, bool bConstrained, double flS
+ 	return state.bHeld;
+ }
+ 
++static double pointer_reach( int nFrom, double flDelta, int nSize )
++{
++	return std::clamp( nFrom + flDelta, 0.0, double( std::max( nSize - 1, 0 ) ) ) - nFrom;
++}
++
+ static bool s_bPointerHeld = false;
+ 
+ static void update_pointer_hold( global_focus_t *pFocus, bool bConstrained, bool bHinted )
+@@ -3311,7 +3316,10 @@ static void update_pointer_hold( global_focus_t *pFocus, bool bConstrained, bool
+ 
+ 	if ( s_bTracking )
+ 	{
+-		s_bPointerHeld = pointer_hold_step( s_Hold, true, flDX, flDY, nRootX - s_nRootX, nRootY - s_nRootY, get_time_in_nanos() );
++		const xwayland_ctx_t *pCtx = pFocus->cursor->getCtx();
++		const double flReachX = pointer_reach( s_nRootX, flDX, pCtx->root_width );
++		const double flReachY = pointer_reach( s_nRootY, flDY, pCtx->root_height );
++		s_bPointerHeld = pointer_hold_step( s_Hold, true, flReachX, flReachY, nRootX - s_nRootX, nRootY - s_nRootY, get_time_in_nanos() );
+ 	}
+ 	else
+ 	{

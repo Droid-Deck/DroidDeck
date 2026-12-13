@@ -40,6 +40,7 @@ object BottomDesktop {
         val generation: Int,
         val installed: Boolean,
         val nativeUserland: Boolean,
+        val sharedStorage: File?,
     )
 
     @Volatile private var launch: Launch? = null
@@ -91,10 +92,11 @@ object BottomDesktop {
         sessionDir: File,
         generation: Int,
         nativeUserland: Boolean,
+        sharedStorage: File?,
         stillCurrent: () -> Boolean,
     ) {
         val prepared = Launch(ArrayList(guest), ArrayList(binds), sessionRoot, hostEnvironment.copyOf(), root, sessionDir, generation,
-            DesktopCatalog.desktopInstalled(root), nativeUserland)
+            DesktopCatalog.desktopInstalled(root), nativeUserland, sharedStorage)
         synchronized(launchLock) { if (stillCurrent()) launch = prepared }
     }
 
@@ -217,6 +219,19 @@ object BottomDesktop {
 
     fun sendText(text: String) {
         val target = service ?: return
+        if (text.isNotEmpty() && text.all { it == '\r' || it == '\n' || it == '\b' || it == '\u007f' || it == '\t' }) {
+            for (c in text) {
+                val evdev = when (c) {
+                    '\r', '\n' -> 28
+                    '\b' -> 14
+                    '\u007f' -> 111
+                    else -> 15
+                }
+                sendKey(evdev, true)
+                sendKey(evdev, false)
+            }
+            return
+        }
         send(target, Message.obtain(null, Comp.MSG_TEXT).apply { data = Bundle().apply { putString(Comp.KEY_TEXT, text) } })
     }
 
@@ -313,13 +328,13 @@ object BottomDesktop {
             val runtime = runtimeDir(context).apply { mkdirs() }
             val imeDir = File(current.sessionRoot, "bottom-desktop-ime")
             main.post { if (generation == guestGeneration) watchIme(imeDir) }
-            val binds = LinuxRuntime.binds(context, current.sessionRoot, runtime, Environment.getExternalStorageDirectory(), current.binds)
+            val binds = LinuxRuntime.binds(context, current.sessionRoot, runtime, current.sharedStorage, current.binds)
             val guest = ArrayList(current.guest).apply {
-                add("BL_WIDTH=$width")
-                add("BL_HEIGHT=$height")
-                add("BL_DEBUG_DIR=" + dir.path)
-                add("BL_TOP_SESSION=" + SessionState.mode)
-                add("BL_IME_DIR=" + imeDir.path)
+                add("DD_WIDTH=$width")
+                add("DD_HEIGHT=$height")
+                add("DD_DEBUG_DIR=" + dir.path)
+                add("DD_TOP_SESSION=" + SessionState.mode)
+                add("DD_IME_DIR=" + imeDir.path)
                 add(SCRIPT)
             }
             val command = if (current.nativeUserland) {
@@ -328,7 +343,8 @@ object BottomDesktop {
                 LinuxRuntime.commandWithBinds(context, current.root, binds, guest)
             }
             val environment = if (current.nativeUserland) {
-                com.droiddeck.launcher.runtime.NativeGuest.sessionEnvironment(current.root, binds, SessionPrefs.guestHostname(context))
+                val lseEmu = current.guest.lastOrNull { it.startsWith("LSE_EMU=") }?.substringAfter('=')
+                com.droiddeck.launcher.runtime.NativeGuest.sessionEnvironment(current.root, binds, guest.first(), SessionPrefs.guestHostname(context), lseEmu)
                     .map { (k, v) -> "$k=$v" }.toTypedArray()
             } else current.hostEnvironment
             val line = command.joinToString(" ") { it.replace("\\", "\\\\").replace(" ", "\\ ") }

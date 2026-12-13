@@ -1,6 +1,7 @@
 import importlib.machinery
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -20,7 +21,15 @@ def load(name):
 shortcuts = load('droiddeck-steam-shortcuts')
 
 APPID = 0x87654321
-GUEST = '/root/Games/PC/Example'
+GUEST = os.path.join(tempfile.mkdtemp(prefix='droiddeck-shortcuts-'), 'Games/PC/Example')
+
+
+def installed(*paths):
+    """Creates the files the writer checks, so a Steam edit to one of them is kept."""
+    for path in paths:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).touch()
+    return paths[0]
 
 
 class ShortcutsTest(unittest.TestCase):
@@ -34,13 +43,14 @@ class ShortcutsTest(unittest.TestCase):
         self.listing = self.root / 'added-games.json'
 
     def game(self, exe='Example.exe', seen=0, appid=APPID, name='Example'):
-        path = GUEST + '/' + exe
+        path = installed(GUEST + '/' + exe)
         return dict(name=name, exe=path, folder=GUEST, dir=path.rsplit('/', 1)[0], appid=appid, seen=seen)
 
-    def run_writer(self, *games):
+    def run_writer(self, *games, android_apps=None):
         self.listing.write_text(json.dumps(list(games)))
         subprocess.run(['python3', str(BIN / 'droiddeck-steam-shortcuts'), str(self.steam), str(self.listing)],
-                       check=True, capture_output=True)
+                       check=True, capture_output=True,
+                       env={**os.environ, 'DD_ANDROID_APPS': str(android_apps or '')})
         return self.entries()
 
     def entries(self):
@@ -54,9 +64,70 @@ class ShortcutsTest(unittest.TestCase):
             if value['appid'] & 0xFFFFFFFF == appid:
                 value.update(fields)
         path.write_bytes(shortcuts.write({'shortcuts': data}))
+        if fields.get('Exe'):
+            target = Path(shortcuts.unquoted(fields['Exe']))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.touch()
 
     def record(self):
         return json.loads((self.config / shortcuts.RECORD).read_text())
+
+    def patched(self, **constants):
+        for name, value in constants.items():
+            old = getattr(shortcuts, name)
+            setattr(shortcuts, name, value)
+            self.addCleanup(setattr, shortcuts, name, old)
+
+    def merge_target(self, exe, **edits):
+        """Runs merge against a Steam-edited target, with the app's exe recorded as the base."""
+        fresh = shortcuts.shortcut(self.game())
+        current = dict(fresh, Exe=exe, **edits)
+        state = {
+            'app': {field: fresh[field] for field in shortcuts.FIELDS},
+            'steam': {field: current.get(field, '') for field in ('AppName', 'Exe', 'StartDir', 'LaunchOptions')},
+            'rev': 1,
+        }
+        entry, _ = shortcuts.merge(fresh, current, state, 0)
+        return entry
+
+    def test_android_app_shortcut_is_added_and_removed_alongside_pc_games(self):
+        android_apps = self.root / 'android-apps.json'
+        android_id = APPID + 1
+        art = {}
+        for slot in ('icon', 'p', 'header', 'hero'):
+            image = self.root / f'{slot}.png'
+            image.write_bytes(slot.encode())
+            art[slot] = str(image)
+        android_apps.write_text(json.dumps([dict(
+            name='Settings', exe='/usr/local/bin/droiddeck-android-app', dir='/usr/local/bin',
+            appid=android_id, launch='com.android.settings', native=True, art=art,
+        )]))
+        game = self.game()
+        entries = self.run_writer(game, android_apps=android_apps)
+        self.assertEqual(set(entries), {APPID, android_id})
+        self.assertEqual(entries[android_id]['LaunchOptions'], 'com.android.settings')
+        self.assertEqual(entries[android_id]['Exe'], '"/usr/local/bin/droiddeck-android-app"')
+        self.assertEqual(entries[android_id]['icon'], art['icon'])
+        for slot, suffix in (('p', 'p'), ('header', ''), ('hero', '_hero')):
+            target = self.config / 'grid' / f'{android_id}{suffix}.png'
+            self.assertEqual(target.read_bytes(), slot.encode())
+        self.assertEqual(set(self.run_writer(game)), {APPID})
+        self.assertFalse(list((self.config / 'grid').glob(f'{android_id}*.png')))
+
+    def test_unreadable_android_listing_keeps_the_android_shortcuts(self):
+        android_apps = self.root / 'android-apps.json'
+        android_id = APPID + 1
+        android_apps.write_text(json.dumps([dict(
+            name='Settings', exe='/usr/local/bin/droiddeck-android-app', dir='/usr/local/bin',
+            appid=android_id, launch='com.android.settings', native=True,
+        )]))
+        game = self.game()
+        self.run_writer(game, android_apps=android_apps)
+        android_apps.write_text('{')
+        result = subprocess.run(['python3', str(BIN / 'droiddeck-steam-shortcuts'), str(self.steam), str(self.listing)],
+                                capture_output=True, env={**os.environ, 'DD_ANDROID_APPS': str(android_apps)})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(set(self.entries()), {APPID, android_id})
 
     def test_settings_changed_in_steam_survive_its_restart(self):
         self.run_writer(self.game())
@@ -81,6 +152,68 @@ class ShortcutsTest(unittest.TestCase):
         self.assertEqual(1, state['rev'])
         self.run_writer(self.game())
         self.assertEqual(1, self.record()['games'][str(APPID)]['rev'])
+
+    def test_a_steam_target_whose_file_is_gone_goes_back_to_the_apps(self):
+        self.run_writer(self.game())
+        self.steam_edits(Exe='"%s/bin/Other.exe"' % GUEST, StartDir='"%s/data"' % GUEST)
+        Path(shortcuts.unquoted('"%s/bin/Other.exe"' % GUEST)).unlink()
+        entry = self.run_writer(self.game())[APPID]
+        self.assertEqual('"%s/Example.exe"' % GUEST, entry['Exe'])
+        self.assertEqual('"%s"' % GUEST, entry['StartDir'])
+        self.assertEqual('"%s/Example.exe"' % GUEST, self.record()['games'][str(APPID)]['steam']['Exe'])
+
+    def test_a_steam_target_whose_internal_folder_is_gone_goes_back_to_the_apps(self):
+        games = self.root / 'games'
+        (games / 'Stores').mkdir(parents=True)
+        self.patched(INTERNAL_ROOTS=(str(games / 'Stores'),))
+        entry = self.merge_target('"%s/old-version/Other.exe"' % (games / 'Stores'), StartDir='"%s/data"' % GUEST)
+        self.assertEqual('"%s/Example.exe"' % GUEST, entry['Exe'])
+        self.assertEqual('"%s"' % GUEST, entry['StartDir'])
+
+    def test_a_steam_target_on_an_unmounted_card_is_kept(self):
+        card = self.root / 'card'
+        card.mkdir()
+        self.patched(REMOVABLE_ROOTS=(str(card),))
+        entry = self.merge_target('"%s/steamapps/common/Other.exe"' % card)
+        self.assertEqual('"%s/steamapps/common/Other.exe"' % card, entry['Exe'])
+        self.assertEqual('"%s"' % GUEST, entry['StartDir'])
+
+    def test_a_steam_target_under_a_bare_card_mountpoint_is_kept(self):
+        card = self.root / 'card'
+        card.mkdir()
+        self.patched(REMOVABLE_ROOTS=(str(card),))
+        entry = self.merge_target('"%s/Other.exe"' % card, StartDir='"%s/data"' % GUEST)
+        self.assertEqual('"%s/Other.exe"' % card, entry['Exe'])
+        self.assertEqual('"%s/data"' % GUEST, entry['StartDir'])
+
+    def test_a_steam_target_is_classified_by_its_resolved_path(self):
+        games = self.root / 'games'
+        stores = games / 'Stores'
+        stores.mkdir(parents=True)
+        card = self.root / 'card'
+        card.mkdir()
+        self.patched(INTERNAL_ROOTS=(str(stores),), REMOVABLE_ROOTS=(str(card),))
+        target = '"%s/../../card/Other.exe"' % stores
+        entry = self.merge_target(target, StartDir='"%s/data"' % GUEST)
+        self.assertEqual(target, entry['Exe'])
+        self.assertEqual('"%s/data"' % GUEST, entry['StartDir'])
+
+    def test_a_steam_target_under_a_bare_store_mountpoint_is_kept(self):
+        stores = self.root / 'stores'
+        mount = stores / 'abcd1234'
+        mount.mkdir(parents=True)
+        self.patched(REMOVABLE_FAMILIES=(str(stores),))
+        entry = self.merge_target('"%s/Other.exe"' % mount, StartDir='"%s/data"' % GUEST)
+        self.assertEqual('"%s/Other.exe"' % mount, entry['Exe'])
+        self.assertEqual('"%s/data"' % GUEST, entry['StartDir'])
+
+    def test_a_steam_target_under_a_mounted_card_goes_back_to_the_apps(self):
+        card = self.root / 'card'
+        (card / 'steamapps').mkdir(parents=True)
+        self.patched(REMOVABLE_ROOTS=(str(card),))
+        entry = self.merge_target('"%s/Other.exe"' % card, StartDir='"%s/data"' % GUEST)
+        self.assertEqual('"%s/Example.exe"' % GUEST, entry['Exe'])
+        self.assertEqual('"%s"' % GUEST, entry['StartDir'])
 
     def test_the_app_taking_steams_target_keeps_steams_start_in(self):
         self.run_writer(self.game())

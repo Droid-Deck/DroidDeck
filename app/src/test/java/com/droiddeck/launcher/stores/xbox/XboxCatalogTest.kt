@@ -65,8 +65,43 @@ class XboxCatalogTest {
     @Test fun libraryDiagnosticsContainCountsWithoutAccountOrProductIdentifiers() {
         val lines = mutableListOf<String>()
         XboxCatalog.access(envelope(row(game), row(parent, plan)), "test@example.test", "US", now, lines::add)
-        assertEquals(listOf("library entitlements=2 invalid=0 restricted=0 unverified-plan=1 owned=1 gamepass=0"), lines)
+        assertEquals(listOf("library entitlements=2 invalid=0 restricted=0 unverified-plan=1 owned=1 gamepass=0 plan-rows=0 unlisted-parent=0"), lines)
         assertFalse(lines.single().contains(game) || lines.single().contains(parent) || lines.single().contains("@"))
+    }
+
+    @Test fun libraryDiagnosticsCountActiveRowsWhoseParentIsNotListed() {
+        val lines = mutableListOf<String>()
+        val unlisted = "9CCCCCCCCCCC"
+        val access = XboxCatalog.access(envelope(row(game, unlisted), row(parent, unlisted).put("status", "Expired"), row(plan)),
+            "test@example.test", "US", now, lines::add)
+        assertTrue(access.isEmpty())
+        assertEquals(listOf("library entitlements=3 invalid=0 restricted=1 unverified-plan=0 owned=0 gamepass=0 plan-rows=1 unlisted-parent=1"), lines)
+        assertFalse(listOf(game, parent, unlisted, plan, "@").any { lines.single().contains(it) })
+    }
+
+    @Test fun catalogDropReasonsNameTheFailingStepWithoutChangingWhatIsListed() {
+        fun sku(vararg packages: Pair<String, String>, bundle: Boolean = false) = JSONObject().put("Sku", JSONObject().put("Properties",
+            JSONObject().put("IsBundle", bundle).put("Packages", JSONArray(packages.map { (format, platform) ->
+                JSONObject().put("PackageFormat", format).put("PlatformDependencies", JSONArray().put(JSONObject().put("PlatformName", platform)))
+            }))))
+        fun offer(vararg skus: JSONObject, type: String = "Game", title: String = "A Game") = JSONObject().put("ProductId", game)
+            .put("ProductType", type).put("LocalizedProperties", JSONArray().put(JSONObject().put("ProductTitle", title)))
+            .put("DisplaySkuAvailabilities", JSONArray(skus.toList()))
+        val owned = mapOf(game to "owned")
+        fun reasons(json: JSONObject, cloud: XboxCloudCatalog? = null) = mutableListOf<String>().also { found ->
+            XboxCatalog.product(json, owned, cloud) { found.add(it) }
+        }
+        assertEquals(listOf("not-game"), reasons(offer(sku("MSIXVC" to "Windows.Desktop"), type = "Durable")))
+        assertEquals(listOf("no-title"), reasons(offer(sku("MSIXVC" to "Windows.Desktop"), title = "")))
+        assertEquals(listOf("console-only"), reasons(offer(sku("XVC" to "Windows.Xbox"))))
+        assertEquals(listOf("pc-format"), reasons(offer(sku("APPX" to "Windows.Desktop"))))
+        assertEquals(listOf("bundle"), reasons(offer(sku(bundle = true))))
+        assertEquals(listOf("no-package"), reasons(offer(sku())))
+        assertEquals(emptyList<String>(), reasons(offer(sku("XVC" to "Windows.Xbox", "MSIXVC" to "Windows.Desktop"))))
+        assertEquals(emptyList<String>(), reasons(offer(sku("XVC" to "Windows.Xbox")), XboxCloudCatalog(emptySet(), setOf(game))))
+        assertNull(XboxCatalog.product(offer(sku("XVC" to "Windows.Xbox")), owned))
+        assertNull(XboxCatalog.product(offer(sku(bundle = true)), owned))
+        assertTrue(XboxCatalog.product(offer(sku("XVC" to "Windows.Xbox", "MSIXVC" to "Windows.Desktop")), owned)!!.xboxPc)
     }
 
     @Test fun purchasedAndSubscriptionAccessRemainDistinct() {
@@ -184,11 +219,93 @@ class XboxCatalogTest {
         assertFalse(XboxCatalog.product(product(game, "Windows.Desktop"), mapOf(game to "gamepass"), null)!!.xboxCloud)
     }
 
+    @Test fun trialAndPreorderSkusDoNotMakeAGamePcInstallable() {
+        fun sku(format: String, vararg flags: String) = JSONObject().put("Sku", JSONObject().put("Properties", JSONObject().apply {
+            flags.forEach { put(it, true) }
+            put("Packages", JSONArray().put(JSONObject().put("PackageFormat", format).put("MaxDownloadSizeInBytes", 7L)
+                .put("PlatformDependencies", JSONArray().put(JSONObject().put("PlatformName", "Windows.Desktop")))))
+        }))
+        fun offer(vararg skus: JSONObject) = JSONObject().put("ProductId", game).put("ProductType", "Game")
+            .put("LocalizedProperties", JSONArray().put(JSONObject().put("ProductTitle", "A Game")))
+            .put("DisplaySkuAvailabilities", JSONArray(skus.toList()))
+        assertNull(XboxCatalog.product(offer(sku("EAPPX", "IsTrial")), mapOf(game to "owned")))
+        assertNull(XboxCatalog.product(offer(sku("MSIXVC", "IsPreOrder")), mapOf(game to "owned")))
+        val streamed = XboxCatalog.product(offer(sku("EAPPX", "IsTrial")), mapOf(game to "gamepass"), XboxCloudCatalog(setOf(game), emptySet()))!!
+        assertFalse(streamed.xboxPc); assertTrue(streamed.xboxCloud); assertEquals("", streamed.extra["format"]); assertEquals(0L, streamed.sizeBytes)
+        val retail = XboxCatalog.product(offer(sku("MSIXVC", "IsTrial"), sku("EAPPX")), mapOf(game to "owned"))!!
+        assertTrue(retail.xboxPc); assertEquals("EAPPX", retail.extra["format"]); assertEquals(7L, retail.sizeBytes)
+    }
+
+    @Test fun anOriginalXboxGameShowsTheSizeOfItsConsolePackage() {
+        fun pkg(family: String?, format: String, platform: String, size: Long) = JSONObject().put("PackageFormat", format)
+            .put("MaxDownloadSizeInBytes", size).apply { if (family != null) put("PackageFamilyName", family) }
+            .put("PlatformDependencies", JSONArray().put(JSONObject().put("PlatformName", platform)))
+        fun offer(vararg packages: JSONObject) = JSONObject().put("ProductId", game).put("ProductType", "Game")
+            .put("LocalizedProperties", JSONArray().put(JSONObject().put("ProductTitle", "Fuzion Frenzy")))
+            .put("DisplaySkuAvailabilities", JSONArray().put(JSONObject().put("Sku", JSONObject().put("Properties",
+                JSONObject().put("Packages", JSONArray(packages.toList()))))))
+        val console = pkg(null, "XVC", "Windows.Xbox", 2_670_796_800L)
+        val emulator = pkg("Xbox360BackwardCompatibil.PrimaryFuzionFrenzyFuzio_ksqcvrsvwz2jp", "MSIXVC", "Windows.Desktop", 753_313L)
+        assertEquals(2_670_796_800L, XboxCatalog.product(offer(console, emulator), mapOf(game to "gamepass"))!!.sizeBytes)
+        assertEquals(753_313L, XboxCatalog.product(offer(emulator), mapOf(game to "gamepass"))!!.sizeBytes)
+        val native = pkg("Microsoft.SomeGame_8wekyb3d8bbwe", "MSIXVC", "Windows.Desktop", 40_000_000L)
+        assertEquals(40_000_000L, XboxCatalog.product(offer(console, native), mapOf(game to "owned"))!!.sizeBytes)
+    }
+
     @Test fun aCloudOnlyEditionFoldsIntoThePcCardWithTheSameTitle() {
         val cloud = XboxCloudCatalog(gamePass = setOf(parent), all = emptySet())
         val pc = XboxCatalog.product(product(game, "Windows.Desktop"), mapOf(game to "gamepass"), cloud)!!
         val console = XboxCatalog.product(product(parent, "Xbox.One"), mapOf(parent to "gamepass"), cloud)!!
         val merged = mergeEditions(listOf(pc, console)).single()
         assertEquals(game, merged.id); assertTrue(merged.xboxPc); assertTrue(merged.xboxCloud); assertEquals(parent, merged.xboxCloudId)
+    }
+
+    @Test fun anOwnedCloudEditionMakesTheGamePassPcCardOwned() {
+        val cloud = XboxCloudCatalog(gamePass = setOf(game), all = setOf(game, parent))
+        val pc = XboxCatalog.product(product(game, "Windows.Desktop"), mapOf(game to "gamepass"), cloud)!!
+        val console = XboxCatalog.product(product(parent, "Xbox.One"), mapOf(parent to "owned"), cloud)!!
+        val merged = mergeEditions(listOf(pc, console)).single()
+        assertEquals(game, merged.id); assertTrue(merged.owned); assertFalse(merged.subscription); assertEquals("owned", merged.extra["access"])
+        assertTrue(merged.xboxCloud); assertEquals(game, merged.xboxCloudId)
+    }
+
+    @Test fun launchArtIsHeroArtThenScreenshotsFromStoreImagesOnly() {
+        fun img(purpose: String, uri: String) = JSONObject().put("ImagePurpose", purpose).put("Uri", uri)
+        val json = JSONObject().put("LocalizedProperties", JSONArray().put(JSONObject().put("Images", JSONArray()
+            .put(img("Screenshot", "//store-images.s-microsoft.com/image/shot1"))
+            .put(img("BoxArt", "https://store-images.s-microsoft.com/image/box"))
+            .put(img("SuperHeroArt", "https://store-images.s-microsoft.com/image/hero"))
+            .put(img("Screenshot", "https://evil.example/shot2"))
+            .put(img("Screenshot", "https://store-images.s-microsoft.com/image/shot1")))))
+        assertEquals(listOf("https://store-images.s-microsoft.com/image/hero", "https://store-images.s-microsoft.com/image/shot1"),
+            XboxCatalog.launchArtUrls(json))
+        assertEquals(emptyList<String>(), XboxCatalog.launchArtUrls(JSONObject()))
+    }
+
+    @Test fun cloudOnlyEditionsWithTheSameTitleBecomeOneOwnedCard() {
+        val third = "9CCCCCCCCCCC"
+        val cloud = XboxCloudCatalog(gamePass = setOf(game), all = setOf(game, third))
+        val pass = XboxCatalog.product(product(game, "Xbox.One"), mapOf(game to "gamepass"), cloud)!!
+        val owned = XboxCatalog.product(product(third, "Xbox.One"), mapOf(third to "owned"), cloud)!!
+        val merged = mergeEditions(listOf(pass, owned)).single()
+        assertEquals(third, merged.id); assertTrue(merged.owned)
+    }
+
+    @Test fun nonLatinTitlesStaySeparateEditions() {
+        val third = "9CCCCCCCCCCC"
+        val cloud = XboxCloudCatalog(gamePass = setOf(game, parent, third), all = setOf(game, parent, third))
+        val first = XboxCatalog.product(product(game, "Xbox.One"), mapOf(game to "gamepass"), cloud)!!.copy(title = "原神")
+        val second = XboxCatalog.product(product(parent, "Xbox.One"), mapOf(parent to "gamepass"), cloud)!!.copy(title = "逆転裁判")
+        val pc = XboxCatalog.product(product(third, "Windows.Desktop"), mapOf(third to "gamepass"), cloud)!!.copy(title = "鉄拳")
+        val merged = mergeEditions(listOf(first, second, pc))
+        assertEquals(setOf(game, parent, third), merged.map { it.id }.toSet())
+        assertFalse(merged.single { it.id == third }.extra["cloudId"] in setOf(game, parent))
+    }
+
+    @Test fun supplementaryPlaneLettersKeepEditionsApart() {
+        val cloud = XboxCloudCatalog(gamePass = setOf(game, parent), all = setOf(game, parent))
+        val first = XboxCatalog.product(product(game, "Xbox.One"), mapOf(game to "gamepass"), cloud)!!.copy(title = "\uD840\uDC00 2")
+        val second = XboxCatalog.product(product(parent, "Xbox.One"), mapOf(parent to "gamepass"), cloud)!!.copy(title = "\uD840\uDC01 2")
+        assertEquals(2, mergeEditions(listOf(first, second)).size)
     }
 }
