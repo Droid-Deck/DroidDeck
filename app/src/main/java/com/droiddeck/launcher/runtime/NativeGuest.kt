@@ -75,6 +75,27 @@ object NativeGuest {
             .takeIf { android.os.Build.VERSION.SDK_INT >= 29 && it.isFile }?.path
     }
 
+    /**
+     * [execLoader] through a symlink in the app's files that every call points at the current install;
+     * the native library directory gets a new name whenever the app is installed again. Null when there
+     * is no exec helper or no link could be made.
+     */
+    fun stableExecLoader(context: Context): String? {
+        val target = execLoader ?: return null
+        val link = File(context.filesDir, "libddexec.so")
+        return try {
+            val current = runCatching { android.system.Os.readlink(link.path) }.getOrNull()
+            if (current != target) {
+                link.delete()
+                android.system.Os.symlink(target, link.path)
+            }
+            link.path
+        } catch (e: Exception) {
+            android.util.Log.w("NativeGuest", "no stable link to the exec helper", e)
+            null
+        }
+    }
+
     fun loader(root: File): File? =
         listOf("usr/lib/ld-linux-aarch64.so.1", "lib/ld-linux-aarch64.so.1").map { File(root, it) }.firstOrNull { it.exists() }
 
@@ -171,7 +192,39 @@ object NativeGuest {
         if (relinked > 0) android.util.Log.i(TAG, "native userland: $relinked absolute symlinks made relative")
         val patched = patchForSeccomp(root)
         if (patched > 0) android.util.Log.i(TAG, "native userland: $patched system call sites in ld.so and libc answer Android's blocked calls")
+        prepareNameService(root)
+        prepareProotNameService(root)
         syncLibraryDirs(root)
+    }
+
+    // glibc loads name-service modules by filename. Use the already loaded guest hook.
+    internal fun prepareNameService(root: File) {
+        val hook = hook(root).toPath()
+        stageNameService(hook, hook.resolveSibling("libnss_droiddeck_android.so.2"))
+    }
+
+    internal fun prepareProotNameService(root: File) {
+        stageNameService(
+            root.resolve("usr/local/lib/libddsession.so").toPath(),
+            root.resolve("usr/lib/aarch64-linux-gnu/libnss_droiddeck_proot.so.2").toPath(),
+        )
+    }
+
+    private fun stageNameService(target: java.nio.file.Path, module: java.nio.file.Path) {
+        if (!Files.isRegularFile(target)) return
+        val relative = module.parent.relativize(target)
+        runCatching {
+            if (Files.isSymbolicLink(module) && Files.readSymbolicLink(module) == relative) return
+            Files.createDirectories(module.parent)
+            val staged = module.resolveSibling(".${module.fileName}.staged")
+            Files.deleteIfExists(staged)
+            try {
+                Files.createSymbolicLink(staged, relative)
+                Files.move(staged, module, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            } finally {
+                Files.deleteIfExists(staged)
+            }
+        }.onFailure { android.util.Log.w(TAG, "Could not stage the Android name service ${module.fileName}", it) }
     }
 
     /** See [ElfSeccompPatch]: the linker and libc must survive Android's seccomp filter before the hook loads. */

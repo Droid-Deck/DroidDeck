@@ -138,6 +138,30 @@ int main(int argc, char **argv) {
 """
 
 
+CHMOD_REFUSED = r"""
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <stdarg.h>
+#include <sys/syscall.h>
+
+long syscall(long number, ...) {
+  va_list ap;
+  va_start(ap, number);
+  long a[6];
+  for (int i = 0; i < 6; i++) a[i] = va_arg(ap, long);
+  va_end(ap);
+  if (number == SYS_fchmod) {
+    errno = EACCES;
+    return -1;
+  }
+  static long (*next)(long, ...);
+  if (!next) next = (long (*)(long, ...))dlsym(RTLD_NEXT, "syscall");
+  return next(number, a[0], a[1], a[2], a[3], a[4], a[5]);
+}
+"""
+
+
 class NativeHookMemfdReopenTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -159,6 +183,10 @@ class NativeHookMemfdReopenTest(unittest.TestCase):
         cls.bare = cls.run_probe(False)
         cls.kernel_openat2 = cls.bare["kernel-openat2"] == ["1"]
         cls.hooked = cls.run_probe(True, *(["how"] if cls.kernel_openat2 else []))
+        (tmp / "chmod_refused.c").write_text(CHMOD_REFUSED)
+        cls.chmod_refused = tmp / "chmod_refused.so"
+        subprocess.run([cls.cc, "-shared", "-fPIC", "-O1", "-o", str(cls.chmod_refused), str(tmp / "chmod_refused.c"), "-ldl"], check=True)
+        cls.hooked_chmod_refused = cls.run_probe(True, preload=f"{cls.hook}:{cls.chmod_refused}")
 
     @classmethod
     def tearDownClass(cls):
@@ -166,10 +194,10 @@ class NativeHookMemfdReopenTest(unittest.TestCase):
         cls.tmp.cleanup()
 
     @classmethod
-    def run_probe(cls, hook, *extra):
+    def run_probe(cls, hook, *extra, preload=None):
         if cls.plain.exists():
             os.chmod(cls.plain, 0o600)
-        hook_env = {"DDNATV_ROOT": str(cls.root), "LD_PRELOAD": str(cls.hook)} if hook else {}
+        hook_env = {"DDNATV_ROOT": str(cls.root), "LD_PRELOAD": preload or str(cls.hook)} if hook else {}
         env = {k: v for k, v in os.environ.items() if k not in ("LD_PRELOAD", "DDNATV_ROOT")}
         if cls.prefix:
             cmd = list(cls.prefix) + [arg for key, value in hook_env.items() for arg in ("-E", f"{key}={value}")]
@@ -200,6 +228,19 @@ class NativeHookMemfdReopenTest(unittest.TestCase):
                     self.assertEqual("1", cloexec)
                     self.assertEqual("100003", offset)
                     self.assertEqual("0", mode)
+
+    def test_a_refused_reopen_still_gets_a_copy_when_chmod_on_memfds_is_refused_too(self):
+        want = self.hooked_chmod_refused["want"][0]
+        for form in ("self", "dev"):
+            with self.subTest(form=form):
+                row = self.hooked_chmod_refused[f"{form}-open"]
+                self.assertEqual("ok", row[0], row)
+                status, total, seals, name, cloexec, offset, mode, unwritable, fixed = row
+                self.assertEqual(want, total)
+                self.assertEqual(str(0x2 | 0x4 | 0x8), seals)
+                self.assertEqual("1", unwritable)
+                self.assertEqual("1", fixed)
+                self.assertEqual("/memfd:probe-module", name)
 
     def test_close_on_exec_follows_the_open_flags(self):
         self.assertEqual("0", self.hooked["keep-cloexec-off"][4])
