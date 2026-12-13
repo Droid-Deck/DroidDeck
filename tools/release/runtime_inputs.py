@@ -23,13 +23,14 @@ PACKED_FILES = {'lib/arm64-v8a/libproot.so': ('proot', 'libproot.so')}
 # The loader is execve'd, which targetSdk 29+ allows only from the APK's native library directory.
 PROOT_LOADER = {'lib/arm64-v8a/libproot-loader.so': 'libproot-loader.so'}
 PACKED_LIBRARIES = ['lib/arm64-v8a/libopencv_java4.so', 'lib/arm64-v8a/libmediapipe_tasks_jni.so']
+TEGRA_LIBRARIES = ['libdroiddeck_tegra_vtest.so', 'libdroiddeck_tegra_virgl.so', 'libdroiddeck_tegra_epoxy.so']
 PACK_NAMES = ['proot', 'directaudio', 'tracking', 'xbox', 'comet', 'butler', 'powervr', 'ubisoft', 'rockstar', 'dirt', 'epic',
               'upscale']
 SOURCE_PATHS = ['app/build.gradle', 'app/src/main/cpp/fakeinput_steam.cpp', 'app/src/main/assets/pulseaudio.tzst',
                 'tools/linuxfs', 'tools/proot', 'tools/aaudio-sink', 'tools/directaudio', 'tools/packs',
                 'tools/gamescope/release.env', 'tools/droiddeck-esync/release.env',
                 'tools/mangoapp', 'tools/msitools', 'tools/pipewire', 'tools/comet', 'tools/xbox', 'tools/dirt-ws2', 'tools/upscale', 'tools/fossilize', 'tools/lsfg-npu', 'tools/ubisoft-launcher', 'tools/rockstar-launcher', 'tools/epic-launcher', 'tools/components', 'tools/ci', 'tools/build_local.sh',
-                'tools/ime', 'tools/powervr', 'tools/hybris', 'tools/dxvk', 'tools/vulkan-wsi',
+                'tools/ime', 'tools/powervr', 'tools/hybris', 'tools/dxvk', 'tools/vulkan-wsi', 'tools/tegra',
                 'tools/release/runtime_inputs.py', 'app/src/main/assets/desktop-removal',
                 'tools/quest', 'xr-core/src/main/cpp', 'tools/vr/src', 'tools/vr/driver_droiddeck', 'tools/vr/layer', 'tools/vr/build.sh',
                 'tools/gpuload', 'app/src/main/resources/rockstar/legacy-cipher.bin',
@@ -86,6 +87,10 @@ def outputs(root):
                 result['assets/' + tree + '/' + path.relative_to(base).as_posix()] = path.relative_to(root).as_posix()
     for library in ['libproot.so', 'libproot-loader.so', 'libdirectaudiorelay.so']:
         result['lib/arm64-v8a/' + library] = 'app/src/main/jniLibs/arm64-v8a/' + library
+    tegra_paths = [root / 'app/src/main/jniLibs/arm64-v8a' / library for library in TEGRA_LIBRARIES]
+    if any(path.is_file() for path in tegra_paths):
+        for library in TEGRA_LIBRARIES:
+            result['lib/arm64-v8a/' + library] = 'app/src/main/jniLibs/arm64-v8a/' + library
     result['assets/pulseaudio.tzst'] = 'app/build/prepared-assets/pulseaudio.tzst'
     result['assets/lsfg-npu/libthorflow_skel.so'] = 'app/build/prepared-assets/lsfg-npu/libthorflow_skel.so'
     result['assets/graphics_driver/adrenotools-turnip25.1.0-quest1.tzst'] = \
