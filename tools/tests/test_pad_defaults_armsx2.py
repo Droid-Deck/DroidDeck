@@ -144,6 +144,20 @@ class Armsx2BiosDefaults(unittest.TestCase):
         self.assertEqual(values[("Folders", "Bios")], str(self.roms / "ps2/bios"))
         self.assertEqual(values[("Filenames", "BIOS")], "ps2-0230a-20080220.bin")
 
+    def test_existing_ini_recovers_from_truncated_configured_bios(self):
+        write_ps2_bios(self.roms / "ps2/bios/00-truncated.bin", size=1 << 20)
+        write_ps2_bios(self.roms / "ps2/bios/ps2-0230a-20080220.bin", size=4 << 20)
+        self.ini.parent.mkdir(parents=True)
+        self.ini.write_text(
+            "[UI]\nSettingsVersion = 1\n\n"
+            f"[Folders]\nBios = {self.roms / 'ps2/bios'}\n\n"
+            "[Filenames]\nBIOS = 00-truncated.bin\n",
+            encoding="utf-8",
+        )
+        values = self.run_script()
+        self.assertEqual(values[("Folders", "Bios")], str(self.roms / "ps2/bios"))
+        self.assertEqual(values[("Filenames", "BIOS")], "ps2-0230a-20080220.bin")
+
     def test_custom_user_bios_folder_with_valid_bios_is_preserved(self):
         custom = self.tmp / "my-bios"
         write_ps2_bios(custom / "custom.bin")

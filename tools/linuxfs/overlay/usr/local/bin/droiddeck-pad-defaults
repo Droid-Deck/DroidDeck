@@ -410,20 +410,19 @@ def has_ps2_romdir(path):
     return False
 
 
+def is_ps2_bios_dump(path):
+    try:
+        return os.path.isfile(path) and (4 << 20) <= os.path.getsize(path) <= (8 << 20) and has_ps2_romdir(path)
+    except OSError:
+        return False
+
+
 def ps2_bios_dumps(folder):
     try:
         entries = sorted(os.listdir(folder))
     except OSError:
         return []
-    dumps = []
-    for f in entries:
-        path = os.path.join(folder, f)
-        try:
-            if os.path.isfile(path) and (4 << 20) <= os.path.getsize(path) <= (8 << 20) and has_ps2_romdir(path):
-                dumps.append(f)
-        except OSError:
-            continue
-    return dumps
+    return [f for f in entries if is_ps2_bios_dump(os.path.join(folder, f))]
 
 
 def ps2_bios_candidates(root=None):
@@ -528,10 +527,8 @@ def armsx2_bios(ini):
         configured = os.path.join(root, "bios")
     configured = os.path.normpath(configured)
     current = ini_get(ini, "Filenames", "BIOS")
-    if current:
-        current_path = os.path.join(configured, current)
-        if os.path.isfile(current_path) and has_ps2_romdir(current_path):
-            return
+    if current and is_ps2_bios_dump(os.path.join(configured, current)):
+        return
     candidates = []
     seen = set()
     for d in [configured] + ps2_bios_candidates(root):
