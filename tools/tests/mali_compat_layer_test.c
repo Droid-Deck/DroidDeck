@@ -15,6 +15,7 @@ static struct object mock_lacking = {&instance_table}, mock_capable = {&instance
 static struct object mock_device = {&device_table}, mock_command_buffer = {&device_table};
 
 static VkBool32 driver_saw_dual_source;
+static bool mock_maintenance4_enabled;
 static uint32_t *driver_code;
 static size_t driver_code_count;
 static VkPipelineColorBlendAttachmentState driver_attachments[4];
@@ -203,10 +204,17 @@ static void test_handle_map_null_key(void)
     map_free(&map);
 }
 
+static int zink_instance_table;
+static struct object mock_zink_instance = {&zink_instance_table};
+static struct object mock_arm = {&instance_table};
+static struct object mock_zink_arm = {&zink_instance_table}, mock_zink_other = {&zink_instance_table};
+
 static VkResult VKAPI_CALL mock_create_instance(const VkInstanceCreateInfo *info, const VkAllocationCallbacks *allocator,
                                                 VkInstance *instance)
 {
-    *instance = (VkInstance)&mock_instance;
+    const VkApplicationInfo *app = info->pApplicationInfo;
+    bool zink = app && app->pEngineName && !strcmp(app->pEngineName, "mesa zink");
+    *instance = (VkInstance)(zink ? &mock_zink_instance : &mock_instance);
     return VK_SUCCESS;
 }
 
@@ -223,6 +231,7 @@ static void VKAPI_CALL mock_features(VkPhysicalDevice physical, VkPhysicalDevice
 {
     memset(features, 0, sizeof(*features));
     features->dualSrcBlend = physical == (VkPhysicalDevice)&mock_capable;
+    features->geometryShader = VK_TRUE;
 }
 
 static void VKAPI_CALL mock_features2(VkPhysicalDevice physical, VkPhysicalDeviceFeatures2 *features)
@@ -234,7 +243,10 @@ static void VKAPI_CALL mock_properties(VkPhysicalDevice physical, VkPhysicalDevi
 {
     memset(properties, 0, sizeof(*properties));
     strcpy(properties->deviceName, "mock");
+    bool arm = physical == (VkPhysicalDevice)&mock_arm || physical == (VkPhysicalDevice)&mock_zink_arm;
+    properties->vendorID = arm ? 0x13b5 : 0;
     properties->limits.maxFragmentDualSrcAttachments = physical == (VkPhysicalDevice)&mock_capable;
+    properties->limits.maxBoundDescriptorSets = 15;
 }
 
 static void VKAPI_CALL mock_properties2(VkPhysicalDevice physical, VkPhysicalDeviceProperties2 *properties)
@@ -263,6 +275,10 @@ static VkResult VKAPI_CALL mock_create_device(VkPhysicalDevice physical, const V
                                               const VkAllocationCallbacks *allocator, VkDevice *device)
 {
     driver_saw_dual_source = info->pEnabledFeatures && info->pEnabledFeatures->dualSrcBlend;
+    mock_maintenance4_enabled = false;
+    for (uint32_t i = 0; i < info->enabledExtensionCount; i++)
+        if (!strcmp(info->ppEnabledExtensionNames[i], VK_KHR_MAINTENANCE_4_EXTENSION_NAME))
+            mock_maintenance4_enabled = true;
     for (const VkBaseInStructure *p = info->pNext; p; p = p->pNext) {
         if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 &&
             ((const VkPhysicalDeviceFeatures2 *)p)->features.dualSrcBlend)
@@ -354,6 +370,9 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL mock_gipa(VkInstance instance, c
     return NULL;
 }
 
+static void VKAPI_CALL mock_buffer_requirements_khr(VkDevice device, const VkDeviceBufferMemoryRequirements *info,
+                                                     VkMemoryRequirements2 *requirements);
+
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL mock_gdpa(VkDevice device, const char *requested)
 {
     MOCK("vkDestroyDevice", mock_destroy_device);
@@ -364,25 +383,90 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL mock_gdpa(VkDevice device, const
     MOCK("vkBeginCommandBuffer", mock_begin_command_buffer);
     MOCK("vkCmdSetDepthTestEnable", mock_set_depth_test);
     MOCK("vkCmdSetDepthCompareOp", mock_set_depth_op);
+    if (!strcmp(requested, "vkGetDeviceBufferMemoryRequirementsKHR"))
+        return mock_maintenance4_enabled ? (PFN_vkVoidFunction)mock_buffer_requirements_khr : NULL;
+    MOCK("vkNotARealCommandKHR", mock_begin_command_buffer);
     return NULL;
+}
+
+static void VKAPI_CALL mock_buffer_requirements_khr(VkDevice device, const VkDeviceBufferMemoryRequirements *info,
+                                                     VkMemoryRequirements2 *requirements)
+{
+    requirements->memoryRequirements.memoryTypeBits = 1;
 }
 
 static PFN_vkGetInstanceProcAddr layer_gipa;
 static PFN_vkGetDeviceProcAddr layer_gdpa;
 
-static VkResult create_device(VkPhysicalDevice physical, const void *chain, const VkPhysicalDeviceFeatures *enabled,
-                              VkDevice *device)
+static VkResult create_device_with_extensions(VkPhysicalDevice physical, const void *chain,
+                                              const VkPhysicalDeviceFeatures *enabled,
+                                              const char *const *extensions, uint32_t extension_count,
+                                              VkDevice *device)
 {
     VkLayerDeviceLink link = {NULL, mock_gipa, mock_gdpa};
     VkLayerDeviceCreateInfo loader = {VK_STRUCTURE_TYPE_LOADER_DEVICE_CREATE_INFO, chain, VK_LAYER_LINK_INFO, {&link}};
-    VkDeviceCreateInfo info = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &loader, 0, 0, NULL, 0, NULL, 0, NULL, enabled};
+    VkDeviceCreateInfo info = {
+        .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &loader,
+        .enabledExtensionCount = extension_count, .ppEnabledExtensionNames = extensions,
+        .pEnabledFeatures = enabled,
+    };
     PFN_vkCreateDevice create = (PFN_vkCreateDevice)layer_gipa((VkInstance)&mock_instance, "vkCreateDevice");
     return create(physical, &info, NULL, device);
+}
+
+static VkResult create_device(VkPhysicalDevice physical, const void *chain, const VkPhysicalDeviceFeatures *enabled,
+                              VkDevice *device)
+{
+    return create_device_with_extensions(physical, chain, enabled, NULL, 0, device);
 }
 
 static void destroy_device(VkDevice device)
 {
     ((PFN_vkDestroyDevice)layer_gdpa(device, "vkDestroyDevice"))(device, NULL);
+}
+
+static void test_geometry_shader_hidden_from_zink(void)
+{
+    VkPhysicalDeviceFeatures features;
+    PFN_vkGetPhysicalDeviceFeatures plain_features =
+        (PFN_vkGetPhysicalDeviceFeatures)layer_gipa((VkInstance)&mock_instance, "vkGetPhysicalDeviceFeatures");
+    PFN_vkGetPhysicalDeviceFeatures2 plain_features2 =
+        (PFN_vkGetPhysicalDeviceFeatures2)layer_gipa((VkInstance)&mock_instance, "vkGetPhysicalDeviceFeatures2");
+    VkPhysicalDeviceFeatures2 queried = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+    plain_features((VkPhysicalDevice)&mock_lacking, &features);
+    assert(features.geometryShader);
+    plain_features((VkPhysicalDevice)&mock_arm, &features);
+    assert(features.geometryShader);
+    plain_features2((VkPhysicalDevice)&mock_arm, &queried);
+    assert(queried.features.geometryShader);
+
+    VkApplicationInfo app = {.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pEngineName = "mesa zink"};
+    VkLayerInstanceLink link = {NULL, mock_gipa, NULL};
+    VkLayerInstanceCreateInfo loader = {VK_STRUCTURE_TYPE_LOADER_INSTANCE_CREATE_INFO, NULL, VK_LAYER_LINK_INFO, {&link}};
+    VkInstanceCreateInfo info = {.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pNext = &loader,
+                                 .pApplicationInfo = &app};
+    VkInstance zink;
+    assert(((PFN_vkCreateInstance)layer_gipa(NULL, "vkCreateInstance"))(&info, NULL, &zink) == VK_SUCCESS);
+    assert(zink == (VkInstance)&mock_zink_instance);
+    PFN_vkGetPhysicalDeviceFeatures zink_features =
+        (PFN_vkGetPhysicalDeviceFeatures)layer_gipa(zink, "vkGetPhysicalDeviceFeatures");
+    PFN_vkGetPhysicalDeviceFeatures2 zink_features2 =
+        (PFN_vkGetPhysicalDeviceFeatures2)layer_gipa(zink, "vkGetPhysicalDeviceFeatures2");
+    zink_features((VkPhysicalDevice)&mock_zink_arm, &features);
+    assert(!features.geometryShader && features.dualSrcBlend);
+    zink_features2((VkPhysicalDevice)&mock_zink_arm, &queried);
+    assert(!queried.features.geometryShader && queried.features.dualSrcBlend);
+    zink_features((VkPhysicalDevice)&mock_zink_other, &features);
+    assert(features.geometryShader);
+
+    setenv("DROIDDECK_MALI_COMPAT_NO_GS", "0", 1);
+    zink_features((VkPhysicalDevice)&mock_zink_arm, &features);
+    assert(features.geometryShader);
+    setenv("DROIDDECK_MALI_COMPAT_NO_GS", "1", 1);
+    plain_features((VkPhysicalDevice)&mock_lacking, &features);
+    assert(!features.geometryShader);
+    unsetenv("DROIDDECK_MALI_COMPAT_NO_GS");
+    ((PFN_vkDestroyInstance)layer_gipa(zink, "vkDestroyInstance"))(zink, NULL);
 }
 
 static const VkPipelineColorBlendAttachmentState dual_attachment = {
@@ -502,6 +586,29 @@ static void test_capable_device(void)
     destroy_device(device);
 }
 
+static void test_descriptor_set_limit(void)
+{
+    VkPhysicalDevice arm = (VkPhysicalDevice)&mock_arm;
+    VkPhysicalDeviceProperties properties;
+    ((PFN_vkGetPhysicalDeviceProperties)layer_gipa((VkInstance)&mock_instance, "vkGetPhysicalDeviceProperties"))(
+        arm, &properties);
+    assert(properties.limits.maxBoundDescriptorSets == 8);
+
+    VkPhysicalDeviceProperties2 properties2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+    ((PFN_vkGetPhysicalDeviceProperties2)layer_gipa((VkInstance)&mock_instance, "vkGetPhysicalDeviceProperties2"))(
+        arm, &properties2);
+    assert(properties2.properties.limits.maxBoundDescriptorSets == 8);
+
+    VkPhysicalDevice other = (VkPhysicalDevice)&mock_capable;
+    ((PFN_vkGetPhysicalDeviceProperties)layer_gipa((VkInstance)&mock_instance, "vkGetPhysicalDeviceProperties"))(
+        other, &properties);
+    assert(properties.limits.maxBoundDescriptorSets == 15);
+    properties2 = (VkPhysicalDeviceProperties2){.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+    ((PFN_vkGetPhysicalDeviceProperties2)layer_gipa((VkInstance)&mock_instance, "vkGetPhysicalDeviceProperties2"))(
+        other, &properties2);
+    assert(properties2.properties.limits.maxBoundDescriptorSets == 15);
+}
+
 static void create_depth_pipeline(VkDevice device, const VkPipelineDepthStencilStateCreateInfo *depth,
                                   const VkDynamicState *dynamic, uint32_t dynamic_count)
 {
@@ -523,6 +630,24 @@ static void create_depth_pipeline(VkDevice device, const VkPipelineDepthStencilS
     PFN_vkCreateGraphicsPipelines create =
         (PFN_vkCreateGraphicsPipelines)layer_gdpa(device, "vkCreateGraphicsPipelines");
     assert(create(device, VK_NULL_HANDLE, 1, &info, NULL, &pipeline) == VK_SUCCESS);
+}
+
+static void test_promoted_command_aliases(void)
+{
+    VkDevice device;
+    VkPhysicalDeviceFeatures enabled = {.dualSrcBlend = VK_TRUE};
+    const char *maintenance4[] = {VK_KHR_MAINTENANCE_4_EXTENSION_NAME};
+
+    assert(create_device_with_extensions((VkPhysicalDevice)&mock_lacking, NULL, &enabled,
+                                         maintenance4, 1, &device) == VK_SUCCESS);
+    assert(layer_gdpa(device, "vkGetDeviceBufferMemoryRequirements") ==
+           (PFN_vkVoidFunction)mock_buffer_requirements_khr);
+    assert(layer_gdpa(device, "vkNotARealCommand") == NULL);
+    destroy_device(device);
+
+    assert(create_device((VkPhysicalDevice)&mock_lacking, NULL, &enabled, &device) == VK_SUCCESS);
+    assert(layer_gdpa(device, "vkGetDeviceBufferMemoryRequirements") == NULL);
+    destroy_device(device);
 }
 
 static void test_depth_compare_op(void)
@@ -575,6 +700,7 @@ int main(int argc, char **argv)
     setenv("WINEPREFIX", "/nonexistent", 1);
     unsetenv("DROIDDECK_MALI_COMPAT");
     unsetenv("DROIDDECK_MALI_COMPAT_TRACE");
+    unsetenv("DROIDDECK_MALI_COMPAT_NO_GS");
     VkNegotiateLayerInterface negotiate = {LAYER_NEGOTIATE_INTERFACE_STRUCT, NULL, 2, NULL, NULL, NULL};
     assert(vkNegotiateLoaderLayerInterfaceVersion(&negotiate) == VK_SUCCESS);
     layer_gipa = negotiate.pfnGetInstanceProcAddr;
@@ -587,9 +713,12 @@ int main(int argc, char **argv)
     PFN_vkCreateInstance create_instance = (PFN_vkCreateInstance)layer_gipa(NULL, "vkCreateInstance");
     assert(create_instance(&info, NULL, &instance) == VK_SUCCESS);
 
+    test_geometry_shader_hidden_from_zink();
     test_lacking_device();
     test_capable_device();
+    test_descriptor_set_limit();
     test_depth_compare_op();
+    test_promoted_command_aliases();
 
     ((PFN_vkDestroyInstance)layer_gipa(instance, "vkDestroyInstance"))(instance, NULL);
     free(driver_code);
