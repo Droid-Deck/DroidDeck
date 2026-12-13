@@ -41,7 +41,7 @@ class ForcedPackageTest {
         }
     }
 
-    @Test fun adreno6xxForcesDxvk321GplasyncAndNothingElseDoes() {
+    @Test fun adreno6xxForcesDxvk6xxGplasyncAndarm() {
         val rule = ComponentsManager.FORCED_PACKAGES.single { GpuInfo.Family.A6XX in it.families }
         assertEquals("dxvk", rule.comp)
         assertEquals(dxvk2, rule.file)
