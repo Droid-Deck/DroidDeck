@@ -472,12 +472,14 @@ impl Writer {
             publish_journal(&journal_path, &head)?;
             (base, Some((last, state.archive_sizes[last as usize])))
         } else {
-            for entry in fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
-                let name = entry.file_name().to_string_lossy().into_owned();
-                if name.starts_with("data.") || name == "shmem" {
-                    let _ = fs::remove_file(entry.path());
-                }
+            // Archives with neither an index nor a journal beside them were not made by this install
+            // (its journal is published before its first archive): they are someone's game data, so
+            // none is removed and the install stops.
+            let foreign = fs::read_dir(dir).map_err(|e| e.to_string())?.flatten().any(|entry| entry.file_name().to_string_lossy().starts_with("data."));
+            if foreign {
+                return Err("The game data folder holds archives that have no index and no journal: they are left as they are".into());
             }
+            let _ = fs::remove_file(dir.join("shmem"));
             let base = random_key();
             publish_journal(&journal_path, &base)?;
             (base, None)
@@ -537,6 +539,16 @@ impl Writer {
             if let (Some((a, _)), Some(m)) = (start, marker_end) {
                 if let Some(l) = limits.get_mut(a as usize) {
                     *l = (*l).min(m);
+                }
+            }
+            // What recovery leaves of each archive: the one it resumes in is cut back to where it
+            // resumes, and the ones after it are removed below. A blob there is not stored.
+            let first_removed = archive.max(start.map_or(0, |(a, _)| a as i32 + 1) - 1) + 1;
+            for (i, l) in limits.iter_mut().enumerate() {
+                if i as i32 >= first_removed {
+                    *l = 0;
+                } else if i as i32 == archive {
+                    *l = (*l).min(end);
                 }
             }
             for (b, v) in state.versions.iter().enumerate() {
@@ -930,6 +942,16 @@ mod tests {
         let all: Vec<Entry> = (0..16).flat_map(|b| load_bucket(&dir, b, 2).unwrap()).collect();
         assert_eq!(all.iter().filter(|e| e.key == key9(&k2)).count(), 0);
         assert_eq!(all.iter().filter(|e| e.key == key9(&k3)).count(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn archives_with_no_index_and_no_journal_are_left_alone() {
+        let dir = scratch("foreign");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(archive_path(&dir, 0), b"somebody else's game data").unwrap();
+        assert!(Writer::open(&dir).is_err());
+        assert_eq!(fs::read(archive_path(&dir, 0)).unwrap(), b"somebody else's game data");
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -66,14 +66,15 @@ object BattleNetClient {
         if (!BattleNet.installed(context)) null
         else account(runCatching { config(context).readText() }.getOrNull())?.let(StoreAccounts::maskEmail)
 
-    fun syncAccount(context: Context): Boolean {
-        if (BattleNetAuth.signedIn(context)) return false
+    /** Held with [BattleNetAuth]'s lock, so a client refresh cannot clear or replace a ticket a sign-in is saving. */
+    fun syncAccount(context: Context): Boolean = synchronized(BattleNetAuth) {
+        if (BattleNetAuth.signedIn(context)) return@synchronized false
         val name = signedInAs(context)
-        if (name == StoreAccounts.signedInAs(context, Store.BATTLENET)) return false
+        if (name == StoreAccounts.signedInAs(context, Store.BATTLENET)) return@synchronized false
         if (name == null) StoreAccounts.clear(context, Store.BATTLENET)
         else StoreAccounts.write(context, Store.BATTLENET, JSONObject().put("display_name", name))
         Log.i(TAG, if (name == null) "Battle.net is signed out" else "Battle.net is signed in")
-        return true
+        true
     }
 
     fun refresh(context: Context) {
@@ -207,21 +208,20 @@ object BattleNetBackend : StoreBackend {
         Thread({
             val generation = BattleNetAuth.generation
             val owned = runCatching { BattleNetLibrary.owned(app, force) }.getOrNull()
-            publishLibrary(app, generation, owned.orEmpty())
+            publishLibrary(app, generation, owned)
         }, "battlenet-library").start()
     }
 
     /**
-     * Publishes the library built for the account read under [generation]. If the account changed
-     * (a sign-out) while it was being read, only what is installed here is published: those games are
-     * the device's, not the account's.
+     * Publishes the library built for the account read under [generation]. A result for an account
+     * that has since changed or signed out is dropped. [owned] is null when the read failed and
+     * nothing was read before: the library is then left as it is (absent, so it is asked for again).
      */
-    private fun publishLibrary(app: Context, generation: Long, owned: List<BattleNet.Title>, alsoShelves: StoreShelves? = null) {
-        val full = runCatching { libraryItems(app, owned) }.getOrDefault(emptyList())
-        val local = runCatching { libraryItems(app, emptyList()) }.getOrDefault(emptyList())
+    private fun publishLibrary(app: Context, generation: Long, owned: List<BattleNet.Title>?, alsoShelves: StoreShelves? = null) {
+        val full = owned?.let { runCatching { libraryItems(app, it) }.getOrDefault(emptyList()) }
         StoresState.post {
-            StoresState.library[store] = if (generation == BattleNetAuth.generation) full else local
             alsoShelves?.let { StoresState.shelves[store] = it }
+            if (generation == BattleNetAuth.generation && full != null) StoresState.library[store] = full
             if (alsoShelves != null) StoresState.notifyLibraryChanged(app)
         }
     }
@@ -267,7 +267,7 @@ object BattleNetBackend : StoreBackend {
             if (runCatching { BattleNet.fetchCovers(app) }.getOrDefault(false)) {
                 val generation = BattleNetAuth.generation
                 val covered = shelves(app)
-                val owned = runCatching { BattleNetLibrary.owned(app, false) }.getOrNull().orEmpty()
+                val owned = runCatching { BattleNetLibrary.owned(app, false) }.getOrNull()
                 publishLibrary(app, generation, owned, alsoShelves = covered)
             }
         }, "battlenet-shelves").start()
@@ -296,8 +296,12 @@ object BattleNetBackend : StoreBackend {
         BattleNetInstall.enqueue(app, item, StoreInstallRoot.folderFor(app, store, item.id, item.title, root))
     }
 
+    /** The one rule for who owns a folder: the engine does when it holds a finished or updating record of this store; anything else is the Agent's. */
+    internal fun engineOwned(folder: File): Boolean =
+        StoreGameSidecar.read(folder)?.let { it.store == store && (it.isInstalled || it.state == StoreGameSidecar.STATE_UPDATING) } == true
+
     override fun uninstall(context: Context, game: InstalledStoreGame) {
-        if (StoreGameSidecar.read(game.folder)?.store == store) return
+        if (engineOwned(game.folder)) return
         if (!BattleNetInstall.uninstall(context, game)) BattleNetClient.open(emptyList())
     }
 

@@ -111,9 +111,10 @@ object BattleNetInstall {
         if (rows.isEmpty()) return true
         val product = rows[0].split('|').map { it.substringBefore('!') }.indexOf("Product")
         if (product < 0) return true
-        val products = rows.drop(1).mapNotNull { it.split('|').getOrNull(product)?.takeIf(String::isNotEmpty) }.distinct()
-        // No product named at all is an unknown state, not a single product.
-        return products.size != 1
+        val named = rows.drop(1).map { it.split('|').getOrNull(product).orEmpty() }
+        // A row that names no product, or no row at all, is an unknown state, not a single product.
+        if (named.any(String::isEmpty)) return true
+        return named.distinct().size != 1
     }
 
     /** The branch (`us`, `eu`, …) a `.build.info` lists, read on its own: it does not need a valid build key. */

@@ -1389,7 +1389,7 @@ class BattleNetLaunchOptions(unittest.TestCase):
         reg = self.compat_data / 'pfx/user.reg'
         reg.write_text(reg.read_text() + '\n[Software\\\\Other] 1\n"Keep"="me"\n')
         state, _ = self.prepare({'ok': False, 'reason': 'signed-out'})
-        self.assertEqual('sign-in signed-out', state)
+        self.assertEqual('sign-in signed-out (earlier launch options cleared)', state)
         text = reg.read_text()
         self.assertNotIn('Launch Options', text)
         self.assertNotIn('WEB_TOKEN', text)
@@ -1408,7 +1408,7 @@ class BattleNetLaunchOptions(unittest.TestCase):
     def test_malformed_extra_keys_are_refused_whole(self):
         for keys in ('BNA', ['BNA'], [{'code': 'BNA', 'values': [['REGION', 'sz', 'EU']]}, 'junk']):
             state, _ = self.prepare({'ok': True, 'code': 'S1', 'values': self.VALUES, 'keys': keys})
-            self.assertEqual('answer-unusable', state)
+            self.assertTrue(state.startswith('answer-unusable'), state)
         self.assertNotIn('Launch Options', (self.compat_data / 'pfx/user.reg').read_text())
 
     def test_no_launch_channel_is_found_before_a_prefix_is_made(self):
@@ -1420,7 +1420,7 @@ class BattleNetLaunchOptions(unittest.TestCase):
 
     def test_a_refused_sign_in_leaves_the_prefix_alone(self):
         state, _ = self.prepare({'ok': False, 'reason': 'signed-out'})
-        self.assertEqual('sign-in signed-out', state)
+        self.assertEqual('sign-in signed-out (earlier launch options cleared)', state)
         self.assertNotIn('Launch Options', (self.compat_data / 'pfx/user.reg').read_text())
 
     def test_an_unusable_answer_is_not_written(self):
@@ -1431,8 +1431,21 @@ class BattleNetLaunchOptions(unittest.TestCase):
                        {'ok': True, 'code': 'S1', 'values': []},
                        {'ok': True, 'code': 'S1', 'values': self.VALUES, 'keys': [{'code': 'B"NA', 'values': self.VALUES}]}):
             state, _ = self.prepare(answer)
-            self.assertEqual('answer-unusable', state)
+            self.assertTrue(state.startswith('answer-unusable'), state)
         self.assertNotIn('Launch Options', (self.compat_data / 'pfx/user.reg').read_text())
+
+    def test_no_answer_or_an_unusable_one_never_leaves_the_last_accounts_options(self):
+        self.prepare({'ok': True, 'code': 'S1', 'values': self.VALUES})
+        reg = self.compat_data / 'pfx/user.reg'
+        self.assertIn('Launch Options', reg.read_text())
+        state, _ = self.prepare({'ok': True, 'code': 'S1', 'values': []})
+        self.assertTrue(state.startswith('answer-unusable'), state)
+        self.assertNotIn('Launch Options', reg.read_text())
+        self.prepare({'ok': True, 'code': 'S1', 'values': self.VALUES})
+        with patch.object(store, 'clear_launch_options', side_effect=OSError('read-only')):
+            for answer in ({'ok': True, 'code': 'S1', 'values': []}, {'ok': False, 'reason': 'refused'}):
+                state, _ = self.prepare(answer)
+                self.assertTrue(state.startswith(store.STALE_TOKEN), state)
 
     def test_the_prefix_user_is_the_one_wine_reports(self):
         self.assertEqual('steamuser', store.prefix_user(str(self.compat_data)))

@@ -36,7 +36,10 @@ internal class BattleNetTicketLogin(private val region: String, private val code
     override fun finish(activity: StoreLoginActivity, view: WebView, url: String): String? {
         val ticket = BattleNetAuth.ticket(url) ?: return activity.getString(R.string.stores_login_error_verification)
         return try {
+            val before = BattleNetAuth.generation
             val kept = activity.commitIfCurrent(this) { claim -> BattleNetAuth.save(activity, ticket, code, claim = claim) }
+            // A game sign-in that keeps another account's ticket changes who the library belongs to.
+            if (kept && BattleNetAuth.generation != before) com.droiddeck.launcher.stores.StoresState.invalidateLibrary(activity, com.droiddeck.launcher.stores.Store.BATTLENET)
             if (kept) null else StoreLoginActivity.NOT_KEPT
         } catch (e: Exception) {
             Log.w("BattleNetTicketLogin", "saving the sign-in failed: ${e.javaClass.simpleName}")

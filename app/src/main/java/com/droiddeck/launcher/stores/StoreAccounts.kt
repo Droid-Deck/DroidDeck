@@ -74,6 +74,9 @@ object StoreAccounts {
         }
     }
 
+    /** Whether a saved login is still on disk for the store. */
+    fun hasSavedLogin(context: Context, store: Store): Boolean = credentialsFile(context, store).exists()
+
     @Synchronized
     fun clear(context: Context, store: Store) {
         unavailable.remove(store)

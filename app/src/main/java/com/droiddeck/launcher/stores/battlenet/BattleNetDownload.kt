@@ -27,7 +27,10 @@ internal class BattleNetDownload(
     private val cancelled = AtomicBoolean(false)
 
     /** An update of a folder the Battle.net Agent installed: its files are the player's, whatever happens to this job. */
-    private val adopting = BattleNetInstall.updateFolder(item) != null || File(folder, BattleNetInstall.BUILD_INFO).isFile
+    // A folder holding a build with no record from this store's engine is the Agent's own install; one the
+    // engine began (an INSTALLING record) is its to clean up.
+    private val adopting = BattleNetInstall.updateFolder(item) != null ||
+        (File(folder, BattleNetInstall.BUILD_INFO).isFile && StoreGameSidecar.read(folder)?.store != Store.BATTLENET)
 
     private val lock = Any()
     private val stopped = java.util.concurrent.CountDownLatch(1)
@@ -70,6 +73,7 @@ internal class BattleNetDownload(
             .put("product", product)
             .put("uid", title.uid)
             .put("region", region)
+            .put("exactRegion", needsInstalledBranch(item, folder, previous?.isInstalled == true))
             .put("locale", locale)
             .put("gameDir", folder.absolutePath)
             .put("maxWorkers", tier.networkWindow.coerceIn(1, 64))
@@ -124,7 +128,13 @@ internal class BattleNetDownload(
         }
         handle.stage(DownloadStage.INSTALL, app.getString(R.string.stores_registering))
         val sidecar = sidecar(title, result, region, locale, cover, previous)
-        StoreInstalls.complete(app, folder, sidecar, onStep = { done, steps -> handle.stageProgress(done.toLong(), steps.toLong()) })
+        try {
+            StoreInstalls.complete(app, folder, sidecar, onStep = { done, steps -> handle.stageProgress(done.toLong(), steps.toLong()) })
+        } catch (e: Exception) {
+            // The failed attempt must not leave a retry that cannot be paused or cancelled.
+            runCatching { handle.interruptible(true) }
+            throw e
+        }
         StoresState.post {
             BattleNetInstall.updates.remove(title.uid)
             StoresState.notifyLibraryChanged(app)

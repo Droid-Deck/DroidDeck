@@ -163,6 +163,10 @@ class BattleNetNativeTest {
         assertTrue(BattleNetInstall.sharedRoot(dir))
         java.io.File(dir, ".build.info").writeText("Branch!STRING:0|Product!STRING:0\nus|\n")
         assertTrue(BattleNetInstall.sharedRoot(dir))
+        java.io.File(dir, ".build.info").writeText("Branch!STRING:0|Product!STRING:0\nus|wow\nus|\n")
+        assertTrue(BattleNetInstall.sharedRoot(dir))
+        java.io.File(dir, ".build.info").writeText("Branch!STRING:0|Product!STRING:0\nus|wow\neu|wow\n")
+        assertEquals(false, BattleNetInstall.sharedRoot(dir))
         dir.deleteRecursively()
     }
 

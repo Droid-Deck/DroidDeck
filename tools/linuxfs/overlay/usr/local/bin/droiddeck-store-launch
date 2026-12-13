@@ -1079,21 +1079,25 @@ STALE_TOKEN = "stale-token"
 
 def prepare_battlenet_locked(sidecar, compat_data, launch_dir, ask_app):
     if not wait_for_server(Path(compat_data) / "pfx"):
-        return "prefix-in-use"
+        return "%s: prefix-in-use, so the options of an earlier launch could not be replaced" % STALE_TOKEN
     extra = sidecar.get("extra") if isinstance(sidecar.get("extra"), dict) else {}
     answer = (ask_app or ask)(Path(launch_dir) / "stores", {"op": "battlenet-launch", "store": "battlenet", "id": str(sidecar.get("id")),
                                                           "user": prefix_user(compat_data), "locale": str(extra.get("locale") or "")},
                               timeout=BATTLENET_ASK_WAIT)
     if not isinstance(answer, dict) or not answer.get("ok"):
         reason = "timeout" if answer is None else str(answer.get("reason") or "refused")
-        if reason in ("signed-out", "no-ticket"):
-            # The app says there is no sign-in to hand over: the last account's token must not stay behind.
-            try:
-                clear_launch_options(Path(compat_data) / "pfx" / "user.reg")
-            except OSError as e:
-                return "%s: sign-in %s and the earlier account's launch options could not be cleared (%s)" % (STALE_TOKEN, reason, type(e).__name__)
-        return "sign-in " + reason
-    return battlenet_options(compat_data, answer)
+        return clear_or_stale(compat_data, "sign-in " + reason)
+    state = battlenet_options(compat_data, answer)
+    return clear_or_stale(compat_data, state) if state == "answer-unusable" else state
+
+
+def clear_or_stale(compat_data, why):
+    """Fresh options could not be written: the last account's must not stay behind, or the launch is stopped."""
+    try:
+        clear_launch_options(Path(compat_data) / "pfx" / "user.reg")
+    except OSError as e:
+        return "%s: %s and the earlier account's launch options could not be cleared (%s)" % (STALE_TOKEN, why, type(e).__name__)
+    return "%s (earlier launch options cleared)" % why
 
 
 COMET_DIR = Path("/usr/local/lib/droiddeck-comet")
@@ -2236,7 +2240,9 @@ def main(argv):
             if state.startswith(STALE_TOKEN):
                 return RAN_FAILED
         except OSError as e:
+            # The options of an earlier launch may still be in the prefix: the game does not start with them.
             log("battlenet %s: launch options not written (%s)" % (game, type(e).__name__))
+            return RAN_FAILED
     if not cloud_on(sidecar):
         if store in CLOUD_STORES:
             log("cloud %s %s down result=skipped reason=off" % (store, game))

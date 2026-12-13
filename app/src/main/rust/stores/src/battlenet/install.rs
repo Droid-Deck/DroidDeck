@@ -42,6 +42,8 @@ pub struct Request {
     pub process_workers: usize,
     pub ca_bundle: String,
     pub arm64: bool,
+    /// An update: the installed branch's own version row, never another region's.
+    pub exact_region: bool,
 }
 
 impl Request {
@@ -66,6 +68,7 @@ impl Request {
             process_workers: v.get("processWorkers").and_then(Value::as_u64).unwrap_or(2).clamp(1, 16) as usize,
             ca_bundle: text("caBundle"),
             arm64: v.get("arm64").and_then(Value::as_bool).unwrap_or(false),
+            exact_region: v.get("exactRegion").and_then(Value::as_bool).unwrap_or(false),
         })
     }
 }
@@ -180,15 +183,17 @@ fn text(body: Vec<u8>) -> String {
     String::from_utf8_lossy(&body).into_owned()
 }
 
-pub fn live(product: &str, region: &str, cancel: &AtomicBool) -> Result<Live, Stop> {
+pub fn live(product: &str, region: &str, exact: bool, cancel: &AtomicBool) -> Result<Live, Stop> {
     let base = version_host(region);
     let versions = tact::bpsv(&text(get(&[format!("{base}/v2/products/{product}/versions")], cancel)?));
-    let row = versions
-        .iter()
-        .find(|r| r.get("Region").map(String::as_str) == Some(region))
-        .or_else(|| versions.iter().find(|r| r.get("Region").map(String::as_str) == Some("us")))
-        .or_else(|| versions.first())
-        .ok_or_else(|| Stop::Failed(format!("Blizzard lists no version of {product}")))?;
+    let own = versions.iter().find(|r| r.get("Region").map(String::as_str) == Some(region));
+    let row = if exact {
+        own.ok_or_else(|| Stop::Failed(format!("Blizzard lists no {region} version of {product} to update to")))?
+    } else {
+        own.or_else(|| versions.iter().find(|r| r.get("Region").map(String::as_str) == Some("us")))
+            .or_else(|| versions.first())
+            .ok_or_else(|| Stop::Failed(format!("Blizzard lists no version of {product}")))?
+    };
     let cdns = tact::bpsv(&text(get(&[format!("{base}/v2/products/{product}/cdns")], cancel)?));
     let cdn = cdns
         .iter()
@@ -666,7 +671,7 @@ fn locate(items: &mut [Item], loose: &mut [Loose], archives: &[String], index_di
 pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finished, Stop> {
     let started = Instant::now();
     ev.status("Asking Blizzard for the build…");
-    let live = live(&req.product, &req.region, cancel)?;
+    let live = live(&req.product, &req.region, req.exact_region, cancel)?;
     let layout = layout(&live.product_config(cancel)?).map_err(Stop::Failed)?;
     let locale = if layout.locales.is_empty() || layout.locales.contains(&req.locale) { req.locale.clone() } else { "enUS".to_string() };
     let tags = layout.tag_string(&req.region, &locale);
@@ -908,6 +913,12 @@ pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finish
         }
     }
 
+    // The publication boundary: a cancel that came while nothing was left to download still wins, and an
+    // update is marked as one before any index or build record changes, whether or not it downloaded.
+    cancelled(cancel)?;
+    if !ev.before_replace() {
+        return Err(Stop::Failed("The install record could not be switched to updating".into()));
+    }
     ev.status("Finishing the install…");
     let mut stored = 0;
     if let Some(writer) = writer {
@@ -989,7 +1000,7 @@ pub fn describe(product: &str, region: &str) -> Result<Value, String> {
         Stop::Failed(e) => e,
         Stop::Cancelled => "cancelled".into(),
     };
-    let live = live(product, region, &cancel).map_err(stop)?;
+    let live = live(product, region, false, &cancel).map_err(stop)?;
     let layout = layout(&live.product_config(&cancel).map_err(stop)?)?;
     Ok(json!({
         "version": live.version, "buildConfig": live.build_config, "cdnConfig": live.cdn_config, "layout": layout.to_json(),

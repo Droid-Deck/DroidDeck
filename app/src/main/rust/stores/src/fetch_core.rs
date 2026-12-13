@@ -658,10 +658,19 @@ async fn fetch_once(
         *ttfb = Some(started.elapsed());
         let content_length = response.content_length();
         let mut body = Vec::with_capacity(content_length.unwrap_or(0).min(64 << 20) as usize);
+        // What the request is owed: the range asked for, else the length the server declared. A body past
+        // it is refused while it is read, not after it has all been buffered.
+        let limit = range.and_then(range_len).or(content_length);
         loop {
             match response.chunk().await {
                 Ok(Some(piece)) => {
                     host_rx.fetch_add(piece.len() as u64, Ordering::Relaxed);
+                    if limit.is_some_and(|n| body.len() as u64 + piece.len() as u64 > n) {
+                        return Err(AsyncFetchError {
+                            message: format!("body longer than the {} bytes expected", limit.unwrap_or(0)),
+                            kind: FetchFailKind::ServerFault,
+                        });
+                    }
                     body.extend_from_slice(&piece);
                 }
                 Ok(None) => break,

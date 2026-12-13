@@ -161,6 +161,12 @@ object StoresState {
 
     private val libraryAsked = java.util.concurrent.ConcurrentHashMap<Store, Long>()
 
+    /** The published library is for an account that is no longer the signed-in one: it goes, and the new account's is read. */
+    fun invalidateLibrary(context: Context, store: Store) {
+        post { library.remove(store); libraryAsked.remove(store) }
+        backends[store]?.syncLibrary(context.applicationContext, true)
+    }
+
     fun loadLibrary(context: Context, store: Store) {
         if (!isSignedIn(store) || library.containsKey(store)) return
         val now = android.os.SystemClock.elapsedRealtime()
@@ -205,6 +211,11 @@ object StoresState {
         background("stores-signout") {
             val backend = backends[store]
             backend?.signOut(app)
+            if (store == Store.BATTLENET && backend != null && StoreAccounts.hasSavedLogin(app, store)) {
+                // The saved ticket could not be removed: the game would still launch signed in, so the account stays shown.
+                logLine("Battle.net: the saved login could not be removed, so you are still signed in")
+                return@background
+            }
             if (store == Store.GOG) com.droiddeck.launcher.stores.gog.GogComet.replaceAccount { StoreAccounts.clear(app, store) }
             else if (store == Store.BATTLENET && backend != null) Unit
             else if (store != Store.XBOX || backend == null) StoreAccounts.clear(app, store)
@@ -361,7 +372,7 @@ object StoresState {
             return
         }
         runCatching { backends[game.sidecar.store]?.uninstall(app, game) }
-        if (game.sidecar.store == Store.BATTLENET && StoreGameSidecar.read(game.folder)?.store != Store.BATTLENET &&
+        if (game.sidecar.store == Store.BATTLENET && !com.droiddeck.launcher.stores.battlenet.BattleNetBackend.engineOwned(game.folder) &&
             com.droiddeck.launcher.runtime.BattleNet.games(app).any { it.folder.absolutePath == game.folder.absolutePath }) {
             main.post { uninstalling.remove(key); onDone() }
             return

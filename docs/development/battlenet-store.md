@@ -106,6 +106,19 @@ salt, the entropy), expanded with CryptDeriveKey's ipad/opad rule; CBC, zero IV,
 fingerprint is SHA-1 of the plaintext. `WineDpapi` writes that blob in Kotlin, so no Windows helper
 ships. The user is the prefix's (`steamuser` under Proton), which the guest reports.
 
+## Safety rules
+
+- An update uses the installed branch's own version row and `.build.info` product rows: a root whose
+  table names no product, or any row without one, is shared and stays with the Agent.
+- A `.index` is accepted only when it is a whole number of blocks and the entries in its blocks equal
+  the footer's count; metadata goes to HTTPS mirrors when the CDN lists any, hashes always checked.
+- Index entries past where an archive now ends are dropped when storage reopens and when indexes are
+  written. Archives with no index and no journal are never removed.
+- Publishing a build (indexes, `.build.info`) first checks for a cancel and marks an update as one.
+- A launch whose old launch-options cannot be replaced or cleared does not start.
+- The engine owns a folder only through a finished or updating record; an unfinished one it began is
+  cleaned up on cancel, a build with no record of the engine's is the Agent's.
+
 ## Sources
 
 - Waypoint (0BSD): https://github.com/wowlocal/waypoint-launcher (`TACT/CASCStorage.swift`,

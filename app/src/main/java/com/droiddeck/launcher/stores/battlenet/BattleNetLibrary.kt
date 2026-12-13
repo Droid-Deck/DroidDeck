@@ -81,7 +81,8 @@ object BattleNetLibrary {
     fun owned(context: Context, force: Boolean): List<BattleNet.Title>? {
         if (!BattleNetAuth.signedIn(context)) return null
         if (!force) current(KEEP_MS)?.let { return it.titles }
-        return account(context, force)?.titles
+        // A read that fails keeps what was last read for this account; with nothing read yet it is null, so the caller can ask again.
+        return account(context, force)?.titles ?: cached?.takeIf { it.generation == BattleNetAuth.generation }?.account?.titles
     }
 
     private const val FRESH_MS = 30_000L
