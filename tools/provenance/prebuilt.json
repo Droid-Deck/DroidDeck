@@ -147,6 +147,14 @@
       "note": "Gradle bootstrap tool; not packaged as DroidDeck runtime code."
     },
     {
+      "path": "tools/bionic-runtime/dd-directcontroller/dinput/tests/fixtures/steam-x360-pad-header-and-description.bin",
+      "sha256": "332f6c27972b4665ff71286244cd3ec6a472d673f577f52caf90989949d3212c",
+      "status": "binary-data",
+      "origin": "DroidDeck repository",
+      "source_revision": "repository asset",
+      "note": "Test fixture: captured Steam virtual-pad ring header and description (RBIF); read by dd-directcontroller dinput tests, never executed or shipped."
+    },
+    {
       "path": "tools/linuxfs/innoextract/linuxfs/usr/local/lib/droiddeck-inno/innoextract",
       "sha256": "67bda7fc5fd54d20488f8d7ad349655b65eb911e068e3fd7e348e13e2aec1a40",
       "status": "prebuilt-exception",

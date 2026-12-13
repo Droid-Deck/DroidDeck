@@ -5,7 +5,8 @@ built from source. `prebuilt.json` hashes opaque, checked-in payloads and record
 their known upstream *project*, not a verified corresponding source revision.
 
 Run `python3 tools/provenance/check.py` locally. CI runs the same gate after
-merging a PR onto `main`, before the component builds. Adding or modifying any
+merging a PR onto `main`, before the component builds, and again in the
+path-unfiltered `Prebuilt binary inventory` workflow so docs-only changes are checked too. Adding or modifying any
 tracked native executable, shared library, compressed runtime archive, model,
 or other detected binary requires an explicit allowlist change reviewed in the
 same PR. Changed paths, hashes, or unexpectedly removed files fail the job.
