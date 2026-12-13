@@ -2728,6 +2728,7 @@
     <string name="library_display_smaller">Kisebb kártyák</string>
     <string name="library_display_title">Cím megjelenítése</string>
     <string name="library_display_size">Méret megjelenítése</string>
+    <string name="library_display_ratings">Értékelések megjelenítése</string>
     <string name="stores_sort_last_played">Nemrég játszott</string>
     <string name="stores_sort_recently_installed">Nemrég telepített</string>
     <string name="stores_sort_title_asc">Cím A–Z</string>
@@ -2735,6 +2736,8 @@
     <string name="stores_sort_size_desc">Méret: legnagyobb</string>
     <string name="stores_sort_size_asc">Méret: legkisebb</string>
     <string name="stores_sort_release_date">Megjelenés dátuma</string>
+    <string name="stores_sort_metacritic">Metacritic-pontszám</string>
+    <string name="stores_sort_steam_rating">Steam-értékelés</string>
     <string name="stores_view_list">Listanézet</string>
     <string name="stores_view_cards">Kártyanézet</string>
     <string name="stores_view_capsules">Borítónézet</string>
