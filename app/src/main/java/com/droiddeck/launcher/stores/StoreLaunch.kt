@@ -152,6 +152,30 @@ object StoreLaunch {
         return runCatching { writeLauncher(folder, sidecar.copy(exe = exe)).also { it.write(folder) } }.getOrDefault(sidecar)
     }
 
+    private val SESSION_LAUNCHERS = setOf(Store.EA)
+
+    fun runsPicked(folder: File, sidecar: StoreGameSidecar, exe: File): Boolean =
+        sidecar.store in SESSION_LAUNCHERS && sidecar.launcher == LAUNCHER && exe.isFile &&
+            runCatching { exe.canonicalPath.startsWith(folder.canonicalPath + File.separator) }.getOrDefault(false)
+
+    fun launching(folder: File, sidecar: StoreGameSidecar, picked: File?): StoreGameSidecar {
+        if (picked == null || !runsPicked(folder, sidecar, picked)) return sidecar
+        val own = runCatching { sidecar.exeFile(folder).canonicalFile }.getOrNull()
+        val chosen = runCatching { picked.canonicalFile }.getOrNull() ?: return sidecar
+        if (own == chosen) return sidecar
+        val relative = runCatching { chosen.relativeTo(folder.canonicalFile).invariantSeparatorsPath }.getOrNull() ?: return sidecar
+        return sidecar.copy(exe = relative, args = emptyList(), workdir = null)
+    }
+
+    fun follow(folder: File, sidecar: StoreGameSidecar, picked: File?) {
+        if (sidecar.store !in SESSION_LAUNCHERS) return
+        runCatching { refreshLauncher(folder, launching(folder, sidecar, picked)) }
+            .onFailure { Log.w(TAG, "launcher not rewritten for ${sidecar.id}: ${it.javaClass.simpleName}") }
+    }
+
+    fun refreshLauncher(context: Context, folder: File, sidecar: StoreGameSidecar) =
+        follow(folder, sidecar, AddedGames.pickedExe(context, folder))
+
     fun refreshLauncher(folder: File, sidecar: StoreGameSidecar) {
         if (sidecar.launcher != LAUNCHER) return
         val file = File(folder, LAUNCHER)

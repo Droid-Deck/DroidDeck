@@ -87,6 +87,78 @@ class AddedGamesStoreScanTest {
         assertTrue(game.guestExe.endsWith("/Tools/Editor.exe"))
     }
 
+    private fun launcherText(folder: File) = File(folder, StoreLaunch.LAUNCHER).readText()
+
+    @Test fun aDifferentPickedExeOnAnEaGameRunsThroughTheEaLauncher() {
+        val folder = install(Store.EA, "Origin.OFR.9", "Config EA", "Setup/config.exe", launcher = true)
+        val game = File(folder, "Game.exe").apply { writeText("game") }
+        AddedGameEdits.setExe(app, folder.path, game)
+        val listed = AddedGames.scan(app).single { it.folder.absolutePath == folder.absolutePath }
+        assertEquals("Game.exe", listed.exe.relativeTo(folder).path)
+        assertTrue(listed.guestExe.endsWith("/" + StoreLaunch.LAUNCHER))
+        val text = launcherText(folder)
+        assertTrue(text.contains("\"%~dp0Game.exe\" %*"))
+        assertTrue(text.contains("start \"\" \"${StoreLaunch.EA_ORIGIN}\""))
+        assertTrue(text.contains(StoreLaunch.EA_ENV))
+        assertFalse(text.contains("config.exe"))
+        assertFalse(text.contains("-EpicPortal"))
+        assertEquals("Setup/config.exe", StoreGameSidecar.read(folder)!!.exe)
+    }
+
+    @Test fun theEaLaunchPreparationKeepsThePickedExeInTheLauncher() {
+        val folder = install(Store.EA, "Origin.OFR.10", "Prepared EA", "Setup/config.exe", launcher = true)
+        val game = File(folder, "bin/Game.exe").apply { parentFile!!.mkdirs(); writeText("game") }
+        AddedGameEdits.setExe(app, folder.path, game)
+        StoreLaunch.refreshLauncher(app, folder, StoreGameSidecar.read(folder)!!)
+        assertTrue(launcherText(folder).contains("cd /d \"%~dp0bin\""))
+        assertTrue(launcherText(folder).contains("\"%~dp0bin\\Game.exe\" %*"))
+    }
+
+    @Test fun pickingTheEaGamesOwnExeAgainPutsItsArgumentsBackInTheLauncher() {
+        val folder = install(Store.EA, "Origin.OFR.11", "Back EA", "Setup/config.exe", launcher = true)
+        val sidecar = StoreGameSidecar.read(folder)!!
+        val original = launcherText(folder)
+        AddedGameEdits.setExe(app, folder.path, File(folder, "Other.exe").apply { writeText("other") })
+        AddedGames.scan(app)
+        assertTrue(launcherText(folder) != original)
+        AddedGameEdits.setExe(app, folder.path, sidecar.exeFile(folder))
+        val game = AddedGames.scan(app).single { it.folder.absolutePath == folder.absolutePath }
+        assertTrue(game.guestExe.endsWith("/" + StoreLaunch.LAUNCHER))
+        assertEquals(original, launcherText(folder))
+    }
+
+    @Test fun onlyAnExeInsideTheEaGamesFolderRunsThroughItsLauncher() {
+        val folder = install(Store.EA, "Origin.OFR.12", "Inside EA", "Game.exe", launcher = true)
+        val sidecar = StoreGameSidecar.read(folder)!!
+        val outside = File(folder.parentFile, "outside-${folder.name}.exe").apply { writeText("x") }
+        assertFalse(StoreLaunch.runsPicked(folder, sidecar, outside))
+        assertSame(sidecar, StoreLaunch.launching(folder, sidecar, outside))
+        assertTrue(StoreLaunch.runsPicked(folder, sidecar, File(folder, "Game.exe")))
+        val gog = StoreGameSidecar(Store.GOG, "1", "Gog", "Game.exe", launcher = StoreLaunch.LAUNCHER)
+        assertFalse(StoreLaunch.runsPicked(folder, gog, File(folder, "Game.exe")))
+    }
+
+    @Test fun aSteamEditOfAnEaGamesTargetStaysOnTheEaLauncher() {
+        val folder = install(Store.EA, "Origin.OFR.13", "Steam Edit EA", "Setup/config.exe", launcher = true)
+        val game = File(folder, "Game.exe").apply { writeText("game") }
+        val config = File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(app), "root/.local/share/Steam/userdata/123/config").apply { mkdirs() }
+        val first = AddedGames.scan(app).single { it.folder.absolutePath == folder.absolutePath }
+        val guest = AddedGames.guestPath(app, folder)!!
+        val record = org.json.JSONObject()
+            .put("app", org.json.JSONObject().put("Exe", "\"${first.guestExe}\""))
+            .put("steam", org.json.JSONObject().put("Exe", "\"$guest/Game.exe\""))
+            .put("rev", 1)
+        File(config, ".droiddeck-shortcuts.json").writeText(org.json.JSONObject().put("games", org.json.JSONObject().put(first.appId.toString(), record)).toString())
+        val adopted = AddedGames.scan(app).single { it.folder.absolutePath == folder.absolutePath }
+        assertEquals(game.path, SessionPrefs.addedGameExe(app, folder.path))
+        assertEquals(game, adopted.exe)
+        assertEquals(first.guestExe, adopted.guestExe)
+        assertTrue(launcherText(folder).contains("\"%~dp0Game.exe\" %*"))
+        val later = AddedGames.scan(app).single { it.folder.absolutePath == folder.absolutePath }
+        assertEquals(first.guestExe, later.guestExe)
+        assertEquals(first.appId, later.appId)
+    }
+
     @Test fun anOlderSidecarsSteamSwitchIsIgnoredEveryInstallIsListed() {
         val folder = install(Store.AMAZON, "amzn1.adg.product.x", "Yakuza 0", "Yakuza0.exe")
         val file = StoreGameSidecar.file(folder)

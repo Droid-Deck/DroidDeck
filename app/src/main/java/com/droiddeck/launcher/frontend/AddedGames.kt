@@ -294,6 +294,10 @@ object AddedGames {
 
     private fun canonical(f: File): String = runCatching { f.canonicalPath }.getOrDefault(f.absolutePath)
 
+    fun pickedExe(context: Context, folder: File): File? =
+        SessionPrefs.addedGameExe(context, folder.path).takeIf { it.isNotEmpty() }?.let { File(it) }?.takeIf { it.isFile }
+            ?: AddedExes.list(context).firstOrNull { it.folder == folder.path && it.picked }?.let { File(it.exe) }?.takeIf { it.isFile }
+
     private fun inside(path: String, folder: String) = path.startsWith(folder.trimEnd('/') + "/")
 
     private fun ownerFolder(context: Context, exe: File): File? {
@@ -490,8 +494,9 @@ object AddedGames {
             val chosen = picked.takeIf { it.isNotEmpty() }?.let { File(it) }?.takeIf { it.isFile }
                 ?: single?.takeIf { it.picked }?.let { File(it.exe) }?.takeIf { it.isFile }
             val found = chosen ?: sidecar?.exeFile(folder)?.takeIf { it.isFile } ?: candidates.firstOrNull() ?: return
-            val storeLauncher = sidecar?.takeIf { chosen == null || canonical(chosen) == canonical(it.exeFile(folder)) }
+            val storeLauncher = sidecar?.takeIf { chosen == null || canonical(chosen) == canonical(it.exeFile(folder)) || com.droiddeck.launcher.stores.StoreLaunch.runsPicked(folder, it, chosen) }
                 ?.launcherFile(folder)?.takeIf { it.isFile }
+            if (sidecar != null && storeLauncher != null) com.droiddeck.launcher.stores.StoreLaunch.follow(folder, sidecar, chosen)
             val launch = storeLauncher ?: found
             val foundGuest = guestPath(context, launch)
             if (foundGuest == null) { Log.w(TAG, "${folder.name}: the session cannot see ${launch.path}"); return }
@@ -507,8 +512,11 @@ object AddedGames {
             val adopted = guestPath(context, folder)
                 ?.let { steamTarget(folder, it, record, foundGuest, SessionPrefs.addedGameExeSeen(context, folder.path)) }
                 ?.takeIf { SessionPrefs.adoptAddedGameExe(context, folder.path, picked, it.path, rev) }
+            val adoptedThroughLauncher = adopted != null && storeLauncher != null &&
+                sidecar?.takeIf { com.droiddeck.launcher.stores.StoreLaunch.runsPicked(folder, it, adopted) }
+                    ?.also { com.droiddeck.launcher.stores.StoreLaunch.follow(folder, it, adopted) } != null
             val exe = adopted ?: found
-            val guestExe = if (adopted != null) guestPath(context, adopted) ?: return else foundGuest
+            val guestExe = if (adopted != null && !adoptedThroughLauncher) guestPath(context, adopted) ?: return else foundGuest
             val storeExe = sidecar?.exeFile(folder)
             val launched = adopted ?: chosen ?: storeExe?.takeIf { it.isFile }
             val storeOwnExe = launched != null && storeExe != null && canonical(launched) == canonical(storeExe)
