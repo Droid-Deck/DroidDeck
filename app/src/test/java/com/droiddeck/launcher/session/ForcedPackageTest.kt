@@ -146,7 +146,7 @@ class ForcedPackageTest {
 
     @Test fun catalogMatchPicksTheReleaseAndIgnoresAnother() {
         val wanted = item(dxvk2, "Dxvk-gplasync-Linux")
-        val otherRelease = item(dxvk2, "Dxvk-gplasync-Linux")
+        val otherRelease = item(dxvk2, "Dxvk-Linux")
         val otherFile = item("dxvk-3.1-linux.wcp", "Dxvk-Linux")
         assertEquals(wanted, ComponentsManager.catalogMatch(listOf(otherFile, otherRelease, wanted), dxvk2, "Dxvk-gplasync-Linux"))
         assertNull(ComponentsManager.catalogMatch(listOf(otherFile, otherRelease), dxvk2, "Dxvk-gplasync-Linux"))
