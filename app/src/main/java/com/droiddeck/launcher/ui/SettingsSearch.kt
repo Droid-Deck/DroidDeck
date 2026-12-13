@@ -42,15 +42,22 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 @Composable
 internal fun SettingsPillSearch(
     modifier: Modifier, searching: Boolean, query: String, onQuery: (String) -> Unit,
-    onOpen: () -> Unit, onClose: () -> Unit, pills: @Composable () -> Unit,
+    onOpen: () -> Unit, onClose: () -> Unit, keepOpen: Boolean = false, onSearch: () -> Unit = {}, pills: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val open by animateFloatAsState(if (searching) 1f else 0f, Motion.sp(0.75f, 420f), label = "settingsSearch")
     val icon = remember { FocusRequester() }
     var toIcon by remember { mutableStateOf(false) }
     var focusOnOpen by remember { mutableStateOf(false) }
+    var focusTap by remember { mutableStateOf(0) }
+    var fieldFocused by remember { mutableStateOf(false) }
+    CancelPendingFocus(focusOnOpen, focusTap, fieldFocused) {
+        focusOnOpen = false
+        if (query.isEmpty() && !keepOpen) onClose()
+    }
     val close = { toIcon = true; focusOnOpen = false; onClose() }
     BackHandler(enabled = searching) { close() }
+    LaunchedEffect(keepOpen) { if (!keepOpen && searching && !fieldFocused && !focusOnOpen && query.isEmpty()) close() }
     LaunchedEffect(toIcon, searching, open <= 0.01f) {
         if (searching) toIcon = false
         else if (toIcon && open <= 0.01f) { focusSoon { icon }; toIcon = false }
@@ -73,28 +80,40 @@ internal fun SettingsPillSearch(
                 Box(Modifier.width(w).graphicsLayer { alpha = (open * 1.6f).coerceAtMost(1f) }) {
                     AdbTextField(
                         value = query, onValueChange = onQuery, label = "", keyboardType = KeyboardType.Text, imeAction = ImeAction.Search,
-                        placeholder = stringResource(R.string.settings_search), compact = true, showLabel = false, focusOnShow = focusOnOpen,
-                        clearFocus = !searching,
-                        onFocusChange = { focused -> if (!focused && query.isEmpty() && searching) { focusOnOpen = false; onClose() } },
+                        placeholder = stringResource(R.string.settings_search), compact = true, showLabel = false, focusOnShow = focusOnOpen, focusAtTap = focusTap,
+                        clearFocus = !searching, onDone = onSearch,
+                        onFocusChange = { focused ->
+                            fieldFocused = focused
+                            if (!focused && query.isEmpty() && searching) {
+                                focusOnOpen = false
+                                if (!keepOpen) onClose()
+                            }
+                        },
                     )
                 }
                 SmallIconButton(Icons.Filled.Close, stringResource(R.string.settings_search_clear), tint = colors.onSurfaceVariant) { close() }
             }
         } else {
-            Box(Modifier.focusRequester(icon)) { SearchIcon(stringResource(R.string.settings_search)) { focusOnOpen = true; onOpen() } }
+            Box(Modifier.focusRequester(icon)) { SearchIcon(stringResource(R.string.settings_search)) { focusTap = ScreenTaps.count; focusOnOpen = true; onOpen() } }
         }
     }
 }
 
 @Composable
-internal fun SettingsSearchResults(query: String, onOpen: (SettingsSection) -> Unit) {
+internal fun SettingsSearchResults(query: String, frost: Boolean, focusFirst: Boolean = false, onSearched: () -> Unit = {}, onOpen: (SettingsSection) -> Unit) {
     val ctx = LocalContext.current
-    val found = remember(query) { SettingsIndex.search(ctx, query) }
+    val found = remember(query, frost) { SettingsIndex.search(ctx, query, frost) }
     if (found.isEmpty()) {
         Note(stringResource(R.string.settings_search_none, query.trim()))
         return
     }
-    Column {
+    val first = remember { FocusRequester() }
+    val firstToOpen = found.groupBy { it.place }.values.flatten().firstOrNull { it.section != null || it.tab != null }
+    val inputMode = androidx.compose.ui.platform.LocalInputModeManager.current
+    LaunchedEffect(Unit) {
+        if (focusFirst && firstToOpen != null && inputMode.inputMode == androidx.compose.ui.input.InputMode.Keyboard) focusSoon { first }
+    }
+    androidx.compose.runtime.CompositionLocalProvider(LocalSearchTargets provides false) { Column {
         found.groupBy { it.place }.forEach { (place, entries) ->
             SettingsGroup(stringResource(place.title)) {
                 entries.forEach { entry ->
@@ -102,10 +121,13 @@ internal fun SettingsSearchResults(query: String, onOpen: (SettingsSection) -> U
                     val title = stringResource(entry.title)
                     val section = entry.section
                     val tab = entry.tab
+                    val button = if (entry === firstToOpen) Modifier.focusRequester(first) else Modifier
                     if (section != null) {
-                        ActionRow(title, within, stringResource(R.string.store_open), onClick = { onOpen(section) })
+                        ActionRow(title, within, stringResource(R.string.store_open), modifier = button, onClick = { onSearched(); SettingsJump.to(title); onOpen(section) })
                     } else if (tab != null) {
-                        ActionRow(title, within, stringResource(R.string.store_open), onClick = {
+                        ActionRow(title, within, stringResource(R.string.store_open), modifier = button, onClick = {
+                            onSearched()
+                            SettingsJump.to(title)
                             if (tab == NavTabs.MORE) MoreTabs.editing = true
                             if (tab == "downloads") DownloadsNav.showSettings = true
                             RailRequest.key = tab
@@ -116,5 +138,5 @@ internal fun SettingsSearchResults(query: String, onOpen: (SettingsSection) -> U
                 }
             }
         }
-    }
+    } }
 }

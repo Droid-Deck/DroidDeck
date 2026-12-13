@@ -21,7 +21,6 @@
     <string name="input_edit_layout">Modifier à l\'écran</string>
     <string name="input_saved_layouts">Dispositions enregistrées…</string>
     <string name="input_saved_layouts_hint">Choisissez une disposition ou créez la vôtre</string>
-    <string name="input_second_screen_enable">Choisissez Contrôles du profil dans le menu de session de l\'écran secondaire. Les sélecteurs Profil et Écran secondaire du menu de la manette choisissent les contrôles à afficher.</string>
     <string name="input_assign_actions">Actions des boutons</string>
     <string name="input_shared_with">Partagé avec %1$s. Les modifications s\'appliquent aussi à ces profils.</string>
     <string name="input_reuse">Réutiliser les réglages</string>
@@ -83,7 +82,6 @@
     <string name="input_profile">Profil</string>
     <string name="input_mouse_gestures">Gestes du pavé tactile de la souris</string>
     <string name="input_mouse_gestures_hint">Si assigné au pointeur de la souris : toucher pour cliquer, maintenir pour faire glisser, défiler avec deux doigts.</string>
-    <string name="input_quick_override_hint">%1$s a une dérogation de menu rapide. Sélectionnez Auto pour utiliser son profil par défaut et ses trois parties enregistrées.</string>
     <string name="input_route_local">Entrée DroidDeck</string>
     <string name="input_axis_action_hint" formatted="false">Maintenu lorsque le stick est déplacé dans n\'importe quelle direction : appui au-dessus de 55 %, relâchement sous 35 %. Utilisez Touches de direction pour assigner chaque direction séparément. Les commandes DroidDeck s\'exécutent une fois par déflexion. Le clic du stick se configure séparément.</string>
     <string name="input_contact_action_hint">Maintenu pendant le contact avec le pavé tactile ; relâché au lever du doigt. Les commandes DroidDeck s\'exécutent une fois par contact. Le clic du pavé se configure séparément.</string>
@@ -115,6 +113,8 @@
     <string name="input_back_taps_hint">Première action : appui simple. Deuxième action : appui double.</string>
     <string name="input_toggle_button">Bouton à bascule</string>
     <string name="input_toggle_button_hint">Touchez pour maintenir, touchez encore pour relâcher. Ouvrir un menu ou changer de profil relâche le bouton.</string>
+    <string name="input_turbo_button">Turbo</string>
+    <string name="input_turbo_button_hint">Appuie sur le bouton environ dix fois par seconde tant que vous le maintenez.</string>
     <string name="input_button_shape">Forme</string>
     <string name="input_shape_rounded">Arrondie</string>
     <string name="input_shape_pill">Pilule</string>

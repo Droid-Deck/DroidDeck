@@ -21,6 +21,24 @@ class SecondaryLibraryTest {
         assertFalse(SecondaryLibrary.privateRoot(files, content).exists())
     }
 
+    @Test fun aCardReachedThroughItsOtherPathKeepsItsPrivateDirectories() {
+        val files = tmp.newFolder("files")
+        val raw = SecondaryLibrary.privateRoot(files, File("/mnt/media_rw/A042-9B16/Games")).apply { mkdirs() }
+        assertEquals(raw, SecondaryLibrary.privateRoot(files, File("/storage/A042-9B16/Games")))
+        val storage = SecondaryLibrary.privateRoot(files, File("/storage/B2BD-BCFC/Games")).apply { mkdirs() }
+        assertEquals(storage, SecondaryLibrary.privateRoot(files, File("/mnt/media_rw/B2BD-BCFC/Games")))
+    }
+
+    @Test fun aLibraryWithItsOwnPrivateDirectoriesKeepsThem() {
+        val files = tmp.newFolder("files")
+        val own = SecondaryLibrary.privateRoot(files, File("/storage/A042-9B16/Games")).apply { mkdirs() }
+        val raw = File(own.parentFile, SecondaryLibrary.privateRoot(tmp.newFolder("other"), File("/mnt/media_rw/A042-9B16/Games")).name)
+        raw.mkdirs()
+        assertEquals(own, SecondaryLibrary.privateRoot(files, File("/storage/A042-9B16/Games")))
+        assertEquals(raw, SecondaryLibrary.privateRoot(files, File("/mnt/media_rw/A042-9B16/Games")))
+        assertFalse(SecondaryLibrary.privateRoot(files, File("/storage/emulated/0/Games")).exists())
+    }
+
     @Test fun aWritableAliasIsSelectedAndItsProbeIsRemoved() {
         val library = tmp.newFolder("shared")
         val candidate = File(tmp.root, "direct")

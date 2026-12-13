@@ -128,10 +128,51 @@ What it does, per feature:
   - Pipelines and `vkCmdSetColorBlendEquationEXT` both.
   - Why alpha: output 0's color is the paint, its alpha is the usual coverage. Per-channel coverage collapses to one value; blending stays plain alpha blending, not tinted by the paint.
 
+Limits the layer lowers:
+- `maxBoundDescriptorSets`: at most 8 on ARM's driver (vendor `0x13B5`), whatever the driver reports.
+  - The Mali-G715 driver on a Pixel 9 Pro XL accepts a vkd3d-proton pipeline layout of 10 sets and then crashes the render server in `vkCreatePipelineLayout` (`hal::halp::resource_table_layout::init`, fault address `0x900000018`).
+  - The function keeps one 32-bit value per set in an 8-entry stack array. Entries 8 and 9 overwrite the first set layout pointer with `0x0000000900000008`, which `init` then reads.
+  - vkd3d-proton checks `maxBoundDescriptorSets` before it creates a layout (`vkd3d_create_pipeline_layout`), so with 8 it fails that root signature with an error instead.
+
+The SPIR-V version the driver gets:
+- The phone's own driver compiles the guest's SPIR-V, and its compiler is old: on the MT6897
+  Mali-G615 (r44p1, "Vulkan 1.3.247") it dies with a null read in `cmpbe_v2_compile_multiple_shaders`
+  while compiling a pipeline, and the render server dies with it, so every guest client that
+  draws loses its device.
+- Zink writes SPIR-V 1.6 for any Vulkan 1.3 device (`zink_screen.c`: `spirv_version` from the
+  device's version), and SPIR-V 1.4 changed the entry point's interface: it has to list every
+  global variable, not only the input and output ones.
+- The layer therefore lowers every module to SPIR-V 1.3 before the driver sees it: the version
+  word, the interface list (back to the input and output variables) and `OpTerminateInvocation`
+  (SPIR-V 1.6's name for `OpKill`). This covers shader modules, and code given inline to
+  graphics and compute pipelines.
+- A module that uses something 1.3 cannot express is left alone and the layer says so in its
+  log: a `ShaderViewportIndex` capability, the Vulkan memory model, `OpCopyLogical`, an
+  `OpSelect` of a structure or array, the newer loop controls and image operands, or a
+  capability, decoration or instruction that became core later without the extension 1.3
+  needs for it (`ShaderNonUniform` without `SPV_EXT_descriptor_indexing`).
+- The version cap runs on every device the layer is active on; clip and cull distances are
+  only taken out where the layer emulates them. `DROIDDECK_MALI_COMPAT=0` turns both off.
+- This is what Dawn ("Disable SPIR-V 1.4 on Android ARM"), ANGLE (`supportsSPIRV14`) and naga
+  (`AVOID_SPIRV_COPY_LOGICAL`) do for a proprietary compiler they cannot trust.
+
+Geometry shaders:
+- The Mali-G610's driver (r38p1) crashes compiling Zink's geometry shaders, always at the same
+  place (SIGSEGV at 0x40 in `cmpbe_v2_compile_multiple_shaders`): its shader for `GL_QUADS`, and
+  a GLSL geometry shader that only passes triangles on.
+- A geometry shader that only passes triangles on, from a plain Vulkan program, does not crash it
+  but draws nothing, in SPIR-V 1.0, 1.3 and 1.6, with and without the layer.
+- Zink writes them in SPIR-V 1.6 with the Vulkan memory model, which the version cap leaves alone.
+  Lowering them would not help, since the plain shader draws nothing at 1.0 and 1.3 either.
+- On ARM GPUs the layer reports no `geometryShader` to Zink (engine name `mesa zink`). Mesa then
+  splits quads into triangles itself, and Zink still offers OpenGL 3.2. DXVK keeps the feature: it
+  needs it for D3D10 and 11.
+- `DROIDDECK_MALI_COMPAT_NO_GS=0` keeps the feature for Zink, `=1` hides it from every application.
+
 Files:
 - `layer.c`: loader plumbing, feature and limit reporting, device creation, the hook table.
 - `pipeline.c`: pipelines, shader modules, viewports.
-- `spirv.c`: the SPIR-V rewriter for clip and cull distances and the second blend source.
+- `spirv.c`: the SPIR-V rewriter for clip and cull distances and the second blend source, and the version cap.
 - `bc.c`: BC formats, images and uploads.
 - `VkLayer_droiddeck_mali_compat.json`: implicit layer manifest.
 
@@ -140,6 +181,7 @@ When it is active:
 - `DROIDDECK_MALI_COMPAT=1` forces it on, `0` off. `DROIDDECK_MALI_COMPAT_DISABLE=1` keeps the loader from loading it.
 - Wine's own `explorer.exe` uses Zink, so it gets the layer too.
 - It logs one line per device: `droiddeck-mali-compat: emulating …`.
+- When active, if the driver lacks `vkGetDeviceBufferMemoryRequirements`, the layer tries the corresponding `vkGetDeviceBufferMemoryRequirementsKHR` entry.
 
 How it ships:
 - `build-apk.sh` copies `layer/` into the APK's `assets/linuxfs/usr/local/…`.
@@ -149,6 +191,7 @@ How it ships:
 Not done yet:
 - Unit tests for the clip and cull distance rewriter. It is untested beyond DXVK's shaders, and unknown whether Silksong's shaders used clip distances at all.
   - The dual-source rewrite has them: `tools/tests/test_mali_compat_layer.py`.
+  - The version cap has them: `tools/tests/test_mali_compat_spirv.py`.
 - Performance: BC decoding on the CPU makes loads slow. A compute-shader decoder would be the next step.
 
 ## Changes on the branch

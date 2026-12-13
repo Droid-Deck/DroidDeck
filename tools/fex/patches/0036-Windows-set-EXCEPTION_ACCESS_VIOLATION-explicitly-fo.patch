@@ -1,0 +1,42 @@
+From 4b9fecd819fa4cf2b801df63968cd56c6953a2cc Mon Sep 17 00:00:00 2001
+From: Dmage22 <danny.sui.lee@gmail.com>
+Date: Mon, 21 Sep 2026 09:00:20 -0700
+Subject: [PATCH 05/14] Windows: set EXCEPTION_ACCESS_VIOLATION explicitly for
+ guest page faults
+
+Every other case in HandleGuestException sets Dst.ExceptionCode; the
+X86_TRAPNO_PF case did not and inherited the code of the host exception.
+That was only correct while the SIGSEGV trampoline raised a host access
+violation. Since it raises with hlt on Windows, guest execute faults were
+delivered as EXCEPTION_ILLEGAL_INSTRUCTION carrying access-violation
+parameters:
+
+  pf.raise rip=14155F204 fault=14155F204
+  rtcs.enter code=C000001D pc=14155F204 info1=14155F204
+
+Blizzard's Eidolon protector expects an access violation on its PAGE_NOACCESS
+decrypt-on-demand page; an illegal instruction there makes it report a crash.
+
+Rebased onto FEX-2611-68 (490bb02f) for DroidDeck-Proton 11-14.1; FEX still leaves the
+exception code unset in this case.
+---
+ Source/Windows/Common/Exception.h | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/Source/Windows/Common/Exception.h b/Source/Windows/Common/Exception.h
+index b41a5e64a..809209817 100644
+--- a/Source/Windows/Common/Exception.h
++++ b/Source/Windows/Common/Exception.h
+@@ -76,6 +76,9 @@ static inline EXCEPTION_RECORD HandleGuestException(FEXCore::Core::CpuStateFrame
+     case FEXCore::X86State::X86_TRAPNO_OF: Dst.ExceptionCode = EXCEPTION_INT_OVERFLOW; return Dst;
+     case FEXCore::X86State::X86_TRAPNO_PF:
+       // A page-fault raised by an explicit break in JIT code is always an execute fault
++      // Set the code explicitly like every other case: the host trap that got us here is not necessarily an
++      // access violation (on Windows the SIGSEGV trampoline raises it with hlt).
++      Dst.ExceptionCode = EXCEPTION_ACCESS_VIOLATION;
+       Dst.NumberParameters = 2;
+       Dst.ExceptionInformation[0] = EXCEPTION_EXECUTE_FAULT;
+       Dst.ExceptionInformation[1] = Fault.FaultAddress ? Fault.FaultAddress : Rip;
+-- 
+2.53.0
+
