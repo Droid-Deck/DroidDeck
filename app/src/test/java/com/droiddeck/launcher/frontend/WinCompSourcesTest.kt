@@ -177,6 +177,17 @@ class WinCompSourcesTest {
             WinCompSources.xbox(folder))
     }
 
+    @Test fun xboxVcActionInsideADirectXFolderTurnsOnItsVcYear() {
+        val folder = tmp.newFolder("xbox-vc-in-directx")
+        File(folder, "MicrosoftGame.config").writeText(
+            """<Game><CustomInstallActions><Folder>vcredist</Folder><InstallActionList>
+              |<InstallAction File="2010\DirectX\vc2010.exe" Name="VC2010"/>
+              |<InstallAction File="2010\DirectX\install.exe" Name="DX9Install"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        assertEquals(listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14", "vcredist2010" to "VC2010", "d3dx9" to "DX9Install"),
+            WinCompSources.xbox(folder))
+    }
+
     @Test fun findingsCachedByTheEarlierDetectorsAreRecomputed() {
         val folder = tmp.newFolder("xbox-cached")
         File(folder, "MicrosoftGame.config").writeText(

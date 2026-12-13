@@ -58,4 +58,10 @@ class DependencyDetectorTest {
         assertEquals(listOf("vcredist2022"), DependencyDetector.componentsFor("DirectX/vcredist/install.exe"))
         assertEquals(listOf("vcredist2022"), DependencyDetector.componentsFor("vcredist/DirectX/msvcp140.dll"))
     }
+
+    @Test fun vcInstallerNamesInsideADirectXFolderKeepTheirVcYear() {
+        assertEquals(listOf("vcredist2010"), DependencyDetector.componentsFor("vcredist/2010/DirectX/vc2010.exe"))
+        assertEquals(listOf("vcredist2013"), DependencyDetector.componentsFor("vcredist/DirectX/msvc2013_x64.exe"))
+        assertEquals(listOf("d3dx9"), DependencyDetector.componentsFor("vcredist/2010/DirectX/install.exe"))
+    }
 }
