@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 import fcntl
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -20,7 +21,7 @@ def digest(path):
 def game_files(src, profile, app):
     manifest = src.parent.parent / f"appmanifest_{app}.acf"
     build = re.search(r'(?i)"buildid"\s+"(\d+)"', manifest.read_text())
-    if not build or build[1] != profile["build"]:
+    if not build or build[1] not in profile.get("builds", [profile["build"]]):
         raise ValueError("Unsupported Steam build")
     files = {}
     for pattern in profile["assets"]:
@@ -189,7 +190,7 @@ def steam_actions(output):
         method(client, 1, c.c_bool, c.c_int)(client, pipe)
 
 
-def launch_bionic(release, engine, game, actions=False):
+def launch_bionic(release, engine, game, actions=False, sdl_core=None):
     root = os.environ["DDNATV_ROOT"]
     binds = os.getenv("DDNATV_BINDS", "")
     work = android_path(game, root, binds)
@@ -222,6 +223,12 @@ def launch_bionic(release, engine, game, actions=False):
               'export LD_PRELOAD="libnotag.so:libfakeinput.so"\n'
               'if [ -n "$DD_ACTION_FD" ]; then export LD_PRELOAD=libnotag.so; fi\n'
               'exec /system/bin/linker64 "$3"')
+    if sdl_core:
+        env["DD_GAME_LIBRARY"] = sdl_core
+        script = ('cd "$1" || exit 1\n'
+                  'export LD_LIBRARY_PATH="$2:/system/lib64"\n'
+                  'if [ -f "$2/libc++_shared.so" ]; then export LD_PRELOAD="$2/libc++_shared.so"; fi\n'
+                  'exec /system/bin/linker64 "$3"')
     os.execve("/system/bin/sh", ["sh", "-c", script, "native", str(work), str(libs), str(binary)], env)
 
 
@@ -252,7 +259,8 @@ def resolve_launch(args):
     if profile.get("bionic"):
         if not os.getenv("DDNATV_ROOT") or not Path("/system/bin/linker64").is_file():
             raise ValueError("Android game libraries require the no-proot guest")
-        if app != "584400" or digest(release / "lib/libGame.so") != profile["core_sha256"]:
+        cores = {profile.get("core", "libGame.so"): profile["core_sha256"], **profile.get("dependencies", {})}
+        if any(digest(release / "lib" / name) != sha for name, sha in cores.items()):
             raise ValueError("Unexpected APK game library")
         files = {name: android_path(p, os.environ["DDNATV_ROOT"], os.getenv("DDNATV_BINDS", ""))
                  for name, p in files.items()}
@@ -277,11 +285,13 @@ def dispatch(args):
     try:
         app = os.getenv("SteamAppId", "")
         installer = tool / "native-install"
-        if (app.isdecimal() and args and args[0] in ("run", "waitforexitandrun") and
-                not (tool / "apps" / app / "current").is_symlink() and installer.is_file()):
+        if app.isdecimal() and args and args[0] in ("run", "waitforexitandrun") and installer.is_file():
             runtime = runpy.run_path(str(installer))
             spec = runtime["PROFILES"].get(app)
-            if spec and len(args) > 1 and Path(args[1]).name.lower() == spec["target"].lower():
+            if not spec:
+                raise ValueError(f"No native runtime for {app}")
+            if (not (tool / "apps" / app / "current").is_symlink() and
+                    len(args) > 1 and Path(args[1]).name.lower() == spec["target"].lower()):
                 target = Path(args[1])
                 src = Path(os.getenv("STEAM_COMPAT_INSTALL_PATH") or target.parent).absolute()
                 if not (src / spec["target"]).is_file():
@@ -293,7 +303,7 @@ def dispatch(args):
         _, _, profile, _ = resolve_launch(args)
         if profile.get("direct_vulkan"):
             direct_vulkan(os.environ, check=True)
-    except (OSError, ValueError, KeyError, TypeError, tarfile.TarError, EOFError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, tarfile.TarError, http.client.HTTPException, EOFError) as exc:
         wrapper = proton(tool.parent)
         message = f"{exc}. Using {wrapper.parent.name} for this launch."
         print(f"DroidDeck Native: {message}", file=sys.stderr, flush=True)
@@ -357,7 +367,7 @@ def main(args):
     engine = release / profile["engine"]
     if profile.get("bionic"):
         try:
-            if import_mania_save(Path.home() / ".local/share/Steam", os.getenv("SteamAppUser"), game):
+            if app == "584400" and import_mania_save(Path.home() / ".local/share/Steam", os.getenv("SteamAppUser"), game):
                 print("Imported a copy of Steam's cached Sonic Mania save", flush=True)
         except (OSError, UnicodeError):
             print("Steam save cache unavailable, using private Android state", flush=True)
@@ -365,7 +375,8 @@ def main(args):
             # Limit the override to this child. Steam still owns the Guide menu.
             os.environ.update(FAKE_EVDEV_DECK="0", FAKE_EVDEV_UINPUT="0",
                               SDL_JOYSTICK_DEVICE="/dev/input/event0", SDL_JOYSTICK_DISABLE_UDEV="1")
-        launch_bionic(release, engine, game, actions=profile.get("steam_actions", False))
+        launch_bionic(release, engine, game, actions=profile.get("steam_actions", False),
+                      sdl_core=profile["core"] if profile.get("host_id", "").startswith("bionic-sdl2") else None)
     os.environ["LD_LIBRARY_PATH"] = os.pathsep.join(filter(None, [str(release / "lib"), os.getenv("LD_LIBRARY_PATH")]))
     if app == "584400":
         # RSDK reads Data.rsdk and writes settings and saves in its working directory.

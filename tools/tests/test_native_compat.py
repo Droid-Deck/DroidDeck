@@ -48,6 +48,80 @@ class NativeCompatibilityTest(unittest.TestCase):
     def install(self):
         return INSTALL(self.steam, "10150", self.pkg)
 
+    def test_catalog_and_local_probes_cannot_enable_steam(self):
+        listings = INSTALLER["CATALOG"]["listings"]
+        self.assertEqual(len(listings), 427)
+        self.assertEqual(sum(len(g["ports"]) for g in listings), 478)
+        self.assertEqual(set(INSTALLER["PROFILES"]), {"584400", "10150"})
+        self.assertEqual(set(INSTALLER["APK_CORE"]), {"584400"})
+        self.register()
+        self.assertEqual((self.tool / "droiddeck-native.json").read_bytes(),
+                         (SOURCE / "droiddeck-native.json").read_bytes())
+        with mock.patch("urllib.request.urlopen") as fetch:
+            with mock.patch.dict(os.environ, DDNATV_ROOT="/guest"):
+                INSTALLER["ensure"](self.steam, "358360")
+            fetch.assert_not_called()
+        self.assertFalse((self.tool / "apps/358360/current").exists())
+        with self.assertRaisesRegex(ValueError, "No approved"):
+            INSTALL(self.steam, "358360", self.pkg, apk_core=True)
+
+    def test_nested_apk_checks_dependencies_and_cache(self):
+        spec = dict(INSTALLER["GAMES"]["fheroes2"]["android"])
+        def pack(files):
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as archive:
+                for name, contents in files.items():
+                    archive.writestr(name, contents)
+            return buf.getvalue()
+        def sha(data):
+            return hashlib.sha256(data).hexdigest()
+        contents = {n: n.encode() for n in INSTALLER["core_files"](spec)}
+        apk = pack({"lib/arm64-v8a/" + n: b for n, b in contents.items()} | {"../bad": b"private"})
+        data = pack({spec["member"]: apk})
+        self.profile = dict(spec, libraries=[n for n in spec["libraries"] if n not in contents])
+        host = self.home / spec["host_asset"]
+        host.write_bytes(self.archive())
+        spec.update(host_sha256=sha(host.read_bytes()), apk_sha256=sha(data),
+                    member_sha256=sha(apk), core_sha256=sha(contents.pop(spec["core"])),
+                    dependencies={n: sha(b) for n, b in contents.items()})
+        with mock.patch.dict(os.environ, HOME=str(self.home)), mock.patch("urllib.request.urlopen") as fetch:
+            fetch.return_value = io.BytesIO(data)
+            for i in range(2):
+                root = self.home / str(i)
+                root.mkdir()
+                INSTALLER["stage"](spec, host, root)
+                self.assertEqual((root / "lib" / spec["core"]).read_text(), spec["core"])
+                self.assertFalse((self.home / "bad").exists())
+            self.assertEqual(fetch.call_count, 1)
+            spec["dependencies"][next(iter(contents))] = "0" * 64
+            with self.assertRaisesRegex(ValueError, "Unexpected APK"):
+                INSTALLER["stage"](spec, host, self.pkg)
+
+    def test_catalog_update_requires_pin_and_can_be_removed(self):
+        script = SOURCE / "droiddeck-native"
+        snap = SOURCE / "droiddeck-native.json"
+        pin = hashlib.sha256(snap.read_bytes()).hexdigest()
+        def run(*args):
+            return subprocess.run(["python3", script, *args], env=dict(os.environ, HOME=str(self.home)),
+                                  capture_output=True, text=True)
+        path = self.home / ".local/share/droiddeck-native/runtime.json"
+        self.assertNotEqual(run("--import-catalog", snap, "--sha256", "0" * 64).returncode, 0)
+        self.assertFalse(path.exists())
+        self.assertEqual(run("--import-catalog", snap, "--sha256", pin).returncode, 0)
+        self.assertEqual(path.read_bytes(), snap.read_bytes())
+        self.assertEqual(len(run("--list").stdout.splitlines()), 478)
+        self.assertEqual(run("--bundled").returncode, 0)
+        self.assertFalse(path.exists())
+
+    def test_sdl_loader_does_not_use_mania_preloads(self):
+        runner = runpy.run_path(str(SOURCE / "droiddeck-native-run"))
+        with mock.patch.dict(os.environ, DDNATV_ROOT="/guest"), mock.patch("os.execve") as execute:
+            runner["launch_bionic"](self.tool, self.tool / "sdl-host", self.game, sdl_core="libraptor.so")
+        _, args, env = execute.call_args.args
+        self.assertEqual(env["DD_GAME_LIBRARY"], "libraptor.so")
+        self.assertNotIn("libfakeinput", args[2])
+        self.assertNotIn("DD_ACTION_FD", env)
+
     def test_apk_game_identity_and_controller_modes(self):
         spec = INSTALLER["APK_CORE"]["584400"]
         for lib in spec["libraries"]:

@@ -11,10 +11,45 @@ DroidDeck build is present. It writes the reason to stderr and tries a desktop
 notification. The Steam selection stays unchanged. A missing Valve depot may
 require installing Proton. An engine crash never triggers a second launch.
 
-Only releases explicitly pinned by tag, filename and SHA-256 in the app can
-be fetched on demand. The initial list is empty. Catalog candidates cannot
-enable an executable download. For a local build use a trusted source and
-verify the hash on the machine where it was built.
+## Recipe catalogue
+
+The [runtime compiler](https://github.com/Droid-Deck/DroidDeck-Native-Runtimes/blob/main/hosts/README.md)
+produces catalog/runtime.json. The bundled copy lives next to droiddeck-native
+as droiddeck-native.json. Registration copies both into the managed Steam
+tool. Only enabled profiles reach dispatch. Steam build, target and data
+hash checks run before first-launch downloads. Original game files are
+linked into a private working directory and remain writable through links.
+
+The guest CLI supports the entire inventory. Use --list to see listing ID,
+game, Steam IDs, repository, route, package key and status, one row per port.
+Use --repo owner/project to select a fork for --inspect. Inspection downloads
+and verifies the pinned archive and lists its ARM64 members without running
+it. Unavailable releases cannot be downloaded. The local cache is under
+~/.cache/droiddeck-native/ keyed by SHA-256.
+
+```sh
+droiddeck-native --list
+droiddeck-native --inspect raptor
+droiddeck-native --prepare 358360 --out /tmp/raptor-test
+```
+
+--prepare requires a package key and a new output directory. It checks
+the host tarball, APK or nested APK and individual library digests. It never
+registers a Steam runtime or runs the downloaded game. Build the host
+separately and place its pinned archive under ~/.local/share/droiddeck-native/hosts/.
+The release-tag download path is reserved for distribution-approved hosts.
+There are currently no published host pins. Experimental ports always
+fall back to Proton in Steam.
+
+For updates, verify a reviewed runtime.json against its trusted SHA-256
+before importing it. Treat this digest as authorization to run upstream
+code. A snapshot can change automatic downloads. Do not trust a digest
+supplied by an unknown mirror. Use --bundled to remove the override.
+
+```sh
+droiddeck-native --import-catalog /tmp/runtime.json --sha256 TRUSTED_SHA256
+droiddeck-native --bundled
+```
 
 ## Prototype (10150)
 
@@ -24,7 +59,7 @@ verify the hash on the machine where it was built.
    `droiddeck-native 10150 /path/to/runtime.tar.gz --sha256 HASH` with the
    digest from your build. A trusted unpacked build directory also works with
    `droiddeck-native 10150 /path/to/package`. The profile in
-   `tools/linuxfs/overlay/usr/local/bin/droiddeck-native` specifies the DLL
+   `tools/linuxfs/overlay/usr/local/bin/droiddeck-native.json` specifies the DLL
    digest, assets and local libraries. The Android APK cannot serve as this package.
 3. Restart the DroidDeck Steam session. Under Properties → Compatibility,
    force **DroidDeck Native** for Prototype, then press Play.

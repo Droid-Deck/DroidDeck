@@ -156,6 +156,7 @@ object SessionFiles {
             "usr/local/bin/droiddeck-agent" to "usr/local/bin/droiddeck-agent",
             "usr/local/bin/steam-compatibility" to "usr/local/bin/steam-compatibility",
             "usr/local/bin/droiddeck-native" to "usr/local/bin/droiddeck-native",
+            "usr/local/bin/droiddeck-native.json" to "usr/local/bin/droiddeck-native.json",
             "usr/local/bin/droiddeck-native-run" to "usr/local/bin/droiddeck-native-run",
             "usr/local/bin/droiddeck-clipboard" to "usr/local/bin/droiddeck-clipboard",
             "usr/local/bin/droiddeck-spawn" to "usr/local/bin/droiddeck-spawn",
