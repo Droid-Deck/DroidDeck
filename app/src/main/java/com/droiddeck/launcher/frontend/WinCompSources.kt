@@ -76,7 +76,7 @@ object WinCompSources {
         val text = config?.let { file -> runCatching { file.readText() }.getOrNull() }.orEmpty().replace(XML_COMMENT, "")
         val declared = XBOX_KNOWN.findAll(text).map { it.groupValues[1] }.toList()
         val runtimes = (listOf("VC14") + declared).flatMap { name -> XBOX_COMPONENTS[name].orEmpty().map { it to name } }
-        val actions = xboxInstallActions(text).flatMap { (name, path) -> installer(path).ifEmpty { gog(name) }.map { it to name } }
+        val actions = xboxInstallActions(text).flatMap { (name, path) -> installer(path).ifEmpty { if (DependencyDetector.excludedPath(path)) emptyList() else gog(name) }.map { it to name } }
         return (runtimes + actions).distinctBy { it.first }
     }
 

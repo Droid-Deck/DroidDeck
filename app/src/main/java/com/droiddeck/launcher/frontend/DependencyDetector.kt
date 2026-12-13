@@ -108,6 +108,10 @@ object DependencyDetector {
         return classify(p, p.substringAfterLast('/'), isDir = false).map { if (it == VCREDIST_LOOSE) "vcredist2022" else it }
     }
 
+    private val EXCLUDED_PATHS = listOf("d3d12", "agility", "battleye", "anticheat", "easyanticheat")
+
+    fun excludedPath(path: String): Boolean = path.replace('\\', '/').lowercase(Locale.US).let { p -> EXCLUDED_PATHS.any { p.contains(it) } }
+
     fun label(name: String): String = LABELS[name] ?: name
 
     private fun resolveLooseVcredist(hits: LinkedHashMap<String, Recommendation>) {
@@ -123,8 +127,7 @@ object DependencyDetector {
     }
 
     private fun classify(path: String, name: String, isDir: Boolean): List<String> {
-        if (path.contains("d3d12") || path.contains("agility") ||
-            path.contains("battleye") || path.contains("anticheat") || path.contains("easyanticheat") ||
+        if (EXCLUDED_PATHS.any { path.contains(it) } ||
             name.contains("socialclub") || name.contains("social-club") ||
             name.contains("rockstar") || name == "setup.exe"
         ) return emptyList()

@@ -133,6 +133,21 @@ class WinCompSourcesTest {
         assertEquals(listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14", "d3dx9" to "DX9Install"), WinCompSources.xbox(folder))
     }
 
+    @Test fun xboxActionNamesDoNotTurnOnRuntimesForSkippedInstallers() {
+        val folder = tmp.newFolder("xbox-skipped")
+        File(folder, "MicrosoftGame.config").writeText(
+            """<Game><CustomInstallActions><Folder>Installers</Folder><InstallActionList>
+              |<InstallAction File="Agility\D3D12Redist.exe" Name="DirectX12"/>
+              |<InstallAction File="EasyAntiCheat\EasyAntiCheat_Setup.exe" Name="DX9Install"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        assertEquals(listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14"), WinCompSources.xbox(folder))
+        File(folder, "MicrosoftGame.config").writeText(
+            """<Game><CustomInstallActions><Folder>Installers</Folder><InstallActionList>
+              |<InstallAction File="Redist\setup.exe" Name="DirectX9"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        assertEquals(listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14", "d3dx9" to "DirectX9"), WinCompSources.xbox(folder))
+    }
+
     @Test fun xboxInstallActionsReadAttributesAfterAQuotedGreaterThan() {
         assertEquals(listOf("DX9Install" to "Installers/DXSETUP.exe", "VC2010" to "Installers/vcredist_2010_x86.exe"),
             WinCompSources.xboxInstallActions("""<CustomInstallActions><Folder>Installers</Folder><InstallActionList>
