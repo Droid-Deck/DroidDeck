@@ -179,6 +179,21 @@ class LinuxNetworkLinkComponentTest {
         assertEquals("if tun0 24\n", temporary.root.resolve("etc/droiddeck-net").readText())
     }
 
+    @Test fun upgradesReplaceTheOldFlatpakDnsMirror() {
+        val component = LinuxNetworkLinkComponent(ApplicationProvider.getApplicationContext<Context>(), temporary.root)
+        val rootResolver = temporary.root.resolve("etc/resolv.conf").apply {
+            parentFile!!.mkdirs()
+            writeText("nameserver 8.8.8.8\n")
+        }
+        val flatpakResolver = temporary.root.resolve("run/host/monitor/resolv.conf").apply {
+            parentFile!!.mkdirs()
+            writeText("nameserver 8.8.8.8\nnameserver 1.1.1.1\n")
+        }
+        ReflectionHelpers.callInstanceMethod<Unit>(component, "writeResolver")
+        assertEquals(LinuxNetworkLinkComponent.GUEST_RESOLVER, rootResolver.readText())
+        assertEquals(LinuxNetworkLinkComponent.GUEST_RESOLVER, flatpakResolver.readText())
+    }
+
     @Test fun anUnchangedFileIsNotRewritten() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val component = LinuxNetworkLinkComponent(context, temporary.root)

@@ -271,6 +271,9 @@ class LinuxNetworkLinkComponent(
             // glibc's host lookup uses the Android-backed UNIX socket. Raw DNS clients must not
             // silently fall back to a public resolver if they cannot use that service.
             replace(File(etc, "resolv.conf"), GUEST_RESOLVER)
+            // Flatpak's existing host monitor copy can predate the Android resolver migration.
+            val flatpakResolver = File(rootDir, "run/host/monitor/resolv.conf")
+            if (flatpakResolver.isFile) replace(flatpakResolver, GUEST_RESOLVER)
             val hosts = File(etc, "hosts")
             val existing = if (hosts.isFile) hosts.readText() else null
             val wanted = hostsText(existing)
