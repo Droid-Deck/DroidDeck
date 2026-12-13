@@ -114,6 +114,45 @@ class AddedGamesStoreScanTest {
         assertTrue(launcherText(folder).contains("\"%~dp0bin\\Game.exe\" %*"))
     }
 
+    @Test fun aLauncherCommitWritesThePickThatIsCurrentWhenItRuns() {
+        val folder = install(Store.EA, "Origin.OFR.14", "Stale EA", "Setup/config.exe", launcher = true)
+        val first = File(folder, "First.exe").apply { writeText("first") }
+        val second = File(folder, "Second.exe").apply { writeText("second") }
+        AddedGameEdits.setExe(app, folder.path, first)
+        assertTrue(launcherText(folder).contains("\"%~dp0First.exe\" %*"))
+        SessionPrefs.setAddedGameExe(app, folder.path, second.path)
+        assertTrue(StoreLaunch.refreshLauncher(app, folder, StoreGameSidecar.read(folder)!!))
+        assertTrue(launcherText(folder).contains("\"%~dp0Second.exe\" %*"))
+        assertFalse(launcherText(folder).contains("First.exe"))
+    }
+
+    @Test fun aLauncherThatCannotBeRewrittenIsNotPublishedForANewPick() {
+        val folder = install(Store.EA, "Origin.OFR.15", "Locked EA", "Setup/config.exe", launcher = true)
+        val first = File(folder, "First.exe").apply { writeText("first") }
+        val second = File(folder, "bin/Second.exe").apply { parentFile!!.mkdirs(); writeText("second") }
+        AddedGameEdits.setExe(app, folder.path, first)
+        val launcher = File(folder, StoreLaunch.LAUNCHER)
+        launcher.setWritable(false)
+        try {
+            org.junit.Assume.assumeFalse(launcher.canWrite())
+            SessionPrefs.setAddedGameExe(app, folder.path, second.path)
+            assertFalse(StoreLaunch.refreshLauncher(app, folder, StoreGameSidecar.read(folder)!!))
+            val game = AddedGames.scan(app).single { it.folder.absolutePath == folder.absolutePath }
+            assertTrue(game.guestExe.endsWith("/bin/Second.exe"))
+            assertTrue(launcherText(folder).contains("\"%~dp0First.exe\" %*"))
+        } finally {
+            launcher.setWritable(true)
+        }
+    }
+
+    @Test fun anotherStoresLauncherCommitIsANoOp() {
+        val folder = install(Store.GOG, "noop", "Noop GOG", "Binaries/Game.exe", launcher = true)
+        val original = launcherText(folder)
+        SessionPrefs.setAddedGameExe(app, folder.path, File(folder, "Other.exe").apply { writeText("other") }.path)
+        assertTrue(StoreLaunch.refreshLauncher(app, folder, StoreGameSidecar.read(folder)!!))
+        assertEquals(original, launcherText(folder))
+    }
+
     @Test fun pickingTheEaGamesOwnExeAgainPutsItsArgumentsBackInTheLauncher() {
         val folder = install(Store.EA, "Origin.OFR.11", "Back EA", "Setup/config.exe", launcher = true)
         val sidecar = StoreGameSidecar.read(folder)!!

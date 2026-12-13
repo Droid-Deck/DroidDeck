@@ -124,6 +124,16 @@ class StoreGameSidecarTest {
         assertFalse(text.contains("DD_AUTH"))
     }
 
+    @Test fun aPercentSignInTheExeOrWorkingDirectoryReachesTheLauncherEscaped() {
+        val text = StoreLaunch.launcherText(StoreGameSidecar(Store.EA, "Origin.OFR.1", "Percent", "bin/Game%1.exe"))
+        assertTrue(text.contains("cd /d \"%~dp0bin\"\r\n"))
+        assertTrue(text.contains("\r\n\"%~dp0bin\\Game%%1.exe\" %*\r\n"))
+        assertTrue(StoreLaunch.launcherText(sample.copy(exe = "a%b/game.exe", workdir = "a%b"))
+            .contains("cd /d \"%~dp0a%%b\"\r\n"))
+        assertTrue(StoreLaunch.launcherText(sample.copy(exe = "a%b/game.exe"))
+            .contains("cd /d \"%~dp0a%%b\"\r\n"))
+    }
+
     @Test fun aWorkingDirectoryTravelsWithTheSidecar() {
         val root = StoreGameSidecar(Store.GOG, "1207658924", "The Witcher", "System/witcher.exe", workdir = "")
         assertTrue(root.toJson().has("workdir"))

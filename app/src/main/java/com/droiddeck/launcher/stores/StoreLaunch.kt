@@ -39,8 +39,8 @@ object StoreLaunch {
     }
 
     fun launcherText(sidecar: StoreGameSidecar): String {
-        val exe = sidecar.exe.replace('/', '\\')
-        val dir = sidecar.workdir?.let { if (it.isEmpty()) "" else it.replace('/', '\\') }
+        val exe = sidecar.exe.replace('/', '\\').replace("%", "%%")
+        val dir = sidecar.workdir?.let { if (it.isEmpty()) "" else it.replace('/', '\\').replace("%", "%%") }
             ?: exe.substringBeforeLast('\\', "")
         val lines = ArrayList<String>()
         lines += "@echo off"
@@ -167,14 +167,16 @@ object StoreLaunch {
         return sidecar.copy(exe = relative, args = emptyList(), workdir = null)
     }
 
-    fun follow(folder: File, sidecar: StoreGameSidecar, picked: File?) {
-        if (sidecar.store !in SESSION_LAUNCHERS) return
-        runCatching { refreshLauncher(folder, launching(folder, sidecar, picked)) }
-            .onFailure { Log.w(TAG, "launcher not rewritten for ${sidecar.id}: ${it.javaClass.simpleName}") }
-    }
+    private val committing = Any()
 
-    fun refreshLauncher(context: Context, folder: File, sidecar: StoreGameSidecar) =
-        follow(folder, sidecar, AddedGames.pickedExe(context, folder))
+    fun refreshLauncher(context: Context, folder: File, sidecar: StoreGameSidecar): Boolean {
+        if (sidecar.store !in SESSION_LAUNCHERS) return true
+        return synchronized(committing) {
+            runCatching { refreshLauncher(folder, launching(folder, sidecar, AddedGames.pickedExe(context, folder))) }
+                .onFailure { Log.w(TAG, "launcher not rewritten for ${sidecar.id}: ${it.javaClass.simpleName}") }
+                .isSuccess
+        }
+    }
 
     fun refreshLauncher(folder: File, sidecar: StoreGameSidecar) {
         if (sidecar.launcher != LAUNCHER) return
