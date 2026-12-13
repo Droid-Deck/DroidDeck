@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.gameport.feature.downloads
 
+import com.droiddeck.launcher.R
+
 // Adapted from GamePort (gameport-project/gameport-app, GPLv3): feature/downloads/app/gameport/feature/downloads/DownloadsDemo.kt
 
 import androidx.compose.foundation.layout.Box

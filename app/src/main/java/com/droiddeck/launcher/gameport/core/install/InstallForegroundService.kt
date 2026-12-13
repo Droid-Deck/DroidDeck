@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.gameport.core.install
 
+import com.droiddeck.launcher.R
+
 // Adapted from GamePort (gameport-project/gameport-app, GPLv3): core/install/InstallForegroundService.kt
 
 import android.app.Notification

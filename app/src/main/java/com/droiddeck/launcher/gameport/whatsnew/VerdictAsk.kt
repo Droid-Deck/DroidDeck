@@ -34,7 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.Dp
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.material3.LocalMinimumInteractiveComponentEnforcement
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -418,7 +418,7 @@ fun VerdictAskHost(viewModel: VerdictAskViewModel = hiltViewModel()) {
             // The buttons are stacked, each as wide as the window, so no label is cut or wraps: the answers, then "not now" in white.
             // A button reserves an invisible margin to reach 48 dp of touch area, which adds to the space between them: it is taken away here, so the
             // space between the buttons is the one that is written.
-            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+            CompositionLocalProvider(LocalMinimumInteractiveComponentEnforcement provides true) {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Answer(R.string.gp_verdict_worked, glyph = Glyph.CHECK, tint = WorksGreen) { viewModel.onAnswer(Verdict.WORKS) }
                     if (viewModel.offersNoControls) Answer(R.string.gp_verdict_no_controls, glyph = Glyph.EXCLAMATION, tint = OfflineOrange) { viewModel.onAnswer(Verdict.WORKS, noControls = true) }
@@ -461,7 +461,7 @@ private fun StaleNoticeDialog(notice: StaleNotice, onUpdate: () -> Unit, onPatch
             }
         },
         confirmButton = {
-            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+            CompositionLocalProvider(LocalMinimumInteractiveComponentEnforcement provides true) {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     // The one thing to press is in orange, filled, so it cannot be missed.
                     val action: Triple<Int, androidx.compose.ui.graphics.vector.ImageVector, () -> Unit>? = when (notice.kind) {
@@ -521,7 +521,7 @@ private fun IncompatibleAskDialog(question: VerdictQuestion, onWorked: () -> Uni
             }
         },
         confirmButton = {
-            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+            CompositionLocalProvider(LocalMinimumInteractiveComponentEnforcement provides true) {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Answer(R.string.gp_verdict_worked, glyph = Glyph.CHECK, tint = WorksGreen, onClick = onWorked)
                     NotNow(onClose, R.string.gp_verdict_close, Icons.Filled.Close)
@@ -653,7 +653,7 @@ private fun ReportFollowUpDialog(state: ReportFollowUp, discordName: String, onD
             }
         },
         confirmButton = {
-            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+            CompositionLocalProvider(LocalMinimumInteractiveComponentEnforcement provides true) {
                 // The two ways to take the report, side by side at the bottom of the window and nothing else, so the content keeps its room. They wait until the report is made.
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     // The send is not offered once the relay has the report, unless there is a description it does not have yet.

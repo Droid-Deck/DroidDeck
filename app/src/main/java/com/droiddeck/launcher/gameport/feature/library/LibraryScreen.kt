@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.gameport.feature.library
 
+import com.droiddeck.launcher.R
+
 // Adapted from GamePort (gameport-project/gameport-app, GPLv3): feature/library/app/gameport/feature/library/LibraryScreen.kt
 
 import androidx.compose.material.icons.rounded.Download

@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.gameport.feature.store
 
+import com.droiddeck.launcher.R
+
 // Adapted from GamePort (gameport-project/gameport-app, GPLv3): feature/store/app/gameport/feature/store/StoreGameScreen.kt
 
 import com.droiddeck.launcher.gameport.core.designsystem.TourIds
@@ -93,7 +95,6 @@ import com.droiddeck.launcher.gameport.core.model.StorePrice
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
-import com.droiddeck.launcher.gameport.core.designsystem.R as DesignR
 
 private val CONTENT_WIDTH = 900.dp
 private val COVER_WIDTH = 120.dp
@@ -202,7 +203,6 @@ private fun Details(
                     Modifier.align(Alignment.BottomEnd).padding(start = COVER_WIDTH + 34.dp, end = 12.dp, bottom = 10.dp).tourTarget(TourIds.STOREGAME_LABELS),
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
                     Chips(content, app)
                 }
@@ -216,7 +216,7 @@ private fun Details(
                     modifier = Modifier.width(COVER_WIDTH).aspectRatio(2f / 3f).glass(cover).clip(cover),
                 )
                 Column(Modifier.weight(1f).height(COVER_WIDTH * 1.5f), verticalArrangement = Arrangement.Bottom) {
-                    FlowRow(Modifier.tourTarget(TourIds.STOREGAME_BUTTONS), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                    FlowRow(Modifier.tourTarget(TourIds.STOREGAME_BUTTONS), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Buttons(content, app, onAdd, onOpenSteam, wish, onWish)
                     }
                 }
@@ -693,7 +693,7 @@ private fun SteamLabelButton(label: String?, onClick: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(painterResource(DesignR.drawable.ic_steam), contentDescription = words, tint = Color.White, modifier = Modifier.size(22.dp))
+        Icon(painterResource(R.drawable.gp_ic_steam), contentDescription = words, tint = Color.White, modifier = Modifier.size(22.dp))
         if (label != null) Text(label, color = Color.White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1)
         Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(15.dp))
     }

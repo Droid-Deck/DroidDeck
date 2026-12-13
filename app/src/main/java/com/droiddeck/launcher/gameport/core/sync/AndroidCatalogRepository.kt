@@ -130,8 +130,8 @@ class AndroidCatalogRepository internal constructor(
     @Inject
     constructor(@ApplicationContext context: Context, age: com.droiddeck.launcher.gameport.core.settings.AgeStore, adult: com.droiddeck.launcher.gameport.core.settings.AdultApps) : this(
         folder = context.filesDir,
-        snapshot = { runCatching { context.assets.open(SNAPSHOT).bufferedReader().use { it.readText() } }.getOrNull() },
-        transport = HttpCatalogTransport(),
+        snapshot = { kotlin.runCatching { context.assets.open(SNAPSHOT).bufferedReader().use { it.readText() } }.getOrNull() },
+        transport = HttpCatalogTransport(HttpCatalogTransport.BASE),
         canSeeAdult = age.canSeeAdult,
         adult = adult,
     )

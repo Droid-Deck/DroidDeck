@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.gameport.feature.settings
 
+import com.droiddeck.launcher.R
+
 // Adapted from GamePort (gameport-project/gameport-app, GPLv3): feature/settings/app/gameport/feature/settings/UpdatesSection.kt
 
 import android.text.format.DateUtils

@@ -24,7 +24,7 @@ import kotlinx.coroutines.flow.update
  */
 @Singleton
 class GameIssuesRepository @Inject constructor(
-    @dagger.hilt.android.qualifiers.ApplicationContext private val context: android.content.Context,
+    @com.droiddeck.launcher.gameport.di.ApplicationContext private val context: android.content.Context,
     private val installer: GameInstallRepository,
     private val coordinator: CloudSyncCoordinator,
     private val syncStatus: SyncStatusStore,

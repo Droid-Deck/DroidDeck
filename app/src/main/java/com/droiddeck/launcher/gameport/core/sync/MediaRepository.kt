@@ -29,7 +29,7 @@ class MediaRepository internal constructor(
     now: () -> Long = System::currentTimeMillis,
 ) {
     @Inject
-    constructor(@ApplicationContext context: Context, adult: AdultApps) : this(context.filesDir, HttpCatalogTransport(), adult)
+    constructor(@ApplicationContext context: Context, adult: AdultApps) : this(context.filesDir, HttpCatalogTransport(HttpCatalogTransport.BASE), adult)
 
     private val kept = KeptFile(folder, "android-media.json", "v1/media.json", transport, now, REFRESH_MS)
     private val lock = Mutex()

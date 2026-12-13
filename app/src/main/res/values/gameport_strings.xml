@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation,ExtraTranslation">
-    <!-- core/designsystem -->
     <string name="gp_speed_megabytes">%1$s MB/s</string>
     <string name="gp_speed_megabits">%1$s Mb/s</string>
     <string name="gp_back">Back</string>
@@ -90,196 +89,6 @@
     <string name="gp_libraries_tick_size_mb">%1$.1f MB</string>
     <string name="gp_storemedia_mute">Turn the sound off</string>
     <string name="gp_storemedia_unmute">Turn the sound on</string>
-
-    <!-- app -->
-    <string name="gp_app_name">GamePort</string>
-    <string name="gp_whatsnew_title">What\'s new in GamePort %1$s</string>
-    <string name="gp_whatsnew_preview">Preview: the games are made up and nothing is patched.</string>
-    <string name="gp_incompatible_title">Games confirmed as incompatible</string>
-    <plurals name="gp_incompatible_intro">
-        <item quantity="one">%1$d game of the library is confirmed as incompatible. It is hidden from the home and can be shown again in Settings > Incompatible games.</item>
-        <item quantity="other">%1$d games of the library are confirmed as incompatible. They are hidden from the home and can be shown again in Settings > Incompatible games.</item>
-    </plurals>
-    <string name="gp_verdict_title">%1$s: did it work?</string>
-    <string name="gp_verdict_shared">The answer helps to know which games work, and is sent to the project without any name.</string>
-    <string name="gp_verdict_kept">The answer stays on this device: sending is off in Settings.</string>
-    <string name="gp_verdict_where">Only the game, the answer, the version of GamePort, the kind of device and the launch arguments in use are sent. After \"It did not work\" or \"Works offline only\", a technical report is sent too. The choice is in Settings > Account.</string>
-    <string name="gp_verdict_worked">It worked</string>
-    <string name="gp_verdict_failed">It did not work</string>
-    <string name="gp_verdict_offline_only">Works offline only</string>
-    <string name="gp_verdict_no_controls">Works, but not the controls</string>
-    <string name="gp_verdict_incompatible_title">%1$s: known as incompatible</string>
-    <string name="gp_verdict_incompatible_body">This game is known not to work. If it worked anyway, saying so helps. Otherwise, this window can simply be closed.</string>
-    <string name="gp_verdict_incompatible_sent">Only that it worked is sent to the project, without any name. No report is sent.</string>
-    <string name="gp_verdict_close">Close</string>
-    <string name="gp_stale_update_title">%1$s: GamePort not up to date</string>
-    <string name="gp_stale_update_body">A newer GamePort fixes many problems.</string>
-    <string name="gp_stale_patch_title">%1$s: patch not up to date</string>
-    <string name="gp_stale_patch_body">Patching now. Worth another try after.</string>
-    <string name="gp_stale_later_body">The game is not on the latest patch.</string>
-    <string name="gp_stale_not_counted">Answer not counted.</string>
-    <string name="gp_stale_update_action">Update GamePort</string>
-    <string name="gp_stale_patch_action">Patch the game</string>
-    <string name="gp_stale_patch_failed">The patch could not start now.</string>
-    <string name="gp_stale_progress_action">See progress</string>
-    <string name="gp_verdict_later">Not now</string>
-    <string name="gp_report_title">Thanks for the answer</string>
-    <string name="gp_report_short_run">The game ran for only a few seconds. A description of what appeared on screen, or of the problem after playing a little longer, makes the report much more useful.</string>
-    <string name="gp_report_intro">Sorry it did not work. A small technical report goes with the answer: versions, files and logs of the game, never a name, an e-mail address or an account.</string>
-    <string name="gp_report_auto_sending">Sending the report…</string>
-    <string name="gp_report_intro_offline">Thanks for the answer. A small technical report goes with it: versions, files and logs of the game, never a name, an e-mail address or an account.</string>
-    <string name="gp_report_status_working">Preparing the report…</string>
-    <string name="gp_report_status_ready">The report is ready and goes with the answer.</string>
-    <string name="gp_report_status_sent">Report sent, thanks.</string>
-    <string name="gp_report_status_waiting">The report will be sent as soon as this device is online.</string>
-    <string name="gp_report_status_off">Automatic sending is off in Settings, so the report was not sent.</string>
-    <string name="gp_report_status_refused">The report could not be sent.</string>
-    <string name="gp_report_status_unavailable">No report could be made for this game.</string>
-    <string name="gp_report_saved">Saved in Downloads: %1$s</string>
-    <string name="gp_report_save_failed">The report could not be saved.</string>
-    <string name="gp_report_download">Download the report</string>
-    <string name="gp_report_send">Send the report</string>
-    <string name="gp_report_description_label">Describe the problem (optional)</string>
-    <string name="gp_report_description_why">A few words help a lot: the report shows how the game ran, not what was seen.</string>
-    <string name="gp_whatsnew_games">Games concerned:</string>
-    <plurals name="gp_whatsnew_alert_title">
-        <item quantity="one">%1$d game must be patched again to benefit from these new features.</item>
-        <item quantity="other">%1$d games must be patched again to benefit from these new features.</item>
-    </plurals>
-    <string name="gp_whatsnew_in_this_version">In this version:</string>
-    <string name="gp_whatsnew_on_screen">Not patched now because they are on screen: %1$s.</string>
-    <string name="gp_whatsnew_android_note">Some games are patched without any confirmation and others ask for one: it is a constraint of the game, not of GamePort.</string>
-    <string name="gp_whatsnew_patch_all">Patch all</string>
-    <string name="gp_whatsnew_later">See later</string>
-    <string name="gp_whatsnew_got_it">Got it</string>
-    <string name="gp_whatsnew_close">Close</string>
-    <string name="gp_whatsnew_running">Patching %1$d of %2$d</string>
-    <string name="gp_whatsnew_done">All the games are patched.</string>
-    <string name="gp_whatsnew_partial">Some games were not patched and can be patched from their page: %1$s.</string>
-    <string name="gp_whatsnew_stop">Stop</string>
-    <string name="gp_tour_home_tabs_title">VR and flat games</string>
-    <string name="gp_tour_home_tabs_text">Games made for VR and ordinary games are kept apart. The tabs switch between them, and the shoulder buttons of a controller do the same.</string>
-    <string name="gp_tour_home_new_title">New with an Android version</string>
-    <string name="gp_tour_home_new_text">Games that just got an Android version. A game owned on Steam opens its page, any other opens its page in the store.</string>
-    <string name="gp_tour_home_all_title">The library</string>
-    <string name="gp_tour_home_all_text">Every game of the Steam account that can be used here. A cover opens the page of the game, and a long press opens a menu with the quick actions.</string>
-    <string name="gp_tour_home_search_title">Search</string>
-    <string name="gp_tour_home_search_text">Finds a game by its name in the library.</string>
-    <string name="gp_tour_home_filters_title">Filters</string>
-    <string name="gp_tour_home_filters_text">Narrows the library, for example to installed games only. The number on the button says how many filters are on, so a filter left on is never a mystery.</string>
-    <string name="gp_tour_home_store_title">Store</string>
-    <string name="gp_tour_home_store_text">Every game of Steam that has an Android version, whether the account has it or not. Filters narrow the list, for example to the games not owned yet, and a free game can be added to the Steam account from its page.</string>
-    <string name="gp_tour_home_downloads_title">Downloads</string>
-    <string name="gp_tour_home_downloads_text">What is being downloaded, patched and installed, with the progress of each game.</string>
-    <string name="gp_tour_home_compat_title">Compatibility table</string>
-    <string name="gp_tour_home_compat_text">What players report for every game: works, works offline only, mixed or does not work. It helps to pick a game before installing it.</string>
-    <string name="gp_tour_home_settings_title">Settings</string>
-    <string name="gp_tour_home_settings_text">The Steam account, downloads, appearance, updates, and a Help section with every label explained and every tour.</string>
-    <string name="gp_tour_game_labels_title">What is known about the game</string>
-    <string name="gp_tour_game_labels_text">The labels say whether the game is for VR, whether it is owned or shared, and what players report: works, offline only, mixed, problems or incompatible. Settings > Help shows every case.</string>
-    <string name="gp_tour_game_issues_title">Notices</string>
-    <string name="gp_tour_game_issues_text">When an installed game needs something, a notice appears here with its action: a new version, a newer patch, a missing permission, saves that differ, controllers to remap. Nothing is shown when all is well.</string>
-    <string name="gp_tour_game_actions_title">Install and play</string>
-    <string name="gp_tour_game_actions_text">The main button installs the game, then starts it. While it downloads, a card shows the steps and the extra content, and it can be paused or cancelled. When a new version or a newer patch is waiting, the button asks what to do first.</string>
-    <string name="gp_tour_game_notes_title">Notifications</string>
-    <string name="gp_tour_game_notes_text">What wants a look: a new version, a newer patch, saves that do not agree with Steam, a game adapted by GamePort. The bell carries their number and opens or closes the card; each line leads to what it is about.</string>
-    <string name="gp_tour_game_menu_title">Menu</string>
-    <string name="gp_tour_game_menu_text">Everything else about the game in one panel: its saves, its Workshop, its controllers, its compatibility options, reporting a problem, its page in the shop, favorites, hiding it, and uninstalling it.</string>
-    <string name="gp_tour_game_saves_title">Saves</string>
-    <string name="gp_tour_game_saves_text">Saves are kept in sync with Steam Cloud. An orange dot says the saves on this device and on Steam do not agree, and the page explains which one is newer.</string>
-    <string name="gp_tour_game_report_title">Report a problem</string>
-    <string name="gp_tour_game_report_text">Prepares a report with the logs of the game and sends it to the project, without any name or account.</string>
-    <string name="gp_tour_game_compat_title">Compatibility options</string>
-    <string name="gp_tour_game_compat_text">The options that make a game work: use the controls of the Steam Frame, and follow the recentering of the device. A small dot says GamePort adapted the game by itself.</string>
-    <string name="gp_tour_game_controllers_title">Controllers</string>
-    <string name="gp_tour_game_controllers_text">Maps the buttons of the controls the game expects onto the controllers of this device. The color says whether the Steam Frame controls are forced or set up automatically.</string>
-    <string name="gp_tour_game_settings_title">Game settings</string>
-    <string name="gp_tour_game_settings_text">Settings kept for this game only, such as the height of the player.</string>
-    <string name="gp_tour_game_info_title">Size and play time</string>
-    <string name="gp_tour_game_info_text">The size of the download and of the installed game, and the time played on this device and on Steam.</string>
-    <string name="gp_tour_offer_title">A tour of this page?</string>
-    <string name="gp_tour_offer_text">A short tour explains the labels, notices and buttons of a game\'s page. It is offered only once, and can be started again from Settings > Help.</string>
-    <string name="gp_tour_offer_start">Start the tour</string>
-    <string name="gp_tour_offer_later">Not now</string>
-    <string name="gp_tour_store_tabs_title">All, VR or flat</string>
-    <string name="gp_tour_store_tabs_text">Shows every game with an Android version, only the VR ones or only the flat ones. It appears on devices that run VR.</string>
-    <string name="gp_tour_store_search_title">Search</string>
-    <string name="gp_tour_store_search_text">Finds a game by its name among the games with an Android version.</string>
-    <string name="gp_tour_store_filters_title">Filters</string>
-    <string name="gp_tour_store_filters_text">Opens the filters of the list. The number on the button says how many are on, so a filter left on is never a mystery.</string>
-    <string name="gp_tour_store_sort_title">Order and view</string>
-    <string name="gp_tour_store_sort_text">Orders the list, for example by name, rating, popularity, release date, price or discount.</string>
-    <string name="gp_tour_store_state_title">Availability, library and compatibility</string>
-    <string name="gp_tour_store_state_text">Three switches on one row: what can be installed or is coming, what the Steam account has or not, and what works on this device or not. All, the first position of each, shows every game, including those nobody rated.</string>
-    <string name="gp_tour_store_list_title">The list</string>
-    <string name="gp_tour_store_list_text">A game of the library opens its own page, and any other opens its page in the store, which sends to Steam. Covers show the price and a mark for what players report.</string>
-    <string name="gp_tour_storegame_labels_title">Labels</string>
-    <string name="gp_tour_storegame_labels_text">Over the picture, the labels say what kind of game it is and what players report for this kind of device.</string>
-    <string name="gp_tour_storegame_buttons_title">Steam and the library</string>
-    <string name="gp_tour_storegame_buttons_text">The first button opens the game on Steam, with its price and the history of its prices. For a game already in the library, another button opens its page. A free game or demo can be added to the library from here, after a confirmation that names it.</string>
-    <string name="gp_tour_storegame_details_title">Details</string>
-    <string name="gp_tour_storegame_details_text">The facts about the game and the languages Steam lists for it, as a table.</string>
-    <string name="gp_tour_table_search_title">Search</string>
-    <string name="gp_tour_table_search_text">Finds a game of the table by its name.</string>
-    <string name="gp_tour_table_filters_title">Filters</string>
-    <string name="gp_tour_table_filters_text">Keeps only the games that work, or only those with problems. Touching a filter again takes it off.</string>
-    <string name="gp_tour_table_card_title">A game</string>
-    <string name="gp_tour_table_card_text">Each card shows how many players answered and the numbers for the kind of device in use. The outline and the label at the bottom right give the verdict. A game of the account opens its page, any other opens its page in the store.</string>
-    <string name="gp_tour_table_unfold_title">Other devices</string>
-    <string name="gp_tour_table_unfold_text">The arrow unfolds the numbers for the other kinds of device. It is greyed when nobody answered with another.</string>
-    <string name="gp_tour_downloads_header_title">Downloads</string>
-    <string name="gp_tour_downloads_header_text">Every game being downloaded, patched or installed, and the ones already installed. The list is empty when nothing is going on.</string>
-    <string name="gp_tour_downloads_updates_title">Updates</string>
-    <string name="gp_tour_downloads_updates_text">With several games that have a new version, a line offers to update them all at once.</string>
-    <string name="gp_tour_downloads_entry_title">A game</string>
-    <string name="gp_tour_downloads_entry_text">Each game has its line: the steps and progress while it installs, then buttons to pause, resume, cancel or discard, to update, play or uninstall. The name opens the page of the game.</string>
-    <string name="gp_tour_gamecompat_frame_title">Steam Frame controls</string>
-    <string name="gp_tour_gamecompat_frame_text">Forces the detection of the Steam Frame\'s controllers. Useful when the game starts but does not react to the controllers. A warning appears when no control for them was seen the last time the game ran.</string>
-    <string name="gp_tour_gamecompat_recenter_title">Recentering</string>
-    <string name="gp_tour_gamecompat_recenter_text">Automatic, On or Off. Useful when recentering does not bring the game back in front. Automatic decides by itself, and says so when it turned recentering on.</string>
-    <string name="gp_tour_controllers_cards_title">Controls and destinations</string>
-    <string name="gp_tour_controllers_cards_text">Each control of the Steam Frame\'s controllers is listed with where it goes on this device\'s controllers. Selecting one opens a list where one or more destinations are ticked.</string>
-    <string name="gp_tour_controllers_reset_title">Reset</string>
-    <string name="gp_tour_controllers_reset_text">Erases the choices for this game, and GamePort\'s mapping applies again.</string>
-    <string name="gp_tour_saves_refresh_title">Refresh</string>
-    <string name="gp_tour_saves_refresh_text">Looks again at the saves on this device and on Steam Cloud.</string>
-    <string name="gp_tour_saves_summary_title">Where the saves stand</string>
-    <string name="gp_tour_saves_summary_text">Says whether the saves on this device and on Steam are the same, when each was last seen, and warns when the device is offline.</string>
-    <string name="gp_tour_saves_files_title">Files</string>
-    <string name="gp_tour_saves_files_text">Each save file with its state on this device and on Steam.</string>
-    <string name="gp_tour_saves_actions_title">Settling a difference</string>
-    <string name="gp_tour_saves_actions_text">Two ways: restore Steam\'s saves onto this device, or send this device\'s saves to Steam. The change happens the next time the game starts, after a confirmation, and a safety copy is kept first.</string>
-    <string name="gp_tour_store_view_list_title">Low list</string>
-    <string name="gp_tour_store_view_list_text">The first button shows the games as a low list, with several games on a row, so a lot of them are seen at once.</string>
-    <string name="gp_tour_store_view_columns_title">Games per row</string>
-    <string name="gp_tour_store_view_columns_text">Pressed again while the list is shown, the button goes to another number of games a row. The number is written on it.</string>
-    <string name="gp_tour_store_view_columns_again_text">And again: it goes round 2, 3 and 4 games a row.</string>
-    <string name="gp_tour_store_view_covers_title">Covers</string>
-    <string name="gp_tour_store_view_covers_text">The second button shows the covers, larger, with the price and the mark of what players report on each. The tour then puts back the display chosen before.</string>
-    <string name="gp_tour_caption_next">Next page</string>
-    <string name="gp_tour_caption_start">Complete tour</string>
-    <string name="gp_tour_enter_home">The home</string>
-    <string name="gp_tour_enter_store">The store</string>
-    <string name="gp_tour_enter_store_game">A game of the store</string>
-    <string name="gp_tour_enter_table">The compatibility table</string>
-    <string name="gp_tour_enter_downloads">The downloads</string>
-    <string name="gp_tour_enter_game">A game\'s page</string>
-    <string name="gp_tour_enter_game_compat">The compatibility options</string>
-    <string name="gp_tour_enter_controllers">The controllers</string>
-    <string name="gp_tour_enter_saves">The saves</string>
-    <string name="gp_tour_enter_settings">The settings</string>
-    <string name="gp_tour_settings_categories_title">Categories</string>
-    <string name="gp_tour_settings_categories_text">The settings are in categories: the Steam account, downloads, appearance, the home, language, updates, the management of installed games, the default configuration of games, hidden and incompatible games, and Help.</string>
-    <string name="gp_tour_settings_look_title">Appearance and colours</string>
-    <string name="gp_tour_settings_look_text">The accent colour of buttons and highlights, and the gradient behind every page, ready-made or picked colour by colour, with the size of covers and more. The tour tries a few, then puts back the ones chosen.</string>
-    <string name="gp_tour_settings_help_title">Help</string>
-    <string name="gp_tour_settings_help_text">Where the complete tour and the tour of each page are started again, with every label, notice and button explained, and the link to the Discord.</string>
-    <string name="gp_tour_next_page">Next: %1$s</string>
-    <string name="gp_expansion_notice_title">Games that may be missing files</string>
-    <string name="gp_expansion_notice_text">These games have large files beside their app, and GamePort cannot check that they are all in place:\n\n%1$s\n\nIf one does not start or lacks content, open its page and press Repair: its large files are downloaded again, and the game stays installed.</string>
-    <string name="gp_expansion_notice_ok">Understood</string>
-
-    <!-- feature/auth -->
     <string name="gp_auth_title">GamePort</string>
     <string name="gp_auth_sign_in_qr">Sign in with a QR code</string>
     <string name="gp_auth_sign_in_password">Sign in with an account name</string>
@@ -302,8 +111,6 @@
     <string name="gp_auth_failed">Sign-in failed</string>
     <string name="gp_auth_retry">Try again</string>
     <string name="gp_auth_qr_description">Steam sign-in QR code</string>
-
-    <!-- feature/compat -->
     <string name="gp_compat_title">Compatibility</string>
     <string name="gp_compat_subtitle">What players report for each game, device by device</string>
     <string name="gp_compat_search_hint">Search a game</string>
@@ -368,8 +175,6 @@
         <item quantity="one">held %1$d%% of the play time, %2$d player</item>
         <item quantity="other">held %1$d%% of the play time, %2$d players</item>
     </plurals>
-
-    <!-- feature/downloads -->
     <string name="gp_downloads_title">Downloads and installed games</string>
     <string name="gp_downloads_back">Back</string>
     <string name="gp_downloads_empty">Nothing is downloading and no game is installed yet.</string>
@@ -392,8 +197,6 @@
     <string name="gp_downloads_choose_version">A version must be chosen: open the game</string>
     <string name="gp_downloads_choose_duplicate">A copy is already installed: open the game to choose</string>
     <string name="gp_demo_notice">Preview: made-up values, nothing is installed</string>
-
-    <!-- feature/game -->
     <string name="gp_game_back">Back</string>
     <string name="gp_game_install">Install</string>
     <string name="gp_game_cancel">Cancel</string>
@@ -784,7 +587,7 @@
     <string name="gp_game_version_headset">VR version</string>
     <string name="gp_game_version_flat">Version without VR</string>
     <string name="gp_report_open">Report a problem</string>
-    <string name="gp_report_title">Report a problem</string>
+    <string name="gp_report_title">Thanks for the answer</string>
     <string name="gp_report_message">This sends the project a technical file that helps find why %1$s does not work, with no personal data. A ticket on GitHub can be opened too.</string>
     <string name="gp_report_contents">It contains the versions of GamePort, of the game and of its patch.\nThe device and its system.\nThe player\'s choices for the game, and how it ran, frame rate included.\nThe game\'s files and everything inside its APK.\nThe Steam interfaces it asks for.\nThe game\'s log, its start and its latest lines, and GamePort\'s.\nHow its last runs ended, with the crash report Android kept.\nWhat GamePort did for it, such as the download, the patch and the install.\nAccount numbers, e-mail addresses, network addresses and the account name are removed from the text files.</string>
     <string name="gp_report_working">Preparing the report…</string>
@@ -862,7 +665,6 @@
     <string name="gp_report_status_waiting">The report will be sent as soon as this device is online.</string>
     <string name="gp_report_status_refused">The report could not be sent.</string>
     <string name="gp_report_status_unavailable">No report could be made for this game.</string>
-    <string name="gp_demo_notice">Preview: made-up values, nothing is installed</string>
     <string name="gp_issue_expansion_unchecked">This game has large files beside its app, and GamePort cannot check that they are all there. If it lacks content or does not start, repairing downloads them again.</string>
     <string name="gp_issue_expansion_unchecked_action">Repair</string>
     <string name="gp_repair_title">Repair this game?</string>
@@ -955,8 +757,6 @@
     <string name="gp_gameperf_hover_percent">%1$d %%</string>
     <string name="gp_gameperf_hover_hertz">%1$d Hz</string>
     <string name="gp_gameperf_button">Performance</string>
-
-    <!-- The card of the last run, under the one of the size and the version -->
     <string name="gp_game_run_title">Last session</string>
     <string name="gp_game_run_performance">Performance</string>
     <string name="gp_game_run_memory_free_short">%1$s free</string>
@@ -977,8 +777,6 @@
     <string name="gp_issue_resolution_slow_no_screen">The game could not keep up with an image of %1$d × %2$d for one eye. A lower resolution often helps.</string>
     <string name="gp_game_run_mb">%1$d MB</string>
     <string name="gp_game_run_gb">%1$.1f GB</string>
-
-    <!-- Sending the libraries of a game, from its settings -->
     <string name="gp_game_settings_libraries">Help fix this game</string>
     <string name="gp_libraries_description">The libraries of the game\'s files can be sent with a report, to help find why it does not work. Only the files listed before sending go, with the usual report, which holds no personal data.</string>
     <string name="gp_libraries_name_why">Required, so the project can talk about it on its Discord. Kept for next time.</string>
@@ -1095,8 +893,6 @@
     <string name="gp_gameperf_sharpening_unavailable">Not available for this game on this device.</string>
     <string name="gp_gameperf_sharpening_force">Force sharpening, even if it slows the game a lot</string>
     <string name="gp_gameperf_sharpening_force_legend">By default, the sharpening is turned off in a game that loses too many frames per second.</string>
-
-    <!-- feature/library -->
     <string name="gp_library_search_hint">Search games</string>
     <string name="gp_library_downloads">Downloads and installed games</string>
     <string name="gp_library_more">More</string>
@@ -1179,8 +975,6 @@
         <item quantity="one">An Android version is now available for %d followed game.</item>
         <item quantity="other">Android versions are now available for %d followed games.</item>
     </plurals>
-
-    <!-- feature/settings -->
     <string name="gp_settings_title">Settings</string>
     <string name="gp_settings_category_account">Steam account</string>
     <string name="gp_settings_category_downloads">Downloads</string>
@@ -1485,8 +1279,6 @@
     <string name="gp_settings_sharpness_low">Low</string>
     <string name="gp_settings_sharpness_medium">Medium</string>
     <string name="gp_settings_sharpness_high">High</string>
-
-    <!-- feature/store -->
     <string name="gp_store_title">Android games</string>
     <plurals name="gp_store_count">
         <item quantity="one">%1$d game with an Android version</item>
@@ -1513,7 +1305,6 @@
     <string name="gp_store_chip_new">New</string>
     <string name="gp_store_chip_future">Coming</string>
     <string name="gp_store_owned">In your library</string>
-
     <string name="gp_storegame_vr_only">VR only</string>
     <string name="gp_storegame_vr_supported">VR supported</string>
     <string name="gp_storegame_flat">Flat game</string>
@@ -1646,12 +1437,9 @@
     <string name="gp_storegame_price_sale_fine_past">%1$s · on %2$s</string>
     <string name="gp_storegame_price_instead_of">instead of %1$s</string>
     <string name="gp_store_all_games">All games</string>
-    <string name="gp_demo_notice">Preview: made-up values, nothing is installed</string>
     <string name="gp_demo_game_summary">The short description of the game appears here, as the catalog gives it.</string>
     <string name="gp_demo_tag_adventure">Adventure</string>
     <string name="gp_demo_tag_vr">VR</string>
-
-    <!-- feature/sync -->
     <string name="gp_conflict_title">Save conflict</string>
     <string name="gp_conflict_explanation">The saves on this device and the ones on the Steam account are different, and both changed since they were last in sync. One has to be chosen for the game to start with.</string>
     <string name="gp_conflict_this_headset">On this device</string>
@@ -1672,5 +1460,182 @@
     <string name="gp_play_anyway_detail">%1$s starts without a Steam ticket. A game that logs in to its own online services can fail or close. Play time is not counted on Steam. The other device is not touched.</string>
     <string name="gp_play_once">The choice only applies to this launch.</string>
     <string name="gp_play_choose">Choose</string>
-
+    <string name="gp_app_name">GamePort</string>
+    <string name="gp_whatsnew_title">What\'s new in GamePort %1$s</string>
+    <string name="gp_whatsnew_preview">Preview: the games are made up and nothing is patched.</string>
+    <string name="gp_incompatible_title">Games confirmed as incompatible</string>
+    <plurals name="gp_incompatible_intro">
+        <item quantity="one">%1$d game of the library is confirmed as incompatible. It is hidden from the home and can be shown again in Settings > Incompatible games.</item>
+        <item quantity="other">%1$d games of the library are confirmed as incompatible. They are hidden from the home and can be shown again in Settings > Incompatible games.</item>
+    </plurals>
+    <string name="gp_verdict_title">%1$s: did it work?</string>
+    <string name="gp_verdict_shared">The answer helps to know which games work, and is sent to the project without any name.</string>
+    <string name="gp_verdict_kept">The answer stays on this device: sending is off in Settings.</string>
+    <string name="gp_verdict_where">Only the game, the answer, the version of GamePort, the kind of device and the launch arguments in use are sent. After \"It did not work\" or \"Works offline only\", a technical report is sent too. The choice is in Settings > Account.</string>
+    <string name="gp_verdict_worked">It worked</string>
+    <string name="gp_verdict_failed">It did not work</string>
+    <string name="gp_verdict_offline_only">Works offline only</string>
+    <string name="gp_verdict_no_controls">Works, but not the controls</string>
+    <string name="gp_verdict_incompatible_title">%1$s: known as incompatible</string>
+    <string name="gp_verdict_incompatible_body">This game is known not to work. If it worked anyway, saying so helps. Otherwise, this window can simply be closed.</string>
+    <string name="gp_verdict_incompatible_sent">Only that it worked is sent to the project, without any name. No report is sent.</string>
+    <string name="gp_verdict_close">Close</string>
+    <string name="gp_stale_update_title">%1$s: GamePort not up to date</string>
+    <string name="gp_stale_update_body">A newer GamePort fixes many problems.</string>
+    <string name="gp_stale_patch_title">%1$s: patch not up to date</string>
+    <string name="gp_stale_patch_body">Patching now. Worth another try after.</string>
+    <string name="gp_stale_later_body">The game is not on the latest patch.</string>
+    <string name="gp_stale_not_counted">Answer not counted.</string>
+    <string name="gp_stale_update_action">Update GamePort</string>
+    <string name="gp_stale_patch_action">Patch the game</string>
+    <string name="gp_stale_patch_failed">The patch could not start now.</string>
+    <string name="gp_stale_progress_action">See progress</string>
+    <string name="gp_verdict_later">Not now</string>
+    <string name="gp_report_short_run">The game ran for only a few seconds. A description of what appeared on screen, or of the problem after playing a little longer, makes the report much more useful.</string>
+    <string name="gp_report_intro">Sorry it did not work. A small technical report goes with the answer: versions, files and logs of the game, never a name, an e-mail address or an account.</string>
+    <string name="gp_report_auto_sending">Sending the report…</string>
+    <string name="gp_report_intro_offline">Thanks for the answer. A small technical report goes with it: versions, files and logs of the game, never a name, an e-mail address or an account.</string>
+    <string name="gp_report_status_working">Preparing the report…</string>
+    <string name="gp_report_status_ready">The report is ready and goes with the answer.</string>
+    <string name="gp_report_status_off">Automatic sending is off in Settings, so the report was not sent.</string>
+    <string name="gp_report_saved">Saved in Downloads: %1$s</string>
+    <string name="gp_report_save_failed">The report could not be saved.</string>
+    <string name="gp_report_download">Download the report</string>
+    <string name="gp_whatsnew_games">Games concerned:</string>
+    <plurals name="gp_whatsnew_alert_title">
+        <item quantity="one">%1$d game must be patched again to benefit from these new features.</item>
+        <item quantity="other">%1$d games must be patched again to benefit from these new features.</item>
+    </plurals>
+    <string name="gp_whatsnew_in_this_version">In this version:</string>
+    <string name="gp_whatsnew_on_screen">Not patched now because they are on screen: %1$s.</string>
+    <string name="gp_whatsnew_android_note">Some games are patched without any confirmation and others ask for one: it is a constraint of the game, not of GamePort.</string>
+    <string name="gp_whatsnew_patch_all">Patch all</string>
+    <string name="gp_whatsnew_later">See later</string>
+    <string name="gp_whatsnew_got_it">Got it</string>
+    <string name="gp_whatsnew_close">Close</string>
+    <string name="gp_whatsnew_running">Patching %1$d of %2$d</string>
+    <string name="gp_whatsnew_done">All the games are patched.</string>
+    <string name="gp_whatsnew_partial">Some games were not patched and can be patched from their page: %1$s.</string>
+    <string name="gp_whatsnew_stop">Stop</string>
+    <string name="gp_tour_home_tabs_title">VR and flat games</string>
+    <string name="gp_tour_home_tabs_text">Games made for VR and ordinary games are kept apart. The tabs switch between them, and the shoulder buttons of a controller do the same.</string>
+    <string name="gp_tour_home_new_title">New with an Android version</string>
+    <string name="gp_tour_home_new_text">Games that just got an Android version. A game owned on Steam opens its page, any other opens its page in the store.</string>
+    <string name="gp_tour_home_all_title">The library</string>
+    <string name="gp_tour_home_all_text">Every game of the Steam account that can be used here. A cover opens the page of the game, and a long press opens a menu with the quick actions.</string>
+    <string name="gp_tour_home_search_title">Search</string>
+    <string name="gp_tour_home_search_text">Finds a game by its name in the library.</string>
+    <string name="gp_tour_home_filters_title">Filters</string>
+    <string name="gp_tour_home_filters_text">Narrows the library, for example to installed games only. The number on the button says how many filters are on, so a filter left on is never a mystery.</string>
+    <string name="gp_tour_home_store_title">Store</string>
+    <string name="gp_tour_home_store_text">Every game of Steam that has an Android version, whether the account has it or not. Filters narrow the list, for example to the games not owned yet, and a free game can be added to the Steam account from its page.</string>
+    <string name="gp_tour_home_downloads_title">Downloads</string>
+    <string name="gp_tour_home_downloads_text">What is being downloaded, patched and installed, with the progress of each game.</string>
+    <string name="gp_tour_home_compat_title">Compatibility table</string>
+    <string name="gp_tour_home_compat_text">What players report for every game: works, works offline only, mixed or does not work. It helps to pick a game before installing it.</string>
+    <string name="gp_tour_home_settings_title">Settings</string>
+    <string name="gp_tour_home_settings_text">The Steam account, downloads, appearance, updates, and a Help section with every label explained and every tour.</string>
+    <string name="gp_tour_game_labels_title">What is known about the game</string>
+    <string name="gp_tour_game_labels_text">The labels say whether the game is for VR, whether it is owned or shared, and what players report: works, offline only, mixed, problems or incompatible. Settings > Help shows every case.</string>
+    <string name="gp_tour_game_issues_title">Notices</string>
+    <string name="gp_tour_game_issues_text">When an installed game needs something, a notice appears here with its action: a new version, a newer patch, a missing permission, saves that differ, controllers to remap. Nothing is shown when all is well.</string>
+    <string name="gp_tour_game_actions_title">Install and play</string>
+    <string name="gp_tour_game_actions_text">The main button installs the game, then starts it. While it downloads, a card shows the steps and the extra content, and it can be paused or cancelled. When a new version or a newer patch is waiting, the button asks what to do first.</string>
+    <string name="gp_tour_game_notes_title">Notifications</string>
+    <string name="gp_tour_game_notes_text">What wants a look: a new version, a newer patch, saves that do not agree with Steam, a game adapted by GamePort. The bell carries their number and opens or closes the card; each line leads to what it is about.</string>
+    <string name="gp_tour_game_menu_title">Menu</string>
+    <string name="gp_tour_game_menu_text">Everything else about the game in one panel: its saves, its Workshop, its controllers, its compatibility options, reporting a problem, its page in the shop, favorites, hiding it, and uninstalling it.</string>
+    <string name="gp_tour_game_saves_title">Saves</string>
+    <string name="gp_tour_game_saves_text">Saves are kept in sync with Steam Cloud. An orange dot says the saves on this device and on Steam do not agree, and the page explains which one is newer.</string>
+    <string name="gp_tour_game_report_title">Report a problem</string>
+    <string name="gp_tour_game_report_text">Prepares a report with the logs of the game and sends it to the project, without any name or account.</string>
+    <string name="gp_tour_game_compat_title">Compatibility options</string>
+    <string name="gp_tour_game_compat_text">The options that make a game work: use the controls of the Steam Frame, and follow the recentering of the device. A small dot says GamePort adapted the game by itself.</string>
+    <string name="gp_tour_game_controllers_title">Controllers</string>
+    <string name="gp_tour_game_controllers_text">Maps the buttons of the controls the game expects onto the controllers of this device. The color says whether the Steam Frame controls are forced or set up automatically.</string>
+    <string name="gp_tour_game_settings_title">Game settings</string>
+    <string name="gp_tour_game_settings_text">Settings kept for this game only, such as the height of the player.</string>
+    <string name="gp_tour_game_info_title">Size and play time</string>
+    <string name="gp_tour_game_info_text">The size of the download and of the installed game, and the time played on this device and on Steam.</string>
+    <string name="gp_tour_offer_title">A tour of this page?</string>
+    <string name="gp_tour_offer_text">A short tour explains the labels, notices and buttons of a game\'s page. It is offered only once, and can be started again from Settings > Help.</string>
+    <string name="gp_tour_offer_start">Start the tour</string>
+    <string name="gp_tour_offer_later">Not now</string>
+    <string name="gp_tour_store_tabs_title">All, VR or flat</string>
+    <string name="gp_tour_store_tabs_text">Shows every game with an Android version, only the VR ones or only the flat ones. It appears on devices that run VR.</string>
+    <string name="gp_tour_store_search_title">Search</string>
+    <string name="gp_tour_store_search_text">Finds a game by its name among the games with an Android version.</string>
+    <string name="gp_tour_store_filters_title">Filters</string>
+    <string name="gp_tour_store_filters_text">Opens the filters of the list. The number on the button says how many are on, so a filter left on is never a mystery.</string>
+    <string name="gp_tour_store_sort_title">Order and view</string>
+    <string name="gp_tour_store_sort_text">Orders the list, for example by name, rating, popularity, release date, price or discount.</string>
+    <string name="gp_tour_store_state_title">Availability, library and compatibility</string>
+    <string name="gp_tour_store_state_text">Three switches on one row: what can be installed or is coming, what the Steam account has or not, and what works on this device or not. All, the first position of each, shows every game, including those nobody rated.</string>
+    <string name="gp_tour_store_list_title">The list</string>
+    <string name="gp_tour_store_list_text">A game of the library opens its own page, and any other opens its page in the store, which sends to Steam. Covers show the price and a mark for what players report.</string>
+    <string name="gp_tour_storegame_labels_title">Labels</string>
+    <string name="gp_tour_storegame_labels_text">Over the picture, the labels say what kind of game it is and what players report for this kind of device.</string>
+    <string name="gp_tour_storegame_buttons_title">Steam and the library</string>
+    <string name="gp_tour_storegame_buttons_text">The first button opens the game on Steam, with its price and the history of its prices. For a game already in the library, another button opens its page. A free game or demo can be added to the library from here, after a confirmation that names it.</string>
+    <string name="gp_tour_storegame_details_title">Details</string>
+    <string name="gp_tour_storegame_details_text">The facts about the game and the languages Steam lists for it, as a table.</string>
+    <string name="gp_tour_table_search_title">Search</string>
+    <string name="gp_tour_table_search_text">Finds a game of the table by its name.</string>
+    <string name="gp_tour_table_filters_title">Filters</string>
+    <string name="gp_tour_table_filters_text">Keeps only the games that work, or only those with problems. Touching a filter again takes it off.</string>
+    <string name="gp_tour_table_card_title">A game</string>
+    <string name="gp_tour_table_card_text">Each card shows how many players answered and the numbers for the kind of device in use. The outline and the label at the bottom right give the verdict. A game of the account opens its page, any other opens its page in the store.</string>
+    <string name="gp_tour_table_unfold_title">Other devices</string>
+    <string name="gp_tour_table_unfold_text">The arrow unfolds the numbers for the other kinds of device. It is greyed when nobody answered with another.</string>
+    <string name="gp_tour_downloads_header_title">Downloads</string>
+    <string name="gp_tour_downloads_header_text">Every game being downloaded, patched or installed, and the ones already installed. The list is empty when nothing is going on.</string>
+    <string name="gp_tour_downloads_updates_title">Updates</string>
+    <string name="gp_tour_downloads_updates_text">With several games that have a new version, a line offers to update them all at once.</string>
+    <string name="gp_tour_downloads_entry_title">A game</string>
+    <string name="gp_tour_downloads_entry_text">Each game has its line: the steps and progress while it installs, then buttons to pause, resume, cancel or discard, to update, play or uninstall. The name opens the page of the game.</string>
+    <string name="gp_tour_gamecompat_frame_title">Steam Frame controls</string>
+    <string name="gp_tour_gamecompat_frame_text">Forces the detection of the Steam Frame\'s controllers. Useful when the game starts but does not react to the controllers. A warning appears when no control for them was seen the last time the game ran.</string>
+    <string name="gp_tour_gamecompat_recenter_title">Recentering</string>
+    <string name="gp_tour_gamecompat_recenter_text">Automatic, On or Off. Useful when recentering does not bring the game back in front. Automatic decides by itself, and says so when it turned recentering on.</string>
+    <string name="gp_tour_controllers_cards_title">Controls and destinations</string>
+    <string name="gp_tour_controllers_cards_text">Each control of the Steam Frame\'s controllers is listed with where it goes on this device\'s controllers. Selecting one opens a list where one or more destinations are ticked.</string>
+    <string name="gp_tour_controllers_reset_title">Reset</string>
+    <string name="gp_tour_controllers_reset_text">Erases the choices for this game, and GamePort\'s mapping applies again.</string>
+    <string name="gp_tour_saves_refresh_title">Refresh</string>
+    <string name="gp_tour_saves_refresh_text">Looks again at the saves on this device and on Steam Cloud.</string>
+    <string name="gp_tour_saves_summary_title">Where the saves stand</string>
+    <string name="gp_tour_saves_summary_text">Says whether the saves on this device and on Steam are the same, when each was last seen, and warns when the device is offline.</string>
+    <string name="gp_tour_saves_files_title">Files</string>
+    <string name="gp_tour_saves_files_text">Each save file with its state on this device and on Steam.</string>
+    <string name="gp_tour_saves_actions_title">Settling a difference</string>
+    <string name="gp_tour_saves_actions_text">Two ways: restore Steam\'s saves onto this device, or send this device\'s saves to Steam. The change happens the next time the game starts, after a confirmation, and a safety copy is kept first.</string>
+    <string name="gp_tour_store_view_list_title">Low list</string>
+    <string name="gp_tour_store_view_list_text">The first button shows the games as a low list, with several games on a row, so a lot of them are seen at once.</string>
+    <string name="gp_tour_store_view_columns_title">Games per row</string>
+    <string name="gp_tour_store_view_columns_text">Pressed again while the list is shown, the button goes to another number of games a row. The number is written on it.</string>
+    <string name="gp_tour_store_view_columns_again_text">And again: it goes round 2, 3 and 4 games a row.</string>
+    <string name="gp_tour_store_view_covers_title">Covers</string>
+    <string name="gp_tour_store_view_covers_text">The second button shows the covers, larger, with the price and the mark of what players report on each. The tour then puts back the display chosen before.</string>
+    <string name="gp_tour_caption_next">Next page</string>
+    <string name="gp_tour_caption_start">Complete tour</string>
+    <string name="gp_tour_enter_home">The home</string>
+    <string name="gp_tour_enter_store">The store</string>
+    <string name="gp_tour_enter_store_game">A game of the store</string>
+    <string name="gp_tour_enter_table">The compatibility table</string>
+    <string name="gp_tour_enter_downloads">The downloads</string>
+    <string name="gp_tour_enter_game">A game\'s page</string>
+    <string name="gp_tour_enter_game_compat">The compatibility options</string>
+    <string name="gp_tour_enter_controllers">The controllers</string>
+    <string name="gp_tour_enter_saves">The saves</string>
+    <string name="gp_tour_enter_settings">The settings</string>
+    <string name="gp_tour_settings_categories_title">Categories</string>
+    <string name="gp_tour_settings_categories_text">The settings are in categories: the Steam account, downloads, appearance, the home, language, updates, the management of installed games, the default configuration of games, hidden and incompatible games, and Help.</string>
+    <string name="gp_tour_settings_look_title">Appearance and colours</string>
+    <string name="gp_tour_settings_look_text">The accent colour of buttons and highlights, and the gradient behind every page, ready-made or picked colour by colour, with the size of covers and more. The tour tries a few, then puts back the ones chosen.</string>
+    <string name="gp_tour_settings_help_title">Help</string>
+    <string name="gp_tour_settings_help_text">Where the complete tour and the tour of each page are started again, with every label, notice and button explained, and the link to the Discord.</string>
+    <string name="gp_tour_next_page">Next: %1$s</string>
+    <string name="gp_expansion_notice_title">Games that may be missing files</string>
+    <string name="gp_expansion_notice_text">These games have large files beside their app, and GamePort cannot check that they are all in place:\n\n%1$s\n\nIf one does not start or lacks content, open its page and press Repair: its large files are downloaded again, and the game stays installed.</string>
+    <string name="gp_expansion_notice_ok">Understood</string>
 </resources>

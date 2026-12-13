@@ -4,6 +4,8 @@
 
 package com.droiddeck.launcher.gameport.feature.game
 
+import com.droiddeck.launcher.R
+
 import com.droiddeck.launcher.gameport.core.designsystem.TourIds
 import com.droiddeck.launcher.gameport.core.designsystem.PerformanceTeal
 import com.droiddeck.launcher.gameport.core.designsystem.tourTarget
@@ -812,7 +814,7 @@ private fun GameDetails(
             // What concerns the game as a whole sits at the top right, level with the back button, as small as the buttons of the shop's header.
             // On a darker, more solid ground than the glass: over the artwork the buttons are hard to see otherwise.
             // The buttons keep the size they are given, without the 48 dp touch minimum, so the group is as low as asked.
-            CompositionLocalProvider(androidx.compose.material3.LocalMinimumInteractiveComponentSize provides 0.dp) {
+            CompositionLocalProvider(androidx.compose.material3.LocalMinimumInteractiveComponentEnforcement provides false) {
             Column(Modifier.align(Alignment.TopEnd).padding(end = 32.dp, top = 16.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             // Each button has the page's colour behind its glass (no ground around the group): they read over the artwork without a patch under them.
             val buttonFill = Brush.linearGradient(LocalBackdropColors.current.toList())

@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.gameport.feature.settings
 
+import com.droiddeck.launcher.R
+
 // Adapted from GamePort (gameport-project/gameport-app, GPLv3): feature/settings/app/gameport/feature/settings/ManageGamesSection.kt
 
 import android.text.format.DateUtils
@@ -107,7 +109,7 @@ internal fun ManageGamesSection(
     if (state.games.isEmpty()) {
         Text(stringResource(R.string.gp_manage_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
     } else {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.gp_manage_sort), color = MaterialTheme.colorScheme.onSurfaceVariant)
             ManageSort.entries.forEach { option ->
                 GlassChip(stringResource(option.label), onClick = { sort = option }, accent = if (sort == option) MaterialTheme.colorScheme.primary else null)

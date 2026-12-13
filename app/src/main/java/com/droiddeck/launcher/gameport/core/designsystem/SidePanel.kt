@@ -32,7 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.material3.LocalMinimumInteractiveComponentEnforcement
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -89,7 +89,7 @@ fun SidePanel(
                     .padding(24.dp),
             ) {
                 // The panel is not inside the surface of the page: the text would be black without a colour of its own.
-                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp, LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+                CompositionLocalProvider(LocalMinimumInteractiveComponentEnforcement provides false, LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
                         GlassIconButton(onClick = onClose) { Icon(Icons.Filled.Close, contentDescription = closeLabel) }

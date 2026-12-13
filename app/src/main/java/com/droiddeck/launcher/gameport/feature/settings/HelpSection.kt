@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.gameport.feature.settings
 
+import com.droiddeck.launcher.R
+
 // Adapted from GamePort (gameport-project/gameport-app, GPLv3): feature/settings/app/gameport/feature/settings/HelpSection.kt
 
 import androidx.compose.foundation.background
@@ -65,7 +67,6 @@ import com.droiddeck.launcher.gameport.core.model.HelpIssueCase
 import com.droiddeck.launcher.gameport.core.model.IssueTone
 import com.droiddeck.launcher.gameport.core.model.TourKind
 import com.droiddeck.launcher.gameport.core.settings.FeaturePage
-import com.droiddeck.launcher.gameport.core.designsystem.R as DesignR
 
 /** Where the project is found: the invitation is the one in the README. */
 private val CompatGreen = Color(0xFF66BB6A)

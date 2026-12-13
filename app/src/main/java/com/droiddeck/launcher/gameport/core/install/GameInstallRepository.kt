@@ -25,16 +25,16 @@ import com.droiddeck.launcher.gameport.core.model.VersionOption
 import com.droiddeck.launcher.gameport.core.model.AuthState
 import com.droiddeck.launcher.gameport.core.model.vr.VrPlatforms
 import com.droiddeck.launcher.gameport.core.settings.GameDefaults
-import com.droiddeck.launcher.gameport.core.patch.GamePatcher
-import com.droiddeck.launcher.gameport.core.patch.ApkPatch
+import com.droiddeck.launcher.gameport.patch.GamePatcher
+import com.droiddeck.launcher.gameport.patch.ApkPatch
 import com.droiddeck.launcher.gameport.core.model.SteamFramePluginState
-import com.droiddeck.launcher.gameport.core.patch.PatchCatalog
-import com.droiddeck.launcher.gameport.core.patch.PatchContext
-import com.droiddeck.launcher.gameport.core.patch.PatchVersioning
-import com.droiddeck.launcher.gameport.core.patch.patches.GamePortRemovalPatch
-import com.droiddeck.launcher.gameport.core.patch.patches.PackageRenamePatch
-import com.droiddeck.launcher.gameport.core.patch.patches.PatchVersionPatch
-import com.droiddeck.launcher.gameport.core.patch.patches.VrLauncherPatch
+import com.droiddeck.launcher.gameport.patch.PatchCatalog
+import com.droiddeck.launcher.gameport.patch.PatchContext
+import com.droiddeck.launcher.gameport.patch.PatchVersioning
+import com.droiddeck.launcher.gameport.patch.patches.GamePortRemovalPatch
+import com.droiddeck.launcher.gameport.patch.patches.PackageRenamePatch
+import com.droiddeck.launcher.gameport.patch.patches.PatchVersionPatch
+import com.droiddeck.launcher.gameport.patch.patches.VrLauncherPatch
 import com.droiddeck.launcher.gameport.core.steam.GameDownloader
 import com.droiddeck.launcher.gameport.core.steam.SteamAuthRepository
 import com.droiddeck.launcher.gameport.di.ApplicationContext
@@ -861,11 +861,11 @@ class GameInstallRepository @Inject constructor(
      * A game that does not is run in compatibility mode, and a frame rate asked for is refused.
      */
     fun declaresSupportedDevices(appId: Int): Boolean =
-        installedPackage(appId)?.let { packages.metaDataString(it, com.droiddeck.launcher.gameport.core.patch.patches.MetaSupportedDevicesPatch.NAME) != null } == true
+        installedPackage(appId)?.let { packages.metaDataString(it, com.droiddeck.launcher.gameport.patch.patches.MetaSupportedDevicesPatch.NAME) != null } == true
 
     /** True when GamePort added that declaration (it leaves a mark): patching the game again with the choice off takes it away. */
     fun carriesSupportedDevicesMark(appId: Int): Boolean =
-        installedPackage(appId)?.let { packages.metaDataString(it, com.droiddeck.launcher.gameport.core.patch.patches.MetaSupportedDevicesPatch.MARK) != null } == true
+        installedPackage(appId)?.let { packages.metaDataString(it, com.droiddeck.launcher.gameport.patch.patches.MetaSupportedDevicesPatch.MARK) != null } == true
 
     /** The name the game is installed under, whether or not GamePort chose it. */
     fun installPackageFor(appId: Int): String? = renamedPackageFor(appId) ?: installedPackage(appId)
@@ -979,16 +979,16 @@ class GameInstallRepository @Inject constructor(
         return version != PatchVersionPatch.REMOVED && PatchVersioning.isOutdated(version, context)
     }
 
-    /** True while the installed game holds the VR entry [com.droiddeck.launcher.gameport.core.patch.patches.VrGameActivityPatch] gives its own activity. */
+    /** True while the installed game holds the VR entry [com.droiddeck.launcher.gameport.patch.patches.VrGameActivityPatch] gives its own activity. */
     fun observeVrGameActivityEntry(appId: Int): Flow<Boolean> = packages.packageChanges().map {
         val packageName = installed.all()[appId]?.takeIf(packages::isInstalled)
-        packageName != null && packages.hasMetaData(packageName, com.droiddeck.launcher.gameport.core.patch.patches.VrGameActivityPatch.META_KEY)
+        packageName != null && packages.hasMetaData(packageName, com.droiddeck.launcher.gameport.patch.patches.VrGameActivityPatch.META_KEY)
     }
 
-    /** True while the installed game holds the stand-in [com.droiddeck.launcher.gameport.core.patch.patches.OvrPluginStandInPatch] gave it for Meta's OVRPlugin. */
+    /** True while the installed game holds the stand-in [com.droiddeck.launcher.gameport.patch.patches.OvrPluginStandInPatch] gave it for Meta's OVRPlugin. */
     fun observeOvrPluginStandIn(appId: Int): Flow<Boolean> = packages.packageChanges().map {
         val packageName = installed.all()[appId]?.takeIf(packages::isInstalled)
-        packageName != null && packages.hasMetaData(packageName, com.droiddeck.launcher.gameport.core.patch.patches.OvrPluginStandInPatch.META_KEY)
+        packageName != null && packages.hasMetaData(packageName, com.droiddeck.launcher.gameport.patch.patches.OvrPluginStandInPatch.META_KEY)
     }
 
     /**
@@ -1003,8 +1003,8 @@ class GameInstallRepository @Inject constructor(
         // A game the player took GamePort's patch off has nothing to choose: whatever marks an earlier patch left, it says nothing.
         if (packages.metaDataInt(packageName, PatchVersionPatch.META_KEY) == PatchVersionPatch.REMOVED) return SteamFramePluginState.NONE
         return when {
-            !packages.hasMetaData(packageName, com.droiddeck.launcher.gameport.core.patch.patches.SteamFrameExtensionsPatch.META_PLUGIN) -> SteamFramePluginState.NONE
-            packages.hasMetaData(packageName, com.droiddeck.launcher.gameport.core.patch.patches.SteamFrameExtensionsPatch.META_OFFERED) -> SteamFramePluginState.OFFERED
+            !packages.hasMetaData(packageName, com.droiddeck.launcher.gameport.patch.patches.SteamFrameExtensionsPatch.META_PLUGIN) -> SteamFramePluginState.NONE
+            packages.hasMetaData(packageName, com.droiddeck.launcher.gameport.patch.patches.SteamFrameExtensionsPatch.META_OFFERED) -> SteamFramePluginState.OFFERED
             else -> SteamFramePluginState.AVAILABLE
         }
     }

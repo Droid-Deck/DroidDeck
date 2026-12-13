@@ -137,7 +137,6 @@ class StoreViewModel @Inject constructor(
         val chosen = (shown[1] as StoreFilters).let { picked -> if (canSeeAdult) picked else picked.copy(quick = picked.quick - StoreFilter.ADULT - StoreFilter.NOT_ADULT) }
         val keptNow = shown[2] as StoreFilters?
         val mode = shown[3] as StoreViewMode
-        @Suppress("UNCHECKED_CAST")
         val (columns, order) = shown[4] as Pair<Int, StoreSort>
         if (listed == null) return@combine StoreUiState.Unavailable
         val today = LocalDate.now()

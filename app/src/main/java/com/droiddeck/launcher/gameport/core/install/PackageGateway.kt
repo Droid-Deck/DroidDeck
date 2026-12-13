@@ -54,11 +54,11 @@ class PackageGateway @Inject constructor(
 
     /** True when the installed copy of [packageName] carries GamePort's name or logo: the disguise was applied to it, whatever the game's settings say now. */
     fun carriesStoreDisguise(packageName: String): Boolean =
-        metaDataString(packageName, com.droiddeck.launcher.gameport.core.patch.patches.PicoDisguisePatch.MARK) != null || runCatching {
-            packageManager.getApplicationLabel(packageManager.getApplicationInfo(packageName, 0)).toString().endsWith(com.droiddeck.launcher.gameport.core.patch.patches.AppLabelPatch.DISGUISE_SUFFIX)
+        metaDataString(packageName, com.droiddeck.launcher.gameport.patch.patches.PicoDisguisePatch.MARK) != null || runCatching {
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(packageName, 0)).toString().endsWith(com.droiddeck.launcher.gameport.patch.patches.AppLabelPatch.DISGUISE_SUFFIX)
         }.getOrDefault(false)
 
-    /** The Android version of this device: a game that asks for a newer one is not installable here as it is ([com.droiddeck.launcher.gameport.core.patch.patches.MinSdkPatch]). */
+    /** The Android version of this device: a game that asks for a newer one is not installable here as it is ([com.droiddeck.launcher.gameport.patch.patches.MinSdkPatch]). */
     val deviceSdk: Int get() = android.os.Build.VERSION.SDK_INT
 
     fun packageNameOf(apk: File): String? = runCatching {
@@ -94,7 +94,7 @@ class PackageGateway @Inject constructor(
      * recognised under either. Null for a game installed under its own name.
      */
     fun originalPackageOf(packageName: String): String? =
-        metaDataString(packageName, com.droiddeck.launcher.gameport.core.patch.patches.PackageRenamePatch.META_ORIGINAL)?.takeIf { it != packageName }
+        metaDataString(packageName, com.droiddeck.launcher.gameport.patch.patches.PackageRenamePatch.META_ORIGINAL)?.takeIf { it != packageName }
 
     /**
      * The GamePort that patched [packageName], by its package name: the one written into the game, or the released one for a game patched before it was.

@@ -39,6 +39,7 @@ class App : Application() {
         com.droiddeck.launcher.ui.Themes.loadGradient(this)
         com.droiddeck.launcher.ui.BuildWatermark.install(this)
         HomeApp.trackRecents(this)
+        if (process == packageName) com.droiddeck.launcher.gameport.GamePortStartup.start(this)
         if (process == "$packageName:xboxlogin") {
             if (android.os.Build.VERSION.SDK_INT >= 28) android.webkit.WebView.setDataDirectorySuffix("xbox")
             return

@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.gameport.core.designsystem
 
+import com.droiddeck.launcher.R
+
 // Adapted from GamePort (gameport-project/gameport-app, GPLv3): core/designsystem/app/gameport/core/designsystem/BackButton.kt
 
 import androidx.compose.material.icons.Icons

@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.gameport.app
 
+import com.droiddeck.launcher.R
+
 // Adapted from GamePort (gameport-project/gameport-app, GPLv3): app/app/gameport/GamePortApp.kt
 
 import androidx.navigation.NavController

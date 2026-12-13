@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.gameport.feature.store
 
+import com.droiddeck.launcher.R
+
 // Adapted from GamePort (gameport-project/gameport-app, GPLv3): feature/store/app/gameport/feature/store/StoreScreen.kt
 
 import com.droiddeck.launcher.gameport.core.designsystem.TourIds

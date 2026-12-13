@@ -18,7 +18,7 @@ import com.droiddeck.launcher.gameport.core.settings.AppLocale
 
 /** In front of a launching game while its saves and Steam's disagree, or while another device plays with the account; closes once the player has answered. */
 class SyncActivity : ComponentActivity() {
-    private val viewModel: SyncViewModel by viewModels()
+    private val viewModel: SyncViewModel by viewModels { com.droiddeck.launcher.gameport.di.GamePortViewModels }
 
     override fun attachBaseContext(newBase: Context) = super.attachBaseContext(AppLocale.wrap(newBase))
 

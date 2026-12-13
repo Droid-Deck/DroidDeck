@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.gameport.feature.auth
 
+import com.droiddeck.launcher.R
+
 // Adapted from GamePort (gameport-project/gameport-app, GPLv3): feature/auth/app/gameport/feature/auth/QrCode.kt
 
 import androidx.compose.foundation.Image

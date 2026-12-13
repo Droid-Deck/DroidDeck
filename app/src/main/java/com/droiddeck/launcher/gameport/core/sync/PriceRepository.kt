@@ -33,8 +33,8 @@ class PriceRepository internal constructor(
     @Inject
     constructor(@ApplicationContext context: Context) : this(
         folder = File(context.filesDir, "prices").also { it.mkdirs() },
-        asset = { path -> runCatching { context.assets.open("$ASSETS/$path").bufferedReader().use { it.readText() } }.getOrNull() },
-        transport = HttpCatalogTransport(),
+        asset = { path -> kotlin.runCatching { context.assets.open("$ASSETS/$path").bufferedReader().use { it.readText() } }.getOrNull() },
+        transport = HttpCatalogTransport(HttpCatalogTransport.BASE),
     )
 
     private val lock = Mutex()

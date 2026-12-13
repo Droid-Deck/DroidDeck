@@ -152,7 +152,7 @@ class GameViewModel @Inject constructor(
     gameDefaults: com.droiddeck.launcher.gameport.core.settings.GameDefaults,
     private val verdicts: com.droiddeck.launcher.gameport.core.settings.GameVerdicts,
     private val mediaRepository: com.droiddeck.launcher.gameport.core.sync.MediaRepository,
-    @dagger.hilt.android.qualifiers.ApplicationContext private val context: android.content.Context,
+    @com.droiddeck.launcher.gameport.di.ApplicationContext private val context: android.content.Context,
 ) : ViewModel() {
     init {
         // The arguments Steam lists for starting the game are kept now, so the game starts with them even without a connection.

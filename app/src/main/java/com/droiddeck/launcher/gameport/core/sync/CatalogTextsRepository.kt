@@ -29,8 +29,8 @@ class CatalogTextsRepository internal constructor(
     @Inject
     constructor(@ApplicationContext context: Context) : this(
         folder = context.filesDir,
-        snapshot = { code -> runCatching { context.assets.open("android-catalog/text/$code.json").bufferedReader().use { it.readText() } }.getOrNull() },
-        transport = HttpCatalogTransport(),
+        snapshot = { code -> kotlin.runCatching { context.assets.open("android-catalog/text/$code.json").bufferedReader().use { it.readText() } }.getOrNull() },
+        transport = HttpCatalogTransport(HttpCatalogTransport.BASE),
     )
 
     private val lock = Mutex()

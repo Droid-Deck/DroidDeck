@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.gameport.feature.sync
 
+import com.droiddeck.launcher.R
+
 // Adapted from GamePort (gameport-project/gameport-app, GPLv3): feature/sync/app/gameport/feature/sync/ConflictScreen.kt
 
 import com.droiddeck.launcher.gameport.core.designsystem.GlassButton

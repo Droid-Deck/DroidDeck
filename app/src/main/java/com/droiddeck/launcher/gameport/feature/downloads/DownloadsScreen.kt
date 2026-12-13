@@ -4,6 +4,8 @@
 
 package com.droiddeck.launcher.gameport.feature.downloads
 
+import com.droiddeck.launcher.R
+
 import com.droiddeck.launcher.gameport.core.designsystem.TourIds
 import com.droiddeck.launcher.gameport.core.designsystem.tourTarget
 import androidx.compose.runtime.LaunchedEffect

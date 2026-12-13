@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.gameport.feature.game
 
+import com.droiddeck.launcher.R
+
 // Adapted from GamePort (gameport-project/gameport-app, GPLv3): feature/game/app/gameport/feature/game/SteamBrowser.kt
 
 import android.content.pm.ApplicationInfo

@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.gameport.feature.compat
 
+import com.droiddeck.launcher.R
+
 // Adapted from GamePort (gameport-project/gameport-app, GPLv3): feature/compat/app/gameport/feature/compat/CompatParts.kt
 
 import androidx.compose.foundation.layout.Arrangement

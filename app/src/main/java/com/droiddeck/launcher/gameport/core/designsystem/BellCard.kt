@@ -19,7 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.material3.LocalMinimumInteractiveComponentEnforcement
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -62,7 +62,7 @@ fun BellCard(
     // One shape for the card and its arrow: the edge is drawn once, all around, so nothing separates the arrow from the card.
     val bubble = remember(offset, arrowOnLeft) { BubbleShape(corner = 16.dp, arrowWidth = 22.dp, arrowHeight = arrowHeight, arrowOffset = offset, arrowOnLeft = arrowOnLeft) }
     // The buttons keep the size they are given: without it the cross grows to the 48 dp Android keeps for a finger and sticks out of the card (the game page switches it off for its whole header).
-    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+    CompositionLocalProvider(LocalMinimumInteractiveComponentEnforcement provides false) {
     Column(
         // At least as wide as the arrow's place needs: the arrow stands on the straight part of the top edge, never on the rounded corner.
         modifier

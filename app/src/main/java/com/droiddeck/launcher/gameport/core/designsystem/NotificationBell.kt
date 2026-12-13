@@ -20,7 +20,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.material3.LocalMinimumInteractiveComponentEnforcement
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -60,7 +60,7 @@ fun NotificationBell(count: Int, onClick: () -> Unit, contentDescription: String
         }
     }
     // 40 dp stays 40 dp: the 48 dp Android keeps for a finger would make the bell larger than the buttons beside it, and put its arrow off centre.
-    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+    CompositionLocalProvider(LocalMinimumInteractiveComponentEnforcement provides false) {
     Box(modifier) {
         GlassIconButton(onClick = onClick, modifier = buttonModifier.size(size)) {
             Icon(

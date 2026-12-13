@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.gameport.app
 
+import com.droiddeck.launcher.R
+
 // Adapted from GamePort (gameport-project/gameport-app, GPLv3): app/app/gameport/TourSteps.kt
 
 import com.droiddeck.launcher.gameport.core.designsystem.TourIds

@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.gameport.feature.settings
 
+import com.droiddeck.launcher.R
+
 // Adapted from GamePort (gameport-project/gameport-app, GPLv3): feature/settings/app/gameport/feature/settings/SettingsScreen.kt
 
 import com.droiddeck.launcher.gameport.core.designsystem.TourIds
@@ -610,7 +612,7 @@ private fun CategoryItem(entry: Category, selected: Boolean, compact: Boolean, m
 
 /** Whether adult games are shown: the answer to the question asked once, which can be changed here at any time. */
 @Composable
-private fun AgeBlock(viewModel: AgeViewModel = androidx.hilt.navigation.compose.hiltViewModel()) {
+private fun AgeBlock(viewModel: AgeViewModel = com.droiddeck.launcher.gameport.di.hiltViewModel()) {
     val canSee by viewModel.canSeeAdult.collectAsStateWithLifecycle()
     Row(Modifier.fillMaxWidth().widthIn(max = 720.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {

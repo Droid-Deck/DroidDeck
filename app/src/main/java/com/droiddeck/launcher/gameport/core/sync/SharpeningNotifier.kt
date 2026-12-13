@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.gameport.core.sync
 
+import com.droiddeck.launcher.R
+
 // Adapted from GamePort (gameport-project/gameport-app, GPLv3): core/sync/SharpeningNotifier.kt
 
 import android.app.NotificationChannel

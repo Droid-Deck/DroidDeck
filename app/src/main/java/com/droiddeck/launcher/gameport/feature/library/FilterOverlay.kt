@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.gameport.feature.library
 
+import com.droiddeck.launcher.R
+
 // Adapted from GamePort (gameport-project/gameport-app, GPLv3): feature/library/app/gameport/feature/library/FilterOverlay.kt
 
 import androidx.activity.compose.BackHandler
@@ -33,7 +35,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.material3.LocalMinimumInteractiveComponentEnforcement
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -92,7 +94,7 @@ internal fun FilterOverlay(open: Boolean, filters: LibraryFilters, onChange: (Li
                     .padding(24.dp),
             ) {
               // Chips and the switch keep their own size: without the 48 dp touch minimum, every group has the same margins.
-              CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+              CompositionLocalProvider(LocalMinimumInteractiveComponentEnforcement provides false) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.gp_filter_title), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
                     GlassIconButton(onClick = onClose) { Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.gp_filter_close)) }

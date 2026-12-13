@@ -603,6 +603,24 @@
         <receiver
             android:name=".gameport.core.sync.AchievementDismissReceiver"
             android:exported="false" />
+
+        <!-- Opened by a patched GamePort game, in front of it, when its saves and Steam's disagree. -->
+        <activity
+            android:name=".gameport.feature.sync.SyncActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:screenOrientation="sensorLandscape"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+        <!-- The names the prebuilt in-game hook uses for the app that patched the game. -->
+        <activity-alias
+            android:name="app.gameport.feature.sync.SyncActivity"
+            android:exported="true"
+            android:targetActivity=".gameport.feature.sync.SyncActivity" />
+        <activity-alias
+            android:name="app.gameport.MainActivity"
+            android:exported="true"
+            android:targetActivity=".FrontEndActivity" />
         <service
             android:name=".gameport.core.install.InstallForegroundService"
             android:exported="false"

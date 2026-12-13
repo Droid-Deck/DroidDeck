@@ -87,7 +87,7 @@ import com.droiddeck.launcher.gameport.core.sync.SaveCatchUp
 import com.droiddeck.launcher.gameport.core.sync.SaveSnapshotStore
 import com.droiddeck.launcher.gameport.core.sync.SaveSpaceStore
 import com.droiddeck.launcher.gameport.core.sync.SaveStateRepository
-import com.droiddeck.launcher.gameport.core.sync.SavesBeforeRemoval
+import com.droiddeck.launcher.gameport.core.install.SavesBeforeRemoval
 import com.droiddeck.launcher.gameport.core.sync.SharpeningNotifier
 import com.droiddeck.launcher.gameport.core.sync.SteadierNotifier
 import com.droiddeck.launcher.gameport.core.sync.SteamAchievementSync
@@ -118,11 +118,14 @@ import com.droiddeck.launcher.gameport.feature.store.StoreFilterStore
 import com.droiddeck.launcher.gameport.whatsnew.WhatsNewCatalog
 import com.droiddeck.launcher.gameport.whatsnew.WhatsNewPostponed
 import com.droiddeck.launcher.gameport.whatsnew.WhatsNewPreview
+import com.droiddeck.launcher.gameport.patch.GamePatcher
+import com.droiddeck.launcher.gameport.core.steam.AppNameRepository
+import com.droiddeck.launcher.gameport.core.sync.StoreDlcRepository
 import java.util.Locale
 
 // The objects Hilt gives GamePort's own app, wired by hand: DroidDeck has no dependency-injection framework.
 // Everything is created on first use, from the application Context given to [init].
-object GamePortGraph {
+internal object GamePortGraph {
     private lateinit var app: Context
 
     fun init(context: Context) {
@@ -164,7 +167,8 @@ object GamePortGraph {
     val expansionHandoff by lazy { ExpansionHandoff(app) }
     val expansionVerdicts by lazy { ExpansionVerdicts(app) }
     val expansionVerifier by lazy { ExpansionVerifier(app, steamAuthRepository, gameInstallRepository, installedGames, installedBuilds, expansionVerdicts, steamSessionHolder, packageGateway, cloudSyncCoordinator, reportStore) }
-    val libraryCacheStore: LibraryCacheStore by lazy { FileLibraryCacheStore(app) }
+    val fileLibraryCacheStore by lazy { FileLibraryCacheStore(app) }
+    val libraryCacheStore: LibraryCacheStore get() = fileLibraryCacheStore
     val gameDefaults by lazy { GameDefaults(app) }
     val gameEventLog by lazy { GameEventLog(app) }
     val gameFootprints by lazy { GameFootprints(app, installedGames, packageGateway, expansionHandoff, gameInstallRepository, installedBuilds) }
@@ -180,12 +184,17 @@ object GamePortGraph {
     val incompleteInstalls by lazy { IncompleteInstalls(app) }
     val installedBuilds by lazy { InstalledBuilds(app) }
     val installedGames by lazy { InstalledGames(app) }
-    val steamAuthRepository: SteamAuthRepository by lazy { JavaSteamAuthRepository(tokenStore, steamSessionHolder, libraryCacheStore, steamIdentityStore, achievementCache, downloadRegion, accountRegion) }
-    val freeLicenseRepository: FreeLicenseRepository by lazy { JavaSteamFreeLicenseRepository(steamSessionHolder, javaSteamLibraryRepository) }
-    val gameDownloader: GameDownloader by lazy { JavaSteamGameDownloader(steamSessionHolder) }
-    val steamLibraryRepository: SteamLibraryRepository by lazy { JavaSteamLibraryRepository(steamSessionHolder, libraryCacheStore, steamAuthRepository, ageStore, adultApps, knownAndroidApps) }
+    val javaSteamAuthRepository by lazy { JavaSteamAuthRepository(tokenStore, steamSessionHolder, libraryCacheStore, steamIdentityStore, achievementCache, downloadRegion, accountRegion) }
+    val steamAuthRepository: SteamAuthRepository get() = javaSteamAuthRepository
+    val javaSteamFreeLicenseRepository by lazy { JavaSteamFreeLicenseRepository(steamSessionHolder, javaSteamLibraryRepository) }
+    val freeLicenseRepository: FreeLicenseRepository get() = javaSteamFreeLicenseRepository
+    val javaSteamGameDownloader by lazy { JavaSteamGameDownloader(steamSessionHolder) }
+    val gameDownloader: GameDownloader get() = javaSteamGameDownloader
+    val javaSteamLibraryRepository by lazy { JavaSteamLibraryRepository(steamSessionHolder, libraryCacheStore, steamAuthRepository, ageStore, adultApps, knownAndroidApps) }
+    val steamLibraryRepository: SteamLibraryRepository get() = javaSteamLibraryRepository
     val keystoreTokenStore by lazy { KeystoreTokenStore(app) }
-    val tokenStore: TokenStore by lazy { ClientLoginTokenStore(app, keystoreTokenStore) }
+    val clientLoginTokenStore by lazy { ClientLoginTokenStore(app, keystoreTokenStore) }
+    val tokenStore: TokenStore get() = clientLoginTokenStore
     val launchOptionsRepository by lazy { LaunchOptionsRepository(steamSessionHolder, launchOptionsStore) }
     val launchOptionsStore by lazy { LaunchOptionsStore(app) }
     val launchRecords by lazy { LaunchRecords(app) }
@@ -206,7 +215,8 @@ object GamePortGraph {
     val reinstallNoticeStore by lazy { ReinstallNoticeStore(app) }
     val reportSender by lazy { ReportSender(app, problemReporter, gameVerdicts, deviceProfile, librarySender) }
     val reportStore by lazy { ReportStore(app) }
-    val savesBeforeRemoval: SavesBeforeRemoval by lazy { SaveCatchUp(app, steamAuthRepository, syncStatusStore, installedGames, playtimeTracker, cloudSyncCoordinator) }
+    val saveCatchUp by lazy { SaveCatchUp(app, steamAuthRepository, syncStatusStore, installedGames, playtimeTracker, cloudSyncCoordinator) }
+    val savesBeforeRemoval: SavesBeforeRemoval get() = saveCatchUp
     val saveSnapshotStore by lazy { SaveSnapshotStore(app) }
     val saveSpaceStore by lazy { SaveSpaceStore(app) }
     val saveStateRepository by lazy { SaveStateRepository(saveSnapshotStore, pendingSyncStore, cloudSyncCoordinator, saveSpaceStore, pcSaveBackups, localSavesCleaner) }
@@ -224,7 +234,8 @@ object GamePortGraph {
     val userSettings by lazy { UserSettings(app) }
     val verdictAsker by lazy { VerdictAsker(app, installedGames, gameVerdicts, incompatibleGames, playDecisions, cloudSyncCoordinator, steamAuthRepository, playtimeTracker, userSettings, controllerFeedbackStore, steadierNotifier) }
     val verdictSender by lazy { VerdictSender(app, gameVerdicts, deviceProfile, gameInstallRepository, gameSettingsStore) }
-    val wishlistRepository: WishlistRepository by lazy { WebWishlistRepository(steamWebSession) }
+    val webWishlistRepository by lazy { WebWishlistRepository(steamWebSession) }
+    val wishlistRepository: WishlistRepository get() = webWishlistRepository
     val workshopRepository by lazy { WorkshopRepository(app, installedGames, gameDownloader, gameEventLog) }
 
     val androidCatalogRepository by lazy { AndroidCatalogRepository(app, ageStore, adultApps) }
@@ -233,15 +244,25 @@ object GamePortGraph {
     val catalogTextsRepository by lazy { CatalogTextsRepository(app) }
     val playDecisions by lazy { PlayDecisions(app) }
 
-    val headsetDetector: HeadsetDetector by lazy { DeviceHeadsetDetector(deviceProfile) }
-    val attentionSource: AttentionSource by lazy { InstallAttentionSource(gameIssuesRepository) }
-    val updatesSource: UpdatesSource by lazy { InstalledGamesUpdatesSource(gameUpdatesRepository, appUpdater, steamAuthRepository, patchAllCoordinator, gameInstallRepository) }
-    val libraryActions: LibraryActions by lazy { InstallerLibraryActions(userSettings, gameInstallRepository, playHistoryStore, gameNotices) }
-    val androidCatalogSource: AndroidCatalogSource by lazy { RepositoryAndroidCatalogSource(androidCatalogRepository, priceRepository, accountRegion) }
+    val deviceHeadsetDetector by lazy { DeviceHeadsetDetector(deviceProfile) }
+    val headsetDetector: HeadsetDetector get() = deviceHeadsetDetector
+    val installAttentionSource by lazy { InstallAttentionSource(gameIssuesRepository) }
+    val attentionSource: AttentionSource get() = installAttentionSource
+    val installedGamesUpdatesSource by lazy { InstalledGamesUpdatesSource(gameUpdatesRepository, appUpdater, steamAuthRepository, patchAllCoordinator, gameInstallRepository) }
+    val updatesSource: UpdatesSource get() = installedGamesUpdatesSource
+    val installerLibraryActions by lazy { InstallerLibraryActions(userSettings, gameInstallRepository, playHistoryStore, gameNotices) }
+    val libraryActions: LibraryActions get() = installerLibraryActions
+    val repositoryAndroidCatalogSource by lazy { RepositoryAndroidCatalogSource(androidCatalogRepository, priceRepository, accountRegion) }
+    val androidCatalogSource: AndroidCatalogSource get() = repositoryAndroidCatalogSource
     val storeFilterStore by lazy { StoreFilterStore(app) }
-    val historySource: HistorySource by lazy { StoredHistorySource(playHistoryStore, installedGames, packageGateway, incompatibleGames, compatRepository) }
-    val appearancePreference: AppearancePreference by lazy { UserAppearancePreference(userSettings) }
+    val storedHistorySource by lazy { StoredHistorySource(playHistoryStore, installedGames, packageGateway, incompatibleGames, compatRepository) }
+    val historySource: HistorySource get() = storedHistorySource
+    val userAppearancePreference by lazy { UserAppearancePreference(userSettings) }
+    val appearancePreference: AppearancePreference get() = userAppearancePreference
     val whatsNewCatalog by lazy { WhatsNewCatalog(app) }
     val whatsNewPostponed by lazy { WhatsNewPostponed() }
     val whatsNewPreview by lazy { WhatsNewPreview() }
+    val gamePatcher by lazy { GamePatcher(app) }
+    val appNameRepository by lazy { AppNameRepository(app, steamSessionHolder) }
+    val storeDlcRepository by lazy { StoreDlcRepository(app) }
 }
