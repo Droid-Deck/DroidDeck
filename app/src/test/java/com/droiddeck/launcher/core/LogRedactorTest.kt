@@ -31,6 +31,24 @@ class LogRedactorTest {
         assertEquals("user 76561********1234", LogRedactor.redact("user 76561198012341234"))
     }
 
+    @Test fun steamAccountIdInPathsIsRedacted() {
+        assertEquals(
+            "Uploading /home/u/.steam/steam/userdata/<redacted:account>/config/localconfig.vdf",
+            LogRedactor.redact("Uploading /home/u/.steam/steam/userdata/52075506/config/localconfig.vdf"),
+        )
+        assertEquals(
+            "Steam Controller Configs/<redacted:account>/config/x.vdf",
+            LogRedactor.redact("Steam Controller Configs/52075506/config/x.vdf"),
+        )
+        assertEquals("userdata/0/config", LogRedactor.redact("userdata/0/config"))
+    }
+
+    @Test fun spacedAccountAndFamilyGroupIdsAreRedacted() {
+        assertEquals("Account ID: <redacted:account>", LogRedactor.redact("Account ID: 52075506"))
+        assertEquals("Family Group ID: <redacted:account>", LogRedactor.redact("Family Group ID: 9876543"))
+        assertEquals("account id mismatch", LogRedactor.redact("account id mismatch"))
+    }
+
     @Test fun webApiKeyIsRedactedButDepotChunkIsKept() {
         val key = "0123456789abcdef0123456789abcdef"
         val chunk = "0123456789abcdef0123456789abcdef01234567"

@@ -119,9 +119,10 @@ object LogRedactor {
 
     private const val ACCOUNT_VALUE = "(\"[^\"<\\r\\n]+\"|'[^'<\\r\\n]+'|[^\\s\"'<>&;,}]+)"
     private val ACCOUNT_KV = Regex(
-        "(?i)(?<![A-Za-z0-9_])(account[_-]?name|account[_-]?id|user[_-]?name|epicusername)" +
+        "(?i)(?<![A-Za-z0-9_])(account[_-]?name|account[_\\s-]?id|family[_\\s-]?group[_\\s-]?id|user[_-]?name|epicusername)" +
             "([\"']?\\s*[=:]\\s*|[\"']\\s+)" + ACCOUNT_VALUE
     )
+    private val ACCOUNT_PATH = Regex("(?i)(\\buserdata[/\\\\]|\\bSteam Controller Configs[/\\\\])(\\d{3,})(?![0-9])")
     private val LOGIN_KV = Regex(
         "(?i)(?<![A-Za-z0-9_])(login)(\\s*=\\s*|[\"']\\s*[=:]\\s*|[\"']\\s+)" + ACCOUNT_VALUE
     )
@@ -490,7 +491,10 @@ object LogRedactor {
             for (r in own) if (r.needs == null || out.has(r.needs)) out.set(replaceMatches(out.text, r.regex, "<redacted:ip>"))
             if (out.has("onloginstatechange")) out.set(replaceMatches(out.text, LOGIN_STATE) { "${it.group(1)}<redacted:account>" })
             if ("OnLoginUsersChanged " in out.text) out.set(replaceMatches(out.text, LOGIN_USERS) { "${it.group(1)}<redacted:account>" })
-            if (out.has("account", "user")) {
+            if (out.has("userdata", "controller configs")) {
+                out.set(replaceMatches(out.text, ACCOUNT_PATH) { "${it.group(1)}<redacted:account>" })
+            }
+            if (out.has("account", "user", "family")) {
                 out.set(replaceMatches(out.text, ACCOUNT_KV) { "${it.group(1)}${it.group(2)}${quoted(it.group(3))}" })
             }
             if (out.has("login")) out.set(replaceMatches(out.text, LOGIN_KV) { "${it.group(1)}${it.group(2)}${quoted(it.group(3))}" })
