@@ -23,12 +23,12 @@ object MacGames {
     fun stage(context: Context, root: File) {
         val target = File(root, DIR)
         val pack = AddonPack.MACHLATOR
-        if (!pack.available || !supported(GpuInfo.detect().family)) {
+        if (!supported(GpuInfo.detect().family)) {
             if (target.exists()) target.deleteRecursively()
             return
         }
         if (!pack.installed(context)) {
-            pack.ensure(context)
+            if (pack.available) pack.ensure(context) else if (target.exists()) target.deleteRecursively()
             return
         }
         stageFrom(pack.dir(context), target)

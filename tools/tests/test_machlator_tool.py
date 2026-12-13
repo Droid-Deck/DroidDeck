@@ -48,6 +48,11 @@ class MachlatorToolTest(unittest.TestCase):
         self.assertEqual((self.tool / "compatibilitytool.vdf").read_text(), before)
         self.assertFalse((self.tool / COMPAT["EXTRA_WRAPPER"]).exists())
 
+    def test_the_x86_64_client_does_not_mirror_it_as_a_proton(self):
+        script = (BIN / "droiddeck-steam-x64").read_text()
+        skip = next(line for line in script.splitlines() if "droiddeck-direct|droiddeck-fex" in line and "continue" in line)
+        self.assertIn("|" + COMPAT["MAC_TOOL"] + ")", skip)
+
     def test_launcher_starts_the_runtime_with_the_titles_compatdata(self):
         if shutil.which("bash") is None or os.name == "nt":
             self.skipTest("needs bash")
