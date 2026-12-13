@@ -20,8 +20,8 @@ import java.io.File
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
 class ForcedPackageTest {
-    private val dxvk2 = "dxvk-2.7.1-linux.wcp"
-    private val gplasync = "dxvk-gplasync-2.7.1-1-linux.wcp"
+    private val dxvk2 = "dxvk-gplasync-3.2.1-a6xx-1-linux.wcp"
+    private val gplasync = "dxvk-gplasync-arm64ec-3.2.1-a6xx-1-linux.wcp"
     private lateinit var context: Context
 
     @Before fun setUp() {
@@ -41,7 +41,7 @@ class ForcedPackageTest {
         }
     }
 
-    @Test fun adreno6xxForcesDxvk2AndNothingElseDoes() {
+    @Test fun adreno6xxForcesDxvk321GplasyncAndNothingElseDoes() {
         val rule = ComponentsManager.FORCED_PACKAGES.single { GpuInfo.Family.A6XX in it.families }
         assertEquals("dxvk", rule.comp)
         assertEquals(dxvk2, rule.file)
@@ -55,7 +55,7 @@ class ForcedPackageTest {
         assertTrue(ComponentsManager.FORCED_PACKAGES.none { GpuInfo.Family.A7XX in it.families })
     }
 
-    @Test fun onlyAdreno6xxPinsDxvkAutoToGplasync() {
+    @Test fun onlyAdreno6xxPinsDxvkAutoToGplasyncArm64ec() {
         val rule = ComponentsManager.autoDxvk(gpu(644, GpuInfo.Family.A6XX))!!
         assertEquals(gplasync, rule.file)
         assertEquals("Dxvk-gplasync-Linux", rule.release)
@@ -502,7 +502,7 @@ class ForcedPackageTest {
             gpu(650, GpuInfo.Family.A6XX),
             lookup = { file, release -> item(file, release) },
             fetch = { fetched += it.file },
-            apply = { id, file -> applied += "$id $file"; "DXVK 2.7.1 is now in $id. It applies the next time a game starts." },
+            apply = { id, file -> applied += "$id $file"; "DXVK 3.2.1-a6xx is now in $id. It applies the next time a game starts." },
         )
         assertEquals(listOf(dxvk2), fetched)
         assertEquals(listOf("other $dxvk2", "proton-exp $dxvk2"), applied)
@@ -521,7 +521,7 @@ class ForcedPackageTest {
             gpu(650, GpuInfo.Family.A6XX),
             lookup = { file, release -> item(file, release) },
             fetch = {},
-            apply = { id, _ -> applied += id; "DXVK 2.7.1 is now in $id. It applies the next time a game starts." },
+            apply = { id, _ -> applied += id; "DXVK 3.2.1-a6xx is now in $id. It applies the next time a game starts." },
         )
         assertEquals(listOf("one", "two"), applied)
         assertEquals(
