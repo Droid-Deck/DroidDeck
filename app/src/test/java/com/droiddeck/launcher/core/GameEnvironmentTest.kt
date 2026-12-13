@@ -14,7 +14,6 @@ class GameEnvironmentTest {
         assertEquals(GameEnvironment.effective(config, "PERFORMANCE_TSO", "43"), GameEnvironment.effective(config, preset, "43"))
         assertEquals("0", GameEnvironment.effective(config, preset, "42")["FEX_TSOENABLED"])
     }
-
     @Test fun defaultsDetectGraphicsCapabilitiesAndKeepCaching() {
         val values = GameEnvironment.defaults("")
         assertEquals("false", values["MESA_SHADER_CACHE_DISABLE"])
@@ -39,6 +38,16 @@ class GameEnvironmentTest {
         assertEquals("1", GameEnvironment.effective(own, "PERFORMANCE_TSO", "12100")["FEX_X87REDUCEDPRECISION"])
         assertEquals("1", GameEnvironment.withKnownGames(own).games["12100"]?.get("FEX_X87REDUCEDPRECISION"))
         assertEquals("0", GameEnvironment.withKnownGames(shared).games["12100"]?.get("FEX_X87REDUCEDPRECISION"))
+    }
+
+    @Test fun blasphemousRunsWithoutFexMonoHacks() {
+        val none = GameEnvironment.Config()
+        assertEquals("0", GameEnvironment.effective(none, "PERFORMANCE_TSO", "774361")["FEX_MONOHACKS"])
+        assertFalse(GameEnvironment.effective(none, "PERFORMANCE_TSO", "12100").containsKey("FEX_MONOHACKS"))
+        assertEquals("0", GameEnvironment.withKnownGames(none).games["774361"]?.get("FEX_MONOHACKS"))
+        val picked = GameEnvironment.withGameFexPreset(none, "774361", "STABILITY")
+        assertEquals("0", GameEnvironment.effective(picked, "PERFORMANCE_TSO", "774361")["FEX_MONOHACKS"])
+        assertEquals("STABILITY", GameEnvironment.gameFexPreset(picked, "774361"))
     }
 
     @Test fun aGamePresetKeepsTheGamesKnownFix() {
