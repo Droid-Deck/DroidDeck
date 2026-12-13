@@ -19,7 +19,10 @@ object MacGames {
     internal fun supported(family: GpuInfo.Family): Boolean =
         family == GpuInfo.Family.A7XX || family == GpuInfo.Family.A8XX
 
-    /** Before the session's steam-compatibility runs. A pack still downloading is staged at the next session start. */
+    /**
+     * Before the session's steam-compatibility runs. A downloaded pack is staged as soon as it lands; the session's
+     * periodic steam-compatibility then registers the tool, which Steam lists from its next client start.
+     */
     fun stage(context: Context, root: File) {
         val target = File(root, DIR)
         val pack = AddonPack.MACHLATOR
@@ -28,12 +31,19 @@ object MacGames {
             return
         }
         if (!pack.installed(context)) {
-            if (pack.available) pack.ensure(context) else if (target.exists()) target.deleteRecursively()
+            if (pack.available) {
+                pack.ensure(context) { app ->
+                    runCatching { stageFrom(pack.dir(app), target) }.onFailure { Log.w(TAG, "could not stage the downloaded runtime", it) }
+                }
+            } else if (target.exists()) {
+                target.deleteRecursively()
+            }
             return
         }
         stageFrom(pack.dir(context), target)
     }
 
+    @Synchronized
     internal fun stageFrom(pack: File, target: File): Boolean {
         val packaged = File(pack, "version").readText()
         val runtime = File(target, "machlator")
