@@ -75,6 +75,42 @@ class WinCompSourcesTest {
             auto(WinCompSources.forGame(app, game(folder, Store.XBOX.id))).distinct())
     }
 
+    @Test fun xboxInstallActionsTurnOnTheRuntimesTheyInstall() {
+        val folder = tmp.newFolder("xbox-actions")
+        val vc = listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14")
+        File(folder, "MicrosoftGame.config").writeText(
+            """<Game><DesktopRegistration><CustomInstallActions>
+              |<Folder>Installers</Folder>
+              |<InstallActionList>
+              |<InstallAction File="DirectX\DXSETUP.exe" Name="DX9Install" Arguments="/silent"/>
+              |<InstallAction Arguments="/quiet" File="GameInputRedist.msi" Name="InstallGameInput"/>
+              |<InstallAction File="vcredist_2010_x86.exe" Name="VC2010"/>
+              |</InstallActionList>
+              |<RepairActionList><RepairAction File="oalinst.exe" Name="OpenAL"/></RepairActionList>
+              |</CustomInstallActions></DesktopRegistration></Game>""".trimMargin())
+        assertEquals(vc + listOf("d3dx9" to "DX9Install", "vcredist2010" to "VC2010"), WinCompSources.xbox(folder))
+        sidecar(folder, Store.XBOX, emptyMap())
+        assertEquals(listOf("vcredist2022", "vcredist2022_arm64", "d3dx9", "vcredist2010").map { it to WinCompSources.Origin.XBOX },
+            auto(WinCompSources.forGame(app, game(folder, Store.XBOX.id))).distinct())
+    }
+
+    @Test fun xboxInstallActionsFallBackToTheActionNameAndIgnoreUnknownInstallers() {
+        assertEquals(listOf("DX9Install" to "Redist/setup.exe", "Setup" to "GameInputRedist.msi"),
+            WinCompSources.xboxInstallActions("""<CustomInstallActions><Folder>Redist</Folder><InstallActionList>
+              |<InstallAction File="setup.exe" Name="DX9Install"/><InstallAction Name="NoFile"/>
+              |</InstallActionList></CustomInstallActions>
+              |<CustomInstallActions><InstallActionList><InstallAction File="GameInputRedist.msi" Name="Setup"/>
+              |</InstallActionList></CustomInstallActions>""".trimMargin()))
+        val folder = tmp.newFolder("xbox-unknown")
+        File(folder, "MicrosoftGame.config").writeText(
+            """<Game><CustomInstallActions><Folder>Installers</Folder><InstallActionList>
+              |<InstallAction File="GameInputRedist.msi" Name="InstallGameInput"/>
+              |<InstallAction File="setup.exe" Name="DX9Install"/>
+              |<InstallAction File="AntiCheat\Setup_AntiCheat.exe" Name="AC_1"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        assertEquals(listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14", "d3dx9" to "DX9Install"), WinCompSources.xbox(folder))
+    }
+
     @Test fun steamworksSharedDepotsMapToComponents() {
         assertEquals(listOf("vcredist2015_dll" to "VC++ 2015", "d3dx9" to "DirectX (June 2010)"), WinCompSources.steamDepots(listOf("228986", "228990", "999")))
         // Hotline Miami's OpenAL depot: the DLL-copy entry, which installs without running anything.

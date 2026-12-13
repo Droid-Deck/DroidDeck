@@ -52,11 +52,29 @@ object WinCompSources {
 
     private val XBOX_KNOWN = Regex("""<KnownDependency\s+Name="([A-Za-z0-9_.-]{1,40})"""")
     private val XBOX_COMPONENTS = mapOf("VC14" to listOf("vcredist2022", WinComponents.VCREDIST_ARM64))
+    private val XBOX_ACTIONS = Regex("""(?s)<CustomInstallActions\b(.*?)</CustomInstallActions>""")
+    private val XBOX_FOLDER = Regex("""<Folder>\s*([^<]{1,260}?)\s*</Folder>""")
+    private val XBOX_ACTION = Regex("""<InstallAction\b([^>]{0,4096})>""")
+
+    private fun xmlAttribute(tag: String, name: String): String =
+        Regex("""(?:^|\s)$name\s*=\s*"([^"]{0,260})"""").find(tag)?.groupValues?.get(1)?.trim().orEmpty()
+
+    internal fun xboxInstallActions(config: String): List<Pair<String, String>> = XBOX_ACTIONS.findAll(config).flatMap { block ->
+        val body = block.groupValues[1]
+        val folder = XBOX_FOLDER.find(body)?.groupValues?.get(1).orEmpty()
+        XBOX_ACTION.findAll(body).map { it.groupValues[1] }.mapNotNull { tag ->
+            val file = xmlAttribute(tag, "File").takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            xmlAttribute(tag, "Name").ifEmpty { file } to listOf(folder, file).filter { it.isNotEmpty() }.joinToString("/")
+        }
+    }.toList()
 
     fun xbox(folder: File?): List<Pair<String, String>> {
         val config = folder?.listFiles().orEmpty().firstOrNull { it.isFile && it.name.equals("MicrosoftGame.config", ignoreCase = true) && it.length() < 1L shl 20 }
-        val declared = config?.let { file -> runCatching { XBOX_KNOWN.findAll(file.readText()).map { it.groupValues[1] }.toList() }.getOrNull() }.orEmpty()
-        return (listOf("VC14") + declared).flatMap { name -> XBOX_COMPONENTS[name].orEmpty().map { it to name } }.distinctBy { it.first }
+        val text = config?.let { file -> runCatching { file.readText() }.getOrNull() }.orEmpty()
+        val declared = XBOX_KNOWN.findAll(text).map { it.groupValues[1] }.toList()
+        val runtimes = (listOf("VC14") + declared).flatMap { name -> XBOX_COMPONENTS[name].orEmpty().map { it to name } }
+        val actions = xboxInstallActions(text).flatMap { (name, path) -> installer(path).ifEmpty { gog(name) }.map { it to name } }
+        return (runtimes + actions).distinctBy { it.first }
     }
 
     fun steamDepots(ids: List<String>): List<Pair<String, String>> = ids.mapNotNull { SteamRedists.DEPOTS[it] }.distinctBy { it.first }
