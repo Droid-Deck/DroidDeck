@@ -63,16 +63,20 @@ internal object EpicCodeLogin {
     fun resumed(activity: Activity) {
         val until = pendingUntil(activity)
         if (until == 0L) return
-        if (System.currentTimeMillis() > until) {
-            setPendingUntil(activity, 0)
-            DeviceCodeActivity.close()
-            Toast.makeText(activity, R.string.store_account_expired, Toast.LENGTH_LONG).show()
-            return
-        }
         val text = runCatching {
             activity.getSystemService(ClipboardManager::class.java)?.primaryClip?.getItemAt(0)?.coerceToText(activity)?.toString()
-        }.getOrNull() ?: return
-        offer(activity, text, explicit = false)
+        }.getOrNull()
+        if (System.currentTimeMillis() > until) {
+            // Too late for that attempt. Only someone who copied a code is told; a closed card just lets it lapse.
+            setPendingUntil(activity, 0)
+            DeviceCodeActivity.close()
+            val copied = text?.trim()?.let { t ->
+                chooseCode(EpicNative.call("auth.codeFromPage", JSONObject().put("text", t))?.optString("code").orEmpty(), t, explicit = false)
+            }.orEmpty()
+            if (copied.isNotEmpty()) Toast.makeText(activity, R.string.store_account_expired, Toast.LENGTH_LONG).show()
+            return
+        }
+        if (text != null) offer(activity, text, explicit = false)
     }
 
     /** The card's Paste button (and its focus-time read) hands over what was copied; the button accepts a code anywhere in the text. */
