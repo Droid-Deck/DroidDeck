@@ -1905,6 +1905,7 @@ static int dmabuf_storage_supported(VkFormat fmt, uint64_t modifier) {
 struct vkp_image *vkp_image_import_dmabuf(int fd, uint32_t drm_format, uint64_t modifier, int w, int h,
                                           uint32_t stride, uint32_t offset, int as_blit_dst) {
     if (w <= 0 || h <= 0 || dev_init() != 0) return NULL;
+    const uint64_t client_modifier = modifier;
     const int implicit_linear = vkp_implicit_dmabuf_reads_linear(g_drm_modifiers, modifier == MOD_INVALID, as_blit_dst);
     if (implicit_linear) modifier = MOD_LINEAR;
     if (modifier == MOD_INVALID) return NULL;
@@ -1956,7 +1957,7 @@ struct vkp_image *vkp_image_import_dmabuf(int fd, uint32_t drm_format, uint64_t 
         if (linear_size && import_linear_dmabuf(img, fd, &linear_copy, linear_size) == 0) {
             if (padded_target) droiddeck_log("gpu", "linear layer target %dx%d writes at pitch %u via DMA-BUF",
                                             w, h, stride);
-            image_track_dmabuf(img, fd, drm_format, modifier, stride, offset);
+            image_track_dmabuf(img, fd, drm_format, client_modifier, stride, offset);
             return img;
         }
         if (padded_target || implicit_linear) { free(img); return NULL; }
@@ -2033,7 +2034,7 @@ struct vkp_image *vkp_image_import_dmabuf(int fd, uint32_t drm_format, uint64_t 
         g_vk.FreeMemory(g_dev, img->mem, NULL); g_vk.DestroyImage(g_dev, img->image, NULL);
         free(img); return NULL;
     }
-    image_track_dmabuf(img, fd, drm_format, modifier, stride, offset);
+    image_track_dmabuf(img, fd, drm_format, client_modifier, stride, offset);
     return img;
 }
 

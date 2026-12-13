@@ -146,10 +146,12 @@ class VkLinearDmabufTest(unittest.TestCase):
 
     def test_implicit_client_buffer_takes_the_linear_path_without_drm_modifiers(self):
         body = function((SRC / "vk_present.c").read_text(), "vkp_image_import_dmabuf")
+        keep = body.index("const uint64_t client_modifier = modifier;")
         decide = body.index(
             "const int implicit_linear = "
             "vkp_implicit_dmabuf_reads_linear(g_drm_modifiers, modifier == MOD_INVALID, as_blit_dst);")
         relabel = body.index("if (implicit_linear) modifier = MOD_LINEAR;")
+        self.assertLess(keep, decide)
         self.assertLess(decide, relabel)
         refuse = body.index("if (modifier == MOD_INVALID) return NULL;")
         self.assertEqual(body.count("MOD_INVALID"), 2)
@@ -158,7 +160,7 @@ class VkLinearDmabufTest(unittest.TestCase):
         self.assertLess(refuse, body.index("as_blit_dst && !vkp_dmabuf_layout_describable("))
         self.assertLess(refuse, body.index("vkp_linear_dmabuf_through_buffer(g_drm_modifiers, modifier, as_blit_dst)"))
         self.assertLess(refuse, body.index("if (stride == 0 && modifier == 0)"))
-        self.assertLess(refuse, body.index("image_track_dmabuf(img, fd, drm_format, modifier, stride, offset);"))
+        self.assertLess(refuse, body.index("image_track_dmabuf(img, fd, drm_format, client_modifier, stride, offset);"))
 
     def test_implicit_client_buffer_never_reaches_modifier_tiling_when_the_buffer_copy_fails(self):
         body = function((SRC / "vk_present.c").read_text(), "vkp_image_import_dmabuf")
@@ -168,6 +170,17 @@ class VkLinearDmabufTest(unittest.TestCase):
         self.assertLess(bail, body.index("img->sampled = modifier_sampled;"))
         self.assertLess(bail, body.index("VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT"))
         self.assertLess(bail, body.index("g_vk.CreateImage(g_dev, &ici, NULL, &img->image)"))
+
+    def test_recovery_reimports_an_implicit_client_buffer_as_implicit(self):
+        vk = (SRC / "vk_present.c").read_text()
+        body = function(vk, "vkp_image_import_dmabuf")
+        self.assertEqual(body.count("image_track_dmabuf("), 2)
+        self.assertEqual(body.count("image_track_dmabuf(img, fd, drm_format, client_modifier, stride, offset);"), 2)
+        self.assertLess(body.index("const uint64_t client_modifier = modifier;"),
+                        body.index("if (implicit_linear) modifier = MOD_LINEAR;"))
+        restore = function(vk, "restore_client_image")
+        self.assertIn("vkp_image_import_dmabuf(img->source_fd, img->source_drm_format, img->source_modifier,", restore)
+        self.assertIn("img->source_modifier = modifier;", function(vk, "image_track_dmabuf"))
 
     def test_staged_client_image_stays_layer_candidate(self):
         vk = (SRC / "vk_present.c").read_text()
