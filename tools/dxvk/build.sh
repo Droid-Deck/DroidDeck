@@ -41,7 +41,7 @@ for arch in 32 64; do
   meson install -C "$work/build$arch"
 done
 cp "$work/source/LICENSE" "$out/LICENSE"
-printf '%s\n' "$DXVK_REVISION" > "$out/source-commit"
+git -C "$work/source" rev-parse HEAD > "$out/source-commit"
 git -C "$work/source" submodule status --recursive > "$out/submodules.txt"
 git -C "$work/source" diff > "$out/downstream.patch"
 tar --exclude-vcs --zstd -cf "$out/source.tar.zst" -C "$work/source" .

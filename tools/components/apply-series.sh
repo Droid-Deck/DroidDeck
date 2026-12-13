@@ -6,7 +6,9 @@ shift 2
 if [ $# -eq 0 ]; then
   set -- "$dir"/*.patch
 else
-  set -- "${@/#/$dir/}"
+  names=("$@")
+  set --
+  for n in "${names[@]}"; do set -- "$@" "$dir/$n"; done
 fi
 for p in "$@"; do
   echo "patch: $(basename "$p")"
