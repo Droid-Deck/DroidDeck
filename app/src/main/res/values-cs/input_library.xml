@@ -113,6 +113,8 @@
     <string name="input_back_taps_hint">První akce: jedno klepnutí. Druhá akce: dvojité klepnutí.</string>
     <string name="input_toggle_button">Přepínací tlačítko</string>
     <string name="input_toggle_button_hint">Klepnutím podržíte, dalším klepnutím uvolníte. Otevření nabídky nebo přepnutí profilu tlačítko uvolní.</string>
+    <string name="input_turbo_button">Turbo</string>
+    <string name="input_turbo_button_hint">Dokud tlačítko držíte, mačká ho asi desetkrát za sekundu.</string>
     <string name="input_button_shape">Tvar</string>
     <string name="input_shape_rounded">Zaoblený</string>
     <string name="input_shape_pill">Kapsle</string>
