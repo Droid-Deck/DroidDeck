@@ -4986,4 +4986,17 @@
     <string name="power_sleep">स्क्रीन बंद रहने पर बिजली बचाएँ</string>
     <string name="power_sleep_hint">सेशन के दौरान स्क्रीन बंद होने पर क्लॉक अपने सबसे कम पर आ जाती हैं और फ़ैन शांत हो जाता है। डिवाइस जगाते ही सब कुछ वापस आ जाता है।</string>
     <string name="power_sleep_active">स्क्रीन बंद</string>
+    <string name="comp_overview_drivers">ग्राफ़िक्स ड्राइवर</string>
+    <string name="comp_overview_drivers_hint">सभी गेम, Steam और डेस्कटॉप</string>
+    <string name="comp_overview_windows">Windows गेम</string>
+    <string name="comp_overview_installed">%1$d इंस्टॉल</string>
+    <string name="comp_default_pill">डिफ़ॉल्ट</string>
+    <string name="comp_make_default">डिफ़ॉल्ट बनाएँ</string>
+    <string name="comp_default_hint">हर गेम यही इस्तेमाल करता है, जब तक उसका अपना न हो</string>
+    <string name="comp_not_default_hint">गेम %1$s इस्तेमाल करते हैं, जब तक उनका अपना न हो</string>
+    <string name="comp_games_heading">अपनी सेटिंग्स वाले गेम</string>
+    <string name="comp_games_hint">यहाँ जो सेट नहीं है, वह डिफ़ॉल्ट का पालन करता है।</string>
+    <string name="comp_games_none">अभी किसी गेम की अपनी सेटिंग्स नहीं हैं।</string>
+    <string name="comp_games_add">गेम जोड़ें</string>
+    <string name="comp_auto_other_protons">Auto के पास %1$s के लिए बिल्ड हैं</string>
 </resources>
