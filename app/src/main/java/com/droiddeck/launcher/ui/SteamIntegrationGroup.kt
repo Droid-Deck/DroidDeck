@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Bluetooth
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.KeyboardCommandKey
 import androidx.compose.material.icons.outlined.LightMode
@@ -36,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,24 +63,53 @@ internal fun SteamIntegration.State.enabled(feature: Feature) = when (feature) {
     Feature.BRIGHTNESS -> brightness
     Feature.HOME -> home
     Feature.SHORTCUTS -> shortcuts
+    Feature.BLUETOOTH -> bluetooth
 }
 
 internal fun SteamIntegration.State.enabledCount() = Feature.entries.count { enabled(it) }
 
+class SteamIntegrationFocusRequest(val feature: Feature?) {
+    private var pending = true
+
+    internal fun consume(): Boolean {
+        if (!pending) return false
+        pending = false
+        return true
+    }
+}
+
 @Composable
 internal fun SteamIntegrationGroup(
     state: SteamIntegration.State,
-    focus: Feature? = null,
+    focus: SteamIntegrationFocusRequest? = null,
     onFeature: (Feature) -> Unit,
     onAppInfo: () -> Unit,
     onLocation: () -> Unit = {},
+    collapsible: Boolean = false,
 ) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    var revealRequest by remember { mutableStateOf<SteamIntegrationFocusRequest?>(null) }
+    LaunchedEffect(focus) {
+        revealRequest = focus?.takeIf { it.consume() }
+        if (revealRequest != null) expanded = true
+    }
+    val count = stringResource(R.string.integration_count, state.enabledCount(), Feature.entries.size)
     SettingsGroup(
         stringResource(R.string.integration_title),
-        detail = stringResource(R.string.integration_count, state.enabledCount(), Feature.entries.size),
+        detail = count.takeUnless { collapsible },
     ) {
-        Feature.entries.forEachIndexed { i, feature ->
-            IntegrationRow(state, feature, focus == feature, i < Feature.entries.lastIndex, onFeature, onAppInfo, onLocation)
+        if (collapsible) ActionRow(
+            count, stringResource(R.string.integration_manage_hint),
+            stringResource(if (expanded) R.string.common_close else R.string.setup_manage),
+            onClick = {
+                revealRequest = null
+                expanded = !expanded
+            }, sideBySide = true,
+        )
+        if (!collapsible || expanded) {
+            Feature.entries.forEachIndexed { i, feature ->
+                IntegrationRow(state, feature, revealRequest?.takeIf { it.feature == feature }, i < Feature.entries.lastIndex, onFeature, onAppInfo, onLocation)
+            }
         }
     }
 }
@@ -88,7 +119,7 @@ internal fun SteamIntegrationGroup(
 private fun IntegrationRow(
     state: SteamIntegration.State,
     feature: Feature,
-    focused: Boolean,
+    focus: SteamIntegrationFocusRequest?,
     divider: Boolean,
     onFeature: (Feature) -> Unit,
     onAppInfo: () -> Unit,
@@ -99,8 +130,8 @@ private fun IntegrationRow(
     val on = state.enabled(feature)
     var flash by remember { mutableStateOf(false) }
     val reveal = remember { BringIntoViewRequester() }
-    LaunchedEffect(focused) {
-        if (focused) try { flash = true; reveal.bringIntoView(); kotlinx.coroutines.delay(1600) } finally { flash = false }
+    LaunchedEffect(focus) {
+        if (focus != null) try { flash = true; reveal.bringIntoView(); kotlinx.coroutines.delay(1600) } finally { flash = false }
     }
     val bg by animateColorAsState(if (flash) pal.signal.copy(alpha = 0.12f) else Color.Transparent, Motion.tw(400), label = "integrationFlash")
     val wifiLocationOff = feature == Feature.WIFI && state.wifi && state.locationPermission && !state.locationOn
@@ -116,6 +147,7 @@ private fun IntegrationRow(
         feature == Feature.WIFI -> if (on) R.string.integration_wifi_on else R.string.integration_wifi_hint
         feature == Feature.BRIGHTNESS -> R.string.integration_brightness_hint
         feature == Feature.HOME -> R.string.integration_home_hint
+        feature == Feature.BLUETOOTH -> R.string.integration_bluetooth_hint
         else -> R.string.integration_shortcuts_hint
     })
     Row(
@@ -164,6 +196,7 @@ private fun featureIcon(feature: Feature) = when (feature) {
     Feature.BRIGHTNESS -> Icons.Outlined.LightMode
     Feature.HOME -> Icons.Outlined.Home
     Feature.SHORTCUTS -> Icons.Outlined.KeyboardCommandKey
+    Feature.BLUETOOTH -> Icons.Outlined.Bluetooth
 }
 
 private fun featureTitle(feature: Feature) = when (feature) {
@@ -171,6 +204,7 @@ private fun featureTitle(feature: Feature) = when (feature) {
     Feature.BRIGHTNESS -> R.string.integration_brightness
     Feature.HOME -> R.string.integration_home
     Feature.SHORTCUTS -> R.string.integration_shortcuts
+    Feature.BLUETOOTH -> R.string.integration_bluetooth
 }
 
 @Composable

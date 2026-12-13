@@ -54,7 +54,6 @@
     <string name="input_edit_layout">Redigera på skärmen</string>
     <string name="input_saved_layouts">Sparade layouter…</string>
     <string name="input_saved_layouts_hint">Välj en layout eller skapa din egen</string>
-    <string name="input_second_screen_enable">Välj Profilstyrning i sekundärskärmens sessionsmeny. Valen Profil och Sekundär skärm i handkontrollsmenyn avgör vilken styrning som visas.</string>
     <string name="input_assign_actions">Knappåtgärder</string>
     <string name="input_shared_with">Delad med %1$s. Ändringar gäller även dessa profiler.</string>
     <string name="input_reuse">Återanvänd inställningar</string>
@@ -83,7 +82,6 @@
     <string name="input_profile">Profil</string>
     <string name="input_mouse_gestures">Musstyrplattesgester</string>
     <string name="input_mouse_gestures_hint">När tilldelad muspekaren: tryck för att klicka, håll för att dra och rulla med två fingrar.</string>
-    <string name="input_quick_override_hint">%1$s har en åsidosättning av snabbmenyn. Välj Auto där för att använda standardprofilen och alla tre sparade delarna.</string>
     <string name="input_route_local">DroidDeck-inmatning</string>
     <string name="input_axis_action_hint" formatted="false">Hålls medan spaken rörs i valfri riktning: tryck över 55 %, släpp under 35 %. Använd Riktningstangenter för att tilldela varje riktning separat. DroidDeck-kommandon körs en gång per utslag. Spakens klick konfigureras separat.</string>
     <string name="input_contact_action_hint">Hålls medan du rör styrplattan; släpps när du lyfter fingret. DroidDeck-kommandon körs en gång per beröring. Styrplattans klick konfigureras separat.</string>
@@ -103,7 +101,6 @@
     <string name="input_shortcut_back_modes">Tillbaka · två gånger i Steam, en gång på skrivbordet</string>
     <string name="input_shortcut_hold_hint">I Steam-läge. Att hålla Tillbaka öppnar även snabbåtkomst.</string>
     <string name="input_restore_shortcut">Återställ till standard</string>
-    <string name="input_second_mode_hint">Ditt panelval kommer ihåg. Skrivbord öppnar en andra arbetsyta; det byter inte sessionen eller dess inmatningsprofil.</string>
     <string name="input_virtual_controller">Virtuell handkontroll</string>
     <string name="input_virtual_controller_hint">Den handkontrolltyp som Steam eller spelet ser.</string>
     <string name="input_touchscreen">Pekskärm</string>
@@ -116,6 +113,8 @@
     <string name="input_back_taps_hint">Första åtgärden: ett tryck. Andra åtgärden: dubbeltryck.</string>
     <string name="input_toggle_button">Växlingsknapp</string>
     <string name="input_toggle_button_hint">Tryck för att hålla, tryck igen för att släppa. Att öppna en meny eller byta profil släpper knappen.</string>
+    <string name="input_turbo_button">Turbo</string>
+    <string name="input_turbo_button_hint">Trycker på knappen ungefär tio gånger i sekunden medan du håller den.</string>
     <string name="input_button_shape">Form</string>
     <string name="input_shape_rounded">Rundad</string>
     <string name="input_shape_pill">Kapsel</string>
@@ -129,4 +128,6 @@
     <string name="input_diagonal_neighbors">Angränsande riktningar</string>
     <string name="input_imported_keys_hint">Dina gamla skärmtangenter är sparade som importerade profiler nedan. Välj en för att använda eller redigera den. Dina nuvarande profilval har behållits.</string>
     <string name="input_import_failed">De gamla skärmtangenterna kunde inte importeras automatiskt. De ursprungliga inställningarna har behållits.</string>
+    <string name="input_adaptive_capture">Adaptivt pekområde</string>
+    <string name="input_library_recovery_saved">De tidigare handkontrollsinställningarna sparades i en återställningskopia. Du kan fortsätta redigera dina nuvarande profiler.</string>
 </resources>
