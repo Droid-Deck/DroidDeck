@@ -206,6 +206,65 @@ class BridgeDxvkTest {
         assertTrue("the player's own queued swap stays", q.has("vkd3d"))
     }
 
+    @Test fun theUpdatersNightlyGivesWayToTheBridgesDxvk() {
+        proton("dd-proton")
+        val nightly = "DD-dxvk-arm64ec-3.2+5-nightly.wcp"
+        writeState("dd-proton", JSONObject().put("file", nightly).put("protonVersion", "experimental-11"))
+        val updater = mapOf("dd-proton" to setOf(nightly))
+        val applied = mutableListOf<String>()
+        run(full.copy(shaderInt64 = false), updater = updater, applyAuto = { id, file -> applied += "$id $file"; "swapped" })
+        assertEquals(listOf("dd-proton $mid"), applied)
+        assertNull("a driver that runs the nightly keeps it", run(full, updater = updater))
+        assertNull("declined on the bridge", run(full.copy(shaderInt64 = false), keep = true, updater = updater))
+    }
+
+    @Test fun thePlayersOwnChoiceIsNotTheUpdaters() {
+        proton("dd-proton")
+        writeState("dd-proton", JSONObject().put("file", "dxvk-3.1-linux.wcp").put("protonVersion", "experimental-11"))
+        assertNull(run(g710, updater = mapOf("dd-proton" to setOf("DD-dxvk-arm64ec-3.2+5-nightly.wcp"))))
+        assertNull(run(g710, updater = mapOf("other" to setOf("dxvk-3.1-linux.wcp"))))
+    }
+
+    @Test fun aQueuedChoiceOfThePlayersKeepsTheUpdatersNightlyInPlace() {
+        proton("dd-proton")
+        val nightly = "DD-dxvk-arm64ec-3.2+5-nightly.wcp"
+        val f = File(context.filesDir, "components/state.json")
+        f.parentFile!!.mkdirs()
+        f.writeText(JSONObject()
+            .put("active", JSONObject().put("dd-proton", JSONObject().put("dxvk",
+                JSONObject().put("file", nightly).put("protonVersion", "experimental-11"))))
+            .put("queued", JSONObject().put("dd-proton", JSONObject().put("dxvk",
+                JSONObject().put("kind", "package").put("file", "dxvk-3.1-linux.wcp"))))
+            .toString())
+        assertNull(run(full.copy(shaderInt64 = false), updater = mapOf("dd-proton" to setOf(nightly))))
+        assertEquals("dxvk-3.1-linux.wcp", state().getJSONObject("queued").getJSONObject("dd-proton").getJSONObject("dxvk").getString("file"))
+    }
+
+    @Test fun aChoiceMadeDuringTheDownloadIsKept() {
+        proton("dd-proton")
+        val nightly = "DD-dxvk-arm64ec-3.2+5-nightly.wcp"
+        writeState("dd-proton", JSONObject().put("file", nightly).put("protonVersion", "experimental-11"))
+        val result = ComponentsManager.ensureForcedPackages(
+            context, mali,
+            lookup = { file, release -> ComponentsManager.CatalogItem(file, "dxvk", release, "https://example.invalid/$file", 4, "sha256:" + "ab".repeat(32)) },
+            fetch = { writeState("dd-proton", JSONObject().put("file", "dxvk-3.1-linux.wcp").put("protonVersion", "experimental-11")) },
+            apply = { id, file -> error("non-automatic apply $id $file") },
+            vulkan = full.copy(shaderInt64 = false), bridgeSession = true,
+            applyAuto = { id, file -> error("apply $id $file") },
+            updaterApplied = mapOf("dd-proton" to setOf(nightly)),
+        )
+        assertNull(result)
+    }
+
+    @Test fun anUpdaterChoiceIsStaleOnlyWhenItIsNotTheWantedBuild() {
+        val entry = JSONObject().put("file", "DD-a.wcp")
+        assertTrue(ComponentsManager.updaterChoiceStale(entry, mid, setOf("DD-a.wcp")))
+        assertFalse(ComponentsManager.updaterChoiceStale(entry, "DD-a.wcp", setOf("DD-a.wcp")))
+        assertFalse(ComponentsManager.updaterChoiceStale(entry, mid, emptySet()))
+        assertFalse("automatic choices follow their own rule", ComponentsManager.updaterChoiceStale(JSONObject(entry.toString()).put("auto", true), mid, setOf("DD-a.wcp")))
+        assertFalse(ComponentsManager.updaterChoiceStale(null, mid, setOf("DD-a.wcp")))
+    }
+
     @Test fun whenAutomaticChoicesAreUndone() {
         val rule = ComponentsManager.bridgeDxvk(g710)
         assertTrue(ComponentsManager.autoDxvkUndoWanted(false, false, null, null))
@@ -221,12 +280,14 @@ class BridgeDxvkTest {
         keep: Boolean = false,
         applyAuto: (String, String) -> String = { id, file -> error("apply $id $file") },
         undoAuto: (String, String) -> String = { id, comp -> error("undo $id $comp") },
+        updater: Map<String, Set<String>> = emptyMap(),
     ) = ComponentsManager.ensureForcedPackages(
         context, mali,
         lookup = { file, release -> ComponentsManager.CatalogItem(file, "dxvk", release, "https://example.invalid/$file", 4, "sha256:" + "ab".repeat(32)) },
         fetch = {},
         apply = { id, file -> error("non-automatic apply $id $file") },
         vulkan = vk, bridgeSession = bridge, applyAuto = applyAuto, undoAuto = undoAuto, keepProtonDxvk = keep,
+        updaterApplied = updater,
     )
 
     private fun protonDir(name: String) = File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/steamapps/common/$name")
