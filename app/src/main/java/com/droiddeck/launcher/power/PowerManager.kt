@@ -522,7 +522,11 @@ object PowerManager {
         }
         if (ui.paused != null) return
         if (checkForeignOwnership(context, hw, w)) return
-        if (saved == null && !begin(context, hw, w)) return
+        if (saved == null && !begin(context, hw, w)) {
+            // Nothing is applied while an earlier restore is still pending or the baseline can't be read.
+            ui.active = false
+            return
+        }
         val key = "${config.mode}.${config.bias}.${config.targetFps}.$game.$scene"
         if (key != configKey) {
             configKey = key
@@ -817,10 +821,11 @@ object PowerManager {
             if (ok) w.exec("rm -f $WATCH_MARKER $WATCH_FILE $WATCH_LOOP")
         } else if (before != null) {
             ok = false
-        } else if (hw != null && hw.supported && w != null && PowerStore.snapshot(context) != null) {
+        } else if (PowerStore.snapshot(context) != null) {
             // An earlier restore that did not finish kept its snapshot; nothing is held in memory any more, so try that
             // one again instead of clearing it (Resume, Back to stock and the session's end all come through here).
-            ok = recover(context, w, hw)
+            // Without access it stays for a later start.
+            ok = hw != null && hw.supported && w != null && recover(context, w, hw)
         }
         val wasActive = before != null
         ownershipLost = false

@@ -224,6 +224,12 @@ class PowerManagerPollingTest {
         PowerManager.onSessionStop(context)
         assertTrue(PowerStore.snapshot(context) != null)
 
+        // Without access nothing can be restored, so it stays for later.
+        PowerManager.writer = null
+        PowerManager.onSessionStop(context)
+        assertTrue(PowerStore.snapshot(context) != null)
+        PowerManager.writer = fakeWriter
+
         // ...and restores it once it works.
         maxMode = "664"
         PowerManager.onSessionStop(context)
