@@ -273,6 +273,14 @@ private fun GamePortDetail(row: GamePortRow, modifier: Modifier) {
                     Text(it.detail.ifBlank { it.stage.name.lowercase().replaceFirstChar { c -> c.uppercase() } + "…" }, fontSize = 12.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
                 }
             }
+            if (row.pkg == null && job == null) Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                val on = GamePortState.patchEnabled(g.appId)
+                SecondaryButton(stringResource(if (on) R.string.gameport_patch_on else R.string.gameport_patch_off), modifier = Modifier.testTag("gameport-patch")) {
+                    GamePortState.setPatch(ctx, g.appId, !on)
+                }
+                Text(stringResource(R.string.gameport_patch_note), fontSize = 12.sp, color = colors.onSurfaceVariant, modifier = Modifier.weight(1f))
+            }
             failed?.let { Box(Modifier.padding(top = 12.dp).testTag("gameport-error")) { Note(it) } }
             when {
                 !g.installable -> Box(Modifier.padding(top = 12.dp)) { Note(stringResource(R.string.gameport_soon_note)) }

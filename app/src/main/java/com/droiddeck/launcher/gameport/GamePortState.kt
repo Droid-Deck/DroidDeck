@@ -16,6 +16,7 @@ import androidx.compose.runtime.setValue
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.ports.PortApk
 import com.droiddeck.launcher.stores.Store
+import com.droiddeck.launcher.stores.StoreAccounts
 import com.droiddeck.launcher.stores.StoresState
 import com.droiddeck.launcher.stores.download.DownloadEntry
 import com.droiddeck.launcher.stores.download.DownloadQueue
@@ -40,6 +41,17 @@ object GamePortState {
     // Package of each game installed from here, by Steam app id.
     val installed = mutableStateMapOf<Int, String>()
     val errors = mutableStateMapOf<Int, String>()
+    // Games the player chose to install as Steam built them, without the Steamworks stand-in.
+    val unpatched = mutableStateMapOf<Int, Boolean>()
+
+    private fun prefs(context: Context) = context.getSharedPreferences("gameport", Context.MODE_PRIVATE)
+
+    fun patchEnabled(appId: Int) = unpatched[appId] != true
+
+    fun setPatch(context: Context, appId: Int, on: Boolean) {
+        if (on) unpatched.remove(appId) else unpatched[appId] = true
+        prefs(context).edit().putStringSet("unpatched", unpatched.keys.map { it.toString() }.toSet()).apply()
+    }
 
     fun jobId(appId: Int) = "gameport-$appId"
     fun origin(appId: Int) = "gameport:$appId"
@@ -54,6 +66,7 @@ object GamePortState {
     fun refresh(context: Context, force: Boolean = false) {
         val app = context.applicationContext
         if (signedIn()) StoresState.loadLibrary(app, Store.STEAM)
+        prefs(app).getStringSet("unpatched", emptySet()).orEmpty().mapNotNull { it.toIntOrNull() }.forEach { unpatched[it] = true }
         Thread({
             val offline = GamePortCatalog.load(app, offline = true)
             if (offline.isNotEmpty() && games.isEmpty()) main.post { games = offline; loaded = true }
@@ -157,10 +170,11 @@ object GamePortState {
                 fail(game.appId, app.getString(R.string.ports_apk_wrong_cpu, abis.sorted().joinToString(", "), Build.SUPPORTED_ABIS.joinToString(", ")))
             }
 
+            val installable = patched(handle, dir, apks)
             handle.stage(DownloadStage.INSTALL, app.getString(R.string.ports_waiting_android))
             handle.interruptible(false)
             val session = try {
-                submit(app, apks, pkg, record(app, game.appId), versionCode(info))
+                submit(app, installable, pkg, record(app, game.appId), versionCode(info))
             } catch (e: Exception) {
                 fail(game.appId, e.message ?: e.toString())
             }
@@ -184,9 +198,24 @@ object GamePortState {
             export.cancel(deleteFiles)
         }
 
+        // The APKs with the Steamworks stand-in, signed on this device. When that fails the originals are installed: many games run without it.
+        private fun patched(handle: DownloadQueue.JobHandle, dir: File, apks: List<File>): List<File> {
+            if (!patchEnabled(game.appId)) return apks
+            handle.stage(DownloadStage.VERIFY, app.getString(R.string.gameport_patching))
+            val account = StoreAccounts.read(app, Store.STEAM)
+            val steamId = account?.optString("steam_id").orEmpty()
+            if (steamId.isEmpty()) return apks
+            val config = GamePortPatch.config(game.appId, steamId, account?.optString("display_name").orEmpty())
+            return runCatching {
+                apks.mapIndexed { i, apk ->
+                    File(dir, "patched-${apk.name}").also { GamePortPatch.patch(app, apk, it, config, withShim = i == 0) }
+                }
+            }.onFailure { handle.log("gameport: patching failed: $it") }.getOrDefault(apks)
+        }
+
         // An APK lists files next to it; the biggest is taken as the base when several are there.
         private fun findApks(dir: File): List<File> =
-            dir.walkTopDown().maxDepth(3).filter { it.isFile && it.name.endsWith(".apk", ignoreCase = true) }
+            dir.walkTopDown().maxDepth(3).filter { it.isFile && it.name.endsWith(".apk", ignoreCase = true) && !it.name.startsWith("patched-") }
                 .sortedByDescending { it.length() }.toList()
 
         // The games that need them keep their expansion files in Android/obb/<package>. Android 11 and later lets only the
