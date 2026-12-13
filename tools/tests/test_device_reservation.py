@@ -24,6 +24,24 @@ class ReservationTest(unittest.TestCase):
         self.assertFalse(self.take("linux"))
         self.assertNotIn("id", lease.public(self.state, 110, 900))
 
+    def test_watermark_shows_task_without_changing_cli_identity(self):
+        self.state["lease"].update(owner="Claude@desktop/abc", purpose="  Library\nratings ", pr=4114, hidden=140)
+        self.take("linux", queue=True)
+        self.assertEqual({"owner": "#4114 · Library ratings", "pr": 4114, "until": 1000,
+                          "waiting": 1, "hidden": 140, "human": False}, lease.watermark(self.state))
+        self.assertEqual("Claude@desktop/abc", lease.public(self.state, 110, 900)["owner"])
+
+    def test_task_only_and_fallback_labels(self):
+        data = self.state["lease"]
+        data.update(purpose="Controller navigation")
+        self.assertEqual("Controller navigation", lease.watermark(self.state)["owner"])
+        data.update(pr=42, purpose="#42 " + "x" * 90)
+        self.assertEqual("#42 " + "x" * 43 + "…", lease.watermark(self.state)["owner"])
+        data.update(pr=None, purpose=" ", human=True)
+        self.assertEqual("Personal use", lease.watermark(self.state)["owner"])
+        lease.change(self.state, 110, 1010, "windows", "release")
+        self.assertEqual({"waiting": 0}, lease.watermark(self.state))
+
     def test_fifo_and_release(self):
         for key in ("linux", "mac", "linux"):
             self.assertFalse(self.take(key, queue=True))

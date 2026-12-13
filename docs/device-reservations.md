@@ -4,7 +4,7 @@ The only shared state lives on each Android device. Each host needs Python 3.10+
 
 ## One task per reservation
 
-The countdown includes the host name by default. Set `DD_HOST_LABEL` to a recognizable alias before reserving to avoid publishing a private host name in indicator screenshots.
+The countdown shows the task from `--purpose` and the optional `--pr` number, for example `#4114 · Library ratings`. Use a short, screenshot-safe task name. The display shortens labels over 48 characters. The full purpose and technical owner remain available through `droiddeckctl reservation`. Update the tools on each host, including those running older branches.
 
 ```sh
 ctl=tools/droiddeckctl

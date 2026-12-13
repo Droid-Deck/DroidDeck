@@ -20,6 +20,8 @@
 
 # Driving the app and device
 
+- The reservation label is visible on screen. Set `--purpose` to a short, screenshot-safe task like `Library ratings` and pass `--pr 4114` separately when known. Keep host and agent names out of the task.
+
 - Shared hardware spans multiple hosts. Before using hardware, read [device reservations](docs/device-reservations.md). Build first, then run `tools/droiddeckctl devices` and `reserve --any --purpose "..." --agent <name> --session <short-id> --wait 300`. Prefer the least specialized compatible device. Use capability filters or `--serial` when required. Installed builds and local agent lists do not establish ownership.
 - Export the returned `deviceSerial` as `ADB_SERIAL` and `lease` as `DD_LEASE` in your task only. Use `droiddeckctl install` and `droiddeckctl adb` for changes. Never bypass a reservation with raw adb. Share the lease only with workers on the same task. Respect personal holds and active games, work on other tasks while waiting, and retry without asking the user to schedule devices.
 - Use `hold --minutes 30` for manual steps or longer measurements. Clean up and `release` immediately after validation, including on failure. After losing a lease, stop driving the device and acquire again.
