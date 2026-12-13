@@ -144,7 +144,7 @@
     <string name="fex_default_label">Stock FEX</string>
     <string name="fex_default_detail">No FEX tuning applied.</string>
     <string name="fex_follow_steam_label">Follow Steam</string>
-    <string name="fex_follow_steam_detail">Use Steam’s available FEX hints for Proton games. Otherwise use Performance + TSO. Per-game settings still win.</string>
+    <string name="fex_follow_steam_detail">Use Steam’s available FEX hints for Proton games. Performance + TSO is the offline fallback; Steam may replace it at launch. Per-game settings still win.</string>
     <string name="fex_stability_label">Stability</string>
     <string name="fex_stability_detail">Safest, slowest settings.</string>
     <string name="fex_compatibility_label">Compatibility</string>
@@ -4576,4 +4576,5 @@
     <string name="steam_store_linux_build">This game installs its Linux build. Install it from Steam.</string>
     <string name="producer_acquire_fences">Direct game frames (experimental)</string>
     <string name="producer_acquire_fences_summary">With Zero-copy enabled, compatible Steam games can avoid a frame copy. Takes effect next session.</string>
+    <string name="game_env_offline_fallback">Offline value; Steam may replace it at launch.</string>
 </resources>

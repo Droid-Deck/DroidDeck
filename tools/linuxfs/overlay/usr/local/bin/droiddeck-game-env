@@ -836,8 +836,21 @@ def follow_steam_fex(env, fallback, app_id, steam_proton):
     # Valve's nonempty override is a bitset: absent flags mean off. Ignore an
     # unknown/malformed payload rather than treating it as an all-off override.
     names = "|".join(name for _, name in STEAM_FEX_HINTS.values())
-    flags = dict(re.findall(rf"(?<![\w])({names}):([01])(?![\w])", override))
+    flags = {}
+    malformed = set()
+    for token in re.split(r"[,;\s]+", override):
+        if not token:
+            continue
+        match = re.fullmatch(rf"({names}):([01])", token)
+        if match:
+            flags[match.group(1)] = match.group(2)
+        else:
+            invalid = re.match(rf"^({names}):", token)
+            if invalid:
+                malformed.add(invalid.group(1))
     for target, (hint, option) in STEAM_FEX_HINTS.items():
+        if option in malformed:
+            continue
         value = flags.get(option, "0") if flags else env.get(hint)
         if value in ("0", "1"):
             result[target] = value

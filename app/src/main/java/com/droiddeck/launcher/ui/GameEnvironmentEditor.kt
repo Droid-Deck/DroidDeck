@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.core.FexPreset
 import com.droiddeck.launcher.core.GameEnvironment
 import com.droiddeck.launcher.core.GameEnvironmentOptions
 import com.droiddeck.launcher.frontend.Library
@@ -94,6 +95,7 @@ internal fun GameEnvironmentEditor(byPad: Boolean, initialScope: String = "", on
     var error by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<EnvironmentVariableEdit?>(null) }
     val preset = SessionPrefs.fexPreset(context)
+    val followSteamFallbackKeys = remember { FexPreset.environment(FexPreset.FOLLOW_STEAM_FALLBACK).keys }
     val forceSsbs = SessionPrefs.forceSsbs(context)
     val firstFocus = remember { FocusRequester() }
     var editByPad by remember { mutableStateOf(false) }
@@ -171,6 +173,8 @@ internal fun GameEnvironmentEditor(byPad: Boolean, initialScope: String = "", on
                         onUnset = if (value != null) ({ menu = null; save(current.withEntries(scope, own + (name to null))) }) else null,
                         onRestore = if (own.containsKey(name)) ({ menu = null; save(current.withEntries(scope, own - name)) }) else null,
                         shared = scope.isEmpty(),
+                        offlineFallback = preset == FexPreset.FOLLOW_STEAM && name in followSteamFallbackKeys &&
+                            name !in current.shared && name !in own && name !in GameEnvironment.knownGames[scope].orEmpty(),
                     )
                 }
             }
@@ -216,6 +220,7 @@ private fun Panel(content: @Composable androidx.compose.foundation.layout.Column
 private fun VariableRow(
     name: String, value: String?, inherited: Boolean, open: Boolean, enabled: Boolean, shared: Boolean,
     onToggle: () -> Unit, onDismiss: () -> Unit, onEdit: () -> Unit, onUnset: (() -> Unit)?, onRestore: (() -> Unit)?,
+    offlineFallback: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     Row(
@@ -225,6 +230,7 @@ private fun VariableRow(
         Column(Modifier.weight(1f)) {
             Text(name, fontSize = 13.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, color = colors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (inherited) Text(stringResource(if (shared) R.string.game_env_default else R.string.game_env_inherited), fontSize = 12.sp, color = colors.onSurfaceVariant)
+            if (offlineFallback) Text(stringResource(R.string.game_env_offline_fallback), fontSize = 12.sp, color = colors.onSurfaceVariant)
         }
         Box {
             ValueChip(value ?: stringResource(R.string.game_env_off), open, enabled = enabled, modifier = Modifier.widthIn(max = 200.dp), onClick = onToggle)

@@ -111,6 +111,14 @@ jobs:
         env:
           SOURCE_TREE: ${{ needs.source.outputs.tree-sha }}
         run: test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+      - name: Test named semaphores on native ARM64
+        timeout-minutes: 6
+        run: |
+          python3 -c 'from tools.tests.test_usr2_preload import runner; assert runner() == ("gcc", []), "native ARM64 runner unavailable"'
+          python3 -m unittest -v tools.tests.test_native_hook_named_semaphores
+      - name: Test process handoff on native ARM64
+        timeout-minutes: 8
+        run: python3 -m unittest -v tools.tests.test_native_hook_handoff
       - name: Plan component identities
         id: plan
         run: python3 tools/components/prepare.py plan
@@ -199,6 +207,7 @@ jobs:
         with:
           path: |
             app/src/main/assets/linuxfs
+            app/src/main/jniLibs/arm64-v8a/libdroiddeck_tegra_*.so
             !app/src/main/assets/linuxfs/usr/local/lib/droiddeck-comet
             !app/src/main/assets/linuxfs/usr/local/lib/droiddeck-xbox
             !app/src/main/assets/linuxfs/i386/libddsession.so
@@ -267,10 +276,8 @@ jobs:
       - name: Build the Mali bridge's Linux side
         run: python3 tools/components/prepare.py vkbridge
 
-      - name: Fetch the Debian image the preloads build in
+      - name: Pull the pinned Debian image the x86 preloads build in
         if: steps.component-preloads.outputs.x86 != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: python3 tools/components/prepare.py debian-image
 
       - name: Build the x86 preloads FEX guests load (glibc 2.31)
@@ -307,6 +314,12 @@ jobs:
           aarch64-linux-gnu-gcc -O2 -Wall -o "$D/usr/local/bin/droiddeck-glprobe" tools/venus/glprobe.c -ldl
           aarch64-linux-gnu-strip --strip-unneeded "$D/usr/local/bin/droiddeck-glprobe"
 
+      - name: Build the LSE atomics emulator for ARMv8.0 CPUs
+        run: bash tools/linuxfs/lse-emu/build.sh app/src/main/assets/linuxfs
+
+      - name: Build the session snapshot tools
+        run: bash tools/snapshot/build.sh app/src/main/assets/linuxfs
+
       - name: Check the preloads
         run: |
           set -euo pipefail
@@ -324,6 +337,15 @@ jobs:
 
       - name: Build the DiRT 3 / DiRT Showdown ws2_32 stand-in
         run: python3 tools/components/prepare.py dirt-ws2
+
+      - name: Build the DLSS / FSR / XeSS upscale bridges
+        run: python3 tools/components/prepare.py upscale-bridges
+
+      - name: Build the shader pipeline replayer
+        run: python3 tools/components/prepare.py fossilize
+
+      - name: Build the LSFG engine's DSP library
+        run: python3 tools/components/prepare.py lsfg-npu
 
       - name: Cache graphics driver inputs
         uses: actions/cache@v4
@@ -915,6 +937,8 @@ jobs:
           curl -sSfL -o build/layer-deps/bcdec/bcdec.h "$bcdec"
 
       - name: Steam import and game environment tests
+        env:
+          PYTHON_TEST_NATIVE_HOOKS: "1"
         run: bash tools/ci/run-python-tests.sh
 
   checks:
@@ -952,6 +976,7 @@ jobs:
     with:
       artifact: droiddeck-signed
       variant: standard
+      fail_on_detection: true
     secrets: inherit
 
   packs:

@@ -51,6 +51,12 @@ class FollowSteamFexTest(unittest.TestCase):
         self.assertEqual(self.options({**local, "STEAM_COMPAT_FEX_CONFIG": "Unknown:1"}),
                          dict(self.fallback, FEX_TSOENABLED="0"))
 
+    def test_partial_override_tokens_preserve_the_fallback(self):
+        malformed = {"SteamAppId": "42", "STEAM_COMPAT_FEX_CONFIG": "TSOEnabled:0.5"}
+        self.assertEqual(self.options(malformed), self.fallback)
+        mixed = {**malformed, "STEAM_COMPAT_FEX_CONFIG": "TSOEnabled:0.5,Multiblock:0"}
+        self.assertEqual(self.options(mixed), dict(self.fallback, FEX_MULTIBLOCK="0"))
+
     def test_dd_manual_settings_and_known_fixes_keep_their_precedence(self):
         config = {"shared": {"FEX_TSOENABLED": "1"}, "games": {"42": {"FEX_MULTIBLOCK": None}}}
         result = self.options(self.steam, config, {"FEX_X87REDUCEDPRECISION": "0"})

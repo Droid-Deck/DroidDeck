@@ -95,6 +95,27 @@ class NativeGuestTest {
     }
 
     @Test
+    fun disablingLseKeepsItOutOfTheLoaderAndItsDescendants() {
+        val root = rootWithLoader()
+        val emulator = "/usr/lib/liblse_emu.so"
+        val session = "/usr/lib/libddsession.so"
+        listOf(emulator, session).forEach { File(root, it.removePrefix("/")).writeText("") }
+        File(root, "etc/droiddeck").mkdirs()
+        File(root, "etc/droiddeck/native-preload").writeText("$emulator\n$session\n")
+
+        val enabled = NativeGuest.sessionEnvironment(root, emptyList(), "/usr/bin/env")
+        assertEquals("1", enabled["LSE_EMU"])
+        assertEquals("$emulator:$session", enabled["DDNATV_PRELOAD"])
+        assertTrue(enabled.getValue("LD_PRELOAD").startsWith(File(root, emulator.removePrefix("/")).path + ":"))
+
+        val disabled = NativeGuest.sessionEnvironment(root, emptyList(), "/usr/bin/env", lseEmu = "0")
+        assertEquals("0", disabled["LSE_EMU"])
+        assertEquals(session, disabled["DDNATV_PRELOAD"])
+        assertEquals(listOf(File(root, session.removePrefix("/")).path, NativeGuest.hook(root).path),
+            disabled.getValue("LD_PRELOAD").split(':'))
+    }
+
+    @Test
     fun theProgramTheLoaderRunsIsNamedInItsEnvironment() {
         val root = rootWithLoader()
         val program = NativeGuest.command(root, "/usr/bin/env", listOf("-i"))[5]

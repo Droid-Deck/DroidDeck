@@ -371,8 +371,12 @@ object ComponentsManager {
     private fun proton(context: Context, id: String) = protons(context).firstOrNull { it.id == id }
         ?: throw IllegalStateException("No Proton with id $id")
 
+    // A frozen session's programs have these files mapped by path and find them again when it is thawed:
+    // while one is saved, every tool counts as in use. A save ends the session's programs before its slot is
+    // in place.
     fun inUse(context: Context, proton: Proton): Boolean =
-        anyProcess(context, proton) { paths, text -> processUsesProton(paths, text, gameOnly = false) }
+        SessionState.savingSnapshot || SessionSnapshots.any(context) ||
+            anyProcess(context, proton) { paths, text -> processUsesProton(paths, text, gameOnly = false) }
 
     fun gameRunning(context: Context, proton: Proton): Boolean =
         anyProcess(context, proton) { paths, text -> processUsesProton(paths, text, gameOnly = true) }
@@ -615,12 +619,52 @@ object ComponentsManager {
 
     private data class PreparedLaunchState(val text: String, val keep: Set<String>)
 
+    /**
+     * The sha256 of an unpacked bundle's files, kept beside them. A bundle is unpacked once and never edited, so a
+     * session start reads these instead of every file of every bundle; a file whose size or time changed is read again.
+     */
+    internal class StoreHashes(base: File) {
+        private val file = File(base, ".sha256")
+        private val known = HashMap<String, Triple<Long, Long, String>>()
+        private var changed = false
+
+        init {
+            FileUtils.readString(file)?.lineSequence()?.forEach { line ->
+                val part = line.split('\t')
+                val length = part.getOrNull(1)?.toLongOrNull()
+                val modified = part.getOrNull(2)?.toLongOrNull()
+                if (part.size == 4 && length != null && modified != null && part[3].length == 64) {
+                    known[part[0]] = Triple(length, modified, part[3])
+                }
+            }
+        }
+
+        fun of(rel: String, src: File): String {
+            val length = src.length()
+            val modified = src.lastModified()
+            known[rel]?.takeIf { it.first == length && it.second == modified && modified != 0L }?.let { return it.third }
+            val hash = Hashes.sha256(src)
+            known[rel] = Triple(length, modified, hash)
+            changed = true
+            return hash
+        }
+
+        fun save() {
+            if (!changed) return
+            val text = known.entries.sortedBy { it.key }
+                .joinToString("") { (rel, mark) -> "$rel\t${mark.first}\t${mark.second}\t${mark.third}\n" }
+            val staged = File(file.parentFile, file.name + ".staged")
+            if (FileUtils.writeString(staged, text) && staged.renameTo(file)) changed = false else staged.delete()
+        }
+    }
+
     private fun prepareLaunchState(context: Context, state: JSONObject): PreparedLaunchState {
         val dir = launchDir(context)
         val store = File(dir, "store").apply { mkdirs() }
         val all = protons(context)
         val lines = StringBuilder()
         val keep = HashSet<String>()
+        val storeHashes = HashMap<String, StoreHashes>()
 
         fun unpack(key: String, wcp: File, comp: String): File {
             check(wcp.isFile) { context.getString(R.string.cmgr_not_stored) }
@@ -651,6 +695,7 @@ object ComponentsManager {
 
         fun append(scope: String, p: Proton, comp: String, key: String, wcp: File) {
             val unpacked = unpack(key, wcp, comp)
+            val hashes = storeHashes.getOrPut(key) { StoreHashes(unpacked) }
             val files = unpacked.let { base ->
                 File(base, "files").walkTopDown().filter { it.isFile }.map { it.relativeTo(base).invariantSeparatorsPath }
                     .filter { owned(comp, it) }.associateWith { File(base, it) }
@@ -664,7 +709,7 @@ object ComponentsManager {
             for ((rel, src) in files) {
                 val guestSrc = "/" + src.relativeTo(root(context)).invariantSeparatorsPath
                 lines.append(scope).append('\t').append(p.dir.name).append('\t').append(p.version).append('\t').append(comp)
-                    .append('\t').append(rel).append('\t').append(Hashes.sha256(src)).append('\t').append(guestSrc).append('\n')
+                    .append('\t').append(rel).append('\t').append(hashes.of(rel, src)).append('\t').append(guestSrc).append('\n')
             }
         }
 
@@ -716,6 +761,7 @@ object ComponentsManager {
                 }
             }
         }
+        storeHashes.values.forEach { it.save() }
         return PreparedLaunchState(lines.toString(), keep)
     }
 
@@ -1127,8 +1173,14 @@ object ComponentsManager {
                     .put("url", a.optString("browser_download_url")).put("size", a.optLong("size")).put("digest", a.optString("digest")))
             }
         }
-        if (fetched == 0 && cache.isFile) runCatching { return parseCatalog(JSONObject(cache.readText())) }
-        val out = JSONObject().put("items", items).put("fetchedAt", System.currentTimeMillis() / 1000)
+        val fetchedAt = if (fetched == 0 && cache.isFile) runCatching { JSONObject(cache.readText()).optLong("fetchedAt") }.getOrDefault(0L)
+        else System.currentTimeMillis() / 1000
+        runCatching { FexCatalog.refresh(context) }
+        for (item in FexCatalog.windowsItems(FexCatalog.cachedBuilds(context))) {
+            items.put(JSONObject().put("file", item.file).put("comp", item.comp).put("release", item.release)
+                .put("url", item.url).put("size", item.size).put("digest", item.digest))
+        }
+        val out = JSONObject().put("items", items).put("fetchedAt", fetchedAt)
         val tmp = File(cache.parentFile, cache.name + ".tmp")
         tmp.writeText(out.toString()); tmp.renameTo(cache)
         return parseCatalog(out)
@@ -1188,8 +1240,8 @@ object ComponentsManager {
     }
 
     internal val FORCED_PACKAGES = listOf(
-        ForcedPackage(setOf(GpuInfo.Family.A6XX), "dxvk", "dxvk-2.7.1-linux.wcp", "Dxvk-Linux",
-            autoFile = "dxvk-gplasync-2.7.1-1-linux.wcp", autoRelease = "Dxvk-gplasync-Linux"),
+        ForcedPackage(setOf(GpuInfo.Family.A6XX), "dxvk", "dxvk-gplasync-3.2.1-a6xx-1-linux.wcp", "Dxvk-gplasync-Linux",
+            autoFile = "dxvk-gplasync-arm64ec-3.2.1-a6xx-1-linux.wcp", autoRelease = "Dxvk-gplasync-Linux"),
     )
 
     internal fun autoDxvk(gpu: GpuInfo): ForcedPackage? = forcedDxvk(gpu)?.autoRule()
@@ -1320,7 +1372,7 @@ object ComponentsManager {
         val pkg: ForcedPackage,
         val auto: Boolean,
         val covers: (Proton) -> Boolean,
-        val replaces: String? = null,
+        val replaces: Set<String> = emptySet(),
         val label: String? = null,
     )
 
@@ -1404,7 +1456,7 @@ object ComponentsManager {
         val family = FORCED_PACKAGES.filter { it.matches(gpu) }
         val pinned = if (dxvkAuto) family.mapNotNull { base -> base.autoRule()?.let { base to it } } else emptyList()
         val rules = family.map { base -> ForcedRule(base, false, if (pinned.any { it.first == base }) { p -> !follows(p) } else { _ -> true }) } +
-            pinned.map { (base, rule) -> ForcedRule(rule, true, follows, replaces = base.file) } +
+            pinned.map { (base, rule) -> ForcedRule(rule, true, follows, replaces = setOf("dxvk-2.7.1-linux.wcp", base.file)) } +
             listOfNotNull(bridgeRule?.let { ForcedRule(it, true, { true }, label = "${vulkan?.label}: DXVK ${it.file}") })
         if (rules.isEmpty() && !autoPossible) return null
         val installed = protons(context)
@@ -1425,7 +1477,7 @@ object ComponentsManager {
                 val active = state.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(rule.comp)
                 val current = active?.optString("protonVersion") == p.version
                 covers(p) && (forcedPackageWanted(active?.optString("file"), current) ||
-                    (auto && autoChoiceStale(active, rule.file)) || (replaces != null && current && active?.optString("file") == replaces))
+                    (auto && autoChoiceStale(active, rule.file)) || (replaces.isNotEmpty() && current && active?.optString("file").orEmpty() in replaces))
             }
             if (targets.isEmpty()) continue
             val missing = missingPackage(context, rule, lookup, fetch)
