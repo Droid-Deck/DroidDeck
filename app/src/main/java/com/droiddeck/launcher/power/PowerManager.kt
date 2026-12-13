@@ -405,23 +405,30 @@ object PowerManager {
     }
 
     private fun recover(context: Context) {
-        val stale = PowerSnapshot.decode(PowerStore.snapshot(context)) ?: return
+        if (PowerStore.snapshot(context) == null) return
         val w = PowerWriters.pick(context)
         val hw = HardwareProbe.read(if (w != null) PrivilegedSysFs(w) else RealSysFs)
         if (w == null || !hw.supported) {
             Log.w(TAG, "state left over from an earlier session; kept until it can be restored")
             return
         }
-        var ok = w.run(PowerScripts.restore(hw, stale).joinToString("\n"))
+        recover(context, w, hw)
+    }
+
+    /** Restores a snapshot an earlier restore left behind. True when nothing is left over. */
+    private fun recover(context: Context, w: PowerWriter, hw: Hardware): Boolean {
+        val stale = PowerSnapshot.decode(PowerStore.snapshot(context)) ?: return true
+        var ok = w.run(PowerScripts.restore(hw, stale).joinToString("\n")) && restored(w, hw, stale, limits = true)
         stale.performanceMode?.let { ok = PowerDevice.set(w, it) && ok }
         stale.fan?.let { ok = PowerFan.restore(w, it) && ok }
         if (!ok) {
             Log.w(TAG, "could not restore all the state left over from an earlier session; trying again next time")
-            return
+            return false
         }
         w.exec("rm -f $WATCH_MARKER $WATCH_FILE $WATCH_LOOP")
         PowerStore.setSnapshot(context, null)
         Log.w(TAG, "restored state left over from an earlier session")
+        return true
     }
 
     /** Any display that is on counts, so a game shown on an external display is not put to sleep with the phone. */
@@ -487,7 +494,7 @@ object PowerManager {
         ui.onMenus = scene == PowerScene.MENUS
         ui.asleep = scene == PowerScene.SLEEP
         val config = when (scene) {
-            PowerScene.SLEEP -> PowerProfiles.sleep(fanInfo != null)
+            PowerScene.SLEEP -> PowerProfiles.SLEEP
             PowerScene.MENUS -> PowerProfiles.MENUS
             else -> ui.config
         }
@@ -515,7 +522,11 @@ object PowerManager {
         }
         if (ui.paused != null) return
         if (checkForeignOwnership(context, hw, w)) return
-        if (saved == null && !begin(context, hw, w)) return
+        if (saved == null && !begin(context, hw, w)) {
+            // Nothing is applied while an earlier restore is still pending or the baseline can't be read.
+            ui.active = false
+            return
+        }
         val key = "${config.mode}.${config.bias}.${config.targetFps}.$game.$scene"
         if (key != configKey) {
             configKey = key
@@ -530,7 +541,9 @@ object PowerManager {
         val limitsApplied = applyLimits(hw, w, wanted)
         applyGovernor(context, hw, w, if (config.mode == PowerMode.CUSTOM) config.governor else null)
         applyDeviceMode(context, w, config.performanceMode)
-        applyFan(context, w, config)
+        // The vendor stops the fan shortly after the screen goes off, and any fan write starts it again, so sleep leaves
+        // the fan alone; waking changes the scene and the game's fan setting is applied afresh.
+        if (scene != PowerScene.SLEEP) applyFan(context, w, config)
         sleepApplied = scene == PowerScene.SLEEP && limitsApplied
         ui.active = true
     }
@@ -564,7 +577,10 @@ object PowerManager {
             if (PowerStore.snapshot(context) != null) return false
         }
         val before = HardwareProbe.limits(fs, hw) ?: return false
-        val modes = w.readMany(PowerScripts.nodes(hw), "stat -c %a").mapNotNull { (path, mode) -> mode?.let { path to it } }.toMap()
+        // Every node's own mode is needed to hand it back as it was; a guess could leave a node locked after Power stops.
+        val read = w.readMany(PowerScripts.nodes(hw), "stat -c %a")
+        if (read.values.any { it.isNullOrBlank() }) return false
+        val modes = read.mapValues { it.value!!.trim() }
         val fan = if (fanInfo != null) PowerFan.save(w) else null
         val snapshot = Saved(before, modes, fan)
         PowerStore.setSnapshot(context, PowerSnapshot.encode(snapshot))
@@ -773,6 +789,18 @@ object PowerManager {
         fanApplied = percent
     }
 
+    /** Reads the restored nodes back: a write the shell reported as done is not trusted on its own. */
+    private fun restored(w: PowerWriter, hw: Hardware, saved: Saved, limits: Boolean): Boolean {
+        val expected = PowerScripts.expected(hw, saved, limits)
+        val wrong = PowerScripts.mismatches(
+            expected,
+            w.readMany(expected.first.keys.toList()),
+            w.readMany(expected.second.keys.toList(), "stat -c %a"),
+        )
+        if (wrong.isNotEmpty()) Log.w(TAG, "restore not confirmed for ${wrong.joinToString()}")
+        return wrong.isEmpty()
+    }
+
     private fun lastDuty(): Int = fanApplied.takeIf { it >= 0 } ?: FAN_FALLBACK
 
     private fun restore(context: Context, endPause: Boolean) {
@@ -782,14 +810,23 @@ object PowerManager {
         var ok = true
         if (hw != null && before != null && w != null) {
             // Limits another tool has since changed are its own now: writing the snapshot back would undo its work.
-            if (!ownershipLost) ok = w.run(PowerScripts.restore(hw, before).joinToString("\n"))
-            else if (before.governors.isNotEmpty() && appliedGovernor != null) ok = w.run(PowerScripts.governors(hw, before.governors, before.modes).joinToString("\n"))
+            if (!ownershipLost) ok = w.run(PowerScripts.restore(hw, before).joinToString("\n")) && restored(w, hw, before, limits = true)
+            else if (before.governors.isNotEmpty() && appliedGovernor != null) {
+                ok = w.run(PowerScripts.governors(hw, before.governors, before.modes).joinToString("\n")) && restored(w, hw, before, limits = false)
+            }
             // The vendor sets its own fan mode whenever the performance mode changes, so the fan goes back last.
             if (appliedDeviceMode != null) before.performanceMode?.let { ok = PowerDevice.set(w, it) && ok }
             if (touchedFan) before.fan?.let { ok = PowerFan.restore(w, it) && ok }
             // A restore that did not fully run keeps the watchdog and the snapshot, so a later start tries again.
             if (ok) w.exec("rm -f $WATCH_MARKER $WATCH_FILE $WATCH_LOOP")
-        } else if (before != null) ok = false
+        } else if (before != null) {
+            ok = false
+        } else if (PowerStore.snapshot(context) != null) {
+            // An earlier restore that did not finish kept its snapshot; nothing is held in memory any more, so try that
+            // one again instead of clearing it (Resume, Back to stock and the session's end all come through here).
+            // Without access it stays for a later start.
+            ok = hw != null && hw.supported && w != null && recover(context, w, hw)
+        }
         val wasActive = before != null
         ownershipLost = false
         sleepApplied = false
@@ -816,7 +853,7 @@ object PowerManager {
     private fun watch(hw: Hardware, w: PowerWriter, snapshot: Saved, launch: Boolean = true) {
         val fanLines = snapshot.fan?.let {
             listOf(
-                "settings put system fan_mode ${it.mode}",
+                "settings put system fan_mode ${PowerFan.handBackMode(it)}",
                 if (it.speed == null) "settings delete system fan_speed" else "settings put system fan_speed ${it.speed}",
             )
         }.orEmpty()

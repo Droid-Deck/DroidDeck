@@ -431,6 +431,13 @@ for lib in libddsession libfakeinput; do
     [ -f "/usr/local/lib/droiddeck-fex/$arch/$lib.so" ] || continue
     mkdir -p "$ROOTFS/usr/local/lib/$arch-linux-gnu"
     cp -f "/usr/local/lib/droiddeck-fex/$arch/$lib.so" "$ROOTFS/usr/local/lib/$arch-linux-gnu/$lib.so"
+    if [ "$lib" = libddsession ]; then
+      if ! mkdir -p "$ROOTFS/usr/lib/$arch-linux-gnu" ||
+         ! ln -sfnT "../../local/lib/$arch-linux-gnu/libddsession.so" \
+             "$ROOTFS/usr/lib/$arch-linux-gnu/libnss_droiddeck_proot.so.2"; then
+        step "could not stage the PRoot name service for $arch"
+      fi
+    fi
     have=1
   done
   if [ "$have" = 1 ] && [ "$lib" = libfakeinput ]; then

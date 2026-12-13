@@ -1,5 +1,7 @@
 # Agent control
 
+Before running app commands, [reserve a device](device-reservations.md) and set `ADB_SERIAL` and `DD_LEASE` in your task shell.
+
 `tools/droiddeckctl` drives DroidDeck on a real device over ADB, for agents and scripts that test
 the app end to end: start and stop sessions, launch and quit Steam games, wait for a game to have
 focus, send input, inspect the app's UI and gamescope's windows, run commands inside the session,
@@ -43,6 +45,7 @@ Player controls and observations work over authorized ADB on any build: `state`,
 
 **Setup > Developer > droiddeckctl** is off by default in every build, including debug builds.
 It enables `run`, `guest`, `cdp`, all `env` operations, `override`, `prefs`, `settings set`, `steam`,
+`companion` ([companion packages](development/bottom-screen-companion-api.md#companion-packages)),
 and `glasses raw`. The
 toggle switches directly without a confirmation dialog. The bridge refuses to change it through `ui`
 or preference writes. The existing preference key, `setting-agent-commands` test tag, JSON command
@@ -199,6 +202,8 @@ tools/droiddeckctl prefs get session
 tools/droiddeckctl prefs get session orientation dualScreenMode
 tools/droiddeckctl prefs set session some_key true
 tools/droiddeckctl prefs set session some_key 30 --type int
+tools/droiddeckctl companion push ./packages/isaac-duo --app 250900
+tools/droiddeckctl companion list|enable <id> <appid>|disable <appid>|remove <id>
 
 tools/droiddeckctl logs latest ./session-artifacts
 tools/droiddeckctl screenshot

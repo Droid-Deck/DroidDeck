@@ -63,6 +63,7 @@ internal fun FrameGenMenu(
     gameProfileId: String? = null,
     hasGameOverride: Boolean = false,
     onResetGame: () -> Unit = {},
+    onLsfgFlowScale: () -> Unit = {},
     focusModifier: Modifier = Modifier,
     legacyButtons: Boolean = false,
     listLayout: Boolean = false,
@@ -73,9 +74,9 @@ internal fun FrameGenMenu(
     val sessionEngineAnchor = remember { FocusRequester() }
     val need = stringResource(R.string.lsfg_needs_steam)
     val selectedEngine = mode.engine.takeIf { it != FrameGen.ENGINE_OFF }
-    val offLabel = FrameGen.label(LocalContext.current, FrameGen.Mode.OFF)
-    val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
+    val offLabel = FrameGen.label(context, FrameGen.Mode.OFF)
+    val colors = MaterialTheme.colorScheme
     var pacerEnabled by remember { mutableStateOf(FrameGen.pacerEnabled(context)) }
     var gpuPriority by remember { mutableStateOf(FrameGen.gpuPriorityEnabled(context)) }
     var priorityNeedsRestart by remember { mutableStateOf(FrameGen.gpuPriorityNeedsRestart(context)) }
@@ -85,10 +86,16 @@ internal fun FrameGenMenu(
         while (!FrameGen.gpuPriorityDeviceLive()) delay(250)
         priorityNeedsRestart = FrameGen.gpuPriorityNeedsRestart(context)
     }
+    var flowPercent by remember(context) { mutableStateOf(FrameGen.lsfgFlowPercent(context)) }
+    val flowHint = stringResource(R.string.lsfg_flow_scale_hint)
+    val pickFlow: (Int) -> Unit = { percent ->
+        FrameGen.setLsfgFlowPercent(context, percent)
+        flowPercent = percent
+        onLsfgFlowScale()
+    }
     val engines = listOf(FrameGen.ENGINE_LSFG to "LSFG", FrameGen.ENGINE_DDFG to "DDFG", FrameGen.ENGINE_ZEROFG to "ZeroFG")
 
     if (legacyButtons) {
-        val context = LocalContext.current
         val options = buildList {
             add(FrameGen.Mode.OFF.copy(multiplier = mode.multiplier))
             (2..4).forEach { add(FrameGen.Mode(FrameGen.ENGINE_DDFG, it)) }
@@ -115,6 +122,22 @@ internal fun FrameGenMenu(
                     ),
                 ) { Text(FrameGen.label(context, option)) }
             }
+            FrameGen.LSFG_FLOW_PERCENTS.forEach { percent ->
+                LsfgFlowScaleButton(
+                    percent = percent,
+                    selected = flowPercent == percent,
+                    enabled = lossless.ready,
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    onClick = { pickFlow(percent) },
+                )
+            }
+            Text(
+                flowHint,
+                color = colors.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 6.dp),
+            )
             if (selectedEngine == FrameGen.ENGINE_LSFG) LsfgNpuRow(mode, pickMode, live = sessionHost != null)
             if (selectedEngine == FrameGen.ENGINE_LSFG && !lossless.ready) {
                 Text(
@@ -310,7 +333,50 @@ internal fun FrameGenMenu(
         )
         if (priorityNeedsRestart) GpuPriorityRestart(sessionHost)
 
-        if (selectedEngine == FrameGen.ENGINE_LSFG) LsfgNpuRow(mode, pickMode, live = sessionHost != null)
+        if (selectedEngine == FrameGen.ENGINE_LSFG) {
+            if (listLayout) {
+                Column(
+                    Modifier.fillMaxWidth().padding(top = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FrameGen.LSFG_FLOW_PERCENTS.forEach { percent ->
+                        LsfgFlowScaleButton(
+                            percent = percent,
+                            selected = flowPercent == percent,
+                            enabled = lossless.ready,
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            onClick = { pickFlow(percent) },
+                            sessionHost = sessionHost,
+                        )
+                    }
+                }
+            } else {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FrameGen.LSFG_FLOW_PERCENTS.forEach { percent ->
+                        LsfgFlowScaleButton(
+                            percent = percent,
+                            selected = flowPercent == percent,
+                            enabled = lossless.ready,
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                            onClick = { pickFlow(percent) },
+                            sessionHost = sessionHost,
+                        )
+                    }
+                }
+            }
+            Text(
+                flowHint,
+                color = colors.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+            LsfgNpuRow(mode, pickMode, live = sessionHost != null)
+        }
 
         if (sessionHost == null && selectedEngine == FrameGen.ENGINE_LSFG && !lossless.ready) {
             Text(need, color = colors.onSurfaceVariant,
@@ -363,6 +429,29 @@ private fun GpuPriorityRestart(sessionHost: MenuHost?) {
             Text(stringResource(R.string.gpu_restart_now))
         }
     }
+}
+
+@Composable
+private fun LsfgFlowScaleButton(
+    percent: Int,
+    selected: Boolean,
+    enabled: Boolean,
+    modifier: Modifier,
+    contentPadding: PaddingValues,
+    onClick: () -> Unit,
+    sessionHost: MenuHost? = null,
+) {
+    val colors = MaterialTheme.colorScheme
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.controllerConfirm(enabled = enabled, onClick = onClick).frameGenFocus(sessionHost),
+        contentPadding = contentPadding,
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = if (selected) colors.secondary.copy(alpha = 0.18f) else colors.surface,
+            contentColor = if (selected) colors.secondary else colors.onSurface,
+        ),
+    ) { Text(stringResource(R.string.lsfg_flow_scale, percent)) }
 }
 
 @Composable
