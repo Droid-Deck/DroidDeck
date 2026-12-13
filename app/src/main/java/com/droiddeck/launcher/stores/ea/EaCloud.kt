@@ -98,7 +98,12 @@ internal class EaCloud(
                 Entry(data.size.toLong(), "content/${data.size}-${hexOf(sum)}", b64(sum), old?.created ?: stamp, stamp, base + name) to data
             }
             val names = added.map { it.first.localName.lowercase() }.toSet()
-            val next = Manifest(current.lineage, current.files.filter { EaSaveRules.normalize(it.localName).lowercase() !in names } + added.map { it.first }, current.snapshots)
+            val nextFiles = current.files.filter { EaSaveRules.normalize(it.localName).lowercase() !in names } + added.map { it.first }
+            // The EA app compares the newest <snapshot> with its own state, not the files: without a new one it
+            // takes the cloud as unchanged, keeps its local saves and later pushes them over ours.
+            val snap = snapshot(nextFiles.map { it.md5 })
+            val snaps = if (snap == null || current.snapshots.lastOrNull() == snap) current.snapshots else current.snapshots + snap
+            val next = Manifest(current.lineage, nextFiles, snaps)
             val xml = write(next).toByteArray()
             val xmlMd5 = b64(md5(xml))
             val requests = added.map { Request("PUT", it.first.href, it.first.md5, "application/octet-stream") } + Request("PUT", "manifest.xml", xmlMd5, "text/xml")
@@ -258,6 +263,17 @@ internal class EaCloud(
         private fun hexOf(sum: ByteArray) = sum.joinToString("") { "%02x".format(it) }
 
         fun hex(b64: String): String? = runCatching { hexOf(Base64.decode(b64, Base64.DEFAULT)) }.getOrNull()?.takeIf { it.length == 32 }
+
+        /**
+         * The EA app's snapshot id for a save state: base64 of the MD5 over the files' raw MD5s in ascending order
+         * (an empty state is the MD5 of nothing). Matches the ids EA Desktop logs as currentLocalSnapshotId.
+         */
+        fun snapshot(md5s: Collection<String>): String? {
+            val sorted = md5s.map { hex(it) ?: return null }.sorted()
+            val digest = MessageDigest.getInstance("MD5")
+            for (h in sorted) digest.update(ByteArray(16) { i -> h.substring(i * 2, i * 2 + 2).toInt(16).toByte() })
+            return b64(digest.digest())
+        }
 
         private fun escape(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 
