@@ -40,10 +40,10 @@ for v in $(env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p'); do
     SteamAppId|SteamGameId|SteamOverlayGameId|SteamClientLaunch|SteamEnv|SteamAppUser|SteamUser|STEAM_COMPAT_*) ;;
     ANDROID_*|BOOTCLASSPATH|DEX2OATBOOTCLASSPATH|SYSTEMSERVERCLASSPATH|EXTERNAL_STORAGE|ASEC_MOUNTPOINT) ;;
     FAKE_*|SDL_*|DD_WIDTH|DD_HEIGHT|DD_VK_DRIVER|WINEDLLOVERRIDES) ;;
-    DISPLAY|GAMESCOPE_WAYLAND_DISPLAY|FEX_*) ;;
+    DISPLAY|GAMESCOPE_WAYLAND_DISPLAY|GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT|FEX_*) ;;
     TU_DEBUG|MESA_NO_ERROR|DXVK_CONFIG|DXVK_HUD|DROIDDECK_FORCE_SSBS|DROIDDECK_NO_STEAM|BANNER_AUDIO_DIRECT_*) ;;
     mesa_glthread|vblank_mode|ZINK_*|GALLIUM_HUD|GALLIUM_THREAD) ;;
-    DD_SYNC|DD_FSYNC_FIRST|DD_SYNC_FALLBACK|PROTON_NO_ESYNC|PROTON_NO_FSYNC|PROTON_NO_NTSYNC|WINEESYNC) ;;
+    DD_SYNC|DD_FSYNC_FIRST|DD_SYNC_FALLBACK|PROTON_NO_ESYNC|PROTON_NO_FSYNC|PROTON_NO_NTSYNC|WINEESYNC|DD_SEMPOOL) ;;
     PROTON_USE_D7VK) ;;
     XODUS_*|RUST_LOG) ;;
     WINE_OFFSCREEN_CHECK_MS|WINE_CPU_TOPOLOGY|WINE_LARGE_ADDRESS_AWARE|WINESTEAMNOEXEC|TZ) ;;
@@ -148,7 +148,7 @@ export XENVIRONMENT=$TOOL/bionic/Xdefaults
 # droiddeck-game-env's fix for a game that needs its own image count sets vk_x11_strict_image_count instead.
 case "${vk_x11_strict_image_count:-}" in
   true|1) ;;
-  *) export GAMESCOPE_WSI_MIN_IMAGE_COUNT=${GAMESCOPE_WSI_MIN_IMAGE_COUNT:-4} GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT=${GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT:-1} ;;
+  *) export GAMESCOPE_WSI_MIN_IMAGE_COUNT=${GAMESCOPE_WSI_MIN_IMAGE_COUNT:-4} GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT=${GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT:-0} ;;
 esac
 # FEX: DroidDeck-Proton's defaults (its share/fex-emu/Config.json: x87 in 64-bit precision, TSO without the vector
 # and memcpy parts); droiddeck-game-env's per-game choices (FEX_* in the environment, e.g. .NET, Unity) win.
@@ -201,8 +201,11 @@ case "$KEEP" in *" mesa_glthread "*) ;; *) export mesa_glthread=false ;; esac
 
 # egl/ first: the layer's own lib/ carries a Wayland-only Mesa EGL of the same names, which winex11 cannot use
 LIBS=$PACK/egl:$F/lib:$PACK/lib:/system/lib64
+SEMPOOL=
+case "${DD_SEMPOOL:-}" in ""|0) ;; *) SEMPOOL=$PACK/preload/libsempool.so: ;; esac
 PRELOAD=$PACK/preload/libexecshim.so:$PACK/preload/libnotag.so:$PACK/preload/libfakeinput.so:$PACK/preload/libsteamshm.so
-wine_() { LD_LIBRARY_PATH=$LIBS LD_PRELOAD=$PRELOAD "$LINKER" "$F/lib/wine/aarch64-unix/wine" "$@"; }
+WINE_PRELOAD=$PACK/preload/libexecshim.so:$PACK/preload/libnotag.so:$SEMPOOL$PACK/preload/libfakeinput.so:$PACK/preload/libsteamshm.so
+wine_() { LD_LIBRARY_PATH=$LIBS LD_PRELOAD=$WINE_PRELOAD "$LINKER" "$F/lib/wine/aarch64-unix/wine" "$@"; }
 wineserver_() { LD_LIBRARY_PATH=$LIBS LD_PRELOAD=$PRELOAD "$LINKER" "$F/bin/wineserver" "$@"; }
 
 is_builtin() { head -c 128 "$1" 2>/dev/null | grep -q "Wine builtin DLL"; }
