@@ -188,6 +188,10 @@ def main(args):
                     if item.lower() != "0x045e/0x028e")
     os.environ["LD_LIBRARY_PATH"] = os.pathsep.join(filter(None, [str(release / "lib"), os.getenv("LD_LIBRARY_PATH")]))
     engine = release / profile["engine"]
+    if app == "584400":
+        # RSDK reads Data.rsdk and writes settings and saves in its working directory.
+        os.chdir(game)
+        os.execv(engine, [str(engine)])
     os.execv(engine, [str(engine), str(game)])
 
 

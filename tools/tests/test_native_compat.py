@@ -47,6 +47,31 @@ class NativeCompatibilityTest(unittest.TestCase):
     def install(self):
         return INSTALL(self.steam, "10150", self.pkg)
 
+    def test_mania_uses_private_working_directory_and_checks_data(self):
+        profile = INSTALLER["PROFILES"]["584400"]
+        exe = self.game / profile["target"]
+        exe.write_bytes(b"windows")
+        data = self.game / "Data.rsdk"
+        data.write_bytes(b"fixture")
+        (self.game / "Settings.ini").write_text("windows")
+        (self.game.parents[1] / "appmanifest_584400.acf").write_text('"buildid" "3617885"')
+        for name in profile["libraries"]:
+            (self.pkg / "lib" / name).write_bytes(b"library")
+        (self.pkg / profile["engine"]).write_text(
+            '#!/bin/sh\nset -e\ntest "$#" = 0\ncat Data.rsdk > Settings.ini\n')
+        release = INSTALL(self.steam, "584400", self.pkg)
+        env = dict(os.environ, HOME=str(self.home), SteamAppId="584400")
+        cmd = [self.tool / "native-run", "run", exe]
+        result = subprocess.run(cmd, env=env, capture_output=True)
+        self.assertIn(b"Unexpected Data.rsdk", result.stderr)
+        verified = dict(profile, sha256={"Data.rsdk": hashlib.sha256(b"fixture").hexdigest()})
+        (release / "profile.json").write_text(json.dumps(verified))
+        subprocess.run(cmd, env=env, check=True)
+        state = self.home / ".local/share/droiddeck-native/584400"
+        self.assertEqual(next(state.glob("*/game/Settings.ini")).read_text(), "fixture")
+        self.assertEqual((self.game / "Settings.ini").read_text(), "windows")
+        self.assertEqual(exe.read_bytes(), b"windows")
+
     def archive(self, extra=None):
         output = io.BytesIO()
         names = ["proto-native", *("lib/" + name for name in self.profile["libraries"])]

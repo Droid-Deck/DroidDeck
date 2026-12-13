@@ -17,6 +17,15 @@ RELEASES = "https://github.com/Droid-Deck/DroidDeck-Native-Runtimes/releases/dow
 MAX_SIZE = 512 * 1024 * 1024
 PINS = {}
 PROFILES = {
+    "584400": {
+        "name": "Sonic Mania",
+        "build": "3617885",
+        "target": "SonicMania.exe",
+        "engine": "sonic-mania-native",
+        "libraries": ["libogg.so.0", "libtheora.so.1", "libtheoradec.so.2", "libtheoraenc.so.2"],
+        "assets": ["Data.rsdk"],
+        "sha256": {"Data.rsdk": "6375e8fa2b053e21b3b288c1532ac8384e9b9b87ae2583efaa741b355916ce65"},
+    },
     "10150": {
         "name": "Prototype",
         "build": "19788432",

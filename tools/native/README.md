@@ -44,6 +44,21 @@ affect the originals. Saves under native_c are separate from Proton.
 Steam Cloud and save migration are outside this pilot. The first launch seeds
 protodroid.ini at 540p and 30 FPS and preserves later user edits.
 
+## Sonic Mania (584400)
+
+Build the [combined game and RSDK engine](https://github.com/Droid-Deck/DroidDeck-Native-Runtimes/tree/main/recipes/584400)
+with `python3 tools/build.py 584400` in the runtime repository. Transfer the
+result and run `droiddeck-native 584400 /path/to/runtime.tar.gz --sha256 CHECKSUM`
+in the guest. Select DroidDeck Native for Sonic Mania and launch the default
+Windows target. The profile checks Steam build 3617885 and Data.rsdk. The
+engine reads a link to Data.rsdk in its private per-account game folder.
+Settings and saves stay there. The original Windows installation remains intact.
+
+The Thor reached Green Hill Zone 1 on a retry. D-pad movement worked.
+Use keyboard A to confirm and Enter to pause if controller buttons do not
+respond. Steam Stop ended the game. Controller-only navigation, first-launch
+reliability, save migration, overlay and Cloud still need validation.
+
 ## Session snapshots
 
 Do not freeze or restore a session while this pilot is running. On the Thor,
