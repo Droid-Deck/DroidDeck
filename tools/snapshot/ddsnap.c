@@ -54,7 +54,9 @@
 #define MAX_PROCS 256
 #define MAX_THREADS 1024
 #define MAX_VMAS 65536
-#define MAX_FDS 4096
+// a process's descriptors: each needs a temporary one above RESTORER_FD_BASE during its restore (see the
+// assertion there)
+#define MAX_FDS 6144
 #define MAX_OBJS 8192
 #define MAX_EPOLL 16384
 #define PATH_LEN 512
@@ -63,13 +65,20 @@
 #define PM_PRESENT (1ULL << 63)
 #define PM_SWAPPED (1ULL << 62)
 #define PM_FILE (1ULL << 61)
-#define TRACE_FD 4095
+// The restorer's own descriptors, which no saved process may hold (restorer_fd()). An app worker keeps its
+// binder descriptors just above the highest one it is given (the trace), where nothing it fetches may land
+// before find_worker_binders() moves them; a restored process keeps a spare one there (keep_other_binders()).
+#define TRACE_FD 9980
+#define STR_(x) #x
+#define STR(x) STR_(x)
 #define PIDMAP_FD 9997
 #define BARRIER_FD 9998
 #define OBJ_FD_BASE 10000
 // The restorer's own descriptors, above every number a process may have had (a game's wineserver holds
 // thousands) and above the objects
 #define RESTORER_FD_BASE (OBJ_FD_BASE + 2 * MAX_OBJS + 64)
+// Android's limit on an app's descriptors (RLIMIT_NOFILE, soft and hard): every number the restorer uses is below it
+_Static_assert(RESTORER_FD_BASE + MAX_FDS + 128 <= 32768, "the restorer's descriptors exceed an app's limit");
 
 /* ------------------------------------------------------------- raw calls */
 
@@ -320,6 +329,18 @@ static pid_t vk_asked_pid[MAX_PROCS];
 static uint64_t vk_asked_ctl[MAX_PROCS];
 static int vk_nasked, dump_committed;
 
+// The threads the dump stopped, each traced by this process.
+static int nseized;
+static pid_t seized[MAX_PROCS * 64];
+
+// A thread a step or an injected call stopped sits in a stop for its SIGTRAP: a tracer that exits without
+// letting it go has the kernel deliver that SIGTRAP, which ends the process (a failed save killed the game
+// and the Steam client this way). Called before giving a save up.
+static void release_seized(void) {
+  for (int i = 0; i < nseized; i++) ptrace(PTRACE_DETACH, seized[i], 0, 0);
+  nseized = 0;
+}
+
 static void vk_rebuild_asked(void) {
   for (int i = 0; i < vk_nasked; i++) {
     // request 3: a rebuild in a process that was never stopped, with no broker; state 5: rebuilding, until
@@ -343,6 +364,7 @@ static void die(const char *fmt, ...) {
   syscall(SYS_write, 2, line, n);
   syscall(SYS_write, TRACE_FD, line, n);
   if (vk_nasked && !dump_committed) vk_rebuild_asked();
+  if (!dump_committed) release_seized();
   if (restore_failed_word) {
     __atomic_store_n(restore_failed_word, 1, __ATOMIC_RELEASE);
     syscall(SYS_futex, restore_ready_word, FUTEX_WAKE, 1, NULL, NULL, 0);
@@ -367,6 +389,7 @@ static void give_up_with(int code, const char *fmt, va_list ap) {
   syscall(SYS_write, 2, line, n);
   syscall(SYS_write, TRACE_FD, line, n);
   if (vk_nasked && !dump_committed) vk_rebuild_asked();
+  if (!dump_committed) release_seized();
   syscall(SYS_exit_group, code);
   __builtin_unreachable();
 }
@@ -695,9 +718,6 @@ static long inject_saved(pid_t tid, long nr, long a0, long a1, long a2, long a3)
   if (r == -EINTR) die("thread %d: signals kept arriving, call %ld could not be made in it", tid, nr);
   return r;
 }
-
-static int nseized;
-static pid_t seized[MAX_PROCS * 64];
 
 static int seized_has(pid_t tid) {
   for (int i = 0; i < nseized; i++)
@@ -1174,21 +1194,25 @@ static int obj_find(uint64_t dev, uint64_t ino) {
 // on that shared inode, a non-blocking lock through another descriptor succeeds only if it is the same one.
 static int anon_dups[MAX_OBJS];
 
-static int anon_find(int ofd) {
-  for (int i = 0; i < set.nobjs; i++) {
-    if (anon_dups[i] < 0) continue;
-    if (flock(anon_dups[i], LOCK_EX | LOCK_NB) != 0) continue;
-    int same = flock(ofd, LOCK_EX | LOCK_NB) == 0;
-    flock(anon_dups[i], LOCK_UN);
-    if (same) return i;
+// One call per candidate of the same kind: a wineserver holds thousands of timerfds.
+static int anon_find(int ofd, const char *link) {
+  if (flock(ofd, LOCK_EX | LOCK_NB) != 0) return -1;
+  int found = -1;
+  for (int i = 0; i < set.nobjs && found < 0; i++) {
+    if (anon_dups[i] < 0 || strcmp(objs[i].path, link)) continue;
+    if (flock(anon_dups[i], LOCK_EX | LOCK_NB) == 0) found = i;
   }
-  return -1;
+  flock(ofd, LOCK_UN);
+  return found;
 }
+
+// held by the restorer until the restored program runs: a saved descriptor there would be lost
+static int restorer_fd(int fd) { return fd == TRACE_FD || fd == PIDMAP_FD || fd == BARRIER_FD || fd >= OBJ_FD_BASE; }
 
 static int anon_link(const char *link) { return !strncmp(link, "anon_inode:", 11); }
 
 static int obj_new(int kind, uint64_t dev, uint64_t ino) {
-  if (set.nobjs == MAX_OBJS) die("too many objects");
+  if (set.nobjs == MAX_OBJS) refuse("the session holds more than %d objects (descriptions, sockets, shared files)", MAX_OBJS);
   struct snap_obj *o = &objs[set.nobjs];
   memset(o, 0, sizeof(*o));
   o->id = set.nobjs;
@@ -1238,6 +1262,8 @@ static void save_contents(struct snap_obj *o, int fd) {
   if (fstat(fd, &st) != 0) return;
   o->size = (uint64_t)st.st_size;
   o->flags = MEMFILE_SPARSE;
+  // fd can share the program's open file: its offset is put back for a save that is given up
+  long pos = syscall(SYS_lseek, fd, 0L, SEEK_CUR);
   char *buf = malloc(CHUNK);
   for (uint64_t at = 0; at < o->size;) {
     long data = syscall(SYS_lseek, fd, (long)at, SEEK_DATA);
@@ -1259,6 +1285,7 @@ static void save_contents(struct snap_obj *o, int fd) {
     at = (uint64_t)hole;
   }
   free(buf);
+  if (pos >= 0) syscall(SYS_lseek, fd, pos, SEEK_SET);
   o->sigmask = (uint64_t)syscall(SYS_fcntl, fd, F_GET_SEALS);
 }
 
@@ -1276,7 +1303,7 @@ static int classify(int ofd, const char *link, const char *info, int owner_index
   struct stat st;
   if (fstat(ofd, &st) != 0) return -1;
   int anon = anon_link(link);
-  int existing = anon ? anon_find(ofd) : obj_find((uint64_t)st.st_dev, (uint64_t)st.st_ino);
+  int existing = anon ? anon_find(ofd, link) : obj_find((uint64_t)st.st_dev, (uint64_t)st.st_ino);
   if (existing >= 0 && objs[existing].kind == OBJ_MEMFILE && (objs[existing].flags & MEMFILE_PARTIAL)) {
     objs[existing].data_len = 0;
     save_contents(&objs[existing], ofd);  // first seen through a private view of it
@@ -1307,20 +1334,25 @@ static int classify(int ofd, const char *link, const char *info, int owner_index
   char *f;
   switch (kind) {
     case OBJ_PIPE: {
-      // Read ends hold the pending data; the session is killed after the dump, so reading it is fine.
-      long fl = syscall(SYS_fcntl, ofd, F_GETFL);
-      if ((fl & O_ACCMODE) == O_WRONLY) {
-        char p2[64];
-        snprintf(p2, sizeof(p2), "/proc/self/fd/%d", ofd);
-        int r = (int)syscall(SYS_openat, AT_FDCWD, p2, O_RDONLY | O_NONBLOCK | O_CLOEXEC, 0);
-        if (r < 0) break;
-        ofd = r;
-      } else {
-        syscall(SYS_fcntl, ofd, F_SETFL, fl | O_NONBLOCK);
+      // The pending data is copied, not read: ofd shares the program's open file, its flags and its data,
+      // and a save that fails leaves the program running on them (a Wine client whose server pipe turned
+      // nonblocking and empty ends with "wine client error ... read: Resource temporarily unavailable").
+      char p2[64];
+      snprintf(p2, sizeof(p2), "/proc/self/fd/%d", ofd);
+      int r = (int)syscall(SYS_openat, AT_FDCWD, p2, O_RDONLY | O_NONBLOCK | O_CLOEXEC, 0);
+      if (r < 0) break;
+      int copy[2];
+      if (pipe2(copy, O_CLOEXEC | O_NONBLOCK) == 0) {
+        long size = syscall(SYS_fcntl, r, F_GETPIPE_SZ);
+        if (size > 0) syscall(SYS_fcntl, copy[1], F_SETPIPE_SZ, size);
+        char buf[65536];
+        long n;
+        if (tee(r, copy[1], SIZE_MAX, SPLICE_F_NONBLOCK) > 0)
+          while ((n = syscall(SYS_read, copy[0], buf, sizeof(buf))) > 0) obj_append(o, buf, (size_t)n);
+        close(copy[0]);
+        close(copy[1]);
       }
-      char buf[65536];
-      long n;
-      while ((n = syscall(SYS_read, ofd, buf, sizeof(buf))) > 0) obj_append(o, buf, (size_t)n);
+      close(r);
       break;
     }
     case OBJ_UNIX: {
@@ -1432,10 +1464,11 @@ static void dump_fds(struct snap_proc *p, int owner_index) {
   nfds = 0;
   while ((e = readdir(d))) {
     if (e->d_name[0] == '.') continue;
-    if (nfds == MAX_FDS) die("too many fds");
+    if (nfds == MAX_FDS) refuse("process %d holds more than %d descriptors", target, MAX_FDS);
     struct snap_fd *s = &fds[nfds];
     memset(s, 0, sizeof(*s));
     s->fd = atoi(e->d_name);
+    if (restorer_fd(s->fd)) refuse("process %d holds descriptor %d, where a restore keeps its own", target, s->fd);
     s->obj = -1;
     char link[96];
     static char info[1 << 20];  // an epoll set lists every registration; a wineserver has hundreds
@@ -1456,7 +1489,7 @@ static void dump_fds(struct snap_proc *p, int owner_index) {
         // tfd: N events: E data: D pos:P ino:I sdev:S
         char *line = info;
         while ((line = strstr(line, "tfd:"))) {
-          if (set.nepoll == MAX_EPOLL) die("too many epoll registrations");
+          if (set.nepoll == MAX_EPOLL) refuse("the session holds more than %d epoll registrations", MAX_EPOLL);
           struct snap_epoll *ep = &epolls[set.nepoll++];
           memset(ep, 0, sizeof(*ep));
           ep->epoll_obj = s->obj;
@@ -1483,6 +1516,12 @@ static void dump_fds(struct snap_proc *p, int owner_index) {
 // mapping shows. A private view shows the file only where it was never written, and only its own range: an
 // object filled from one is filled again from the first shared mapping or descriptor of the file met later.
 static int gpu_mapping(const char *path) { return strstr(path, "kgsl-3d0") != NULL; }
+
+// A dma-buf has no path a restore could open. Shared with a process whose Vulkan shim saves its GPU state,
+// only its place is kept, as for the GPU's own memory: the shim rebuilds its buffers and exchanges them anew
+// through the broker. Another user (a native game's GL buffers, a process without the shim) would come back
+// to empty memory: that session is refused.
+static int dmabuf_mapping(const char *path) { return !strncmp(path, "/dmabuf:", 8); }
 
 static void memfile_fill(struct snap_obj *o, const struct snap_vma *v, char *buf, int shared) {
   char mp[96];
@@ -1685,6 +1724,7 @@ static void dump_memory(struct snap_proc *p, int data) {
   nruns = 0;
   memset(p->arm_addr, 0, sizeof(p->arm_addr));
   load_own_ranges();
+  int dmabuf_places = p->vk_control != 0;
   while (fgets(line, sizeof(line), f)) {
     if (nvmas == MAX_VMAS) die("too many mappings");
     struct snap_vma *v = &vmas[nvmas];
@@ -1709,7 +1749,7 @@ static void dump_memory(struct snap_proc *p, int data) {
     int named_file = v->path[0] == '/' && ino != 0;
     if (!strcmp(v->path, "[vdso]")) v->kind = VMA_VDSO;
     else if (!strcmp(v->path, "[vvar]")) v->kind = VMA_VVAR;
-    else if (shared && gpu_mapping(v->path)) {
+    else if (shared && (gpu_mapping(v->path) || (dmabuf_places && dmabuf_mapping(v->path)))) {
       // The GPU's memory, mapped: only its place is kept, as plain memory the shim maps the new buffer over
       // and fills from its own copy. A game has thousands of these, a gigabyte and more.
       v->offset = 0;
@@ -1775,7 +1815,7 @@ static void dump_memory(struct snap_proc *p, int data) {
       }
       off += len;
     }
-    int place_only = shared && gpu_mapping(v->path);
+    int place_only = shared && (gpu_mapping(v->path) || (dmabuf_places && dmabuf_mapping(v->path)));
     // A copy of a deleted file's private view takes every page: one never touched has no entry in the page
     // table, and would come back as zeros instead of the file's bytes.
     int file_copy = v->kind == VMA_ANON && ino != 0 && strstr(v->path, "(deleted)") && strncmp(v->path, "/dev/", 5) &&
@@ -2190,11 +2230,24 @@ static int rebuilt_by_its_parent(pid_t pid) {
   return 0;
 }
 
+// The Agent tab's programs (AgentHost.guest gives them DD_AGENT=1) run in the same userland and load the session
+// preload too. They are not the session's: a save that took them would end the agent with it. is_excluded() asks
+// this of every ancestor, so a program started with a cleared environment (env -i) is still the agent's.
+static int agent_process(pid_t pid) {
+  static char env[65536];
+  char path[64];
+  snprintf(path, sizeof(path), "/proc/%d/environ", pid);
+  int n = read_text(path, env, sizeof(env));
+  for (int at = 0; n > 0 && at < n; at += (int)strlen(env + at) + 1)
+    if (!strcmp(env + at, "DD_AGENT=1")) return 1;
+  return 0;
+}
+
 static int is_excluded(pid_t pid) {
   for (int depth = 0; pid > 1 && depth < 64; pid = parent_of(pid), depth++) {
     for (int i = 0; i < nexcluded; i++)
       if (pid == excluded[i]) return 1;
-    if (log_writer(pid) || rebuilt_by_its_parent(pid)) return 1;
+    if (log_writer(pid) || rebuilt_by_its_parent(pid) || agent_process(pid)) return 1;
   }
   return 0;
 }
@@ -2283,10 +2336,31 @@ static int find_root(const pid_t *list, int count) {
   return -1;
 }
 
+// Descriptors a restore could not place (dump_fds() checks the same), refused before the GPU state is let go:
+// a save given up after that leaves the session to build it again.
+static void refuse_unplaceable_fds(const pid_t *list, int count) {
+  char path[64];
+  for (int i = 0; i < count; i++) {
+    snprintf(path, sizeof(path), "/proc/%d/fd", list[i]);
+    DIR *d = opendir(path);
+    struct dirent *e;
+    int n = 0, bad = -1;
+    while (d && (e = readdir(d))) {
+      if (e->d_name[0] == '.') continue;
+      n++;
+      if (restorer_fd(atoi(e->d_name))) bad = atoi(e->d_name);
+    }
+    if (d) closedir(d);
+    if (n > MAX_FDS) refuse("process %d holds more than %d descriptors", list[i], MAX_FDS);
+    if (bad >= 0) refuse("process %d holds descriptor %d, where a restore keeps its own", list[i], bad);
+  }
+}
+
 // A file a process has mapped that the restorer cannot open (a game in Steam's container sees its paths
 // from inside it) makes a snapshot that could never be thawed: the save is given up while the session is
 // still whole.
-static void refuse_unreachable_mappings(const pid_t *list, int count) {
+// vk: each process's shim control, as the dump will use it (dump_memory())
+static void refuse_unreachable_mappings(const pid_t *list, const uint64_t *vk, int count) {
   char line[1024 + PATH_LEN], path[64];
   for (int i = 0; i < count; i++) {
     snprintf(path, sizeof(path), "/proc/%d/maps", list[i]);
@@ -2303,6 +2377,7 @@ static void refuse_unreachable_mappings(const pid_t *list, int count) {
       file[strcspn(file, "\n")] = 0;
       heal_app_path(file, sizeof(line) - (size_t)name);
       if (file[0] != '/' || !strncmp(file, "/memfd:", 7) || !strncmp(file, "/dev/", 5)) continue;
+      if (perms[3] == 's' && dmabuf_mapping(file) && vk[i]) continue;
       // the snapshot keeps a path in PATH_LEN bytes: a longer one is cut (a deleted file's loses its
       // "(deleted)" mark too), and the restore opens the cut one
       if (strlen(file) >= PATH_LEN) {
@@ -2345,7 +2420,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   pid_t list[MAX_PROCS];
   int count;
   collect_set(roots, nroots, list, &count);
-  refuse_unreachable_mappings(list, count);
+  refuse_unplaceable_fds(list, count);
   // GPU state first, while every process still runs: each shim waits for its GPU and lets the driver go.
   // Letting go of a swapchain is a round trip to the display server, which answers only while its own
   // GPU calls are not held: clients go first, then the X servers, then the Wayland compositors. Within a
@@ -2356,6 +2431,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
     vk_controls[i] = vk_control_of(list[i]);
     if (vk_controls[i]) waves[i] = display_server_wave(list[i]);
   }
+  refuse_unreachable_mappings(list, vk_controls, count);
   for (int wave = 0; wave < 3; wave++) {
     uint64_t asked[MAX_PROCS] = {0};
     for (int i = 0; i < count; i++) {
@@ -2381,9 +2457,9 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
       if (r < 0) {
         say("process %d exited before it was stopped", list[i]);
         list[i--] = list[--count];
-        uint64_t c = vk_controls[i + 1];
+        // the slot freed at the end can take a process collect_set() adds, which has no shim asked
         vk_controls[i + 1] = vk_controls[count];
-        vk_controls[count] = c;
+        vk_controls[count] = 0;
         continue;
       }
       if (r > 0) again = 1;
@@ -2398,16 +2474,16 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
     say("%d has exited and only lingers: left out", list[i]);
     release_process(list[i]);
     list[i] = list[--count];
-    uint64_t c = vk_controls[i];
     vk_controls[i] = vk_controls[count];
-    vk_controls[count] = c;
+    vk_controls[count] = 0;
     i--;
   }
   // Most of the session gone while it was being stopped (its game quit when the shims let go of the GPU,
   // say): what is left could never be thawed into a session, and writing it would end what remains.
   if (count * 2 < selected) refuse("%d of %d processes ended while the session was being stopped", selected - count, selected);
   // A process can have mapped something new since the first look, while the others were being stopped.
-  refuse_unreachable_mappings(list, count);
+  refuse_unplaceable_fds(list, count);
+  refuse_unreachable_mappings(list, vk_controls, count);
   // The session's root is gone: the session ended while it was being saved, and what was left of it (a few
   // helpers) would end the game if it were written and its originals killed. Before anything is drained.
   if (dump_root > 0 && find_root(list, count) < 0)
@@ -2623,7 +2699,30 @@ static int overlaps(uint64_t s1, uint64_t e1, uint64_t s2, uint64_t e2) { return
 static uint64_t kernel_stack, kernel_stack_end;  // see leave_kernel_stack()
 static int left_stack;
 
+// Kernels built with CONFIG_MSEAL_SYSTEM_MAPPINGS seal the vdso and vvar: they cannot be moved to where the
+// saved process had them (see stand_in_vdso()). Known before the raw calls start: the answer is cached.
+static int sealed_specials = -1;
+
+static int specials_sealed(void) {
+  if (sealed_specials >= 0) return sealed_specials;
+  sealed_specials = 0;
+  FILE *f = fopen("/proc/self/smaps", "r");
+  char line[1024];
+  int in_vdso = 0;
+  while (f && fgets(line, sizeof(line), f)) {
+    if (strstr(line, "[vdso]")) {
+      in_vdso = 1;
+    } else if (in_vdso && !strncmp(line, "VmFlags:", 8)) {
+      sealed_specials = strstr(line, " sl ") != NULL || strstr(line, " sl\n") != NULL;
+      break;
+    }
+  }
+  if (f) fclose(f);
+  return sealed_specials;
+}
+
 static int collides(uint64_t *vdso, uint64_t *vdso_end, uint64_t *vvar, uint64_t *vvar_end) {
+  int sealed = specials_sealed();
   FILE *f = fopen("/proc/self/maps", "r");
   char line[1024];
   int clash = 0;
@@ -2642,7 +2741,9 @@ static int collides(uint64_t *vdso, uint64_t *vdso_end, uint64_t *vvar, uint64_t
     for (int i = 0; i < nvmas && !clash; i++) {
       if (vmas[i].kind == VMA_SKIP) continue;
       if (!overlaps(s, e, vmas[i].start, vmas[i].end)) continue;
-      if ((is_vdso && vmas[i].kind == VMA_VDSO) || (is_vvar && vmas[i].kind == VMA_VVAR)) continue;
+      if (((is_vdso && vmas[i].kind == VMA_VDSO) || (is_vvar && vmas[i].kind == VMA_VVAR)) &&
+          (!sealed || (s == vmas[i].start && e == vmas[i].end)))
+        continue;
       clash = 1;
       line[strcspn(line, "\n")] = 0;
       say("restorer's %s is where the process has %llx-%llx", line, (unsigned long long)vmas[i].start,
@@ -2687,8 +2788,12 @@ static void load_proc(int index) {
   at += (off_t)(sizeof(vmas[0]) * (size_t)nvmas);
   if (nruns) read_all(in, runs, sizeof(runs[0]) * (size_t)nruns, at);
   at += (off_t)(sizeof(runs[0]) * (size_t)nruns);
+  if (nfds > MAX_FDS) die("process %d: %d descriptors in the snapshot, more than %d", p->vpid, nfds, MAX_FDS);
   read_all(in, fds, sizeof(fds[0]) * (size_t)nfds, at);
   syscall(SYS_close, in);
+  // an older dump kept these numbers, which a restore now keeps for itself
+  for (int i = 0; i < nfds; i++)
+    if (restorer_fd(fds[i].fd)) die("process %d's descriptor %d is where a restore keeps its own", p->vpid, fds[i].fd);
 }
 
 static const char *sockname(const char *name, int len) {
@@ -3263,6 +3368,59 @@ static void move_special(uint64_t from, uint64_t from_end, uint64_t to, uint64_t
   if ((long)syscall(SYS_mremap, from, from_end - from, to_end - to, MREMAP_MAYMOVE | MREMAP_FIXED, to) < 0) die("move vdso");
 }
 
+// A sealed vdso stays where the kernel put this restorer's, but the saved process holds pointers into its old
+// one (libc's resolved clock_gettime, a signal handler's return). A copy goes where that was, each function's
+// entry branching to the same function of the live vdso: the copied code would read the clock data at a fixed
+// distance from itself, where there is none. Shorter code (the signal return) runs as copied.
+static void stand_in_vdso(uint64_t live, uint64_t live_end, const struct snap_vma *v) {
+  uint64_t len = live_end - live;
+  if (len != v->end - v->start) die("vdso size changed: not the kernel that made the snapshot");
+  long got = syscall(SYS_mmap, v->start, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+  if (got != (long)v->start) die("a copy of the vdso at %llx: %ld", (unsigned long long)v->start, got);
+  const unsigned char *img = (const unsigned char *)(uintptr_t)live;
+  unsigned char *copy = (unsigned char *)(uintptr_t)v->start;
+  memcpy(copy, img, len);
+  const Elf64_Ehdr *eh = (const Elf64_Ehdr *)img;
+  if (memcmp(eh->e_ident, ELFMAG, SELFMAG) || eh->e_phoff + (uint64_t)eh->e_phnum * sizeof(Elf64_Phdr) > len)
+    die("the vdso is not an ELF image");
+  const Elf64_Phdr *ph = (const Elf64_Phdr *)(img + eh->e_phoff);
+  uint64_t bias = 0, dyn_at = 0, ndyn = 0;
+  for (int i = 0; i < eh->e_phnum; i++) {
+    if (ph[i].p_type == PT_LOAD && ph[i].p_offset == 0) bias = ph[i].p_offset - ph[i].p_vaddr;
+    if (ph[i].p_type == PT_DYNAMIC && ph[i].p_offset + ph[i].p_filesz <= len) {
+      dyn_at = ph[i].p_offset;
+      ndyn = ph[i].p_filesz / sizeof(Elf64_Dyn);
+    }
+  }
+  const Elf64_Dyn *dyn = (const Elf64_Dyn *)(img + dyn_at);
+  uint64_t hash = 0, symtab = 0;
+  for (uint64_t i = 0; i < ndyn && dyn[i].d_tag != DT_NULL; i++) {
+    if (dyn[i].d_tag == DT_HASH) hash = dyn[i].d_un.d_ptr + bias;
+    if (dyn[i].d_tag == DT_SYMTAB) symtab = dyn[i].d_un.d_ptr + bias;
+  }
+  if (!hash || !symtab || hash + 8 > len) die("the vdso has no symbol table");
+  uint32_t nsyms;
+  memcpy(&nsyms, img + hash + 4, sizeof(nsyms));
+  if (symtab + (uint64_t)nsyms * sizeof(Elf64_Sym) > len) die("the vdso's symbol table is not in it");
+  const Elf64_Sym *sym = (const Elf64_Sym *)(img + symtab);
+  static const uint32_t jump[2] = {0x58000050 /* ldr x16, #8 */, 0xd61f0200 /* br x16 */};
+  int entries = 0;
+  for (uint32_t i = 0; i < nsyms; i++) {
+    if (sym[i].st_shndx == SHN_UNDEF || ELF64_ST_TYPE(sym[i].st_info) != STT_FUNC || sym[i].st_size < 16) continue;
+    uint64_t off = sym[i].st_value + bias, to = live + off;
+    if (off + 16 > len) continue;
+    memcpy(copy + off, jump, sizeof(jump));
+    memcpy(copy + off + 8, &to, sizeof(to));
+    entries++;
+  }
+  __builtin___clear_cache((char *)copy, (char *)copy + len);
+  long r = rsys(SYS_mprotect, (long)v->start, (long)len, v->prot, 0, 0, 0);
+  if (r != 0) die("protect the copy of the vdso: %s", strerror((int)-r));
+  syscall(SYS_prctl, 0x53564d41 /* PR_SET_VMA */, 0 /* PR_SET_VMA_ANON_NAME */, v->start, len, "ddsnap-vdso");
+  say("vdso sealed at %llx: a copy at %llx enters it through %d functions", (unsigned long long)live,
+      (unsigned long long)v->start, entries);
+}
+
 static struct pm_table *pm_table;
 
 static void pm_register(int32_t virt, int32_t real) {
@@ -3567,6 +3725,7 @@ static void restore_in_place(int index) {
     if (v->kind == VMA_VDSO) {
       t_vdso = v->start;
       t_vdso_end = v->end;
+      if (specials_sealed() && vdso && vdso != t_vdso) stand_in_vdso(vdso, vdso_end, v);
       continue;
     }
     if (v->kind == VMA_VVAR) {
@@ -3614,6 +3773,19 @@ static void restore_in_place(int index) {
     map_vma(v, fd, data, at);
   }
   syscall(SYS_close, data);
+  // A thread stopped in the old vdso goes on in the live one, which has the same code. Stopped inside a
+  // clock read, it may hold the old clock data's address in a register: the old range stays unmapped, so
+  // that address moves to the live data too.
+  if (specials_sealed() && vdso && t_vdso && vdso != t_vdso)
+    for (int i = 0; i < nthreads; i++) {
+      struct user_pt_regs *r = &threads[i].regs;
+      if (r->pc >= t_vdso && r->pc < t_vdso_end) {
+        r->pc += vdso - t_vdso;
+        for (int x = 0; x < 30 && vvar && t_vvar && vvar_end - vvar == t_vvar_end - t_vvar; x++)
+          if (r->regs[x] >= t_vvar && r->regs[x] < t_vvar_end) r->regs[x] += vvar - t_vvar;
+      }
+      if (r->regs[30] >= t_vdso && r->regs[30] < t_vdso_end) r->regs[30] += vdso - t_vdso;
+    }
   if (pages_in_direct >= 0) syscall(SYS_close, pages_in_direct);
   pages_in_direct = -1;
   // The kernel's idea of the layout (the heap's break, where /proc/<pid>/cmdline and environ are read) is
@@ -3692,8 +3864,10 @@ static void restore_in_place(int index) {
   say("process %d (%s) in place as %ld", p->vpid, p->comm, syscall(SYS_getpid));
 
   // Raw calls only from here: our own libc may still read the vdso address it cached.
-  move_special(vvar, vvar_end, t_vvar, t_vvar_end);
-  move_special(vdso, vdso_end, t_vdso, t_vdso_end);
+  if (!specials_sealed()) {
+    move_special(vvar, vvar_end, t_vvar, t_vvar_end);
+    move_special(vdso, vdso_end, t_vdso, t_vdso_end);
+  }
   for (int a = 0; a < 4 && p->arm_addr[a]; a++) {
     int (*arm)(int) = (int (*)(int))p->arm_addr[a];
     if (arm(PIDMAP_FD) != 0) say("pid translation not armed in %d", p->vpid);
@@ -4217,7 +4391,7 @@ static pid_t spawn_worker(int index) {
     json_str(&o, end, *e);
   }
   int trace = syscall(SYS_fcntl, TRACE_FD, F_GETFD) >= 0;
-  o += snprintf(o, (size_t)(end - o), "],\"cwd\":\"/\",\"session\":%s,\"fds\":[0,1,2%s]}", session, trace ? ",4095" : "");
+  o += snprintf(o, (size_t)(end - o), "],\"cwd\":\"/\",\"session\":%s,\"fds\":[0,1,2%s]}", session, trace ? "," STR(TRACE_FD) : "");
   uint32_t len = (uint32_t)(o - buf - 4);
   buf[0] = (char)(len >> 24);
   buf[1] = (char)(len >> 16);

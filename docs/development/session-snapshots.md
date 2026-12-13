@@ -39,11 +39,14 @@ manages them: nothing is limited or evicted, and freezing a game twice makes two
 holds the game, when it was frozen and its size; `frame.jpg` is its last picture. `droiddeckctl state`
 lists them under `session.snapshot.slots`, and `start steam --restore --slot <id>` thaws one.
 
-The Frozen tab lists them, each with its picture, age and size, a Thaw button and a two-step Discard
-(the first tap shows what it frees). A game's page uses its frozen picture as the hero and puts a
-"Thaw <game>" button above Play. Thawing flies the picture from its tile into the session, freezing
-lands it in the tile (`FrozenHandoff`), and discarding shatters it. The tab sits under More; its gear
-holds the switch for Freeze and quit (on by default), and the tab stays when it is off.
+The UI calls them save states (the code still says frozen/thaw). The Save states tab lists them, each
+with its picture, age and size, a Load state button and a two-step Discard (the first tap shows what it
+frees). A game's page uses its saved picture as the hero and puts a "Load <game> state" button above
+Play. Loading flies the picture from its tile into the session, saving lands it in the tile
+(`FrozenHandoff`), and discarding shatters it. The tab sits under More; its gear holds the switch for
+Save state and quit (off by default), and the tab stays when it is off. The switch stays off by
+default because a session started with it records every Vulkan command, which costs CPU-bound games
+up to half their frame rate.
 
 The virtual pad's files (`SessionSnapshots.keepInput`) are kept with the slot and put back before a
 restore, so the controller works in a thawed session.
@@ -76,7 +79,9 @@ path points into it.
    A native game in Steam's container (Plants vs. Zombies on the Duo) sees its paths from inside it, and
    maps dma-bufs ddsnap cannot reopen: such a session's snapshot could never be thawed, so the save is
    given up (`ddsnap: process N (name) has <file> mapped, which a restore could not open`) and the
-   session runs on. A process started in another mount namespace of the app reads its files without
+   session runs on. A dma-buf shared with a process whose Vulkan shim rebuilds its buffers keeps
+   only its place, like the GPU's own memory: Xwayland, gamescope and Steam's web helper (its GPU runs
+   in the browser process, through zink and the shim) map them while a game runs. A process started in another mount namespace of the app reads its files without
    the data directory (`/files/linuxfs/tmp/x` for `<app>/files/linuxfs/tmp/x`): where the full name
    exists, that is the one saved (`heal_app_path`). A save is also refused (exit 76, which the app does
    not retry) when most of the selected processes end while the set is being stopped, or when the session's
@@ -88,7 +93,9 @@ path points into it.
    own listening sockets; `/proc/net/unix` is closed to apps on newer Android. A checkpoint takes
    20 to 250 ms per process. A save that fails after this has the shims build their state again.
 2. Every thread of every process is seized and interrupted with ptrace; the set is collected again
-   until it holds still. A thread in a system call is rewound to re-issue it.
+   until it holds still. A thread in a system call is rewound to re-issue it. A save given up lets
+   every thread go before ddsnap exits: a thread a step or an injected call left in its SIGTRAP stop
+   would otherwise get that SIGTRAP once its tracer is gone, which ends the process.
 3. Per process: registers, FP state, TLS, signal state and limits, the command line, auxv and the
    kernel's layout fields; every descriptor, classified into shared objects by identity (pipes,
    socket pairs, TCP pairs, eventfds, timerfds with their pending expiries, epoll sets, pidfds,
@@ -98,6 +105,9 @@ path points into it.
    a view of the object with its written pages on top. Kept as a copy, a game would never see the
    flag wineserver sets there when its X connection has input, and wineserver stops watching that
    connection until the game drains it: no keyboard or mouse after a thaw.
+   A pipe's pending data is copied with `tee()` through a pipe of ddsnap's own: read from the
+   program's pipe, it would leave a failed save's session with the data gone and the pipe nonblocking
+   (Wine's `wine client error … read: Resource temporarily unavailable`).
    Shared memory reached only through a mapping is read without making it grow: swapped pages are
    called back (`MADV_WILLNEED`), `mincore()` then tells written pages from holes, and holes are not
    read. The native hook maps a 32 MB table in every process and writes a few pages of it; read
@@ -105,8 +115,14 @@ path points into it.
    ends the session. Mapped GPU buffers are read where the process has them in its page table only,
    for the same reason, and kept as memory of their own (one kernel maps every buffer through the
    device's inode, another gives each its own file).
+   A process may hold up to 6144 descriptors, numbered below 10000 and not 9980, 9997 or 9998 (the
+   restorer keeps its own there and above, all under Android's limit of 32768 per app); a wineserver
+   under a game held 4304, 3582 of them timerfds. A process past either limit is refused (exit 76), as is a session
+   with more than 8192 open files, pipes, sockets and the like between its processes.
 4. Processes are left out when a restore would get them wrong: the log writer, Chromium's GPU process
-   (its browser starts a new one) and a process the hook keeps lingering after its program exited.
+   (its browser starts a new one) and a process the hook keeps lingering after its program exited. The
+   Agent tab's programs load the session preload too, but are not the session's: they carry
+   `DD_AGENT=1` and are left out, or a freeze would end the agent.
 5. The originals are killed.
 
 ## Restore

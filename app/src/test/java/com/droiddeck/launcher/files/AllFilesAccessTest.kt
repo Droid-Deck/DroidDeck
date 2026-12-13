@@ -40,6 +40,15 @@ class AllFilesAccessTest {
     }
 
     @Test
+    fun thePrimaryStorageRootCountsAsSharedStorageWhereverItIsMounted() {
+        assertTrue(AllFilesAccess.covers("/mnt/user/0/primary/Download", primary = "/mnt/user/0/primary"))
+        assertFalse(AllFilesAccess.covers("/mnt/user/0/primary/Android/data/x", primary = "/mnt/user/0/primary/"))
+        assertFalse(AllFilesAccess.covers("/mnt/user/0/primaryish", primary = "/mnt/user/0/primary"))
+        assertFalse(AllFilesAccess.covers("/mnt/media_rw/1A2B-3C4D/Games", primary = null))
+        assertFalse(AllFilesAccess.covers("/mnt/media_rw/1A2B-3C4D/Games", primary = ""))
+    }
+
+    @Test
     fun stateNamesWhatTheReportShows() {
         assertEquals("not needed", AllFilesAccess.state(sdk = 29) { false })
         assertEquals("missing", AllFilesAccess.state(sdk = 34) { false })
