@@ -187,8 +187,10 @@ class StoreLoginActivity : ComponentActivity() {
             visibility = if (store == Store.EPIC && clientUrl == null) View.VISIBLE else View.GONE
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48))
             setOnClickListener {
-                com.droiddeck.launcher.stores.epic.EpicCodeLogin.begin(this@StoreLoginActivity)
-                finish()
+                // The in-app login stays until the browser is up, so a failed start leaves it usable.
+                isEnabled = false
+                com.droiddeck.launcher.stores.epic.EpicCodeLogin.begin(this@StoreLoginActivity) { finish() }
+                postDelayed({ isEnabled = true }, 3000)
             }
         }
         val reload = ImageButton(this).apply {

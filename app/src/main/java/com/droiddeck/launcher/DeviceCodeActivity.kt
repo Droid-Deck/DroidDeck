@@ -92,14 +92,14 @@ class DeviceCodeActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && paste && !inPip) tryPaste()
+        if (hasFocus && paste && !inPip) tryPaste(explicit = false)
     }
 
     /** Android hands the clipboard only to the app in front, which this float is once expanded. */
-    private fun tryPaste() {
+    private fun tryPaste(explicit: Boolean) {
         val text = runCatching { getSystemService(ClipboardManager::class.java)?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString() }.getOrNull()
         if (text.isNullOrBlank()) return
-        if (onPaste?.invoke(this, text) == true) returnToApp()
+        if (onPaste?.invoke(this, text, explicit) == true) returnToApp()
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
@@ -115,6 +115,8 @@ class DeviceCodeActivity : ComponentActivity() {
         agent = intent.getBooleanExtra(EXTRA_AGENT, true)
         message = intent.getStringExtra(EXTRA_MESSAGE)
         paste = intent.getBooleanExtra(EXTRA_PASTE, false)
+        // A card Android brings back after killing the process has lost the handler set when it was opened.
+        if (paste && onPaste == null) onPaste = com.droiddeck.launcher.stores.epic.EpicCodeLogin::offerPasted
         display = intent.getIntExtra(EXTRA_DISPLAY, -1).takeIf { it > 0 }
         if (agent) copy()
     }
@@ -160,7 +162,7 @@ class DeviceCodeActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxWidth())
                 if (!paste) Text(Uri.parse(url).let { it.host + it.path }, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant, maxLines = 2, textAlign = TextAlign.Center)
                 if (!inPip) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (paste) PrimaryButton(stringResource(R.string.fm_paste), onClick = ::tryPaste)
+                    if (paste) PrimaryButton(stringResource(R.string.fm_paste), onClick = { tryPaste(explicit = true) })
                     else PrimaryButton(stringResource(R.string.fm_copy), onClick = ::copy)
                     SecondaryButton(stringResource(R.string.common_close), onClick = ::finish)
                 }
@@ -178,7 +180,7 @@ class DeviceCodeActivity : ComponentActivity() {
         private const val EXTRA_PASTE = "paste"
 
         /** Takes what the user copied from the page; true once it was accepted. */
-        @Volatile var onPaste: ((Context, String) -> Boolean)? = null
+        @Volatile var onPaste: ((Context, String, Boolean) -> Boolean)? = null
         private var current: WeakReference<DeviceCodeActivity>? = null
 
         /**

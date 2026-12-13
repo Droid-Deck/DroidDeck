@@ -26,11 +26,17 @@ internal object EpicCodeLogin {
     private const val CHROME = "com.android.chrome"
     private const val PENDING_MS = 15 * 60 * 1000L
     private val ANY_CODE = Regex("(?<![0-9a-fA-F])[0-9a-fA-F]{32}(?![0-9a-fA-F])")
+    private val BARE_CODE = Regex("[0-9a-fA-F]{32}")
 
-    @Volatile private var pendingUntil = 0L
     private val main = Handler(Looper.getMainLooper())
 
-    fun begin(context: Context) {
+    /** The deadline lives in preferences, so a copied code still counts after Android recreated the process. */
+    private fun prefs(context: Context) = context.applicationContext.getSharedPreferences("epic_code_login", Context.MODE_PRIVATE)
+    private fun pendingUntil(context: Context) = prefs(context).getLong("pendingUntil", 0L)
+    private fun setPendingUntil(context: Context, at: Long) = prefs(context).edit().putLong("pendingUntil", at).apply()
+
+    /** [started] runs on the main thread once the browser (or the card over it) is up; nothing runs when it could not start. */
+    fun begin(context: Context, started: (() -> Unit)? = null) {
         val app = context.applicationContext
         Thread({
             val url = EpicNative.call("auth.config")?.optString("startUrl").orEmpty()
@@ -39,39 +45,61 @@ internal object EpicCodeLogin {
                 main.post { failed(app) }
                 return@Thread
             }
-            pendingUntil = System.currentTimeMillis() + PENDING_MS
             main.post {
-                DeviceCodeActivity.onPaste = { ctx, text -> offer(ctx, text) }
+                setPendingUntil(app, System.currentTimeMillis() + PENDING_MS)
+                DeviceCodeActivity.onPaste = ::offerPasted
                 val floated = DeviceCodeActivity.show(app, "", url, 0, Store.EPIC.label, app.getString(R.string.epic_copy_code), paste = true)
-                if (!floated && !openBrowser(app, url)) { pendingUntil = 0; failed(app) }
+                if (!floated) {
+                    // No card can float here: say what to do before the browser takes the screen.
+                    Toast.makeText(app, R.string.epic_copy_code, Toast.LENGTH_LONG).show()
+                    if (!openBrowser(app, url)) { setPendingUntil(app, 0); failed(app); return@post }
+                }
+                started?.invoke()
             }
         }, "epic-code-login").apply { isDaemon = true }.start()
     }
 
     /** Called when a DroidDeck window gains focus, the only moment Android lets it read the clipboard. */
     fun resumed(activity: Activity) {
-        if (System.currentTimeMillis() > pendingUntil) return
+        val until = pendingUntil(activity)
+        if (until == 0L) return
+        if (System.currentTimeMillis() > until) {
+            setPendingUntil(activity, 0)
+            DeviceCodeActivity.close()
+            Toast.makeText(activity, R.string.store_account_expired, Toast.LENGTH_LONG).show()
+            return
+        }
         val text = runCatching {
             activity.getSystemService(ClipboardManager::class.java)?.primaryClip?.getItemAt(0)?.coerceToText(activity)?.toString()
         }.getOrNull() ?: return
-        offer(activity, text)
+        offer(activity, text, explicit = false)
     }
 
-    private fun offer(context: Context, text: String): Boolean {
-        if (System.currentTimeMillis() > pendingUntil) return false
+    /** The card's Paste button (and its focus-time read) hands over what was copied; the button accepts a code anywhere in the text. */
+    fun offerPasted(context: Context, text: String, explicit: Boolean): Boolean = offer(context, text, explicit)
+
+    /**
+     * An automatic read only takes Epic's own response or a clipboard that is nothing but the code, so an unrelated value that
+     * merely contains 32 hex digits is left alone; the Paste button takes a code from anywhere in the text.
+     */
+    private fun offer(context: Context, text: String, explicit: Boolean): Boolean {
+        val until = pendingUntil(context)
+        if (until == 0L || System.currentTimeMillis() > until) return false
         val trimmed = text.trim()
-        val code = EpicNative.call("auth.codeFromPage", JSONObject().put("text", trimmed))?.optString("code").orEmpty()
-            .ifEmpty { ANY_CODE.find(trimmed)?.value.orEmpty() }
+        val parsed = EpicNative.call("auth.codeFromPage", JSONObject().put("text", trimmed))?.optString("code").orEmpty()
+        val code = chooseCode(parsed, trimmed, explicit)
         if (code.isEmpty()) return false
-        pendingUntil = 0
+        setPendingUntil(context, 0)
         val app = context.applicationContext
-        runCatching { app.getSystemService(ClipboardManager::class.java)?.clearPrimaryClip() }
         DeviceCodeActivity.close()
         Thread({
             val problem = signIn(app, code)
             main.post {
-                if (problem == null) StoresState.refresh(app)
-                else {
+                if (problem == null) {
+                    // Only a code Epic took is taken off the clipboard.
+                    runCatching { app.getSystemService(ClipboardManager::class.java)?.clearPrimaryClip() }
+                    StoresState.refresh(app)
+                } else {
                     // Epic's codes last only minutes; the page in the signed-in browser hands out a fresh one.
                     Toast.makeText(app, problem, Toast.LENGTH_LONG).show()
                     begin(app)
@@ -79,6 +107,14 @@ internal object EpicCodeLogin {
             }
         }, "epic-code-login").apply { isDaemon = true }.start()
         return true
+    }
+
+    /** [parsed] is what Epic's response parser found in [text]; an empty result means nothing here is taken as a code. */
+    internal fun chooseCode(parsed: String, text: String, explicit: Boolean): String = when {
+        parsed.isNotEmpty() -> parsed
+        BARE_CODE.matches(text) -> text
+        explicit -> ANY_CODE.find(text)?.value.orEmpty()
+        else -> ""
     }
 
     private fun signIn(app: Context, code: String): String? {
