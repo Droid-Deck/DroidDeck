@@ -1350,7 +1350,7 @@ class SessionService : Service() {
                 SessionArtifacts.markSteamLogs(it, File(SessionPrefs.steamRoot(this, arch), "logs"))
             }
         }
-        FexCatalog.cached(this)?.let { guest.addAll(FexCatalog.environment(it)) }
+        ComponentUpdater.fexLinux(this)?.let { guest.addAll(FexCatalog.environment(it)) }
         if (SessionState.mode == MODE_STEAM) {
             guest.add("DD_GAMESCOPE_STRETCH_16X9=" + (if (SessionPrefs.stretch16x9(this)) "1" else "0"))
         }
