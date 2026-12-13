@@ -1,0 +1,38 @@
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index c2e392e..1ef5951 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -4224,6 +4224,15 @@ get_prop(xwayland_ctx_t *ctx, Window win, Atom prop, unsigned int def, bool *fou
+ 	return def;
+ }
+ 
++static float
++steam_overscan_scale( xwayland_ctx_t *ctx )
++{
++	if ( GetBackend()->GetScreenType() != gamescope::GAMESCOPE_SCREEN_TYPE_EXTERNAL )
++		return 1.0f;
++
++	return get_prop(ctx, ctx->root, ctx->atoms.screenScaleAtom, 0xFFFFFFFF) / (double)0xFFFFFFFF;
++}
++
+ // vectored version, return value is whether anything was found
+ __attribute__((__no_sanitize_address__)) // x11 broken :(
+ bool get_prop( xwayland_ctx_t *ctx, Window win, Atom prop, std::vector< uint32_t > &vecResult )
+@@ -7562,7 +7571,7 @@ handle_property_notify(xwayland_ctx_t *ctx, XPropertyEvent *ev)
+ 	}
+ 	if (ev->atom == ctx->atoms.screenScaleAtom)
+ 	{
+-		overscanScaleRatio = get_prop(ctx, ctx->root, ctx->atoms.screenScaleAtom, 0xFFFFFFFF) / (double)0xFFFFFFFF;
++		overscanScaleRatio = steam_overscan_scale(ctx);
+ 
+ 		globalScaleRatio = overscanScaleRatio * zoomScaleRatio;
+ 
+@@ -10575,7 +10584,7 @@ steamcompmgr_main(int argc, char **argv)
+ 	xwayland_ctx_t *root_ctx = root_server->ctx.get();
+ 
+ 	gamesRunningCount = get_prop(root_ctx, root_ctx->root, root_ctx->atoms.gamesRunningAtom, 0);
+-	overscanScaleRatio = get_prop(root_ctx, root_ctx->root, root_ctx->atoms.screenScaleAtom, 0xFFFFFFFF) / (double)0xFFFFFFFF;
++	overscanScaleRatio = steam_overscan_scale(root_ctx);
+ 	zoomScaleRatio = get_prop(root_ctx, root_ctx->root, root_ctx->atoms.screenZoomAtom, 0xFFFF) / (double)0xFFFF;
+ 
+ 	globalScaleRatio = overscanScaleRatio * zoomScaleRatio;

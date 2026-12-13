@@ -507,6 +507,15 @@ it is still being scanned out, the backend now composites every frame into its o
 latch under 0146, and the client's buffers return as soon as the composite has read them: the Steam UI then runs at
 the full 120 fps. Hosts that release a buffer only after scanout never take this path and keep forwarding.
 
+## 0149 Steam's overscan scale applies only to an external screen
+
+Steam publishes `STEAM_SCREEN_SCALE` on the root window to shrink the picture inside a TV's overscan. gamescope
+multiplied every window's scale by it on any screen. The nested Wayland backend always reports an internal screen,
+and Steam offers no control there to put the value back, so a value Steam had stored (0.86 on an AYN Odin 3, 0.98
+in armada-os/armada#557) kept the Steam UI and every game inset with black borders on all four sides. The value now
+counts only while the current screen is external. Magnification (`STEAM_SCREEN_MAGNIFICATION`) is read as before.
+`tools/tests/test_gamescope_overscan_screen_type.py` covers the rule and both places that read the value.
+
 ## 0998 Wayland backend: verified producer acquire fences for forwarded frames
 
 When the app opts in and the parent Wayland registry actually advertises
