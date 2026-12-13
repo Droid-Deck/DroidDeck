@@ -785,7 +785,8 @@ def steam_app_id(path):
     except OSError:
         return None
     value = text.split(maxsplit=1)[0] if text else ""
-    if not value.isdigit():
+    # isdigit() also accepts digits such as '\u00b2' that int() cannot parse.
+    if not value.isascii() or not value.isdigit():
         return None
     app_id = int(value)
     return app_id if 0 < app_id < STEAM_APP_LIMIT and app_id != STEAM_SPACEWAR else None

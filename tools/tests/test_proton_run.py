@@ -310,6 +310,12 @@ class OwnSteamIdTest(Temp):
     def test_a_non_numeric_app_id_does_not_count(self):
         self.assertFalse(RUN["own_steam_id"](self.target(self.game("123abc"))))
 
+    def test_an_app_id_with_a_non_ascii_digit_does_not_count(self):
+        folder = self.game("\u00b2")
+        self.assertIsNone(RUN["steam_app_id"](str(folder / "steam_appid.txt")))
+        self.assertFalse(RUN["own_steam_id"](self.target(folder)))
+        self.assertEqual(RUN["steam_app_id"](str(self.write("Game/steam_appid.txt", "620"))), 620)
+
     def test_a_plain_game_has_no_app_id(self):
         self.assertFalse(RUN["own_steam_id"](self.target(self.game(None))))
 
