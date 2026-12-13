@@ -85,12 +85,25 @@ def encode(data):
     return base64.b64encode(json.dumps(data, separators=(",", ":")).encode()).decode()
 
 
+def watermark(state):
+    lease = state.get("lease", {})
+    display = {k: lease[k] for k in ("until", "hidden", "human", "pr") if k in lease}
+    display["waiting"] = len(state["queue"])
+    if lease:
+        task = " ".join(lease.get("purpose", "").split()) or ("Personal use" if lease.get("human") else "Testing")
+        pr = lease.get("pr")
+        if pr and f"#{pr}" not in task.split():
+            task = f"#{pr} · {task}"
+        # Existing APKs render the mirror's owner field. The lease keeps the real owner.
+        display["owner"] = task if len(task) <= 48 else task[:47].rstrip() + "…"
+    return display
+
+
 def commit(adb, serial, revision, state, package, sampled):
     # Never hold the device lock across a network round trip. Compare revisions inside flock.
     mirror = f"/sdcard/Android/data/{package}/files"
     label = state.get("lease", {})
-    display = {k: label[k] for k in ("owner", "until", "hidden", "human", "pr") if k in label}
-    display["waiting"] = len(state["queue"])
+    display = watermark(state)
     script = f"""set -e
 mkdir -p {ROOT}
 cd {ROOT}
