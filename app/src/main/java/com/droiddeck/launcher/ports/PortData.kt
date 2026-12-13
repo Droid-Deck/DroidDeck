@@ -188,7 +188,7 @@ object PortData {
         }
     }
 
-    fun copy(plan: Plan, cancelled: () -> Boolean = { false }, progress: (Progress) -> Unit = {}): File {
+    fun copy(plan: Plan, cancelled: () -> Boolean = { false }, starting: () -> Unit = {}, progress: (Progress) -> Unit = {}): File {
         val out = if (plan.shape == Shape.ZIP) plan.zipFile else plan.target
         if (overlaps(plan.source, out)) throw Overlap()
         val list = if (plan.move && plan.only.isEmpty() && !plan.source.exists()) emptyList() else files(plan)
@@ -234,6 +234,7 @@ object PortData {
             if (plan.move) { list.forEach { if (it.rel !in plan.keep) remove(it.file) }; pruneEmpty(plan) }
             return zip
         }
+        starting()
         if (!plan.target.isDirectory && !plan.target.mkdirs()) throw IOException("could not create ${plan.target}")
         val record = readRecord(plan.record)
         var unsaved = 0

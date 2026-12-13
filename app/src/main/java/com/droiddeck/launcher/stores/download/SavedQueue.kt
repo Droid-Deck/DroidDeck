@@ -21,6 +21,7 @@ object SavedQueue {
     internal class Restored(val key: String, val item: CatalogItem?, val root: File?, val paused: Boolean, val xboxStarted: Boolean, val job: JSONObject?)
 
     private val wanted = HashMap<String, Wanted>()
+    private val unrestored = LinkedHashMap<String, JSONObject>()
     private val writer = Executors.newSingleThreadExecutor { r -> Thread(r, "store-queue-save") }
     @Volatile private var app: Context? = null
     private var restored = false
@@ -33,18 +34,20 @@ object SavedQueue {
     internal fun remember(context: Context, item: CatalogItem, root: File?, xboxAttempt: XboxInstallReceipt.Attempt?) {
         app = context.applicationContext
         wanted[key(item)] = Wanted(item, root, xboxAttempt)
+        unrestored.remove(key(item))
     }
 
     @Synchronized
     internal fun rememberJob(context: Context, key: String, job: JSONObject) {
         app = context.applicationContext
         wanted[key] = Wanted(null, null, null, job)
+        unrestored.remove(key)
     }
 
     internal fun save(entries: List<DownloadEntry>): Future<Boolean>? {
         val context = app ?: return null
-        val rows = synchronized(this) {
-            entries.filter { it.isActive }.mapNotNull { e -> wanted[e.key]?.let { e to it } }
+        val (rows, held) = synchronized(this) {
+            entries.filter { it.isActive }.mapNotNull { e -> wanted[e.key]?.let { e to it } } to unrestored.values.toList()
         }
         val out = JSONArray()
         for ((e, w) in rows) out.put(JSONObject().apply {
@@ -58,6 +61,7 @@ object SavedQueue {
                 if (w.xboxAttempt?.started == true) put("xboxStarted", true)
             }
         })
+        held.forEach(out::put)
         return writer.submit(Callable {
             runCatching {
                 val f = File(context.filesDir, FILE)
@@ -75,28 +79,37 @@ object SavedQueue {
         this.app = app
         rows ?: return
         Thread({
-            val back = (0 until rows.length()).mapNotNull { i -> runCatching { rowOf(rows.getJSONObject(i)) }.getOrNull() }
+            val back = (0 until rows.length()).mapNotNull { i -> runCatching { rows.getJSONObject(i).let { it to rowOf(it) } }.getOrNull() }
             if (back.isEmpty()) return@Thread
-            StoresState.post {
-                for (row in back) {
-                    if (DownloadQueue.entry(row.key) != null) continue
-                    if (row.paused) DownloadQueue.holdPaused(row.key)
-                    val job = row.job
-                    if (job != null) {
-                        runCatching { com.droiddeck.launcher.ports.PortsState.resumeStore(app, job) }
-                            .onFailure { DownloadQueue.dropHeld(row.key); Log.w(TAG, "could not restore ${row.key}", it) }
-                        continue
-                    }
-                    val item = row.item ?: continue
-                    if (item.store == Store.GOG && item.extra.containsKey(com.droiddeck.launcher.stores.gog.GogMaintenance.OPERATION)) {
-                        Thread({
-                            runCatching { com.droiddeck.launcher.stores.gog.GogMaintenance.restore(app, item) }
-                                .onFailure { DownloadQueue.recordFailed(app, DownloadEntry(item.store, item.id, item.title), it.message ?: "GOG recovery failed") }
-                        }, "gog-restore").start()
-                    } else StoresState.install(app, item, row.root, xboxStarted = row.xboxStarted)
-                }
-            }
+            hold(back)
+            StoresState.post { for ((_, row) in back) try { restoreRow(app, row) } finally { settle(row.key) } }
         }, "store-queue-restore").start()
+    }
+
+    @Synchronized
+    internal fun hold(rows: List<Pair<JSONObject, Restored>>) {
+        for ((raw, row) in rows) if (row.key !in wanted) unrestored.putIfAbsent(row.key, raw)
+    }
+
+    @Synchronized
+    internal fun settle(key: String) { unrestored.remove(key) }
+
+    private fun restoreRow(app: Context, row: Restored) {
+        if (DownloadQueue.entry(row.key) != null) return
+        if (row.paused) DownloadQueue.holdPaused(row.key)
+        val job = row.job
+        if (job != null) {
+            runCatching { com.droiddeck.launcher.ports.PortsState.resumeStore(app, job) }
+                .onFailure { DownloadQueue.dropHeld(row.key); Log.w(TAG, "could not restore ${row.key}", it) }
+            return
+        }
+        val item = row.item ?: return
+        if (item.store == Store.GOG && item.extra.containsKey(com.droiddeck.launcher.stores.gog.GogMaintenance.OPERATION)) {
+            Thread({
+                runCatching { com.droiddeck.launcher.stores.gog.GogMaintenance.restore(app, item) }
+                    .onFailure { DownloadQueue.recordFailed(app, DownloadEntry(item.store, item.id, item.title), it.message ?: "GOG recovery failed") }
+            }, "gog-restore").start()
+        } else StoresState.install(app, item, row.root, xboxStarted = row.xboxStarted)
     }
 
     internal fun rowOf(o: JSONObject): Restored {

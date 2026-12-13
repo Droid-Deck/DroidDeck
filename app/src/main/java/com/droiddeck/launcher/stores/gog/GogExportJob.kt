@@ -13,11 +13,12 @@ import java.util.concurrent.atomic.AtomicBoolean
  * it in a store library and copying it. Nothing is registered: no sidecar, no launcher, no Library entry. The chunk
  * cache GOG's installer keeps in the folder is removed once the game is complete.
  */
-internal class GogExportJob(private val app: Context, private val item: CatalogItem, private val folder: File) : DownloadQueue.DownloadJob {
+internal class GogExportJob(private val app: Context, private val item: CatalogItem, private val folder: File, private val starting: () -> Unit = {}) : DownloadQueue.DownloadJob {
     private val cancelled = AtomicBoolean(false)
 
     override fun run(handle: DownloadQueue.JobHandle): String? {
         handle.stage(DownloadStage.MANIFEST)
+        starting()
         if (!folder.isDirectory && !folder.mkdirs()) throw IllegalStateException("could not create $folder")
         val game = GogGame(item.id, item.title, item.imageUrl ?: "", item.description, item.developer, item.tags, 2, item.tallImageUrl, item.releaseDate, item.publisher)
         val language = item.extra[StoreLanguage.EXTRA] ?: StoreLanguage.preferredCode(app)

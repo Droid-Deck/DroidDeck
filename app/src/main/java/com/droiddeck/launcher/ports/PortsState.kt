@@ -64,17 +64,20 @@ object PortsState {
         (0 until json.length()).map { json.getString(it) }.toSet()
     }.getOrDefault(emptySet())
 
-    private fun editPartial(app: Context, edit: (Set<String>) -> Set<String>) {
+    private fun editPartial(app: Context, required: Boolean = false, edit: (Set<String>) -> Set<String>) {
         val (version, next) = synchronized(partialLock) {
             val before = readPartial(app)
             val next = edit(before)
-            if (next != before) runCatching { writeAtomic(partialFile(app), org.json.JSONArray(next.toList()).toString()) }.onFailure { Log.w(TAG, "partial: $it") }
+            if (next != before) runCatching { writeAtomic(partialFile(app), org.json.JSONArray(next.toList()).toString()) }
+                .onFailure { Log.w(TAG, "partial: $it"); if (required) throw it }
             ++partialVersion to next
         }
         main.post { if (version > partialShown) { partialShown = version; partial = next } }
     }
 
-    internal fun markPartial(app: Context, path: String) = editPartial(app) { it + File(path).absolutePath }
+    internal fun markPartial(app: Context, path: String) = editPartial(app, required = true) { it + File(path).absolutePath }
+
+    internal fun prunePartial(app: Context) = editPartial(app) { paths -> paths.filterTo(HashSet()) { File(it).exists() || busy(File(it)) } }
 
     private fun writeAtomic(target: File, text: String) {
         val file = android.util.AtomicFile(target.apply { parentFile?.mkdirs() })
@@ -181,7 +184,7 @@ object PortsState {
             val bad = PortApk.incompatible(app)
             val (copied, gone) = readDelivered(app)
             val sees = runCatching { !com.droiddeck.launcher.files.AllFilesAccess.missing() }.getOrDefault(false)
-            editPartial(app) { paths -> if (sees) paths.filterTo(HashSet()) { File(it).exists() } else paths }
+            if (sees) prunePartial(app)
             main.post {
                 ports = list; found = matches; installed = inst; installedAll = all; incompatible = bad
                 // A record made since the check stays.
@@ -309,12 +312,18 @@ object PortsState {
     // taken before the job creates the folder.
     private val busyFolders = mutableListOf<String>()
 
+    private fun folderKey(f: File) = runCatching { f.canonicalPath }.getOrDefault(f.absolutePath).trimEnd('/') + "/"
+
+    private fun clashes(key: String) = busyFolders.any { it.startsWith(key) || key.startsWith(it) }
+
+    private fun busy(f: File) = folderKey(f).let { key -> synchronized(busyFolders) { clashes(key) } }
+
     // A copy holds the folder it reads as well as what it writes, so nothing changes its source mid-copy.
-    private fun exclusive(app: Context, portId: String, folders: List<File>, inner: DownloadQueue.DownloadJob) = object : DownloadQueue.DownloadJob {
+    internal fun exclusive(app: Context, portId: String, folders: List<File>, inner: DownloadQueue.DownloadJob) = object : DownloadQueue.DownloadJob {
         override fun run(handle: DownloadQueue.JobHandle): String? {
-            val keys = folders.map { f -> runCatching { f.canonicalPath }.getOrDefault(f.absolutePath).trimEnd('/') + "/" }.distinct()
+            val keys = folders.map(::folderKey).distinct()
             synchronized(busyFolders) {
-                if (keys.any { key -> busyFolders.any { it.startsWith(key) || key.startsWith(it) } }) {
+                if (keys.any(::clashes)) {
                     val msg = app.getString(R.string.ports_folder_busy)
                     finish(portId, msg)
                     throw IllegalStateException(msg)
@@ -443,8 +452,9 @@ object PortsState {
                         }
                         val record = File(app.filesDir, "ports/copies/%08x.json".format(target.absolutePath.hashCode()))
                         val plan = PortData.plan(port, need, source, target, shape, named, record, move, origin?.keep.orEmpty())
-                        if (plan.result == plan.target) markPartial(app, plan.target.path)
-                        PortData.copy(plan, { stop.get() || handle.isCancelled }) { p -> handle.progress(p.done, p.total, p.file) }
+                        PortData.copy(plan, { stop.get() || handle.isCancelled }, { if (plan.result == plan.target) markPartial(app, plan.target.path) }) { p ->
+                            handle.progress(p.done, p.total, p.file)
+                        }
                     } catch (e: InterruptedException) {
                         finish(port.id, null, app)
                         return null
@@ -530,11 +540,11 @@ object PortsState {
         val entryKey = "${Store.STEAM.id}:${jobId(portId, JobKind.STORE)}"
         enqueue(app, portId, job.optString("cover").ifEmpty { null }, JobKind.STORE, job.getString("label"), job.optLong("bytes"), listOf(target),
             { com.droiddeck.launcher.stores.download.SavedQueue.rememberJob(app, entryKey, job) }) {
-            val inner = gog?.let { com.droiddeck.launcher.stores.gog.GogExportJob(app, it, target) }
-                ?: com.droiddeck.launcher.stores.steam.SteamExportJob(app, job.getInt("appId"), job.getString("os"), job.getString("branch"), target)
+            val starting = { markPartial(app, target.path) }
+            val inner = gog?.let { com.droiddeck.launcher.stores.gog.GogExportJob(app, it, target, starting) }
+                ?: com.droiddeck.launcher.stores.steam.SteamExportJob(app, job.getInt("appId"), job.getString("os"), job.getString("branch"), target, starting)
             object : DownloadQueue.DownloadJob {
                 override fun run(handle: DownloadQueue.JobHandle): String? {
-                    markPartial(app, target.path)
                     val out = try {
                         inner.run(handle)
                     } catch (e: Exception) {

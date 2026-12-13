@@ -3,6 +3,7 @@ package com.droiddeck.launcher.ports
 import com.droiddeck.launcher.stores.CatalogItem
 import com.droiddeck.launcher.stores.Store
 import com.droiddeck.launcher.stores.download.DownloadEntry
+import com.droiddeck.launcher.stores.download.DownloadQueue
 import com.droiddeck.launcher.stores.download.DownloadState
 import com.droiddeck.launcher.stores.download.SavedQueue
 import com.droiddeck.launcher.ui.PortFilter
@@ -777,5 +778,95 @@ class PortsTest {
         looper.idle()
         assertFalse(PortsState.isPartial(target.path))
         assertTrue(PortsState.deliveredAny("partial-port"))
+    }
+
+    private fun partialOnDisk(app: android.content.Context): Set<String> =
+        JSONArray(File(app.filesDir, "ports/partial.json").readText()).let { a -> (0 until a.length()).map(a::getString).toSet() }
+
+    @Test fun aMarkThatCannotBeSavedStopsTheCopyBeforeItTouchesTheFolder() {
+        val app = RuntimeEnvironment.getApplication()
+        val ports = File(app.filesDir, "ports")
+        val aside = File(app.filesDir, "ports-aside")
+        if (ports.exists()) assertTrue(ports.renameTo(aside))
+        val src = tmp.newFolder("unsaved-src")
+        File(src, "a.bin").writeText("new")
+        val target = tmp.newFolder("unsaved-target")
+        File(target, "a.bin").writeText("old")
+        try {
+            ports.writeText("not a folder")
+            assertThrows(java.io.IOException::class.java) {
+                PortData.copy(PortData.Plan(src, target, PortData.Shape.FOLDER), starting = { PortsState.markPartial(app, target.path) })
+            }
+        } finally {
+            ports.delete()
+            if (aside.exists()) assertTrue(aside.renameTo(ports))
+        }
+        assertEquals("old", File(target, "a.bin").readText())
+    }
+
+    @Test fun aCopyRefusedBeforeItWritesLeavesNoMark() {
+        val game = tmp.newFolder("Whole")
+        File(game, "A").mkdirs()
+        File(game, "A/a.bin").writeText("12345")
+        var starts = 0
+        assertThrows(PortData.Overlap::class.java) {
+            PortData.copy(PortData.Plan(File(game, "A"), game, PortData.Shape.FOLDER), starting = { starts++ })
+        }
+        assertThrows(java.io.IOException::class.java) {
+            PortData.copy(PortData.Plan(tmp.newFolder("empty-src"), tmp.newFolder("empty-target"), PortData.Shape.FOLDER), starting = { starts++ })
+        }
+        assertEquals(0, starts)
+        val fresh = File(tmp.root, "fresh-target")
+        var existedAtStart: Boolean? = null
+        PortData.copy(PortData.Plan(File(game, "A"), fresh, PortData.Shape.FOLDER), starting = { starts++; existedAtStart = fresh.exists() })
+        assertEquals(1, starts)
+        assertEquals(false, existedAtStart)
+        assertEquals("12345", File(fresh, "a.bin").readText())
+    }
+
+    @Test fun theRefreshPruneKeepsMarksOfRunningJobsAndOfHalfWrittenFolders() {
+        val app = RuntimeEnvironment.getApplication()
+        val notYet = File(tmp.root, "not-created-yet")
+        val gone = File(tmp.root, "removed-after-cancel")
+        val half = tmp.newFolder("half-written")
+        PortsState.markPartial(app, gone.path)
+        PortsState.markPartial(app, half.path)
+        var whileRunning = emptySet<String>()
+        PortsState.exclusive(app, "prune-port", listOf(notYet), object : DownloadQueue.DownloadJob {
+            override fun run(handle: DownloadQueue.JobHandle): String? {
+                PortsState.markPartial(app, notYet.path)
+                PortsState.prunePartial(app)
+                whileRunning = partialOnDisk(app)
+                return null
+            }
+
+            override fun cancel(deleteFiles: Boolean) {}
+        }).run(DownloadQueue.JobHandle("prune-port", java.util.concurrent.atomic.AtomicBoolean()))
+        assertTrue(notYet.absolutePath in whileRunning)
+        assertTrue(half.absolutePath in whileRunning)
+        assertFalse(gone.absolutePath in whileRunning)
+        PortsState.prunePartial(app)
+        assertFalse(notYet.absolutePath in partialOnDisk(app))
+        assertTrue(half.absolutePath in partialOnDisk(app))
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+    }
+
+    @Test fun savedRowsNotYetRestoredSurviveASaveMadeDuringTheRestore() {
+        val app = RuntimeEnvironment.getApplication()
+        val port = ports().first { it.id == "sonic-cd" }
+        fun row(id: String) = JSONObject().put("paused", true).put("key", "${Store.STEAM.id}:$id")
+            .put("job", PortsState.storeJob(port, null, tmp.newFolder(id), id, 1).put("appId", 1).put("os", "windows").put("branch", "public"))
+        val first = row("restored-first")
+        val second = row("restored-second")
+        val third = row("restored-third")
+        SavedQueue.hold(listOf(first, second, third).map { it to SavedQueue.rowOf(it) })
+        val entry = DownloadEntry(Store.STEAM, "restored-first", "first", state = DownloadState.PAUSED)
+        SavedQueue.rememberJob(app, entry.key, first.getJSONObject("job"))
+        SavedQueue.settle("${Store.STEAM.id}:restored-third")
+        fun keys() = savedRows(listOf(entry)).let { a -> (0 until a.length()).map { SavedQueue.rowOf(a.getJSONObject(it)).key } }
+        assertEquals(listOf(entry.key, "${Store.STEAM.id}:restored-second"), keys())
+        assertTrue(SavedQueue.rowOf(savedRows(listOf(entry)).getJSONObject(1)).paused)
+        SavedQueue.settle("${Store.STEAM.id}:restored-second")
+        assertEquals(listOf(entry.key), keys())
     }
 }
