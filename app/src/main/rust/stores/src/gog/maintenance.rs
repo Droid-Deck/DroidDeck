@@ -270,7 +270,8 @@ pub fn run(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> Gog
                         let offset = num(file, "offset");
                         let remote = text(file, "remotePath");
                         let endpoints = if remote.starts_with("https://") { vec![remote.to_string()] } else { urls(&plan["links"], text(file, "product"), remote.trim_start_matches('/')) };
-                        transfer.fetch(&endpoints, Some((offset, offset + num(file, "size") - 1)), &stage, num(file, "size"))?;
+                        transfer.fetch(&endpoints, Some((offset, offset + num(file, "size") - 1)), &stage, num(file, "size"))
+                            .map_err(|e| format!("{e} file={} remote={remote}", text(file, "path")))?;
                     } else {
                         let mut output = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(&stage).map_err(|e| e.to_string())?;
                         let mut offset = 0u64;
@@ -286,7 +287,8 @@ pub fn run(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> Gog
                                 std::io::copy(&mut source.take(old.size), &mut output).map_err(|e| e.to_string())?;
                                 reused += old.size;
                             } else {
-                                download_chunk(&mut transfer, &plan["links"], text(file, "product"), chunk, &stage.with_extension("packed"), &mut output)?;
+                                download_chunk(&mut transfer, &plan["links"], text(file, "product"), chunk, &stage.with_extension("packed"), &mut output)
+                                    .map_err(|e| format!("{e} file={}", text(file, "path")))?;
                             }
                             offset += num(chunk, "size");
                         }
@@ -460,6 +462,20 @@ mod tests {
         let result = execute(&temp.0, files, json!([]), &server);
         assert!(result.success, "{}", result.error); assert_eq!(fs::read(temp.0.join("game")).unwrap(), b"good");
         assert_eq!(server.bytes.load(Ordering::Relaxed), 4);
+    }
+
+    #[test]
+    fn failed_fetches_name_the_file_and_remote_path() {
+        let temp = Temp::new(); let missing = Server::new(HashMap::new(), true);
+        let ranged = json!([{"path":"support/1/setup.exe", "size":4, "chunks":[], "product":"1", "remotePath":"main.bin", "offset":0}]);
+        let result = execute(&temp.0, ranged, json!([]), &missing);
+        assert!(result.link_expiry, "{}", result.error);
+        assert_eq!(result.error, "HTTP 404 file=support/1/setup.exe remote=main.bin");
+        let (a, _, _) = chunk(b"data");
+        let chunked = json!([{"path":"Data/pack.dat", "size":4, "md5":md5_hex(b"data"), "chunks":[a], "product":"1"}]);
+        let result = execute(&temp.0, chunked, json!([]), &missing);
+        assert!(result.link_expiry, "{}", result.error);
+        assert_eq!(result.error, "HTTP 404 file=Data/pack.dat");
     }
 
     #[test]
