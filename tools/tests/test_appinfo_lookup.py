@@ -244,5 +244,347 @@ class LaunchLookupTest(unittest.TestCase):
                 COMPAT["APPINFO_CACHE"].clear()
 
 
+def build_rich_appinfo(records, magic=0x07564429):
+    """Build an appinfo.vdf supporting dict(0), str(1), int32(2), and uint64(7) values."""
+    strings = []
+    index = {}
+
+    def key_bytes(name):
+        if magic != 0x07564429:
+            return name.encode("utf-8") + b"\0"
+        idx = index.get(name)
+        if idx is None:
+            idx = len(strings)
+            strings.append(name)
+            index[name] = idx
+        return struct.pack("<I", idx)
+
+    def encode_dict(items):
+        out = bytearray()
+        for name, value in items.items():
+            if isinstance(value, dict):
+                out += b"\x00" + key_bytes(name) + encode_dict(value)
+            elif isinstance(value, tuple) and len(value) == 2 and value[0] in (2, 7):
+                tag, num = value
+                fmt = "<i" if tag == 2 else "<Q"
+                out += bytes([tag]) + key_bytes(name) + struct.pack(fmt, num)
+            else:
+                out += b"\x01" + key_bytes(name) + str(value).encode("utf-8") + b"\0"
+        out += b"\x08"
+        return bytes(out)
+
+    body = bytearray()
+    header = struct.pack("<IIQ", 2, 0, 0) + b"\0" * 20 + struct.pack("<I", 1) + (
+        b"\0" * 20 if magic >= 0x07564428 else b""
+    )
+    items = records.items() if isinstance(records, dict) else records
+    for app, rec in items:
+        payload = encode_dict({"appinfo": rec})
+        body += struct.pack("<II", app, len(header) + len(payload)) + header + payload
+    body += struct.pack("<I", 0)
+    if magic != 0x07564429:
+        return struct.pack("<II", magic, 1) + bytes(body)
+    table_at = 16 + len(body)
+    table = struct.pack("<I", len(strings)) + b"".join(s.encode("utf-8") + b"\0" for s in strings)
+    return struct.pack("<IIq", magic, 1, table_at) + bytes(body) + table
+
+
+def reference_full_parse(data):
+    """Unoptimized full-tree reference parser mirroring the pre-optimization logic."""
+    if len(data) < 8:
+        return {}
+    magic = struct.unpack_from("<I", data, 0)[0]
+    if magic not in FORMATS:
+        return {}
+    offset = 8
+    strings = None
+    try:
+        if magic == 0x07564429:
+            table = struct.unpack_from("<q", data, offset)[0]
+            offset += 8
+            count = struct.unpack_from("<I", data, table)[0]
+            pos = table + 4
+            strings = []
+            for _ in range(count):
+                end = data.index(b"\0", pos)
+                strings.append(data[pos:end].decode("utf-8", "replace"))
+                pos = end + 1
+    except (ValueError, IndexError, struct.error):
+        return {}
+    header = 4 + 4 + 8 + 20 + 4 + (20 if magic >= 0x07564428 else 0)
+
+    def read_sec(pos):
+        out = {}
+        while True:
+            kind = data[pos]
+            pos += 1
+            if kind == 8:
+                return out, pos
+            if strings is not None:
+                key = strings[struct.unpack_from("<I", data, pos)[0]]
+                pos += 4
+            else:
+                end = data.index(b"\0", pos)
+                key = data[pos:end].decode("utf-8", "replace")
+                pos = end + 1
+            if kind == 0:
+                out[key], pos = read_sec(pos)
+            elif kind == 1:
+                end = data.index(b"\0", pos)
+                out[key] = data[pos:end].decode("utf-8", "replace")
+                pos = end + 1
+            elif kind == 2:
+                out[key] = struct.unpack_from("<i", data, pos)[0]
+                pos += 4
+            elif kind == 7:
+                out[key] = struct.unpack_from("<Q", data, pos)[0]
+                pos += 8
+            else:
+                raise ValueError("unknown type %d" % kind)
+
+    found = {}
+    while offset + 8 <= len(data):
+        app, size = struct.unpack_from("<II", data, offset)
+        if app == 0:
+            break
+        start = offset + 8
+        offset = start + size
+        try:
+            info = read_sec(start + header)[0].get("appinfo", {})
+        except (ValueError, IndexError, struct.error):
+            continue
+        if not isinstance(info, dict):
+            continue
+        found[str(app)] = COMPAT["_build_appinfo_entry"](app, info)
+    return found
+
+
+class AppInfoEquivalenceAndPlatformsTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.path = self.root / "appinfo.vdf"
+        self.cache_home = self.root / "xdg-cache"
+        patcher = mock.patch.dict(os.environ, XDG_CACHE_HOME=str(self.cache_home))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        COMPAT["APPINFO_CACHE"].clear()
+        self.addCleanup(COMPAT["APPINFO_CACHE"].clear)
+
+    def rich_records(self):
+        manifests = COMPAT["STEAM_PLAY_MANIFESTS"]
+        return {
+            10: {
+                "appid": (2, 10),
+                "common": {
+                    "name": "Alpha",
+                    "type": "Game",
+                    "oslist": "windows, linux",
+                    "osarch": "64",
+                    "metacritic_score": (2, -5),
+                    "store_tags": {"0": "19", "1": "21"},
+                    "steam_deck_compatibility": {
+                        "category": (2, 3),
+                        "configuration": {"recommended_runtime": "proton_experimental", "extra": (7, 1 << 40)},
+                    },
+                },
+                "config": {
+                    "installdir": "AlphaDir",
+                    "contenttype": (2, 3),
+                    "launch": {
+                        "0": {"executable": "bin\\Alpha.exe", "arguments": "--fast", "workingdir": "bin",
+                              "type": "default", "config": {"oslist": "windows"}},
+                        "1": {"executable": "alpha.x86_64", "config": {"oslist": "linux", "betakey": "beta"}},
+                    },
+                },
+                "depots": {
+                    "11": {
+                        "maxsize": (7, 1 << 35),
+                        "depotfromapp": (2, 10),
+                        "manifests": {"public": {"gid": "1234567890123456789", "size": (2, 999)}},
+                    },
+                    "branches": {"public": {"buildid": (2, 42)}},
+                },
+                "ufs": {"quota": (2, 1048576), "savefiles": {"0": {"path": "saves", "recursive": (2, 1)}}},
+                "localization": {"english": {"title": "Alpha"}},
+                "billing": {"type": (2, 1)},
+                "extended": {"developer": "Studio", "app_mappings": {"0": {"appid": "99", "tool": "ignored"}}},
+            },
+            20: {
+                "appid": (2, 20),
+                "common": {"name": "Tool20", "type": "Tool", "oslist": "linux", "osarch": "arm64"},
+                "config": {"installdir": "Tool20Dir"},
+                "depots": {"21": {"size": (7, 5000000000)}},
+            },
+            manifests: {
+                "appid": (2, manifests),
+                "common": {"name": "Steam Play Manifests", "type": "Config"},
+                "extended": {
+                    "app_mappings": {
+                        "0": {"appid": "10", "tool": "proton_experimental"},
+                        "1": {"appid": (2, 20), "tool": "proton_11"},
+                    },
+                },
+            },
+        }
+
+    def test_selective_parser_matches_reference_across_all_magics_and_types(self):
+        records = self.rich_records()
+        for magic in FORMATS:
+            with self.subTest(magic=magic):
+                blob = build_rich_appinfo(records, magic)
+                self.path.write_bytes(blob)
+                expected = reference_full_parse(blob)
+                COMPAT["APPINFO_CACHE"].clear()
+                actual = COMPAT["appinfo_entries"](str(self.path))
+                self.assertEqual(actual, expected)
+                self.assertNotIn("app_mappings", actual["10"])
+                self.assertEqual(actual[str(COMPAT["STEAM_PLAY_MANIFESTS"])]["app_mappings"],
+                                 {"10": "proton_experimental", "20": "proton_11"})
+
+    def test_corrupt_type_tag_inside_skipped_depots_subtree_skips_entry(self):
+        for magic in FORMATS:
+            with self.subTest(magic=magic):
+                records = self.rich_records()
+                blob = bytearray(build_rich_appinfo(records, magic))
+                # Corrupt the type tag right before the uint64 value inside app 10's depots
+                marker = struct.pack("<Q", 1 << 35)
+                idx = blob.index(marker)
+                # Key precedes value: 4 bytes for v29, or "maxsize\0" (8 bytes) for v27/v28
+                key_len = 4 if magic == 0x07564429 else len(b"maxsize\0")
+                tag_pos = idx - key_len - 1
+                self.assertEqual(blob[tag_pos], 7)
+                blob[tag_pos] = 0xFE
+                self.path.write_bytes(bytes(blob))
+                expected = reference_full_parse(bytes(blob))
+                self.assertNotIn("10", expected)
+                self.assertIn("20", expected)
+                COMPAT["APPINFO_CACHE"].clear()
+                actual = COMPAT["appinfo_entries"](str(self.path))
+                self.assertEqual(actual, expected)
+
+    def test_truncated_v29_string_table_returns_empty(self):
+        blob = build_rich_appinfo(self.rich_records(), 0x07564429)
+        self.path.write_bytes(blob[:-3])
+        COMPAT["APPINFO_CACHE"].clear()
+        self.assertEqual(COMPAT["appinfo_entries"](str(self.path)), {})
+        COMPAT["APPINFO_CACHE"].clear()
+        self.assertEqual(COMPAT["appinfo_entries"](str(self.path), wanted={"10"}), {})
+
+    def test_appinfo_platforms_honors_wanted_and_skips_unrelated_apps(self):
+        records = {app: {"common": {"name": "G%d" % app, "type": "Game", "oslist": "linux", "osarch": "64"},
+                         "depots": {"1": {"size": (7, 1 << 34)}}}
+                   for app in range(1, 101)}
+        self.path.write_bytes(build_rich_appinfo(records, 0x07564429))
+        COMPAT["APPINFO_CACHE"].clear()
+        with decoded_sections() as calls:
+            platforms = COMPAT["appinfo_platforms"](str(self.path), {"42", "999"})
+        self.assertEqual(platforms, {"42": ({"linux"}, "64", "game")})
+        self.assertGreater(len(calls), 0)
+        self.assertLessEqual(len(calls), 8)
+        # Missing / non-numeric / leading-zero IDs return empty without decoding
+        COMPAT["APPINFO_CACHE"].clear()
+        with decoded_sections() as calls:
+            self.assertEqual(COMPAT["appinfo_platforms"](str(self.path), {"042", "abc", "999"}), {})
+        self.assertEqual(calls, [])
+        # wanted=None returns all apps
+        COMPAT["APPINFO_CACHE"].clear()
+        all_platforms = COMPAT["appinfo_platforms"](str(self.path))
+        self.assertEqual(len(all_platforms), 100)
+        self.assertEqual(all_platforms["42"], ({"linux"}, "64", "game"))
+
+
+class AppInfoDiskCacheTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.path = self.root / "appinfo.vdf"
+        self.cache_home = self.root / "xdg-cache"
+        patcher = mock.patch.dict(os.environ, XDG_CACHE_HOME=str(self.cache_home))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        COMPAT["APPINFO_CACHE"].clear()
+        self.addCleanup(COMPAT["APPINFO_CACHE"].clear)
+
+    def write(self, records, magic=0x07564429):
+        self.path.write_bytes(APPINFO(records, magic))
+
+    def cache_file(self):
+        return Path(COMPAT["appinfo_cache_path"](str(self.path)))
+
+    def test_full_scan_writes_disk_cache_and_fresh_process_hits_without_decoding(self):
+        self.write({1: entry("One"), 2: entry("Two"), 3: entry("Three")})
+        first = COMPAT["appinfo_entries"](str(self.path))
+        self.assertTrue(self.cache_file().is_file())
+        # Simulate a fresh process by clearing in-memory cache
+        COMPAT["APPINFO_CACHE"].clear()
+        with mock.patch("builtins.open", side_effect=AssertionError("disk cache hit must not open appinfo.vdf")):
+            with decoded_sections() as calls:
+                second = COMPAT["appinfo_entries"](str(self.path))
+            self.assertEqual(calls, [])
+            self.assertEqual(second, first)
+        # Fresh process targeted lookup also hits the full disk cache
+        COMPAT["APPINFO_CACHE"].clear()
+        with mock.patch("builtins.open", side_effect=AssertionError("targeted lookup must hit full disk cache")):
+            with decoded_sections() as calls:
+                targeted = COMPAT["appinfo_entries"](str(self.path), wanted={"2", "99"})
+            self.assertEqual(calls, [])
+            self.assertEqual(targeted, {"2": first["2"]})
+
+    def test_partial_miss_never_writes_or_poisons_disk_cache(self):
+        self.write({1: entry("One"), 2: entry("Two")})
+        selected = COMPAT["appinfo_entries"](str(self.path), wanted={"1"})
+        self.assertEqual(set(selected), {"1"})
+        self.assertFalse(self.cache_file().exists())
+        COMPAT["APPINFO_CACHE"].clear()
+        full = COMPAT["appinfo_entries"](str(self.path))
+        self.assertEqual(set(full), {"1", "2"})
+        self.assertTrue(self.cache_file().is_file())
+
+    def test_disk_cache_invalidates_on_size_mtime_inode_and_same_size_content_change(self):
+        self.write({1: entry("Alpha")})
+        COMPAT["appinfo_entries"](str(self.path))
+        self.assertTrue(self.cache_file().is_file())
+        # 1. Same-size, same-mtime in-place content mutation (caught by fingerprint)
+        st = self.path.stat()
+        self.write({1: entry("Bravo")})
+        os.utime(self.path, ns=(st.st_mtime_ns, st.st_mtime_ns))
+        COMPAT["APPINFO_CACHE"].clear()
+        self.assertEqual(COMPAT["appinfo_entries"](str(self.path))["1"]["launch"][0], "bravo.exe")
+        # 2. Size change
+        self.write({1: entry("Charlie"), 2: entry("Delta")})
+        COMPAT["APPINFO_CACHE"].clear()
+        self.assertEqual(set(COMPAT["appinfo_entries"](str(self.path))), {"1", "2"})
+        # 3. Atomic replacement (new inode)
+        tmp_vdf = self.root / "appinfo.vdf.new"
+        tmp_vdf.write_bytes(APPINFO({1: entry("Echo")}))
+        tmp_vdf.replace(self.path)
+        COMPAT["APPINFO_CACHE"].clear()
+        self.assertEqual(COMPAT["appinfo_entries"](str(self.path))["1"]["launch"][0], "echo.exe")
+
+    def test_corrupt_or_wrong_version_disk_cache_recovers_cleanly(self):
+        self.write({1: entry("One"), 2: entry("Two")})
+        expected = COMPAT["appinfo_entries"](str(self.path))
+        for bad in (b"{not-json", b'{"v": 999, "entries": {}}', b'{"v": 1, "entries": "bad"}', b""):
+            with self.subTest(bad=bad):
+                self.cache_file().write_bytes(bad)
+                COMPAT["APPINFO_CACHE"].clear()
+                actual = COMPAT["appinfo_entries"](str(self.path))
+                self.assertEqual(actual, expected)
+
+    def test_readonly_cache_dir_falls_back_silently(self):
+        self.write({1: entry("One")})
+        ro_dir = self.root / "readonly-cache"
+        ro_dir.mkdir()
+        ro_dir.chmod(0o555)
+        self.addCleanup(lambda: ro_dir.chmod(0o755))
+        with mock.patch.dict(os.environ, XDG_CACHE_HOME=str(ro_dir)):
+            COMPAT["APPINFO_CACHE"].clear()
+            result = COMPAT["appinfo_entries"](str(self.path))
+        self.assertEqual(result["1"]["launch"][0], "one.exe")
+
+
 if __name__ == "__main__":
     unittest.main()

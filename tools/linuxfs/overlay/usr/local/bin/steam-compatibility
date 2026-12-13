@@ -1,9 +1,11 @@
 #!/usr/bin/python3
+import hashlib
 import json
 import os
 import re
 import runpy
 import shutil
+import struct
 import sys
 import tempfile
 
@@ -877,7 +879,178 @@ def installed_apps(steam_root):
 
 
 APPINFO_CACHE = {}
+APPINFO_DISK_CACHE_VERSION = 1
 STEAM_PLAY_MANIFESTS = 891390
+
+_UNPACK_U32 = struct.Struct("<I").unpack_from
+_UNPACK_I32 = struct.Struct("<i").unpack_from
+_UNPACK_U64 = struct.Struct("<Q").unpack_from
+_UNPACK_I64 = struct.Struct("<q").unpack_from
+_UNPACK_ENTRY = struct.Struct("<II").unpack_from
+
+_APPINFO_COMMON_SPEC = {
+    b"name": False,
+    b"oslist": False,
+    b"osarch": False,
+    b"type": False,
+    b"steam_deck_compatibility": {b"configuration": {b"recommended_runtime": False}},
+}
+_APPINFO_CONFIG_SPEC = {
+    b"installdir": False,
+    b"launch": None,
+}
+_APPINFO_ROOT_SPEC = {
+    b"appinfo": {
+        b"common": _APPINFO_COMMON_SPEC,
+        b"config": _APPINFO_CONFIG_SPEC,
+    },
+}
+_APPINFO_MANIFESTS_ROOT_SPEC = {
+    b"appinfo": {
+        b"common": _APPINFO_COMMON_SPEC,
+        b"config": _APPINFO_CONFIG_SPEC,
+        b"extended": {b"app_mappings": None},
+    },
+}
+
+
+def appinfo_cache_path(path):
+    base = os.environ.get("XDG_CACHE_HOME")
+    if not base:
+        base = os.path.join(os.environ.get("HOME", "/root"), ".cache")
+    key = hashlib.sha256(os.path.abspath(path).encode("utf-8", "surrogateescape")).hexdigest()[:16]
+    return os.path.join(base, "droiddeck", "appinfo-summary-%s.json" % key)
+
+
+def appinfo_fingerprint(path, st):
+    size = st.st_size
+    try:
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            h = hashlib.sha256()
+            if size <= 65536:
+                while True:
+                    chunk = os.read(fd, 65536)
+                    if not chunk:
+                        break
+                    h.update(chunk)
+            else:
+                h.update(os.pread(fd, 4096, 0))
+                h.update(os.pread(fd, 4096, size - 4096))
+            return h.hexdigest()[:16]
+        finally:
+            os.close(fd)
+    except OSError:
+        return None
+
+
+def appinfo_data_fingerprint(data):
+    size = len(data)
+    h = hashlib.sha256()
+    if size <= 65536:
+        h.update(data)
+    else:
+        view = memoryview(data)
+        h.update(view[:4096])
+        h.update(view[size - 4096:])
+    return h.hexdigest()[:16]
+
+
+def read_appinfo_disk_cache(path, stamp_info):
+    cache_file = appinfo_cache_path(path)
+    try:
+        fd = os.open(cache_file, os.O_RDONLY)
+        try:
+            chunks = []
+            while True:
+                chunk = os.read(fd, 1048576)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+        finally:
+            os.close(fd)
+        raw = json.loads(b"".join(chunks).decode("utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError):
+        return None
+    if (not isinstance(raw, dict)
+            or raw.get("v") != APPINFO_DISK_CACHE_VERSION
+            or raw.get("mtime_ns") != stamp_info[0]
+            or raw.get("size") != stamp_info[1]
+            or raw.get("ino") != stamp_info[2]
+            or raw.get("fp") != stamp_info[3]):
+        return None
+    raw_entries = raw.get("entries")
+    if not isinstance(raw_entries, dict):
+        return None
+    entries = {}
+    try:
+        for app, row in raw_entries.items():
+            if not isinstance(app, str) or not isinstance(row, list) or len(row) not in (8, 9):
+                return None
+            if not (isinstance(row[0], str) and isinstance(row[1], str) and isinstance(row[2], list)
+                    and isinstance(row[3], str) and isinstance(row[4], str) and isinstance(row[5], str)
+                    and isinstance(row[6], list) and isinstance(row[7], list)):
+                return None
+            entry = {
+                "name": row[0],
+                "installdir": row[1],
+                "oslist": set(row[2]),
+                "osarch": row[3],
+                "type": row[4],
+                "recommended": row[5],
+                "launch": row[6],
+                "launch_options": row[7],
+            }
+            if len(row) == 9:
+                if not isinstance(row[8], dict):
+                    return None
+                entry["app_mappings"] = row[8]
+            entries[app] = entry
+    except (TypeError, ValueError):
+        return None
+    return entries
+
+
+def write_appinfo_disk_cache(path, stamp_info, entries):
+    cache_file = appinfo_cache_path(path)
+    cache_dir = os.path.dirname(cache_file)
+    tmp_path = None
+    try:
+        os.makedirs(cache_dir, exist_ok=True)
+        compact = {}
+        for app, e in entries.items():
+            row = [e["name"], e["installdir"], sorted(e["oslist"]), e["osarch"],
+                   e["type"], e["recommended"], e["launch"], e["launch_options"]]
+            if "app_mappings" in e:
+                row.append(e["app_mappings"])
+            compact[app] = row
+        payload = {
+            "v": APPINFO_DISK_CACHE_VERSION,
+            "mtime_ns": stamp_info[0],
+            "size": stamp_info[1],
+            "ino": stamp_info[2],
+            "fp": stamp_info[3],
+            "entries": compact,
+        }
+        encoded = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        fd, tmp_path = tempfile.mkstemp(prefix=".appinfo-summary-", suffix=".tmp", dir=cache_dir)
+        try:
+            view = memoryview(encoded)
+            written = 0
+            while written < len(view):
+                written += os.write(fd, view[written:])
+        finally:
+            os.close(fd)
+        os.replace(tmp_path, cache_file)
+        tmp_path = None
+    except OSError:
+        pass
+    finally:
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
 
 
 def launch_programs(config):
@@ -913,15 +1086,39 @@ def launch_options(config):
     return found
 
 
+def _build_appinfo_entry(app, info):
+    common = info.get("common", {}) if isinstance(info.get("common"), dict) else {}
+    deck = common.get("steam_deck_compatibility")
+    configuration = deck.get("configuration") if isinstance(deck, dict) else None
+    recommended = configuration.get("recommended_runtime", "") if isinstance(configuration, dict) else ""
+    config = info.get("config") if isinstance(info.get("config"), dict) else {}
+    entry = {
+        "name": str(common.get("name", "")),
+        "installdir": str(config.get("installdir", "")),
+        "oslist": {part.strip().lower() for part in str(common.get("oslist", "")).split(",") if part.strip()},
+        "osarch": str(common.get("osarch", "")).lower(),
+        "type": str(common.get("type", "")).lower(),
+        "recommended": str(recommended),
+        "launch": launch_programs(info.get("config")),
+        "launch_options": launch_options(info.get("config")),
+    }
+    if app == STEAM_PLAY_MANIFESTS:
+        extended = info.get("extended", {})
+        mappings = extended.get("app_mappings", {}) if isinstance(extended, dict) else {}
+        entry["app_mappings"] = {str(m.get("appid", key)): str(m.get("tool", "")) for key, m in mappings.items()
+                                 if isinstance(m, dict)} if isinstance(mappings, dict) else {}
+    return entry
+
+
 def appinfo_entries(path, wanted=None):
     """Read metadata for all apps, or only the requested app-id strings."""
-    import struct
     if wanted is not None:
         wanted = set(wanted)
         if not wanted:
             return {}
     try:
-        stamp = os.stat(path).st_mtime_ns
+        st = os.stat(path)
+        stamp = st.st_mtime_ns
     except OSError:
         return {}
     cached = APPINFO_CACHE.get(path)
@@ -934,101 +1131,233 @@ def appinfo_entries(path, wanted=None):
     else:
         cached = None
         needed = wanted
+        fp = appinfo_fingerprint(path, st)
+        if fp is not None:
+            disk_entries = read_appinfo_disk_cache(path, (stamp, st.st_size, st.st_ino, fp))
+            if disk_entries is not None:
+                APPINFO_CACHE[path] = (stamp, disk_entries, None, None)
+                return disk_entries if wanted is None else {app: disk_entries[app] for app in wanted if app in disk_entries}
         try:
             with open(path, "rb") as f:
                 data = f.read()
         except OSError:
             return {}
-    if len(data) < 8:
+    data_len = len(data)
+    if data_len < 8:
         return {}
-    magic = struct.unpack_from("<I", data, 0)[0]
+    magic = _UNPACK_U32(data, 0)[0]
     if magic not in (0x07564427, 0x07564428, 0x07564429):
         return {}
     offset = 8
-    strings = None
-    try:
-        if magic == 0x07564429:
-            table = struct.unpack_from("<q", data, offset)[0]
-            offset += 8
-            count = struct.unpack_from("<I", data, table)[0]
-            position = table + 4
-            strings = []
-            for _ in range(count):
-                end = data.index(b"\0", position)
-                strings.append(data[position:end].decode("utf-8", "replace"))
-                position = end + 1
-    except (ValueError, IndexError, struct.error):
-        return {}
+    table = -1
+    if magic == 0x07564429:
+        if data_len < 16:
+            return {}
+        table = _UNPACK_I64(data, offset)[0]
+        offset += 8
+        if table < 0 or table + 4 > data_len:
+            return {}
     header = 4 + 4 + 8 + 20 + 4 + (20 if magic >= 0x07564428 else 0)
+    unpack_entry = _UNPACK_ENTRY
 
-    def section(position):
-        result = {}
-        while True:
-            kind = data[position]
-            position += 1
-            if kind == 8:
-                return result, position
-            if strings is not None:
-                key = strings[struct.unpack_from("<I", data, position)[0]]
-                position += 4
-            else:
-                end = data.index(b"\0", position)
-                key = data[position:end].decode("utf-8", "replace")
-                position = end + 1
-            if kind == 0:
-                result[key], position = section(position)
-            elif kind == 1:
-                end = data.index(b"\0", position)
-                result[key] = data[position:end].decode("utf-8", "replace")
-                position = end + 1
-            elif kind == 2:
-                result[key] = struct.unpack_from("<i", data, position)[0]
-                position += 4
-            elif kind == 7:
-                result[key] = struct.unpack_from("<Q", data, position)[0]
-                position += 8
-            else:
-                raise ValueError("unknown appinfo field type %d" % kind)
+    matched = None
+    if needed is not None:
+        needed_ints = {int(a) for a in needed if a.isdigit() and str(int(a)) == a}
+        matched = {}
+        if needed_ints:
+            while offset + 8 <= data_len:
+                app, size = unpack_entry(data, offset)
+                if app == 0:
+                    break
+                start = offset + 8
+                offset = start + size
+                if app in needed_ints:
+                    matched.setdefault(app, []).append(start + header)
 
     found = {}
-    while offset + 8 <= len(data):
-        try:
-            app, size = struct.unpack_from("<II", data, offset)
-        except struct.error:
-            break
-        if app == 0:
-            break
-        start = offset + 8
-        offset = start + size
-        if needed is not None and str(app) not in needed:
-            continue
-        try:
-            info = section(start + header)[0].get("appinfo", {})
-        except (ValueError, IndexError, struct.error):
-            continue
-        if not isinstance(info, dict):
-            continue
-        common = info.get("common", {}) if isinstance(info.get("common"), dict) else {}
-        deck = common.get("steam_deck_compatibility")
-        configuration = deck.get("configuration") if isinstance(deck, dict) else None
-        recommended = configuration.get("recommended_runtime", "") if isinstance(configuration, dict) else ""
-        config = info.get("config") if isinstance(info.get("config"), dict) else {}
-        entry = {
-            "name": str(common.get("name", "")),
-            "installdir": str(config.get("installdir", "")),
-            "oslist": {part.strip().lower() for part in str(common.get("oslist", "")).split(",") if part.strip()},
-            "osarch": str(common.get("osarch", "")).lower(),
-            "type": str(common.get("type", "")).lower(),
-            "recommended": str(recommended),
-            "launch": launch_programs(info.get("config")),
-            "launch_options": launch_options(info.get("config")),
-        }
-        if app == STEAM_PLAY_MANIFESTS:
-            extended = info.get("extended", {})
-            mappings = extended.get("app_mappings", {}) if isinstance(extended, dict) else {}
-            entry["app_mappings"] = {str(m.get("appid", key)): str(m.get("tool", "")) for key, m in mappings.items()
-                                     if isinstance(m, dict)} if isinstance(mappings, dict) else {}
-        found[str(app)] = entry
+    if matched is None or matched:
+        raw_strings = None
+        if magic == 0x07564429:
+            string_count = _UNPACK_U32(data, table)[0]
+            raw_strings = data[table + 4:].split(b"\0", string_count)
+            if len(raw_strings) <= string_count:
+                return {}
+            raw_strings.pop()
+
+        find_nul = data.index
+        unpack_u32 = _UNPACK_U32
+        unpack_i32 = _UNPACK_I32
+        unpack_u64 = _UNPACK_U64
+        str_cache = {}
+
+        if raw_strings is not None:
+            def skip_section(position):
+                depth = 1
+                while depth:
+                    kind = data[position]
+                    position += 1
+                    if kind == 8:
+                        depth -= 1
+                        continue
+                    if kind == 1:
+                        position = find_nul(b"\0", position + 4) + 1
+                    elif kind == 0:
+                        position += 4
+                        depth += 1
+                    elif kind == 2:
+                        position += 8
+                        if position > data_len:
+                            raise struct.error("truncated int32")
+                    elif kind == 7:
+                        position += 12
+                        if position > data_len:
+                            raise struct.error("truncated uint64")
+                    else:
+                        raise ValueError("unknown appinfo field type %d" % kind)
+                return position
+
+            def section(position, spec=None):
+                result = {}
+                while True:
+                    kind = data[position]
+                    position += 1
+                    if kind == 8:
+                        return result, position
+                    idx = unpack_u32(data, position)[0]
+                    position += 4
+                    raw_key = raw_strings[idx]
+                    if spec is not None and raw_key not in spec:
+                        if kind == 1:
+                            position = find_nul(b"\0", position) + 1
+                        elif kind == 0:
+                            position = skip_section(position)
+                        elif kind == 2:
+                            position += 4
+                            if position > data_len:
+                                raise struct.error("truncated int32")
+                        elif kind == 7:
+                            position += 8
+                            if position > data_len:
+                                raise struct.error("truncated uint64")
+                        else:
+                            raise ValueError("unknown appinfo field type %d" % kind)
+                        continue
+                    key = str_cache.get(idx)
+                    if key is None:
+                        key = raw_key.decode("utf-8", "replace")
+                        str_cache[idx] = key
+                    if kind == 0:
+                        subspec = None if spec is None else spec[raw_key]
+                        result[key], position = section(position, None if subspec is False else subspec)
+                    elif kind == 1:
+                        end = find_nul(b"\0", position)
+                        result[key] = data[position:end].decode("utf-8", "replace")
+                        position = end + 1
+                    elif kind == 2:
+                        result[key] = unpack_i32(data, position)[0]
+                        position += 4
+                    elif kind == 7:
+                        result[key] = unpack_u64(data, position)[0]
+                        position += 8
+                    else:
+                        raise ValueError("unknown appinfo field type %d" % kind)
+        else:
+            def skip_section(position):
+                depth = 1
+                while depth:
+                    kind = data[position]
+                    position += 1
+                    if kind == 8:
+                        depth -= 1
+                        continue
+                    position = find_nul(b"\0", position) + 1
+                    if kind == 1:
+                        position = find_nul(b"\0", position) + 1
+                    elif kind == 0:
+                        depth += 1
+                    elif kind == 2:
+                        position += 4
+                        if position > data_len:
+                            raise struct.error("truncated int32")
+                    elif kind == 7:
+                        position += 8
+                        if position > data_len:
+                            raise struct.error("truncated uint64")
+                    else:
+                        raise ValueError("unknown appinfo field type %d" % kind)
+                return position
+
+            def section(position, spec=None):
+                result = {}
+                while True:
+                    kind = data[position]
+                    position += 1
+                    if kind == 8:
+                        return result, position
+                    end = find_nul(b"\0", position)
+                    raw_key = data[position:end]
+                    position = end + 1
+                    if spec is not None and raw_key not in spec:
+                        if kind == 1:
+                            position = find_nul(b"\0", position) + 1
+                        elif kind == 0:
+                            position = skip_section(position)
+                        elif kind == 2:
+                            position += 4
+                            if position > data_len:
+                                raise struct.error("truncated int32")
+                        elif kind == 7:
+                            position += 8
+                            if position > data_len:
+                                raise struct.error("truncated uint64")
+                        else:
+                            raise ValueError("unknown appinfo field type %d" % kind)
+                        continue
+                    key = raw_key.decode("utf-8", "replace")
+                    if kind == 0:
+                        subspec = None if spec is None else spec[raw_key]
+                        result[key], position = section(position, None if subspec is False else subspec)
+                    elif kind == 1:
+                        end = find_nul(b"\0", position)
+                        result[key] = data[position:end].decode("utf-8", "replace")
+                        position = end + 1
+                    elif kind == 2:
+                        result[key] = unpack_i32(data, position)[0]
+                        position += 4
+                    elif kind == 7:
+                        result[key] = unpack_u64(data, position)[0]
+                        position += 8
+                    else:
+                        raise ValueError("unknown appinfo field type %d" % kind)
+
+        if matched is not None:
+            for app, positions in matched.items():
+                root_spec = _APPINFO_MANIFESTS_ROOT_SPEC if app == STEAM_PLAY_MANIFESTS else _APPINFO_ROOT_SPEC
+                for pos in reversed(positions):
+                    try:
+                        info = section(pos, root_spec)[0].get("appinfo", {})
+                    except (ValueError, IndexError, struct.error):
+                        continue
+                    if not isinstance(info, dict):
+                        continue
+                    found[str(app)] = _build_appinfo_entry(app, info)
+                    break
+        else:
+            while offset + 8 <= data_len:
+                app, size = unpack_entry(data, offset)
+                if app == 0:
+                    break
+                start = offset + 8
+                offset = start + size
+                root_spec = _APPINFO_MANIFESTS_ROOT_SPEC if app == STEAM_PLAY_MANIFESTS else _APPINFO_ROOT_SPEC
+                try:
+                    info = section(start + header, root_spec)[0].get("appinfo", {})
+                except (ValueError, IndexError, struct.error):
+                    continue
+                if not isinstance(info, dict):
+                    continue
+                found[str(app)] = _build_appinfo_entry(app, info)
+
     covered = wanted
     if cached is not None and wanted is not None:
         cached[1].update(found)
@@ -1036,11 +1365,15 @@ def appinfo_entries(path, wanted=None):
         covered = cached[2] | wanted
     # None coverage is complete; partial entries keep one immutable file snapshot.
     APPINFO_CACHE[path] = (stamp, found, covered, data if covered is not None else None)
+    if cached is None and wanted is None and data_len == st.st_size:
+        write_appinfo_disk_cache(path, (stamp, data_len, st.st_ino, appinfo_data_fingerprint(data)), found)
     return found if wanted is None else {app: found[app] for app in wanted if app in found}
 
 
-def appinfo_platforms(path, wanted):
-    entries = appinfo_entries(path)
+def appinfo_platforms(path, wanted=None):
+    entries = appinfo_entries(path, wanted)
+    if wanted is None:
+        return {app: (entry["oslist"], entry["osarch"], entry["type"]) for app, entry in entries.items()}
     return {app: (entries[app]["oslist"], entries[app]["osarch"], entries[app]["type"]) for app in wanted if app in entries}
 
 
