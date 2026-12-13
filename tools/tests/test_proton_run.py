@@ -176,6 +176,12 @@ class SteamLibraryTest(Temp):
         os.symlink(folder / "redist", folder / "vendor")
         self.assertEqual(RUN["steam_libraries"](self.target(folder)), {"steam_api64"})
 
+    def test_a_self_referential_symlink_does_not_stop_the_folder_walk(self):
+        folder = self.game()
+        os.symlink("loop", folder / "loop")
+        self.assertEqual(RUN["steam_folders"](self.target(folder)), [str(folder.resolve())])
+        self.assertFalse(RUN["steam_emulator"](self.target(folder)))
+
     def test_a_sibling_below_a_container_on_the_way_to_the_exe_is_not_searched(self):
         start = self.tmp / "Shelf"
         folder = start / "bin" / "A"

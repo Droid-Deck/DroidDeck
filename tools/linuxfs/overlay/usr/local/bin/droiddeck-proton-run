@@ -591,7 +591,11 @@ def steam_folders(target, budget=None):
         for entry in scan_entries(root, budget):
             if len(folders) >= STEAM_SCAN_FOLDERS:
                 return folders
-            if not entry.is_dir() or entry.name.startswith("."):
+            try:
+                directory = entry.is_dir()
+            except OSError:
+                continue
+            if not directory or entry.name.startswith("."):
                 continue
             if restricted and entry.name.lower() not in STEAM_LIBRARY_DIRS:
                 continue
@@ -745,7 +749,11 @@ def steam_emulator(target, folders=None, budget=None):
             name = entry.name.lower()
             if name in STEAM_EMULATOR_FILES:
                 return True
-            if entry.is_dir():
+            try:
+                directory = entry.is_dir()
+            except OSError:
+                continue
+            if directory:
                 if name in STEAM_EMULATOR_DIRS and settings_folder(folder, entry.path, install, start):
                     return True
                 continue
