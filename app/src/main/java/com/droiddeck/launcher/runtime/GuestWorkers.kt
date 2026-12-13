@@ -739,31 +739,31 @@ object GuestWorkers {
     private fun reportEnd(app: Context, slot: Slot) {
         val onExit = slot.onExit ?: return
         Thread({
-            val status = exitStatus(app, slot.pid)
-            Log.i(TAG, "worker ${slot.index} (pid ${slot.pid}) ended: ${workerEndText(status)}")
-            onExit(status)
+            val end = exitStatus(app, slot.pid)
+            Log.i(TAG, "worker ${slot.index} (pid ${slot.pid}) ended: ${workerEndText(end)}")
+            onExit(end.status)
         }, "guest-worker-exit").start()
     }
 
     /** The worker's exit as a wait status (exit code << 8, or the signal), -1 when unknown. */
-    private fun exitStatus(app: Context, pid: Int): Int {
-        if (pid <= 0 || android.os.Build.VERSION.SDK_INT < 30) return -1
+    private fun exitStatus(app: Context, pid: Int): WorkerEnd {
+        if (pid <= 0 || android.os.Build.VERSION.SDK_INT < 30) return WorkerEnd(-1)
         val am = app.getSystemService(ActivityManager::class.java)
-        var recorded = false
+        var reason: Int? = null
         repeat(20) {
             am.getHistoricalProcessExitReasons(app.packageName, pid, 1).firstOrNull()?.let {
-                recorded = true
+                reason = it.reason
                 // an exit code only when the process exited itself; a signal number otherwise (a native crash)
-                if (it.reason == android.app.ApplicationExitInfo.REASON_EXIT_SELF) return (it.status and 0xff) shl 8
-                if (it.status in 1..64) return it.status and 0x7f
+                if (it.reason == android.app.ApplicationExitInfo.REASON_EXIT_SELF) return WorkerEnd((it.status and 0xff) shl 8)
+                if (it.status in 1..64) return WorkerEnd(it.status and 0x7f)
                 // Android records the death first and the zygote's status later (as UNKNOWN, 0, then
                 // EXIT_SELF): a reason without a status may still be completed
-                if (it.reason != android.app.ApplicationExitInfo.REASON_UNKNOWN) return OsConstants.SIGKILL
+                if (it.reason != android.app.ApplicationExitInfo.REASON_UNKNOWN) return WorkerEnd(OsConstants.SIGKILL, it.reason)
             }
             Thread.sleep(50)
         }
         // killed by Android with no signal recorded, not a clean exit
-        return if (recorded) OsConstants.SIGKILL else -1
+        return reason?.let { WorkerEnd(OsConstants.SIGKILL, it) } ?: WorkerEnd(-1)
     }
 
     /** The pids of session [of]'s guest programs running in workers. */
@@ -1095,8 +1095,11 @@ object GuestWorkers {
     }
 }
 
-internal fun workerEndText(status: Int): String = when {
-    status < 0 -> "unknown"
-    status and 0x7f == 0 -> "exit ${(status shr 8) and 0xff}"
-    else -> "signal ${status and 0x7f}"
+internal class WorkerEnd(val status: Int, val unrecordedReason: Int? = null)
+
+internal fun workerEndText(end: WorkerEnd): String = when {
+    end.status < 0 -> "unknown"
+    end.unrecordedReason != null -> "killed, no signal recorded (exit reason ${end.unrecordedReason})"
+    end.status and 0x7f == 0 -> "exit ${(end.status shr 8) and 0xff}"
+    else -> "signal ${end.status and 0x7f}"
 }
