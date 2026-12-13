@@ -52,31 +52,45 @@ object WinCompSources {
 
     private val XBOX_KNOWN = Regex("""<KnownDependency\s+Name="([A-Za-z0-9_.-]{1,40})"""")
     private val XBOX_COMPONENTS = mapOf("VC14" to listOf("vcredist2022", WinComponents.VCREDIST_ARM64))
-    private val XBOX_ACTIONS = Regex("""(?s)<CustomInstallActions\b(.*?)</CustomInstallActions>""")
+    private val XBOX_ACTIONS = Regex("""(?s)<CustomInstallActions\b(.*?)(</CustomInstallActions>|\z)""")
     private val XBOX_FOLDER = Regex("""<Folder>\s*([^<]{1,260}?)\s*</Folder>""")
-    private val XBOX_ACTION = Regex("""<InstallAction\b((?:[^>"']++|"[^"]*+"|'[^']*+')*+)>""")
-    private val XML_COMMENT = Regex("""(?s)<!--.*?-->""")
+    private val XBOX_ACTION = Regex("""<InstallAction\b((?:[^<>"']++|"[^"]*+"|'[^']*+')*+)>""")
+    private val XML_COMMENT = Regex("""(?s)<!--.*?(?:-->|\z)""")
     private val XML_ATTRIBUTE = Regex("""([A-Za-z_][\w.:-]*)\s*=\s*(?:"([^"]*+)"|'([^']*+)')""")
 
+    private val XML_REFERENCE = Regex("""&(?:#(\d{1,7})|#[xX]([0-9A-Fa-f]{1,6})|(amp|lt|gt|quot|apos));""")
+    private val XML_ENTITIES = mapOf("amp" to "&", "lt" to "<", "gt" to ">", "quot" to "\"", "apos" to "'")
+
+    private fun xmlText(raw: String): String = XML_REFERENCE.replace(raw) { m ->
+        val code = m.groupValues[1].toIntOrNull() ?: m.groupValues[2].takeIf { it.isNotEmpty() }?.toInt(16)
+        when {
+            code == null -> XML_ENTITIES.getValue(m.groupValues[3])
+            code > 0 && Character.isValidCodePoint(code) -> String(Character.toChars(code))
+            else -> m.value
+        }
+    }
+
     private fun xmlAttribute(tag: String, name: String): String =
-        XML_ATTRIBUTE.findAll(tag).firstOrNull { it.groupValues[1] == name }?.let { it.groupValues[2].ifEmpty { it.groupValues[3] } }
+        XML_ATTRIBUTE.findAll(tag).firstOrNull { it.groupValues[1] == name }?.let { xmlText(it.groupValues[2].ifEmpty { it.groupValues[3] }) }
             ?.trim()?.takeIf { it.length <= 260 }.orEmpty()
 
-    internal fun xboxInstallActions(config: String): List<Pair<String, String>> = XBOX_ACTIONS.findAll(config.replace(XML_COMMENT, "")).flatMap { block ->
-        val body = block.groupValues[1]
-        val folder = XBOX_FOLDER.find(body)?.groupValues?.get(1).orEmpty()
-        XBOX_ACTION.findAll(body).map { it.groupValues[1] }.mapNotNull { tag ->
-            val file = xmlAttribute(tag, "File").takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-            xmlAttribute(tag, "Name").ifEmpty { file } to listOf(folder, file).filter { it.isNotEmpty() }.joinToString("/")
-        }
-    }.toList()
+    internal fun xboxInstallActions(config: String): List<Pair<String, String>> = XBOX_ACTIONS.findAll(config.replace(XML_COMMENT, ""))
+        .filter { it.groupValues[2].isNotEmpty() }.flatMap { block ->
+            val body = block.groupValues[1]
+            val folder = XBOX_FOLDER.find(body)?.groupValues?.get(1)?.let(::xmlText)?.trim().orEmpty()
+            XBOX_ACTION.findAll(body).map { it.groupValues[1] }.mapNotNull { tag ->
+                val file = xmlAttribute(tag, "File").takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+                xmlAttribute(tag, "Name").ifEmpty { file } to listOf(folder, file).filter { it.isNotEmpty() }.joinToString("/")
+            }
+        }.toList()
 
     fun xbox(folder: File?): List<Pair<String, String>> {
         val config = folder?.listFiles().orEmpty().firstOrNull { it.isFile && it.name.equals("MicrosoftGame.config", ignoreCase = true) && it.length() < 1L shl 20 }
         val text = config?.let { file -> runCatching { file.readText() }.getOrNull() }.orEmpty().replace(XML_COMMENT, "")
         val declared = XBOX_KNOWN.findAll(text).map { it.groupValues[1] }.toList()
         val runtimes = (listOf("VC14") + declared).flatMap { name -> XBOX_COMPONENTS[name].orEmpty().map { it to name } }
-        val actions = xboxInstallActions(text).flatMap { (name, path) -> installer(path).ifEmpty { if (DependencyDetector.excludedPath(path)) emptyList() else gog(name) }.map { it to name } }
+        val actions = xboxInstallActions(text).filterNot { DependencyDetector.excludedPath(it.second) }
+            .flatMap { (name, path) -> installer(path).ifEmpty { gog(name) }.map { it to name } }
         return (runtimes + actions).distinctBy { it.first }
     }
 

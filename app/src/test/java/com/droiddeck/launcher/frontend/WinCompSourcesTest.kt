@@ -203,6 +203,67 @@ class WinCompSourcesTest {
             WinCompSources.xbox(folder))
     }
 
+    @Test fun xboxVcActionNotNamedVcFirstInsideADirectXFolderTurnsOnItsVcYear() {
+        val folder = tmp.newFolder("xbox-setup-vc")
+        File(folder, "MicrosoftGame.config").writeText(
+            """<Game><CustomInstallActions><Folder>vcredist</Folder><InstallActionList>
+              |<InstallAction File="2010\DirectX\setup_vc.exe" Name="VC2010"/>
+              |<InstallAction File="2010\DirectX\install.exe" Name="DX9Install"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        assertEquals(listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14", "vcredist2010" to "VC2010", "d3dx9" to "DX9Install"),
+            WinCompSources.xbox(folder))
+    }
+
+    @Test fun xboxInstallActionsDecodeCharacterReferences() {
+        assertEquals(listOf("InstallDX" to "Redist/DXSETUP.exe", "VC&2010" to "Redist/vcredist_2010_x86.exe", "\"Bad'" to "Redist/&#0;<x>.exe"),
+            WinCompSources.xboxInstallActions("""<CustomInstallActions><Folder>Re&#x64;ist</Folder><InstallActionList>
+              |<InstallAction File="&#68;XSETUP.exe" Name="InstallDX"/>
+              |<InstallAction File='vcredist_2010_x86&#46;exe' Name="VC&amp;2010"/>
+              |<InstallAction File="&#0;&lt;x&gt;.exe" Name="&quot;Bad&apos;"/>
+              |</InstallActionList></CustomInstallActions>""".trimMargin()))
+        val encoded = tmp.newFolder("xbox-encoded")
+        File(encoded, "MicrosoftGame.config").writeText(
+            """<Game><CustomInstallActions><InstallActionList>
+              |<InstallAction File="&#68;XSETUP.exe" Name="InstallDX"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        val literal = tmp.newFolder("xbox-literal")
+        File(literal, "MicrosoftGame.config").writeText(
+            """<Game><CustomInstallActions><InstallActionList>
+              |<InstallAction File="DXSETUP.exe" Name="InstallDX"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        assertEquals(listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14", "d3dx9" to "InstallDX"), WinCompSources.xbox(encoded))
+        assertEquals(WinCompSources.xbox(literal), WinCompSources.xbox(encoded))
+    }
+
+    @Test fun xboxPrerequisiteActionsInExcludedFoldersTurnOnNothing() {
+        val folder = tmp.newFolder("xbox-excluded-prereq")
+        File(folder, "MicrosoftGame.config").writeText(
+            """<Game><CustomInstallActions><Folder>Agility</Folder><InstallActionList>
+              |<InstallAction File="UE4PrereqSetup_x64.exe" Name="UE4Prereq"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        assertEquals(listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14"), WinCompSources.xbox(folder))
+        File(folder, "MicrosoftGame.config").writeText(
+            """<Game><CustomInstallActions><Folder>Installers</Folder><InstallActionList>
+              |<InstallAction File="UE4PrereqSetup_x64.exe" Name="UE4Prereq"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        assertEquals(listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14", "d3dx9" to "UE4Prereq"), WinCompSources.xbox(folder))
+    }
+
+    @Test fun unterminatedXboxConfigMarkupIsReadInOnePass() {
+        val valid = """<CustomInstallActions><InstallActionList><InstallAction File="DXSETUP.exe" Name="DX9Install"/></InstallActionList></CustomInstallActions>"""
+        val configs = listOf(
+            "<CustomInstallActions><InstallActionList>" + "<InstallAction ".repeat(60_000) + "\"" +
+                """<InstallAction File="DXSETUP.exe" Name="DX9Install"/></InstallActionList></CustomInstallActions>""",
+            valid + "<CustomInstallActions>".repeat(60_000),
+            valid + "<!--".repeat(60_000),
+        )
+        for (config in configs) {
+            val start = System.nanoTime()
+            assertEquals(listOf("DX9Install" to "DXSETUP.exe"), WinCompSources.xboxInstallActions(config))
+            assertTrue((System.nanoTime() - start) / 1_000_000 < 5_000)
+        }
+    }
+
     @Test fun findingsCachedByTheEarlierDetectorsAreRecomputed() {
         val folder = tmp.newFolder("xbox-cached")
         File(folder, "MicrosoftGame.config").writeText(
