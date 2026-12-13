@@ -128,6 +128,10 @@ object DependencyDetector {
             name.contains("socialclub") || name.contains("social-club") ||
             name.contains("rockstar") || name == "setup.exe"
         ) return emptyList()
+        if (D3DX11_RE.matches(name)) return listOf("d3dx11")
+        if (name.startsWith("dxsetup") || name.startsWith("dxwebsetup") || D3DX9_RE.matches(name) || D3DCOMPILER_RE.matches(name)) {
+            return listOf("d3dx9")
+        }
 
         if (path.contains("vcredist") || path.contains("vc_redist") || name.startsWith("vcredist") || name.startsWith("vc_redist")) {
             val year = YEAR_TO_VCREDIST.keys.firstOrNull { path.contains(it) }
@@ -153,11 +157,7 @@ object DependencyDetector {
                 else -> listOf("dotnet48")
             }
         }
-        if (D3DX11_RE.matches(name)) return listOf("d3dx11")
-        if (name.startsWith("dxsetup") || name.startsWith("dxwebsetup") ||
-            D3DX9_RE.matches(name) || D3DCOMPILER_RE.matches(name) ||
-            (path.contains("directx") && name.endsWith(".exe"))
-        ) return listOf("d3dx9")
+        if (path.contains("directx") && name.endsWith(".exe")) return listOf("d3dx9")
         return emptyList()
     }
 

@@ -40,4 +40,14 @@ class DependencyDetectorTest {
         File(folder, "DotNetCore/windowsdesktop-runtime-3.1.8-win-x64.exe").writeText("x")
         assertEquals(listOf("dotnetcoredesktop3"), DependencyDetector.detect(folder).map { it.componentName })
     }
+
+    @Test fun directXFileNamesWinOverTheFolderTheyShipIn() {
+        assertEquals(listOf("d3dx9"), DependencyDetector.componentsFor("vcredist/DXSETUP.exe"))
+        assertEquals(listOf("d3dx9"), DependencyDetector.componentsFor("_CommonRedist/DotNet/d3dx9_43.dll"))
+        assertEquals(listOf("d3dx11"), DependencyDetector.componentsFor("_CommonRedist/vcredist/d3dx11_43.dll"))
+        assertEquals(listOf("vcredist2010"), DependencyDetector.componentsFor("vcredist/2010/vcredist_x86.exe"))
+        assertEquals(listOf("vcredist2022"), DependencyDetector.componentsFor("vcredist/setup_vc.exe"))
+        assertEquals(listOf("d3dx9"), DependencyDetector.componentsFor("_CommonRedist/DirectX/Jun2010/install.exe"))
+        assertEquals(emptyList<String>(), DependencyDetector.componentsFor("Agility/DXSETUP.exe"))
+    }
 }

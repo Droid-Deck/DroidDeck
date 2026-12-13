@@ -156,6 +156,17 @@ class WinCompSourcesTest {
         assertEquals(listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14"), WinCompSources.xbox(folder))
     }
 
+    @Test fun xboxDirectXActionInAVcredistFolderStillTurnsOnD3dx9() {
+        val folder = tmp.newFolder("xbox-vcredist-folder")
+        File(folder, "MicrosoftGame.config").writeText(
+            """<Game><CustomInstallActions><Folder>vcredist</Folder><InstallActionList>
+              |<InstallAction File="DXSETUP.exe" Name="DX9Install"/>
+              |<InstallAction File="vcredist_2010_x86.exe" Name="VC2010"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        assertEquals(listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14", "d3dx9" to "DX9Install", "vcredist2010" to "VC2010"),
+            WinCompSources.xbox(folder))
+    }
+
     @Test fun findingsCachedByTheEarlierDetectorsAreRecomputed() {
         val folder = tmp.newFolder("xbox-cached")
         File(folder, "MicrosoftGame.config").writeText(
