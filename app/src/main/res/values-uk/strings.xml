@@ -4733,7 +4733,6 @@
     <string name="game_upscaler_sharpness">Різкість</string>
     <string name="game_upscaler_sharpness_value">%1$d%%</string>
     <string name="game_upscaler_sigfix">Виправлення підпису DLSS</string>
-    <string name="game_upscaler_npu_sync">Синхронізація NPU</string>
     <string name="game_upscaler_files">Файли масштабування</string>
     <string name="game_upscaler_files_ready">Готово</string>
     <string name="game_upscaler_files_missing">Не завантажено</string>
@@ -4750,6 +4749,12 @@
     <string name="game_upscaler_npu_prep_button_ready">Готово · %1$d%%</string>
     <string name="game_upscaler_npu_off">NPU вимкнено</string>
     <string name="game_upscaler_bionic_next">DroidDeck-Bionic з наступного запуску</string>
+    <string name="game_upscaler_render">Роздільність рендеру</string>
+    <string name="game_upscaler_render_game">Як у грі</string>
+    <string name="game_upscaler_render_quality">Якість</string>
+    <string name="game_upscaler_render_balanced">Баланс</string>
+    <string name="game_upscaler_render_performance">Продуктивність</string>
+    <string name="game_upscaler_render_ultra">Ультрапродуктивність</string>
     <string name="hud_metric_upscale">Масштабування в грі</string>
     <string name="upd_published_on">Опубліковано %1$s · %2$s</string>
     <string name="games_files_android">Відкрити у Файлах Android</string>

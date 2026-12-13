@@ -547,6 +547,34 @@ object UpscaleComponent {
      */
     fun xessPlaced(context: Context): Boolean = launchScan(context)?.xess == true
 
+    private const val OUTPUT_PREFS = "upscaler-output"
+
+    /** "1280x720" as 1280 to 720; null for anything else. */
+    internal fun parseSize(text: String?): Pair<Int, Int>? {
+        val parts = text?.trim()?.split('x', 'X', '×') ?: return null
+        if (parts.size != 2) return null
+        val w = parts[0].trim().toIntOrNull() ?: return null
+        val h = parts[1].trim().toIntOrNull() ?: return null
+        return if (w > 0 && h > 0) w to h else null
+    }
+
+    /**
+     * Remembers the size the layer upscales the last launched game to, so that game's Render size choices can be
+     * labelled with real sizes (the game's own resolution, which DroidDeck does not know before it runs).
+     */
+    fun noteOutput(context: Context, status: GameUpscaler.Status?) {
+        if (status == null || !status.active) return
+        val size = parseSize(status.output) ?: return
+        val app = launchScan(context)?.appId?.takeIf { it.isNotEmpty() } ?: return
+        val text = "${size.first}x${size.second}"
+        val prefs = context.getSharedPreferences(OUTPUT_PREFS, Context.MODE_PRIVATE)
+        if (prefs.getString(app, null) != text) prefs.edit().putString(app, text).apply()
+    }
+
+    /** The output size [noteOutput] saw for [scope], if any. */
+    fun lastOutput(context: Context, scope: String): Pair<Int, Int>? =
+        parseSize(context.getSharedPreferences(OUTPUT_PREFS, Context.MODE_PRIVATE).getString(scope, null))
+
     /** What the layer reports, if it wrote in the last few seconds and since the last launch scan. */
     fun status(context: Context, nowMs: Long = System.currentTimeMillis()): GameUpscaler.Status? =
         freshStatus(File(runDir(context), "status"), launchScan(context)?.timestampMs, nowMs)

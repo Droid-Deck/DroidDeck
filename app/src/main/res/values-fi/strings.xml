@@ -4651,7 +4651,6 @@
     <string name="game_upscaler_sharpness">Terävyys</string>
     <string name="game_upscaler_sharpness_value">%1$d%%</string>
     <string name="game_upscaler_sigfix">DLSS-allekirjoituksen korjaus</string>
-    <string name="game_upscaler_npu_sync">NPU-synkronointi</string>
     <string name="game_upscaler_files">Skaalaimen tiedostot</string>
     <string name="game_upscaler_files_ready">Valmis</string>
     <string name="game_upscaler_files_missing">Ei ladattu</string>
@@ -4668,6 +4667,12 @@
     <string name="game_upscaler_npu_prep_button_ready">Valmis · %1$d%%</string>
     <string name="game_upscaler_npu_off">NPU pois päältä</string>
     <string name="game_upscaler_bionic_next">Käyttää DroidDeck-Bionicia seuraavasta käynnistyksestä</string>
+    <string name="game_upscaler_render">Renderöintikoko</string>
+    <string name="game_upscaler_render_game">Pelin valinta</string>
+    <string name="game_upscaler_render_quality">Laatu</string>
+    <string name="game_upscaler_render_balanced">Tasapainoinen</string>
+    <string name="game_upscaler_render_performance">Suorituskyky</string>
+    <string name="game_upscaler_render_ultra">Ultrasuorituskyky</string>
     <string name="hud_metric_upscale">Pelinaikainen skaalaus</string>
     <string name="upd_published_on">Julkaistu %1$s · %2$s</string>
     <string name="games_files_android">Avaa Androidin Tiedostot -sovelluksessa</string>

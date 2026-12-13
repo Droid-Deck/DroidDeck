@@ -1208,6 +1208,7 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
     val upKey = "game-settings-upscale"
     val upEngineKey = "game-settings-upscale-engine"
     val upSharpKey = "game-settings-upscale-sharp"
+    val upRenderKey = "game-settings-upscale-render"
     val upscale = current?.let { com.droiddeck.launcher.core.GameUpscaler.choice(it, scope) }
     // Checked again each time this menu opens: the NPU can be switched on while the app runs (Odin 3 Portal).
     val npuHere = remember(host.open == key) { com.droiddeck.launcher.session.UpscaleComponent.npuArch() != null }
@@ -1237,6 +1238,21 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
         com.droiddeck.launcher.core.GameUpscaler.Engine.FSR4_LITE_NPU to stringResource(R.string.game_upscaler_engine_fsr4_lite_npu),
     )
     val upOff = stringResource(R.string.game_upscaler_off)
+    // Render sizes are labelled with real sizes: for the output this game last ran the upscaler at, else the game
+    // resolution DroidDeck gives it.
+    val renderOutput = remember(host.open == key, resolution, noSteam) {
+        com.droiddeck.launcher.session.UpscaleComponent.lastOutput(appContext, scope)
+            ?: if (noSteam && resolution != null) com.droiddeck.launcher.core.GameResolution.resolve(resolution, screen) else screen
+    }
+    val renderGame = stringResource(R.string.game_upscaler_render_game)
+    val renderNames = mapOf(
+        com.droiddeck.launcher.core.GameUpscaler.RenderSize.QUALITY to stringResource(R.string.game_upscaler_render_quality),
+        com.droiddeck.launcher.core.GameUpscaler.RenderSize.BALANCED to stringResource(R.string.game_upscaler_render_balanced),
+        com.droiddeck.launcher.core.GameUpscaler.RenderSize.PERFORMANCE to stringResource(R.string.game_upscaler_render_performance),
+        com.droiddeck.launcher.core.GameUpscaler.RenderSize.ULTRA to stringResource(R.string.game_upscaler_render_ultra),
+    )
+    fun renderLabel(render: com.droiddeck.launcher.core.GameUpscaler.RenderSize?): String =
+        render?.let { val (w, h) = it.size(renderOutput); "$w×$h · ${renderNames.getValue(it)}" } ?: renderGame
     val filesLabel = when (val f = upFiles) {
         is com.droiddeck.launcher.session.UpscaleComponent.State.Downloading -> stringResource(R.string.game_upscaler_files_downloading, (f.progress * 100).toInt())
         is com.droiddeck.launcher.session.UpscaleComponent.State.Failed -> stringResource(R.string.game_upscaler_files_failed, f.message)
@@ -1301,14 +1317,14 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
                     detail = stringResource(R.string.game_upscaler_sharpness_value, upscale.sharpness),
                     trailing = { Text("›", fontSize = 16.sp, color = colors.onSurfaceVariant) },
                 ) { host.open = upSharpKey }
+                MenuItem(
+                    stringResource(R.string.game_upscaler_render), checked = false, enabled = ready,
+                    detail = renderLabel(upscale.render),
+                    trailing = { Text("›", fontSize = 16.sp, color = colors.onSurfaceVariant) },
+                ) { host.open = upRenderKey }
                 if (upscale.mode == com.droiddeck.launcher.core.GameUpscaler.Mode.DLSS || upscale.mode == com.droiddeck.launcher.core.GameUpscaler.Mode.AUTO) {
                     MenuItem(stringResource(R.string.game_upscaler_sigfix), checked = upscale.signatureFix, enabled = ready) {
                         pickUpscale(upscale.copy(signatureFix = !upscale.signatureFix))
-                    }
-                }
-                if (upscale.engine.npu && npuHere) {
-                    MenuItem(stringResource(R.string.game_upscaler_npu_sync), checked = upscale.npuSync, enabled = ready) {
-                        pickUpscale(upscale.copy(npuSync = !upscale.npuSync))
                     }
                 }
                 MenuItem(stringResource(R.string.game_upscaler_files), checked = false, enabled = ready, detail = filesLabel) {
@@ -1364,6 +1380,18 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
                 focusRequester = if (index == 0) first else null) {
                 host.open = key
                 upscale?.let { pickUpscale(it.copy(engine = engine)) }
+            }
+        }
+    }
+    AnchoredMenu(host.open == upRenderKey, onDismiss = { if (host.open == upRenderKey) host.open = null }, title = stringResource(R.string.game_upscaler_render)) { first ->
+        MenuItem(renderGame, checked = upscale?.render == null, enabled = ready && upscale != null, focusRequester = first) {
+            host.open = key
+            upscale?.let { pickUpscale(it.copy(render = null)) }
+        }
+        com.droiddeck.launcher.core.GameUpscaler.RenderSize.entries.forEach { render ->
+            MenuItem(renderLabel(render), checked = upscale?.render == render, enabled = ready && upscale != null) {
+                host.open = key
+                upscale?.let { pickUpscale(it.copy(render = render)) }
             }
         }
     }

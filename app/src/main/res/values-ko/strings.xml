@@ -4620,7 +4620,6 @@
     <string name="game_upscaler_sharpness">선명도</string>
     <string name="game_upscaler_sharpness_value">%1$d%%</string>
     <string name="game_upscaler_sigfix">DLSS 서명 수정</string>
-    <string name="game_upscaler_npu_sync">NPU 동기화</string>
     <string name="game_upscaler_files">업스케일러 파일</string>
     <string name="game_upscaler_files_ready">준비됨</string>
     <string name="game_upscaler_files_missing">다운로드 안 됨</string>
@@ -4637,6 +4636,12 @@
     <string name="game_upscaler_npu_prep_button_ready">준비됨 · %1$d%%</string>
     <string name="game_upscaler_npu_off">NPU 꺼짐</string>
     <string name="game_upscaler_bionic_next">다음 실행부터 DroidDeck-Bionic 사용</string>
+    <string name="game_upscaler_render">렌더링 크기</string>
+    <string name="game_upscaler_render_game">게임 설정</string>
+    <string name="game_upscaler_render_quality">품질</string>
+    <string name="game_upscaler_render_balanced">균형</string>
+    <string name="game_upscaler_render_performance">성능</string>
+    <string name="game_upscaler_render_ultra">울트라 성능</string>
     <string name="hud_metric_upscale">게임 내 업스케일러</string>
     <string name="upd_published_on">%1$s 공개 · %2$s</string>
     <string name="games_files_android">Android 파일에서 열기</string>

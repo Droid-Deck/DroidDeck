@@ -4651,7 +4651,6 @@
     <string name="game_upscaler_sharpness">Élesség</string>
     <string name="game_upscaler_sharpness_value">%1$d%%</string>
     <string name="game_upscaler_sigfix">DLSS-aláírás javítása</string>
-    <string name="game_upscaler_npu_sync">NPU-szinkronizálás</string>
     <string name="game_upscaler_files">Felskálázó fájljai</string>
     <string name="game_upscaler_files_ready">Kész</string>
     <string name="game_upscaler_files_missing">Nincs letöltve</string>
@@ -4668,6 +4667,12 @@
     <string name="game_upscaler_npu_prep_button_ready">Kész · %1$d%%</string>
     <string name="game_upscaler_npu_off">NPU kikapcsolva</string>
     <string name="game_upscaler_bionic_next">A következő indítástól DroidDeck-Bionic</string>
+    <string name="game_upscaler_render">Renderelési méret</string>
+    <string name="game_upscaler_render_game">A játék választása</string>
+    <string name="game_upscaler_render_quality">Minőség</string>
+    <string name="game_upscaler_render_balanced">Kiegyensúlyozott</string>
+    <string name="game_upscaler_render_performance">Teljesítmény</string>
+    <string name="game_upscaler_render_ultra">Ultra teljesítmény</string>
     <string name="hud_metric_upscale">Felskálázó játék közben</string>
     <string name="upd_published_on">Közzétéve: %1$s · %2$s</string>
     <string name="games_files_android">Megnyitás az Android Fájlokban</string>

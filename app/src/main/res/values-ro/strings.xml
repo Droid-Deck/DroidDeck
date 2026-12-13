@@ -4692,7 +4692,6 @@
     <string name="game_upscaler_sharpness">Claritate</string>
     <string name="game_upscaler_sharpness_value">%1$d%%</string>
     <string name="game_upscaler_sigfix">Corecția semnăturii DLSS</string>
-    <string name="game_upscaler_npu_sync">Sincronizare NPU</string>
     <string name="game_upscaler_files">Fișierele de scalare</string>
     <string name="game_upscaler_files_ready">Pregătit</string>
     <string name="game_upscaler_files_missing">Nedescărcat</string>
@@ -4709,6 +4708,12 @@
     <string name="game_upscaler_npu_prep_button_ready">Pregătit · %1$d%%</string>
     <string name="game_upscaler_npu_off">NPU oprit</string>
     <string name="game_upscaler_bionic_next">Folosește DroidDeck-Bionic de la următoarea pornire</string>
+    <string name="game_upscaler_render">Dimensiune randare</string>
+    <string name="game_upscaler_render_game">Alegerea jocului</string>
+    <string name="game_upscaler_render_quality">Calitate</string>
+    <string name="game_upscaler_render_balanced">Echilibrat</string>
+    <string name="game_upscaler_render_performance">Performanță</string>
+    <string name="game_upscaler_render_ultra">Performanță ultra</string>
     <string name="hud_metric_upscale">Scalare în joc</string>
     <string name="upd_published_on">Publicat %1$s · %2$s</string>
     <string name="games_files_android">Deschide în Fișiere Android</string>

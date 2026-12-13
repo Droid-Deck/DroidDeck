@@ -2042,6 +2042,9 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
                 )
             }
             status = now.first
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.droiddeck.launcher.session.UpscaleComponent.noteOutput(context, now.first)
+            }
             waiting = now.second
             hasFiles = now.third
             val npu = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -2079,6 +2082,21 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
         }).let { label -> if (engine.npu && npuOff) "$label · $npuOffLabel" else label }
     }
     val sharpness = com.droiddeck.launcher.core.GameUpscaler.sharpnessSteps.map { it to stringResource(R.string.game_upscaler_sharpness_value, it) }
+    // Render sizes labelled with the size the running game is upscaled to (else the one it last ran at); the choice
+    // reaches the game at its next launch, when it asks the upscaler how small to draw.
+    val lastOutput = remember(scope) { com.droiddeck.launcher.session.UpscaleComponent.lastOutput(context, scope) }
+    val renderOutput = status?.takeIf { it.active }?.let { com.droiddeck.launcher.session.UpscaleComponent.parseSize(it.output) } ?: lastOutput
+    val renderSizes: List<Pair<com.droiddeck.launcher.core.GameUpscaler.RenderSize?, String>> =
+        listOf<Pair<com.droiddeck.launcher.core.GameUpscaler.RenderSize?, String>>(null to stringResource(R.string.game_upscaler_render_game)) +
+            com.droiddeck.launcher.core.GameUpscaler.RenderSize.entries.map { render ->
+                val name = stringResource(when (render) {
+                    com.droiddeck.launcher.core.GameUpscaler.RenderSize.QUALITY -> R.string.game_upscaler_render_quality
+                    com.droiddeck.launcher.core.GameUpscaler.RenderSize.BALANCED -> R.string.game_upscaler_render_balanced
+                    com.droiddeck.launcher.core.GameUpscaler.RenderSize.PERFORMANCE -> R.string.game_upscaler_render_performance
+                    com.droiddeck.launcher.core.GameUpscaler.RenderSize.ULTRA -> R.string.game_upscaler_render_ultra
+                })
+                render to (renderOutput?.let { out -> render.size(out).let { (w, h) -> "$w×$h · $name" } } ?: name)
+            }
     val waitingText = stringResource(R.string.game_upscaler_waiting)
     /** Saved for the game; when it is the game running, its layer follows engine and sharpness at once, and stays on in Auto. */
     fun applyChoice(next: com.droiddeck.launcher.core.GameUpscaler.Choice?) {
@@ -2139,6 +2157,8 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
             engines, current.engine, chipModifier = track("upscale-engine")) { engine -> applyChoice(current.copy(engine = engine)) }
         ChoiceRow(host, "upscale-sharpness", stringResource(R.string.game_upscaler_sharpness), null,
             sharpness, current.sharpness, chipModifier = track("upscale-sharpness")) { value -> applyChoice(current.copy(sharpness = value)) }
+        ChoiceRow(host, "upscale-render", stringResource(R.string.game_upscaler_render), null,
+            renderSizes, current.render, chipModifier = track("upscale-render")) { render -> applyChoice(current.copy(render = render)) }
         if (current.engine.npu && npuHere) {
             val prep = rememberNpuPrep()
             ActionRow(npuPrepLabel(prep), null, npuPrepButton(prep), onClick = { com.droiddeck.launcher.session.UpscaleNpuCache.prepare(context) },

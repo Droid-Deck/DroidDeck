@@ -4622,7 +4622,6 @@
     <string name="game_upscaler_sharpness">锐度</string>
     <string name="game_upscaler_sharpness_value">%1$d%%</string>
     <string name="game_upscaler_sigfix">DLSS 签名修复</string>
-    <string name="game_upscaler_npu_sync">NPU 同步</string>
     <string name="game_upscaler_files">放大文件</string>
     <string name="game_upscaler_files_ready">就绪</string>
     <string name="game_upscaler_files_missing">未下载</string>
@@ -4639,6 +4638,12 @@
     <string name="game_upscaler_npu_prep_button_ready">就绪 · %1$d%%</string>
     <string name="game_upscaler_npu_off">NPU 已关闭</string>
     <string name="game_upscaler_bionic_next">下次启动起使用 DroidDeck-Bionic</string>
+    <string name="game_upscaler_render">渲染尺寸</string>
+    <string name="game_upscaler_render_game">由游戏决定</string>
+    <string name="game_upscaler_render_quality">质量</string>
+    <string name="game_upscaler_render_balanced">平衡</string>
+    <string name="game_upscaler_render_performance">性能</string>
+    <string name="game_upscaler_render_ultra">超级性能</string>
     <string name="hud_metric_upscale">游戏内放大</string>
     <string name="upd_published_on">发布于 %1$s · %2$s</string>
     <string name="games_files_android">在 Android 文件中打开</string>

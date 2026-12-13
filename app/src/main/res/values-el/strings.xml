@@ -4651,7 +4651,6 @@
     <string name="game_upscaler_sharpness">Ευκρίνεια</string>
     <string name="game_upscaler_sharpness_value">%1$d%%</string>
     <string name="game_upscaler_sigfix">Διόρθωση υπογραφής DLSS</string>
-    <string name="game_upscaler_npu_sync">Συγχρονισμός NPU</string>
     <string name="game_upscaler_files">Αρχεία κλιμάκωσης</string>
     <string name="game_upscaler_files_ready">Έτοιμο</string>
     <string name="game_upscaler_files_missing">Χωρίς λήψη</string>
@@ -4668,6 +4667,12 @@
     <string name="game_upscaler_npu_prep_button_ready">Έτοιμο · %1$d%%</string>
     <string name="game_upscaler_npu_off">NPU ανενεργή</string>
     <string name="game_upscaler_bionic_next">Χρήση DroidDeck-Bionic από την επόμενη εκκίνηση</string>
+    <string name="game_upscaler_render">Μέγεθος απόδοσης</string>
+    <string name="game_upscaler_render_game">Επιλογή παιχνιδιού</string>
+    <string name="game_upscaler_render_quality">Ποιότητα</string>
+    <string name="game_upscaler_render_balanced">Ισορροπία</string>
+    <string name="game_upscaler_render_performance">Επιδόσεις</string>
+    <string name="game_upscaler_render_ultra">Μέγιστες επιδόσεις</string>
     <string name="hud_metric_upscale">Κλιμάκωση εντός παιχνιδιού</string>
     <string name="upd_published_on">Δημοσιεύτηκε %1$s · %2$s</string>
     <string name="games_files_android">Άνοιγμα στην εφαρμογή Αρχεία του Android</string>
