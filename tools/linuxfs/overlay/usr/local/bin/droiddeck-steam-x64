@@ -53,6 +53,47 @@ x64_build() {
   awk -F'"' '$2 == "version" { print $4; exit }' "$STEAM_X64/package/steam_client_${chan}_steamrt64.manifest" 2>/dev/null || true
 }
 
+x64_arm_sdk() (
+  local build arm_build sdk=$X64_HOME/arm64-sdk branch work file sum old
+  build=$(x64_build)
+  [ -n "$build" ] || exit 1
+  arm_build=$(XDG_DATA_HOME=${ARM_STEAM%/Steam} droiddeck-steam-install --build 2>/dev/null || true)
+  if [ "$arm_build" = "$build" ] && [ -f "$ARM_STEAM/linuxarm64/steamclient.so" ]; then
+    echo "$ARM_STEAM/linuxarm64"
+    exit 0
+  fi
+  if [ -f "$sdk/$build/steamclient.so" ]; then
+    touch "$sdk/$build" 2>/dev/null || true
+    echo "$sdk/$build"
+    exit 0
+  fi
+  mkdir -p "$sdk" || exit 1
+  find "$sdk" -mindepth 1 -maxdepth 1 -type d -name 'fetch.*' -mmin +60 -exec rm -rf -- {} + 2>/dev/null || true
+  work=$(mktemp -d "$sdk/fetch.XXXXXX") || exit 1
+  trap 'rm -rf "$work"' EXIT
+  for branch in "$X64_CHANNEL" publicbeta steamdeck_stable ""; do
+    curl -fsSL --connect-timeout 5 --max-time 30 "$CDN/steam_client_${branch:+${branch}_}linuxarm64" -o "$work/manifest" || continue
+    [ "$(awk -F'"' '$2 == "version" { print $4; exit }' "$work/manifest")" = "$build" ] || continue
+    read -r file sum < <(awk -F'"' '
+      /^\t"/ && NF >= 3 && $4 == "" { block = $2 }
+      block == "bins_sdk_linuxarm64_linuxarm64" && $2 == "file" { file = $4 }
+      block == "bins_sdk_linuxarm64_linuxarm64" && $2 == "sha2" { sum = $4 }
+      END { print file, sum }' "$work/manifest") || true
+    [ -n "${file:-}" ] && [ -n "${sum:-}" ] || continue
+    curl -fsSL --connect-timeout 5 --max-time 180 "$CDN/$file" -o "$work/sdk.zip" || exit 1
+    sha256sum -c --status <<< "$sum  $work/sdk.zip" || exit 1
+    unzip -qo "$work/sdk.zip" 'linuxarm64/*' -d "$work" || exit 1
+    [ -f "$work/linuxarm64/steamclient.so" ] || exit 1
+    touch "$work/linuxarm64" || exit 1
+    mv -T "$work/linuxarm64" "$sdk/$build" 2>/dev/null || [ -f "$sdk/$build/steamclient.so" ] || exit 1
+    [ "$(x64_build)" = "$build" ] || exit 1
+    find "$sdk" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' ! -name "$build" -mmin +1440 -exec rm -rf -- {} + 2>/dev/null || true
+    echo "$sdk/$build"
+    exit 0
+  done
+  exit 1
+)
+
 x64_map_direct() {
   local mode=write
   [ "${1:-}" = --live ] && mode=live
@@ -372,6 +413,10 @@ x64_install_client() (
 )
 
 x64_prepare() {
+if x64_cpu_lacks cpuid; then
+  step "DROIDDECK_FEX_KERNEL_REJECTED: FEX can't run here: Linux $(uname -r) does not expose CPU ID registers (no cpuid in /proc/cpuinfo)"
+  exit 1
+fi
 fex_ready || { step "FEX could not be installed; see $LOG"; exit 1; }
 step "FEX ready ($FEX_NOW, $FEX_FROM)"
 mkdir -p "$STEAM_X64" && : > "$STEAM_X64/.steam-enable-steamrt64-client"
@@ -386,6 +431,13 @@ for lib in libddsession libfakeinput; do
     [ -f "/usr/local/lib/droiddeck-fex/$arch/$lib.so" ] || continue
     mkdir -p "$ROOTFS/usr/local/lib/$arch-linux-gnu"
     cp -f "/usr/local/lib/droiddeck-fex/$arch/$lib.so" "$ROOTFS/usr/local/lib/$arch-linux-gnu/$lib.so"
+    if [ "$lib" = libddsession ]; then
+      if ! mkdir -p "$ROOTFS/usr/lib/$arch-linux-gnu" ||
+         ! ln -sfnT "../../local/lib/$arch-linux-gnu/libddsession.so" \
+             "$ROOTFS/usr/lib/$arch-linux-gnu/libnss_droiddeck_proot.so.2"; then
+        step "could not stage the PRoot name service for $arch"
+      fi
+    fi
     have=1
   done
   if [ "$have" = 1 ] && [ "$lib" = libfakeinput ]; then
@@ -847,14 +899,18 @@ x64_gpu_watch() {
 }
 
 x64_arm_webhelper_cpu_supported() {
+  ! x64_cpu_lacks atomics
+}
+
+x64_cpu_lacks() {
   local status=0
-  awk -F: '
+  awk -F: -v want="$1" '
     $1 ~ /^[[:space:]]*Features[[:space:]]*$/ {
-      if ($2 !~ /(^|[[:space:]])atomics([[:space:]]|$)/) unsupported = 1
+      if ($2 !~ ("(^|[[:space:]])" want "([[:space:]]|$)")) missing = 1
     }
-    END { exit unsupported ? 1 : 0 }
+    END { exit missing ? 1 : 0 }
   ' /proc/cpuinfo 2>/dev/null || status=$?
-  [ "$status" != 1 ]
+  [ "$status" = 1 ]
 }
 
 x64_exec() {
@@ -1017,9 +1073,11 @@ PY
 
 case "${1:-}" in
   --sync-login) x64_sync_login; exit 0 ;;
+  --sync-login-share) x64_sync_login || true; x64_share arm64 || true; exit 0 ;;
   --share) x64_share arm64; exit 0 ;;
   --prepare) x64_prepare; exit 0 ;;
   --build) x64_build; exit 0 ;;
+  --arm-sdk) x64_arm_sdk; exit $? ;;
   --exec) shift; x64_exec "$@" ;;
   --gpu) x64_gpu; exit $? ;;
   --webhelper-gpu) x64_webhelper_gpu; exit $? ;;
