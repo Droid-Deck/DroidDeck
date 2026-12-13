@@ -31,14 +31,15 @@ struct Run {
     int frames = 0;
 };
 
-static Run run(int hz, int fps, int vblanks, uint64_t latency) {
+static Run run(int hz, int fps, int vblanks, uint64_t latency, uint64_t period = 0) {
     const uint64_t cycle = 1000000000ull / hz;
     const uint64_t limited = cycle * hz / fps;
+    const uint64_t step = period ? period : cycle;
     uint64_t target = 0;
     int last = -1;
     Run r;
     for (int i = 0; i < vblanks; i++) {
-        const uint64_t now = (1000ull + i) * cycle;
+        const uint64_t now = (1000ull + i) * step;
         if (limiter_holds_vblank(target, now, limited, cycle)) continue;
         target = limiter_latch_target(target, now + latency, limited, cycle);
         if (last >= 0) r.gaps.push_back(i - last);
@@ -66,6 +67,19 @@ static void check(int hz, int fps, uint64_t latency) {
     }
 }
 
+static void check_drift(int hz, int fps, uint64_t period) {
+    const Run r = run(hz, fps, hz * 60, 0, period);
+    if (hz % fps == 0) {
+        const int expected = hz / fps;
+        for (int gap : r.gaps) {
+            if (gap != expected) {
+                std::printf("%d Hz at %d fps with a real vblank period of %llu: a frame was held for %d refreshes, expected %d\n", hz, fps, (unsigned long long)period, gap, expected);
+                assert(false);
+            }
+        }
+    }
+}
+
 int main() {
     const int rates[] = {60, 90, 120, 144, 165};
     const int limits[] = {24, 30, 36, 40, 45, 48, 50, 60, 72, 80, 90, 100, 120, 144};
@@ -83,6 +97,12 @@ int main() {
     for (int gap : full.gaps) assert(gap == 1);
     const Run two_of_three = run(60, 40, 600, 0);
     for (size_t i = 1; i < two_of_three.gaps.size(); i++) assert(two_of_three.gaps[i] != two_of_three.gaps[i - 1]);
+
+    check_drift(120, 60, 8322340);
+    check_drift(120, 60, 8344000);
+    check_drift(120, 30, 8322340);
+    check_drift(60, 30, 16644680);
+    check_drift(144, 72, 6935000);
 
     const uint64_t cycle = 16666666, limited = cycle * 60 / 45;
     assert(limiter_latch_target(1000 * cycle, 1500 * cycle, limited, cycle) == 1500 * cycle);
@@ -110,6 +130,7 @@ class GamescopeLimiterCadenceTest(unittest.TestCase):
     def test_the_limited_cycle_is_no_longer_a_whole_number_of_refreshes(self):
         added = added_source()
         self.assertIn("g_SteamCompMgrAppRefreshCycle * nRealRefreshHz / nTargetFPS", added)
+        self.assertIn("ulLimitedCycle % ulRefreshCycle == 0", added)
         removed = "\n".join(line[1:] for line in PATCH.read_text().splitlines() if line.startswith("-") and not line.startswith("---"))
         self.assertIn("nVblankDivisor", removed)
 

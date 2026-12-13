@@ -398,6 +398,12 @@ refresh late, or more than a refresh early, starts the line again from that fram
 burst. `tools/tests/test_gamescope_limiter_cadence.py` compiles the two rules from this patch and runs them across
 refresh rates and limits.
 
+A limit the refresh rate divides is paced from each frame's own latch instead of the line. The line advances by the
+limited cycle worked out from the nominal refresh, but a nested gamescope gets its vblanks at the host's real rate
+(120.16 Hz on a panel set to 120 Hz), so the line drifted about a millisecond a second against them, crossed the
+half-refresh tolerance every few seconds, and held a frame for an extra refresh: a 25 ms frame every ~6 s at 60 fps
+on 120 Hz. Limits the refresh rate does not divide still use the line.
+
 ## 0139 HDR output can be switched while a session runs
 
 The Wayland backend read `hdr_enabled` once, when the host compositor described its output, and kept the answer: a
