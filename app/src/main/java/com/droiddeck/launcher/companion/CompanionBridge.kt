@@ -18,7 +18,7 @@ import kotlin.coroutines.resume
  * Carries a package's messages between the mod in the game and its page, over the transport the manifest names.
  * Messages are opaque text: one line each for TCP.
  */
-class CompanionBridge(private val link: CompanionManifest.Link) {
+class CompanionBridge(private val link: CompanionManifest.Link, private val token: String? = null) {
     enum class Status { WAITING, CONNECTED, PORT_BUSY }
 
     private val out = AtomicReference<OutputStream?>(null)
@@ -39,6 +39,8 @@ class CompanionBridge(private val link: CompanionManifest.Link) {
 
     fun close() = sender.shutdown()
 
+    private fun hello(): String? = link.hello?.let { if (token != null) it.replace(CompanionManifest.TOKEN, token) else it }
+
     suspend fun run(onStatus: (Status) -> Unit, onMessage: (String) -> Unit) {
         onStatus(Status.WAITING)
         when {
@@ -46,7 +48,7 @@ class CompanionBridge(private val link: CompanionManifest.Link) {
                 val client = CompanionLink(link.port, link.path)
                 ws.set(client)
                 try {
-                    client.run(onConnected = { onStatus(if (it) Status.CONNECTED else Status.WAITING) }, onText = onMessage)
+                    client.run(onConnected = { onStatus(if (it) Status.CONNECTED else Status.WAITING) }, onText = onMessage, hello = hello())
                 } finally {
                     ws.set(null)
                     client.close()
@@ -83,7 +85,12 @@ class CompanionBridge(private val link: CompanionManifest.Link) {
 
     private suspend fun connect(onStatus: (Status) -> Unit, onMessage: (String) -> Unit) {
         while (currentCoroutineContext().isActive) {
-            val socket = runCatching { Socket().apply { connect(InetSocketAddress(InetAddress.getByName("127.0.0.1"), link.port), 1_000) } }.getOrNull()
+            val socket = runCatching {
+                Socket().apply {
+                    connect(InetSocketAddress(InetAddress.getByName("127.0.0.1"), link.port), 1_000)
+                    hello()?.let { getOutputStream().apply { write((it + "\n").toByteArray(Charsets.UTF_8)); flush() } }
+                }
+            }.getOrNull()
             if (socket != null) serve(socket, onStatus, onMessage)
             delay(RETRY_MS)
         }
@@ -92,10 +99,24 @@ class CompanionBridge(private val link: CompanionManifest.Link) {
     /** Reads lines from one connection until it closes; a newer client of a listening link takes over on the next accept. */
     private suspend fun serve(socket: Socket, onStatus: (Status) -> Unit, onMessage: (String) -> Unit) {
         socket.tcpNoDelay = true
-        out.set(socket.getOutputStream())
-        onStatus(Status.CONNECTED)
+        var trusted = token == null || !link.listen
+        if (trusted) {
+            out.set(socket.getOutputStream())
+            onStatus(Status.CONNECTED)
+        } else {
+            socket.soTimeout = TOKEN_TIMEOUT_MS
+        }
         try {
-            blocking({ socket.close() }) { readLines(socket.getInputStream(), onMessage) }
+            blocking({ socket.close() }) {
+                readLines(socket.getInputStream()) { line ->
+                    if (trusted) return@readLines onMessage(line)
+                    if (line != token) throw java.io.IOException("the first line is not the companion token")
+                    trusted = true
+                    socket.soTimeout = 0
+                    out.set(socket.getOutputStream())
+                    onStatus(Status.CONNECTED)
+                }
+            }
         } finally {
             out.set(null)
             sender.queue.clear()
@@ -121,6 +142,7 @@ class CompanionBridge(private val link: CompanionManifest.Link) {
 
     companion object {
         const val RETRY_MS = 2_000L
+        const val TOKEN_TIMEOUT_MS = 3_000
         const val MAX_LINE = 1 shl 20
 
         /** Splits UTF-8 lines, dropping any line longer than [MAX_LINE] rather than holding it all. */

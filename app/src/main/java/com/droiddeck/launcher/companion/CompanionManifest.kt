@@ -21,7 +21,15 @@ data class CompanionManifest(
     enum class Framing { LINES }
 
     /** How DroidDeck reaches the mod running in the game. [listen] means DroidDeck is the server. */
-    data class Link(val listen: Boolean, val transport: Transport, val port: Int, val path: String, val framing: Framing)
+    /**
+     * With [token], DroidDeck keeps a secret for the package and gives it to the game in `DROIDDECK_COMPANION_TOKEN` and
+     * wherever `{token}` appears in its arguments. A listening link then needs it as the mod's first line; a connect link
+     * can send it in [hello], the first line DroidDeck writes after connecting.
+     */
+    data class Link(
+        val listen: Boolean, val transport: Transport, val port: Int, val path: String, val framing: Framing,
+        val token: Boolean = false, val hello: String? = null,
+    )
 
     data class FileCopy(val from: String, val to: String)
 
@@ -40,15 +48,23 @@ data class CompanionManifest(
         val changesLaunch: Boolean get() = exe != null || args.isNotEmpty() || env.isNotEmpty()
     }
 
-    fun launchJson(): JSONObject = JSONObject().apply {
+    fun launchJson(token: String? = null): JSONObject = JSONObject().apply {
         put("id", id)
         install.exe?.let { put("exe", JSONObject().put("replace", it.replace).put("with", it.with)) }
-        if (install.args.isNotEmpty()) put("args", JSONArray(install.args))
-        if (install.env.isNotEmpty()) put("env", JSONObject(install.env as Map<*, *>))
+        if (install.args.isNotEmpty()) put("args", JSONArray(install.args.map { if (token != null) it.replace(TOKEN, token) else it }))
+        val env = install.env + listOfNotNull(
+            token?.let { "DROIDDECK_COMPANION_TOKEN" to it },
+            link?.takeIf { token != null }?.let { "DROIDDECK_COMPANION_PORT" to it.port.toString() },
+        )
+        if (env.isNotEmpty()) put("env", JSONObject(env as Map<*, *>))
     }
+
+    /** Whether enabling the package changes how the game starts, and so needs an entry in the guest's launch file. */
+    val changesLaunch: Boolean get() = install.changesLaunch || link?.token == true
 
     companion object {
         const val FILE = "companion.json"
+        const val TOKEN = "{token}"
         const val FORMAT = 1
         const val GAME_FILES_READ = "game-files:read"
         const val COMMANDS = "commands"
@@ -103,7 +119,11 @@ data class CompanionManifest(
                 "lines" -> Framing.LINES
                 else -> throw IllegalArgumentException("framing must be lines")
             }
-            return Link(listen, transport, uri.port, uri.rawPath?.takeIf { it.isNotEmpty() } ?: "/", framing)
+            val token = json.optBoolean("token", false)
+            val hello = json.optString("hello").takeIf { it.isNotEmpty() }
+            require(hello == null || (!listen && hello.length <= 256 && hello.none(Char::isISOControl))) { "hello is one short line, for connect links" }
+            require(hello?.contains(TOKEN) != true || token) { "hello uses $TOKEN, so the link needs \"token\": true" }
+            return Link(listen, transport, uri.port, uri.rawPath?.takeIf { it.isNotEmpty() } ?: "/", framing, token, hello)
         }
 
         private fun install(json: JSONObject): Install {

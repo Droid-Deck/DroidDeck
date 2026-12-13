@@ -48,6 +48,15 @@ object CompanionStore {
         key.removePrefix("app.").takeIf { key.startsWith("app.") }?.toLongOrNull()?.let { it to value as String }
     }.toMap()
 
+    /** The secret a token link expects as the mod's first line; the game gets it in its environment. */
+    fun token(context: Context, manifest: CompanionManifest): String? {
+        if (manifest.link?.token != true) return null
+        val prefs = prefs(context)
+        prefs.getString("token.${manifest.id}", null)?.let { return it }
+        val bytes = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
+        return bytes.joinToString("") { "%02x".format(it) }.also { prefs.edit().putString("token.${manifest.id}", it).commit() }
+    }
+
     /** Turns [id] on for [appId], or every package off with null, and installs or removes its game files. */
     fun setEnabled(context: Context, appId: Long, id: String?): Unit = synchronized(lock) {
         val next = id?.let { requireNotNull(get(context, it)) { "No companion package '$it'" } }
@@ -146,7 +155,7 @@ object CompanionStore {
         val games = JSONObject()
         for ((appId, id) in enabledGames(context)) {
             val pkg = get(context, id) ?: continue
-            if (pkg.manifest.install.changesLaunch) games.put(appId.toString(), pkg.manifest.launchJson())
+            if (pkg.manifest.changesLaunch) games.put(appId.toString(), pkg.manifest.launchJson(token(context, pkg.manifest)))
         }
         val file = File(LinuxRuntime.rootDir(context), GUEST_FILE)
         check(file.parentFile!!.isDirectory || file.parentFile!!.mkdirs())
