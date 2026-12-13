@@ -348,8 +348,14 @@ object StoresState {
         if (game.sidecar.store == Store.BATTLENET &&
             com.droiddeck.launcher.stores.battlenet.BattleNetInstall.sharedRoot(com.droiddeck.launcher.stores.battlenet.BattleNetInstall.gameRoot(game.folder))) {
             // Another product lives in this root: only this game's record goes, and the Agent removes the product.
+            val removed = runCatching { com.droiddeck.launcher.stores.battlenet.BattleNetInstall.uninstall(app, game) }.getOrDefault(false)
+            if (!removed) {
+                // The Agent did not remove it: the record stays, so the game is still listed and can be tried again.
+                logLine("kept \"${game.sidecar.title}\": the Battle.net Agent did not uninstall it")
+                main.post { uninstalling.remove(key); onDone() }
+                return
+            }
             runCatching { StoreGameSidecar.file(game.folder).delete() }
-            runCatching { com.droiddeck.launcher.stores.battlenet.BattleNetInstall.uninstall(app, game) }
             main.post { installed = installed.filterNot { it.folder.absolutePath == game.folder.absolutePath }; uninstalling.remove(key); onDone() }
             StoreInstalls.register(app)
             return
