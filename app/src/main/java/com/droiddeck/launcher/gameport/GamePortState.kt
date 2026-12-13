@@ -22,6 +22,8 @@ import com.droiddeck.launcher.stores.download.DownloadEntry
 import com.droiddeck.launcher.stores.download.DownloadQueue
 import com.droiddeck.launcher.stores.download.DownloadStage
 import com.droiddeck.launcher.stores.steam.SteamExportJob
+import com.droiddeck.launcher.gameport.patch.PatchPlan
+import com.droiddeck.launcher.gameport.patch.PatchRequest
 import com.droiddeck.launcher.update.SelfInstaller
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
@@ -221,10 +223,18 @@ object GamePortState {
             val account = StoreAccounts.read(app, Store.STEAM)
             val steamId = account?.optString("steam_id").orEmpty()
             if (steamId.isEmpty()) return apks
-            val config = GamePortPatch.config(game.appId, steamId, account?.optString("display_name").orEmpty())
+            val request = PatchRequest(
+                owner = app.packageName,
+                steamAppId = game.appId,
+                steamId = steamId.toLongOrNull() ?: return apks,
+                personaName = account?.optString("display_name").orEmpty(),
+                plan = PatchPlan.flat,
+                gameName = game.name,
+                hasExpansionFiles = dir.walkTopDown().any { it.isFile && it.name.endsWith(".obb", ignoreCase = true) },
+            )
             return runCatching {
                 apks.mapIndexed { i, apk ->
-                    File(dir, "patched-${apk.name}").also { GamePortPatch.patch(app, apk, it, config, withShim = i == 0) }
+                    File(dir, "patched-${apk.name}").also { if (i == 0) GamePortPatch.patch(app, apk, it, request) else GamePortPatch.resign(app, apk, it) }
                 }
             }.onFailure { handle.log("gameport: patching failed: $it") }.getOrDefault(apks)
         }
