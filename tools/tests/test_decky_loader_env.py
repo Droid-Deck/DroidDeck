@@ -1,0 +1,58 @@
+import os
+import re
+import shlex
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+SESSION = Path(__file__).resolve().parents[1] / "linuxfs/overlay/usr/local/bin/droiddeck-session"
+
+
+def decky_job():
+    match = re.search(r"^ *_dd_job_decky\(\) \{\n.*?^ {8}\}\n", SESSION.read_text(), re.M | re.S)
+    return match.group(0) if match else None
+
+
+class DeckyLoaderEnvironmentTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        (self.root / "homebrew/services").mkdir(parents=True)
+
+    def loader_environment(self, inherited=None):
+        job = decky_job()
+        self.assertIsNotNone(job, "droiddeck-session has no _dd_job_decky()")
+        seen = self.root / "seen.env"
+        loader = self.root / "PluginLoader"
+        loader.write_text("#!/bin/sh\nenv > %s\nexit 1\n" % shlex.quote(str(seen)))
+        loader.chmod(0o755)
+        script = "sleep() { :; }\n" + job
+        script += "decky_arch=arm64\ndecky_loader=%s\n_dd_job_decky\n" % shlex.quote(str(loader))
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(self.root)}
+        env.update(inherited or {})
+        out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30, env=env, check=True).stdout
+        self.assertIn("stopped after 5 loader exits", out)
+        return dict(line.split("=", 1) for line in seen.read_text().splitlines() if "=" in line)
+
+    def test_the_loader_runs_without_its_file_watcher(self):
+        self.assertEqual("0", self.loader_environment().get("LIVE_RELOAD"))
+
+    def test_a_live_reload_from_the_session_environment_does_not_reach_the_loader(self):
+        self.assertEqual("0", self.loader_environment({"LIVE_RELOAD": "1"}).get("LIVE_RELOAD"))
+
+    def test_the_loader_still_runs_as_root_and_keeps_its_plugin_permission_fixes(self):
+        env = self.loader_environment()
+        self.assertEqual("root", env.get("UNPRIVILEGED_USER"))
+        self.assertNotIn("CHOWN_PLUGIN_PATH", env)
+
+    def test_only_the_decky_job_sets_live_reload(self):
+        text = SESSION.read_text()
+        job = decky_job()
+        self.assertEqual(1, text.count("LIVE_RELOAD"))
+        self.assertIn("export LIVE_RELOAD=0", job)
+
+
+if __name__ == "__main__":
+    unittest.main()

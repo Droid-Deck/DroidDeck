@@ -113,7 +113,7 @@ object CloudSaves {
             }
             Store.UBISOFT -> UBISOFT_TEMPLATE
             Store.EA -> eaRules(context, id) ?: return null
-            Store.AMAZON, Store.ITCH, Store.GAMEJOLT, Store.XBOX, Store.BATTLENET, Store.ROCKSTAR -> ""
+            Store.AMAZON, Store.ITCH, Store.GAMEJOLT, Store.HUMBLE, Store.XBOX, Store.BATTLENET, Store.ROCKSTAR, Store.STEAM -> ""
         } ?: return null
         p.edit()
             .putString("cloud_template_$id", fetched.ifEmpty { TEMPLATE_NONE })
@@ -181,7 +181,7 @@ object CloudSaves {
             Store.EPIC -> CloudSavePaths.epic(template, pfx, folder, EpicCredentialStore.load(context)?.accountId.orEmpty(), id)
             Store.EA -> if (sidecar.extra["masterTitleId"].isNullOrEmpty()) null
                 else EaSaveRules.parse(template)?.base()?.let(EaSaveRules::template)?.let { CloudSavePaths.gog(it, pfx, folder) }
-            Store.AMAZON, Store.ITCH, Store.GAMEJOLT, Store.XBOX, Store.BATTLENET, Store.UBISOFT, Store.ROCKSTAR -> null
+            Store.AMAZON, Store.ITCH, Store.GAMEJOLT, Store.HUMBLE, Store.XBOX, Store.BATTLENET, Store.UBISOFT, Store.ROCKSTAR, Store.STEAM -> null
         }
         return dir to (if (dir == null) "unresolved" else "ok")
     }
@@ -221,7 +221,7 @@ object CloudSaves {
             if (rules == null || base == null || token == null || uid.isEmpty() || master.isEmpty()) null
             else EaCloud(token, uid, EaCloud.keys(master, sidecar?.extra?.get("multiplayerId").orEmpty()), base, rules, saveFolder(context, store, id).first)
         }
-        Store.AMAZON, Store.ITCH, Store.GAMEJOLT, Store.XBOX, Store.BATTLENET, Store.ROCKSTAR -> null
+        Store.AMAZON, Store.ITCH, Store.GAMEJOLT, Store.HUMBLE, Store.XBOX, Store.BATTLENET, Store.ROCKSTAR, Store.STEAM -> null
     }
 
     private fun signedIn(context: Context, store: Store): Boolean = when (store) {
@@ -369,6 +369,86 @@ object CloudSaves {
 
     private const val PREFIX_WAIT_MS = 60_000L
 
+    /**
+     * Steam's copy of an EA game has no sidecar: the save rules and cloud key come from the offer in EA's
+     * catalogue, the prefix from Steam's compatdata for [steam]'s app id, the install folder from its guest path.
+     */
+    fun steamDownload(context: Context, id: String, steam: JSONObject, claim: () -> Boolean = { true }): Result =
+        steamSync(context, id, steam, "down") { dir, cloud ->
+            val scoped = steamScope(id, dir)
+            val key = scope(Store.EA, scoped, dir)
+            // A Steam copy may already hold saves when it first syncs: an empty baseline keeps a local file that
+            // differs from the cloud as a conflict instead of replacing it, while missing files still come down.
+            if (baseline(context, Store.EA, key) == null) saveBaseline(context, Store.EA, key, emptyMap())
+            downWith(context, Store.EA, scoped, dir, cloud, false, claim)
+        }
+
+    fun steamUpload(context: Context, id: String, steam: JSONObject): Result =
+        steamSync(context, id, steam, "up") { dir, cloud -> upWith(context, Store.EA, steamScope(id, dir), dir, cloud, false) }
+
+    /** Sync state per save folder, so two prefixes of the same Steam copy never share a baseline. */
+    internal fun steamScope(id: String, dir: File): String =
+        "$id@steam-" + md5(runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath).toByteArray()).take(12)
+
+    /**
+     * The prefix Steam gives a launch: compatdata in the install folder's own library, which for the card and
+     * added libraries is their private root. Another library's prefix for the same app id is never used.
+     */
+    internal fun steamPrefix(filesDir: File, folder: File, appId: Long): File? {
+        val common = folder.parentFile ?: return null
+        val steamapps = common.parentFile ?: return null
+        val library = steamapps.parentFile ?: return null
+        if (appId <= 0 || !common.name.equals("common", true) || !steamapps.name.equals("steamapps", true)) return null
+        val privateRoot = com.droiddeck.launcher.session.SecondaryLibrary.privateRoot(filesDir, library)
+        return listOf(privateRoot, library).map { File(it, "steamapps/compatdata/$appId/pfx") }.firstOrNull { it.isDirectory }
+    }
+
+    /** The save folder for an EA offer's rules in [prefix], or why there is none. */
+    internal fun steamSaveFolder(cloudSaves: String, masterTitleId: String, prefix: File, install: File): Pair<File?, String> {
+        val rules = cloudSaves.takeIf { it.isNotBlank() }?.let(EaSaveRules::parse) ?: return null to "no-cloud-saves"
+        if (masterTitleId.isEmpty()) return null to "unresolved"
+        val dir = rules.base()?.let(EaSaveRules::template)?.let { CloudSavePaths.gog(it, prefix, install) }
+        return dir to (if (dir == null) "unresolved" else "ok")
+    }
+
+    private fun steamSync(context: Context, id: String, steam: JSONObject, way: String, body: (File, CloudTransport) -> Result): Result {
+        val app = context.applicationContext
+        val result = try {
+            val rootfs = com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(app)
+            val host = AddedGames.hostPath(app, steam.optString("folder"))
+            val folder = com.droiddeck.launcher.stores.ea.EaLaunch.steamFolder(rootfs, host)
+            val appId = steam.optLong("appId")
+            val prefix = if (folder != null && host != null) steamPrefix(app.filesDir, host, appId) else null
+            val token = EaAuth.accessToken(app)
+            val uid = EaAuth.load(app)?.userId.orEmpty()
+            when {
+                folder == null -> Result("skipped", 0, 0, "not-installed")
+                prefix == null || !CloudSavePaths.profile(prefix).isDirectory -> Result("skipped", 0, 0, "no-prefix")
+                token == null || uid.isEmpty() -> Result("skipped", 0, 0, if (signedIn(app, Store.EA)) "sign-in-unreachable" else "not-signed-in")
+                else -> {
+                    val offer = com.droiddeck.launcher.stores.ea.EaApi.offers(token, listOf(id)).firstOrNull { it.offerId == id }
+                    if (offer == null) Result("failed", 0, 0, "no-offer")
+                    else {
+                        val (dir, reason) = steamSaveFolder(offer.cloudSaves, offer.masterTitleId, prefix, folder)
+                        val rules = EaSaveRules.parse(offer.cloudSaves)
+                        val base = rules?.base()
+                        if (dir == null || rules == null || base == null) Result("skipped", 0, 0, reason)
+                        else {
+                            val cloud = EaCloud(token, uid, EaCloud.keys(offer.masterTitleId, offer.multiplayerId), base, rules, dir)
+                            if (caseCollision(localFiles(dir).keys, cloud::wants)) Result("failed", 0, 0, "case-collision")
+                            else body(dir, cloud).also { if (it.result == "ok") markSynced(app, Store.EA, id) }
+                        }
+                    }
+                }
+            }
+        } catch (e: NoCloudSaves) {
+            Result("skipped", 0, 0, "no-cloud-saves")
+        } catch (e: Exception) {
+            Result("failed", 0, 0, e.javaClass.simpleName, detail = cloudFailureDetail(e))
+        }
+        return done(Store.EA, id, "$way steam", result)
+    }
+
     private fun sync(context: Context, store: Store, id: String, way: String, body: (File, CloudTransport) -> Result): Result {
         val result = try {
             val g = game(context, store, id)
@@ -430,17 +510,20 @@ object CloudSaves {
 
     internal fun md5(data: ByteArray): String = MessageDigest.getInstance("MD5").digest(data).joinToString("") { "%02x".format(it) }
 
-    private fun remote(cloud: CloudTransport, wanted: (String) -> Boolean): Map<String, CloudFile> {
+    private class Listing(val live: Map<String, CloudFile>, val deleted: Set<String>)
+
+    private fun remote(cloud: CloudTransport, wanted: (String) -> Boolean): Listing {
         val files = cloud.list()
         val pool = Executors.newFixedThreadPool(PARALLEL, com.droiddeck.launcher.stores.download.DownloadQueue.workerFactory("cloud"))
         for (f in files) if (wanted(f.name)) pool.execute { runCatching { cloud.details(f) } }
         pool.shutdown(); pool.awaitTermination(2, TimeUnit.MINUTES)
-        return files.associateBy { it.name }
+        val (gone, live) = files.partition(cloud::deleted)
+        return Listing(live.associateBy { it.name }, gone.mapTo(HashSet()) { it.name })
     }
 
     internal fun downWith(context: Context, store: Store, id: String, dir: File, cloud: CloudTransport, force: Boolean, claim: () -> Boolean = { true }): Result {
         val files = localFiles(dir).filterKeys(cloud::wants)
-        val remote = remote(cloud) { it in files }
+        val remote = remote(cloud) { it in files }.live
         val local = files.mapValues { CloudPlan.Local(md5(it.value)) }
         val key = scope(store, id, dir)
         val base = baseline(context, store, key)
@@ -498,9 +581,10 @@ object CloudSaves {
         val base = baseline(context, store, key) ?: return Result("skipped", 0, 0, "no-baseline")
         val files = localFiles(dir).filterKeys(cloud::wants).let { all -> if (cloud is UbisoftCloudTransport) all.filterValues(::markUbisoftSave) else all }
         if (files.isEmpty()) return Result("skipped", 0, 0, "nothing-local")
-        val remote = remote(cloud) { it in files }
+        val listing = remote(cloud) { it in files }
+        val remote = listing.live
         val local = files.mapValues { CloudPlan.Local(md5(it.value)) }
-        val planned = CloudPlan.up(local, remote.mapValues { CloudPlan.Remote(it.value.md5, it.value.modifiedMs) }, base)
+        val planned = CloudPlan.up(local, remote.mapValues { CloudPlan.Remote(it.value.md5, it.value.modifiedMs) }, base, listing.deleted)
         val alike = alike(cloud, planned.conflicts, local, remote)
         val plan = settled(planned, alike)
         val saved = savedConflicts(context, store, key).filter { it !in alike && it !in plan.same }
@@ -547,7 +631,7 @@ object CloudSaves {
                 send = send.filter { it in stamped }
                 for ((name, t) in stamped) if (t > 0) files[name]?.setLastModified(t)
             }
-            val after = if (send.all { cloud.committed(it) != null }) emptyMap() else remote(cloud) { it in send && cloud.committed(it) == null }
+            val after = if (send.all { cloud.committed(it) != null }) emptyMap() else remote(cloud) { it in send && cloud.committed(it) == null }.live
             for (name in send) {
                 val r = cloud.committed(name) ?: after[name]
                 next[name] = CloudPlan.Entry(sentMd5.getValue(name), r?.md5, r?.modifiedMs ?: stamped[name] ?: -1L)
