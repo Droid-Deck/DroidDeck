@@ -88,10 +88,13 @@ class PortsTest {
 
         val prior = tmp.newFile("Sonic Adventure 2.zip").apply { writeText("not a zip") }
         assertNull(PortData.openSa2Input(listOf(prior)))
-        val target = PortData.openSa2ZipTarget(game)
-        assertEquals("Sonic Adventure 2 (2).zip", target.name)
-        val zip = PortData.copy(PortData.Plan(game, target, PortData.Shape.ZIP))
+        val late = File(prior.parentFile, "Sonic Adventure 2 (2).zip")
+        val zip = PortData.copy(PortData.Plan(game, prior, PortData.Shape.ZIP), keepExistingZip = true) {
+            if (!late.exists()) late.writeText("another copy finished first")
+        }
+        assertEquals("Sonic Adventure 2 (3).zip", zip.name)
         assertEquals(PortData.OpenSa2Input(zip, true), PortData.openSa2Input(listOf(prior, zip, game)))
+        assertEquals("another copy finished first", late.readText())
         assertEquals("exe", executable.readText())
         assertEquals("asset", asset.readText())
         assertEquals("not a zip", prior.readText())

@@ -727,7 +727,8 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
             val to = target!!
             val names = if (onlyNamed) present else emptyList()
             val move = moveFiles
-            withAccess { PortsState.copyData(ctx, p, need, from, to, shape, names, move) }
+            withAccess { PortsState.copyData(ctx, p, need, from, to, shape, names, move,
+                keepExistingZip = zipImport && shape == PortData.Shape.ZIP) }
         }
     }
     val goButton: @Composable (String) -> Unit = { label ->
@@ -748,7 +749,8 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
         Dest.ZIP -> R.string.ports_to_zip
         Dest.CUSTOM -> R.string.ports_to_choose
     })
-    val destPath = when (dest) { Dest.ZIP -> staging.path + ".zip"; else -> target?.path }
+    val zipPath = if (zipImport) staging.parent else staging.path + ".zip"
+    val destPath = when (dest) { Dest.ZIP -> zipPath; else -> target?.path }
     // Files copied before DroidDeck kept a note of it, or by hand, count when the port's folder or the Download one has them.
     val recorded = PortsState.delivered[PortsState.deliveryKey(p.id, need)]
         // A copy into another build's private folder doesn't serve this one.
@@ -760,7 +762,7 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
         if (zipImport) {
             if (running != null) return@LaunchedEffect
             openSa2Input = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                PortData.openSa2Input(listOfNotNull(recorded?.let(::File), zip).distinct())
+                PortData.openSa2Input(listOfNotNull(recorded?.let(::File), zip, staging).distinct())
             }
         } else {
             onDisk = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -799,12 +801,15 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
                 SecondaryButton(stringResource(R.string.ports_make_zip), compact = true, modifier = Modifier.testTag("port-make-zip")) {
                     withAccess {
                         val folder = zipInput.file
-                        PortsState.copyData(ctx, p, need, folder, PortData.openSa2ZipTarget(folder), PortData.Shape.ZIP)
+                        val zipTarget = File(folder.parentFile, folder.name + ".zip")
+                        PortsState.copyData(ctx, p, need, folder, zipTarget, PortData.Shape.ZIP, keepExistingZip = true)
                     }
                 }
             }
             zipInput?.isZip == true -> Step(CheckState.OK, ctx.getString(R.string.ports_zip_import),
-                ctx.getString(R.string.ports_zip_import_detail, zipInput.file.path), tag)
+                listOfNotNull(error, ctx.getString(R.string.ports_zip_import_detail, zipInput.file.path)).joinToString("\n"), tag) {
+                if (goEnabled) goButton(stringResource(if (moveFiles) R.string.ports_move_again else R.string.ports_copy_again))
+            }
             out != null -> {
                 val picker = need?.delivery == PortCatalog.Delivery.IN_APP_PICKER || out.startsWith(staging.parent.orEmpty())
                 Step(CheckState.OK, stepTitle(R.string.ports_check_files_ok),
@@ -941,7 +946,7 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
                     }
                 }
                 Choice(stringResource(R.string.ports_to_new_folder), staging.path, selected = dest == Dest.NEW_FOLDER, copyPath = staging.path, modifier = Modifier.testTag("port-dest-folder")) { dest = Dest.NEW_FOLDER }
-                if (zipFits && remote == null) Choice(stringResource(R.string.ports_to_zip), staging.path + ".zip", selected = dest == Dest.ZIP, copyPath = staging.path + ".zip", modifier = Modifier.testTag("port-dest-zip")) { dest = Dest.ZIP }
+                if (zipFits && remote == null) Choice(stringResource(R.string.ports_to_zip), zipPath, selected = dest == Dest.ZIP, copyPath = zipPath, modifier = Modifier.testTag("port-dest-zip")) { dest = Dest.ZIP }
                 Choice(stringResource(R.string.ports_to_choose), customDest?.path, selected = dest == Dest.CUSTOM, copyPath = customDest?.path, modifier = Modifier.testTag("port-dest-choose")) {
                     pickDest.launch(InAppFilePicker.buildDirIntent(ctx, ctx.getString(R.string.ports_to_choose), PortData.storageRoot().path))
                 }

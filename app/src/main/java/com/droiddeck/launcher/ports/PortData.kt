@@ -3,6 +3,8 @@ package com.droiddeck.launcher.ports
 import android.os.Environment
 import java.io.File
 import java.io.IOException
+import java.nio.file.FileAlreadyExistsException
+import java.nio.file.Files
 import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
@@ -47,11 +49,6 @@ object PortData {
             else -> null
         }
     }
-
-    internal fun openSa2ZipTarget(folder: File): File = generateSequence(1) { it + 1 }.map { index ->
-        val suffix = if (index == 1) "" else " ($index)"
-        File(folder.parentFile, folder.name + suffix + ".zip")
-    }.first { !it.exists() }
 
     fun storageRoot(): File = Environment.getExternalStorageDirectory()
 
@@ -197,30 +194,47 @@ object PortData {
         }
     }
 
-    // Each output is written to a temporary file of its own, created exclusively beside it, and only then moved over
-    // the old one, so a failed copy never truncates a file that was already there.
-    private inline fun <T> publish(dest: File, write: (File) -> T): T {
+    private fun reserveZipName(dest: File): File {
+        for (index in 1..1000) {
+            val candidate = if (index == 1) dest else File(dest.parentFile, "${dest.nameWithoutExtension} ($index).zip")
+            try {
+                Files.createFile(candidate.toPath())
+                return candidate
+            } catch (_: FileAlreadyExistsException) {
+                // Try the next name, including when a file appeared while the ZIP was being written.
+            }
+        }
+        throw IOException("no available ZIP name beside $dest")
+    }
+
+    // The complete file is renamed from a temporary sibling. A new ZIP replaces only its own exclusive reservation.
+    private inline fun publish(dest: File, keepExistingZip: Boolean = false, write: (File) -> Unit): File {
         val dir = dest.parentFile ?: throw IOException("no folder for $dest")
         if (!dir.isDirectory && !dir.mkdirs()) throw IOException("could not create $dir")
         val part = File.createTempFile(".dd-", ".part", dir)
         try {
-            val result = write(part)
-            // Only an atomic rename (always possible beside the file): a failed one leaves the old output as it was.
-            java.nio.file.Files.move(part.toPath(), dest.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                java.nio.file.StandardCopyOption.ATOMIC_MOVE)
-            return result
+            write(part)
+            val output = if (keepExistingZip) reserveZipName(dest) else dest
+            try {
+                Files.move(part.toPath(), output.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+            } catch (e: Exception) {
+                if (keepExistingZip) output.delete()
+                throw e
+            }
+            return output
         } finally {
             part.delete()
         }
     }
 
-    fun copy(plan: Plan, cancelled: () -> Boolean = { false }, progress: (Progress) -> Unit = {}): File {
+    fun copy(plan: Plan, cancelled: () -> Boolean = { false }, keepExistingZip: Boolean = false, progress: (Progress) -> Unit = {}): File {
         val out = if (plan.shape == Shape.ZIP) plan.zipFile else plan.target
         if (overlaps(plan.source, out)) throw Overlap()
         val list = if (plan.move && plan.only.isEmpty() && !plan.source.exists()) emptyList() else files(plan)
         // A stopped move may already have taken every file; what it left in the target is the result.
         if (list.isEmpty()) {
-            if (plan.move && plan.result.exists()) return plan.result
+            if (!keepExistingZip && plan.move && plan.result.exists()) return plan.result
             throw IOException("no files in ${plan.source}")
         }
         val total = list.sumOf { it.size }
@@ -238,11 +252,11 @@ object PortData {
             val zip = plan.zipFile
             // A move whose archive was published but whose clean-up stopped: rebuilding it from what is left would drop
             // the files already taken, so the archive stays and only the clean-up is finished.
-            if (plan.move && zip.isFile && zipHolds(zip, list)) {
+            if (!keepExistingZip && plan.move && zip.isFile && zipHolds(zip, list)) {
                 list.forEach { if (it.rel !in plan.keep) remove(it.file) }; pruneEmpty(plan)
                 return zip
             }
-            publish(zip) { part ->
+            val published = publish(zip, keepExistingZip) { part ->
                 ZipOutputStream(part.outputStream().buffered(1 shl 20)).use { z ->
                     z.setLevel(Deflater.BEST_SPEED)
                     for (item in list) {
@@ -255,10 +269,11 @@ object PortData {
                         if (sourceKey(item) != before || item.file.length() != item.size) throw IOException("${item.rel} changed while it was copied; copy again")
                     }
                 }
+                if (cancelled()) throw InterruptedException()
             }
             // The archive is complete before anything is taken from the source.
             if (plan.move) { list.forEach { if (it.rel !in plan.keep) remove(it.file) }; pruneEmpty(plan) }
-            return zip
+            return published
         }
         if (!plan.target.isDirectory && !plan.target.mkdirs()) throw IOException("could not create ${plan.target}")
         val record = readRecord(plan.record)

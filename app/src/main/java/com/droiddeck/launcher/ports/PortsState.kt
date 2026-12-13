@@ -372,7 +372,7 @@ object PortsState {
 
     // [move]: the files leave [source] as they arrive, and the store install they came from (if any) is uninstalled.
     fun copyData(context: Context, port: PortCatalog.Port, need: PortCatalog.DataNeed?, source: File, target: File, shape: PortData.Shape,
-                 named: List<String> = emptyList(), move: Boolean = false) {
+                 named: List<String> = emptyList(), move: Boolean = false, keepExistingZip: Boolean = false) {
         val app = context.applicationContext
         // A ZIP is written beside the folder it is named after, so it holds that file, not the folder.
         val writes = if (shape == PortData.Shape.ZIP) PortData.Plan(source, target, shape).zipFile else target
@@ -406,7 +406,9 @@ object PortsState {
                         }
                         val record = File(app.filesDir, "ports/copies/%08x.json".format(target.absolutePath.hashCode()))
                         val plan = PortData.plan(port, need, source, target, shape, named, record, move, origin?.keep.orEmpty())
-                        PortData.copy(plan, { stop.get() || handle.isCancelled }) { p -> handle.progress(p.done, p.total, p.file) }
+                        PortData.copy(plan, { stop.get() || handle.isCancelled }, keepExistingZip = keepExistingZip) { p ->
+                            handle.progress(p.done, p.total, p.file)
+                        }
                     } catch (e: InterruptedException) {
                         finish(port.id, null, app)
                         return null
