@@ -72,6 +72,8 @@ object BattleNetAuth {
 
     fun account(context: Context): Account? {
         val json = StoreAccounts.read(context.applicationContext, Store.BATTLENET) ?: return null
+        // A write that could not be verified left the game screens' ticket state unsure: they look again once a read answers.
+        if (rereadTickets.compareAndSet(true, false)) com.droiddeck.launcher.stores.StoresState.post { saved.intValue++ }
         if (json.optString("kind") != KIND) return null
         val tickets = HashMap<String, Pair<String, Long>>()
         json.optJSONObject("tickets")?.let { t ->
@@ -85,10 +87,18 @@ object BattleNetAuth {
 
     fun signedIn(context: Context): Boolean = account(context) != null
 
+    /** Whether a saved login record is a native web sign-in, as opposed to the Windows client's account. */
+    internal fun isNative(json: JSONObject?): Boolean = json?.optString("kind") == KIND
+
     private const val KIND = "web"
 
     /** Bumped whenever a ticket is kept, so screens that show what is missing look again. */
     val saved = androidx.compose.runtime.mutableIntStateOf(0)
+
+    private val rereadTickets = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** A BattleTag whose write could not be read back: its display refresh waits for a read that confirms it. */
+    @Volatile private var pendingDisplay: String? = null
 
     /** The newest sign-in claim stored or overtaken by a sign-out ([com.droiddeck.launcher.stores.StoreLoginActivity.lastClaim]). */
     private var floor = 0L
@@ -132,6 +142,9 @@ object BattleNetAuth {
                 generation++
                 com.droiddeck.launcher.stores.StoresState.post { saved.intValue++ }
                 com.droiddeck.launcher.stores.StoresState.invalidateLibrary(app, Store.BATTLENET)
+            } else if (backUnreadable) {
+                rereadTickets.set(true)
+                com.droiddeck.launcher.stores.StoresState.post { saved.intValue++ }
             }
             throw java.io.IOException("the ticket could not be stored")
         }
@@ -203,7 +216,13 @@ object BattleNetAuth {
         if (unreadable) return false
         val json = read?.takeIf { it.optString("kind") == KIND } ?: return true
         val shown = json.optString("battle_tag")
-        if (shown == tag && json.optString("email") == email && json.optString("country") == country) return true
+        if (shown == tag && json.optString("email") == email && json.optString("country") == country) {
+            if (tag.isNotEmpty() && pendingDisplay == tag) {
+                pendingDisplay = null
+                com.droiddeck.launcher.stores.StoresState.post { com.droiddeck.launcher.stores.StoresState.refresh(app) }
+            }
+            return true
+        }
         if (tag.isNotEmpty()) json.put("battle_tag", tag).put("display_name", tag)
         if (email.isNotEmpty()) json.put("email", email)
         if (country.isNotEmpty()) json.put("country", country)
@@ -212,7 +231,10 @@ object BattleNetAuth {
         val kept = StoreAccounts.read(app, Store.BATTLENET)
         val written = kept != null && (tag.isEmpty() || kept.optString("battle_tag") == tag) &&
             (email.isEmpty() || kept.optString("email") == email) && (country.isEmpty() || kept.optString("country") == country)
-        if (written && tag.isNotEmpty() && tag != shown) com.droiddeck.launcher.stores.StoresState.post { com.droiddeck.launcher.stores.StoresState.refresh(app) }
+        if (tag.isNotEmpty() && tag != shown) {
+            if (written) com.droiddeck.launcher.stores.StoresState.post { com.droiddeck.launcher.stores.StoresState.refresh(app) }
+            else pendingDisplay = tag
+        }
         return written
     }
 

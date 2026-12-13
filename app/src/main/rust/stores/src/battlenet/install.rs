@@ -411,6 +411,16 @@ fn cancelled(cancel: &AtomicBool) -> Result<(), Stop> {
     if cancel.load(Ordering::SeqCst) { Err(Stop::Cancelled) } else { Ok(()) }
 }
 
+/// Switches an update's record before anything is published. A cancel is read again once the record has
+/// been switched, so one accepted while it was is not published over: the files stay as they were and the
+/// record stays an update, which a resume finishes.
+fn switch_record(ev: &dyn Events, cancel: &AtomicBool) -> Result<(), Stop> {
+    cancelled(cancel)?;
+    let switched = ev.before_replace();
+    cancelled(cancel)?;
+    if switched { Ok(()) } else { Err(Stop::Failed("The install record could not be switched to updating".into())) }
+}
+
 fn free_bytes(dir: &Path) -> Option<u64> {
     let mut path = dir.to_path_buf();
     while !path.exists() {
@@ -635,6 +645,10 @@ impl FetchSink for LooseSink<'_> {
         if let Err(e) = self.begin_replacing() {
             let _ = fs::remove_file(&tmp);
             return Err(e);
+        }
+        if self.cancel.load(Ordering::SeqCst) {
+            let _ = fs::remove_file(&tmp);
+            return Err(SinkError::Fatal("cancelled".into()));
         }
         fs::rename(&tmp, &dest).map_err(|e| SinkError::Fatal(format!("Could not place {}: {e}", file.path)))?;
         self.counter.add(file.blob, 1);
@@ -983,10 +997,7 @@ pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finish
 
     // The publication boundary: a cancel that came while nothing was left to download still wins, and an
     // update is marked as one before any index or build record changes, whether or not it downloaded.
-    cancelled(cancel)?;
-    if !ev.before_replace() {
-        return Err(Stop::Failed("The install record could not be switched to updating".into()));
-    }
+    switch_record(ev, cancel)?;
     ev.status("Finishing the install…");
     let mut stored = 0;
     if let Some(writer) = writer {
@@ -1167,6 +1178,29 @@ mod tests {
             Err(Stop::Cancelled) => panic!("cancelled"),
             Err(Stop::Failed(e)) => panic!("{e}"),
         }
+    }
+
+    struct Switching<'a>(&'a AtomicBool, bool, bool);
+
+    impl Events for Switching<'_> {
+        fn log(&self, _: &str) {}
+        fn status(&self, _: &str) {}
+        fn checking(&self, _: u64, _: u64, _: u32, _: u32) {}
+        fn sizes(&self, _: u64, _: u64) {}
+        fn progress(&self, _: u64, _: u64, _: u32, _: u32) {}
+        fn before_replace(&self) -> bool {
+            self.0.store(self.1, Ordering::SeqCst);
+            self.2
+        }
+    }
+
+    #[test]
+    fn a_cancel_that_comes_while_the_record_is_switched_stops_publication() {
+        let cancel = AtomicBool::new(false);
+        assert!(matches!(switch_record(&Switching(&cancel, true, true), &cancel), Err(Stop::Cancelled)));
+        cancel.store(false, Ordering::SeqCst);
+        assert!(matches!(switch_record(&Switching(&cancel, false, true), &cancel), Ok(())));
+        assert!(matches!(switch_record(&Switching(&cancel, false, false), &cancel), Err(Stop::Failed(_))));
     }
 
     #[test]

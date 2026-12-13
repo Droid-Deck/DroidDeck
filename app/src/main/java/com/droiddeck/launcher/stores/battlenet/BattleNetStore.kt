@@ -68,11 +68,12 @@ object BattleNetClient {
 
     /** Held with [BattleNetAuth]'s lock, so a client refresh cannot clear or replace a ticket a sign-in is saving. */
     fun syncAccount(context: Context): Boolean = synchronized(BattleNetAuth) {
-        if (BattleNetAuth.signedIn(context)) return@synchronized false
-        // A native login that cannot be read right now is not a missing one: the client's account must not replace it.
-        if (StoreAccounts.readWithStatus(context, Store.BATTLENET).second) return@synchronized false
+        // One read decides: a native login that cannot be read right now is not a missing one, and the client's
+        // account must not replace it or clear its tickets.
+        val (saved, unreadable) = StoreAccounts.readWithStatus(context, Store.BATTLENET)
+        if (unreadable || BattleNetAuth.isNative(saved)) return@synchronized false
         val name = signedInAs(context)
-        if (name == StoreAccounts.signedInAs(context, Store.BATTLENET)) return@synchronized false
+        if (name == saved?.optString("display_name")?.takeIf { it.isNotBlank() }) return@synchronized false
         if (name == null) StoreAccounts.clear(context, Store.BATTLENET)
         else StoreAccounts.write(context, Store.BATTLENET, JSONObject().put("display_name", name))
         Log.i(TAG, if (name == null) "Battle.net is signed out" else "Battle.net is signed in")
@@ -222,9 +223,19 @@ object BattleNetBackend : StoreBackend {
         val app = context.applicationContext
         Thread({
             val generation = BattleNetAuth.generation
-            val owned = runCatching { BattleNetLibrary.owned(app, force) }.getOrNull()
+            val owned = ownedFor(app, force)
             publishLibrary(app, generation, owned)
         }, "battlenet-library").start()
+    }
+
+    /**
+     * What the account owns. A Windows-client account has no ownership list on the web, but the games installed
+     * here are still its library, so it gets an empty one; a web account whose read failed gets null, which keeps what was last published.
+     */
+    private fun ownedFor(app: Context, force: Boolean): List<BattleNet.Title>? {
+        runCatching { BattleNetLibrary.owned(app, force) }.getOrNull()?.let { return it }
+        val (saved, unreadable) = StoreAccounts.readWithStatus(app, store)
+        return if (!unreadable && saved != null && !BattleNetAuth.isNative(saved)) emptyList() else null
     }
 
     /**
@@ -283,7 +294,7 @@ object BattleNetBackend : StoreBackend {
             if (runCatching { BattleNet.fetchCovers(app) }.getOrDefault(false)) {
                 val generation = BattleNetAuth.generation
                 val covered = shelves(app)
-                val owned = runCatching { BattleNetLibrary.owned(app, false) }.getOrNull()
+                val owned = ownedFor(app, false)
                 publishLibrary(app, generation, owned, alsoShelves = covered)
             }
         }, "battlenet-shelves").start()

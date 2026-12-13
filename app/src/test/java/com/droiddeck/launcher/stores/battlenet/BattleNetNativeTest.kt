@@ -184,11 +184,21 @@ class BattleNetNativeTest {
 
     @Test fun anUpdateQueuedAgainstOurRecordStaysAnEngineUpdate() {
         val dir = java.nio.file.Files.createTempDirectory("eng").toFile()
-        val sidecar = StoreGameSidecar(Store.BATTLENET, "wow", "World of Warcraft", "Wow.exe")
-        val agent = BattleNetInstall.updateItem(InstalledStoreGame(sidecar, dir), "wow_enus")
-        assertEquals(false, BattleNetInstall.isEngineUpdate(agent))
-        StoreGameSidecar.file(dir).writeText(sidecar.toJson().toString())
-        assertTrue(BattleNetInstall.isEngineUpdate(BattleNetInstall.updateItem(InstalledStoreGame(sidecar, dir), "wow_enus")))
+        val agent = StoreGameSidecar(Store.BATTLENET, "wow", "World of Warcraft", "")
+        assertEquals(false, BattleNetInstall.isEngineUpdate(BattleNetInstall.updateItem(InstalledStoreGame(agent, dir), "wow_enus")))
+        val ours = agent.copy(exe = "Wow.exe", extra = mapOf(BattleNetDownload.PRODUCT to "wow"))
+        // The marker comes from the entry the update started from, not from what the folder holds when it is queued.
+        assertTrue(BattleNetInstall.isEngineUpdate(BattleNetInstall.updateItem(InstalledStoreGame(ours, dir), "wow_enus")))
+        dir.deleteRecursively()
+    }
+
+    @Test fun anotherGamesRecordIsNotSwitchedToUpdating() {
+        val dir = java.nio.file.Files.createTempDirectory("rec").toFile()
+        StoreGameSidecar(Store.BATTLENET, "wow", "World of Warcraft", "Wow.exe").write(dir)
+        assertEquals(false, com.droiddeck.launcher.stores.StoreInstalls.markUpdatingChecked(dir) { it.id == "s2" })
+        assertTrue(StoreGameSidecar.read(dir)!!.isInstalled)
+        assertTrue(com.droiddeck.launcher.stores.StoreInstalls.markUpdatingChecked(dir) { it.id == "wow" })
+        assertEquals(StoreGameSidecar.STATE_UPDATING, StoreGameSidecar.read(dir)!!.state)
         dir.deleteRecursively()
     }
 
@@ -200,7 +210,7 @@ class BattleNetNativeTest {
 
     @Test fun aWowForeverEntitlementIsNotAlsoRetail() {
         val codes = BattleNetLibrary.titles(listOf("World of Warcraft: Forever")).map { it.code }
-        assertEquals(1, codes.size)
+        assertEquals(listOf("WoWF"), codes)
     }
 
     @Test fun theInstalledBranchIsReadWithoutAValidBuildKey() {

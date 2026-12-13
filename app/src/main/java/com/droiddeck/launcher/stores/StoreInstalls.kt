@@ -27,12 +27,12 @@ object StoreInstalls {
     }
 
     /** True once the record says the game is being updated; false when the record cannot be read or is neither installed nor updating. */
-    fun markUpdatingChecked(folder: File): Boolean {
-        val before = StoreGameSidecar.read(folder) ?: return false
+    fun markUpdatingChecked(folder: File, owns: (StoreGameSidecar) -> Boolean = { true }): Boolean {
+        val before = StoreGameSidecar.read(folder)?.takeIf(owns) ?: return false
         if (before.state == StoreGameSidecar.STATE_UPDATING) return true
         if (!before.isInstalled) return false
         writeUpdating(folder, before)
-        return StoreGameSidecar.read(folder)?.state == StoreGameSidecar.STATE_UPDATING
+        return StoreGameSidecar.read(folder)?.let { it.state == StoreGameSidecar.STATE_UPDATING && owns(it) } == true
     }
 
     private fun writeUpdating(folder: File, before: StoreGameSidecar) {

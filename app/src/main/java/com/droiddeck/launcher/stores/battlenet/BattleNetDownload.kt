@@ -84,6 +84,8 @@ internal class BattleNetDownload(
             .put("maxWorkers", tier.networkWindow.coerceIn(1, 64))
             .put("processWorkers", tier.processWorkers)
             .put("caBundle", "")
+        // A folder can hold another game's record (folder names come from titles): that record is never switched or replaced.
+        fun ownsRecord(record: StoreGameSidecar) = record.store == Store.BATTLENET && BattleNet.title(record.id)?.code == title.code
         val shown = AtomicLong(-1)
         val downloading = AtomicBoolean(false)
         val listener = object : AmazonNative.InstallListener {
@@ -95,7 +97,7 @@ internal class BattleNetDownload(
             override fun onProgress(done: Long, total: Long, files: Int, filesTotal: Int) {
                 if (downloading.compareAndSet(false, true)) {
                     handle.stage(DownloadStage.DOWNLOAD)
-                    if (previous?.isInstalled == true) runCatching { StoreInstalls.markUpdating(folder) }
+                    if (previous?.isInstalled == true) runCatching { StoreInstalls.markUpdatingChecked(folder, ::ownsRecord) }
                 }
                 while (true) {
                     val before = shown.get()
@@ -111,7 +113,7 @@ internal class BattleNetDownload(
                 // An update queued against a record of ours stays one if the record has since gone missing.
                 val replaces = previous?.let { it.store == Store.BATTLENET && (it.isInstalled || it.state == StoreGameSidecar.STATE_UPDATING) } == true ||
                     BattleNetInstall.isEngineUpdate(item)
-                val marked = !replaces || StoreInstalls.markUpdatingChecked(folder)
+                val marked = !replaces || StoreInstalls.markUpdatingChecked(folder, ::ownsRecord)
                 if (!marked) handle.log("battlenet: the install record is missing or unreadable, so no file is replaced")
                 marked
             } catch (e: Exception) {
