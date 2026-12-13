@@ -113,6 +113,8 @@
     <string name="input_back_taps_hint">पहली क्रिया: एक टैप। दूसरी क्रिया: दो टैप।</string>
     <string name="input_toggle_button">टॉगल बटन</string>
     <string name="input_toggle_button_hint">दबाए रखने के लिए टैप करें, छोड़ने के लिए फिर टैप करें। मेन्यू खोलने या प्रोफ़ाइल बदलने पर बटन छूट जाता है।</string>
+    <string name="input_turbo_button">टर्बो</string>
+    <string name="input_turbo_button_hint">जब तक आप बटन दबाए रखते हैं, यह उसे लगभग दस बार प्रति सेकंड दबाता है।</string>
     <string name="input_button_shape">आकार</string>
     <string name="input_shape_rounded">गोल</string>
     <string name="input_shape_pill">गोली</string>

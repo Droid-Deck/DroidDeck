@@ -223,6 +223,7 @@ int vkp_effects_active(void) { return effects_on; }
 int vkp_effects_upscaling(void) { return effects_on && upscaling; }
 int vkp_effects_sharpening(void) { return effects_on && upscaling; }
 int vkp_effects_light_upscaler(void) { return 0; }
+int vkp_effects_framegen_order(void) { return VKP_FX_FG_ORDER_AUTO; }
 int vkp_effects_postprocessing(void) { return effects_on && postprocessing; }
 void vkp_effects_set_formats(VkFormat src, VkFormat dst, int pq) { record(13); record(src); record(dst); record(pq); }
 int vkp_effects_prepare_generated(int in_w, int in_h, int out_w, int out_h) {
