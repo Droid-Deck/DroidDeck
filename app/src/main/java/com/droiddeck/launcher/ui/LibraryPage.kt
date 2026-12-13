@@ -62,6 +62,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material.icons.filled.ViewModule
 import androidx.compose.material.icons.filled.Visibility
@@ -116,6 +117,7 @@ import com.droiddeck.launcher.frontend.SoundtrackTracks
 import com.droiddeck.launcher.playback.SoundtrackController
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.stores.CatalogItem
+import com.droiddeck.launcher.stores.LibraryScores
 import com.droiddeck.launcher.stores.Store
 import com.droiddeck.launcher.stores.StoreSizes
 import com.droiddeck.launcher.stores.StoresState
@@ -214,11 +216,14 @@ internal object LibraryDisplay {
         private set
     var size by mutableStateOf(false)
         private set
+    var ratings by mutableStateOf(false)
+        private set
 
     fun load(context: android.content.Context) {
         level = SessionPrefs.libraryCardLevel(context).coerceIn(0, scales.lastIndex)
         title = SessionPrefs.libraryShowTitle(context)
         size = SessionPrefs.libraryShowSize(context)
+        ratings = SessionPrefs.libraryShowRatings(context)
     }
 
     fun step(context: android.content.Context, by: Int) {
@@ -234,6 +239,11 @@ internal object LibraryDisplay {
     fun toggleSize(context: android.content.Context) {
         size = !size
         SessionPrefs.setLibraryShowSize(context, size)
+    }
+
+    fun toggleRatings(context: android.content.Context) {
+        ratings = !ratings
+        SessionPrefs.setLibraryShowRatings(context, ratings)
     }
 }
 
@@ -402,6 +412,7 @@ internal fun LibraryPage(s: FrontEndState, a: FrontEndActions, selected: String,
             GameJoltCollections.load(ctx)
             GameJoltUpdates.check(ctx)
         }
+        if (source == Store.HUMBLE.id && owned.containsKey(Store.HUMBLE)) com.droiddeck.launcher.stores.humble.HumbleUpdates.check(ctx)
     }
     val collectionId = when (source) {
         Store.ITCH.id -> ItchCollections.chosen()?.id
@@ -440,7 +451,7 @@ internal fun LibraryPage(s: FrontEndState, a: FrontEndActions, selected: String,
     var savedDialog by remember { mutableStateOf(false) }
     val candidates = if (listUninstalled || source == LIBRARY_HIDDEN) matching else matching.filter { it.installed }
     val hiddenUninstalled = if (listUninstalled || source == LIBRARY_HIDDEN) 0 else matching.count { !it.installed }
-    val sort = s.storesSort
+    val sort = librarySort(s.storesSort, ratings = !soundMode)
     val sizeSort = sort == "sizeAsc" || sort == "sizeDesc"
     val installedAt = StoresState.installed.associate { it.key to it.sidecar.installedAt }
     val lastPlayed = s.steamGames.filter { it.storeId != null }.associate { "${it.source}:${it.storeId}" to it.lastPlayed }
@@ -474,15 +485,32 @@ internal fun LibraryPage(s: FrontEndState, a: FrontEndActions, selected: String,
         else -> false
     }
     val sizesPending = sizeSort && !sizesWaited && candidates.any { sizeOf(it) == null && sizeComing(it) }
+    val ratingSort = !soundMode && sort in SessionPrefs.RATING_SORTS
+    val wantRatings = ratingSort || (!soundMode && LibraryDisplay.ratings)
+    LaunchedEffect(wantRatings, candidates.map { it.key }) {
+        if (!wantRatings) return@LaunchedEffect
+        val wants = candidates.map { scoreWant(it) }
+        var token = 0
+        try {
+            // Asking again retries the lookups that failed (offline, rate-limited); remembered scores are skipped.
+            while (true) { token = LibraryScores.request(ctx, wants); kotlinx.coroutines.delay(60_000) }
+        } finally { LibraryScores.release(token) }
+    }
+    var ratingsWaited by remember(ratingSort) { mutableStateOf(false) }
+    LaunchedEffect(ratingSort) { if (ratingSort) { kotlinx.coroutines.delay(8_000); ratingsWaited = true } }
+    val ratingsPending = ratingSort && !ratingsWaited && candidates.any { !LibraryScores.known(it.key) }
+    val sortPending = sizesPending || ratingsPending
     val sorted = sortGames(
         candidates, sort, title = { it.title }, releaseDate = { it.item?.releaseDate.orEmpty() },
         lastPlayed = { e -> entryTime(e.game?.lastPlayed, e.storeKey?.let { lastPlayed[it] }) },
         installedAt = { e -> entryTime(e.storeKey?.let { installedAt[it] }, e.game?.installedAt) },
         size = { e -> sizeOf(e) ?: 0L },
+        metacritic = { e -> LibraryScores.metacritic[e.key] ?: 0 },
+        steamRating = { e -> LibraryScores.steam[e.key]?.rating ?: -1.0 },
     )
     var stable by remember { mutableStateOf(emptyList<LibraryEntry>()) }
-    val ordered = if (sizesPending) retainOrder(candidates, stable) { it.key } else sorted
-    SideEffect { if (!sizesPending) stable = sorted }
+    val ordered = if (sortPending) retainOrder(candidates, stable) { it.key } else sorted
+    SideEffect { if (!sortPending) stable = sorted }
     val visible = installedFirst(ordered).let { list ->
         if (soundMode && source == Library.SOURCE_COLLECTION) list.sortedBy { if (it.game?.appId == SoundtrackCollections.FAVORITES_ID) 0 else 1 } else list
     }
@@ -552,7 +580,7 @@ internal fun LibraryPage(s: FrontEndState, a: FrontEndActions, selected: String,
         wrap = { key, content -> StoreTheme(GameRef.parse(key).let { r -> r.store ?: r.game(s.steamGames)?.source?.let { Store.byId(it) } }) { content() } },
         grid = {
             StoreTheme(Store.byId(source)) { LibraryGrid(
-                s, a, grid, visible, split, visible.size, sources, source, sizesPending, syncing,
+                s, a, grid, visible, split, visible.size, sources, source, sortPending, syncing,
                 showUninstalled = listUninstalled.takeIf { !s.shortcutPicker },onShowUninstalled = setShowUninstalled,
                 hiddenUninstalled = hiddenUninstalled,
                 onSource = { LibraryView.source = it },
@@ -620,7 +648,7 @@ private fun LibraryEmpty(s: FrontEndState, a: FrontEndActions, modifier: Modifie
 @Composable
 private fun LibraryGrid(
     s: FrontEndState, a: FrontEndActions, grid: LazyGridState, visible: List<LibraryEntry>, split: Int, total: Int,
-    sources: List<String>, source: String, sizesPending: Boolean, syncing: List<Pair<Store, String>>,
+    sources: List<String>, source: String, sortPending: Boolean, syncing: List<Pair<Store, String>>,
     showUninstalled: Boolean?, onShowUninstalled: (Boolean) -> Unit, hiddenUninstalled: Int,
     onSource: (String) -> Unit, onCycle: (Int) -> Unit, onOpen: (String) -> Unit, onFocus: (Boolean) -> Unit, searchCleared: Boolean,
     soundMode: Boolean = false, emptyText: Int = R.string.stores_nothing_matches, onAddSoundtrack: () -> Unit = {},
@@ -642,7 +670,7 @@ private fun LibraryGrid(
     val splash = !soundMode && (signInStore != null || customEmpty)
     val showHeader = !splash || source == Store.BATTLENET.id
     val random = randomGameEntries(visible)
-    val headerItems = (if (showHeader) 2 else 1) + (if (sizesPending) 1 else 0) + syncing.size
+    val headerItems = (if (showHeader) 2 else 1) + (if (sortPending) 1 else 0) + syncing.size
     val expanded = showUninstalled == true
     val notInstalled = if (expanded) visible.count { !it.installed } else hiddenUninstalled
     val toggleAt = when {
@@ -788,7 +816,7 @@ private fun LibraryGrid(
                 else androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = 8.dp).height(3.dp))
             }
         }
-        if (sizesPending) item(key = "size-sort-progress", span = { GridItemSpan(maxLineSpan) }) {
+        if (sortPending) item(key = "size-sort-progress", span = { GridItemSpan(maxLineSpan) }) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
                 androidx.compose.material3.LinearProgressIndicator(Modifier.weight(1f).height(3.dp))
                 Text(stringResource(R.string.store_section_loading), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -908,10 +936,10 @@ private fun LibraryHeader(
         if (!soundMode && !s.shortcutPicker && DevPreview.library == LibraryPreview.OFF) HeaderIconButton(
             stringResource(R.string.library_random), Icons.Filled.Shuffle, "library-random", enabled = canRandom, onClick = onRandom,
         )
-        DisplayButton()
+        DisplayButton(ratings = !soundMode)
         if (!soundMode && xbox) LibraryFilterButton(null, onShowUninstalled, xbox)
         if (collections != null) CollectionsButton(collections)
-        SortButton(s, a)
+        SortButton(s, a, ratings = !soundMode)
         ViewButton(s, a)
         if (!soundMode) GameFileFolderActions(s, a)
         // No sign-out in a preview: it would sign the real account out.
@@ -1124,13 +1152,47 @@ private fun LibraryArt(e: LibraryEntry, wide: Any?, tall: Any?, download: Downlo
     ArtCard(
         e.title, wide, tall, download, hot, capsule, chip,
         badge = if (showSource) ({ SourceChip(e.source, small = true, modifier = Modifier.align(Alignment.TopStart).padding(6.dp), label = favoritesBadge(e), colours = favoritesColours(e)) }) else null,
-    ) { LibrarySize(e) }
+        showDetail = LibraryDisplay.size || LibraryDisplay.ratings || hot,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (LibraryDisplay.size || hot) LibrarySize(e)
+            if (LibraryDisplay.ratings || hot) LibraryRatings(e)
+        }
+    }
 }
+
+@Composable
+private fun LibraryRatings(e: LibraryEntry, text: Color = Color.White) {
+    val metacritic = LibraryScores.metacritic[e.key]?.takeIf { it > 0 }
+    val steam = LibraryScores.steam[e.key]
+    if (metacritic != null) Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier.height(15.dp).widthIn(min = 20.dp).clip(RoundedCornerShape(4.dp)).background(metacriticColour(metacritic)).padding(horizontal = 3.dp),
+    ) {
+        Text("$metacritic", fontSize = 10.sp, fontWeight = FontWeight.Black, color = Color(0xFF0A0B0D), maxLines = 1, lineHeight = 10.sp)
+    }
+    if (steam != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        Icon(Icons.Filled.ThumbUp, stringResource(R.string.stores_sort_steam_rating), tint = steamRatingColour(steam.percent), modifier = Modifier.size(10.dp))
+        Text("${steam.percent}%", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = text, maxLines = 1)
+    }
+}
+
+private fun steamRatingColour(percent: Int): Color = when {
+    percent >= 70 -> Color(0xFF66C0F4)
+    percent >= 40 -> Color(0xFFB9A074)
+    else -> Color(0xFFC35C2C)
+}
+
+internal fun scoreWant(e: LibraryEntry): LibraryScores.Want = LibraryScores.Want(
+    e.key, e.title,
+    e.game?.takeIf { Library.fromSteamClient(it) && it.appId > 0 }?.appId?.toLong()
+        ?: e.item?.takeIf { it.store == Store.STEAM }?.id?.toLongOrNull(),
+)
 
 @Composable
 internal fun ArtCard(
     title: String, wide: Any?, tall: Any?, download: DownloadEntry?, hot: Boolean, capsule: Boolean, chip: String?,
-    badge: (@Composable BoxScope.() -> Unit)? = null, detail: @Composable () -> Unit,
+    badge: (@Composable BoxScope.() -> Unit)? = null, showDetail: Boolean = LibraryDisplay.size || hot, detail: @Composable () -> Unit,
 ) {
     val url = if (capsule) tall ?: wide else wide ?: tall
     val art = cardArtRequest(url, tall)
@@ -1162,7 +1224,6 @@ internal fun ArtCard(
             StateChip(chip, ChipTone.BUSY, small = true, fraction = download?.let { steadyProgress(it) }, key = download?.key)
         }
         val showName = LibraryDisplay.title || hot
-        val showDetail = LibraryDisplay.size || hot
         if (showName || showDetail) {
             val top = with(androidx.compose.ui.platform.LocalDensity.current) { 20.dp.roundToPx() }
             val bottom = with(androidx.compose.ui.platform.LocalDensity.current) { (if (download != null) 14.dp else 6.dp).roundToPx() }
@@ -1226,7 +1287,7 @@ internal fun LibraryMarker(e: LibraryEntry, download: DownloadEntry?, showDownlo
     }
 }
 
-private fun libraryUpdateAvailable(e: LibraryEntry): Boolean = e.storeKey?.let { it in ItchUpdates.available || it in GameJoltUpdates.available || it in com.droiddeck.launcher.stores.ea.EaUpdates.available } == true ||
+private fun libraryUpdateAvailable(e: LibraryEntry): Boolean = e.storeKey?.let { it in ItchUpdates.available || it in GameJoltUpdates.available || it in com.droiddeck.launcher.stores.humble.HumbleUpdates.available || it in com.droiddeck.launcher.stores.ea.EaUpdates.available } == true ||
     e.source == Store.GOG.id && (e.item?.id ?: e.game?.storeId)?.let { GogMaintenance.checks[it]?.state } == GogMaintenance.State.AVAILABLE
 
 @Composable
@@ -1271,6 +1332,7 @@ private fun LibraryRow(e: LibraryEntry, first: Boolean, navigation: Modifier, ch
             Text(e.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = colors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 SourceChip(e.source, small = true, label = favoritesBadge(e), colours = favoritesColours(e))
+                if (LibraryDisplay.ratings) LibraryRatings(e, colors.onSurfaceVariant)
                 Text(meta.joinToString("  ·  "), fontSize = 12.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
@@ -1403,7 +1465,7 @@ private fun CollectionsButton(store: Store) {
 }
 
 @Composable
-internal fun DisplayButton() {
+internal fun DisplayButton(ratings: Boolean = false) {
     val pal = LocalPalette.current
     val ctx = LocalContext.current
     val title = stringResource(R.string.library_display)
@@ -1412,7 +1474,7 @@ internal fun DisplayButton() {
         HeaderIconButton(title, Icons.Filled.Visibility, "display") {
             val from = at ?: return@HeaderIconButton
             Steps.ask(StepAsk(
-                anchor = from, side = StepSide.Left, accent = pal.signal, pillCorner = 8.dp, items = 4,
+                anchor = from, side = StepSide.Left, accent = pal.signal, pillCorner = 8.dp, items = if (ratings) 5 else 4,
                 handle = { Icon(Icons.Filled.Visibility, null, tint = pal.signal, modifier = Modifier.size(18.dp)) },
             ) {
                 StepTitle(title)
@@ -1435,27 +1497,37 @@ internal fun DisplayButton() {
                         stringResource(R.string.library_display_size), selected = LibraryDisplay.size, enabled = open,
                         modifier = Modifier.fillMaxWidth().stepItem(3),
                     ) { LibraryDisplay.toggleSize(ctx) }
+                    if (ratings) StepChoice(
+                        stringResource(R.string.library_display_ratings), selected = LibraryDisplay.ratings, enabled = open,
+                        modifier = Modifier.fillMaxWidth().stepItem(4),
+                    ) { LibraryDisplay.toggleRatings(ctx) }
                 }
             })
         }
     }
 }
 
+/** The sort the Library uses: Soundtracks have no ratings, so a saved rating sort falls back to the first sort there. */
+internal fun librarySort(saved: String, ratings: Boolean): String =
+    saved.takeIf { ratings || it !in SessionPrefs.RATING_SORTS } ?: SessionPrefs.STORES_SORTS.first()
+
 @Composable
-private fun SortButton(s: FrontEndState, a: FrontEndActions) {
+private fun SortButton(s: FrontEndState, a: FrontEndActions, ratings: Boolean) {
     val pal = LocalPalette.current
     val title = stringResource(R.string.stores_sort)
     var at by remember { mutableStateOf<Rect?>(null) }
+    val sorts = if (ratings) SessionPrefs.STORES_SORTS else SessionPrefs.STORES_SORTS - SessionPrefs.RATING_SORTS
+    val current = librarySort(s.storesSort, ratings)
     Box(Modifier.onGloballyPositioned { at = it.boundsInRoot() }) {
         HeaderIconButton(title, Icons.Filled.Sort, "sort") {
             val from = at ?: return@HeaderIconButton
             Steps.ask(StepAsk(
-                anchor = from, side = StepSide.Left, accent = pal.signal, pillCorner = 8.dp, items = SessionPrefs.STORES_SORTS.size,
+                anchor = from, side = StepSide.Left, accent = pal.signal, pillCorner = 8.dp, items = sorts.size,
                 handle = { Icon(Icons.Filled.Sort, null, tint = pal.signal, modifier = Modifier.size(18.dp)) },
             ) {
                 StepTitle(title)
                 StepList {
-                    SessionPrefs.STORES_SORTS.forEachIndexed { i, sort ->
+                    sorts.forEachIndexed { i, sort ->
                         val label = when (sort) {
                             "lastPlayed" -> stringResource(R.string.stores_sort_last_played)
                             "recentlyInstalled" -> stringResource(R.string.stores_sort_recently_installed)
@@ -1463,11 +1535,13 @@ private fun SortButton(s: FrontEndState, a: FrontEndActions) {
                             "titleDesc" -> stringResource(R.string.stores_sort_title_desc)
                             "sizeDesc" -> stringResource(R.string.stores_sort_size_desc)
                             "sizeAsc" -> stringResource(R.string.stores_sort_size_asc)
+                            "metacriticDesc" -> stringResource(R.string.stores_sort_metacritic)
+                            "steamRatingDesc" -> stringResource(R.string.stores_sort_steam_rating)
                             else -> stringResource(R.string.stores_sort_release_date)
                         }
                         StepChoice(
-                            label, selected = sort == s.storesSort, enabled = open,
-                            modifier = Modifier.fillMaxWidth().stepItem(i).then(if (sort == s.storesSort) Modifier.focusRequester(first) else Modifier),
+                            label, selected = sort == current, enabled = open,
+                            modifier = Modifier.fillMaxWidth().stepItem(i).then(if (sort == current) Modifier.focusRequester(first) else Modifier),
                         ) {
                             a.onStoresSort(sort)
                             Steps.fold()

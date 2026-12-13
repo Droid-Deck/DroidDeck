@@ -347,7 +347,7 @@ object InputLibraries {
             .put("control", e.control.id).put("name", e.name).put("x", e.x.toDouble()).put("y", e.y.toDouble())
             .put("width", e.width.toDouble()).put("height", e.height.toDouble()).put("floating", e.floating).put("hideWhenIdle", e.hideWhenIdle).put("mouseGestures", e.mouseGestures).put("toggle", e.toggle).put("icon", e.icon).put("image", e.image)
             .put("elementOpacity", e.opacity.toDouble()).put("buttonShape", e.buttonShape.name).put("showLabel", e.showLabel).put("alwaysShown", e.alwaysShown)
-            .put("adaptiveCapture", e.adaptiveCapture))
+            .put("adaptiveCapture", e.adaptiveCapture).put("turbo", e.turbo))
     }
 
     private fun decodeElements(array: JSONArray) = array.objects(64).map { e ->
@@ -356,7 +356,7 @@ object InputLibraries {
             e.getString("id"), InputElementKind.valueOf(e.getString("kind")), e.getString("name"),
             e.optBoolean("floating", true), e.optBoolean("hideWhenIdle", false), e.optBoolean("mouseGestures", false), e.optBoolean("toggle", false), e.optInt("icon", 0), e.optString("image", ""),
             e.optDouble("elementOpacity", 1.0).toFloat(), InputButtonShape.valueOf(e.optString("buttonShape", InputButtonShape.ROUNDED.name)), e.optBoolean("showLabel", true), e.optBoolean("alwaysShown", false),
-            if (e.isNull("adaptiveCapture")) null else e.optBoolean("adaptiveCapture", false))
+            if (e.isNull("adaptiveCapture")) null else e.optBoolean("adaptiveCapture", false), e.optBoolean("turbo", false))
     }
 
     internal fun encode(library: InputLibrary): String {
@@ -396,7 +396,8 @@ object InputLibraries {
         for ((key, game) in library.games) {
             val parts = JSONObject()
             game.parts.forEach { (role, part) -> parts.put(role.name, JSONObject().put("bindings", part.bindings).put("layout", part.layout)) }
-            games.put(key, JSONObject().put("name", game.name).put("profile", game.profile ?: JSONObject.NULL).put("parts", parts))
+            games.put(key, JSONObject().put("name", game.name).put("profile", game.profile ?: JSONObject.NULL).put("parts", parts)
+                .apply { game.deadZone?.let { put("deadZone", it) } })
         }
         return JSONObject().put("selections", selections).put("version", VERSION).put("selected", library.selected).put("steam", library.steam).put("desktop", library.desktop)
             .put("profiles", profiles).put("layouts", layouts).put("bindings", bindings).put("games", games).toString()
@@ -457,7 +458,7 @@ object InputLibraries {
                 val parts = game.getJSONObject("parts")
                 GameInput(game.getString("name"), game.optionalString("profile"), parts.keys().asSequence().associate { role ->
                     val part = parts.getJSONObject(role); InputRole.valueOf(role) to InputPart(part.getString("bindings"), part.optionalString("layout"))
-                })
+                }, if (game.has("deadZone")) game.getInt("deadZone") else null)
             }
         }.orEmpty()
         val library = InputLibrary(profiles, layouts, bindings, doc.getString("selected"), doc.getString("steam"), doc.getString("desktop"), selections, games)

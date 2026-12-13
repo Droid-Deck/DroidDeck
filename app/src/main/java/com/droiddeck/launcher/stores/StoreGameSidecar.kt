@@ -75,6 +75,9 @@ class StoreGameSidecar(
         const val STATE_INSTALLED = "installed"
         const val STATE_INSTALLING = "installing"
         const val STATE_UPDATING = "updating"
+        /** In [extra]: the build's platform; absent means Windows. */
+        const val PLATFORM = "platform"
+        const val LINUX = "linux"
 
         fun file(folder: File): File = File(folder, FILE_NAME)
 

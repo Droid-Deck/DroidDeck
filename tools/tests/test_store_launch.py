@@ -553,8 +553,12 @@ class SteamEa(unittest.TestCase):
             answer = {'ok': True, 'id': 'Origin.OFR.50.0001452', 'env': {'EALsxPort': '3216', 'ContentId': '1039093'}}
             prepare = lambda *a: asked.append(a) or answer
             env = {'STEAM_COMPAT_INSTALL_PATH': str(folder), 'STEAM_COMPAT_DATA_PATH': str(data), 'DD_LAUNCH_DIR': str(Path(root) / 'session')}
-            with patch.dict(os.environ, env), patch.object(store, 'prepare_ea', side_effect=prepare):
+            requests = []
+            down = lambda channel, request, timeout=5.0, claim=False: requests.append((request, claim)) or {'result': 'ok', 'files': 2}
+            with patch.dict(os.environ, env), patch.object(store, 'prepare_ea', side_effect=prepare), patch.object(store, 'ask', side_effect=down):
                 self.assertEqual(store.REPLACED, store.main(['steam2ea://launchgame/1237970?platform=steam&theme=tf2']))
+            cloud = {'appId': 1237970, 'folder': str(folder)}
+            self.assertEqual([({'op': 'cloud-down', 'store': 'ea', 'id': 'Origin.OFR.50.0001452', 'steam': cloud}, True)], requests)
             steam = asked[0][4]
             self.assertEqual(['Origin.OFR.50.0001452', 'Origin.OFR.50.0001456'], steam['offers'])
             self.assertEqual(['1039093'], steam['contentIds'])
@@ -566,12 +570,13 @@ class SteamEa(unittest.TestCase):
             self.assertIn('for /f "usebackq tokens=1,* delims==" %%%%a in ("%s") do set "%%%%a=%%%%b"' % envfile, bat)
             self.assertIn('del "%s"' % envfile, bat)
             self.assertIn('"%s" %%*' % store.windows_path(str(folder / 'Titanfall2.exe')), bat)
-            self.assertEqual({'id': 'Origin.OFR.50.0001452'}, json.loads((data / store.STEAM_EA_STATE).read_text()))
+            self.assertEqual({'id': 'Origin.OFR.50.0001452', **cloud}, json.loads((data / store.STEAM_EA_STATE).read_text()))
             asked.clear()
             record = lambda channel, request, timeout=5.0, claim=False: asked.append(request)
             with patch.dict(os.environ, env), patch.object(store, 'ask', side_effect=record):
                 self.assertEqual(0, store.main(['--exited', 'steam2ea://launchgame/1237970']))
-            self.assertEqual([{'op': 'ea-exited', 'store': 'ea', 'id': 'Origin.OFR.50.0001452'}], asked)
+            self.assertEqual([{'op': 'ea-exited', 'store': 'ea', 'id': 'Origin.OFR.50.0001452'},
+                              {'op': 'cloud-up', 'store': 'ea', 'id': 'Origin.OFR.50.0001452', 'steam': cloud}], asked)
 
     def test_the_manifests_launch_parameters_keep_their_quotes(self):
         with tempfile.TemporaryDirectory() as root:

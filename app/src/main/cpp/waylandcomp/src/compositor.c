@@ -3238,6 +3238,9 @@ static void render_scene(void) {
         if (g_hide_shell && !strcmp(client_name(wl_resource_get_client(s->resource)), "explorer.exe")) continue;
         add_tree(&dl, s, s->placed ? s->x : 0, s->placed ? s->y : 0, 0);
     }
+    int vr_shown = 0;
+    wl_list_for_each(s, &g_toplevels, toplevel_link) vr_shown |= s->keep_on_top && s->drawn;
+    vkp_cardboard_set_vr_shown(vr_shown);
 
     int rendered = 0;
     int fx_on = vkp_effects_active();
