@@ -113,6 +113,8 @@
     <string name="input_back_taps_hint">Tindakan pertama: satu ketuk. Tindakan kedua: dua ketuk.</string>
     <string name="input_toggle_button">Tombol sakelar</string>
     <string name="input_toggle_button_hint">Ketuk untuk menahan, ketuk lagi untuk melepas. Membuka menu atau mengganti profil melepas tombol.</string>
+    <string name="input_turbo_button">Turbo</string>
+    <string name="input_turbo_button_hint">Menekan tombol sekitar sepuluh kali per detik selama Anda menahannya.</string>
     <string name="input_button_shape">Bentuk</string>
     <string name="input_shape_rounded">Membulat</string>
     <string name="input_shape_pill">Pil</string>

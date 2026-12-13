@@ -43,6 +43,7 @@ Player controls and observations work over authorized ADB on any build: `state`,
 
 **Setup > Developer > droiddeckctl** is off by default in every build, including debug builds.
 It enables `run`, `guest`, `cdp`, all `env` operations, `override`, `prefs`, `settings set`, `steam`,
+`companion` ([companion packages](development/bottom-screen-companion-api.md#companion-packages)),
 and `glasses raw`. The
 toggle switches directly without a confirmation dialog. The bridge refuses to change it through `ui`
 or preference writes. The existing preference key, `setting-agent-commands` test tag, JSON command
@@ -199,6 +200,8 @@ tools/droiddeckctl prefs get session
 tools/droiddeckctl prefs get session orientation dualScreenMode
 tools/droiddeckctl prefs set session some_key true
 tools/droiddeckctl prefs set session some_key 30 --type int
+tools/droiddeckctl companion push ./packages/isaac-duo --app 250900
+tools/droiddeckctl companion list|enable <id> <appid>|disable <appid>|remove <id>
 
 tools/droiddeckctl logs latest ./session-artifacts
 tools/droiddeckctl screenshot
@@ -281,7 +284,8 @@ out reads `[login=false]`. `warnings` says in words when Steam will not sync. `s
 Setup > Developer > droiddeckctl.
 
 `ui` sees every window of the app on every display. `ui click` runs a node's click action, which
-works for nodes scrolled out of view; `ui tap` touches the middle of the node on whichever display
+works for nodes scrolled out of view; a tagged row or a label without one of its own clicks its first clickable
+child (the switch in a setting row) or its nearest clickable parent (the button around a label); `ui tap` touches the middle of the node on whichever display
 shows it, for the few controls that only react to a real touch. `ui wait <tag>` (or `--match`)
 returns once a node appears, `--gone` once it disappears. `ui dump --tag <prefix>`, `--match`,
 `--display` and `--compact` cut the dump down to the nodes asked for.
@@ -289,7 +293,7 @@ returns once a node appears, `--gone` once it disappears. `ui dump --tag <prefix
 `android tap|swipe|key|text` sends Android-level input (`adb shell input`) to any display, named by id
 or as `main`/`top` and `second`/`bottom`: the bottom screen of a dual-screen device, Android's own
 dialogs, or DroidDeck's screens without a session. `input` instead goes to the session's guest.
-`app front` brings DroidDeck's launcher to the front, `app stop` force-stops it, `app restart` does
+`app front` brings a running session back to the front (like Play), or else DroidDeck's launcher, `app stop` force-stops it, `app restart` does
 both, `app home` presses Home and `app status` reports its pid and the resumed activities.
 
 `--wait-change` on `input` and `android` commands compares the screen (the main display, or

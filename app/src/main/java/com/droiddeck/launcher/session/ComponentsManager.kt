@@ -619,12 +619,52 @@ object ComponentsManager {
 
     private data class PreparedLaunchState(val text: String, val keep: Set<String>)
 
+    /**
+     * The sha256 of an unpacked bundle's files, kept beside them. A bundle is unpacked once and never edited, so a
+     * session start reads these instead of every file of every bundle; a file whose size or time changed is read again.
+     */
+    internal class StoreHashes(base: File) {
+        private val file = File(base, ".sha256")
+        private val known = HashMap<String, Triple<Long, Long, String>>()
+        private var changed = false
+
+        init {
+            FileUtils.readString(file)?.lineSequence()?.forEach { line ->
+                val part = line.split('\t')
+                val length = part.getOrNull(1)?.toLongOrNull()
+                val modified = part.getOrNull(2)?.toLongOrNull()
+                if (part.size == 4 && length != null && modified != null && part[3].length == 64) {
+                    known[part[0]] = Triple(length, modified, part[3])
+                }
+            }
+        }
+
+        fun of(rel: String, src: File): String {
+            val length = src.length()
+            val modified = src.lastModified()
+            known[rel]?.takeIf { it.first == length && it.second == modified && modified != 0L }?.let { return it.third }
+            val hash = Hashes.sha256(src)
+            known[rel] = Triple(length, modified, hash)
+            changed = true
+            return hash
+        }
+
+        fun save() {
+            if (!changed) return
+            val text = known.entries.sortedBy { it.key }
+                .joinToString("") { (rel, mark) -> "$rel\t${mark.first}\t${mark.second}\t${mark.third}\n" }
+            val staged = File(file.parentFile, file.name + ".staged")
+            if (FileUtils.writeString(staged, text) && staged.renameTo(file)) changed = false else staged.delete()
+        }
+    }
+
     private fun prepareLaunchState(context: Context, state: JSONObject): PreparedLaunchState {
         val dir = launchDir(context)
         val store = File(dir, "store").apply { mkdirs() }
         val all = protons(context)
         val lines = StringBuilder()
         val keep = HashSet<String>()
+        val storeHashes = HashMap<String, StoreHashes>()
 
         fun unpack(key: String, wcp: File, comp: String): File {
             check(wcp.isFile) { context.getString(R.string.cmgr_not_stored) }
@@ -655,6 +695,7 @@ object ComponentsManager {
 
         fun append(scope: String, p: Proton, comp: String, key: String, wcp: File) {
             val unpacked = unpack(key, wcp, comp)
+            val hashes = storeHashes.getOrPut(key) { StoreHashes(unpacked) }
             val files = unpacked.let { base ->
                 File(base, "files").walkTopDown().filter { it.isFile }.map { it.relativeTo(base).invariantSeparatorsPath }
                     .filter { owned(comp, it) }.associateWith { File(base, it) }
@@ -668,7 +709,7 @@ object ComponentsManager {
             for ((rel, src) in files) {
                 val guestSrc = "/" + src.relativeTo(root(context)).invariantSeparatorsPath
                 lines.append(scope).append('\t').append(p.dir.name).append('\t').append(p.version).append('\t').append(comp)
-                    .append('\t').append(rel).append('\t').append(Hashes.sha256(src)).append('\t').append(guestSrc).append('\n')
+                    .append('\t').append(rel).append('\t').append(hashes.of(rel, src)).append('\t').append(guestSrc).append('\n')
             }
         }
 
@@ -720,6 +761,7 @@ object ComponentsManager {
                 }
             }
         }
+        storeHashes.values.forEach { it.save() }
         return PreparedLaunchState(lines.toString(), keep)
     }
 
