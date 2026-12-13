@@ -77,6 +77,17 @@ class PacedIntervalTest(unittest.TestCase):
 
 
 class EfficientCoresTest(unittest.TestCase):
+    def test_allowed_cores_uses_each_threads_assigned_mask(self):
+        with tempfile.TemporaryDirectory() as temp:
+            proc = Path(temp)
+            for thread, mask in [("thread-self", "0-7"), ("42", "0-4,6-7")]:
+                (proc / thread).mkdir()
+                (proc / thread / "status").write_bytes(b"Name:\t\xff\nCpus_allowed_list:\t" + mask.encode() + b"\n")
+            self.assertEqual(MODULE["allowed_cores"](0, proc), ALL)
+            self.assertEqual(MODULE["allowed_cores"](42, proc), ALL - {5})
+            with self.assertRaises(OSError):
+                MODULE["allowed_cores"](43, proc)
+
     def test_everything_below_the_top_capacity(self):
         with tempfile.TemporaryDirectory() as temp:
             cpu = Path(temp)
@@ -125,6 +136,20 @@ class GovernorTest(unittest.TestCase):
         self.run_for(4, VBLANK)
         self.assertEqual(self.governor.parker.pid, self.PID)
         self.assertTrue(all(cpus == EFFICIENT for cpus in self.cores.state.values()))
+
+    def test_load_increase_restores_cores_on_the_first_slow_poll(self):
+        self.run_for(4, VBLANK)
+        self.assertEqual(self.governor.parker.pid, self.PID)
+        self.run_for(0.5, 1e9 / 50)
+        self.assertIsNone(self.governor.parker.pid)
+        self.assertTrue(all(cpus == ALL for cpus in self.cores.state.values()))
+
+    def test_one_late_frame_does_not_end_parking(self):
+        self.run_for(4, VBLANK)
+        self.now += 0.5
+        self.feed.frames(2 * VBLANK, *([VBLANK] * 28))
+        self.governor.tick()
+        self.assertEqual(self.governor.parker.pid, self.PID)
 
     def test_releases_when_frames_fall_behind_and_backs_off(self):
         self.run_for(4, VBLANK)

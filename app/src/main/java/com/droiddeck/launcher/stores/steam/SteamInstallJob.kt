@@ -58,6 +58,7 @@ internal class SteamInstallJob(
         createdDir = SteamStore.claimFolder(app, appId, libraryGuest, File(target.second, "steamapps/common/${plan.installDir}"))
         if (plan.installBytes > 0) handle.diskSize(plan.installBytes)
         if (cancelled.get()) return null
+        SteamStore.keepWindowsBuild(app, appId, plan, target.second)
 
         val tier = StoreDownloadTier.current(app)
         val journal = File(app.filesDir, "${SteamStore.JOURNAL}/$appId").apply { mkdirs() }

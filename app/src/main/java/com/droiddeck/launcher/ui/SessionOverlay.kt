@@ -264,6 +264,7 @@ class DrawerActions(
     val hudConfig: Map<String, String> = emptyMap(),
     val gpuClockPin: Boolean = false,
     val frameGen: FrameGen.Mode,
+    val liveFrameGen: FrameGen.Mode? = null,
     val frameGenTargetGameId: String? = null,
     val frameGenTargetGameName: String? = null,
     val hasGameOverride: Boolean = false,
@@ -290,6 +291,7 @@ class DrawerActions(
     val fexPreset: String,
     val upscaler: Int = 0,
     val upscaleSharpness: Int = 75,
+    val upscaleFrameGenOrder: Int = SessionPrefs.UPSCALE_ORDER_AUTO,
     val integerScaling: Boolean = false,
     val onIntegerScaling: (Boolean) -> Unit = {},
     val picturePosition: String = "center",
@@ -301,6 +303,7 @@ class DrawerActions(
     val screenEffectsTarget: String = "auto",
     val screenEffectsTargets: List<Pair<String, String>> = emptyList(),
     val screenEffectsCanDelete: Boolean = false,
+    val screenEffectsAppliesToLiveOutput: Boolean = true,
     val cardboard: Cardboard = Cardboard.OFF,
     val cardboardSensor: Boolean = false,
     val steamVr: SteamVr.Status? = null,
@@ -331,6 +334,7 @@ class DrawerActions(
     val onHudExport: () -> Unit = {},
     val onFrameGenPick: (FrameGen.Mode) -> Unit,
     val onFrameGenReset: () -> Unit = {},
+    val onLsfgFlowScale: () -> Unit = {},
     val fpsLimit: Int = 0,
     val onFpsLimit: (Int) -> Unit = {},
     val cornerTap: Boolean = false,
@@ -381,6 +385,9 @@ class DrawerActions(
     val onInputSelection: (com.droiddeck.launcher.input.InputRole?) -> Unit = {},
     /** The game in front, as its key and name, when its controls can differ from the profile's. */
     val inputGame: Pair<String, String>? = null,
+    /** The game in front's own stick dead zone; null follows the global one. */
+    val gameDeadZone: Int? = null,
+    val onGameDeadZone: (Int?) -> Unit = {},
     val gesturesForGame: Boolean = false,
     val onEditButtons: () -> Unit = {},
     val onEditLayout: (() -> Unit)? = null,
@@ -392,6 +399,7 @@ class DrawerActions(
     val onUpscaler: (Int) -> Unit = {},
     val onPresetUpscaler: (Int) -> Unit = onUpscaler,
     val onUpscaleSharpness: (Int) -> Unit = {},
+    val onUpscaleFrameGenOrder: (Int) -> Unit = {},
     val onEffects: (ScreenEffects) -> Unit = {},
     val onScreenEffectsTarget: (String) -> Unit = {},
     val onScreenEffectsReset: () -> Unit = {},
@@ -820,6 +828,14 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
         }
         c?.let {
             ToggleRow(host, "rumble", rumbleLabel, null, it.rumble, chipModifier = track("rumble"), onChange = a.onRumble)
+            if (a.inputGame != null) {
+                val following = stringResource(R.string.game_settings_default) + " (" + stringResource(R.string.ctrl_percent, it.deadZone) + ")"
+                ChoiceRow(host, "game-dead-zone", stringResource(R.string.ctrl_dead_zone), stringResource(R.string.flow_scope_this_game),
+                    listOf(GAME_DEAD_ZONE_DEFAULT to following) + ControllerPrefs.deadZones.map { zone -> zone to stringResource(R.string.ctrl_percent, zone) },
+                    a.gameDeadZone ?: GAME_DEAD_ZONE_DEFAULT, chipModifier = track("game-dead-zone")) { picked ->
+                    a.onGameDeadZone(picked.takeUnless { it == GAME_DEAD_ZONE_DEFAULT })
+                }
+            }
         }
         a.directController?.let {
             ToggleRow(host, "direct-controller", directControllerLabel, null, it, chipModifier = track("direct-controller"), onChange = a.onDirectController)
@@ -1012,6 +1028,7 @@ private fun DrawerFrameGenSettings(host: MenuHost, a: DrawerActions, track: (Str
             gameProfileId = a.frameGenTargetGameId,
             hasGameOverride = a.hasGameOverride,
             onResetGame = a.onFrameGenReset,
+            onLsfgFlowScale = a.onLsfgFlowScale,
             focusModifier = track("frame-generation"),
             sessionHost = host,
         )
@@ -1051,10 +1068,33 @@ private fun DrawerDisplayPage(host: MenuHost, a: DrawerActions, track: (String) 
         if (SessionPrefs.upscalerHasSharpness(a.upscaler)) SliderRow(
             stringResource(R.string.display_sharpness), null, a.upscaleSharpness, 0..100, step = 5,
             format = { "$it%" }, modifier = track("upscale-sharpness"), onChange = a.onUpscaleSharpness)
+        if (SessionPrefs.upscalerIsSpatial(a.upscaler) && a.frameGen.engine != FrameGen.ENGINE_OFF) {
+            val autoAfter = SessionPrefs.autoUpscaleOrderHint(
+                a.upscaler,
+                // What the compositor runs: a profile picked in the menu, or the game selected in Steam, need not be it.
+                a.liveFrameGen,
+                // SteamVR runs the Cardboard pass too, and so does every glasses picture but a flat one in 2D mode.
+                // Which of them is on is not read here, so "after" is not named while glasses are plugged in.
+                // "Before" still is where Auto picks it: that line is true with or without the pass.
+                afterMayBeUnavailable = a.effects.any || a.cardboard.enabled || a.glassesPresent ||
+                    a.steamVr == SteamVr.Status.RUNNING,
+                appliesToLiveOutput = a.screenEffectsAppliesToLiveOutput,
+            )
+            val orderHint = if (a.upscaleFrameGenOrder == SessionPrefs.UPSCALE_ORDER_AUTO) autoAfter?.let {
+                stringResource(if (it) R.string.display_upscale_order_auto_after else R.string.display_upscale_order_auto_before)
+            } else null
+            ChoiceRow(
+                host, "upscale-framegen-order", stringResource(R.string.display_upscale_order), orderHint,
+                SessionPrefs.upscaleOrderChoices(LocalContext.current), a.upscaleFrameGenOrder,
+                note = stringResource(R.string.display_upscale_order_note),
+                chipModifier = track("upscale-framegen-order"), onPick = a.onUpscaleFrameGenOrder,
+            )
+        }
     }
     SecondScreenGroup(host, a, track)
 }
 
+private const val GAME_DEAD_ZONE_DEFAULT = -1
 private const val GAME_ZOOM_MIN = 100
 private const val GAME_ZOOM_MAX = 300
 private const val GAME_ZOOM_STEP = 25
@@ -1752,7 +1792,7 @@ internal fun secondScreenModes(none: Boolean, deckPad: Boolean, sessionPanels: B
         (if (deckPad) listOf(SecondScreenMode.DECK_CONTROLS) else emptyList()) + listOf(SecondScreenMode.CUSTOM_CONTROLS) +
         (if (sessionPanels) SecondScreenMode.dashboardPanels else emptyList()) +
         (if (sessionPanels && steam) listOf(SecondScreenMode.STEAM_QAM, SecondScreenMode.ART) else emptyList()) +
-        (if (sessionPanels) listOf(SecondScreenMode.GUIDES, SecondScreenMode.MIRROR) else emptyList()) +
+        (if (sessionPanels) listOf(SecondScreenMode.GUIDES, SecondScreenMode.MIRROR, SecondScreenMode.COMPANION) else emptyList()) +
         (if (desktop) listOf(SecondScreenMode.DESKTOP) else emptyList())
 
 private val DRAWER_MIN_WIDTH = 300.dp

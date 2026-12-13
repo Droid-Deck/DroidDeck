@@ -234,6 +234,7 @@ uint32_t fge_pacer_plan(uint32_t m, int64_t p, int64_t v, int64_t i, uint32_t ma
 void fge_pacer_completed(int64_t issue, int64_t done) { (void)issue; (void)done; }
 void fge_pacer_shown(int64_t planned, int64_t shown) { (void)planned; (void)shown; }
 void fge_pacer_reset(void) {}
+void fge_pacer_last(uint32_t *skipped, int *held) { *skipped = 0; *held = 0; }
 void fge_telemetry(float *a, float *s, float *t) { *a = 0; *s = 0; *t = -1; }
 void fge_configure_lsfg_npu(int on, const char *dsp, const char *params) { (void)on; (void)dsp; (void)params; }
 int fge_lsfg_npu_active(void) { return 0; }
@@ -256,6 +257,7 @@ uint32_t fge_lsfg_npu_queue_out(VkCommandBuffer c, const VkImage *i, const VkIma
 void fge_lsfg_npu_queue_drop(void) {}
 int fge_lsfg_npu_answer_fd(void) { return -1; }
 void fge_lsfg_npu_set_t2_callbacks(const fge_t2_callbacks *cb) { (void)cb; }
+void fge_lsfg_npu_t2_set_rot(int rot) { (void)rot; }
 int fge_lsfg_npu_t2_supported(uint32_t w, uint32_t h) { (void)w; (void)h; return 0; }
 int fge_lsfg_npu_t2_submit(const fge_t2_buf *in, VkFence f, uint32_t w, uint32_t h,
                            uint32_t planned, uint32_t serial) {
@@ -382,6 +384,11 @@ int main(void) {
             )
             (folder / "android/native_window.h").write_text("typedef struct ANativeWindow ANativeWindow;\n")
             (folder / "android/hardware_buffer.h").write_text("typedef struct AHardwareBuffer AHardwareBuffer;\n")
+            (folder / "sys").mkdir()
+            (folder / "sys/system_properties.h").write_text(
+                "#define PROP_VALUE_MAX 92\n"
+                "static inline int __system_property_get(const char *name, char *value) { (void)name; value[0] = 0; return 0; }\n"
+            )
             (folder / "harness.c").write_text(harness)
             binary = folder / "bridge_test"
             build = subprocess.run([
