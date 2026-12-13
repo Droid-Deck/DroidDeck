@@ -193,9 +193,14 @@ object BattleNetBackend : StoreBackend {
     }
 
     override fun signOut(context: Context) {
+        signOutChecked(context)
+    }
+
+    /** Signs out; false when the saved ticket could not be removed (read under the lock that clears it). */
+    fun signOutChecked(context: Context): Boolean {
         // The sign-out clears the account under the claim lock, once; it ends when the web cookies are gone.
         val cookies = java.util.concurrent.CountDownLatch(1)
-        BattleNetAuth.signOut(context) { cookies.countDown() }
+        val removed = BattleNetAuth.signOut(context) { cookies.countDown() }
         if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
             var cleared = runCatching { cookies.await(10, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(false)
             if (!cleared) {
@@ -208,6 +213,7 @@ object BattleNetBackend : StoreBackend {
         }
         BattleNetClient.signOut(context)
         StoresState.post { StoresState.shelves.remove(store); StoresState.found.remove(store) }
+        return removed
     }
 
     override fun syncLibrary(context: Context, force: Boolean) {

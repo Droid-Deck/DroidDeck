@@ -210,8 +210,8 @@ object StoresState {
         val app = context.applicationContext
         background("stores-signout") {
             val backend = backends[store]
-            backend?.signOut(app)
-            if (store == Store.BATTLENET && backend != null && StoreAccounts.hasSavedLogin(app, store)) {
+            val removed = if (backend is com.droiddeck.launcher.stores.battlenet.BattleNetBackend) backend.signOutChecked(app) else { backend?.signOut(app); true }
+            if (store == Store.BATTLENET && backend != null && !removed) {
                 // The saved ticket could not be removed: the game would still launch signed in, so the account stays shown.
                 logLine("Battle.net: the saved login could not be removed, so you are still signed in")
                 return@background

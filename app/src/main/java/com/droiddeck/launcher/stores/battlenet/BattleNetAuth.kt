@@ -129,13 +129,16 @@ object BattleNetAuth {
     }
 
     @Synchronized
-    fun signOut(context: Context, done: () -> Unit = {}) {
+    fun signOut(context: Context, done: () -> Unit = {}): Boolean {
         floor = maxOf(floor, com.droiddeck.launcher.stores.StoreLoginActivity.lastClaim())
         generation++
         StoreAccounts.clear(context.applicationContext, Store.BATTLENET)
+        // Read under the lock a sign-in saves under: a ticket found later is a new sign-in's, not a failed removal.
+        val removed = !StoreAccounts.hasSavedLogin(context.applicationContext, Store.BATTLENET)
         // The game detail's sign-in action follows the saved ticket: tell it the ticket is gone.
-        if (!StoreAccounts.hasSavedLogin(context.applicationContext, Store.BATTLENET)) com.droiddeck.launcher.stores.StoresState.post { saved.intValue++ }
+        if (removed) com.droiddeck.launcher.stores.StoresState.post { saved.intValue++ }
         forget(done)
+        return removed
     }
 
     private val SIGN_IN_URLS = listOf("https://us.battle.net/login/", "https://eu.battle.net/login/", "https://kr.battle.net/login/",

@@ -55,9 +55,9 @@ pub struct FetchOptions {
     pub process_workers: usize,
     pub label: String,
     pub stream: bool,
-    /// The most a buffered body that names no size of its own (no range) may hold; a body past its
-    /// range or declared length is refused whatever this says. None leaves such bodies unbounded.
-    pub max_body: Option<u64>,
+    /// The most a buffered body of an item that asks for no range may hold, whatever length the server
+    /// declares or leaves out; refused while it is read. None leaves such bodies bounded only by a declared length.
+    pub body_limit: Option<fn(&FetchItem) -> Option<u64>>,
 }
 
 impl Default for FetchOptions {
@@ -71,7 +71,7 @@ impl Default for FetchOptions {
             process_workers: 2,
             label: String::new(),
             stream: false,
-            max_body: None,
+            body_limit: None,
         }
     }
 }
@@ -900,7 +900,7 @@ async fn run_driver(ctx: DriverCtx<'_>) {
     } = ctx;
     let timeout = opts.timeout;
     let stream = opts.stream;
-    let max_body = opts.max_body;
+    let body_limit = opts.body_limit;
 
     let http = match build_http(opts, per_host_cap) {
         Ok(http) => http,
@@ -1057,6 +1057,7 @@ async fn run_driver(ctx: DriverCtx<'_>) {
             };
             let url = url.to_string();
             let range = item.range;
+            let max_body = body_limit.and_then(|limit| limit(item));
 
             if use_retry {
                 retry.pop_front();
@@ -2291,7 +2292,7 @@ mod tests {
             process_workers: 2,
             label: label.to_string(),
             stream: false,
-            max_body: None,
+            body_limit: None,
         }
     }
 
@@ -2447,6 +2448,25 @@ mod tests {
         assert!(lines[0].starts_with("fetch-start label=test app=stub items=4 "));
         assert!(lines.last().unwrap().starts_with("fetch-end label=test app=stub items_ok=4 "));
         assert!(lines.last().unwrap().ends_with("result=ok"));
+    }
+
+    #[test]
+    fn a_body_past_the_items_limit_is_refused_while_it_is_read() {
+        let mut bodies = HashMap::new();
+        bodies.insert("/big".to_string(), vec![3u8; 50_000]);
+        bodies.insert("/ok".to_string(), vec![4u8; 900]);
+        let stub = start_stub(bodies, &[]);
+        let hosts = vec!["127.0.0.1".to_string()];
+        let sink = CollectSink { got: Mutex::new(HashMap::new()), retry_once_id: None, retried: AtomicUsize::new(0) };
+        let mut options = opts("test limit=stub");
+        options.body_limit = Some(|_| Some(1000));
+        let cancel = AtomicBool::new(false);
+        let ok = run_fetch(vec![item(1, &[format!("{}/ok", stub.base).as_str()], None)], &hosts, &options, &sink, &cancel, &|_: u64, _: u64| {}, &|_: &str| {});
+        assert!(ok.ok(), "{ok:?}");
+        let sink = CollectSink { got: Mutex::new(HashMap::new()), retry_once_id: None, retried: AtomicUsize::new(0) };
+        let big = run_fetch(vec![item(2, &[format!("{}/big", stub.base).as_str()], None)], &hosts, &options, &sink, &cancel, &|_: u64, _: u64| {}, &|_: &str| {});
+        assert!(!big.ok(), "{big:?}");
+        assert!(sink.got.lock().unwrap().is_empty());
     }
 
     #[test]

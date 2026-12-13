@@ -761,7 +761,7 @@ pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finish
         process_workers: req.process_workers.max(cores / 2).max(1),
         label: "ea".to_string(),
         stream: true,
-        max_body: None,
+        body_limit: None,
     };
     let items: Vec<FetchItem> = works
         .iter()

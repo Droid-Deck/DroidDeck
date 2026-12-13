@@ -246,7 +246,7 @@ pub fn run(jobs: &[Job], settings: &Settings, base: Baseline, gate: &ReplaceGate
         process_workers: process,
         label: "amazon".to_string(),
         stream: true,
-        max_body: None,
+        body_limit: None,
     };
     let items: Vec<FetchItem> = jobs
         .iter()

@@ -847,7 +847,7 @@ fn run_gen2(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> Go
         ca_bundle_path: req.ca_bundle_path.clone(),
         process_workers,
         label: req.label.clone(),
-        max_body: None,
+        body_limit: None,
         stream: true,
     };
     let log = |line: &str| events.on_log(line);
@@ -1145,7 +1145,7 @@ fn run_gen1(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> Go
         ca_bundle_path: req.ca_bundle_path.clone(),
         process_workers,
         label: req.label.clone(),
-        max_body: None,
+        body_limit: None,
         stream: true,
     };
     let log = |line: &str| events.on_log(line);

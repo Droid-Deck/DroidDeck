@@ -624,12 +624,25 @@ fn options(req: &Request, label: &str) -> FetchOptions {
         process_workers: req.process_workers.max(cores / 2).max(1),
         label: label.to_string(),
         stream: false,
-        max_body: None,
+        body_limit: None,
     }
 }
 
-/// The largest archive index the CDN serves is a few megabytes: one that runs past this is not one.
-const MAX_INDEX_BYTES: u64 = 64 << 20;
+/// An archive index the CDN serves is well under a megabyte or two. The same bytes are reserved against
+/// the in-flight budget before the request is sent, so what a body can buffer is what was admitted.
+const MAX_INDEX_BYTES: u64 = 8 << 20;
+
+/// A standalone data file is as long as the index or build config says; double it, and never less than
+/// this, covers a size that was guessed because nothing listed it.
+const MIN_BLOB_LIMIT: u64 = 512 << 20;
+
+fn index_limit(_: &FetchItem) -> Option<u64> {
+    Some(MAX_INDEX_BYTES)
+}
+
+fn blob_limit(item: &FetchItem) -> Option<u64> {
+    Some(item.reserve.saturating_mul(2).max(MIN_BLOB_LIMIT))
+}
 
 fn locate(items: &mut [Item], loose: &mut [Loose], archives: &[String], index_dir: &Path) -> Result<(), Stop> {
     items.sort_by(|a, b| a.key.cmp(&b.key));
@@ -794,7 +807,7 @@ pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finish
             let fetch: Vec<FetchItem> = missing
                 .iter()
                 .enumerate()
-                .map(|(n, a)| FetchItem { id: n as u64, urls: live.urls("data", a, ".index"), reserve: 0, range: None })
+                .map(|(n, a)| FetchItem { id: n as u64, urls: live.urls("data", a, ".index"), reserve: MAX_INDEX_BYTES, range: None })
                 .collect();
             let log = |line: &str| ev.log(line);
             let done = AtomicUsize::new(0);
@@ -802,7 +815,7 @@ pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finish
             let outcome = run_fetch(
                 fetch,
                 &live.servers,
-                &FetchOptions { max_body: Some(MAX_INDEX_BYTES), ..options(req, "battlenet-index") },
+                &FetchOptions { body_limit: Some(index_limit), ..options(req, "battlenet-index") },
                 &IndexSink { names: &missing, dir: &index_dir },
                 cancel,
                 &|_, _| {
@@ -879,7 +892,7 @@ pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finish
                 .collect();
             ev.log(&format!("storage requests={}", fetch.len()));
             let sink = StorageSink { items: &items, batches: &planned, writer, counter: &counter };
-            let outcome = run_fetch(fetch, &live.servers, &options(req, "battlenet"), &sink, cancel, &|_, _| {}, &log);
+            let outcome = run_fetch(fetch, &live.servers, &FetchOptions { body_limit: Some(blob_limit), ..options(req, "battlenet") }, &sink, cancel, &|_, _| {}, &log);
             cancelled(cancel)?;
             if let Some(e) = outcome.error {
                 return Err(Stop::Failed(format!("The game data did not download: {e}")));
@@ -905,7 +918,7 @@ pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finish
             })
             .collect();
         let sink = LooseSink { files: &loose, root: &flavor, counter: &counter, cancel, marked: Mutex::new(None) };
-        let outcome = run_fetch(fetch, &live.servers, &options(req, "battlenet-files"), &sink, cancel, &|_, _| {}, &log);
+        let outcome = run_fetch(fetch, &live.servers, &FetchOptions { body_limit: Some(blob_limit), ..options(req, "battlenet-files") }, &sink, cancel, &|_, _| {}, &log);
         cancelled(cancel)?;
         if let Some(e) = outcome.error {
             return Err(Stop::Failed(format!("The game files did not download: {e}")));
