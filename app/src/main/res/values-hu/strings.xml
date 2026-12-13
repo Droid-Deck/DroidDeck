@@ -4999,4 +4999,7 @@
     <string name="comp_games_none">Még egyik játéknak sincs saját beállítása.</string>
     <string name="comp_games_add">Játék hozzáadása</string>
     <string name="comp_auto_other_protons">Az Auto a következőkhöz kínál buildeket: %1$s</string>
+    <string name="fex_follow_steam_label">Steam követése</string>
+    <string name="fex_follow_steam_detail">A Steam elérhető FEX-javaslatait használja a Proton-játékokhoz. A Teljesítmény + TSO az offline tartalékérték; a Steam indításkor lecserélheti. A játékonkénti beállítások továbbra is elsőbbséget élveznek.</string>
+    <string name="game_env_offline_fallback">Offline érték; a Steam indításkor lecserélheti.</string>
 </resources>

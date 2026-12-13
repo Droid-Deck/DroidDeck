@@ -4999,4 +4999,7 @@
     <string name="comp_games_none">Inget spel har egna inställningar ännu.</string>
     <string name="comp_games_add">Lägg till ett spel</string>
     <string name="comp_auto_other_protons">Auto har byggen för %1$s</string>
+    <string name="fex_follow_steam_label">Följ Steam</string>
+    <string name="fex_follow_steam_detail">Använd Steams tillgängliga FEX-tips för Proton-spel. Prestanda + TSO är reservvärdet offline; Steam kan ersätta det vid start. Inställningar för enskilda spel gäller fortfarande först.</string>
+    <string name="game_env_offline_fallback">Offlinevärde; Steam kan ersätta det vid start.</string>
 </resources>

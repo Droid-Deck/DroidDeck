@@ -4969,4 +4969,7 @@
     <string name="comp_games_none">Belum ada game dengan pengaturan sendiri.</string>
     <string name="comp_games_add">Tambah game</string>
     <string name="comp_auto_other_protons">Auto punya build untuk %1$s</string>
+    <string name="fex_follow_steam_label">Ikuti Steam</string>
+    <string name="fex_follow_steam_detail">Gunakan petunjuk FEX dari Steam yang tersedia untuk game Proton. Performa + TSO adalah nilai cadangan saat offline; Steam dapat menggantinya saat peluncuran. Pengaturan per game tetap diutamakan.</string>
+    <string name="game_env_offline_fallback">Nilai offline; Steam dapat menggantinya saat peluncuran.</string>
 </resources>

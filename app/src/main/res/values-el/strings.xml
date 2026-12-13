@@ -4999,4 +4999,7 @@
     <string name="comp_games_none">Κανένα παιχνίδι δεν έχει ακόμη δικές του ρυθμίσεις.</string>
     <string name="comp_games_add">Προσθήκη παιχνιδιού</string>
     <string name="comp_auto_other_protons">Το Auto έχει εκδόσεις για %1$s</string>
+    <string name="fex_follow_steam_label">Ακολούθηση Steam</string>
+    <string name="fex_follow_steam_detail">Χρησιμοποιεί τις διαθέσιμες υποδείξεις FEX του Steam για παιχνίδια Proton. Η επιλογή Απόδοση + TSO είναι η εφεδρική τιμή εκτός σύνδεσης· το Steam μπορεί να την αντικαταστήσει κατά την εκκίνηση. Οι ρυθμίσεις ανά παιχνίδι εξακολουθούν να υπερισχύουν.</string>
+    <string name="game_env_offline_fallback">Τιμή εκτός σύνδεσης· το Steam μπορεί να την αντικαταστήσει κατά την εκκίνηση.</string>
 </resources>

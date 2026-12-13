@@ -4999,4 +4999,7 @@
     <string name="comp_games_none">अभी किसी गेम की अपनी सेटिंग्स नहीं हैं।</string>
     <string name="comp_games_add">गेम जोड़ें</string>
     <string name="comp_auto_other_protons">Auto के पास %1$s के लिए बिल्ड हैं</string>
+    <string name="fex_follow_steam_label">Steam का अनुसरण करें</string>
+    <string name="fex_follow_steam_detail">Proton गेम के लिए Steam के उपलब्ध FEX संकेतों का उपयोग करें। Performance + TSO ऑफ़लाइन वैकल्पिक मान है; Steam लॉन्च के समय इसे बदल सकता है। प्रति-गेम सेटिंग्स को प्राथमिकता मिलती है।</string>
+    <string name="game_env_offline_fallback">ऑफ़लाइन मान; Steam लॉन्च के समय इसे बदल सकता है।</string>
 </resources>

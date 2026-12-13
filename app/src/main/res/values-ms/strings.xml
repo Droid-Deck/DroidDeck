@@ -4968,4 +4968,7 @@
     <string name="comp_games_none">Belum ada permainan dengan tetapan sendiri.</string>
     <string name="comp_games_add">Tambah permainan</string>
     <string name="comp_auto_other_protons">Auto ada binaan untuk %1$s</string>
+    <string name="fex_follow_steam_label">Ikut Steam</string>
+    <string name="fex_follow_steam_detail">Gunakan petunjuk FEX Steam yang tersedia untuk permainan Proton. Prestasi + TSO ialah nilai sandaran luar talian; Steam mungkin menggantikannya semasa pelancaran. Tetapan setiap permainan tetap diutamakan.</string>
+    <string name="game_env_offline_fallback">Nilai luar talian; Steam mungkin menggantikannya semasa pelancaran.</string>
 </resources>

@@ -5163,4 +5163,7 @@
     <string name="comp_games_none">لا توجد لعبة بإعدادات خاصة بعد.</string>
     <string name="comp_games_add">إضافة لعبة</string>
     <string name="comp_auto_other_protons">للوضع التلقائي إصدارات لـ %1$s</string>
+    <string name="fex_follow_steam_label">اتباع Steam</string>
+    <string name="fex_follow_steam_detail">استخدم تلميحات FEX المتاحة من Steam لألعاب Proton. تُستخدم إعدادات الأداء + TSO كقيمة احتياطية دون اتصال؛ وقد يستبدلها Steam عند التشغيل. تظل إعدادات كل لعبة لها الأولوية.</string>
+    <string name="game_env_offline_fallback">قيمة احتياطية دون اتصال؛ قد يستبدلها Steam عند التشغيل.</string>
 </resources>

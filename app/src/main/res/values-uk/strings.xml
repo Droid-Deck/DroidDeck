@@ -5081,4 +5081,7 @@
     <string name="comp_games_none">Поки що жодна гра не має власних налаштувань.</string>
     <string name="comp_games_add">Додати гру</string>
     <string name="comp_auto_other_protons">«Авто» має збірки для %1$s</string>
+    <string name="fex_follow_steam_label">Використовувати налаштування Steam</string>
+    <string name="fex_follow_steam_detail">Використовує доступні підказки FEX від Steam для ігор Proton. Продуктивність + TSO — резервне значення офлайн; Steam може замінити його під час запуску. Налаштування окремої гри й надалі мають пріоритет.</string>
+    <string name="game_env_offline_fallback">Офлайн-значення; Steam може замінити його під час запуску.</string>
 </resources>

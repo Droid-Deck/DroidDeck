@@ -4999,4 +4999,7 @@
     <string name="comp_games_none">Още няма игра със собствени настройки.</string>
     <string name="comp_games_add">Добави игра</string>
     <string name="comp_auto_other_protons">Авто има версии за %1$s</string>
+    <string name="fex_follow_steam_label">Следване на Steam</string>
+    <string name="fex_follow_steam_detail">Използва наличните FEX подсказки от Steam за Proton игри. Производителност + TSO е резервната стойност офлайн; Steam може да я замени при стартиране. Настройките за отделна игра имат предимство.</string>
+    <string name="game_env_offline_fallback">Офлайн стойност; Steam може да я замени при стартиране.</string>
 </resources>

@@ -5038,4 +5038,7 @@
     <string name="comp_games_none">Aucun jeu n\'a encore ses propres réglages.</string>
     <string name="comp_games_add">Ajouter un jeu</string>
     <string name="comp_auto_other_protons">Auto a des versions pour %1$s</string>
+    <string name="fex_follow_steam_label">Suivre Steam</string>
+    <string name="fex_follow_steam_detail">Utilise les indications FEX disponibles de Steam pour les jeux Proton. Performance + TSO est la valeur de secours hors ligne ; Steam peut la remplacer au lancement. Les paramètres propres au jeu restent prioritaires.</string>
+    <string name="game_env_offline_fallback">Valeur hors ligne ; Steam peut la remplacer au lancement.</string>
 </resources>

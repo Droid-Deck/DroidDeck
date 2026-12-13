@@ -4999,4 +4999,7 @@
     <string name="comp_games_none">Yhdelläkään pelillä ei ole vielä omia asetuksia.</string>
     <string name="comp_games_add">Lisää peli</string>
     <string name="comp_auto_other_protons">Automaattitilassa on versioita seuraaville: %1$s</string>
+    <string name="fex_follow_steam_label">Seuraa Steamia</string>
+    <string name="fex_follow_steam_detail">Käyttää Steamin saatavilla olevia FEX-vihjeitä Proton-peleissä. Suorituskyky + TSO on offline-varaarvo; Steam voi korvata sen käynnistyksen yhteydessä. Pelikohtaiset asetukset ovat edelleen etusijalla.</string>
+    <string name="game_env_offline_fallback">Offline-arvo; Steam voi korvata sen käynnistyksen yhteydessä.</string>
 </resources>

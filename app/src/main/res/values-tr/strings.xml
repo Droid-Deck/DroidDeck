@@ -4999,4 +4999,7 @@
     <string name="comp_games_none">Henüz kendi ayarları olan bir oyun yok.</string>
     <string name="comp_games_add">Oyun ekle</string>
     <string name="comp_auto_other_protons">Otomatik\'in %1$s için derlemeleri var</string>
+    <string name="fex_follow_steam_label">Steam'i izle</string>
+    <string name="fex_follow_steam_detail">Proton oyunları için Steam'in kullanılabilir FEX ipuçlarını kullanır. Performans + TSO çevrimdışı yedek değerdir; Steam başlatma sırasında bunu değiştirebilir. Oyun başına ayarlar önceliğini korur.</string>
+    <string name="game_env_offline_fallback">Çevrimdışı değer; Steam başlatma sırasında değiştirebilir.</string>
 </resources>

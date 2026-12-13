@@ -4968,4 +4968,7 @@
     <string name="comp_games_none">Chưa có trò chơi nào có cài đặt riêng.</string>
     <string name="comp_games_add">Thêm trò chơi</string>
     <string name="comp_auto_other_protons">Tự động có bản dựng cho %1$s</string>
+    <string name="fex_follow_steam_label">Theo Steam</string>
+    <string name="fex_follow_steam_detail">Dùng các gợi ý FEX có sẵn từ Steam cho trò chơi Proton. Hiệu năng + TSO là giá trị dự phòng khi ngoại tuyến; Steam có thể thay thế khi khởi chạy. Cài đặt riêng cho từng trò chơi vẫn được ưu tiên.</string>
+    <string name="game_env_offline_fallback">Giá trị ngoại tuyến; Steam có thể thay thế khi khởi chạy.</string>
 </resources>

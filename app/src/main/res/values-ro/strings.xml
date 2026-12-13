@@ -5040,4 +5040,7 @@
     <string name="comp_games_none">Niciun joc nu are încă setări proprii.</string>
     <string name="comp_games_add">Adaugă un joc</string>
     <string name="comp_auto_other_protons">Auto are versiuni pentru %1$s</string>
+    <string name="fex_follow_steam_label">Urmează Steam</string>
+    <string name="fex_follow_steam_detail">Folosește indiciile FEX disponibile de la Steam pentru jocurile Proton. Performanță + TSO este valoarea de rezervă offline; Steam o poate înlocui la pornire. Setările pentru fiecare joc au în continuare prioritate.</string>
+    <string name="game_env_offline_fallback">Valoare offline; Steam o poate înlocui la pornire.</string>
 </resources>

@@ -5039,4 +5039,7 @@
     <string name="comp_games_none">Nessun gioco ha ancora impostazioni proprie.</string>
     <string name="comp_games_add">Aggiungi un gioco</string>
     <string name="comp_auto_other_protons">Auto ha build per %1$s</string>
+    <string name="fex_follow_steam_label">Segui Steam</string>
+    <string name="fex_follow_steam_detail">Usa gli indizi FEX disponibili di Steam per i giochi Proton. Prestazioni + TSO è il valore di ripiego offline; Steam può sostituirlo all'avvio. Le impostazioni per singolo gioco hanno comunque la precedenza.</string>
+    <string name="game_env_offline_fallback">Valore offline; Steam può sostituirlo all'avvio.</string>
 </resources>

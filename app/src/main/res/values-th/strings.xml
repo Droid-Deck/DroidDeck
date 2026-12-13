@@ -4968,4 +4968,7 @@
     <string name="comp_games_none">ยังไม่มีเกมที่มีการตั้งค่าของตัวเอง</string>
     <string name="comp_games_add">เพิ่มเกม</string>
     <string name="comp_auto_other_protons">อัตโนมัติมีบิลด์สำหรับ %1$s</string>
+    <string name="fex_follow_steam_label">ใช้ค่าตาม Steam</string>
+    <string name="fex_follow_steam_detail">ใช้คำแนะนำ FEX ที่ Steam มีให้สำหรับเกม Proton โดยใช้ประสิทธิภาพ + TSO เป็นค่าสำรองเมื่อออฟไลน์ และ Steam อาจแทนที่ค่านี้เมื่อเริ่มเกม การตั้งค่าเฉพาะเกมยังคงมีลำดับความสำคัญสูงกว่า</string>
+    <string name="game_env_offline_fallback">ค่าออฟไลน์; Steam อาจแทนที่เมื่อเริ่มเกม</string>
 </resources>

@@ -4968,4 +4968,7 @@
     <string name="comp_games_none">还没有游戏有单独设置。</string>
     <string name="comp_games_add">添加游戏</string>
     <string name="comp_auto_other_protons">自动模式为 %1$s 提供版本</string>
+    <string name="fex_follow_steam_label">遵循 Steam</string>
+    <string name="fex_follow_steam_detail">对 Proton 游戏使用 Steam 提供的 FEX 提示。离线时使用“性能 + TSO”作为备用值；Steam 可能会在启动时替换它。每个游戏的单独设置仍优先。</string>
+    <string name="game_env_offline_fallback">离线备用值；Steam 可能会在启动时替换。</string>
 </resources>

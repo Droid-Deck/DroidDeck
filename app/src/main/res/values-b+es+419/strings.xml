@@ -5040,4 +5040,7 @@
     <string name="comp_games_none">Ningún juego tiene ajustes propios todavía.</string>
     <string name="comp_games_add">Agregar un juego</string>
     <string name="comp_auto_other_protons">Auto tiene versiones para %1$s</string>
+    <string name="fex_follow_steam_label">Seguir Steam</string>
+    <string name="fex_follow_steam_detail">Usa las sugerencias de FEX de Steam para juegos de Proton. Rendimiento + TSO es el valor sin conexión; Steam puede reemplazarlo al iniciar. Los ajustes por juego siguen teniendo prioridad.</string>
+    <string name="game_env_offline_fallback">Valor sin conexión; Steam puede reemplazarlo al iniciar.</string>
 </resources>

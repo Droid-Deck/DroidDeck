@@ -4999,4 +4999,7 @@
     <string name="comp_games_none">Intet spil har egne indstillinger endnu.</string>
     <string name="comp_games_add">Tilføj et spil</string>
     <string name="comp_auto_other_protons">Auto har builds til %1$s</string>
+    <string name="fex_follow_steam_label">Følg Steam</string>
+    <string name="fex_follow_steam_detail">Brug Steams tilgængelige FEX-tip til Proton-spil. Ydelse + TSO er offline-reserveværdien; Steam kan erstatte den ved start. Indstillinger for det enkelte spil har stadig forrang.</string>
+    <string name="game_env_offline_fallback">Offlineværdi; Steam kan erstatte den ved start.</string>
 </resources>

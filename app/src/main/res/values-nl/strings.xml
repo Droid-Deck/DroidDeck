@@ -4999,4 +4999,7 @@
     <string name="comp_games_none">Nog geen game heeft eigen instellingen.</string>
     <string name="comp_games_add">Game toevoegen</string>
     <string name="comp_auto_other_protons">Auto heeft builds voor %1$s</string>
+    <string name="fex_follow_steam_label">Steam volgen</string>
+    <string name="fex_follow_steam_detail">Gebruikt beschikbare FEX-aanwijzingen van Steam voor Proton-games. Prestaties + TSO is de offline-reservewaarde; Steam kan deze bij het starten vervangen. Instellingen per game blijven voorrang hebben.</string>
+    <string name="game_env_offline_fallback">Offlinewaarde; Steam kan deze bij het starten vervangen.</string>
 </resources>

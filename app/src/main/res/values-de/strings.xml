@@ -4999,4 +4999,7 @@
     <string name="comp_games_none">Noch kein Spiel hat eigene Einstellungen.</string>
     <string name="comp_games_add">Spiel hinzufügen</string>
     <string name="comp_auto_other_protons">Auto hat Builds für %1$s</string>
+    <string name="fex_follow_steam_label">Steam folgen</string>
+    <string name="fex_follow_steam_detail">Verwendet verfügbare FEX-Hinweise von Steam für Proton-Spiele. Leistung + TSO ist der Offline-Ersatzwert; Steam kann ihn beim Start ersetzen. Spieleinstellungen haben weiterhin Vorrang.</string>
+    <string name="game_env_offline_fallback">Offlinewert; Steam kann ihn beim Start ersetzen.</string>
 </resources>

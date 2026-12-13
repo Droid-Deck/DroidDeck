@@ -5040,4 +5040,7 @@
     <string name="comp_games_none">Nenhum jogo tem configurações próprias ainda.</string>
     <string name="comp_games_add">Adicionar um jogo</string>
     <string name="comp_auto_other_protons">O Auto tem builds para %1$s</string>
+    <string name="fex_follow_steam_label">Seguir Steam</string>
+    <string name="fex_follow_steam_detail">Usa as indicações FEX disponíveis da Steam para jogos Proton. Desempenho + TSO é o valor alternativo offline; a Steam pode substituí-lo ao iniciar. As configurações por jogo continuam tendo prioridade.</string>
+    <string name="game_env_offline_fallback">Valor offline; a Steam pode substituí-lo ao iniciar.</string>
 </resources>

@@ -4999,4 +4999,7 @@
     <string name="comp_games_none">Ingen spill har egne innstillinger ennå.</string>
     <string name="comp_games_add">Legg til et spill</string>
     <string name="comp_auto_other_protons">Auto har bygg for %1$s</string>
+    <string name="fex_follow_steam_label">Følg Steam</string>
+    <string name="fex_follow_steam_detail">Bruk Steams tilgjengelige FEX-hint for Proton-spill. Ytelse + TSO er reserveverdien uten nett; Steam kan erstatte den ved oppstart. Innstillinger for hvert spill har fortsatt forrang.</string>
+    <string name="game_env_offline_fallback">Frakoblet verdi; Steam kan erstatte den ved oppstart.</string>
 </resources>

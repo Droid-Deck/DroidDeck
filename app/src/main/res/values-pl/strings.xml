@@ -5081,4 +5081,7 @@
     <string name="comp_games_none">Żadna gra nie ma jeszcze własnych ustawień.</string>
     <string name="comp_games_add">Dodaj grę</string>
     <string name="comp_auto_other_protons">Auto ma kompilacje dla %1$s</string>
+    <string name="fex_follow_steam_label">Używaj ustawień Steam</string>
+    <string name="fex_follow_steam_detail">Używa dostępnych wskazówek FEX ze Steam dla gier Proton. Wydajność + TSO to wartość zastępcza offline; Steam może ją zastąpić podczas uruchamiania. Ustawienia poszczególnych gier nadal mają pierwszeństwo.</string>
+    <string name="game_env_offline_fallback">Wartość offline; Steam może ją zastąpić podczas uruchamiania.</string>
 </resources>

@@ -5081,4 +5081,7 @@
     <string name="comp_games_none">Zatím žádná hra nemá vlastní nastavení.</string>
     <string name="comp_games_add">Přidat hru</string>
     <string name="comp_auto_other_protons">Auto má sestavení pro %1$s</string>
+    <string name="fex_follow_steam_label">Řídit se Steamem</string>
+    <string name="fex_follow_steam_detail">Použije dostupné FEX nápovědy Steamu pro hry Proton. Výkon + TSO je záložní hodnota offline; Steam ji může při spuštění nahradit. Nastavení jednotlivých her mají přednost.</string>
+    <string name="game_env_offline_fallback">Offline hodnota; Steam ji může při spuštění nahradit.</string>
 </resources>

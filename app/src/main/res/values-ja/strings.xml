@@ -4968,4 +4968,7 @@
     <string name="comp_games_none">個別の設定があるゲームはまだありません。</string>
     <string name="comp_games_add">ゲームを追加</string>
     <string name="comp_auto_other_protons">自動のビルドがあるのは %1$s です</string>
+    <string name="fex_follow_steam_label">Steam に従う</string>
+    <string name="fex_follow_steam_detail">Proton ゲームでは、Steam から取得できる FEX ヒントを使用します。オフライン時は「パフォーマンス + TSO」を代替値として使用し、起動時に Steam が置き換える場合があります。ゲームごとの設定が引き続き優先されます。</string>
+    <string name="game_env_offline_fallback">オフライン時の値です。起動時に Steam が置き換える場合があります。</string>
 </resources>

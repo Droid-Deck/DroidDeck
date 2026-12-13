@@ -5081,4 +5081,7 @@
     <string name="comp_games_none">Пока ни у одной игры нет своих настроек.</string>
     <string name="comp_games_add">Добавить игру</string>
     <string name="comp_auto_other_protons">У «Авто» есть сборки для %1$s</string>
+    <string name="fex_follow_steam_label">Следовать настройкам Steam</string>
+    <string name="fex_follow_steam_detail">Использует доступные подсказки FEX от Steam для игр Proton. Производительность + TSO — резервное значение без подключения; Steam может заменить его при запуске. Настройки отдельных игр по-прежнему имеют приоритет.</string>
+    <string name="game_env_offline_fallback">Автономное значение; Steam может заменить его при запуске.</string>
 </resources>
