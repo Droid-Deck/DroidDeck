@@ -2173,6 +2173,15 @@
     <string name="bottom_companion_rads">Radyasyon</string>
     <string name="bottom_companion_favorites">Favoriler</string>
     <string name="companion_packages">Paketler</string>
+    <string name="companion_catalog">Katalog</string>
+    <string name="companion_catalog_other_games">Diğer oyunlar için</string>
+    <string name="companion_catalog_offline">Katalog yüklenemedi</string>
+    <string name="companion_install">Yükle</string>
+    <string name="companion_update">Güncelle</string>
+    <string name="companion_verified">Doğrulandı</string>
+    <string name="companion_unverified">İçe aktarıldı</string>
+    <string name="companion_game_setting">Alt ekran yardımcısı</string>
+    <string name="companion_off">Kapalı</string>
     <string name="companion_for_game">Bu oyun için</string>
     <string name="companion_none_for_game">Bu oyun için henüz yardımcı paket yok</string>
     <string name="companion_import">İçe aktar</string>

@@ -2246,6 +2246,15 @@
     <string name="bottom_companion_rads">辐射</string>
     <string name="bottom_companion_favorites">收藏</string>
     <string name="companion_packages">软件包</string>
+    <string name="companion_catalog">目录</string>
+    <string name="companion_catalog_other_games">适用于其他游戏</string>
+    <string name="companion_catalog_offline">无法加载目录</string>
+    <string name="companion_install">安装</string>
+    <string name="companion_update">更新</string>
+    <string name="companion_verified">已验证</string>
+    <string name="companion_unverified">已导入</string>
+    <string name="companion_game_setting">下屏伴侣页</string>
+    <string name="companion_off">关闭</string>
     <string name="companion_for_game">适用于此游戏</string>
     <string name="companion_none_for_game">此游戏还没有伴侣包</string>
     <string name="companion_import">导入</string>

@@ -2181,6 +2181,15 @@
     <string name="bottom_companion_rads">Stråling</string>
     <string name="bottom_companion_favorites">Favoritter</string>
     <string name="companion_packages">Pakker</string>
+    <string name="companion_catalog">Katalog</string>
+    <string name="companion_catalog_other_games">For andre spill</string>
+    <string name="companion_catalog_offline">Katalogen kunne ikke lastes inn</string>
+    <string name="companion_install">Installer</string>
+    <string name="companion_update">Oppdater</string>
+    <string name="companion_verified">Verifisert</string>
+    <string name="companion_unverified">Importert</string>
+    <string name="companion_game_setting">Følgesvenn på nederste skjerm</string>
+    <string name="companion_off">Av</string>
     <string name="companion_for_game">For dette spillet</string>
     <string name="companion_none_for_game">Ingen følgesvennpakker for dette spillet ennå</string>
     <string name="companion_import">Importer</string>

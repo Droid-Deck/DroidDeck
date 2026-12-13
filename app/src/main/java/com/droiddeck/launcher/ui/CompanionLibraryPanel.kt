@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.companion.CompanionCatalog
 import com.droiddeck.launcher.companion.CompanionManifest
 import com.droiddeck.launcher.companion.CompanionStore
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +46,13 @@ internal fun CompanionLibraryPanel(appId: Long?) {
             ?.filter { it.isFile && (it.name.endsWith(".ddcompanion", true) || it.name.endsWith(".zip", true)) }
             ?.sortedByDescending { it.lastModified() }.orEmpty()
     }
+    var catalog by remember { mutableStateOf<List<CompanionCatalog.Entry>?>(null) }
+    var catalogFailed by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        val loaded = withContext(Dispatchers.IO) { CompanionCatalog.load(context) }
+        catalog = loaded
+        catalogFailed = loaded == null
+    }
     fun work(label: String, body: () -> String?) {
         if (busy != null) return
         busy = label
@@ -70,9 +78,32 @@ internal fun CompanionLibraryPanel(appId: Long?) {
                     ToggleSwitch(on, enabled = busy == null, label = m.name) { wanted ->
                         work(m.name) {
                             CompanionStore.setEnabled(context, appId, if (wanted) m.id else null)
-                            if (m.install.changesLaunch) context.getString(R.string.companion_restart_game) else null
+                            if (m.changesLaunch) context.getString(R.string.companion_restart_game) else null
                         }
                     }
+                }
+            }
+        }
+        val versions = installed.associate { it.manifest.id to it.manifest.version }
+        val offered = catalog.orEmpty().filter { versions[it.id] != it.version }
+        val forGame = offered.filter { appId != null && appId in it.games }
+        if (forGame.isNotEmpty() || (appId != null && catalogFailed)) SettingsGroup(stringResource(R.string.companion_catalog)) {
+            if (catalogFailed) PanelRow(stringResource(R.string.companion_catalog_offline))
+            for (entry in forGame) CatalogRow(entry, versions[entry.id] != null, busy == null) {
+                work(entry.name) {
+                    val pkg = CompanionCatalog.install(context, entry)
+                    CompanionStore.setEnabled(context, appId!!, pkg.manifest.id)
+                    if (pkg.manifest.changesLaunch) context.getString(R.string.companion_restart_game)
+                    else context.getString(R.string.companion_imported, pkg.manifest.name, pkg.manifest.version)
+                }
+            }
+        }
+        val others = offered - forGame.toSet()
+        if (others.isNotEmpty()) SettingsGroup(stringResource(if (appId == null) R.string.companion_catalog else R.string.companion_catalog_other_games)) {
+            for (entry in others) CatalogRow(entry, versions[entry.id] != null, busy == null) {
+                work(entry.name) {
+                    val pkg = CompanionCatalog.install(context, entry)
+                    context.getString(R.string.companion_imported, pkg.manifest.name, pkg.manifest.version)
                 }
             }
         }
@@ -88,7 +119,10 @@ internal fun CompanionLibraryPanel(appId: Long?) {
             }
         }
         if (installed.isNotEmpty()) SettingsGroup(stringResource(R.string.companion_installed)) {
-            for (pkg in installed) SettingsRow(pkg.manifest.name, listOf(pkg.manifest.author, pkg.manifest.version).filter { it.isNotEmpty() }.joinToString(" · ")) {
+            for (pkg in installed) SettingsRow(pkg.manifest.name, listOf(
+                stringResource(if (CompanionCatalog.verified(pkg)) R.string.companion_verified else R.string.companion_unverified),
+                pkg.manifest.author, pkg.manifest.version,
+            ).filter { it.isNotEmpty() }.joinToString(" · ")) {
                 SecondaryButton(stringResource(R.string.companion_remove), enabled = busy == null, compact = true) {
                     work(pkg.manifest.name) {
                         CompanionStore.remove(context, pkg.manifest.id)
@@ -97,6 +131,14 @@ internal fun CompanionLibraryPanel(appId: Long?) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CatalogRow(entry: CompanionCatalog.Entry, update: Boolean, enabled: Boolean, onInstall: () -> Unit) {
+    SettingsRow(entry.name, entry.description.ifEmpty { listOf(entry.author, entry.version).filter { it.isNotEmpty() }.joinToString(" · ") }) {
+        SecondaryButton(stringResource(if (update) R.string.companion_update else R.string.companion_install), enabled = enabled, compact = true,
+            onClick = onInstall)
     }
 }
 

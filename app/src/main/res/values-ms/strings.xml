@@ -2156,6 +2156,15 @@
     <string name="bottom_companion_rads">Radiasi</string>
     <string name="bottom_companion_favorites">Kegemaran</string>
     <string name="companion_packages">Pakej</string>
+    <string name="companion_catalog">Katalog</string>
+    <string name="companion_catalog_other_games">Untuk permainan lain</string>
+    <string name="companion_catalog_offline">Katalog tidak dapat dimuatkan</string>
+    <string name="companion_install">Pasang</string>
+    <string name="companion_update">Kemas kini</string>
+    <string name="companion_verified">Disahkan</string>
+    <string name="companion_unverified">Diimport</string>
+    <string name="companion_game_setting">Peneman skrin bawah</string>
+    <string name="companion_off">Mati</string>
     <string name="companion_for_game">Untuk permainan ini</string>
     <string name="companion_none_for_game">Belum ada pakej peneman untuk permainan ini</string>
     <string name="companion_import">Import</string>

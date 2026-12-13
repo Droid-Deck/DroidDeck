@@ -2181,6 +2181,15 @@
     <string name="bottom_companion_rads">Ακτινοβολία</string>
     <string name="bottom_companion_favorites">Αγαπημένα</string>
     <string name="companion_packages">Πακέτα</string>
+    <string name="companion_catalog">Κατάλογος</string>
+    <string name="companion_catalog_other_games">Για άλλα παιχνίδια</string>
+    <string name="companion_catalog_offline">Δεν ήταν δυνατή η φόρτωση του καταλόγου</string>
+    <string name="companion_install">Εγκατάσταση</string>
+    <string name="companion_update">Ενημέρωση</string>
+    <string name="companion_verified">Επιβεβαιωμένο</string>
+    <string name="companion_unverified">Εισαγμένο</string>
+    <string name="companion_game_setting">Συνοδός κάτω οθόνης</string>
+    <string name="companion_off">Ανενεργό</string>
     <string name="companion_for_game">Για αυτό το παιχνίδι</string>
     <string name="companion_none_for_game">Δεν υπάρχουν ακόμη πακέτα συνοδού για αυτό το παιχνίδι</string>
     <string name="companion_import">Εισαγωγή</string>

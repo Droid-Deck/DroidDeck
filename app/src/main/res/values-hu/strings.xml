@@ -2181,6 +2181,15 @@
     <string name="bottom_companion_rads">Sugárzás</string>
     <string name="bottom_companion_favorites">Kedvencek</string>
     <string name="companion_packages">Csomagok</string>
+    <string name="companion_catalog">Katalógus</string>
+    <string name="companion_catalog_other_games">Más játékokhoz</string>
+    <string name="companion_catalog_offline">A katalógust nem sikerült betölteni</string>
+    <string name="companion_install">Telepítés</string>
+    <string name="companion_update">Frissítés</string>
+    <string name="companion_verified">Ellenőrzött</string>
+    <string name="companion_unverified">Importált</string>
+    <string name="companion_game_setting">Alsó képernyős társ</string>
+    <string name="companion_off">Ki</string>
     <string name="companion_for_game">Ehhez a játékhoz</string>
     <string name="companion_none_for_game">Ehhez a játékhoz még nincsenek társcsomagok</string>
     <string name="companion_import">Importálás</string>
