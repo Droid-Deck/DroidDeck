@@ -1182,6 +1182,10 @@ def apply_config(env, config, app_id, fixes=None):
                     value = merged
                 elif len(result[name] + ";" + value) <= 8192:
                     value = result[name] + ";" + value
+                elif compact is not None and len(result[name] + ";" + compact) <= 8192:
+                    # The normalised form cannot be combined; keep the inherited settings with the
+                    # compact one instead of dropping them.
+                    value = result[name] + ";" + compact
             result[name] = value
         else:
             raise ValueError("invalid environment value")
