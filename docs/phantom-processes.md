@@ -289,6 +289,14 @@ vfork-safe (Python's subprocess execs under `vfork`). Details that mattered:
 Default list: the portals, at-spi, `python3`, PipeWire, WirePlumber, Decky's PluginLoader, the log's
 `gnudd`, `xprop -spy`, the web helper's renderers, `wine`, `wine-preloader`, `wineserver`.
 
+Wine's loader is handed off only for Wine's own programs, those whose command line starts with
+`C:\windows\` (its services, `explorer.exe`, Proton's `steam.exe`). A game, its launcher and its
+tools stay children of the Wine process that started them and are counted. Android samples a
+worker's RSS as an app process's own, and ZTE's ROM (`DefendManagerService`, on Nubia and
+Red Magic devices) SIGKILLs a non-system app's process whose last two samples, five minutes apart, are
+past a size set by the device's RAM (3.2 GB at 16 GB) while the app shows no window, foreground
+service or not. A game in a worker died that way six minutes after the screen went off.
+
 Measured on the Thor, same session and game as above:
 
 | | counted children, idle | counted, Bully (Proton) running |
