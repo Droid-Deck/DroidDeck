@@ -66,4 +66,18 @@ class GameRemovalTest {
         assertNull(GameRemoval.steamFiles(Library.SteamGame(17470, "Example", null, "steam", manifest = other)))
         assertTrue(other.exists())
     }
+
+    @Test fun aSeededImportOfAnAddedGameOffersNoRemoval() {
+        val appId = 400
+        val acf = manifest(appId, "Added", "DroidDeck-$appId")
+        val link = File(apps, "common/DroidDeck-$appId")
+        link.parentFile!!.mkdirs()
+        java.nio.file.Files.createSymbolicLink(link.toPath(), java.nio.file.Paths.get("/guest/games/Added"))
+        val game = Library.steamGames(app, arch = "arm64").single()
+        assertNull(game.gameFiles)
+
+        assertNull(GameRemoval.steamFiles(game))
+        assertTrue(acf.exists())
+        assertTrue(java.nio.file.Files.isSymbolicLink(link.toPath()))
+    }
 }

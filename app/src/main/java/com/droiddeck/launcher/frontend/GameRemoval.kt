@@ -50,11 +50,16 @@ object GameRemoval {
     }
 
     private fun leftover(game: Library.SteamGame): SteamFiles? {
-        val manifest = game.manifest?.takeIf { it.isFile && declares(it, game.appId) } ?: return null
+        val manifest = game.manifest?.takeIf(File::isFile) ?: return null
+        val text = runCatching { manifest.readText() }.getOrNull() ?: return null
+        if (!declares(text, game.appId) || Library.installDir(text) == Library.seededInstallDir(game.appId)) return null
         val steamapps = manifest.parentFile ?: return null
         return SteamFiles(null, manifest, File(steamapps, "downloading/${game.appId}"))
     }
 
     private fun declares(manifest: File, appId: Int): Boolean =
-        runCatching { manifest.readText() }.getOrNull()?.let { Regex("\"appid\"\\s+\"$appId\"").containsMatchIn(it) } == true
+        runCatching { manifest.readText() }.getOrNull()?.let { declares(it, appId) } == true
+
+    private fun declares(manifestText: String, appId: Int): Boolean =
+        Regex("\"appid\"\\s+\"$appId\"").containsMatchIn(manifestText)
 }

@@ -134,6 +134,12 @@ object Library {
             .distinctBy { runCatching { it.canonicalPath }.getOrDefault(it.absolutePath) }
     }
 
+    internal fun installDir(manifestText: String): String? =
+        INSTALL_DIR.find(manifestText)?.groupValues?.get(1)?.trim()
+            ?.takeIf { it.isNotEmpty() && it != "." && it != ".." && '/' !in it && '\\' !in it }
+
+    internal fun seededInstallDir(appId: Int) = "DroidDeck-$appId"
+
     fun soundtracks(context: Context, arch: String = SessionPrefs.activeSteamClientArch(context)): List<SteamGame> =
         steamGames(context, arch = arch, withShared = false, soundtracks = true, soundtracksOnly = true)
 
@@ -161,11 +167,10 @@ object Library {
                     val name = NAME.find(text)?.groupValues?.get(1)?.trim().orEmpty()
                     val flags = STATE.find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 0
                     if (name.isEmpty() || flags and 4 == 0) return@forEach
-                    val installDir = INSTALL_DIR.find(text)?.groupValues?.get(1)?.trim()
-                        ?.takeIf { it.isNotEmpty() && it != "." && it != ".." && '/' !in it && '\\' !in it }
+                    val installDir = installDir(text)
                     val gameFiles = installDir?.let { File(steamapps, "common/$it").takeIf(File::isDirectory) }
                     // A seeded install can use a guest symlink that Android cannot follow.
-                    val addedOrigin = if (installDir == "DroidDeck-$appId") runCatching {
+                    val addedOrigin = if (installDir == seededInstallDir(appId)) runCatching {
                         java.nio.file.Files.readSymbolicLink(File(steamapps, "common/$installDir").toPath()).toString()
                     }.getOrNull()?.let { seededOrigins[it] } else null
                     val musicFiles = if (gameFiles == null) installDir?.let { File(steamapps, "music/$it").takeIf(File::isDirectory) } else null
