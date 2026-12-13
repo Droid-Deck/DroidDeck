@@ -682,6 +682,13 @@ async fn fetch_once(
                             kind: FetchFailKind::ServerFault,
                         });
                     }
+                    let needed = body.len() + piece.len();
+                    if let Some(cap) = limit.filter(|_| needed > body.capacity()) {
+                        // Grow by doubling, but never past what the request may hold: the memory the
+                        // buffer owns is then what the in-flight budget reserved for it.
+                        let target = needed.max(body.capacity().saturating_mul(2)).min(cap as usize).max(needed);
+                        body.reserve_exact(target - body.len());
+                    }
                     body.extend_from_slice(&piece);
                 }
                 Ok(None) => break,
