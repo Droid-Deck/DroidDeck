@@ -1,0 +1,56 @@
+# Shared Android devices
+
+The only shared state lives on each Android device. Each host needs Python 3.10+, its own authorized ADB transport and the same version of the tools. Hosts need no access to each other. Use `tools/droiddeckctl devices` to see physical devices, transports, hardware and reservation status without launching DroidDeck.
+
+## One task per reservation
+
+The countdown shows the task from `--purpose` and the optional `--pr` number, for example `#4114 · Library ratings`. Use a short, screenshot-safe task name. The display shortens labels over 48 characters. The full purpose and technical owner remain available through `droiddeckctl reservation`. Update the tools on each host, including those running older branches.
+
+```sh
+ctl=tools/droiddeckctl
+claim=$("$ctl" reserve --any --purpose 'Check settings navigation' --agent Claude --session a7e1 --wait 300) || {
+    echo "$claim" | jq .error >&2
+    # Retain the response locally if the device disconnected during acquisition.
+    if jq -e .lease >/dev/null <<<"$claim"; then
+        recovery=$(mktemp) && printf '%s\n' "$claim" > "$recovery" && echo "Recovery file: $recovery" >&2
+    fi
+    exit 1
+}
+export ADB_SERIAL=$(jq -r .deviceSerial <<<"$claim")
+export DD_LEASE=$(jq -r .lease <<<"$claim")
+trap '"$ctl" release' EXIT
+"$ctl" install "$apk" || exit 1
+"$ctl" app front || exit 1
+"$ctl" hide --minutes 5 || exit 1
+"$ctl" screenshot
+```
+
+PowerShell example for a specific device:
+
+```powershell
+$claim = python tools/droiddeckctl --serial Thor reserve --agent Codex --purpose 'Check dual screen' --wait 300 | ConvertFrom-Json
+if (!$claim.ok) { throw $claim.error.message }
+$env:ADB_SERIAL = $claim.deviceSerial
+$env:DD_LEASE = $claim.lease
+try {
+    python tools/droiddeckctl install $apk
+    if ($LASTEXITCODE) { throw 'Install failed' }
+    python tools/droiddeckctl app front
+} finally {
+    python tools/droiddeckctl release
+    Remove-Item Env:DD_LEASE, Env:ADB_SERIAL
+}
+```
+
+Keep each lease in a separate task shell. Across individual tool calls, save the response privately outside the repository and reload both fields. Do not put it in a PR or global profile. If ADB reconnects on a new port, select the same hardware by model or serial and reuse the lease. A lease from another device will fail.
+
+If acquisition returns `RESERVATION_UNCONFIRMED`, keep the returned `lease` and `deviceSerial`. On reconnect use them with `hold` to confirm and continue or `release` to give up the device. An owner mismatch means you must stop. Remove any recovery file after use.
+
+- Use `--dual-screen`, `--gpu Adreno`, `--soc QCS8550`, `--root` (su present, verify permission separately), `--min-free 2048` (MiB) and optional `--pr 123`. Fewer screens and unrooted devices are preferred before free space. An explicit `--serial` precedes the command. `--any` ignores inherited ADB targets.
+- `--wait` is in seconds. Named targets queue in arrival order, abandoned positions expire after 45 seconds. Flexible requests poll for any match without holding queue positions. Run waits in the background while continuing other work.
+- `reservation` reports owner, purpose, branch, start and expiry (Unix seconds), heartbeat age, remaining seconds and waiting sessions. `reserve --human --purpose "Personal use" --minutes 60` holds a device for its user. No priority override. Check unowned active game workers before explicitly adopting with `--serial MODEL reserve --adopt --purpose ...`. Adoption never takes a live lease.
+- Guarded commands extend coverage to at least 15 minutes and renew every minute while running. For longer pauses use `hold --minutes 60` before waiting. Durations are 1–240 minutes. There is no detached process to leave the device locked. An abandoned lease expires on device uptime or reboot. Expiry never stops an app.
+- `adb shell ...` through droiddeckctl checks ownership. Direct ADB, old scripts, manual input and already-running commands cannot be fenced by this cooperative protocol. Use it on trusted development devices. Check for existing human activity before interrupting a game. Read-only fleet inspection, display enumeration, screenshots and thermal sampling need no lease. Even app state queries can launch the app, so reserve first.
+- `hide --minutes 5` hides the watermark temporarily without changing the stored setting or ownership. Allow the overlay to refresh and check the capture. Older builds lack the countdown. App updates preserve ownership independently of the UI.
+
+The lease and bounded queue are in `/data/local/tmp/droiddeck-reservations/state`. Android flock protects a revision check and atomic rename. The build watermark consumes a separate best-effort display copy in app external files. It never grants access. Device uptime and boot ID decide expiry independently of host clocks.

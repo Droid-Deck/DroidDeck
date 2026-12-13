@@ -16,7 +16,7 @@ internal object MemoryReadout {
         val swapUsedKb get() = (swapTotalKb - swapFreeKb).coerceAtLeast(0)
     }
 
-    data class Split(val gameKb: Long, val droiddeckKb: Long, val gpuKb: Long?)
+    data class Split(val gameKb: Long, val droiddeckKb: Long, val gpuKb: Long?, val kgslGpuKb: Long? = null)
 
     fun parseMeminfo(text: String): Device? {
         fun field(name: String) = Regex("""(?m)^$name:\s+(\d+) kB""").find(text)?.groupValues?.get(1)?.toLongOrNull()
@@ -25,14 +25,18 @@ internal object MemoryReadout {
         return Device(total, available, field("SwapTotal") ?: 0, field("SwapFree") ?: 0)
     }
 
+    private val rssAnon = Regex("""(?m)^RssAnon:\s+(\d+) kB""")
+    private val rssShmem = Regex("""(?m)^RssShmem:\s+(\d+) kB""")
+    private val winePrefix = "WINEPREFIX=".toByteArray()
+
     fun residentKb(status: String): Long {
-        fun field(name: String) = Regex("""(?m)^$name:\s+(\d+) kB""").find(status)?.groupValues?.get(1)?.toLongOrNull() ?: 0
-        return field("RssAnon") + field("RssShmem")
+        fun field(pattern: Regex) = pattern.find(status)?.groupValues?.get(1)?.toLongOrNull() ?: 0
+        return field(rssAnon) + field(rssShmem)
     }
 
     fun inWinePrefix(environ: ByteArray): Boolean {
         var start = 0
-        val key = "WINEPREFIX=".toByteArray()
+        val key = winePrefix
         for (i in 0..environ.size) {
             if (i == environ.size || environ[i] == 0.toByte()) {
                 if (i - start >= key.size && (key.indices).all { environ[start + it] == key[it] }) return true
@@ -43,7 +47,7 @@ internal object MemoryReadout {
     }
 
     fun androidKb(device: Device, split: Split): Long =
-        (device.usedKb - split.gameKb - split.droiddeckKb - (split.gpuKb ?: 0)).coerceAtLeast(0)
+        (device.usedKb - split.gameKb - split.droiddeckKb - (split.kgslGpuKb ?: 0)).coerceAtLeast(0)
 
     fun gb(kb: Long): String = String.format(Locale.US, "%.1f", kb / (1024.0 * 1024.0))
 
@@ -52,12 +56,12 @@ internal object MemoryReadout {
     fun device(): Device? = runCatching { parseMeminfo(File("/proc/meminfo").readText()) }.getOrNull()
 
     fun split(root: Int = android.os.Process.myPid()): Split {
-        val parents = HashMap<Int, Int>()
-        File("/proc").listFiles()?.forEach { entry ->
-            val pid = entry.name.toIntOrNull() ?: return@forEach
-            parentOf(pid)?.let { parents[pid] = it }
+        val children = HashMap<Int, MutableList<Int>>()
+        File("/proc").list()?.forEach { entry ->
+            val pid = entry.toIntOrNull() ?: return@forEach
+            val parent = parentOf(pid) ?: return@forEach
+            children.getOrPut(parent) { ArrayList() }.add(pid)
         }
-        val children = parents.entries.groupBy({ it.value }, { it.key })
         var game = 0L
         var droiddeck = 0L
         val queue = ArrayDeque<Int>().apply { add(root) }
@@ -73,14 +77,39 @@ internal object MemoryReadout {
             }
             children[pid]?.let(queue::addAll)
         }
-        return Split(game, droiddeck, gpuKb())
+        val kgslGpuKb = gpuKb()
+        return Split(game, droiddeck, kgslGpuKb ?: mappedGpuKb(seen), kgslGpuKb)
     }
+
+    fun gpuMappedKb(maps: Sequence<String>): Long {
+        var bytes = 0L
+        maps.forEach { line ->
+            if (line.endsWith("kgsl-3d0") || line.contains("/dev/dri/renderD")) {
+                val dash = line.indexOf('-')
+                val space = line.indexOf(' ')
+                if (dash > 0 && space > dash) {
+                    bytes += line.substring(dash + 1, space).toLong(16) - line.substring(0, dash).toLong(16)
+                }
+            }
+        }
+        return bytes / 1024
+    }
+
+    private fun mappedGpuKb(pids: Collection<Int>): Long? =
+        pids.sumOf { pid -> runCatching { File("/proc/$pid/maps").useLines { maps -> gpuMappedKb(maps) } }.getOrDefault(0L) }
+            .takeIf { it > 0 }
 
     private fun parentOf(pid: Int): Int? {
         val stat = runCatching { File("/proc/$pid/stat").readText() }.getOrNull() ?: return null
+        return parentPid(stat)
+    }
+
+    internal fun parentPid(stat: String): Int? {
         val close = stat.lastIndexOf(')')
-        if (close < 0 || close + 2 >= stat.length) return null
-        return stat.substring(close + 2).split(' ').getOrNull(1)?.toIntOrNull()
+        if (close < 0 || close + 4 >= stat.length || stat[close + 1] != ' ' || stat[close + 3] != ' ') return null
+        val start = close + 4
+        val end = stat.indexOf(' ', start)
+        return stat.substring(start, if (end < 0) stat.length else end).toIntOrNull()
     }
 
     private fun gpuKb(): Long? = runCatching {
@@ -99,13 +128,18 @@ object MemoryLog {
             "droiddeck ${split.droiddeckKb / 1024}, android ${MemoryReadout.androidKb(device, split) / 1024}, " +
             "gpu ${split.gpuKb?.div(1024) ?: "?"} MB"
 
+    fun start() = start(
+        sample = { MemoryReadout.device()?.let { android.util.Log.i(TAG, line(it, MemoryReadout.split())) } },
+        awaitNextTick = { Thread.sleep(PERIOD_MS) },
+    )
+
     @Synchronized
-    fun start() {
+    internal fun start(sample: () -> Unit, awaitNextTick: () -> Unit) {
         if (thread != null) return
         thread = Thread({
             while (!Thread.currentThread().isInterrupted) {
-                runCatching { MemoryReadout.device()?.let { android.util.Log.i(TAG, line(it, MemoryReadout.split())) } }
-                try { Thread.sleep(PERIOD_MS) } catch (e: InterruptedException) { break }
+                if (!SessionState.suspended) runCatching(sample)
+                try { awaitNextTick() } catch (e: InterruptedException) { break }
             }
         }, "memory-log").apply { isDaemon = true; start() }
     }
