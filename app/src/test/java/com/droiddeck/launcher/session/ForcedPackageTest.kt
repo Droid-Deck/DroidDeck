@@ -568,13 +568,13 @@ class ForcedPackageTest {
     @Test fun aCacheMissReadsTheRefreshedListingOnce() {
         var refreshes = 0
         val refreshed = item(dxvk2, "Dxvk-gplasync-Linux")
-        val found = ComponentsManager.resolveCatalogItem(dxvk2, "Dxvk-Linux", { emptyList() }, { refreshes += 1; listOf(refreshed) })
+        val found = ComponentsManager.resolveCatalogItem(dxvk2, "Dxvk-gplasync-Linux", { emptyList() }, { refreshes += 1; listOf(refreshed) })
         assertEquals(refreshed, found)
         assertEquals(1, refreshes)
-        assertNull(ComponentsManager.resolveCatalogItem("missing.wcp", "Dxvk-Linux", { emptyList() }, { refreshes += 1; emptyList() }))
+        assertNull(ComponentsManager.resolveCatalogItem("missing.wcp", "Dxvk-gplasync-Linux", { emptyList() }, { refreshes += 1; emptyList() }))
         assertEquals(2, refreshes)
         val cached = item(dxvk2, "Dxvk-gplasync-Linux")
-        assertEquals(cached, ComponentsManager.resolveCatalogItem(dxvk2, "Dxvk-Linux", { listOf(cached) }, { error("refresh") }))
+        assertEquals(cached, ComponentsManager.resolveCatalogItem(dxvk2, "Dxvk-gplasync-Linux", { listOf(cached) }, { error("refresh") }))
     }
 
     private fun gpu(model: Int, family: GpuInfo.Family) = GpuInfo("Adreno $model", model, family, "", false)
