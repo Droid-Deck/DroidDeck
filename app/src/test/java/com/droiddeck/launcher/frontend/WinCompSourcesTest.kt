@@ -8,6 +8,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -130,6 +131,29 @@ class WinCompSourcesTest {
               |<InstallAction File='DXSETUP.exe' Name='DX9Install'/>
               |</InstallActionList></CustomInstallActions></DesktopRegistration></Game>""".trimMargin())
         assertEquals(listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14", "d3dx9" to "DX9Install"), WinCompSources.xbox(folder))
+    }
+
+    @Test fun xboxInstallActionsReadAttributesAfterAQuotedGreaterThan() {
+        assertEquals(listOf("DX9Install" to "Installers/DXSETUP.exe", "VC2010" to "Installers/vcredist_2010_x86.exe"),
+            WinCompSources.xboxInstallActions("""<CustomInstallActions><Folder>Installers</Folder><InstallActionList>
+              |<InstallAction Arguments="/quiet > install.log" File="DXSETUP.exe" Name="DX9Install"/>
+              |<InstallAction Arguments='/q >> vc.log' Name="VC2010" File="vcredist_2010_x86.exe"/>
+              |</InstallActionList></CustomInstallActions>""".trimMargin()))
+    }
+
+    @Test fun findingsCachedByTheEarlierDetectorsAreRecomputed() {
+        val folder = tmp.newFolder("xbox-cached")
+        File(folder, "MicrosoftGame.config").writeText(
+            """<Game><CustomInstallActions><InstallActionList>
+              |<InstallAction File="DXSETUP.exe" Name="DX9Install"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        sidecar(folder, Store.XBOX, emptyMap())
+        val game = game(folder, Store.XBOX.id)
+        val stale = AutoComponents.signature(app, game).replaceFirst(Regex("^[^|]*"), "d4")
+        File(app.filesDir, "wincomp-findings.json").writeText(
+            JSONObject().put(AutoComponents.appKey(game)!!, JSONObject().put("sig", stale).put("findings", JSONArray())).toString())
+        assertTrue(auto(AutoComponents.findings(app, game)).contains("d3dx9" to WinCompSources.Origin.XBOX))
+        assertEquals(AutoComponents.findings(app, game), AutoComponents.cachedFindings(app, AutoComponents.appKey(game)!!))
     }
 
     @Test fun steamworksSharedDepotsMapToComponents() {

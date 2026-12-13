@@ -54,7 +54,7 @@ object WinCompSources {
     private val XBOX_COMPONENTS = mapOf("VC14" to listOf("vcredist2022", WinComponents.VCREDIST_ARM64))
     private val XBOX_ACTIONS = Regex("""(?s)<CustomInstallActions\b(.*?)</CustomInstallActions>""")
     private val XBOX_FOLDER = Regex("""<Folder>\s*([^<]{1,260}?)\s*</Folder>""")
-    private val XBOX_ACTION = Regex("""<InstallAction\b([^>]{0,4096})>""")
+    private val XBOX_ACTION = Regex("""<InstallAction\b((?:[^>"']++|"[^"]*+"|'[^']*+')*+)>""")
     private val XML_COMMENT = Regex("""(?s)<!--.*?-->""")
 
     private fun xmlAttribute(tag: String, name: String): String =
