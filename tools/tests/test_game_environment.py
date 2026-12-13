@@ -346,11 +346,11 @@ class OpenSslShaNiTest(unittest.TestCase):
         self.patch.stop()
         self.tmp.cleanup()
 
-    def binary(self, path, version=b"", machine=0x8664):
+    def binary(self, path, version=b"", machine=0x8664, header_at=0x80):
         path.parent.mkdir(parents=True, exist_ok=True)
-        dos = bytearray(0x80)
+        dos = bytearray(header_at)
         dos[:2] = b"MZ"
-        dos[0x3C:0x40] = (0x80).to_bytes(4, "little")
+        dos[0x3C:0x40] = header_at.to_bytes(4, "little")
         header = b"PE\0\0" + machine.to_bytes(2, "little") + bytes(18)
         path.write_bytes(bytes(dos) + header + bytes(0x3000) + version + bytes(64))
         return str(path)
@@ -391,6 +391,15 @@ class OpenSslShaNiTest(unittest.TestCase):
     def test_an_openssl_dll_beside_the_game_counts(self):
         exe = self.binary(self.root / "dll/Game.exe")
         self.binary(self.root / "dll/LIBEAY32.dll", b"OpenSSL 1.0.2d 9 Jul 2015")
+        self.assertEqual(self.fixes(exe)[0], self.CRYPTO_OFF)
+        game = self.root / "unreal"
+        launcher = self.binary(game / "Game.exe")
+        self.binary(game / "Game/Binaries/Win64/Game-Win64-Shipping.exe")
+        self.binary(game / "Game/Binaries/Win64/libeay32.dll", b"OpenSSL 1.0.2h  3 May 2016")
+        self.assertEqual(self.fixes(launcher)[0], self.CRYPTO_OFF)
+
+    def test_a_pe_header_far_into_the_file_is_read(self):
+        exe = self.binary(self.root / "far/Game.exe", b"OpenSSL 1.0.2g  1 Mar 2016", header_at=0x2000)
         self.assertEqual(self.fixes(exe)[0], self.CRYPTO_OFF)
 
     def test_the_scan_is_kept_until_the_binary_changes(self):

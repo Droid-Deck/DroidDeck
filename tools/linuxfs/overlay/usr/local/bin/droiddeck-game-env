@@ -134,16 +134,20 @@ OPENSSL_SCAN_CACHE = Path.home() / ".cache/droiddeck/openssl-sha-ni.json"
 def is_pe64(path):
     try:
         with open(path, "rb") as exe:
-            head = exe.read(4096)
+            head = exe.read(64)
+            if head[:2] != b"MZ" or len(head) < 64:
+                return False
+            exe.seek(int.from_bytes(head[0x3C:0x40], "little"))
+            header = exe.read(6)
     except OSError:
         return False
-    pe = int.from_bytes(head[0x3C:0x40], "little")
-    return head[:2] == b"MZ" and head[pe:pe + 4] == b"PE\0\0" and int.from_bytes(head[pe + 4:pe + 6], "little") == 0x8664
+    return header[:4] == b"PE\0\0" and header[4:6] == (0x8664).to_bytes(2, "little")
 
 
 def openssl_candidates(exe):
     """The 64-bit binaries that may carry the game's OpenSSL: the executable, an OpenSSL DLL beside it and, for an
-    Unreal root launcher, the shipping executables in <project>/Binaries/Win64 (the project need not share its name)."""
+    Unreal root launcher, the shipping executables and OpenSSL DLLs in <project>/Binaries/Win64 (the project need not
+    share its name)."""
     folder = os.path.dirname(exe)
     found = [exe]
     try:
@@ -154,7 +158,8 @@ def openssl_candidates(exe):
                 elif entry.is_dir(follow_symlinks=False):
                     try:
                         with os.scandir(os.path.join(entry.path, "Binaries", "Win64")) as binaries:
-                            found += [b.path for b in binaries if b.name.lower().endswith("-shipping.exe")]
+                            found += [b.path for b in binaries
+                                      if b.name.lower().endswith("-shipping.exe") or b.name.lower() in OPENSSL_DLLS]
                     except OSError:
                         pass
     except OSError:
