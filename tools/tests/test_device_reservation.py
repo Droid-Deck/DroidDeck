@@ -49,6 +49,21 @@ class ReservationTest(unittest.TestCase):
         self.assertEqual(["linux"], status["waiting"])
         self.assertEqual("windows", status["owner"])
 
+    def test_session_service_survives_worker_exec(self):
+        with patch.object(lease, "shell", return_value="110 a 1000 pids:ServiceRecord{abcd,\nempty"):
+            _, state, now, wall = lease.snapshot("adb", "test")
+        self.assertEqual("check-active-session", lease.public(state, now, wall)["status"])
+        self.assertFalse(lease.change(state, now, wall, "other", "reserve"))
+
+    def test_stale_snapshot_retries_before_starting_guarded_command(self):
+        with patch.object(lease, "shell", return_value="retry") as shell:
+            self.assertFalse(lease.commit("adb", "test", "revision", self.state, "pkg", 100))
+        script = shell.call_args.args[2]
+        self.assertLess(script.index("flock -x"), script.index("read up"))
+        self.assertLess(script.index("read up"), script.index("mv next state"))
+        self.assertIn("-gt 105", script)
+        self.assertIn("-ge 1000", script)
+
     def test_hold_and_hidden_do_not_shorten_on_activity(self):
         for op, duration in (("hold", 1800), ("hide", 300), ("touch", 900)):
             lease.change(self.state, 120, 0, "windows", op, seconds=duration)

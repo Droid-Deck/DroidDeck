@@ -40,7 +40,8 @@ read up rest < /proc/uptime
 boot=$(cat /proc/sys/kernel/random/boot_id)
 [ -n "$boot" ]
 workers=$(ps -A -o PID,NAME | awk '$2 ~ /^com[.]droiddeck[.].*:g[0-9]+$/ {{printf "%s,", $1}}')
-echo "${{up%%.*}} $boot $(date +%s) pids:$workers"
+sessions=$(dumpsys activity services SessionService | awk '/ServiceRecord.*com[.]droiddeck[.].*session[.]SessionService/ {{printf "%s,", $2}}')
+echo "${{up%%.*}} $boot $(date +%s) pids:$workers$sessions"
 if [ -f {ROOT}/state ]; then cat {ROOT}/state; else echo empty; fi"""
 HARDWARE = """soc=$(getprop ro.soc.model)
 echo "${soc:-unknown}"
@@ -84,7 +85,7 @@ def encode(data):
     return base64.b64encode(json.dumps(data, separators=(",", ":")).encode()).decode()
 
 
-def commit(adb, serial, revision, state, package):
+def commit(adb, serial, revision, state, package, sampled):
     # Never hold the device lock across a network round trip. Compare revisions inside flock.
     mirror = f"/sdcard/Android/data/{package}/files"
     label = state.get("lease", {})
@@ -95,6 +96,11 @@ mkdir -p {ROOT}
 cd {ROOT}
 (
 flock -x 9
+read up rest < /proc/uptime
+if [ "${{up%%.*}}" -gt {sampled + 5} ] || [ "${{up%%.*}}" -ge {int(label.get("until", sampled + 6))} ]; then
+    echo retry
+    exit 0
+fi
 rev=empty
 if [ -f state ]; then read rev < state; fi
 if [ "$rev" != {shlex.quote(revision)} ] || [ "$(cat /proc/sys/kernel/random/boot_id)" != {shlex.quote(state['boot'])} ]; then
@@ -180,7 +186,7 @@ def update(adb, serial, package, token, action, **options):
         if not acquired and not options.get("queue"):
             return None
         try:
-            saved = commit(adb, serial, revision, state, package)
+            saved = commit(adb, serial, revision, state, package, now)
         except DeviceResolutionError as exc:
             if action != "reserve" or not acquired:
                 raise
