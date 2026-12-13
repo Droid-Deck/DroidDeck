@@ -55,19 +55,31 @@ internal object PowerScripts {
     }
 
     /**
-     * What a finished restore leaves behind: each saved ceiling and governor value, and every saved node mode. Floors
-     * are left out of the values because the vendor moves them every second or two. Without [limits], only governors.
+     * What a finished restore leaves behind: each saved ceiling and governor value, and the saved mode of every node the
+     * restore writes. Floors are left out of the values because the vendor moves them every second or two. Without
+     * [limits], only governors. A snapshot whose limits were given up to another tool has no limits, so their nodes'
+     * modes are not checked either: nothing writes them back.
      */
     fun expected(hw: Hardware, saved: Saved, limits: Boolean = true): Pair<Map<String, String>, Map<String, String>> {
         val values = LinkedHashMap<String, String>()
+        val written = HashSet<String>()
         if (limits) {
-            for (c in hw.clusters) saved.limits.cpu[c.policy]?.let { values[PowerNodes.scalingMax(c.policy)] = it.maxKhz.toString() }
-            if (hw.gpu != null) saved.limits.gpu?.let { values[PowerNodes.GPU_MAX_LEVEL] = it.maxLevel.toString() }
+            for (c in hw.clusters) saved.limits.cpu[c.policy]?.let {
+                values[PowerNodes.scalingMax(c.policy)] = it.maxKhz.toString()
+                written += PowerNodes.scalingMax(c.policy)
+                written += PowerNodes.scalingMin(c.policy)
+            }
+            if (hw.gpu != null) saved.limits.gpu?.let {
+                values[PowerNodes.GPU_MAX_LEVEL] = it.maxLevel.toString()
+                written += PowerNodes.GPU_MAX_LEVEL
+                written += PowerNodes.GPU_MIN_LEVEL
+            }
         }
-        for (c in hw.clusters) saved.governors[c.policy]?.let { values[PowerNodes.governor(c.policy)] = it }
-        val governorPaths = hw.clusters.map { PowerNodes.governor(it.policy) }.toSet()
-        val modes = saved.modes.filterKeys { limits || it in governorPaths }
-        return values to modes
+        for (c in hw.clusters) saved.governors[c.policy]?.let {
+            values[PowerNodes.governor(c.policy)] = it
+            written += PowerNodes.governor(c.policy)
+        }
+        return values to saved.modes.filterKeys { it in written }
     }
 
     /** Nodes whose value or mode is not what [expected] wants; reading nothing back counts as a mismatch. */

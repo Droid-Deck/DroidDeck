@@ -142,6 +142,23 @@ class PowerScriptsTest {
         assertEquals(mapOf(gov0 to "644"), governorsOnly.second)
     }
 
+    @Test fun aSnapshotThatGaveItsLimitsAwayOnlyChecksWhatItStillRestores() {
+        val max0 = PowerNodes.scalingMax(0)
+        val gov0 = PowerNodes.governor(0)
+        // What the watchdog and the next start keep after another tool took the limits: no limits, every original mode.
+        val owned = Saved(
+            Limits(emptyMap(), null),
+            mapOf(max0 to "644", PowerNodes.scalingMin(0) to "644", gov0 to "644", PowerNodes.GPU_MAX_LEVEL to "440"),
+            null,
+            governors = mapOf(0 to "walt"),
+        )
+        val expected = PowerScripts.expected(hw, owned, limits = true)
+        assertEquals(mapOf(gov0 to "walt"), expected.first)
+        assertEquals(mapOf(gov0 to "644"), expected.second)
+        // The ceiling still carries DroidDeck's lock, but it is the other tool's now: that alone must not block recovery.
+        assertEquals(emptyList<String>(), PowerScripts.mismatches(expected, mapOf(gov0 to "walt"), mapOf(gov0 to "644", max0 to "444")))
+    }
+
     @Test fun aManualFanIsHandedBackAsTheDevicesSmartProfile() {
         assertEquals("4", PowerFan.handBackMode(FanSaved("6", "25000")))
         assertEquals("1", PowerFan.handBackMode(FanSaved("1", null)))

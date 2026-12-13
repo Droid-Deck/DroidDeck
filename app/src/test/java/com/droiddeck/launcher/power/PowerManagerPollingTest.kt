@@ -146,11 +146,15 @@ class PowerManagerPollingTest {
             override val access = PowerAccess.ROOT
             override fun exec(command: String): String? = ""
             override fun run(script: String): Boolean {
-                if (acceptWrites && "500000" in script) curMax = 500_000
+                if (acceptWrites) {
+                    Regex("echo (\\d+) > ${Regex.escape(PowerNodes.scalingMax(0))}").find(script)
+                        ?.groupValues?.get(1)?.toIntOrNull()?.let { curMax = it }
+                }
                 return acceptWrites
             }
+            // Modes read as 644; values read back what was written, so a restore is confirmed by reading it back.
             override fun readMany(paths: List<String>, op: String): Map<String, String?> =
-                paths.associateWith { "644" }
+                paths.associateWith { if (op.startsWith("stat")) "644" else fakeFs.read(it) }
         }
 
         PowerManager.appContext = context
@@ -214,7 +218,7 @@ class PowerManagerPollingTest {
                 return true
             }
             override fun readMany(paths: List<String>, op: String): Map<String, String?> =
-                paths.associateWith { "644" }
+                paths.associateWith { if (op.startsWith("stat")) "644" else fakeFs.read(it) }
         }
 
         PowerManager.appContext = context
