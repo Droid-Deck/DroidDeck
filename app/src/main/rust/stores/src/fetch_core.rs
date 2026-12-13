@@ -701,6 +701,9 @@ async fn fetch_once(
             }
         }
         validate_body_len(body.len() as u64, content_length, range)?;
+        // The budget is charged the body's length from here until its sink finishes: capacity the growth
+        // left over is returned now so the memory held is the memory charged.
+        body.shrink_to_fit();
         Ok(body)
     };
     match tokio::time::timeout(timeout, whole).await {
