@@ -283,15 +283,23 @@ class StoreGameSidecarTest {
             val existing = "@echo off\r\nsetlocal\r\n\"%~dp0game.exe\" -windowed\r\n"
             val launcher = java.io.File(folder, StoreLaunch.LAUNCHER).apply { writeText(existing) }
             var failed = false
+            var replacedOnWriteFailure = false
             try {
-                StoreLaunch.writeLauncherAtomically(folder, launcher, "@echo off\r\nnew\r\n") { tmp, _ ->
-                    tmp.writeText("@echo off\r\npartial")
-                    throw java.io.IOException("disk full")
-                }
+                StoreLaunch.writeLauncherAtomically(
+                    folder,
+                    launcher,
+                    "@echo off\r\nnew\r\n",
+                    write = { tmp, _ ->
+                        tmp.writeText("@echo off\r\npartial")
+                        throw java.io.IOException("disk full")
+                    },
+                    replace = { _, _ -> replacedOnWriteFailure = true },
+                )
             } catch (_: java.io.IOException) {
                 failed = true
             }
             assertTrue(failed)
+            assertFalse(replacedOnWriteFailure)
             assertEquals(existing, launcher.readText())
             assertTrue(folder.listFiles().orEmpty().none { it.name.endsWith(".tmp") })
 
