@@ -1194,7 +1194,7 @@ def uses_valve_proton(names):
 def valve_proton_needed(steam_root, names=None):
     if not valve_proton_on_demand():
         return True
-    if not own_builds(tool_catalog(steam_root)):
+    if not own_builds(tool_catalog(steam_root), bionic=bool(os.environ.get("DDNATV_ROOT"))):
         return True
     if names is None:
         names = set((read_config_mapping(os.path.join(steam_root, "config", "config.vdf")) or {}).values())
@@ -1576,12 +1576,15 @@ def requested_games(requests, catalog, runnable=None):
 
 
 OWN_PROTON = "DroidDeck-Proton"
+# DroidDeck-Bionic runs only without proot (DDNATV_ROOT set); with proot it falls back to DroidDeck-Proton.
+BIONIC_PROTON = "DroidDeck-Bionic"
 ARCH_WORDS = re.compile(r"(?i)aarch64|arm64|x86_64|x86-64|amd64")
 
 
-def own_builds(tools):
+def own_builds(tools, bionic=False):
+    prefixes = (OWN_PROTON, BIONIC_PROTON) if bionic else (OWN_PROTON,)
     return [t for t in tools if isinstance(t, dict) and not t.get("valve") and
-            isinstance(t.get("dir"), str) and t["dir"].startswith(OWN_PROTON) and t.get("name") and not t.get("x86_64")]
+            isinstance(t.get("dir"), str) and t["dir"].startswith(prefixes) and t.get("name") and not t.get("x86_64")]
 
 
 def build_key(name):
