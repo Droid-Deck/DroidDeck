@@ -29,6 +29,8 @@ internal class SessionSuspendController(
         { _, _, _, _, _, _ -> },
     private val pagedIn: (processes: Int, swapKb: Long, swapBeforeKb: Long, availableKb: Long, millis: Long) -> Unit =
         { _, _, _, _, _ -> },
+    private val spilled: (processes: Int, spilledKb: Long, residentKb: Long, millis: Long) -> Unit = { _, _, _, _ -> },
+    private val restored: (processes: Int, unacknowledged: Int, residentKb: Long, millis: Long) -> Unit = { _, _, _, _ -> },
 ) {
     private enum class Role { SESSION_ROOT, SESSION_CHILD, HELPER_ROOT, HELPER_CHILD }
 
@@ -53,8 +55,9 @@ internal class SessionSuspendController(
     private var frozen = emptyList<ProcessRecord>()
     private var frozenSince: Long? = null
     private var pagedOutTargets = emptyList<ProcessRecord>()
+    private var spilledTargets = emptyList<ProcessRecord>()
 
-    fun freeze(pageOut: Boolean = false, completion: (Boolean) -> Unit) {
+    fun freeze(pageOut: Boolean = false, spill: Boolean = false, completion: (Boolean) -> Unit) {
         cancelled = false
         submit({
             val records = frozen.associateByTo(LinkedHashMap()) { it.pid to it.started }
@@ -74,7 +77,7 @@ internal class SessionSuspendController(
                         records[it.pid to it.started] = ProcessRecord(it.pid, it.started, Role.HELPER_ROOT)
                     }
                 }
-                if (pageOut) pageOut(records, root.pid, helpers)
+                if (pageOut) pageOut(records, root.pid, helpers, spill)
                 val deadline = nowMillis() + FREEZE_TIMEOUT_MS
                 var previous: Map<TaskIdentity, Long>? = null
                 for (pass in 0 until FREEZE_MAX_PASSES) {
@@ -124,7 +127,7 @@ internal class SessionSuspendController(
             val records = frozen
             advanceClock()
             runAudio(resumeAudio)
-            val resumed = restoreSafely(records)
+            val resumed = restoreSafely(records) && spillRestored(records)
             if (resumed) frozen = emptyList()
             completion(resumed)
             if (resumed) readBack()
@@ -275,13 +278,13 @@ internal class SessionSuspendController(
         return tasks.takeIf { stopped && it.isNotEmpty() }
     }
 
-    private fun pageOut(records: MutableMap<Pair<Int, Long>, ProcessRecord>, root: Int, helpers: List<Int>) {
+    private fun pageOut(records: MutableMap<Pair<Int, Long>, ProcessRecord>, root: Int, helpers: List<Int>, spill: Boolean) {
         val control = zramControl?.takeIf { it.isFile } ?: return
         val hold = holdFile(control)
         try {
-            hold.writeText(PAGE_OUT_REQUEST)
+            hold.writeText(if (spill) SPILL_REQUEST else PAGE_OUT_REQUEST)
             sleep(PAGE_OUT_POLL_MS)
-            pageOut(control, records, root, helpers)
+            if (spill) spill(control, records, root, helpers) else pageOut(control, records, root, helpers)
         } catch (_: IOException) {
         } finally {
             hold.delete()
@@ -290,15 +293,102 @@ internal class SessionSuspendController(
 
     private fun holdFile(control: File) = File(control.parentFile, "${control.name}.hold")
 
+    private fun ackFile(control: File, kind: String, record: ProcessRecord) =
+        File(control.parentFile, "${control.name}.$kind.${record.pid}")
+
+    private fun preloaded(records: Collection<ProcessRecord>) = records.filter { record ->
+        try {
+            File(procRoot, "${record.pid}/maps").useLines { lines -> lines.any { it.endsWith("/libddsession.so") } }
+        } catch (_: IOException) {
+            false
+        }
+    }
+
+    private fun readAck(ack: File): Long? = try {
+        ack.readText().trim().toLongOrNull()
+    } catch (_: IOException) {
+        null
+    }
+
+    // Each process parks its threads, writes its private memory to an unlinked file and stays parked until
+    // the resume counter changes; its acknowledgement is the kB it wrote, 0 when it paged out to zram instead.
+    private fun spill(control: File, records: MutableMap<Pair<Int, Long>, ProcessRecord>, root: Int, helpers: List<Int>) {
+        addSnapshot(records, root, helpers)
+        val targets = preloaded(records.values)
+        if (targets.isEmpty()) return
+        targets.forEach { ackFile(control, "ack", it).delete(); ackFile(control, "restored", it).delete() }
+        val start = nowMillis()
+        for (record in targets) send(record, SIGURG)
+        val waiting = targets.toMutableList()
+        while (!closing && nowMillis() - start < SPILL_TIMEOUT_MS) {
+            val started = nowMillis() - start >= PAGE_OUT_START_MS
+            // -1: the process took the request and is still writing; a cancelled freeze waits for it too, so
+            // that the rollback's resume comes after the point it waits from.
+            waiting.removeAll {
+                val ack = ackFile(control, "ack", it)
+                (readAck(ack) ?: -1L) >= 0L || ((started || cancelled) && !ack.exists()) || isGone(it)
+            }
+            if (waiting.isEmpty()) break
+            sleep(PAGE_OUT_POLL_MS)
+        }
+        var total = 0L
+        val written = targets.filter { record ->
+            val kb = (readAck(ackFile(control, "ack", record)) ?: 0L).coerceAtLeast(0L)
+            total += kb
+            kb > 0L
+        }
+        spilledTargets = (spilledTargets + written).distinct()
+        pagedOutTargets = (pagedOutTargets + targets.filterNot { it in written }).distinct()
+        targets.forEach { ackFile(control, "ack", it).delete() }
+        spilled(written.size, total, memoryKb(targets).first, nowMillis() - start)
+    }
+
+    private fun bumpResume(): Boolean {
+        val control = zramControl?.takeIf { it.isFile } ?: return true
+        val counter = File(control.parentFile, "${control.name}.resume")
+        return try {
+            val next = (counter.takeIf { it.isFile }?.readText()?.trim()?.toLongOrNull() ?: 0L) + 1
+            counter.writeText(next.toString())
+            true
+        } catch (_: IOException) {
+            false
+        }
+    }
+
+    // A spilled process is still parked by its helper after SIGCONT: it runs again once its memory is back.
+    private fun spillRestored(records: List<ProcessRecord>): Boolean {
+        if (spilledTargets.isEmpty()) return true
+        awaitRestored()
+        repeat(RESTORE_CHECKS) {
+            if (records.all { isRunningOrGone(it) }) return true
+            sleep(25L)
+        }
+        return false
+    }
+
+    private fun awaitRestored() {
+        val targets = spilledTargets
+        spilledTargets = emptyList()
+        val control = zramControl ?: return
+        if (targets.isEmpty()) return
+        val start = nowMillis()
+        val waiting = targets.toMutableList()
+        try {
+            while (!closing && nowMillis() - start < RESTORE_TIMEOUT_MS) {
+                waiting.removeAll { readAck(ackFile(control, "restored", it)) != null || isGone(it) }
+                if (waiting.isEmpty()) break
+                sleep(PAGE_OUT_POLL_MS)
+            }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+        targets.forEach { ackFile(control, "restored", it).delete() }
+        restored(targets.size, waiting.size, memoryKb(targets).first, nowMillis() - start)
+    }
+
     private fun pageOut(control: File, records: MutableMap<Pair<Int, Long>, ProcessRecord>, root: Int, helpers: List<Int>) {
         addSnapshot(records, root, helpers)
-        val targets = records.values.filter { record ->
-            try {
-                File(procRoot, "${record.pid}/maps").useLines { lines -> lines.any { it.endsWith("/libddsession.so") } }
-            } catch (_: IOException) {
-                false
-            }
-        }
+        val targets = preloaded(records.values)
         if (targets.isEmpty()) return
         pagedOutTargets = (pagedOutTargets + targets).distinct()
         val acks = targets.associateWith { File(control.parentFile, "${control.name}.ack.${it.pid}") }
@@ -326,6 +416,7 @@ internal class SessionSuspendController(
     }
 
     private fun readBack() {
+        awaitRestored()
         val targets = pagedOutTargets.filterNot { isGone(it) }
         pagedOutTargets = emptyList()
         val control = zramControl?.takeIf { it.isFile } ?: return
@@ -431,6 +522,8 @@ internal class SessionSuspendController(
                 Role.HELPER_CHILD -> 3
             }
         }
+        // A spill helper waits for the counter to move: without it, SIGCONT leaves its process parked.
+        if (!bumpResume() && spilledTargets.isNotEmpty()) return false
         for (record in ordered) send(record, SIGCONT)
         val waiting = ordered.toMutableList()
         repeat(RESTORE_CHECKS) { check ->
@@ -460,10 +553,12 @@ internal class SessionSuspendController(
         }
     }
 
+    // A spilled process's threads stay in a tracing stop until its helper has read its memory back.
     private fun isRunningOrGone(record: ProcessRecord): Boolean {
         val current = try { readProcess(record.pid) } catch (_: Exception) { return false }
         if (current == null || current.started != record.started) return true
-        if (current.state == 'T' || current.state == 't') return false
+        val spilled = record in spilledTargets
+        if (current.state == 'T' || (current.state == 't' && !spilled)) return false
         return File(procRoot, "${record.pid}/task").listFiles().orEmpty().none { entry ->
             entry.name.toIntOrNull() != null &&
                 try { readStat(File(entry, "stat"))[0].first() == 'T' } catch (_: IOException) { false }
@@ -477,6 +572,9 @@ internal class SessionSuspendController(
         const val PAGE_OUT_ACK = "1"
         const val PAGE_OUT_REQUEST = "1"
         const val READ_BACK_REQUEST = "0"
+        const val SPILL_REQUEST = "4"
+        const val SPILL_TIMEOUT_MS = 30_000L
+        const val RESTORE_TIMEOUT_MS = 30_000L
         const val PAGE_OUT_POLL_MS = 100L
         const val PAGE_OUT_START_MS = 2_000L
         const val PAGE_OUT_TIMEOUT_MS = 12_000L
