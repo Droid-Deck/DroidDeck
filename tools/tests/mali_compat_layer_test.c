@@ -24,6 +24,8 @@ static VkColorBlendEquationEXT driver_equations[4];
 static uint32_t driver_equation_count;
 static VkCompareOp driver_depth_op, driver_pipeline_depth_op;
 static VkBool32 driver_depth_test;
+static uint32_t driver_depth_op_calls, driver_next_pipeline = 0x2000;
+static VkPipeline driver_destroyed_pipeline;
 
 #define MAIN 1
 #define VOID 2
@@ -325,8 +327,16 @@ static VkResult VKAPI_CALL mock_create_graphics_pipelines(VkDevice device, VkPip
     capture_code(module->pCode, module->codeSize);
     if (infos[0].pDepthStencilState)
         driver_pipeline_depth_op = infos[0].pDepthStencilState->depthCompareOp;
-    pipelines[0] = (VkPipeline)0x2000;
+    pipelines[0] = (VkPipeline)(uintptr_t)driver_next_pipeline++;
     return VK_SUCCESS;
+}
+
+static void VKAPI_CALL mock_bind_pipeline(VkCommandBuffer cmd, VkPipelineBindPoint point, VkPipeline pipeline) {}
+
+static void VKAPI_CALL mock_destroy_pipeline(VkDevice device, VkPipeline pipeline,
+                                             const VkAllocationCallbacks *allocator)
+{
+    driver_destroyed_pipeline = pipeline;
 }
 
 static VkResult VKAPI_CALL mock_begin_command_buffer(VkCommandBuffer cmd, const VkCommandBufferBeginInfo *info)
@@ -342,6 +352,7 @@ static void VKAPI_CALL mock_set_depth_test(VkCommandBuffer cmd, VkBool32 enable)
 static void VKAPI_CALL mock_set_depth_op(VkCommandBuffer cmd, VkCompareOp op)
 {
     driver_depth_op = op;
+    driver_depth_op_calls++;
 }
 
 static void VKAPI_CALL mock_set_blend_equation(VkCommandBuffer cmd, uint32_t first, uint32_t count,
@@ -383,6 +394,8 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL mock_gdpa(VkDevice device, const
     MOCK("vkBeginCommandBuffer", mock_begin_command_buffer);
     MOCK("vkCmdSetDepthTestEnable", mock_set_depth_test);
     MOCK("vkCmdSetDepthCompareOp", mock_set_depth_op);
+    MOCK("vkCmdBindPipeline", mock_bind_pipeline);
+    MOCK("vkDestroyPipeline", mock_destroy_pipeline);
     if (!strcmp(requested, "vkGetDeviceBufferMemoryRequirementsKHR"))
         return mock_maintenance4_enabled ? (PFN_vkVoidFunction)mock_buffer_requirements_khr : NULL;
     MOCK("vkNotARealCommandKHR", mock_begin_command_buffer);
@@ -609,7 +622,7 @@ static void test_descriptor_set_limit(void)
     assert(properties2.properties.limits.maxBoundDescriptorSets == 15);
 }
 
-static void create_depth_pipeline(VkDevice device, const VkPipelineDepthStencilStateCreateInfo *depth,
+static VkPipeline create_depth_pipeline(VkDevice device, const VkPipelineDepthStencilStateCreateInfo *depth,
                                   const VkDynamicState *dynamic, uint32_t dynamic_count)
 {
     struct spirv plain;
@@ -630,6 +643,7 @@ static void create_depth_pipeline(VkDevice device, const VkPipelineDepthStencilS
     PFN_vkCreateGraphicsPipelines create =
         (PFN_vkCreateGraphicsPipelines)layer_gdpa(device, "vkCreateGraphicsPipelines");
     assert(create(device, VK_NULL_HANDLE, 1, &info, NULL, &pipeline) == VK_SUCCESS);
+    return pipeline;
 }
 
 static void test_promoted_command_aliases(void)
@@ -659,12 +673,26 @@ static void test_depth_compare_op(void)
     PFN_vkCmdSetDepthTestEnable set_test =
         (PFN_vkCmdSetDepthTestEnable)layer_gdpa(device, "vkCmdSetDepthTestEnable");
     PFN_vkCmdSetDepthCompareOp set_op = (PFN_vkCmdSetDepthCompareOp)layer_gdpa(device, "vkCmdSetDepthCompareOp");
+    PFN_vkCmdBindPipeline bind = (PFN_vkCmdBindPipeline)layer_gdpa(device, "vkCmdBindPipeline");
+    PFN_vkDestroyPipeline destroy = (PFN_vkDestroyPipeline)layer_gdpa(device, "vkDestroyPipeline");
     assert((PFN_vkVoidFunction)set_test != (PFN_vkVoidFunction)mock_set_depth_test);
     assert((PFN_vkVoidFunction)set_op != (PFN_vkVoidFunction)mock_set_depth_op);
+    assert((PFN_vkVoidFunction)bind != (PFN_vkVoidFunction)mock_bind_pipeline);
+    assert((PFN_vkVoidFunction)destroy != (PFN_vkVoidFunction)mock_destroy_pipeline);
 
     VkCommandBuffer cmd = (VkCommandBuffer)&mock_command_buffer;
     VkCommandBufferBeginInfo begin_info = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    VkPipelineDepthStencilStateCreateInfo depth = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+                                                   .depthCompareOp = VK_COMPARE_OP_NEVER};
+    const VkDynamicState both[] = {VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE, VK_DYNAMIC_STATE_DEPTH_COMPARE_OP};
+    const VkDynamicState op_only[] = {VK_DYNAMIC_STATE_DEPTH_COMPARE_OP};
+    const VkDynamicState test_only[] = {VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE};
+
+    /* The test enable and the compare op are both dynamic: the layer follows the application. */
+    VkPipeline dynamic_both = create_depth_pipeline(device, &depth, both, 2);
+    assert(driver_pipeline_depth_op == VK_COMPARE_OP_NEVER);
     assert(begin(cmd, &begin_info) == VK_SUCCESS);
+    bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, dynamic_both);
     set_op(cmd, VK_COMPARE_OP_LESS);
     assert(driver_depth_op == VK_COMPARE_OP_LESS);
     set_test(cmd, VK_FALSE);
@@ -678,12 +706,70 @@ static void test_depth_compare_op(void)
     set_op(cmd, VK_COMPARE_OP_GREATER);
     assert(driver_depth_op == VK_COMPARE_OP_GREATER);
 
-    VkPipelineDepthStencilStateCreateInfo depth = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
-                                                   .depthCompareOp = VK_COMPARE_OP_NEVER};
+    /* A static compare op must never be set by the layer, whatever the application does with the test enable. */
+    VkPipeline static_op = create_depth_pipeline(device, &depth, test_only, 1);
+    assert(begin(cmd, &begin_info) == VK_SUCCESS);
+    bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, static_op);
+    driver_depth_op_calls = 0;
+    set_test(cmd, VK_FALSE);
+    set_test(cmd, VK_TRUE);
+    assert(driver_depth_op_calls == 0);
+    /* Without any pipeline bound the compare op is not dynamic either. */
+    assert(begin(cmd, &begin_info) == VK_SUCCESS);
+    set_test(cmd, VK_FALSE);
+    assert(driver_depth_op_calls == 0);
+    /* Compute binds do not matter. */
+    bind(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, dynamic_both);
+    set_test(cmd, VK_FALSE);
+    assert(driver_depth_op_calls == 0);
+
+    /* A static test enable that is off: binding a pipeline with a dynamic compare op forwards ALWAYS, and a later
+     * application op is kept off the driver until a pipeline with the test on binds. */
+    VkPipeline off_static = create_depth_pipeline(device, &depth, op_only, 1);
+    depth.depthTestEnable = VK_TRUE;
+    VkPipeline on_static = create_depth_pipeline(device, &depth, op_only, 1);
+    assert(begin(cmd, &begin_info) == VK_SUCCESS);
+    driver_depth_op = VK_COMPARE_OP_LESS;
+    bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, off_static);
+    assert(driver_depth_op == VK_COMPARE_OP_ALWAYS);
+    set_op(cmd, VK_COMPARE_OP_GREATER);
+    assert(driver_depth_op == VK_COMPARE_OP_ALWAYS);
+    bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, on_static);
+    assert(driver_depth_op == VK_COMPARE_OP_GREATER);
+    set_op(cmd, VK_COMPARE_OP_LESS_OR_EQUAL);
+    assert(driver_depth_op == VK_COMPARE_OP_LESS_OR_EQUAL);
+    bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, off_static);
+    assert(driver_depth_op == VK_COMPARE_OP_ALWAYS);
+
+    /* A pipeline with a dynamic test enable makes the enable a dynamic value again: unknown until the application
+     * sets it, so an application op passes through. */
+    assert(begin(cmd, &begin_info) == VK_SUCCESS);
+    bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, off_static);
+    bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, dynamic_both);
+    set_op(cmd, VK_COMPARE_OP_GREATER);
+    assert(driver_depth_op == VK_COMPARE_OP_GREATER);
+    /* A test enable set through the dynamic command is not replaced by binding another dynamic pipeline. */
+    set_test(cmd, VK_FALSE);
+    assert(driver_depth_op == VK_COMPARE_OP_ALWAYS);
+    bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, dynamic_both);
+    assert(driver_depth_op == VK_COMPARE_OP_ALWAYS);
+    set_test(cmd, VK_TRUE);
+    assert(driver_depth_op == VK_COMPARE_OP_GREATER);
+
+    /* A destroyed pipeline is forgotten and reaches the driver. */
+    destroy(device, on_static, NULL);
+    assert(driver_destroyed_pipeline == on_static);
+    assert(begin(cmd, &begin_info) == VK_SUCCESS);
+    driver_depth_op_calls = 0;
+    bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, on_static);
+    assert(driver_depth_op_calls == 0);
+
+    /* Pipeline creation still rewrites a static compare op while the static test is off. */
+    depth.depthTestEnable = VK_FALSE;
+    depth.depthCompareOp = VK_COMPARE_OP_NEVER;
     create_depth_pipeline(device, &depth, NULL, 0);
     assert(driver_pipeline_depth_op == VK_COMPARE_OP_ALWAYS && depth.depthCompareOp == VK_COMPARE_OP_NEVER);
-    const VkDynamicState dynamic[] = {VK_DYNAMIC_STATE_DEPTH_COMPARE_OP};
-    create_depth_pipeline(device, &depth, dynamic, 1);
+    create_depth_pipeline(device, &depth, op_only, 1);
     assert(driver_pipeline_depth_op == VK_COMPARE_OP_NEVER);
     depth.depthTestEnable = VK_TRUE;
     depth.depthCompareOp = VK_COMPARE_OP_LESS;
