@@ -504,12 +504,12 @@ object StorageState {
                 if (rescanned != null) {
                     scanError = null
                     publish(app, rescanned)
-                } else if (report == null) {
+                } else {
                     scanError = rescanError ?: "scan failed"
                 }
             } catch (t: Throwable) {
                 Log.w(TAG, "could not publish storage report", t)
-                if (report == null) scanError = errorMessage(t)
+                scanError = errorMessage(t)
             } finally {
                 cleaning = false
                 progress = null

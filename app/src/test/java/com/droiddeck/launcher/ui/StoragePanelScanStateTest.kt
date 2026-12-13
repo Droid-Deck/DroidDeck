@@ -152,4 +152,37 @@ class StoragePanelScanStateTest {
         compose.onNodeWithText(ctx.getString(R.string.store_try_again)).assertExists()
         compose.onNodeWithText(ctx.getString(R.string.storage_measuring)).assertDoesNotExist()
     }
+
+    @Test fun liveOverviewShowsRescanErrorAndRecoversOnRetry() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val live = sampleReport()
+        StorageState.setTestSnapshot(report = live, saved = StorageSummary.of(live))
+
+        val shouldFail = AtomicBoolean(true)
+        StorageState.scanner = {
+            if (shouldFail.get()) throw IllegalStateException("rescan timeout")
+            live
+        }
+
+        compose.setContent {
+            DroidDeckTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    StoragePanel(state, actions)
+                }
+            }
+        }
+
+        awaitCondition { !StorageState.scanning && StorageState.scanError != null }
+
+        compose.onNodeWithText(ctx.getString(R.string.storage_clean_up)).assertIsEnabled()
+        compose.onNodeWithText(ctx.getString(R.string.storage_failed, "rescan timeout")).assertExists()
+        compose.onNodeWithText(ctx.getString(R.string.store_try_again)).assertExists()
+
+        shouldFail.set(false)
+        compose.onNodeWithText(ctx.getString(R.string.store_try_again)).performClick()
+        awaitCondition { !StorageState.scanning && StorageState.scanError == null }
+
+        compose.onNodeWithText(ctx.getString(R.string.storage_failed, "rescan timeout")).assertDoesNotExist()
+        compose.onNodeWithText(ctx.getString(R.string.storage_clean_up)).assertIsEnabled()
+    }
 }

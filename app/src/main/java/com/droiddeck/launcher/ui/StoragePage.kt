@@ -352,7 +352,7 @@ private fun OverviewContent(
     val low = report.free < StorageState.LOW_SPACE_BYTES
     val scanError = StorageState.scanError
     ActionStatus()
-    if (!ready && !StorageState.scanning && scanError != null) {
+    if (!StorageState.scanning && scanError != null) {
         Row(
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(Shape14).background(colors.surface).border(1.dp, pal.line, Shape14).padding(12.dp),

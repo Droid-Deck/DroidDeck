@@ -113,11 +113,19 @@ class StorageStateTest {
         }
 
         val doneCalled = AtomicBoolean(false)
-        StorageState.clean(app, setOf(CleanItem.LOGS)) { doneCalled.set(true) }
+        var freedResult: Long? = null
+        StorageState.clean(app, setOf(CleanItem.LOGS)) { freed ->
+            freedResult = freed
+            doneCalled.set(true)
+        }
         awaitMain { doneCalled.get() && !StorageState.cleaning }
 
         assertFalse(StorageState.cleaning)
         assertFalse(StorageState.busy)
         assertTrue(doneCalled.get())
+        assertEquals(0L, freedResult)
+        assertEquals(0L, StorageState.lastFreed)
+        assertEquals(report, StorageState.report)
+        assertEquals("rescan failed", StorageState.scanError)
     }
 }
