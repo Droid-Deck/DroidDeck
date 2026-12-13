@@ -1,6 +1,10 @@
 package com.droiddeck.launcher.stores.battlenet
 
 import com.droiddeck.launcher.runtime.BattleNet
+import com.droiddeck.launcher.stores.CatalogItem
+import com.droiddeck.launcher.stores.InstalledStoreGame
+import com.droiddeck.launcher.stores.Store
+import com.droiddeck.launcher.stores.StoreGameSidecar
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
@@ -159,6 +163,18 @@ class BattleNetNativeTest {
         assertTrue(BattleNetInstall.sharedRoot(dir))
         java.io.File(dir, ".build.info").writeText("Branch!STRING:0|Product!STRING:0\nus|\n")
         assertTrue(BattleNetInstall.sharedRoot(dir))
+        dir.deleteRecursively()
+    }
+
+    @Test fun anUpdateNamedByTheRequestNeedsTheInstalledBranchEvenWithoutABuildInfo() {
+        val dir = java.nio.file.Files.createTempDirectory("upd").toFile()
+        val fresh = CatalogItem(Store.BATTLENET, "wow", "World of Warcraft", null)
+        assertEquals(false, BattleNetDownload.needsInstalledBranch(fresh, dir, false))
+        val update = BattleNetInstall.updateItem(InstalledStoreGame(StoreGameSidecar(Store.BATTLENET, "wow", "World of Warcraft", "Wow.exe"), dir), "wow_enus")
+        assertTrue(BattleNetDownload.needsInstalledBranch(update, dir, false))
+        assertTrue(BattleNetDownload.needsInstalledBranch(fresh, dir, true))
+        java.io.File(dir, ".build.info").writeText("x")
+        assertTrue(BattleNetDownload.needsInstalledBranch(fresh, dir, false))
         dir.deleteRecursively()
     }
 

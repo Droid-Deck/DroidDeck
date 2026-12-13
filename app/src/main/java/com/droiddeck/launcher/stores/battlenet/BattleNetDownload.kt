@@ -59,8 +59,9 @@ internal class BattleNetDownload(
         // region is for a new install.
         val installed = previous?.extra?.get(REGION)
             ?: runCatching { BattleNetInstall.branchOf(File(folder, BattleNetInstall.BUILD_INFO).readText()) }.getOrNull()
-        val updating = previous?.isInstalled == true || File(folder, BattleNetInstall.BUILD_INFO).isFile
-        if (updating && installed == null) throw IllegalStateException(app.getString(R.string.bnet_dl_failed, "the installed branch is unknown"))
+        if (needsInstalledBranch(item, folder, previous?.isInstalled == true) && installed == null) {
+            throw IllegalStateException(app.getString(R.string.bnet_dl_failed, "the installed branch is unknown"))
+        }
         val region = installed ?: BattleNetAuth.account(app)?.region ?: BattleNetAuth.defaultRegion()
         val locale = previous?.extra?.get(LOCALE) ?: BattleNetInstall.localeTag(app)
         val tier = StoreDownloadTier.current(app)
@@ -161,6 +162,10 @@ internal class BattleNetDownload(
         const val LOCALE = "locale"
         const val PRODUCT = "product"
         const val BUILD = "buildConfig"
+
+        /** An update, whether named by the request, recorded as installed or shown by a `.build.info`, never falls back to the account's region. */
+        internal fun needsInstalledBranch(item: CatalogItem, folder: File, recordedInstalled: Boolean): Boolean =
+            recordedInstalled || BattleNetInstall.updateFolder(item) != null || File(folder, BattleNetInstall.BUILD_INFO).isFile
 
         /** The uid Battle.net passes as `-uid`: the install uid, which for WoW Forever is its product code. */
         fun launchUid(title: BattleNet.Title): String = if (title.product == "wowf") "wowf" else title.uid

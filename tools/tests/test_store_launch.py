@@ -1395,6 +1395,16 @@ class BattleNetLaunchOptions(unittest.TestCase):
         self.assertNotIn('WEB_TOKEN', text)
         self.assertIn('"Keep"="me"', text)
 
+    def test_a_launch_whose_old_token_cannot_be_cleared_does_not_start(self):
+        self.prepare({'ok': True, 'code': 'S1', 'values': self.VALUES})
+        with patch.object(store, 'clear_launch_options', side_effect=OSError('read-only')):
+            state, _ = self.prepare({'ok': False, 'reason': 'signed-out'})
+        self.assertTrue(state.startswith(store.STALE_TOKEN))
+        with patch.object(store, 'find_store_game', return_value=(self.folder, {'store': 'battlenet', 'id': 'S1'})), \
+                patch.object(store, 'prepare_battlenet', return_value=state), \
+                patch.dict(os.environ, {'STEAM_COMPAT_DATA_PATH': str(self.compat_data)}):
+            self.assertEqual(store.RAN_FAILED, store.main([str(self.folder / 'x.bat')]))
+
     def test_malformed_extra_keys_are_refused_whole(self):
         for keys in ('BNA', ['BNA'], [{'code': 'BNA', 'values': [['REGION', 'sz', 'EU']]}, 'junk']):
             state, _ = self.prepare({'ok': True, 'code': 'S1', 'values': self.VALUES, 'keys': keys})

@@ -516,9 +516,21 @@ pub fn archive_index(data: &[u8], mut visit: impl FnMut(&Key, u64, u64) -> bool)
     if block == 0 || key_size < 16 || entry == 0 {
         return Err("archive index footer".into());
     }
-    let blocks = (data.len() - FOOTER) / (block + key_size + checksum);
+    let per_block_bytes = block + key_size + checksum;
+    let body = data.len() - FOOTER;
+    let blocks = body / per_block_bytes;
     if blocks == 0 {
         return Err("archive index has no blocks".into());
+    }
+    // Every block carries its last key and checksum in the table behind them: bytes lost anywhere
+    // before the footer leave a length that is not a whole number of them.
+    if body % per_block_bytes != 0 {
+        return Err("archive index is cut short".into());
+    }
+    let listed = u32::from_le_bytes([f[8], f[9], f[10], f[11]]) as usize;
+    let per_block = block / entry;
+    if listed != 0 && (listed > blocks * per_block || listed <= (blocks - 1) * per_block) {
+        return Err("archive index does not match the blocks it holds".into());
     }
     for b in 0..blocks {
         let mut at = b * block;
@@ -642,6 +654,35 @@ mod tests {
         let mut footer = vec![0u8; 8];
         footer.extend_from_slice(&[1, 0, 0, 4, 4, 4, 16, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         assert!(archive_index(&footer, |_, _, _| true).is_err());
+    }
+
+    fn index_of(blocks: usize, listed: u32) -> Vec<u8> {
+        // 4 KiB blocks of 16+4+4-byte entries, an 8-byte checksum per block.
+        let mut data = Vec::new();
+        for b in 0..blocks {
+            let mut block = vec![0u8; 4096];
+            block[..16].copy_from_slice(&[b as u8 + 1; 16]);
+            data.extend_from_slice(&block);
+        }
+        data.extend(vec![1u8; blocks * (16 + 8)]);
+        data.extend_from_slice(&[0u8; 8]);
+        let mut footer = vec![1, 0, 0, 4, 4, 4, 16, 8];
+        footer.extend_from_slice(&listed.to_le_bytes());
+        footer.extend_from_slice(&[0u8; 8]);
+        data.extend_from_slice(&footer);
+        data
+    }
+
+    #[test]
+    fn a_whole_multi_block_index_is_read_and_a_cut_one_is_refused() {
+        let whole = index_of(2, 170 + 1);
+        let mut seen = 0;
+        archive_index(&whole, |_, _, _| { seen += 1; true }).unwrap();
+        assert_eq!(seen, 2);
+        let mut cut = whole.clone();
+        cut.drain(100..120);
+        assert!(archive_index(&cut, |_, _, _| true).is_err());
+        assert!(archive_index(&index_of(2, 3), |_, _, _| true).is_err());
     }
 
     #[test]

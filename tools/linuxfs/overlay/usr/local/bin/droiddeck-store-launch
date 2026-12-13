@@ -1074,6 +1074,9 @@ def prepare_battlenet(folder, sidecar, compat_data, launch_dir, proton="", ask_a
         return prepare_battlenet_locked(sidecar, compat_data, launch_dir, ask_app)
 
 
+STALE_TOKEN = "stale-token"
+
+
 def prepare_battlenet_locked(sidecar, compat_data, launch_dir, ask_app):
     if not wait_for_server(Path(compat_data) / "pfx"):
         return "prefix-in-use"
@@ -1088,7 +1091,7 @@ def prepare_battlenet_locked(sidecar, compat_data, launch_dir, ask_app):
             try:
                 clear_launch_options(Path(compat_data) / "pfx" / "user.reg")
             except OSError as e:
-                return "sign-in %s (earlier launch options not cleared: %s)" % (reason, type(e).__name__)
+                return "%s: sign-in %s and the earlier account's launch options could not be cleared (%s)" % (STALE_TOKEN, reason, type(e).__name__)
         return "sign-in " + reason
     return battlenet_options(compat_data, answer)
 
@@ -2228,7 +2231,10 @@ def main(argv):
         prepare_ea(folder, sidecar, compat_data, launch_dir)
     if store == "battlenet":
         try:
-            log("battlenet %s: %s" % (game, prepare_battlenet(folder, sidecar, compat_data, launch_dir, os.environ.get("DD_STORE_PROTON", ""))))
+            state = prepare_battlenet(folder, sidecar, compat_data, launch_dir, os.environ.get("DD_STORE_PROTON", ""))
+            log("battlenet %s: %s" % (game, state))
+            if state.startswith(STALE_TOKEN):
+                return RAN_FAILED
         except OSError as e:
             log("battlenet %s: launch options not written (%s)" % (game, type(e).__name__))
     if not cloud_on(sidecar):
