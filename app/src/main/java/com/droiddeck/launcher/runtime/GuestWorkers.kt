@@ -20,6 +20,7 @@ import android.system.Os
 import android.system.OsConstants
 import android.system.StructPollfd
 import android.util.Log
+import com.droiddeck.launcher.core.DeviceReport
 import org.json.JSONObject
 import java.io.DataInputStream
 import java.io.File
@@ -380,6 +381,7 @@ object GuestWorkers {
         /** The session it runs a program for ([serve]'s number). */
         @Volatile var session = 0
         @Volatile var onExit: ((Int) -> Unit)? = null
+        @Volatile var program = ""
         /** The priority it runs its program at: the asker's (a guest, or the app thread that started it). */
         @Volatile var nice = 0
         /** Set once its program was handed over: only then does its end count as the program's. */
@@ -515,7 +517,8 @@ object GuestWorkers {
                       guest: Boolean, onExit: (Int) -> Unit, commit: (Int) -> Boolean = { true },
                       confirmed: () -> Boolean = { true }, owner: Int = session,
                       nice: Int = Process.getThreadPriority(Process.myTid()),
-                      testWorker: FrameAcquireWorkerProbe.Qualified? = null): Int {
+                      testWorker: FrameAcquireWorkerProbe.Qualified? = null,
+                      program: String = argv.firstOrNull().orEmpty()): Int {
         val app = context.applicationContext
         if (guest && owner <= stopped) {
             Log.w(TAG, (if (owner == 0) "a request naming no session" else "session $owner is stopping") +
@@ -531,6 +534,7 @@ object GuestWorkers {
         slot.guest = guest
         slot.session = owner
         slot.onExit = onExit
+        slot.program = program
         slot.nice = nice
         // during a game's start the pool drains instead: its refill would fork while the game starts
         if (android.os.SystemClock.elapsedRealtime() >= launchUntil) refill(app)
@@ -738,28 +742,57 @@ object GuestWorkers {
 
     private fun reportEnd(app: Context, slot: Slot) {
         val onExit = slot.onExit ?: return
-        Thread({ onExit(exitStatus(app, slot.pid)) }, "guest-worker-exit").start()
+        val running = slot.session > stopped
+        val program = slot.program
+        Thread({
+            val (status, record) = exitStatus(app, slot.pid)
+            if (running) record?.let { noteEnd(program, it) }
+            onExit(status)
+        }, "guest-worker-exit").start()
     }
 
+    private fun noteEnd(program: String, record: ExitRecord) {
+        val fields = endFields(program, record) ?: return
+        Log.w(TAG, "worker pid ${record.pid} ended: " +
+            DeviceReport.exitSummary(record.processName, record.reason, record.status, record.description))
+        com.droiddeck.launcher.session.SessionEvents.record("guest.worker_ended", fields)
+    }
+
+    internal class ExitRecord(val pid: Int, val processName: String?, val reason: Int, val status: Int, val description: String?,
+                              val importance: Int, val pssKb: Long, val rssKb: Long)
+
+    internal fun endFields(program: String, record: ExitRecord): Map<String, Any?>? =
+        if (record.reason == android.app.ApplicationExitInfo.REASON_EXIT_SELF) null
+        else mapOf(
+            "program" to program,
+            "pid" to record.pid,
+            "reason" to DeviceReport.exitReasonName(record.reason),
+            "status" to record.status,
+            "description" to record.description?.trim()?.takeIf { it.isNotEmpty() },
+            "importance" to record.importance,
+            "pssMb" to record.pssKb / 1024,
+            "rssMb" to record.rssKb / 1024,
+        )
+
     /** The worker's exit as a wait status (exit code << 8, or the signal), -1 when unknown. */
-    private fun exitStatus(app: Context, pid: Int): Int {
-        if (pid <= 0 || android.os.Build.VERSION.SDK_INT < 30) return -1
+    private fun exitStatus(app: Context, pid: Int): Pair<Int, ExitRecord?> {
+        if (pid <= 0 || android.os.Build.VERSION.SDK_INT < 30) return -1 to null
         val am = app.getSystemService(ActivityManager::class.java)
-        var recorded = false
+        var record: ExitRecord? = null
         repeat(20) {
             am.getHistoricalProcessExitReasons(app.packageName, pid, 1).firstOrNull()?.let {
-                recorded = true
+                record = ExitRecord(it.pid, it.processName, it.reason, it.status, it.description, it.importance, it.pss, it.rss)
                 // an exit code only when the process exited itself; a signal number otherwise (a native crash)
-                if (it.reason == android.app.ApplicationExitInfo.REASON_EXIT_SELF) return (it.status and 0xff) shl 8
-                if (it.status in 1..64) return it.status and 0x7f
+                if (it.reason == android.app.ApplicationExitInfo.REASON_EXIT_SELF) return ((it.status and 0xff) shl 8) to record
+                if (it.status in 1..64) return (it.status and 0x7f) to record
                 // Android records the death first and the zygote's status later (as UNKNOWN, 0, then
                 // EXIT_SELF): a reason without a status may still be completed
-                if (it.reason != android.app.ApplicationExitInfo.REASON_UNKNOWN) return OsConstants.SIGKILL
+                if (it.reason != android.app.ApplicationExitInfo.REASON_UNKNOWN) return OsConstants.SIGKILL to record
             }
             Thread.sleep(50)
         }
         // killed by Android with no signal recorded, not a clean exit
-        return if (recorded) OsConstants.SIGKILL else -1
+        return (if (record != null) OsConstants.SIGKILL else -1) to record
     }
 
     /** The pids of session [of]'s guest programs running in workers. */
@@ -1041,7 +1074,7 @@ object GuestWorkers {
                     }
                     ended && line.toString() == "go"
                 }.getOrDefault(false)
-            }, testWorker = testWorker)
+            }, testWorker = testWorker, program = argv[0])
             if (pid <= 0 && testWorker != null && worker > 1) FrameAcquireWorkerProbe.revoke(owner, worker)
             handedOver = true
             programFds.filter { it !== table }.forEach { runCatching { it.close() } }

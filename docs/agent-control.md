@@ -538,7 +538,10 @@ Neither stabilization nor prediction refreshes camera timestamps or creates gest
 Each session writes `events.jsonl` beside its other artifacts: the lifecycle (`session.created`,
 `compositor.started`, `guest.exited`, ...) plus `agent.ready` (the guest agent is up),
 `focus.changed` (the focused app, focusable apps or base-layer order changed),
-`keyboard.changed` (Steam's on-screen keyboard opened or closed) and `agent.launch_requested`.
+`keyboard.changed` (Steam's on-screen keyboard opened or closed), `agent.launch_requested` and
+`guest.worker_ended` (a worker process running a program ended, other than by the program exiting
+itself, before the session's teardown: the program, Android's exit reason, status, description and
+importance, and its memory in MB).
 
 ## UI test tags
 
