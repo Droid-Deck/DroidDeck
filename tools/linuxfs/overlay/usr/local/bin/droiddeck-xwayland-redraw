@@ -1,0 +1,90 @@
+#!/bin/sh
+set -eu
+
+case "${DD_XWAYLAND_REDRAW:-auto}" in
+    on) ;;
+    auto) [ "${DD_XWAYLAND_KPAD:-}" = 1 ] || exit 1 ;;
+    *) exit 1 ;;
+esac
+bridge=/usr/local/share/vkbridge/droidbridge_icd.json
+client=${DD_VKBRIDGE_FALLBACK_ICD:-}
+socket=${VKBRIDGE_SOCKET:-}
+[ "${DD_VKBRIDGE:-}" = 1 ] &&
+    [ -r "$client" ] && [ -n "$socket" ] && [ -n "${XDG_RUNTIME_DIR:-}" ] || exit 1
+case ${VK_DRIVER_FILES:-} in
+    "$bridge") ;;
+    '') [ "${DD_BOTTOM_DESKTOP:-}" = 1 ] || exit 1 ;;
+    *) exit 1 ;;
+esac
+[ -x /usr/local/libexec/droiddeck-panvk-x11/Xwayland ] &&
+    [ "$(dpkg-query -W -f='${Version}' xwayland 2>/dev/null)" = '2:24.1.10-1' ] &&
+    /usr/local/bin/droiddeck-kwin-mesa --available || exit 1
+
+# LinuxRuntime can bind the same Mali character device at each render-node path.
+[ -c /dev/mali0 ] || exit 1
+mali=$(stat -Lc '%t:%T' /dev/mali0)
+found=false
+for node in /dev/dri/renderD*; do
+    [ -c "$node" ] || continue
+    [ "$(stat -Lc '%t:%T' "$node")" = "$mali" ] || exit 1
+    found=true
+done
+[ "$found" = true ] || exit 1
+
+if [ "${DD_BOTTOM_DESKTOP:-}" = 1 ]; then
+    # The bottom guest starts KDE directly and skips the top session's Vulkan loader setup.
+    top=${DD_XWAYLAND_TOP_SESSION_DIR:-}
+    [ -n "$top" ] && [ -r "$bridge" ] && [ ! -e "$top/vkbridge-fallback" ] || exit 1
+    if [ ! -S "$socket" ]; then
+        [ ! -e "$socket" ] && timeout 10 sh -c 'until [ -S "$1" ]; do sleep 0.1; done' sh "$socket" || exit 1
+    fi
+    if [ ! -f "$top/vkbridge-smoke-passed" ]; then
+        VK_DRIVER_FILES="$bridge" VK_ICD_FILENAMES="$bridge" \
+            timeout 60 /usr/local/bin/droiddeck-vkbridge-smoke --quiet || exit 1
+    fi
+elif [ ! -S "$socket" ]; then
+    exit 1
+fi
+
+export VK_DRIVER_FILES="$client" VK_ICD_FILENAMES="$client"
+driver_is() {
+    info=$(LC_ALL=C timeout 8 /usr/bin/vulkaninfo --summary 2>/dev/null) || return 1
+    ids=$(printf '%s\n' "$info" | sed -n 's/^[[:space:]]*driverID[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' | sort -u)
+    [ "$ids" = "$1" ]
+}
+driver_is DRIVER_ID_MESA_PANVK || exit 1
+if [ "${DD_XWAYLAND_REDRAW:-auto}" = auto ]; then
+    printf '%s\n' "$info" | grep -Eq '^[[:space:]]*deviceName[[:space:]]*=[[:space:]]*Mali-G925-Immortalis MC12[[:space:]]*$' || exit 1
+    printf '%s\n' "$info" | grep -Eq '^[[:space:]]*driverInfo[[:space:]]*=.*PanVK-kbase.*git-5a07217f03' || exit 1
+fi
+
+config=$XDG_RUNTIME_DIR/droiddeck-xwayland-redraw
+relative=vulkan/loader_settings.d/vk_loader_settings.json
+mkdir -p "$config/${relative%/*}"
+exec 9>"$config/lock"
+flock -n 9 || exit 1
+probe=$(mktemp -d "$config/probe.XXXXXXXX")
+endpoint=$XDG_RUNTIME_DIR/vkbridge.sock
+linked=false
+cleanup() {
+    rm -rf -- "$probe"
+    if [ "$linked" = true ]; then rm -f -- "$endpoint"; fi
+}
+trap cleanup EXIT
+if ! [ "$endpoint" -ef "$socket" ]; then
+    ln -sT -- "$socket" "$endpoint" || exit 1
+    linked=true
+fi
+unset VKBRIDGE_SOCKET
+export XDG_CONFIG_DIRS="$probe:${XDG_CONFIG_DIRS:-/etc/xdg}"
+mkdir -p "$probe/${relative%/*}"
+write_profile() {
+    printf '{"file_format_version":"1.0.0","settings":{"app_keys":["%s"],"additional_drivers_use_exclusively":true,"additional_drivers":[{"path":"%s"}]}}\n' \
+        "$1" "$bridge" > "$probe/$relative"
+}
+write_profile /usr/bin/vulkaninfo
+driver_is DRIVER_ID_ARM_PROPRIETARY || exit 1
+write_profile /usr/bin/kwin_wayland
+if [ "${DD_BOTTOM_DESKTOP:-}" = 1 ] && [ -e "$top/vkbridge-fallback" ]; then exit 1; fi
+mv -fT -- "$probe/$relative" "$config/$relative"
+linked=false

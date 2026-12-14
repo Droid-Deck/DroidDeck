@@ -41,6 +41,26 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(set(self.classify(changes)[2]), set(changes))
         self.assertEqual(set(self.classify({self.agent: 'D'})[2]), {self.agent})
 
+    def test_generated_components_never_become_graftable(self):
+        generated = 'build/mali-xwayland/pin/unpacked/linuxfs/usr/local/lib/libEGL.so.1'
+        asset = 'assets/linuxfs/usr/local/lib/libEGL.so.1'
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            inventory = {root / self.agent: self.targets[self.agent], root / generated: asset}
+            with mock.patch.object(deploy_fast, 'ROOT', root), \
+                    mock.patch.object(deploy_fast, 'source_assets', return_value=inventory):
+                for cached in (False, True):
+                    with self.subTest(cached=cached):
+                        if cached:
+                            (root / generated).parent.mkdir(parents=True)
+                            (root / generated).write_bytes(b'component')
+                        targets = deploy_fast.graft_targets()
+                        self.assertEqual(targets, {self.agent: self.targets[self.agent]})
+                        grafts, _, blocked = deploy_fast.classify(
+                            {self.agent: 'M', generated: 'M'}, targets, self.entries | {asset})
+                        self.assertEqual(grafts, targets)
+                        self.assertEqual(set(blocked), {generated})
+
     def test_real_graft_targets_exist_in_the_overlay(self):
         for path in deploy_fast.graft_targets():
             self.assertTrue((deploy_fast.ROOT / path).is_file(), path)

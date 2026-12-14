@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
@@ -13,6 +14,7 @@ import android.os.Message
 import android.os.Messenger
 import android.util.Log
 import android.view.Surface
+import com.droiddeck.launcher.core.DeviceSupport
 import com.droiddeck.launcher.core.HostProcess
 import com.droiddeck.launcher.runtime.DesktopCatalog
 import com.droiddeck.launcher.runtime.LinuxRuntime
@@ -329,7 +331,7 @@ object BottomDesktop {
             val imeDir = File(current.sessionRoot, "bottom-desktop-ime")
             main.post { if (generation == guestGeneration) watchIme(imeDir) }
             val binds = LinuxRuntime.binds(context, current.sessionRoot, runtime, current.sharedStorage, current.binds)
-            val guest = ArrayList(current.guest).apply {
+            val guest = bottomDesktopEnvironment(context, current.guest, current.sessionDir).apply {
                 add("DD_WIDTH=$width")
                 add("DD_HEIGHT=$height")
                 add("DD_DEBUG_DIR=" + dir.path)
@@ -383,6 +385,13 @@ object BottomDesktop {
             }
         }, "bottom-desktop-start").start()
     }
+}
+
+internal fun bottomDesktopEnvironment(
+    context: Context, parent: List<String>, sessionDir: File,
+    mali: Boolean = DeviceSupport.mali(), device: String = Build.DEVICE,
+) = ArrayList(parent).apply {
+    SessionPrefs.xwaylandRedraw(context).addToGuestEnvironment(this, mali, device, sessionDir)
 }
 
 internal fun desktopOutputSize(width: Int, height: Int, fullResolution: Boolean, targetShortSide: Float): Pair<Int, Int> {
