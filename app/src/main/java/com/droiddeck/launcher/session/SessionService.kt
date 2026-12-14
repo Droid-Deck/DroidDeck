@@ -2196,7 +2196,7 @@ class SessionService : Service() {
                     }
                 }
                 gamePid = SteamGameProcess.runningPid(gameId, gamePid)
-                if (gamePid != null) {
+                if (gamePid != null || gameWindowOpen(gameId)) {
                     if (!seen) {
                         Log.i(TAG, "game $gameId started; tracking its exit")
                         mainHandler.post {
@@ -2304,7 +2304,10 @@ class SessionService : Service() {
     }
 
     private fun steamGameRunning(gameId: String): Boolean =
-        SteamGameProcess.running(gameId)
+        SteamGameProcess.running(gameId) || gameWindowOpen(gameId)
+
+    private fun gameWindowOpen(gameId: String): Boolean =
+        SteamGameProcess.windowOpen(gameId, com.droiddeck.launcher.agent.AgentGuest.focus(this))
 
     private fun resumeSession(panelVisible: Boolean = true, restartRecovery: Boolean = true) {
         // An explicit resume restarts the pacing; an automatic one (XR visibility, a queued launch) only marks a
