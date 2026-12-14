@@ -250,6 +250,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
     }
 
     fun setMode(auto: Boolean, mix: Boolean = false) {
+        val returningToAuto = auto && SessionPrefs.gpuDriverMode(activity) != SessionPrefs.GPU_DRIVERS_AUTO
         mode = when {
             auto -> SessionPrefs.GPU_DRIVERS_AUTO
             mix -> SessionPrefs.GPU_DRIVERS_MIX
@@ -257,6 +258,10 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
         }
         SessionPrefs.setGpuDriverMode(activity, mode)
         autoStatus = ""
+        if (returningToAuto) {
+            AutoDriverTrial.reset(activity)
+            lastAutoCheck = 0L
+        }
         if (auto) ensureAuto(force = false)
     }
 
