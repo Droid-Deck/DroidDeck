@@ -1193,7 +1193,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             android.view.ViewConfiguration.get(this).scaledMinimumFlingVelocity.toFloat(), scrollListener)
         applyPlatformPointer(appUiOwnsPointer())
 
-        loading = LoadingState(this, steam = loadingMode() == SessionService.MODE_STEAM)
+        loading = LoadingState(this, steam = activeSessionMode() == SessionService.MODE_STEAM)
         if (!SessionState.running) {
             val repair = intent.getBooleanExtra(EXTRA_REPAIR_RUNTIME, false)
             intent.removeExtra(EXTRA_REPAIR_RUNTIME)
@@ -1448,7 +1448,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 if (loading.visible && !(thawing && !loading.ended)) LoadingOverlay(
                     loading.step, loading.percent, loading.elapsed, loading.hint, loading.ended,
                     topic = loading.topic, readable = loading.readable,
-                    title = loadingTitle(), steam = loadingMode() == SessionService.MODE_STEAM,
+                    title = loadingTitle(), steam = activeSessionMode() == SessionService.MODE_STEAM,
                     onCancel = { SessionService.cancelThaw(this@SessionActivity); finish() },
                     endedDetail = loading.endedDetail,
                     onRetry = { retrySession() },
@@ -3009,7 +3009,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         )
     }
 
-    private fun loadingMode(): String =
+    private fun activeSessionMode(): String =
         if (SessionState.running) SessionState.mode
         else intent.getStringExtra(SessionService.EXTRA_MODE) ?: SessionService.MODE_STEAM
 
@@ -3020,7 +3020,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         else -> getString(R.string.load_steam_paused)
     }
 
-    private fun loadingTitle(): String = when (loadingMode()) {
+    private fun loadingTitle(): String = when (activeSessionMode()) {
         SessionService.MODE_DESKTOP -> getString(R.string.session_starting_desktop)
         SessionService.MODE_RUN -> {
             val program = if (SessionState.running) SessionState.program else intent.getStringExtra(SessionService.EXTRA_PROGRAM)
@@ -3654,13 +3654,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         android.graphics.Rect(0, 0, metrics.widthPixels, metrics.heightPixels)
     }
 
-    private fun displayMode(): String = SessionPrefs.displayMode(this,
-        intent.getStringExtra(SessionService.EXTRA_MODE) ?: SessionService.MODE_STEAM, intent.getStringExtra(SessionService.EXTRA_PROGRAM))
+    private fun activeSessionProgram(): String? =
+        if (SessionState.running) SessionState.program else intent.getStringExtra(SessionService.EXTRA_PROGRAM)
+
+    private fun displayMode(): String = SessionPrefs.displayMode(this, activeSessionMode(), activeSessionProgram())
 
     private fun portraitOutput(): Boolean = SessionPrefs.portrait(this, SessionState.mode) && !controlsBelowWanted()
 
-    private fun steamSession(): Boolean =
-        (intent.getStringExtra(SessionService.EXTRA_MODE) ?: SessionService.MODE_STEAM) == SessionService.MODE_STEAM
+    private fun steamSession(): Boolean = activeSessionMode() == SessionService.MODE_STEAM
 
     private fun steamMatchesPanel(choice: String = resolutionChoice()): Boolean =
         steamSession() && choice == SessionDisplay.MATCH_SCREEN
@@ -3676,9 +3677,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun resolutionChoice(portrait: Boolean = SessionPrefs.portrait(this, SessionState.mode)): String {
         val mode = displayMode()
-        val program = intent.getStringExtra(SessionService.EXTRA_PROGRAM)
-        return if (intent.getStringExtra(SessionService.EXTRA_MODE) == SessionService.MODE_RUN &&
-            Library.drawsAtPanel(program) && !SessionPrefs.resolutionChosen(this, mode, portrait))
+        return if (activeSessionMode() == SessionService.MODE_RUN &&
+            Library.drawsAtPanel(activeSessionProgram()) && !SessionPrefs.resolutionChosen(this, mode, portrait))
             SessionDisplay.MATCH_SCREEN
         else SessionPrefs.resolutionChoice(this, mode, SessionDisplay.panelSize(this), portrait, nativeSteamDefault = steamSession())
     }
@@ -5107,7 +5107,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         dualControlsProvisional = ::loading.isInitialized && loading.visible
     }
 
-    private val desktopSession get() = loadingMode() == SessionService.MODE_DESKTOP
+    private val desktopSession get() = activeSessionMode() == SessionService.MODE_DESKTOP
 
     private fun leaveDeckPanel() {
         if (secondScreenMode == SecondScreenMode.DECK_CONTROLS && !SessionState.deckPad) selectSecondScreenMode(secondScreenMode)
@@ -5163,7 +5163,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
      * copied for the game only when the editor saves an actual change.
      */
     private fun openInputEditor(role: InputRole) {
-        val desktop = loadingMode() == SessionService.MODE_DESKTOP
+        val desktop = activeSessionMode() == SessionService.MODE_DESKTOP
         val game = inputGameKey()?.takeUnless { SessionState.inputForAllGames }
         val name = inputGameName()
         val opened = runCatching {
@@ -5566,7 +5566,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun refreshInputProfile() {
         val library = com.droiddeck.launcher.input.InputLibraries.read(this)
-        val desktop = loadingMode() == SessionService.MODE_DESKTOP
+        val desktop = activeSessionMode() == SessionService.MODE_DESKTOP
         val game = inputGameKey()
         SessionState.inputGame = game
         gameDeadZone = game?.let { library.games[it]?.deadZone }

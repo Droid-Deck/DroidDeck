@@ -90,6 +90,19 @@ class SteamUiScaleTest(unittest.TestCase):
                 self.assertTrue(initialize(self.root, 1280, 960))
                 self.assertAlmostEqual(initial_scale(1280, 960), float(self.scale(self.config.read_text())))
 
+    def test_unmatched_legacy_scale_can_be_recognized_on_its_original_panel(self):
+        old_scale = initial_scale(1920, 1080)
+        original = seed_text('"InstallConfigStore" {}', old_scale)[0]
+        self.config.write_text(original)
+        self.marker.write_text('1\n')
+        self.assertFalse(initialize(self.root, 1280, 960))
+        self.assertEqual(original, self.config.read_text())
+        self.assertEqual('1', self.marker.read_text().strip())
+        self.assertFalse(initialize(self.root, 1920, 1080))
+        self.assertEqual(f'scale:{old_scale:.9f}', self.marker.read_text().strip())
+        self.assertTrue(initialize(self.root, 1280, 960))
+        self.assertAlmostEqual(initial_scale(1280, 960), float(self.scale(self.config.read_text())))
+
     def test_does_not_take_control_of_an_old_manual_or_auto_setting(self):
         for value in (1.4, 1.7, -1):
             with self.subTest(value=value):
@@ -98,7 +111,7 @@ class SteamUiScaleTest(unittest.TestCase):
                 self.marker.write_text('1\n')
                 self.assertFalse(initialize(self.root, 1920, 1080))
                 self.assertEqual(original, self.config.read_text())
-                self.assertEqual('user', self.marker.read_text().strip())
+                self.assertEqual('1', self.marker.read_text().strip())
 
     def test_client_resolution_opt_out_does_not_apply_a_native_scale(self):
         initialize(self.root, 1280, 720)

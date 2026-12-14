@@ -220,7 +220,8 @@ def initialize(steam_root, width, height):
         atomic_write(marker, f'{PENDING_SCALE}{scale:.9f}\n{previous or ""}\n')
         atomic_write(config, updated)
         print(f'== steam: handheld UI scale {scale:.3f} for {width}x{height}')
-    marker_value = f'{MANAGED_SCALE}{scale:.9f}' if managed else 'user'
+    # The legacy marker does not identify the size it was written for.
+    marker_value = f'{MANAGED_SCALE}{scale:.9f}' if managed else ('1' if previous == '1' else 'user')
     if marker_value != saved_marker or updated != text:
         atomic_write(marker, marker_value + '\n')
     return updated != text
