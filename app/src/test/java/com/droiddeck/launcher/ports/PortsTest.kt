@@ -804,6 +804,21 @@ class PortsTest {
         assertFalse(PortsState.deliveredAny("single-file"))
     }
 
+    @Test fun gameFileDiscoveryChecksTheMatchedFileNotItsScanRoot() {
+        val root = tmp.newFolder("scan-root")
+        val nested = File(root, "a").apply { mkdir() }
+        val file = File(nested, "Data.rsdk").apply { writeText("partial") }
+        val need = PortCatalog.fromRecompa(JSONObject(recompa), listOf("arm64-v8a")).first { it.id == "sonic-cd" }.needs.single()
+        val pending = PortPartial.begin(emptySet(), nested.path)
+        assertFalse(PortMatch.holdsGame(root, need) { PortPartial.isPartial(pending, it) })
+        val pausedParent = PortPartial.begin(emptySet(), root.path)
+        val completeFile = PortPartial.finish(pausedParent, file.path)
+        assertTrue(PortMatch.holdsGame(root, need) { PortPartial.isPartial(completeFile, it) })
+        assertFalse(PortMatch.holdsGame(root, null) { PortPartial.isPartial(completeFile, it) })
+        File(root, "b").apply { mkdir() }.resolve(file.name).writeText("complete")
+        assertTrue(PortMatch.holdsGame(root, need) { PortPartial.isPartial(pending, it) })
+    }
+
     @Test fun aCompletedNestedFolderIsReadyUntilAnOverlappingWrite() {
         val root = tmp.newFolder("paused-parent").path
         val nested = "$root/export"

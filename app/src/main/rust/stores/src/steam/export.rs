@@ -159,14 +159,11 @@ pub fn run(session: &crate::steam::session::Session, req: &ExportRequest, cancel
     let last = std::sync::Mutex::new(std::time::Instant::now());
     for depot in &prepared {
         let bytes = crate::steam::depot_writer::depot_total_bytes(&depot.manifest);
-        if journal.is_installed(depot.depot_id, depot.manifest_id) {
-            base.fetch_add(bytes, Ordering::Relaxed);
-            continue;
-        }
         if cancelled() {
             return fail("cancelled");
         }
-        journal.begin_depot(depot.depot_id);
+        // An export destination can be moved or changed while the job is stopped. The writer
+        // reuses verified chunks, so journal completion cannot hide missing files.
         let outcome = download_prepared_with(
             depot, &servers, &req.target_dir, &req.ca_bundle_path, workers, process, true, cancel,
             &|done| {
@@ -184,7 +181,6 @@ pub fn run(session: &crate::steam::session::Session, req: &ExportRequest, cancel
         if let Some(err) = outcome.error {
             return fail(format!("depot {}: {err}", depot.depot_id));
         }
-        journal.finish_depot(depot.depot_id, depot.manifest_id);
         base.fetch_add(bytes, Ordering::Relaxed);
         events.progress(base.load(Ordering::Relaxed), total, PHASE_DOWNLOADING);
     }
@@ -198,7 +194,7 @@ pub fn run(session: &crate::steam::session::Session, req: &ExportRequest, cancel
         .collect();
     let (copied, skipped) = match materialize_links(&req.target_dir, &links, cancel) {
         Ok(counts) => counts,
-        // The journal stays, so a retry downloads nothing and only writes the links again.
+        // The journal and verified chunks can be reused when retrying the links.
         Err(err) if cancelled() => {
             log(&format!("export: links stopped: {err}"));
             return fail("cancelled");

@@ -929,6 +929,11 @@ mod tests {
         }
         drop(prepared);
 
+        // A completed depot needs no CDN request when all of its output still matches.
+        let complete = write_depot(&request, &cancel, &|_| {}, &|_| {});
+        assert!(complete.ok());
+        assert_eq!(complete.bytes_verified, 15);
+
         // A resumed run reads back what is on disk and fetches only what is wrong or missing.
         fs::write(dir.join("bin/game.exe"), b"helloWORLD").unwrap();
         let again = prepare(&request, &cancel).unwrap();
@@ -941,6 +946,13 @@ mod tests {
                 offset: 5
             }]
         );
+        drop(again);
+        fs::remove_file(dir.join("data/copy.bin")).unwrap();
+        let missing = prepare(&request, &cancel).unwrap();
+        assert_eq!(missing.bytes_verified, 5);
+        assert_eq!(missing.chunks.len(), 1);
+        assert_eq!(missing.chunks[0].targets.len(), 2);
+        drop(missing);
         let _ = fs::remove_dir_all(&dir);
     }
 

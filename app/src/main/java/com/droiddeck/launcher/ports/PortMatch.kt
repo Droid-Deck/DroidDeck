@@ -120,18 +120,29 @@ object PortMatch {
     // The file a port names, matched without case, up to 4 folders below [dir].
     // Names come from a remote catalog, so "." and ".." are refused and a match reached through a link that leaves
     // [dir] does not count.
-    fun locate(dir: File, name: String): File? {
+    fun locate(dir: File, name: String, accept: (File) -> Boolean = { true }): File? {
         val parts = name.replace('\\', '/').split('/').filter { it.isNotEmpty() }
         if (parts.isEmpty() || parts.any { it == "." || it == ".." }) return null
         val base = runCatching { dir.canonicalPath.trimEnd('/') + "/" }.getOrNull() ?: return null
         var level = listOf(dir)
         repeat(5) {
-            for (d in level) resolve(d, parts, base)?.let { return it }
+            for (d in level) resolve(d, parts, base)?.takeIf(accept)?.let { return it }
             // A linked folder that leads out of [dir] is not searched.
             level = level.flatMap { d -> d.listFiles()?.filter { it.isDirectory && runCatching { it.canonicalPath.startsWith(base) }.getOrDefault(false) }?.sortedBy { it.name }.orEmpty() }
             if (level.size > 400) return null
         }
         return null
+    }
+
+    internal fun holdsGame(dir: File, need: PortCatalog.DataNeed?, partial: (String) -> Boolean): Boolean {
+        if (!dir.isDirectory) return false
+        need?.fileName?.let { name ->
+            return locate(dir, name) { it.isFile && !partial(it.path) } != null
+        }
+        if (partial(dir.path)) return false
+        val names = need?.names.orEmpty()
+        if (names.isNotEmpty()) return names.all { name -> locate(dir, name) { !partial(it.path) } != null }
+        return !dir.list().isNullOrEmpty()
     }
 
     // Each step of the name must stay inside [inside] (a canonical folder path ending in "/"), so no part of the search
