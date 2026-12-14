@@ -69,7 +69,11 @@ class MachlatorToolTest(unittest.TestCase):
         subprocess.run([str(launcher), "waitforexitandrun", game, "-arg"], env=env, check=True)
         self.assertEqual(out.read_text().split("\n")[:4], ["--data", str(compat / "machlator"), game, "-arg"])
         environment = (self.tmp / "args.env").read_text()
-        self.assertIn("ENABLE_GAMESCOPE_WSI=0", environment)
+        self.assertNotIn("ENABLE_GAMESCOPE_WSI=0", environment)
+        listed = Path("/tmp/droiddeck-machlator-apps")
+        self.assertIn("1562430", listed.read_text().split())
+        subprocess.run([str(launcher), "waitforexitandrun", game], env=env, check=True)
+        self.assertEqual(1, listed.read_text().split().count("1562430"))
         self.assertIn("DISABLE_VK_LAYER_VALVE_steam_fossilize_1=1", environment)
         self.assertTrue((compat / "machlator" / "logs").is_dir())
 

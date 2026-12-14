@@ -696,13 +696,16 @@ case $verb in
 esac
 """ + DD_GAME_CPUS_SETUP + """
 dd_game_cpus
-# Fossilize follows the runtime's pipeline creation into an invalid jump, and gamescope's WSI layer crashed Turnip under
-# the runtime's present thread; the runtime keeps its own pipeline cache and presents through Xwayland.
-export DISABLE_VK_LAYER_VALVE_steam_fossilize_1=1 ENABLE_GAMESCOPE_WSI=0
+# Fossilize follows the runtime's pipeline creation into an invalid jump; the runtime keeps its own pipeline cache.
+export DISABLE_VK_LAYER_VALVE_steam_fossilize_1=1
 data=${STEAM_COMPAT_DATA_PATH:-$HOME/.local/share/machlator/${SteamAppId:-0}}/machlator
 mkdir -p "$data/logs"
 if [ -z "${MACHLATOR_STEAM_LIBDIR:-}" ] && [ -f "${STEAM_COMPAT_CLIENT_INSTALL_PATH:-$HOME/.local/share/Steam}/linuxarm64/steamclient.so" ]; then
   export MACHLATOR_STEAM_LIBDIR=${STEAM_COMPAT_CLIENT_INSTALL_PATH:-$HOME/.local/share/Steam}/linuxarm64
+fi
+# droiddeck-session passes touches through to the games listed here (Machlator makes a finger the mouse).
+if [ -n "${SteamAppId:-}" ] && ! grep -qx "$SteamAppId" /tmp/droiddeck-machlator-apps 2>/dev/null; then
+  echo "$SteamAppId" >> /tmp/droiddeck-machlator-apps
 fi
 exec ${DD_TASKSET:-} @RUNTIME@ --data "$data" "$@" > "$data/logs/last-run.txt" 2>&1
 """.replace("@RUNTIME@", MAC_RUNTIME)

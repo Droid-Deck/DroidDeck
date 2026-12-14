@@ -1639,9 +1639,11 @@ case $mode in
           && echo "== scaling: applied the client's saved scaling filter $filter"
         return 0
       }
+      # Touch passthrough for Android apps and for Mac games, whose Machlator launcher lists their app id: Machlator
+      # turns a finger into the mouse itself, and Steam's own mode for those games (5) drops touches.
       android_touch_mode() {
         [ -n "$app" ] || return 0
-        case " ${DD_ANDROID_APP_IDS:-} " in
+        case " ${DD_ANDROID_APP_IDS:-} $(cat /tmp/droiddeck-machlator-apps 2>/dev/null | tr '\n' ' ') " in
           *" $app "*) xprop -root -f STEAM_TOUCH_CLICK_MODE 32c -set STEAM_TOUCH_CLICK_MODE 4 ;;
         esac
       }
