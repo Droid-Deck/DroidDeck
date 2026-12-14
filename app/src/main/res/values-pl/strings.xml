@@ -340,6 +340,8 @@
     <string name="frozen_empty">Brak zapisanych stanów. Zapisz stan z menu sesji, a będzie tu czekać, aż go wczytasz lub odrzucisz. Aktualizacja aplikacji odrzuca zapisane stany.</string>
     <string name="frozen_busy">Zatrzymaj uruchomioną sesję, aby wczytać ten stan.</string>
     <string name="snapshot_save_failed">Nie udało się zapisać sesji: %1$s</string>
+    <string name="mode_disk_spill">Uśpienie w pamięci masowej</string>
+    <string name="mode_disk_spill_hint">Gdy sesja śpi, jej pamięć jest zapisywana w pamięci masowej zamiast pozostawać w RAM, więc Android rzadziej ją kończy. Wybudzenie trwa trochę dłużej.</string>
     <string name="mode_suspend_note">„Auto” wstrzymuje w tle i wznawia po powrocie. „Ręcznie” czeka na „Wznów”. „Nigdy” nie przerywa działania.</string>
     <string name="mode_startup">Uruchamianie</string>
     <string name="mode_startup_session">Otwórz przy uruchomieniu</string>
@@ -498,11 +500,11 @@
     <string name="comp_display_driver_hint">Rysuje klatki na ekranie w obu trybach. Uruchom ponownie aplikację, aby zastosować.</string>
     <string name="comp_import_adrenotools">Importuj plik zip AdrenoTools…</string>
     <string name="comp_never">nigdy</string>
-    <string name="comp_nightlies_checked">Wersje nightly sprawdzono: %1$s</string>
+    <string name="comp_nightlies_checked">Pakiety sprawdzono: %1$s</string>
     <string name="comp_title">Komponenty</string>
     <string name="comp_about">Informacje o Komponentach</string>
     <string name="comp_check_drivers">Sprawdź nowe sterowniki</string>
-    <string name="comp_check_nightlies">Szukaj nowych pakietów w wersjach nightly</string>
+    <string name="comp_check_nightlies">Sprawdź nowe pakiety</string>
     <string name="comp_proton">Proton</string>
     <string name="comp_proton_note">Wybrany tutaj Proton uruchamia każdą grę, która nie ma własnego wyboru w Steam, a zmiana dokonana w Steam też się tu pojawia. Steam zastępuje Proton od Valve przy aktualizacji; oryginały są zachowywane dla każdej wersji.</string>
     <string name="comp_scope">Konfiguracja</string>
@@ -584,10 +586,10 @@
     <string name="comp_delete_package_body">Usuwa pakiet z aplikacji. Możesz pobrać go ponownie.</string>
     <string name="comp_delete_original_title">Usunąć ten oryginał?</string>
     <string name="comp_delete_original_body">Ten oryginał %1$s pochodzi z wcześniejszej wersji %2$s. Oryginał bieżącej wersji jest zawsze zachowywany.</string>
-    <string name="comp_nightlies_count">W wersjach nightly · %1$d</string>
+    <string name="comp_nightlies_count">Dostępne · %1$d</string>
     <string name="comp_channel_stable">Stabilna</string>
     <string name="comp_channel_nightly">Nightly</string>
-    <string name="comp_refresh_to_list">Odśwież, aby wyświetlić pakiety w Nightlies i DroidDeck.</string>
+    <string name="comp_refresh_to_list">Odśwież, aby wyświetlić pakiety DroidDeck.</string>
     <string name="comp_nothing_new">Nic nowego od ostatniego sprawdzenia.</string>
     <string name="comp_import_wcp">Importuj .wcp</string>
     <string name="comp_restore_original">Przywróć oryginał tego Proton</string>
@@ -1715,7 +1717,7 @@
     <string name="comp_imported">Zaimportowano %1$s</string>
     <string name="comp_swap_cancelled">Anulowano oczekującą zamianę.</string>
     <string name="comp_pick_wcp">Wybierz pakiet komponentu (-linux .wcp)</string>
-    <string name="comp_nightlies_unreachable">Nie udało się połączyć z Nightlies</string>
+    <string name="comp_nightlies_unreachable">Nie udało się połączyć z wydaniami pakietów</string>
     <string name="comp_stored">Zapisano %1$s</string>
     <string name="comp_download_failed">Pobieranie nie powiodło się: %1$s</string>
     <string name="drivers_pick_linux">Wybierz sterownik środowiska Linux (zip -Linux lub pakiet Android + Linux)</string>
@@ -2519,7 +2521,7 @@
     <string name="cmgr_original_kept">Oryginał zainstalowanej wersji zostaje zachowany: to droga powrotu.</string>
     <string name="cmgr_not_stored">Nie przechowywano</string>
     <string name="cmgr_deleted_original">Usunięto oryginał %2$s z %1$s.</string>
-    <string name="cmgr_nightlies_only">Pobieranie odbywa się tylko z wydań Nightlies i DroidDeck</string>
+    <string name="cmgr_nightlies_only">Pobieranie odbywa się tylko z wydań DroidDeck</string>
     <string name="cmgr_nightly_replaced">Pobieranie nie powiodło się: ta wersja nightly mogła zostać zastąpiona nowszą. Odśwież listę i spróbuj ponownie.</string>
     <string name="cmgr_list_predates_checksums">Ta lista pakietów jest starsza niż sumy kontrolne – odśwież ją i spróbuj ponownie</string>
     <string name="cmgr_checksum_mismatch">Niezgodna suma kontrolna</string>

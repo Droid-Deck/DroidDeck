@@ -340,6 +340,8 @@
     <string name="frozen_empty">Belum ada status tersimpan. Simpan status dari menu sesi dan status itu menunggu di sini sampai Anda memuat atau membuangnya. Pembaruan aplikasi membuang status tersimpan.</string>
     <string name="frozen_busy">Hentikan sesi yang sedang berjalan untuk memuat status ini.</string>
     <string name="snapshot_save_failed">Sesi tidak dapat disimpan: %1$s</string>
+    <string name="mode_disk_spill">Tidur ke penyimpanan</string>
+    <string name="mode_disk_spill_hint">Saat sesi tidur, memorinya ditulis ke penyimpanan alih-alih tetap di RAM, sehingga Android lebih kecil kemungkinannya menghentikannya. Bangun butuh waktu sedikit lebih lama.</string>
     <string name="mode_suspend_note">Otomatis menjeda di latar belakang dan melanjutkan saat ditampilkan. Manual menunggu Lanjutkan. Tidak pernah terus berjalan.</string>
     <string name="mode_startup">Mulai</string>
     <string name="mode_startup_session">Buka saat peluncuran</string>
@@ -492,11 +494,11 @@
     <string name="comp_display_driver_hint">Menggambar frame ke layar di kedua mode. Mulai ulang aplikasi untuk menerapkannya.</string>
     <string name="comp_import_adrenotools">Impor zip AdrenoTools…</string>
     <string name="comp_never">tidak pernah</string>
-    <string name="comp_nightlies_checked">Nightlies diperiksa %1$s</string>
+    <string name="comp_nightlies_checked">Paket diperiksa %1$s</string>
     <string name="comp_title">Komponen</string>
     <string name="comp_about">Tentang Komponen</string>
     <string name="comp_check_drivers">Periksa driver baru</string>
-    <string name="comp_check_nightlies">Periksa Nightlies untuk paket baru</string>
+    <string name="comp_check_nightlies">Periksa paket baru</string>
     <string name="comp_proton">Proton</string>
     <string name="comp_proton_note">Proton yang dipilih di sini menjalankan setiap gim yang belum memilih Proton sendiri di Steam, dan perubahan yang dibuat di Steam juga ditampilkan di sini. Steam menggantikan Proton milik Valve saat memperbarui; aslinya tetap disimpan per build.</string>
     <string name="comp_scope">Konfigurasi</string>
@@ -578,10 +580,10 @@
     <string name="comp_delete_package_body">Menghapus paket dari aplikasi. Anda dapat mengunduhnya lagi.</string>
     <string name="comp_delete_original_title">Hapus yang asli ini?</string>
     <string name="comp_delete_original_body">%1$s asli ini berasal dari build %2$s yang lebih lama. Asli build saat ini selalu dipertahankan.</string>
-    <string name="comp_nightlies_count">Di Nightlies · %1$d</string>
+    <string name="comp_nightlies_count">Tersedia · %1$d</string>
     <string name="comp_channel_stable">Stabil</string>
     <string name="comp_channel_nightly">Nightly</string>
-    <string name="comp_refresh_to_list">Segarkan untuk melihat daftar paket di Nightlies dan DroidDeck.</string>
+    <string name="comp_refresh_to_list">Segarkan untuk melihat daftar paket DroidDeck.</string>
     <string name="comp_nothing_new">Tidak ada yang baru sejak pemeriksaan terakhir.</string>
     <string name="comp_import_wcp">Impor .wcp</string>
     <string name="comp_restore_original">Pulihkan yang asli dari Proton ini</string>
@@ -1675,7 +1677,7 @@
     <string name="comp_imported">Diimpor %1$s</string>
     <string name="comp_swap_cancelled">Pergantian yang tertunda dibatalkan.</string>
     <string name="comp_pick_wcp">Pilih paket komponen (-linux .wcp)</string>
-    <string name="comp_nightlies_unreachable">Nightlies tidak dapat dihubungi</string>
+    <string name="comp_nightlies_unreachable">Rilis paket tidak dapat dihubungi</string>
     <string name="comp_stored">Disimpan %1$s</string>
     <string name="comp_download_failed">Unduhan gagal: %1$s</string>
     <string name="drivers_pick_linux">Pilih driver runtime Linux (zip -Linux atau bundle Android + Linux)</string>
@@ -2440,7 +2442,7 @@
     <string name="cmgr_original_kept">Yang asli dari build terinstal disimpan: itulah cara untuk kembali.</string>
     <string name="cmgr_not_stored">Tidak tersimpan</string>
     <string name="cmgr_deleted_original">Menghapus yang asli %1$s dari %2$s.</string>
-    <string name="cmgr_nightlies_only">Unduhan hanya berasal dari rilis Nightlies dan DroidDeck</string>
+    <string name="cmgr_nightlies_only">Unduhan hanya berasal dari rilis DroidDeck</string>
     <string name="cmgr_nightly_replaced">Unduhan gagal: build nightly ini mungkin sudah diganti dengan yang lebih baru. Segarkan daftar lalu coba lagi.</string>
     <string name="cmgr_list_predates_checksums">Daftar paket ini dibuat sebelum adanya checksum - segarkan dan coba lagi</string>
     <string name="cmgr_checksum_mismatch">Checksum tidak cocok</string>

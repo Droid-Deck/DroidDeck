@@ -6,6 +6,7 @@ on:
       - 'tools/dxvk/**'
       - 'tools/vkd3d-proton/**'
       - 'tools/components/apply-series.sh'
+      - 'tools/components/upstream-release.sh'
       - 'tools/powervr/dxvk.env'
       - 'tools/tests/test_dxvk_*.py'
       - '.github/workflows/graphics-patches.yml'
@@ -14,6 +15,7 @@ on:
       - 'tools/dxvk/**'
       - 'tools/vkd3d-proton/**'
       - 'tools/components/apply-series.sh'
+      - 'tools/components/upstream-release.sh'
       - 'tools/powervr/dxvk.env'
       - 'tools/tests/test_dxvk_*.py'
       - '.github/workflows/graphics-patches.yml'
@@ -42,6 +44,7 @@ jobs:
           python3 -I tools/dxvk/check_d3d9_single_sample.py "$src"
           python3 -I tools/dxvk/check_keyed_mutex_fence.py "$src/src/dxvk/dxvk_image.cpp"
           python3 -I tools/dxvk/check_keyed_mutex_release_flush.py "$src/src/d3d11/d3d11_resource.cpp"
+          bash tools/components/apply-series.sh tools/dxvk/patches/gplasync "$src"
       - name: PowerVR pack recipe
         run: |
           set -euo pipefail
@@ -56,4 +59,4 @@ jobs:
           set -euo pipefail
           git clone -q --depth=1 --branch "$(cat tools/vkd3d-proton/patches/release)" https://github.com/HansKristian-Work/vkd3d-proton.git "$RUNNER_TEMP/vkd3d-proton"
           bash tools/components/apply-series.sh tools/vkd3d-proton/patches "$RUNNER_TEMP/vkd3d-proton"
-      - run: python3 -m unittest tools.tests.test_dxvk_build tools.tests.test_dxvk_keyed_mutex tools.tests.test_dxvk_keyed_mutex_release_flush -v
+      - run: python3 -m unittest tools.tests.test_dxvk_build tools.tests.test_dxvk_keyed_mutex tools.tests.test_dxvk_keyed_mutex_release_flush tools.tests.test_dxvk_upstream_release -v

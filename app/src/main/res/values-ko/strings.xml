@@ -340,6 +340,8 @@
     <string name="frozen_empty">아직 저장된 상태가 없습니다. 세션 메뉴에서 상태를 저장하면 불러오거나 버릴 때까지 여기에서 대기합니다. 앱을 업데이트하면 저장된 상태가 삭제됩니다.</string>
     <string name="frozen_busy">이 상태를 불러오려면 실행 중인 세션을 중지하세요.</string>
     <string name="snapshot_save_failed">세션을 저장하지 못했습니다: %1$s</string>
+    <string name="mode_disk_spill">저장소로 절전</string>
+    <string name="mode_disk_spill_hint">세션이 절전 상태일 때 메모리를 RAM에 두지 않고 저장소에 기록하므로 Android가 세션을 종료할 가능성이 줄어듭니다. 복귀에 시간이 조금 더 걸립니다.</string>
     <string name="mode_suspend_note">자동: 백그라운드에서 일시 중지되고 다시 표시되면 재개됩니다. 수동: \"재개\"를 탭할 때까지 기다립니다. 안 함: 계속 실행됩니다.</string>
     <string name="mode_startup">시작</string>
     <string name="mode_startup_session">실행 시 열기</string>
@@ -492,11 +494,11 @@
     <string name="comp_display_driver_hint">두 모드 모두에서 화면 출력을 담당합니다. 앱을 다시 시작한 후 적용됩니다.</string>
     <string name="comp_import_adrenotools">AdrenoTools zip 가져오기…</string>
     <string name="comp_never">없음</string>
-    <string name="comp_nightlies_checked">Nightlies 확인 시각 %1$s</string>
+    <string name="comp_nightlies_checked">패키지 확인 시각 %1$s</string>
     <string name="comp_title">구성 요소</string>
     <string name="comp_about">구성 요소 정보</string>
     <string name="comp_check_drivers">새 드라이버 확인</string>
-    <string name="comp_check_nightlies">Nightlies의 새 패키지 확인</string>
+    <string name="comp_check_nightlies">새 패키지 확인</string>
     <string name="comp_proton">Proton</string>
     <string name="comp_proton_note">여기에서 선택한 Proton은 Steam에서 Proton을 따로 선택하지 않은 모든 게임을 실행하며, Steam에서 변경한 내용도 여기에 표시됩니다. Steam 업데이트 시 Valve의 Proton이 교체되지만 각 빌드의 원본 파일은 유지됩니다.</string>
     <string name="comp_scope">구성</string>
@@ -578,10 +580,10 @@
     <string name="comp_delete_package_body">앱에서 이 패키지를 제거합니다. 나중에 다시 다운로드할 수 있습니다.</string>
     <string name="comp_delete_original_title">이 원본 버전을 삭제하시겠습니까?</string>
     <string name="comp_delete_original_body">이 %1$s 원본 버전은 %2$s의 이전 빌드에서 가져온 것입니다. 현재 빌드의 원본 버전은 항상 유지됩니다.</string>
-    <string name="comp_nightlies_count">Nightlies 내 · %1$d</string>
+    <string name="comp_nightlies_count">사용 가능 · %1$d</string>
     <string name="comp_channel_stable">안정판</string>
     <string name="comp_channel_nightly">나이틀리</string>
-    <string name="comp_refresh_to_list">새로 고쳐 Nightlies 및 DroidDeck의 패키지를 나열합니다.</string>
+    <string name="comp_refresh_to_list">새로 고쳐 DroidDeck 패키지를 나열합니다.</string>
     <string name="comp_nothing_new">마지막 확인 이후 새로운 내용이 없습니다.</string>
     <string name="comp_import_wcp">.wcp 가져오기</string>
     <string name="comp_restore_original">이 Proton의 원본 파일 복원</string>
@@ -1674,7 +1676,7 @@
     <string name="comp_imported">%1$s 가져옴</string>
     <string name="comp_swap_cancelled">대기 중이던 교체가 취소되었습니다.</string>
     <string name="comp_pick_wcp">구성 요소 패키지 선택(-linux .wcp)</string>
-    <string name="comp_nightlies_unreachable">Nightlies에 연결할 수 없습니다</string>
+    <string name="comp_nightlies_unreachable">패키지 릴리스에 연결할 수 없습니다</string>
     <string name="comp_stored">%1$s 저장됨</string>
     <string name="comp_download_failed">다운로드 실패: %1$s</string>
     <string name="drivers_pick_linux">Linux 런타임 드라이버 선택(-Linux zip 또는 Android + Linux 번들)</string>
@@ -2439,7 +2441,7 @@
     <string name="cmgr_original_kept">설치된 빌드의 원본은 되돌리기 위해 유지됩니다.</string>
     <string name="cmgr_not_stored">저장되지 않음</string>
     <string name="cmgr_deleted_original">%2$s의 %1$s 원본을 삭제했습니다.</string>
-    <string name="cmgr_nightlies_only">Nightlies 및 DroidDeck 릴리스에서만 다운로드할 수 있습니다</string>
+    <string name="cmgr_nightlies_only">DroidDeck 릴리스에서만 다운로드할 수 있습니다</string>
     <string name="cmgr_nightly_replaced">다운로드 실패: 이 나이틀리 빌드가 더 새로운 빌드로 교체되었을 수 있습니다. 목록을 새로 고친 후 다시 시도하세요.</string>
     <string name="cmgr_list_predates_checksums">이 패키지 목록은 체크섬 도입 이전의 것입니다. 새로 고친 후 다시 시도하세요</string>
     <string name="cmgr_checksum_mismatch">체크섬 불일치</string>
