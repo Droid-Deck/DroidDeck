@@ -435,7 +435,7 @@ object PortsState {
 
     // [move]: the files leave [source] as they arrive, and the store install they came from (if any) is uninstalled.
     fun copyData(context: Context, port: PortCatalog.Port, need: PortCatalog.DataNeed?, source: File, target: File, shape: PortData.Shape,
-                 named: List<String> = emptyList(), move: Boolean = false) {
+                 named: List<String> = emptyList(), move: Boolean = false, keepExistingZip: Boolean = false) {
         val app = context.applicationContext
         // A ZIP is written beside the folder it is named after, so it holds that file, not the folder.
         val writes = if (shape == PortData.Shape.ZIP) PortData.Plan(source, target, shape).zipFile else target
@@ -467,9 +467,14 @@ object PortsState {
                             if (!DownloadQueue.stopForRemoval(app, o.key)) throw Refused(app.getString(R.string.ports_move_store_busy, o.title))
                             reserve(o.key)
                         }
+                        if (keepExistingZip && synchronized(partialLock) {
+                                PortPartial.isTreePartial(pendingEdits.applyTo(readPartial(app)), source.path)
+                            }) throw Refused(app.getString(R.string.ports_zip_source_incomplete))
                         val record = File(app.filesDir, "ports/copies/%08x.json".format(target.absolutePath.hashCode()))
                         val plan = PortData.plan(port, need, source, target, shape, named, record, move, origin?.keep.orEmpty())
-                        PortData.copy(plan, { stop.get() || handle.isCancelled }, { if (plan.result == plan.target) markPartial(app, plan.target.path) }) { p ->
+                        PortData.copy(plan, { stop.get() || handle.isCancelled },
+                            starting = { if (plan.result == plan.target) markPartial(app, plan.target.path) },
+                            keepExistingZip = keepExistingZip) { p ->
                             handle.progress(p.done, p.total, p.file)
                         }
                     } catch (e: InterruptedException) {
