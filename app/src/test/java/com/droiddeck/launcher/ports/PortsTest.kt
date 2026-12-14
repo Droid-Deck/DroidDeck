@@ -919,6 +919,13 @@ class PortsTest {
         assertThrows(java.io.IOException::class.java) {
             PortData.copy(PortData.Plan(tmp.newFolder("empty-src"), tmp.newFolder("empty-target"), PortData.Shape.FOLDER), starting = { starts++ })
         }
+        val delivered = tmp.newFolder("already-delivered")
+        val original = File(delivered, "a.bin").apply { writeText("original") }
+        assertThrows(InterruptedException::class.java) {
+            PortData.copy(PortData.Plan(File(game, "A"), delivered, PortData.Shape.FOLDER),
+                cancelled = { true }, starting = { starts++ })
+        }
+        assertEquals("original", original.readText())
         assertEquals(0, starts)
         val fresh = File(tmp.root, "fresh-target")
         var existedAtStart: Boolean? = null

@@ -234,6 +234,7 @@ object PortData {
             if (plan.move) { list.forEach { if (it.rel !in plan.keep) remove(it.file) }; pruneEmpty(plan) }
             return zip
         }
+        if (cancelled()) throw InterruptedException()
         starting()
         if (!plan.target.isDirectory && !plan.target.mkdirs()) throw IOException("could not create ${plan.target}")
         val record = readRecord(plan.record)
