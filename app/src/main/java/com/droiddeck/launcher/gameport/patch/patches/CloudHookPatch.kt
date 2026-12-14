@@ -55,35 +55,6 @@ object CloudHookPatch : ApkPatch {
             (named("package") && nameAttribute().isGamePortPackage()) || (named("provider") && authoritiesAttribute()?.endsWith(CLOUD_SUFFIX) == true)
         }.isNotEmpty()
 
-    /** Writes who patched the game, replacing any mark already there: only that GamePort lists the game as its own and starts it. */
-    fun markOwner(session: PatchSession, owner: String) {
-        session.manifest.takeNodesEach({ named("manifest") }) {
-            takeNodesEach({ named("application") }) {
-                takeNodes {
-                    this.takeEach<JSONObject>({ named("meta-data") && nameAttribute() == META_OWNER }) { null }
-                    this?.put(element("meta-data", ManifestAttr("name", ATTR_NAME, "STRING", META_OWNER), ManifestAttr("value", ATTR_VALUE, "STRING", owner)))
-                }
-            }
-        }
-    }
-
-    /** Takes the hook's manifest entries out again; the caller removes the dex. */
-    fun removeFrom(session: PatchSession) {
-        session.manifest.takeNodesEach({ named("manifest") }) {
-            takeNodes {
-                this.takeEach<JSONObject>({ isGamePortQueries() }) { null }
-                this
-            }
-            takeNodesEach({ named("application") }) {
-                takeNodes {
-                    this.takeEach<JSONObject>({ named("provider") && nameAttribute() == HOOK_PROVIDER }) { null }
-                    this.takeEach<JSONObject>({ named("meta-data") && nameAttribute() == META_OWNER }) { null }
-                    this
-                }
-            }
-        }
-    }
-
     override fun apply(session: PatchSession, context: PatchContext, assets: PatchAssets) {
         session.addFile(session.existingHookDex ?: session.nextDexName(), assets.hookDex.open().use { it.readBytes() })
 

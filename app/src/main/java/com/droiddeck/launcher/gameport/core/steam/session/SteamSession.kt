@@ -4,10 +4,7 @@ package com.droiddeck.launcher.gameport.core.steam.session
 
 import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesClientserver.CMsgClientGamesPlayed
 import `in`.dragonbra.javasteam.enums.EResult
-import `in`.dragonbra.javasteam.steam.authentication.AuthSessionDetails
 import `in`.dragonbra.javasteam.steam.authentication.AuthenticationException
-import `in`.dragonbra.javasteam.steam.authentication.IAuthenticator
-import `in`.dragonbra.javasteam.steam.authentication.IChallengeUrlChanged
 import `in`.dragonbra.javasteam.steam.handlers.steamuser.LogOnDetails
 import `in`.dragonbra.javasteam.steam.handlers.steamuser.SteamUser
 import `in`.dragonbra.javasteam.steam.handlers.steamuser.callback.LoggedOnCallback
@@ -289,21 +286,6 @@ class SteamSession(private val cellId: Int = 0) {
 
     private val _licenses = MutableStateFlow<List<License>?>(null)
 
-    private val _personaNames = MutableStateFlow<Map<Long, String>>(emptyMap())
-
-    /** The names Steam gave to accounts of the family, by account id, as they are asked for with [requestPersonaNames]. */
-    val personaNames: StateFlow<Map<Long, String>> = _personaNames.asStateFlow()
-
-    /** Asks Steam the names of these accounts (account ids); they arrive in [personaNames]. */
-    fun requestPersonaNames(accountIds: Collection<Long>) {
-        val missing = accountIds.filter { it !in _personaNames.value }
-        if (missing.isEmpty()) return
-        val friends = client.getHandler(`in`.dragonbra.javasteam.steam.handlers.steamfriends.SteamFriends::class.java) ?: return
-        runCatching {
-            friends.requestFriendInfo(missing.map { SteamID(it, `in`.dragonbra.javasteam.enums.EUniverse.Public, `in`.dragonbra.javasteam.enums.EAccountType.Individual) })
-        }
-    }
-
     /** Licenses of the signed-in account (own and family-shared); null until Steam sent them. */
     val licenses: StateFlow<List<License>?> = _licenses.asStateFlow()
 
@@ -355,12 +337,6 @@ class SteamSession(private val cellId: Int = 0) {
             if (justDeclared) connectTokens.refusedPlaying()
         }
         callbacks.subscribe(LicenseListCallback::class.java) { _licenses.value = it.licenseList }
-        callbacks.subscribe(`in`.dragonbra.javasteam.steam.handlers.steamfriends.callback.PersonaStateCallback::class.java) {
-            val name: String? = it.playerName
-            if (!name.isNullOrBlank() && it.friendId.accountType == `in`.dragonbra.javasteam.enums.EAccountType.Individual) {
-                _personaNames.value = _personaNames.value + (it.friendId.accountID to name)
-            }
-        }
         callbacks.subscribe(AccountInfoCallback::class.java) { accountName?.complete(it.personaName) }
         scope.launch {
             while (isActive) {
@@ -374,44 +350,6 @@ class SteamSession(private val cellId: Int = 0) {
         val deferred = CompletableDeferred<Unit>().also { connected = it }
         client.connect()
         withTimeout(CONNECT_TIMEOUT_MS) { deferred.await() }
-    }
-
-    /**
-     * Runs the QR flow: [onChallengeUrl] receives the URL to render (and each refreshed one);
-     * returns the account name and refresh token once the user approved the sign-in in the Steam mobile app.
-     */
-    suspend fun authenticateWithQr(deviceName: String, onChallengeUrl: (String) -> Unit): StoredCredentials {
-        connect()
-        val details = AuthSessionDetails().apply {
-            deviceFriendlyName = deviceName
-            clientOSType = EOSType.AndroidUnknown
-        }
-        val session = client.authentication.beginAuthSessionViaQR(details).await() ?: error("Steam returned no QR session")
-        session.challengeUrlChanged = IChallengeUrlChanged { changed -> changed?.let { onChallengeUrl(it.challengeUrl) } }
-        onChallengeUrl(session.challengeUrl)
-        val result = session.pollingWaitForResult().await()
-        if (result.refreshToken.isEmpty()) throw AuthenticationException("No refresh token received", EResult.Fail)
-        return StoredCredentials(result.accountName, result.refreshToken)
-    }
-
-    /**
-     * Runs the account name and password flow. Steam Guard is answered through [authenticator]; the password
-     * goes to Steam encrypted and is not kept. Returns the same credentials as the QR flow: the refresh token.
-     */
-    suspend fun authenticateWithCredentials(deviceName: String, username: String, password: String, authenticator: IAuthenticator): StoredCredentials {
-        connect()
-        val details = AuthSessionDetails().apply {
-            this.username = username
-            this.password = password
-            this.authenticator = authenticator
-            persistentSession = true
-            deviceFriendlyName = deviceName
-            clientOSType = EOSType.AndroidUnknown
-        }
-        val session = client.authentication.beginAuthSessionViaCredentials(details).await() ?: error("Steam returned no sign-in session")
-        val result = session.pollingWaitForResult().await()
-        if (result.refreshToken.isEmpty()) throw AuthenticationException("No refresh token received", EResult.Fail)
-        return StoredCredentials(result.accountName, result.refreshToken)
     }
 
     /** Logs on with a refresh token; throws [AuthenticationException] when Steam rejects it. */

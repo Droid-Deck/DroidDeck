@@ -28,9 +28,6 @@ object PatchVersionPatch : ApkPatch {
 
     const val META_KEY = "app.gameport.patch_version"
 
-    /** Recorded instead of a version when the player took GamePort's patch off the game. */
-    const val REMOVED = -1
-
     override fun apply(session: PatchSession, context: PatchContext, assets: PatchAssets) = write(session, context.patchVersion)
 
     fun write(session: PatchSession, value: Int) {

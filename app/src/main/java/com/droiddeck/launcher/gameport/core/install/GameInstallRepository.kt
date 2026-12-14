@@ -19,7 +19,6 @@ import com.droiddeck.launcher.gameport.core.model.VersionOption
 import com.droiddeck.launcher.gameport.core.model.AuthState
 import com.droiddeck.launcher.gameport.core.model.vr.VrPlatforms
 import com.droiddeck.launcher.gameport.patch.GamePatcher
-import com.droiddeck.launcher.gameport.patch.ApkPatch
 import com.droiddeck.launcher.gameport.patch.PatchContext
 import com.droiddeck.launcher.gameport.core.steam.GameDownloader
 import com.droiddeck.launcher.gameport.core.steam.SteamAuthRepository
@@ -793,112 +792,6 @@ class GameInstallRepository @Inject constructor(
         current?.let { jobs[it]?.cancel() }
     }
 
-    /**
-     * [confirmTimeoutMs], when given, bounds the wait for the player to confirm the update: a game left unconfirmed is given up (and counts as
-     * not patched), so the ones after it are not held up by a window nobody answers.
-     */
-    private fun reinstall(appId: Int, patches: List<ApkPatch>, confirmTimeoutMs: Long? = null, disguise: Boolean = false) =
-        synchronized(jobs) { reinstallUnlocked(appId, patches, confirmTimeoutMs, disguise) }
-
-    private fun reinstallUnlocked(appId: Int, patches: List<ApkPatch>, confirmTimeoutMs: Long?, disguise: Boolean) {
-        if (jobs[appId]?.isActive == true) return
-        val packageName = installed.all()[appId]?.takeIf(packages::isInstalled) ?: return
-        events.note(appId, "re-patch requested for $packageName (${patches.joinToString { it.id }})")
-        val account = (auth.authState.value as? AuthState.SignedIn)?.account ?: return fail(appId, InstallError.NotSignedIn)
-        val sources = packages.apkFilesOf(packageName).filter { it.isFile }
-        if (sources.isEmpty()) return fail(appId, InstallError.UnreadableApk)
-        val directory = downloadDirectory(appId).apply { mkdirs() }
-        val needed = sources.sumOf { it.length() }
-        if (needed > directory.usableSpace) {
-            directory.deleteRecursively()
-            return fail(appId, InstallError.NotEnoughSpace(neededBytes = needed, freeBytes = directory.usableSpace))
-        }
-        keepAlive(start = true)
-        val job = scope.launch(start = CoroutineStart.LAZY) {
-            try {
-                setState(appId, InstallState.Patching)
-                // Whether the game is VR decides which patches apply (a flat game gets none of the VR ones).
-                val game = kotlinx.coroutines.withTimeoutOrNull(3_000) { library.observeGame(appId).first() }
-                val isVr = game?.androidBuild?.isVr?.let { it && packages.isHeadset }
-                val shimFiles = shimAchievements(appId)
-                val ownedDlc = game?.let { ownedDlcOf(it) }
-                val patched = patchLock.withLock {
-                    patchedDirectory(directory).deleteRecursively()
-                    sources.map { original ->
-                        val result = File(patchedDirectory(directory), original.name)
-                        result.parentFile?.mkdirs()
-                        val partial = File(result.parentFile, original.name + ".part")
-                        patcher.patch(original, partial, PatchContext(appId, account.steamId, account.displayName, isVr, gameName = game?.name, installedVersionCode = packageName.let(packages::versionCodeOf), keepVersionCode = downloadHasExpansion(directory) || planHasExpansion(appId, packageName) || atOriginalCode(packageName), vrGameActivity = true, ovrPluginStandIn = true, allowPassthrough = com.droiddeck.launcher.gameport.core.model.PassthroughGames.declared(com.droiddeck.launcher.gameport.core.model.PassthroughMode.AUTO, appId, packages.vrFamily), achievementDefinitions = shimFiles.first, achievementsEarned = shimFiles.second, ownedDlc = ownedDlc, missingDlc = game?.let(::missingDlcOf).orEmpty(), familyShared = game?.let(::familySharedOf) == true, hasExpansionFiles = deviceHasExpansion(packageName), deviceFamily = packages.vrFamily, deviceSdk = packages.deviceSdk, metaHighRefresh = false, renamedPackage = renamedPackageFor(appId), restorePackageName = restorePackageNameFor(appId), owner = context.packageName, storeDisguise = packages.storeDisguise && disguise, allFilesAccess = false), patches)
-                        check(partial.renameTo(result)) { "Could not finish the patched APK." }
-                        result
-                    }
-                }
-                setState(appId, InstallState.Installing())
-                // The name the patched game carries: the same as the installed one, unless this GamePort installs it under a name of its own now.
-                val installName = packages.packageNameOf(patched.first()) ?: packageName
-                val renamed = installName != packageName
-                if (renamed) events.note(appId, "the game is installed as $installName, to start on this device")
-                // The copy under the old name is removed once the new one is in: what it kept goes with it, so its saves are sent to Steam first.
-                var savesSent = false
-                if (renamed) {
-                    events.note(appId, "the saves of $packageName are sent before the copy is removed")
-                    savesSent = savesBeforeRemoval.sendBeforeRemoval(packageName)
-                    if (!savesSent) events.note(appId, "the saves of $packageName could not be sent now (offline, or not in time)")
-                }
-                // Under a new name the old copy is the one the device refuses (or the one the player asked to leave): it is removed first, with its big files kept aside and its saves
-                // already sent. Two copies would take the room of two APKs, which an almost full device does not have, and removing the old one afterwards deletes what it holds (Android
-                // deletes a package's expansion folder with it). A removal that is declined leaves the old copy, and the new one is installed beside it as before.
-                // Only when the saves went: without them sent (offline), the old copy is the only one that holds them and stays until the new one is in, as before.
-                if (renamed && savesSent) removeOldCopyFirst(appId, packageName)
-                // Installing over the game can leave its expansion folder empty: the files wait aside, and come back whatever the outcome. Put aside when the turn of the install
-                // comes, not while it waits behind another one: the game keeps its files meanwhile.
-                var placedUnder: String? = null
-                val outcome = try {
-                    packages.install(
-                        patched,
-                        note = { events.note(appId, it) },
-                        confirmTimeoutMs = confirmTimeoutMs,
-                        onStep = { step, progress -> setState(appId, InstallState.Installing(step, progress)) },
-                        onTurn = { stashExpansionFiles(appId, packageName) },
-                    ).also { if (it == PackageGateway.Outcome.Success) placedUnder = installName }
-                } finally {
-                    // They go back under the name the game has now: the new one only when it really was installed.
-                    withContext(NonCancellable) { restoreExpansionFiles(appId, packageName, into = placedUnder ?: packageName) }
-                }
-                events.note(appId, "re-patch install outcome: $outcome")
-                when (outcome) {
-                    PackageGateway.Outcome.Success -> {
-                        // The new copy is the game from now on: it is written down before anything else, so that a removal that never finishes does not leave GamePort on the old one.
-                        if (renamed) {
-                            installed.put(appId, installName)
-                            incomplete.remove(appId)
-                        }
-                        alignObbVersion(installName)
-                        clearState(appId)
-                        if (renamed) removeLeftoverCopy(appId, packageName)
-                    }
-                    // The player closed Android's window: the patch was not applied. The card stays where it was, waiting for that confirmation, so the page offers to bring it back.
-                    PackageGateway.Outcome.Cancelled -> setState(appId, InstallState.Installing(com.droiddeck.launcher.gameport.core.model.InstallStep.AWAITING_CONFIRMATION, 1f))
-                    PackageGateway.Outcome.Conflict -> fail(appId, InstallError.VersionConflict)
-                    is PackageGateway.Outcome.Failure -> fail(appId, InstallError.Other(outcome.reason))
-                }
-            } catch (e: CancellationException) {
-                clearState(appId)
-                throw e
-            } catch (e: Exception) {
-                events.failure(appId, "re-patch", e)
-                fail(appId, InstallError.Other(e.message))
-            } finally {
-                directory.deleteRecursively()
-            }
-        }
-        // A patch again works on what is already on the device and is short: quitting GamePort does not stop it.
-        repatching.add(appId)
-        job.invokeOnCompletion { repatching.remove(appId); keepAlive(start = false) }
-        jobs[appId] = job
-        job.start()
-    }
-
     fun cancel(appId: Int) {
         // In the install step a cancel gives the session up and keeps the download (see [cancelInstalling]); before it, a cancel throws the download away.
         if (operations.value[appId] is InstallState.Installing && appId !in repatching) return cancelInstalling(appId)
@@ -925,24 +818,6 @@ class GameInstallRepository @Inject constructor(
             }
         } finally {
             leftoverRemovals.remove(appId)
-        }
-    }
-
-    /**
-     * Removes the copy under the old name before the one under the new name is installed: its big files go aside first (they come back under the new name once it is installed) and the
-     * removal waits for the turn of the installs. Said in the game's events. A removal nobody confirms leaves the copy, which is then removed later as before ([removeLeftoverCopy]).
-     */
-    private suspend fun removeOldCopyFirst(appId: Int, oldName: String) {
-        if (!packages.isInstalled(oldName)) return
-        stashExpansionFiles(appId, oldName)
-        events.note(appId, "the copy installed as $oldName is removed before the new one is installed")
-        val removal = packages.uninstallInTurn(oldName)
-        if (removal == PackageGateway.Outcome.Success) {
-            events.note(appId, "$oldName removed")
-        } else {
-            events.note(appId, "$oldName could not be removed first ($removal): the new copy is installed beside it")
-            // The files kept aside go back where they were: the old copy stays the one that holds them until it is removed later.
-            restoreExpansionFiles(appId, oldName, into = oldName)
         }
     }
 
@@ -1115,15 +990,6 @@ class GameInstallRepository @Inject constructor(
     /** True when the download holds expansion files: a `.obb`, or an `obb/` folder the depot spells out. */
     private fun downloadHasExpansion(directory: File): Boolean = directory.walkTopDown().onEnter { it.name != PATCHED_DIR }.any { file ->
         file.isFile && (file.name.endsWith(".obb", ignoreCase = true) || file.relativeTo(directory).path.replace('\\', '/').startsWith("obb/"))
-    }
-
-    /**
-     * An installed game that is still at the version code it came with was left there on purpose (a game with expansion files keeps it, since they are named after it), and GamePort
-     * cannot look in Android/obb to see them again: patching it again does not raise the code, or the game and its files would disagree.
-     */
-    private fun atOriginalCode(packageName: String): Boolean {
-        val original = packages.originalVersionCodeOf(packageName) ?: return false
-        return packages.versionCodeOf(packageName) == original
     }
 
     /** True when the game already has files under `Android/obb`, for a game patched again. */
@@ -1410,30 +1276,6 @@ class GameInstallRepository @Inject constructor(
     private fun obbFolder(packageName: String) = File(Environment.getExternalStorageDirectory(), "Android/obb/$packageName")
 
     private fun obbStash(packageName: String) = File(context.getExternalFilesDir("obb-stash") ?: File(context.filesDir, "obb-stash"), packageName)
-
-    /** Puts the game's expansion files aside before it is installed over; the number of entries kept (zero when it has none or they cannot be moved). */
-    private suspend fun stashExpansionFiles(appId: Int, packageName: String): Int = withContext(Dispatchers.IO) {
-        steppingAside += packageName
-        val result = runCatching { ObbStash.stash(obbFolder(packageName), obbStash(packageName)) }
-            .onFailure { events.failure(appId, "keeping the expansion files aside", it) }
-            .getOrNull() ?: return@withContext 0
-        if (result.moved > 0) events.note(appId, "${result.moved} expansion entr${if (result.moved == 1) "y" else "ies"} kept aside while the game is installed over")
-        result.failures.forEach { events.note(appId, "expansion file not kept aside: $it") }
-        result.moved
-    }
-
-    /** Brings back the expansion files kept aside, and says what happened to each. The copy kept aside stays whenever something went wrong. */
-    private suspend fun restoreExpansionFiles(appId: Int, packageName: String, into: String = packageName) = withContext(Dispatchers.IO) {
-        try {
-            val result = runCatching { ObbStash.restore(obbStash(packageName), obbFolder(into)) }
-                .onFailure { events.failure(appId, "putting the expansion files back", it) }
-                .getOrNull() ?: return@withContext
-            if (result.moved > 0) events.note(appId, "${result.moved} expansion entr${if (result.moved == 1) "y" else "ies"} checked and put back")
-            result.failures.forEach { events.note(appId, "expansion file not put back, the copy kept aside stays: $it") }
-        } finally {
-            steppingAside -= packageName
-        }
-    }
 
     /** What a patch stopped half way left aside is put back, for every installed game: found at the start and before a launch. */
     fun restoreLeftExpansionFiles() {

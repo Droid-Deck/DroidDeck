@@ -18,15 +18,6 @@ interface SteamAuthRepository {
     /** Why and how: connected, reconnecting, offline by choice, or unreachable. */
     val connection: StateFlow<SteamConnection>
 
-    /** Offline mode: stays off Steam until turned off. Turning it off reconnects. */
-    suspend fun setOfflineMode(enabled: Boolean)
-
-    /**
-     * Connects again with the saved token on a new connection, to take a changed download region into account. A download in progress on the
-     * old connection stops and can be resumed. Does nothing when not signed in or in offline mode.
-     */
-    suspend fun reconnect()
-
     /** Restores a previous session from the stored refresh token, if any. */
     suspend fun restoreSession()
 
@@ -41,20 +32,4 @@ interface SteamAuthRepository {
      * screen coming back) opens it again.
      */
     suspend fun release() {}
-
-    /** Starts a QR sign-in; returns when the flow succeeded, failed or was cancelled. */
-    suspend fun beginQrSignIn()
-
-    /** Starts a sign-in with the account name and password; Steam Guard is then answered with [submitGuardCode]. */
-    suspend fun beginCredentialsSignIn(accountName: String, password: String)
-
-    /** The Steam Guard code asked for by [com.droiddeck.launcher.gameport.core.model.AuthState.AwaitingCode]. */
-    fun submitGuardCode(code: String)
-
-    fun cancelSignIn()
-
-    /** Leaves a failed sign-in, back to the choice of how to sign in. */
-    fun resetSignIn()
-
-    suspend fun signOut()
 }

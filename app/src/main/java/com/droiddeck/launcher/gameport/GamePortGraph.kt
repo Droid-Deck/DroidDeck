@@ -18,7 +18,6 @@ import com.droiddeck.launcher.gameport.core.install.PackageGateway
 import com.droiddeck.launcher.gameport.core.settings.PlaytimeStore
 import com.droiddeck.launcher.gameport.core.steam.AchievementUploader
 import com.droiddeck.launcher.gameport.core.steam.AchievementsRepository
-import com.droiddeck.launcher.gameport.core.steam.DownloadRegion
 import com.droiddeck.launcher.gameport.core.steam.FreeLicenseRepository
 import com.droiddeck.launcher.gameport.core.steam.GameDownloader
 import com.droiddeck.launcher.gameport.core.steam.JavaSteamAuthRepository
@@ -31,7 +30,6 @@ import com.droiddeck.launcher.gameport.core.steam.SteamLibraryRepository
 import com.droiddeck.launcher.gameport.core.steam.cache.AchievementCache
 import com.droiddeck.launcher.gameport.core.steam.cache.FileLibraryCacheStore
 import com.droiddeck.launcher.gameport.core.steam.cache.LibraryCacheStore
-import com.droiddeck.launcher.gameport.core.steam.session.KeystoreTokenStore
 import com.droiddeck.launcher.gameport.core.steam.session.SteamIdentityStore
 import com.droiddeck.launcher.gameport.core.steam.session.SteamSessionHolder
 import com.droiddeck.launcher.gameport.core.steam.session.TokenStore
@@ -87,7 +85,6 @@ internal object GamePortGraph {
     val cloudSyncCoordinator by lazy { CloudSyncCoordinator(app, steamSessionHolder, steamAuthRepository, libraryCacheStore, installedGames, baselineStore, syncStatusStore, saveSnapshotStore, pendingSyncStore, playDecisions, gameEventLog, ticketDenials, saveSpaceStore, packageGateway) }
     val connectionKeeper by lazy { ConnectionKeeper(steamAuthRepository, playtimeTracker, gameInstallRepository, cloudSyncCoordinator) }
     val deviceProfile by lazy { DeviceProfile(app) }
-    val downloadRegion by lazy { DownloadRegion(app) }
     val expansionHandoff by lazy { ExpansionHandoff(app) }
     val expansionVerdicts by lazy { ExpansionVerdicts(app) }
     val expansionVerifier by lazy { ExpansionVerifier(app, steamAuthRepository, gameInstallRepository, installedGames, installedBuilds, expansionVerdicts, steamSessionHolder, packageGateway, cloudSyncCoordinator) }
@@ -101,7 +98,7 @@ internal object GamePortGraph {
     val incompleteInstalls by lazy { IncompleteInstalls(app) }
     val installedBuilds by lazy { InstalledBuilds(app) }
     val installedGames by lazy { InstalledGames(app) }
-    val javaSteamAuthRepository by lazy { JavaSteamAuthRepository(tokenStore, steamSessionHolder, libraryCacheStore, steamIdentityStore, achievementCache, downloadRegion) }
+    val javaSteamAuthRepository by lazy { JavaSteamAuthRepository(tokenStore, steamSessionHolder, steamIdentityStore) }
     val steamAuthRepository: SteamAuthRepository get() = javaSteamAuthRepository
     val javaSteamFreeLicenseRepository by lazy { JavaSteamFreeLicenseRepository(steamSessionHolder, javaSteamLibraryRepository) }
     val freeLicenseRepository: FreeLicenseRepository get() = javaSteamFreeLicenseRepository
@@ -109,8 +106,7 @@ internal object GamePortGraph {
     val gameDownloader: GameDownloader by lazy { RustFirstGameDownloader(app, javaSteamGameDownloader) }
     val javaSteamLibraryRepository by lazy { JavaSteamLibraryRepository(steamSessionHolder, libraryCacheStore, steamAuthRepository, knownAndroidApps) }
     val steamLibraryRepository: SteamLibraryRepository get() = javaSteamLibraryRepository
-    val keystoreTokenStore by lazy { KeystoreTokenStore(app) }
-    val clientLoginTokenStore by lazy { ClientLoginTokenStore(app, keystoreTokenStore) }
+    val clientLoginTokenStore by lazy { ClientLoginTokenStore(app) }
     val tokenStore: TokenStore get() = clientLoginTokenStore
     val lifeWatch by lazy { LifeWatch(playtimeTracker) }
     val packageGateway by lazy { PackageGateway(app, deviceProfile) }

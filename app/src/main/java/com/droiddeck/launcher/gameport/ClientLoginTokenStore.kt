@@ -2,7 +2,6 @@ package com.droiddeck.launcher.gameport
 
 import android.content.Context
 import com.droiddeck.launcher.session.SessionPrefs
-import com.droiddeck.launcher.gameport.core.steam.session.KeystoreTokenStore
 import com.droiddeck.launcher.gameport.core.steam.session.StoredCredentials
 import com.droiddeck.launcher.gameport.core.steam.session.TokenStore
 import com.droiddeck.launcher.stores.StoresNative
@@ -11,16 +10,10 @@ import com.droiddeck.launcher.stores.steam.SteamNative
 import org.json.JSONArray
 import org.json.JSONObject
 
-// The login GamePort's Steam session uses: the one the player made inside GamePort's own sign-in, else the login the Steam
-// client in DroidDeck saved ("Remember me"). The client's token is read for each sign-in and kept only in memory.
-internal class ClientLoginTokenStore(private val context: Context, private val own: KeystoreTokenStore) : TokenStore {
-    override fun load(): StoredCredentials? = own.load() ?: clientLogin()
-
-    override fun save(credentials: StoredCredentials) = own.save(credentials)
-
-    override fun clear() = own.clear()
-
-    private fun clientLogin(): StoredCredentials? {
+// The login GamePort's Steam session uses: the one the Steam client in DroidDeck saved ("Remember me"). It is read for each
+// sign-in and kept only in memory.
+internal class ClientLoginTokenStore(private val context: Context) : TokenStore {
+    override fun load(): StoredCredentials? {
         if (!StoresNative.ensureLoaded()) return null
         val roots = JSONArray()
             .put(SessionPrefs.steamRoot(context, "arm64").absolutePath)
