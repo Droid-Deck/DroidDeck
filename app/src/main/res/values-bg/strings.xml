@@ -494,11 +494,11 @@
     <string name="comp_display_driver_hint">Изобразява кадрите на екрана в двата режима. Рестартирайте приложението, за да се приложи.</string>
     <string name="comp_import_adrenotools">Импортиране на AdrenoTools zip…</string>
     <string name="comp_never">никога</string>
-    <string name="comp_nightlies_checked">Nightlies проверени %1$s</string>
+    <string name="comp_nightlies_checked">Пакетите са проверени %1$s</string>
     <string name="comp_title">Компоненти</string>
     <string name="comp_about">За Компоненти</string>
     <string name="comp_check_drivers">Проверка за нови драйвери</string>
-    <string name="comp_check_nightlies">Проверка на Nightlies за нови пакети</string>
+    <string name="comp_check_nightlies">Проверка за нови пакети</string>
     <string name="comp_proton">Proton</string>
     <string name="comp_proton_note">Избраният тук Proton стартира всяка игра, която не е избрала свой собствен в Steam, а промяна, направена в Steam, се показва и тук. Steam заменя Proton на Valve при актуализация; оригиналите се запазват за всяка версия.</string>
     <string name="comp_scope">Конфигурация</string>
@@ -580,10 +580,10 @@
     <string name="comp_delete_package_body">Премахва пакета от приложението. Можете да го изтеглите отново.</string>
     <string name="comp_delete_original_title">Изтриване на този оригинал?</string>
     <string name="comp_delete_original_body">Този оригинал на %1$s е от по-стара версия на %2$s. Оригиналът на текущата версия винаги се запазва.</string>
-    <string name="comp_nightlies_count">В Nightlies · %1$d</string>
+    <string name="comp_nightlies_count">Налични · %1$d</string>
     <string name="comp_channel_stable">Стабилна</string>
     <string name="comp_channel_nightly">Нощна</string>
-    <string name="comp_refresh_to_list">Обновете, за да видите пакетите в Nightlies и DroidDeck.</string>
+    <string name="comp_refresh_to_list">Обновете, за да видите пакетите на DroidDeck.</string>
     <string name="comp_nothing_new">Нищо ново от последната проверка.</string>
     <string name="comp_import_wcp">Импортиране на .wcp</string>
     <string name="comp_restore_original">Възстановяване на оригинала на този Proton</string>
@@ -1687,7 +1687,7 @@
     <string name="comp_imported">Импортирано: %1$s</string>
     <string name="comp_swap_cancelled">Изчакващата размяна беше отказана.</string>
     <string name="comp_pick_wcp">Избор на пакет с компоненти (-linux .wcp)</string>
-    <string name="comp_nightlies_unreachable">Nightlies не можаха да бъдат достигнати</string>
+    <string name="comp_nightlies_unreachable">Версиите на пакетите не можаха да бъдат достигнати</string>
     <string name="comp_stored">Запазено: %1$s</string>
     <string name="comp_download_failed">Изтеглянето се провали: %1$s</string>
     <string name="drivers_pick_linux">Избор на драйвер за средата на Linux (-Linux ZIP или пакет Android + Linux)</string>
@@ -2465,7 +2465,7 @@
     <string name="cmgr_original_kept">Оригиналът на инсталираната версия е запазен: той е пътят назад.</string>
     <string name="cmgr_not_stored">Не е запазен</string>
     <string name="cmgr_deleted_original">Изтрит е оригиналът %1$s на %2$s.</string>
-    <string name="cmgr_nightlies_only">Изтеглянията идват само от версиите на Nightlies и DroidDeck</string>
+    <string name="cmgr_nightlies_only">Изтеглянията идват само от версиите на DroidDeck</string>
     <string name="cmgr_nightly_replaced">Изтеглянето не бе успешно: тази нощна версия може да е заменена с по-нова. Обновете списъка и опитайте отново.</string>
     <string name="cmgr_list_predates_checksums">Този списък с пакети е отпреди въвеждането на контролни суми - обнови го и опитай отново</string>
     <string name="cmgr_checksum_mismatch">Несъответствие в контролната сума</string>

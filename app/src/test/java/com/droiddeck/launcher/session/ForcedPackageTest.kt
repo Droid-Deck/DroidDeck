@@ -488,7 +488,7 @@ class ForcedPackageTest {
     @Test fun aMissingListingLeavesTheShippedCopy() {
         proton("proton-exp")
         val result = install(gpu(650, GpuInfo.Family.A6XX), lookup = { _, _ -> null })
-        assertEquals("$dxvk2 is not in the Nightlies listing; DXVK stays on the Proton's copy", result)
+        assertEquals("$dxvk2 is not in the package listing; DXVK stays on the Proton's copy", result)
     }
 
     @Test fun aShippedCopyAndAProtonUpdateAreBothSwapped() {
@@ -666,20 +666,25 @@ class ForcedPackageTest {
         state.writeText(JSONObject().put("active", active).put("queued", JSONObject()).toString())
     }
 
-    private val cachedUrl = "https://github.com/The412Banner/Nightlies/releases/download/Dxvk-gplasync-Linux/$dxvk2?cached=1"
+    private val cachedUrl = "https://github.com/Droid-Deck/DroidDeck-Components/releases/download/Dxvk-gplasync-Linux/$dxvk2?cached=1"
 
-    private fun writeCatalog() {
+    @Test fun aCachedListingFromAnotherRepositoryIsNotUsed() {
+        writeCatalog("https://github.com/The412Banner/Nightlies/releases/download/Dxvk-gplasync-Linux/$dxvk2")
+        assertNull(ComponentsManager.catalog(context, false).items.firstOrNull { it.file == dxvk2 })
+    }
+
+    private fun writeCatalog(url: String = cachedUrl) {
         val cache = File(context.filesDir, "components/catalog.json")
         cache.parentFile!!.mkdirs()
         cache.writeText(JSONObject()
             .put("fetchedAt", 1)
             .put("items", JSONArray().put(JSONObject()
                 .put("file", dxvk2).put("comp", "dxvk").put("release", "Dxvk-gplasync-Linux")
-                .put("url", cachedUrl).put("size", 4).put("digest", "sha256:" + "ab".repeat(32))))
+                .put("url", url).put("size", 4).put("digest", "sha256:" + "ab".repeat(32))))
             .toString())
     }
 
     private fun item(file: String, release: String) = ComponentsManager.CatalogItem(
-        file, "dxvk", release, "https://github.com/The412Banner/Nightlies/releases/download/$release/$file", 4, "sha256:" + "ab".repeat(32),
+        file, "dxvk", release, "https://github.com/Droid-Deck/DroidDeck-Components/releases/download/$release/$file", 4, "sha256:" + "ab".repeat(32),
     )
 }

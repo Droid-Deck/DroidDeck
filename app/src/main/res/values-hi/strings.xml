@@ -494,11 +494,11 @@
     <string name="comp_display_driver_hint">दोनों मोड में स्क्रीन पर फ़्रेम बनाता है। लागू करने के लिए ऐप रीस्टार्ट करें।</string>
     <string name="comp_import_adrenotools">AdrenoTools zip इंपोर्ट करें…</string>
     <string name="comp_never">कभी नहीं</string>
-    <string name="comp_nightlies_checked">Nightlies की जांच %1$s को हुई</string>
+    <string name="comp_nightlies_checked">पैकेज की जांच %1$s को हुई</string>
     <string name="comp_title">कॉम्पोनेंट</string>
     <string name="comp_about">कॉम्पोनेंट के बारे में</string>
     <string name="comp_check_drivers">नए ड्राइवर देखें</string>
-    <string name="comp_check_nightlies">नए पैकेज के लिए Nightlies देखें</string>
+    <string name="comp_check_nightlies">नए पैकेज देखें</string>
     <string name="comp_proton">Proton</string>
     <string name="comp_proton_note">यहां चुना गया Proton उन सभी गेम को चलाता है जिन्होंने Steam में अपना अलग Proton नहीं चुना है, और Steam में किया गया बदलाव यहां भी दिखता है। Steam अपडेट होने पर Valve का Proton बदल देता है; हर बिल्ड के ओरिजिनल सुरक्षित रहते हैं।</string>
     <string name="comp_scope">कॉन्फ़िगरेशन</string>
@@ -580,10 +580,10 @@
     <string name="comp_delete_package_body">ऐप से पैकेज हटाता है। आप इसे फिर से डाउनलोड कर सकते हैं।</string>
     <string name="comp_delete_original_title">यह ओरिजिनल हटाएं?</string>
     <string name="comp_delete_original_body">यह %1$s ओरिजिनल %2$s के पहले वाले बिल्ड से है। मौजूदा बिल्ड का ओरिजिनल हमेशा रखा जाता है।</string>
-    <string name="comp_nightlies_count">Nightlies पर · %1$d</string>
+    <string name="comp_nightlies_count">उपलब्ध · %1$d</string>
     <string name="comp_channel_stable">स्थिर</string>
     <string name="comp_channel_nightly">नाइटली</string>
-    <string name="comp_refresh_to_list">Nightlies और DroidDeck के पैकेज सूचीबद्ध करने के लिए रीफ़्रेश करें।</string>
+    <string name="comp_refresh_to_list">DroidDeck के पैकेज सूचीबद्ध करने के लिए रीफ़्रेश करें।</string>
     <string name="comp_nothing_new">पिछली जांच के बाद कुछ नया नहीं है।</string>
     <string name="comp_import_wcp">.wcp इंपोर्ट करें</string>
     <string name="comp_restore_original">इस Proton का ओरिजिनल वापस लाएं</string>
@@ -1687,7 +1687,7 @@
     <string name="comp_imported">%1$s इंपोर्ट हुआ</string>
     <string name="comp_swap_cancelled">पेंडिंग स्वैप रद्द कर दिया गया।</string>
     <string name="comp_pick_wcp">कॉम्पोनेंट पैकेज चुनें (-linux .wcp)</string>
-    <string name="comp_nightlies_unreachable">Nightlies तक नहीं पहुंचा जा सका</string>
+    <string name="comp_nightlies_unreachable">पैकेज रिलीज़ तक नहीं पहुंचा जा सका</string>
     <string name="comp_stored">%1$s सेव हुआ</string>
     <string name="comp_download_failed">डाउनलोड विफल: %1$s</string>
     <string name="drivers_pick_linux">Linux रनटाइम ड्राइवर चुनें (-Linux zip या Android + Linux बंडल)</string>
@@ -2465,7 +2465,7 @@
     <string name="cmgr_original_kept">इंस्टॉल किए बिल्ड का ओरिजिनल रखा गया है: यह वापस जाने का रास्ता है।</string>
     <string name="cmgr_not_stored">सेव नहीं है</string>
     <string name="cmgr_deleted_original">%2$s का %1$s ओरिजिनल हटाया गया।</string>
-    <string name="cmgr_nightlies_only">डाउनलोड सिर्फ़ Nightlies और DroidDeck रिलीज़ से आते हैं</string>
+    <string name="cmgr_nightlies_only">डाउनलोड सिर्फ़ DroidDeck रिलीज़ से आते हैं</string>
     <string name="cmgr_nightly_replaced">डाउनलोड विफल: हो सकता है यह नाइटली बिल्ड किसी नए बिल्ड से बदल दिया गया हो। सूची रीफ़्रेश करें और फिर से कोशिश करें।</string>
     <string name="cmgr_list_predates_checksums">यह पैकेज लिस्ट चेकसम से पुरानी है - इसे रीफ़्रेश करें और फिर कोशिश करें</string>
     <string name="cmgr_checksum_mismatch">चेकसम मेल नहीं खाया</string>
