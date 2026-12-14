@@ -96,6 +96,7 @@ import androidx.compose.ui.layout.boundsInParent
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.res.stringResource
@@ -200,8 +201,8 @@ internal fun LiftHero(
     val pal = LocalPalette.current
     val ff = LocalFrontFocus.current
     val narrow = LocalNarrowPane.current
-    val landscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
-        android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    val orientation = LocalConfiguration.current.orientation
+    val tabLayout = rememberLauncherTabLayout()
     val openState = remember { mutableStateOf(false) }
     var open by openState
     var shown by remember { mutableStateOf(false) }
@@ -530,9 +531,9 @@ internal fun LiftHero(
                             if (k.keyCode == KeyEvent.KEYCODE_DPAD_UP) { if (k.action == KeyEvent.ACTION_DOWN) close(); true } else false
                         },
                 ) {
-                    // The launch button can leave this strip narrow even in landscape.
-                    // Keep its scrollable row rather than replacing it with a dropdown.
-                    SheetChips(tabs.map { it.second }, tab, chipFocus, forceTabs = landscape) { i ->
+                    SheetChips(tabs.map { it.second }, tab, chipFocus, useDropdown = { width ->
+                        tabLayout.usesLiftSheetDropdown(width, tabs.size, orientation)
+                    }) { i ->
                         travel = if (i > tab) 1 else -1; tab = i
                     }
                 }
@@ -704,8 +705,8 @@ internal fun SheetChips(
     labels: List<String>,
     selected: Int,
     focus: List<FocusRequester>? = null,
-    forceTabs: Boolean = false,
     width: Dp = Dp.Unspecified,
+    useDropdown: ((Dp) -> Boolean)? = null,
     onPick: (Int) -> Unit,
 ) {
     val pal = LocalPalette.current
@@ -718,7 +719,16 @@ internal fun SheetChips(
         Modifier.fillMaxWidth().onFocusChanged { within = it.hasFocus },
         contentAlignment = Alignment.CenterStart,
     ) {
-        if (!forceTabs && tabsAsMenu(maxWidth, labels.size)) {
+        val dropdown = useDropdown?.invoke(maxWidth) ?: tabsAsMenu(maxWidth, labels.size)
+        // Capture focus ownership before the old row or trigger leaves composition.
+        val restoreFocus = remember(dropdown) { within }
+        LaunchedEffect(dropdown) {
+            if (restoreFocus) {
+                androidx.compose.runtime.withFrameNanos { }
+                chips.getOrNull(selected)?.requestFocus()
+            }
+        }
+        if (dropdown) {
             TabMenu(labels, selected, onPick, focus = chips)
             return@BoxWithConstraints
         }

@@ -375,7 +375,10 @@ static int ddnatv_execve(const char *filename, char *const argv[], char *const e
         return -1;
     }
     if (is_proc_self_exe(filename) && g_real_exe[0] != '\0') filename = g_real_exe;
-    if (depth == 0 && !in_exec_rehearsal()) ddh_try(filename, argv, envp);
+    if (depth == 0 && !in_exec_rehearsal()) {
+        ddnatv_repatch_loader();
+        ddh_try(filename, argv, envp);
+    }
 
     // Scripts get the path exactly as the caller wrote it ("./x.sh" stays "./x.sh" in $0),
     // like the kernel would pass it; routing below uses the absolute form.
@@ -471,6 +474,8 @@ static int ddnatv_execve(const char *filename, char *const argv[], char *const e
             if (find_dynamic_linker_for_machine(g_ddnatv_root, probe.e_machine, ld_so, sizeof(ld_so)) && strcmp(elf_target, ld_so) != 0) {
                 ensure_exec_bit(elf_target, probe.mode);
 
+                char prev_real_exe[PATH_MAX];
+                ddnatv_copy_cstr(prev_real_exe, sizeof(prev_real_exe), g_real_exe);
                 if (!in_exec_rehearsal()) ddnatv_copy_cstr(g_real_exe, sizeof(g_real_exe), elf_target);
 
                 char hook_buf[PATH_MAX];
@@ -479,12 +484,14 @@ static int ddnatv_execve(const char *filename, char *const argv[], char *const e
                 build_ld_library_path(envp, probe.runpath, probe.runpath_is_rpath, elf_target, ld_lib_path, sizeof(ld_lib_path));
                 char **new_argv = build_ldso_argv(ld_so, hook_so, ld_lib_path, elf_target, exec_prog_name(target), argv);
                 if (!new_argv) {
+                    ddnatv_copy_cstr(g_real_exe, sizeof(g_real_exe), prev_real_exe);
                     errno = ENOMEM;
                     return -1;
                 }
                 char **new_env = ensure_hook_in_envp(envp, elf_target, ld_lib_path);
                 if (!new_env) {
                     free(new_argv);
+                    ddnatv_copy_cstr(g_real_exe, sizeof(g_real_exe), prev_real_exe);
                     errno = ENOMEM;
                     return -1;
                 }
@@ -496,6 +503,7 @@ static int ddnatv_execve(const char *filename, char *const argv[], char *const e
                 int saved_errno = errno;
                 free(new_argv);
                 free_modified_env(new_env, envp);
+                ddnatv_copy_cstr(g_real_exe, sizeof(g_real_exe), prev_real_exe);
                 errno = saved_errno;
                 return ret;
             }
@@ -925,6 +933,7 @@ static int ddnatv_posix_spawn(pid_t *pid, const char *path,
                               const posix_spawnattr_t *attrp,
                               char *const argv[], char *const envp[], int depth) {
     orig_posix_spawn_f_type orig_posix_spawn = real_posix_spawn();
+    if (depth == 0) ddnatv_repatch_loader();
 
     const char *caller_path = path;
     char abs_buf[PATH_MAX];
