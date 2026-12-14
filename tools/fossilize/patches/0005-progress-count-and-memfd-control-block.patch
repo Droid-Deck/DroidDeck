@@ -1,0 +1,82 @@
+--- a/fossilize_external_replayer_linux.hpp
++++ b/fossilize_external_replayer_linux.hpp
+@@ -886,7 +886,13 @@
+ {
+ 	char shm_name[256];
+ 	sprintf(shm_name, "/fossilize-external-%d-%d", getpid(), shm_index.fetch_add(1, std::memory_order_relaxed));
+-	fd = shm_open(shm_name, O_RDWR | O_CREAT | O_EXCL, 0600);
++	bool named_shm = false;
++	fd = memfd_create(shm_name + 1, 0);
++	if (fd < 0)
++	{
++		named_shm = true;
++		fd = shm_open(shm_name, O_RDWR | O_CREAT | O_EXCL, 0600);
++	}
+ 	if (fd < 0)
+ 	{
+ 		LOGE("Failed to create shared memory.\n");
+@@ -931,7 +937,7 @@
+ 	}
+ 
+ 	// Now that we have mapped, makes sure the SHM segment gets deleted when our processes go away.
+-	if (shm_unlink(shm_name) < 0)
++	if (named_shm && shm_unlink(shm_name) < 0)
+ 	{
+ 		LOGE("Failed to unlink shared memory segment.\n");
+ 		return false;
+--- a/cli/fossilize_replay.cpp
++++ b/cli/fossilize_replay.cpp
+@@ -3674,6 +3674,33 @@
+ }
+ 
+ #ifndef NO_ROBUST_REPLAYER
++static void log_pipeline_count(const ExternalReplayer::Progress &progress, bool final_report)
++{
++	static unsigned last_done = ~0u;
++	static unsigned last_total = ~0u;
++	static std::chrono::steady_clock::time_point last_time;
++
++	auto processed = [](const ExternalReplayer::TypeProgress &type, unsigned blobs) {
++		return (std::min)(type.completed + type.skipped + type.cached, blobs);
++	};
++	unsigned total = progress.total_graphics_pipeline_blobs + progress.total_compute_pipeline_blobs +
++	                 progress.total_raytracing_pipeline_blobs;
++	unsigned done = processed(progress.graphics, progress.total_graphics_pipeline_blobs) +
++	                processed(progress.compute, progress.total_compute_pipeline_blobs) +
++	                processed(progress.raytracing, progress.total_raytracing_pipeline_blobs);
++
++	auto now = std::chrono::steady_clock::now();
++	if (!final_report && done == last_done && total == last_total)
++		return;
++	if (!final_report && done != total && now - last_time < std::chrono::seconds(1))
++		return;
++
++	last_done = done;
++	last_total = total;
++	last_time = now;
++	LOGI("Pipelines %u / %u\n", done, total);
++}
++
+ static void log_progress(const ExternalReplayer::Progress &progress)
+ {
+ 	unsigned current_actions, total_actions;
+@@ -3858,7 +3885,10 @@
+ 		{
+ 			auto result = replayer.poll_progress(progress);
+ 			if (result != ExternalReplayer::PollResult::ResultNotReady)
++			{
++				log_pipeline_count(progress, true);
+ 				log_progress(progress);
++			}
+ 			log_faulty_modules(replayer);
+ 			log_faulty_pipelines(replayer);
+ 			return replayer.wait();
+@@ -3877,7 +3907,7 @@
+ 		case ExternalReplayer::PollResult::Complete:
+ 		case ExternalReplayer::PollResult::Running:
+ 		{
+-			log_progress(progress);
++			log_pipeline_count(progress, false);
+ 
+ 			if (log_memory)
+ 			{

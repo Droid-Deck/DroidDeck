@@ -40,9 +40,39 @@ class LosslessTest {
         assertTrue(Lossless.owned(context))
     }
 
-    @Test fun importIsRefusedWithoutOwnership() {
-        val dll = File(context.cacheDir, "Lossless.dll").apply { writeText("not a dll") }
-        assertFalse(Lossless.owned(context))
-        assertEquals(Lossless.ImportResult.NOT_OWNED, Lossless.import(context, dll))
+    @Test fun anOldManualImportCannotBeUsedOrRebuiltEvenWhenOwned() {
+        val prefs = context.getSharedPreferences("lossless", Context.MODE_PRIVATE)
+        prefs.edit().putBoolean("owned", true).putString("source", "IMPORT").putString("id", "legacy")
+            .putString("steamStamp", "old stamp").commit()
+        val dir = File(context.filesDir, "lsfg").apply { mkdirs() }
+        File(dir, "Lossless.dll").writeText("legacy DLL")
+        File(dir, "shaders-legacy.cache").writeText("legacy cache")
+
+        assertFalse(Lossless.state(context).ready)
+        assertNull(Lossless.cacheFile(context))
+        assertEquals(LsfgNative.STATUS_NOT_INSTALLED, Lossless.sync(context))
+        assertFalse(prefs.contains("steamStamp"))
+        assertTrue(Lossless.owned(context))
+    }
+
+    @Test fun aPreviouslyPreparedSteamCacheRemainsAvailable() {
+        val prefs = context.getSharedPreferences("lossless", Context.MODE_PRIVATE)
+        prefs.edit().putBoolean("owned", true).putString("source", "STEAM").putString("id", "steam").commit()
+        val cache = File(File(context.filesDir, "lsfg").apply { mkdirs() }, "shaders-steam.cache")
+        cache.writeText("cache")
+
+        assertEquals(cache, Lossless.cacheFile(context))
+        assertTrue(Lossless.state(context).ready)
+    }
+
+    @Test fun looseDllWithoutAnInstallManifestDoesNotCountAsASteamInstall() {
+        val library = File(context.cacheDir, "library")
+        val dll = File(library, "steamapps/common/Lossless Scaling/Lossless.dll")
+        dll.parentFile!!.mkdirs()
+        dll.writeText("fixture")
+
+        assertNull(Lossless.installedSteamDll(listOf(library)))
+        File(library, "steamapps/appmanifest_993090.acf").writeText("fixture")
+        assertEquals(dll, Lossless.installedSteamDll(listOf(library)))
     }
 }

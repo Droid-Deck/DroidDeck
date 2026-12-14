@@ -8,6 +8,7 @@
       "tools/linuxfs/desktop",
       "tools/linuxfs/licenses",
       "tools/linuxfs/uruntime.env",
+      "tools/tegra",
       "tools/linuxfs/unwrap-dwarfs.sh",
       "tools/gamescope/release.env",
       "tools/wlroots/release.env",
@@ -15,7 +16,9 @@
       "tools/msitools",
       "tools/pipewire",
       "tools/vr",
+      "tools/ime",
       "tools/gpuload",
+      "tools/upscale/layer",
       "app/src/main/cpp/waylandcomp/generated",
       "app/src/main/cpp/waylandcomp/src/headpose_shm.h",
       "app/src/main/cpp/waylandcomp/src/spatialpose_shm.h",
@@ -23,8 +26,17 @@
     ],
     "outputs": [
       "app/src/main/assets/linuxfs/usr/local/bin/gamescope",
+      "app/src/main/jniLibs/arm64-v8a/libdroiddeck_tegra_vtest.so",
+      "app/src/main/jniLibs/arm64-v8a/libdroiddeck_tegra_virgl.so",
+      "app/src/main/jniLibs/arm64-v8a/libdroiddeck_tegra_epoxy.so",
       "app/src/main/assets/linuxfs/usr/local/lib/droiddeck-vr/droiddeck/bin/linuxarm64/driver_droiddeck.so",
-      "app/src/main/assets/linuxfs/usr/local/lib/droiddeck-gpuload/libVkLayer_droiddeck_gpuload.so"
+      "app/src/main/assets/linuxfs/usr/local/share/droiddeck/ime-files.json",
+      "app/src/main/assets/linuxfs/usr/local/share/droiddeck/ibus.profile",
+      "app/src/main/assets/linuxfs/usr/local/lib/droiddeck-ime/ibus-engine-pinyin",
+      "app/src/main/assets/linuxfs/usr/share/pyzy/db/android.db",
+      "app/src/main/assets/linuxfs/usr/local/lib/droiddeck-gpuload/libVkLayer_droiddeck_gpuload.so",
+      "app/src/main/assets/linuxfs/usr/local/lib/droiddeck-upscale-layer/libVkLayer_droiddeck_upscale.so",
+      "app/src/main/assets/linuxfs/usr/local/lib/droiddeck-upscale-layer/VK_LAYER_DROIDDECK_upscale.json"
     ],
     "ndk": true,
     "packages": [
@@ -32,7 +44,10 @@
       "libc6-dev-arm64-cross",
       "g++-aarch64-linux-gnu",
       "libvulkan1",
-      "mesa-vulkan-drivers"
+      "mesa-vulkan-drivers",
+      "patchelf",
+      "rpm2cpio",
+      "cpio"
     ]
   },
   "esync": {
@@ -49,7 +64,8 @@
   "debian-image": {
     "script": "tools/components/recipes/debian-image.sh",
     "inputs": [
-      "tools/components/recipes/debian-image.sh"
+      "tools/components/recipes/debian-image.sh",
+      "tools/linuxfs/debian-image.env"
     ],
     "outputs": []
   },
@@ -265,6 +281,77 @@
       "clang",
       "lld",
       "llvm"
+    ]
+  },
+  "upscale-bridges": {
+    "script": "tools/components/recipes/upscale-bridges.sh",
+    "inputs": [
+      "tools/upscale/bridges",
+      "tools/components/recipes/upscale-bridges.sh"
+    ],
+    "outputs": [
+      "app/src/main/assets/linuxfs/usr/local/lib/droiddeck-upscale/bridges/x86_64-windows/_nvngx.dll",
+      "app/src/main/assets/linuxfs/usr/local/lib/droiddeck-upscale/bridges/x86_64-windows/amd_fidelityfx_dx12.dll",
+      "app/src/main/assets/linuxfs/usr/local/lib/droiddeck-upscale/bridges/x86_64-windows/amd_fidelityfx_loader_dx12.dll",
+      "app/src/main/assets/linuxfs/usr/local/lib/droiddeck-upscale/bridges/x86_64-windows/amd_fidelityfx_upscaler_dx12.dll",
+      "app/src/main/assets/linuxfs/usr/local/lib/droiddeck-upscale/bridges/x86_64-windows/amd_fidelityfx_upscaler_vk.dll",
+      "app/src/main/assets/linuxfs/usr/local/lib/droiddeck-upscale/bridges/x86_64-windows/amd_fidelityfx_vk.dll",
+      "app/src/main/assets/linuxfs/usr/local/lib/droiddeck-upscale/bridges/x86_64-windows/ffx_fsr2_api_x64.dll",
+      "app/src/main/assets/linuxfs/usr/local/lib/droiddeck-upscale/bridges/x86_64-windows/ffx_fsr3upscaler_x64.dll",
+      "app/src/main/assets/linuxfs/usr/local/lib/droiddeck-upscale/bridges/x86_64-windows/libxess.dll",
+      "app/src/main/assets/linuxfs/usr/local/lib/droiddeck-upscale/bridges/x86_64-windows/nvapi64.dll",
+      "app/src/main/assets/linuxfs/usr/local/lib/droiddeck-upscale/bridges/x86_64-windows/nvngx.dll",
+      "app/src/main/assets/linuxfs/usr/local/lib/droiddeck-upscale/bridges/x86_64-windows/nvngx_dlss.dll",
+      "app/src/main/assets/linuxfs/usr/local/lib/droiddeck-upscale/bridges/aarch64-windows/_nvngx.dll",
+      "app/src/main/assets/linuxfs/usr/local/lib/droiddeck-upscale/bridges/aarch64-windows/amd_fidelityfx_dx12.dll",
+      "app/src/main/assets/linuxfs/usr/local/lib/droiddeck-upscale/bridges/aarch64-windows/amd_fidelityfx_loader_dx12.dll",
+      "app/src/main/assets/linuxfs/usr/local/lib/droiddeck-upscale/bridges/aarch64-windows/amd_fidelityfx_upscaler_dx12.dll",
+      "app/src/main/assets/linuxfs/usr/local/lib/droiddeck-upscale/bridges/aarch64-windows/amd_fidelityfx_upscaler_vk.dll",
+      "app/src/main/assets/linuxfs/usr/local/lib/droiddeck-upscale/bridges/aarch64-windows/amd_fidelityfx_vk.dll",
+      "app/src/main/assets/linuxfs/usr/local/lib/droiddeck-upscale/bridges/aarch64-windows/ffx_fsr2_api_x64.dll",
+      "app/src/main/assets/linuxfs/usr/local/lib/droiddeck-upscale/bridges/aarch64-windows/ffx_fsr3upscaler_x64.dll",
+      "app/src/main/assets/linuxfs/usr/local/lib/droiddeck-upscale/bridges/aarch64-windows/libxess.dll",
+      "app/src/main/assets/linuxfs/usr/local/lib/droiddeck-upscale/bridges/aarch64-windows/nvapi64.dll",
+      "app/src/main/assets/linuxfs/usr/local/lib/droiddeck-upscale/bridges/aarch64-windows/nvngx.dll",
+      "app/src/main/assets/linuxfs/usr/local/lib/droiddeck-upscale/bridges/aarch64-windows/nvngx_dlss.dll"
+    ],
+    "packages": [
+      "gcc-mingw-w64-x86-64"
+    ]
+  },
+  "fossilize": {
+    "script": "tools/components/recipes/fossilize.sh",
+    "inputs": [
+      "tools/fossilize",
+      "tools/components/recipes/fossilize.sh"
+    ],
+    "outputs": [
+      "app/src/main/assets/linuxfs/usr/local/bin/droiddeck-fossilize-replay",
+      "app/src/main/assets/linuxfs/usr/local/share/doc/droiddeck-fossilize/LICENSE",
+      "app/src/main/assets/linuxfs/usr/local/share/doc/droiddeck-fossilize/LICENSE.miniz",
+      "app/src/main/assets/linuxfs/usr/local/share/doc/droiddeck-fossilize/LICENSE.rapidjson",
+      "app/src/main/assets/linuxfs/usr/local/share/doc/droiddeck-fossilize/LICENSE.volk"
+    ],
+    "packages": [
+      "cmake",
+      "g++-aarch64-linux-gnu",
+      "gcc-aarch64-linux-gnu",
+      "libc6-dev-arm64-cross",
+      "ninja-build"
+    ]
+  },
+  "lsfg-npu": {
+    "script": "tools/components/recipes/lsfg-npu.sh",
+    "inputs": [
+      "tools/lsfg-npu",
+      "tools/components/recipes/lsfg-npu.sh"
+    ],
+    "outputs": [
+      "app/build/prepared-assets/lsfg-npu/libthorflow_skel.so"
+    ],
+    "packages": [
+      "clang-18",
+      "lld-18"
     ]
   }
 }
