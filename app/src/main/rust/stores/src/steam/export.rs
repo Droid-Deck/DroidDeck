@@ -27,6 +27,8 @@ pub struct ExportRequest {
     pub ca_bundle_path: String,
     pub max_workers: usize,
     pub process_workers: usize,
+    /// Only these depots, when not empty (a download of an app's extra content, which names its own depots).
+    pub depot_ids: Vec<u32>,
 }
 
 fn fail(error: impl Into<String>) -> Value {
@@ -139,7 +141,7 @@ pub fn run(session: &crate::steam::session::Session, req: &ExportRequest, cancel
     ));
 
     let mut prepared: Vec<PreparedDepot> = Vec::new();
-    for depot in &plan.depots {
+    for depot in plan.depots.iter().filter(|d| req.depot_ids.is_empty() || req.depot_ids.contains(&d.depot_id)) {
         match prepare_depot_on_branch(
             session, &servers, Some(&journal), &req.ca_bundle_path, req.app_id, depot.depot_id, depot.manifest_id, &req.branch, cancel,
         ) {

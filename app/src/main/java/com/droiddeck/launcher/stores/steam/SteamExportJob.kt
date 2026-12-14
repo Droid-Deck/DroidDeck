@@ -64,7 +64,7 @@ internal class SteamExportJob(
         val native = try {
             SteamNative.nativeExport(
                 appId, language, os, branch, target.absolutePath, journal.absolutePath, "",
-                tier.networkWindow.coerceIn(1, 128), tier.processWorkers, listener,
+                tier.networkWindow.coerceIn(1, 128), tier.processWorkers, "", listener,
             )
         } catch (e: UnsatisfiedLinkError) {
             throw IllegalStateException(SteamEngine.MISSING_TEXT)

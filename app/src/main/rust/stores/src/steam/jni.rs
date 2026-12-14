@@ -236,6 +236,7 @@ pub extern "system" fn Java_com_droiddeck_launcher_stores_steam_SteamNative_nati
     ca_bundle_path: JString,
     max_workers: jint,
     process_workers: jint,
+    depot_ids: JString,
     listener: JObject,
 ) -> jlong {
     if listener.is_null() || app_id <= 0 {
@@ -258,6 +259,10 @@ pub extern "system" fn Java_com_droiddeck_launcher_stores_steam_SteamNative_nati
         ca_bundle_path: jstring_to_string(&mut env, &ca_bundle_path),
         max_workers: max_workers.max(0) as usize,
         process_workers: process_workers.max(0) as usize,
+        depot_ids: jstring_to_string(&mut env, &depot_ids)
+            .split(',')
+            .filter_map(|id| id.trim().parse::<u32>().ok())
+            .collect(),
     };
     if request.target_dir.as_os_str().is_empty() || request.journal_dir.as_os_str().is_empty() {
         crate::steam::log("nativeExport: empty path argument");

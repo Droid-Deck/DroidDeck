@@ -606,7 +606,7 @@
 
         <!-- Opened by a patched GamePort game, in front of it, when its saves and Steam's disagree. -->
         <activity
-            android:name=".gameport.feature.sync.SyncActivity"
+            android:name=".gameport.sync.GamePortSyncActivity"
             android:exported="false"
             android:excludeFromRecents="true"
             android:screenOrientation="sensorLandscape"
@@ -616,7 +616,7 @@
         <activity-alias
             android:name="app.gameport.feature.sync.SyncActivity"
             android:exported="true"
-            android:targetActivity=".gameport.feature.sync.SyncActivity" />
+            android:targetActivity=".gameport.sync.GamePortSyncActivity" />
         <activity-alias
             android:name="app.gameport.MainActivity"
             android:exported="true"

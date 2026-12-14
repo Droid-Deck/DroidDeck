@@ -414,6 +414,17 @@ pub fn plan_app_for(
         });
     }
     if plan.depots.is_empty() {
+        crate::steam::log(&format!(
+            "plan app={app_id} os={os} branch={branch}: no depot; depots seen={} owned_known={} owned={:?}",
+            depots.children.iter().filter(|d| d.name.parse::<u32>().is_ok()).map(|d| d.name.clone()).collect::<Vec<_>>().join(","),
+            owned_depots.is_some(),
+            depots
+                .children
+                .iter()
+                .filter_map(|d| d.name.parse::<u32>().ok())
+                .filter(|id| owned_depots.is_some_and(|owned| owned.contains(id)))
+                .collect::<Vec<_>>()
+        ));
         if os != "windows" {
             return Err(format!("no_{os}_depot"));
         }

@@ -100,24 +100,6 @@ import com.droiddeck.launcher.gameport.core.sync.CatalogTextsRepository
 import com.droiddeck.launcher.gameport.core.sync.MediaRepository
 import com.droiddeck.launcher.gameport.core.sync.PlayDecisions
 import com.droiddeck.launcher.gameport.core.sync.PriceRepository
-import com.droiddeck.launcher.gameport.feature.library.AndroidCatalogSource
-import com.droiddeck.launcher.gameport.feature.library.AppearancePreference
-import com.droiddeck.launcher.gameport.feature.library.AttentionSource
-import com.droiddeck.launcher.gameport.feature.library.DeviceHeadsetDetector
-import com.droiddeck.launcher.gameport.feature.library.HeadsetDetector
-import com.droiddeck.launcher.gameport.feature.library.HistorySource
-import com.droiddeck.launcher.gameport.feature.library.InstallAttentionSource
-import com.droiddeck.launcher.gameport.feature.library.InstalledGamesUpdatesSource
-import com.droiddeck.launcher.gameport.feature.library.InstallerLibraryActions
-import com.droiddeck.launcher.gameport.feature.library.LibraryActions
-import com.droiddeck.launcher.gameport.feature.library.RepositoryAndroidCatalogSource
-import com.droiddeck.launcher.gameport.feature.library.StoredHistorySource
-import com.droiddeck.launcher.gameport.feature.library.UpdatesSource
-import com.droiddeck.launcher.gameport.feature.library.UserAppearancePreference
-import com.droiddeck.launcher.gameport.feature.store.StoreFilterStore
-import com.droiddeck.launcher.gameport.whatsnew.WhatsNewCatalog
-import com.droiddeck.launcher.gameport.whatsnew.WhatsNewPostponed
-import com.droiddeck.launcher.gameport.whatsnew.WhatsNewPreview
 import com.droiddeck.launcher.gameport.patch.GamePatcher
 import com.droiddeck.launcher.gameport.core.steam.AppNameRepository
 import com.droiddeck.launcher.gameport.core.sync.StoreDlcRepository
@@ -129,7 +111,13 @@ internal object GamePortGraph {
     private lateinit var app: Context
 
     fun init(context: Context) {
-        if (!::app.isInitialized) app = context.applicationContext
+        if (!::app.isInitialized) {
+            app = context.applicationContext
+            // JavaSteam asks for its digests from the provider named "BC". Android's own provider of that name lacks SHA-1 on recent
+            // versions, so the real one takes the name; it goes last, so nothing else changes which provider a digest or cipher comes from.
+            java.security.Security.removeProvider("BC")
+            java.security.Security.addProvider(org.bouncycastle.jce.provider.BouncyCastleProvider())
+        }
     }
 
     val context: Context get() = app
@@ -189,7 +177,7 @@ internal object GamePortGraph {
     val javaSteamFreeLicenseRepository by lazy { JavaSteamFreeLicenseRepository(steamSessionHolder, javaSteamLibraryRepository) }
     val freeLicenseRepository: FreeLicenseRepository get() = javaSteamFreeLicenseRepository
     val javaSteamGameDownloader by lazy { JavaSteamGameDownloader(steamSessionHolder) }
-    val gameDownloader: GameDownloader get() = javaSteamGameDownloader
+    val gameDownloader: GameDownloader by lazy { RustFirstGameDownloader(app, javaSteamGameDownloader) }
     val javaSteamLibraryRepository by lazy { JavaSteamLibraryRepository(steamSessionHolder, libraryCacheStore, steamAuthRepository, ageStore, adultApps, knownAndroidApps) }
     val steamLibraryRepository: SteamLibraryRepository get() = javaSteamLibraryRepository
     val keystoreTokenStore by lazy { KeystoreTokenStore(app) }
@@ -244,24 +232,6 @@ internal object GamePortGraph {
     val catalogTextsRepository by lazy { CatalogTextsRepository(app) }
     val playDecisions by lazy { PlayDecisions(app) }
 
-    val deviceHeadsetDetector by lazy { DeviceHeadsetDetector(deviceProfile) }
-    val headsetDetector: HeadsetDetector get() = deviceHeadsetDetector
-    val installAttentionSource by lazy { InstallAttentionSource(gameIssuesRepository) }
-    val attentionSource: AttentionSource get() = installAttentionSource
-    val installedGamesUpdatesSource by lazy { InstalledGamesUpdatesSource(gameUpdatesRepository, appUpdater, steamAuthRepository, patchAllCoordinator, gameInstallRepository) }
-    val updatesSource: UpdatesSource get() = installedGamesUpdatesSource
-    val installerLibraryActions by lazy { InstallerLibraryActions(userSettings, gameInstallRepository, playHistoryStore, gameNotices) }
-    val libraryActions: LibraryActions get() = installerLibraryActions
-    val repositoryAndroidCatalogSource by lazy { RepositoryAndroidCatalogSource(androidCatalogRepository, priceRepository, accountRegion) }
-    val androidCatalogSource: AndroidCatalogSource get() = repositoryAndroidCatalogSource
-    val storeFilterStore by lazy { StoreFilterStore(app) }
-    val storedHistorySource by lazy { StoredHistorySource(playHistoryStore, installedGames, packageGateway, incompatibleGames, compatRepository) }
-    val historySource: HistorySource get() = storedHistorySource
-    val userAppearancePreference by lazy { UserAppearancePreference(userSettings) }
-    val appearancePreference: AppearancePreference get() = userAppearancePreference
-    val whatsNewCatalog by lazy { WhatsNewCatalog(app) }
-    val whatsNewPostponed by lazy { WhatsNewPostponed() }
-    val whatsNewPreview by lazy { WhatsNewPreview() }
     val gamePatcher by lazy { GamePatcher(app) }
     val appNameRepository by lazy { AppNameRepository(app, steamSessionHolder) }
     val storeDlcRepository by lazy { StoreDlcRepository(app) }

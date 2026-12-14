@@ -82,9 +82,18 @@ class JavaSteamGameDownloader @Inject constructor(
                 downloader.finishAdding()
                 // The worker threads run at background priority while this goes on, and only then (see [DownloadThreads]).
                 DownloadThreads.begin()
+                val heartbeat = launch {
+                    var seconds = 0
+                    while (true) {
+                        delay(10_000)
+                        seconds += 10
+                        android.util.Log.d("GPDownload", "waiting ${seconds}s: connected=${session.client.isConnected} fractions=$fractionByDepot")
+                    }
+                }
                 try {
                     downloader.getCompletion().await()
                 } finally {
+                    heartbeat.cancel()
                     ticker.cancel()
                     DownloadThreads.end()
                 }

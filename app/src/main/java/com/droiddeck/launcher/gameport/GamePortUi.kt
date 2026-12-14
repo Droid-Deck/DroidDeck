@@ -1,0 +1,265 @@
+package com.droiddeck.launcher.gameport
+
+import android.content.Context
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.droiddeck.launcher.R
+import com.droiddeck.launcher.gameport.core.model.AndroidApp
+import com.droiddeck.launcher.gameport.core.model.AuthState
+import com.droiddeck.launcher.gameport.core.model.Game
+import com.droiddeck.launcher.gameport.core.model.InstallError
+import com.droiddeck.launcher.gameport.core.model.InstallState
+import com.droiddeck.launcher.gameport.core.model.Ownership
+import com.droiddeck.launcher.gameport.core.model.SaveOverview
+import com.droiddeck.launcher.gameport.core.model.SteamImages
+import com.droiddeck.launcher.gameport.core.model.StorePrice
+import com.droiddeck.launcher.ports.PortApk
+import com.droiddeck.launcher.ui.ChipTone
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+
+// What the GamePort tab shows and does: the ported engine's repositories (library, catalog, installs, saves) read into Compose state.
+// The page itself is DroidDeck's, in ui/GamePortPage.kt.
+internal object GamePortUi {
+    enum class Filter { LIBRARY, INSTALLED, STORE }
+
+    // One game of the list: an owned game with its Android build, or a catalog game to get.
+    class Entry(
+        val appId: Int, val name: String, val cover: String, val developer: String, val year: String, val vr: Boolean, val flat: Boolean,
+        val reviewPercent: Int?, val controller: String?, val size: Long?, val game: Game?, val owned: Boolean, val installable: Boolean, val price: StorePrice? = null,
+    ) {
+        val free: Boolean get() = price == StorePrice.Free
+    }
+
+    class Step(val ok: Boolean, val title: String, val detail: String?, val busy: Boolean = false)
+
+    var games by mutableStateOf<List<Game>>(emptyList())
+        private set
+    var catalog by mutableStateOf<List<AndroidApp>>(emptyList())
+        private set
+    var states by mutableStateOf<Map<Int, InstallState>>(emptyMap())
+        private set
+    var updates by mutableStateOf<Set<Int>>(emptySet())
+        private set
+    var auth by mutableStateOf<AuthState>(AuthState.Connecting)
+        private set
+    var scanning by mutableStateOf(false)
+        private set
+    var saves by mutableStateOf<Map<Int, SaveOverview>>(emptyMap())
+        private set
+    var prices by mutableStateOf<Map<Int, StorePrice>>(emptyMap())
+        private set
+    var claiming by mutableStateOf<Set<Int>>(emptySet())
+        private set
+    var claimError by mutableStateOf<Pair<Int, String>?>(null)
+        private set
+    var query by mutableStateOf("")
+    var filter by mutableStateOf(Filter.LIBRARY)
+    var open by mutableStateOf<Int?>(null)
+    val grid = LazyGridState()
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var started = false
+    private var savesJob: kotlinx.coroutines.Job? = null
+    private var savesFor: Int? = null
+
+    fun start() {
+        if (started) return
+        started = true
+        val g = GamePortGraph
+        scope.launch { g.steamLibraryRepository.observeLibrary().collect { games = it.games; scanning = it.isScanning } }
+        scope.launch { g.androidCatalogRepository.observe().collect { catalog = it?.apps.orEmpty() } }
+        scope.launch { g.gameInstallRepository.observeAll().collect { states = it } }
+        scope.launch { g.gameUpdatesRepository.updates.collect { list -> updates = list.map { it.appId }.toSet() } }
+        scope.launch { g.steamAuthRepository.authState.collect { auth = it } }
+        scope.launch { runCatching { g.androidCatalogRepository.refreshIfStale() } }
+        // What the games cost, in the country that fits the account.
+        scope.launch {
+            runCatching {
+                val country = g.priceRepository.observeIndex().first { it != null }?.countryFor(g.accountRegion.country.value ?: java.util.Locale.getDefault().country, g.accountRegion.currency.value)
+                if (country != null) {
+                    g.priceRepository.refreshIfStale(country)
+                    g.priceRepository.observeNow(country).collect { prices = it?.all().orEmpty() }
+                }
+            }
+        }
+        // The connection to Steam: the login DroidDeck's Steam client saved, unless the player never opens this tab.
+        scope.launch(Dispatchers.IO) { runCatching { g.steamAuthRepository.restoreSession() } }
+    }
+
+    fun entries(): List<Entry> {
+        val owned = games.associateBy { it.appId }
+        val fromLibrary = games.map { game ->
+            val app = catalog.firstOrNull { it.appid == game.appId }
+            Entry(
+                game.appId, game.name, game.capsuleUrl, app?.developer?.firstOrNull().orEmpty(), app?.release.orEmpty().take(4),
+                vr = (game.androidBuild?.isVr ?: app?.vr) == true, flat = app?.vrMode != "only" && game.androidBuild?.isVr != true || app?.vrMode == "supported",
+                reviewPercent = app?.reviewPercent, controller = app?.controller, size = app?.installBytes?.takeIf { it > 0 }, game = game,
+                owned = true, installable = true, price = prices[game.appId],
+            )
+        }
+        val rest = catalog.filter { it.appid !in owned && it.android == "ready" && it.installable }.map { app ->
+            Entry(
+                app.appid, app.name, SteamImages.asset(app.appid, "library_600x900.jpg"), app.developer.firstOrNull().orEmpty(), app.release.orEmpty().take(4),
+                vr = app.vr, flat = app.vrMode != "only", reviewPercent = app.reviewPercent, controller = app.controller,
+                size = app.installBytes?.takeIf { it > 0 }, game = null, owned = false, installable = true, price = prices[app.appid],
+            )
+        }
+        return fromLibrary + rest
+    }
+
+    fun matches(e: Entry, f: Filter): Boolean = when (f) {
+        Filter.LIBRARY -> e.owned && e.flat
+        Filter.INSTALLED -> installedPackage(e.appId) != null || states[e.appId].let { it != null && it != InstallState.NotInstalled }
+        Filter.STORE -> !e.owned && e.flat
+    }
+
+    fun visible(all: List<Entry>): List<Entry> {
+        val words = query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        return all.filter { e -> matches(e, filter) && words.all { e.name.contains(it, ignoreCase = true) || e.developer.contains(it, ignoreCase = true) } }
+            .sortedWith(compareBy<Entry> { if (installedPackage(it.appId) != null) 0 else 1 }.thenByDescending { it.reviewPercent ?: -1 }.thenBy { it.name.lowercase() })
+    }
+
+    fun installedPackage(appId: Int): String? = runCatching { GamePortGraph.gameInstallRepository.installedPackage(appId) }.getOrNull()
+
+    fun connectionNote(): Int? = when (auth) {
+        is AuthState.SignedIn -> null
+        AuthState.Connecting -> R.string.gameport_connecting
+        else -> R.string.gameport_sign_in
+    }
+
+    fun badge(e: Entry, state: InstallState?): Pair<Int, ChipTone>? = when {
+        state is InstallState.Downloading || state == InstallState.Queued || state == InstallState.Patching || state is InstallState.Installing ||
+            state == InstallState.Finishing || state is InstallState.ExtraContent -> R.string.ports_working to ChipTone.BUSY
+        state is InstallState.Failed -> R.string.gameport_failed to ChipTone.WARN
+        e.appId in updates -> R.string.ports_update_short to ChipTone.WARN
+        installedPackage(e.appId) != null -> R.string.ports_filter_installed to ChipTone.OK
+        else -> null
+    }
+
+    // The price on a tile or a page: "Free", or what the account pays (with its currency).
+    fun priceLabel(e: Entry): String? = when (val p = e.price) {
+        null -> null
+        StorePrice.Free -> GamePortGraph.context.getString(R.string.gameport_free)
+        is StorePrice.Paid -> runCatching {
+            java.text.NumberFormat.getCurrencyInstance().apply { currency = java.util.Currency.getInstance(p.currency) }.format(p.finalCents / 100.0)
+        }.getOrDefault("${p.finalCents / 100.0} ${p.currency}")
+    }
+
+    // Steam adds a free app to the account the way its own client does when the player presses Play on it.
+    fun claim(e: Entry) {
+        claiming = claiming + e.appId
+        claimError = null
+        scope.launch(Dispatchers.IO) {
+            val outcome = runCatching { GamePortGraph.freeLicenseRepository.add(e.appId) }.getOrNull()
+            val ctx = GamePortGraph.context
+            val message = when (outcome) {
+                com.droiddeck.launcher.gameport.core.steam.FreeLicenseOutcome.Added, com.droiddeck.launcher.gameport.core.steam.FreeLicenseOutcome.AlreadyOwned -> null
+                com.droiddeck.launcher.gameport.core.steam.FreeLicenseOutcome.NotFree -> ctx.getString(R.string.gameport_claim_not_free)
+                com.droiddeck.launcher.gameport.core.steam.FreeLicenseOutcome.NotConnected -> ctx.getString(R.string.gameport_sign_in)
+                else -> ctx.getString(R.string.gameport_claim_failed)
+            }
+            if (message == null) runCatching { GamePortGraph.steamLibraryRepository.refreshLibrary(manual = true) }
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                claiming = claiming - e.appId
+                if (message != null) claimError = e.appId to message
+            }
+        }
+    }
+
+    fun storeUrl(e: Entry) = "https://store.steampowered.com/app/${e.appId}"
+
+    fun canInstall(e: Entry): Boolean = auth is AuthState.SignedIn && e.owned && e.installable
+
+    fun steps(e: Entry, state: InstallState, installed: String?): List<Step> {
+        val ctx = GamePortGraph.context
+        val signedIn = auth as? AuthState.SignedIn
+        return listOf(
+            Step(signedIn != null, ctx.getString(R.string.gameport_step_steam), signedIn?.account?.displayName ?: ctx.getString(R.string.gameport_sign_in),
+                busy = auth == AuthState.Connecting),
+            Step(e.owned, ctx.getString(R.string.gameport_step_owned), if (e.owned) null else ctx.getString(R.string.gameport_not_owned_note)),
+            Step(installed != null, ctx.getString(R.string.gameport_step_app), when {
+                installed != null -> installed
+                state is InstallState.Failed -> errorText(ctx, state.error)
+                else -> stateLine(ctx, state)
+            }, busy = installed == null && state !is InstallState.NotInstalled && state !is InstallState.Failed),
+        )
+    }
+
+    private fun stateLine(ctx: Context, state: InstallState): String? = when (state) {
+        is InstallState.Downloading -> progressLine(state)
+        InstallState.Queued -> ctx.getString(R.string.gameport_queued)
+        InstallState.Patching -> ctx.getString(R.string.gameport_patching)
+        is InstallState.Installing, InstallState.Finishing -> ctx.getString(R.string.ports_waiting_android)
+        InstallState.Interrupted -> ctx.getString(R.string.gameport_interrupted)
+        else -> null
+    }
+
+    fun progressLine(d: InstallState.Downloading): String {
+        val ctx = GamePortGraph.context
+        val percent = (d.progress * 100).toInt()
+        val speed = if (d.bytesPerSecond > 0) " · " + com.droiddeck.launcher.stores.formatSpeed(d.bytesPerSecond) else ""
+        return (if (d.verifying) ctx.getString(R.string.gameport_checking) else ctx.getString(R.string.gameport_downloading)) + " $percent%$speed"
+    }
+
+    private fun errorText(ctx: Context, e: InstallError): String = when (e) {
+        is InstallError.NotEnoughSpace -> ctx.getString(R.string.ports_apk_fail_storage)
+        InstallError.NotSignedIn -> ctx.getString(R.string.gameport_sign_in)
+        InstallError.Offline -> ctx.getString(R.string.gameport_offline)
+        InstallError.AppUpdating -> ctx.getString(R.string.gameport_app_updating)
+        InstallError.NoApk, InstallError.UnreadableApk -> ctx.getString(R.string.gameport_no_apk)
+        InstallError.VersionConflict -> ctx.getString(R.string.ports_apk_fail_downgrade)
+        InstallError.ExpansionStoragePermission, InstallError.ExpansionFiles -> ctx.getString(R.string.gameport_obb_failed, "")
+        is InstallError.Other -> e.message ?: ctx.getString(R.string.ports_download_failed)
+    }
+
+    private fun gameOf(e: Entry): Game? = e.game ?: games.firstOrNull { it.appId == e.appId }
+
+    fun install(e: Entry) {
+        val game = gameOf(e) ?: return
+        scope.launch(Dispatchers.IO) { GamePortGraph.gameInstallRepository.install(game) }
+    }
+
+    fun update(e: Entry) {
+        val game = gameOf(e) ?: return
+        scope.launch(Dispatchers.IO) { GamePortGraph.gameInstallRepository.update(game) }
+    }
+
+    fun cancel(appId: Int) = GamePortGraph.gameInstallRepository.cancel(appId)
+
+    fun pause(appId: Int) = GamePortGraph.gameInstallRepository.pause(appId)
+
+    fun discard(appId: Int) = GamePortGraph.gameInstallRepository.discard(appId)
+
+    fun uninstall(appId: Int) = GamePortGraph.gameInstallRepository.uninstall(appId)
+
+    fun launch(context: Context, appId: Int): Boolean = installedPackage(appId)?.let { PortApk.launch(context, it) } ?: false
+
+    // The saves of the open game, read while its page is up.
+    fun savesLine(appId: Int): String? {
+        if (savesFor != appId) {
+            savesFor = appId
+            savesJob?.cancel()
+            savesJob = scope.launch { GamePortGraph.saveStateRepository.observe(appId).collect { saves = saves + (appId to it) } }
+            scope.launch(Dispatchers.IO) { runCatching { GamePortGraph.saveStateRepository.refreshCloud(appId) } }
+        }
+        val o = saves[appId] ?: return null
+        val ctx = GamePortGraph.context
+        return when {
+            o.files.isEmpty() -> ctx.getString(R.string.gameport_saves_none)
+            o.inSync -> ctx.getString(R.string.gameport_saves_in_sync, o.files.size)
+            o.hasLocal && !o.hasCloud -> ctx.getString(R.string.gameport_saves_local_only)
+            !o.hasLocal && o.hasCloud -> ctx.getString(R.string.gameport_saves_cloud_only)
+            else -> ctx.getString(R.string.gameport_saves_differ)
+        }
+    }
+
+    fun sendSaves(appId: Int) = GamePortGraph.saveStateRepository.requestSend(appId)
+
+    fun fetchSaves(appId: Int) = GamePortGraph.saveStateRepository.requestRestore(appId)
+}
