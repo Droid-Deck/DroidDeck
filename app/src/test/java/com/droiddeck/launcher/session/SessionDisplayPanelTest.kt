@@ -16,7 +16,11 @@ import org.robolectric.shadows.ShadowDisplayManager
 class SessionDisplayPanelTest {
     private fun panel(width: Int, height: Int): Display {
         val display = ShadowDisplay.getDefaultDisplay()
-        ShadowDisplayManager.setSupportedModes(display.displayId, Display.Mode(0, width, height, 120f))
+        ShadowDisplayManager.setSupportedModes(
+            display.displayId,
+            ShadowDisplayManager.ModeBuilder.modeBuilder(0)
+                .setWidth(width).setHeight(height).setRefreshRate(120f).build(),
+        )
         shadowOf(display).setRealWidth(width)
         shadowOf(display).setRealHeight(height)
         return display
