@@ -32,9 +32,13 @@ import java.util.TimeZone
 object DeviceReport {
     private const val TAG = "DeviceReport"
 
-    internal fun cpuFeaturesSummary(cpuInfo: String): String = cpuInfo.lineSequence()
+    internal fun cpuFeatureLists(cpuInfo: String): List<List<String>> = cpuInfo.lineSequence()
         .filter { it.substringBefore(':').trim() == "Features" }
-        .map { it.substringAfter(':').trim().split(Regex("\\s+")).filter(String::isNotEmpty).joinToString(" ") }
+        .map { it.substringAfter(':').trim().split(Regex("\\s+")).filter(String::isNotEmpty) }
+        .toList()
+
+    internal fun cpuFeaturesSummary(cpuInfo: String): String = cpuFeatureLists(cpuInfo)
+        .map { it.joinToString(" ") }
         .filter(String::isNotEmpty).distinct().joinToString(" | ").ifEmpty { "not reported" }
 
     internal fun buildDate(millis: Long): String? = millis.takeIf { it > 0 }?.let {
@@ -282,8 +286,13 @@ object DeviceReport {
         k("Threaded GL (glthread)", SessionPrefs.glThread(context))
         k("No GL error checks", SessionPrefs.noGlError(context))
         k("Steam controller", SessionPrefs.steamController(context))
+        val upscaleOrderTag = when (SessionPrefs.upscaleFrameGenOrder(context)) {
+            SessionPrefs.UPSCALE_ORDER_BEFORE_FRAMEGEN -> ", before FG"
+            SessionPrefs.UPSCALE_ORDER_AFTER_FRAMEGEN -> ", after FG"
+            else -> ""
+        }
         k("Upscaler", (SessionPrefs.upscalerChoices.firstOrNull { it.first == SessionPrefs.upscaler(context) }?.second ?: "Off") +
-            " (sharpness ${SessionPrefs.upscaleSharpness(context)}%)")
+            " (sharpness ${SessionPrefs.upscaleSharpness(context)}%$upscaleOrderTag)")
         k("FEX preset", SessionPrefs.fexPreset(context).ifEmpty { "FEX defaults" })
         k("Skip xalia", SessionPrefs.noXalia(context))
         k("Wine sync", SessionPrefs.syncBackend(context))
