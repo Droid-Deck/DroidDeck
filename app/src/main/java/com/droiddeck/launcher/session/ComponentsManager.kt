@@ -26,7 +26,7 @@ import java.io.FileOutputStream
 
 object ComponentsManager {
     private const val TAG = "Components"
-    private const val DD_COMPONENTS = "Droid-Deck/DroidDeck-Components"
+    internal const val DD_COMPONENTS = "Droid-Deck/DroidDeck-Components"
     internal const val DD_NIGHTLY = "linux-nightly"
     internal const val DD_BIONIC = "bionic-stable"
     /** FEX for original Xbox games on DroidDeck-Bionic: kept apart from [DD_BIONIC] so automatic FEX updates never pick it. */
@@ -1148,10 +1148,11 @@ object ComponentsManager {
 
     fun catalog(context: Context, force: Boolean): Catalog {
         val cache = catalogFile(context)
-        if (!force && cache.isFile) runCatching { return parseCatalog(JSONObject(cache.readText())) }
-        if (!force) return Catalog(emptyList(), 0)
+        val cached = if (cache.isFile) runCatching { JSONObject(cache.readText()) }.getOrNull() else null
+        if (!force && cached != null && !hasForeignItems(cached)) return parseCatalog(cached)
+        if (!force && cached == null) return Catalog(emptyList(), 0)
         val items = JSONArray()
-        val previous = if (cache.isFile) runCatching { JSONObject(cache.readText()).optJSONArray("items") }.getOrNull() else null
+        val previous = cached?.optJSONArray("items")
         var fetched = 0
         for ((repo, tag) in SOURCES) {
             val body = Downloader.downloadString("https://api.github.com/repos/$repo/releases/tags/$tag")
@@ -1186,7 +1187,13 @@ object ComponentsManager {
 
     internal fun keepSource(previous: JSONArray?, tag: String, into: JSONArray) {
         previous ?: return
-        for (i in 0 until previous.length()) previous.optJSONObject(i)?.takeIf { it.optString("release") == tag }?.let(into::put)
+        for (i in 0 until previous.length()) previous.optJSONObject(i)
+            ?.takeIf { it.optString("release") == tag && allowedDownload(it.optString("url")) }?.let(into::put)
+    }
+
+    internal fun hasForeignItems(listing: JSONObject): Boolean {
+        val arr = listing.optJSONArray("items") ?: return false
+        return (0 until arr.length()).any { arr.optJSONObject(it)?.let { o -> !allowedDownload(o.optString("url")) } ?: false }
     }
 
     private fun parseCatalog(o: JSONObject): Catalog {

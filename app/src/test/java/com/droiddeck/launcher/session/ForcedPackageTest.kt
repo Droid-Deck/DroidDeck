@@ -670,7 +670,8 @@ class ForcedPackageTest {
 
     @Test fun aCachedListingFromAnotherRepositoryIsNotUsed() {
         writeCatalog("https://github.com/The412Banner/Nightlies/releases/download/Dxvk-gplasync-Linux/$dxvk2")
-        assertNull(ComponentsManager.catalog(context, false).items.firstOrNull { it.file == dxvk2 })
+        assertTrue(ComponentsManager.catalog(context, false).items.all { ComponentsManager.allowedDownload(it.url) })
+        assertFalse(File(context.filesDir, "components/catalog.json").readText().contains("The412Banner"))
     }
 
     private fun writeCatalog(url: String = cachedUrl) {
