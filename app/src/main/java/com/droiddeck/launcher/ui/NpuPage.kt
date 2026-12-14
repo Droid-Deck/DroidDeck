@@ -104,6 +104,17 @@ private fun readNpuInfo(): NpuInfo {
     return NpuInfo(if (on != null) NpuState.READY else if (off != null) NpuState.OFF else NpuState.NONE, on ?: off, chip, deviceName())
 }
 
+/** The Proton a game starts with, by its shown name, and whether that is the default (the game has no pick). */
+private data class ProtonShown(val name: String, val isDefault: Boolean)
+
+private fun protonShown(context: android.content.Context, scope: String): ProtonShown? {
+    val own = ProtonDefault.gameChoice(context, scope)
+    val pick = own?.let { it.valve to it.dir } ?: ProtonDefault.defaultChoice(context) ?: return null
+    val tool = ProtonDefault.state(context).tools.firstOrNull { it.valve == pick.first && it.dir == pick.second }
+    val name = tool?.display?.takeIf { it.isNotEmpty() } ?: pick.second.ifEmpty { tool?.name.orEmpty() }
+    return name.takeIf { it.isNotEmpty() }?.let { ProtonShown(it, own == null) }
+}
+
 /** The layer's status while a game runs with the upscaler, and that game's profile key. */
 private data class NpuLive(val status: GameUpscaler.Status, val scope: String)
 
@@ -301,12 +312,13 @@ private fun GameArt(game: Library.SteamGame, modifier: Modifier) {
 }
 
 @Composable
-private fun ValueText(text: String, dim: Boolean = false) {
+private fun ValueText(text: String, dim: Boolean = false, lines: Int = 1) {
     val colors = MaterialTheme.colorScheme
     Text(
-        text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = lines, overflow = TextOverflow.Ellipsis,
         color = if (dim) colors.onSurfaceVariant else colors.onBackground,
-        modifier = Modifier.widthIn(max = 260.dp),
+        textAlign = androidx.compose.ui.text.style.TextAlign.End,
+        modifier = Modifier.widthIn(max = 280.dp),
     )
 }
 
@@ -530,8 +542,8 @@ private fun NpuGamePage(
     val upscale = config?.let { GameUpscaler.choice(it, scope) }
     val ready = config != null && !saving
     var confirmReset by remember(scope) { mutableStateOf(false) }
-    val proton by produceState<String?>(null, scope) {
-        value = withContext(Dispatchers.IO) { runCatching { ProtonDefault.gameChoice(appContext, scope)?.dir }.getOrNull() }
+    val proton by produceState<ProtonShown?>(null, scope) {
+        value = withContext(Dispatchers.IO) { runCatching { protonShown(appContext, scope) }.getOrNull() }
     }
     val lastOutput by produceState<Pair<Int, Int>?>(null, scope, live != null) {
         value = withContext(Dispatchers.IO) { runCatching { UpscaleComponent.lastOutput(appContext, scope) }.getOrNull() }
@@ -604,7 +616,8 @@ private fun NpuGamePage(
                     lastOutput?.let { (w, h) -> ValueText("$w×$h") } ?: ValueText(stringResource(R.string.npu_not_run), dim = true)
                 }
                 SettingsRow(stringResource(R.string.comp_proton), null) {
-                    ValueText(proton ?: stringResource(R.string.comp_game_use_general))
+                    val defaultLabel = stringResource(R.string.comp_default_pill)
+                    ValueText(proton?.let { if (it.isDefault) "${it.name} · $defaultLabel" else it.name } ?: stringResource(R.string.comp_game_use_general), lines = 2)
                 }
             }
             Row(
