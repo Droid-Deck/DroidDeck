@@ -40,6 +40,12 @@ class PortraitResolutionTest {
         assertEquals(choice, SessionPrefs.resolutionChoice(app, "steam", panel, true))
     }
 
+    @Test fun nativeDefaultDoesNotReplaceALegacyResolutionCap() {
+        app.getSharedPreferences("session", Context.MODE_PRIVATE).edit().putInt("resolutionCap.steam", 720).commit()
+        assertEquals("720p", SessionPrefs.resolutionChoice(app, "steam", panel))
+        assertEquals(SessionDisplay.MATCH_SCREEN, SessionPrefs.resolutionChoice(app, "steam", panel, portrait = true))
+    }
+
     @Test fun explicitlyLinkedPortraitKeepsFollowingLandscape() {
         SessionPrefs.setResolutionChoice(app, "steam", SessionDisplay.LINK_LANDSCAPE, portrait = true)
         assertEquals(SessionDisplay.LINK_LANDSCAPE, SessionPrefs.resolutionStored(app, "steam", panel, true))

@@ -67,6 +67,16 @@ class SteamUiScaleTest(unittest.TestCase):
                 self.assertEqual(original, self.config.read_text())
                 self.assertEqual('user', self.marker.read_text().strip())
 
+    def test_client_resolution_opt_out_does_not_apply_a_native_scale(self):
+        initialize(self.root, 1280, 720)
+        option = f'"{NATIVE_RESOLUTION}"\t\t'
+        original = seed_native_resolution(self.config.read_text())[0].replace(option + '"1"', option + '"0"')
+        self.config.write_text(original)
+        prior_marker = self.marker.read_text()
+        self.assertFalse(initialize(self.root, 1920, 1080))
+        self.assertEqual(original, self.config.read_text())
+        self.assertEqual(prior_marker, self.marker.read_text())
+
     def test_fresh_client_gets_native_display_setting(self):
         self.assertTrue(initialize(self.root, 1280, 720))
         self.assertAlmostEqual(1.328156709, float(self.scale(self.config.read_text())))

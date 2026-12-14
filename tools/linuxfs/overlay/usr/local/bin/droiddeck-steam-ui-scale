@@ -195,6 +195,10 @@ def initialize(steam_root, width, height):
     if previous is not None and previous != '1' and not previous.startswith(MANAGED_SCALE):
         return False
     text = config.read_text() if config.exists() else '"InstallConfigStore"\n{\n}\n'
+    root = parse(text).get('InstallConfigStore')
+    gamescope = root.get('Gamescope') if isinstance(root, Block) else None
+    if isinstance(gamescope, Block) and gamescope.get(NATIVE_RESOLUTION) == '0':
+        return False
     if previous is None:
         updated, managed = seed_text(text, scale)
     else:
