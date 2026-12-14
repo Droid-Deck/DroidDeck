@@ -113,8 +113,15 @@ int bind(int sockfd, const struct sockaddr *addr, socklen_t addrlen) {
             mod_sun.sun_family = AF_UNIX;
             char guest[sizeof(sun->sun_path) + 1];
             copy_unix_path(sun, addrlen, guest);
-            rewrite_unix_socket_path(guest, mod_sun.sun_path, sizeof(mod_sun.sun_path));
-            return orig_bind ? orig_bind(sockfd, (struct sockaddr *)&mod_sun, sizeof(mod_sun)) : -1;
+            int dirfd = -1;
+            rewrite_unix_socket_path(guest, mod_sun.sun_path, sizeof(mod_sun.sun_path), &dirfd);
+            int ret = orig_bind ? orig_bind(sockfd, (struct sockaddr *)&mod_sun, sizeof(mod_sun)) : -1;
+            if (dirfd >= 0) {
+                int saved = errno;
+                syscall(SYS_close, dirfd);
+                errno = saved;
+            }
+            return ret;
         }
     }
     int ret = orig_bind ? orig_bind(sockfd, addr, addrlen) : -1;
@@ -145,8 +152,15 @@ int connect(int sockfd, const struct sockaddr *addr, socklen_t addrlen) {
             copy_unix_path(sun, addrlen, guest);
             char followed[PATH_MAX];
             const char *path = guest[0] == '/' ? follow_guest_link(guest, followed, sizeof(followed)) : guest;
-            rewrite_unix_socket_path(path, mod_sun.sun_path, sizeof(mod_sun.sun_path));
-            return orig_connect ? orig_connect(sockfd, (struct sockaddr *)&mod_sun, sizeof(mod_sun)) : -1;
+            int dirfd = -1;
+            rewrite_unix_socket_path(path, mod_sun.sun_path, sizeof(mod_sun.sun_path), &dirfd);
+            int ret = orig_connect ? orig_connect(sockfd, (struct sockaddr *)&mod_sun, sizeof(mod_sun)) : -1;
+            if (dirfd >= 0) {
+                int saved = errno;
+                syscall(SYS_close, dirfd);
+                errno = saved;
+            }
+            return ret;
         }
     }
 

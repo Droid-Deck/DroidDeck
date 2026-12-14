@@ -51,7 +51,12 @@ elif [ "${DD_SNAPSHOTS:-0}" = 1 ] && [ -z "${DD_INSIDE:-}" ] && [ -z "${DD_RELAY
 fi
 
 # Steam and its helpers share one session bus per session; an existing desktop bus is inherited.
+# The bus starts here, before clear_stale_tmp. A .ctx_sock_* file is the short name of a Unix
+# socket that did not fit in sun_path; one left behind makes dbus-run-session exit 127.
 if [ "$mode" = steam ] && [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+  case $(pgrep -af 'dbus-run-session|dbus-daemon.*--session|dbus-launch' 2>/dev/null) in
+    '') find /tmp -mindepth 1 -maxdepth 1 -name '.ctx_sock_*' -exec rm -f {} + 2>/dev/null ;;
+  esac
   exec dbus-run-session -- "$0" "$mode" "$@"
 fi
 
@@ -238,7 +243,7 @@ clear_stale_tmp() {
   case $running in *droiddeck-appimage-run*) ;; *) names+=(-o -name 'droiddeck-appimage.??????') ;; esac
   case $running in
     *dbus-run-session* | *dbus-daemon*--session* | *dbus-launch*) ;;
-    *) names+=(-o \( -type s -name 'dbus-??????????' \)) ;;
+    *) names+=(-o \( -type s -name 'dbus-??????????' \) -o -name '.ctx_sock_*') ;;
   esac
   case $running in
     *kwin* | *plasmashell*) ;;

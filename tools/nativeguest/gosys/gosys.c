@@ -34,7 +34,7 @@ enum {
     NR_LLISTXATTR = 12, NR_REMOVEXATTR = 14, NR_LREMOVEXATTR = 15, NR_GETCWD = 17,
     NR_INOTIFY_ADD_WATCH = 27, NR_MKNODAT = 33, NR_MKDIRAT = 34, NR_UNLINKAT = 35, NR_SYMLINKAT = 36,
     NR_LINKAT = 37, NR_RENAMEAT = 38, NR_STATFS = 43, NR_TRUNCATE = 45, NR_FACCESSAT = 48,
-    NR_CHDIR = 49, NR_CHROOT = 51, NR_FCHMODAT = 53, NR_FCHOWNAT = 54, NR_OPENAT = 56,
+    NR_CHDIR = 49, NR_CHROOT = 51, NR_FCHMODAT = 53, NR_FCHOWNAT = 54, NR_OPENAT = 56, NR_CLOSE = 57,
     NR_READLINKAT = 78, NR_NEWFSTATAT = 79, NR_UTIMENSAT = 88, NR_BIND = 200, NR_CONNECT = 203,
     NR_EXECVE = 221, NR_NAME_TO_HANDLE_AT = 264, NR_RENAMEAT2 = 276, NR_STATX = 291,
     NR_OPENAT2 = 437, NR_FACCESSAT2 = 439, NR_FCHMODAT2 = 452, NR_SETREGID = 143, NR_SETGID = 144,
@@ -277,6 +277,51 @@ static void put_hex16(char *out, u64 v) {
     }
 }
 
+static u64 put_dec(char *out, u64 v) {
+    char tmp[20];
+    u64 n = 0;
+    do {
+        tmp[n++] = (char)('0' + (v % 10));
+        v /= 10;
+    } while (v != 0 && n < sizeof tmp);
+    for (u64 i = 0; i < n; i++) out[i] = tmp[n - 1 - i];
+    return n;
+}
+
+// The hashed name is {root}/tmp/.ctx_sock_<16 hex> (root_len + 31 bytes), the same one hook/setup.c
+// uses. When the root is long enough that this does not fit in sun_path, the file is created
+// through /proc/self/fd so the hash is not truncated onto one shared name.
+static i64 bind_hashed(const struct gosys_hdr *h, char *slot, char *out, u64 hash, i64 nr, i64 a0, i64 a1, i64 a2) {
+    u64 n = h->root_len;
+    if (n + 31 < 108) {
+        mcopy(out + 2, h->root, n);
+        mcopy(out + 2 + n, "/tmp/.ctx_sock_", 15);
+        put_hex16(out + 2 + n + 15, hash);
+        out[2 + n + 31] = '\0';
+        return sc(nr, a0, (i64)out, (i64)(2 + n + 32), 0, 0, 0);
+    }
+    char *dir = slot + SLOT_PATH_B;
+    mcopy(dir, h->root, n);
+    mcopy(dir + n, "/tmp", 5);
+    i64 flags = 010000000 | 040000 | 02000000; // O_PATH | O_DIRECTORY | O_CLOEXEC
+    i64 fd = sc(NR_OPENAT, AT_FDCWD, (i64)dir, flags, 0, 0, 0);
+    if (fd < 0) {
+        sc(NR_MKDIRAT, AT_FDCWD, (i64)dir, 01777, 0, 0, 0);
+        fd = sc(NR_OPENAT, AT_FDCWD, (i64)dir, flags, 0, 0, 0);
+    }
+    if (fd < 0) return sc(nr, a0, a1, a2, 0, 0, 0);
+    mcopy(out + 2, "/proc/self/fd/", 14);
+    u64 k = 14 + put_dec(out + 2 + 14, (u64)fd);
+    mcopy(out + 2 + k, "/.ctx_sock_", 11);
+    k += 11;
+    put_hex16(out + 2 + k, hash);
+    k += 16;
+    out[2 + k] = '\0';
+    i64 ret = sc(nr, a0, (i64)out, (i64)(2 + k + 1), 0, 0, 0);
+    sc(NR_CLOSE, fd, 0, 0, 0, 0, 0);
+    return ret;
+}
+
 // bind() and connect() of a Unix socket with a path: mapped like hook/setup.c does, and hashed
 // into /tmp when it does not fit the 108 bytes of sun_path (the same name, so a Go server and a
 // program using the C library find each other)
@@ -304,13 +349,7 @@ static i64 with_sockaddr(const struct gosys_hdr *h, u32 *held, i64 nr, i64 a0, i
         hash ^= (unsigned char)*p;
         hash *= 1099511628211ULL;
     }
-    u64 n = h->root_len;
-    if (n + 5 + 11 + 16 + 1 > 108) return sc(nr, a0, a1, a2, 0, 0, 0);
-    mcopy(out + 2, h->root, n);
-    mcopy(out + 2 + n, "/tmp/.ctx_sock_", 15);
-    put_hex16(out + 2 + n + 15, hash);
-    out[2 + n + 15 + 16] = '\0';
-    return sc(nr, a0, (i64)out, (i64)(2 + n + 15 + 16 + 1), 0, 0, 0);
+    return bind_hashed(h, slot, out, hash, nr, a0, a1, a2);
 }
 
 // ---- Starting programs -------------------------------------------------------------------
