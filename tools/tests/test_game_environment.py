@@ -4748,6 +4748,55 @@ class ForeignSystemDllTest(unittest.TestCase):
             self.assertEqual(0x8664, MODULE["pe_machine"](windows / "system32/ucrtbase.dll"))
             self.assertEqual([], self.run_repair(Path(tmp) / "missing", proton))
 
+    def test_ddnatv_and_cross_library_system_dll_symlinks_stay_inside_guest(self):
+        target_fn = MODULE["system_dll_target"]
+        env = {"DDNATV_ROOT": "/data/user/0/com.droiddeck.launcher/files/linuxfs"}
+        host_source = ("/data/data/com.droiddeck.launcher/files/linuxfs/root/.local/share/Steam/"
+                       "compatibilitytools.d/DroidDeck-Proton 11-14.8 x86-64/files/lib/wine/x86_64-windows/ucrtbase.dll")
+        guest_folder = "/root/.local/share/Steam/steamapps/compatdata/581320/pfx/drive_c/windows/system32"
+        self.assertEqual(
+            target_fn(host_source, guest_folder, env),
+            "../../../../../../../compatibilitytools.d/DroidDeck-Proton 11-14.8 x86-64/files/lib/wine/x86_64-windows/ucrtbase.dll",
+        )
+        sd_folder = "/mnt/droiddeck-sd/SteamLibrary/steamapps/compatdata/581320/pfx/drive_c/windows/system32"
+        expected_guest = ("/root/.local/share/Steam/compatibilitytools.d/"
+                          "DroidDeck-Proton 11-14.8 x86-64/files/lib/wine/x86_64-windows/ucrtbase.dll")
+        self.assertEqual(target_fn(host_source, sd_folder, env), expected_guest)
+        self.assertEqual(target_fn(expected_guest, sd_folder, {}), expected_guest)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "linuxfs"
+            proton_dir = root / "root/.local/share/Steam/compatibilitytools.d/DroidDeck-Proton-x86_64"
+            dist = proton_dir / "files/lib/wine"
+            (dist / "x86_64-unix").mkdir(parents=True)
+            for libdir, machine in (("x86_64-windows", 0x8664), ("i386-windows", 0x14C)):
+                (dist / libdir).mkdir(parents=True)
+                (dist / libdir / "ucrtbase.dll").write_bytes(pe_image(machine))
+                (dist / libdir / "rpcrt4.dll").write_bytes(pe_image(machine))
+            proton = proton_dir / "proton"
+            proton.touch()
+            compat = root / "root/.local/share/Steam/steamapps/compatdata/581320"
+            system32 = compat / "pfx/drive_c/windows/system32"
+            system32.mkdir(parents=True)
+            (system32 / "ucrtbase.dll").write_bytes(pe_image(0xAA64))
+            (system32 / "rpcrt4.dll").symlink_to(
+                "../../../../../../../../../../../data/data/com.droiddeck.launcher/files/linuxfs/"
+                "root/.local/share/Steam/compatibilitytools.d/DroidDeck-Proton-x86_64/files/lib/wine/x86_64-windows/rpcrt4.dll"
+            )
+            (system32 / "rpcrt4.dll.foreign-arch").write_bytes(pe_image(0xAA64))
+            fixed = MODULE["repair_foreign_system_dlls"](str(compat), str(proton), {"DDNATV_ROOT": str(root)})
+            self.assertEqual(sorted(fixed), [
+                "system32/rpcrt4.dll (dangling builtin link)",
+                "system32/ucrtbase.dll (machine 0xaa64)",
+            ])
+            self.assertEqual(
+                os.readlink(system32 / "ucrtbase.dll"),
+                "../../../../../../../compatibilitytools.d/DroidDeck-Proton-x86_64/files/lib/wine/x86_64-windows/ucrtbase.dll",
+            )
+            self.assertTrue((system32 / "ucrtbase.dll").is_file())
+            self.assertTrue((system32 / "rpcrt4.dll").is_file())
+            self.assertEqual(0xAA64, MODULE["pe_machine"](system32 / "rpcrt4.dll.foreign-arch"))
+
 
 class SharedDataHealTest(unittest.TestCase):
     CURRENT = (21, 0x1234abcd, 0x5678ef01, os.getuid(), 1000)

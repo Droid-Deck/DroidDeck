@@ -1903,32 +1903,70 @@ def restore_compatible_system_dlls(prefix, proton, env=None):
     return restored
 
 
+def guest_path(unix, env=None):
+    root = (env["DDNATV_ROOT"] if env and "DDNATV_ROOT" in env else os.environ.get("DDNATV_ROOT", "")).rstrip("/")
+    text = str(unix)
+    if not root:
+        return text
+    roots = [root]
+    # Android aliases /data/user/0 to /data/data, so native guest paths can carry either prefix.
+    if root.startswith("/data/user/0/"):
+        roots.append("/data/data/" + root[len("/data/user/0/"):])
+    elif root.startswith("/data/data/"):
+        roots.append("/data/user/0/" + root[len("/data/data/"):])
+    for prefix in roots:
+        if text == prefix or text.startswith(prefix + "/"):
+            return text[len(prefix):] or "/"
+    return text
+
+
+def system_dll_target(source, folder, env=None):
+    guest_source = guest_path(source, env)
+    guest_folder = guest_path(folder, env)
+    try:
+        common = os.path.commonpath((os.path.abspath(guest_source), os.path.abspath(guest_folder)))
+    except ValueError:
+        common = "/"
+    if common != "/":
+        return os.path.relpath(guest_source, guest_folder)
+    return guest_source
+
+
 def repair_foreign_system_dlls(prefix, proton, env=None):
     repaired = []
     for folder, name, path, source, machines, builtins, backups in prefix_system_dlls(prefix, proton, env):
-        if path.is_symlink() or not path.is_file():
+        broken_link = path.is_symlink() and not path.is_file() and is_wine_dll_link(path)
+        if broken_link:
+            reason = "dangling builtin link"
+        elif path.is_symlink() or not path.is_file():
             continue
-        machine = pe_machine(path)
-        if machine is None or PE["machine_compatible"](path, machines, machine, builtins):
-            continue
+        else:
+            machine = pe_machine(path)
+            if machine is None or PE["machine_compatible"](path, machines, machine, builtins):
+                continue
+            reason = "machine 0x%x" % machine
         link = path.parent / (name + ".dd-new")
+        target = system_dll_target(source, path.parent, env)
         backup = path.parent / (name + FOREIGN_SUFFIX)
         if backups:
             backup = path.parent / (name + FOREIGN_SUFFIX + ".%d" % (backups[-1][0] + 1))
         try:
-            os.symlink(os.path.relpath(source, path.parent), link)
-            os.replace(path, backup)
-            try:
+            os.symlink(target, link)
+            if broken_link:
                 os.replace(link, path)
-            except OSError:
-                if not os.path.lexists(path) and os.path.lexists(backup):
-                    os.replace(backup, path)
-                raise
+            else:
+                os.replace(path, backup)
+                try:
+                    os.replace(link, path)
+                except OSError:
+                    if not os.path.lexists(path) and os.path.lexists(backup):
+                        os.replace(backup, path)
+                    raise
         except OSError:
             if link.is_symlink():
                 link.unlink()
             continue
-        repaired.append("%s/%s (machine 0x%x)" % (folder, name, machine))
+        repaired.append("%s/%s (%s)" % (folder, name, reason))
     return repaired
 
 
