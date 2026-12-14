@@ -38,7 +38,7 @@ object PortData {
     internal fun openSa2Input(files: List<File>): OpenSa2Input? = files.firstNotNullOfOrNull { file ->
         when {
             file.isDirectory && file.resolve("sonic2app.exe").let { it.isFile && it.length() > 0 } &&
-                File(file, "resource").list()?.isNotEmpty() == true -> OpenSa2Input(file, isZip = false)
+                openSa2ResourcesPresent(File(file, "resource")) -> OpenSa2Input(file, isZip = false)
             file.isFile && file.extension.equals("zip", ignoreCase = true) && runCatching {
                 ZipFile(file).use { zip ->
                     (zip.getEntry("sonic2app.exe")?.size ?: 0) > 0 && zip.entries().asSequence().any {
@@ -49,6 +49,12 @@ object PortData {
             else -> null
         }
     }
+
+    private fun openSa2ResourcesPresent(dir: File): Boolean = runCatching {
+        Files.walk(dir.toPath()).use { files ->
+            files.anyMatch { Files.isRegularFile(it, java.nio.file.LinkOption.NOFOLLOW_LINKS) && Files.size(it) > 0 }
+        }
+    }.getOrDefault(false)
 
     fun storageRoot(): File = Environment.getExternalStorageDirectory()
 
@@ -229,12 +235,14 @@ object PortData {
     }
 
     fun copy(plan: Plan, cancelled: () -> Boolean = { false }, keepExistingZip: Boolean = false, progress: (Progress) -> Unit = {}): File {
+        // A move must be able to find the same published archive when cleanup resumes.
+        require(!keepExistingZip || (plan.shape == Shape.ZIP && !plan.move))
         val out = if (plan.shape == Shape.ZIP) plan.zipFile else plan.target
         if (overlaps(plan.source, out)) throw Overlap()
         val list = if (plan.move && plan.only.isEmpty() && !plan.source.exists()) emptyList() else files(plan)
         // A stopped move may already have taken every file; what it left in the target is the result.
         if (list.isEmpty()) {
-            if (!keepExistingZip && plan.move && plan.result.exists()) return plan.result
+            if (plan.move && plan.result.exists()) return plan.result
             throw IOException("no files in ${plan.source}")
         }
         val total = list.sumOf { it.size }
@@ -252,7 +260,7 @@ object PortData {
             val zip = plan.zipFile
             // A move whose archive was published but whose clean-up stopped: rebuilding it from what is left would drop
             // the files already taken, so the archive stays and only the clean-up is finished.
-            if (!keepExistingZip && plan.move && zip.isFile && zipHolds(zip, list)) {
+            if (plan.move && zip.isFile && zipHolds(zip, list)) {
                 list.forEach { if (it.rel !in plan.keep) remove(it.file) }; pruneEmpty(plan)
                 return zip
             }

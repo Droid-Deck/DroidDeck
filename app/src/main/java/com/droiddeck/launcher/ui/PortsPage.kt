@@ -669,7 +669,7 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
     var present by remember(key, source) { mutableStateOf(emptyList<String>()) }
     var onlyNamed by remember(key, source) { mutableStateOf(false) }
     // Moving takes the files out of the installed copy (then uninstalls it), so the game never takes its size twice.
-    var moveFiles by remember(key, source) { mutableStateOf(false) }
+    var moveRequested by remember(key, source) { mutableStateOf(false) }
     val sourceStore = local.firstOrNull { it.copy.folder == source }?.copy?.store
     LaunchedEffect(key, source) {
         val from = source
@@ -693,6 +693,8 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
         Dest.CUSTOM -> customDest
     }
     val shape = if (dest == Dest.ZIP && remote == null) PortData.Shape.ZIP else PortData.Shape.FOLDER
+    val preserveZip = zipImport && shape == PortData.Shape.ZIP
+    val moveFiles = moveRequested && !preserveZip
     val running = PortsState.active(p.id, PortsState.JobKind.DATA)?.let { PortsState.JobKind.DATA }
         ?: PortsState.active(p.id, PortsState.JobKind.STORE)?.let { PortsState.JobKind.STORE }
     // Copying writes to shared storage, which takes all-files access: asked before the copy, and the copy runs once it is given.
@@ -728,7 +730,7 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
             val names = if (onlyNamed) present else emptyList()
             val move = moveFiles
             withAccess { PortsState.copyData(ctx, p, need, from, to, shape, names, move,
-                keepExistingZip = zipImport && shape == PortData.Shape.ZIP) }
+                keepExistingZip = preserveZip) }
         }
     }
     val goButton: @Composable (String) -> Unit = { label ->
@@ -746,7 +748,7 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
             else -> R.string.ports_to_port_folder
         }
         Dest.NEW_FOLDER -> R.string.ports_to_new_folder
-        Dest.ZIP -> R.string.ports_to_zip
+        Dest.ZIP -> if (zipImport) R.string.ports_to_zip_in_folder else R.string.ports_to_zip
         Dest.CUSTOM -> R.string.ports_to_choose
     })
     val zipPath = if (zipImport) staging.parent else staging.path + ".zip"
@@ -916,10 +918,10 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
                 }
                 if (editHow) Options {
                     Choice(stringResource(R.string.ports_how_copy), stringResource(R.string.ports_how_copy_detail), selected = !moveFiles,
-                        modifier = Modifier.testTag("port-how-copy")) { moveFiles = false }
-                    Choice(stringResource(R.string.ports_how_move),
+                        modifier = Modifier.testTag("port-how-copy")) { moveRequested = false }
+                    if (!preserveZip) Choice(stringResource(R.string.ports_how_move),
                         sourceStore?.let { stringResource(R.string.ports_how_move_store, it.shortLabel) } ?: stringResource(R.string.ports_how_move_folder),
-                        selected = moveFiles, modifier = Modifier.testTag("port-how-move")) { moveFiles = true }
+                        selected = moveFiles, modifier = Modifier.testTag("port-how-move")) { moveRequested = true }
                 }
             }
             val privateNote = if (portTarget != null && kind == PortData.Kind.APP_PRIVATE && android.os.Build.VERSION.SDK_INT >= 30)
@@ -946,7 +948,7 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
                     }
                 }
                 Choice(stringResource(R.string.ports_to_new_folder), staging.path, selected = dest == Dest.NEW_FOLDER, copyPath = staging.path, modifier = Modifier.testTag("port-dest-folder")) { dest = Dest.NEW_FOLDER }
-                if (zipFits && remote == null) Choice(stringResource(R.string.ports_to_zip), zipPath, selected = dest == Dest.ZIP, copyPath = zipPath, modifier = Modifier.testTag("port-dest-zip")) { dest = Dest.ZIP }
+                if (zipFits && remote == null) Choice(stringResource(if (zipImport) R.string.ports_to_zip_in_folder else R.string.ports_to_zip), zipPath, selected = dest == Dest.ZIP, copyPath = zipPath, modifier = Modifier.testTag("port-dest-zip")) { dest = Dest.ZIP }
                 Choice(stringResource(R.string.ports_to_choose), customDest?.path, selected = dest == Dest.CUSTOM, copyPath = customDest?.path, modifier = Modifier.testTag("port-dest-choose")) {
                     pickDest.launch(InAppFilePicker.buildDirIntent(ctx, ctx.getString(R.string.ports_to_choose), PortData.storageRoot().path))
                 }

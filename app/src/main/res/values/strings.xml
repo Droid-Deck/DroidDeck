@@ -4861,6 +4861,7 @@
     <string name="ports_to_port_folder">Where the app looks for it</string>
     <string name="ports_to_new_folder">A new folder</string>
     <string name="ports_to_zip">A ZIP file</string>
+    <string name="ports_to_zip_in_folder">ZIP in this folder</string>
     <string name="ports_to_choose">Choose a folder…</string>
     <string name="ports_private_folder">Android lets only the app itself write to %1$s. Copy to %2$s instead and import it from the app, or copy it there from a computer over USB.</string>
     <string name="ports_copy">Copy game files</string>

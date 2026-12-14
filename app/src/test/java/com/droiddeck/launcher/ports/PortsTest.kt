@@ -83,7 +83,10 @@ class PortsTest {
         val game = tmp.newFolder("Sonic Adventure 2")
         val executable = game.resolve("sonic2app.exe").apply { writeText("exe") }
         assertNull(PortData.openSa2Input(listOf(game)))
-        val asset = game.resolve("resource/model").apply { parentFile!!.mkdirs(); writeText("asset") }
+        assertTrue(game.resolve("resource/empty").mkdirs())
+        val asset = game.resolve("resource/empty/model").apply { writeText("") }
+        assertNull(PortData.openSa2Input(listOf(game)))
+        asset.writeText("asset")
         assertEquals(PortData.OpenSa2Input(game, false), PortData.openSa2Input(listOf(game)))
 
         val prior = tmp.newFile("Sonic Adventure 2.zip").apply { writeText("not a zip") }
@@ -98,6 +101,17 @@ class PortsTest {
         assertEquals("exe", executable.readText())
         assertEquals("asset", asset.readText())
         assertEquals("not a zip", prior.readText())
+    }
+
+    @Test fun collisionSafeZipCannotMoveAnySourceFiles() {
+        val game = tmp.newFolder("open-sa2-source")
+        val file = game.resolve("sonic2app.exe").apply { writeText("original") }
+        val zip = tmp.newFile("protected.zip").apply { writeText("prior") }
+        val plan = PortData.Plan(game, zip, PortData.Shape.ZIP, move = true)
+
+        assertThrows(IllegalArgumentException::class.java) { PortData.copy(plan, keepExistingZip = true) }
+        assertEquals("original", file.readText())
+        assertEquals("prior", zip.readText())
     }
 
     @Test fun openSa2HandoffIsLimitedToTheOfficialApk() {
