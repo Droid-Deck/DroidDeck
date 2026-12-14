@@ -187,6 +187,8 @@ internal fun NpuTabPage(s: FrontEndState, a: FrontEndActions, modifier: Modifier
     val npu by produceState<NpuInfo?>(null, recheck) { value = withContext(Dispatchers.IO) { readNpuInfo() } }
     // Read again whenever the page shows or is checked again: the in-game menu and the game page change it too.
     LaunchedEffect(recheck) {
+        // A save that is running posts its own result; a read now could only return what it replaces.
+        if (settings.saving) return@LaunchedEffect
         val before = saves[0]
         val read = withContext(Dispatchers.IO) { runCatching { GameEnvironmentStore.read(appContext) }.getOrNull() }
         if (read != null && before == saves[0] && !settings.saving) settings.config = read
