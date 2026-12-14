@@ -177,4 +177,13 @@ class AutoDriverTrialTest {
         AutoDriverTrial.sessionEnded()
         assertEquals(1, AutoDriverTrial.current(context)?.failed)
     }
+
+    @Test fun aSessionEndAfterTheProofCannotTurnItIntoAFailure() {
+        session()
+        AutoDriverTrial.observe(0, running = true, shown = true)
+        assertFalse(AutoDriverTrial.observe(proven, running = true, shown = true))
+        AutoDriverTrial.sessionEnded()
+        assertNull(AutoDriverTrial.current(context))
+        assertEquals(setOf("new-display", "new-linux"), SessionPrefs.gpuAutoInstalled(context))
+    }
 }

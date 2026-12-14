@@ -140,12 +140,13 @@ object AutoDriverTrial {
 
     internal fun observe(now: Long, running: Boolean, shown: Boolean): Boolean {
         val context = app ?: return false
+        var kept: Trial? = null
         val verdict = synchronized(this) {
-            if (watching == null) return false
-            watch.step(now, running, shown)
+            val trial = watching ?: return false
+            watch.step(now, running, shown).also { if (it == Verdict.PROVEN) { kept = trial; watching = null } }
         }
         when (verdict) {
-            Verdict.PROVEN -> { proven(context); return false }
+            Verdict.PROVEN -> { kept?.let { proven(context, it) }; return false }
             Verdict.FAILED -> gameFailed(context)
             Verdict.NONE -> Unit
         }
@@ -158,8 +159,7 @@ object AutoDriverTrial {
     private fun gameShown(): Boolean =
         SessionState.mode != SessionService.MODE_RUN || SessionState.firstFrameSeen
 
-    private fun proven(context: Context) {
-        val trial = synchronized(this) { watching.also { watching = null } } ?: return
+    private fun proven(context: Context, trial: Trial) {
         if (current(context)?.release != trial.release) return
         Log.i(TAG, "${trial.release} ran a game; keeping it")
         clear(context)
