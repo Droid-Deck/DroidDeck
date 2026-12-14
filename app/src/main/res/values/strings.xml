@@ -1945,6 +1945,7 @@
     <string name="game_link_program_unknown">Add this game to DroidDeck first, then start it from your frontend.</string>
     <string name="game_link_session_busy">Stop the current session before launching a Steam game.</string>
     <string name="game_link_failed">Could not send the game to Steam. Try launching it again.</string>
+    <string name="game_link_battlenet_missing">Could not verify this Battle.net installation. Retry or open Battle.net to check the installed copy.</string>
     <string name="game_needs_app_model">%1$s is a UWP app. This runtime has no Windows app-model host to start it.</string>
     <string name="setup_retry_removal">Retry removal</string>
     <string name="runtime_removing">Removing</string>
@@ -3112,6 +3113,8 @@
     <string name="bnet_dl_starting">Starting Blizzard\'s downloader…</string>
     <string name="bnet_dl_waiting">Waiting for Battle.net to close…</string>
     <string name="bnet_dl_queued">Waiting for the other Battle.net download…</string>
+    <string name="bnet_dl_cleaning_up">The previous cancelled install is still being cleaned up. Try again in a moment.</string>
+    <string name="bnet_dl_ownership_unknown">Could not check Battle.net\'s install records for this folder. Try again in a moment.</string>
     <string name="bnet_dl_client_first">Open Battle.net and sign in once, then install its games here.</string>
     <string name="bnet_dl_failed">Blizzard\'s downloader stopped: %1$s</string>
     <string name="bnet_dl_stalled">Blizzard\'s downloader stopped making progress.</string>

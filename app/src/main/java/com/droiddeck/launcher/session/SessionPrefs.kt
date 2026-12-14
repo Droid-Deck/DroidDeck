@@ -1915,8 +1915,17 @@ object SessionPrefs {
 
     fun addedGameAppId(context: Context, folderPath: String, first: Long): Long = synchronized(addedGameLock) {
         val p = prefs(context)
-        p.getLong("addedAppId:$folderPath", 0L).takeIf { it != 0L }
-            ?: first.also { p.edit().putLong("addedAppId:$folderPath", it).apply() }
+        val own = "addedAppId:$folderPath"
+        p.getLong(own, 0L).takeIf { it != 0L } ?: run {
+            // Two folders can derive the same fallback (e.g. two copies of one game); a stored assignment is never changed,
+            // but a new one must not reuse an id another folder holds.
+            val taken = p.all.filter { (key, value) -> key.startsWith("addedAppId:") && key != own && value is Long }.values.toSet()
+            var id = first
+            var salt = 0
+            while (id in taken) id = (java.util.zip.CRC32().apply { update("$folderPath#${salt++}".toByteArray()) }.value) or 0x80000000L
+            p.edit().putLong(own, id).apply()
+            id
+        }
     }
 
     fun theme(context: Context): String = prefs(context).getString("theme", "graphite") ?: "graphite"

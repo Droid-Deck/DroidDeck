@@ -107,6 +107,7 @@ object DownloadQueue {
     }
 
     private val lock = Any()
+    private val cancelling = HashSet<String>()
     private val items = LinkedHashMap<String, Item>()
     private val heldPaused = HashSet<String>()
     private val removing = HashSet<String>()
@@ -114,7 +115,9 @@ object DownloadQueue {
 
     fun holdForRemoval(key: String): Boolean = synchronized(lock) {
         val item = items[key]
-        if (item?.entry?.isActive == true || item?.job != null || key in cleaningUp || key in removing) return@synchronized false
+        if (item?.entry?.isActive == true || item?.job != null || key in cleaningUp || key in removing || key in cancelling) {
+            return@synchronized false
+        }
         removing.add(key)
         true
     }
@@ -127,7 +130,7 @@ object DownloadQueue {
         return synchronized(lock) {
             while (true) {
                 val busy = busyLocked(key)
-                if (!busy && key !in cleaningUp && key !in removing) break
+                if (!busy && key !in cleaningUp && key !in removing && key !in cancelling) break
                 val left = deadline - android.os.SystemClock.uptimeMillis()
                 if (busy && left <= 0) return@synchronized false
                 (lock as Object).wait(if (busy) left else 0L)
@@ -192,24 +195,39 @@ object DownloadQueue {
 
     fun isActive(key: String): Boolean = entry(key)?.isActive == true
 
+    fun isCancelling(key: String): Boolean = synchronized(lock) { key in cancelling }
+
+    internal fun cleanupFinished(key: String?) {
+        if (key == null) return
+        synchronized(lock) {
+            cancelling.remove(key)
+            (lock as Object).notifyAll()
+        }
+    }
+
     fun anyActive(): Boolean = synchronized(lock) { items.values.any { it.entry.isActive } }
 
-    fun enqueue(context: Context, entry: DownloadEntry, factory: () -> DownloadJob) = enqueue(context, entry, {}, factory)
-
-    internal fun enqueue(context: Context, entry: DownloadEntry, remember: () -> Unit, factory: () -> DownloadJob) {
+    fun enqueue(context: Context, entry: DownloadEntry, onAccepted: (() -> Unit)? = null, factory: () -> DownloadJob): Boolean {
         val app = context.applicationContext
         synchronized(lock) {
-            if (entry.key in removing) { Log.i(TAG, "${entry.key}: being uninstalled"); return }
-            items[entry.key]?.let { if (it.entry.isActive) { Log.i(TAG, "${entry.key}: already queued"); return } }
+            val cleanupKey = entry.cleanupKey
+            if (cleanupKey != null && isCancelling(cleanupKey)) {
+                Log.i(TAG, "${entry.key}: previous cancellation is still cleaning up")
+                return false
+            }
+            if (entry.key in removing) { Log.i(TAG, "${entry.key}: being uninstalled"); return false }
+            items[entry.key]?.let { if (it.entry.isActive) { Log.i(TAG, "${entry.key}: already queued"); return false } }
             items.remove(entry.key)
+            // The callback records the task's ownership snapshot; run it before advance() can see the item.
+            onAccepted?.invoke()
             val state = if (heldPaused.remove(entry.key)) DownloadState.PAUSED else DownloadState.QUEUED
-            remember()
             items[entry.key] = Item(entry.copy(state = state, stage = DownloadStage.MANIFEST, startedAt = System.currentTimeMillis()), factory)
             renumber()
         }
         StoresState.logLine("${entry.store.label}: queued \"${entry.name}\"" + if (entry.bytesTotal > 0) " (${com.droiddeck.launcher.stores.formatBytes(entry.bytesTotal)})" else "")
         publish(app)
         advance(app)
+        return true
     }
 
     // Wait until the queue snapshot has the start boundary before the native
@@ -217,6 +235,12 @@ object DownloadQueue {
     internal fun checkpointXboxStart() {
         val saved = synchronized(lock) { SavedQueue.save(items.values.map { it.entry }) }
         check(saved?.get() == true) { "Could not save Xbox install progress." }
+    }
+
+    /** Waits until the queue snapshot, including state remembered just before, is on disk. */
+    internal fun checkpoint() {
+        val saved = synchronized(lock) { SavedQueue.save(items.values.filterNot { it.cancelled.get() && !it.pauseRequested }.map { it.entry }) }
+        check(saved == null || saved.get() == true) { "Could not save the download queue." }
     }
 
     fun recordFailed(context: Context, entry: DownloadEntry, error: String, retry: (() -> Unit)? = null) {
@@ -250,6 +274,7 @@ object DownloadQueue {
             if (!item.entry.interruptible) return
             if (item.entry.state == DownloadState.QUEUED) { item.entry = item.entry.copy(state = DownloadState.PAUSED, queuePosition = 0); renumber(); publishLocked(); return }
             if (item.entry.state != DownloadState.RUNNING) return
+            if (item.cancelled.get() && !item.pauseRequested) return // a destructive cancel already owns the job
             item.pauseRequested = true
             item.cancelled.set(true)
             item.job?.cancel(deleteFiles = false)
@@ -284,26 +309,42 @@ object DownloadQueue {
         val app = context.applicationContext
         val item: Item
         val wasRunning: Boolean
+        var cleanupKey: String? = null
         var cleanup = false
         var awaitDeletion: List<Thread> = emptyList()
         synchronized(lock) {
             item = items[key] ?: return
             if (!item.entry.interruptible) return
+            val candidate = item.entry.cleanupKey?.takeIf { item.factory != null }
+            if (candidate != null && !cancelling.add(candidate)) {
+                Log.i(TAG, "$key: already cancelling")
+                return
+            }
+            cleanupKey = candidate
             wasRunning = item.entry.state == DownloadState.RUNNING
             if (wasRunning) {
+                item.pauseRequested = false
                 item.cancelled.set(true)
-                val deleting = StoreInstalls.collectingDiscards { runCatching { item.job?.cancel(deleteFiles = true) } }
+                val deleting = StoreInstalls.collectingDiscards {
+                    if (runCatching { item.job?.cancel(deleteFiles = true) }.isFailure) cleanupFinished(cleanupKey)
+                }
+                // Persist the cancellation now: the worker may take a while to stop and the process may not outlive it.
+                // The job has already written its own cleanup record, so a stop between the two cannot lose the registration.
+                saveLocked()
                 if (deleting.isNotEmpty()) { holdCleanup(key); awaitDeletion = deleting }
             }
             if (!wasRunning) {
                 cleanup = beginCleanup(key)
+                if (!cleanup) cleanupFinished(cleanupKey)
                 item.entry = item.entry.copy(state = DownloadState.CANCELLED, queuePosition = 0, finishedAt = System.currentTimeMillis())
                 renumber()
                 publishLocked()
             }
         }
-        if (cleanup) {
-            cleanUpLater(app, key, "store-dl-cancel") { runCatching { item.factory?.invoke()?.cancel(deleteFiles = true) } }
+        if (!wasRunning && cleanup) {
+            cleanUpLater(app, key, "store-dl-cancel") {
+                if (runCatching { item.factory?.invoke()?.cancel(deleteFiles = true) }.isFailure) cleanupFinished(cleanupKey)
+            }
         }
         if (awaitDeletion.isNotEmpty()) cleanUpLater(app, key, "store-dl-cancel-wait") { awaitDeletion.forEach { it.join() } }
         StoresState.logLine("cancelled \"${item.entry.name}\"")
@@ -313,17 +354,27 @@ object DownloadQueue {
     }
 
     fun clear(context: Context, key: String) {
+        val app = context.applicationContext
         val item: Item
-        val cleanup: Boolean
+        var cleanupKey: String? = null
+        var cleanup = false
         synchronized(lock) {
             item = items[key] ?: return
             if (item.entry.state == DownloadState.RUNNING || item.entry.state == DownloadState.QUEUED) return
-            cleanup = (item.entry.state == DownloadState.FAILED || item.entry.state == DownloadState.PAUSED) && beginCleanup(key)
+            if (item.entry.state == DownloadState.FAILED || item.entry.state == DownloadState.PAUSED) {
+                val candidate = item.entry.cleanupKey?.takeIf { item.factory != null }
+                if (candidate == null || cancelling.add(candidate)) {
+                    cleanup = beginCleanup(key)
+                    if (cleanup) cleanupKey = candidate else cleanupFinished(candidate)
+                }
+            }
             items.remove(key)
             publishLocked()
         }
-        if (cleanup) cleanUpLater(context.applicationContext, key, "store-dl-clear") { runCatching { item.factory?.invoke()?.cancel(deleteFiles = true) } }
-        StoreDownloadService.finish(context.applicationContext, key)
+        if (cleanup) cleanUpLater(app, key, "store-dl-clear") {
+            if (runCatching { item.factory?.invoke()?.cancel(deleteFiles = true) }.isFailure) cleanupFinished(cleanupKey)
+        }
+        StoreDownloadService.finish(app, key)
     }
 
     fun dismissFinished() {
@@ -362,6 +413,11 @@ object DownloadQueue {
     private var publishPending = false
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
+    /** A cancelled running job stays RUNNING until its worker stops; it must not come back after a process stop meanwhile. */
+    private fun saveLocked() {
+        SavedQueue.save(items.values.filterNot { it.cancelled.get() && !it.pauseRequested }.map { it.entry })
+    }
+
     private fun publishLocked(progressOnly: Boolean = false) {
         val now = android.os.SystemClock.uptimeMillis()
         if (progressOnly) {
@@ -375,7 +431,7 @@ object DownloadQueue {
             }
         }
         lastPublishAt = now
-        if (!progressOnly) SavedQueue.save(items.values.map { it.entry })
+        if (!progressOnly) saveLocked()
         val list = items.values.map { it.entry }.sortedByDescending { it.startedAt }
         StoresState.post { StoresState.publishDownloads(list) }
     }
@@ -403,11 +459,27 @@ object DownloadQueue {
         var error: String? = null
         try {
             val job = checkNotNull(item.factory).invoke()
-            synchronized(lock) { item.job = job }
+            var cancelled = false
+            var paused = false
+            synchronized(lock) {
+                item.job = job
+                cancelled = item.cancelled.get()
+                paused = item.pauseRequested
+            }
             StoresState.logLine("${item.entry.store.label}: fetching manifest for \"${item.entry.name}\"")
             val deleting = ArrayList<Thread>()
             try {
-                StoreInstalls.collectingDiscards(deleting) { result = job.run(handle) }
+                StoreInstalls.collectingDiscards(deleting) {
+                    if (cancelled) {
+                        try {
+                            job.cancel(deleteFiles = !paused)
+                        } catch (t: Throwable) {
+                            synchronized(lock) { cleanupFinished(item.entry.cleanupKey) }
+                            throw t
+                        }
+                    }
+                    result = job.run(handle)
+                }
             } finally {
                 if (deleting.isNotEmpty()) {
                     holdCleanup(item.entry.key)
@@ -418,6 +490,9 @@ object DownloadQueue {
         } catch (t: Throwable) {
             error = t.message ?: t.javaClass.simpleName
             Log.w(TAG, "${item.entry.key} failed", t)
+            synchronized(lock) {
+                if (item.job == null) cleanupFinished(item.entry.cleanupKey)
+            }
         }
         synchronized(lock) {
             running--

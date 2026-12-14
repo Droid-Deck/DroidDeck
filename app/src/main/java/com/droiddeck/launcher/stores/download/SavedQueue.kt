@@ -35,6 +35,16 @@ object SavedQueue {
         wanted[key(item)] = Wanted(item, root, xboxAttempt)
     }
 
+    internal fun remembered(key: String): CatalogItem? = synchronized(this) { wanted[key]?.item }
+
+    internal fun resetForTest() {
+        synchronized(this) {
+            restored = false
+            wanted.clear()
+            app = null
+        }
+    }
+
     internal fun save(entries: List<DownloadEntry>): Future<Boolean>? {
         val context = app ?: return null
         val rows = synchronized(this) {

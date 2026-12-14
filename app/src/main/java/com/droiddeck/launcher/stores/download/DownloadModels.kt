@@ -38,6 +38,7 @@ data class DownloadEntry(
     val interruptible: Boolean = true,
     val reusedBytes: Long = 0L,
     val appliedBytes: Long = 0L,
+    val cleanupKey: String? = null,
     /** Set for jobs that are not a store install, e.g. "recomps:<port id>"; such rows open where they came from instead of a game. */
     val origin: String? = null,
 ) {

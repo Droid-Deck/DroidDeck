@@ -42,9 +42,16 @@ object GameRemoval {
         val folder = game.gameFiles ?: return null
         val store = Store.byId(game.source)
         val id = game.storeId
-        if (store != null && id != null) StoresState.installedGame(store, id)?.let { return it }
-        val sidecar = StoreGameSidecar.read(folder)?.takeIf { it.isInstalled } ?: return null
+        if (store != null && id != null) StoresState.installedGame(store, id, folder)?.let { return it }
+        val sidecar = StoreGameSidecar.read(folder)?.takeIf { it.isInstalled && it.store == store && it.id == id } ?: return null
         return InstalledStoreGame(sidecar, folder)
+    }
+
+    /** The folder now holds a different installed store game than [game] names: a stale row must not act on it. */
+    fun folderBelongsToAnotherGame(game: Library.SteamGame): Boolean {
+        val folder = game.gameFiles ?: return false
+        val sidecar = StoreGameSidecar.read(folder)?.takeIf { it.isInstalled } ?: return false
+        return sidecar.store != Store.byId(game.source) || sidecar.id != game.storeId
     }
 
     private fun declares(manifest: File, appId: Int): Boolean =
