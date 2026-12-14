@@ -2592,6 +2592,7 @@ class SessionService : Service() {
                             SessionState.suspended = true
                             SessionState.resumeFailed = true
                             Log.w(TAG, "could not return the session to running after the suspend failed")
+                            refreshNotification()
                         }
                     }
                     updateSuspendPolicy()
@@ -2627,6 +2628,7 @@ class SessionService : Service() {
                         suspendAttemptFailed = false
                         resumeRecovery.reset()
                         mainHandler.removeCallbacks(retryResume)
+                        runCatching { com.droiddeck.launcher.power.PowerManager.onSuspendChanged(this, false) }
                         SessionEvents.transition(SessionEvents.resumePhase(), "session.resume_lost_guest")
                         Log.w(TAG, "a game ended before its memory was read back from storage")
                         refreshNotification()

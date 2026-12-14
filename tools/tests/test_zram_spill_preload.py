@@ -182,9 +182,12 @@ int main(int argc, char **argv) {
     // whether a child may seize its parent, as the spill helper does (Yama's ptrace_scope 1 refuses)
     pid_t parent = getpid(), probe = fork();
     if (probe == 0) _exit(ptrace(PTRACE_SEIZE, parent, 0, 0) == 0 ? 0 : 1);
+    if (probe < 0) return 1;
     int status = 0;
-    waitpid(probe, &status, 0);
-    return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+    pid_t done;
+    while ((done = waitpid(probe, &status, 0)) < 0 && errno == EINTR) {
+    }
+    return done == probe && WIFEXITED(status) ? WEXITSTATUS(status) : 1;
   }
   if (argc > 1 && !strcmp(argv[1], "pageout")) {
     // whether this host pages anonymous memory out at all (swap, and a kernel that is not emulated)
@@ -194,7 +197,8 @@ int main(int argc, char **argv) {
     fill(p, n, 3);
     long before = rss_kb(getpid());
     madvise(p, n, 21 /* MADV_PAGEOUT */);
-    return rss_kb(getpid()) < before - 32 * 1024 ? 0 : 1;
+    long after = rss_kb(getpid());
+    return before >= 0 && after >= 0 && after < before - 32 * 1024 ? 0 : 1;
   }
   ctl = argv[1];
   size = (size_t)atol(argv[2]) << 20;

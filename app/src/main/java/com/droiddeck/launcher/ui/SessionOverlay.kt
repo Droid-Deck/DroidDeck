@@ -1246,7 +1246,7 @@ private fun DrawerSessionPage(host: MenuHost, a: DrawerActions, track: (String) 
             stringResource(R.string.mode_background_downloads_hint), a.steamDownloadsInBackground,
             chipModifier = track("background-downloads"), onChange = a.onSteamDownloadsInBackground,
         )
-        if (a.suspendPolicy != SessionPrefs.SUSPEND_NEVER) ToggleRow(
+        if (a.suspendPolicy != SessionPrefs.SUSPEND_NEVER || a.diskSpill) ToggleRow(
             host, "disk-spill", stringResource(R.string.mode_disk_spill),
             stringResource(R.string.mode_disk_spill_hint), a.diskSpill,
             chipModifier = track("disk-spill"), onChange = a.onDiskSpill,

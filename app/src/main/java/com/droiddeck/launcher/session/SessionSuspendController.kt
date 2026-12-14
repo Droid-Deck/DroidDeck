@@ -478,7 +478,9 @@ internal class SessionSuspendController(
         }
         val counter = resumeFile(control)
         val ok = try {
-            val next = resumeCount(control) + 1
+            // An unreadable counter is no counter: writing 1 over a count the helpers wait on could stay put.
+            val current = resumeFile(control).takeIf { it.isFile }?.let { it.readText().trim().toLongOrNull() ?: throw IOException("unreadable resume count") } ?: 0L
+            val next = current + 1
             val fresh = File(counter.parentFile, "${counter.name}.new")
             fresh.writeText(next.toString())
             java.nio.file.Files.move(fresh.toPath(), counter.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING,
