@@ -412,7 +412,7 @@ static int proc_view_of(pid_t pid, char **root, char **binds) {
     return 0;
 }
 
-static const char *proc_view_path(const char *root, char *binds, const char *guest, char *buf, size_t size, int *descriptor) {
+static const char *proc_view_path(const char *root, char *binds, const char *guest, char *buf, size_t size) {
     const char *best_src = NULL, *best_dst = NULL;
     size_t best_len = 0;
     char *save = NULL;
@@ -434,7 +434,6 @@ static const char *proc_view_path(const char *root, char *binds, const char *gue
             ? ddnatv_copy_cstr(buf, size, best_src)
             : ddnatv_kernel_path(best_src, strlen(best_src), buf, size);
         ddnatv_append(buf, size, n, guest + best_len, strlen(guest + best_len));
-        if (descriptor) *descriptor = guest[best_len] == '\0' && is_proc_fd_link(best_src);
     } else if (is_android_host_path(guest)) {
         ddnatv_copy_cstr(buf, size, guest);
     } else {
@@ -444,16 +443,15 @@ static const char *proc_view_path(const char *root, char *binds, const char *gue
     return buf;
 }
 
-static const char *proc_view_host(const char *root, const char *binds, const char *guest, char *buf, size_t size, int *descriptor) {
+static const char *proc_view_host(const char *root, const char *binds, const char *guest, char *buf, size_t size) {
     char *copy = binds ? strdup(binds) : NULL;
-    proc_view_path(root, copy, guest, buf, size, descriptor);
+    proc_view_path(root, copy, guest, buf, size);
     free(copy);
     return buf;
 }
 
-static const char *proc_root_host(const char *path, char *buf, size_t size, int bare, int follow, int *descriptor) {
+static const char *proc_root_host(const char *path, char *buf, size_t size, int bare, int follow) {
     const char *rest = NULL;
-    if (descriptor) *descriptor = 0;
     pid_t pid = proc_root_pid(path, &rest);
     if (pid <= 0 || (!bare && rest[0] == '\0')) return NULL;
     char *root, *binds;
@@ -468,7 +466,7 @@ static const char *proc_root_host(const char *path, char *buf, size_t size, int 
         const char *own = (follow ? rewrite_path_follow : rewrite_path_in_root)(guest, buf, size);
         if (own != buf) ddnatv_copy_cstr(buf, size, own);
     } else {
-        proc_view_host(root_k, binds, guest, buf, size, descriptor);
+        proc_view_host(root_k, binds, guest, buf, size);
 #if defined(__aarch64__)
         for (int depth = 0; follow && depth < 8 && strncmp(buf, "/proc/", 6) != 0; depth++) {
             char target[PATH_MAX];
@@ -486,7 +484,7 @@ static const char *proc_root_host(const char *path, char *buf, size_t size, int 
             }
             normalize_path(joined);
             ddnatv_copy_cstr(guest, sizeof(guest), joined);
-            proc_view_host(root_k, binds, guest, buf, size, NULL);
+            proc_view_host(root_k, binds, guest, buf, size);
         }
 #endif
     }
@@ -789,7 +787,7 @@ static const char *rewrite_real_path_follow(const char *path, char *buffer, size
     if (path[0] != '/') return rewrite_real_path(path, buffer, bufsize);
     init_ddnatv_hook();
     if (path[1] == 'p' && strncmp(path, "/proc/", 6) == 0 && (path[6] == '.' || (path[6] >= '1' && path[6] <= '9'))) {
-        const char *other = proc_root_host(path, buffer, bufsize, 0, 1, NULL);
+        const char *other = proc_root_host(path, buffer, bufsize, 0, 1);
         if (other) return other;
     }
     int moved = 0;

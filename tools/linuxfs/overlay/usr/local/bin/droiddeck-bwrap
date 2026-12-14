@@ -384,20 +384,51 @@ def report_pid(s, pid):
             pass
 
 
+def flatpak_instance_info(data):
+    group = None
+    instance = None
+    for line in data.decode("utf-8", "replace").splitlines():
+        line = line.strip()
+        if line.startswith("["):
+            group = line
+        elif group == "[Instance]" and line.startswith("instance-id="):
+            instance = line[len("instance-id="):]
+            break
+    runtime = os.environ.get("XDG_RUNTIME_DIR", "")
+    if not instance or not instance.isascii() or not instance.isdigit() or not runtime.startswith("/"):
+        return None
+    try:
+        fd = os.open(os.path.join(runtime, ".flatpak", instance, "info"), os.O_RDONLY)
+    except OSError:
+        return None
+    try:
+        with open(fd, "rb", closefd=False) as f:
+            same = f.read() == data
+    except OSError:
+        same = False
+    if not same:
+        os.close(fd)
+        return None
+    os.set_inheritable(fd, True)
+    return fd
+
+
 def bind_flatpak_info(s):
     if not s.env.get("DDNATV_ROOT"):
         return
     for op in s.ops:
         if op["t"] != "file" or op["dest"] != "/.flatpak-info":
             continue
-        try:
-            fd = os.memfd_create("flatpak-info", 0)
-        except (AttributeError, OSError):
-            return
-        data = memoryview(op["data"])
-        while data:
-            data = data[os.write(fd, data):]
-        os.lseek(fd, 0, os.SEEK_SET)
+        fd = flatpak_instance_info(op["data"])
+        if fd is None:
+            try:
+                fd = os.memfd_create("flatpak-info", 0)
+            except (AttributeError, OSError):
+                return
+            data = memoryview(op["data"])
+            while data:
+                data = data[os.write(fd, data):]
+            os.lseek(fd, 0, os.SEEK_SET)
         entry = "/proc/%d/fd/%d:/.flatpak-info" % (os.getpid(), fd)
         binds = s.env.get("DDNATV_BINDS")
         s.env["DDNATV_BINDS"] = binds + "|" + entry if binds else entry
