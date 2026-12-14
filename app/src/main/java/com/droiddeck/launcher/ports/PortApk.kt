@@ -68,24 +68,24 @@ object PortApk {
 
     // Every build of [port] on the device (forks with their own package can sit side by side), the one DroidDeck last
     // installed first.
-    fun installedAll(context: Context, port: PortCatalog.Port): List<Installed> =
-        installedAll(context, port, conflictsOnly = false)
+    fun installedAll(context: Context, port: PortCatalog.Port): List<Installed> = scanInstalled(context, port).installed
 
-    fun hasPackageConflict(context: Context, port: PortCatalog.Port): Boolean =
-        installedAll(context, port, conflictsOnly = true).isNotEmpty()
+    internal data class InstalledScan(val installed: List<Installed>, val packageConflicts: Set<String>)
 
     // Unrelated ports can share Unity's placeholder package name.
     internal fun isPackageConflict(pkg: String, trust: Trust): Boolean =
         pkg == "com.company.game" && trust == Trust.UNKNOWN_SIGNER
 
-    private fun installedAll(context: Context, port: PortCatalog.Port, conflictsOnly: Boolean): List<Installed> {
+    internal fun hasPackageConflict(conflicts: Set<String>, pkg: String?): Boolean = pkg != null && pkg in conflicts
+
+    internal fun scanInstalled(context: Context, port: PortCatalog.Port): InstalledScan {
         val out = mutableListOf<Installed>()
+        val conflicts = mutableSetOf<String>()
         val pm = context.packageManager
         val known = portRecord(context, port).takeIf { it.isFile }?.readText()?.trim()?.takeIf { it.isNotEmpty() }
         val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else @Suppress("DEPRECATION") PackageManager.GET_SIGNATURES
         // The package DroidDeck last installed for this port first: another fork's may still be installed beside it.
         for (pkg in (listOfNotNull(known) + port.packages).distinct().filter { PACKAGE.matches(it) }) {
-            if (conflictsOnly && pkg != "com.company.game") continue
             val info = runCatching { pm.getPackageInfo(pkg, flags) }.getOrNull() ?: continue
             val signers = runCatching { SelfInstaller.archiveSignerDigests(info).map { it.lowercase() } }.getOrDefault(emptyList())
             // A record describes the APK DroidDeck installed; once the app is replaced from elsewhere it no longer applies.
@@ -97,13 +97,16 @@ object PortApk {
             val forks = port.apks.filter { it.pkg == null || it.pkg == pkg }.ifEmpty { port.apks }
             val owner = owner(forks, signers, repo, recorded != null)
             val trust = trust(owner, forks, pkg, signers)
-            if (isPackageConflict(pkg, trust) != conflictsOnly) continue
+            if (isPackageConflict(pkg, trust)) {
+                conflicts += pkg
+                continue
+            }
             val apk = owner ?: forks.firstOrNull { it.repo == repo } ?: forks.first()
             // A saved tag names a release of the repo that recorded it; another fork sharing the package is identified afresh.
             val tag = recorded?.takeIf { apk.repo == repo } ?: identify(context, info.applicationInfo?.sourceDir, info.versionName, apk)
             out += Installed(pkg, info.versionName, tag, owner?.repo ?: repo, trust)
         }
-        return out
+        return InstalledScan(out, conflicts)
     }
 
     @Suppress("DEPRECATION")

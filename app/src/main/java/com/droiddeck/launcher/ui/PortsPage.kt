@@ -503,10 +503,8 @@ private fun appSteps(row: PortRow, apk: PortCatalog.Apk?, inst: PortApk.Installe
     val job = PortsState.active(p.id, PortsState.JobKind.APK)
     val filesError = failed(p.id, PortsState.JobKind.DATA) ?: failed(p.id, PortsState.JobKind.STORE)
     val error = failed(p.id, PortsState.JobKind.APK) ?: PortsState.errors[p.id]?.takeIf { it != filesError }
+    val packageConflict = PortApk.hasPackageConflict(PortsState.packageConflicts[p.id].orEmpty(), apk?.pkg)
     // An update asks for the permission when it is pressed; listed here it would hold a playable port below "ready".
-    val packageConflict = remember(p, inst, PortsView.resumes) {
-        inst == null && PortApk.hasPackageConflict(ctx, p)
-    }
     val wantsInstall = inst == null || switching
     val mayInstall = remember(PortsView.resumes) { PortsState.canInstall(ctx) }
     val allow = stringResource(R.string.ports_allow)
