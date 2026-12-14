@@ -851,6 +851,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var fexPreset by mutableStateOf("")
     private var suspendPolicy by mutableStateOf(SessionPrefs.SUSPEND_MANUAL)
     private var steamDownloadsInBackground by mutableStateOf(false)
+    private var diskSpill by mutableStateOf(false)
     private var oscMode by mutableStateOf(SessionPrefs.OSC_AUTO)
     private var oscRearButtons by mutableStateOf(false)
     private var oscTrackpads by mutableStateOf(false)
@@ -2035,7 +2036,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             hasGameOverride = frameGenHasGameOverride,
             lossless = lossless,
             oscMode = oscMode, suspendPolicy = suspendPolicy,
-            steamDownloadsInBackground = steamDownloadsInBackground, touchMode = touchMode,
+            steamDownloadsInBackground = steamDownloadsInBackground, diskSpill = diskSpill, touchMode = touchMode,
             micAvailable = SessionState.micAvailable && !SessionState.suspended,
             micEnabled = SessionState.micEnabled,
             onMicEnabled = { SessionService.setMicEnabled(this@SessionActivity, it) },
@@ -2154,6 +2155,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onOsc = menuOnOsc,
             onSuspendPolicy = menuOnSuspendPolicy,
             onSteamDownloadsInBackground = menuOnSteamDownloadsInBackground,
+            onDiskSpill = { on -> SessionPrefs.setDiskSpill(this@SessionActivity, on); diskSpill = on },
             onTouch = { v -> SessionPrefs.setTouchMode(this@SessionActivity, v); readPrefs() },
             onInputSettings = { leaveImmersiveForDialog(); releasePads(); drawerOpen = false; inputEditor = null; inputSettingsOpen = true },
             onInputSelection = { releasePads(); refreshInputProfile() },
@@ -3156,6 +3158,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         fexPreset = SessionPrefs.fexPreset(this)
         suspendPolicy = SessionPrefs.suspendPolicy(this, SessionState.mode)
         steamDownloadsInBackground = SessionPrefs.steamDownloadsInBackground(this)
+        diskSpill = SessionPrefs.diskSpill(this)
         oscMode = SessionPrefs.oscMode(this, SessionState.mode == SessionService.MODE_STEAM)
         oscRearButtons = SessionPrefs.oscRearButtons(this)
         oscTrackpads = SessionPrefs.oscTrackpads(this)

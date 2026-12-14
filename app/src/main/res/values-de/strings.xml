@@ -340,6 +340,8 @@
     <string name="frozen_empty">Noch keine Spielstände. Speichere den Spielstand über das Menü einer Sitzung, dann wartet er hier, bis du ihn lädst oder verwirfst. Ein App-Update verwirft Spielstände.</string>
     <string name="frozen_busy">Beende die laufende Sitzung, um diesen Spielstand zu laden.</string>
     <string name="snapshot_save_failed">Die Sitzung konnte nicht gespeichert werden: %1$s</string>
+    <string name="mode_disk_spill">Ruhezustand im Speicher</string>
+    <string name="mode_disk_spill_hint">Während eine Sitzung schläft, wird ihr Arbeitsspeicher in den Speicher geschrieben statt im RAM zu bleiben, sodass Android sie seltener beendet. Das Aufwachen dauert etwas länger.</string>
     <string name="mode_suspend_note">Auto pausiert im Hintergrund und setzt fort, sobald die App wieder sichtbar ist. Manuell wartet auf „Fortsetzen“. Nie lässt alles weiterlaufen.</string>
     <string name="mode_startup">Start</string>
     <string name="mode_startup_session">Beim Start öffnen</string>

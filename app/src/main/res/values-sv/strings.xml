@@ -340,6 +340,8 @@
     <string name="frozen_empty">Inga sparade tillstånd än. Spara tillståndet från en sessions meny så väntar det här tills du läser in eller slänger det. En appuppdatering tar bort sparade tillstånd.</string>
     <string name="frozen_busy">Stoppa den pågående sessionen för att läsa in det här tillståndet.</string>
     <string name="snapshot_save_failed">Sessionen kunde inte sparas: %1$s</string>
+    <string name="mode_disk_spill">Viloläge till lagring</string>
+    <string name="mode_disk_spill_hint">Medan en session sover skrivs dess minne till lagringen i stället för att ligga kvar i RAM, så Android avslutar den mer sällan. Det tar lite längre tid att vakna.</string>
     <string name="mode_suspend_note">Auto pausar i bakgrunden och återupptar när den visas. Manuell väntar på Återuppta. Aldrig fortsätter köra.</string>
     <string name="mode_startup">Uppstart</string>
     <string name="mode_startup_session">Öppna vid start</string>
