@@ -113,6 +113,15 @@ int main(int argc, char **argv) {
   snprintf(path, sizeof(path), "/proc/self/fd/%d", plain);
   report("plain-file", open(path, O_RDONLY | O_CLOEXEC), plain);
 
+  int unsized = memfd_create("probe-unsized", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+  fchmod(unsized, 0);
+  snprintf(path, sizeof(path), "/proc/self/fd/%d", unsized);
+  report("unsized", open(path, O_RDONLY | O_CLOEXEC), unsized);
+  int unsized_unsealable = memfd_create("probe-unsized-unsealable", MFD_CLOEXEC);
+  fchmod(unsized_unsealable, 0);
+  snprintf(path, sizeof(path), "/proc/self/fd/%d", unsized_unsealable);
+  report("unsized-unsealable", open(path, O_RDONLY | O_CLOEXEC), unsized_unsealable);
+
   int open_mfd = memfd_create("probe-open", 0);
   if (write(open_mfd, data, SIZE) != SIZE) return 5;
   snprintf(path, sizeof(path), "/proc/self/fd/%d", open_mfd);
@@ -252,6 +261,12 @@ class NativeHookMemfdReopenTest(unittest.TestCase):
 
     def test_a_writable_reopen_stays_refused(self):
         self.assertEqual(["err", str(errno.EACCES)], self.hooked["write"])
+
+    def test_a_memfd_not_yet_sized_is_refused_because_a_copy_could_never_grow_with_it(self):
+        for label in ("unsized", "unsized-unsealable"):
+            for run in (self.bare, self.hooked, self.hooked_chmod_refused):
+                with self.subTest(label=label):
+                    self.assertEqual(["err", str(errno.EACCES)], run[label])
 
     def test_another_process_descriptor_is_not_copied(self):
         self.assertEqual(["err", str(errno.EACCES)], self.bare["other-pid"])
