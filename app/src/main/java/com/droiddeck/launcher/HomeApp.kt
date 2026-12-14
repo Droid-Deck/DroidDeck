@@ -217,16 +217,13 @@ object HomeApp {
         val id = activity.taskId.toString()
         if (!hidden && id !in owned) return
         runCatching {
-            @Suppress("DEPRECATION")
-            fun idOf(task: android.app.ActivityManager.AppTask) =
-                if (Build.VERSION.SDK_INT >= 29) task.taskInfo.taskId else task.taskInfo.persistentId
-            val tasks = activity.getSystemService(android.app.ActivityManager::class.java).appTasks
-            val task = tasks.firstOrNull { idOf(it) == activity.taskId } ?: return
+            val tasks = com.droiddeck.launcher.core.AppTasks.all(activity)
+            val task = com.droiddeck.launcher.core.AppTasks.find(tasks, activity.taskId) ?: return
             val excluded = task.taskInfo.baseIntent.flags and Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS != 0
             val step = recentsStep(hidden, id in owned, excluded)
             if (step == RecentsStep.NONE) return
             if (step != RecentsStep.FORGET) task.setExcludeFromRecents(step == RecentsStep.HIDE)
-            val live = tasks.map { idOf(it).toString() }.toSet()
+            val live = tasks.map { com.droiddeck.launcher.core.AppTasks.id(it).toString() }.toSet()
             val next = owned.filter { it in live && it != id }.toMutableSet()
             if (step == RecentsStep.HIDE) next += id
             prefs.edit().putStringSet("tasks", next).apply()

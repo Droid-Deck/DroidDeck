@@ -1,6 +1,9 @@
 package com.droiddeck.launcher.ui
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
@@ -18,6 +21,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE, shadows = [JoyConPadTest.RecordingWriter::class])
@@ -353,6 +357,28 @@ class InputSurfaceTouchTest {
         assertEquals(-1, state().hatY())
         assertEquals(0, state().hatX())
         touch(MotionEvent.ACTION_UP, 1 to (490f to 170f))
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun adaptiveSticksDrawAtRestUnlessExplicitlyHidden() {
+        val legacy = InputSurfaceElement(InputControl.LS, .3f, .3f, .2f, .4f, hideWhenIdle = true)
+        fun idlePixel(e: InputSurfaceElement): Int {
+            show(e)
+            val target = element(view, e.id)
+            val bitmap = Bitmap.createBitmap(target.width, target.height, Bitmap.Config.ARGB_8888)
+            return try {
+                target.draw(Canvas(bitmap))
+                bitmap.getPixel(target.width / 2, target.height / 2)
+            } finally {
+                bitmap.recycle()
+            }
+        }
+        assertTrue(Color.alpha(idlePixel(legacy)) > 0)
+        val visible = legacy.copy(adaptiveCapture = true, hideWhenIdle = false)
+        assertTrue(Color.alpha(idlePixel(visible)) > 0)
+        assertTrue(view.takesTouchAt(10f, 300f))
+        assertEquals(0, Color.alpha(idlePixel(visible.copy(hideWhenIdle = true))))
+        assertTrue(view.takesTouchAt(10f, 300f))
     }
 
     @Test fun adaptiveSticksCaptureAroundThemAndTheLeftOneToTheEdge() {
