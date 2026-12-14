@@ -372,6 +372,8 @@
     <string name="frozen_empty">No save states yet. Save state from a session\'s menu and it waits here until you load or discard it. An app update discards save states.</string>
     <string name="frozen_busy">Stop the running session to load this state.</string>
     <string name="snapshot_save_failed">The session could not be saved: %1$s</string>
+    <string name="mode_disk_spill">Sleep to storage</string>
+    <string name="mode_disk_spill_hint">While a session sleeps, eligible memory can be written to storage instead of staying in RAM, so Android is less likely to end it. Applies to every mode. Waking takes a little longer.</string>
     <string name="mode_suspend_note">Auto pauses in the background and resumes when shown. Manual waits for Resume. Never keeps running.</string>
     <string name="mode_startup">Startup</string>
     <string name="mode_startup_session">Open at launch</string>
@@ -527,11 +529,11 @@
     <string name="comp_display_driver_hint">Draws frames to the screen in both modes. Restart the app to apply.</string>
     <string name="comp_import_adrenotools">Import an AdrenoTools zip…</string>
     <string name="comp_never">never</string>
-    <string name="comp_nightlies_checked">Nightlies checked %1$s</string>
+    <string name="comp_nightlies_checked">Packages checked %1$s</string>
     <string name="comp_title">Components</string>
     <string name="comp_about">About Components</string>
     <string name="comp_check_drivers">Check for new drivers</string>
-    <string name="comp_check_nightlies">Check the Nightlies for new packages</string>
+    <string name="comp_check_nightlies">Check for new packages</string>
     <string name="comp_proton">Proton</string>
     <string name="comp_proton_note">The Proton chosen here runs every game that has not picked its own in Steam, and a change made in Steam shows here too. Steam replaces Valve\'s Proton when it updates; originals are kept per build.</string>
     <string name="comp_scope">Configuration</string>
@@ -644,10 +646,10 @@
     <string name="comp_delete_package_body">Removes the package from the app. You can download it again.</string>
     <string name="comp_delete_original_title">Delete this original?</string>
     <string name="comp_delete_original_body">This %1$s original is from an earlier build of %2$s. The current build\'s original is always kept.</string>
-    <string name="comp_nightlies_count">On the Nightlies · %1$d</string>
+    <string name="comp_nightlies_count">Available · %1$d</string>
     <string name="comp_channel_stable">Stable</string>
     <string name="comp_channel_nightly">Nightly</string>
-    <string name="comp_refresh_to_list">Refresh to list packages on the Nightlies and DroidDeck releases.</string>
+    <string name="comp_refresh_to_list">Refresh to list the DroidDeck packages.</string>
     <string name="comp_nothing_new">Nothing new since the last check.</string>
     <string name="comp_import_wcp">Import .wcp</string>
     <string name="comp_restore_original">Restore this Proton\'s original</string>
@@ -1041,6 +1043,32 @@
     <string name="setup_game_debug_logs_hint">Include Proton, Wine and graphics diagnostics on the next game launch. Turns itself off when that session ends. Can reduce performance and use more storage.</string>
     <string name="setup_game_debug_logs_restart">Restart this session to save game debug logs</string>
     <string name="setup_logging_update_failed">Couldn\'t update logging. Check the switch and try again.</string>
+    <string name="reservations_title">Device reservations</string>
+    <string name="reservations_hint">Reserve this device for yourself or take it back from a task.</string>
+    <string name="reservations_manage">Manage</string>
+    <string name="reservations_pending">You’re next</string>
+    <string name="reservations_busy">Reserved by an agent</string>
+    <string name="reservations_take">Take back now</string>
+    <string name="reservations_error">Couldn’t update the reservation. Check the current task and try again.</string>
+    <string name="reservations_mine">Reserved for you</string>
+    <string name="reservations_blocked">Agent reservations are off</string>
+    <string name="reservations_available">Reserve for yourself</string>
+    <string name="reservations_forever">Until released</string>
+    <string name="reservations_activity">Last check-in %1$d s ago  ·  Waiting agents %2$d</string>
+    <string name="reservations_take_hint">Request the device after this task or take it back now. Commands already running may finish.</string>
+    <string name="reservations_wait_hint">The current task can finish. You’ll have the device until you release it.</string>
+    <string name="reservations_queue">Waiting agents %1$d</string>
+    <string name="reservations_cancel">Cancel request</string>
+    <string name="reservations_request">Request when finished</string>
+    <string name="reservations_extend">Add 30 min</string>
+    <string name="reservations_keep">Keep until released</string>
+    <string name="reservations_release">Release device</string>
+    <string name="reservations_minutes">%1$d min</string>
+    <string name="reservations_allow">Allow agent reservations</string>
+    <string name="reservations_indicator">Show reservation on the build watermark</string>
+    <string name="reservations_show">Restore watermark</string>
+    <string name="reservations_hide">Hide watermark for 5 min</string>
+    <string name="reservations_notifications">Enable takeover notifications</string>
     <string name="setup_agent_commands" translatable="false">droiddeckctl</string>
     <string name="setup_agent_commands_hint">Allow command-line control of DroidDeck sessions, input, and logs.</string>
     <string name="setup_graphics_logs">Detailed graphics logs</string>
@@ -1995,7 +2023,7 @@
     <string name="comp_imported">Imported %1$s</string>
     <string name="comp_swap_cancelled">The waiting swap was cancelled.</string>
     <string name="comp_pick_wcp">Choose a component package (-linux .wcp)</string>
-    <string name="comp_nightlies_unreachable">The Nightlies could not be reached</string>
+    <string name="comp_nightlies_unreachable">The package releases could not be reached</string>
     <string name="comp_stored">Stored %1$s</string>
     <string name="comp_download_failed">Download failed: %1$s</string>
     <string name="drivers_pick_linux">Choose a Linux runtime driver (-Linux zip or Android + Linux bundle)</string>
@@ -2020,6 +2048,8 @@
     <string name="upd_stage_downloading">Downloading</string>
     <string name="upd_stage_installing">Installing</string>
     <string name="upd_stage_confirm">Waiting for you to confirm</string>
+    <string name="epic_copy_code">Long-press the letters and numbers after authorizationCode, copy them, then come back here</string>
+    <string name="stores_login_in_browser">Browser</string>
     <string name="upd_failed">The update failed</string>
     <string name="upd_not_offered">Android didn\'t offer to install the update</string>
 
@@ -2852,7 +2882,7 @@
     <string name="cmgr_original_kept">The installed build\'s original is kept: it is the way back.</string>
     <string name="cmgr_not_stored">Not stored</string>
     <string name="cmgr_deleted_original">Deleted the %1$s original of %2$s.</string>
-    <string name="cmgr_nightlies_only">Downloads come only from the Nightlies and DroidDeck releases</string>
+    <string name="cmgr_nightlies_only">Downloads come only from DroidDeck releases</string>
     <string name="cmgr_nightly_replaced">Download failed: this nightly may have been replaced by a newer build. Refresh the list and try again.</string>
     <string name="cmgr_list_predates_checksums">This package list predates checksums - refresh it and try again</string>
     <string name="cmgr_checksum_mismatch">Checksum mismatch</string>
@@ -5083,4 +5113,17 @@
     <string name="power_sleep">Save power while the screen is off</string>
     <string name="power_sleep_hint">With the screen off during a session, clocks drop to their lowest. The fan is left to the device, which stops it on its own. Everything comes back when you wake the device.</string>
     <string name="power_sleep_active">Screen off</string>
+    <string name="comp_overview_drivers">Graphics drivers</string>
+    <string name="comp_overview_drivers_hint">Every game, Steam and the desktop</string>
+    <string name="comp_overview_windows">Windows games</string>
+    <string name="comp_overview_installed">%1$d installed</string>
+    <string name="comp_default_pill">Default</string>
+    <string name="comp_make_default">Make default</string>
+    <string name="comp_default_hint">What every game uses unless it has its own</string>
+    <string name="comp_not_default_hint">Games use %1$s unless they have their own</string>
+    <string name="comp_games_heading">Games with own settings</string>
+    <string name="comp_games_hint">Anything not set here follows the defaults.</string>
+    <string name="comp_games_none">No game has its own settings yet.</string>
+    <string name="comp_games_add">Add a game</string>
+    <string name="comp_auto_other_protons">Auto has builds for %1$s</string>
 </resources>

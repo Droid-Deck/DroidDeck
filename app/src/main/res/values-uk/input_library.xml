@@ -128,4 +128,6 @@
     <string name="input_diagonal_neighbors">Сусідні напрямки</string>
     <string name="input_imported_keys_hint">Ваші старі екранні клавіші збережено нижче як імпортовані профілі. Виберіть один, щоб використати або змінити. Поточні вибрані профілі збережено.</string>
     <string name="input_import_failed">Старі екранні клавіші не вдалося імпортувати автоматично. Початкові налаштування збережено.</string>
+    <string name="input_adaptive_capture">Адаптивна сенсорна область</string>
+    <string name="input_library_recovery_saved">Попередні налаштування контролера збережено в копії для відновлення. Ви можете далі редагувати поточні профілі.</string>
 </resources>

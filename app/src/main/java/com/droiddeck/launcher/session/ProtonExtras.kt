@@ -74,6 +74,11 @@ object ProtonExtras {
 
     fun installedAll(context: Context, tool: Tool): List<String> = installedIn(toolsDir(context), tool)
 
+    /** DroidDeck-Bionic counts only without proot: with proot its launches fall back to DroidDeck-Proton. */
+    fun ownProtonInstalled(context: Context): Boolean =
+        installedAll(context, tools.first { it.id == OWN }).isNotEmpty() ||
+            NativeGuest.enabled(context) && installedAll(context, tools.first { it.id == BIONIC }).isNotEmpty()
+
     internal fun installedIn(dir: File, tool: Tool): List<String> =
         dir.listFiles()
             ?.filter { it.isDirectory && it.name.startsWith(tool.prefix) && x86_64Build(it) == tool.x86_64 && usable(it) }

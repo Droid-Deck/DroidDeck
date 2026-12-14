@@ -768,7 +768,9 @@ object SessionPrefs {
     private fun mangoappSession(context: Context) =
         SessionState.mode == SessionService.MODE_STEAM && mangoapp(context)
 
-    fun lowLatency(context: Context): Boolean = prefs(context).getBoolean("lowLatency", true)
+    const val LOW_LATENCY_DEFAULT = false
+
+    fun lowLatency(context: Context): Boolean = prefs(context).getBoolean("lowLatency", LOW_LATENCY_DEFAULT)
 
     fun setLowLatency(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("lowLatency", on).apply()
@@ -1034,6 +1036,10 @@ object SessionPrefs {
 
     /** A sleeping session writes its memory to storage instead of zram. */
     fun diskSpill(context: Context): Boolean = prefs(context).getBoolean("diskSpill", false)
+
+    fun setDiskSpill(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("diskSpill", on).apply()
+    }
 
     /**
      * Steam sessions can be saved to storage and resumed later (SessionSnapshots). It routes the session's
@@ -1355,6 +1361,19 @@ object SessionPrefs {
         }
         return prefs(context).getBoolean("steamGpuCompositing", true)
     }
+
+    fun steamGpuDrawingShown(context: Context, systemDriverPath: Boolean = systemDriverSteamPath(context)): Boolean =
+        steamGpuCompositing(context) && (!systemDriverPath || prefs(context).contains("steamGpuCompositing"))
+
+    fun steamGpuCompositingChosen(context: Context, mode: String): Boolean =
+        mode == SessionService.MODE_STEAM && steamGpuDrawingShown(context, true)
+
+    fun systemDriverSteamPath(context: Context): Boolean =
+        systemDriverSteamPath(com.droiddeck.launcher.core.DeviceSupport.vkBridge(context), VenusComponent.wanted(context), linuxDriver(context))
+
+    /** The same decision from values a session already captured, so its environment and ICD choice cannot disagree. */
+    fun systemDriverSteamPath(bridge: Boolean, venus: Boolean, linuxDriverId: String): Boolean =
+        !bridge && !venus && com.droiddeck.launcher.gpu.SystemVulkanDriver.usesDefault(linuxDriverId)
 
     fun steamGpuCompositingAllowed(): Boolean =
         !com.droiddeck.launcher.core.DeviceSupport.adreno() && (!com.droiddeck.launcher.core.DeviceSupport.mali() ||
