@@ -36,6 +36,37 @@ class SteamUiScaleTest(unittest.TestCase):
         self.assertAlmostEqual(1.3281567096710205, initial_scale(1280, 720), places=6)
         self.assertAlmostEqual(2 * initial_scale(1280, 720), initial_scale(2560, 1440))
 
+    def test_native_duo_top_retains_relative_ui_size_and_bottom_fits_the_width(self):
+        base = initial_scale(1280, 720)
+        self.assertAlmostEqual(base * 1.5, initial_scale(1920, 1080))
+        self.assertAlmostEqual(base, initial_scale(1280, 960))
+        self.assertAlmostEqual(base, initial_scale(960, 1280))
+
+    def test_managed_default_follows_panel_across_clean_restarts(self):
+        initialize(self.root, 1280, 720)
+        self.assertTrue(initialize(self.root, 1920, 1080))
+        self.assertAlmostEqual(initial_scale(1920, 1080), float(self.scale(self.config.read_text())))
+        self.assertTrue(initialize(self.root, 1280, 960))
+        self.assertAlmostEqual(initial_scale(1280, 960), float(self.scale(self.config.read_text())))
+        self.assertFalse(initialize(self.root, 1280, 960))
+
+    def test_migrates_original_thor_default_even_after_steam_rewrites_the_float(self):
+        self.config.write_text(seed_text('"InstallConfigStore" {}', 1.3281567096710205)[0])
+        self.config.write_text(self.config.read_text().replace('1.328156710', '1.328156709671020508'))
+        self.marker.write_text('1\n')
+        self.assertTrue(initialize(self.root, 1920, 1080))
+        self.assertAlmostEqual(initial_scale(1920, 1080), float(self.scale(self.config.read_text())))
+
+    def test_does_not_take_control_of_an_old_manual_or_auto_setting(self):
+        for value in (1.4, 1.7, -1):
+            with self.subTest(value=value):
+                original = seed_text('"InstallConfigStore" {}', value)[0]
+                self.config.write_text(original)
+                self.marker.write_text('1\n')
+                self.assertFalse(initialize(self.root, 1920, 1080))
+                self.assertEqual(original, self.config.read_text())
+                self.assertEqual('user', self.marker.read_text().strip())
+
     def test_fresh_client_gets_native_display_setting(self):
         self.assertTrue(initialize(self.root, 1280, 720))
         self.assertAlmostEqual(1.328156709, float(self.scale(self.config.read_text())))
@@ -61,6 +92,7 @@ class SteamUiScaleTest(unittest.TestCase):
         self.config.write_text(text)
         self.assertFalse(initialize(self.root, 1920, 1080))
         self.assertEqual(text, self.config.read_text())
+        self.assertEqual('user', self.marker.read_text().strip())
 
     def test_user_returning_to_auto_does_not_get_the_default_again(self):
         initialize(self.root, 1280, 720)

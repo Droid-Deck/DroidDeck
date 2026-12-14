@@ -8,6 +8,9 @@ import tempfile
 
 
 DISPLAY = "External: gamescope|||Windowed"
+HANDHELD_SCALE = 1.3281567096710205
+SCALE_MARKER = 'droiddeck-ui-scale-initialized'
+MANAGED_SCALE = 'scale:'
 NATIVE_RESOLUTION = "EnableSteamNativeExternalResolution"
 SCREENSAVER_IN_GAME = ("Customization", "Screensaver", "WhileInGame")
 SCREENSAVER_CURRENT = ("Customization", "Screensaver", "CurrentScreensaver")
@@ -74,7 +77,22 @@ def parse(text):
 def initial_scale(width, height):
     if not 320 <= width <= 16384 or not 320 <= height <= 16384:
         raise ValueError("invalid session size")
-    return 1.3281567096710205 * math.sqrt(width * height / (1280 * 720))
+    long, short = sorted((width, height), reverse=True)
+    return HANDHELD_SCALE * min(long / 1280, short / 720)
+
+
+def legacy_scales(width, height):
+    long, short = sorted((width, height), reverse=True)
+    capped = min(short, 720)
+    old_width = int(capped * max(long / short, 16 / 9)) & ~1
+    return (HANDHELD_SCALE, HANDHELD_SCALE * math.sqrt(old_width * capped / (1280 * 720)))
+
+
+def same_scale(value, expected):
+    try:
+        return math.isclose(float(value), float(expected), rel_tol=1e-7)
+    except (ValueError, TypeError):
+        return False
 
 
 def seed_text(text, scale):
@@ -154,10 +172,42 @@ def atomic_write(path, text):
             os.unlink(temporary)
 
 
+def update_managed_scale(text, scale, prior_values):
+    root = parse(text).get('InstallConfigStore')
+    ui = root.get('UI') if isinstance(root, Block) else None
+    display = ui.get('display') if isinstance(ui, Block) else None
+    entry = display.get(DISPLAY) if isinstance(display, Block) else None
+    current = entry.get('ScaleFactor') if isinstance(entry, Block) else None
+    if not any(same_scale(current, old) for old in prior_values):
+        return text, False
+    if same_scale(current, scale):
+        return text, True
+    start = entry.offset('ScaleFactor')
+    end = TOKEN.match(text, start).end()
+    return text[:start] + f'"{scale:.9f}"' + text[end:], True
+
+
 def initialize(steam_root, width, height):
     scale = initial_scale(width, height)
-    return seed_once(steam_root, 'droiddeck-ui-scale-initialized', lambda text: seed_text(text, scale),
-                     f'== steam: initial handheld UI scale {scale:.3f}')
+    config = Path(steam_root) / 'config/config.vdf'
+    marker = config.with_name(SCALE_MARKER)
+    previous = marker.read_text().strip() if marker.exists() else None
+    if previous is not None and previous != '1' and not previous.startswith(MANAGED_SCALE):
+        return False
+    text = config.read_text() if config.exists() else '"InstallConfigStore"\n{\n}\n'
+    if previous is None:
+        updated, managed = seed_text(text, scale)
+    else:
+        # Steam may serialize the same float with different precision. Any other value (including Auto) is the user's.
+        old = legacy_scales(width, height) if previous == '1' else (previous.removeprefix(MANAGED_SCALE),)
+        updated, managed = update_managed_scale(text, scale, old)
+    if updated != text:
+        atomic_write(config, updated)
+        print(f'== steam: handheld UI scale {scale:.3f} for {width}x{height}')
+    marker_value = f'{MANAGED_SCALE}{scale:.9f}' if managed else 'user'
+    if marker_value != previous:
+        atomic_write(marker, marker_value + '\n')
+    return updated != text
 
 
 def seed_once(steam_root, marker_name, seed, message):

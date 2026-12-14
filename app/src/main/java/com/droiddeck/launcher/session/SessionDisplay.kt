@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.session
 
 import android.content.Context
+import android.view.Display
 import android.view.WindowManager
 
 object SessionDisplay {
@@ -16,7 +17,8 @@ object SessionDisplay {
     const val LINK_PORTRAIT = "link/portrait"
 
     const val DEFAULT_RESOLUTION = "720p"
-    const val DEFAULT_STEAM_PORTRAIT_RESOLUTION = "1280x800"
+    const val LEGACY_STEAM_PORTRAIT_RESOLUTION = "1280x800"
+    const val STEAM_CONTROLS_ASPECT = 16f / 10f
     private val PRESET_HEIGHTS = listOf(720, 900, 1080)
 
     fun presetHeight(choice: String): Int? =
@@ -115,9 +117,15 @@ object SessionDisplay {
     fun panelSize(context: Context): Pair<Int, Int> {
         val manager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         @Suppress("DEPRECATION")
-        val mode = manager.defaultDisplay.mode
-        return maxOf(mode.physicalWidth, mode.physicalHeight) to minOf(mode.physicalWidth, mode.physicalHeight)
+        return panelSize(manager.defaultDisplay)
     }
+
+    fun panelSize(display: Display): Pair<Int, Int> = display.mode.let {
+        screenSize(it.physicalWidth to it.physicalHeight)
+    }
+
+    fun steamControlsSize(width: Int, height: Int): Pair<Int, Int> =
+        (width and 1.inv()) to unfoldedGameHeight(width, height, aspect = STEAM_CONTROLS_ASPECT)
 
     fun resolve(panel: Pair<Int, Int>, cap: Int, shape: String, custom: Pair<Int, Int>? = null): Pair<Int, Int> {
         custom?.let { return it }

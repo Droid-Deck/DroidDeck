@@ -130,6 +130,7 @@ import com.droiddeck.launcher.session.GameProfileFollowState
 import com.droiddeck.launcher.session.GameProfileInventoryCache
 import com.droiddeck.launcher.session.GameProfileRefreshState
 import com.droiddeck.launcher.session.FullscreenMode
+import com.droiddeck.launcher.session.SessionDisplay
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.SessionEvents
 import com.droiddeck.launcher.session.SessionArtifacts
@@ -3533,8 +3534,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (bottomGame != null) return when {
             SessionState.followScreen ->
                 com.droiddeck.launcher.session.SessionDisplay.followSize(width, height, false, SessionState.followScale)
-            resolutionChoice() == com.droiddeck.launcher.session.SessionDisplay.MATCH_SCREEN ->
-                (width and 1.inv()) to (height and 1.inv())
+            steamMatchesPanel() -> bottomGame?.display?.let(SessionDisplay::panelSize)
+            resolutionChoice() == SessionDisplay.MATCH_SCREEN -> (width and 1.inv()) to (height and 1.inv())
             else -> null
         }
         return if (SessionState.followScreen)
@@ -3658,17 +3659,28 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun portraitOutput(): Boolean = SessionPrefs.portrait(this, SessionState.mode) && !controlsBelowWanted()
 
-    private fun outputSize(): Pair<Int, Int> =
-        com.droiddeck.launcher.session.SessionDisplay.resolveChoice(com.droiddeck.launcher.session.SessionDisplay.panelSize(this),
-            resolutionChoice(), portraitOutput())
+    private fun steamSession(): Boolean =
+        (intent.getStringExtra(SessionService.EXTRA_MODE) ?: SessionService.MODE_STEAM) == SessionService.MODE_STEAM
+
+    private fun steamMatchesPanel(choice: String = resolutionChoice()): Boolean =
+        steamSession() && choice == SessionDisplay.MATCH_SCREEN
+
+    private fun outputSize(): Pair<Int, Int> {
+        val choice = resolutionChoice()
+        if (steamMatchesPanel(choice)) {
+            bottomGame?.display?.let { return SessionDisplay.panelSize(it) }
+            if (controlsBelowWanted()) return SessionDisplay.steamControlsSize(rootContentWidth(), rootContentHeight())
+        }
+        return SessionDisplay.resolveChoice(SessionDisplay.panelSize(this), choice, portraitOutput())
+    }
 
     private fun resolutionChoice(portrait: Boolean = SessionPrefs.portrait(this, SessionState.mode)): String {
         val mode = displayMode()
         val program = intent.getStringExtra(SessionService.EXTRA_PROGRAM)
         return if (intent.getStringExtra(SessionService.EXTRA_MODE) == SessionService.MODE_RUN &&
             Library.drawsAtPanel(program) && !SessionPrefs.resolutionChosen(this, mode, portrait))
-            com.droiddeck.launcher.session.SessionDisplay.MATCH_SCREEN
-        else SessionPrefs.resolutionChoice(this, mode, com.droiddeck.launcher.session.SessionDisplay.panelSize(this), portrait)
+            SessionDisplay.MATCH_SCREEN
+        else SessionPrefs.resolutionChoice(this, mode, SessionDisplay.panelSize(this), portrait, nativeSteamDefault = steamSession())
     }
 
     private fun refreshHz(): Float = refreshHz(null)
@@ -5652,8 +5664,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val width = rootContentWidth()
         val height = rootContentHeight()
         val wanted = controlsBelowWanted()
-        val outputAspect = if (!wanted || SessionState.followScreen) 0f
-            else outputSize().let { it.first.toFloat() / it.second.coerceAtLeast(1) }
+        val outputAspect = when {
+            !wanted || SessionState.followScreen -> 0f
+            steamMatchesPanel() -> SessionDisplay.STEAM_CONTROLS_ASPECT
+            else -> outputSize().let { it.first.toFloat() / it.second.coerceAtLeast(1) }
+        }
         val gameHeight = if (wanted) com.droiddeck.launcher.session.SessionDisplay.unfoldedGameHeight(width, height, aspect = outputAspect)
             else FrameLayout.LayoutParams.MATCH_PARENT
         val params = surfaceView.layoutParams as FrameLayout.LayoutParams
