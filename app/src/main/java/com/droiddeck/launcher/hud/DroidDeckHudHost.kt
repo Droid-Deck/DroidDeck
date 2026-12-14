@@ -316,8 +316,11 @@ class DroidDeckHudHost(context: Context) {
             hud.setWineVersion(proton)
         }
         if ("showUpscale" in rows) {
-            hud.setUpscale(com.droiddeck.launcher.session.UpscaleComponent.status(context)?.takeIf { it.active }?.let {
-                it.backendTag + " " + (it.ms?.let { ms -> String.format(java.util.Locale.ROOT, "%.1f", ms) } ?: "—") + "ms"
+            val upscale = com.droiddeck.launcher.session.UpscaleComponent.status(context)?.takeIf { it.active }
+            com.droiddeck.launcher.session.UpscaleComponent.noteOutput(context, upscale)
+            hud.setUpscale(upscale?.let {
+                it.backendTag + " " + (if (it.render.isNotEmpty() && it.output.isNotEmpty()) "${it.render}→${it.output} " else "") +
+                    (it.ms?.let { ms -> String.format(java.util.Locale.ROOT, "%.1f", ms) } ?: "—") + "ms"
             })
         }
         if ("showFPS" in rows) hud.setPresentedFps(presentedFps())

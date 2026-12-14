@@ -33,4 +33,8 @@ Record the device, Chromium and driver versions, display settings and JSON for b
 
 A pass covers WebGL readback in this window. Check presentation separately with a real workload before changing a launcher. For example, rotate a 3D chart with a fixed grid and compare frame intervals at the same backing canvas size. A script can update its camera several times between frames that reach the screen. Record both the canvas dimensions and its CSS size, since a twofold scale on each axis quadruples the number of pixels.
 
+The JSON field `timingMs` separates the 60 four-strip batches using `finish` from the 60 using `flush`. Each batch includes the four clears, synchronizations, pixel reads and comparisons. The 119 callback intervals also include time waiting for the next animation callback. Each group reports a count, nearest-rank P95, maximum and count strictly over 100 ms before rounding. These wall-clock measurements include scheduling delays. GPU execution and display scanout require separate measurements. Slow batches do not affect the pixel pass threshold.
+
+On exit 2, check the error for a hidden page, unavailable WebGL 2 context, lost context or failed read. Other browser exceptions keep the generic failure message.
+
 Keep these flags local to the test profile. Native Wayland, Steam's web helper, Electron and other GPUs need separate checks.
