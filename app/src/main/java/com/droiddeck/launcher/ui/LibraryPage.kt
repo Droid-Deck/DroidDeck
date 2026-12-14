@@ -1151,7 +1151,15 @@ private fun LibraryArt(e: LibraryEntry, wide: Any?, tall: Any?, download: Downlo
     }
     ArtCard(
         e.title, wide, tall, download, hot, capsule, chip,
-        badge = if (showSource) ({ SourceChip(e.source, small = true, modifier = Modifier.align(Alignment.TopStart).padding(6.dp), label = favoritesBadge(e), colours = favoritesColours(e)) }) else null,
+        badge = if (showSource) ({
+            val label = favoritesBadge(e) ?: sourceLabel(e.source)
+            val color = (favoritesColours(e) ?: sourceColours(e.source)).dot
+            Spacer(
+                Modifier.align(Alignment.TopStart).size(24.dp)
+                    .background(color, RoundedCornerShape(bottomEnd = 24.dp))
+                    .semantics { contentDescription = label },
+            )
+        }) else null,
         showDetail = LibraryDisplay.size || LibraryDisplay.ratings || hot,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
