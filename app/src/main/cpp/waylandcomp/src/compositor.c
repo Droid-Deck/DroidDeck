@@ -3195,8 +3195,8 @@ static int on_pictures_finished(int fd, uint32_t mask, void *data) {
     return 0;
 }
 
-static void render_scene(void) {
-    g_scene_due_ns = scene_next_due(now_ns(), g_scene_due_ns, g_fps_limit);
+static void render_scene(int64_t scene_clock_ns) {
+    g_scene_due_ns = scene_next_due(scene_clock_ns, g_scene_due_ns, g_fps_limit);
     if (atomic_load(&g_stream_on)) {
         g_dirty_since_ns = 0;
         g_zero_copy_shown = NULL;
@@ -3487,7 +3487,7 @@ static int on_fallback_timer(void *data) {
     g_fallback_armed = 0;
     if (!g_dirty) return 0;
     if (scene_held_for_limit(now_ns(), g_scene_due_ns, g_fps_limit, g_release_unpaced)) schedule_render();
-    else render_scene();
+    else render_scene(now_ns());
     return 0;
 }
 
@@ -3530,7 +3530,7 @@ static void on_commit_idle(void *data) {
     g_render_idle = NULL;
     if (!g_dirty || !commit_renders_on() || !tick_takes_scene() || scene_waits_for_game(now_ns())) return;
     g_pace.commit_renders++;
-    render_scene();
+    render_scene(now_ns());
 }
 
 /* Black frame insertion strobes on the display's refresh tick and paces the game to the lit refresh,
@@ -3577,10 +3577,10 @@ static void bfi_tick(void) {
     if (g_bfi_picture_hold) {
         g_bfi_phase = 0;
         g_bfi_stats.lit++;
-        render_scene();
+        render_scene(now_ns());
     } else if ((g_bfi_phase++ & 1) == 0) {
         g_bfi_stats.lit++;
-        render_scene();
+        render_scene(now_ns());
     } else if (vkp_render_plain(g_scene_w, g_scene_h) == 0) {
         g_bfi_stats.dark++;
     } else {
@@ -3623,8 +3623,15 @@ static void on_vsync(int64_t frame_time_ns) {
         g_tick_held = 1;
         return;
     }
-    if (g_dirty && scene_held_for_limit(now, g_scene_due_ns, g_fps_limit, g_release_unpaced)) return;
-    if (g_dirty && !scene_waits_for_game(now)) render_scene();
+    if (!g_dirty) return;
+    int64_t clock_ns = now;
+    /* A late callback must not move a capped composition deadline off its display tick. */
+    if (g_fps_limit > 0 && !g_release_unpaced && !g_zero_copy && !atomic_load(&g_stream_on) &&
+        !vkp_framegen_active() && frame_time_ns > 0 && frame_time_ns <= now &&
+        now - frame_time_ns < nominal_refresh_ns())
+        clock_ns = frame_time_ns;
+    if (scene_held_for_limit(clock_ns, g_scene_due_ns, g_fps_limit, g_release_unpaced)) return;
+    if (!scene_waits_for_game(now)) render_scene(clock_ns);
 }
 
 

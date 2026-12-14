@@ -76,6 +76,8 @@ jobs:
           set -euo pipefail
           git fetch --no-tags origin main
           echo "base-sha=$(git rev-parse origin/main)" >> "$GITHUB_OUTPUT"
+      - name: Verify checked-in binary provenance
+        run: python3 tools/provenance/check.py
       - name: Record pinned source tree
         id: source
         run: echo "tree-sha=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
@@ -116,6 +118,9 @@ jobs:
         run: |
           python3 -c 'from tools.tests.test_usr2_preload import runner; assert runner() == ("gcc", []), "native ARM64 runner unavailable"'
           python3 -m unittest -v tools.tests.test_native_hook_named_semaphores
+      - name: Test process handoff on native ARM64
+        timeout-minutes: 8
+        run: python3 -m unittest -v tools.tests.test_native_hook_handoff
       - name: Plan component identities
         id: plan
         run: python3 tools/components/prepare.py plan
@@ -935,7 +940,7 @@ jobs:
 
       - name: Steam import and game environment tests
         env:
-          PYTHON_TEST_NATIVE_SEMAPHORES: "1"
+          PYTHON_TEST_NATIVE_HOOKS: "1"
         run: bash tools/ci/run-python-tests.sh
 
   checks:

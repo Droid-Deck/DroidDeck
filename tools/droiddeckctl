@@ -23,7 +23,8 @@ import zlib
 from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from adb_device import DeviceResolutionError, devices as adb_devices, resolve_serial
+from adb_device import DeviceResolutionError, resolve_serial
+import device_reservation as leases
 from proot_profile import report as proot_profile_report
 
 
@@ -1490,6 +1491,11 @@ def steam(adb: str, serial: str, op: str) -> dict:
 
 def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
     command = args.command
+    if command == "reservation":
+        return {"ok": True, "reservation": leases.public(*leases.snapshot(adb, serial)[1:])}
+    if command in ("release", "hold", "hide"):
+        status = leases.guard(adb, serial, PACKAGE, command, getattr(args, "minutes", 0) * 60)
+        return {"ok": True, "reservation": status}
     if command == 'xr-frame':
         return xr_capture(adb, serial, Path(args.path), args.timeout)
 
@@ -1988,6 +1994,7 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
 
     commands.add_parser("devices", help="connected devices, each once with every ADB transport that reaches it")
+    leases.add_commands(commands)
 
     state = commands.add_parser("state", help="print machine-readable session state")
     state.add_argument("--json", action="store_true", help="accepted for explicit machine-readable usage")
@@ -2385,12 +2392,26 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         adb = adb_path(args.adb)
         if args.command == "devices":
-            print(json.dumps({"ok": True, "command": "devices", "devices": adb_devices(adb)}, indent=2, sort_keys=True))
-            return 0
-        serial = resolve_serial(adb, args.serial, log=True)
-        result = execute(args, adb, serial)
+            result = {"ok": True, "command": "devices", "devices": leases.fleet(adb)}
+        elif args.command == "reserve":
+            result = {"ok": True, **leases.reserve(adb, args, PACKAGE)}
+        else:
+            serial = resolve_serial(adb, args.serial, log=True)
+            if args.command in ("reservation", "release", "hold", "hide", "displays", "thermal", "screenshot"):
+                result = execute(args, adb, serial)
+            else:
+                with leases.working(adb, serial, PACKAGE):
+                    if args.command == "adb":
+                        return subprocess.call([adb, "-s", serial, *args.arguments])
+                    if args.command == "install":
+                        return subprocess.call([adb, "-s", serial, "install", "-r", "--no-incremental", args.apk])
+                    result = execute(args, adb, serial)
         print(json.dumps(result, indent=2, sort_keys=True))
         return 0
+    except leases.UnconfirmedClaim as exc:
+        print(json.dumps({"ok": False, "deviceSerial": exc.serial, "lease": exc.token,
+                          "error": {"code": exc.code, "message": str(exc)}}))
+        return 3
     except (ControlError, DeviceResolutionError) as exc:
         error = {"code": getattr(exc, "code", "DEVICE_RESOLUTION_FAILED"), "message": str(exc)}
         code = exit_code(exc)
