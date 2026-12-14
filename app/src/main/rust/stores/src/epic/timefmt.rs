@@ -61,6 +61,15 @@ pub fn iso_seconds(text: &str) -> Option<i64> {
     Some(base - sign * (hh * 3600 + mm * 60))
 }
 
+fn valid_calendar_date(year: i64, month: i64, day: i64) -> bool {
+    if !(1..=12).contains(&month) {
+        return false;
+    }
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days_in_month = [31, if leap { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    day >= 1 && day <= days_in_month[(month - 1) as usize]
+}
+
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /// RFC 7231 IMF-fixdate, the HTTP `Date` header ("Sun, 06 Nov 1994 08:49:37 GMT").
@@ -93,7 +102,7 @@ pub fn http_date_seconds(text: &str) -> Option<i64> {
     if !zone.eq_ignore_ascii_case("GMT") || parts.next().is_some() {
         return None;
     }
-    if h > 23 || mi > 59 || se > 60 || !(1..=31).contains(&day) || !(1..=12).contains(&month) {
+    if h > 23 || mi > 59 || se > 60 || !valid_calendar_date(year, month, day) {
         return None;
     }
     Some(days_from_civil(year, month, day) * 86_400 + h * 3600 + mi * 60 + se)
@@ -135,14 +144,7 @@ pub fn stamp_seconds(text: &str) -> Option<i64> {
     }
     let (y, mo, d) = (digits(text, 0, 4)?, digits(text, 5, 2)?, digits(text, 8, 2)?);
     let (h, mi, se) = (digits(text, 11, 2)?, digits(text, 14, 2)?, digits(text, 17, 2)?);
-    if !(1..=12).contains(&mo) || h > 23 || mi > 59 || se > 60 {
-        return None;
-    }
-    // Real calendar dates only: an impossible day would fold into a later month and the
-    // stamp would no longer round-trip to the name it came from.
-    let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
-    let days_in_month = [31, if leap { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-    if d < 1 || d > days_in_month[(mo - 1) as usize] {
+    if h > 23 || mi > 59 || se > 59 || !valid_calendar_date(y, mo, d) {
         return None;
     }
     Some(days_from_civil(y, mo, d) * 86_400 + h * 3600 + mi * 60 + se)
@@ -180,6 +182,9 @@ mod tests {
         // Only GMT is a zone we can take at face value, and nothing may trail it.
         assert_eq!(http_date_seconds("Mon, 01 Jan 2024 10:00:00 PST"), None);
         assert_eq!(http_date_seconds("Mon, 01 Jan 2024 10:00:00 GMT junk"), None);
+        assert_eq!(http_date_seconds("Tue, 31 Feb 2026 00:00:00 GMT"), None);
+        assert_eq!(http_date_seconds("Thu, 29 Feb 2026 00:00:00 GMT"), None);
+        assert!(http_date_seconds("Thu, 29 Feb 2024 00:00:00 GMT").is_some());
         assert_eq!(http_date_seconds("garbage"), None);
         assert_eq!(http_date_seconds(""), None);
     }
@@ -206,6 +211,7 @@ mod tests {
         // Impossible calendar dates fold into later months and break the round trip.
         assert_eq!(stamp_seconds("2026.02.29-00.00.00"), None);
         assert_eq!(stamp_seconds("2026.02.30-00.00.00"), None);
+        assert_eq!(stamp_seconds("2026.01.01-12.34.60"), None);
         assert_eq!(save_stamp(stamp_seconds("2024.02.29-12.00.00").unwrap()), "2024.02.29-12.00.00");
         assert_eq!(stamp_seconds("2026-01-01T00:00:00"), None);
     }

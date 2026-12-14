@@ -10,6 +10,7 @@
 //! capture workspace `droiddeck/epic-cloud-backup/_tools/` (not part of this repository),
 //! which was verified byte for byte against real EGL captures.
 
+use std::collections::HashSet;
 use std::io::Read;
 
 use sha1::{Digest, Sha1 as Sha1Hasher};
@@ -507,8 +508,13 @@ fn read_chunk_list(data: &[u8]) -> Result<Vec<ChunkInfo>, String> {
     }
     let count = r.count(16 + 8 + 20 + 1 + 4 + 8)?;
     let mut guids = Vec::with_capacity(count);
+    let mut seen = HashSet::with_capacity(count);
     for _ in 0..count {
-        guids.push(r.guid()?);
+        let guid = r.guid()?;
+        if !seen.insert(guid) {
+            return Err(format!("chunk list repeats GUID {}", manifest::guid_text(&guid)));
+        }
+        guids.push(guid);
     }
     let mut rolling = Vec::with_capacity(count);
     for _ in 0..count {
@@ -909,6 +915,32 @@ mod tests {
         // The honest shape still reads: one key, one value, nothing extra. The file list
         // is the minimal legal one (feature level 0, no files).
         assert!(read(&wrap_body(&body_with(&[], &empty_file_list, &key_with_value[..key_with_value.len() - 1]))).is_ok());
+    }
+
+    #[test]
+    fn duplicate_chunk_guids_are_refused() {
+        let mut cdl = vec![0u8];
+        cdl.extend_from_slice(&2i32.to_le_bytes());
+        let guid = [1u32, 2, 3, 4];
+        for _ in 0..2 {
+            for word in guid {
+                cdl.extend_from_slice(&word.to_le_bytes());
+            }
+        }
+        for _ in 0..2 {
+            cdl.extend_from_slice(&0u64.to_le_bytes());
+        }
+        cdl.extend_from_slice(&[1u8; 20]);
+        cdl.extend_from_slice(&[2u8; 20]);
+        cdl.extend_from_slice(&[0u8; 2]);
+        for _ in 0..2 {
+            cdl.extend_from_slice(&0i32.to_le_bytes());
+        }
+        for _ in 0..2 {
+            cdl.extend_from_slice(&0i64.to_le_bytes());
+        }
+        let err = read(&wrap_body(&body_with(&cdl, &[0, 0, 0, 0, 0], &[0, 0, 0, 0, 0]))).unwrap_err();
+        assert!(err.contains("repeats GUID"), "{err}");
     }
 
     /// A fixed synthetic model whose every byte — down to the chunk's CDN size, which is

@@ -474,30 +474,37 @@ pub fn publish(
                 "md5": md5_hex(&md5(&content)),
             }));
         }
-        let files = packer.finish(&mut |_, block| on_block(block))?;
+        let mut files = packer.finish(&mut |_, block| on_block(block))?;
 
         // The manifest: meta and custom fields carry over, only BuildVersion becomes the
         //    new stamp; chunks follow the packed stream order; the body stays uncompressed.
         let mut meta = previous.meta.clone();
         meta.build_version = stamp.clone();
-        // Link targets and flags describe the entry, not its bytes: a file the overlay did
-        // not touch keeps the base's, while an overlay file is whatever the save folder
-        // holds (a regular file - the sync never creates links), so empty and 0 are its
-        // honest values.
-        let carried: HashMap<&str, (&str, u8)> = previous
+        // Link targets, flags and tags describe the entry, not its bytes: a file the
+        // overlay did not touch keeps the base's, while an overlay file is whatever the
+        // save folder holds (a regular file - the sync never creates links), so empty and 0
+        // are its honest values.
+        let carried: HashMap<&str, (&str, u8, &[String])> = previous
             .files
             .iter()
             .zip(&previous.links)
             .zip(&previous.file_flags)
-            .map(|((f, link), flag)| (f.path.as_str(), (link.as_str(), *flag)))
+            .map(|((f, link), flag)| (f.path.as_str(), (link.as_str(), *flag, f.tags.as_slice())))
             .collect();
         let (links, file_flags): (Vec<String>, Vec<u8>) = slots
             .iter()
             .map(|(name, _, from_overlay)| match (from_overlay, carried.get(name.as_str())) {
-                (false, Some((link, flag))) => ((*link).to_string(), *flag),
+                (false, Some((link, flag, _))) => ((*link).to_string(), *flag),
                 _ => (String::new(), 0),
             })
             .unzip();
+        for (file, (_, _, from_overlay)) in files.iter_mut().zip(&slots) {
+            if !*from_overlay {
+                if let Some((_, _, tags)) = carried.get(file.path.as_str()) {
+                    file.tags = (*tags).to_vec();
+                }
+            }
+        }
         let manifest = saveformat::SaveManifest {
             version: previous.version,
             meta,
@@ -883,7 +890,7 @@ fn snapshot_with(
         .copied()
         .ok_or_else(|| format!("the cloud listing has no download link for {manifest_name}"))?;
     let bytes = cloud.read(link)?;
-    let m = manifest::parse(&bytes).map_err(|e| format!("save manifest {manifest_name} cannot be read: {e}"))?;
+    let m = manifest::parse_verified(&bytes).map_err(|e| format!("save manifest {manifest_name} cannot be read: {e}"))?;
 
     let cache = Path::new(cache_dir);
     let chunk_dir = cache.join("chunks");
@@ -2069,6 +2076,45 @@ mod tests {
         };
         assert!(message.contains("save generation"), "{message}");
         assert!(cloud.writes.borrow().is_empty());
+        let no_generation = fs::read_dir(root.join("cache"))
+            .unwrap()
+            .flatten()
+            .all(|e| !e.file_name().to_string_lossy().starts_with("files.new-"));
+        assert!(no_generation);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn unchanged_files_keep_their_tags_across_publish() {
+        let root = temp_root("tags");
+        let cloud = cloud_with_manifest(&[("a.txt", "AAA"), ("b.txt", "BBB")]);
+        let mut base = saveformat::read(&cloud.object(BASE_MANIFEST).unwrap()).unwrap();
+        base.files[0].tags = vec!["Backups".into()];
+        cloud.objects.borrow_mut().insert(BASE_MANIFEST.into(), saveformat::write(&base));
+        snapshot_with(&cloud, "token", "acc", "App", &root.join("cache").to_string_lossy()).unwrap();
+        fs::write(root.join("cache/files/a.txt"), "AAA").unwrap();
+        fs::write(root.join("saves/b.txt"), "BBB-new").unwrap();
+
+        let answer = publish_on(&cloud, &root, &["b.txt"]).unwrap();
+        let updated = saveformat::read(&cloud.object(answer["manifest"].as_str().unwrap()).unwrap()).unwrap();
+        assert_eq!(updated.files[0].path, "a.txt");
+        assert_eq!(updated.files[0].tags, vec!["Backups".to_string()]);
+        assert_eq!(updated.files[1].path, "b.txt");
+        assert!(updated.files[1].tags.is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_corrupted_uncompressed_manifest_body_is_rejected_before_staging() {
+        let root = temp_root("corrupt-body");
+        let cloud = cloud_with_manifest(&[("a.txt", "AAA")]);
+        let mut raw = cloud.object(BASE_MANIFEST).unwrap();
+        let at = raw.windows(5).position(|w| w == b"a.txt").unwrap();
+        raw[at] = b'b';
+        cloud.objects.borrow_mut().insert(BASE_MANIFEST.into(), raw);
+
+        let err = snapshot_with(&cloud, "token", "acc", "App", &root.join("cache").to_string_lossy()).unwrap_err();
+        assert!(err.contains("SHA-1"), "{err}");
         let no_generation = fs::read_dir(root.join("cache"))
             .unwrap()
             .flatten()

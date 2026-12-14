@@ -3243,6 +3243,7 @@
     <string name="cloud_up_to_date">Already up to date</string>
     <string name="cloud_signed_out">Sign in to the store to sync saves</string>
     <string name="cloud_not_synced">Saves were not synced</string>
+    <string name="cloud_failed_detail">Saves were not synced · %1$s</string>
     <string name="cloud_partial">Some saves were not synced · %1$s</string>
     <string name="cloud_conflict_files_detail">Cloud conflict · %1$d files · %2$s</string>
     <string name="cloud_upload_unsupported">This game\'s saves cannot be uploaded by this version; they can still be downloaded from the cloud</string>

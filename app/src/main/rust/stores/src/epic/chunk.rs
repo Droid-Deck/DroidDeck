@@ -156,7 +156,7 @@ pub struct BuiltChunk {
     pub rolling: u64,
     /// SHA-1 of the padded block.
     pub sha1: [u8; 20],
-    /// Stored (compressed) payload length; the manifest's CDN size for this chunk.
+    /// Stored (compressed) payload length, excluding the 66-byte chunk header.
     pub stored: usize,
 }
 

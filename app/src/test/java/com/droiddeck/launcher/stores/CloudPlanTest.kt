@@ -80,9 +80,9 @@ class CloudPlanTest {
     }
 
     @Test fun anUnknownCloudStateCountsAsChangedSoBothSidesEditsConflict() {
-        // A publish whose mirror refresh failed could not record the cloud digest or time; the
-        // planner must assume the cloud moved rather than read the gap as "unchanged", so a
-        // both-sides edit becomes a conflict instead of a silent upload over newer cloud data.
+        // When a baseline lacks both the cloud digest and timestamp, the planner must treat
+        // the cloud as changed rather than "unchanged", so a both-sides edit becomes a
+        // conflict instead of a silent upload over newer cloud data.
         val base = mapOf("s" to Entry("a", null, -1L))
         val remote = mapOf("s" to Remote("c", 9000))
         assertEquals(listOf("s"), CloudPlan.up(mapOf("s" to Local("b")), remote, base).conflicts)

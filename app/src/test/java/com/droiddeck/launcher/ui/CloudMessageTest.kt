@@ -24,6 +24,10 @@ class CloudMessageTest {
             assertEquals(reason, ctx.getString(R.string.cloud_not_synced), msg("skipped", 0, 0, reason))
         }
         assertEquals(ctx.getString(R.string.cloud_not_synced), msg("failed", 0, 0, "SocketTimeoutException"))
+        assertEquals(
+            ctx.getString(R.string.cloud_failed_detail, "slot is both a file and a folder"),
+            cloudMessage(ctx, CloudSaves.Result("failed", 0, 0L, "path-conflict", 0, "slot is both a file and a folder")),
+        )
     }
 
     @Test fun aBusySyncExplainsItself() {

@@ -390,8 +390,9 @@ object StoresState {
             Thread({
                 runCatching { CloudSaves.uploadAllDirty(app, "recovery") }
                     .onFailure { Log.w(TAG, "cloud save recovery failed", it) }
+                runCatching { CloudSaves.prefetchEpic(app) }
+                    .onFailure { Log.w(TAG, "epic-cloud-prefetch failed", it) }
             }, "cloud-recovery").start()
-            background("epic-cloud-prefetch") { CloudSaves.prefetchEpic(app) }
         }
     }
 

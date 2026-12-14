@@ -538,16 +538,28 @@ class CloudSavesTest {
         val cloud = EpicCloud("acc-1", game, "tok", cache, EpicSaveRules("", ""))
         assertEquals("ok", CloudSaves.downWith(app, Store.EPIC, game, saveDir, cloud, force = true).result)
         File(saveDir, "slot0.sav").writeText("played")
-        com.droiddeck.launcher.stores.epic.EpicPrefs.get(app).edit().putString("cloud_conflicts_$game", "slot0.sav").apply()
         val previous = com.droiddeck.launcher.stores.epic.EpicSaveSync.engine
+        val previousSnapshot = com.droiddeck.launcher.stores.epic.EpicSaveSync.snapshotEngine
+        var publishes = 0
+        com.droiddeck.launcher.stores.epic.EpicSaveSync.snapshotEngine = { req ->
+            epicSnapshot(File(req.optString("cacheDir")), "m9", mapOf("slot0.sav" to "pc-newer"))
+        }
         com.droiddeck.launcher.stores.epic.EpicSaveSync.engine = { req ->
+            publishes++
             epicSnapshot(File(req.optString("cacheDir")), "m2", mapOf("slot0.sav" to "played"))
         }
-        val r = try {
-            CloudSaves.upload(app, Store.EPIC, game, force = true)
+        val (normal, conflictsAfterNormal, r) = try {
+            val first = CloudSaves.upload(app, Store.EPIC, game, force = false)
+            val left = CloudSaves.conflicts(app, Store.EPIC, game)
+            val second = CloudSaves.upload(app, Store.EPIC, game, force = true)
+            Triple(first, left, second)
         } finally {
             com.droiddeck.launcher.stores.epic.EpicSaveSync.engine = previous
+            com.droiddeck.launcher.stores.epic.EpicSaveSync.snapshotEngine = previousSnapshot
         }
+        assertEquals("ok", normal.result); assertEquals(0, normal.files); assertEquals(1, normal.conflicts)
+        assertEquals(listOf("slot0.sav"), conflictsAfterNormal)
+        assertEquals(1, publishes)
         assertEquals("ok", r.result); assertEquals("uploaded", r.reason); assertEquals(1, r.files)
         assertTrue(CloudSaves.conflicts(app, Store.EPIC, game).isEmpty())
         assertEquals("m2", JSONObject(File(cache, "manifest.json").readText()).optString("manifest"))
@@ -630,16 +642,19 @@ class CloudSavesTest {
         assertEquals("ok", CloudSaves.downWith(app, Store.EPIC, game, dir, cloud, force = true).result)
         File(dir, "extra.sav").writeText("new")
         val engine = com.droiddeck.launcher.stores.epic.EpicSaveSync.engine
+        var calls = 0
         com.droiddeck.launcher.stores.epic.EpicSaveSync.engine = { req ->
+            calls++
             epicSnapshot(File(req.optString("cacheDir")), "m2", mapOf("slot0.sav" to "cloud"))
         }
         val before = CloudSaves.baseline(app, Store.EPIC, game)
-        val failed = try {
-            runCatching { CloudSaves.upWith(app, Store.EPIC, game, dir, cloud, force = false) }.isFailure
+        val error = try {
+            runCatching { CloudSaves.upWith(app, Store.EPIC, game, dir, cloud, force = false) }.exceptionOrNull()
         } finally {
             com.droiddeck.launcher.stores.epic.EpicSaveSync.engine = engine
         }
-        assertTrue(failed)
+        assertEquals(1, calls)
+        assertTrue(error is java.io.IOException && error.message?.contains("extra.sav") == true)
         assertEquals(before, CloudSaves.baseline(app, Store.EPIC, game))
     }
 
@@ -751,7 +766,7 @@ class CloudSavesTest {
         val lock = CloudSaves.syncLock(Store.GOG, game)
         val locked = java.util.concurrent.CountDownLatch(1)
         val release = java.util.concurrent.CountDownLatch(1)
-        Thread({
+        val worker = Thread({
             lock.lock()
             try {
                 locked.countDown()
@@ -760,10 +775,15 @@ class CloudSavesTest {
                 lock.unlock()
             }
         }, "lock-holder").apply { isDaemon = true; start() }
-        assertTrue(locked.await(5, java.util.concurrent.TimeUnit.SECONDS))
-        val r = CloudSaves.download(app, Store.GOG, game)
-        assertEquals("skipped", r.result); assertEquals("busy", r.reason)
-        release.countDown()
+        try {
+            assertTrue(locked.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            val r = CloudSaves.download(app, Store.GOG, game)
+            assertEquals("skipped", r.result); assertEquals("busy", r.reason)
+        } finally {
+            release.countDown()
+        }
+        worker.join(5_000)
+        assertFalse(worker.isAlive)
     }
 
     @Test fun aFailedSnapshotKeepsThePreviousCompleteGeneration() {
@@ -824,8 +844,11 @@ class CloudSavesTest {
         com.droiddeck.launcher.stores.epic.EpicSaveSync.engine = { _ ->
             epicSnapshot(cache, "m2", mapOf("slot0.sav" to "played"), generation = null)
         }
-        assertEquals("ok", CloudSaves.upWith(app, Store.EPIC, game, dir, cloud, force = false).result)
-        com.droiddeck.launcher.stores.epic.EpicSaveSync.engine = engine
+        try {
+            assertEquals("ok", CloudSaves.upWith(app, Store.EPIC, game, dir, cloud, force = false).result)
+        } finally {
+            com.droiddeck.launcher.stores.epic.EpicSaveSync.engine = engine
+        }
         File(dir, "slot0.sav").writeText("played-again")
         epicManifestCache(cache, "m9", mapOf("slot0.sav" to "pc-newer"))
         var published = false
