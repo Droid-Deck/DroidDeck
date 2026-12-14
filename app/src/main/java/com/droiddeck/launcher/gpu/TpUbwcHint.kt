@@ -58,7 +58,8 @@ object TpUbwcHint {
         return cached
     }
 
-    fun prefetch() {
+    fun prefetch(context: Context) {
+        if (SessionPrefs.tpUbwcMode(context) != SessionPrefs.TP_UBWC_AUTO) return
         Thread({
             runCatching { GpuInfo.detect() }.getOrNull()
                 ?.takeIf { it.model == 740 && !it.oneUi8Gen2 }
