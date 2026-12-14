@@ -50,7 +50,9 @@ enum {
     TFG_DO_GENERATE = (1 << 25),
     TFG_CACHE_INV_CUR = (1 << 26),
     TFG_CACHE_INV_PREV = (1 << 27),
-    TFG_CACHE_FLUSH_OUT = (1 << 28)
+    TFG_CACHE_FLUSH_OUT = (1 << 28),
+    TFG_DO_BACTERIA = (1 << 29),
+    TFG_BAC_TIER1_ONLY = (1 << 30)
 };
 enum {
     TFG_ST_CACHE_TICKS = 5,
