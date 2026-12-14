@@ -415,6 +415,12 @@ def arkham_city_x87(game):
 
 
 @fix
+def assassins_creed_x87(game):
+    if {"assassinscreed_dx9.exe", "assassinscreed_dx10.exe"} & game.files:
+        return {"FEX_X87REDUCEDPRECISION": "0"}, [], "Assassin's Creed: FEX with full x87 precision (reduced precision doubles stick input and breaks head and cloth animation)"
+
+
+@fix
 def playstation_pc_sdk_x87(game):
     if PSPC_SDK_FILES & (game.files | unreal_binary_files(game.exe)):
         return {"FEX_X87REDUCEDPRECISION": "0"}, [], "PlayStation PC SDK: FEX with full x87 precision"
