@@ -544,13 +544,18 @@ milliseconds after the leave. Every later hover update reused that position, so 
 top-left header stayed hovered on every start. A Steam Deck's 1280x800 screen never resizes the window, so it never
 sees this.
 
-For five seconds after each corner park, `MouseCursor::checkCornerPark` asks the X server every 20 ms which child of
-Steam's window is under the pointer. When the pointer is at the corner and goes from no child to a child, one real
-motion is sent there (one pixel in, then back). Chromium then reads the true position and only the bottom bar under the
-parked pointer is hovered, as on a clean start. The check stops early when the focus leaves Steam.
+For five seconds after each corner park, `MouseCursor::checkCornerPark` asks the X server every 20 ms which window
+inside Steam's is under the pointer, following it down to the innermost one: Chromium draws into a window nested in
+another child, which grows back about 100 ms after its parent. Each time the pointer is at the corner and that window
+changes, one real motion is sent there (one pixel in, then back). Chromium then reads the true position and only the
+bottom bar under the parked pointer is hovered, as on a clean start. The check stops early when the focus leaves Steam.
+Watching only Steam's direct child was tried first: its motion reached the outer child before Chromium's own window
+covered the corner, and the search bar stayed hovered.
 
-On the Nova, before the patch: 3 of 3 launcher starts hovered the search bar. A single 1 px X motion at the corner in
-such a session moved the hover to the bottom bar.
+On the Nova, before the patch, every launcher start hovered the search bar (7 of 7). A single 1 px X motion at the corner
+in such a session moved the hover to the bottom bar. With the patch, 46 of 47 launcher starts hovered only the bottom
+bar. The one exception was in an early batch whose log was not kept, so it may not have run the patched binary. The
+last 40 starts in a row were clean.
 
 ## 0998 Wayland backend: verified producer acquire fences for forwarded frames
 
