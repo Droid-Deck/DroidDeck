@@ -5052,4 +5052,16 @@
     <string name="comp_games_none">Nenhum jogo tem configurações próprias ainda.</string>
     <string name="comp_games_add">Adicionar um jogo</string>
     <string name="comp_auto_other_protons">O Auto tem builds para %1$s</string>
+    <string name="input_hold_properties">Propriedades de pressionar e segurar</string>
+    <string name="input_hold_name">%1$s · Pressionar e segurar</string>
+    <string name="input_double_properties">Propriedades de toque duplo</string>
+    <string name="input_double_name">%1$s · Toque duplo</string>
+    <string name="input_repeat">Repetir enquanto segura</string>
+    <string name="input_record_keys">Gravar</string>
+    <string name="input_recording">Gravando…</string>
+    <string name="input_hold_delay">Atraso de pressionar e segurar</string>
+    <string name="input_double_window">Janela de toque duplo</string>
+    <string name="input_millis">ms</string>
+    <string name="input_repeat_delay">Intervalo de repetição</string>
+    <string name="input_export_dropped">O formato de layout do Steam não guarda pressionar e segurar, toque duplo nem repetição, por isso este layout não tem exportação.</string>
 </resources>

@@ -5011,4 +5011,16 @@
     <string name="comp_games_none">Ingen spill har egne innstillinger ennå.</string>
     <string name="comp_games_add">Legg til et spill</string>
     <string name="comp_auto_other_protons">Auto har bygg for %1$s</string>
+    <string name="input_hold_properties">Egenskaper for langt trykk</string>
+    <string name="input_hold_name">%1$s · Langt trykk</string>
+    <string name="input_double_properties">Egenskaper for dobbeltklikk</string>
+    <string name="input_double_name">%1$s · Dobbeltklikk</string>
+    <string name="input_repeat">Gjenta mens den holdes</string>
+    <string name="input_record_keys">Ta opp</string>
+    <string name="input_recording">Tar opp…</string>
+    <string name="input_hold_delay">Forsinkelse for langt trykk</string>
+    <string name="input_double_window">Vindu for dobbeltklikk</string>
+    <string name="input_millis">ms</string>
+    <string name="input_repeat_delay">Gjentakelsesintervall</string>
+    <string name="input_export_dropped">Steams layoutformat lagrer ikke langt trykk, dobbeltklikk eller gjentakelse, så dette oppsettet kan ikke eksporteres.</string>
 </resources>

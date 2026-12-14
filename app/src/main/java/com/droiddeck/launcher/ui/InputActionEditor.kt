@@ -35,25 +35,26 @@ internal class InputActionDraft(initial: InputAction) {
     }
 }
 
-internal fun InputAction.validAs(control: InputControl, element: InputSurfaceElement?, click: Boolean) =
-    if (click) validForClick() else if (element != null) validFor(element) else validFor(control)
+internal fun InputAction.validAs(control: InputControl, element: InputSurfaceElement?, click: Boolean, tapOnly: Boolean = false, nativeAllowed: Boolean = true) =
+    if (tapOnly) (nativeAllowed || this !is InputAction.Native) && validForTap()
+    else if (click) validForClick() else if (element != null) validFor(element) else validFor(control)
 
 @Composable
 internal fun InputActionEditor(
     control: InputControl, current: InputAction, title: String, onBack: () -> Unit, onSave: (InputAction) -> Unit,
     element: InputSurfaceElement? = null, nativeTargets: Boolean = true, detail: String? = null,
     properties: (@Composable ColumnScope.(InputAction) -> Unit)? = null,
-    click: Boolean = false,
+    click: Boolean = false, tapOnly: Boolean = false,
 ) {
     val host = rememberMenuHost()
     val draft = remember(current, title) { InputActionDraft(current) }
     BackHandler(onBack = onBack)
     SettingsPage(host, title, onBack, eyebrow = stringResource(R.string.input_properties), lede = detail,
-        action = { PrimaryButton(stringResource(R.string.gesture_save_changes), enabled = draft.action.validAs(control, element, click),
+        action = { PrimaryButton(stringResource(R.string.gesture_save_changes), enabled = draft.action.validAs(control, element, click, tapOnly, !tapOnly || nativeTargets),
             modifier = Modifier.testTag("input-action-save")) { onSave(draft.action) } }) {
         properties?.invoke(this, draft.action)
         Spacer(Modifier.height(12.dp))
-        InputActionFields(host, control, draft, element, nativeTargets, click)
+        InputActionFields(host, control, draft, element, nativeTargets, click, tapOnly)
     }
 }
 
@@ -61,14 +62,14 @@ internal fun InputActionEditor(
 @Composable
 internal fun InputActionFields(
     host: MenuHost, control: InputControl, draft: InputActionDraft,
-    element: InputSurfaceElement? = null, nativeTargets: Boolean = true, click: Boolean = false,
+    element: InputSurfaceElement? = null, nativeTargets: Boolean = true, click: Boolean = false, tapOnly: Boolean = false,
 ) {
     val context = LocalContext.current
     var keys by remember { mutableStateOf(false) }
     var direction by remember { mutableStateOf<Int?>(null) }
     val nativeOptions = remember(control, element, nativeTargets, click) {
         (listOf(InputAction.Native()) + if (nativeTargets) InputControl.entries.map { InputAction.Native(it) } else emptyList())
-            .filter { it.validAs(control, element, click) }
+            .filter { it.validAs(control, element, click, tapOnly, !tapOnly || nativeTargets) }
     }
     val route = when (draft.action) { is InputAction.Native -> 0; InputAction.Disabled -> 2; else -> 1 }
     SheetChips(listOf(stringResource(R.string.flow_route_pad), stringResource(R.string.flow_route_keys), stringResource(R.string.flow_route_none)), route, width = 64.dp) {
