@@ -1509,6 +1509,9 @@ def upscale_xess(prefix, data):
     return None
 
 
+UPSCALE_RENDER_SCALES = {"quality": "1.5", "balanced": "1.7", "performance": "2.0", "ultra": "3.0"}
+
+
 def upscale_control(engine, sharpness, npu_sync, run=None):
     """The live switch file the layer polls, written from this game's settings at every launch: a file left by the
     previous game (or the in-game menu) would otherwise win over them."""
@@ -1682,8 +1685,13 @@ def upscale_settings(env, prefix, exe=None, app_id=None):
     result["DROIDDECK_UPSCALE_BACKEND"] = engine
     result["DROIDDECK_UPSCALE_ENGINE"] = engine
     result["DROIDDECK_UPSCALE_SHARPNESS"] = "%.2f" % (sharpness / 100.0)
-    result["DROIDDECK_UPSCALE_NPU_SYNC"] = "sync" if env.get("DROIDDECK_UPSCALE_NPU_SYNC") == "1" else "async"
+    # NPU sync is gone (only ever slower; Winlator-NeuralScale v6 dropped it too): a stored "1" is ignored.
+    result["DROIDDECK_UPSCALE_NPU_SYNC"] = "async"
     result["DROIDDECK_UPSCALE_PRESET"] = "auto"
+    # Render size (GameUpscaler.RenderSize): the ratio the bridges answer every quality query with.
+    render = UPSCALE_RENDER_SCALES.get((env.get("DROIDDECK_UPSCALE_RENDER") or "").strip().lower())
+    if render:
+        result["DROIDDECK_UPSCALE_RENDER_SCALE"] = render
     result["DROIDDECK_UPSCALE_POWER"] = env.get("DROIDDECK_UPSCALE_POWER") or "balanced"
     result["DROIDDECK_UPSCALE_CTRL_FILE"] = UPSCALE_RUN + "/ctrl"
     result["DROIDDECK_UPSCALE_STATUS_FILE"] = UPSCALE_RUN + "/status"
@@ -1747,7 +1755,7 @@ def upscale_settings(env, prefix, exe=None, app_id=None):
             notes.append("XeSS: %s; the layer falls back to FSR" % problem)
     upscale_scan_record(app_id, files, True, xess=xess_placed)
     try:
-        upscale_control(engine, sharpness, env.get("DROIDDECK_UPSCALE_NPU_SYNC") == "1")
+        upscale_control(engine, sharpness, False)
     except OSError as error:
         notes.append("upscaler control file not written (%s)" % error)
     notes.append("in-game upscaler: mode %s, engine %s, sharpness %d%%" % (mode, engine, sharpness))
