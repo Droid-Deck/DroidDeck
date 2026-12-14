@@ -234,6 +234,10 @@ object SessionPrefs {
         SecondScreenMode.gamePanelId(saved, global, legacy)
     }
 
+    fun hasGameSecondScreenPanel(context: Context, game: String): Boolean = prefs(context).let {
+        it.contains("secondScreenPanel.app.$game") || it.contains("bottomPage.app.$game")
+    }
+
     fun setGameSecondScreenPanel(context: Context, game: String, mode: String) {
         prefs(context).edit().putString("secondScreenPanel.app.$game", mode).apply()
     }
@@ -395,6 +399,12 @@ object SessionPrefs {
 
     fun setLibraryShowSize(context: Context, show: Boolean) {
         prefs(context).edit().putBoolean("libraryShowSize", show).apply()
+    }
+
+    fun libraryShowRatings(context: Context): Boolean = prefs(context).getBoolean("libraryShowRatings", false)
+
+    fun setLibraryShowRatings(context: Context, show: Boolean) {
+        prefs(context).edit().putBoolean("libraryShowRatings", show).apply()
     }
 
     fun libraryShowHidden(context: Context): Boolean = prefs(context).getBoolean("libraryShowHidden", false)
@@ -603,7 +613,8 @@ object SessionPrefs {
 
     private fun idList(raw: String?): List<String> = raw.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
 
-    val STORES_SORTS = listOf("lastPlayed", "recentlyInstalled", "titleAsc", "titleDesc", "sizeDesc", "sizeAsc", "releaseDateDesc")
+    val RATING_SORTS = setOf("metacriticDesc", "steamRatingDesc")
+    val STORES_SORTS = listOf("lastPlayed", "recentlyInstalled", "titleAsc", "titleDesc", "sizeDesc", "sizeAsc", "releaseDateDesc") + RATING_SORTS
     val STORES_VIEWS = listOf("cards", "capsules", "list")
     const val DEFAULT_STORES_VIEW = "capsules"
 
@@ -757,7 +768,9 @@ object SessionPrefs {
     private fun mangoappSession(context: Context) =
         SessionState.mode == SessionService.MODE_STEAM && mangoapp(context)
 
-    fun lowLatency(context: Context): Boolean = prefs(context).getBoolean("lowLatency", true)
+    const val LOW_LATENCY_DEFAULT = false
+
+    fun lowLatency(context: Context): Boolean = prefs(context).getBoolean("lowLatency", LOW_LATENCY_DEFAULT)
 
     fun setLowLatency(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("lowLatency", on).apply()
@@ -915,6 +928,27 @@ object SessionPrefs {
         prefs(context).edit().putString("componentMode.$comp", mode).commit()
     }
 
+    fun fexChoice(context: Context): FexCatalog.Choice = prefs(context).let { p ->
+        FexCatalog.Choice(
+            p.getString("fexMode", FexCatalog.AUTO)?.takeIf { it in FexCatalog.MODES } ?: FexCatalog.AUTO,
+            p.getString("fexPair", null).orEmpty(),
+            p.getString("fexMixLinux", null).orEmpty(),
+            p.getString("fexMixWindows", null).orEmpty(),
+        )
+    }
+
+    fun setFexChoice(context: Context, choice: FexCatalog.Choice) {
+        require(choice.mode in FexCatalog.MODES)
+        val edit = prefs(context).edit()
+        if (choice != fexChoice(context)) {
+            edit.putLong("fexChoiceAt", System.currentTimeMillis())
+        }
+        edit.putString("fexMode", choice.mode).putString("fexPair", choice.pair)
+            .putString("fexMixLinux", choice.linux).putString("fexMixWindows", choice.windows).commit()
+    }
+
+    fun fexChoiceAt(context: Context): Long = prefs(context).getLong("fexChoiceAt", 0L)
+
     fun settleGpuDriverMode(context: Context) {
         val p = prefs(context)
         if (p.contains("gpuDriverMode")) return
@@ -1002,6 +1036,10 @@ object SessionPrefs {
 
     /** A sleeping session writes its memory to storage instead of zram. */
     fun diskSpill(context: Context): Boolean = prefs(context).getBoolean("diskSpill", false)
+
+    fun setDiskSpill(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("diskSpill", on).apply()
+    }
 
     /**
      * Steam sessions can be saved to storage and resumed later (SessionSnapshots). It routes the session's
@@ -1323,6 +1361,19 @@ object SessionPrefs {
         }
         return prefs(context).getBoolean("steamGpuCompositing", true)
     }
+
+    fun steamGpuDrawingShown(context: Context, systemDriverPath: Boolean = systemDriverSteamPath(context)): Boolean =
+        steamGpuCompositing(context) && (!systemDriverPath || prefs(context).contains("steamGpuCompositing"))
+
+    fun steamGpuCompositingChosen(context: Context, mode: String): Boolean =
+        mode == SessionService.MODE_STEAM && steamGpuDrawingShown(context, true)
+
+    fun systemDriverSteamPath(context: Context): Boolean =
+        systemDriverSteamPath(com.droiddeck.launcher.core.DeviceSupport.vkBridge(context), VenusComponent.wanted(context), linuxDriver(context))
+
+    /** The same decision from values a session already captured, so its environment and ICD choice cannot disagree. */
+    fun systemDriverSteamPath(bridge: Boolean, venus: Boolean, linuxDriverId: String): Boolean =
+        !bridge && !venus && com.droiddeck.launcher.gpu.SystemVulkanDriver.usesDefault(linuxDriverId)
 
     fun steamGpuCompositingAllowed(): Boolean =
         !com.droiddeck.launcher.core.DeviceSupport.adreno() && (!com.droiddeck.launcher.core.DeviceSupport.mali() ||

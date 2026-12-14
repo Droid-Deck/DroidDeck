@@ -16,6 +16,7 @@ class DiscordPresenceTest {
     fun aSteamGameShowsAsTheStatusWithItsStoreArt() {
         val activity = DiscordPresence.activity(DiscordPresence.Status("Hades", null, 1145360), 1_700_000_000_000)
 
+        assertEquals("DroidDeck", activity.getString("name"))
         assertEquals(0, activity.getInt("type"))
         assertEquals("Hades", activity.getString("details"))
         assertEquals(2, activity.getInt("status_display_type"))
