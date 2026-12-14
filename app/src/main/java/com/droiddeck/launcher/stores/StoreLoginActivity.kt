@@ -36,6 +36,13 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 class StoreLoginActivity : ComponentActivity() {
     companion object {
+        /** What a flow's `finish` returns when [commitIfCurrent] refused to keep the sign-in: nothing was saved. */
+        internal const val NOT_KEPT = "\u0000not-kept"
+
+        internal val claims = java.util.concurrent.atomic.AtomicLong()
+
+        /** The newest claim handed out; a sign-out takes it as its floor, so no earlier sign-in can be stored after it. */
+        internal fun lastClaim(): Long = claims.get()
         private const val TAG = "StoreLogin"
         const val EXTRA_STORE = "store"
         const val EXTRA_CLIENT_URL = "client_url"
@@ -65,13 +72,31 @@ class StoreLoginActivity : ComponentActivity() {
         val readsPage: Boolean get() = false
         val pageScript: String get() = "(function(){ try { return document.body.innerText; } catch(e){ return ''; } })()"
         fun pageReady(result: String): Boolean = true
+        fun browserStep(page: String): String? = null
         fun forgetSignIn(done: () -> Unit) = done()
         fun pageFinished(view: WebView, url: String) {}
     }
 
     private var store: Store? = null
     private var clientUrl: String? = null
-    private var flow: Flow? = null
+    @Volatile private var flow: Flow? = null
+    private val attemptLock = Any()
+    @Volatile private var closed = false
+
+    /**
+     * Runs [commit] (storing the sign-in) only if [attempt] is still this screen's sign-in, not replaced by a reload and not
+     * closed, at the moment it is claimed. The claim is atomic with reload and close; the storing itself runs outside the
+     * lock, so closing the screen never waits for disk or encryption. Claims are numbered across all sign-in screens, and
+     * [commit] stores only a claim newer than the last stored one and than the last sign-out, so they land in claim order.
+     */
+    internal fun commitIfCurrent(attempt: Flow, commit: (claim: Long) -> Boolean): Boolean {
+        val claim = synchronized(attemptLock) {
+            if (closed || flow !== attempt) return false
+            claims.incrementAndGet()
+        }
+        return commit(claim)
+    }
+    private var pendingBrowserStep: String? = null
     private var webViewRef: WebView? = null
     private var popupWebView: WebView? = null
     private lateinit var contentHost: FrameLayout
@@ -141,6 +166,7 @@ class StoreLoginActivity : ComponentActivity() {
     }
 
     override fun finish() {
+        synchronized(attemptLock) { closed = true }
         super.finish()
         @Suppress("DEPRECATION") if (flooded) overridePendingTransition(0, 0)
     }
@@ -156,6 +182,17 @@ class StoreLoginActivity : ComponentActivity() {
             setTextColor(0xFFF2F4F7.toInt()); textSize = 16f; setPadding(dp(16), 0, dp(8), 0)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
+        val browser = Button(this, null, android.R.attr.borderlessButtonStyle).apply {
+            text = getString(R.string.stores_login_in_browser); setTextColor(0xFFF2F4F7.toInt()); isAllCaps = false
+            visibility = if (store == Store.EPIC && clientUrl == null) View.VISIBLE else View.GONE
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48))
+            setOnClickListener {
+                // The in-app login stays until the browser is up, so a failed start leaves it usable.
+                isEnabled = false
+                com.droiddeck.launcher.stores.epic.EpicCodeLogin.begin(this@StoreLoginActivity) { finish() }
+                postDelayed({ isEnabled = true }, 3000)
+            }
+        }
         val reload = ImageButton(this).apply {
             setImageResource(android.R.drawable.ic_menu_rotate); setBackgroundColor(Color.TRANSPARENT)
             contentDescription = getString(R.string.stores_login_reload); layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
@@ -167,7 +204,7 @@ class StoreLoginActivity : ComponentActivity() {
             setOnClickListener { finish() }
         }
         topBar = bar; reloadButton = reload; closeButton = close
-        bar.addView(titleText); bar.addView(reload); bar.addView(close)
+        bar.addView(titleText); bar.addView(browser); bar.addView(reload); bar.addView(close)
         progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100; isIndeterminate = false
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3))
@@ -211,10 +248,12 @@ class StoreLoginActivity : ComponentActivity() {
 
     private fun reloadLogin() {
         dismissPopup(); clearError()
+        pendingBrowserStep = null
         captured.set(false)
         val fresh = generateState()
         oauthState = fresh
-        flow = newFlow(fresh) ?: return
+        val next = newFlow(fresh) ?: return
+        synchronized(attemptLock) { flow = next }
         webViewRef?.let { it.settings.userAgentString = flow!!.userAgent; it.loadUrl(flow!!.startUrl) }
     }
 
@@ -280,7 +319,7 @@ class StoreLoginActivity : ComponentActivity() {
         }
 
         override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
-            if (!isPopup && store == Store.GAMEJOLT && url != null && view != null && flow?.isRedirect(url) == true && flow?.readsPage != true) complete(view, url)
+            if (!isPopup && (store == Store.GAMEJOLT || store == Store.HUMBLE) && url != null && view != null && flow?.isRedirect(url) == true && flow?.readsPage != true) complete(view, url)
         }
 
         override fun onPageFinished(view: WebView?, url: String?) {
@@ -332,9 +371,13 @@ class StoreLoginActivity : ComponentActivity() {
 
     private fun readPage(view: WebView, f: Flow, left: Int) {
         view.evaluateJavascript(f.pageScript) { json ->
+            if (flow !== f) return@evaluateJavascript
             val result = json ?: ""
             if (!f.pageReady(result) && left > 0) view.postDelayed({ readPage(view, f, left - 1) }, PAGE_RETRY_MS)
-            else Thread({ settle(f.finish(this, view, result)) }, "store-login").start()
+            else {
+                val step = f.browserStep(result)
+                if (step == null || !continueInBrowser(step)) Thread({ settle(f, f.finish(this, view, result)) }, "store-login").start()
+            }
         }
     }
 
@@ -347,11 +390,37 @@ class StoreLoginActivity : ComponentActivity() {
             titleText.text = getString(R.string.stores_login_finishing)
             if (!f.readsPage) view.stopLoading()
         }
-        if (f.readsPage) readPage(view, f, PAGE_TRIES) else Thread({ settle(f.finish(this, view, url)) }, "store-login").start()
+        if (f.readsPage) readPage(view, f, PAGE_TRIES) else Thread({ settle(f, f.finish(this, view, url)) }, "store-login").start()
     }
 
-    private fun settle(problem: String?) {
+    private fun continueInBrowser(url: String): Boolean {
+        if (isFinishing || isDestroyed) return false
+        if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+            pendingBrowserStep = url
+            return true
+        }
+        val opened = runCatching { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url))) }
+            .onFailure { Log.w(TAG, "no browser took the sign-in step: ${it.javaClass.simpleName}") }
+            .isSuccess
+        if (!opened) return false
+        titleText.text = getString(R.string.stores_login_title, store?.label ?: "")
+        showError(getString(R.string.stores_login_continue_in_browser, store?.label ?: ""))
+        return true
+    }
+
+    private fun settle(attempt: Flow, problem: String?) {
         runOnUiThread {
+            if (problem == NOT_KEPT) {
+                if (!closed && flow === attempt) {
+                    captured.set(false)
+                    reloadLogin()
+                }
+                return@runOnUiThread
+            }
+            if (closed || flow !== attempt) {
+                if (problem == null) StoresState.refresh(applicationContext)
+                return@runOnUiThread
+            }
             if (problem == null) { StoresState.refresh(this); finish(); return@runOnUiThread }
             captured.set(false)
             if (!isFinishing && !isDestroyed) android.widget.Toast.makeText(this, problem, android.widget.Toast.LENGTH_LONG).show()
@@ -367,6 +436,10 @@ class StoreLoginActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        pendingBrowserStep?.let { step ->
+            pendingBrowserStep = null
+            if (!continueInBrowser(step)) reloadLogin()
+        }
         if (clientUrl != null && !isFinishing) com.droiddeck.launcher.session.SessionService.holdForSignIn(this, true)
     }
 
@@ -376,6 +449,7 @@ class StoreLoginActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        synchronized(attemptLock) { closed = true }
         popupWebView?.let { popupWebView = null; destroyPopupView(it) }
         webViewRef?.let { it.webChromeClient = null; (it.parent as? ViewGroup)?.removeView(it); it.destroy() }
         webViewRef = null

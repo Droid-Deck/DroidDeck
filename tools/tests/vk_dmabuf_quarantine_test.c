@@ -25,11 +25,18 @@ struct dmabuf_buffer {
     struct vkp_image *img;
     void *ahb_state;
 };
+enum surface_role { ROLE_NONE, ROLE_TOPLEVEL, ROLE_SUBSURFACE };
+/* These release fixtures exercise legacy attachments, which own no acquire FD. */
+#define dd_frame_acquire_clear(slot) ((void)0)
 struct surface {
+    enum surface_role role;
+    struct surface *parent;
+    int sub_desync;
     struct wl_resource *dmabuf;
     struct dmabuf_buffer *dmabuf_buf;
     struct wl_listener dmabuf_destroy;
     int releases_pending;
+    int release_pace_open;
     int64_t next_release_ns;
 };
 /* PRODUCTION_STRUCTS */
@@ -58,6 +65,9 @@ static void wl_buffer_send_release(struct wl_resource *r) { ++r->releases; }
 static void wl_display_flush_clients(void *d) {}
 static int timerfd_settime(int fd, int flags, const struct itimerspec *v, void *old) { last_timer = *v; return 0; }
 static void perf_note_release(int64_t since) {}
+static void vkp_queue_settle(void) {}
+static uint64_t vkp_queue_mark(void) { return 0; }
+static int vkp_queue_passed(uint64_t mark) { return 1; }
 static int64_t now_ns(void) { return 1000000000LL; }
 static void vkp_image_destroy(struct vkp_image *img) { ++image_destroys; }
 static void AHardwareBuffer_release(AHardwareBuffer *ahb) { ++ahb_releases; }
@@ -113,7 +123,7 @@ static void test_queue(int mixed, int client_gone) {
     g_release_timer_fd = 123; g_refresh_ns = 100000;
     drop_dmabuf(&s, 1); assert(s.releases_pending == 1 && !r.releases);
     assert(last_timer.it_value.tv_sec || last_timer.it_value.tv_nsec);
-    if (mixed) { init_resource(&shm, NULL); release_buffer(&s, &shm, now_ns()); }
+    if (mixed) { init_resource(&shm, NULL); droiddeck_release_buffer(&s, &shm, 1, now_ns()); }
     pending_releases_forget_surface(&s);
     g_dev_state = -3;
     fire_timer();
