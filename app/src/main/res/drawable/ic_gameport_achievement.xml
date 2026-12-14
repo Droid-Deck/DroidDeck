@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The trophy of the achievements page (GoldTrophy), in gold lighter at the top and deeper at the bottom, on nothing. Android keeps only its shape for the small icon of a notification and
+     colours it with the notification's own colour; a headset whose notification centre draws the icon as it is (PICO) shows it in gold. A background would be drawn as a square. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path android:pathData="M19,5h-2V3H7v2H5C3.9,5 3,5.9 3,7v1c0,2.55 1.92,4.63 4.39,4.94 0.63,1.5 1.98,2.63 3.61,2.96V19H7v2h10v-2h-4v-3.1c1.63,-0.33 2.98,-1.46 3.61,-2.96C19.08,12.63 21,10.55 21,8V7c0,-1.1 -0.9,-2 -2,-2zM5,8V7h2v3.82C5.84,10.4 5,9.3 5,8zM19,8c0,1.3 -0.84,2.4 -2,2.82V7h2v1z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="12"
+                android:startY="3"
+                android:endX="12"
+                android:endY="21"
+                android:type="linear">
+                <item android:color="#FFFFE08A" android:offset="0.0" />
+                <item android:color="#FFF2B705" android:offset="0.5" />
+                <item android:color="#FFC98A00" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

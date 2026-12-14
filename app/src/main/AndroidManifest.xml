@@ -63,6 +63,7 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
@@ -593,5 +594,40 @@
         <service android:name=".runtime.GuestWorker125" android:exported="false" android:process=":g125" />
         <service android:name=".runtime.GuestWorker126" android:exported="false" android:process=":g126" />
         <service android:name=".runtime.GuestWorker127" android:exported="false" android:process=":g127" />
+
+        <!-- What patched GamePort games call at launch and while playing; each call is checked against the package Android reports for the caller. -->
+        <provider
+            android:name=".gameport.core.sync.CloudProvider"
+            android:authorities="${applicationId}.cloud"
+            android:exported="true" />
+        <receiver
+            android:name=".gameport.core.sync.AchievementDismissReceiver"
+            android:exported="false" />
+
+        <!-- Opened by a patched GamePort game, in front of it, when its saves and Steam's disagree. -->
+        <activity
+            android:name=".gameport.sync.GamePortSyncActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:screenOrientation="sensorLandscape"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+        <!-- The names the prebuilt in-game hook uses for the app that patched the game. -->
+        <activity-alias
+            android:name="app.gameport.feature.sync.SyncActivity"
+            android:exported="true"
+            android:targetActivity=".gameport.sync.GamePortSyncActivity" />
+        <activity-alias
+            android:name="app.gameport.MainActivity"
+            android:exported="true"
+            android:targetActivity=".FrontEndActivity" />
+        <service
+            android:name=".gameport.core.install.InstallForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <service
+            android:name=".gameport.core.install.GameRunForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
     </application>
 </manifest>

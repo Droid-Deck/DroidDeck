@@ -113,6 +113,31 @@ pub extern "system" fn Java_com_droiddeck_launcher_stores_steam_SteamNative_nati
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_droiddeck_launcher_stores_steam_SteamNative_nativeSavedLogin(
+    mut env: JNIEnv,
+    _class: JClass,
+    steam_roots_json: JString,
+    registry_vdf_path: JString,
+) -> jstring {
+    let roots = parse_string_array(&jstring_to_string(&mut env, &steam_roots_json));
+    let registry = jstring_to_string(&mut env, &registry_vdf_path);
+    let value = guarded(|| {
+        let registry = (!registry.is_empty()).then(|| Path::new(&registry));
+        match signin::load_saved_login(&roots, registry) {
+            // The token goes to the caller's memory for one JavaSteam sign-in; it is never logged.
+            Ok(login) => json!({
+                "ok": true,
+                "account": login.account,
+                "steamId": login.steam_id.to_string(),
+                "token": login.token.as_str(),
+            }),
+            Err(err) => error(err.code()),
+        }
+    });
+    answer(&mut env, value)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_droiddeck_launcher_stores_steam_SteamNative_nativeSignOut(
     _env: JNIEnv,
     _class: JClass,
@@ -211,6 +236,7 @@ pub extern "system" fn Java_com_droiddeck_launcher_stores_steam_SteamNative_nati
     ca_bundle_path: JString,
     max_workers: jint,
     process_workers: jint,
+    depot_ids: JString,
     listener: JObject,
 ) -> jlong {
     if listener.is_null() || app_id <= 0 {
@@ -233,6 +259,10 @@ pub extern "system" fn Java_com_droiddeck_launcher_stores_steam_SteamNative_nati
         ca_bundle_path: jstring_to_string(&mut env, &ca_bundle_path),
         max_workers: max_workers.max(0) as usize,
         process_workers: process_workers.max(0) as usize,
+        depot_ids: jstring_to_string(&mut env, &depot_ids)
+            .split(',')
+            .filter_map(|id| id.trim().parse::<u32>().ok())
+            .collect(),
     };
     if request.target_dir.as_os_str().is_empty() || request.journal_dir.as_os_str().is_empty() {
         crate::steam::log("nativeExport: empty path argument");

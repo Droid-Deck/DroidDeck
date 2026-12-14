@@ -214,13 +214,15 @@ pub fn branch_manifest(depot: &KVNode, branch: &str) -> Option<(u64, u64, u64)> 
     }
 }
 
-/// A depot for every OS, or one whose `oslist` names `os` ("windows", "macos" or "linux").
+/// A depot for every OS, or one whose `oslist` names `os` ("windows", "macos", "linux" or
+/// "android"). An untagged depot is the Windows build's, so an Android plan takes only depots that
+/// name Android.
 fn os_ok(config: Option<&KVNode>, os: &str) -> bool {
     let oslist = config.map(|c| str_at(c, &["oslist"])).unwrap_or_default();
-    oslist.trim().is_empty()
-        || oslist
-            .split(',')
-            .any(|o| o.trim().eq_ignore_ascii_case(os))
+    if oslist.trim().is_empty() {
+        return !os.eq_ignore_ascii_case("android");
+    }
+    oslist.split(',').any(|o| o.trim().eq_ignore_ascii_case(os))
 }
 
 fn arch_of(config: Option<&KVNode>) -> String {
@@ -362,7 +364,8 @@ pub fn plan_app_for(
         let candidate = Candidate {
             depot_id,
             node: depot,
-            arch: arch_of(config),
+            // Android depots name arm64 or armv7, which the 32/64-bit choice below knows nothing of.
+            arch: if os.eq_ignore_ascii_case("android") { String::new() } else { arch_of(config) },
             language: language_of(config),
         };
         if is_shared {
@@ -411,6 +414,17 @@ pub fn plan_app_for(
         });
     }
     if plan.depots.is_empty() {
+        crate::steam::log(&format!(
+            "plan app={app_id} os={os} branch={branch}: no depot; depots seen={} owned_known={} owned={:?}",
+            depots.children.iter().filter(|d| d.name.parse::<u32>().is_ok()).map(|d| d.name.clone()).collect::<Vec<_>>().join(","),
+            owned_depots.is_some(),
+            depots
+                .children
+                .iter()
+                .filter_map(|d| d.name.parse::<u32>().ok())
+                .filter(|id| owned_depots.is_some_and(|owned| owned.contains(id)))
+                .collect::<Vec<_>>()
+        ));
         if os != "windows" {
             return Err(format!("no_{os}_depot"));
         }
@@ -769,6 +783,24 @@ pub mod tests {
         "1460472" { "config" { "oslist" "macos" } "manifests" { "public" { "gid" "31" "size" "65" "download" "62" } "2_5_old" { "gid" "41" "size" "64" "download" "61" } } }
         "1460473" { "config" { "oslist" "macos" "language" "german" } "manifests" { "public" { "gid" "32" "size" "5" } } }
         "branches" { "public" { "buildid" "27201887" } "2_5_old" { "buildid" "20000000" "description" "Patch 2.5" } "beta" { "buildid" "1" "pwdrequired" "1" } } } }"#;
+
+    /// Shaped like a Steam Frame build: an untagged depot (the Windows build's) beside one named Android.
+    #[test]
+    fn plans_only_depots_named_android() {
+        let info = parse(
+            r#""appinfo" { "common" { "oslist" "windows,android" } "config" { "installdir" "Game" } "depots" {
+            "1" { "manifests" { "public" { "gid" "1" "size" "10" } } }
+            "2" { "config" { "oslist" "windows" } "manifests" { "public" { "gid" "2" "size" "20" } } }
+            "3" { "config" { "oslist" "android" } "manifests" { "public" { "gid" "3" "size" "30" "download" "25" } } }
+            "branches" { "public" { "buildid" "9" } } } }"#,
+        );
+        let android = plan_app_for(7, &info, &HashSet::new(), None, "english", "android", "public").unwrap();
+        assert_eq!(android.depots.iter().map(|d| d.depot_id).collect::<Vec<_>>(), vec![3]);
+        let windows = plan_app(7, &info, &HashSet::new(), None, "english").unwrap();
+        assert_eq!(windows.depots.iter().map(|d| d.depot_id).collect::<Vec<_>>(), vec![1, 2]);
+        let none = parse(r#""appinfo" { "config" { "installdir" "G" } "depots" { "1" { "manifests" { "public" { "gid" "1" "size" "1" } } } } }"#);
+        assert!(plan_app_for(7, &none, &HashSet::new(), None, "english", "android", "public").unwrap_err().contains("no_android_depot"));
+    }
 
     #[test]
     fn plans_another_os_and_branch_for_an_export() {

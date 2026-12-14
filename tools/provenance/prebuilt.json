@@ -35,6 +35,38 @@
       "note": "Gzip-compressed text inventory; not executable. Review the generator and inputs when regenerating."
     },
     {
+      "path": "app/src/main/assets/gameport/libsteamclient.so",
+      "sha256": "19e17f92f1b3fd2c6e63c7c6296ca6ea0259fa9188ba4eb717b8bc34ae38f382",
+      "status": "prebuilt-exception",
+      "origin": "https://github.com/gameport-project/gameport-steamworks-shim",
+      "source_revision": "unverified",
+      "note": "GamePort's Steamworks stand-in (LGPLv3 fork of the Goldberg Steam Emulator), copied unchanged from gameport-app's core/patch assets; source in that repository."
+    },
+    {
+      "path": "app/src/main/assets/gameport/ovrplugin/arm64-v8a/libOVRPlugin.so",
+      "sha256": "0d2c77f5b3bc7dc02bf3605093f2c1c6f8b087b67ab14c58301822a2606b2997",
+      "status": "prebuilt-exception",
+      "origin": "https://github.com/gameport-project/gameport-app",
+      "source_revision": "unverified",
+      "note": "OVRPlugin stand-in for Quest games, built from ovrplugin/ovrplugin_stand_in.c of gameport-app and copied unchanged. Added to a game only on a headset."
+    },
+    {
+      "path": "app/src/main/assets/gameport/xrlayer/arm64-v8a/libXrApiLayer_gameport.so",
+      "sha256": "fc360338d0f8054124ea22a61ea4823c52a2062e65734b04829e24c464e06ad4",
+      "status": "prebuilt-exception",
+      "origin": "https://github.com/gameport-project/gameport-app",
+      "source_revision": "unverified",
+      "note": "GamePort's OpenXR API layer, built from xrlayer/ of gameport-app and copied unchanged. Added to a game only on a headset."
+    },
+    {
+      "path": "app/src/main/assets/gameport/xrloader/arm64-v8a/libopenxr_loader.so",
+      "sha256": "0b72f11b0009e1cb4d3a4d2136b7a773cab7db3691ac7a6c65a32e5a7a43b1c5",
+      "status": "prebuilt-exception",
+      "origin": "https://github.com/KhronosGroup/OpenXR-SDK",
+      "source_revision": "unverified",
+      "note": "Khronos OpenXR loader 1.1.63 from the official openxr_loader_for_android Maven artifact (Apache-2.0), copied from gameport-app. Added to a game only when its own loader is too old, on a headset."
+    },
+    {
       "path": "app/src/main/assets/graphics_driver/adrenotools-turnip-sdk36.tzst",
       "sha256": "da8a3e83ea61f11b8ccee274524de3c0ad8a45f3be8921e23e1f162d26279b93",
       "status": "prebuilt-exception",
