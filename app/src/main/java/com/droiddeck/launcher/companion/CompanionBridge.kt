@@ -1,8 +1,10 @@
 package com.droiddeck.launcher.companion
 
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.io.InputStream
 import java.io.OutputStream
@@ -10,6 +12,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.coroutines.resume
@@ -85,13 +88,12 @@ class CompanionBridge(private val link: CompanionManifest.Link, private val toke
 
     private suspend fun connect(onStatus: (Status) -> Unit, onMessage: (String) -> Unit) {
         while (currentCoroutineContext().isActive) {
-            val socket = runCatching {
-                Socket().apply {
-                    connect(InetSocketAddress(InetAddress.getByName("127.0.0.1"), link.port), 1_000)
-                    hello()?.let { getOutputStream().apply { write((it + "\n").toByteArray(Charsets.UTF_8)); flush() } }
-                }
-            }.getOrNull()
-            if (socket != null) serve(socket, onStatus, onMessage)
+            val socket = Socket()
+            val ready = runCatching {
+                socket.connect(InetSocketAddress(InetAddress.getByName("127.0.0.1"), link.port), 1_000)
+                hello()?.let { socket.getOutputStream().apply { write((it + "\n").toByteArray(Charsets.UTF_8)); flush() } }
+            }.isSuccess
+            if (ready) serve(socket, onStatus, onMessage) else runCatching { socket.close() }
             delay(RETRY_MS)
         }
     }
@@ -99,23 +101,31 @@ class CompanionBridge(private val link: CompanionManifest.Link, private val toke
     /** Reads lines from one connection until it closes; a newer client of a listening link takes over on the next accept. */
     private suspend fun serve(socket: Socket, onStatus: (Status) -> Unit, onMessage: (String) -> Unit) {
         socket.tcpNoDelay = true
-        var trusted = token == null || !link.listen
-        if (trusted) {
+        val trusted = AtomicBoolean(token == null || !link.listen)
+        if (trusted.get()) {
             out.set(socket.getOutputStream())
             onStatus(Status.CONNECTED)
         } else {
             socket.soTimeout = TOKEN_TIMEOUT_MS
         }
         try {
-            blocking({ socket.close() }) {
-                readLines(socket.getInputStream()) { line ->
-                    if (trusted) return@readLines onMessage(line)
-                    if (line != token) throw java.io.IOException("the first line is not the companion token")
-                    trusted = true
-                    socket.soTimeout = 0
-                    out.set(socket.getOutputStream())
-                    onStatus(Status.CONNECTED)
+            coroutineScope {
+                // SO_TIMEOUT bounds each read, not the whole first line, and the next client waits until this one ends.
+                val deadline = if (trusted.get()) null else launch {
+                    delay(TOKEN_TIMEOUT_MS.toLong())
+                    if (!trusted.get()) runCatching { socket.close() }
                 }
+                blocking({ socket.close() }) {
+                    readLines(socket.getInputStream()) { line ->
+                        if (trusted.get()) return@readLines onMessage(line)
+                        if (line != token) throw java.io.IOException("the first line is not the companion token")
+                        trusted.set(true)
+                        socket.soTimeout = 0
+                        out.set(socket.getOutputStream())
+                        onStatus(Status.CONNECTED)
+                    }
+                }
+                deadline?.cancel()
             }
         } finally {
             out.set(null)

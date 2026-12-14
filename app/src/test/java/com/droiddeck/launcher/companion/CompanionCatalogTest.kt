@@ -12,10 +12,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33])
@@ -108,6 +113,64 @@ class CompanionCatalogTest {
         bridge.close()
         assertEquals(listOf("HELLO\t2"), messages.toList())
         assertEquals(1, statuses.count { it == CompanionBridge.Status.CONNECTED })
+    }
+
+    @Test
+    fun aHandshakeThatTricklesInIsCutOffAtTheDeadline() = runBlocking {
+        val port = ServerSocket(0).use { it.localPort }
+        val link = CompanionManifest.Link(true, CompanionManifest.Transport.TCP, port, "/", CompanionManifest.Framing.LINES, token = true)
+        val bridge = CompanionBridge(link, "secret")
+        val job = async(kotlinx.coroutines.Dispatchers.IO) { bridge.run({}, {}) }
+        val socket = run {
+            repeat(50) { runCatching { return@run Socket("127.0.0.1", port) }; Thread.sleep(50) }
+            error("bridge never listened")
+        }
+        val started = System.currentTimeMillis()
+        val closed = runCatching { repeat(20) { socket.getOutputStream().apply { write('s'.code); flush() }; Thread.sleep(1_000) } }.isFailure ||
+            socket.getInputStream().read() < 0
+        val elapsed = System.currentTimeMillis() - started
+        socket.close()
+        job.cancelAndJoin()
+        bridge.close()
+        assertTrue(closed)
+        assertTrue("closed after $elapsed ms", elapsed < CompanionBridge.TOKEN_TIMEOUT_MS + 4_000)
+    }
+
+    @Test
+    fun aMismatchedCatalogDownloadLeavesTheInstalledPackageAlone() {
+        val context = RuntimeEnvironment.getApplication()
+        CompanionStore.import(context, zip(*packageText("1")))
+        assertThrows(IllegalStateException::class.java) {
+            CompanionStore.import(context, zip(*packageText("3")), expect = { check(it.version == "2") { "mismatch" } }, catalogSha = sha)
+        }
+        assertEquals("1", CompanionStore.get(context, "t")!!.manifest.version)
+        assertNull(CompanionStore.catalogSha(context, "t"))
+    }
+
+    @Test
+    fun onlyACatalogInstallIsVerifiedWhateverThePackageCarries() {
+        val context = RuntimeEnvironment.getApplication()
+        val forged = arrayOf(*packageText("1"), ".catalog-sha256" to sha)
+        assertEquals(false, CompanionCatalog.verified(context, CompanionStore.import(context, zip(*forged))))
+        assertTrue(CompanionCatalog.verified(context, CompanionStore.import(context, zip(*forged), catalogSha = sha)))
+        assertEquals(false, CompanionCatalog.verified(context, CompanionStore.import(context, zip(*forged))))
+    }
+
+    private fun packageText(version: String) = arrayOf(
+        "companion.json" to """{"format":1,"id":"t","name":"T","version":"$version","games":[{"steam":1}],"page":"page/index.html"}""",
+        "page/index.html" to "<html></html>",
+    )
+
+    private fun zip(vararg entries: Pair<String, String>): ByteArrayInputStream {
+        val bytes = ByteArrayOutputStream()
+        ZipOutputStream(bytes).use { out ->
+            for ((name, text) in entries) {
+                out.putNextEntry(ZipEntry(name))
+                out.write(text.toByteArray())
+                out.closeEntry()
+            }
+        }
+        return ByteArrayInputStream(bytes.toByteArray())
     }
 
     private fun manifestText() = """{"format":1,"id":"t","name":"T","version":"1","games":[{"steam":1}],"page":"page/index.html"}"""

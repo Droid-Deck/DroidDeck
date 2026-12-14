@@ -13,7 +13,7 @@ Some games need no mod at all. **Source Console** uses Portal 2's own console po
 1. Start the game.
 2. On the bottom screen, open the panel picker and choose **Companion**.
 3. Tap **Packages** in the bar. Under **Catalog**, tap **Install** next to a package for your game. It is downloaded, checked and turned on.
-4. If its row says it changes how the game starts (extra launch options, files in the game folder), restart the game.
+4. If the panel says to restart the game, restart it. Packages that change how the game starts (launch options, a secret for their link, files in the game folder) only take effect on the next start.
 
 ![The catalog offering Source Console while Portal 2 runs](images/companion-catalog.png)
 

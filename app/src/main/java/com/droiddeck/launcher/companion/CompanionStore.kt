@@ -51,11 +51,22 @@ object CompanionStore {
     /** The secret a token link expects as the mod's first line; the game gets it in its environment. */
     fun token(context: Context, manifest: CompanionManifest): String? {
         if (manifest.link?.token != true) return null
-        val prefs = prefs(context)
-        prefs.getString("token.${manifest.id}", null)?.let { return it }
-        val bytes = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
-        return bytes.joinToString("") { "%02x".format(it) }.also { prefs.edit().putString("token.${manifest.id}", it).commit() }
+        return synchronized(lock) {
+            val prefs = prefs(context)
+            prefs.getString("token.${manifest.id}", null) ?: ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
+                .joinToString("") { "%02x".format(it) }
+                .also { prefs.edit().putString("token.${manifest.id}", it).commit() }
+        }
     }
+
+    /** Whether [appId] has a package on, game files from one, or launch changes still published, as after a failed turn-off. */
+    fun needsCleanup(context: Context, appId: Long): Boolean =
+        enabledId(context, appId) != null || CompanionGameFiles.hasRecord(context, appId) ||
+            runCatching { JSONObject(File(LinuxRuntime.rootDir(context), GUEST_FILE).readText()).getJSONObject("games").has(appId.toString()) }
+                .getOrDefault(false)
+
+    /** The catalog hash [id] was installed from, or null when it was imported from a file. */
+    fun catalogSha(context: Context, id: String): String? = prefs(context).getString("catalog.$id", null)
 
     /** Turns [id] on for [appId], or every package off with null, and installs or removes its game files. */
     fun setEnabled(context: Context, appId: Long, id: String?): Unit = synchronized(lock) {
@@ -78,12 +89,18 @@ object CompanionStore {
         }
     }
 
-    /** Unpacks a `.ddcompanion` zip, replacing an older copy of the same package. Games it is on for get the new game files. */
-    fun import(context: Context, input: InputStream): Installed = synchronized(lock) {
+    /**
+     * Unpacks a `.ddcompanion` zip, replacing an older copy of the same package. Games it is on for get the new game files.
+     * [expect] can reject the manifest before anything installed changes; [catalogSha] records a catalog install.
+     */
+    fun import(
+        context: Context, input: InputStream, expect: (CompanionManifest) -> Unit = {}, catalogSha: String? = null,
+    ): Installed = synchronized(lock) {
         val incoming = File(packagesDir(context), ".incoming-${System.nanoTime()}")
         try {
             unzip(input, incoming)
             val manifest = CompanionManifest.parse(File(incoming, CompanionManifest.FILE).readText())
+            expect(manifest)
             require(File(incoming, manifest.page).isFile) { "The package has no ${manifest.page}" }
             for (copy in manifest.install.files) require(File(incoming, copy.from).exists()) { "The package has no ${copy.from}" }
             val games = enabledGames(context).filterValues { it == manifest.id }.keys
@@ -92,6 +109,9 @@ object CompanionStore {
             val target = File(packagesDir(context), manifest.id)
             target.deleteRecursively()
             check(incoming.renameTo(target)) { "Could not store the package" }
+            prefs(context).edit().apply {
+                if (catalogSha == null) remove("catalog.${manifest.id}") else putString("catalog.${manifest.id}", catalogSha)
+            }.commit()
             val installed = Installed(manifest, target)
             for (game in games) {
                 val applied = game in manifest.steamApps && runCatching { CompanionGameFiles.apply(context, installed, game) }
@@ -109,6 +129,7 @@ object CompanionStore {
     fun remove(context: Context, id: String): Unit = synchronized(lock) {
         for ((game, pkg) in enabledGames(context)) if (pkg == id) setEnabled(context, game, null)
         File(packagesDir(context), id).takeIf { CompanionManifest.relative(id, "id") == id }?.deleteRecursively()
+        prefs(context).edit().remove("catalog.$id").commit()
         revision.intValue++
     }
 

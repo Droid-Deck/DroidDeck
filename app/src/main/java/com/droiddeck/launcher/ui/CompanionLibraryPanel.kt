@@ -87,7 +87,7 @@ internal fun CompanionLibraryPanel(appId: Long?) {
         val versions = installed.associate { it.manifest.id to it.manifest.version }
         val offered = catalog.orEmpty().filter { versions[it.id] != it.version }
         val forGame = offered.filter { appId != null && appId in it.games }
-        if (forGame.isNotEmpty() || (appId != null && catalogFailed)) SettingsGroup(stringResource(R.string.companion_catalog)) {
+        if (forGame.isNotEmpty() || catalogFailed) SettingsGroup(stringResource(R.string.companion_catalog)) {
             if (catalogFailed) PanelRow(stringResource(R.string.companion_catalog_offline))
             for (entry in forGame) CatalogRow(entry, versions[entry.id] != null, busy == null) {
                 work(entry.name) {
@@ -107,7 +107,8 @@ internal fun CompanionLibraryPanel(appId: Long?) {
                 }
             }
         }
-        SettingsGroup(stringResource(R.string.companion_import), detail = CompanionUi.importDir().path) {
+        // Without a game there is no group above to carry progress and errors, so this one, which always shows, does.
+        SettingsGroup(stringResource(R.string.companion_import), detail = (if (appId == null) busy ?: note else null) ?: CompanionUi.importDir().path) {
             if (files.isEmpty()) PanelRow(stringResource(R.string.companion_import_empty), CompanionUi.importDir().path)
             for (file in files) SettingsRow(file.name, android.text.format.Formatter.formatShortFileSize(context, file.length())) {
                 SecondaryButton(stringResource(R.string.companion_import_action), enabled = busy == null, compact = true) {
@@ -120,7 +121,7 @@ internal fun CompanionLibraryPanel(appId: Long?) {
         }
         if (installed.isNotEmpty()) SettingsGroup(stringResource(R.string.companion_installed)) {
             for (pkg in installed) SettingsRow(pkg.manifest.name, listOf(
-                stringResource(if (CompanionCatalog.verified(pkg)) R.string.companion_verified else R.string.companion_unverified),
+                stringResource(if (CompanionCatalog.verified(context, pkg)) R.string.companion_verified else R.string.companion_unverified),
                 pkg.manifest.author, pkg.manifest.version,
             ).filter { it.isNotEmpty() }.joinToString(" · ")) {
                 SecondaryButton(stringResource(R.string.companion_remove), enabled = busy == null, compact = true) {

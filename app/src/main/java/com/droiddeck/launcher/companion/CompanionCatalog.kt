@@ -16,7 +16,6 @@ object CompanionCatalog {
     const val URL = "https://raw.githubusercontent.com/Droid-Deck/DroidDeck-Companions/main/companions.json"
     const val SCREENSHOT_BASE = "https://raw.githubusercontent.com/Droid-Deck/DroidDeck-Companions/main/"
     private const val CACHE = "catalog.json"
-    private const val VERIFIED = ".catalog-sha256"
 
     data class Entry(
         val id: String, val name: String, val version: String, val author: String, val description: String,
@@ -53,14 +52,16 @@ object CompanionCatalog {
         val cache = AtomicFile(File(CompanionStore.root(context), CACHE))
         val fresh = Downloader.downloadString(URL)?.takeIf { runCatching { parse(it) }.isSuccess }
         if (fresh != null) {
-            cache.baseFile.parentFile?.mkdirs()
-            val out = cache.startWrite()
-            try {
-                out.write(fresh.toByteArray(Charsets.UTF_8))
-                cache.finishWrite(out)
-            } catch (error: Exception) {
-                cache.failWrite(out)
-            }
+            runCatching {
+                cache.baseFile.parentFile?.mkdirs()
+                val out = cache.startWrite()
+                try {
+                    out.write(fresh.toByteArray(Charsets.UTF_8))
+                    cache.finishWrite(out)
+                } catch (error: Exception) {
+                    cache.failWrite(out)
+                }
+            }.onFailure { Log.w(TAG, "could not cache the catalog: ${it.message}") }
             return parse(fresh)
         }
         return runCatching { parse(cache.readFully().toString(Charsets.UTF_8)) }.getOrNull()
@@ -75,21 +76,18 @@ object CompanionCatalog {
                 Downloader.lastFailure() ?: "Could not download ${entry.name}"
             }
             check(file.length() == entry.size) { "${entry.name} is not the size the catalog lists" }
-            val installed = file.inputStream().use { CompanionStore.import(context, it) }
-            check(installed.manifest.id == entry.id && installed.manifest.version == entry.version) {
-                CompanionStore.remove(context, installed.manifest.id)
-                "${entry.name} does not match its catalog entry"
+            return file.inputStream().use { input ->
+                CompanionStore.import(context, input, expect = { manifest ->
+                    check(manifest.id == entry.id && manifest.version == entry.version) { "${entry.name} does not match its catalog entry" }
+                }, catalogSha = entry.sha256)
             }
-            File(installed.dir, VERIFIED).writeText(entry.sha256)
-            CompanionStore.revision.intValue++
-            return installed
         } finally {
             file.delete()
         }
     }
 
-    /** Whether [pkg] was installed from the catalog and is still the zip the catalog listed. */
-    fun verified(pkg: CompanionStore.Installed): Boolean = File(pkg.dir, VERIFIED).isFile
+    /** Whether [pkg] was installed from the catalog; the record lives in the app's preferences, out of the package's reach. */
+    fun verified(context: Context, pkg: CompanionStore.Installed): Boolean = CompanionStore.catalogSha(context, pkg.manifest.id) != null
 
     fun screenshotUrl(entry: Entry): String? = entry.screenshot?.let { SCREENSHOT_BASE + it }
 }

@@ -25,7 +25,7 @@ object GameProfileManager {
         clear("Windows components") { WinComponents.setPicks(context, scope, emptyList()) }
         clear("bottom screen") { SessionPrefs.clearGameBottomScreen(context, scope) }
         clear("companion package") {
-            scope.toLongOrNull()?.takeIf { com.droiddeck.launcher.companion.CompanionStore.enabledId(context, it) != null }
+            scope.toLongOrNull()?.takeIf { com.droiddeck.launcher.companion.CompanionStore.needsCleanup(context, it) }
                 ?.let { com.droiddeck.launcher.companion.CompanionStore.setEnabled(context, it, null) }
         }
         clear("controls") {
