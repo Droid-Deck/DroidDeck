@@ -1,5 +1,8 @@
 #!/usr/bin/python3
+import glob
 import os
+import sys
+import time
 
 HOME = os.environ.get("HOME", "/root")
 CONFIG = os.environ.get("XDG_CONFIG_HOME", os.path.join(HOME, ".config"))
@@ -379,12 +382,93 @@ def ps2_folder():
     return os.path.join(ROMS, "ps2")
 
 
+def has_ps2_romdir(path):
+    try:
+        with open(path, "rb") as f:
+            pos = 0
+            while pos < 8 << 20:
+                chunk = f.read(65536)
+                if not chunk:
+                    return False
+                idx = chunk.find(b"RESET\x00")
+                while idx != -1:
+                    if (pos + idx) % 16 == 0:
+                        f.seek(pos + idx)
+                        while True:
+                            entry = f.read(16)
+                            if len(entry) < 16 or entry[0] == 0:
+                                return False
+                            name = entry[:10]
+                            if b"\x00" not in name:
+                                return False
+                            if name.startswith(b"ROMVER\x00"):
+                                return True
+                    idx = chunk.find(b"RESET\x00", idx + 1)
+                pos += len(chunk)
+    except OSError:
+        return False
+    return False
+
+
+def is_ps2_bios_dump(path):
+    try:
+        return os.path.isfile(path) and (4 << 20) <= os.path.getsize(path) <= (8 << 20) and has_ps2_romdir(path)
+    except OSError:
+        return False
+
+
+def ps2_bios_dumps(folder):
+    try:
+        entries = sorted(os.listdir(folder))
+    except OSError:
+        return []
+    return [f for f in entries if is_ps2_bios_dump(os.path.join(folder, f))]
+
+
+def ps2_bios_candidates(root=None):
+    raw = []
+    for ps2_dir in (os.path.join(ROMS, "ps2"), os.path.join(ROMS, "PS2")):
+        for name in ("bios", "BIOS", "firmware"):
+            raw.append(os.path.join(ps2_dir, name))
+    for ps2_dir in (os.path.join(ROMS, "ps2"), os.path.join(ROMS, "PS2")):
+        raw.append(ps2_dir)
+    for name in ("bios", "BIOS", "firmware"):
+        raw.append(os.path.join(ROMS, name))
+    raw.append(ROMS)
+    if root:
+        raw.append(os.path.join(root, "bios"))
+    out = []
+    seen = set()
+    for d in raw:
+        norm = os.path.normpath(d)
+        if not os.path.isdir(norm):
+            continue
+        try:
+            st = os.stat(norm)
+            key = (st.st_dev, st.st_ino)
+        except OSError:
+            key = norm
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(norm)
+    return out
+
+
 def ps2_bios_folder():
+    for d in ps2_bios_candidates():
+        if ps2_bios_dumps(d):
+            return d
     base = ps2_folder()
     for name in ("bios", "BIOS", "firmware"):
         d = os.path.join(base, name)
         if os.path.isdir(d):
             return d
+    if not os.path.isdir(base):
+        for name in ("bios", "BIOS", "firmware"):
+            d = os.path.join(ROMS, name)
+            if os.path.isdir(d):
+                return d
     d = os.path.join(base, "bios")
     if os.path.isdir(ROMS):
         try:
@@ -435,23 +519,43 @@ def armsx2():
 
 
 def armsx2_bios(ini):
-    folder = ini_get(ini, "Folders", "Bios") or ps2_bios_folder()
-    if not os.path.isabs(folder):
-        folder = os.path.join(os.path.dirname(os.path.dirname(ini)), folder)
+    root = os.path.dirname(os.path.dirname(ini))
+    raw_folder = ini_get(ini, "Folders", "Bios")
+    if raw_folder:
+        configured = raw_folder if os.path.isabs(raw_folder) else os.path.join(root, raw_folder)
+    else:
+        configured = os.path.join(root, "bios")
+    configured = os.path.normpath(configured)
     current = ini_get(ini, "Filenames", "BIOS")
-    if current and os.path.isfile(os.path.join(folder, current)):
+    if current and is_ps2_bios_dump(os.path.join(configured, current)):
         return
-    try:
-        dumps = sorted(f for f in os.listdir(folder)
-                       if os.path.isfile(os.path.join(folder, f)) and 4 << 20 <= os.path.getsize(os.path.join(folder, f)) <= 8 << 20)
-    except OSError:
+    candidates = []
+    seen = set()
+    for d in [configured] + ps2_bios_candidates(root):
+        norm = os.path.normpath(d)
+        if not os.path.isdir(norm):
+            continue
+        try:
+            st = os.stat(norm)
+            key = (st.st_dev, st.st_ino)
+        except OSError:
+            key = norm
+        if key in seen:
+            continue
+        seen.add(key)
+        candidates.append(norm)
+    for folder in candidates:
+        dumps = ps2_bios_dumps(folder)
+        if not dumps:
+            continue
+        us = [f for f in dumps if any(t in f.lower() for t in ("usa", "(us)", "(us,", "ntsc-u"))]
+        pick = (us or dumps)[0]
+        if folder != configured:
+            ini_set(ini, "Folders", "Bios", folder)
+        if pick != current:
+            ini_set(ini, "Filenames", "BIOS", pick)
+        print(f"droiddeck-pad-defaults: ARMSX2: BIOS {pick} ({folder})")
         return
-    if not dumps:
-        return
-    us = [f for f in dumps if any(t in f.lower() for t in ("usa", "(us)", "(us,", "ntsc-u"))]
-    pick = (us or dumps)[0]
-    ini_set(ini, "Filenames", "BIOS", pick)
-    print(f"droiddeck-pad-defaults: ARMSX2: BIOS {pick}")
 
 
 DOLPHIN_GUIDE = "`SDL/0/Xbox 360 Controller:Guide`"
@@ -904,25 +1008,103 @@ input_r_y_minus_axis = "-3"
 """
 
 
+RETROARCH_SYSTEM_CFG = "/etc/retroarch.cfg"
+RETROARCH_PACKAGED = {
+    "assets_directory": "~/.config/retroarch/assets",
+    "libretro_directory": "~/.config/retroarch/cores",
+    "libretro_info_path": "~/.config/retroarch/cores",
+    "menu_show_core_updater": "true",
+}
+
+
+def cfg_value(line):
+    key, sep, value = line.partition("=")
+    return key.strip(), value.strip().strip('"') if sep else None
+
+
+def retroarch_system_values():
+    try:
+        with open(RETROARCH_SYSTEM_CFG, encoding="utf-8", errors="replace") as f:
+            pairs = [cfg_value(l) for l in f if not l.lstrip().startswith("#")]
+    except OSError:
+        return {}
+    return {k: v for k, v in pairs if k in RETROARCH_PACKAGED and v is not None}
+
+
+def retroarch_has_cores(directory):
+    return bool(glob.glob(os.path.join(os.path.expanduser(directory), "*.so")))
+
+
+def retroarch_installed_cores(d):
+    for directory in (os.path.join(d, "cores"), RETROARCH_PACKAGED["libretro_directory"]):
+        if retroarch_has_cores(directory):
+            return directory
+    return None
+
+
 def retroarch():
     d = os.path.join(CONFIG, "retroarch")
     seed(os.path.join(d, "autoconfig/sdl2/Xbox 360 Controller.cfg"), RETROARCH_PROFILE, "RetroArch (profile)")
     cfg = os.path.join(d, "retroarch.cfg")
+    system = retroarch_system_values()
     if not os.path.isfile(cfg):
-        seed(cfg, 'input_joypad_driver = "sdl2"\ninput_autodetect_enable = "true"\n', "RetroArch")
+        if retroarch_installed_cores(d):
+            system.pop("libretro_directory", None)
+        text = 'input_joypad_driver = "sdl2"\ninput_autodetect_enable = "true"\n'
+        text += "".join(f'{k} = "{v}"\n' for k, v in system.items())
+        seed(cfg, text, "RetroArch")
         return
     with open(cfg, encoding="utf-8", errors="replace") as f:
         lines = f.read().splitlines()
     changed = False
+    paths = {}
+    for i, line in enumerate(lines):
+        key, value = cfg_value(line)
+        if key in system and key != "menu_show_core_updater" and value is not None:
+            paths.setdefault(key, []).append((i, value))
+    for key, entries in paths.items():
+        if not any(value == "" for _, value in entries):
+            continue
+        fallback = system[key]
+        if key == "libretro_directory":
+            fallback = retroarch_installed_cores(d) or fallback
+        value = next((value for _, value in entries if value), fallback)
+        first = entries[0][0]
+        replacement = f'{key} = "{value}"'
+        if lines[first] != replacement or len(entries) > 1:
+            changed = True
+        lines[first] = replacement
+        for i, _ in entries[1:]:
+            lines[i] = None
+    lines = [line for line in lines if line is not None]
+    seen = set()
     for i, l in enumerate(lines):
         if l.replace(" ", "").startswith('input_joypad_driver="udev"'):
             lines[i] = 'input_joypad_driver = "sdl2"'
+            changed = True
+        key, value = cfg_value(l)
+        if key in system and value is not None:
+            seen.add(key)
+        if (
+            key == "libretro_directory"
+            and value == RETROARCH_PACKAGED[key]
+            and (retroarch_has_cores(value) or retroarch_has_cores(os.path.join(d, "cores")))
+        ):
+            continue
+        if key in system and key != "menu_show_core_updater" and value == RETROARCH_PACKAGED[key] and system[key] != value:
+            lines[i] = f'{key} = "{system[key]}"'
+            changed = True
+    for key, value in system.items():
+        if key not in seen:
+            if key == "libretro_directory" and retroarch_installed_cores(d):
+                continue
+            lines.append(f'{key} = "{value}"')
             changed = True
     if changed:
         with open(cfg + ".tmp", "w", encoding="utf-8") as f:
             f.write("\n".join(lines) + "\n")
         os.replace(cfg + ".tmp", cfg)
-        print(f"droiddeck-pad-defaults: RetroArch: joypad driver udev -> sdl2 ({cfg})")
+        print(f"droiddeck-pad-defaults: RetroArch: controller driver and packaged paths ({cfg})")
 
 
 SWITCH_PAD = "engine:sdl,port:0,guid:030000005e0400008e02000010010000,"
@@ -969,8 +1151,19 @@ def switch_emulators():
         print(f"droiddeck-pad-defaults: {name}: Player 1 on the controller ({cfg})")
 
 
-for step in (rpcs3, duckstation, pcsx2, armsx2, dolphin, cemu, melonds, ppsspp, retroarch, switch_emulators):
-    try:
-        step()
-    except Exception as e:
-        print(f"droiddeck-pad-defaults: {step.__name__}: {e}")
+def run_all():
+    for step in (rpcs3, duckstation, pcsx2, armsx2, dolphin, cemu, melonds, ppsspp, retroarch, switch_emulators):
+        try:
+            step()
+        except Exception as e:
+            print(f"droiddeck-pad-defaults: {step.__name__}: {e}", flush=True)
+
+
+# --every SECONDS: again at that interval, for emulators set up while the desktop runs. One process
+# for the whole desktop session rather than a shell loop starting a new one each time.
+sys.stdout.reconfigure(line_buffering=True)
+run_all()
+if len(sys.argv) == 3 and sys.argv[1] == "--every":
+    while True:
+        time.sleep(float(sys.argv[2]))
+        run_all()

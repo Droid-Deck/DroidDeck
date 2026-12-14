@@ -6,7 +6,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
-PATCH = ROOT / "tools/gamescope/patches/0141-sdl-present-only-to-a-shown-window.patch"
+PATCH = ROOT / "tools/gamescope/patches/0150-sdl-present-only-to-a-shown-window.patch"
 
 
 def hunks():

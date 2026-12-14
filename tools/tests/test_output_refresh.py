@@ -45,6 +45,8 @@ static int g_input_pipe[2] = {-1, -1};
 static atomic_int g_output_refresh_mhz = 60000;
 static atomic_int g_output_refresh_pending;
 static atomic_int g_panel_rates_pending;
+static atomic_int g_zoom_request_percent = 100;
+static atomic_int g_zoom_request_pending;
 static int g_output_announced_refresh_mhz = 60000;
 static int g_output_w = 1920, g_output_h = 1080;
 static int flushes, resizes, pointers, ticks;
@@ -77,6 +79,7 @@ static void on_vsync(int64_t ns) { assert(ns > 0); ticks++; }
 static void vk_present_set_scale_mode(int mode, int alignment) {
     scale_changes++; scale_mode = mode; scale_alignment = alignment;
 }
+static void vk_present_set_zoom(float zoom) { (void)zoom; }
 static void schedule_render(void) { renders++; }
 static void refresh_notify_rates(void) { rate_notifies++; }
 '''
@@ -125,7 +128,9 @@ int main(void) {
     while (write(g_input_pipe[1], &wake, sizeof(wake)) == sizeof(wake)) n++;
     assert(n > 0 && errno == EAGAIN);
     droiddeck_wayland_set_output_refresh_rate(120000);
-    drain(); expect(4, 120000, 1);
+    droiddeck_dispatch_pending_input();
+    assert(queued() == 0);
+    expect(4, 120000, 1);
     droiddeck_wayland_set_output_refresh_rate(0);
     drain(); expect(5, 60000, 1);
     droiddeck_wayland_set_output_refresh_rate(-1);
@@ -159,7 +164,8 @@ class OutputRefreshTest(unittest.TestCase):
             self.skipTest('A host C compiler is required')
         source = SOURCE.read_text()
         functions = ('nominal_refresh_ns', 'output_send_mode', 'output_notify_mode',
-                     'output_resized', 'on_input_readable', 'droiddeck_wayland_output_resized',
+                     'output_resized', 'dispatch_input', 'on_input_readable',
+                     'droiddeck_dispatch_pending_input', 'droiddeck_wayland_output_resized',
                      'droiddeck_wayland_set_scale_mode',
                      'droiddeck_wayland_set_output_refresh_rate')
         harness = PREAMBLE + '\n'.join(extract_function(source, name) for name in functions) + CHECKS

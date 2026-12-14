@@ -31,16 +31,15 @@ arm64 client down first.
 
 - The first run downloads FEX (release `FEX_TAG` in Droid-Deck/DroidDeck-Components, sha256-pinned), FEX's Ubuntu 24.04 x86
   rootfs (about 525 MB, 1.5 GB unpacked, sha256-pinned; the same repository's copy of FEX-Emu's 2026-08-11 image) and the client (about 600 MB) from Valve's CDN,
-  part by part with sha256 checks. A part-done rootfs download resumes; a finished one answers 416,
-  which is not a failure. `unsquashfs -no-xattrs -ignore-errors`: ownership and xattrs mean nothing in
-  the guest, and device nodes cannot be made and are not needed (FEX passes `/dev` through).
+  part by part with sha256 checks. An interrupted rootfs download resumes. A failed unpack removes the
+  partial rootfs and keeps the verified archive for retry.
 - Channel `steamdeck_publicbeta`, the `-clientbeta` the session starts it with. `package/beta` must
   match `-clientbeta` before every start, or the client loops on rc 42 (its restart request, which the
   standalone launcher honours up to five times, as `steam.sh` does).
-- Before each start `x64_sync_client` brings the client to Valve's current build, downloading only the
-  changed parts (9 of 28 on a device). If that fails, the client updates itself.
+- Setup applies the downloaded packages and writes Steam's installed manifest, so the first launch
+  can use that build directly. The x86-64 client applies its own later updates.
 - The client is the `steamrt64` platform (`steamrt64/steam`, the manifest it checks for updates), so
-  the install, the sync and the web-helper build check read `steam_client_<channel>_steamrt64`. The
+  the install and the web-helper build check read `steam_client_<channel>_steamrt64`. The
   `ubuntu12` manifest lags it (device: 1792108788 against 1792192922): an install from it was always
   one build behind the arm64 client, so the arm64 web helper was never used, and the client updated
   itself in place at its first start (506 MB) after the helper had already been chosen.
@@ -115,10 +114,15 @@ The client's web helper draws its whole UI. There are two:
 - **The arm64 client's helper** (`droiddeck-x64-arm-webhelper`), used when both clients are the same
   Steam build (unless `DD_X64_X86_WEBHELPER=1`). FEX hands the arm64 program to the CPU, so it runs
   natively with the session's preloads (KGSL poll fix, fast path) and the arm64 session's GPU
-  settings. It talks to the client over IPC, and a helper of another build never comes up: the client
-  restarted it every 10 s (device: 1790721607 against 1790904859). The session therefore updates the
-  arm64 client's parts on the same channel first (`droiddeck-steam-install --sync
-  steamdeck_publicbeta`). With this helper the client itself gets the GPU: it shows every Big Picture
+  settings. FEX starts it with a raw `execve`/`execveat` system call, so the native runtime's hook
+  maps those two calls through its own `execve`, as it does the path calls; unmapped, the kernel got
+  the guest path and x86 code could start no arm64 program at all (the helper, the `arm64/env`
+  launcher of an arm64 Proton). It talks to the client over IPC, and a helper of another build never
+  comes up: the client restarted it every 10 s (device: 1790721607 against 1790904859). Valve's channels
+  can carry different builds per architecture. The x86-64 client uses its own helper whenever the
+  installed builds differ. `droiddeck-steam-install --build`
+  reports the arm64 build from the newest record in `package/` (the client's own manifest after it
+  updated itself, or the installer's). With this helper the client itself gets the GPU: it shows every Big Picture
   frame the helper draws, and in software (llvmpipe under FEX) that held the UI at about 20 fps
   (`DD_X64_CLIENT_SOFTWARE=1` keeps it in software). Device: 144 fps menus.
 - **The client's own x86 helper on the GPU** (`droiddeck-x64-webhelper`), otherwise: ANGLE's GL
@@ -216,15 +220,113 @@ alone would then read as an installed client.
     NullReferenceException, internal CLR errors). A writable mapping or mprotect now write-protects the
     overlapping part of any alias that is already executable, so the first write faults and invalidates.
     `FEX_SMCCHECKS=full` was the only workaround; no setting is needed with the patch.
-  - `0007-cmake-install-code-without-depends`: CMake 4.5 rejects the `DEPENDS` argument FEX passes to
-    `install(CODE ...)` for the guest thunk libraries, so builds with host thunks stopped at configure.
-    The guest libraries are external projects in the default build, which `install` already follows.
+  - `0007-cmake-install-code-without-depends` (`Fixed-upstream: FEX-2612`): CMake 4.5 rejects the
+    `DEPENDS` argument FEX passes to `install(CODE ...)` for the guest thunk libraries, so builds with
+    host thunks stopped at configure. The guest libraries are external projects in the default build,
+    which `install` already follows.
+  - `0008-signal-return-restores-syscall-state`: a guest `rt_sigreturn` is a system call, so FEX's
+    syscall stub marks every static register as spilled (`InSyscallInfo = 0xFFFF`). When the handler
+    left RIP alone, the return resumed the interrupted JIT code without passing the stub's reset, and
+    the mark stayed. Every asynchronous signal after that (until the next system call ended) skipped the
+    register spill and handed the guest handler stale registers from the last system call: only RIP was
+    right. CoreCLR suspends threads for the GC with such signals and reads or redirects the interrupted
+    context, so x86-64 .NET programs failed at random (`AccessViolationException` in whatever code ran
+    next, then SIGABRT). `tools/fex/probes/async-signal-context.c` shows it: under FEX-2611.1 one signal in
+    2000 carried the interrupted registers, natively all of them. The return now restores the value saved
+    when the signal arrived, and only when the signal interrupted JIT code, which is the only case that
+    saves it. Restoring it for a signal that interrupted a system call cleared the mark while that call
+    was still running, so the next signal in the call's return path spilled clobbered registers:
+    `setitimer` at 100 Hz around `time()` crashed in 15 of 15 runs, and with the guard as often as the
+    same build without the patch (about half; a separate crash that FEX-2611.1 also shows).
+  - `0009-signal-handler-escape-frees-host-stack`: FEX keeps each signal's host context on the host
+    stack and frees it only on `rt_sigreturn`. A guest that leaves its handler another way (`siglongjmp`,
+    or CoreCLR resuming a `catch` after a NullReferenceException) left that 2 KB block and one
+    `SignalHandlerRefCounter` count behind. About 3500 such exceptions on one thread overran the 8 MB
+    host stack, which has no guard page, and the CurseForge agent died with "Internal CLR error.
+    (0x80131506)" and "Stack overflow occurred on the same thread again!" at the start of its second
+    addon scan. FEX now chains each thread's signal frames with the guest frame range and alternate
+    stack they used. When a signal arrives in JIT code that runs at the host level of the newest frame
+    and the guest stack pointer shows the guest has left that frame (above its frame, or back off the
+    alternate stack above where the outermost frame on it interrupted), the left frames are dropped and
+    the new context is stored where the newest live frame (or the dispatcher entry) left the host stack.
+    `rt_sigreturn` pops its frame and any newer ones it skips. Signals that arrive inside system calls or
+    thunk callbacks are left alone. `tools/fex/probes/signal-handler-escape.c` leaves handlers on and
+    off the alternate stack, mixes them with handlers that return, and leaves nested handlers: FEX-2611.1
+    with 0001 to 0008 crashed (SIGSEGV) before 2000 iterations of it, and `siglongjmp` out of a SIGSEGV
+    handler died after about 3500; with this patch 350000 escapes and 200000 straight `siglongjmp`s
+    finish, as natively. The approach is the one suggested in FEX-Emu/FEX#2487.
+  - `0010-syscall-exit-resets-host-stack` (`Fixed-upstream: FEX-2612`): a backport of FEX's
+    "JIT: Ensure IR ops that jump out of the JIT reset the stack" (FEX-Emu/FEX#6122). A system call or
+    code-entry removal that ends a block jumps to the dispatcher without dropping the block's spill
+    slots, and the syscall handler's fast path branches straight into the next block, so every such
+    exit leaked up to 32 bytes per spill slot of host stack. AVX and MMX code keeps enough values live to
+    spill, and `tools/fex/probes/syscall-host-stack.c` overran the 8 MB host stack after about 65000
+    system calls; with the patch 2000000 finish, as natively. The CPUID hunk of the upstream commit is
+    left out, since CPUID returns to the JIT in 2611.
+  - `0011-thunk-calls-mark-spilled-state`: a thunk call (every vDSO `clock_gettime`, `gettimeofday`
+    and `time`, and the host library thunks) spills the static registers to the guest frame and calls
+    host code, which clobbers the caller-saved host registers. A signal that arrived in the JIT code
+    after the host call returned and before the registers were refilled took the interrupted state from
+    those clobbered host registers: the guest handler got garbage registers, and the interrupted code
+    resumed with them, or FEX built the signal frame at a garbage stack pointer and crashed. The thunk
+    call now marks every static register as spilled (`InSyscallInfo = 0xFFFF`, as the system call
+    handler does) until the refill ends, and a fully spilled mark takes only RIP from the host PC and
+    leaves the frame's GPRs, vector registers and flags alone (the 16-bit mask could not name the
+    x16/x17 and v16 to v31 registers the host call clobbers). Every guest signal now saves and clears the
+    mark, so guest handlers and nested signals never inherit it, and every return puts back the value it
+    saved; 0008 restored it only for JIT code because the other paths saved none. A handler that changes
+    RIP restarts at the dispatcher with no mark, and thunk callbacks into guest code run with none.
+    `tools/fex/probes/vdso-signal-state.c` calls `clock_gettime` under a 1 kHz `SIGALRM` and checks the
+    values held across each call: FEX-2611 crashed in 3 of 8 runs, with 0001 to 0010 in 7 of 8; with
+    this patch 0 of 28, as natively. This was the "separate crash" noted under 0008.
+  - `0012-signal-return-applies-guest-registers`: a signal return that kept RIP threw away every
+    register change the guest handler made in its `ucontext`; only a changed RIP made FEX reload the
+    guest state from it. CoreCLR suspends threads for garbage collection with a signal and, in fully
+    interruptible code, runs the collection from that handler and writes the moved object references
+    back into the interrupted registers, so under FEX the thread resumed with pointers into the old heap.
+    The CurseForge agent's crashes during parallel addon scans (an `AccessViolationException` in
+    `Curse.Hashing.MurmurHash2.ComputeHash` or `RegexInterpreter`, or "Internal CLR error. (0x80131506)"
+    with a stack overflow) look like this, but they still happen with this patch, so it is not a fix for
+    them. When RIP is
+    unchanged, each guest GPR the handler changed is now written where the resumed code reads it: the
+    guest frame for registers the interrupted code had spilled (all of them inside a system call or
+    thunk call), otherwise the static host register. Unchanged registers are left alone, signals that
+    interrupted code outside the JIT (and not inside a system call or thunk call) keep the old
+    behaviour, and 32-bit frames compare and write only the low 32 bits. `tools/fex/probes/signal-register-update.c`
+    spins until a `SIGALRM` handler sets a register (R12, or ESI in 32-bit `rt` and legacy frames):
+    FEX-2611.1 with 0001 to 0011 never sees it in any of the three frame types, with this patch all
+    three see it on the first signal, as natively.
+  - `0013-path-syscalls-through-libc`: FEX passes most path system calls of the guest (`mkdirat`,
+    `unlinkat`, `renameat`, `renameat2`, `symlinkat`, `linkat`, `mknodat`, `fchmodat`, `fchmodat2`,
+    `fchownat`, `utimensat`, `truncate`, `chdir`, `chroot`, `inotify_add_watch`) straight to the kernel
+    with an inline `svc`, which the native userland's path hook never sees, so an x86-64 program wrote
+    `/opt/...` or `/root/...` to the Android root instead of the rootfs, and `cd` into a rootfs folder
+    failed. They now go through libc's `syscall()`, which the hook maps like every other path; without
+    the hook it is the same system call. `tools/tests/test_native_hook_path_syscalls.py` checks the hook
+    side, including that an allocator which opens files before the hook has started does not hang.
+    FEX also mirrors each guest signal handler with `syscall(SYS_rt_sigaction, ...)`; for `SIGSYS` the
+    hook records the guest handler as it does for `sigaction()` and keeps its own installed, so a
+    program that sets a crash handler is no longer killed by the next blocked system call
+    (`tools/tests/test_native_hook_sigsys_mask.py`).
+  - `0020-guest-stack-clear-of-host-stack-reserve`: FEX places the guest's 128 MB stack range
+    with `MAP_FIXED_NOREPLACE`, scanning down from the top of the address space. With a 39-bit address
+    space the host stack sits in that top range in about one start in eight, and the guest stack then
+    landed directly below it, inside the space the kernel keeps free for the host stack to grow
+    (`RLIMIT_STACK`, at least 128 MB). A deep host call chain (the native userland's `execve` hook
+    and libc `syscall()` wrappers) then grew the host stack into the top of the guest stack, where
+    the guest's argument and environment strings live, and the next program started with a corrupted
+    environment (Proton failing with `KeyError: 'PWD'` or "No compat data path"). The guest stack is
+    now placed below that reserve. On a Retroid Pocket Duo, 100 nested Proton starts ran clean, 10 of
+    them with the host stack at the top; without the patch 3 of 25 were corrupted.
 - **Building and publishing.** Droid-Deck/DroidDeck-Components' `build-fex.yml` builds `tools/fex` from
   this repository at a chosen ref (default `main`) with host thunks, in the same Arch Linux ARM container
-  with a read-only token, then a separate job replaces `fex.tzst` on Components' single `fex` release,
-  checks the digest GitHub stored, and records the build's version, sha256 and size in its `fex.json`
-  (in that order: a device that reads the old `fex.json` meanwhile gets a mismatching archive and keeps
-  its FEX). This repository's `build-fex.yml` only builds `tools/fex` when it changes (and on dispatch,
+  with a read-only token, plus the matching Windows DLLs (`DD-FEXCore-<series>.wcp`, the series being
+  the FEX release and the short source commit). A separate job then creates an immutable `fex-<version>`
+  release with both files, replaces `fex.tzst` on Components' moving `fex` release, checks the digests
+  GitHub stored, and records the build in its `fex.json`: the top-level version, sha256 and size still
+  name the moving release (so older app builds read it unchanged), and a `builds` list, newest first,
+  names each immutable release with its `series`, `linux` archive and `windows` package. A device that
+  reads the old `fex.json` meanwhile gets a mismatching archive and keeps its FEX. This repository's `build-fex.yml` only builds `tools/fex` when it changes (and on dispatch,
   for diagnostic builds such as `-DDEBUG_STRACE`); nothing is published from it. It builds FEX's latest
   release, point releases (`FEX-2611.1`) included; `build-in-arch.sh` takes the tag from `FEX_VERSION`
   and compares only its four-digit release against a patch's `Fixed-upstream`.
@@ -238,14 +340,22 @@ alone would then read as an installed client.
 - **Where the app gets it.** The app downloads FEX from Droid-Deck/DroidDeck-Components, where nothing is
   uploaded by hand. The app follows its `fex.json`: it reads it from
   Components' `main` (directly, at most every ten minutes) and keeps the last copy, and every session passes
-  that build to `droiddeck-fex-update` (`DD_FEX_TAG`, `DD_FEX_SHA256`, `DD_FEX_URLS` with the download
-  source's mirrors). The script installs a build only after its archive matches the sha256 and every
+  the chosen build to `droiddeck-fex-update` (`DD_FEX_TAG`, `DD_FEX_SHA256`, `DD_FEX_URLS` with the download
+  source's mirrors, and the older build to fall back to as `DD_FEX_PREVIOUS_TAG`, `DD_FEX_PREVIOUS_SHA256`
+  and `DD_FEX_PREVIOUS_URLS`). Components > This device > FEX builds chooses it like the GPU drivers:
+  Auto takes the newest listed build for Linux FEX and the newest series package for the Windows DLLs,
+  and goes back one build when a game that started before closes twice within 30 seconds on the new one
+  (Linux FEX is judged on the x86-64 client and on x86 Proton tools); a matched pair takes both parts from
+  one build; mix and match chooses each part on its own, and the Windows DLLs page there also imports a
+  `.wcp` and goes back to each Proton's original DLLs. The Windows DLLs choice is installed into every
+  DroidDeck Proton (DroidDeck-Bionic follows its own Android builds) and replaces an earlier per-Proton
+  pick; packages stored before stay stored. The script installs a build only after its archive matches the sha256 and every
   program in it loads (`ld-linux --list`); the files it replaces are kept aside until the installed copy
   loads too and put back otherwise, and the tag is written last. Otherwise it keeps the installed one while that still loads,
-  then falls back to `FEX_TAG`/`FEX_SHA256` built in, which stay the first-start default when no copy
+  then tries the previous build, then falls back to `FEX_TAG`/`FEX_SHA256` built in, which stay the first-start default when no copy
   of `fex.json` has been read. Components' `watch-fex.yml` starts that run by itself every six hours once FEX-Emu
-  tags a release or `tools/fex` changes on `main`. Publishing a FEX build therefore takes a Components run only; a
-  replaced archive cannot be pointed back to, so undoing a build means building an earlier ref. The rootfs is
+  tags a release or `tools/fex` changes on `main`. Publishing a FEX build therefore takes a Components run only;
+  every build keeps its own `fex-<version>` release, so an earlier one can be chosen again. The rootfs is
   FEX-Emu's own image, unmodified: `fex-rootfs.json` there names its rootfs.fex-emu.gg link, sha256 and
   size, and `mirror-upstream.yml` fetches it into the catalog's release only when both match. A newer
   image is a new catalog release; `ROOTFS_URL` and `ROOTFS_SHA256` then move to it, and a device that
@@ -464,9 +574,9 @@ alone would then read as an installed client.
 
 ## Session integration, restarts and mapping
 
-- With `DD_STEAM_CLIENT_ARCH=x86_64`, `droiddeck-session` updates the arm64 client's parts
-  (`droiddeck-steam-install`, then `--sync steamdeck_publicbeta`), runs `droiddeck-steam-x64 --prepare`
-  and starts the client with `droiddeck-steam-x64 --exec`. Steps only for the arm64 client (library
+- With `DD_STEAM_CLIENT_ARCH=x86_64`, `droiddeck-session` checks the arm64 client's parts
+  (`droiddeck-steam-install`), runs `droiddeck-steam-x64 --prepare` and starts the client with
+  `droiddeck-steam-x64 --exec`. Steps only for the arm64 client (library
   registration, the ARM64 Proton fetch, the live compat helper) are skipped; added games,
   `steam-compatibility --x64`, UI scale and redistributables run for the x86 client.
 - **Deck mode.** With `-steamos3` the client's SteamOS audio manager passed libpulse the NULL
@@ -476,6 +586,13 @@ alone would then read as an installed client.
   as cancelled and ignores its unref and cancel. The session passes `-steamdeck -steamos3` unless
   `DD_X64_DECK=0`. Switch to Desktop is expected to need no change (an x86 shell under FEX runs
   `steamos-session-select`); the full switch has not been tested on a device.
+- **Privately loaded libraries.** Client 1796257707 loads GTK2 and its libX11 with `RTLD_LOCAL`, so
+  `dlsym(RTLD_NEXT)` in a session preload finds no libX11. The `XChangeProperty` hook in
+  `preload/xmode.c` then dropped every request, GDK waited forever for the property change of its
+  server-time probe, and the client's main thread (which also serves the UI's websocket) never
+  returned: the session stayed on "Waiting for Steam's first frame" with either web helper.
+  `preload/realsym.c` falls back to the library already loaded under its soname
+  (`RTLD_NOLOAD`), for the X11 hooks and the SDL hooks in `preload/vdec.c`.
 - **Process names.** Under FEX a process's argv[0] is FEX and the program is its first argument. The
   session's game detection, CPU pinning and the zRAM watcher read that argument. Steam pins itself and
   its web helper to a few cores, so the session's CPU set is applied again every 5 s.
@@ -488,9 +605,21 @@ alone would then read as an installed client.
   the client is restarted once per title, at most 3 times a session.
 - **After exit.** Added games, `steam-compatibility --x64` and `--map-direct` run again: the client
   wrote its mapping from memory as it exited, over what the live passes set.
-- The Lossless Scaling ownership probe and the Steam import watcher reach the x86 client through the
-  arm64 client's `steamclient.so` (`DD_STEAMCLIENT`); the watcher restarts the client with
-  `droiddeck-steam-x64 --exec -shutdown`.
+- The Lossless Scaling ownership probe, the Steam import watcher and games on an ARM64 Proton reach the
+  x86 client through an arm64 `steamclient.so` of the x86 client's own build: a library of another build
+  sends calls the client does not know (`Unknown IPC call` in its console log) and the caller crashes.
+  `droiddeck-steam-x64 --arm-sdk` prints the folder that holds it: the arm64 client's `linuxarm64` when
+  both clients are the same build, otherwise `~/.droiddeck-x64/arm64-sdk/<build>`, filled once per
+  build with the 17 MB SDK part of the arm64 channel that carries that build and moved into place
+  whole, so two fetches never mix builds. A fetch that ends after the x86 client changed build offers
+  nothing. Folders of other builds are removed once a day old, and fetch folders an hour old, so a
+  fetch never removes one another fetch has just published. The arm64 client itself is left on its channel. The
+  watcher asks for it before each check (`DD_STEAMCLIENT_FROM`, up to 240 s, then the whole fetch is
+  stopped), hands the result to the probe, and skips the check when there is none. Games run with `HOME=/root` and load
+  `~/.steam/sdk{64,32,arm64}/steamclient.so`, so an x86-64 session points `sdk64` and `sdk32` at the x86
+  client's `linux64` and `linux32` and `sdkarm64` at that matched folder (`droiddeck-x64-arm-proton` checks
+  it again before an ARM64 Proton game starts), and an arm64 session points all three back at its own
+  client. The watcher restarts the client with `droiddeck-steam-x64 --exec -shutdown`.
 - Steam logs and the Steam language come from the x86 client's home. On the desktop, `steam` and
   `steamdeck-steam` start the selected client, and the desktop game entries list its libraries.
 - The standalone launcher (desktop menu) shuts the arm64 client down first, starts the system bus and
