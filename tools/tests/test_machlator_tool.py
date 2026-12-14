@@ -1,0 +1,153 @@
+import json
+import os
+import runpy
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+BIN = Path(__file__).resolve().parents[1] / "linuxfs/overlay/usr/local/bin"
+COMPAT = runpy.run_path(str(BIN / "steam-compatibility"))
+
+
+class MachlatorToolTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.tools = self.tmp / "compatibilitytools.d"
+        self.tools.mkdir()
+        self.tool = self.tools / COMPAT["MAC_TOOL_DIR"]
+        self.runtime = self.tmp / "runtime" / "machlator"
+        self.runtime.parent.mkdir()
+
+    def make_runtime(self, body="#!/bin/sh\nexit 0\n"):
+        self.runtime.write_text(body)
+        self.runtime.chmod(0o755)
+
+    def test_registered_as_a_macos_tool_once_the_runtime_is_staged(self):
+        self.make_runtime()
+        self.assertTrue(COMPAT["build_mac_tool"](str(self.tool), str(self.runtime)))
+        self.assertEqual(sorted(os.listdir(self.tool)), sorted(COMPAT["MAC_FILES"]))
+        vdf = (self.tool / "compatibilitytool.vdf").read_text()
+        self.assertIn('"from_oslist" "macos"', vdf)
+        self.assertIn('"to_oslist" "linux"', vdf)
+        self.assertIn('"/machlator-tool %verb%"', (self.tool / "toolmanifest.vdf").read_text())
+        self.assertTrue(os.access(self.tool / COMPAT["MAC_LAUNCHER"], os.X_OK))
+
+    def test_taken_away_when_the_runtime_is_not_staged(self):
+        self.tool.mkdir()
+        (self.tool / "compatibilitytool.vdf").write_text("old")
+        self.assertFalse(COMPAT["build_mac_tool"](str(self.tool), str(self.runtime)))
+        self.assertFalse(self.tool.exists())
+
+    def test_never_adopted_as_a_proton(self):
+        self.make_runtime()
+        COMPAT["build_mac_tool"](str(self.tool), str(self.runtime))
+        before = (self.tool / "compatibilitytool.vdf").read_text()
+        self.assertEqual(COMPAT["adopt_extras"](str(self.tools)), {})
+        self.assertEqual((self.tool / "compatibilitytool.vdf").read_text(), before)
+        self.assertFalse((self.tool / COMPAT["EXTRA_WRAPPER"]).exists())
+
+    def test_a_build_that_does_not_know_machlator_leaves_it_alone(self):
+        # Such a build's adopt_extras has no Machlator exemption; the dot folder is what keeps it out.
+        self.make_runtime()
+        COMPAT["place_mac_tool"](str(self.tools), str(self.runtime))
+        before = (self.tool / "compatibilitytool.vdf").read_text()
+        plain = self.tools / COMPAT["MAC_TOOL"]
+        shutil.copytree(self.tool, plain)
+        with mock.patch.dict(COMPAT["adopt_extras"].__globals__, MAC_TOOL="not-known-here"):
+            self.assertEqual(set(COMPAT["adopt_extras"](str(self.tools)).values()), {COMPAT["MAC_TOOL"]})
+        self.assertTrue((plain / COMPAT["EXTRA_WRAPPER"]).exists())
+        self.assertEqual((self.tool / "compatibilitytool.vdf").read_text(), before)
+        self.assertFalse((self.tool / COMPAT["EXTRA_WRAPPER"]).exists())
+        self.assertIn('"from_oslist" "macos"', before)
+
+    def test_a_game_on_the_adopted_plain_folder_keeps_machlator_after_the_move(self):
+        self.make_runtime()
+        state_dir = self.tmp / "state"
+        state_dir.mkdir()
+        adopted = {"name": COMPAT["MAC_TOOL"], "display": "machlator", "dir": COMPAT["MAC_TOOL"], "valve": False}
+        valve = {"name": COMPAT["TOOL"], "display": "Proton Experimental ARM64", "dir": COMPAT["SOURCES"][0], "valve": True}
+        config = self.tmp / "config" / "config.vdf"
+        config.parent.mkdir()
+
+        def run(with_tool):
+            (state_dir / "state.json").write_text(json.dumps({"default": COMPAT["TOOL"], "tools": [valve, adopted]}))
+            config.write_text('"InstallConfigStore" { "Software" { "Valve" { "Steam" { "CompatToolMapping" { '
+                              '"0" { "name" "%s" "config" "" "priority" "75" } '
+                              '"1562430" { "name" "%s" "config" "" "priority" "250" } } } } } }'
+                              % (COMPAT["TOOL"], COMPAT["MAC_TOOL"]))
+            if with_tool:
+                COMPAT["place_mac_tool"](str(self.tools), str(self.runtime))
+            else:
+                shutil.rmtree(self.tool, ignore_errors=True)
+            with mock.patch.dict(COMPAT["register_default"].__globals__, steam_running=lambda: False):
+                COMPAT["register_default"](str(config), ["1562430"], catalog=[valve], directory=str(state_dir))
+            return COMPAT["read_config_mapping"](str(config)).get("1562430")
+
+        self.assertEqual(run(with_tool=True), COMPAT["MAC_TOOL"])
+        self.assertNotEqual(run(with_tool=False), COMPAT["MAC_TOOL"])
+
+    def test_a_plain_machlator_folder_is_replaced_by_the_dot_folder(self):
+        self.make_runtime()
+        adopted = self.tools / COMPAT["MAC_TOOL"]
+        adopted.mkdir()
+        (adopted / "compatibilitytool.vdf").write_text('"from_oslist" "windows"')
+        (adopted / COMPAT["EXTRA_WRAPPER"]).write_text("#!/bin/sh\n")
+        self.assertTrue(COMPAT["place_mac_tool"](str(self.tools), str(self.runtime)))
+        self.assertFalse(adopted.exists())
+        self.assertEqual(sorted(os.listdir(self.tool)), sorted(COMPAT["MAC_FILES"]))
+
+    def test_the_x86_64_client_does_not_mirror_it_as_a_proton(self):
+        script = (BIN / "droiddeck-steam-x64").read_text()
+        skip = next(line for line in script.splitlines() if "droiddeck-direct|droiddeck-fex" in line and "continue" in line)
+        self.assertIn("|" + COMPAT["MAC_TOOL"] + ")", skip)
+
+    def test_launcher_starts_the_runtime_with_the_titles_compatdata(self):
+        if shutil.which("bash") is None or os.name == "nt":
+            self.skipTest("needs bash")
+        out = self.tmp / "args"
+        self.make_runtime('#!/bin/sh\nprintf "%%s\\n" "$@" > %s\nenv > %s.env\necho $$ > %s.pid\n'
+                          'sed "s/.*) //" /proc/$$/stat | cut -d" " -f20 > %s.start\n' % (out, out, out, out))
+        launcher = self.tmp / "machlator-tool"
+        launcher.write_text(COMPAT["MAC_LAUNCHER_SH"].replace(COMPAT["MAC_RUNTIME"], str(self.runtime)))
+        launcher.chmod(0o755)
+        compat = self.tmp / "compatdata" / "1562430"
+        listed = self.tmp / "machlator-apps"
+        env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(compat), SteamAppId="1562430", HOME=str(self.tmp),
+                   DD_MACHLATOR_APPS=str(listed))
+        game = "/games/DREDGE/DREDGE.app"
+        self.assertEqual(subprocess.run([str(launcher), "getcompatpath", game], env=env, capture_output=True,
+                                        text=True).stdout, game + "\n")
+        subprocess.run([str(launcher), "waitforexitandrun", game, "-arg"], env=env, check=True)
+        self.assertEqual(out.read_text().split("\n")[:4], ["--data", str(compat / "machlator"), game, "-arg"])
+        environment = (self.tmp / "args.env").read_text()
+        self.assertNotIn("ENABLE_GAMESCOPE_WSI=0", environment)
+        # The game's own pid and start time (the launcher execs the runtime), not the launch's history.
+        self.assertEqual(listed.read_text(), "1562430 %s %s\n" % ((self.tmp / "args.pid").read_text().strip(),
+                                                                 (self.tmp / "args.start").read_text().strip()))
+        self.assertIn("DISABLE_VK_LAYER_VALVE_steam_fossilize_1=1", environment)
+        self.assertTrue((compat / "machlator" / "logs").is_dir())
+
+    def test_the_session_passes_touches_only_to_running_mac_games(self):
+        if shutil.which("bash") is None or os.name == "nt":
+            self.skipTest("needs bash")
+        session = (BIN / "droiddeck-session").read_text().splitlines()
+        start = next(i for i, line in enumerate(session) if line.strip() == "machlator_apps() {")
+        end = next(i for i in range(start, len(session)) if session[i].strip() == "}")
+        me = os.getpid()
+        began = Path("/proc/%d/stat" % me).read_text().rsplit(") ", 1)[1].split()[19]
+        listed = self.tmp / "machlator-apps"
+        listed.write_text("1562430 %d %s\n"   # running
+                          "620 999999999 1\n"  # gone
+                          "730 %d %d\n"        # its pid now belongs to another process (another start time)
+                          "840 %d\n" % (me, began, me, int(began) + 1, me))  # no start time
+        result = subprocess.run(["bash", "-c", "\n".join(session[start:end + 1]) + "\nmachlator_apps"],
+                                env=dict(os.environ, DD_MACHLATOR_APPS=str(listed)), capture_output=True, text=True)
+        self.assertEqual(result.stdout.split(), ["1562430"])
+
+
+if __name__ == "__main__":
+    unittest.main()

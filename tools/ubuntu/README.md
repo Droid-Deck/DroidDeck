@@ -13,6 +13,9 @@ Steam on the desktop). The app installs it into `files/linuxfs` and runs it unde
   colour views (Mesa d55418dae7) are in Ubuntu's Mesa 26.2 and no longer patched.
   Zink also reclaims the memory a client freed once it has been idle for a second: otherwise only its
   next allocation does, and Steam's UI behind a game held 250 MiB more of unswappable GPU memory.
+  It also skips `pre_sync_transfer_barrier()` on images already released to
+  `VK_QUEUE_FAMILY_FOREIGN_EXT`, so unbinding a presented DRI3 backbuffer on tiled GPUs does not
+  clear its foreign-queue state before the compositor's scanout release fence is imported.
 - The runtime's built-in Vulkan driver is DroidDeck's DD-Turnip Linux build (`DD_TURNIP_URL` and
   `DD_TURNIP_SHA256` in `base.env`): Ubuntu's Turnip is diverted to `libvulkan_freedreno.so.distrib`
   because it lacks the Adreno 8xx fixes. Zink, EGL and llvmpipe stay Ubuntu's.

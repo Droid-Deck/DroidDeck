@@ -1,0 +1,73 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Elidatguyindasky <294641651+Elijahantoine91@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 14:51:59 -0500
+Subject: [PATCH] Keep FEX's own memory away from guest libraries on small
+ address spaces
+
+On hosts with fewer than 48 bits of user address space, x86-64 guests
+get no allocator above their range, so FEX's heap (rpmalloc) and code
+buffers were mapped top-down among the guest's libraries. Easy
+Anti-Cheat's module, injected into the game process, probes random
+nearby addresses for a page with MAP_FIXED_NOREPLACE; with FEX's
+reservations filling the space around it, the probe took 15 to 30+
+seconds and the bootstrapper gave up with error 210.
+
+FEX's own anonymous mappings now take hints from a zone between a
+quarter and half of the host address space. The kernel still places a
+mapping elsewhere when its hint is taken.
+---
+ FEXCore/Source/Utils/Allocator.cpp | 28 ++++++++++++++++++++++++++++
+ 1 file changed, 28 insertions(+)
+
+diff --git a/FEXCore/Source/Utils/Allocator.cpp b/FEXCore/Source/Utils/Allocator.cpp
+index e2372b3..a4d7458 100644
+--- a/FEXCore/Source/Utils/Allocator.cpp
++++ b/FEXCore/Source/Utils/Allocator.cpp
+@@ -13,6 +13,7 @@
+ #include <FEXHeaderUtils/Syscalls.h>
+ 
+ #include <algorithm>
++#include <atomic>
+ #include <array>
+ #include <cctype>
+ #include <cerrno>
+@@ -366,9 +367,36 @@ fextl::vector<MemoryRegion> StealMemoryRegion(uintptr_t Begin, uintptr_t End) {
+   return Regions;
+ }
+ 
++namespace {
++  std::atomic<uintptr_t> SmallVAZoneNext {};
++  uintptr_t SmallVAZoneEnd {};
++
++  void* SmallVAZoneMmap(void* addr, size_t length, int prot, int flags, int fd, off_t offset) {
++    if (addr || (flags & (MAP_FIXED | MAP_FIXED_NOREPLACE)) || length == 0) {
++      return ::mmap(addr, length, prot, flags, fd, offset);
++    }
++    const uintptr_t Size = FEXCore::AlignUp(length, FEXCore::Utils::FEX_PAGE_SIZE) + FEXCore::Utils::FEX_PAGE_SIZE;
++    const uintptr_t Hint = SmallVAZoneNext.fetch_add(Size, std::memory_order_relaxed);
++    if (Hint + Size > SmallVAZoneEnd) {
++      return ::mmap(nullptr, length, prot, flags, fd, offset);
++    }
++    return ::mmap(reinterpret_cast<void*>(Hint), length, prot, flags, fd, offset);
++  }
++
++  void SetupSmallVAZone(size_t Bits, size_t PageSize) {
++    const uintptr_t Top = 1ULL << Bits;
++    SmallVAZoneNext.store(Top / 4, std::memory_order_relaxed);
++    SmallVAZoneEnd = Top / 2;
++    SetupAllocatorHooks(SmallVAZoneMmap, ::munmap);
++    FEXCore::Allocator::mmap = SmallVAZoneMmap;
++    InitializeAllocator(PageSize);
++  }
++} // namespace
++
+ fextl::vector<MemoryRegion> Setup48BitAllocatorIfExists(size_t PageSize) {
+   size_t Bits = FEXCore::Allocator::GetHostVABits();
+   if (Bits < 48) {
++    SetupSmallVAZone(Bits, PageSize);
+     return {};
+   }
+ 
+-- 
+2.53.0
+

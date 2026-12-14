@@ -88,6 +88,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
     fun chooseTpUbwcMode(mode: String) {
         if (gpu.model != 740) return
         SessionPrefs.setTpUbwcMode(activity, mode)
+        com.droiddeck.launcher.gpu.TpUbwcHint.prefetch(activity)
         tpUbwcMode = mode
     }
 
@@ -130,6 +131,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
     }
 
     var restartBlocked: () -> Boolean = { SessionState.running }
+    var onRouteChanged: () -> Unit = {}
 
     fun loadTpUbwcMode() {
         tpUbwcMode = SessionPrefs.tpUbwcMode(activity)
@@ -185,6 +187,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
         runtimePending = sessionRunning && SessionState.runtimeDriver.let { it != null && it != linuxSelected }
         refreshReleaseRows()
         refreshPairs()
+        onRouteChanged()
     }
 
     fun summary(): String {
@@ -248,6 +251,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
     }
 
     fun setMode(auto: Boolean, mix: Boolean = false) {
+        val returningToAuto = auto && SessionPrefs.gpuDriverMode(activity) != SessionPrefs.GPU_DRIVERS_AUTO
         mode = when {
             auto -> SessionPrefs.GPU_DRIVERS_AUTO
             mix -> SessionPrefs.GPU_DRIVERS_MIX
@@ -255,6 +259,10 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
         }
         SessionPrefs.setGpuDriverMode(activity, mode)
         autoStatus = ""
+        if (returningToAuto) {
+            AutoDriverTrial.reset(activity)
+            lastAutoCheck = 0L
+        }
         if (auto) ensureAuto(force = false)
     }
 
