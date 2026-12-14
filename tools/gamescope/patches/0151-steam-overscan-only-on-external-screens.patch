@@ -1,17 +1,21 @@
 diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
-index c2e392e..9392fbf 100644
+index 8b1c64c..d68ae2f 100644
 --- a/src/steamcompmgr.cpp
 +++ b/src/steamcompmgr.cpp
-@@ -4224,6 +4224,21 @@ get_prop(xwayland_ctx_t *ctx, Window win, Atom prop, unsigned int def, bool *fou
+@@ -4299,6 +4299,25 @@ get_prop(xwayland_ctx_t *ctx, Window win, Atom prop, unsigned int def, bool *fou
  	return def;
  }
  
++static gamescope::GamescopeScreenType g_eOverscanScreenType = gamescope::GAMESCOPE_SCREEN_TYPE_INTERNAL;
++
 +static bool
 +update_steam_overscan_scale( xwayland_ctx_t *ctx )
 +{
 +	float flOldOverscanScale = overscanScaleRatio;
 +
-+	if ( GetBackend()->GetScreenType() == gamescope::GAMESCOPE_SCREEN_TYPE_EXTERNAL )
++	g_eOverscanScreenType = GetBackend()->GetScreenType();
++
++	if ( g_eOverscanScreenType == gamescope::GAMESCOPE_SCREEN_TYPE_EXTERNAL )
 +		overscanScaleRatio = get_prop(ctx, ctx->root, ctx->atoms.screenScaleAtom, 0xFFFFFFFF) / (double)0xFFFFFFFF;
 +	else
 +		overscanScaleRatio = 1.0f;
@@ -24,7 +28,7 @@ index c2e392e..9392fbf 100644
  // vectored version, return value is whether anything was found
  __attribute__((__no_sanitize_address__)) // x11 broken :(
  bool get_prop( xwayland_ctx_t *ctx, Window win, Atom prop, std::vector< uint32_t > &vecResult )
-@@ -7562,9 +7577,7 @@ handle_property_notify(xwayland_ctx_t *ctx, XPropertyEvent *ev)
+@@ -7644,9 +7663,7 @@ handle_property_notify(xwayland_ctx_t *ctx, XPropertyEvent *ev)
  	}
  	if (ev->atom == ctx->atoms.screenScaleAtom)
  	{
@@ -35,7 +39,7 @@ index c2e392e..9392fbf 100644
  
  		for ( auto &iter : g_VirtualConnectorFocuses )
  		{
-@@ -10575,10 +10588,9 @@ steamcompmgr_main(int argc, char **argv)
+@@ -10659,10 +10676,9 @@ steamcompmgr_main(int argc, char **argv)
  	xwayland_ctx_t *root_ctx = root_server->ctx.get();
  
  	gamesRunningCount = get_prop(root_ctx, root_ctx->root, root_ctx->atoms.gamesRunningAtom, 0);
@@ -47,13 +51,13 @@ index c2e392e..9392fbf 100644
  
  	static constexpr uint64_t k_unSingleOutputVirtualConnectorKey = 0;
  	g_VirtualConnectorFocuses[ k_unSingleOutputVirtualConnectorKey ] = global_focus_t
-@@ -10872,6 +10884,9 @@ steamcompmgr_main(int argc, char **argv)
- 			hasRepaint = true;
- 
+@@ -10958,6 +10974,9 @@ steamcompmgr_main(int argc, char **argv)
  			update_mode_atoms(root_ctx, &flush_root);
-+
-+			if ( update_steam_overscan_scale(root_ctx) )
-+				MakeFocusDirty();
  		}
  
++		if ( GetBackend()->GetScreenType() != g_eOverscanScreenType && update_steam_overscan_scale(root_ctx) )
++			MakeFocusDirty();
++
  		g_uCompositeDebug = cv_composite_debug;
+ 
+ 		// Capability is advertised to clients regardless of the live "active"

@@ -27,8 +27,17 @@ def removed(hunk):
 
 def helper_source():
     text = "\n".join(line for hunk in hunks() for line in added(hunk))
-    start = text.index("static bool")
+    start = text.index("static gamescope::GamescopeScreenType")
     return text[start:text.index("\n}\n", start) + 3]
+
+
+def connector_hunk():
+    return next(h for h in hunks() if "steamcompmgr_main(" in h.split("\n", 1)[0] and "update_mode_atoms" in h)
+
+
+def main_loop_refresh_source():
+    return "static void main_loop_refresh(xwayland_ctx_t *root_ctx) {\n" + \
+        "\n".join(added(connector_hunk())) + "\n}\n"
 
 
 PREAMBLE = r'''
@@ -59,9 +68,14 @@ static float overscanScaleRatio = 1.0f;
 static float zoomScaleRatio = 1.0f;
 static float globalScaleRatio = 1.0f;
 
+static int g_prop_reads = 0;
 static unsigned int get_prop(xwayland_ctx_t *, Window, Atom, unsigned int def, bool * = nullptr) {
+    g_prop_reads++;
     return g_prop_set ? g_prop : def;
 }
+
+static int g_focus_dirty = 0;
+static void MakeFocusDirty() { g_focus_dirty++; }
 '''
 
 MAIN = r'''
@@ -100,6 +114,31 @@ int main() {
     g_prop_set = false;
     assert(!update_steam_overscan_scale(&ctx));
     assert(close_to(globalScaleRatio, 1.0f));
+
+    g_prop_set = true;
+    g_prop = 0xDC28F5C2u;
+    g_screen = gamescope::GAMESCOPE_SCREEN_TYPE_INTERNAL;
+    update_steam_overscan_scale(&ctx);
+    assert(close_to(overscanScaleRatio, 1.0f));
+    int reads = g_prop_reads;
+    main_loop_refresh(&ctx);
+    assert(g_prop_reads == reads);
+    assert(g_focus_dirty == 0);
+
+    g_screen = gamescope::GAMESCOPE_SCREEN_TYPE_EXTERNAL;
+    main_loop_refresh(&ctx);
+    assert(close_to(overscanScaleRatio, 0.86f));
+    assert(close_to(globalScaleRatio, 0.86f));
+    assert(g_focus_dirty == 1);
+    reads = g_prop_reads;
+    main_loop_refresh(&ctx);
+    assert(g_prop_reads == reads);
+    assert(g_focus_dirty == 1);
+
+    g_screen = gamescope::GAMESCOPE_SCREEN_TYPE_INTERNAL;
+    main_loop_refresh(&ctx);
+    assert(close_to(overscanScaleRatio, 1.0f));
+    assert(g_focus_dirty == 2);
     puts("ok");
     return 0;
 }
@@ -112,7 +151,7 @@ class OverscanScreenTypeRuleTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "overscan.cpp"
             binary = Path(tmp) / "overscan"
-            source.write_text(PREAMBLE + helper_source() + MAIN)
+            source.write_text(PREAMBLE + helper_source() + main_loop_refresh_source() + MAIN)
             subprocess.run(["c++", "-std=c++17", "-Wall", "-Werror", str(source), "-o", str(binary)], check=True)
             self.assertEqual(subprocess.run([str(binary)], capture_output=True, text=True, check=True).stdout.strip(), "ok")
 
@@ -135,12 +174,17 @@ class OverscanCallSitesTest(unittest.TestCase):
         self.assertLess(kept.index(next(line for line in kept if line.startswith("zoomScaleRatio = "))),
                         kept.index("update_steam_overscan_scale(root_ctx);"))
 
-    def test_connector_change_refreshes_the_overscan_scale(self):
-        hunk = next(h for h in self.hunks_of("steamcompmgr_main(") if "update_mode_atoms" in h)
+    def test_any_connector_change_refreshes_the_overscan_scale(self):
+        hunk = connector_hunk()
         self.assertEqual([], removed(hunk))
-        self.assertIn("update_mode_atoms(root_ctx, &flush_root);",
-                      [line[1:].strip() for line in body(hunk) if line.startswith(" ")])
-        self.assertEqual(["if ( update_steam_overscan_scale(root_ctx) )", "MakeFocusDirty();"],
+        lines = [line[1:].strip() for line in body(hunk)]
+        self.assertEqual(
+            ["update_mode_atoms(root_ctx, &flush_root);", "}", "",
+             "if ( GetBackend()->GetScreenType() != g_eOverscanScreenType && update_steam_overscan_scale(root_ctx) )",
+             "MakeFocusDirty();"],
+            lines[lines.index("update_mode_atoms(root_ctx, &flush_root);"):][:5])
+        self.assertEqual(["if ( GetBackend()->GetScreenType() != g_eOverscanScreenType && update_steam_overscan_scale(root_ctx) )",
+                          "MakeFocusDirty();"],
                          [line.strip() for line in added(hunk) if line.strip()])
 
     def test_only_the_helper_writes_the_overscan_scale(self):

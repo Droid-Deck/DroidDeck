@@ -563,8 +563,9 @@ Steam publishes `STEAM_SCREEN_SCALE` on the root window to shrink the picture in
 multiplied every window's scale by it on any screen. The nested Wayland backend always reports an internal screen,
 and Steam offers no control there to put the value back, so a value Steam had stored (0.86 on an AYN Odin 3, 0.98
 in armada-os/armada#557) kept the Steam UI and every game inset with black borders on all four sides. The value now
-counts only while the current screen is external, and it is read again when the backend reports a connector change, so
-moving between a built-in and an external DRM screen applies or drops it. Magnification (`STEAM_SCREEN_MAGNIFICATION`)
+counts only while the current screen is external, and it is read again whenever the screen type differs from the one
+it was last read for, including after a connector change made inside a failed present, so moving between a built-in
+and an external DRM screen applies or drops it. Magnification (`STEAM_SCREEN_MAGNIFICATION`)
 is read as before. `tools/tests/test_gamescope_overscan_screen_type.py` covers the rule and every place that sets it.
 
 ## 0998 Wayland backend: verified producer acquire fences for forwarded frames
