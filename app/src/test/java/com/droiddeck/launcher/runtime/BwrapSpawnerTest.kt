@@ -253,16 +253,16 @@ class BwrapSpawnerPlanTest {
 
     @Test fun sandboxedAppsReachTheGuestNameService() {
         val context = RuntimeEnvironment.getApplication()
-        val service = File(LinuxRuntime.rootDir(context), "run/nscd")
+        val service = File(LinuxRuntime.rootDir(context), GuestNameService.DIR)
         try {
             val without = BwrapSpawner.plan(context, request(op("t" to "dir", "dest" to "/tmp")), File(dir, "a"))
-            assertFalse(without.binds.any { it.guest == "/run/nscd" })
+            assertFalse(without.binds.any { it.guest == "/${GuestNameService.DIR}" })
             service.mkdirs()
             val plan = BwrapSpawner.plan(context, request(op("t" to "dir", "dest" to "/run")), File(dir, "b"))
-            assertEquals(service.path, plan.binds.single { it.guest == "/run/nscd" }.host)
+            assertEquals(service.path, plan.binds.single { it.guest == "/${GuestNameService.DIR}" }.host)
             val fex = BwrapSpawner.plan(context, request(op("t" to "dir", "dest" to "/tmp"))
                 .put("envTool", "/run/droiddeck-fex/bin/env"), File(dir, "c"))
-            assertEquals(service.path, fex.binds.single { it.guest == "/run/nscd" }.host)
+            assertEquals(service.path, fex.binds.single { it.guest == "/${GuestNameService.DIR}" }.host)
             assertTrue(fex.binds.none { it.guest.startsWith("/run/droiddeck-preload") })
         } finally {
             service.deleteRecursively()
