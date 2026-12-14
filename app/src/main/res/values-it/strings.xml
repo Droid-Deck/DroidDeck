@@ -4695,7 +4695,6 @@
     <string name="game_upscaler_sharpness">Nitidezza</string>
     <string name="game_upscaler_sharpness_value">%1$d%%</string>
     <string name="game_upscaler_sigfix">Correzione firma DLSS</string>
-    <string name="game_upscaler_npu_sync">Sincronizzazione NPU</string>
     <string name="game_upscaler_files">File dell\'upscaler</string>
     <string name="game_upscaler_files_ready">Pronto</string>
     <string name="game_upscaler_files_missing">Non scaricato</string>
@@ -4710,6 +4709,15 @@
     <string name="game_upscaler_npu_prep_failed">Preparazione della NPU non riuscita</string>
     <string name="game_upscaler_npu_prep_progress">Preparazione… %1$d%%</string>
     <string name="game_upscaler_npu_prep_button_ready">Pronto · %1$d%%</string>
+    <string name="game_upscaler_npu_off">NPU spenta</string>
+    <string name="game_upscaler_bionic_next">Userà DroidDeck-Bionic dal prossimo avvio</string>
+    <string name="game_upscaler_bionic_later">DroidDeck-Bionic verrà installato dopo questa sessione</string>
+    <string name="game_upscaler_render">Risoluzione di rendering</string>
+    <string name="game_upscaler_render_game">Scelta del gioco</string>
+    <string name="game_upscaler_render_quality">Qualità</string>
+    <string name="game_upscaler_render_balanced">Bilanciato</string>
+    <string name="game_upscaler_render_performance">Prestazioni</string>
+    <string name="game_upscaler_render_ultra">Prestazioni ultra</string>
     <string name="hud_metric_upscale">Upscaler in gioco</string>
     <string name="upd_published_on">Pubblicato %1$s · %2$s</string>
     <string name="games_files_android">Apri in File di Android</string>

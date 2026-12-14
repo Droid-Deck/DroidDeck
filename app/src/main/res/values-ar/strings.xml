@@ -4819,7 +4819,6 @@
     <string name="game_upscaler_sharpness">الحدة</string>
     <string name="game_upscaler_sharpness_value">%1$d%%</string>
     <string name="game_upscaler_sigfix">إصلاح توقيع DLSS</string>
-    <string name="game_upscaler_npu_sync">مزامنة NPU</string>
     <string name="game_upscaler_files">ملفات التكبير</string>
     <string name="game_upscaler_files_ready">جاهزة</string>
     <string name="game_upscaler_files_missing">غير مُنزَّلة</string>
@@ -4834,6 +4833,15 @@
     <string name="game_upscaler_npu_prep_failed">فشل تحضير NPU</string>
     <string name="game_upscaler_npu_prep_progress">جارٍ التحضير… %1$d%%</string>
     <string name="game_upscaler_npu_prep_button_ready">جاهز · %1$d%%</string>
+    <string name="game_upscaler_npu_off">NPU متوقف</string>
+    <string name="game_upscaler_bionic_next">يستخدم DroidDeck-Bionic من التشغيل القادم</string>
+    <string name="game_upscaler_bionic_later">يُثبَّت DroidDeck-Bionic بعد هذه الجلسة</string>
+    <string name="game_upscaler_render">حجم العرض</string>
+    <string name="game_upscaler_render_game">اختيار اللعبة</string>
+    <string name="game_upscaler_render_quality">الجودة</string>
+    <string name="game_upscaler_render_balanced">متوازن</string>
+    <string name="game_upscaler_render_performance">الأداء</string>
+    <string name="game_upscaler_render_ultra">أداء فائق</string>
     <string name="hud_metric_upscale">التكبير داخل اللعبة</string>
     <string name="upd_published_on">نُشر %1$s · %2$s</string>
     <string name="games_files_android">فتح في تطبيق ملفات Android</string>

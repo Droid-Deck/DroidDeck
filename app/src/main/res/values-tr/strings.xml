@@ -4655,7 +4655,6 @@
     <string name="game_upscaler_sharpness">Keskinlik</string>
     <string name="game_upscaler_sharpness_value">%1$d%%</string>
     <string name="game_upscaler_sigfix">DLSS imza düzeltmesi</string>
-    <string name="game_upscaler_npu_sync">NPU eşitlemesi</string>
     <string name="game_upscaler_files">Ölçekleyici dosyaları</string>
     <string name="game_upscaler_files_ready">Hazır</string>
     <string name="game_upscaler_files_missing">İndirilmedi</string>
@@ -4670,6 +4669,15 @@
     <string name="game_upscaler_npu_prep_failed">NPU hazırlığı başarısız oldu</string>
     <string name="game_upscaler_npu_prep_progress">Hazırlanıyor… %1$d%%</string>
     <string name="game_upscaler_npu_prep_button_ready">Hazır · %1$d%%</string>
+    <string name="game_upscaler_npu_off">NPU kapalı</string>
+    <string name="game_upscaler_bionic_next">Bir sonraki açılıştan itibaren DroidDeck-Bionic</string>
+    <string name="game_upscaler_bionic_later">DroidDeck-Bionic bu oturumdan sonra kurulacak</string>
+    <string name="game_upscaler_render">İşleme boyutu</string>
+    <string name="game_upscaler_render_game">Oyunun seçimi</string>
+    <string name="game_upscaler_render_quality">Kalite</string>
+    <string name="game_upscaler_render_balanced">Dengeli</string>
+    <string name="game_upscaler_render_performance">Performans</string>
+    <string name="game_upscaler_render_ultra">Ultra performans</string>
     <string name="hud_metric_upscale">Oyun içi ölçekleyici</string>
     <string name="upd_published_on">Yayımlandı %1$s · %2$s</string>
     <string name="games_files_android">Android Dosyalar\'da aç</string>
