@@ -703,10 +703,9 @@ mkdir -p "$data/logs"
 if [ -z "${MACHLATOR_STEAM_LIBDIR:-}" ] && [ -f "${STEAM_COMPAT_CLIENT_INSTALL_PATH:-$HOME/.local/share/Steam}/linuxarm64/steamclient.so" ]; then
   export MACHLATOR_STEAM_LIBDIR=${STEAM_COMPAT_CLIENT_INSTALL_PATH:-$HOME/.local/share/Steam}/linuxarm64
 fi
-# droiddeck-session passes touches through to the games listed here (Machlator makes a finger the mouse).
-if [ -n "${SteamAppId:-}" ] && ! grep -qx "$SteamAppId" /tmp/droiddeck-machlator-apps 2>/dev/null; then
-  echo "$SteamAppId" >> /tmp/droiddeck-machlator-apps
-fi
+# droiddeck-session passes touches through to the games listed here while their process lives (Machlator makes a
+# finger the mouse). The exec below keeps this pid.
+[ -z "${SteamAppId:-}" ] || echo "$SteamAppId $$" >> "${DD_MACHLATOR_APPS:-/tmp/droiddeck-machlator-apps}"
 exec ${DD_TASKSET:-} @RUNTIME@ --data "$data" "$@" > "$data/logs/last-run.txt" 2>&1
 """.replace("@RUNTIME@", MAC_RUNTIME)
 

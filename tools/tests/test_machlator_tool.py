@@ -57,12 +57,14 @@ class MachlatorToolTest(unittest.TestCase):
         if shutil.which("bash") is None or os.name == "nt":
             self.skipTest("needs bash")
         out = self.tmp / "args"
-        self.make_runtime('#!/bin/sh\nprintf "%%s\\n" "$@" > %s\nenv > %s.env\n' % (out, out))
+        self.make_runtime('#!/bin/sh\nprintf "%%s\\n" "$@" > %s\nenv > %s.env\necho $$ > %s.pid\n' % (out, out, out))
         launcher = self.tmp / "machlator-tool"
         launcher.write_text(COMPAT["MAC_LAUNCHER_SH"].replace(COMPAT["MAC_RUNTIME"], str(self.runtime)))
         launcher.chmod(0o755)
         compat = self.tmp / "compatdata" / "1562430"
-        env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(compat), SteamAppId="1562430", HOME=str(self.tmp))
+        listed = self.tmp / "machlator-apps"
+        env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(compat), SteamAppId="1562430", HOME=str(self.tmp),
+                   DD_MACHLATOR_APPS=str(listed))
         game = "/games/DREDGE/DREDGE.app"
         self.assertEqual(subprocess.run([str(launcher), "getcompatpath", game], env=env, capture_output=True,
                                         text=True).stdout, game + "\n")
@@ -70,12 +72,22 @@ class MachlatorToolTest(unittest.TestCase):
         self.assertEqual(out.read_text().split("\n")[:4], ["--data", str(compat / "machlator"), game, "-arg"])
         environment = (self.tmp / "args.env").read_text()
         self.assertNotIn("ENABLE_GAMESCOPE_WSI=0", environment)
-        listed = Path("/tmp/droiddeck-machlator-apps")
-        self.assertIn("1562430", listed.read_text().split())
-        subprocess.run([str(launcher), "waitforexitandrun", game], env=env, check=True)
-        self.assertEqual(1, listed.read_text().split().count("1562430"))
+        # The game's own pid (the launcher execs the runtime), not the launch's history.
+        self.assertEqual(listed.read_text(), "1562430 %s\n" % (self.tmp / "args.pid").read_text().strip())
         self.assertIn("DISABLE_VK_LAYER_VALVE_steam_fossilize_1=1", environment)
         self.assertTrue((compat / "machlator" / "logs").is_dir())
+
+    def test_the_session_passes_touches_only_to_running_mac_games(self):
+        if shutil.which("bash") is None or os.name == "nt":
+            self.skipTest("needs bash")
+        session = (BIN / "droiddeck-session").read_text().splitlines()
+        start = next(i for i, line in enumerate(session) if line.strip() == "machlator_apps() {")
+        end = next(i for i in range(start, len(session)) if session[i].strip() == "}")
+        listed = self.tmp / "machlator-apps"
+        listed.write_text("1562430 %d\n620 999999999\n" % os.getpid())
+        result = subprocess.run(["bash", "-c", "\n".join(session[start:end + 1]) + "\nmachlator_apps"],
+                                env=dict(os.environ, DD_MACHLATOR_APPS=str(listed)), capture_output=True, text=True)
+        self.assertEqual(result.stdout.split(), ["1562430"])
 
 
 if __name__ == "__main__":
