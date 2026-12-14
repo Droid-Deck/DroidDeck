@@ -128,4 +128,6 @@
     <string name="input_diagonal_neighbors">Szomszédos irányok</string>
     <string name="input_imported_keys_hint">A régi képernyőgombok lent importált profilként vannak mentve. Válasszon egyet használathoz vagy szerkesztéshez. A jelenlegi profilválasztások megmaradtak.</string>
     <string name="input_import_failed">A régi képernyőgombokat nem sikerült automatikusan importálni. Az eredeti beállítások megmaradtak.</string>
+    <string name="input_adaptive_capture">Adaptív érintési terület</string>
+    <string name="input_library_recovery_saved">Az előző vezérlőbeállítások egy helyreállítási másolatba kerültek. A jelenlegi profiljaidat tovább szerkesztheted.</string>
 </resources>

@@ -372,7 +372,7 @@ class DrawerActions(
     val onSuspendPolicy: (String) -> Unit,
     val onSteamDownloadsInBackground: (Boolean) -> Unit = {},
     val onBackActionsInverted: (Boolean) -> Unit,
-    val lowLatency: Boolean = true,
+    val lowLatency: Boolean = SessionPrefs.LOW_LATENCY_DEFAULT,
     val onLowLatency: (Boolean) -> Unit = {},
     val evdevMouse: Boolean = false,
     val onEvdevMouse: (Boolean) -> Unit = {},
