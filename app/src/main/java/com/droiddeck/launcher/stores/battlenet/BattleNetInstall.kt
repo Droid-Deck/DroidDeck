@@ -430,7 +430,7 @@ internal class BattleNetInstaller(
                 // a task-created one from a pre-existing one, so stop here and let a retry establish it.
                 ownership.preexisting = true
                 ended.countDown()
-                return app.getString(R.string.bnet_dl_ownership_unknown)
+                throw IllegalStateException(app.getString(R.string.bnet_dl_ownership_unknown))
             }
             ownership.preexisting = found.isNotEmpty()
             ownership.known = true

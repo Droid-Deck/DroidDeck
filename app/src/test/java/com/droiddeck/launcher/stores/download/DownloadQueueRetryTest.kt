@@ -327,13 +327,11 @@ class DownloadQueueRetryTest {
         try {
             assertTrue(started.await(5, TimeUnit.SECONDS))
             fun listed(): Boolean = saved.isFile && saved.readText().contains("durable-cancel")
-            val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-            while (!listed() && System.nanoTime() < until) Thread.sleep(10)
+            repeat(500) { if (!listed()) Thread.sleep(10) }
             assertTrue("a running install is saved so a restart can resume it", listed())
             DownloadQueue.cancel(app, entry.key)
             // The worker has not stopped: the saved queue alone must already say the install is cancelled.
-            val gone = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-            while (listed() && System.nanoTime() < gone) Thread.sleep(10)
+            repeat(500) { if (listed()) Thread.sleep(10) }
             assertFalse("a cancelled install must not come back after a process stop", listed())
         } finally {
             release.countDown()

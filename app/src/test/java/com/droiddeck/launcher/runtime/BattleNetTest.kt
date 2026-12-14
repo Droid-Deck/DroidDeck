@@ -85,8 +85,7 @@ class BattleNetTest {
     }
 
     private fun awaitCleanup(folder: File) {
-        val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-        while (BattleNetInstall.isCleaning(folder) && System.nanoTime() < until) Thread.sleep(10)
+        repeat(500) { if (BattleNetInstall.isCleaning(folder)) Thread.sleep(10) }
         assertFalse("the cancel cleanup must finish", BattleNetInstall.isCleaning(folder))
     }
 
@@ -800,8 +799,10 @@ class BattleNetTest {
             uninstalled.set(true)
             true
         }) { null }
-        val result = installer.run(DownloadQueue.JobHandle("battlenet:snapshot-failure", AtomicBoolean(false)))
-        assertEquals("the install must stop before any Agent work", context.getString(com.droiddeck.launcher.R.string.bnet_dl_ownership_unknown), result)
+        val failure = assertThrows(IllegalStateException::class.java) {
+            installer.run(DownloadQueue.JobHandle("battlenet:snapshot-failure", AtomicBoolean(false)))
+        }
+        assertEquals("the install must fail before any Agent work", context.getString(com.droiddeck.launcher.R.string.bnet_dl_ownership_unknown), failure.message)
         assertFalse("the folder must not be created when ownership is unknown", ownership.createdFolder.get())
         assertFalse("a failed read must not become a final ownership decision", ownership.known)
         assertTrue(ownership.preexisting)
