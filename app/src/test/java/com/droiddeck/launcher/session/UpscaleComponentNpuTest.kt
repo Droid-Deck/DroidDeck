@@ -101,6 +101,6 @@ class UpscaleComponentNpuTest {
         assertTrue(UpscaleComponent.npuSwitchedOff("CQ8725S", fastRpc = false))
         assertFalse(UpscaleComponent.npuSwitchedOff("CQ8725S", fastRpc = true))
         // A chip without an NPU these files serve is never "off".
-        assertFalse(UpscaleComponent.npuSwitchedOff("SM8650", fastRpc = false))
+        assertFalse(UpscaleComponent.npuSwitchedOff("SM8450", fastRpc = false))
     }
 }
