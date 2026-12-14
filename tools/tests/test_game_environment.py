@@ -673,7 +673,7 @@ class AppLocalUcrtbaseTest(unittest.TestCase):
         else:
             home.mkdir()
         result = subprocess.run([sys.executable, str(BIN / "droiddeck-game-env"), str(self.proton), "waitforexitandrun", str(self.exe)],
-            env={**os.environ, "HOME": str(home), "STEAM_COMPAT_DATA_PATH": str(prefix), "PROTON_USE_ARM64": "1"}, text=True, capture_output=True)
+            env={**os.environ, "HOME": str(home), "STEAM_COMPAT_DATA_PATH": str(prefix), "PROTON_USE_ARM64": "1", "WINEDLLOVERRIDES": ""}, text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout.splitlines()[-1].split(";"), result.stderr
 

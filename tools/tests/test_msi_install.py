@@ -94,6 +94,9 @@ class InstallWrapperTest(unittest.TestCase):
 class UnpackOnlyTest(unittest.TestCase):
     def unpack(self, statuses):
         unpack = MSI["unpack_only"]
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name) / "out"
 
         def installer(path, dest):
             for name in statuses:
@@ -106,10 +109,10 @@ class UnpackOnlyTest(unittest.TestCase):
                 return subprocess.CompletedProcess(args, 0, b"ucrtbase.dll\n", b"")
             folder = Path(args[-2][2:])
             (folder / "ucrtbase.dll").write_bytes(b"MZ")
-            return subprocess.CompletedProcess(args, statuses[Path(args[-1]).name], b"", b"")
+            return subprocess.CompletedProcess(args, statuses[Path(args[-1]).relative_to(root).as_posix()], b"", b"")
 
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(unpack.__globals__, {"unpack_installer": installer, "run_tool": tool}):
-            return unpack(Path(tmp) / "setup.exe", Path(tmp) / "out")
+        with mock.patch.dict(unpack.__globals__, {"unpack_installer": installer, "run_tool": tool}):
+            return unpack(Path(tmp.name) / "setup.exe", root)
 
     def test_a_nested_archive_that_fails_to_unpack_is_reported(self):
         result = self.unpack({"a/full.cab": 2, "b/warned.cab": 1, "c/clean.cab": 0})
