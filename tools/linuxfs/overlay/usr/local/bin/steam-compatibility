@@ -1450,6 +1450,9 @@ def removed_tools(state, catalog, directory=None):
     removed = previous - {t["name"] for t in catalog}
     if directory is None:
         return removed
+    if os.path.isdir(os.path.join(directory, MAC_TOOL_DIR)):
+        # A build that does not know Machlator listed it as adopted from its plain folder, which place_mac_tool replaced.
+        removed.discard(MAC_TOOL)
     known_dirs = {t.get("name"): t.get("dir") for t in known if isinstance(t, dict)}
     return {name for name in removed if isinstance(known_dirs.get(name), str) and
             not os.path.lexists(os.path.join(directory, known_dirs[name])) and

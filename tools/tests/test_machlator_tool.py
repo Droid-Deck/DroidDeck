@@ -1,3 +1,4 @@
+import json
 import os
 import runpy
 import shutil
@@ -5,6 +6,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 BIN = Path(__file__).resolve().parents[1] / "linuxfs/overlay/usr/local/bin"
 COMPAT = runpy.run_path(str(BIN / "steam-compatibility"))
@@ -53,14 +55,40 @@ class MachlatorToolTest(unittest.TestCase):
         self.make_runtime()
         COMPAT["place_mac_tool"](str(self.tools), str(self.runtime))
         before = (self.tool / "compatibilitytool.vdf").read_text()
-        saved = COMPAT["MAC_TOOL"]
-        COMPAT["MAC_TOOL"] = "not-known-here"
-        try:
-            self.assertEqual(COMPAT["adopt_extras"](str(self.tools)), {})
-        finally:
-            COMPAT["MAC_TOOL"] = saved
+        plain = self.tools / COMPAT["MAC_TOOL"]
+        shutil.copytree(self.tool, plain)
+        with mock.patch.dict(COMPAT["adopt_extras"].__globals__, MAC_TOOL="not-known-here"):
+            self.assertEqual(set(COMPAT["adopt_extras"](str(self.tools)).values()), {COMPAT["MAC_TOOL"]})
+        self.assertTrue((plain / COMPAT["EXTRA_WRAPPER"]).exists())
         self.assertEqual((self.tool / "compatibilitytool.vdf").read_text(), before)
+        self.assertFalse((self.tool / COMPAT["EXTRA_WRAPPER"]).exists())
         self.assertIn('"from_oslist" "macos"', before)
+
+    def test_a_game_on_the_adopted_plain_folder_keeps_machlator_after_the_move(self):
+        self.make_runtime()
+        state_dir = self.tmp / "state"
+        state_dir.mkdir()
+        adopted = {"name": COMPAT["MAC_TOOL"], "display": "machlator", "dir": COMPAT["MAC_TOOL"], "valve": False}
+        valve = {"name": COMPAT["TOOL"], "display": "Proton Experimental ARM64", "dir": COMPAT["SOURCES"][0], "valve": True}
+        config = self.tmp / "config" / "config.vdf"
+        config.parent.mkdir()
+
+        def run(with_tool):
+            (state_dir / "state.json").write_text(json.dumps({"default": COMPAT["TOOL"], "tools": [valve, adopted]}))
+            config.write_text('"InstallConfigStore" { "Software" { "Valve" { "Steam" { "CompatToolMapping" { '
+                              '"0" { "name" "%s" "config" "" "priority" "75" } '
+                              '"1562430" { "name" "%s" "config" "" "priority" "250" } } } } } }'
+                              % (COMPAT["TOOL"], COMPAT["MAC_TOOL"]))
+            if with_tool:
+                COMPAT["place_mac_tool"](str(self.tools), str(self.runtime))
+            else:
+                shutil.rmtree(self.tool, ignore_errors=True)
+            with mock.patch.dict(COMPAT["register_default"].__globals__, steam_running=lambda: False):
+                COMPAT["register_default"](str(config), ["1562430"], catalog=[valve], directory=str(state_dir))
+            return COMPAT["read_config_mapping"](str(config)).get("1562430")
+
+        self.assertEqual(run(with_tool=True), COMPAT["MAC_TOOL"])
+        self.assertNotEqual(run(with_tool=False), COMPAT["MAC_TOOL"])
 
     def test_a_plain_machlator_folder_is_replaced_by_the_dot_folder(self):
         self.make_runtime()
