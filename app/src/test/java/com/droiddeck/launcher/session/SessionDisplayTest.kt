@@ -8,6 +8,17 @@ import org.junit.Test
 class SessionDisplayTest {
     private val scaledFollow = listOf("follow/1.5", "follow/2", "follow/2.5", "follow/3", "follow/4")
 
+    @Test fun nativeSteamCanFillEitherDuoDisplayWithoutForcingSixteenByNine() {
+        assertEquals(1920 to 1080, SessionDisplay.resolveChoice(1080 to 1920, SessionDisplay.MATCH_SCREEN))
+        assertEquals(1280 to 960, SessionDisplay.resolveChoice(960 to 1280, SessionDisplay.MATCH_SCREEN))
+        assertEquals(1240 to 1080, SessionDisplay.resolveChoice(1080 to 1240, SessionDisplay.MATCH_SCREEN))
+    }
+
+    @Test fun steamControlsBelowKeepTheExistingSixteenByTenViewportAtNativePixels() {
+        assertEquals(1080 to 674, SessionDisplay.steamControlsSize(1080, 1920))
+        assertEquals(960 to 600, SessionDisplay.steamControlsSize(960, 1280))
+    }
+
     @Test fun portraitPresetsSwapTheOutputAndRetainTheResolutionCap() {
         assertEquals(720 to 1280, SessionDisplay.resolveChoice(1920 to 1080, "720p", portrait = true))
         assertEquals(900 to 1600, SessionDisplay.resolveChoice(1080 to 1920, "900p", portrait = true))

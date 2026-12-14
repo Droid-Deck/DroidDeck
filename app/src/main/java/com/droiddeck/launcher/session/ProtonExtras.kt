@@ -180,6 +180,11 @@ object ProtonExtras {
 
     fun installedAll(context: Context, tool: Tool): List<String> = installedBuilds(context, tool).map { it.directory }
 
+    /** DroidDeck-Bionic counts only without proot: with proot its launches fall back to DroidDeck-Proton. */
+    fun ownProtonInstalled(context: Context): Boolean =
+        installedAll(context, tools.first { it.id == OWN }).isNotEmpty() ||
+            NativeGuest.enabled(context) && installedAll(context, tools.first { it.id == BIONIC }).isNotEmpty()
+
     internal fun installedIn(dir: File, tool: Tool): List<String> = installedBuilds(dir, tool, JSONObject()).map { it.directory }
 
     private fun installedBuilds(context: Context, tool: Tool): List<InstalledBuild> =
@@ -613,9 +618,11 @@ object ProtonExtras {
     fun install(context: Context, tool: Tool, cancelled: BooleanSupplier? = null,
                 startingSession: Boolean = false, onProgress: (String, Int) -> Unit): String? {
         if (!acquireProtonInstallLock(installLock, cancelled)) return context.getString(R.string.pextra_interrupted)
+        var attempted = false
         return try {
             if (installInProgress || prefetching) return context.getString(R.string.pextra_busy)
             if (startingSession && installed(context, tool) != null) return null
+            attempted = true
             installInProgress = true
             try {
                 installNow(context, tool, cancelled, startingSession, onProgress)
@@ -625,6 +632,8 @@ object ProtonExtras {
             } finally { installInProgress = false }
         } finally {
             installLock.unlock()
+            // An in-game upscaler move to DroidDeck-Bionic may have waited for this install to end, failed or not.
+            if (attempted && !startingSession) runCatching { UpscaleRunner.retryIfFree(context) }
         }
     }
 

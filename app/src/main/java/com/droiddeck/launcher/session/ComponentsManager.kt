@@ -37,8 +37,7 @@ import java.util.TreeMap
 
 object ComponentsManager {
     private const val TAG = "Components"
-    private const val NIGHTLIES = "the412banner/nightlies"
-    private const val DD_COMPONENTS = "droid-deck/droiddeck-components"
+    internal const val DD_COMPONENTS = "droid-deck/droiddeck-components"
     internal const val DD_NIGHTLY = "linux-nightly"
     internal const val DD_BIONIC = "bionic-stable"
     /** FEX for original Xbox games on DroidDeck-Bionic: kept apart from [DD_BIONIC] so automatic FEX updates never pick it. */
@@ -51,7 +50,7 @@ object ComponentsManager {
         "Vkd3d-proton-Linux" to "vkd3d",
     )
     private val NIGHTLY_PREFIXES = linkedMapOf("DD-dxvk-" to "dxvk", "DD-vkd3d-proton-" to "vkd3d", "DD-FEXCore-" to "fex")
-    private val DOWNLOAD_REPOS = listOf(NIGHTLIES, DD_COMPONENTS)
+    private val DOWNLOAD_REPOS = listOf(DD_COMPONENTS)
     private val TYPES = mapOf("FEXCore-Linux" to "fex", "FEXCore-Bionic" to "fex", "DXVK-Linux" to "dxvk", "VKD3D-Linux" to "vkd3d")
     private val TYPE_OF = mapOf("fex" to "FEXCore-Linux", "dxvk" to "DXVK-Linux", "vkd3d" to "VKD3D-Linux")
     val COMPONENTS = listOf("fex", "dxvk", "vkd3d")
@@ -95,13 +94,17 @@ object ComponentsManager {
         val size: Long,
         val digest: String,
         val sourceId: String = "",
-        val repository: String = NIGHTLIES,
+        val repository: String = DD_COMPONENTS,
         val repositoryId: Long = 0,
         val releaseId: Long = 0,
         val assetId: Long = 0,
         val localFile: String = file,
     ) {
-        val id: String get() = if (sourceId.isEmpty()) file else "$comp:$sourceId:$assetId:${digest.substringAfter(':')}"
+        val id: String get() = when {
+            sourceId.isEmpty() -> file
+            assetId == 0L -> "$comp:$sourceId:$release:$file:${digest.substringAfter(':')}"
+            else -> "$comp:$sourceId:$assetId:${digest.substringAfter(':')}"
+        }
     }
     data class ProtonView(
         val proton: Proton, val components: Map<String, Component>, val originals: List<Original>, val inUseByGame: Boolean,
@@ -131,7 +134,7 @@ object ComponentsManager {
 
     @JvmStatic fun sourceBuiltIns(comp: String): List<String> {
         require(comp in COMPONENTS) { "Unknown component source scope" }
-        return listOf(NIGHTLIES, DD_COMPONENTS)
+        return DOWNLOAD_REPOS
     }
 
     @JvmStatic fun sources(context: Context, comp: String): List<RepositorySources.Source> =
@@ -1086,6 +1089,9 @@ object ComponentsManager {
         fun holds(key: String, entry: JSONObject, id: String): Boolean =
             id in pendingIds || liveOnAny(key, entry, byId[id])
 
+        fun keepsOriginal(id: String, version: String): Boolean =
+            id in pendingIds || byId[id].orEmpty().any { safeName(it.version) == version }
+
         fun nameForId(id: String): String = byId[id]?.firstOrNull()?.name ?: id
     }
 
@@ -1143,8 +1149,8 @@ object ComponentsManager {
         return names
     }
 
-    private fun originalKept(state: JSONObject, installed: Map<String, Proton>, protonId: String, comp: String, version: String): Boolean {
-        val current = installed[protonId]?.let { safeName(it.version) == version } == true
+    private fun originalKept(state: JSONObject, owners: PackageOwners, protonId: String, comp: String, version: String): Boolean {
+        val current = owners.keepsOriginal(protonId, version)
         val queued = state.optJSONObject("queued")?.optJSONObject(protonId)?.optJSONObject(comp)
             ?.takeIf { it.optString("kind") == "original" }?.let { safeName(it.optString("protonVersion")) == version } == true
         return current || queued
@@ -1161,7 +1167,7 @@ object ComponentsManager {
                     val f = File(version, "$comp.wcp")
                     if (!f.isFile) null else StoredOriginal(
                         proton.name, installed[proton.name]?.name, comp, version.name, f.length(),
-                        originalKept(state, installed, proton.name, comp, version.name),
+                        originalKept(state, owners, proton.name, comp, version.name),
                     )
                 }
             }.orEmpty()
@@ -1171,7 +1177,7 @@ object ComponentsManager {
 
     fun deleteUnusedOriginal(context: Context, protonId: String, comp: String, protonVersion: String): Boolean = synchronized(lock) {
         val state = loadState(context)
-        if (originalKept(state, protons(context).associateBy { it.id }, protonId, comp, protonVersion)) return false
+        if (originalKept(state, packageOwners(context), protonId, comp, protonVersion)) return false
         if (comp !in COMPONENTS || listOf(protonId, protonVersion).any { it.isEmpty() || '/' in it || it == "." || it == ".." }) return false
         val f = File(originalsDir(context), "$protonId/$protonVersion/$comp.wcp")
         if (!f.isFile || !f.delete()) return false
@@ -1235,6 +1241,29 @@ object ComponentsManager {
             queued.keys().forEach { comp ->
                 val entry = queued.optJSONObject(comp) ?: return@forEach
                 if (comp in COMPONENTS && entry.optString("kind") == "package" && present(entry.optString("file"))) put(comp, entry)
+            }
+        }
+    }
+
+    internal fun hasOlderProtonState(context: Context, dirName: String, before: Long): Boolean = synchronized(lock) {
+        if (before <= 0) return@synchronized false
+        val id = safeName(dirName)
+        val state = loadState(context)
+        val active = state.optJSONObject("active")?.optJSONObject(id)
+        // Startup can republish state.json without changing the per-component timestamps.
+        // A newer selection belongs to the live build, even if an old backup survived.
+        val times = COMPONENTS.mapNotNull { comp ->
+            active?.optJSONObject(comp)?.optLong("at")?.takeIf { it > 0 }
+        }
+        if (times.isNotEmpty()) return@synchronized times.all { it < before / 1000 }
+        val savedAt = stateFile(context).lastModified()
+        if (savedAt in 1 until before && (active != null || state.optJSONObject("queued")?.has(id) == true)) {
+            return@synchronized true
+        }
+        File(originalsDir(context), id).listFiles().orEmpty().any { version ->
+            COMPONENTS.any { comp ->
+                val original = File(version, "$comp.wcp")
+                original.isFile && original.lastModified() in 1 until before
             }
         }
     }
@@ -1386,6 +1415,23 @@ object ComponentsManager {
         }
     }
 
+    internal fun officialSourceVisible(context: Context, comp: String): Boolean =
+        RepositorySources.visible(context, sourceScope(comp), sourceBuiltIns(comp)).any { it.repository == DD_COMPONENTS }
+
+    internal fun fexWindowsItem(context: Context, build: FexCatalog.Build): CatalogItem? {
+        val windows = build.windows ?: return null
+        if (windows.size !in 1..MAX_WCP_BYTES || !Hashes.isGithubSha256("sha256:${windows.sha256}") ||
+            !releaseUrlMatches(DD_COMPONENTS, build.tag, windows.file, windows.url)) return null
+        val source = sources(context, "fex").singleOrNull { it.repository == DD_COMPONENTS } ?: return null
+        val item = CatalogItem(windows.file, "fex", build.tag, windows.url, windows.size, "sha256:${windows.sha256}",
+            source.id, source.repository, source.repositoryId ?: 0)
+        return resolveLegacyLocalFile(context, item)
+    }
+
+    internal fun storedFexWindows(context: Context, item: CatalogItem): Boolean =
+        item.comp == "fex" && item.repository == DD_COMPONENTS &&
+            matchesCatalogPackage(context, File(packagesDir(context), safeName(item.localFile)), item)
+
     internal data class ReleaseRefresh(val repositoryId: Long, val releases: List<GitHubArtifacts.Release>)
 
     internal class CatalogRefreshCache {
@@ -1464,6 +1510,11 @@ object ComponentsManager {
                 }
             }
         }
+        if ("fex" in components && officialSourceVisible(context, "fex")) {
+            if (force) runCatching { FexCatalog.refresh(context) }.onFailure { Log.w(TAG, "FEX release catalog", it) }
+            val builds = FexCatalog.cachedBuilds(context).mapNotNull { fexWindowsItem(context, it) }
+            if (officialSourceVisible(context, "fex")) items.addAll(builds)
+        }
         return Catalog(
             items.distinctBy { it.id }.sortedWith(CATALOG_ORDER),
             fetchedAt,
@@ -1478,7 +1529,10 @@ object ComponentsManager {
         comp: String,
         source: RepositorySources.Source,
     ): ReleaseRefresh {
-        val releases = GitHubArtifacts.refreshReleases(context, sourceScope(comp), sourceBuiltIns(comp), source)
+        val pinned = if (source.repository == DD_COMPONENTS) RELEASES.keys + setOf(DD_NIGHTLY, DD_BIONIC, DD_XBOX) else emptySet()
+        val releases = GitHubArtifacts.refreshReleases(
+            context, sourceScope(comp), sourceBuiltIns(comp), source, requiredTags = pinned,
+        )
         val bound = RepositorySources.visible(context, sourceScope(comp), sourceBuiltIns(comp))
             .singleOrNull { it.id == source.id } ?: throw IOException("Component source changed while checking")
         return ReleaseRefresh(bound.repositoryId ?: throw IOException("Repository identity is not bound"), releases)
@@ -1706,15 +1760,8 @@ object ComponentsManager {
     internal val CATALOG_ORDER: Comparator<CatalogItem> =
         compareBy<CatalogItem> { it.comp }.thenBy { it.release == DD_NIGHTLY }.then(newestFirst { it.file })
 
-    private fun pairingSourceMatches(stable: CatalogItem, nightly: CatalogItem): Boolean {
-        if (stable.sourceId.isEmpty() || nightly.sourceId.isEmpty()) {
-            return stable.sourceId.isEmpty() && nightly.sourceId.isEmpty() &&
-                stable.repository == NIGHTLIES && nightly.repository == NIGHTLIES
-        }
-        if (stable.sourceId == nightly.sourceId) return stable.repository == nightly.repository
-        return stable.repository == NIGHTLIES && stable.sourceId == RepositorySources.source(NIGHTLIES).id &&
-            nightly.repository == DD_COMPONENTS && nightly.sourceId == RepositorySources.source(DD_COMPONENTS).id
-    }
+    private fun pairingSourceMatches(stable: CatalogItem, nightly: CatalogItem): Boolean =
+        stable.repository == nightly.repository && stable.sourceId == nightly.sourceId
 
     internal fun nightlyPairs(items: List<CatalogItem>): Map<CatalogItem, CatalogItem> {
         val stable = items.filter { it.release != DD_NIGHTLY }
@@ -1826,16 +1873,13 @@ object ComponentsManager {
     }
 
     internal val FORCED_PACKAGES = listOf(
-        ForcedPackage(setOf(GpuInfo.Family.A6XX), "dxvk", "dxvk-2.7.1-linux.wcp", "Dxvk-Linux",
-            autoFile = "dxvk-gplasync-2.7.1-1-linux.wcp", autoRelease = "Dxvk-gplasync-Linux"),
+        ForcedPackage(setOf(GpuInfo.Family.A6XX), "dxvk", "dxvk-gplasync-3.2.1-a6xx-1-linux.wcp", "Dxvk-gplasync-Linux",
+            autoFile = "dxvk-gplasync-arm64ec-3.2.1-a6xx-1-linux.wcp", autoRelease = "Dxvk-gplasync-Linux"),
     )
 
     private fun keepsBuiltInFilename(comp: String, repository: String, file: String, release: String): Boolean =
-        when (repository) {
-            NIGHTLIES -> fixedPackageName(comp, file, release) || XboxBackCompatComponents.fixedPackage(comp, file, release)
-            DD_COMPONENTS -> release == DD_BIONIC || release == DD_XBOX
-            else -> false
-        }
+        repository == DD_COMPONENTS && (release == DD_BIONIC || release == DD_XBOX ||
+            fixedPackageName(comp, file, release) || XboxBackCompatComponents.fixedPackage(comp, file, release))
 
     internal fun fixedPackageName(comp: String, file: String, release: String): Boolean =
         FORCED_PACKAGES.any { it.comp == comp && (it.file == file && it.release == release || it.autoFile == file && it.autoRelease == release) } ||
@@ -1919,17 +1963,24 @@ object ComponentsManager {
     private fun storedFexRelease(context: Context, name: String): String? {
         val dir = packagesDir(context)
         val release = fexReleaseTag(name)
-        val repo = catalogRepository(release)
-        val sourceId = RepositorySources.source(repo).id
-        fun matches(receipt: JSONObject) = receipt.optString("scope") == sourceScope("fex") &&
-            receipt.optString("repository") == repo && receipt.optString("sourceId") == sourceId &&
-            receipt.optString("tag") == release && receipt.optString("name") == name
         val legacy = File(dir, safeName(name))
-        val qualified = dir.listFiles { file -> file.name != legacy.name && file.name.endsWith(".wcp") }
-            .orEmpty().sortedBy { it.name }
-            .firstOrNull { file -> Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) && readProvenance(file)?.let(::matches) == true }
-        return qualified?.name ?: legacy.takeIf {
-            Files.isRegularFile(it.toPath(), LinkOption.NOFOLLOW_LINKS) && readProvenance(it)?.let(::matches) != false
+        val candidates = dir.listFiles { file -> file.name.endsWith(".wcp") }
+            .orEmpty().filter { Files.isRegularFile(it.toPath(), LinkOption.NOFOLLOW_LINKS) }
+            .sortedBy { it.name }
+        val sources = if (release == "FexCore-Linux") listOf(DD_COMPONENTS, "the412banner/nightlies") else listOf(DD_COMPONENTS)
+        // Keep an installed Linux twin from before the mirror migration usable offline.
+        // Only the official mirror is eligible for new built-in downloads.
+        for (repo in sources) {
+            val sourceId = RepositorySources.source(repo).id
+            candidates.firstOrNull { file ->
+                val receipt = readProvenance(file) ?: return@firstOrNull false
+                receipt.optString("scope") == sourceScope("fex") &&
+                    receipt.optString("repository") == repo && receipt.optString("sourceId") == sourceId &&
+                    receipt.optString("tag") == release && receipt.optString("name") == name
+            }?.let { return it.name }
+        }
+        return legacy.takeIf {
+            Files.isRegularFile(it.toPath(), LinkOption.NOFOLLOW_LINKS) && readProvenance(it) == null
         }?.name
     }
 
@@ -2013,7 +2064,7 @@ object ComponentsManager {
         val pkg: ForcedPackage,
         val auto: Boolean,
         val covers: (Proton) -> Boolean,
-        val replaces: String? = null,
+        val replaces: Set<String> = emptySet(),
         val label: String? = null,
     )
 
@@ -2033,8 +2084,7 @@ object ComponentsManager {
     internal fun autoChoiceStale(entry: JSONObject?, wantedFile: String?): Boolean =
         entry != null && entry.optBoolean("auto") && entry.optString("file") != wantedFile
 
-    internal fun catalogRepository(release: String): String =
-        if (release == DD_BIONIC || release == DD_XBOX || release == DD_NIGHTLY) DD_COMPONENTS else NIGHTLIES
+    internal fun catalogRepository(@Suppress("UNUSED_PARAMETER") release: String): String = DD_COMPONENTS
 
     internal fun catalogMatch(items: List<CatalogItem>, file: String, release: String): CatalogItem? =
         items.firstOrNull { it.file == file && it.release == release && it.repository == catalogRepository(release) }
@@ -2100,7 +2150,7 @@ object ComponentsManager {
         val family = FORCED_PACKAGES.filter { it.matches(gpu) }
         val pinned = if (dxvkAuto) family.mapNotNull { base -> base.autoRule()?.let { base to it } } else emptyList()
         val rules = family.map { base -> ForcedRule(base, false, if (pinned.any { it.first == base }) { p -> !follows(p) } else { _ -> true }) } +
-            pinned.map { (base, rule) -> ForcedRule(rule, true, follows, replaces = base.file) } +
+            pinned.map { (base, rule) -> ForcedRule(rule, true, follows, replaces = setOf("dxvk-2.7.1-linux.wcp", base.file)) } +
             listOfNotNull(bridgeRule?.let { ForcedRule(it, true, { true }, label = "${vulkan?.label}: DXVK ${it.file}") })
         if (rules.isEmpty() && !autoPossible) return null
         val installed = protons(context)
@@ -2121,7 +2171,7 @@ object ComponentsManager {
                 val active = state.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(rule.comp)
                 val current = active?.optString("protonVersion") == p.version
                 covers(p) && (forcedPackageWanted(active?.optString("file"), current) ||
-                    (auto && autoChoiceStale(active, rule.file)) || (replaces != null && current && active?.optString("file") == replaces))
+                    (auto && autoChoiceStale(active, rule.file)) || (replaces.isNotEmpty() && current && active?.optString("file").orEmpty() in replaces))
             }
             if (targets.isEmpty()) continue
             val missing = missingPackage(context, rule, lookup, fetch)
@@ -2146,7 +2196,7 @@ object ComponentsManager {
         wcp.delete()
         provenanceFile(wcp).delete()
         val item = lookup(rule.file, rule.release)
-            ?: return "${rule.file} is not in the Nightlies listing; ${LABEL.getValue(rule.comp)} stays on the Proton's copy"
+            ?: return "${rule.file} is not in the package listing; ${LABEL.getValue(rule.comp)} stays on the Proton's copy"
         fetch(item)
         return null
     }

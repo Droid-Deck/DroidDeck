@@ -38,6 +38,36 @@ class ComponentsMenuSourceRaceTest {
     }
 
     @Test
+    fun fexPickerKeepsTheAcceptedRefreshWhenAnOlderCacheReadFinishesLast() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val menu = ComponentsMenu(activity, Handler(Looper.getMainLooper()))
+        val cachedRead = CountDownLatch(1)
+        val releaseCache = CountDownLatch(1)
+        val fresh = item("fex", "DD-FEXCore-new.wcp").copy(release = ComponentsManager.DD_NIGHTLY)
+        val stale = item("fex", "DD-FEXCore-old.wcp").copy(release = ComponentsManager.DD_NIGHTLY)
+        componentsCatalogReader = { _, force, _ ->
+            if (force) {
+                check(cachedRead.await(5, TimeUnit.SECONDS))
+                ComponentsManager.Catalog(listOf(fresh), 2)
+            } else {
+                cachedRead.countDown()
+                check(releaseCache.await(5, TimeUnit.SECONDS))
+                ComponentsManager.Catalog(listOf(stale), 1)
+            }
+        }
+        try {
+            menu.sourcesChanged("fex")
+            assertTrue(cachedRead.await(5, TimeUnit.SECONDS))
+            waitForWorker("components-catalog")
+            assertEquals(listOf(fresh.localFile), menu.fexBuilds.windowsRows.map { it.id })
+        } finally {
+            releaseCache.countDown()
+            waitForWorker("components")
+        }
+        assertEquals(listOf(fresh.localFile), menu.fexBuilds.windowsRows.map { it.id })
+    }
+
+    @Test
     fun preSaveSnapshotCannotRestoreHiddenAvailableRows() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         val menu = ComponentsMenu(activity, Handler(Looper.getMainLooper()))
@@ -47,7 +77,7 @@ class ComponentsMenuSourceRaceTest {
         val refreshedDone = CountDownLatch(1)
         val stale = ComponentsManager.CatalogItem(
             "stale.wcp", "dxvk", "Dxvk-Linux",
-            "https://github.com/the412banner/nightlies/releases/download/Dxvk-Linux/stale.wcp",
+            "https://github.com/droid-deck/droiddeck-components/releases/download/Dxvk-Linux/stale.wcp",
             1, "sha256:${"a".repeat(64)}",
         )
         componentsCatalogReader = { _, force, components ->
@@ -420,7 +450,7 @@ class ComponentsMenuSourceRaceTest {
 
     private fun item(comp: String, file: String) = ComponentsManager.CatalogItem(
         file, comp, "${comp.replaceFirstChar { it.uppercase() }}-Linux",
-        "https://github.com/the412banner/nightlies/releases/download/test/$file",
+        "https://github.com/droid-deck/droiddeck-components/releases/download/test/$file",
         1, "sha256:${comp.first().code.toString(16).repeat(64).take(64)}",
     )
 

@@ -71,6 +71,7 @@ object GitHubArtifacts {
     @JvmStatic @JvmOverloads fun refreshReleases(
         context: Context, key: String, builtIns: List<String>, source: RepositorySources.Source,
         maxPages: Int = 3, cancelled: BooleanSupplier? = null, includeUndigested: Boolean = false,
+        requiredTags: Set<String> = emptySet(),
     ): List<Release> {
         require(maxPages in 1..5) { "Invalid release page limit" }
         require(!includeUndigested || source.repository in builtIns &&
@@ -79,6 +80,7 @@ object GitHubArtifacts {
         }
         val generation = RepositorySources.generation(context, key, builtIns)
         val bound = resolve(context, key, builtIns, source, generation, cancelled)
+        require(requiredTags.size <= PAGE_SIZE) { "Too many pinned release tags" }
         val releases = ArrayList<Release>()
         val raw = JSONArray()
         for (page in 1..maxPages) {
@@ -94,6 +96,20 @@ object GitHubArtifacts {
                 raw.put(encodeRelease(release))
             }
             if (array.length() < PAGE_SIZE) break
+            if (page == maxPages) {
+                // Long-lived package tags can be hundreds of releases behind recent runtime builds.
+                for (tag in requiredTags - releases.map { it.tag }.toSet()) {
+                    validateTag(tag)
+                    requireCurrent(context, key, builtIns, source, generation)
+                    val endpoint = URI("https://api.github.com/repositories/${bound.repositoryId}/releases/tags/${segment(tag)}")
+                    val bytes = fetch(endpoint.toString(), MAX_JSON_BYTES, cancelled) { it == endpoint }
+                    val item = JSONObject(bytes.toString(Charsets.UTF_8))
+                    require(!item.optBoolean("draft") && item.getString("tag_name") == tag) { "Unexpected pinned release" }
+                    val release = parseRelease(bound, item, includeUndigested)
+                    releases.add(release)
+                    raw.put(encodeRelease(release))
+                }
+            }
         }
         val cache = JSONObject().put("schema", 1).put("repository", bound.repository)
             .put("repositoryId", bound.repositoryId).put("releases", raw)
@@ -125,7 +141,7 @@ object GitHubArtifacts {
             require(json.getInt("schema") == 1 && json.getString("repository") == current.repository &&
                 json.getLong("repositoryId") == current.repositoryId)
             val rows = json.getJSONArray("releases")
-            require(rows.length() <= PAGE_SIZE * 5)
+            require(rows.length() <= PAGE_SIZE * 6)
             (0 until rows.length()).map { parseRelease(current, rows.getJSONObject(it), includeUndigested) }
         }.getOrDefault(emptyList())
     }

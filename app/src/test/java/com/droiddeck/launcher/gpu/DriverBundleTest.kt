@@ -390,6 +390,9 @@ class DriverBundleTest {
             SessionState.runtimeDriver = next.linuxId
             AutoDriverTrial.sessionStarting(context, next.androidId, next.linuxId)
             AutoDriverTrial.sessionReady()
+            assertNotNull(DriverBundle.get(context, previous.id))
+            assertTrue(AutoDriverTrial.observe(0, running = true, shown = true))
+            assertFalse(AutoDriverTrial.observe(AutoDriverTrial.GAME_PROVEN_MS, running = true, shown = true))
             assertFalse(TurnipDriver(context).isInstalled(previous.androidId))
             assertFalse(LinuxVulkanDriverManager(context).isInstalled(previous.linuxId))
             assertFalse(TurnipReleases.isDownloaded(context, previous.id))

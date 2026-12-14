@@ -156,6 +156,23 @@ class ComponentsArchiveTest {
     }
 
     @Test
+    fun registrationProtectsOriginalBundlesUntilTheirOwnerIsGone() {
+        val tool = proton("root/.local/share/Steam/compatibilitytools.d/Repairing Extra")
+        val id = ComponentsManager.safeName(tool.name)
+        val source = File(context.cacheDir, "original-dxvk.wcp").also { writeWcp(it) }
+        val archive = ComponentsManager.importPackage(context, source, source.name).file
+        ComponentsManager.swap(context, id, archive)
+        val original = ComponentsManager.stored(context).originals.single { it.comp == "dxvk" }
+        val marker = File(tool, ".droiddeck-registration-pending").apply { createNewFile() }
+        assertTrue(ComponentsManager.stored(context).originals.single { it.comp == "dxvk" }.kept)
+        assertFalse(ComponentsManager.deleteUnusedOriginal(context, id, "dxvk", original.protonVersion))
+        assertTrue(marker.delete())
+        assertTrue(ComponentsManager.stored(context).originals.single { it.comp == "dxvk" }.kept)
+        assertTrue(tool.deleteRecursively())
+        assertTrue(ComponentsManager.deleteUnusedOriginal(context, id, "dxvk", original.protonVersion))
+    }
+
+    @Test
     fun pendingRegistrationProtectsAnActivePackageUntilTheOwnerIsRemoved() {
         val tool = proton("root/.local/share/Steam/compatibilitytools.d/Repairing Extra")
         val id = ComponentsManager.safeName(tool.name)

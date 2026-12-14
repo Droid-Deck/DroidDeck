@@ -292,12 +292,16 @@ object RepositorySources {
             val seen = HashSet<String>()
             val invalidBranchSourceIds = HashSet<String>()
             val rawInvalidCatalogBranches = LinkedHashMap<String, Any>()
-            val rows = (0 until saved.length()).map { index ->
+            val rows = (0 until saved.length()).mapNotNull { index ->
                 val item = saved.getJSONObject(index)
                 val repo = item.getString("repository")
                 require(canonicalRepository(repo) == repo && seen.add(repo))
                 val id = item.getString("id")
                 require(id == digest(repo))
+                // Old WCP policies serialized both built-ins on first bind. The retired
+                // default must not silently become a user-selected download source.
+                if (key.startsWith("wcp/") && repo == "the412banner/nightlies" &&
+                    initial.none { it.repository == repo } && item.optBoolean("builtIn", true)) return@mapNotNull null
                 val savedBranchValue = item.opt("catalogBranch")
                 val invalidBranchType = item.has("catalogBranch") && savedBranchValue !== JSONObject.NULL &&
                     savedBranchValue !is String
@@ -329,6 +333,7 @@ object RepositorySources {
         val rows = JSONArray()
         policy.rows.forEach { row ->
             val item = JSONObject().put("id", row.id).put("repository", row.repository).put("hidden", row.hidden)
+                .put("builtIn", row.builtIn)
             val rawInvalidBranch = policy.rawInvalidCatalogBranches[row.id]
             if (rawInvalidBranch != null) item.put("catalogBranch", rawInvalidBranch)
             else row.catalogBranch?.let { item.put("catalogBranch", it) }

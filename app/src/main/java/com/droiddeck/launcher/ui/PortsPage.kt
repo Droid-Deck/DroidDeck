@@ -73,6 +73,7 @@ import com.droiddeck.launcher.ports.PortApk
 import com.droiddeck.launcher.ports.PortCatalog
 import com.droiddeck.launcher.ports.PortData
 import com.droiddeck.launcher.ports.PortMatch
+import com.droiddeck.launcher.ports.PortPartial
 import com.droiddeck.launcher.ports.PortsState
 import com.droiddeck.launcher.stores.Store
 import com.droiddeck.launcher.stores.StoresState
@@ -503,6 +504,7 @@ private fun appSteps(row: PortRow, apk: PortCatalog.Apk?, inst: PortApk.Installe
     val job = PortsState.active(p.id, PortsState.JobKind.APK)
     val filesError = failed(p.id, PortsState.JobKind.DATA) ?: failed(p.id, PortsState.JobKind.STORE)
     val error = failed(p.id, PortsState.JobKind.APK) ?: PortsState.errors[p.id]?.takeIf { it != filesError }
+    val packageConflict = PortApk.hasPackageConflict(PortsState.packageConflicts[p.id].orEmpty(), apk?.pkg)
     // An update asks for the permission when it is pressed; listed here it would hold a playable port below "ready".
     val wantsInstall = inst == null || switching
     val mayInstall = remember(PortsView.resumes) { PortsState.canInstall(ctx) }
@@ -516,7 +518,8 @@ private fun appSteps(row: PortRow, apk: PortCatalog.Apk?, inst: PortApk.Installe
         add(when {
             job != null -> Step(CheckState.BUSY, stringResource(R.string.ports_check_app_busy), jobText(job, PortsState.JobKind.APK), "port-check-app") { DownloadsLink(p.id) }
             inst == null -> Step(CheckState.WARN, stringResource(R.string.ports_check_app),
-                error ?: listOfNotNull(size, stringResource(R.string.ports_check_app_detail)).joinToString(" · "), "port-check-app")
+                error ?: if (packageConflict) stringResource(R.string.ports_package_conflict)
+                else listOfNotNull(size, stringResource(R.string.ports_check_app_detail)).joinToString(" · "), "port-check-app")
             inst.trust == PortApk.Trust.UNVERIFIED && apk != null && !switching -> Step(CheckState.WARN, stringResource(R.string.ports_check_app_ok),
                 error ?: stringResource(R.string.ports_unverified), "port-check-app") {
                 SecondaryButton(stringResource(R.string.ports_reinstall), compact = true, modifier = Modifier.testTag("port-reinstall-${p.id}")) { PortsState.installApk(ctx, p, apk) }
@@ -749,14 +752,22 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
     val recorded = PortsState.delivered[PortsState.deliveryKey(p.id, need)]
         // A copy into another build's private folder doesn't serve this one.
         ?.takeUnless { appFolder.containsMatchIn(it) && (portTarget == null || (it != portTarget.path && !it.startsWith(portTarget.path.trimEnd('/') + "/"))) }
-    var onDisk by remember(key, portTarget?.path) { mutableStateOf<String?>(null) }
-    LaunchedEffect(key, portTarget?.path, PortsView.resumes, recorded) {
+    val unfinished = PortsState.partial
+    var onDisk by remember(key, portTarget?.path, recorded, unfinished) { mutableStateOf<String?>(null) }
+    LaunchedEffect(key, portTarget?.path, PortsView.resumes, recorded, unfinished) {
         onDisk = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching { listOfNotNull(portTarget, staging).firstOrNull { holdsGame(it, need) }?.path
-                ?: File(staging.path + ".zip").takeIf { zipFits && zipHoldsGame(it, need) }?.path }.getOrNull()
+            val partial = { path: String -> PortPartial.isPartial(unfinished, path) }
+            runCatching {
+                val delivered = recorded?.let(::File)?.takeIf {
+                    if (it.isDirectory) PortMatch.holdsGame(it, need, partial) else !partial(it.path)
+                }
+                delivered?.path
+                    ?: listOfNotNull(portTarget, staging).firstOrNull { PortMatch.holdsGame(it, need, partial) }?.path
+                    ?: File(staging.path + ".zip").takeIf { !partial(it.path) && zipFits && zipHoldsGame(it, need) }?.path
+            }.getOrNull()
         }
     }
-    val out = (recorded ?: onDisk)?.takeIf { running == null }
+    val out = onDisk?.takeIf { running == null }
     val stepTitle: (Int) -> String = { res -> if (several && need != null) "${ctx.getString(res)}: ${need.label}" else ctx.getString(res) }
     val error = failed(p.id, PortsState.JobKind.DATA) ?: failed(p.id, PortsState.JobKind.STORE)
     val steps = buildList {
@@ -923,14 +934,6 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
         }
     }
     return Files(steps, done = out != null, group = group)
-}
-
-// Whether [dir] has what [need] names: its file, every file its instructions list, or for a need that names none, anything.
-private fun holdsGame(dir: File, need: PortCatalog.DataNeed?): Boolean {
-    if (!dir.isDirectory) return false
-    need?.fileName?.let { return PortMatch.locate(dir, it)?.isFile == true }
-    if (need != null && need.names.isNotEmpty()) return PortData.present(dir, need.names).size == need.names.size
-    return !dir.list().isNullOrEmpty()
 }
 
 // A build's own folder under Android/data, media or obb.

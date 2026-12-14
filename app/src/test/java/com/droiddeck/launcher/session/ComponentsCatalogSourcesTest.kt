@@ -16,7 +16,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -38,15 +37,14 @@ import java.nio.file.LinkOption
 import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
 import kotlin.concurrent.thread
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
 class ComponentsCatalogSourcesTest {
     private lateinit var context: Context
+    private val previousFexRefresh = FexCatalog.refreshedAt
     private val productionRefresher = ComponentsManager.catalogRefresher
     private val productionReleaseRefresher = ComponentsManager.catalogReleaseRefresher
     private val productionSidecarReader = ComponentsManager.catalogSidecarReader
@@ -62,11 +60,7 @@ class ComponentsCatalogSourcesTest {
         File(context.filesDir, "components").deleteRecursively()
         File(context.filesDir, "repository-sources").deleteRecursively()
         File(context.cacheDir, "repository-metadata").deleteRecursively()
-        for (comp in ComponentsManager.COMPONENTS) {
-            ComponentsManager.saveSources(context, comp, ComponentsManager.sources(context, comp).map {
-                it.copy(hidden = it.repository == "droid-deck/droiddeck-components")
-            })
-        }
+        FexCatalog.refreshedAt = System.currentTimeMillis()
         ComponentsManager.catalogRefresher = productionRefresher
         ComponentsManager.catalogReleaseRefresher = productionReleaseRefresher
         ComponentsManager.catalogSidecarReader = productionSidecarReader
@@ -79,6 +73,7 @@ class ComponentsCatalogSourcesTest {
 
     @After
     fun tearDown() {
+        FexCatalog.refreshedAt = previousFexRefresh
         ComponentsManager.catalogRefresher = productionRefresher
         ComponentsManager.catalogReleaseRefresher = productionReleaseRefresher
         ComponentsManager.catalogSidecarReader = productionSidecarReader
@@ -114,7 +109,7 @@ class ComponentsCatalogSourcesTest {
         assertEquals(3, calls)
         assertEquals(cached.items.map { it.id }, warmFailure.items.map { it.id })
         assertEquals(cached.fetchedAt, warmFailure.fetchedAt)
-        assertEquals(sources.keys.map { "$it:the412banner/nightlies" }.sorted(), warmFailure.failed.sorted())
+        assertEquals(sources.keys.map { "$it:droid-deck/droiddeck-components" }.sorted(), warmFailure.failed.sorted())
     }
 
     @Test
@@ -159,6 +154,10 @@ class ComponentsCatalogSourcesTest {
 
         @Implementation fun openRead(): FileInputStream {
             if (file.baseFile.name == "components.json") check(Thread.holdsLock(RepositorySources.lock))
+            if (file.baseFile.name.endsWith(".source.json")) {
+                val lock = ComponentsManager::class.java.getDeclaredField("lock").apply { isAccessible = true }.get(null)
+                check(Thread.holdsLock(requireNotNull(lock))) { "Provenance read outside the component lock" }
+            }
             return Shadow.directlyOn(file, AtomicFile::class.java, "openRead")
         }
     }
@@ -173,8 +172,8 @@ class ComponentsCatalogSourcesTest {
     }
 
     @Test
-    @Config(sdk = [34])
-    fun readingPackageProvenanceWaitsForTheReceiptWriter() {
+    @Config(sdk = [34], shadows = [CheckCatalogReadLock::class])
+    fun readingPackageProvenanceSharesTheReceiptWriterLock() {
         val packages = File(context.filesDir, "components/packages").apply { mkdirs() }
         val archive = File(packages, "legacy.wcp").apply { writeText("stored archive") }
         val receiptFile = File(packages, "${archive.name}.source.json")
@@ -183,24 +182,8 @@ class ComponentsCatalogSourcesTest {
         RepositorySources.atomicWrite(receiptFile, receipt("previous.wcp"))
         assertEquals("previous.wcp", ComponentsManager.storedReleaseName(context, archive.name))
 
-        val readerStarted = CountDownLatch(1)
-        val read = FutureTask { ComponentsManager.storedReleaseName(context, archive.name) }
-        ComponentsManager.withLock {
-            val atomic = AtomicFile(receiptFile)
-            val output = atomic.startWrite()
-            try {
-                output.write(receipt("current.wcp"))
-                thread(isDaemon = true) {
-                    readerStarted.countDown()
-                    read.run()
-                }
-                assertTrue(readerStarted.await(5, TimeUnit.SECONDS))
-                assertThrows(TimeoutException::class.java) { read.get(150, TimeUnit.MILLISECONDS) }
-            } finally {
-                atomic.finishWrite(output)
-            }
-        }
-        assertEquals("current.wcp", read.get(5, TimeUnit.SECONDS))
+        RepositorySources.atomicWrite(receiptFile, receipt("current.wcp"))
+        assertEquals("current.wcp", ComponentsManager.storedReleaseName(context, archive.name))
         assertEquals("current.wcp", JSONObject(receiptFile.readText()).getString("name"))
     }
 
@@ -223,7 +206,7 @@ class ComponentsCatalogSourcesTest {
     @Test
     fun oneRepositoryRefreshMapsEveryComponentAndKeepsBridgePackagesAtTheirRuleNames() {
         var calls = 0
-        val repository = RepositorySources.canonicalRepository("The412Banner/Nightlies")
+        val repository = RepositorySources.canonicalRepository("Droid-Deck/DroidDeck-Components")
         fun release(id: Long, tag: String, name: String): GitHubArtifacts.Release {
             val digest = id.toString(16).padStart(64, '0')
             val asset = GitHubArtifacts.Asset(
@@ -276,7 +259,7 @@ class ComponentsCatalogSourcesTest {
 
     @Test
     fun genericSidecarBytesAreValidatedOncePerRefreshAndReusedAcrossScopes() {
-        val repository = RepositorySources.canonicalRepository("The412Banner/Nightlies")
+        val repository = RepositorySources.canonicalRepository("Droid-Deck/DroidDeck-Components")
         val repositoryId = 1234L
         val sidecar = GitHubArtifacts.Asset(
             20, "droiddeck-component.json",
@@ -353,7 +336,7 @@ class ComponentsCatalogSourcesTest {
     fun legacyPackageCannotBeReplacedBetweenValidationAndReceiptWrite() {
         val comp = "dxvk"
         val source = ComponentsManager.sources(context, comp).single {
-            it.repository == RepositorySources.canonicalRepository("The412Banner/Nightlies")
+            it.repository == RepositorySources.canonicalRepository("Droid-Deck/DroidDeck-Components")
         }
         val generation = RepositorySources.generation(
             context, ComponentsManager.sourceScope(comp), ComponentsManager.sourceBuiltIns(comp),
@@ -407,7 +390,7 @@ class ComponentsCatalogSourcesTest {
     @Test
     fun oneScopesRefreshFailureDoesNotPoisonAnotherScopeForTheSameRepository() {
         var calls = 0
-        val repository = RepositorySources.canonicalRepository("The412Banner/Nightlies")
+        val repository = RepositorySources.canonicalRepository("Droid-Deck/DroidDeck-Components")
         fun release(id: Long, tag: String, name: String): GitHubArtifacts.Release {
             val digest = id.toString(16).padStart(64, '0')
             return GitHubArtifacts.Release(id, tag, "", "", "", false, listOf(GitHubArtifacts.Asset(
@@ -529,6 +512,25 @@ class ComponentsCatalogSourcesTest {
     }
 
     @Test
+    fun oldWcpPolicyDropsTheRetiredDefaultAndPreservesExplicitSources() {
+        val key = ComponentsManager.sourceScope("dxvk")
+        val former = RepositorySources.source("the412banner/nightlies")
+        val custom = RepositorySources.source("example/driver-pack")
+        val current = ComponentsManager.sources(context, "dxvk").single().copy(hidden = true)
+        val rows = JSONArray()
+        for (repo in listOf(former, current, custom)) {
+            rows.put(JSONObject().put("id", repo.id).put("repository", repo.repository).put("hidden", repo.hidden))
+        }
+        RepositorySources.atomicWrite(RepositorySources.policyFile(context, key), JSONObject()
+            .put("scope", key).put("schema", 1).put("generation", 3L).put("bindings", JSONObject())
+            .put("sources", rows).toString().toByteArray())
+        val migrated = ComponentsManager.sources(context, "dxvk")
+        assertEquals(listOf(current, custom), migrated)
+        ComponentsManager.saveSources(context, "dxvk", migrated + former)
+        assertEquals(listOf(current, custom, former), ComponentsManager.sources(context, "dxvk"))
+    }
+
+    @Test
     fun legacyGlobalCatalogFallsBackPerScopeAndRespectsHiddenBuiltin() {
         writeLegacyCatalog(listOf(legacyItem("fex", "fex.wcp"), legacyItem("dxvk", "dxvk.wcp")))
         ComponentsManager.saveSources(context, "fex", ComponentsManager.sources(context, "fex"))
@@ -536,7 +538,7 @@ class ComponentsCatalogSourcesTest {
         val before = ComponentsManager.catalog(context, false)
         assertEquals(setOf("fex", "dxvk"), before.items.map { it.comp }.toSet())
         assertEquals(2, before.items.map { it.id }.distinct().size)
-        assertTrue(before.items.all { it.sourceId == RepositorySources.source("the412banner/nightlies").id })
+        assertTrue(before.items.all { it.sourceId == RepositorySources.source("droid-deck/droiddeck-components").id })
 
         ComponentsManager.saveSources(context, "dxvk", ComponentsManager.sources(context, "dxvk").map {
             it.copy(hidden = true)
@@ -546,7 +548,7 @@ class ComponentsCatalogSourcesTest {
     }
 
     @Test
-    fun legacyFallbackDoesNotAttachAnotherRepositorysNightlyToNightlies() {
+    fun refreshReplacesTheRetiredNightliesListingWithTheOfficialSource() {
         val name = "DD-dxvk-3.1.1+153-nightly.wcp"
         val repository = "droid-deck/droiddeck-components"
         val rows = ComponentsManager.sources(context, "dxvk")
@@ -562,7 +564,7 @@ class ComponentsCatalogSourcesTest {
             url = GitHubArtifacts.releaseAssetUrl(repository, "linux-nightly", name),
         )
         writeLegacyCatalog(listOf(
-            legacyItem("dxvk", "dxvk.wcp"),
+            legacyItem("dxvk", "dxvk.wcp").put("url", "https://github.com/The412Banner/Nightlies/releases/download/Dxvk-Linux/dxvk.wcp"),
             legacyItem("dxvk", name).put("release", nightly.release).put("url", nightly.url),
         ))
         ComponentsManager.catalogRefresher = { _, comp, configured, _ ->
@@ -571,7 +573,7 @@ class ComponentsCatalogSourcesTest {
 
         val fresh = ComponentsManager.catalog(context, true)
         assertEquals(listOf(nightly), fresh.items.filter { it.file == name })
-        assertEquals("the412banner/nightlies", fresh.items.single { it.file == "dxvk.wcp" }.repository)
+        assertFalse(fresh.items.any { it.file == "dxvk.wcp" })
         assertEquals(fresh.items, ComponentsManager.catalog(context, false).items)
     }
 
@@ -643,7 +645,7 @@ class ComponentsCatalogSourcesTest {
         writeWcp(payload, "legacy download")
         writeLegacyCatalog(listOf(legacyItem("dxvk", name, payload.length(), Hashes.sha256(payload))))
         val item = ComponentsManager.catalog(context, false).items.single { it.file == name }
-        val source = RepositorySources.source("the412banner/nightlies")
+        val source = RepositorySources.source("droid-deck/droiddeck-components")
         assertEquals(source.id, item.sourceId)
         assertEquals(0L, item.repositoryId)
         var calls = 0
@@ -690,7 +692,7 @@ class ComponentsCatalogSourcesTest {
         val comp = "dxvk"
         val builtIns = ComponentsManager.sourceBuiltIns(comp)
         val source = ComponentsManager.sources(context, comp).single {
-            it.repository == RepositorySources.canonicalRepository("the412banner/nightlies")
+            it.repository == RepositorySources.canonicalRepository("droid-deck/droiddeck-components")
         }
         val generation = RepositorySources.generation(context, ComponentsManager.sourceScope(comp), builtIns)
         val item = ComponentsManager.CatalogItem(
@@ -1178,7 +1180,7 @@ class ComponentsCatalogSourcesTest {
     @Test
     fun identicalImportPreservesDownloadedPackageReceiptAndReturnsStoredReleaseName() {
         val payload = File(context.cacheDir, "export.wcp").also { writeWcp(it, "official FEX", type = "FEXCore-Linux") }
-        val repo = "the412banner/nightlies"
+        val repo = "droid-deck/droiddeck-components"
         val tag = "FexCore-Linux"
         val releaseName = "FEXCore-2612-linux.wcp"
         writeLegacyCatalog(listOf(legacyItem("fex", releaseName, payload.length(), Hashes.sha256(payload))
@@ -1236,7 +1238,7 @@ class ComponentsCatalogSourcesTest {
     private fun testSource(comp: String): RepositorySources.Source {
         val rows = ComponentsManager.sources(context, comp)
         val selected = rows.single {
-            it.repository == RepositorySources.canonicalRepository("The412Banner/Nightlies")
+            it.repository == RepositorySources.canonicalRepository("Droid-Deck/DroidDeck-Components")
         }
         return ComponentsManager.saveSources(
             context, comp, rows.map { it.copy(hidden = it.id != selected.id) },
@@ -1255,7 +1257,7 @@ class ComponentsCatalogSourcesTest {
 
     private fun legacyItem(comp: String, name: String, size: Long = 123, sha: String = "a".repeat(64)) =
         JSONObject().put("file", name).put("comp", comp).put("release", "Dxvk-Linux")
-            .put("url", "https://github.com/The412Banner/Nightlies/releases/download/Dxvk-Linux/$name")
+            .put("url", "https://github.com/Droid-Deck/DroidDeck-Components/releases/download/Dxvk-Linux/$name")
             .put("size", size).put("digest", "sha256:$sha")
 
     private fun writeLegacyCatalog(items: List<JSONObject>) {

@@ -17,6 +17,10 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.DesktopWindows
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.foundation.layout.ColumnScope
+import com.droiddeck.launcher.session.ComponentUpdater
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -29,6 +33,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -139,6 +145,30 @@ class GpuDriversState(
     val activePair: PairRow? get() = pairs.firstOrNull { it.active }
 }
 
+data class FexBuildsState(
+    val mode: String = GPU_MODE_AUTO,
+    val linux: DriverSlot = DriverSlot(),
+    val windows: DriverSlot = DriverSlot(),
+    val pairs: List<PairRow> = emptyList(),
+    val linuxRows: List<DriverRow> = emptyList(),
+    val linuxSelected: String = "",
+    val windowsRows: List<DriverRow> = emptyList(),
+    val windowsSelected: String = "",
+    val auto: List<ComponentUpdater.Status> = emptyList(),
+    val checking: Boolean = false,
+    val status: String = "",
+    val checkedAt: Long = 0L,
+    val summary: String = "",
+)
+
+class FexBuildsActions(
+    val onMode: (String) -> Unit = {},
+    val onPair: (String) -> Unit = {},
+    val onLinux: (String) -> Unit = {},
+    val onWindows: (String) -> Unit = {},
+    val onRefresh: () -> Unit = {},
+)
+
 class GpuDriversActions(
     val onAuto: (Boolean) -> Unit = {},
     val onPair: (String) -> Unit = {},
@@ -227,6 +257,82 @@ internal fun GpuDriversBody(
     LaunchedEffect(Unit) {
         if (!gpu.checking && gpu.busy == null && System.currentTimeMillis() - gpu.checkedAt > STALE_MS) actions.onRefresh()
     }
+    ModePanel(
+        stringResource(R.string.gpu_mode_title),
+        listOf(
+            Triple(GPU_MODE_AUTO, R.string.common_auto, R.string.gpu_mode_auto_detail),
+            Triple(GPU_MODE_PAIR, R.string.gpu_mode_pair, R.string.gpu_mode_pair_detail),
+            Triple(GPU_MODE_MIX, R.string.gpu_mode_mix, R.string.gpu_mode_mix_detail),
+        ),
+        gpu.mode, single, first, actions.onMode,
+        inUse = { InUseCard(gpu, actions, first, onTile = if (gpu.mode == GPU_MODE_MIX) onOpenSlot else null) },
+    ) { mode ->
+        when (mode) {
+            GPU_MODE_AUTO -> AutoBody(gpu, actions)
+            GPU_MODE_PAIR -> PairBody(gpu, actions)
+            else -> MixBody(single, actions, slotFocus, onOpenSlot)
+        }
+    }
+}
+
+@Composable
+internal fun FexBuildsBody(
+    fex: FexBuildsState,
+    actions: FexBuildsActions,
+    single: Boolean,
+    first: FocusRequester,
+    slotFocus: Map<String, FocusRequester>,
+    onOpenSlot: (String, Rect) -> Unit,
+) {
+    LaunchedEffect(Unit) {
+        if (!fex.checking && System.currentTimeMillis() - fex.checkedAt > STALE_MS) actions.onRefresh()
+    }
+    ModePanel(
+        stringResource(R.string.fex_mode_title),
+        listOf(
+            Triple(GPU_MODE_AUTO, R.string.common_auto, R.string.fex_mode_auto_detail),
+            Triple(GPU_MODE_PAIR, R.string.gpu_mode_pair, R.string.fex_mode_pair_detail),
+            Triple(GPU_MODE_MIX, R.string.gpu_mode_mix, R.string.fex_mode_mix_detail),
+        ),
+        fex.mode, single, first, actions.onMode,
+        inUse = {
+            SlotsCard(listOf(
+                SlotSpec(SLOT_FEX_LINUX, Icons.Outlined.Terminal, stringResource(R.string.fex_slot_linux), fex.linux),
+                SlotSpec(SLOT_FEX_WINDOWS, Icons.Outlined.DesktopWindows, stringResource(R.string.fex_slot_windows), fex.windows),
+            ), onTile = if (fex.mode == GPU_MODE_MIX) onOpenSlot else null)
+        },
+    ) { mode ->
+        when (mode) {
+            GPU_MODE_AUTO -> AutoComponentBody(stringResource(R.string.fex_builds_title), fex.auto, fex.checking)
+            GPU_MODE_PAIR -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PanelTitle(stringResource(R.string.fex_pair_title), "")
+                if (fex.pairs.isEmpty()) Text(
+                    stringResource(if (fex.checking) R.string.comp_auto_checking else R.string.fex_none_listed),
+                    fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                PairRows(fex.pairs, null, -1, download = false) { if (!it.active) actions.onPair(it.key) }
+            }
+            else -> SlotButtons(
+                stringResource(R.string.fex_mix_title), "", single,
+                listOf(SLOT_FEX_LINUX to R.string.fex_change_linux, SLOT_FEX_WINDOWS to R.string.fex_change_windows),
+                slotFocus, onOpenSlot,
+            )
+        }
+    }
+}
+
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@Composable
+internal fun ModePanel(
+    title: String,
+    modes: List<Triple<String, Int, Int>>,
+    mode: String,
+    single: Boolean,
+    first: FocusRequester,
+    onMode: (String) -> Unit,
+    inUse: @Composable () -> Unit,
+    body: @Composable (String) -> Unit,
+) {
     val scroll = rememberScrollState()
     val scope = rememberCoroutineScope()
     val placed = remember { arrayOfNulls<LayoutCoordinates>(2) }
@@ -242,36 +348,23 @@ internal fun GpuDriversBody(
         modifier = Modifier.fillMaxSize().onGloballyPositioned { placed[0] = it }.verticalScroll(scroll).padding(bottom = 16.dp)
             .focusProperties { enter = { first } }.focusGroup(),
     ) {
-        InUseCard(gpu, actions, first)
-        PanelHeading(stringResource(R.string.gpu_mode_title))
-        val modes = listOf(
-            Triple(GPU_MODE_AUTO, R.string.common_auto, R.string.gpu_mode_auto_detail),
-            Triple(GPU_MODE_PAIR, R.string.gpu_mode_pair, R.string.gpu_mode_pair_detail),
-            Triple(GPU_MODE_MIX, R.string.gpu_mode_mix, R.string.gpu_mode_mix_detail),
-        )
-        ModeChoices(modes, gpu.mode, single, first, onPick = actions.onMode) { i ->
+        inUse()
+        PanelHeading(title)
+        ModeChoices(modes, mode, single, first, onPick = onMode) { i ->
             if (i == 0) Modifier.onGloballyPositioned { placed[1] = it }.onFocusChanged { if (it.isFocused) revealCard() } else Modifier
         }
-        when (gpu.mode) {
-            GPU_MODE_AUTO -> AutoBody(gpu, actions)
-            GPU_MODE_PAIR -> PairBody(gpu, actions)
-            else -> MixBody(single, actions, slotFocus, onOpenSlot)
-        }
+        body(mode)
     }
 }
 
+private class SlotSpec(val key: String, val icon: ImageVector, val label: String, val slot: DriverSlot)
+
 @Composable
-private fun InUseCard(gpu: GpuDriversState, actions: GpuDriversActions, first: FocusRequester) {
-    val colors = MaterialTheme.colorScheme
-    val pal = LocalPalette.current
-    val shape = RoundedCornerShape(14.dp)
-    Column(
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.fillMaxWidth().clip(shape).background(colors.surface).border(1.dp, pal.line, shape).padding(horizontal = 16.dp, vertical = 12.dp),
-    ) {
-        SlotLine(Icons.Outlined.Monitor, stringResource(R.string.comp_display_driver), gpu.display)
-        Box(Modifier.fillMaxWidth().height(1.dp).background(pal.line))
-        SlotLine(Icons.Outlined.SportsEsports, stringResource(R.string.comp_runtime_driver), gpu.runtime)
+private fun InUseCard(gpu: GpuDriversState, actions: GpuDriversActions, first: FocusRequester, onTile: ((String, Rect) -> Unit)?) {
+    SlotsCard(listOf(
+        SlotSpec(SLOT_DISPLAY, Icons.Outlined.Monitor, stringResource(R.string.comp_display_driver), gpu.display),
+        SlotSpec(SLOT_RUNTIME, Icons.Outlined.SportsEsports, stringResource(R.string.comp_runtime_driver), gpu.runtime),
+    ), onTile) {
         if (gpu.busy != null) LinearProgressIndicator(
             progress = { (gpu.percent.coerceAtLeast(0)) / 100f }, modifier = Modifier.fillMaxWidth(),
         )
@@ -280,24 +373,55 @@ private fun InUseCard(gpu: GpuDriversState, actions: GpuDriversActions, first: F
 }
 
 @Composable
-private fun SlotLine(icon: ImageVector, label: String, slot: DriverSlot) {
+private fun SlotsCard(slots: List<SlotSpec>, onTile: ((String, Rect) -> Unit)?, footer: @Composable ColumnScope.() -> Unit = {}) {
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val stacked = maxWidth < 320.dp
+        val tile: @Composable (Modifier, SlotSpec) -> Unit = { mod, s ->
+            SlotTile(mod, s.icon, s.label, s.slot, onTile?.let { f -> { at: Rect -> f(s.key, at) } })
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (stacked) slots.forEach { tile(Modifier.fillMaxWidth(), it) }
+            else Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                slots.forEach { tile(Modifier.weight(1f).fillMaxHeight(), it) }
+            }
+            footer()
+        }
+    }
+}
+
+@Composable
+private fun SlotTile(modifier: Modifier, icon: ImageVector, label: String, slot: DriverSlot, onClick: ((Rect) -> Unit)?) {
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(colors.surfaceVariant)) {
-            Icon(icon, contentDescription = null, tint = colors.onBackground, modifier = Modifier.size(20.dp))
-        }
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(label, fontSize = 12.5.sp, color = colors.onSurfaceVariant)
-                Pill(slot.source, pal.line2.copy(alpha = 0.6f), colors.onBackground)
-            }
-            Text(slot.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (slot.status.isNotEmpty()) Text(
-                slot.status, fontSize = 12.5.sp, color = if (slot.pending) AttentionAmber else colors.onSurfaceVariant,
-                modifier = Modifier.padding(top = 2.dp),
+    val shape = RoundedCornerShape(16.dp)
+    val src = remember { MutableInteractionSource() }
+    val hot = rememberHot(src)
+    var at by remember { mutableStateOf(Rect.Zero) }
+    Column(
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = modifier.onGloballyPositioned { at = it.boundsInRoot() }.clip(shape).background(colors.surface)
+            .then(if (hot) Modifier.background(pal.signal.copy(alpha = 0.10f)) else Modifier)
+            .glideBorder(hot, shape, pal.signal, pal.line)
+            .then(
+                if (onClick != null) Modifier.hoverable(src)
+                    .clickable(interactionSource = src, indication = null, role = Role.Button) { onClick(at) }
+                    .controllerConfirm { onClick(at) }
+                else Modifier,
             )
+            .padding(14.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(colors.surfaceVariant)) {
+                Icon(icon, contentDescription = null, tint = colors.onBackground, modifier = Modifier.size(18.dp))
+            }
+            Box(Modifier.weight(1f))
+            Pill(slot.source, pal.line2.copy(alpha = 0.6f), colors.onBackground)
         }
+        Text(label, fontSize = 12.5.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(slot.name, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = colors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (slot.status.isNotEmpty()) Text(
+            slot.status, fontSize = 12.5.sp, color = if (slot.pending) AttentionAmber else colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -342,6 +466,7 @@ private fun AutoBody(gpu: GpuDriversState, actions: GpuDriversActions) {
                     else -> null
                 },
                 enabled = gpu.busy == null,
+                radio = false,
                 onClick = p.update?.let { { actions.onPairUpdate(p.key) } },
             )
         }
@@ -361,19 +486,8 @@ private fun PairBody(gpu: GpuDriversState, actions: GpuDriversActions) {
             stringResource(if (gpu.checking) R.string.gpu_checking else R.string.gpu_none_listed),
             fontSize = 13.sp, color = colors.onSurfaceVariant,
         )
-        for (p in rows) PanelRow(
-            p.name, "${p.version} · " + (p.update?.let { stringResource(R.string.proton_update_available, it) } ?: p.detail), selected = p.active,
-            badge = if (p.recommended) stringResource(R.string.gpu_autos_pick) else null,
-            trailing = when {
-                gpu.busy == p.key -> "${gpu.percent.coerceAtLeast(0)}%"
-                p.update != null -> stringResource(R.string.common_update)
-                p.installed -> stringResource(R.string.gpu_installed)
-                else -> stringResource(R.string.common_download)
-            },
-            enabled = gpu.busy == null,
-            // A rebuilt open non-Adreno pair (same release, newer build) is updated in place.
-            onClick = { if (p.update != null) actions.onPairUpdate(p.key) else if (!p.active) actions.onPair(p.key) },
-        )
+        // A rebuilt open non-Adreno pair (same release, newer build) is updated in place.
+        PairRows(rows, gpu.busy, gpu.percent) { p -> if (p.update != null) actions.onPairUpdate(p.key) else if (!p.active) actions.onPair(p.key) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (gpu.pairs.any { !it.suits }) FocusText(stringResource(if (showAll) R.string.gpu_hide_other else R.string.gpu_show_other), pal.signal) { showAll = !showAll }
             FocusText(stringResource(R.string.comp_import_zip), pal.signal, onClick = actions.onImportZip)
@@ -382,10 +496,46 @@ private fun PairBody(gpu: GpuDriversState, actions: GpuDriversActions) {
 }
 
 @Composable
+private fun PairRows(rows: List<PairRow>, busy: String?, percent: Int, download: Boolean = true, onPick: (PairRow) -> Unit) {
+    for (p in rows) PanelRow(
+        p.name, "${p.version} · " + (p.update?.let { stringResource(R.string.proton_update_available, it) } ?: p.detail), selected = p.active,
+        badge = if (p.recommended) stringResource(R.string.gpu_autos_pick) else null,
+        trailing = when {
+            busy == p.key -> "${percent.coerceAtLeast(0)}%"
+            p.update != null -> stringResource(R.string.common_update)
+            p.installed -> stringResource(R.string.gpu_installed)
+            download -> stringResource(R.string.common_download)
+            else -> null
+        },
+        enabled = busy == null,
+        onClick = { onPick(p) },
+    )
+}
+
+@Composable
 private fun MixBody(single: Boolean, actions: GpuDriversActions, slotFocus: Map<String, FocusRequester>, onOpenSlot: (String, Rect) -> Unit) {
     val pal = LocalPalette.current
+    SlotButtons(
+        stringResource(R.string.gpu_mix_title), stringResource(R.string.gpu_mix_hint), single,
+        listOf(SLOT_DISPLAY to R.string.gpu_change_display, SLOT_RUNTIME to R.string.gpu_change_runtime),
+        slotFocus, onOpenSlot,
+    ) {
+        FocusText(stringResource(R.string.comp_import_zip), pal.signal, onClick = actions.onImportZip)
+    }
+}
+
+@Composable
+private fun SlotButtons(
+    title: String,
+    hint: String,
+    single: Boolean,
+    slots: List<Pair<String, Int>>,
+    slotFocus: Map<String, FocusRequester>,
+    onOpenSlot: (String, Rect) -> Unit,
+    footer: @Composable () -> Unit = {},
+) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        PanelTitle(stringResource(R.string.gpu_mix_title), stringResource(R.string.gpu_mix_hint))
+        PanelTitle(title, hint)
         val at = remember { mutableMapOf<String, Rect>() }
         val slotButton: @Composable (String, Int, Modifier) -> Unit = { slot, label, mod ->
             SecondaryButton(
@@ -393,18 +543,17 @@ private fun MixBody(single: Boolean, actions: GpuDriversActions, slotFocus: Map<
                 modifier = mod.focusRequester(slotFocus.getValue(slot)).onGloballyPositioned { at[slot] = it.boundsInRoot() },
             ) { onOpenSlot(slot, at[slot] ?: Rect.Zero) }
         }
-        val buttons: @Composable (Modifier) -> Unit = { mod ->
-            slotButton(SLOT_DISPLAY, R.string.gpu_change_display, mod)
-            slotButton(SLOT_RUNTIME, R.string.gpu_change_runtime, mod)
-        }
+        val buttons: @Composable (Modifier) -> Unit = { mod -> for ((slot, label) in slots) slotButton(slot, label, mod) }
         if (single) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { buttons(Modifier.fillMaxWidth()) }
         else Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { buttons(Modifier.weight(1f)) }
-        FocusText(stringResource(R.string.comp_import_zip), pal.signal, onClick = actions.onImportZip)
+        footer()
     }
 }
 
 internal const val SLOT_DISPLAY = "panel"
 internal const val SLOT_RUNTIME = "rt"
+internal const val SLOT_FEX_LINUX = "fexLinux"
+internal const val SLOT_FEX_WINDOWS = "fexWindows"
 
 @Composable
 internal fun ModeChoices(
@@ -415,17 +564,42 @@ internal fun ModeChoices(
     onPick: (String) -> Unit,
     extra: (Int) -> Modifier = { Modifier },
 ) {
-    val choice: @Composable (Int, Modifier) -> Unit = { i, mod ->
-        val (id, title, detail) = modes[i]
-        PanelRow(
-            stringResource(title), stringResource(detail), selected == id,
-            modifier = mod.then(if (selected == id) Modifier.focusRequester(first) else Modifier).then(extra(i)),
-            onClick = { if (selected != id) onPick(id) },
-        )
-    }
-    if (single) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { modes.indices.forEach { choice(it, Modifier) } }
-    else Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-        modes.indices.forEach { choice(it, Modifier.weight(1f).fillMaxHeight()) }
+    val colors = MaterialTheme.colorScheme
+    val pal = LocalPalette.current
+    val outer = RoundedCornerShape(14.dp)
+    val inner = RoundedCornerShape(11.dp)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().clip(outer).background(colors.surface).border(1.dp, pal.line, outer)
+                .selectableGroup().padding(3.dp),
+        ) {
+            modes.forEachIndexed { i, (id, title, _) ->
+                val on = selected == id
+                val src = remember { MutableInteractionSource() }
+                val hot = rememberHot(src)
+                val pick = { if (!on) onPick(id) }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.weight(1f).heightIn(min = 44.dp)
+                        .then(if (on) Modifier.focusRequester(first) else Modifier).then(extra(i))
+                        .clip(inner)
+                        .background(if (on) pal.signal.copy(alpha = 0.16f) else if (hot) pal.signal.copy(alpha = 0.10f) else Color.Transparent)
+                        .glideBorder(hot, inner, pal.signal, if (on) pal.signal else Color.Transparent)
+                        .hoverable(src).selectable(selected = on, interactionSource = src, indication = null, role = Role.RadioButton, onClick = pick)
+                        .controllerConfirm(onClick = pick)
+                        .padding(horizontal = 6.dp),
+                ) {
+                    Text(
+                        stringResource(title), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold,
+                        color = if (on) pal.signal else if (hot) colors.onBackground else colors.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        modes.firstOrNull { it.first == selected }?.let { (_, _, detail) ->
+            Text(stringResource(detail), fontSize = 13.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp))
+        }
     }
 }
 
@@ -438,7 +612,7 @@ internal fun PanelHeading(text: String) {
 internal fun PanelTitle(title: String, hint: String) {
     Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.padding(top = 4.dp)) {
         Text(title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
-        Text(hint, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (hint.isNotEmpty()) Text(hint, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -460,6 +634,7 @@ internal fun PanelRow(
     badge: String? = null,
     trailing: String? = null,
     enabled: Boolean = true,
+    radio: Boolean = true,
     onClick: (() -> Unit)?,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -479,12 +654,12 @@ internal fun PanelRow(
             )
             .padding(horizontal = 14.dp, vertical = 10.dp),
     ) {
-        Box(
+        if (radio) Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier.size(20.dp).border(2.dp, if (selected) pal.signal else colors.onSurfaceVariant, CircleShape),
         ) { if (selected) Box(Modifier.size(10.dp).background(pal.signal, CircleShape)) }
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (selected) pal.signal else colors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (selected && radio) pal.signal else colors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (detail.isNotEmpty()) Text(detail, fontSize = 12.5.sp, color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (badge != null) Pill(badge, pal.signal.copy(alpha = 0.16f), pal.signal)

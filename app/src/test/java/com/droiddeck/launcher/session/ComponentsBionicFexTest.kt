@@ -119,6 +119,7 @@ class ComponentsBionicFexTest {
         }
         val bionicFile = stored(bionic, ComponentsManager.DD_BIONIC, ComponentsManager.catalogRepository(ComponentsManager.DD_BIONIC), 'c')
         val wrong = stored(linux, "FexCore-Linux", "owner/custom", 'a')
+        val former = stored(linux, "FexCore-Linux", "the412banner/nightlies", 'd')
         val official = stored(linux, "FexCore-Linux", ComponentsManager.catalogRepository("FexCore-Linux"), 'b')
         val legacy = File(dir, linux).apply { writeText("old download") }
         ComponentsManager.saveSources(context, "fex", ComponentsManager.sources(context, "fex").map { it.copy(hidden = true) })
@@ -133,6 +134,13 @@ class ComponentsBionicFexTest {
         assertEquals(ownTool, ComponentsManager.twinUser(state, listOf(bionicTool, ownTool), official.name, lookup, name))
         assertNull(ComponentsManager.twinUser(state, listOf(bionicTool, ownTool), wrong.name, lookup, name))
         assertTrue(official.delete())
+        assertEquals(former.name, ComponentsManager.launchStoredFex(context, ownTool, bionicFile.name))
+        assertEquals(setOf(bionicFile.name, former.name),
+            ComponentsManager.packagesInUse(state, protons, ComponentsManager.storedTwinLookup(context), name))
+        assertTrue(former.delete())
+        assertEquals(legacy.name, ComponentsManager.launchStoredFex(context, ownTool, bionicFile.name))
+        File(dir, "${former.name}.source.json").copyTo(File(dir, "${legacy.name}.source.json"))
+        legacy.writeText(linux)
         assertEquals(legacy.name, ComponentsManager.launchStoredFex(context, ownTool, bionicFile.name))
         assertTrue(legacy.delete())
         assertNull(ComponentsManager.launchStoredFex(context, ownTool, bionicFile.name))

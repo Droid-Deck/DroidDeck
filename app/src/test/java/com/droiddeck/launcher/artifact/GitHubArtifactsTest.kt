@@ -131,6 +131,36 @@ class GitHubArtifactsTest {
         assertEquals("ref=dev", requests.single { it.path.endsWith("/catalog.json") }.rawQuery)
     }
 
+    @Test fun pinnedTagsBeyondThePageLimitUseTheBoundRepositoryAndValidatedRelease() {
+        val page = JSONArray()
+        repeat(30) { index ->
+            page.put(JSONObject().put("id", index + 1).put("tag_name", "recent-$index").put("assets", JSONArray()))
+        }
+        val lookups = mutableListOf<String>()
+        var wrongTag = false
+        GitHubArtifacts.openConnection = { url ->
+            val body = when (url.path) {
+                "/repos/example/drivers" -> """{"id":123,"full_name":"Example/Drivers"}"""
+                "/repositories/123/releases" -> page.toString()
+                "/repositories/123/releases/tags/v1" -> {
+                    lookups.add(url.path)
+                    release().put("id", 42).put("tag_name", if (wrongTag) "v2" else "v1").toString()
+                }
+                else -> error("Unexpected metadata request: $url")
+            }
+            Response(url, body = body)
+        }
+        fun refresh() = GitHubArtifacts.refreshReleases(app, key, defaults, source,
+            maxPages = 1, requiredTags = setOf("v1", "recent-1"))
+        val releases = refresh()
+        assertEquals(31, releases.size)
+        assertEquals(sha, releases.single { it.tag == "v1" }.assets.single().sha256)
+        assertEquals(listOf("/repositories/123/releases/tags/v1"), lookups)
+        wrongTag = true
+        assertTrue(runCatching { refresh() }.isFailure)
+        assertEquals(releases, GitHubArtifacts.cachedReleases(app, key, defaults, source))
+    }
+
     @Test fun refreshBindsIdentityAndRetainsLastGoodCatalogAfterFailure() {
         successfulTransport()
         val results = GitHubArtifacts.refreshReleases(app, key, defaults, source)

@@ -63,6 +63,24 @@ class DroidDeckProtonDefaultTest(unittest.TestCase):
                                               request={"name": "source-droiddeck", "seq": 1})
             self.assertEqual(default, "source-droiddeck")
 
+    def test_only_official_qualified_bionic_counts_as_own_proton_for_native_guest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            entries = {}
+            for repo in ("droid-deck/droiddeck-proton", "example/proton"):
+                source_id = hashlib.sha256(repo.encode()).hexdigest()
+                digest = "b" * 64
+                name = "DroidDeck-Bionic-14.1-aarch64--dd-%s-%s" % (source_id, digest)
+                path = Path(tmp) / "compatibilitytools.d" / name
+                path.mkdir(parents=True)
+                receipt = {"schema": 1, "repository": repo, "sourceId": source_id, "sha256": digest,
+                           "toolId": "bionic", "baseId": "bionic"}
+                (path / ".droiddeck-source.json").write_text(json.dumps(receipt))
+                entries[repo] = name
+            catalog = COMPAT["tool_catalog"](tmp, entries)
+            self.assertEqual([], COMPAT["own_builds"](catalog))
+            self.assertEqual(["droid-deck/droiddeck-proton"],
+                             [tool["name"] for tool in COMPAT["own_builds"](catalog, bionic=True)])
+
     def test_a_replacement_seen_while_steam_runs_still_moves_the_default_later(self):
         _, mapping, state = self.run_default(
             {"default": OLD["name"], "own_proton": True, "tools": [VALVE, OLD]}, [("0", OLD["name"])], [VALVE, NEW], settle=False)

@@ -7,7 +7,9 @@ import android.os.Looper
 import androidx.compose.ui.geometry.Rect
 import com.droiddeck.launcher.frontend.AutoComponents
 import com.droiddeck.launcher.runtime.LinuxRuntime
+import com.droiddeck.launcher.runtime.NativeGuest
 import com.droiddeck.launcher.session.ExperimentalProtons
+import com.droiddeck.launcher.session.Onboarding
 import com.droiddeck.launcher.session.ProtonExtras
 import com.droiddeck.launcher.session.SessionSnapshots
 import com.droiddeck.launcher.session.SessionState
@@ -292,6 +294,21 @@ class ProtonMenuAutoTest {
         assertNotEquals(ProtonExtras.OWN, menu.protonBusyId)
         waitUntil { menu.protonBusyId == null }
         assertTrue(older.isDirectory)
+    }
+
+    @Test fun aBionicInstallClearsTheSetupProtonFailureOnlyWhenItSucceeds() {
+        NativeGuest.hook(root).apply { parentFile!!.mkdirs(); writeText("") }
+        File(root, "usr/lib/ld-linux-aarch64.so.1").writeText("")
+        Onboarding.fail(Onboarding.Step.PROTON, "download failed")
+        menu.installer = { _, _ -> "failed" }
+        menu.installProton(ProtonExtras.BIONIC)
+        waitUntil { menu.protonBusyId == null }
+        assertEquals("download failed", Onboarding.failed.value[Onboarding.Step.PROTON])
+        menu.installer = { tool, _ -> install("${tool.prefix}-14.1-r223"); null }
+        menu.installProton(ProtonExtras.BIONIC)
+        waitUntil { menu.protonBusyId == null }
+        assertFalse(Onboarding.Step.PROTON in Onboarding.failed.value)
+        assertTrue(Onboarding.facts.value.proton)
     }
 
     @Test fun aFinishedInstallStartsTheComponentCheckAndAFailedOneDoesNot() {

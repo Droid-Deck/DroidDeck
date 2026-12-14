@@ -32,9 +32,13 @@ import java.util.TimeZone
 object DeviceReport {
     private const val TAG = "DeviceReport"
 
-    internal fun cpuFeaturesSummary(cpuInfo: String): String = cpuInfo.lineSequence()
+    internal fun cpuFeatureLists(cpuInfo: String): List<List<String>> = cpuInfo.lineSequence()
         .filter { it.substringBefore(':').trim() == "Features" }
-        .map { it.substringAfter(':').trim().split(Regex("\\s+")).filter(String::isNotEmpty).joinToString(" ") }
+        .map { it.substringAfter(':').trim().split(Regex("\\s+")).filter(String::isNotEmpty) }
+        .toList()
+
+    internal fun cpuFeaturesSummary(cpuInfo: String): String = cpuFeatureLists(cpuInfo)
+        .map { it.joinToString(" ") }
         .filter(String::isNotEmpty).distinct().joinToString(" | ").ifEmpty { "not reported" }
 
     internal fun buildDate(millis: Long): String? = millis.takeIf { it > 0 }?.let {
