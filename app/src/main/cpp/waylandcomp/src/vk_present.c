@@ -67,6 +67,8 @@ struct vkp_image {
     void *cpu_dst;
     size_t cpu_size, cpu_map_size;
     int cpu_fd;
+    int cpu_fresh;
+    uint64_t cpu_mark;
     enum vkp_image_source source_type;
     int source_fd;
     uint32_t source_drm_format, source_stride, source_offset;
@@ -1686,7 +1688,12 @@ static void release_external_client_draws(VkCommandBuffer cmd, const struct vkp_
     }
 }
 
-static void copy_mapped_dmabuf(const struct vkp_image *img) {
+static void copy_mapped_dmabuf(struct vkp_image *img) {
+    if (!img->cpu_fresh) return;
+    if (!vkp_queue_passed(img->cpu_mark) &&
+        timed_wait(g_flight[(img->cpu_mark - 1) % FLIGHTS].in_done, 1000000000ULL) != VK_SUCCESS)
+        return;
+    img->cpu_fresh = 0;
     struct dma_buf_sync sync = {.flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ};
     ioctl(img->cpu_fd, DMA_BUF_IOCTL_SYNC, &sync);
     memcpy(img->cpu_dst, img->cpu_src, img->cpu_size);
@@ -1694,10 +1701,13 @@ static void copy_mapped_dmabuf(const struct vkp_image *img) {
     ioctl(img->cpu_fd, DMA_BUF_IOCTL_SYNC, &sync);
 }
 
-static void stage_linear_dmabuf(VkCommandBuffer cmd, const struct vkp_image *img) {
+static void stage_linear_dmabuf(VkCommandBuffer cmd, struct vkp_image *img) {
     if (!img || !img->linear_buf) return;
     const int mapped = img->cpu_src != NULL;
-    if (mapped) copy_mapped_dmabuf(img);
+    if (mapped) {
+        copy_mapped_dmabuf(img);
+        img->cpu_mark = g_flights_in + 1;
+    }
     const VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     VkBufferMemoryBarrier acquire = mapped ? vkp_linear_dmabuf_host_copy(img->linear_buf)
                                            : vkp_linear_dmabuf_ownership(img->linear_buf, g_qfam, VK_ACCESS_TRANSFER_READ_BIT, 1);
@@ -1726,6 +1736,10 @@ static void stage_linear_dmabufs(VkCommandBuffer cmd, const struct vkp_draw *dra
         for (int j = 0; j < i; j++) if (draws[j].img == draws[i].img) { seen = 1; break; }
         if (!seen) stage_linear_dmabuf(cmd, draws[i].img);
     }
+}
+
+void vkp_image_note_commit(struct vkp_image *img) {
+    if (img) img->cpu_fresh = 1;
 }
 
 int vkp_image_is_dmabuf(const struct vkp_image *img) {
@@ -1868,6 +1882,7 @@ static VkResult map_dmabuf_buffer(struct vkp_image *img, int *fd, VkDeviceSize s
     img->cpu_map_size = (size_t)size;
     img->cpu_size = (size_t)need;
     img->cpu_fd = *fd;
+    img->cpu_fresh = 1;
     *fd = -1;
     VkBufferCreateInfo bci = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = need,
                               .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE};

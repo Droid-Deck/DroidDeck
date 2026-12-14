@@ -152,6 +152,40 @@ static void stub_destroy_image(VkDevice d, VkImage i, const VkAllocationCallback
 static void stub_destroy_buffer(VkDevice d, VkBuffer b, const VkAllocationCallbacks *a) { (void)d; (void)b; (void)a; freed_buffers++; }
 static void stub_free(VkDevice d, VkDeviceMemory m, const VkAllocationCallbacks *a) { (void)d; (void)m; (void)a; freed_memory++; }
 
+#define FLIGHTS 6
+static struct { VkFence in_done; } g_flight[FLIGHTS];
+static int fence_done[FLIGHTS];
+static uint64_t g_flights_in;
+static int g_unsettled;
+static const int g_dev_state = 1;
+static int waits;
+static VkFence waited;
+static uint8_t staged_before_wait[4096];
+
+static int fence_slot(VkFence f) {
+    for (int i = 0; i < FLIGHTS; i++) if (g_flight[i].in_done == f) return i;
+    assert(0);
+    return -1;
+}
+static VkResult stub_wait_fences(VkDevice d, uint32_t n, const VkFence *f, VkBool32 all, uint64_t t) {
+    (void)d; (void)all;
+    assert(n == 1 && t == 0);
+    return fence_done[fence_slot(*f)] ? VK_SUCCESS : VK_TIMEOUT;
+}
+static VkResult timed_wait(VkFence fence, uint64_t timeout) {
+    assert(timeout > 0);
+    waits++;
+    waited = fence;
+    memcpy(staged_before_wait, staging, sizeof(staging));
+    fence_done[fence_slot(fence)] = 1;
+    return VK_SUCCESS;
+}
+static void queue_frame(void) {
+    fence_done[g_flights_in % FLIGHTS] = 0;
+    g_flights_in++;
+    g_unsettled = 1;
+}
+
 static struct {
     PFN_vkCmdPipelineBarrier CmdPipelineBarrier;
     PFN_vkCmdCopyBufferToImage CmdCopyBufferToImage;
@@ -163,9 +197,12 @@ static struct {
     PFN_vkDestroyImage DestroyImage;
     PFN_vkDestroyBuffer DestroyBuffer;
     PFN_vkFreeMemory FreeMemory;
+    PFN_vkWaitForFences WaitForFences;
 } g_vk = {stub_barrier, stub_copy, stub_create_buffer, stub_buffer_reqs, stub_allocate, stub_bind, stub_map,
-          stub_destroy_image, stub_destroy_buffer, stub_free};
+          stub_destroy_image, stub_destroy_buffer, stub_free, stub_wait_fences};
 
+%(passed)s
+%(note)s
 %(memory_type)s
 %(copy)s
 %(stage)s
@@ -212,6 +249,41 @@ int main(void) {
     assert(first_buffer_barrier.srcQueueFamilyIndex == VK_QUEUE_FAMILY_IGNORED);
     assert(first_buffer_barrier.dstQueueFamilyIndex == VK_QUEUE_FAMILY_IGNORED);
     assert(buffer_barrier_counts[0] == 1 && buffer_barrier_counts[1] == 0);
+    assert(waits == 0);
+
+    for (int i = 0; i < FLIGHTS; i++) g_flight[i].in_done = (VkFence)(uintptr_t)(0x60 + i);
+    queue_frame();
+    fill(fd, 17, size);
+    stage_linear_dmabuf((VkCommandBuffer)(uintptr_t)0x51, &img);
+    assert(copies == 2 && waits == 0);
+    assert(memcmp(staging, want, (size_t)need) == 0);
+    queue_frame();
+
+    vkp_image_note_commit(&img);
+    uint8_t next[4096];
+    assert(pread(fd, next, (size_t)need, 0) == (ssize_t)need);
+    stage_linear_dmabuf((VkCommandBuffer)(uintptr_t)0x52, &img);
+    assert(waits == 1 && waited == g_flight[1].in_done);
+    assert(memcmp(staged_before_wait, want, (size_t)need) == 0);
+    assert(memcmp(staging, next, (size_t)need) == 0);
+    assert(copies == 3);
+
+    queue_frame();
+    fence_done[2] = 1;
+    fill(fd, 33, size);
+    assert(pread(fd, next, (size_t)need, 0) == (ssize_t)need);
+    vkp_image_note_commit(&img);
+    stage_linear_dmabuf((VkCommandBuffer)(uintptr_t)0x53, &img);
+    assert(waits == 1);
+    assert(memcmp(staging, next, (size_t)need) == 0);
+
+    for (int i = 0; i <= FLIGHTS; i++) queue_frame();
+    fill(fd, 45, size);
+    assert(pread(fd, next, (size_t)need, 0) == (ssize_t)need);
+    vkp_image_note_commit(&img);
+    stage_linear_dmabuf((VkCommandBuffer)(uintptr_t)0x54, &img);
+    assert(waits == 1);
+    assert(memcmp(staging, next, (size_t)need) == 0);
 
     destroy_image_objects(&img);
     assert(img.cpu_src == NULL && img.cpu_dst == NULL);
@@ -348,6 +420,8 @@ class VkLinearDmabufTest(unittest.TestCase):
         self.assertIsNotNone(image, "struct vkp_image not found in vk_present.c")
         harness = MAPPED_HARNESS % {
             "image": source.group(0) + "\n" + image.group(0),
+            "passed": function(vk, "vkp_queue_passed"),
+            "note": function(vk, "vkp_image_note_commit"),
             "memory_type": function(vk, "memory_type"),
             "copy": function(vk, "copy_mapped_dmabuf"),
             "stage": function(vk, "stage_linear_dmabuf"),
@@ -373,6 +447,11 @@ class VkLinearDmabufTest(unittest.TestCase):
         imp = function(vk, "vkp_image_import_dmabuf")
         self.assertIn("vkp_linear_dmabuf_through_buffer(g_drm_modifiers && g_dmabuf_import, modifier, as_blit_dst)", imp)
         self.assertIn("vkp_padded_linear_target_needs_layout(g_drm_modifiers, modifier, format, w, stride, offset)", imp)
+
+    def test_every_dmabuf_commit_refreshes_the_mapped_copy(self):
+        comp = (SRC / "compositor.c").read_text()
+        self.assertIn("vkp_image_note_commit(b->img);", function(comp, "take_dmabuf"))
+        self.assertIn("vkp_image_note_commit(db->img);", function(comp, "cursor_publish_buffer"))
 
 
 if __name__ == "__main__":
