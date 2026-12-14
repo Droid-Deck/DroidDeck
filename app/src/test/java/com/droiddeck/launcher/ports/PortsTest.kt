@@ -780,6 +780,30 @@ class PortsTest {
         assertTrue(PortsState.deliveredAny("partial-port"))
     }
 
+    @Test fun aCompletedSingleFileDoesNotUnblockItsPartialParent() {
+        val app = RuntimeEnvironment.getApplication()
+        val looper = shadowOf(android.os.Looper.getMainLooper())
+        val folder = tmp.newFolder("paused-export")
+        val old = folder.resolve("half.bin").apply { writeText("half") }
+        val data = folder.resolve("Data.rsdk").apply { writeText("complete") }
+        val key = PortsState.deliveryKey("single-file", null)
+        PortsState.markPartial(app, folder.path)
+        PortsState.markDelivered(app, key, data.path)
+        looper.idle()
+        assertTrue(PortsState.isPartial(folder.path))
+        assertTrue(PortsState.isPartial(old.path))
+        assertFalse(PortsState.isPartial(data.path))
+        assertTrue(PortsState.deliveredAny("single-file"))
+
+        PortsState.loadPartial(app, prune = true)
+        looper.idle()
+        assertFalse(PortsState.isPartial(data.path))
+        PortsState.markPartial(app, folder.path)
+        looper.idle()
+        assertTrue(PortsState.isPartial(data.path))
+        assertFalse(PortsState.deliveredAny("single-file"))
+    }
+
     private fun partialOnDisk(app: android.content.Context): Set<String> =
         JSONArray(File(app.filesDir, "ports/partial.json").readText()).let { a -> (0 until a.length()).map(a::getString).toSet() }
 

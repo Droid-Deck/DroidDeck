@@ -51,10 +51,10 @@ object PortsState {
     var partial by mutableStateOf<Set<String>>(emptySet())
         private set
 
-    fun isPartial(path: String) = partial.isNotEmpty() && generateSequence(File(path).absoluteFile) { it.parentFile }.any { it.path in partial }
+    fun isPartial(path: String) = PortPartial.isPartial(partial, path)
 
     private val partialLock = Any()
-    private val unsavedRemovals = HashSet<String>()
+    private var pendingEdits = PortPartial.PendingEdits()
     private var partialVersion = 0L
     private var partialShown = 0L
 
@@ -68,20 +68,24 @@ object PortsState {
     private fun editPartial(app: Context, required: Boolean = false, edit: (Set<String>) -> Set<String>) {
         val (version, next) = synchronized(partialLock) {
             val before = readPartial(app)
-            val next = edit(before - unsavedRemovals)
-            if (next == before) unsavedRemovals -= next
+            val next = edit(pendingEdits.applyTo(before))
+            if (next == before) pendingEdits = PortPartial.PendingEdits()
             else runCatching { writeAtomic(partialFile(app), org.json.JSONArray(next.toList()).toString()) }
-                .onSuccess { unsavedRemovals.clear() }
-                .onFailure { Log.w(TAG, "partial: $it"); unsavedRemovals += before - next; if (required) throw it }
+                .onSuccess { pendingEdits = PortPartial.PendingEdits() }
+                .onFailure {
+                    Log.w(TAG, "partial: $it")
+                    if (required) throw it
+                    pendingEdits = PortPartial.PendingEdits(added = next - before, removed = before - next)
+                }
             ++partialVersion to next
         }
         main.post { if (version > partialShown) { partialShown = version; partial = next } }
     }
 
-    internal fun markPartial(app: Context, path: String) = editPartial(app, required = true) { it + File(path).absolutePath }
+    internal fun markPartial(app: Context, path: String) = editPartial(app, required = true) { PortPartial.begin(it, path) }
 
     internal fun loadPartial(app: Context, prune: Boolean) =
-        editPartial(app) { paths -> if (prune) paths.filterTo(HashSet()) { File(it).exists() || busy(File(it)) } else paths }
+        editPartial(app) { paths -> if (prune) PortPartial.prune(paths) { it.exists() || busy(it) } else paths }
 
     private fun writeAtomic(target: File, text: String) {
         val file = android.util.AtomicFile(target.apply { parentFile?.mkdirs() })
@@ -112,7 +116,7 @@ object PortsState {
     private val markedAt = mutableMapOf<String, Long>()
 
     internal fun markDelivered(app: Context, key: String, path: String) {
-        editPartial(app) { it - File(path).absolutePath }
+        editPartial(app) { PortPartial.finish(it, path, isFile = File(path).isFile) }
         main.post {
             markedAt[key] = ++marks
             delivered = delivered + (key to path)
