@@ -498,11 +498,11 @@
     <string name="comp_display_driver_hint">Desenha os fotogramas no ecrã em ambos os modos. Reinicie a app para aplicar.</string>
     <string name="comp_import_adrenotools">Importar um zip do AdrenoTools…</string>
     <string name="comp_never">nunca</string>
-    <string name="comp_nightlies_checked">Última verificação das Nightlies: %1$s</string>
+    <string name="comp_nightlies_checked">Pacotes verificados: %1$s</string>
     <string name="comp_title">Componentes</string>
     <string name="comp_about">Acerca dos Componentes</string>
     <string name="comp_check_drivers">Procurar novos controladores</string>
-    <string name="comp_check_nightlies">Procurar novos pacotes nas Nightlies</string>
+    <string name="comp_check_nightlies">Procurar novos pacotes</string>
     <string name="comp_proton">Proton</string>
     <string name="comp_proton_note">O Proton escolhido aqui executa todos os jogos que não escolheram o seu próprio no Steam, e uma alteração feita no Steam também aparece aqui. O Steam substitui o Proton da Valve quando o atualiza; os originais são mantidos por versão.</string>
     <string name="comp_scope">Configuração</string>
@@ -584,10 +584,10 @@
     <string name="comp_delete_package_body">Remove o pacote da app. Pode transferi-lo novamente.</string>
     <string name="comp_delete_original_title">Eliminar este original?</string>
     <string name="comp_delete_original_body">Este original de %1$s é de uma versão anterior de %2$s. O original da versão atual é sempre mantido.</string>
-    <string name="comp_nightlies_count">Nas Nightlies · %1$d</string>
+    <string name="comp_nightlies_count">Disponíveis · %1$d</string>
     <string name="comp_channel_stable">Estável</string>
     <string name="comp_channel_nightly">Nightly</string>
-    <string name="comp_refresh_to_list">Atualize para listar os pacotes nas Nightlies e no DroidDeck.</string>
+    <string name="comp_refresh_to_list">Atualize para listar os pacotes do DroidDeck.</string>
     <string name="comp_nothing_new">Nada de novo desde a última verificação.</string>
     <string name="comp_import_wcp">Importar .wcp</string>
     <string name="comp_restore_original">Restaurar o original deste Proton</string>
@@ -1693,7 +1693,7 @@
     <string name="comp_imported">%1$s importado</string>
     <string name="comp_swap_cancelled">A troca pendente foi cancelada.</string>
     <string name="comp_pick_wcp">Escolha um pacote de componente (-linux .wcp)</string>
-    <string name="comp_nightlies_unreachable">Não foi possível aceder às Nightlies</string>
+    <string name="comp_nightlies_unreachable">Não foi possível aceder às versões dos pacotes</string>
     <string name="comp_stored">%1$s guardado</string>
     <string name="comp_download_failed">Falha na transferência: %1$s</string>
     <string name="drivers_pick_linux">Escolha um controlador do runtime Linux (zip -Linux ou pacote Android + Linux)</string>
@@ -2499,7 +2499,7 @@
     <string name="cmgr_original_kept">O original da versão instalada é mantido: é o caminho de volta.</string>
     <string name="cmgr_not_stored">Não guardado</string>
     <string name="cmgr_deleted_original">Original de %1$s de %2$s eliminado.</string>
-    <string name="cmgr_nightlies_only">As transferências vêm apenas das versões Nightlies e DroidDeck</string>
+    <string name="cmgr_nightlies_only">As transferências vêm apenas das versões do DroidDeck</string>
     <string name="cmgr_nightly_replaced">A transferência falhou: esta versão nightly pode ter sido substituída por uma mais recente. Atualize a lista e tente novamente.</string>
     <string name="cmgr_list_predates_checksums">Esta lista de pacotes é anterior às somas de verificação - atualize-a e tente novamente</string>
     <string name="cmgr_checksum_mismatch">A soma de verificação não corresponde</string>

@@ -42,6 +42,7 @@ jobs:
           python3 -I tools/dxvk/check_d3d9_single_sample.py "$src"
           python3 -I tools/dxvk/check_keyed_mutex_fence.py "$src/src/dxvk/dxvk_image.cpp"
           python3 -I tools/dxvk/check_keyed_mutex_release_flush.py "$src/src/d3d11/d3d11_resource.cpp"
+          bash tools/components/apply-series.sh tools/dxvk/patches/gplasync "$src"
       - name: PowerVR pack recipe
         run: |
           set -euo pipefail
