@@ -1,8 +1,10 @@
 # GamePort by moi952
 
 GamePort (https://github.com/gameport-project/gameport-app, GPLv3) installs the Android builds of Steam games on
-headsets. DroidDeck's GamePort tab follows its idea and reads its public catalog
-(https://github.com/gameport-project/gameport-catalog). The patching framework in
+headsets. DroidDeck's Steam APKs tab follows its idea and reads its public catalog
+(https://github.com/gameport-project/gameport-catalog). The engine under the tab (`app/src/main/java/com/droiddeck/launcher/gameport/core/`)
+is a reduced port of GamePort's core modules at the same commit: the catalog, library, install, save sync, achievement, play time,
+extra content and expansion-file parts, without GamePort's screens and the services only they used. The patching framework in
 `app/src/main/java/com/droiddeck/launcher/gameport/patch/` is a port of GamePort's `core/patch` module
 (`ApkPatchEngine`, `ApkPatch`, the patches under `patches/`, `ZipRewriter`, `ResourceTableNames`, `IconBadger`,
 `PatchVersioning`, `json/` and `unity/`), taken at commit 4815ed1fcd83 of gameport-project/gameport-app. Each file names its
