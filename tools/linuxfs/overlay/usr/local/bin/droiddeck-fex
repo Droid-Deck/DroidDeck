@@ -4,6 +4,7 @@ import fcntl
 import filecmp
 import gzip
 import json
+import lzma
 import os
 import re
 import runpy
@@ -496,7 +497,13 @@ def overlay_scout_dir(scout_dir, root):
                     continue
                 soname = elf_soname(src)
                 if soname == name:
-                    clone(src, os.path.join(target, name))
+                    dst = os.path.join(target, name)
+                    try:
+                        clone(src, dst)
+                    except OSError:
+                        with contextlib.suppress(OSError):
+                            os.unlink(dst)
+                        raise
                     existing.add(name)
                 elif os.path.islink(src) and soname and soname != name:
                     aliases.append((name, soname))
@@ -508,14 +515,18 @@ def overlay_scout_dir(scout_dir, root):
 
 def overlay_scout(scout, root):
     if not scout:
-        return
+        return True
     kind, path = scout
     if kind == "dir":
-        overlay_scout_dir(path, root)
-        return
+        try:
+            overlay_scout_dir(path, root)
+        except OSError as error:
+            say("could not read Steam Linux Runtime 1.0 (scout) libraries (%s)" % error)
+            return False
+        return True
     extract_dir = "%s.scout.%d.tmp" % (os.path.join(STATE, "rootfs"), os.getpid())
-    os.makedirs(extract_dir, exist_ok=True)
     try:
+        os.makedirs(extract_dir, exist_ok=True)
         wanted = ["steam-runtime/%s/%s" % (top, arch) for top in ("lib", "usr/lib") for arch in ARCH_DIRS]
         tar_bin = shutil.which("tar")
         extracted_ok = False
@@ -525,6 +536,9 @@ def overlay_scout(scout, root):
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
             extracted_ok = rc == 0 and any(os.path.isdir(os.path.join(extract_dir, w)) for w in wanted)
+            if not extracted_ok:
+                remove_tree(extract_dir)
+                os.makedirs(extract_dir, exist_ok=True)
         if not extracted_ok:
             prefixes = tuple(w + "/" for w in wanted)
             with tarfile.open(path, "r:xz") as tf:
@@ -549,10 +563,13 @@ def overlay_scout(scout, root):
                                 shutil.copyfileobj(src_f, dst_f)
                             os.chmod(dest, member.mode & 0o777 or 0o755)
         overlay_scout_dir(os.path.join(extract_dir, "steam-runtime"), root)
-    except (OSError, tarfile.TarError) as error:
+    except (OSError, tarfile.TarError, lzma.LZMAError, EOFError) as error:
         say("could not read Steam Linux Runtime 1.0 (scout) libraries (%s)" % error)
+        return False
     finally:
-        remove_tree(extract_dir)
+        with contextlib.suppress(OSError):
+            remove_tree(extract_dir)
+    return True
 
 
 def build_rootfs(base, provider, scout=None):
@@ -594,7 +611,8 @@ def build_rootfs(base, provider, scout=None):
                     mirror(path, provided, name, os.path.join(tmp, top, entry), tmp)
             else:
                 mirror(source, None, entry, os.path.join(tmp, top), tmp)
-    overlay_scout(scout, tmp)
+    if not overlay_scout(scout, tmp):
+        stamp += "\nscout incomplete"
     write_if_changed(os.path.join(tmp, MARKER), stamp)
     old = "%s.%d.old" % (rootfs, os.getpid())
     if os.path.lexists(rootfs):

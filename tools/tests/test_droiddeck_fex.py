@@ -2,6 +2,7 @@ import contextlib
 import gzip
 import io
 import json
+import lzma
 import os
 import runpy
 import shutil
@@ -1066,6 +1067,99 @@ class PrepareTest(FexTestCase):
                     fex, _ = self.quiet(FEX["prepare"])
                 self.assertEqual((Path(fex["rootfs"]) / "lib/i386-linux-gnu/libpng12.so.0").read_bytes(), png_bytes)
                 self.assertFalse([p for p in state_rootfs.parent.iterdir() if p.name.startswith("rootfs.")])
+
+    def test_scout_tarball_failure_marks_rootfs_incomplete_and_retries(self):
+        self.fex_tool()
+        sniper = self.runtime()
+        FEX["materialize"](str(sniper))
+        self.graphics(sniper)
+        png_bytes = elf_with_soname(3, "libpng12.so.0")
+        archive = self.steam / "ubuntu12_32/steam-runtime.tar.xz"
+        archive.parent.mkdir(parents=True, exist_ok=True)
+        with tarfile.open(archive, "w:xz") as tf:
+            real = tarfile.TarInfo("steam-runtime/lib/i386-linux-gnu/libpng12.so.0")
+            real.size = len(png_bytes)
+            real.mode = 0o755
+            tf.addfile(real, io.BytesIO(png_bytes))
+
+        with mock.patch("shutil.which", return_value=None), \
+                mock.patch("tarfile.open", side_effect=OSError("no space left on device")):
+            fex, said = self.quiet(FEX["prepare"])
+        rootfs = Path(fex["rootfs"])
+        self.assertIn("could not read Steam Linux Runtime 1.0 (scout) libraries", said)
+        self.assertIn("scout incomplete", (rootfs / ".droiddeck-fex").read_text())
+        self.assertFalse((rootfs / "lib/i386-linux-gnu/libpng12.so.0").exists())
+
+        with mock.patch("shutil.which", return_value=None):
+            fex, retry = self.quiet(FEX["prepare"])
+        self.assertIn("built the x86 runtime", retry)
+        self.assertNotIn("scout incomplete", (rootfs / ".droiddeck-fex").read_text())
+        self.assertEqual((rootfs / "lib/i386-linux-gnu/libpng12.so.0").read_bytes(), png_bytes)
+        _, steady = self.quiet(FEX["prepare"])
+        self.assertNotIn("built the x86 runtime", steady)
+
+    def test_scout_corrupt_tarball_xz_errors_are_best_effort(self):
+        self.fex_tool()
+        sniper = self.runtime()
+        FEX["materialize"](str(sniper))
+        self.graphics(sniper)
+        archive = self.steam / "ubuntu12_32/steam-runtime.tar.xz"
+        archive.parent.mkdir(parents=True, exist_ok=True)
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:xz") as tf:
+            payload = elf_with_soname(3, "libpng12.so.0") + (b"\x01\x02\x03\x04" * 4096)
+            real = tarfile.TarInfo("steam-runtime/lib/i386-linux-gnu/libpng12.so.0")
+            real.size = len(payload)
+            real.mode = 0o755
+            tf.addfile(real, io.BytesIO(payload))
+        full = buf.getvalue()
+        archive.write_bytes(full[:len(full) // 2])
+
+        for label, patch_cm, expected in (
+            ("truncated", contextlib.nullcontext(), "end-of-stream"),
+            ("lzma", mock.patch("tarfile.open", side_effect=lzma.LZMAError("corrupt input")), "corrupt input"),
+        ):
+            with self.subTest(label=label):
+                state_rootfs = self.home / ".local/share/droiddeck-fex/rootfs"
+                if state_rootfs.exists():
+                    shutil.rmtree(state_rootfs)
+                with mock.patch("shutil.which", return_value=None), patch_cm:
+                    fex, said = self.quiet(FEX["prepare"])
+                self.assertIsNotNone(fex)
+                self.assertIn("could not read Steam Linux Runtime 1.0 (scout) libraries", said)
+                self.assertIn(expected, said)
+                self.assertIn("scout incomplete", (Path(fex["rootfs"]) / ".droiddeck-fex").read_text())
+
+    def test_scout_directory_error_is_best_effort_and_retries(self):
+        self.fex_tool()
+        sniper = self.runtime()
+        FEX["materialize"](str(sniper))
+        self.graphics(sniper)
+        scout = self.steam / "ubuntu12_32/steam-runtime"
+        png_bytes = elf_with_soname(3, "libpng12.so.0")
+        self.write(scout / "lib/i386-linux-gnu/libpng12.so.0", png_bytes)
+
+        real_clone = G["clone"]
+
+        def failing_clone(source, target, parents=()):
+            if str(source).startswith(str(scout)):
+                Path(target).write_bytes(b"partial")
+                raise OSError("simulated read error")
+            return real_clone(source, target, parents)
+
+        with mock.patch.dict(G, {"clone": failing_clone}):
+            fex, said = self.quiet(FEX["prepare"])
+        rootfs = Path(fex["rootfs"])
+        self.assertIn("could not read Steam Linux Runtime 1.0 (scout) libraries", said)
+        self.assertIn("scout incomplete", (rootfs / ".droiddeck-fex").read_text())
+        self.assertFalse((rootfs / "lib/i386-linux-gnu/libpng12.so.0").exists())
+
+        fex, retry = self.quiet(FEX["prepare"])
+        self.assertIn("built the x86 runtime", retry)
+        self.assertNotIn("scout incomplete", (rootfs / ".droiddeck-fex").read_text())
+        self.assertEqual((rootfs / "lib/i386-linux-gnu/libpng12.so.0").read_bytes(), png_bytes)
+        _, steady = self.quiet(FEX["prepare"])
+        self.assertNotIn("built the x86 runtime", steady)
 
 
 class ExtractTest(FexTestCase):
