@@ -214,6 +214,26 @@ class WinCompSourcesTest {
             WinCompSources.xbox(folder))
     }
 
+    @Test fun xboxDirectXActionWhoseNameEndsInSvcTurnsOnD3dx9() {
+        val folder = tmp.newFolder("xbox-svc")
+        File(folder, "MicrosoftGame.config").writeText(
+            """<Game><CustomInstallActions><Folder>vcredist</Folder><InstallActionList>
+              |<InstallAction File="2010\DirectX\DX9Install_svc.exe" Name="DX9Install"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        assertEquals(listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14", "d3dx9" to "DX9Install"),
+            WinCompSources.xbox(folder))
+    }
+
+    @Test fun xboxVcActionKeepsItsOwnYearUnderAFolderOfAnotherYear() {
+        val folder = tmp.newFolder("xbox-vc-year")
+        File(folder, "MicrosoftGame.config").writeText(
+            """<Game><CustomInstallActions><Folder>vcredist</Folder><InstallActionList>
+              |<InstallAction File="DirectX\Jun2010\setup_vc2013.exe" Name="VC2013"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        assertEquals(listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14", "vcredist2013" to "VC2013"),
+            WinCompSources.xbox(folder))
+    }
+
     @Test fun xboxInstallActionsDecodeCharacterReferences() {
         assertEquals(listOf("InstallDX" to "Redist/DXSETUP.exe", "VC&2010" to "Redist/vcredist_2010_x86.exe", "\"Bad'" to "Redist/&#0;<x>.exe"),
             WinCompSources.xboxInstallActions("""<CustomInstallActions><Folder>Re&#x64;ist</Folder><InstallActionList>
@@ -256,6 +276,8 @@ class WinCompSourcesTest {
                 """<InstallAction File="DXSETUP.exe" Name="DX9Install"/></InstallActionList></CustomInstallActions>""",
             valid + "<CustomInstallActions>".repeat(60_000),
             valid + "<!--".repeat(60_000),
+            "<CustomInstallActions><InstallActionList><InstallAction " + "a".repeat(60_000) + "/>" +
+                """<InstallAction File="DXSETUP.exe" Name="DX9Install"/></InstallActionList></CustomInstallActions>""",
         )
         for (config in configs) {
             val start = System.nanoTime()

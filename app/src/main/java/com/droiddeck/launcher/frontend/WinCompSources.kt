@@ -56,7 +56,7 @@ object WinCompSources {
     private val XBOX_FOLDER = Regex("""<Folder>\s*([^<]{1,260}?)\s*</Folder>""")
     private val XBOX_ACTION = Regex("""<InstallAction\b((?:[^<>"']++|"[^"]*+"|'[^']*+')*+)>""")
     private val XML_COMMENT = Regex("""(?s)<!--.*?(?:-->|\z)""")
-    private val XML_ATTRIBUTE = Regex("""([A-Za-z_][\w.:-]*)\s*=\s*(?:"([^"]*+)"|'([^']*+)')""")
+    private val XML_ATTRIBUTE = Regex("""(?<![\w.:-])([A-Za-z_][\w.:-]*+)\s*+=\s*+(?:"([^"]*+)"|'([^']*+)')""")
 
     private val XML_REFERENCE = Regex("""&(?:#(\d{1,7})|#[xX]([0-9A-Fa-f]{1,6})|(amp|lt|gt|quot|apos));""")
     private val XML_ENTITIES = mapOf("amp" to "&", "lt" to "<", "gt" to ">", "quot" to "\"", "apos" to "'")

@@ -70,4 +70,16 @@ class DependencyDetectorTest {
         assertEquals(listOf("vcredist2022"), DependencyDetector.componentsFor("vcredist/DirectX/setup_vc.exe"))
         assertEquals(listOf("d3dx9"), DependencyDetector.componentsFor("vcredist/2010/DirectX/setup.dx.exe"))
     }
+
+    @Test fun onlyVcTokensMarkAVcInstallerName() {
+        assertEquals(listOf("d3dx9"), DependencyDetector.componentsFor("vcredist/2010/DirectX/DX9Install_svc.exe"))
+        assertEquals(listOf("vcredist2010"), DependencyDetector.componentsFor("vcredist/2010/DirectX/vcrun2010.exe"))
+        assertEquals(listOf("vcredist2013"), DependencyDetector.componentsFor("vcredist/DirectX/setup_vc2013.exe"))
+    }
+
+    @Test fun theInstallerNamesYearWinsOverItsFolders() {
+        assertEquals(listOf("vcredist2013"), DependencyDetector.componentsFor("vcredist/DirectX/Jun2010/setup_vc2013.exe"))
+        assertEquals(listOf("vcredist2013"), DependencyDetector.componentsFor("vcredist/2010/vcredist_2013_x64.exe"))
+        assertEquals(listOf("vcredist2010"), DependencyDetector.componentsFor("_CommonRedist/vcredist/2010/vcredist_x86.exe"))
+    }
 }

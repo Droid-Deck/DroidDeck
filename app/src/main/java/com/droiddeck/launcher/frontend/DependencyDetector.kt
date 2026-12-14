@@ -139,10 +139,10 @@ object DependencyDetector {
         val vcName = name.startsWith("vcredist") || name.startsWith("vc_redist")
         val folders = path.substringBeforeLast('/', "")
         val vcFolder = maxOf(folders.lastIndexOf("vcredist"), folders.lastIndexOf("vc_redist"))
-        val vcInstaller = name.contains("vc")
+        val vcInstaller = VC_INSTALLER.containsMatchIn(name)
         if (!vcInstaller && vcFolder >= 0 && folders.lastIndexOf("directx") > vcFolder && name.endsWith(".exe")) return listOf("d3dx9")
         if (path.contains("vcredist") || path.contains("vc_redist") || vcName) {
-            val year = YEAR_TO_VCREDIST.keys.firstOrNull { path.contains(it) }
+            val year = path.split('/').asReversed().firstNotNullOfOrNull { part -> YEAR_TO_VCREDIST.keys.firstOrNull { part.contains(it) } }
             return when {
                 year != null -> listOf(YEAR_TO_VCREDIST.getValue(year))
                 isDir -> emptyList()
@@ -177,6 +177,7 @@ object DependencyDetector {
         "msvcp90" to "vcredist2008", "msvcr90" to "vcredist2008",
         "msvcp80" to "vcredist2005", "msvcr80" to "vcredist2005",
     )
+    private val VC_INSTALLER = Regex("""(?<![a-z])(?:ms)?vc(?:_?redist|run|(?![a-z]))""")
     private val D3DX9_RE = Regex("""d3dx9_\d+\.dll""")
     private val D3DX11_RE = Regex("""d3dx11_\d+\.dll""")
     private val D3DCOMPILER_RE = Regex("""d3dcompiler_\d+\.dll""")
