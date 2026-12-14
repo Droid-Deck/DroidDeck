@@ -4,6 +4,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 debs=$(realpath "${1:?directory with the DroidDeck-built .deb files}")
 out=$(realpath -m "${2:?out dir}")
 runtime_id=${3:?runtime id, e.g. ubuntu-r1}
+scrcpy_server=$(realpath "${4:?patched scrcpy server jar}")
 [ "$(uname -m)" = aarch64 ] || { echo 'the Ubuntu runtime needs a native arm64 runner' >&2; exit 1; }
 source "$here/base.env"
 fetch() { curl -fsSL --proto '=https' --proto-redir '=https' --retry 6 --retry-delay 5 --retry-all-errors -o "$1" "$2"; }
@@ -39,7 +40,7 @@ stage() {
 seal() {
   for m in dev/pts dev proc sys; do sudo umount "$root/$m"; done
   sudo rm -f "$root/etc/resolv.conf"
-  printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' | sudo tee "$root/etc/resolv.conf" >/dev/null
+  printf '# DroidDeck configures DNS at launch.\nnameserver 127.0.0.1\n' | sudo tee "$root/etc/resolv.conf" >/dev/null
 }
 unseal() {
   sudo cp /etc/resolv.conf "$root/etc/resolv.conf"
@@ -47,6 +48,11 @@ unseal() {
 }
 
 stage runtime
+case $(sudo chroot "$root" dpkg-query -W -f='${Version}' scrcpy) in
+  3.3.4-*) ;;
+  *) echo "The scrcpy client must match the patched 3.3.4 server" >&2; exit 1 ;;
+esac
+sudo install -D -m 644 "$scrcpy_server" "$root/usr/share/droiddeck/scrcpy-server.jar"
 seal
 sudo mv "$root/tmp/droiddeck" "$work/src-keep"
 sudo chroot "$root" dpkg-query -W -f '${Package} ${Version}\n' > "$out/$runtime_id.packages.txt"

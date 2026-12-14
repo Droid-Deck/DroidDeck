@@ -5,9 +5,18 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
@@ -15,6 +24,8 @@ import com.droiddeck.launcher.R
 import com.droiddeck.launcher.input.ControllerPrefs
 import com.droiddeck.launcher.input.InputLibraries
 import com.droiddeck.launcher.input.InputProfiles
+import com.droiddeck.launcher.input.InputRole
+import com.droiddeck.launcher.input.InputStockLayouts
 import org.junit.Assert.assertEquals
 import com.droiddeck.launcher.input.InputAction
 import com.droiddeck.launcher.input.InputControl
@@ -39,6 +50,34 @@ class InputUiLayoutTest {
         for (name in listOf("input-profiles", "input-surfaces", "controller")) context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
     }
 
+    @Test fun drawerMixNameAndConfirmStayInTheDrawerWindow() {
+        val context = RuntimeEnvironment.getApplication()
+        val initial = InputLibraries.read(context).selectPart(false, InputRole.SECONDARY, InputStockLayouts.TRACKPAD)
+        var saved = initial
+        compose.setContent {
+            DroidDeckTheme {
+                Surface {
+                    var library by remember { mutableStateOf(initial) }
+                    val host = remember { MenuHost() }
+                    Column(Modifier.testTag("drawer-window").verticalScroll(rememberScrollState())) {
+                        SharedInputRoleMix(host, false, library, { Modifier }, { _, change ->
+                            library = change(library)
+                            saved = library
+                        }, inWindow = true)
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag("input-profile-expand").performScrollTo().performClick()
+        compose.onNodeWithTag("input-save-combination").performScrollTo().performClick()
+        val confirm = compose.onNode(hasTestTag("input-save-combination-confirm") and
+            hasAnyAncestor(hasTestTag("drawer-window")))
+        confirm.assertIsDisplayed().assertIsNotEnabled()
+        compose.onNodeWithTag("input-save-combination-name").performScrollTo().performTextInput("Drawer mix")
+        confirm.performScrollTo().assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals("Drawer mix", saved.profile(saved.activeId(false)).name) }
+    }
+
     @Test fun layoutThumbnailDoesNotPaintOverItsRowOrAdjacentControls() {
         val context = RuntimeEnvironment.getApplication()
         val library = InputLibraries.read(context)
@@ -61,8 +100,8 @@ class InputUiLayoutTest {
         } } } }
         compose.onNodeWithTag("input-profile-desktop").performScrollTo().assertIsDisplayed().performClick()
         compose.onNodeWithTag("input-part-physical").performScrollTo().assertIsDisplayed().performClick()
-        compose.onNodeWithTag("input-binding-a").performScrollTo().assertIsDisplayed().performClick()
-        compose.onNodeWithTag("input-action-save").assertIsDisplayed()
+        compose.onNodeWithTag("input-buttons-pad").assertIsDisplayed()
+        compose.onNodeWithTag("setting-action-type").performScrollTo().assertIsDisplayed()
         screenshot("phone-properties")
     }
 
@@ -91,15 +130,15 @@ class InputUiLayoutTest {
                     FocusGlideHost {
                         SetupPanel(FrontEndState(
                             installed = null, ready = false, available = null, busy = false, stage = "", percent = -1,
-                            desktopInstalled = false, offlineAccount = null, offline = false, frameGenLabel = "",
+                            desktopInstalled = false, offlineAccount = null, frameGenLabel = "",
                             romsDir = null, logsEnabled = false, steamGames = emptyList(), emulators = emptyList(), running = null,
                             controller = ControllerPrefs.read(context),
                         ), FrontEndActions(
                             onPlay = {}, onPlayDesktopUi = {}, onSteamGame = {}, onDesktop = {}, onEmulator = {},
                             onRom = {}, onResume = {}, onSteamSettings = {}, onDesktopSettings = {},
                             onInstallPackage = {}, onRemovePackage = {}, onRuntime = {}, onFrameGenPick = {},
-                            onImportLossless = {}, onProtons = {}, onComponents = {}, onPerformance = {},
-                            onRoms = {}, onFiles = {}, onLogs = {}, onOffline = {},
+                            onProtons = {}, onComponents = {}, onPerformance = {},
+                            onRoms = {}, onFiles = {}, onLogs = {},
                             
                             onSetPhantomProcessLimit = { _, _ -> }, controller = ControllerActions({}),
                         ), onOpenDeveloperOptions = {}, onRequestWirelessAdb = {}, onPairWirelessDebugging = {})
