@@ -3113,6 +3113,7 @@
     <string name="bnet_dl_starting">Starting Blizzard\'s downloader…</string>
     <string name="bnet_dl_waiting">Waiting for Battle.net to close…</string>
     <string name="bnet_dl_queued">Waiting for the other Battle.net download…</string>
+    <string name="bnet_dl_ownership_unknown">Could not check Battle.net\'s install records for this folder. Try again in a moment.</string>
     <string name="bnet_dl_client_first">Open Battle.net and sign in once, then install its games here.</string>
     <string name="bnet_dl_failed">Blizzard\'s downloader stopped: %1$s</string>
     <string name="bnet_dl_stalled">Blizzard\'s downloader stopped making progress.</string>

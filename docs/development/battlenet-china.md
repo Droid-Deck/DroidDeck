@@ -16,7 +16,7 @@ earlier plan that treated #1705 as pending.
 | World of Warcraft Classic | `wow_classic` | same uid | `wow_classic` | 5.5.4.70631 | none |
 | World of Warcraft Classic Era | `wow_classic_era` | same uid | `wow_classic_era` | 1.15.9.70576 | none |
 | World of Warcraft Classic Anniversary | `wow_classic_anniversary` | same uid | `wow_anniversary` | 2.5.6.70577 | none |
-| World of Warcraft: Forever | `wow_forever` | same uid, or unknown uid with product `wowf` | `wowf` | 1.60.1.70790 | in `TITLES`, excluded from `STORE` |
+| World of Warcraft: Forever | `wow_forever` | same uid, or unknown uid with product `wowf` | `wowf` | 1.60.1.70790 | in `TITLES` and `STORE` (its own card) |
 | Diablo III | `diablo3` | `d3cn` | `d3cn` | 2.8.1.101167 | alias; install and update use `d3cn` |
 | Diablo II: Resurrected | `osi` | `osic` | `osic` | 3.3.93854 | alias; install and update use `osic` |
 | StarCraft II | `s2` | `s2_cn` | `s2c` | 5.0.17.98370 | alias; install maps uid to `s2_cn` and product to `s2c` |
@@ -160,10 +160,10 @@ so the failure is reported instead of looking like `exit 0`.
   is unverified. This change does not claim to fix it.
 - Store region filtering: the store is a static global catalogue and there is no separate
   China "owned" feed.
-- WoW Classic family cards and deduplication: `STORE` keeps one `WoWC` card and the game
-  list keeps one folder per launch code. This is an existing design, not a China uid issue.
-- `wow_forever` (in `TITLES`, excluded from `STORE`) and `wow_classic_titan` (not in
-  `TITLES`) catalogue entries.
+- WoW Classic family cards and deduplication: `STORE` excludes the `WoWC` cards entirely;
+  separately, the installed game list keeps one folder per launch code, so look there for
+  installed Classic copies. This is an existing design, not a China uid issue.
+- `wow_classic_titan` (not in `TITLES`) catalogue entry.
 - Covers for titles without a Steam app id still depend on `us.shop.battle.net`.
 - The Battle.net client installer's region; it is pinned to `downloader.battle.net`.
 

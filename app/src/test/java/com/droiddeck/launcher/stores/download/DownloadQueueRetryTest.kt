@@ -306,6 +306,42 @@ class DownloadQueueRetryTest {
         DownloadQueue.clear(app, entry.key)
     }
 
+    @Test fun aCancelledRunningInstallIsNotRestoredWhileItsWorkerIsStillStopping() {
+        SavedQueue.resetForTest()
+        val item = CatalogItem(Store.BATTLENET, "durable-cancel", "Durable cancel", null)
+        SavedQueue.remember(app, item, null)
+        val saved = File(app.filesDir, "store-queue.json").apply { delete() }
+        val entry = DownloadEntry(Store.BATTLENET, item.id, item.title)
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        DownloadQueue.enqueue(app, entry) {
+            object : DownloadQueue.DownloadJob {
+                override fun run(handle: DownloadQueue.JobHandle): String? {
+                    started.countDown()
+                    release.await()
+                    return null
+                }
+                override fun cancel(deleteFiles: Boolean) {}
+            }
+        }
+        try {
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            fun listed(): Boolean = saved.isFile && saved.readText().contains("durable-cancel")
+            val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (!listed() && System.nanoTime() < until) Thread.sleep(10)
+            assertTrue("a running install is saved so a restart can resume it", listed())
+            DownloadQueue.cancel(app, entry.key)
+            // The worker has not stopped: the saved queue alone must already say the install is cancelled.
+            val gone = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (listed() && System.nanoTime() < gone) Thread.sleep(10)
+            assertFalse("a cancelled install must not come back after a process stop", listed())
+        } finally {
+            release.countDown()
+            SavedQueue.resetForTest()
+            saved.delete()
+        }
+    }
+
     @Test fun aFactorylessFailedBattleNetEntryDoesNotBlockAReplacement() {
         val entry = DownloadEntry(
             Store.BATTLENET, "factoryless-failure", "Factoryless failure",

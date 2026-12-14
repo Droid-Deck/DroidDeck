@@ -39,10 +39,9 @@ object NoSteamLaunch {
     }?.takeIf { it.isNotEmpty() && GameEnvironment.validScope(it) }
 
     fun battleNetTitleScope(context: Context, code: String): String? {
-        val games = runCatching { com.droiddeck.launcher.runtime.BattleNet.games(context) }.getOrDefault(emptyList())
         return AddedGames.scan(context).firstOrNull { game ->
             game.source == com.droiddeck.launcher.stores.Store.BATTLENET.id &&
-                game.storeId?.let { com.droiddeck.launcher.runtime.BattleNet.launchCode(games, it, game.folder) } == code
+                game.storeId?.let { com.droiddeck.launcher.runtime.BattleNet.launchCode(context, it, game.folder) } == code
         }?.let { settingsId(it).toString() }
     }
 

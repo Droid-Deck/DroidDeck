@@ -318,6 +318,8 @@ object DownloadQueue {
             if (wasRunning) {
                 item.pauseRequested = false
                 item.cancelled.set(true)
+                // Persist the cancellation now: the worker may take a while to stop and the process may not outlive it.
+                saveLocked()
                 val deleting = StoreInstalls.collectingDiscards {
                     if (runCatching { item.job?.cancel(deleteFiles = true) }.isFailure) cleanupFinished(cleanupKey)
                 }
@@ -403,6 +405,11 @@ object DownloadQueue {
     private var publishPending = false
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
+    /** A cancelled running job stays RUNNING until its worker stops; it must not come back after a process stop meanwhile. */
+    private fun saveLocked() {
+        SavedQueue.save(items.values.filterNot { it.cancelled.get() && !it.pauseRequested }.map { it.entry })
+    }
+
     private fun publishLocked(progressOnly: Boolean = false) {
         val now = android.os.SystemClock.uptimeMillis()
         if (progressOnly) {
@@ -416,7 +423,7 @@ object DownloadQueue {
             }
         }
         lastPublishAt = now
-        if (!progressOnly) SavedQueue.save(items.values.map { it.entry })
+        if (!progressOnly) saveLocked()
         val list = items.values.map { it.entry }.sortedByDescending { it.startedAt }
         StoresState.post { StoresState.publishDownloads(list) }
     }

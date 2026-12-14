@@ -84,6 +84,12 @@ class BattleNetTest {
         LinuxRuntime.rootDir(context).deleteRecursively()
     }
 
+    private fun awaitCleanup(folder: File) {
+        val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (BattleNetInstall.isCleaning(folder) && System.nanoTime() < until) Thread.sleep(10)
+        assertFalse("the cancel cleanup must finish", BattleNetInstall.isCleaning(folder))
+    }
+
     @Test fun theIdIsTheShortcutIdTheScriptNames() {
         val crc = CRC32().apply { update("\"droiddeck-battlenet\"Battle.net".toByteArray()) }.value
         assertEquals(crc or 0x80000000L, BattleNet.APP_ID)
@@ -516,7 +522,7 @@ class BattleNetTest {
             uninstalled.set(true)
             true
         }).cancel(true)
-        Thread.sleep(100)
+        awaitCleanup(folder)
         assertFalse("a registration whose folder was missing is still pre-existing", uninstalled.get())
     }
 
@@ -560,7 +566,7 @@ class BattleNetTest {
             true
         }) { listOf("osic") }
         installer.cancel(true)
-        Thread.sleep(100)
+        awaitCleanup(folder)
         assertFalse("a registration that existed before the task must survive", uninstalled.get())
     }
 
@@ -667,7 +673,9 @@ class BattleNetTest {
             Store.BATTLENET, "osi", "Diablo II: Resurrected", null,
             extra = mapOf(BattleNetInstall.PREEXISTING to "0"),
         )
-        val installer = BattleNetInstaller(context, item, folder, false, cleanupVerifyMs = 0, uninstall = { true }) {
+        val ownership = Ownership(item)
+        ownership.createdFolder.set(true)
+        val installer = BattleNetInstaller(context, item, folder, false, ownership = ownership, cleanupVerifyMs = 0, uninstall = { true }) {
             listOf("osic")
         }
         BattleNetInstaller::class.java.getDeclaredField("started").apply { isAccessible = true }
@@ -676,8 +684,7 @@ class BattleNetTest {
             .get(installer) as CountDownLatch
         installer.cancel(true)
         ended.countDown()
-        val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
-        while (BattleNetCleanup.get(context, folder) == null && System.nanoTime() < until) Thread.sleep(10)
+        awaitCleanup(folder)
         assertTrue("the folder must stay while the registration exists", folder.exists())
         assertEquals(BattleNetCleanup.PENDING, BattleNetCleanup.get(context, folder)?.state)
     }
@@ -702,8 +709,7 @@ class BattleNetTest {
             .get(installer) as CountDownLatch
         installer.cancel(true)
         ended.countDown()
-        val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-        while (folder.exists() && System.nanoTime() < until) Thread.sleep(10)
+        awaitCleanup(folder)
         assertFalse(folder.exists())
         assertNull(BattleNetCleanup.get(context, folder))
     }
@@ -794,11 +800,13 @@ class BattleNetTest {
             uninstalled.set(true)
             true
         }) { null }
-        runCatching { installer.run(DownloadQueue.JobHandle("battlenet:snapshot-failure", AtomicBoolean(false))) }
+        val result = installer.run(DownloadQueue.JobHandle("battlenet:snapshot-failure", AtomicBoolean(false)))
+        assertEquals("the install must stop before any Agent work", context.getString(com.droiddeck.launcher.R.string.bnet_dl_ownership_unknown), result)
+        assertFalse("the folder must not be created when ownership is unknown", ownership.createdFolder.get())
         assertFalse("a failed read must not become a final ownership decision", ownership.known)
         assertTrue(ownership.preexisting)
         installer.cancel(true)
-        Thread.sleep(100)
+        awaitCleanup(folder)
         assertFalse("a failed worker snapshot must disable destructive cleanup", uninstalled.get())
     }
 
@@ -813,7 +821,7 @@ class BattleNetTest {
             uninstalled.set(true)
             true
         }) { null }.cancel(true)
-        Thread.sleep(100)
+        awaitCleanup(folder)
         assertFalse("an unreadable registration source must disable destructive cleanup", uninstalled.get())
     }
 
@@ -902,6 +910,16 @@ class BattleNetTest {
         assertEquals(exe, entry.getString("exe"))
     }
 
+    @Test fun twoCopiesOfOneGameGetDistinctShortcutIdsAndAKeptIdStaysPut() {
+        val one = File(BattleNet.prefix(context), "pfx/drive_c/Games/Diablo III").apply { mkdirs() }
+        val two = File(BattleNet.prefix(context), "pfx/drive_c/Games/Diablo III China").apply { mkdirs() }
+        val first = BattleNet.shortcut(context, BattleNet.Game("diablo3", "Diablo III", "D3", one))!!
+        val second = BattleNet.shortcut(context, BattleNet.Game("diablo3", "Diablo III", "D3CN", two, "d3cn"))!!
+        assertTrue(first.appId != second.appId)
+        assertEquals(first.appId, BattleNet.shortcut(context, BattleNet.Game("diablo3", "Diablo III", "D3", one))!!.appId)
+        assertEquals(second.appId, BattleNet.shortcut(context, BattleNet.Game("diablo3", "Diablo III", "D3CN", two, "d3cn"))!!.appId)
+    }
+
     @Test fun titlesSharingALaunchCodeShareTheirArt() {
         val cover = File(context.filesDir, "battlenet-art/fenris/p.jpg").apply { parentFile!!.mkdirs(); writeBytes(byteArrayOf(1)) }
         assertEquals(cover, BattleNet.art(context, BattleNet.title("fen")!!).cover)
@@ -918,9 +936,21 @@ class BattleNetTest {
         assertEquals("wow_forever", BattleNet.STORE.first { it.code == "WoWF" }.uid)
         assertEquals("fenris", BattleNet.STORE.first { it.code == "Fen" }.uid)
         assertTrue(BattleNet.STORE.all { it.uid.matches(Regex("[a-z0-9_]{1,32}")) })
-        val installedUids = listOf("fenris", "diablo3_enus", null)
-            .mapNotNull { uid -> uid?.let { BattleNet.title(it)?.uid } }.toSet()
-        val offered = BattleNet.STORE.filterNot { it.uid in installedUids }.map { it.code }
+        val pfx = File(BattleNet.prefix(context), "pfx").apply { mkdirs() }
+        File(pfx, "drive_c/Program Files (x86)/Battle.net").mkdirs()
+        File(pfx, "drive_c/Program Files (x86)/Battle.net/Battle.net Launcher.exe").writeBytes(byteArrayOf(0x4d, 0x5a))
+        File(pfx, "drive_c/ProgramData/Battle.net/Agent").mkdirs()
+        File(pfx, "drive_c/ProgramData/Battle.net/Agent/product.db").writeBytes(message(
+            field(1, message(field(1, "fenris"), field(3, message(field(1, "Z:/root/Games/Stores/Battle.net/Diablo IV"))))),
+            field(1, message(field(1, "d3cn"), field(3, message(field(1, "Z:/root/Games/Stores/Battle.net/Diablo III"))))),
+        ))
+        val d3 = File(LinuxRuntime.rootDir(context), "root/Games/Stores/Battle.net/Diablo III").apply { mkdirs() }
+        File(LinuxRuntime.rootDir(context), "root/Games/Stores/Battle.net/Diablo IV").mkdirs()
+        // The production installed list: a China-only Diablo III is the diablo3 card and opens its own folder.
+        val installed = com.droiddeck.launcher.stores.battlenet.BattleNetBackend.installedGames(context)
+        assertEquals(setOf("fenris", "diablo3"), installed.map { it.sidecar.id }.toSet())
+        assertEquals(d3.absolutePath, StoresState.pickInstalled(Store.BATTLENET, "diablo3", null, installed)?.folder?.absolutePath)
+        val offered = BattleNet.STORE.filter { BattleNet.notInstalled(it, installed.map { game -> game.sidecar.id }) }.map { it.code }
         assertFalse("Fen" in offered || "D3" in offered)
         assertTrue("OSI" in offered && "WoWF" in offered)
         assertFalse("WoWF" in BattleNet.STORE.filter { BattleNet.notInstalled(it, listOf("wow_forever")) }.map { it.code })

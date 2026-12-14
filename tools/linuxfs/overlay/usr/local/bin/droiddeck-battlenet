@@ -206,7 +206,8 @@ try {
     }
   }
   // The app cancels an install by the uid the Agent really used; report the remapped one.
-  save(".uid", uid);
+  // Best effort: a stale or unwritable status file must never block the Agent action itself.
+  try { save(".uid", uid); } catch (e) {}
   if (action == "install") install(); else if (action == "update") update(); else uninstall();
 } catch (e) {
   save(".error", e.message || "the agent stopped answering");

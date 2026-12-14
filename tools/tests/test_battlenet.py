@@ -1536,7 +1536,7 @@ class AgentTest(Temp):
 
     def test_the_driver_reports_the_uid_the_agent_really_uses(self):
         script = BNET["AGENT_SCRIPT"]
-        self.assertIn('  save(".uid", uid);', script)
+        self.assertIn('  try { save(".uid", uid); } catch (e) {}', script)
         self.assertLess(script.index('save(".uid", uid);'), script.index('if (action == "install") install();'))
 
 

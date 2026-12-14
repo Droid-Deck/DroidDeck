@@ -29,6 +29,8 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 object BattleNetInstall {
+    internal fun isCleaning(folder: File): Boolean = folder.absolutePath in cleanupRunning
+
     private const val TAG = "BattleNetInstall"
     internal const val PROGRESS = "BNET_PROGRESS "
     internal const val STATE = "BNET_STATE "
@@ -423,15 +425,20 @@ internal class BattleNetInstaller(
     override fun run(handle: DownloadQueue.JobHandle): String? {
         if (!cancelled.get() && !ownership.known) {
             val found = runCatching { registration() }.getOrNull()
-            ownership.preexisting = found == null || found.isNotEmpty()
-            ownership.known = found != null
-            if (found != null) {
-                SavedQueue.remember(
-                    app,
-                    item.copy(extra = item.extra + (BattleNetInstall.PREEXISTING to if (ownership.preexisting) "1" else "0")),
-                    folder.parentFile?.parentFile,
-                )
+            if (found == null) {
+                // Nothing has been touched yet: without knowing who owns a registration a later cancel could not tell
+                // a task-created one from a pre-existing one, so stop here and let a retry establish it.
+                ownership.preexisting = true
+                ended.countDown()
+                return app.getString(R.string.bnet_dl_ownership_unknown)
             }
+            ownership.preexisting = found.isNotEmpty()
+            ownership.known = true
+            SavedQueue.remember(
+                app,
+                item.copy(extra = item.extra + (BattleNetInstall.PREEXISTING to if (ownership.preexisting) "1" else "0")),
+                folder.parentFile?.parentFile,
+            )
         }
         started.set(true)
         try {
