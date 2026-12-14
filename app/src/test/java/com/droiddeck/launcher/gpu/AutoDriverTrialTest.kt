@@ -32,7 +32,7 @@ class AutoDriverTrialTest {
 
     private val gone = AutoDriverTrial.GAME_GONE_MS
 
-    private fun ended(at: Long = 0, shown: Boolean = false) = AutoDriverTrial.sessionEnded(context, at, shown)
+    private fun ended(shown: Boolean = false) = AutoDriverTrial.sessionEnded(context, shown)
 
     private fun gameCrashes() {
         assertTrue(AutoDriverTrial.observe(0, running = true, shown = true))
@@ -218,9 +218,25 @@ class AutoDriverTrialTest {
     @Test fun aProgramThatReachesItsRuntimeAndFrameJustBeforeTheSessionEndsIsProven() {
         session()
         AutoDriverTrial.observe(0, running = true, shown = false)
-        AutoDriverTrial.observe(proven - 1, running = true, shown = false)
-        ended(at = proven, shown = true)
+        AutoDriverTrial.observe(proven, running = true, shown = false)
+        ended(shown = true)
         assertNull(AutoDriverTrial.current(context))
         assertEquals(setOf("new-display", "new-linux"), SessionPrefs.gpuAutoInstalled(context))
+    }
+
+    @Test fun aGameThatLeftBeforeItsRuntimeIsNotProvenAtTheSessionEnd() {
+        session()
+        AutoDriverTrial.observe(0, running = true, shown = true)
+        AutoDriverTrial.observe(proven - 2_000, running = false, shown = true)
+        ended(shown = true)
+        assertEquals(1, AutoDriverTrial.current(context)?.failed)
+    }
+
+    @Test fun anEarlyExitIsNotProvenByTheTimeTheSessionTakesToStop() {
+        session()
+        AutoDriverTrial.observe(0, running = true, shown = true)
+        AutoDriverTrial.observe(proven - 2_000, running = true, shown = true)
+        ended(shown = true)
+        assertEquals(1, AutoDriverTrial.current(context)?.failed)
     }
 }

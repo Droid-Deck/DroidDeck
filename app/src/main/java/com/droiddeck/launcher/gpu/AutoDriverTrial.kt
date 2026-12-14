@@ -27,6 +27,7 @@ object AutoDriverTrial {
     class GameWatch(private val provenMs: Long = GAME_PROVEN_MS, private val goneMs: Long = GAME_GONE_MS) {
         private var launched = false
         private var launchedAt = -1L
+        private var seenAt = -1L
         private var goneAt = -1L
 
         fun step(now: Long, running: Boolean, shown: Boolean): Verdict {
@@ -37,15 +38,17 @@ object AutoDriverTrial {
             }
             if (!launched) launchedAt = now
             launched = true
+            seenAt = now
             goneAt = -1L
             return if (shown && now - launchedAt >= provenMs) Verdict.PROVEN else Verdict.NONE
         }
 
-        fun end(now: Long = -1L, shown: Boolean = false): Verdict {
+        fun end(shown: Boolean = false): Verdict {
             val failed = launched
-            val ran = launched && shown && now - launchedAt >= provenMs
+            val ran = launched && goneAt < 0 && shown && seenAt - launchedAt >= provenMs
             launched = false
             launchedAt = -1L
+            seenAt = -1L
             goneAt = -1L
             return if (ran) Verdict.PROVEN else if (failed) Verdict.FAILED else Verdict.NONE
         }
@@ -125,14 +128,14 @@ object AutoDriverTrial {
 
     fun sessionEnded() {
         val context = app ?: return
-        sessionEnded(context, System.currentTimeMillis(), gameShown())
+        sessionEnded(context, gameShown())
     }
 
-    internal fun sessionEnded(context: Context, now: Long, shown: Boolean) {
+    internal fun sessionEnded(context: Context, shown: Boolean) {
         val kept = synchronized(this) {
             val trial = watching ?: return
             watching = null
-            when (watch.end(now, shown)) {
+            when (watch.end(shown)) {
                 Verdict.PROVEN -> trial
                 Verdict.FAILED -> { gameFailed(context, trial); null }
                 Verdict.NONE -> null
