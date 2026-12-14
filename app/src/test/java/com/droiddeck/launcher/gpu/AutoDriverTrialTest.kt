@@ -32,6 +32,8 @@ class AutoDriverTrialTest {
 
     private val gone = AutoDriverTrial.GAME_GONE_MS
 
+    private fun ended(at: Long = 0, shown: Boolean = false) = AutoDriverTrial.sessionEnded(context, at, shown)
+
     private fun gameCrashes() {
         assertTrue(AutoDriverTrial.observe(0, running = true, shown = true))
         assertTrue(AutoDriverTrial.observe(2_000, running = false, shown = false))
@@ -54,7 +56,7 @@ class AutoDriverTrialTest {
         repeat(2) {
             session()
             assertFalse(AutoDriverTrial.observe(0, running = true, shown = true))
-            AutoDriverTrial.sessionEnded()
+            ended()
         }
         assertNull(AutoDriverTrial.rollbackDue(context))
         assertEquals("new-linux", SessionPrefs.linuxDriver(context))
@@ -65,7 +67,7 @@ class AutoDriverTrialTest {
             AutoDriverTrial.displayStarting(context, "new-display")
             session()
             AutoDriverTrial.observe(0, running = false, shown = false)
-            AutoDriverTrial.sessionEnded()
+            ended()
         }
         assertNull(AutoDriverTrial.rollbackDue(context))
         assertEquals("banner@r5", AutoDriverTrial.current(context)?.release)
@@ -89,7 +91,7 @@ class AutoDriverTrialTest {
         session()
         AutoDriverTrial.observe(0, running = true, shown = false)
         AutoDriverTrial.observe(proven * 2, running = true, shown = false)
-        AutoDriverTrial.sessionEnded()
+        ended()
         assertEquals(1, AutoDriverTrial.current(context)?.failed)
     }
 
@@ -112,7 +114,7 @@ class AutoDriverTrialTest {
         AutoDriverTrial.sessionStarting(context, "old-display", "new-linux")
         AutoDriverTrial.observe(0, running = true, shown = true)
         AutoDriverTrial.observe(2_000 + gone, running = false, shown = false)
-        AutoDriverTrial.sessionEnded()
+        ended()
         assertEquals(0, AutoDriverTrial.current(context)?.failed)
     }
 
@@ -130,7 +132,7 @@ class AutoDriverTrialTest {
         assertEquals(0, AutoDriverTrial.current(context)?.failed)
         AutoDriverTrial.displayStarting(context, "new-display")
         session()
-        AutoDriverTrial.sessionEnded()
+        ended()
         assertEquals(0, AutoDriverTrial.current(context)?.failed)
     }
 
@@ -174,7 +176,7 @@ class AutoDriverTrialTest {
         AutoDriverTrial.observe(2_000, running = false, shown = false)
         AutoDriverTrial.observe(2_000 + gone, running = false, shown = false)
         AutoDriverTrial.observe(4_000 + gone, running = false, shown = false)
-        AutoDriverTrial.sessionEnded()
+        ended()
         assertEquals(1, AutoDriverTrial.current(context)?.failed)
     }
 
@@ -182,7 +184,7 @@ class AutoDriverTrialTest {
         session()
         AutoDriverTrial.observe(0, running = true, shown = true)
         assertFalse(AutoDriverTrial.observe(proven, running = true, shown = true))
-        AutoDriverTrial.sessionEnded()
+        ended()
         assertNull(AutoDriverTrial.current(context))
         assertEquals(setOf("new-display", "new-linux"), SessionPrefs.gpuAutoInstalled(context))
     }
@@ -190,7 +192,7 @@ class AutoDriverTrialTest {
     @Test fun aWatcherFromAnEarlierSessionCannotJudgeTheNextOne() {
         session()
         val stale = AutoDriverTrial.generation
-        AutoDriverTrial.sessionEnded()
+        ended()
         session()
         assertFalse(AutoDriverTrial.observe(0, running = true, shown = true, gen = stale))
         AutoDriverTrial.observe(proven, running = true, shown = true)
@@ -209,7 +211,16 @@ class AutoDriverTrialTest {
         session()
         AutoDriverTrial.observe(0, running = true, shown = true)
         AutoDriverTrial.begin(context, "banner@r6", "Banners r6", "new-display", "new-linux", "old-display", "old-linux")
-        AutoDriverTrial.sessionEnded()
+        ended()
         assertEquals(0, AutoDriverTrial.current(context)?.failed)
+    }
+
+    @Test fun aProgramThatReachesItsRuntimeAndFrameJustBeforeTheSessionEndsIsProven() {
+        session()
+        AutoDriverTrial.observe(0, running = true, shown = false)
+        AutoDriverTrial.observe(proven - 1, running = true, shown = false)
+        ended(at = proven, shown = true)
+        assertNull(AutoDriverTrial.current(context))
+        assertEquals(setOf("new-display", "new-linux"), SessionPrefs.gpuAutoInstalled(context))
     }
 }

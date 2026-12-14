@@ -41,12 +41,13 @@ object AutoDriverTrial {
             return if (shown && now - launchedAt >= provenMs) Verdict.PROVEN else Verdict.NONE
         }
 
-        fun end(): Verdict {
+        fun end(now: Long = -1L, shown: Boolean = false): Verdict {
             val failed = launched
+            val ran = launched && shown && now - launchedAt >= provenMs
             launched = false
             launchedAt = -1L
             goneAt = -1L
-            return if (failed) Verdict.FAILED else Verdict.NONE
+            return if (ran) Verdict.PROVEN else if (failed) Verdict.FAILED else Verdict.NONE
         }
     }
 
@@ -124,12 +125,21 @@ object AutoDriverTrial {
 
     fun sessionEnded() {
         val context = app ?: return
-        synchronized(this) {
+        sessionEnded(context, System.currentTimeMillis(), gameShown())
+    }
+
+    internal fun sessionEnded(context: Context, now: Long, shown: Boolean) {
+        val kept = synchronized(this) {
             val trial = watching ?: return
-            if (watch.end() == Verdict.FAILED) gameFailed(context, trial)
             watching = null
+            when (watch.end(now, shown)) {
+                Verdict.PROVEN -> trial
+                Verdict.FAILED -> { gameFailed(context, trial); null }
+                Verdict.NONE -> null
+            }
         }
         displaySurvived(context)
+        kept?.let { proven(context, it) }
     }
 
     private fun watchGames(gen: Int) {
