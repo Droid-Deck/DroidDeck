@@ -340,6 +340,8 @@
     <string name="frozen_empty">ステートセーブはまだありません。セッションのメニューからステートセーブすると、ロードまたは破棄するまでここで待機します。アプリを更新するとステートセーブは破棄されます。</string>
     <string name="frozen_busy">このステートをロードするには、実行中のセッションを停止してください。</string>
     <string name="snapshot_save_failed">セッションを保存できませんでした: %1$s</string>
+    <string name="mode_disk_spill">ストレージへスリープ</string>
+    <string name="mode_disk_spill_hint">セッションのスリープ中は、メモリをRAMに残さずストレージに書き出すため、Androidに終了されにくくなります。復帰には少し時間がかかります。</string>
     <string name="mode_suspend_note">自動ではバックグラウンドで一時停止し、表示すると再開します。手動では「再開」をタップするまで待機します。「しない」では実行し続けます。</string>
     <string name="mode_startup">起動</string>
     <string name="mode_startup_session">起動時に開く</string>
@@ -492,11 +494,11 @@
     <string name="comp_display_driver_hint">どちらのモードでも画面への出力を担当します。アプリの再起動後に有効になります。</string>
     <string name="comp_import_adrenotools">AdrenoTools zipをインポート…</string>
     <string name="comp_never">なし</string>
-    <string name="comp_nightlies_checked">Nightliesの確認日時 %1$s</string>
+    <string name="comp_nightlies_checked">パッケージの確認日時 %1$s</string>
     <string name="comp_title">コンポーネント</string>
     <string name="comp_about">コンポーネントについて</string>
     <string name="comp_check_drivers">新しいドライバーを確認</string>
-    <string name="comp_check_nightlies">Nightliesの新しいパッケージを確認</string>
+    <string name="comp_check_nightlies">新しいパッケージを確認</string>
     <string name="comp_proton">Proton</string>
     <string name="comp_proton_note">ここで選択したProtonは、Steamで個別のProtonが選択されていないすべてのゲームを実行します。Steamで変更した場合もここに反映されます。Steamのアップデート時にValveのProtonは置き換えられますが、元のファイルはビルドごとに保持されます。</string>
     <string name="comp_scope">構成</string>
@@ -578,10 +580,10 @@
     <string name="comp_delete_package_body">アプリからこのパッケージを削除します。後で再度ダウンロードできます。</string>
     <string name="comp_delete_original_title">この元のバージョンを削除しますか？</string>
     <string name="comp_delete_original_body">この%1$sの元のバージョンは、%2$sの以前のビルドのものです。現在のビルドの元のバージョンは常に保持されます。</string>
-    <string name="comp_nightlies_count">Nightlies内 · %1$d</string>
+    <string name="comp_nightlies_count">利用可能 · %1$d</string>
     <string name="comp_channel_stable">安定版</string>
     <string name="comp_channel_nightly">ナイトリー</string>
-    <string name="comp_refresh_to_list">更新してNightliesとDroidDeckのパッケージを一覧表示します。</string>
+    <string name="comp_refresh_to_list">更新してDroidDeckのパッケージを一覧表示します。</string>
     <string name="comp_nothing_new">前回の確認以降、新しいものはありません。</string>
     <string name="comp_import_wcp">.wcpをインポート</string>
     <string name="comp_restore_original">このProtonの元のファイルを復元</string>
@@ -1674,7 +1676,7 @@
     <string name="comp_imported">%1$sをインポートしました</string>
     <string name="comp_swap_cancelled">待機中の置き換えをキャンセルしました。</string>
     <string name="comp_pick_wcp">コンポーネントパッケージ（-linux .wcp）を選択</string>
-    <string name="comp_nightlies_unreachable">Nightliesに接続できませんでした</string>
+    <string name="comp_nightlies_unreachable">パッケージのリリースに接続できませんでした</string>
     <string name="comp_stored">%1$sを保存しました</string>
     <string name="comp_download_failed">ダウンロードに失敗しました：%1$s</string>
     <string name="drivers_pick_linux">Linuxランタイムドライバー（-Linux zipまたはAndroid + Linuxバンドル）を選択</string>
@@ -1697,6 +1699,8 @@
     <string name="upd_stage_downloading">ダウンロード中</string>
     <string name="upd_stage_installing">インストール中</string>
     <string name="upd_stage_confirm">確認を待機中</string>
+    <string name="epic_copy_code">authorizationCode の後の英数字を長押ししてコピーし、ここに戻ってください</string>
+    <string name="stores_login_in_browser">ブラウザ</string>
     <string name="upd_failed">アップデートに失敗しました</string>
     <string name="upd_not_offered">Androidがアップデートのインストールを表示しませんでした</string>
     <string name="decky_install_failed">Deckyのインストールに失敗しました：%1$s</string>
@@ -2437,7 +2441,7 @@
     <string name="cmgr_original_kept">インストール済みビルドの元のファイルは、元に戻すために保持されます。</string>
     <string name="cmgr_not_stored">保存されていません</string>
     <string name="cmgr_deleted_original">%2$sの%1$s版の元のファイルを削除しました。</string>
-    <string name="cmgr_nightlies_only">ダウンロードはNightliesとDroidDeckのリリースからのみ行われます</string>
+    <string name="cmgr_nightlies_only">ダウンロードはDroidDeckのリリースからのみ行われます</string>
     <string name="cmgr_nightly_replaced">ダウンロードに失敗しました：このナイトリービルドは新しいビルドに置き換えられた可能性があります。一覧を更新してもう一度お試しください。</string>
     <string name="cmgr_list_predates_checksums">このパッケージ一覧はチェックサム導入前のものです。更新してからもう一度お試しください</string>
     <string name="cmgr_checksum_mismatch">チェックサムが一致しません</string>

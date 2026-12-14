@@ -340,6 +340,8 @@
     <string name="frozen_empty">لا توجد حالات محفوظة بعد. احفظ الحالة من قائمة الجلسة وستنتظر هنا إلى أن تُحمّلها أو تتجاهلها. يحذف تحديث التطبيق الحالات المحفوظة.</string>
     <string name="frozen_busy">أوقف الجلسة الجارية لتحميل هذه الحالة.</string>
     <string name="snapshot_save_failed">تعذّر حفظ الجلسة: %1$s</string>
+    <string name="mode_disk_spill">السكون إلى التخزين</string>
+    <string name="mode_disk_spill_hint">أثناء سكون الجلسة تُكتب ذاكرتها في التخزين بدل بقائها في الذاكرة العشوائية، فيقلّ احتمال إنهاء Android لها. تستغرق العودة وقتًا أطول قليلًا.</string>
     <string name="mode_suspend_note">«تلقائي» يوقف مؤقتًا في الخلفية ويستأنف عند الظهور. «يدوي» ينتظر الضغط على «استئناف». «أبدًا» يُبقيه قيد التشغيل.</string>
     <string name="mode_startup">بدء التشغيل</string>
     <string name="mode_startup_session">الفتح عند التشغيل</string>
@@ -502,11 +504,11 @@
     <string name="comp_display_driver_hint">يرسم الإطارات على الشاشة في كلا الوضعين. أعد تشغيل التطبيق لتطبيق التغيير.</string>
     <string name="comp_import_adrenotools">استيراد ملف zip لـ AdrenoTools…</string>
     <string name="comp_never">لم يتم بعد</string>
-    <string name="comp_nightlies_checked">آخر فحص للإصدارات الليلية: %1$s</string>
+    <string name="comp_nightlies_checked">الحزم التي تم فحصها: %1$s</string>
     <string name="comp_title">المكوّنات</string>
     <string name="comp_about">حول المكوّنات</string>
     <string name="comp_check_drivers">البحث عن برامج تشغيل جديدة</string>
-    <string name="comp_check_nightlies">البحث عن حزم جديدة في الإصدارات الليلية</string>
+    <string name="comp_check_nightlies">البحث عن حزم جديدة</string>
     <string name="comp_proton">Proton</string>
     <string name="comp_proton_note">يشغّل Proton المختار هنا كل لعبة لم تختر إصدارها الخاص في Steam، ويظهر هنا أيضًا أي تغيير يتم في Steam. يستبدل Steam إصدار Proton من Valve عند تحديثه، ويُحتفظ بالملفات الأصلية لكل إصدار.</string>
     <string name="comp_scope">التهيئة</string>
@@ -588,10 +590,10 @@
     <string name="comp_delete_package_body">يزيل الحزمة من التطبيق. يمكنك تنزيلها مجددًا.</string>
     <string name="comp_delete_original_title">هل تريد حذف هذه النسخة الأصلية؟</string>
     <string name="comp_delete_original_body">هذه النسخة الأصلية من %1$s تعود إلى إصدار سابق من %2$s. يتم دائمًا الاحتفاظ بالنسخة الأصلية للإصدار الحالي.</string>
-    <string name="comp_nightlies_count">في الإصدارات الليلية · %1$d</string>
+    <string name="comp_nightlies_count">المتاح · %1$d</string>
     <string name="comp_channel_stable">مستقر</string>
     <string name="comp_channel_nightly">ليلي</string>
-    <string name="comp_refresh_to_list">حدّث لعرض الحزم في إصدارات Nightlies وDroidDeck.</string>
+    <string name="comp_refresh_to_list">حدّث لعرض حزم DroidDeck.</string>
     <string name="comp_nothing_new">لا جديد منذ آخر فحص.</string>
     <string name="comp_import_wcp">استيراد ملف ‎.wcp</string>
     <string name="comp_restore_original">استعادة النسخة الأصلية لـ Proton هذا</string>
@@ -1743,7 +1745,7 @@
     <string name="comp_imported">تم استيراد %1$s</string>
     <string name="comp_swap_cancelled">تم إلغاء التبديل المنتظَر.</string>
     <string name="comp_pick_wcp">اختر حزمة مكوّن (-linux .wcp)</string>
-    <string name="comp_nightlies_unreachable">تعذّر الوصول إلى إصدارات Nightlies</string>
+    <string name="comp_nightlies_unreachable">تعذّر الوصول إلى إصدارات الحزم</string>
     <string name="comp_stored">تم تخزين %1$s</string>
     <string name="comp_download_failed">فشل التنزيل: %1$s</string>
     <string name="drivers_pick_linux">اختر برنامج تشغيل لبيئة Linux (ملف zip بلاحقة -Linux أو حزمة Android + Linux)</string>
@@ -1766,6 +1768,8 @@
     <string name="upd_stage_downloading">جارٍ التنزيل</string>
     <string name="upd_stage_installing">جارٍ التثبيت</string>
     <string name="upd_stage_confirm">في انتظار تأكيدك</string>
+    <string name="epic_copy_code">اضغط مطولًا على الحروف والأرقام بعد authorizationCode وانسخها، ثم عد إلى هنا</string>
+    <string name="stores_login_in_browser">المتصفح</string>
     <string name="upd_failed">فشل التحديث</string>
     <string name="upd_not_offered">لم يعرض Android تثبيت التحديث</string>
     <string name="decky_install_failed">فشل تثبيت Decky: %1$s</string>
@@ -2571,7 +2575,7 @@
     <string name="cmgr_original_kept">تم الاحتفاظ بأصل النسخة المثبَّتة: فهو طريق العودة.</string>
     <string name="cmgr_not_stored">غير مخزَّن</string>
     <string name="cmgr_deleted_original">تم حذف أصل %2$s من %1$s.</string>
-    <string name="cmgr_nightlies_only">التنزيلات تأتي فقط من إصدارات Nightlies وDroidDeck</string>
+    <string name="cmgr_nightlies_only">التنزيلات تأتي فقط من إصدارات DroidDeck</string>
     <string name="cmgr_nightly_replaced">فشل التنزيل: ربما استُبدل هذا الإصدار الليلي بإصدار أحدث. حدّث القائمة وحاول مرة أخرى.</string>
     <string name="cmgr_list_predates_checksums">قائمة الحزم هذه أقدم من إضافة المجاميع الاختبارية - حدِّثها وحاوِل مرة أخرى</string>
     <string name="cmgr_checksum_mismatch">عدم تطابق المجموع الاختباري</string>
