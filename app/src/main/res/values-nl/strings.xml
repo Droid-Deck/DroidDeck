@@ -1710,6 +1710,8 @@
     <string name="upd_stage_downloading">Downloaden</string>
     <string name="upd_stage_installing">Installeren</string>
     <string name="upd_stage_confirm">Wachten op je bevestiging</string>
+    <string name="epic_copy_code">Houd de letters en cijfers na authorizationCode ingedrukt, kopieer ze en kom dan hier terug</string>
+    <string name="stores_login_in_browser">Browser</string>
     <string name="upd_failed">De update is mislukt</string>
     <string name="upd_not_offered">Android heeft niet aangeboden om de update te installeren</string>
     <string name="decky_install_failed">Installatie van Decky mislukt: %1$s</string>
@@ -4987,4 +4989,17 @@
     <string name="power_sleep">Energie besparen terwijl het scherm uit is</string>
     <string name="power_sleep_hint">Met het scherm uit tijdens een sessie zakken de klokken naar hun laagste en wordt de ventilator stil. Alles komt terug wanneer je het apparaat wekt.</string>
     <string name="power_sleep_active">Scherm uit</string>
+    <string name="comp_overview_drivers">Grafische drivers</string>
+    <string name="comp_overview_drivers_hint">Alle games, Steam en het bureaublad</string>
+    <string name="comp_overview_windows">Windows-games</string>
+    <string name="comp_overview_installed">%1$d geïnstalleerd</string>
+    <string name="comp_default_pill">Standaard</string>
+    <string name="comp_make_default">Als standaard instellen</string>
+    <string name="comp_default_hint">Wat elke game gebruikt, tenzij die een eigen heeft</string>
+    <string name="comp_not_default_hint">Games gebruiken %1$s, tenzij ze een eigen hebben</string>
+    <string name="comp_games_heading">Games met eigen instellingen</string>
+    <string name="comp_games_hint">Wat hier niet is ingesteld, volgt de standaard.</string>
+    <string name="comp_games_none">Nog geen game heeft eigen instellingen.</string>
+    <string name="comp_games_add">Game toevoegen</string>
+    <string name="comp_auto_other_protons">Auto heeft builds voor %1$s</string>
 </resources>

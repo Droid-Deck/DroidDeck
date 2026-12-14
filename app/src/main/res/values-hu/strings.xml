@@ -1710,6 +1710,8 @@
     <string name="upd_stage_downloading">Letöltés</string>
     <string name="upd_stage_installing">Telepítés</string>
     <string name="upd_stage_confirm">Megerősítésre várakozás</string>
+    <string name="epic_copy_code">Nyomd hosszan az authorizationCode utáni betűket és számokat, másold ki, majd térj vissza ide</string>
+    <string name="stores_login_in_browser">Böngésző</string>
     <string name="upd_failed">A frissítés sikertelen</string>
     <string name="upd_not_offered">Az Android nem ajánlotta fel a frissítés telepítését</string>
     <string name="decky_install_failed">A Decky telepítése sikertelen: %1$s</string>
@@ -4987,4 +4989,17 @@
     <string name="power_sleep">Energiatakarékosság kikapcsolt kijelzőnél</string>
     <string name="power_sleep_hint">Ha munkamenet közben kikapcsol a kijelző, az órajel a legalacsonyabbra esik, és a ventilátor elhallgat. Minden visszaáll, amikor felébreszted az eszközt.</string>
     <string name="power_sleep_active">Kijelző kikapcsolva</string>
+    <string name="comp_overview_drivers">Grafikus illesztőprogramok</string>
+    <string name="comp_overview_drivers_hint">Minden játék, a Steam és az asztal</string>
+    <string name="comp_overview_windows">Windows-játékok</string>
+    <string name="comp_overview_installed">%1$d telepítve</string>
+    <string name="comp_default_pill">Alapértelmezett</string>
+    <string name="comp_make_default">Legyen alapértelmezett</string>
+    <string name="comp_default_hint">Ezt használja minden játék, hacsak nincs sajátja</string>
+    <string name="comp_not_default_hint">A játékok a(z) %1$s verziót használják, hacsak nincs sajátjuk</string>
+    <string name="comp_games_heading">Saját beállítású játékok</string>
+    <string name="comp_games_hint">Ami itt nincs beállítva, az alapértelmezést követi.</string>
+    <string name="comp_games_none">Még egyik játéknak sincs saját beállítása.</string>
+    <string name="comp_games_add">Játék hozzáadása</string>
+    <string name="comp_auto_other_protons">Az Auto a következőkhöz kínál buildeket: %1$s</string>
 </resources>

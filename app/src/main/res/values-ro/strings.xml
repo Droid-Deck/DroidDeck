@@ -1724,6 +1724,8 @@
     <string name="upd_stage_downloading">Se descarcă</string>
     <string name="upd_stage_installing">Se instalează</string>
     <string name="upd_stage_confirm">Se așteaptă confirmarea ta</string>
+    <string name="epic_copy_code">Apasă lung pe literele și cifrele de după authorizationCode, copiază-le, apoi revino aici</string>
+    <string name="stores_login_in_browser">Browser</string>
     <string name="upd_failed">Actualizarea a eșuat</string>
     <string name="upd_not_offered">Android nu a oferit instalarea actualizării</string>
     <string name="decky_install_failed">Instalarea Decky a eșuat: %1$s</string>
@@ -5028,4 +5030,17 @@
     <string name="power_sleep">Economisește energie cât timp ecranul este stins</string>
     <string name="power_sleep_hint">Cu ecranul stins în timpul unei sesiuni, frecvențele scad la minim și ventilatorul devine silențios. Totul revine când trezești dispozitivul.</string>
     <string name="power_sleep_active">Ecran stins</string>
+    <string name="comp_overview_drivers">Drivere grafice</string>
+    <string name="comp_overview_drivers_hint">Toate jocurile, Steam și desktopul</string>
+    <string name="comp_overview_windows">Jocuri Windows</string>
+    <string name="comp_overview_installed">%1$d instalate</string>
+    <string name="comp_default_pill">Implicit</string>
+    <string name="comp_make_default">Setează ca implicit</string>
+    <string name="comp_default_hint">Ce folosește fiecare joc, dacă nu are unul propriu</string>
+    <string name="comp_not_default_hint">Jocurile folosesc %1$s, dacă nu au unul propriu</string>
+    <string name="comp_games_heading">Jocuri cu setări proprii</string>
+    <string name="comp_games_hint">Ce nu e setat aici urmează valorile implicite.</string>
+    <string name="comp_games_none">Niciun joc nu are încă setări proprii.</string>
+    <string name="comp_games_add">Adaugă un joc</string>
+    <string name="comp_auto_other_protons">Auto are versiuni pentru %1$s</string>
 </resources>

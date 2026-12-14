@@ -1697,6 +1697,8 @@
     <string name="upd_stage_downloading">ダウンロード中</string>
     <string name="upd_stage_installing">インストール中</string>
     <string name="upd_stage_confirm">確認を待機中</string>
+    <string name="epic_copy_code">authorizationCode の後の英数字を長押ししてコピーし、ここに戻ってください</string>
+    <string name="stores_login_in_browser">ブラウザ</string>
     <string name="upd_failed">アップデートに失敗しました</string>
     <string name="upd_not_offered">Androidがアップデートのインストールを表示しませんでした</string>
     <string name="decky_install_failed">Deckyのインストールに失敗しました：%1$s</string>
@@ -4956,4 +4958,17 @@
     <string name="power_sleep">画面オフ中は省電力</string>
     <string name="power_sleep_hint">セッション中に画面を消すと、クロックは最低になりファンは静かになります。画面を点けるとすべて元に戻ります。</string>
     <string name="power_sleep_active">画面オフ</string>
+    <string name="comp_overview_drivers">グラフィックドライバー</string>
+    <string name="comp_overview_drivers_hint">すべてのゲーム、Steam、デスクトップ</string>
+    <string name="comp_overview_windows">Windows ゲーム</string>
+    <string name="comp_overview_installed">%1$d 件インストール済み</string>
+    <string name="comp_default_pill">デフォルト</string>
+    <string name="comp_make_default">デフォルトにする</string>
+    <string name="comp_default_hint">個別に Proton を選んでいない限り、すべてのゲームで使われます</string>
+    <string name="comp_not_default_hint">個別に Proton を選んでいない限り、ゲームは %1$s を使います</string>
+    <string name="comp_games_heading">個別の設定があるゲーム</string>
+    <string name="comp_games_hint">ここで設定しないものはデフォルトに従います。</string>
+    <string name="comp_games_none">個別の設定があるゲームはまだありません。</string>
+    <string name="comp_games_add">ゲームを追加</string>
+    <string name="comp_auto_other_protons">自動のビルドがあるのは %1$s です</string>
 </resources>

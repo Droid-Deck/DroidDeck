@@ -1793,6 +1793,8 @@
     <string name="upd_stage_downloading">正在下载</string>
     <string name="upd_stage_installing">正在安装</string>
     <string name="upd_stage_confirm">等待你确认</string>
+    <string name="epic_copy_code">长按 authorizationCode 后面的字母和数字并复制，然后返回这里</string>
+    <string name="stores_login_in_browser">浏览器</string>
     <string name="upd_failed">更新失败</string>
     <string name="upd_not_offered">Android 未提供安装此更新的选项</string>
     <string name="decky_install_failed">Decky 安装失败：%1$s</string>
@@ -4956,4 +4958,17 @@
     <string name="power_sleep">息屏时省电</string>
     <string name="power_sleep_hint">会话期间息屏时，频率降到最低，风扇安静下来。唤醒设备后全部恢复。</string>
     <string name="power_sleep_active">息屏</string>
+    <string name="comp_overview_drivers">图形驱动</string>
+    <string name="comp_overview_drivers_hint">所有游戏、Steam 和桌面</string>
+    <string name="comp_overview_windows">Windows 游戏</string>
+    <string name="comp_overview_installed">已安装 %1$d 个</string>
+    <string name="comp_default_pill">默认</string>
+    <string name="comp_make_default">设为默认</string>
+    <string name="comp_default_hint">除非游戏有自己的设置，否则都使用它</string>
+    <string name="comp_not_default_hint">除非游戏有自己的设置，否则使用 %1$s</string>
+    <string name="comp_games_heading">有单独设置的游戏</string>
+    <string name="comp_games_hint">这里未设置的项目将沿用默认设置。</string>
+    <string name="comp_games_none">还没有游戏有单独设置。</string>
+    <string name="comp_games_add">添加游戏</string>
+    <string name="comp_auto_other_protons">自动模式为 %1$s 提供版本</string>
 </resources>

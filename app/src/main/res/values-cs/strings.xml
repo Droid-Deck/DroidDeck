@@ -1738,6 +1738,8 @@
     <string name="upd_stage_downloading">Stahování</string>
     <string name="upd_stage_installing">Instalování</string>
     <string name="upd_stage_confirm">Čeká na vaše potvrzení</string>
+    <string name="epic_copy_code">Podržte písmena a čísla za authorizationCode, zkopírujte je a vraťte se sem</string>
+    <string name="stores_login_in_browser">Prohlížeč</string>
     <string name="upd_failed">Aktualizace se nezdařila</string>
     <string name="upd_not_offered">Android nenabídl instalaci aktualizace</string>
     <string name="decky_install_failed">Instalace Decky se nezdařila: %1$s</string>
@@ -5069,4 +5071,17 @@
     <string name="power_sleep">Šetřit energii při vypnuté obrazovce</string>
     <string name="power_sleep_hint">Když je během relace obrazovka vypnutá, takty klesnou na minimum a ventilátor ztichne. Po probuzení zařízení se vše vrátí.</string>
     <string name="power_sleep_active">Obrazovka vypnutá</string>
+    <string name="comp_overview_drivers">Grafické ovladače</string>
+    <string name="comp_overview_drivers_hint">Všechny hry, Steam a plocha</string>
+    <string name="comp_overview_windows">Hry pro Windows</string>
+    <string name="comp_overview_installed">Nainstalováno: %1$d</string>
+    <string name="comp_default_pill">Výchozí</string>
+    <string name="comp_make_default">Nastavit jako výchozí</string>
+    <string name="comp_default_hint">Používá ho každá hra, pokud nemá vlastní</string>
+    <string name="comp_not_default_hint">Hry používají %1$s, pokud nemají vlastní</string>
+    <string name="comp_games_heading">Hry s vlastním nastavením</string>
+    <string name="comp_games_hint">Co zde není nastaveno, řídí se výchozím nastavením.</string>
+    <string name="comp_games_none">Zatím žádná hra nemá vlastní nastavení.</string>
+    <string name="comp_games_add">Přidat hru</string>
+    <string name="comp_auto_other_protons">Auto má sestavení pro %1$s</string>
 </resources>

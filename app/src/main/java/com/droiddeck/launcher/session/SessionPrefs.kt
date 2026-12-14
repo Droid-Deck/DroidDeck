@@ -1358,6 +1358,19 @@ object SessionPrefs {
         return prefs(context).getBoolean("steamGpuCompositing", true)
     }
 
+    fun steamGpuDrawingShown(context: Context, systemDriverPath: Boolean = systemDriverSteamPath(context)): Boolean =
+        steamGpuCompositing(context) && (!systemDriverPath || prefs(context).contains("steamGpuCompositing"))
+
+    fun steamGpuCompositingChosen(context: Context, mode: String): Boolean =
+        mode == SessionService.MODE_STEAM && steamGpuDrawingShown(context, true)
+
+    fun systemDriverSteamPath(context: Context): Boolean =
+        systemDriverSteamPath(com.droiddeck.launcher.core.DeviceSupport.vkBridge(context), VenusComponent.wanted(context), linuxDriver(context))
+
+    /** The same decision from values a session already captured, so its environment and ICD choice cannot disagree. */
+    fun systemDriverSteamPath(bridge: Boolean, venus: Boolean, linuxDriverId: String): Boolean =
+        !bridge && !venus && com.droiddeck.launcher.gpu.SystemVulkanDriver.usesDefault(linuxDriverId)
+
     fun steamGpuCompositingAllowed(): Boolean =
         !com.droiddeck.launcher.core.DeviceSupport.adreno() && (!com.droiddeck.launcher.core.DeviceSupport.mali() ||
             com.droiddeck.launcher.gpu.GpuInfo.maliNumber(com.droiddeck.launcher.gpu.GpuInfo.detect().name) in MALI_GPU_COMPOSITING)
