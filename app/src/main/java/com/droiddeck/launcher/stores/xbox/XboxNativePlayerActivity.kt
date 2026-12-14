@@ -534,7 +534,8 @@ class XboxNativePlayerActivity : ComponentActivity() {
                 if (ms >= 0) decodeMs = ms
             }
             val fg = video?.stats()
-            val fgOn = fg != null && settings.frameGen != XboxNativeVideo.FG_OFF && fg[2] > 1f
+            val generating = XboxNativeVideo.generates(settings.frameGen, settings.fpsTarget)
+            val fgOn = fg != null && generating && fg[2] > 1f
             val fgWaitMs = if (fgOn) 1000.0 / fg!![2] else 0.0
             val fgGpuMs = if (fgOn && fg!![5] > 0f) fg[5].toDouble() else 0.0
             @Suppress("DEPRECATION") val refreshMs = 1000.0 / windowManager.defaultDisplay.refreshRate
@@ -547,7 +548,7 @@ class XboxNativePlayerActivity : ComponentActivity() {
                 else -> handed
             }
             val items = buildList {
-                add("native · " + if (settings.frameGen == XboxNativeVideo.FG_OFF) "no frame gen" else XboxNativeVideo.modeName(settings.frameGen))
+                add("native · " + if (!generating) "no frame gen" else XboxNativeVideo.modeName(settings.frameGen))
                 add("$shownFps fps" + if (zeroCopy) " zero-copy" else "")
                 if (fgOn) add("${settings.frameGen} ${fg!![2].toInt()} → ${fg[3].toInt()}")
                 if (level >= 2) { add(size); add(if (rttMs >= 0) "ping ${rttMs.toInt()} ms" else "ping –") }

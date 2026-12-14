@@ -33,6 +33,8 @@ internal class XboxNativeVideo(private val context: Context, eglBase: EglBase, p
         val ALL_MODES = listOf(FG_OFF, FG_DDFG, FG_ZEROFG, FG_ZEROFG3, FG_ZEROFG4, FG_LSFG, FG_LSFG3, FG_LSFG4)
         fun isLsfg(mode: String) = mode == FG_LSFG || mode == FG_LSFG3 || mode == FG_LSFG4
         fun isZeroFg(mode: String) = mode == FG_ZEROFG || mode == FG_ZEROFG3 || mode == FG_ZEROFG4
+        // Below the stream's 60 fps the real frames alone fill the target, so ZeroFG generates nothing there.
+        fun generates(mode: String, fpsTarget: Int) = mode != FG_OFF && !(isZeroFg(mode) && fpsTarget in 1 until 60)
         fun multiplier(mode: String) = when (mode) { FG_LSFG3, FG_ZEROFG3 -> 3; FG_LSFG4, FG_ZEROFG4 -> 4; FG_OFF -> 0; else -> 2 }
         // ZeroFG ships in the app, so it is offered with DDFG; LSFG only once Lossless Scaling is installed.
         fun modes(lsfg: Boolean) = if (lsfg) ALL_MODES else ALL_MODES.filterNot(::isLsfg)
@@ -151,8 +153,7 @@ internal class XboxNativeVideo(private val context: Context, eglBase: EglBase, p
         val mode = when {
             frameGen == FG_DDFG -> FrameGen.Mode(FrameGen.ENGINE_DDFG, 2)
             isLsfg(frameGen) -> FrameGen.Mode(FrameGen.ENGINE_LSFG, multiplier(frameGen))
-            // Below the stream's 60 fps the real frames alone fill the target: nothing to generate.
-            isZeroFg(frameGen) && fpsTarget in 1 until 60 -> FrameGen.Mode.OFF
+            !generates(frameGen, fpsTarget) -> FrameGen.Mode.OFF
             isZeroFg(frameGen) -> FrameGen.Mode(FrameGen.ENGINE_ZEROFG, multiplier(frameGen))
             else -> FrameGen.Mode.OFF
         }
