@@ -319,9 +319,11 @@ object BattleNet {
             recorded.any { it in folders }
         }
         return (registryRows + agent.map { it.uid to it.path }).mapNotNull { (uid, path) ->
-            if (hostFolder(context, path)?.absolutePath !in folders) return@mapNotNull null
             val title = title(uid) ?: products[uid.lowercase()]?.let(::titleForProduct)
-            if (title != null && sameTitle(title.uid, id)) uid else null
+            if (title == null || !sameTitle(title.uid, id)) return@mapNotNull null
+            // A registration of this title whose path cannot be resolved yet may point here later: not "absent".
+            val host = hostFolder(context, path) ?: return null
+            if (host.absolutePath in folders) uid else null
         }.distinct()
     }
 

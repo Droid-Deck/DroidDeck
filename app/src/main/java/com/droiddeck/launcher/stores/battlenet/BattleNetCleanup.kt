@@ -102,6 +102,12 @@ internal object BattleNetCleanup {
         file(context, folder).delete()
     }
 
+    /** Drops the marker only while it is still the install's own; a cancel's PENDING/WATCHING record must survive. */
+    @Synchronized
+    internal fun clearActive(context: Context, folder: File) {
+        if (get(context, folder)?.state == ACTIVE) file(context, folder).delete()
+    }
+
     private fun file(context: Context, folder: File) =
         File(dir(context), MessageDigest.getInstance("SHA-256").run {
             update(folder.absolutePath.toByteArray())

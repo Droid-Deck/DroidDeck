@@ -746,10 +746,35 @@ class BattleNetTest {
         val ended = BattleNetInstaller::class.java.getDeclaredField("ended").apply { isAccessible = true }
             .get(installer) as CountDownLatch
         installer.cancel(true)
+        try {
+            assertEquals(BattleNetCleanup.PENDING, BattleNetCleanup.get(context, folder)?.state)
+        } finally {
+            ended.countDown()
+        }
+        awaitCleanup(folder)
+    }
+
+    @Test fun aCompletingInstallOnlyClearsItsOwnActiveMarker() {
+        val folder = File(LinuxRuntime.rootDir(context), "root/Games/Diablo II Resurrected").apply { mkdirs() }
+        BattleNetCleanup.mark(context, folder, "osi", createdFolder = true, state = BattleNetCleanup.PENDING)
+        BattleNetCleanup.clearActive(context, folder)
         assertEquals(BattleNetCleanup.PENDING, BattleNetCleanup.get(context, folder)?.state)
-        ended.countDown()
-        val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
-        while (BattleNetCleanup.get(context, folder)?.state == BattleNetCleanup.PENDING && System.nanoTime() < until) Thread.sleep(10)
+        BattleNetCleanup.clear(context, folder)
+        BattleNetCleanup.markActive(context, folder, "osi", createdFolder = true)
+        BattleNetCleanup.clearActive(context, folder)
+        assertNull(BattleNetCleanup.get(context, folder))
+    }
+
+    @Test fun aRegistrationWhosePathCannotBeResolvedKeepsOwnershipUnknown() {
+        val pfx = File(BattleNet.prefix(context), "pfx").apply { mkdirs() }
+        File(pfx, "drive_c/ProgramData/Battle.net/Agent").mkdirs()
+        File(pfx, "drive_c/ProgramData/Battle.net/Agent/product.db").writeBytes(message(
+            field(1, message(field(1, "diablo3"), field(3, message(field(1, "Q:/Games/Diablo III"))))),
+        ))
+        val folder = File(LinuxRuntime.rootDir(context), "root/Games/Stores/Battle.net/Diablo III")
+        assertNull(BattleNet.registrationsAt(context, "diablo3", folder))
+        // Another title on an unmapped drive says nothing about this folder.
+        assertEquals(emptyList<String>(), BattleNet.registrationsAt(context, "osi", folder))
     }
 
     @Test fun anActiveMarkerCannotOverwriteACancellation() {

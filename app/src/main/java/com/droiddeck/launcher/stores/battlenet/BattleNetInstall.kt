@@ -43,6 +43,8 @@ object BattleNetInstall {
     private const val CHECK_RETRY_MAX = 2
     private const val START_WAIT_MS = 60_000L
     private val reconciling = AtomicBoolean(false)
+    private val reconcileLock = Any()
+    private var reconcileAt = 0L
 
     /** Blizzard serves China from battlenet.com.cn; its global version hostnames do not answer for that region. */
     internal fun versionsUrl(region: String, product: String): String =
@@ -124,9 +126,12 @@ object BattleNetInstall {
             cleanupKey = "${Store.BATTLENET.id}:${tagged.id}",
         )
         val ownership = Ownership(tagged)
-        DownloadQueue.enqueue(app, entry, onAccepted = {
+        val accepted = DownloadQueue.enqueue(app, entry, onAccepted = {
             SavedQueue.remember(app, tagged, folder.parentFile?.parentFile)
         }) { BattleNetInstaller(app, tagged, folder, update, ownership) }
+        if (!accepted && DownloadQueue.isCancelling(entry.cleanupKey ?: entry.key)) {
+            StoresState.post { android.widget.Toast.makeText(app, R.string.bnet_dl_cleaning_up, android.widget.Toast.LENGTH_LONG).show() }
+        }
     }
 
     fun update(context: Context, game: InstalledStoreGame) {
@@ -196,8 +201,22 @@ object BattleNetInstall {
                 reconcileNow(app)
             } finally {
                 reconciling.set(false)
+                scheduleReconcile(app)
             }
         }, "battlenet-cleanup-reconcile").start()
+    }
+
+    /** Runs another pass when the earliest outstanding cleanup record falls due, without waiting for an unrelated refresh. */
+    internal fun scheduleReconcile(context: Context) {
+        val app = context.applicationContext
+        val next = BattleNetCleanup.pending(app).minOfOrNull { it.nextAt } ?: return
+        val now = System.currentTimeMillis()
+        val due = maxOf(next, now + RECONCILE_MIN_DELAY_MS)
+        synchronized(reconcileLock) {
+            if (reconcileAt > now && reconcileAt <= due) return
+            reconcileAt = due
+        }
+        checkRetry.schedule(Runnable { reconcile(app) }, due - now, TimeUnit.MILLISECONDS)
     }
 
     internal fun reconcileNow(
@@ -207,6 +226,7 @@ object BattleNetInstall {
         watchMs: Long = CLEANUP_WATCH_MS,
     ) {
         val now = System.currentTimeMillis()
+        var removed = false
         for (pending in BattleNetCleanup.pending(context)) {
             if (pending.nextAt > now) continue
             if (pending.folder.absolutePath in cleanupRunning) continue
@@ -225,10 +245,12 @@ object BattleNetInstall {
                     continue
                 }
                 if (found.isEmpty()) {
-                    if (pending.createdFolder && pending.folder.exists() && (BattleNet.folderHasRegistrations(context, pending.folder) != false || !deleteFolder(pending.folder))) {
+                    val existed = pending.folder.exists()
+                    if (pending.createdFolder && existed && (BattleNet.folderHasRegistrations(context, pending.folder) != false || !deleteFolder(pending.folder))) {
                         retry(context, pending, "the folder could not be deleted")
                         continue
                     }
+                    if (pending.createdFolder && existed) removed = true
                     if (pending.state == BattleNetCleanup.WATCHING && pending.attempts < CLEANUP_MAX_ATTEMPTS) {
                         BattleNetCleanup.update(context, pending.folder, BattleNetCleanup.WATCHING, pending.attempts + 1, now + watchMs)
                         continue
@@ -238,6 +260,7 @@ object BattleNetInstall {
                     continue
                 }
                 for (uid in found) uninstall(uid)
+                removed = true
                 val left = registrationsGone(context, pending.id, pending.folder, verifyMs)
                 if (left == null || left.isNotEmpty()) {
                     retry(context, pending, "the registration in ${pending.folder.path} is still there")
@@ -253,6 +276,7 @@ object BattleNetInstall {
                 DownloadQueue.releaseRemoval(key)
             }
         }
+        if (removed) StoresState.post { StoresState.notifyLibraryChanged(context.applicationContext) }
     }
 
     private fun retry(context: Context, pending: BattleNetCleanup.Pending, reason: String) {
@@ -326,9 +350,10 @@ object BattleNetInstall {
             if (!force) checkAttempts.remove(key)
             checkedAt[key] = now
         }
-        fun retryLater(reschedule: Boolean = false) {
+        fun retryLater(reschedule: Boolean = false, keepResult: Boolean = false) {
             synchronized(checkedAt) { if (checkedAt[key] == now) checkedAt.remove(key) }
-            StoresState.post { updates.remove(key) }
+            // A failed request does not show the copy is current: keep the last confirmed result for an unchanged build.
+            if (!keepResult) StoresState.post { updates.remove(key) }
             if (!reschedule) return
             // A build that changed while the request ran can be checked again, but only a few times.
             val attempt = checkAttempts.merge(key, 1) { old, _ -> old + 1 } ?: 1
@@ -344,7 +369,7 @@ object BattleNetInstall {
             val served = if (local.first == CN) chinaProduct(id) ?: product else product
             val latest = runCatching { latestBuild(fetchVersions(versionsUrl(local.first, served)), local.first) }
                 .onFailure { Log.w(TAG, "versions of $served: ${it.javaClass.simpleName}") }.getOrNull()
-                ?: return@execute retryLater()
+                ?: return@execute retryLater(keepResult = true)
             val current = runCatching { buildKey(File(folder, BUILD_INFO).readText()) }.getOrNull()
                 ?: return@execute retryLater()
             if (current != local) return@execute retryLater(reschedule = true)
@@ -439,12 +464,17 @@ internal class BattleNetInstaller(
                 item.copy(extra = item.extra + (BattleNetInstall.PREEXISTING to if (ownership.preexisting) "1" else "0")),
                 folder.parentFile?.parentFile,
             )
+            // A process stop after the Agent registers must restore the decision made before it did.
+            runCatching { DownloadQueue.checkpoint() }.onFailure {
+                ended.countDown()
+                throw IllegalStateException(app.getString(R.string.bnet_dl_ownership_unknown), it)
+            }
         }
         started.set(true)
         try {
             return if (cancelled.get()) null else work(handle)
         } catch (t: Throwable) {
-            if (!cancelled.get()) BattleNetCleanup.clear(app, folder)
+            if (!cancelled.get()) BattleNetCleanup.clearActive(app, folder)
             throw t
         } finally {
             ended.countDown()
@@ -487,7 +517,8 @@ internal class BattleNetInstaller(
             StoresState.notifyLibraryChanged(app)
         }
         BattleNetInstall.check(item.id, folder, force = true)
-        BattleNetCleanup.clear(app, folder)
+        // A cancel that arrived meanwhile has written PENDING; only the install's own ACTIVE marker is ours to drop.
+        BattleNetCleanup.clearActive(app, folder)
         return folder.absolutePath
     }
 
@@ -575,6 +606,7 @@ internal class BattleNetInstaller(
                 cleanupRunning.remove(path)
                 if (discarding) StoreInstalls.endDiscard(folder)
                 DownloadQueue.cleanupFinished(queueKey)
+                BattleNetInstall.scheduleReconcile(app)
             }
         }, "battlenet-cancel")
         try {
@@ -605,6 +637,7 @@ internal class BattleNetInstaller(
 private const val END_WAIT_S = 120L
 private const val REGISTRATION_WAIT_MS = 5_000L
 private val cleanupRunning = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+private const val RECONCILE_MIN_DELAY_MS = 5_000L
 private const val CLEANUP_VERIFY_MS = 30_000L
 private const val CLEANUP_WATCH_MS = 15_000L
 private const val CLEANUP_RETRY_MS = 60_000L

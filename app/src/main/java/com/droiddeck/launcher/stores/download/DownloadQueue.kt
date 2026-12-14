@@ -237,6 +237,12 @@ object DownloadQueue {
         check(saved?.get() == true) { "Could not save Xbox install progress." }
     }
 
+    /** Waits until the queue snapshot, including state remembered just before, is on disk. */
+    internal fun checkpoint() {
+        val saved = synchronized(lock) { SavedQueue.save(items.values.filterNot { it.cancelled.get() && !it.pauseRequested }.map { it.entry }) }
+        check(saved == null || saved.get() == true) { "Could not save the download queue." }
+    }
+
     fun recordFailed(context: Context, entry: DownloadEntry, error: String, retry: (() -> Unit)? = null) {
         val app = context.applicationContext
         val now = System.currentTimeMillis()
@@ -268,6 +274,7 @@ object DownloadQueue {
             if (!item.entry.interruptible) return
             if (item.entry.state == DownloadState.QUEUED) { item.entry = item.entry.copy(state = DownloadState.PAUSED, queuePosition = 0); renumber(); publishLocked(); return }
             if (item.entry.state != DownloadState.RUNNING) return
+            if (item.cancelled.get() && !item.pauseRequested) return // a destructive cancel already owns the job
             item.pauseRequested = true
             item.cancelled.set(true)
             item.job?.cancel(deleteFiles = false)
@@ -318,11 +325,12 @@ object DownloadQueue {
             if (wasRunning) {
                 item.pauseRequested = false
                 item.cancelled.set(true)
-                // Persist the cancellation now: the worker may take a while to stop and the process may not outlive it.
-                saveLocked()
                 val deleting = StoreInstalls.collectingDiscards {
                     if (runCatching { item.job?.cancel(deleteFiles = true) }.isFailure) cleanupFinished(cleanupKey)
                 }
+                // Persist the cancellation now: the worker may take a while to stop and the process may not outlive it.
+                // The job has already written its own cleanup record, so a stop between the two cannot lose the registration.
+                saveLocked()
                 if (deleting.isNotEmpty()) { holdCleanup(key); awaitDeletion = deleting }
             }
             if (!wasRunning) {

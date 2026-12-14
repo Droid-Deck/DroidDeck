@@ -3370,6 +3370,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     return
                 }
                 if (g.library == Library.ADDED) {
+                    if (com.droiddeck.launcher.frontend.GameRemoval.folderBelongsToAnotherGame(g)) return
                     removeAddedGame(folder.path, g.gameId, g.name)
                     return
                 }

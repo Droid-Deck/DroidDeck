@@ -47,6 +47,13 @@ object GameRemoval {
         return InstalledStoreGame(sidecar, folder)
     }
 
+    /** The folder now holds a different installed store game than [game] names: a stale row must not act on it. */
+    fun folderBelongsToAnotherGame(game: Library.SteamGame): Boolean {
+        val folder = game.gameFiles ?: return false
+        val sidecar = StoreGameSidecar.read(folder)?.takeIf { it.isInstalled } ?: return false
+        return sidecar.store != Store.byId(game.source) || sidecar.id != game.storeId
+    }
+
     private fun declares(manifest: File, appId: Int): Boolean =
         runCatching { manifest.readText() }.getOrNull()?.let { Regex("\"appid\"\\s+\"$appId\"").containsMatchIn(it) } == true
 }
