@@ -13,10 +13,7 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
     @Volatile private var pid = -1
     @Volatile private var exited = false
     @Volatile private var stopping = false
-    // a server process was started (or adopted) and its exit callback has not run yet
     @Volatile private var awaiting = false
-    // The server's stdout and stderr, merged: its own crash line and the driver's ("LLVM ERROR: ...") come out here, not
-    // into logFile, which holds the server's log stream only.
     private val output = java.util.ArrayDeque<String>()
     @Volatile private var outputDone = false
 
@@ -70,8 +67,6 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
         }
     }
 
-    /** The reader thread may still be draining the process's output when the exit callback runs: give it a moment, then
-     *  take the process output first (the driver's own word) and the server's log as the fallback. */
     private fun crashReasonAfterOutput(): String {
         val until = System.currentTimeMillis() + OUTPUT_DRAIN_MS
         while (!outputDone && System.currentTimeMillis() < until) {
@@ -109,7 +104,7 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
         stopping = false
         exited = false
         awaiting = true
-        outputDone = true // nobody reads its output here
+        outputDone = true
         synchronized(owners) {
             latest = this
             killed = null
@@ -152,14 +147,13 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
 
     override fun suspendPid(): Int = pid
 
-    /** Waits up to [ms] for this server's exit to be noted when its process is gone (the session can end a moment
-     *  before the exit callback runs). The app's own stop clears the pid, so the wait goes by the callback being
-     *  pending, not by the pid: a server that crashed while the teardown was stopping it is still noted. */
+    /** Waits up to [ms] for this server's exit to be noted when its process is already gone (the session can
+     *  end a moment before the exit callback runs). */
     internal fun awaitExitNoted(ms: Long) {
         val until = System.currentTimeMillis() + ms
         while (!exited && awaiting && System.currentTimeMillis() < until) {
             val p = pid
-            if (p > 0 && processAlive(p)) return // still running: its exit is not due
+            if (p > 0 && processAlive(p)) return
             try { Thread.sleep(25L) } catch (e: InterruptedException) { Thread.currentThread().interrupt(); return }
         }
     }
@@ -168,9 +162,6 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
      *  whether its log said memory was low at the end. */
     data class Killed(val status: Int, val lowMemory: Boolean)
 
-    /** How the bridge server ended when it crashed while the session ran (DroidDeck#4116: the Mali driver's shader
-     *  compiler aborts inside its own thread and takes the server, and with it every program, down): its exit
-     *  status and the last word of its log on why. */
     data class Crashed(val status: Int, val reason: String)
 
     companion object {
@@ -179,9 +170,8 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
         private const val MODE_FILE = "mode"
         private val owners = ConcurrentHashMap<String, VkBridgeComponent>()
         private const val SIGKILL_STATUS = 128 + 9
-        private const val OUTPUT_LINES = 64      // the last lines of the server's output kept for the crash reason
-        private const val OUTPUT_DRAIN_MS = 250L // how long the exit callback waits for the reader thread to finish
-        // SIGILL, SIGABRT, SIGBUS, SIGFPE, SIGSEGV
+        private const val OUTPUT_LINES = 64
+        private const val OUTPUT_DRAIN_MS = 250L
         private val CRASH_STATUSES = intArrayOf(128 + 4, 128 + 6, 128 + 7, 128 + 8, 128 + 11)
         @Volatile private var latest: VkBridgeComponent? = null
         @Volatile private var killed: Killed? = null
@@ -205,15 +195,11 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
             return killed
         }
 
-        /** The current session's bridge server, if it crashed while the session ran. Waits briefly for an exit
-         *  that has happened but is not noted yet. */
         fun crashedDuringSession(waitMs: Long = 1_000L): Crashed? {
             latest?.awaitExitNoted(waitMs)
             return crashed
         }
 
-        /** Both ways the server can have ended on its own while the session ran, after one wait: a crash and a system
-         *  kill. One wait for both, so that a callback landing during it is not lost to a later, separate read. */
         fun endedDuringSession(waitMs: Long = 1_000L): Pair<Crashed?, Killed?> {
             latest?.awaitExitNoted(waitMs)
             synchronized(owners) { return crashed to killed }
@@ -223,13 +209,8 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
          *  is another signal and has its own reports; the app's own stop kills with SIGKILL too. */
         fun isKilledBySystem(status: Int, stopping: Boolean): Boolean = status == SIGKILL_STATUS && !stopping
 
-        /** A signal that ended the server on its own: the driver's compiler calling abort() (134, DroidDeck#4116), or
-         *  a fault in the driver or the server. The app's own stop sends SIGKILL (137), which is not one of these, so
-         *  a teardown that has started does not turn a crash into nothing. */
         fun isCrashStatus(status: Int): Boolean = CRASH_STATUSES.any { it == status }
 
-        /** The last word on why the server crashed, in the lines given: the "LLVM ERROR: ..." a compiler abort prints,
-         *  else the crash handler's own line. "" when there is neither. */
         fun crashReason(lines: Sequence<String>): String {
             var reason = ""
             for (line in lines) {

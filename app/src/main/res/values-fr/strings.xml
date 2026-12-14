@@ -4730,6 +4730,7 @@
     <string name="stores_notification_downloaded">%1$s téléchargé</string>
     <string name="session_end_bridge_low_memory">Android a fermé le jeu parce que l’appareil manquait de mémoire. Fermez d’autres applications, ou baissez la qualité des textures ou la résolution du jeu, puis réessayez.</string>
     <string name="session_end_bridge_killed">Android a arrêté le serveur graphique de MaliBridge pendant que le jeu tournait, ce qui a fermé le jeu. Si cela se répète, touchez %1$s.</string>
+    <string name="session_end_bridge_crashed">Le serveur graphique de MaliBridge a planté pendant que le jeu tournait, ce qui a fermé le jeu (%1$s). Si cela se répète, touchez %2$s.</string>
     <string name="rail_ports">Recomps</string>
     <string name="ports_search">Rechercher des portages Android</string>
     <string name="ports_sort_suggested">Suggérés</string>

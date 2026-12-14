@@ -4691,6 +4691,7 @@
     <string name="stores_notification_downloaded">%1$s lastet ned</string>
     <string name="session_end_bridge_low_memory">Android lukket spillet fordi enheten gikk tom for minne. Lukk andre apper, eller senk spillets teksturkvalitet eller oppløsning, og prøv igjen.</string>
     <string name="session_end_bridge_killed">Android stoppet MaliBridges grafikktjener mens spillet kjørte, så spillet ble lukket. Hvis det fortsetter, trykk på %1$s.</string>
+    <string name="session_end_bridge_crashed">MaliBridges grafikktjener krasjet mens spillet kjørte, så spillet ble lukket (%1$s). Hvis det fortsetter, trykk på %2$s.</string>
     <string name="rail_ports">Recomps</string>
     <string name="ports_search">Søk i Android-porter</string>
     <string name="ports_sort_suggested">Foreslått</string>

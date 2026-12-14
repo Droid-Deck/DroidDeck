@@ -4773,6 +4773,7 @@
     <string name="stores_notification_downloaded">Pobrano %1$s</string>
     <string name="session_end_bridge_low_memory">Android zamknął grę, bo urządzeniu zabrakło pamięci. Zamknij inne aplikacje albo obniż jakość tekstur lub rozdzielczość gry, a potem spróbuj ponownie.</string>
     <string name="session_end_bridge_killed">Android zatrzymał serwer graficzny MaliBridge podczas działania gry, więc gra się zamknęła. Jeśli to się powtarza, dotknij %1$s.</string>
+    <string name="session_end_bridge_crashed">Serwer graficzny MaliBridge uległ awarii podczas działania gry, więc gra się zamknęła (%1$s). Jeśli to się powtarza, dotknij %2$s.</string>
     <string name="rail_ports">Recomps</string>
     <string name="ports_search">Szukaj portów na Androida</string>
     <string name="ports_sort_suggested">Sugerowane</string>

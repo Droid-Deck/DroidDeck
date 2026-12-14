@@ -4773,6 +4773,7 @@
     <string name="stores_notification_downloaded">%1$s скачано</string>
     <string name="session_end_bridge_low_memory">Android закрыл игру: на устройстве не хватило памяти. Закройте другие приложения или снизьте качество текстур либо разрешение в игре и повторите попытку.</string>
     <string name="session_end_bridge_killed">Android остановил графический сервер MaliBridge во время работы игры, поэтому игра закрылась. Если это повторяется, нажмите %1$s.</string>
+    <string name="session_end_bridge_crashed">Графический сервер MaliBridge аварийно завершился во время работы игры, поэтому игра закрылась (%1$s). Если это повторяется, нажмите %2$s.</string>
     <string name="rail_ports">Recomps</string>
     <string name="ports_search">Поиск портов Android</string>
     <string name="ports_sort_suggested">Рекомендуемые</string>

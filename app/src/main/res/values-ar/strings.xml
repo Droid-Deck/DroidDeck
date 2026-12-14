@@ -4855,6 +4855,7 @@
     <string name="stores_notification_downloaded">تم تنزيل %1$s</string>
     <string name="session_end_bridge_low_memory">أغلق Android اللعبة لأن ذاكرة الجهاز شارفت على النفاد. أغلق تطبيقات أخرى، أو خفّض جودة الملمس في اللعبة أو دقتها، ثم حاول مرة أخرى.</string>
     <string name="session_end_bridge_killed">أوقف Android خادم الرسومات في MaliBridge أثناء تشغيل اللعبة، لذا أُغلقت اللعبة. إذا تكرّر ذلك، انقر على %1$s.</string>
+    <string name="session_end_bridge_crashed">تحطّم خادم الرسومات في MaliBridge أثناء تشغيل اللعبة، لذا أُغلقت اللعبة (%1$s). إذا تكرّر ذلك، انقر على %2$s.</string>
     <string name="rail_ports">Recomps</string>
     <string name="ports_search">البحث في نسخ Android</string>
     <string name="ports_sort_suggested">المقترحة</string>

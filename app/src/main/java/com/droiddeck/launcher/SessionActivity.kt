@@ -4139,16 +4139,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun sessionExitHint(status: Int): EndHint? {
-        // one wait for the bridge's exit callback, then both of its outcomes: a crash noted during that wait is not lost
         val (crashed, killed) = com.droiddeck.launcher.gpu.VkBridgeComponent.endedDuringSession()
         val hint = if (status == 0) bridgeCrashedHint(crashed) ?: bridgeKilledHint(killed) ?: sessionEndHint(SessionState.logFile)
             else runtimeDamageHint() ?: bridgeCrashedHint(crashed) ?: bridgeKilledHint(killed) ?: sessionEndHint(SessionState.logFile) ?: startFailureHint()
         return hint?.takeIf { status != 0 || it.evenOnSuccess }
     }
 
-    /** The bridge server crashed while the session ran (DroidDeck#4116: the Mali driver's shader compiler aborts
-     *  inside its own thread; the server is the session's only Vulkan, so the game and the compositor end with it).
-     *  The session ends as a plain guest exit, so say why instead of closing as if the game had ended by itself. */
     private fun bridgeCrashedHint(crashed: com.droiddeck.launcher.gpu.VkBridgeComponent.Crashed?): EndHint? {
         if (crashed == null) return null
         val why = crashed.reason.ifEmpty { "exit status ${crashed.status}" }
