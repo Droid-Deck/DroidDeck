@@ -30,6 +30,8 @@ object UpscaleComponent {
     const val UPSTREAM = "michaelisomer-cyber/Winlator-NeuralScale"
     const val UPSTREAM_COMMIT = "71c140d9e5586f659251c3ebc602f2d21923655c"
     const val XESS_COMMIT = "a0ab6b0f770e1a6786b4e68def46b4edb8baafd0"
+    /** Qualcomm QAIRT 2.48.40.260702 runtime files (NeuralScale's version) with the v73/v75 ones NeuralScale lacks. */
+    const val NPU_RELEASE = "https://github.com/Droid-Deck/DroidDeck-Components/releases/download/npu-qairt-2.48.40.260702"
     const val GUEST_ROOT = "/usr/local/lib/droiddeck-upscale"
     const val GUEST_RUN = "/run/droiddeck-hud/upscale"
     private const val LOCAL_COPY = "droiddeck-upscale"
@@ -41,9 +43,16 @@ object UpscaleComponent {
     data class DataFile(
         val group: Group, val relative: String, val upstreamPath: String, val sha256: String, val size: Long,
         val commit: String = UPSTREAM_COMMIT,
+        /** Fetched from here instead of the upstream tree. */
+        val directUrl: String? = null,
+        /** The HTP generation this file serves; null = every one. */
+        val arch: String? = null,
     ) {
-        val url get() = "https://raw.githubusercontent.com/$UPSTREAM/$commit/$upstreamPath"
+        val url get() = directUrl ?: "https://raw.githubusercontent.com/$UPSTREAM/$commit/$upstreamPath"
     }
+
+    private fun npuFile(relative: String, sha256: String, size: Long, arch: String? = null) =
+        DataFile(Group.NPU, relative, "", sha256, size, directUrl = "$NPU_RELEASE/${relative.substringAfterLast('/')}", arch = arch)
 
     val FILES = listOf(
         DataFile(Group.CORE, "fsr4/fsr3_accumulate.spv", "app/src/main/assets/fsr4/fsr3_accumulate.spv", "98054410f4d3b6fad3020b174982a5e68d2fc5a4d546a90f9e13ea646b32c180", 23840L),
@@ -129,14 +138,18 @@ object UpscaleComponent {
         DataFile(Group.CORE, "fsr4/sgsr2_upscale.spv", "app/src/main/assets/fsr4/sgsr2_upscale.spv", "bf7fe1247894919349fef91f8fa41ee256cb58dd7cf87f682db43108f9dcd1ec", 29748L),
         // Upstream dropped Intel's XeSS runtime in cb3ae04e (v5.0-r2); DroidDeck keeps fetching it from a0ab6b0f.
         DataFile(Group.XESS, "xess/wl_xess_official.dll", "app/src/main/assets/fsr4_bridge/wl_xess_official.dll", "251659dd84a3e84de67c886a4186e01f3eca49b00641906fe38bb6b807e5d5b7", 77795704L, XESS_COMMIT),
-        DataFile(Group.NPU, "fsr4/adsp/libQnnHtpV79Skel.so", "app/src/main/assets/fsr4/adsp/libQnnHtpV79Skel.so", "974583f0cdc3d42de7a0633c9b987b160ad033a4cd53be30f9b5480b7e5a3213", 11702104L),
-        DataFile(Group.NPU, "fsr4/adsp/libQnnHtpV81Skel.so", "app/src/main/assets/fsr4/adsp/libQnnHtpV81Skel.so", "a0b9750d900a0afbba240e3506ba63ba91ec0e7f1b3a44de9afbb6818a665a32", 12606648L),
-        DataFile(Group.NPU, "jni/libQnnHtp.so", "app/src/main/jniLibs/arm64-v8a/libQnnHtp.so", "6e6da5284060ca4369bb6fd3c6f2b661a9cebabb2cf4cf695cd77f558082265f", 3760136L),
-        DataFile(Group.NPU, "jni/libQnnHtpNetRunExtensions.so", "app/src/main/jniLibs/arm64-v8a/libQnnHtpNetRunExtensions.so", "9776e906cff859504e9e5fd5f9cbb0ec592d9ae6be312ef0650cb95eb8e3aef6", 1383928L),
-        DataFile(Group.NPU, "jni/libQnnHtpPrepare.so", "app/src/main/jniLibs/arm64-v8a/libQnnHtpPrepare.so", "cd31f94ae79ad402312e75262297d1e1073f85927d95f7905357a10b1d32a263", 87913152L),
-        DataFile(Group.NPU, "jni/libQnnHtpV79Stub.so", "app/src/main/jniLibs/arm64-v8a/libQnnHtpV79Stub.so", "b3b4cca02e1f2cb5778ef9f18850814358d62a0b90123b25bb2806731a6af8b3", 754480L),
-        DataFile(Group.NPU, "jni/libQnnHtpV81Stub.so", "app/src/main/jniLibs/arm64-v8a/libQnnHtpV81Stub.so", "16188365d86ef09a9067e8e04b7fa1c604729d1870219b1bbf04ee904e6c3ffa", 777848L),
-        DataFile(Group.NPU, "jni/libQnnSystem.so", "app/src/main/jniLibs/arm64-v8a/libQnnSystem.so", "4cd077547a939b131c4733391545d64bdc4f9d0c86de78793335ddd18348789e", 4052904L),
+        npuFile("fsr4/adsp/libQnnHtpV73Skel.so", "44f49cafe1926d414103390ebf7ebeb783daa0b9f89416085fea626745e34289", 11531512L, "v73"),
+        npuFile("fsr4/adsp/libQnnHtpV75Skel.so", "94f1084222a63fe05e8e68421bedd727e71a882b82f3299d4081cf2c9dfed846", 11535612L, "v75"),
+        npuFile("fsr4/adsp/libQnnHtpV79Skel.so", "974583f0cdc3d42de7a0633c9b987b160ad033a4cd53be30f9b5480b7e5a3213", 11702104L, "v79"),
+        npuFile("fsr4/adsp/libQnnHtpV81Skel.so", "a0b9750d900a0afbba240e3506ba63ba91ec0e7f1b3a44de9afbb6818a665a32", 12606648L, "v81"),
+        npuFile("jni/libQnnHtp.so", "6e6da5284060ca4369bb6fd3c6f2b661a9cebabb2cf4cf695cd77f558082265f", 3760136L),
+        npuFile("jni/libQnnHtpNetRunExtensions.so", "9776e906cff859504e9e5fd5f9cbb0ec592d9ae6be312ef0650cb95eb8e3aef6", 1383928L),
+        npuFile("jni/libQnnHtpPrepare.so", "cd31f94ae79ad402312e75262297d1e1073f85927d95f7905357a10b1d32a263", 87913152L),
+        npuFile("jni/libQnnHtpV73Stub.so", "24c406e40bc0537a9ad8da220cdedc3ea81f64a9f04e54c7ae1d006e39a03b17", 754480L, "v73"),
+        npuFile("jni/libQnnHtpV75Stub.so", "06a2af5d5145899c7f687669cb7c120710db8935aa9ac93b821ecff1a8142891", 754480L, "v75"),
+        npuFile("jni/libQnnHtpV79Stub.so", "b3b4cca02e1f2cb5778ef9f18850814358d62a0b90123b25bb2806731a6af8b3", 754480L, "v79"),
+        npuFile("jni/libQnnHtpV81Stub.so", "16188365d86ef09a9067e8e04b7fa1c604729d1870219b1bbf04ee904e6c3ffa", 777848L, "v81"),
+        npuFile("jni/libQnnSystem.so", "4cd077547a939b131c4733391545d64bdc4f9d0c86de78793335ddd18348789e", 4052904L),
     )
 
     sealed interface State {
@@ -181,19 +194,31 @@ object UpscaleComponent {
     private val systemNpu: String? by lazy { runCatching { systemNpuArch() }.getOrNull() }
 
     /**
-     * The HTP generation the bundled QNN files serve on this chip: v79 on the Snapdragon 8 Elite and on the
-     * Dragonwing Q-8750 (CQ8725S, AYN Odin 3 / Odin 3 Portal, platform "sun"), v81 on the 8 Elite Gen 5 / 8 Gen 5.
+     * The HTP generation the bundled QNN files serve on this chip: v73 on the Snapdragon 8 Gen 2 (also QCS8550, AYN
+     * Odin 2 / Odin 2 Portal) and 8s Gen 3, v75 on the 8 Gen 3, 8s Gen 4 and G3 Gen 3 (SG8350P, AYANEO Pocket FIT), v79
+     * on the 8 Elite and the Dragonwing Q-8750 (CQ8725S, AYN Odin 3 / Odin 3 Portal), v81 on the 8 Elite Gen 5 / 8 Gen 5.
+     * The platform names the chip only when the model is empty (other chips share "sun").
      */
     internal fun packArch(model: String, platform: String): String? {
         val soc = SocNames.normalizedModel(model)
-        return when {
-            soc.startsWith("SM8750") || soc.startsWith("CQ8725") -> "v79"
-            soc.startsWith("SM8850") || soc.startsWith("SM8845") -> "v81"
-            soc.isEmpty() && platform.equals("sun", ignoreCase = true) -> "v79"
-            soc.isEmpty() && platform.equals("canoe", ignoreCase = true) -> "v81"
-            else -> null
-        }
+        if (soc.isEmpty()) return PLATFORM_ARCH[platform.lowercase()]
+        return MODEL_ARCH.firstOrNull { (prefix, _) -> soc.startsWith(prefix) }?.second
     }
+
+    private val MODEL_ARCH = listOf(
+        "SM8550" to "v73", "QCS8550" to "v73", "SM8635" to "v73",
+        "SM8650" to "v75", "SM8735" to "v75", "SG8350" to "v75",
+        "SM8750" to "v79", "CQ8725" to "v79",
+        "SM8850" to "v81", "SM8845" to "v81",
+    )
+    private val PLATFORM_ARCH = mapOf("kalama" to "v73", "cliffs" to "v73", "pineapple" to "v75", "sun" to "v79", "canoe" to "v81")
+
+    /** The NPU files [groups] need here: the shared runtime plus the stub and skel of [arch]; all of them when it is unknown. */
+    internal fun wantedFiles(groups: Set<Group>, arch: String?): List<DataFile> =
+        FILES.filter { it.group in groups && (it.arch == null || arch == null || it.arch == arch) }
+
+    /** The HTP generation whose files to fetch: the working NPU's, or the one a switched-off NPU would use. */
+    private fun fileArch(): String? = runCatching { npuArch() ?: npuOffArch() }.getOrNull()
 
     private val FASTRPC_NODES = listOf("/dev/fastrpc-cdsp", "/dev/fastrpc-cdsp-secure", "/dev/adsprpc-smd")
     private val CDSPRPC_LIBS = listOf("/vendor/lib64/libcdsprpc.so", "/system/vendor/lib64/libcdsprpc.so")
@@ -245,7 +270,7 @@ object UpscaleComponent {
     internal val BRIDGE_FILES = listOf("x86_64-windows", "aarch64-windows").flatMap { arch -> BRIDGE_NAMES.map { "$arch/$it" } }
 
     fun filesReady(context: Context, groups: Set<Group>): Boolean =
-        FILES.filter { it.group in groups }.all { f -> File(dataDir(context), f.relative).let { it.isFile && it.length() == f.size } }
+        wantedFiles(groups, fileArch()).all { f -> File(dataDir(context), f.relative).let { it.isFile && it.length() == f.size } }
 
     fun bridgesReady(context: Context): Boolean =
         BRIDGE_FILES.all { File(bridgesDir(context), it).let { f -> f.isFile && f.length() > 0 } }
@@ -312,7 +337,7 @@ object UpscaleComponent {
     }
 
     private fun download(context: Context, groups: Set<Group>): Boolean {
-        val wanted = FILES.filter { it.group in groups }
+        val wanted = wantedFiles(groups, fileArch())
         val missing = wanted.filter { f -> File(dataDir(context), f.relative).let { !it.isFile || it.length() != f.size } }
         val total = missing.sumOf { it.size }.coerceAtLeast(1L)
         var done = 0L
