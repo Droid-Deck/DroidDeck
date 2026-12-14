@@ -45,7 +45,8 @@ object MacGames {
 
     @Synchronized
     internal fun stageFrom(pack: File, target: File): Boolean {
-        val packaged = File(pack, "version").readText()
+        // The pack's directory is named by its SHA-256: builds of one Machlator version differ there.
+        val packaged = File(pack, "version").readText().trim() + " " + pack.name
         val runtime = File(target, "machlator")
         if (runtime.canExecute() && runCatching { File(target, "version").readText() }.getOrNull() == packaged) return true
         // Never create the rootfs above the target: during a runtime update the root is renamed away, and recreating

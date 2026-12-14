@@ -42,7 +42,23 @@ class MacGamesTest {
         File(pack, "version").writeText("linux-2")
         assertTrue(MacGames.stageFrom(pack, target))
         assertEquals("two", File(target, "machlator").readText())
-        assertEquals("linux-2", File(target, "version").readText())
+        assertEquals("linux-2 pack", File(target, "version").readText())
+    }
+
+    @Test
+    fun anotherBuildOfTheSameVersionIsStagedToo() {
+        val first = tmp.newFolder("aaaa")
+        File(first, "machlator").writeText("one")
+        File(first, "version").writeText("0.3.80\n")
+        val second = tmp.newFolder("bbbb")
+        File(second, "machlator").writeText("two")
+        File(second, "version").writeText("0.3.80\n")
+        val target = File(tmp.root, "rootfs/" + MacGames.DIR)
+        target.parentFile!!.mkdirs()
+
+        assertTrue(MacGames.stageFrom(first, target))
+        assertTrue(MacGames.stageFrom(second, target))
+        assertEquals("two", File(target, "machlator").readText())
     }
 
     @Test
