@@ -70,8 +70,11 @@ object PortsState {
             val before = readPartial(app)
             val next = edit(pendingEdits.applyTo(before))
             if (next == before) pendingEdits = PortPartial.PendingEdits()
-            else runCatching { writeAtomic(partialFile(app), org.json.JSONArray(next.toList()).toString()) }
-                .onSuccess { pendingEdits = PortPartial.PendingEdits() }
+            else runCatching {
+                writeAtomic(partialFile(app), org.json.JSONArray(next.toList()).toString())
+                // AtomicFile may log a failed replacement without throwing.
+                if (required && readPartial(app) != next) throw java.io.IOException("partial mark was not saved")
+            }.onSuccess { pendingEdits = PortPartial.PendingEdits() }
                 .onFailure {
                     Log.w(TAG, "partial: $it")
                     if (required) throw it
@@ -116,7 +119,7 @@ object PortsState {
     private val markedAt = mutableMapOf<String, Long>()
 
     internal fun markDelivered(app: Context, key: String, path: String) {
-        editPartial(app) { PortPartial.finish(it, path, isFile = File(path).isFile) }
+        editPartial(app) { PortPartial.finish(it, path) }
         main.post {
             markedAt[key] = ++marks
             delivered = delivered + (key to path)

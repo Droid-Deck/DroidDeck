@@ -804,6 +804,44 @@ class PortsTest {
         assertFalse(PortsState.deliveredAny("single-file"))
     }
 
+    @Test fun aCompletedNestedFolderIsReadyUntilAnOverlappingWrite() {
+        val root = tmp.newFolder("paused-parent").path
+        val nested = "$root/export"
+        val incoming = "$nested/sub"
+        val sibling = "$root/unrelated"
+        val done = PortPartial.finish(PortPartial.begin(PortPartial.begin(emptySet(), root), nested), nested)
+        assertFalse(PortPartial.isPartial(done, nested))
+        assertTrue(PortPartial.isPartial(done, root))
+        assertTrue(PortPartial.isPartial(done, sibling))
+        assertTrue(PortPartial.isPartial(PortPartial.begin(done, incoming), nested))
+        assertTrue(PortPartial.isPartial(PortPartial.begin(done, root), nested))
+        assertFalse(PortPartial.isPartial(PortPartial.begin(done, sibling), nested))
+    }
+
+    @Test fun aPartialMarkThatCannotReplaceItsTargetStopsTheCopy() {
+        val app = RuntimeEnvironment.getApplication()
+        val ports = File(app.filesDir, "ports")
+        val aside = File(app.filesDir, "ports-unpublished-aside")
+        if (ports.exists()) assertTrue(ports.renameTo(aside))
+        val src = tmp.newFolder("unpublished-src")
+        File(src, "a.bin").writeText("new")
+        val target = tmp.newFolder("unpublished-target")
+        File(target, "a.bin").writeText("old")
+        try {
+            val obstacle = File(ports, "partial.json")
+            assertTrue(obstacle.mkdirs())
+            File(obstacle, "keep").writeText("not a file")
+            assertThrows(java.io.IOException::class.java) {
+                PortData.copy(PortData.Plan(src, target, PortData.Shape.FOLDER),
+                    starting = { PortsState.markPartial(app, target.path) })
+            }
+        } finally {
+            ports.deleteRecursively()
+            if (aside.exists()) assertTrue(aside.renameTo(ports))
+        }
+        assertEquals("old", File(target, "a.bin").readText())
+    }
+
     private fun partialOnDisk(app: android.content.Context): Set<String> =
         JSONArray(File(app.filesDir, "ports/partial.json").readText()).let { a -> (0 until a.length()).map(a::getString).toSet() }
 
