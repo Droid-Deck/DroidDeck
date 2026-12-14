@@ -1,50 +1,65 @@
 # GamePort: Steam's Android builds as apps
 
 The GamePort tab (More → GamePort, key `gameport`) lists the Steam games that ship a native Android build, downloads
-that build from Steam with the player's own account, and installs it as an app of its own.
+that build from Steam with the player's own account, patches it so it runs as a Steam game under that account, and
+installs it as an app of its own. Its saves follow the account through Steam Cloud.
 
 It follows [GamePort](https://github.com/gameport-project/gameport-app) by moi952, a Quest/Pico app that does the same
-for headsets. Both are GPLv3. DroidDeck reuses the idea and the public catalog, not GamePort's code.
+for headsets. Both are GPLv3. The engine under the tab is a port of GamePort's `core` modules; the page on top is
+DroidDeck's own (`ui/GamePortPage.kt`, the same shape as the Recomps tab), not a copy of GamePort's screens.
 
-## How it works
+## Layout
 
-1. **Catalog.** `GamePortCatalog` reads `v1/catalog.json` from `gameport-project/gameport-catalog` (cached in
-   `files/gameport/`, revalidated by ETag after 3 hours). Each entry has the Steam app id, `vrMode` (`none`,
-   `supported`, `only`), `installable`, review score, controller support and the size of the download.
-2. **Ownership.** The signed-in Steam library (`StoresState.library[STEAM]`, the same list the Recomps tab matches
-   against). The Install button is enabled only for owned games; Steam would refuse the depots anyway.
-3. **Download.** `SteamExportJob` with `os = "android"`. The Rust planner (`steam/plan.rs`) takes only depots whose
-   `config.oslist` names `android`. An untagged depot is the Windows build's, so it is skipped for Android, and the
-   `osarch` tag (arm64/armv7) is ignored as it is not one of the 32/64-bit tags the planner knows. Nothing is
-   registered with the Steam client.
-4. **Install.** The APKs found in the download are installed in one `PackageInstaller` session; `PortApk` answers the
-   result, as for Recomps. Expansion files (`*.obb`) are moved to `Android/obb/<package>` afterwards.
-5. The job runs in the Downloads queue as a Steam row with origin `gameport:<app id>`.
+| Where | What |
+|---|---|
+| `ui/GamePortPage.kt` | The tab: filters (Library, Installed, Get more), tiles, the game page (readiness card, Play/Update/Uninstall, saves, achievements, extra content). |
+| `gameport/GamePortUi.kt` | The page's state: the repositories' flows read into Compose state, and the actions. |
+| `gameport/core/**` | Port of GamePort's `core/model`, `steam`, `sync`, `install`, `settings`, `device`. Package renamed; every file says where it came from. |
+| `gameport/patch/**` | Port of `core/patch`: the APK patches, the zip rewriter, signing with a key made on the device. |
+| `gameport/hook/*.java` | The plain-Java logic of the in-game hook (`ObbRule`, `SaveSync`, …) that the core uses. |
+| `gameport/GamePortGraph.kt` | The objects Hilt made for GamePort, wired by hand. DroidDeck has no dependency-injection framework. |
+| `gameport/GamePortStartup.kt` | What GamePort's `Application` started, run only after the tab has been opened once. |
+| `gameport/RustFirstGameDownloader.kt` | Game downloads go to DroidDeck's Rust Steam engine. |
+| `gameport/ClientLoginTokenStore.kt` | Signs JavaSteam in with the login the Steam client in DroidDeck saved. |
+| `gameport/sync/GamePortSyncActivity.kt` | The prompt a patched game opens when its saves and Steam Cloud's differ, or another device is playing. |
+| `assets/gameport/**` | The binaries the patches add to a game (Steamworks stand-in, hook dex, OpenXR layer and loader). See `docs/third-party/gameport`. |
 
-## What is not done
+## How a game gets here
 
-- **Patching is partial.** `GamePortPatch` adds GamePort's Steamworks stand-in (`lib/arm64-v8a/libsteamclient.so`) and a
-  small config (`assets/gameport/steam.cfg`: app id, SteamID64 and name of the signed-in account) to the APK, and signs
-  it again with a key made on the device (apksig and BouncyCastle). Everything else in the APK is copied as it is. It
-  does not do the rest of GamePort's patching: no package rename, no VR launch metadata, no hook `ContentProvider` (which
-  writes the DLC, language and Workshop files the stand-in reads), no manifest edits, so games that need those will
-  not behave like they do in GamePort. Patching is a per-game switch on the game's page (on by default), and a failed
-  patch falls back to the original APK. An app signed by another key cannot be updated in place, so changing the
-  switch after installing means uninstalling first.
-- **Saves and play time.** GamePort syncs Steam Cloud and counts play time through its shim. Nothing here does.
-- **VR.** Games with `vrMode = only` are listed under *All* but cannot be installed usefully on a handheld.
-- **Updates.** Not checked yet: the catalog has an `updated` date, the installed build has no matching record.
+1. **Catalog.** `AndroidCatalogRepository` reads `v1/catalog.json` of `gameport-project/gameport-catalog` (prices from
+   `v1/prices`). 303 apps have an Android build; the *Library* and *Get more* filters hide the ones that need a headset.
+2. **Account.** JavaSteam (the library GamePort uses) signs in with the saved login of DroidDeck's Steam client, read by the
+   Rust engine (`nativeSavedLogin`) and kept only in memory. It lists the library, adds a free app to the account (the same
+   call Steam's client makes on *Play*), gives games their session tickets, and reads and writes Steam Cloud, achievements
+   and play time. It connects through OkHttp (`OkHttpWebSocketConnection`): JavaSteam's own websocket (Ktor) fails Android's
+   TLS check in an app whose network security config has domain entries, which DroidDeck's does.
+3. **Download.** `RustFirstGameDownloader` calls the Rust engine's `nativeExport` with `os = android`, which takes only depots
+   tagged `oslist=android` (an untagged depot is the Windows build), optionally limited to named depots. Manifest listing,
+   single files of a depot and Workshop items still use JavaSteam's downloader, which is also the fallback when the engine's
+   planner finds no depot.
+4. **Patch.** `GamePatcher` applies the flat-device patch set: the Steamworks stand-in and the account's identity, the in-game
+   hook and its manifest provider, storage target, minimum SDK, uses-library, app label and version code. VR-only patches exist
+   (`PatchPlan.forDevice`) and run only for a headset. The result is signed with a key made on first use.
+5. **Install.** `PackageInstaller`, with expansion files moved to `Android/obb/<package>`.
+6. **Play.** The patched game's hook calls `content://<applicationId>.cloud` (`CloudProvider`): the session ticket, the saves
+   to download or upload, the achievements, the time played, DLC and Workshop requests. `app.gameport.MainActivity` and
+   `app.gameport.feature.sync.SyncActivity` are activity aliases in the manifest, the names the prebuilt hook opens.
 
 ## Tested on the Retroid Pocket Duo
 
-- The catalog lists 303 apps (259 installable): 161 play on a flat screen (`none` or `supported`), 112 are VR only.
-- Steam's account library marks 4 as owned; VRChat's Android depot downloaded from Steam in about 25 s as one 373 MB
-  APK plus `steam_appid.txt`. No OBB, no split APKs.
-- The install session reached Android's own prompt. The Duo's internal storage was 100% full (689 MB free), so Android
-  refused the install ("not enough space") and the tab showed that. Staging therefore goes to the volume with the most
-  room (the SD card), since Android holds a second copy of the APK while it installs.
-- Unpatched, VRChat starts and reaches its login screen (its VR init fails, then it falls back to the flat screen).
-  Patched, with the stand-in present, it quit about 6 s after launch, twice, right after the same VR init failure;
-  the stand-in logs nothing, so the cause is not known. A guess: with Steam present the game takes its Steam VR
-  path and exits when XR is missing. Nothing owned on the test account is a flat game that needs Steam, so the patch
-  has not been shown to help a game yet.
+Claimed a free demo (Master Healer Kale) through JavaSteam, downloaded its Android depot with the Rust engine, patched,
+installed and launched it: the game ran, and the provider logged *"Steam ticket given to the game (a session ticket,
+234 bytes)"*. The Rust engine downloaded 1.7 GB about twice as fast as JavaSteam's downloader, which also met CDN 503s.
+
+## Known limits
+
+- A depot the account has no license for is refused by Steam (`access_denied`), whatever the downloader. SuperTux's free
+  license, for one, does not include its Android depot, so it cannot be installed from this account.
+- A download that holds two unrelated apps (the Journey of Destiny demo ships two) fails to install; GamePort has the same
+  limit, it only picks between builds of one package.
+- Some games detect the patch and close (VRChat); GamePort's compatibility data says which.
+- The page has no screens yet for GamePort's Workshop browser, controller mapping, per-game performance settings, problem
+  reports, compatibility table or price history. Their repositories are ported and the hook uses them; the headset-only ones
+  (performance, OpenXR controls) would show nothing on a handheld.
+- JavaSteam signs in as a second session of the account. The Steam client in DroidDeck must not be running while GamePort
+  downloads (the engine refuses, as it does for Recomps).

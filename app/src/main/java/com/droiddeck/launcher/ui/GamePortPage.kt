@@ -206,7 +206,10 @@ private fun GamePortDetail(e: Entry, modifier: Modifier) {
                     }
                 }
             }
-            if (installed != null) GamePortSaves(e)
+            if (installed != null) {
+                GamePortSaves(e)
+                GamePortExtras(e)
+            }
             Text(stringResource(R.string.gameport_how), fontSize = 12.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 16.dp))
         }
     }
@@ -265,6 +268,36 @@ private fun GamePortSaves(e: Entry) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SecondaryButton(stringResource(R.string.gameport_saves_send), compact = true, modifier = Modifier.testTag("gameport-saves-send")) { GamePortUi.sendSaves(e.appId) }
                 SecondaryButton(stringResource(R.string.gameport_saves_fetch), compact = true, modifier = Modifier.testTag("gameport-saves-fetch")) { GamePortUi.fetchSaves(e.appId) }
+            }
+        }
+    }
+}
+
+// Achievements as a line, and the extra content the account has with a button each.
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun GamePortExtras(e: Entry) {
+    val achievements = GamePortUi.achievementsLine(e.appId)
+    val extras = GamePortUi.extras(e.appId)
+    if (achievements != null) SettingsGroup(stringResource(R.string.gameport_achievements)) {
+        Text(achievements, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+    }
+    if (extras.isNotEmpty()) SettingsGroup(stringResource(R.string.gameport_extras)) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            extras.forEach { dlc ->
+                val work = GamePortUi.extraWork(e.appId, dlc)
+                val installed = GamePortUi.extraInstalled(e.appId, dlc)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text(dlc.name, fontSize = 14.sp, color = MaterialTheme.colorScheme.onBackground, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(work?.error ?: formatBytes(dlc.installBytes), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    when {
+                        work != null && work.error == null -> SecondaryButton(stringResource(R.string.ports_working), enabled = false, compact = true, progress = work.progress.takeIf { it > 0f }) {}
+                        installed -> SecondaryButton(stringResource(R.string.gameport_remove), compact = true, modifier = Modifier.testTag("gameport-extra-remove-${dlc.appId}")) { GamePortUi.removeExtra(e.appId, dlc) }
+                        else -> SecondaryButton(stringResource(R.string.ports_install), compact = true, modifier = Modifier.testTag("gameport-extra-install-${dlc.appId}")) { GamePortUi.installExtra(e.appId, dlc) }
+                    }
+                }
             }
         }
     }

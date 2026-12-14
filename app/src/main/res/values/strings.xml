@@ -4851,6 +4851,10 @@
     <string name="gameport_open_store">Steam page</string>
     <string name="gameport_claim_not_free">Steam does not give this one away from here. Its Steam page has the details.</string>
     <string name="gameport_claim_failed">Steam did not add it. Try again in a moment.</string>
+    <string name="gameport_achievements">Achievements</string>
+    <string name="gameport_achievements_line">%1$d of %2$d unlocked</string>
+    <string name="gameport_extras">Extra content</string>
+    <string name="gameport_remove">Remove</string>
     <string name="gameport_open">Open in GamePort</string>
     <string name="rail_gameport">GamePort</string>
     <string name="gameport_search">Search Android games</string>

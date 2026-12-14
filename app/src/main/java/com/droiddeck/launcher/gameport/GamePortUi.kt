@@ -6,7 +6,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.gameport.core.model.AchievementList
 import com.droiddeck.launcher.gameport.core.model.AndroidApp
+import com.droiddeck.launcher.gameport.core.model.DlcContent
+import com.droiddeck.launcher.gameport.core.model.DlcWork
 import com.droiddeck.launcher.gameport.core.model.AuthState
 import com.droiddeck.launcher.gameport.core.model.Game
 import com.droiddeck.launcher.gameport.core.model.InstallError
@@ -53,6 +56,12 @@ internal object GamePortUi {
     var saves by mutableStateOf<Map<Int, SaveOverview>>(emptyMap())
         private set
     var prices by mutableStateOf<Map<Int, StorePrice>>(emptyMap())
+        private set
+    var achievements by mutableStateOf<Map<Int, AchievementList?>>(emptyMap())
+        private set
+    var dlcWork by mutableStateOf<Map<Int, DlcWork?>>(emptyMap())
+        private set
+    var dlcInstalled by mutableStateOf<Map<Int, Set<Int>>>(emptyMap())
         private set
     var claiming by mutableStateOf<Set<Int>>(emptySet())
         private set
@@ -240,14 +249,23 @@ internal object GamePortUi {
 
     fun launch(context: Context, appId: Int): Boolean = installedPackage(appId)?.let { PortApk.launch(context, it) } ?: false
 
-    // The saves of the open game, read while its page is up.
-    fun savesLine(appId: Int): String? {
-        if (savesFor != appId) {
-            savesFor = appId
-            savesJob?.cancel()
-            savesJob = scope.launch { GamePortGraph.saveStateRepository.observe(appId).collect { saves = saves + (appId to it) } }
-            scope.launch(Dispatchers.IO) { runCatching { GamePortGraph.saveStateRepository.refreshCloud(appId) } }
+    // What the open game's page shows beyond the install: its saves, achievements and extra content, read while the page is up.
+    private fun watch(appId: Int) {
+        if (savesFor == appId) return
+        savesFor = appId
+        savesJob?.cancel()
+        val g = GamePortGraph
+        savesJob = scope.launch {
+            launch { g.saveStateRepository.observe(appId).collect { saves = saves + (appId to it) } }
+            launch { g.achievementsRepository.observe(appId).collect { achievements = achievements + (appId to it) } }
+            launch { g.gameInstallRepository.observeDlcWork(appId).collect { dlcWork = dlcWork + (appId to it) } }
+            launch { g.gameInstallRepository.observeInstalledDlc(appId).collect { dlcInstalled = dlcInstalled + (appId to it.first) } }
         }
+        scope.launch(Dispatchers.IO) { runCatching { g.saveStateRepository.refreshCloud(appId) } }
+    }
+
+    fun savesLine(appId: Int): String? {
+        watch(appId)
         val o = saves[appId] ?: return null
         val ctx = GamePortGraph.context
         return when {
@@ -258,6 +276,30 @@ internal object GamePortUi {
             else -> ctx.getString(R.string.gameport_saves_differ)
         }
     }
+
+    fun achievementsLine(appId: Int): String? {
+        val list = achievements[appId]?.takeIf { it.total > 0 } ?: return null
+        return GamePortGraph.context.getString(R.string.gameport_achievements_line, list.unlockedCount, list.total)
+    }
+
+    // The extra content of the game the account has, with what is on the device and what is being done to it.
+    fun extras(appId: Int): List<DlcContent> = gameOf(appId)?.androidBuild?.dlc.orEmpty().filter { it.owned && it.depots.isNotEmpty() }
+
+    fun extraInstalled(appId: Int, dlc: DlcContent) = dlc.appId in dlcInstalled[appId].orEmpty()
+
+    fun extraWork(appId: Int, dlc: DlcContent): DlcWork? = dlcWork[appId]?.takeIf { it.dlcAppId == dlc.appId }
+
+    fun installExtra(appId: Int, dlc: DlcContent) {
+        val game = gameOf(appId) ?: return
+        scope.launch(Dispatchers.IO) { GamePortGraph.gameInstallRepository.installDlc(game, dlc.appId) }
+    }
+
+    fun removeExtra(appId: Int, dlc: DlcContent) {
+        val game = gameOf(appId) ?: return
+        scope.launch(Dispatchers.IO) { GamePortGraph.gameInstallRepository.removeDlc(game, dlc.appId) }
+    }
+
+    private fun gameOf(appId: Int): Game? = games.firstOrNull { it.appId == appId }
 
     fun sendSaves(appId: Int) = GamePortGraph.saveStateRepository.requestSend(appId)
 
