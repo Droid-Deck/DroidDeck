@@ -341,31 +341,6 @@ fetch_manifest() {
     "$(awk -F'"' '/^\t"/ && NF >= 3 && $4 == "" { printf "%s ", $2 }' "$work/manifest")" >&2
   return 1
 }
-<<<<<<< HEAD
-if [ -n "$sync" ]; then
-  matched=""
-  unchecked=()
-  for branch in "$beta_channel" publicbeta "$stable_channel" ""; do
-    manifest=steam_client_${branch:+${branch}_}linuxarm64
-    if fetch_manifest 2>>"$work/search.log"; then
-      [ "$version" = "$sync" ] && { matched=1; break; }
-    elif [ -z "$manifest_missing" ]; then
-      unchecked+=("${branch:-plain}")
-    fi
-  done
-  if [ -z "$matched" ]; then
-    if [ ${#unchecked[@]} -gt 0 ]; then
-      cat "$work/search.log" >&2
-      echo "droiddeck-steam-install: could not check the ${unchecked[*]} channel(s); no arm64 Steam client of build $sync among the others" >&2
-    else
-      echo "droiddeck-steam-install: Valve has no arm64 Steam client of build $sync" >&2
-    fi
-    exit 1
-  fi
-elif ! fetch_manifest; then
-  if [ -n "$pinned" ] || [ "$steam_channel" = "$stable_channel" ]; then
-=======
-
 # The CDN that answers the manifest first is not the fastest one, so measure the
 # opening of the largest component and take the source that actually moves bytes.
 rank_cdns() {
@@ -389,9 +364,28 @@ rank_cdns() {
     [ "$candidate" = "$fastest" ] || cdn_order+=("$candidate")
   done
 }
-if ! fetch_manifest; then
-  if [ -n "$sync" ] || [ -n "$pinned" ] || [ "$steam_channel" = "$stable_channel" ]; then
->>>>>>> 2365c06aa (fix(steam): finish the CDN ranking the install measures, and keep the test fixtures intact)
+if [ -n "$sync" ]; then
+  matched=""
+  unchecked=()
+  for branch in "$beta_channel" publicbeta "$stable_channel" ""; do
+    manifest=steam_client_${branch:+${branch}_}linuxarm64
+    if fetch_manifest 2>>"$work/search.log"; then
+      [ "$version" = "$sync" ] && { matched=1; break; }
+    elif [ -z "$manifest_missing" ]; then
+      unchecked+=("${branch:-plain}")
+    fi
+  done
+  if [ -z "$matched" ]; then
+    if [ ${#unchecked[@]} -gt 0 ]; then
+      cat "$work/search.log" >&2
+      echo "droiddeck-steam-install: could not check the ${unchecked[*]} channel(s); no arm64 Steam client of build $sync among the others" >&2
+    else
+      echo "droiddeck-steam-install: Valve has no arm64 Steam client of build $sync" >&2
+    fi
+    exit 1
+  fi
+elif ! fetch_manifest; then
+  if [ -n "$pinned" ] || [ "$steam_channel" = "$stable_channel" ]; then
     exit 1
   fi
   echo "== STEP $(date -u +%H:%M:%S) falling back to Valve's $stable_channel Steam client: $manifest has no arm64 client"
