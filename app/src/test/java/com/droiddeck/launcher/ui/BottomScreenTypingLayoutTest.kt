@@ -2,8 +2,8 @@ package com.droiddeck.launcher.ui
 
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.ImeOptions
 import androidx.compose.ui.text.input.KeyboardType
@@ -78,7 +78,8 @@ class BottomScreenTypingLayoutTest {
 
     private fun longPasteLaysOutAndSendsWhole(options: ImeOptions) {
         val pasted = "W".repeat(40_000)
-        val request = TypingRequest(TextFieldValue(pasted, TextRange(pasted.length)), options, {}, {})
+        var captured: TextFieldValue? = null
+        val request = TypingRequest(TextFieldValue(), options, { captured = it }, {})
         var sent: String? = null
         compose.setContent {
             DroidDeckTheme {
@@ -86,8 +87,12 @@ class BottomScreenTypingLayoutTest {
             }
         }
         compose.waitForIdle()
+        compose.onNodeWithTag("dual-typing-field").performTextReplacement(pasted)
+        compose.waitForIdle()
         compose.onNodeWithTag("dual-typing-done").performClick()
         compose.waitForIdle()
+        assertEquals(pasted, captured?.text)
+        assertEquals(pasted, request.value.text)
         assertEquals(pasted, sent)
     }
 }
