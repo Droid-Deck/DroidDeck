@@ -1442,6 +1442,7 @@
     <string name="redmagic_perf_selected">%1$s（已选）</string>
     <string name="redmagic_perf_hint">游戏运行时使用的红魔性能模式。会话结束后恢复。Diablo 仍在红魔悬浮窗中设置。</string>
     <string name="redmagic_perf_unpaired">需要先完成无线调试配对。在此之前，模式交由红魔决定。</string>
+    <string name="redmagic_perf_needs_pairing">需要配对</string>
     <string name="redmagic_app_reading">正在读取红魔的模式…</string>
     <string name="redmagic_app_held">红魔当前为：%1$s</string>
     <string name="redmagic_app_other">红魔自己的值（%1$s）</string>

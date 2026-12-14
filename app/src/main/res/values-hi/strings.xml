@@ -1365,6 +1365,7 @@
     <string name="redmagic_perf_selected">%1$s (चुना गया)</string>
     <string name="redmagic_perf_hint">गेम चलने के दौरान RedMagic का परफ़ॉर्मेंस मोड। सेशन खत्म होने पर वापस कर दिया जाता है। Diablo, RedMagic ओवरले में ही रहता है।</string>
     <string name="redmagic_perf_unpaired">इसके लिए वायरलेस डीबगिंग का पेयर होना ज़रूरी है। तब तक मोड RedMagic पर छोड़ा जाता है।</string>
+    <string name="redmagic_perf_needs_pairing">पेयरिंग ज़रूरी है</string>
     <string name="redmagic_app_reading">RedMagic का मोड पढ़ा जा रहा है…</string>
     <string name="redmagic_app_held">RedMagic में है: %1$s</string>
     <string name="redmagic_app_other">RedMagic का अपना मान (%1$s)</string>

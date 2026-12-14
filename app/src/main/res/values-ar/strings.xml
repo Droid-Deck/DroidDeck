@@ -1393,6 +1393,7 @@
     <string name="redmagic_perf_selected">%1$s (محدد)</string>
     <string name="redmagic_perf_hint">وضع الأداء من RedMagic أثناء تشغيل اللعبة. يُعاد عند انتهاء الجلسة. يبقى Diablo في واجهة RedMagic العائمة.</string>
     <string name="redmagic_perf_unpaired">يتطلب إقران تصحيح الأخطاء اللاسلكي. حتى ذلك الحين يُترك الوضع لـ RedMagic.</string>
+    <string name="redmagic_perf_needs_pairing">يتطلب الإقران</string>
     <string name="redmagic_app_reading">جارٍ قراءة وضع RedMagic…</string>
     <string name="redmagic_app_held">لدى RedMagic: %1$s</string>
     <string name="redmagic_app_other">قيمة RedMagic الخاصة (%1$s)</string>

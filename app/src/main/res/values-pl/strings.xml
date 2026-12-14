@@ -1379,6 +1379,7 @@
     <string name="redmagic_perf_selected">%1$s (wybrano)</string>
     <string name="redmagic_perf_hint">Tryb wydajności RedMagic na czas działania gry. Przywracany po zakończeniu sesji. Diablo pozostaje w nakładce RedMagic.</string>
     <string name="redmagic_perf_unpaired">Wymaga sparowania debugowania bezprzewodowego. Do tego czasu tryb pozostaje w gestii RedMagic.</string>
+    <string name="redmagic_perf_needs_pairing">Wymaga sparowania</string>
     <string name="redmagic_app_reading">Odczytywanie trybu RedMagic…</string>
     <string name="redmagic_app_held">RedMagic ma: %1$s</string>
     <string name="redmagic_app_other">Własna wartość RedMagic (%1$s)</string>

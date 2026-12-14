@@ -1365,6 +1365,7 @@
     <string name="redmagic_perf_selected">%1$s (geselecteerd)</string>
     <string name="redmagic_perf_hint">De prestatiemodus van RedMagic terwijl een game draait. Wordt teruggezet wanneer de sessie eindigt. Diablo blijft in de RedMagic-overlay.</string>
     <string name="redmagic_perf_unpaired">Hiervoor moet draadloze foutopsporing gekoppeld zijn. Tot die tijd wordt de modus aan RedMagic overgelaten.</string>
+    <string name="redmagic_perf_needs_pairing">Koppeling vereist</string>
     <string name="redmagic_app_reading">Modus van RedMagic lezen…</string>
     <string name="redmagic_app_held">RedMagic heeft: %1$s</string>
     <string name="redmagic_app_other">Eigen waarde van RedMagic (%1$s)</string>

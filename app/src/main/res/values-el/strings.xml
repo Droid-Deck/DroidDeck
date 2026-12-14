@@ -1365,6 +1365,7 @@
     <string name="redmagic_perf_selected">%1$s (επιλεγμένο)</string>
     <string name="redmagic_perf_hint">Η λειτουργία απόδοσης του RedMagic όσο εκτελείται ένα παιχνίδι. Επαναφέρεται όταν τελειώσει η συνεδρία. Το Diablo παραμένει στην επικάλυψη του RedMagic.</string>
     <string name="redmagic_perf_unpaired">Απαιτεί σύζευξη του ασύρματου εντοπισμού σφαλμάτων. Μέχρι τότε, η λειτουργία αφήνεται στο RedMagic.</string>
+    <string name="redmagic_perf_needs_pairing">Απαιτεί σύζευξη</string>
     <string name="redmagic_app_reading">Ανάγνωση της λειτουργίας του RedMagic…</string>
     <string name="redmagic_app_held">Το RedMagic έχει: %1$s</string>
     <string name="redmagic_app_other">Τιμή του ίδιου του RedMagic (%1$s)</string>

@@ -1359,6 +1359,7 @@
     <string name="redmagic_perf_selected">%1$s (dipilih)</string>
     <string name="redmagic_perf_hint">Mod prestasi RedMagic semasa permainan berjalan. Dikembalikan apabila sesi tamat. Diablo kekal dalam tindanan RedMagic.</string>
     <string name="redmagic_perf_unpaired">Memerlukan Debugging Wayarles digandingkan. Sehingga itu, mod diserahkan kepada RedMagic.</string>
+    <string name="redmagic_perf_needs_pairing">Perlu digandingkan</string>
     <string name="redmagic_app_reading">Membaca mod RedMagic…</string>
     <string name="redmagic_app_held">RedMagic mempunyai: %1$s</string>
     <string name="redmagic_app_other">Nilai RedMagic sendiri (%1$s)</string>

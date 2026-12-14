@@ -1379,6 +1379,7 @@
     <string name="redmagic_perf_selected">%1$s (вибрано)</string>
     <string name="redmagic_perf_hint">Режим продуктивності RedMagic, поки запущена гра. Повертається після завершення сеансу. Diablo залишається в оверлеї RedMagic.</string>
     <string name="redmagic_perf_unpaired">Потрібне сполучення бездротового налагодження. До того часу режим залишається за RedMagic.</string>
+    <string name="redmagic_perf_needs_pairing">Потрібне сполучення</string>
     <string name="redmagic_app_reading">Читання режиму RedMagic…</string>
     <string name="redmagic_app_held">У RedMagic: %1$s</string>
     <string name="redmagic_app_other">Власне значення RedMagic (%1$s)</string>

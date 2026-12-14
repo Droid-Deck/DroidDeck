@@ -1379,6 +1379,7 @@
     <string name="redmagic_perf_selected">%1$s (vybráno)</string>
     <string name="redmagic_perf_hint">Režim výkonu RedMagic, dokud běží hra. Po skončení relace se vrátí zpět. Diablo zůstává v překryvné vrstvě RedMagic.</string>
     <string name="redmagic_perf_unpaired">Vyžaduje spárované bezdrátové ladění. Do té doby je režim ponechán na RedMagic.</string>
+    <string name="redmagic_perf_needs_pairing">Vyžaduje spárování</string>
     <string name="redmagic_app_reading">Načítání režimu RedMagic…</string>
     <string name="redmagic_app_held">RedMagic má: %1$s</string>
     <string name="redmagic_app_other">Vlastní hodnota RedMagic (%1$s)</string>

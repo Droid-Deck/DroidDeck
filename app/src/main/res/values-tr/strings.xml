@@ -1357,6 +1357,7 @@
     <string name="redmagic_perf_selected">%1$s (seçili)</string>
     <string name="redmagic_perf_hint">Bir oyun çalışırken RedMagic\'in performans modu. Oturum bitince eski haline döner. Diablo, RedMagic katmanında kalır.</string>
     <string name="redmagic_perf_unpaired">Kablosuz hata ayıklamanın eşlenmiş olması gerekir. O zamana kadar mod RedMagic\'e bırakılır.</string>
+    <string name="redmagic_perf_needs_pairing">Eşleme gerekli</string>
     <string name="redmagic_app_reading">RedMagic\'in modu okunuyor…</string>
     <string name="redmagic_app_held">RedMagic\'te: %1$s</string>
     <string name="redmagic_app_other">RedMagic\'in kendi değeri (%1$s)</string>

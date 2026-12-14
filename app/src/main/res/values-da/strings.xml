@@ -1365,6 +1365,7 @@
     <string name="redmagic_perf_selected">%1$s (valgt)</string>
     <string name="redmagic_perf_hint">RedMagics ydelsestilstand, mens et spil kører. Sættes tilbage, når sessionen slutter. Diablo forbliver i RedMagic-overlayet.</string>
     <string name="redmagic_perf_unpaired">Kræver, at Trådløs fejlretning er parret. Indtil da overlades tilstanden til RedMagic.</string>
+    <string name="redmagic_perf_needs_pairing">Kræver parring</string>
     <string name="redmagic_app_reading">Læser RedMagics tilstand…</string>
     <string name="redmagic_app_held">RedMagic har: %1$s</string>
     <string name="redmagic_app_other">RedMagics egen værdi (%1$s)</string>

@@ -1359,6 +1359,7 @@
     <string name="redmagic_perf_selected">%1$s (đã chọn)</string>
     <string name="redmagic_perf_hint">Chế độ hiệu năng của RedMagic khi trò chơi đang chạy. Được trả lại khi phiên kết thúc. Diablo vẫn nằm trong lớp phủ của RedMagic.</string>
     <string name="redmagic_perf_unpaired">Cần ghép nối Gỡ lỗi qua mạng không dây. Cho đến lúc đó, chế độ được để cho RedMagic quyết định.</string>
+    <string name="redmagic_perf_needs_pairing">Cần ghép nối</string>
     <string name="redmagic_app_reading">Đang đọc chế độ của RedMagic…</string>
     <string name="redmagic_app_held">RedMagic đang đặt: %1$s</string>
     <string name="redmagic_app_other">Giá trị riêng của RedMagic (%1$s)</string>

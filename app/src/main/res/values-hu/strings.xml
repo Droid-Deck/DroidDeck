@@ -1365,6 +1365,7 @@
     <string name="redmagic_perf_selected">%1$s (kiválasztva)</string>
     <string name="redmagic_perf_hint">A RedMagic teljesítménymódja, amíg egy játék fut. A munkamenet végén visszaáll. A Diablo a RedMagic átfedő felületén marad.</string>
     <string name="redmagic_perf_unpaired">Ehhez párosított vezeték nélküli hibakeresés szükséges. Addig a mód a RedMagicre marad.</string>
+    <string name="redmagic_perf_needs_pairing">Párosítás szükséges</string>
     <string name="redmagic_app_reading">A RedMagic módjának beolvasása…</string>
     <string name="redmagic_app_held">A RedMagicnél: %1$s</string>
     <string name="redmagic_app_other">A RedMagic saját értéke (%1$s)</string>

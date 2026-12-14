@@ -1365,6 +1365,7 @@
     <string name="redmagic_perf_selected">%1$s (valgt)</string>
     <string name="redmagic_perf_hint">RedMagics ytelsesmodus mens et spill kjører. Tilbakestilles når økten avsluttes. Diablo blir værende i RedMagic-overlegget.</string>
     <string name="redmagic_perf_unpaired">Krever at trådløs feilsøking er sammenkoblet. Inntil da overlates modusen til RedMagic.</string>
+    <string name="redmagic_perf_needs_pairing">Krever sammenkobling</string>
     <string name="redmagic_app_reading">Leser RedMagics modus…</string>
     <string name="redmagic_app_held">RedMagic har: %1$s</string>
     <string name="redmagic_app_other">RedMagics egen verdi (%1$s)</string>

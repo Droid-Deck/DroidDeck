@@ -1359,6 +1359,7 @@
     <string name="redmagic_perf_selected">%1$s (dipilih)</string>
     <string name="redmagic_perf_hint">Mode performa RedMagic selama game berjalan. Dikembalikan saat sesi berakhir. Diablo tetap di overlay RedMagic.</string>
     <string name="redmagic_perf_unpaired">Memerlukan Debugging nirkabel yang sudah disandingkan. Sampai saat itu, mode diserahkan ke RedMagic.</string>
+    <string name="redmagic_perf_needs_pairing">Perlu disandingkan</string>
     <string name="redmagic_app_reading">Membaca mode RedMagic…</string>
     <string name="redmagic_app_held">RedMagic memiliki: %1$s</string>
     <string name="redmagic_app_other">Nilai milik RedMagic sendiri (%1$s)</string>

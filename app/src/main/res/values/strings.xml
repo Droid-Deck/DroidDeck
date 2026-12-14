@@ -1603,6 +1603,7 @@
     <string name="redmagic_perf_selected">%1$s (selected)</string>
     <string name="redmagic_perf_hint">RedMagic\'s performance mode while a game runs. It is put back when the session ends. Diablo stays in the RedMagic overlay.</string>
     <string name="redmagic_perf_unpaired">Needs Wireless debugging to be paired. Until then the mode is left to RedMagic.</string>
+    <string name="redmagic_perf_needs_pairing">Needs pairing</string>
     <string name="redmagic_app_reading">Reading RedMagic\'s mode…</string>
     <string name="redmagic_app_held">RedMagic has: %1$s</string>
     <string name="redmagic_app_other">RedMagic\'s own value (%1$s)</string>

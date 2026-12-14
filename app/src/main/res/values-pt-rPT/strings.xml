@@ -1363,6 +1363,7 @@
     <string name="redmagic_perf_selected">%1$s (selecionado)</string>
     <string name="redmagic_perf_hint">O modo de desempenho do RedMagic enquanto um jogo está em execução. É reposto quando a sessão termina. O Diablo continua na sobreposição do RedMagic.</string>
     <string name="redmagic_perf_unpaired">Requer que a depuração sem fios esteja emparelhada. Até lá, o modo fica a cargo do RedMagic.</string>
+    <string name="redmagic_perf_needs_pairing">Requer emparelhamento</string>
     <string name="redmagic_app_reading">A ler o modo do RedMagic…</string>
     <string name="redmagic_app_held">O RedMagic tem: %1$s</string>
     <string name="redmagic_app_other">Valor próprio do RedMagic (%1$s)</string>

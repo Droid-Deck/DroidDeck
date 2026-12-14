@@ -60,7 +60,7 @@ internal fun RedmagicPerformanceCard(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     val shown = if (game == null) default else own ?: default
-    val cardLabel = if (paired) redmagicModeLabel(shown) else stringResource(R.string.adbpair_title_pair)
+    val cardLabel = if (paired) redmagicModeLabel(shown) else stringResource(R.string.redmagic_perf_needs_pairing)
     Box(modifier) { card(cardLabel) { open = true } }
     if (!open) return
     val pick: (Int?) -> Unit = { mode ->

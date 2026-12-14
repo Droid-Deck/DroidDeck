@@ -1365,6 +1365,7 @@
     <string name="redmagic_perf_selected">%1$s (valittu)</string>
     <string name="redmagic_perf_hint">RedMagicin suorituskykytila pelin ollessa käynnissä. Palautetaan, kun istunto päättyy. Diablo pysyy RedMagicin peittonäkymässä.</string>
     <string name="redmagic_perf_unpaired">Vaatii, että langaton virheenkorjaus on paritettu. Siihen asti tila jätetään RedMagicille.</string>
+    <string name="redmagic_perf_needs_pairing">Vaatii parituksen</string>
     <string name="redmagic_app_reading">Luetaan RedMagicin tilaa…</string>
     <string name="redmagic_app_held">RedMagicilla on: %1$s</string>
     <string name="redmagic_app_other">RedMagicin oma arvo (%1$s)</string>

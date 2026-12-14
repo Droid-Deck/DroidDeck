@@ -1372,6 +1372,7 @@
     <string name="redmagic_perf_selected">%1$s (selectat)</string>
     <string name="redmagic_perf_hint">Modul de performanță RedMagic cât timp rulează un joc. Revine la finalul sesiunii. Diablo rămâne în suprapunerea RedMagic.</string>
     <string name="redmagic_perf_unpaired">Necesită ca Depanarea wireless să fie asociată. Până atunci, modul rămâne în seama RedMagic.</string>
+    <string name="redmagic_perf_needs_pairing">Necesită asociere</string>
     <string name="redmagic_app_reading">Se citește modul RedMagic…</string>
     <string name="redmagic_app_held">RedMagic are: %1$s</string>
     <string name="redmagic_app_other">Valoarea proprie RedMagic (%1$s)</string>

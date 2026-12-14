@@ -1371,6 +1371,7 @@
     <string name="redmagic_perf_selected">%1$s (sélectionné)</string>
     <string name="redmagic_perf_hint">Le mode de performance de RedMagic pendant qu\'un jeu tourne. Il est rétabli à la fin de la session. Diablo reste dans la surcouche RedMagic.</string>
     <string name="redmagic_perf_unpaired">Nécessite que le débogage sans fil soit appairé. D\'ici là, le mode est laissé à RedMagic.</string>
+    <string name="redmagic_perf_needs_pairing">Appairage requis</string>
     <string name="redmagic_app_reading">Lecture du mode de RedMagic…</string>
     <string name="redmagic_app_held">RedMagic a : %1$s</string>
     <string name="redmagic_app_other">Valeur propre à RedMagic (%1$s)</string>

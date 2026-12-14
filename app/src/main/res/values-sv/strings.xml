@@ -1365,6 +1365,7 @@
     <string name="redmagic_perf_selected">%1$s (valt)</string>
     <string name="redmagic_perf_hint">RedMagics prestandaläge medan ett spel körs. Återställs när sessionen avslutas. Diablo finns kvar i RedMagic-överlägget.</string>
     <string name="redmagic_perf_unpaired">Kräver att trådlös felsökning är parkopplad. Tills dess överlåts läget till RedMagic.</string>
+    <string name="redmagic_perf_needs_pairing">Kräver parkoppling</string>
     <string name="redmagic_app_reading">Läser RedMagics läge…</string>
     <string name="redmagic_app_held">RedMagic har: %1$s</string>
     <string name="redmagic_app_other">RedMagics eget värde (%1$s)</string>

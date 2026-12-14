@@ -1359,6 +1359,7 @@
     <string name="redmagic_perf_selected">%1$s (เลือกอยู่)</string>
     <string name="redmagic_perf_hint">โหมดประสิทธิภาพของ RedMagic ขณะเกมทำงาน คืนค่าเดิมเมื่อเซสชันจบ ส่วน Diablo ยังอยู่ในโอเวอร์เลย์ของ RedMagic</string>
     <string name="redmagic_perf_unpaired">ต้องจับคู่ Wireless debugging ก่อน ระหว่างนี้จะปล่อยให้ RedMagic จัดการโหมด</string>
+    <string name="redmagic_perf_needs_pairing">ต้องจับคู่ก่อน</string>
     <string name="redmagic_app_reading">กำลังอ่านโหมดของ RedMagic…</string>
     <string name="redmagic_app_held">RedMagic ตั้งไว้: %1$s</string>
     <string name="redmagic_app_other">ค่าของ RedMagic เอง (%1$s)</string>
