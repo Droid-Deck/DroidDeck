@@ -132,6 +132,17 @@ app's Wayland-hosted gamescope never reaches, or need a newer gamescope than the
   the Mali bridge rejected both of the backend's modifiers for AR24, so the session ended at start
   (0933's "no usable modifier"); the bridge makes such images without the handle type and exports
   them through a dma-heap.
+- `0936-nested-swapchain-remake-retries.patch`: recreating the nested swapchain asserted
+  `bRet` (`vulkan_remake_swapchain`) on the first failure and logged no VkResult. A Pixel 10 Pro
+  (PowerVR D-Series through libhybris) built two swapchains and aborted on the third, as Steam's
+  Big Picture took focus. Failed `vkCreateSwapchainKHR`, `vkGetPhysicalDeviceSurfaceCapabilitiesKHR`,
+  `vkQueuePresentKHR` and `vkAcquireNextImageKHR` calls now log their VkResult. A failed attempt
+  releases whatever it created, so a retry never finds the surface still owned by a half-built
+  swapchain, and is retried up to 10 times, 100 ms apart. A swapchain that still cannot be made
+  ends gamescope with a logged reason instead of the assertion. A texture whose
+  `vkAllocateMemory` (or bind onto shared memory) failed kept its `VkImage`, which the destructor only
+  destroys together with owned memory; it is destroyed on that failure, so a retry that succeeds
+  leaves nothing behind.
 
 The shared DroidDeck patch also includes `0116-release-cursor-shm-buffers.patch`: pointer cursor
 surfaces have no X11/xdg window association, so routing their commits through `g_PendingCommits`
@@ -350,7 +361,7 @@ relative motion and touches still place the pointer. gamescope now compares the 
 motion while the seat is locked) with how the X pointer moves. A hinted constraint starts relative, as upstream, also when its hint arrives with the game's first warp, and is released
 after 30 moving frames on which the X pointer follows. Any constraint goes relative once the X pointer moves less than a quarter
 of that motion on three frames within half a second, as it does when the game recentres it or clips it to a small rectangle
-(PEAK). `tools/tests/test_gamescope_pointer_hold.py` compiles the rule from this patch.
+(PEAK). `relative_mouse` 3, sent by DroidDeck for Auto with a physical mouse, treats a constraint for a hidden cursor as held while the latest pointer input came from a mouse. Touch warps clear that state, so mode 3 does not force Direct touch into relative motion. This fixes games that clip a hidden cursor to the screen without recentring it, which stopped camera movement at a screen edge. `tools/tests/test_gamescope_pointer_hold.py` compiles the rule from this patch.
 
 ## 0134 wlserver: a touch presses the emulated click button only once
 
@@ -397,6 +408,13 @@ turn, 40 for one and two, and a limit that divides the refresh rate is paced as 
 refresh late, or more than a refresh early, starts the line again from that frame, so a stall is not followed by a
 burst. `tools/tests/test_gamescope_limiter_cadence.py` compiles the two rules from this patch and runs them across
 refresh rates and limits.
+
+A limit the refresh rate divides is paced from each frame's own latch instead of the line. The line advances by the
+limited cycle worked out from the nominal refresh, but a nested gamescope gets its vblanks at the host's real rate
+(120.16 Hz on a panel set to 120 Hz), so the line drifted about a millisecond a second against them, crossed the
+half-refresh tolerance every few seconds, and held a frame for an extra refresh: a 25 ms frame every ~6 s at 60 fps
+on 120 Hz. For these limits the gate also measures from the last latch, so a refresh rate or limit change cannot
+hold a frame on a stale line. Limits the refresh rate does not divide still use the line.
 
 ## 0139 HDR output can be switched while a session runs
 
@@ -506,6 +524,14 @@ on a 120 Hz screen (frames alternately one and two refreshes apart). The first t
 it is still being scanned out, the backend now composites every frame into its own output images. Those are reused at
 latch under 0146, and the client's buffers return as soon as the composite has read them: the Steam UI then runs at
 the full 120 fps. Hosts that release a buffer only after scanout never take this path and keep forwarding.
+
+## 0149 rendervulkan: release Vulkan objects before exit
+
+Ported from JROtto5's ValveSoftware/gamescope#2542. Gamescope's device and output are globals, so their Vulkan-backed
+objects otherwise destruct after the driver's exit handlers. Shutdown now joins the pipeline thread, waits up to one
+second for submitted work, and releases command buffers, the cached ReShade pipeline and output textures while the
+driver is available. If work does not drain, pending command buffers and the cached pipeline are leaked to avoid
+calling their destructors after driver teardown.
 
 ## 0998 Wayland backend: verified producer acquire fences for forwarded frames
 
