@@ -1726,8 +1726,8 @@
     <string name="drivers_updated_to_restart">%1$s %2$s(으)로 업데이트했습니다. 디스플레이 드라이버는 DroidDeck을 다시 시작한 후 적용됩니다.</string>
     <string name="drivers_auto_waits_for_session">드라이버 업데이트는 세션이 끝난 뒤 진행됩니다.</string>
     <string name="drivers_auto_waits_for_network">모바일 데이터와 절전 모드를 해제하면 다음을 내려받습니다: %1$s %2$s</string>
-    <string name="drivers_skipping_bad">%1$s %2$s 드라이버가 이 기기에서 세션을 시작하지 못해 자동 모드가 사용 가능한 드라이버를 계속 사용합니다.</string>
-    <string name="drivers_rolled_back">%1$s 드라이버가 두 번 세션을 시작하지 못해 자동 모드가 사용 가능한 드라이버로 되돌렸습니다.</string>
+    <string name="drivers_skipping_bad">%1$s %2$s(으)로 이 기기에서 게임을 실행하지 못해 자동 모드가 작동하던 드라이버를 계속 사용합니다.</string>
+    <string name="drivers_rolled_back">%1$s(으)로 게임을 두 번 실행하지 못해 자동 모드가 작동하던 드라이버로 돌아갔습니다.</string>
     <string name="drivers_switched_to">%1$s %2$s(으)로 전환했습니다.</string>
     <string name="drivers_switched_to_restart">%1$s %2$s(으)로 전환했습니다. 디스플레이 드라이버는 DroidDeck을 다시 시작한 후 적용됩니다.</string>
     <string name="drivers_using">%1$s %2$s 사용 중.</string>

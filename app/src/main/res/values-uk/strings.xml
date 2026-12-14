@@ -1767,8 +1767,8 @@
     <string name="drivers_updated_to_restart">Оновлено до %1$s %2$s. Драйвер дисплея запрацює після перезапуску DroidDeck.</string>
     <string name="drivers_auto_waits_for_session">Оновлення драйверів чекатимуть на зупинку сеансу.</string>
     <string name="drivers_auto_waits_for_network">%1$s %2$s завантажиться, коли ви вийдете з мобільних даних і режиму економії батареї.</string>
-    <string name="drivers_skipping_bad">%1$s %2$s не запустив сеанс тут, тож Автоматично залишиться на драйверах, які працювали.</string>
-    <string name="drivers_rolled_back">%1$s двічі не запустив сеанс, тож Автоматично повернулося до робочих драйверів.</string>
+    <string name="drivers_skipping_bad">%1$s %2$s не зміг запустити гру на цьому пристрої, тому «Авто» залишається на драйверах, які працювали.</string>
+    <string name="drivers_rolled_back">%1$s двічі не зміг запустити гру, тому «Авто» повернувся до драйверів, які працювали.</string>
     <string name="drivers_switched_to">Перемкнено на %1$s %2$s.</string>
     <string name="drivers_switched_to_restart">Перемкнено на %1$s %2$s. Драйвер дисплея запрацює після перезапуску DroidDeck.</string>
     <string name="drivers_using">Використовується %1$s %2$s.</string>

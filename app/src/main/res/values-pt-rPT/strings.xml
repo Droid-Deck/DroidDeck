@@ -1743,8 +1743,8 @@
     <string name="drivers_updated_to_restart">Atualizado para %1$s %2$s. O controlador de ecrã aplica-se depois de reiniciar o DroidDeck.</string>
     <string name="drivers_auto_waits_for_session">As atualizações de controladores esperam pelo fim da sessão.</string>
     <string name="drivers_auto_waits_for_network">%1$s %2$s será transferido quando desligar os dados móveis e a poupança de bateria.</string>
-    <string name="drivers_skipping_bad">%1$s %2$s não iniciou uma sessão aqui, por isso o Automático fica nos controladores que funcionaram.</string>
-    <string name="drivers_rolled_back">%1$s não iniciou uma sessão duas vezes, por isso o Automático voltou aos controladores que funcionavam.</string>
+    <string name="drivers_skipping_bad">%1$s %2$s não conseguiu executar nenhum jogo aqui, por isso o Automático mantém os controladores que funcionaram.</string>
+    <string name="drivers_rolled_back">%1$s não conseguiu executar um jogo duas vezes, por isso o Automático voltou aos controladores que funcionavam.</string>
     <string name="drivers_switched_to">Alterado para %1$s %2$s.</string>
     <string name="drivers_switched_to_restart">Alterado para %1$s %2$s. O controlador de ecrã aplica-se depois de reiniciar o DroidDeck.</string>
     <string name="drivers_using">A usar %1$s %2$s.</string>

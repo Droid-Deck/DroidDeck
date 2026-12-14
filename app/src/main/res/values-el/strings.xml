@@ -1739,8 +1739,8 @@
     <string name="drivers_updated_to_restart">Ενημερώθηκε σε %1$s %2$s. Το πρόγραμμα οδήγησης οθόνης εφαρμόζεται μετά την επανεκκίνηση του DroidDeck.</string>
     <string name="drivers_auto_waits_for_session">Οι ενημερώσεις προγραμμάτων οδήγησης περιμένουν να σταματήσει η συνεδρία.</string>
     <string name="drivers_auto_waits_for_network">Το %1$s %2$s θα ληφθεί μόλις βγεις από δεδομένα κινητής και εξοικονόμηση μπαταρίας.</string>
-    <string name="drivers_skipping_bad">Το %1$s %2$s δεν ξεκίνησε συνεδρία εδώ, οπότε το Αυτόματο μένει στα προγράμματα οδήγησης που ξεκίνησαν.</string>
-    <string name="drivers_rolled_back">Το %1$s δεν ξεκίνησε συνεδρία δύο φορές, οπότε το Αυτόματο επέστρεψε στα προγράμματα οδήγησης που δούλευαν.</string>
+    <string name="drivers_skipping_bad">Το %1$s %2$s δεν μπόρεσε να εκτελέσει κάποιο παιχνίδι εδώ, οπότε η Αυτόματη λειτουργία μένει στα προγράμματα οδήγησης που τα κατάφεραν.</string>
+    <string name="drivers_rolled_back">Το %1$s δεν μπόρεσε να εκτελέσει παιχνίδι δύο φορές, οπότε η Αυτόματη λειτουργία επέστρεψε στα προγράμματα οδήγησης που λειτουργούσαν.</string>
     <string name="drivers_switched_to">Έγινε αλλαγή σε %1$s %2$s.</string>
     <string name="drivers_switched_to_restart">Έγινε αλλαγή σε %1$s %2$s. Το πρόγραμμα οδήγησης οθόνης εφαρμόζεται μετά την επανεκκίνηση του DroidDeck.</string>
     <string name="drivers_using">Χρήση %1$s %2$s.</string>

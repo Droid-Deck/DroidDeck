@@ -1739,8 +1739,8 @@
     <string name="drivers_updated_to_restart">Oppdatert til %1$s %2$s. Skjermdriveren gjelder etter at DroidDeck starter på nytt.</string>
     <string name="drivers_auto_waits_for_session">Driveroppdateringer venter til økten stoppes.</string>
     <string name="drivers_auto_waits_for_network">%1$s %2$s lastes ned når du går av mobildata og batterisparing.</string>
-    <string name="drivers_skipping_bad">%1$s %2$s startet ingen økt her, så Automatisk holder seg til driverne som gjorde det.</string>
-    <string name="drivers_rolled_back">%1$s startet ingen økt to ganger, så Automatisk gikk tilbake til driverne som virket.</string>
+    <string name="drivers_skipping_bad">%1$s %2$s fikk ikke et spill til å kjøre her, så Automatisk blir værende på driverne som fikk det til.</string>
+    <string name="drivers_rolled_back">%1$s fikk ikke et spill til å kjøre to ganger, så Automatisk gikk tilbake til driverne som fungerte.</string>
     <string name="drivers_switched_to">Byttet til %1$s %2$s.</string>
     <string name="drivers_switched_to_restart">Byttet til %1$s %2$s. Skjermdriveren gjelder etter at DroidDeck starter på nytt.</string>
     <string name="drivers_using">Bruker %1$s %2$s.</string>

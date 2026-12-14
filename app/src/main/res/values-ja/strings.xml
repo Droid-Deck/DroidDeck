@@ -1726,8 +1726,8 @@
     <string name="drivers_updated_to_restart">%1$s %2$sに更新しました。ディスプレイドライバーはDroidDeckの再起動後に有効になります。</string>
     <string name="drivers_auto_waits_for_session">ドライバーの更新はセッションの終了後に行われます。</string>
     <string name="drivers_auto_waits_for_network">モバイルデータと省電力モードを解除すると、%1$s %2$s をダウンロードします。</string>
-    <string name="drivers_skipping_bad">%1$s %2$s はこのデバイスでセッションを開始できなかったため、自動モードは利用できるドライバーを使い続けます。</string>
-    <string name="drivers_rolled_back">%1$s は 2 回セッションを開始できなかったため、自動モードは利用できるドライバーに戻しました。</string>
+    <string name="drivers_skipping_bad">%1$s %2$s はこのデバイスでゲームを起動できなかったため、自動モードは利用できるドライバーを使い続けます。</string>
+    <string name="drivers_rolled_back">%1$s は 2 回ゲームを起動できなかったため、自動モードは利用できるドライバーに戻しました。</string>
     <string name="drivers_switched_to">%1$s %2$sに切り替えました。</string>
     <string name="drivers_switched_to_restart">%1$s %2$sに切り替えました。ディスプレイドライバーはDroidDeckの再起動後に有効になります。</string>
     <string name="drivers_using">%1$s %2$sを使用中。</string>

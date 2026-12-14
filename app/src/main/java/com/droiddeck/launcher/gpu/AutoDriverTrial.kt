@@ -3,21 +3,50 @@ package com.droiddeck.launcher.gpu
 import android.content.Context
 import android.util.Log
 import com.droiddeck.launcher.session.SessionPrefs
+import com.droiddeck.launcher.session.SessionService
+import com.droiddeck.launcher.session.SessionState
+import com.droiddeck.launcher.session.SteamGameProcess
 
 object AutoDriverTrial {
     private const val TAG = "AutoDriverTrial"
     private const val PREFS = "gpu_auto_trial"
-    const val UNREADY_STARTS_BEFORE_ROLLBACK = 2
+    const val FAILED_LAUNCHES_BEFORE_ROLLBACK = 2
+    const val GAME_PROVEN_MS = 30_000L
+    private const val WATCH_EVERY_MS = 2_000L
 
     class Trial(
         val release: String, val name: String,
         val display: String, val linux: String,
         val previousDisplay: String, val previousLinux: String,
-        val starts: Int,
+        val failed: Int,
     )
+
+    enum class Verdict { NONE, PROVEN, FAILED }
+
+    class GameWatch(private val provenMs: Long = GAME_PROVEN_MS) {
+        private var launched = false
+        private var shownAt = -1L
+
+        fun step(now: Long, running: Boolean, shown: Boolean): Verdict {
+            if (!running) return end()
+            launched = true
+            if (!shown) return Verdict.NONE
+            if (shownAt < 0) shownAt = now
+            return if (now - shownAt >= provenMs) Verdict.PROVEN else Verdict.NONE
+        }
+
+        fun end(): Verdict {
+            val failed = launched
+            launched = false
+            shownAt = -1L
+            return if (failed) Verdict.FAILED else Verdict.NONE
+        }
+    }
 
     @Volatile private var app: Context? = null
     @Volatile private var watching: Trial? = null
+    private var watch = GameWatch()
+    private var generation = 0
 
     fun release(pair: DriverPairs.DriverPair) = "${pair.key}@${pair.version}"
 
@@ -28,7 +57,7 @@ object AutoDriverTrial {
             release, p.getString("name", "").orEmpty(),
             p.getString("display", "").orEmpty(), p.getString("linux", "").orEmpty(),
             p.getString("previousDisplay", "").orEmpty(), p.getString("previousLinux", "").orEmpty(),
-            maxOf(p.getInt("starts", 0), p.getInt("displayStarts", 0)),
+            p.getInt("failed", 0),
         )
     }
 
@@ -37,7 +66,7 @@ object AutoDriverTrial {
             .putString("release", release).putString("name", name)
             .putString("display", display).putString("linux", linux)
             .putString("previousDisplay", previousDisplay).putString("previousLinux", previousLinux)
-            .putInt("starts", 0).putInt("displayStarts", 0)
+            .putInt("failed", 0).putBoolean("displayPending", false)
             .commit()
     }
 
@@ -46,38 +75,101 @@ object AutoDriverTrial {
         prefs(context).edit().clear().putStringSet("bad", bad).commit()
     }
 
+    fun reset(context: Context) {
+        synchronized(this) { watching = null; watch = GameWatch(); generation++ }
+        prefs(context).edit().clear().commit()
+    }
+
     fun bad(context: Context): Set<String> = prefs(context).getStringSet("bad", emptySet()).orEmpty()
 
     fun displayStarting(context: Context, display: String) {
         val p = prefs(context)
         if (p.getString("release", null) == null || p.getString("display", "") != display) return
-        val counted = maxOf(p.getInt("displayStarts", 0), p.getInt("starts", 0))
-        p.edit().putInt("displayStarts", counted + 1).commit()
+        p.edit().putInt("failed", p.getInt("failed", 0) + 1).putBoolean("displayPending", true).commit()
+    }
+
+    private fun displaySurvived(context: Context) {
+        val p = prefs(context)
+        if (!p.getBoolean("displayPending", false)) return
+        p.edit().putInt("failed", maxOf(0, p.getInt("failed", 0) - 1)).putBoolean("displayPending", false).commit()
     }
 
     fun sessionStarting(context: Context, display: String, linux: String) {
         val trial = current(context)
-        watching = null
-        if (trial == null || trial.display != display || trial.linux != linux) return
-        app = context.applicationContext
-        watching = trial
-        prefs(context).edit().putInt("starts", prefs(context).getInt("starts", 0) + 1).commit()
+        synchronized(this) {
+            watching = null
+            watch = GameWatch()
+            if (trial == null || trial.display != display || trial.linux != linux) return
+            app = context.applicationContext
+            watching = trial
+            val gen = ++generation
+            Thread({ watchGames(gen) }, "gpu-driver-trial").apply { isDaemon = true; start() }
+        }
     }
 
     fun sessionReady() {
-        val trial = watching ?: return
         val context = app ?: return
-        watching = null
+        if (watching != null) displaySurvived(context)
+    }
+
+    fun sessionEnded() {
+        val context = app ?: return
+        val verdict = synchronized(this) {
+            if (watching == null) return
+            watch.end().also { watching = null }
+        }
+        displaySurvived(context)
+        if (verdict == Verdict.FAILED) gameFailed(context)
+    }
+
+    private fun watchGames(gen: Int) {
+        while (true) {
+            runCatching { Thread.sleep(WATCH_EVERY_MS) }
+            if (gen != generation || !SessionState.running) return
+            if (!observe(System.currentTimeMillis(), gameRunning(), gameShown())) return
+        }
+    }
+
+    internal fun observe(now: Long, running: Boolean, shown: Boolean): Boolean {
+        val context = app ?: return false
+        val verdict = synchronized(this) {
+            if (watching == null) return false
+            watch.step(now, running, shown)
+        }
+        when (verdict) {
+            Verdict.PROVEN -> { proven(context); return false }
+            Verdict.FAILED -> gameFailed(context)
+            Verdict.NONE -> Unit
+        }
+        return true
+    }
+
+    private fun gameRunning(): Boolean =
+        if (SessionState.mode == SessionService.MODE_RUN) SessionState.running else SteamGameProcess.running()
+
+    private fun gameShown(): Boolean =
+        SessionState.mode != SessionService.MODE_RUN || SessionState.firstFrameSeen
+
+    private fun proven(context: Context) {
+        val trial = synchronized(this) { watching.also { watching = null } } ?: return
         if (current(context)?.release != trial.release) return
-        Log.i(TAG, "${trial.release} reached a ready session; keeping it")
+        Log.i(TAG, "${trial.release} ran a game; keeping it")
         clear(context)
         prune(context, setOf(trial.display, trial.linux))
     }
 
-    fun rollbackDue(context: Context): Trial? = current(context)?.takeIf { it.starts >= UNREADY_STARTS_BEFORE_ROLLBACK }
+    private fun gameFailed(context: Context) {
+        val p = prefs(context)
+        if (p.getString("release", null) == null) return
+        val failed = p.getInt("failed", 0) + 1
+        Log.w(TAG, "${p.getString("release", "")}: a game did not get running ($failed)")
+        p.edit().putInt("failed", failed).commit()
+    }
+
+    fun rollbackDue(context: Context): Trial? = current(context)?.takeIf { it.failed >= FAILED_LAUNCHES_BEFORE_ROLLBACK }
 
     fun rollBack(context: Context, trial: Trial) {
-        Log.w(TAG, "${trial.release} never reached a ready session in ${trial.starts} starts; restoring the previous drivers")
+        Log.w(TAG, "${trial.release} did not get a game running in ${trial.failed} tries; restoring the previous drivers")
         if (SessionPrefs.androidDriver(context) == trial.display) SessionPrefs.setAndroidDriver(context, trial.previousDisplay)
         if (SessionPrefs.linuxDriver(context) == trial.linux) SessionPrefs.setLinuxDriver(context, trial.previousLinux)
         val bad = bad(context) + trial.release

@@ -1726,8 +1726,8 @@
     <string name="drivers_updated_to_restart">อัปเดตเป็น %1$s %2$s แล้ว ไดรเวอร์แสดงผลจะมีผลหลัง DroidDeck รีสตาร์ท</string>
     <string name="drivers_auto_waits_for_session">การอัปเดตไดรเวอร์จะรอจนกว่าเซสชันจะหยุด</string>
     <string name="drivers_auto_waits_for_network">%1$s %2$s จะดาวน์โหลดเมื่อคุณออกจากข้อมูลมือถือและโหมดประหยัดแบตเตอรี่</string>
-    <string name="drivers_skipping_bad">%1$s %2$s ไม่ได้เริ่มเซสชันที่นี่ อัตโนมัติจึงใช้ไดรเวอร์ที่เริ่มได้</string>
-    <string name="drivers_rolled_back">%1$s เริ่มเซสชันไม่สำเร็จสองครั้ง อัตโนมัติจึงกลับไปใช้ไดรเวอร์ที่ทำงานได้</string>
+    <string name="drivers_skipping_bad">%1$s %2$s เปิดเกมบนอุปกรณ์นี้ไม่ได้ อัตโนมัติจึงใช้ไดรเวอร์ที่ใช้งานได้ต่อไป</string>
+    <string name="drivers_rolled_back">%1$s เปิดเกมไม่ได้สองครั้ง อัตโนมัติจึงกลับไปใช้ไดรเวอร์ที่ใช้งานได้</string>
     <string name="drivers_switched_to">สลับเป็น %1$s %2$s แล้ว</string>
     <string name="drivers_switched_to_restart">สลับเป็น %1$s %2$s แล้ว ไดรเวอร์แสดงผลจะมีผลหลัง DroidDeck รีสตาร์ท</string>
     <string name="drivers_using">กำลังใช้ %1$s %2$s</string>

@@ -3,6 +3,7 @@ package com.droiddeck.launcher.gpu
 import android.content.Context
 import com.droiddeck.launcher.session.SessionPrefs
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -16,28 +17,62 @@ import org.robolectric.annotation.Config
 @Config(sdk = [28], manifest = Config.NONE)
 class AutoDriverTrialTest {
     private val context: Context get() = RuntimeEnvironment.getApplication()
+    private val proven = AutoDriverTrial.GAME_PROVEN_MS
 
     @Before fun reset() {
         context.getSharedPreferences("session", Context.MODE_PRIVATE).edit().clear().commit()
-        context.getSharedPreferences("gpu_auto_trial", Context.MODE_PRIVATE).edit().clear().commit()
+        AutoDriverTrial.reset(context)
         SessionPrefs.setAndroidDriver(context, "new-display")
         SessionPrefs.setLinuxDriver(context, "new-linux")
         SessionPrefs.setGpuAutoInstalled(context, setOf("old-display", "old-linux", "new-display", "new-linux"))
         AutoDriverTrial.begin(context, "banner@r5", "Banners r5", "new-display", "new-linux", "old-display", "old-linux")
     }
 
-    @Test fun aReadySessionKeepsTheNewDriversAndDropsTheOldOnes() {
-        AutoDriverTrial.sessionStarting(context, "new-display", "new-linux")
-        AutoDriverTrial.sessionReady()
+    private fun session() = AutoDriverTrial.sessionStarting(context, "new-display", "new-linux")
+
+    private fun gameCrashes() {
+        assertTrue(AutoDriverTrial.observe(0, running = true, shown = true))
+        assertTrue(AutoDriverTrial.observe(2_000, running = false, shown = false))
+    }
+
+    @Test fun aGameThatKeepsRunningKeepsTheNewDriversAndDropsTheOldOnes() {
+        session()
+        AutoDriverTrial.observe(0, running = true, shown = true)
+        assertFalse(AutoDriverTrial.observe(proven, running = true, shown = true))
         assertNull(AutoDriverTrial.current(context))
         assertEquals(setOf("new-display", "new-linux"), SessionPrefs.gpuAutoInstalled(context))
         assertEquals("new-linux", SessionPrefs.linuxDriver(context))
     }
 
-    @Test fun startsThatNeverGetReadyRollBackAndMarkTheReleaseBad() {
-        AutoDriverTrial.sessionStarting(context, "new-display", "new-linux")
+    @Test fun aKeptDriverNeverRollsBackLater() {
+        session()
+        AutoDriverTrial.observe(0, running = true, shown = true)
+        AutoDriverTrial.observe(proven, running = true, shown = true)
+        repeat(2) {
+            session()
+            assertFalse(AutoDriverTrial.observe(0, running = true, shown = true))
+            AutoDriverTrial.sessionEnded()
+        }
         assertNull(AutoDriverTrial.rollbackDue(context))
-        AutoDriverTrial.sessionStarting(context, "new-display", "new-linux")
+        assertEquals("new-linux", SessionPrefs.linuxDriver(context))
+    }
+
+    @Test fun sessionsThatNeverLaunchAGameDoNotCount() {
+        repeat(3) {
+            AutoDriverTrial.displayStarting(context, "new-display")
+            session()
+            AutoDriverTrial.observe(0, running = false, shown = false)
+            AutoDriverTrial.sessionEnded()
+        }
+        assertNull(AutoDriverTrial.rollbackDue(context))
+        assertEquals("banner@r5", AutoDriverTrial.current(context)?.release)
+    }
+
+    @Test fun twoGamesThatDieAtStartRollBackAndMarkTheReleaseBad() {
+        session()
+        gameCrashes()
+        assertNull(AutoDriverTrial.rollbackDue(context))
+        gameCrashes()
         val trial = AutoDriverTrial.rollbackDue(context)!!
         AutoDriverTrial.rollBack(context, trial)
         assertEquals("old-display", SessionPrefs.androidDriver(context))
@@ -45,6 +80,21 @@ class AutoDriverTrialTest {
         assertEquals(setOf("old-display", "old-linux"), SessionPrefs.gpuAutoInstalled(context))
         assertTrue("banner@r5" in AutoDriverTrial.bad(context))
         assertNull(AutoDriverTrial.current(context))
+    }
+
+    @Test fun aGameWhoseWindowNeverStaysUpCountsWhenTheSessionEnds() {
+        session()
+        AutoDriverTrial.observe(0, running = true, shown = false)
+        AutoDriverTrial.observe(proven * 2, running = true, shown = false)
+        AutoDriverTrial.sessionEnded()
+        assertEquals(1, AutoDriverTrial.current(context)?.failed)
+    }
+
+    @Test fun aGameShownTooBrieflyIsNotProven() {
+        session()
+        AutoDriverTrial.observe(0, running = true, shown = true)
+        assertTrue(AutoDriverTrial.observe(proven - 1, running = true, shown = true))
+        assertEquals("banner@r5", AutoDriverTrial.current(context)?.release)
     }
 
     @Test fun rollingBackKeepsADriverTheUserSelectedSince() {
@@ -55,32 +105,53 @@ class AutoDriverTrialTest {
         assertTrue("chosen-linux" in SessionPrefs.gpuAutoInstalled(context))
     }
 
-    @Test fun sessionsOnOtherDriversDoNotCountTowardsTheTrial() {
+    @Test fun gamesOnOtherDriversDoNotCountTowardsTheTrial() {
         AutoDriverTrial.sessionStarting(context, "old-display", "new-linux")
-        AutoDriverTrial.sessionStarting(context, "old-display", "new-linux")
+        AutoDriverTrial.observe(0, running = true, shown = true)
+        AutoDriverTrial.observe(2_000, running = false, shown = false)
+        AutoDriverTrial.sessionEnded()
+        assertEquals(0, AutoDriverTrial.current(context)?.failed)
+    }
+
+    @Test fun displayDriverCrashesThatKillTheAppStillCount() {
+        AutoDriverTrial.displayStarting(context, "new-display")
+        assertNull(AutoDriverTrial.rollbackDue(context))
+        AutoDriverTrial.displayStarting(context, "new-display")
+        assertEquals(2, AutoDriverTrial.rollbackDue(context)?.failed)
+    }
+
+    @Test fun aDisplayThatShowsAFrameOrEndsCleanlyIsNotCounted() {
+        AutoDriverTrial.displayStarting(context, "new-display")
+        session()
         AutoDriverTrial.sessionReady()
-        assertNull(AutoDriverTrial.rollbackDue(context))
-        assertEquals("banner@r5", AutoDriverTrial.current(context)?.release)
+        assertEquals(0, AutoDriverTrial.current(context)?.failed)
+        AutoDriverTrial.displayStarting(context, "new-display")
+        session()
+        AutoDriverTrial.sessionEnded()
+        assertEquals(0, AutoDriverTrial.current(context)?.failed)
     }
 
-    @Test fun displayDriverCrashesBeforeSessionStartStillCount() {
+    @Test fun anEarlierAppCrashStaysCountedAfterACleanSession() {
         AutoDriverTrial.displayStarting(context, "new-display")
-        assertNull(AutoDriverTrial.rollbackDue(context))
         AutoDriverTrial.displayStarting(context, "new-display")
-        assertEquals(2, AutoDriverTrial.rollbackDue(context)?.starts)
+        session()
+        AutoDriverTrial.sessionReady()
+        assertEquals(1, AutoDriverTrial.current(context)?.failed)
     }
 
-    @Test fun aNormalStartIsCountedOnce() {
-        AutoDriverTrial.displayStarting(context, "new-display")
-        AutoDriverTrial.sessionStarting(context, "new-display", "new-linux")
-        assertEquals(1, AutoDriverTrial.current(context)?.starts)
+    @Test fun displayStartsOnAnotherDriverDoNotCount() {
         AutoDriverTrial.displayStarting(context, "other-display")
-        assertEquals(1, AutoDriverTrial.current(context)?.starts)
+        assertEquals(0, AutoDriverTrial.current(context)?.failed)
     }
 
-    @Test fun aTrialStartedBeforeDisplayCountingStillRollsBackOnTheNextCrash() {
-        AutoDriverTrial.sessionStarting(context, "new-display", "new-linux")
-        AutoDriverTrial.displayStarting(context, "new-display")
-        assertEquals(2, AutoDriverTrial.rollbackDue(context)?.starts)
+    @Test fun returningToAutoForgetsBadReleasesAndTheTrial() {
+        session()
+        gameCrashes()
+        gameCrashes()
+        AutoDriverTrial.rollBack(context, AutoDriverTrial.rollbackDue(context)!!)
+        assertTrue("banner@r5" in AutoDriverTrial.bad(context))
+        AutoDriverTrial.reset(context)
+        assertTrue(AutoDriverTrial.bad(context).isEmpty())
+        assertNull(AutoDriverTrial.current(context))
     }
 }

@@ -1739,8 +1739,8 @@
     <string name="drivers_updated_to_restart">Geüpdatet naar %1$s %2$s. De weergavedriver werkt na een herstart van DroidDeck.</string>
     <string name="drivers_auto_waits_for_session">Driverupdates wachten tot de sessie stopt.</string>
     <string name="drivers_auto_waits_for_network">%1$s %2$s wordt gedownload zodra je van mobiele data en batterijbesparing af bent.</string>
-    <string name="drivers_skipping_bad">%1$s %2$s startte hier geen sessie, dus Automatisch blijft bij de drivers die dat wel deden.</string>
-    <string name="drivers_rolled_back">%1$s startte twee keer geen sessie, dus Automatisch ging terug naar de drivers die werkten.</string>
+    <string name="drivers_skipping_bad">%1$s %2$s kreeg hier geen game aan de praat, dus Automatisch blijft bij de drivers die dat wel deden.</string>
+    <string name="drivers_rolled_back">%1$s kreeg twee keer geen game aan de praat, dus Automatisch is teruggegaan naar de drivers die werkten.</string>
     <string name="drivers_switched_to">Overgeschakeld naar %1$s %2$s.</string>
     <string name="drivers_switched_to_restart">Overgeschakeld naar %1$s %2$s. De weergavedriver werkt na een herstart van DroidDeck.</string>
     <string name="drivers_using">%1$s %2$s wordt gebruikt.</string>
