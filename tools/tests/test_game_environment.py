@@ -555,6 +555,8 @@ class AppLocalUcrtbaseTest(unittest.TestCase):
         (self.proton.parent / "files/lib/wine/aarch64-unix").mkdir(parents=True)
         self.proton.write_text("")
         self.calls = []
+        self.status = 0
+        self.incomplete = []
         self.payload = {
             "container1/packages/Patch/x86/ucrtbase.dll": pe_image(0x14C, b"x86"),
             "container1/packages/vcRuntimeMinimum_amd64/cab1.cab.nested/ucrtbase.dll": pe_image(0x8664, b"microsoft x64"),
@@ -566,7 +568,8 @@ class AppLocalUcrtbaseTest(unittest.TestCase):
         for name, data in self.payload.items():
             (out / name).parent.mkdir(parents=True, exist_ok=True)
             (out / name).write_bytes(data)
-        return subprocess.CompletedProcess(args, 0, b"", b"")
+        result = {"how": "bundle", "incomplete": self.incomplete}
+        return subprocess.CompletedProcess(args, self.status, ("progress x\nresult " + json.dumps(result) + "\n").encode(), b"")
 
     def run_fix(self, app_id="595520", exe=None, env=None):
         errors = io.StringIO()
@@ -601,6 +604,25 @@ class AppLocalUcrtbaseTest(unittest.TestCase):
         placed, message = self.run_fix()
         self.assertFalse(placed)
         self.assertIn("no x64 ucrtbase.dll", message)
+        self.assertEqual(["FFXII_TZA.exe"], os.listdir(self.exe.parent))
+
+    def test_a_ucrtbase_from_an_archive_that_did_not_unpack_fully_is_not_placed(self):
+        self.incomplete = ["container1/packages/vcRuntimeMinimum_amd64/cab1.cab.nested"]
+        placed, message = self.run_fix()
+        self.assertFalse(placed)
+        self.assertIn("no x64 ucrtbase.dll", message)
+        self.assertEqual(["FFXII_TZA.exe"], os.listdir(self.exe.parent))
+
+    def test_a_complete_copy_is_placed_beside_an_incomplete_archive(self):
+        self.incomplete = ["container1/packages/Patch/other.cab.nested"]
+        self.assertTrue(self.run_fix()[0])
+        self.assertEqual(pe_image(0x8664, b"microsoft x64"), self.target.read_bytes())
+
+    def test_a_failed_unpack_places_nothing(self):
+        self.status = 1
+        placed, message = self.run_fix()
+        self.assertFalse(placed)
+        self.assertIn("could not be unpacked", message)
         self.assertEqual(["FFXII_TZA.exe"], os.listdir(self.exe.parent))
 
     def test_a_missing_installer_places_nothing(self):
@@ -651,7 +673,7 @@ class AppLocalUcrtbaseTest(unittest.TestCase):
         else:
             home.mkdir()
         result = subprocess.run([sys.executable, str(BIN / "droiddeck-game-env"), str(self.proton), "waitforexitandrun", str(self.exe)],
-            env={**os.environ, "HOME": str(home), "STEAM_COMPAT_DATA_PATH": str(prefix)}, text=True, capture_output=True)
+            env={**os.environ, "HOME": str(home), "STEAM_COMPAT_DATA_PATH": str(prefix), "PROTON_USE_ARM64": "1"}, text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout.splitlines()[-1].split(";"), result.stderr
 

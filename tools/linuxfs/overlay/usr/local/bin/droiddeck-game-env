@@ -825,6 +825,18 @@ APP_LOCAL_UCRTBASE = {
 }
 
 
+def unpack_result(run):
+    if run.returncode != 0:
+        return None
+    for line in run.stdout.decode("utf-8", "replace").splitlines():
+        if line.startswith("result "):
+            try:
+                return json.loads(line[len("result "):])
+            except ValueError:
+                return None
+    return None
+
+
 def app_local_ucrtbase(app_id, exe, proton, env):
     wanted = APP_LOCAL_UCRTBASE.get(app_id or "")
     if not wanted or os.path.basename(exe).lower() != wanted[0]:
@@ -845,10 +857,16 @@ def app_local_ucrtbase(app_id, exe, proton, env):
     try:
         with tempfile.TemporaryDirectory(prefix="droiddeck-ucrtbase-") as work:
             unpacked = Path(work) / "unpacked"
-            subprocess.run([str(MSI_INSTALL), "--unpack", str(installer), str(unpacked)],
-                           stdin=subprocess.DEVNULL, capture_output=True, timeout=600, check=False)
+            run = subprocess.run([str(MSI_INSTALL), "--unpack", str(installer), str(unpacked)],
+                                 stdin=subprocess.DEVNULL, capture_output=True, timeout=600, check=False)
+            result = unpack_result(run)
+            if result is None:
+                print("droiddeck-game-env: %s could not be unpacked" % installer.name, file=sys.stderr)
+                return False
+            incomplete = [unpacked / folder for folder in result.get("incomplete", [])]
             found = next((path for path in sorted(unpacked.rglob("*"))
-                          if path.name.lower() == "ucrtbase.dll" and path.is_file() and pe_machine(path) == X64_MACHINE), None)
+                          if path.name.lower() == "ucrtbase.dll" and path.is_file() and pe_machine(path) == X64_MACHINE
+                          and not any(path.is_relative_to(folder) for folder in incomplete)), None)
             if found is None:
                 print("droiddeck-game-env: no x64 ucrtbase.dll in %s" % installer.name, file=sys.stderr)
                 return False

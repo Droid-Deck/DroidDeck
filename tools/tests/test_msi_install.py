@@ -1,8 +1,10 @@
 import json
 import runpy
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 BIN = Path(__file__).resolve().parents[1] / "linuxfs/overlay/usr/local/bin"
 MSI = runpy.run_path(str(BIN / "droiddeck-msi-install"))
@@ -87,6 +89,35 @@ class InstallWrapperTest(unittest.TestCase):
     def test_a_bundle_whose_packages_all_install_nothing_is_rejected(self):
         with self.assertRaises(MSI["MsiError"]):
             self.wrap(2)
+
+
+class UnpackOnlyTest(unittest.TestCase):
+    def unpack(self, statuses):
+        unpack = MSI["unpack_only"]
+
+        def installer(path, dest):
+            for name in statuses:
+                (dest / name).parent.mkdir(parents=True, exist_ok=True)
+                (dest / name).write_bytes(b"MSCF" + bytes(2048))
+            return "bundle"
+
+        def tool(args, timeout=1800):
+            if args[1] == "l":
+                return subprocess.CompletedProcess(args, 0, b"ucrtbase.dll\n", b"")
+            folder = Path(args[-2][2:])
+            (folder / "ucrtbase.dll").write_bytes(b"MZ")
+            return subprocess.CompletedProcess(args, statuses[Path(args[-1]).name], b"", b"")
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(unpack.__globals__, {"unpack_installer": installer, "run_tool": tool}):
+            return unpack(Path(tmp) / "setup.exe", Path(tmp) / "out")
+
+    def test_a_nested_archive_that_fails_to_unpack_is_reported(self):
+        result = self.unpack({"a/full.cab": 2, "b/warned.cab": 1, "c/clean.cab": 0})
+        self.assertEqual(["a/full.cab.nested"], result["incomplete"])
+        self.assertEqual(3, result["nested"])
+
+    def test_a_clean_unpack_reports_nothing_incomplete(self):
+        self.assertEqual([], self.unpack({"a/one.cab": 0})["incomplete"])
 
 
 class ToolsTest(unittest.TestCase):
