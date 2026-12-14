@@ -2,6 +2,7 @@ package com.droiddeck.launcher.core
 
 import android.app.ActivityManager
 import android.app.Application
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Test
@@ -54,5 +55,21 @@ class AppTasksTest {
     fun noTasksFindsNothing() {
         install()
         assertNull(AppTasks.find(context, 5))
+    }
+
+    @Test
+    @Config(sdk = [33])
+    fun staleTaskIsSkipped() {
+        val stale = ShadowAppTask.newInstance()
+        val live = task(persistentId = 90, taskId = 7)
+        install(stale, live)
+        assertSame(live, AppTasks.find(context, 7))
+        assertEquals(setOf(7), AppTasks.ids(listOf(stale, live)))
+    }
+
+    @Test
+    @Config(sdk = [28])
+    fun idsUsePersistentIdBeforeAndroid10() {
+        assertEquals(setOf(5, 7), AppTasks.ids(listOf(task(persistentId = 5), task(persistentId = 7))))
     }
 }

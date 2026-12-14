@@ -12,8 +12,12 @@ object AppTasks {
     fun all(context: Context): List<ActivityManager.AppTask> =
         runCatching { context.getSystemService(ActivityManager::class.java)?.appTasks }.getOrNull().orEmpty()
 
+    private fun readableId(task: ActivityManager.AppTask): Int? = runCatching { id(task) }.getOrNull()
+
+    fun ids(tasks: List<ActivityManager.AppTask>): Set<Int> = tasks.mapNotNullTo(mutableSetOf(), ::readableId)
+
     fun find(tasks: List<ActivityManager.AppTask>, taskId: Int): ActivityManager.AppTask? =
-        tasks.firstOrNull { runCatching { id(it) == taskId }.getOrDefault(false) }
+        tasks.firstOrNull { readableId(it) == taskId }
 
     fun find(context: Context, taskId: Int): ActivityManager.AppTask? = find(all(context), taskId)
 }

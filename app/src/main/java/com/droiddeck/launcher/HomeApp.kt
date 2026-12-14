@@ -222,8 +222,8 @@ object HomeApp {
             val excluded = task.taskInfo.baseIntent.flags and Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS != 0
             val step = recentsStep(hidden, id in owned, excluded)
             if (step == RecentsStep.NONE) return
+            val live = com.droiddeck.launcher.core.AppTasks.ids(tasks).map(Int::toString).toSet()
             if (step != RecentsStep.FORGET) task.setExcludeFromRecents(step == RecentsStep.HIDE)
-            val live = tasks.map { com.droiddeck.launcher.core.AppTasks.id(it).toString() }.toSet()
             val next = owned.filter { it in live && it != id }.toMutableSet()
             if (step == RecentsStep.HIDE) next += id
             prefs.edit().putStringSet("tasks", next).apply()
