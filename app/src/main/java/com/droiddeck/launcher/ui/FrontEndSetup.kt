@@ -1292,8 +1292,8 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
     }
     fun pickUpscale(choice: com.droiddeck.launcher.core.GameUpscaler.Choice?) {
         val toNpu = choice != null && choice.engine.npu && (npuHere || npuOff) && upscale?.engine?.npu != true
-        save { com.droiddeck.launcher.session.GameEnvironmentStore.setGameUpscaler(it, scope, choice) }
-        if (toNpu) moveToBionicForNpu(appContext, scope)
+        // The move re-reads the saved choice, so it starts once the save has written it.
+        save { com.droiddeck.launcher.session.GameEnvironmentStore.setGameUpscaler(it, scope, choice).also { _ -> if (toNpu) moveToBionicForNpu(appContext, scope) } }
         if (choice != null) com.droiddeck.launcher.session.UpscaleComponent.ensure(appContext,
             com.droiddeck.launcher.session.UpscaleComponent.groups(choice.engine, npuHere)) { ok ->
             if (ok) com.droiddeck.launcher.session.UpscaleNpuCache.afterFiles(appContext, prep = choice.engine.npu && npuHere)

@@ -60,9 +60,12 @@ class UpscaleLogComponent(private val logFile: File, private val since: Long = S
                 if (scanFile.isFile && scanned >= since && scanned != lastScan) {
                     lastScan = scanned
                     open()
+                    // A status from before this launch is the previous game's.
+                    synchronized(lock) { lastStatus = null }
+                    lastKey = null
                     write("game start: " + oneLine(scanFile.readTextOrNull()))
                 }
-                val status = statusFile.takeIf { it.isFile && it.lastModified() >= since }?.readTextOrNull()
+                val status = statusFile.takeIf { it.isFile && it.lastModified() >= maxOf(since, lastScan) }?.readTextOrNull()
                 if (status != null) {
                     open()
                     synchronized(lock) { lastStatus = status }
@@ -118,7 +121,7 @@ class UpscaleLogComponent(private val logFile: File, private val since: Long = S
          * Lines of this app's processes about the upscaler or the NPU: the layer's own and those of Qualcomm's FastRPC and
          * QNN libraries in the game process (they log under the game's name). Matched on the message, as logcat's regex is.
          */
-        private const val LAYER_LINES = "QNN|Qnn|HTP|FastRPC|fastrpc|adsprpc|cdsp|rpcmem|NPU|FSR4|fsr4|SGSR|XeSS"
+        private const val LAYER_LINES = "QNN|Qnn|HTP|FastRPC|fastrpc|adsprpc|cdsp|rpcmem|NPU|FSR|fsr|SGSR|XeSS"
 
         /** Status fields that change every frame; the rest make a line only when they change. */
         private val TIMING_KEYS = setOf("gpu_us", "htp_us", "dispatches", "ts_ms")
