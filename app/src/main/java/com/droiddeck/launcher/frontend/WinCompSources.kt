@@ -52,8 +52,8 @@ object WinCompSources {
 
     private val XBOX_KNOWN = Regex("""<KnownDependency\s+Name="([A-Za-z0-9_.-]{1,40})"""")
     private val XBOX_COMPONENTS = mapOf("VC14" to listOf("vcredist2022", WinComponents.VCREDIST_ARM64))
-    private val XBOX_ACTIONS = Regex("""(?s)<CustomInstallActions\b(.*?)(</CustomInstallActions>|\z)""")
-    private val XBOX_FOLDER = Regex("""<Folder>\s*([^<]{1,260}?)\s*</Folder>""")
+    private val XBOX_ACTIONS = Regex("""(?s)<CustomInstallActions\b(.*?)(</CustomInstallActions\s*+>|\z)""")
+    private val XBOX_FOLDER = Regex("""<Folder(?:\s[^<>]*+)?(?<!/)>\s*+([^<]{0,260}?)\s*+</Folder\s*+>""")
     private val XBOX_ACTION = Regex("""<InstallAction\b((?:[^<>"']++|"[^"]*+"|'[^']*+')*+)>""")
     private val XML_COMMENT = Regex("""(?s)<!--.*?(?:-->|\z)""")
     private val XML_ATTRIBUTE = Regex("""(?<![\w.:-])([A-Za-z_][\w.:-]*+)\s*+=\s*+(?:"([^"]*+)"|'([^']*+)')""")
@@ -84,9 +84,11 @@ object WinCompSources {
             }
         }.toList()
 
+    fun xboxConfig(folder: File?): File? =
+        folder?.listFiles().orEmpty().firstOrNull { it.isFile && it.name.equals("MicrosoftGame.config", ignoreCase = true) && it.length() < 1L shl 20 }
+
     fun xbox(folder: File?): List<Pair<String, String>> {
-        val config = folder?.listFiles().orEmpty().firstOrNull { it.isFile && it.name.equals("MicrosoftGame.config", ignoreCase = true) && it.length() < 1L shl 20 }
-        val text = config?.let { file -> runCatching { file.readText() }.getOrNull() }.orEmpty().replace(XML_COMMENT, "")
+        val text = xboxConfig(folder)?.let { file -> runCatching { file.readText() }.getOrNull() }.orEmpty().replace(XML_COMMENT, "")
         val declared = XBOX_KNOWN.findAll(text).map { it.groupValues[1] }.toList()
         val runtimes = (listOf("VC14") + declared).flatMap { name -> XBOX_COMPONENTS[name].orEmpty().map { it to name } }
         val actions = xboxInstallActions(text).filterNot { DependencyDetector.excludedPath(it.second) }

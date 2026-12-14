@@ -141,7 +141,9 @@ object DependencyDetector {
         val vcFolder = maxOf(folders.lastIndexOf("vcredist"), folders.lastIndexOf("vc_redist"))
         val vcInstaller = VC_INSTALLER.containsMatchIn(name)
         if (!vcInstaller && vcFolder >= 0 && folders.lastIndexOf("directx") > vcFolder && name.endsWith(".exe")) return listOf("d3dx9")
-        if (path.contains("vcredist") || path.contains("vc_redist") || vcName) {
+        if (path.contains("vcredist") || path.contains("vc_redist") || vcName ||
+            (vcInstaller && name.endsWith(".exe") && YEAR_TO_VCREDIST.keys.any { name.contains(it) })
+        ) {
             val year = path.split('/').asReversed().firstNotNullOfOrNull { part -> YEAR_TO_VCREDIST.keys.firstOrNull { part.contains(it) } }
             return when {
                 year != null -> listOf(YEAR_TO_VCREDIST.getValue(year))

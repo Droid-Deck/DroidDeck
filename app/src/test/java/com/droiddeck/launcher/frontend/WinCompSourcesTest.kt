@@ -286,6 +286,71 @@ class WinCompSourcesTest {
         }
     }
 
+    @Test fun xboxVcActionInADirectXFolderTurnsOnItsVcYearNotD3dx9() {
+        val folder = tmp.newFolder("xbox-vc-directx-folder")
+        File(folder, "MicrosoftGame.config").writeText(
+            """<Game><CustomInstallActions><Folder>DirectX</Folder><InstallActionList>
+              |<InstallAction File="vc2010.exe" Name="VC2010"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        assertEquals(listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14", "vcredist2010" to "VC2010"), WinCompSources.xbox(folder))
+    }
+
+    @Test fun xboxInstallActionsAcceptWhitespaceInTheirTags() {
+        assertEquals(listOf("DX9Install" to "Installers/DXSETUP.exe"),
+            WinCompSources.xboxInstallActions("""<CustomInstallActions><Folder >Installers</Folder ><InstallActionList>
+              |<InstallAction File="DXSETUP.exe" Name="DX9Install"/>
+              |</InstallActionList></CustomInstallActions >""".trimMargin()))
+        val folder = tmp.newFolder("xbox-folder-spacing")
+        File(folder, "MicrosoftGame.config").writeText(
+            """<Game><CustomInstallActions><Folder >Agility</Folder><InstallActionList>
+              |<InstallAction File="UE4PrereqSetup_x64.exe" Name="UE4Prereq"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        assertEquals(listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14"), WinCompSources.xbox(folder))
+    }
+
+    @Test fun xboxFolderWhitespaceIsReadInOnePass() {
+        val config = "<CustomInstallActions><Folder>" + " ".repeat(60_000) +
+            """<InstallActionList><InstallAction File="DXSETUP.exe" Name="DX9Install"/></InstallActionList></CustomInstallActions>"""
+        val start = System.nanoTime()
+        assertEquals(listOf("DX9Install" to "DXSETUP.exe"), WinCompSources.xboxInstallActions(config))
+        assertTrue((System.nanoTime() - start) / 1_000_000 < 5_000)
+    }
+
+    @Test fun anXboxConfigRewrittenInPlaceIsReadAgain() {
+        val folder = tmp.newFolder("xbox-rewritten")
+        val config = File(folder, "MicrosoftGame.config")
+        config.writeText(
+            """<Game><CustomInstallActions><InstallActionList>
+              |<InstallAction File="Unknown.exe" Name="Unknown"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        sidecar(folder, Store.XBOX, emptyMap())
+        val game = game(folder, Store.XBOX.id)
+        assertFalse(auto(AutoComponents.findings(app, game)).contains("d3dx9" to WinCompSources.Origin.XBOX))
+        val folderTime = folder.lastModified()
+        val configTime = config.lastModified()
+        config.writeText(
+            """<Game><CustomInstallActions><InstallActionList>
+              |<InstallAction File="DXSETUP.exe" Name="DX9Install"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        config.setLastModified(configTime + 2_000)
+        folder.setLastModified(folderTime)
+        assertTrue(auto(AutoComponents.findings(app, game)).contains("d3dx9" to WinCompSources.Origin.XBOX))
+    }
+
+    @Test fun otherStoresIgnoreAMicrosoftGameConfigInTheirFindingsSignature() {
+        val folder = tmp.newFolder("gog-with-config")
+        sidecar(folder, Store.GOG, emptyMap())
+        val config = File(folder, "MicrosoftGame.config")
+        config.writeText("<Game/>")
+        val folderTime = folder.lastModified()
+        val game = game(folder, Store.GOG.id)
+        val before = AutoComponents.signature(app, game)
+        config.writeText("<Game><CustomInstallActions/></Game>")
+        config.setLastModified(config.lastModified() + 2_000)
+        folder.setLastModified(folderTime)
+        assertEquals(before, AutoComponents.signature(app, game))
+    }
+
     @Test fun findingsCachedByTheEarlierDetectorsAreRecomputed() {
         val folder = tmp.newFolder("xbox-cached")
         File(folder, "MicrosoftGame.config").writeText(
