@@ -126,4 +126,45 @@ class GameRemovalTest {
         assertFalse(ost2.exists())
         assertFalse(music2.exists())
     }
+
+    @Test
+    fun deletePreservesMusicDirWhenSiblingNamespaceIsAmbiguous() {
+        // Exact-name ambiguity: common/SharedTitle and music/SharedTitle both exist while two soundtracks share it.
+        val apps1 = temp.newFolder("steamapps_ambig_exact")
+        val common1 = File(apps1, "common/SharedTitle").apply { mkdirs() }
+        val music1 = File(apps1, "music/SharedTitle").apply { mkdirs() }
+        val track1 = File(music1, "track.mp3").apply { writeText("m") }
+        val ost1 = File(apps1, "appmanifest_301.acf").apply { writeText(acf(301, "OST A", "SharedTitle")) }
+        val ost2 = File(apps1, "appmanifest_302.acf").apply { writeText(acf(302, "OST B", "SharedTitle")) }
+
+        assertTrue(GameRemoval.delete(GameRemoval.SteamFiles(music1, ost1, null)))
+        assertFalse(ost1.exists())
+        assertTrue(ost2.exists())
+        assertTrue(track1.isFile)
+        assertTrue(common1.isDirectory)
+
+        assertTrue(GameRemoval.delete(GameRemoval.SteamFiles(music1, ost2, null)))
+        assertFalse(ost2.exists())
+        assertFalse(music1.exists())
+        assertTrue(common1.isDirectory)
+
+        // Case-alias ambiguity: neither exact directory matches, but both common and music have case-variant dirs.
+        val apps2 = temp.newFolder("steamapps_ambig_alias")
+        val common2 = File(apps2, "common/sharedtitle").apply { mkdirs() }
+        val music2 = File(apps2, "music/SHAREDTITLE").apply { mkdirs() }
+        val track2 = File(music2, "track.mp3").apply { writeText("m") }
+        val ost3 = File(apps2, "appmanifest_303.acf").apply { writeText(acf(303, "OST C", "SharedTitle")) }
+        val ost4 = File(apps2, "appmanifest_304.acf").apply { writeText(acf(304, "OST D", "SharedTitle")) }
+
+        assertTrue(GameRemoval.delete(GameRemoval.SteamFiles(music2, ost3, null)))
+        assertFalse(ost3.exists())
+        assertTrue(ost4.exists())
+        assertTrue(track2.isFile)
+        assertTrue(common2.isDirectory)
+
+        assertTrue(GameRemoval.delete(GameRemoval.SteamFiles(music2, ost4, null)))
+        assertFalse(ost4.exists())
+        assertFalse(music2.exists())
+        assertTrue(common2.isDirectory)
+    }
 }

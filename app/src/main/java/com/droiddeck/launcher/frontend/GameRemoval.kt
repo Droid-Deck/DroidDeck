@@ -78,23 +78,26 @@ object GameRemoval {
         }
     }
 
+    // Steam appmanifest_*.acf files do not record common vs music, so ambiguous matches return null to preserve files.
     private fun siblingNamespace(apps: File, installDir: String): String? {
-        val exactCommon = hasDirEntry(File(apps, "common"), installDir, exactOnly = true)
-        val exactMusic = hasDirEntry(File(apps, "music"), installDir, exactOnly = true)
+        val commonDir = File(apps, "common")
+        val musicDir = File(apps, "music")
+        val exactCommon = hasDirEntry(commonDir, installDir, exactOnly = true) ?: return null
+        val exactMusic = hasDirEntry(musicDir, installDir, exactOnly = true) ?: return null
         if (exactCommon != exactMusic) return if (exactCommon) "common" else "music"
-        if (exactCommon) return "common"
-        val aliasCommon = hasDirEntry(File(apps, "common"), installDir, exactOnly = false)
-        val aliasMusic = hasDirEntry(File(apps, "music"), installDir, exactOnly = false)
+        if (exactCommon) return null
+        val aliasCommon = hasDirEntry(commonDir, installDir, exactOnly = false) ?: return null
+        val aliasMusic = hasDirEntry(musicDir, installDir, exactOnly = false) ?: return null
         return when {
             aliasCommon && !aliasMusic -> "common"
             aliasMusic && !aliasCommon -> "music"
-            aliasCommon -> "common"
             else -> null
         }
     }
 
-    private fun hasDirEntry(parent: File, installDir: String, exactOnly: Boolean): Boolean {
-        val entries = parent.listFiles() ?: return false
+    private fun hasDirEntry(parent: File, installDir: String, exactOnly: Boolean): Boolean? {
+        if (!parent.exists() || !parent.isDirectory) return false
+        val entries = parent.listFiles() ?: return null
         val want = foldCase(installDir)
         return entries.any { f ->
             f.isDirectory && if (exactOnly) f.name == installDir else foldCase(f.name) == want
