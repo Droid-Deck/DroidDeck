@@ -1155,7 +1155,7 @@ object ComponentsManager {
         val previous = cached?.optJSONArray("items")
         var fetched = 0
         for ((repo, tag) in SOURCES) {
-            val body = Downloader.downloadString("https://api.github.com/repos/$repo/releases/tags/$tag")
+            val body = releaseListing("https://api.github.com/repos/$repo/releases/tags/$tag")
             val assets = body?.let { runCatching { JSONObject(it).optJSONArray("assets") }.getOrNull() }
             if (assets == null) {
                 keepSource(previous, tag, items)
@@ -1185,10 +1185,12 @@ object ComponentsManager {
         return parseCatalog(out)
     }
 
+    internal var releaseListing: (String) -> String? = { Downloader.downloadString(it) }
+
     internal fun keepSource(previous: JSONArray?, tag: String, into: JSONArray) {
         previous ?: return
         for (i in 0 until previous.length()) previous.optJSONObject(i)
-            ?.takeIf { it.optString("release") == tag && allowedDownload(it.optString("url")) }?.let(into::put)
+            ?.takeIf { it.optString("release") == tag }?.let(into::put)
     }
 
     internal fun hasForeignItems(listing: JSONObject): Boolean {

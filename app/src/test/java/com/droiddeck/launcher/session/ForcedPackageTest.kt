@@ -668,10 +668,27 @@ class ForcedPackageTest {
 
     private val cachedUrl = "https://github.com/Droid-Deck/DroidDeck-Components/releases/download/Dxvk-gplasync-Linux/$dxvk2?cached=1"
 
-    @Test fun aCachedListingFromAnotherRepositoryIsNotUsed() {
-        writeCatalog("https://github.com/The412Banner/Nightlies/releases/download/Dxvk-gplasync-Linux/$dxvk2")
-        assertTrue(ComponentsManager.catalog(context, false).items.all { ComponentsManager.allowedDownload(it.url) })
-        assertFalse(File(context.filesDir, "components/catalog.json").readText().contains("The412Banner"))
+    @Test fun aCachedListingFromAnotherRepositoryIsNotUsedAndIsReplacedOnceOnline() {
+        val listing = ComponentsManager.releaseListing
+        FexCatalog.refreshedAt = System.currentTimeMillis()
+        val cache = File(context.filesDir, "components/catalog.json")
+        try {
+            writeCatalog("https://github.com/The412Banner/Nightlies/releases/download/Dxvk-gplasync-Linux/$dxvk2")
+            ComponentsManager.releaseListing = { null }
+            assertTrue(ComponentsManager.catalog(context, false).items.isEmpty())
+            assertTrue(cache.readText().contains("The412Banner"))
+            ComponentsManager.releaseListing = { url ->
+                if (!url.endsWith("/Dxvk-gplasync-Linux")) null
+                else JSONObject().put("assets", JSONArray().put(JSONObject().put("name", dxvk2).put("size", 4)
+                    .put("digest", "sha256:" + "ab".repeat(32))
+                    .put("browser_download_url", "https://github.com/Droid-Deck/DroidDeck-Components/releases/download/Dxvk-gplasync-Linux/$dxvk2"))).toString()
+            }
+            assertEquals(listOf(dxvk2), ComponentsManager.catalog(context, false).items.map { it.file })
+            assertFalse(cache.readText().contains("The412Banner"))
+        } finally {
+            ComponentsManager.releaseListing = listing
+            FexCatalog.refreshedAt = 0L
+        }
     }
 
     private fun writeCatalog(url: String = cachedUrl) {

@@ -558,15 +558,14 @@ class ComponentUpdatesTest {
         assertEquals(1, into.length())
     }
 
-    @Test fun aListingWithPackagesFromAnotherRepositoryIsRefreshedAndNotKept() {
+    @Test fun aListingWithPackagesFromAnotherRepositoryKeepsAskingForARefresh() {
         val old = listed("dxvk-3.1.1-linux.wcp", "Dxvk-Linux", "https://github.com/The412Banner/Nightlies/releases/download/Dxvk-Linux/dxvk-3.1.1-linux.wcp")
         val current = JSONArray().put(listed("dxvk-3.2.1-linux.wcp", "Dxvk-Linux"))
         assertFalse(ComponentsManager.hasForeignItems(JSONObject().put("items", current)))
         assertTrue(ComponentsManager.hasForeignItems(JSONObject().put("items", JSONArray().put(old))))
         val into = JSONArray()
         ComponentsManager.keepSource(JSONArray().put(old).put(current.getJSONObject(0)), "Dxvk-Linux", into)
-        assertEquals(1, into.length())
-        assertEquals("dxvk-3.2.1-linux.wcp", into.getJSONObject(0).getString("file"))
+        assertTrue(ComponentsManager.hasForeignItems(JSONObject().put("items", into)))
     }
 
     private fun listed(file: String, release: String, url: String = "https://github.com/${ComponentsManager.DD_COMPONENTS}/releases/download/$release/$file") =
