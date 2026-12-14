@@ -18,6 +18,7 @@ import java.util.Locale
  */
 class UpscaleLogComponent(private val logFile: File, private val since: Long = System.currentTimeMillis()) : SessionPart() {
     @Volatile private var running = false
+    private var stopped = false
     private var thread: Thread? = null
     private var logcatPid = -1
     private val lock = Any()
@@ -25,12 +26,13 @@ class UpscaleLogComponent(private val logFile: File, private val since: Long = S
     private var lastStatus: String? = null
 
     @Synchronized override fun start() {
-        if (running) return
+        if (stopped || running) return
         running = true
         thread = Thread({ run() }, "upscaler-log").apply { isDaemon = true; start() }
     }
 
     @Synchronized override fun stop() {
+        stopped = true
         running = false
         thread?.interrupt()
         thread = null

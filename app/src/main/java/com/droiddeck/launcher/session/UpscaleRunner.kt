@@ -61,9 +61,12 @@ object UpscaleRunner {
         runCatching { GameEnvironmentStore.read(context) }.getOrNull()
             ?.let { com.droiddeck.launcher.core.GameUpscaler.choice(it, scope)?.engine?.npu } == true
 
-    /** A Proton install ended: retry the waiting moves, unless a session runs or it was a session's own install. */
-    internal fun installFinished(context: Context) {
-        if (SessionState.running || pending(context).isEmpty()) return
+    /**
+     * Retries the waiting moves when nothing blocks them now: called when a Proton install ends and right after a move
+     * is queued (the install that blocked it may have ended in between). A session or another install keeps them queued.
+     */
+    fun retryIfFree(context: Context) {
+        if (SessionState.running || ProtonExtras.installInProgress || pending(context).isEmpty()) return
         retryPending?.invoke(context.applicationContext)
     }
 
@@ -73,22 +76,35 @@ object UpscaleRunner {
      * [onResult] gets each game's result.
      */
     fun runPending(context: Context, onInstall: () -> Unit = {}, onResult: (Result, String?) -> Unit = { _, _ -> }) {
-        if (SessionState.running || !pendingRunning.compareAndSet(false, true)) return
+        if (SessionState.running) return
+        // Set before taking the guard: a request refused here is then seen by the pass that holds it.
+        rerun = true
+        if (!pendingRunning.compareAndSet(false, true)) return
         try {
-            val tried = HashSet<String>()
-            while (!SessionState.running) {
-                val scope = synchronized(pendingLock) { pending(context).firstOrNull { it !in tried } } ?: break
-                tried += scope
-                if (!wantsNpu(context, scope)) {
-                    removePending(context, scope)
-                    continue
-                }
-                val (result, problem) = ensureBionic(context, scope, onInstall)
-                onResult(result, problem)
-                if (result != Result.BUSY) removePending(context, scope)
+            while (rerun && !SessionState.running) {
+                rerun = false
+                pass(context, onInstall, onResult)
             }
         } finally {
             pendingRunning.set(false)
+        }
+        if (rerun && !SessionState.running) runPending(context, onInstall, onResult)
+    }
+
+    @Volatile private var rerun = false
+
+    private fun pass(context: Context, onInstall: () -> Unit, onResult: (Result, String?) -> Unit) {
+        val tried = HashSet<String>()
+        while (!SessionState.running) {
+            val scope = synchronized(pendingLock) { pending(context).firstOrNull { it !in tried } } ?: break
+            tried += scope
+            if (!wantsNpu(context, scope)) {
+                removePending(context, scope)
+                continue
+            }
+            val (result, problem) = ensureBionic(context, scope, onInstall)
+            onResult(result, problem)
+            if (result != Result.BUSY) removePending(context, scope)
         }
     }
 

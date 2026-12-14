@@ -1128,7 +1128,10 @@ private fun reportBionicMove(app: android.content.Context, scope: String?, resul
         // or that install ends.
         com.droiddeck.launcher.session.UpscaleRunner.Result.BUSY -> {
             com.droiddeck.launcher.session.UpscaleRunner.retryPending = ::runPendingBionicMoves
-            if (scope != null) com.droiddeck.launcher.session.UpscaleRunner.addPending(app, scope)
+            if (scope != null) {
+                com.droiddeck.launcher.session.UpscaleRunner.addPending(app, scope)
+                com.droiddeck.launcher.session.UpscaleRunner.retryIfFree(app)
+            }
             toast(app.getString(R.string.game_upscaler_bionic_later))
         }
         else -> Unit
