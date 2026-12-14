@@ -12,6 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 VDEC = ROOT / 'tools/linuxfs/preload/vdec.c'
 VENC = ROOT / 'tools/linuxfs/preload/venc.c'
+REALSYM = ROOT / 'tools/linuxfs/preload/realsym.c'
 
 DRIVER = r'''
 #define _GNU_SOURCE
@@ -250,7 +251,7 @@ class VdecEmulatorTest(unittest.TestCase):
             driver.write_text(DRIVER)
             binary = tmp / 'streaming_client'
             subprocess.run(['cc', '-O1', '-pthread', '-DDD_VDEC_ANY_ARCH', '-o', str(binary), str(driver), str(VDEC),
-                            str(VENC), '-ldl'], check=True)
+                            str(VENC), str(REALSYM), '-ldl'], check=True)
             sock = tmp / 'venc.sock'
             server = FakeDecoder(str(sock))
             self.addCleanup(server.listener.close)
@@ -273,7 +274,7 @@ class VdecEmulatorTest(unittest.TestCase):
                 'int main(void) { return SDL_LoadObject("libdrm.so.2") != 0; }\n')
             binary = tmp / 'steam'
             subprocess.run(['cc', '-O1', '-pthread', '-DDD_VDEC_ANY_ARCH', '-o', str(binary), str(tmp / 'main.c'),
-                            str(VDEC), str(VENC), '-ldl'], check=True)
+                            str(VDEC), str(VENC), str(REALSYM), '-ldl'], check=True)
             done = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20)
             self.assertEqual(done.returncode, 0, done.stderr)
 

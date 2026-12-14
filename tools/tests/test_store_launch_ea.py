@@ -2,8 +2,8 @@ import base64
 import importlib.machinery
 import importlib.util
 import json
+import os
 from pathlib import Path
-import re
 import subprocess
 import tempfile
 import unittest
@@ -172,53 +172,6 @@ class EaHook(unittest.TestCase):
             (pfx / store.EA_HARDWARE).write_text(json.dumps(whole))
             self.assertEqual(store.ea_hardware(tmp, ''), (whole, 'cached'))
 
-    def native_session(self, tmp):
-        root = Path(tmp) / 'linuxfs'
-        (root / 'tmp').mkdir(parents=True)
-        compat = root / 'root/compat'
-        (compat / 'pfx').mkdir(parents=True)
-        (compat / 'pfx/system.reg').write_text('')
-        proton = Path(tmp) / 'proton'
-        proton.write_text('')
-        env = patch.dict('os.environ', {'DDNATV_ROOT': str(root), 'DD_STORE_PROTON': str(proton)})
-        return root, compat, str(proton), env, patch.object(tempfile, 'tempdir', str(root / 'tmp'))
-
-    def test_a_native_probe_names_its_files_by_their_guest_paths(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root, compat, proton, env, tmpdir = self.native_session(tmp)
-            seen = []
-
-            def run(command, **kwargs):
-                bat = command[-1]
-                seen.append(bat)
-                text = (root / bat[3:].replace('\\', '/')).read_text()
-                seen.extend(re.findall(r'"([A-Z]:[^"]*)"', text))
-                return subprocess.CompletedProcess(command, 0)
-
-            with env, tmpdir, patch.object(store.subprocess, 'run', run):
-                self.assertEqual('incomplete', store.ea_hardware(str(compat), proton)[1])
-            self.assertTrue(seen)
-            for path in seen:
-                self.assertTrue(path.startswith('Z:\\tmp\\droiddeck-ea-'), path)
-
-    def test_a_native_registry_import_names_its_file_by_its_guest_path(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root, compat, proton, env, tmpdir = self.native_session(tmp)
-            sources = []
-
-            def run(command, **kwargs):
-                source = command[4]
-                sources.append(source)
-                self.assertTrue((root / source[3:].replace('\\', '/')).is_file(), source)
-                return subprocess.CompletedProcess(command, 0)
-
-            sidecar = {'id': 'OFB-EAST:1', 'title': 'Game', 'extra': {'contentIds': '1'}}
-            with env, tmpdir, patch.object(store.subprocess, 'run', run):
-                self.assertEqual('written', store.ea_registry(root / 'root/Games/Game', sidecar, str(compat), proton))
-            self.assertEqual(2, len(sources))
-            for source in sources:
-                self.assertTrue(source.startswith('Z:\\tmp\\droiddeck-ea-'), source)
-
     def touchup_setup(self, tmp):
         folder = Path(tmp) / 'game'
         (folder / 'Touchup').mkdir(parents=True)
@@ -317,6 +270,93 @@ class EaHook(unittest.TestCase):
             with patch.object(store.subprocess, 'run', lambda cmd, **k: subprocess.CompletedProcess(cmd, 0)), \
                     patch.object(store.tempfile, 'TemporaryFile', Broken):
                 self.assertEqual(store.ea_touchup(folder, sidecar, compat, proton), 'ok')
+
+    @unittest.skipUnless(os.path.isdir('/tmp'), 'needs /tmp')
+    def test_hardware_probe_uses_guest_tmp_when_tmpdir_is_an_android_rootfs_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            compat = Path(tmp) / 'compat'
+            (compat / 'pfx').mkdir(parents=True)
+            proton = Path(tmp) / 'proton'
+            proton.write_text('')
+            android_tmp = Path(tmp) / 'data/data/com.droiddeck.launcher/files/linuxfs/tmp'
+            android_tmp.mkdir(parents=True)
+            seen = []
+            cpuid_raw = bytes.fromhex(
+                '1600000047656e756e74656c696e654961060a00000805000f23d882fffb8b27'
+                '436f727465782d41353230' + '00' * 37
+            )
+
+            def fake_run(cmd, **kwargs):
+                seen.append(cmd)
+                bat_win = cmd[5]
+                self.assertTrue(bat_win.startswith('Z:\\tmp\\droiddeck-ea-'), bat_win)
+                self.assertTrue(bat_win.endswith('\\probe.bat'), bat_win)
+                bat = Path(bat_win[2:].replace('\\', '/'))
+                script = bat.read_text()
+                self.assertNotIn(str(android_tmp).replace('/', '\\'), script)
+                self.assertIn('Z:\\tmp\\droiddeck-ea-', script)
+                for key, _, _ in store.EA_WMI:
+                    (bat.parent / (key + '.txt')).write_text('Header\r\nvalue-%s\r\n' % key)
+                (bat.parent / 'volume.txt').write_text('Volume Serial Number is 1234-ABCD\r\n')
+                (bat.parent / 'hostname.txt').write_text('droiddeck\r\n')
+                (bat.parent / 'cpuid.bin').write_bytes(cpuid_raw)
+                return subprocess.CompletedProcess(cmd, 0)
+
+            env = {
+                'TMPDIR': str(android_tmp),
+                'DDNATV_ROOT': str(Path(tmp) / 'data/user/0/com.droiddeck.launcher/files/linuxfs'),
+                'DD_STORE_PROTON': str(proton),
+            }
+            with patch.dict(os.environ, env), patch.object(store.tempfile, 'tempdir', None), \
+                    patch.object(store.subprocess, 'run', fake_run):
+                values, status = store.ea_hardware(str(compat), str(proton))
+            self.assertEqual(status, 'probed')
+            self.assertEqual(len(seen), 1)
+            self.assertTrue(store.probe_complete(values))
+            self.assertEqual(values['volumeSerial'], '1234abcd')
+            self.assertEqual(values['hostname'], 'droiddeck')
+            self.assertTrue((compat / 'pfx' / store.EA_HARDWARE).is_file())
+
+    @unittest.skipUnless(os.path.isdir('/tmp'), 'needs /tmp')
+    def test_ea_registry_import_uses_guest_tmp_when_tmpdir_is_an_android_rootfs_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            compat = Path(tmp) / 'compat'
+            (compat / 'pfx').mkdir(parents=True)
+            proton = Path(tmp) / 'proton'
+            proton.write_text('')
+            folder = Path(tmp) / 'game'
+            folder.mkdir()
+            android_tmp = Path(tmp) / 'data/data/com.droiddeck.launcher/files/linuxfs/tmp'
+            android_tmp.mkdir(parents=True)
+            seen = []
+
+            def fake_run(cmd, **kwargs):
+                seen.append(cmd)
+                reg_win = cmd[4]
+                self.assertTrue(reg_win.startswith('Z:\\tmp\\droiddeck-ea-'), reg_win)
+                self.assertTrue(reg_win.endswith('\\registry.reg'), reg_win)
+                raw = Path(reg_win[2:].replace('\\', '/')).read_bytes()
+                self.assertTrue(raw.startswith(b'\xff\xfe'))
+                self.assertIn('Windows Registry Editor Version 5.00', raw[2:].decode('utf-16-le'))
+                return subprocess.CompletedProcess(cmd, 0)
+
+            env = {
+                'TMPDIR': str(android_tmp),
+                'DDNATV_ROOT': str(Path(tmp) / 'data/user/0/com.droiddeck.launcher/files/linuxfs'),
+                'DD_STORE_PROTON': str(proton),
+            }
+            sidecar = {'id': 'Origin.OFR.50.0002732', 'title': 'FIFA 19'}
+            with patch.dict(os.environ, env), patch.object(store.tempfile, 'tempdir', None), \
+                    patch.object(store.subprocess, 'run', fake_run):
+                status = store.ea_registry(folder, sidecar, str(compat), str(proton))
+            self.assertEqual(status, 'written')
+            self.assertEqual([cmd[5] for cmd in seen], ['/reg:32', '/reg:64'])
+
+    def test_guest_tempdir_falls_back_when_tmp_is_missing(self):
+        with patch.object(store.os.path, 'isdir', return_value=False), \
+                patch.object(store.tempfile, 'TemporaryDirectory', return_value='ctx') as make:
+            self.assertEqual(store.guest_tempdir('droiddeck-ea-'), 'ctx')
+        make.assert_called_once_with(prefix='droiddeck-ea-', dir=None)
 
 
 if __name__ == '__main__':
