@@ -16,15 +16,16 @@ applies() {
 
 check() {
   local name=$1 repo=$2 dir=$root/tools/$1/patches
-  local pinned latest title result sub
+  local pinned latest title result sub existing
   pinned=$(tr -d '[:space:]' < "$dir/release")
   latest=$(gh api "repos/$repo/releases/latest" --jq .tag_name)
-  if [ "$latest" = "$pinned" ]; then
-    echo "$name: $pinned is the latest release"
+  if [ "$(printf '%s\n%s\n' "$pinned" "$latest" | sort -V | tail -n 1)" = "$pinned" ]; then
+    echo "$name: $pinned is not older than the latest release $latest"
     return
   fi
   title="$name $latest is out"
-  if gh issue list -R "$GITHUB_REPOSITORY" --state all --search "\"$title\" in:title" --json title --jq '.[].title' | grep -qxF "$title"; then
+  existing=$(gh issue list -R "$GITHUB_REPOSITORY" --state all --search "\"$title\" in:title" --json title --jq '.[].title')
+  if grep -qxF "$title" <<<"$existing"; then
     echo "$name: an issue for $latest exists"
     return
   fi

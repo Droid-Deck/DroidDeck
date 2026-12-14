@@ -9,6 +9,10 @@ permissions:
   contents: read
   issues: write
 
+concurrency:
+  group: graphics-upstream
+  cancel-in-progress: false
+
 jobs:
   check:
     runs-on: ubuntu-24.04
