@@ -87,13 +87,21 @@ private enum class NpuFilter { ALL, ACTIVE, OFF }
 /** The NPU now: usable, switched off for now (the Odin 3 Portal at stock), or none these files serve. */
 private enum class NpuState { READY, OFF, NONE }
 
-private data class NpuInfo(val state: NpuState, val arch: String?, val chip: String)
+private data class NpuInfo(val state: NpuState, val arch: String?, val chip: String, val device: String)
+
+/** "AYN Odin3 Portal": maker and model, the maker left out when the model already starts with it. */
+private fun deviceName(): String {
+    val maker = android.os.Build.MANUFACTURER.orEmpty().trim()
+    val model = android.os.Build.MODEL.orEmpty().trim()
+    if (maker.isEmpty() || model.startsWith(maker, ignoreCase = true)) return model
+    return (if (maker.length <= 3) maker.uppercase() else maker.replaceFirstChar { it.titlecase() }) + " " + model
+}
 
 private fun readNpuInfo(): NpuInfo {
     val on = runCatching { UpscaleComponent.npuArch() }.getOrNull()
     val off = if (on == null) runCatching { UpscaleComponent.npuOffArch() }.getOrNull() else null
     val chip = runCatching { com.droiddeck.launcher.gpu.SocNames.label() }.getOrDefault("")
-    return NpuInfo(if (on != null) NpuState.READY else if (off != null) NpuState.OFF else NpuState.NONE, on ?: off, chip)
+    return NpuInfo(if (on != null) NpuState.READY else if (off != null) NpuState.OFF else NpuState.NONE, on ?: off, chip, deviceName())
 }
 
 /** The layer's status while a game runs with the upscaler, and that game's profile key. */
@@ -361,7 +369,10 @@ private fun NpuOverview(
                         modifier = Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(pal.signal.copy(alpha = 0.14f)),
                     ) { Icon(Icons.Filled.Memory, contentDescription = null, tint = pal.signal, modifier = Modifier.size(28.dp)) }
                     Column(Modifier.weight(1f)) {
-                        Text(npu?.chip.orEmpty(), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = colors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(npu?.device.orEmpty(), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = colors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        npu?.chip?.takeIf { it.isNotEmpty() }?.let {
+                            Text(it, fontSize = 13.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                         Text(
                             npu?.arch?.let { stringResource(R.string.npu_hexagon, it) } ?: stringResource(R.string.npu_no_npu),
                             fontSize = 13.sp, color = colors.onSurfaceVariant, maxLines = 1,
