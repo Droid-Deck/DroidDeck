@@ -340,6 +340,8 @@
     <string name="frozen_empty">Chưa có trạng thái nào được lưu. Hãy lưu trạng thái từ menu của một phiên, trạng thái sẽ chờ ở đây cho đến khi bạn tải hoặc bỏ nó. Bản cập nhật ứng dụng sẽ xóa các trạng thái đã lưu.</string>
     <string name="frozen_busy">Hãy dừng phiên đang chạy để tải trạng thái này.</string>
     <string name="snapshot_save_failed">Không thể lưu phiên: %1$s</string>
+    <string name="mode_disk_spill">Ngủ vào bộ nhớ lưu trữ</string>
+    <string name="mode_disk_spill_hint">Khi phiên ngủ, bộ nhớ của phiên được ghi vào bộ nhớ lưu trữ thay vì nằm trong RAM, nên Android ít có khả năng kết thúc nó hơn. Việc đánh thức mất lâu hơn một chút.</string>
     <string name="mode_suspend_note">Tự động tạm dừng ở nền và tiếp tục khi hiển thị lại. Thủ công chờ nhấn Tiếp tục. Không bao giờ giữ nó luôn chạy.</string>
     <string name="mode_startup">Khởi động</string>
     <string name="mode_startup_session">Mở khi khởi chạy</string>

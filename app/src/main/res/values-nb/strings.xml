@@ -340,6 +340,8 @@
     <string name="frozen_empty">Ingen lagrede tilstander ennå. Lagre tilstanden fra menyen til en økt, så venter den her til du laster den inn eller forkaster den. En appoppdatering forkaster lagrede tilstander.</string>
     <string name="frozen_busy">Stopp den pågående økten for å laste inn denne tilstanden.</string>
     <string name="snapshot_save_failed">Økten kunne ikke lagres: %1$s</string>
+    <string name="mode_disk_spill">Hvile til lagring</string>
+    <string name="mode_disk_spill_hint">Mens en økt sover, skrives minnet til lagringen i stedet for å bli i RAM, så Android avslutter den sjeldnere. Det tar litt lengre tid å våkne.</string>
     <string name="mode_suspend_note">Auto setter på pause i bakgrunnen og gjenopptar når den vises. Manuell venter på Gjenoppta. Aldri lar den fortsette å kjøre.</string>
     <string name="mode_startup">Oppstart</string>
     <string name="mode_startup_session">Åpne ved oppstart</string>

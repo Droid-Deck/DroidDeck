@@ -340,6 +340,8 @@
     <string name="frozen_empty">Ingen gemte tilstande endnu. Gem tilstanden fra en sessions menu, så venter den her, indtil du indlæser eller kasserer den. En opdatering af appen kasserer gemte tilstande.</string>
     <string name="frozen_busy">Stop den kørende session for at indlæse denne tilstand.</string>
     <string name="snapshot_save_failed">Sessionen kunne ikke gemmes: %1$s</string>
+    <string name="mode_disk_spill">Sov til lager</string>
+    <string name="mode_disk_spill_hint">Mens en session sover, skrives dens hukommelse til lageret i stedet for at blive i RAM, så Android er mindre tilbøjelig til at afslutte den. Det tager lidt længere tid at vågne.</string>
     <string name="mode_suspend_note">Auto sætter på pause i baggrunden og genoptager, når den vises. Manuel venter på Genoptag. Aldrig fortsætter med at køre.</string>
     <string name="mode_startup">Opstart</string>
     <string name="mode_startup_session">Åbn ved start</string>

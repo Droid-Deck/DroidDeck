@@ -340,6 +340,8 @@
     <string name="frozen_empty">Zatím žádné uložené stavy. Uložte stav z nabídky relace a bude tu čekat, dokud ho nenačtete nebo nezahodíte. Aktualizace aplikace uložené stavy smaže.</string>
     <string name="frozen_busy">Ukončete běžící relaci, abyste mohli načíst tento stav.</string>
     <string name="snapshot_save_failed">Relaci se nepodařilo uložit: %1$s</string>
+    <string name="mode_disk_spill">Uspání do úložiště</string>
+    <string name="mode_disk_spill_hint">Když relace spí, její paměť se zapíše do úložiště místo toho, aby zůstala v RAM, takže ji Android ukončí méně pravděpodobně. Probuzení trvá o něco déle.</string>
     <string name="mode_suspend_note">Automaticky pozastaví na pozadí a obnoví při zobrazení. Manuálně čeká na Obnovit. Nikdy běh nezastavuje.</string>
     <string name="mode_startup">Spouštění</string>
     <string name="mode_startup_session">Otevřít při spuštění</string>
