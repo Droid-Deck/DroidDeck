@@ -64,6 +64,14 @@ static pthread_mutex_t vn_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct venc vn_all[VENC_INSTANCES];
 static int vn_open_count;
 
+static void vn_after_fork(void) {
+    pthread_mutex_init(&vn_lock, NULL);
+    for (int i = 0; i < VENC_INSTANCES; i++) vn_all[i].used = 0;
+    __atomic_store_n(&vn_open_count, 0, __ATOMIC_RELEASE);
+}
+
+__attribute__((constructor)) static void vn_init(void) { pthread_atfork(NULL, NULL, vn_after_fork); }
+
 static void vn_marker(int streaming) {
     const char *dir = getenv("XDG_RUNTIME_DIR");
     char path[512];

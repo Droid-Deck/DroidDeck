@@ -230,6 +230,13 @@ object DownloadQueue {
         return true
     }
 
+    // Wait until the queue snapshot has the start boundary before the native
+    // installer can create a publication receipt. Ordinary snapshots stay async.
+    internal fun checkpointXboxStart() {
+        val saved = synchronized(lock) { SavedQueue.save(items.values.map { it.entry }) }
+        check(saved?.get() == true) { "Could not save Xbox install progress." }
+    }
+
     fun recordFailed(context: Context, entry: DownloadEntry, error: String, retry: (() -> Unit)? = null) {
         val app = context.applicationContext
         val now = System.currentTimeMillis()
@@ -489,7 +496,8 @@ object DownloadQueue {
             DownloadState.INSTALLED -> {
                 StoresState.logLine("installed \"${item.entry.name}\" → ${result}")
                 StoresState.notifyLibraryChanged(context)
-                val games = runCatching {
+                // A job from another tab (a Recomps copy or download) opens that tab; a store install opens its game.
+                val games = item.entry.origin?.substringBefore(':') ?: runCatching {
                     com.droiddeck.launcher.frontend.LibraryCache.load(context).firstOrNull { it.gameFiles?.absolutePath == result }?.let { "app:${it.appId}" }
                 }.getOrNull()
                 StoreDownloadService.ended(context, item.entry, installed = true, gamesKey = games)
