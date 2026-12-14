@@ -13,7 +13,7 @@ writes to code in them invalidate translated blocks.
 Builds on StonkGuy's anti-cheat emulation from https://github.com/StonkGuy/FEX (eac-2611, MIT).
 ---
  Source/Tools/LinuxEmulation/CMakeLists.txt    |    1 +
- .../LinuxSyscalls/GuestHighMemory.cpp         | 2754 +++++++++++++++++
+ .../LinuxSyscalls/GuestHighMemory.cpp         | 2758 +++++++++++++++++
  .../LinuxSyscalls/GuestHighMemory.h           |   74 +
  .../LinuxSyscalls/SignalDelegator.cpp         |    5 +
  .../LinuxEmulation/LinuxSyscalls/Syscalls.cpp |   53 +-
@@ -21,7 +21,7 @@ Builds on StonkGuy's anti-cheat emulation from https://github.com/StonkGuy/FEX (
  .../LinuxSyscalls/SyscallsSMCTracking.cpp     |   61 +-
  .../LinuxSyscalls/ThreadManager.cpp           |    2 +
  .../LinuxSyscalls/ThreadManager.h             |   34 +
- 9 files changed, 2984 insertions(+), 30 deletions(-)
+ 9 files changed, 2988 insertions(+), 30 deletions(-)
  create mode 100644 Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
  create mode 100644 Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
 
@@ -42,7 +42,7 @@ new file mode 100644
 index 0000000..4483499
 --- /dev/null
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
-@@ -0,0 +1,2754 @@
+@@ -0,0 +1,2758 @@
 +#include "LinuxSyscalls/GuestHighMemory.h"
 +#include "LinuxSyscalls/Syscalls.h"
 +#include "LinuxSyscalls/SignalDelegator.h"
@@ -2314,8 +2314,12 @@ index 0000000..4483499
 +  return Address >= HostLimit() && Address < TaskTop;
 +}
 +
-+bool ClaimsMapping(uint64_t Address, uint64_t Length, int Flags) {
++bool ClaimsMapping(uint64_t Address, uint64_t Length, int Prot, int Flags) {
 +  if (!(Flags & MAP_FIXED) || (Flags & MAP_FIXED_NOREPLACE) || Length == 0) {
++    return false;
++  }
++  // Decline speculative PROT_NONE|MAP_NORESERVE probes (e.g. wine-preloader) while keeping PROT_NONE decommits.
++  if (Prot == PROT_NONE && (Flags & MAP_NORESERVE)) {
 +    return false;
 +  }
 +  if (Address & (FEXCore::Utils::FEX_PAGE_SIZE - 1)) {
@@ -2860,7 +2864,7 @@ index 0000000..661b200
 +};
 +
 +bool Contains(uint64_t Address);
-+bool ClaimsMapping(uint64_t Address, uint64_t Length, int Flags);
++bool ClaimsMapping(uint64_t Address, uint64_t Length, int Prot, int Flags);
 +uint64_t Map(uint64_t Address, uint64_t Length, int Prot, int Flags, int FD, off_t Offset);
 +uint64_t Unmap(uint64_t Address, uint64_t Length);
 +uint64_t Protect(uint64_t Address, uint64_t Length, int Prot);
@@ -3129,7 +3133,7 @@ index f9e85a2..2dff836 100644
          return reinterpret_cast<void*>(Result);
        }
        LOGMAN_THROW_A_FMT(Is64Bit || (Result >> 32) == 0 || (Result >> 32) == 0xFFFFFFFF, "values must fit to 32 bits");
-+    } else if (FEX::HLE::GuestHighMemory::ClaimsMapping(reinterpret_cast<uint64_t>(addr), length, flags)) {
++    } else if (FEX::HLE::GuestHighMemory::ClaimsMapping(reinterpret_cast<uint64_t>(addr), length, prot, flags)) {
 +      Result = FEX::HLE::GuestHighMemory::Map(reinterpret_cast<uint64_t>(addr), length, prot, flags, fd, offset);
 +      if (FEX::HLE::HasSyscallError(Result)) {
 +        return reinterpret_cast<void*>(Result);
