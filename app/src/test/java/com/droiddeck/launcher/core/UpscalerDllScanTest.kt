@@ -32,9 +32,15 @@ class UpscalerDllScanTest {
         assertEquals(emptySet<UpscalerDllScan.Kind>(), UpscalerDllScan.scan(root))
     }
 
+    @Test fun findsDlssDeepInAGamesOwnPlugins() {
+        val root = tmp.newFolder("game")
+        file(root, "SwGame/Plugins/Marketplace/DLSS/Binaries/ThirdParty/Win64/nvngx_dlss.dll")
+        assertEquals(setOf(UpscalerDllScan.Kind.DLSS), UpscalerDllScan.scan(root))
+    }
+
     @Test fun stopsBelowTheDepthLimit() {
         val root = tmp.newFolder("game")
-        file(root, (1..UpscalerDllScan.MAX_DEPTH + 1).joinToString("/") { "d$it" } + "/nvngx_dlss.dll")
+        file(root, (1..UpscalerDllScan.GAME_DEPTH + 2).joinToString("/") { "d$it" } + "/nvngx_dlss.dll")
         assertEquals(emptySet<UpscalerDllScan.Kind>(), UpscalerDllScan.scan(root))
     }
 

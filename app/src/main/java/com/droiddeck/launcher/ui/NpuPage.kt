@@ -375,10 +375,11 @@ private fun NpuOverview(
         },
         second = {
             SettingsGroup(stringResource(R.string.npu_now)) {
-                val running = live?.let { l -> games.firstOrNull { it.profileKey == l.scope } }
-                if (running == null || live == null) {
+                val current = live?.let { l -> games.firstOrNull { it.profileKey == l.scope }?.let { it to l } }
+                if (current == null) {
                     SettingsRow(stringResource(R.string.npu_running_now), null) { ValueText(stringResource(R.string.npu_no_game), dim = true) }
                 } else {
+                    val (running, now) = current
                     val choice = choices[running.profileKey]
                     TabCard(Modifier.padding(6.dp), onClick = { onOpen(running.profileKey) }) {
                         Row(
@@ -389,7 +390,7 @@ private fun NpuOverview(
                             Column(Modifier.weight(1f)) {
                                 Text(running.name, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = colors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(
-                                    listOfNotNull(choice?.let { engineShown(it.engine, state) }, "${dims(live.status.render)} → ${dims(live.status.output)}".takeIf { live.status.output.isNotEmpty() })
+                                    listOfNotNull(choice?.let { engineShown(it.engine, state) }, "${dims(now.status.render)} → ${dims(now.status.output)}".takeIf { now.status.output.isNotEmpty() })
                                         .joinToString(" · "),
                                     fontSize = 12.5.sp, color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
                                 )
@@ -398,9 +399,9 @@ private fun NpuOverview(
                             Chevron()
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = 10.dp)) {
-                            LiveTile(if (live.status.npu) ms(live.status.npuMs) else "–", stringResource(R.string.npu_ms), Modifier.weight(1f))
-                            LiveTile(ms(live.status.gpuMs), stringResource(R.string.npu_gpu_ms), Modifier.weight(1f))
-                            LiveTile(dims(live.status.output).ifEmpty { "–" }, stringResource(R.string.npu_output), Modifier.weight(1f))
+                            LiveTile(if (now.status.npu) ms(now.status.npuMs) else "–", stringResource(R.string.npu_ms), Modifier.weight(1f))
+                            LiveTile(ms(now.status.gpuMs), stringResource(R.string.npu_gpu_ms), Modifier.weight(1f))
+                            LiveTile(dims(now.status.output).ifEmpty { "–" }, stringResource(R.string.npu_output), Modifier.weight(1f))
                         }
                     }
                 }

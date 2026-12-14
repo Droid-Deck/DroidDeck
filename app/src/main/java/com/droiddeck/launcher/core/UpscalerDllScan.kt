@@ -5,7 +5,8 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Which upscalers a game folder ships, found like droiddeck-game-env upscale_scan does at launch (same DLL names and
- * skipped data folders): the folder and its subfolders a few levels down, at most [MAX_DIRS] folders or [BUDGET_MS].
+ * skipped data folders): the game folder [GAME_DEPTH] levels down, and Unreal plugin folders (Engine/Plugins and
+ * <Game>/Plugins) [PLUGIN_DEPTH] levels down; at most [MAX_DIRS] folders or [BUDGET_MS] in all.
  * Results are kept per folder for the app's lifetime; the launch scan still decides what a launch uses.
  */
 object UpscalerDllScan {
@@ -21,7 +22,8 @@ object UpscalerDllScan {
         "content", "resources", "source", "shaders", "intermediate", "config", "saved", "paks", "movies",
         "localization", "docs", "cache", "archive", "streamingassets", "videos", "audio", "sound", "music",
     )
-    const val MAX_DEPTH = 7
+    const val GAME_DEPTH = 5
+    const val PLUGIN_DEPTH = 7
     const val MAX_DIRS = 800
     const val BUDGET_MS = 1500L
 
@@ -32,15 +34,21 @@ object UpscalerDllScan {
         if (!root.isDirectory) return null
         val found = sortedSetOf<Kind>()
         val start = now()
-        val queue = ArrayDeque<Pair<File, Int>>().apply { add(root to 0) }
+        val queue = ArrayDeque<Pair<File, Int>>()
+        queue.add(root to GAME_DEPTH)
+        fun child(dir: File, name: String): File? = dir.listFiles()?.firstOrNull { it.isDirectory && it.name.equals(name, ignoreCase = true) }
+        child(root, "Engine")?.let { engine -> child(engine, "Plugins")?.let { queue.add(it to PLUGIN_DEPTH) } }
+        root.listFiles()?.filter { it.isDirectory }?.forEach { game -> child(game, "Plugins")?.let { queue.add(it to PLUGIN_DEPTH) } }
+        val seen = HashSet<String>()
         var dirs = 0
         while (queue.isNotEmpty() && dirs < MAX_DIRS && found.size < Kind.entries.size && now() - start < BUDGET_MS) {
-            val (dir, depth) = queue.removeFirst()
+            val (dir, left) = queue.removeFirst()
+            if (!seen.add(dir.path)) continue
             dirs++
-            for (child in dir.listFiles() ?: continue) {
-                val name = child.name.lowercase()
-                if (child.isDirectory) {
-                    if (depth < MAX_DEPTH && name !in SKIP) queue.add(child to depth + 1)
+            for (entry in dir.listFiles() ?: continue) {
+                val name = entry.name.lowercase()
+                if (entry.isDirectory) {
+                    if (left > 0 && name !in SKIP) queue.add(entry to left - 1)
                 } else when (name) {
                     in DLSS -> found += Kind.DLSS
                     in FSR -> found += Kind.FSR
