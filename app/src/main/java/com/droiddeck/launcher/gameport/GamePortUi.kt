@@ -123,10 +123,10 @@ internal object GamePortUi {
     }
 
     fun matches(e: Entry, f: Filter): Boolean = when (f) {
-        Filter.LIBRARY -> e.owned && e.flat
+        Filter.LIBRARY -> e.owned && (e.flat || headset)
         Filter.INSTALLED -> installedPackage(e.appId) != null || states[e.appId].let { it != null && it != InstallState.NotInstalled }
-        Filter.STORE -> !e.owned && e.flat
-        // Games that need a headset: kept apart so a handheld's lists stay about what it can run, but there for anyone who wants them.
+        Filter.STORE -> !e.owned && (e.flat || headset)
+        // Games that need a headset: in the main lists on a headset, and on their own chip everywhere, so a handheld's lists stay about what it can run.
         Filter.VR -> !e.flat
     }
 
@@ -135,6 +135,9 @@ internal object GamePortUi {
         return all.filter { e -> matches(e, filter) && words.all { e.name.contains(it, ignoreCase = true) || e.developer.contains(it, ignoreCase = true) } }
             .sortedWith(compareBy<Entry> { if (installedPackage(it.appId) != null) 0 else 1 }.thenByDescending { it.reviewPercent ?: -1 }.thenBy { it.name.lowercase() })
     }
+
+    // A headset shows the VR games in its lists like any other game.
+    val headset: Boolean get() = runCatching { GamePortGraph.deviceProfile.isHeadset }.getOrDefault(false)
 
     fun installedPackage(appId: Int): String? = runCatching { GamePortGraph.gameInstallRepository.installedPackage(appId) }.getOrNull()
 

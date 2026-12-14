@@ -197,7 +197,7 @@ private fun GamePortDetail(e: Entry, modifier: Modifier) {
                     Text(GamePortUi.progressLine(d), fontSize = 12.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
                 }
             }
-            if (!e.flat) Box(Modifier.padding(top = 12.dp)) { Note(stringResource(R.string.gameport_vr_only_note)) }
+            if (!e.flat && !GamePortUi.headset) Box(Modifier.padding(top = 12.dp)) { Note(stringResource(R.string.gameport_vr_only_note)) }
             GamePortUi.claimError?.takeIf { it.first == e.appId }?.let { Box(Modifier.padding(top = 12.dp)) { Note(it.second) } }
             val pending = steps.firstOrNull { !it.ok }
             Box(Modifier.padding(top = 12.dp).testTag("gameport-readiness")) {
