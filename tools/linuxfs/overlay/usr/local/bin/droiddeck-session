@@ -1918,8 +1918,7 @@ case $mode in
         # That route gets no EGL window surface (Chrome logs EGL_BAD_CONFIG), so Chrome composites every frame on
         # the CPU: one thread at ~100% and 82-102 ms between frames on Steam Home with the effects on (Mali-G1-Ultra).
         # ANGLE on GL composites on the GPU: 33 ms there, footer and overlays steady; on a Mali-G77 it flickered
-        # (#1782). So GL from the first Mali architecture seen steady with it (14), ANGLE on Vulkan below.
-        if [ "${DD_VKBRIDGE_MALI_ARCH:-0}" -ge 14 ] 2>/dev/null; then : "${DD_VKBRIDGE_CEF_ANGLE=gl}"; fi
+        if [ "${DD_VKBRIDGE_MALI_ARCH:-0}" -ge 13 ] 2>/dev/null; then : "${DD_VKBRIDGE_CEF_ANGLE=gl}"; fi
         : "${DD_VKBRIDGE_CEF_ANGLE=vulkan}" "${DD_VKBRIDGE_CEF_VULKAN=0}"
         _dd_cef=(-cef-force-gpu -cef-use-gl=angle -cef-use-angle="${DD_VKBRIDGE_CEF_ANGLE:-vulkan}")
       fi

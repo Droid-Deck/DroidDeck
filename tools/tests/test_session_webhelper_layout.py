@@ -101,6 +101,7 @@ class WebhelperLayoutTest(unittest.TestCase):
         self.assertEqual(self.arch(smoke), "14")
         self.assertEqual(self.arch(adapter_line("0x13b5", "0x92020010")), "9")
         self.assertEqual(self.arch(adapter_line("0x13b5", "0xa8620010")), "10")
+        self.assertEqual(self.arch(adapter_line("0x13b5", "0xd8300010")), "13", "Mali-G925")
         self.assertEqual(self.arch(adapter_line("0x13b5", "0xe8800010", "0x1002", "0x73bf")), "14", "a spoofed id is ignored")
         self.assertEqual(self.arch(adapter_line("0x13b5", "0x92020010", "0x13b5", "0xe8800010")), "9")
 
@@ -125,12 +126,12 @@ class WebhelperLayoutTest(unittest.TestCase):
         return subprocess.run(["bash", "-c", "set -u\n" + defaults + layout_function() + "dd_webhelper_layout\n"], env=env,
                               capture_output=True, text=True, check=True).stdout.strip()
 
-    def test_mali_architecture_14_and_later_default_to_angle_on_gl(self):
-        self.assertEqual(self.bridge_layout(DD_VKBRIDGE_MALI_ARCH="14"), BASE + " --use-gl=angle --use-angle=gl")
-        self.assertEqual(self.bridge_layout(DD_VKBRIDGE_MALI_ARCH="15"), BASE + " --use-gl=angle --use-angle=gl")
+    def test_mali_architecture_13_and_later_default_to_angle_on_gl(self):
+        for arch in ("13", "14", "15"):
+            self.assertEqual(self.bridge_layout(DD_VKBRIDGE_MALI_ARCH=arch), BASE + " --use-gl=angle --use-angle=gl", arch)
 
     def test_older_or_unknown_malis_keep_angle_on_vulkan(self):
-        for arch in ("9", "13", "", "x"):
+        for arch in ("9", "10", "12", "", "x"):
             self.assertEqual(self.bridge_layout(DD_VKBRIDGE_MALI_ARCH=arch), BASE + " --use-gl=angle --use-angle=vulkan", arch)
         self.assertEqual(self.bridge_layout(), BASE + " --use-gl=angle --use-angle=vulkan")
 
