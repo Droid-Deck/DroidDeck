@@ -13,6 +13,8 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
     @Volatile private var pid = -1
     @Volatile private var exited = false
     @Volatile private var stopping = false
+    // a server process was started (or adopted) and its exit callback has not run yet
+    @Volatile private var awaiting = false
     // The server's stdout and stderr, merged: its own crash line and the driver's ("LLVM ERROR: ...") come out here, not
     // into logFile, which holds the server's log stream only.
     private val output = java.util.ArrayDeque<String>()
@@ -49,6 +51,7 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
         val env = arrayOf("HOME=" + app().filesDir)
         pid = HostProcess.start(cmd, env, app().filesDir, { status -> noteExit(status) },
             { line -> Log.i(TAG, line); noteOutput(line) }, null, { outputDone = true })
+        awaiting = pid > 0 && !exited
         val began = System.currentTimeMillis()
         val deadline = began + 15_000L
         while (!socket.exists() && !exited && System.currentTimeMillis() < deadline) {
@@ -82,7 +85,7 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
     @VisibleForTesting internal fun noteExit(status: Int) {
         val byAndroid = isKilledBySystem(status, stopping)
         val low = byAndroid && runCatching { lowMemoryAtEnd(logTail(logFile)) }.getOrDefault(false)
-        val crash = isCrashStatus(status, stopping)
+        val crash = isCrashStatus(status)
         val why = if (crash) runCatching { crashReasonAfterOutput() }.getOrDefault("") else ""
         // the check and the write under the lock the resets take: a late callback of an older session never publishes after one
         synchronized(owners) {
@@ -90,6 +93,7 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
             if (crash && latest === this) crashed = Crashed(status, why)
         }
         exited = true
+        awaiting = false
         Log.w(TAG, "server exited with status $status")
         runCatching {
             logFile.appendText("== vkbridge server exited with status $status\n")
@@ -104,6 +108,7 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
     @VisibleForTesting internal fun adopt(serverPid: Int) {
         stopping = false
         exited = false
+        awaiting = true
         outputDone = true // nobody reads its output here
         synchronized(owners) {
             latest = this
@@ -147,11 +152,14 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
 
     override fun suspendPid(): Int = pid
 
-    /** Waits up to [ms] for this server's exit to be noted when its process is already gone (the session can
-     *  end a moment before the exit callback runs). */
+    /** Waits up to [ms] for this server's exit to be noted when its process is gone (the session can end a moment
+     *  before the exit callback runs). The app's own stop clears the pid, so the wait goes by the callback being
+     *  pending, not by the pid: a server that crashed while the teardown was stopping it is still noted. */
     internal fun awaitExitNoted(ms: Long) {
         val until = System.currentTimeMillis() + ms
-        while (!exited && !stopping && pid > 0 && !processAlive(pid) && System.currentTimeMillis() < until) {
+        while (!exited && awaiting && System.currentTimeMillis() < until) {
+            val p = pid
+            if (p > 0 && processAlive(p)) return // still running: its exit is not due
             try { Thread.sleep(25L) } catch (e: InterruptedException) { Thread.currentThread().interrupt(); return }
         }
     }
@@ -215,9 +223,10 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
          *  is another signal and has its own reports; the app's own stop kills with SIGKILL too. */
         fun isKilledBySystem(status: Int, stopping: Boolean): Boolean = status == SIGKILL_STATUS && !stopping
 
-        /** A signal that ended the server on its own while the session ran: the driver's compiler calling abort()
-         *  (134, DroidDeck#4116), or a fault in the driver or the server. Not the app's own stop, which is SIGKILL. */
-        fun isCrashStatus(status: Int, stopping: Boolean): Boolean = !stopping && CRASH_STATUSES.any { it == status }
+        /** A signal that ended the server on its own: the driver's compiler calling abort() (134, DroidDeck#4116), or
+         *  a fault in the driver or the server. The app's own stop sends SIGKILL (137), which is not one of these, so
+         *  a teardown that has started does not turn a crash into nothing. */
+        fun isCrashStatus(status: Int): Boolean = CRASH_STATUSES.any { it == status }
 
         /** The last word on why the server crashed, in the lines given: the "LLVM ERROR: ..." a compiler abort prints,
          *  else the crash handler's own line. "" when there is neither. */
