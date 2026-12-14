@@ -333,6 +333,16 @@ class PrepareTest(FexTestCase):
         FEX["install_preloads"](str(root))
         self.assertEqual((root / "etc/ld.so.preload").read_text(), "/usr/$LIB/droiddeck/libddsession.so\n")
 
+    def test_proot_name_service_resolves_to_each_guest_preload(self):
+        root = self.tmp / "root"
+        for arch, _ in FEX["GUEST_LIBDIRS"]:
+            self.write(self.tmp / "preloads" / arch / "libddsession.so", arch)
+        FEX["install_preloads"](str(root))
+        for arch, directory in FEX["GUEST_LIBDIRS"]:
+            module = root / directory / "libnss_droiddeck_proot.so.2"
+            self.assertEqual("droiddeck/libddsession.so", os.readlink(module))
+            self.assertEqual(arch, module.read_text())
+
     def test_only_x86_loaders_preload_the_fault_report(self):
         root = self.tmp / "root"
         self.write(self.tmp / "preloads/x86_64/libfaultreport.so", b"report64")
@@ -1581,6 +1591,44 @@ class AppInfoTest(unittest.TestCase):
             self.assertEqual(self.COMPAT["read_config_mapping"](str(config)),
                              {"0": tool, "10": tool, "20": tool, "30": fex, "40": fex})
 
+    def test_a_native_choice_runs_its_x86_linux_build_through_fex(self):
+        def dual(installdir, linux, generic=False):
+            entry = {"executable": linux} if generic else {"executable": linux, "config": {"oslist": "linux"}}
+            return {"common": {"type": "game", "oslist": "windows,linux"},
+                    "config": {"installdir": installdir, "launch": {
+                        "0": {"executable": "game.exe", "config": {"oslist": "windows"}}, "1": entry}}}
+        with tempfile.TemporaryDirectory() as tmp:
+            steam = Path(tmp) / "Steam"
+            (steam / "appcache").mkdir(parents=True)
+            (steam / "appcache/appinfo.vdf").write_bytes(self.appinfo({
+                30: dual("X86", "game.x86_64"), 31: dual("Arm", "bin/game"), 32: dual("Script", "Start"),
+                33: dual("Fresh", "game.x86_64"), 34: dual("Missing", "game.x86_64"),
+                35: dual("Generic", "game.x86_64", generic=True),
+            }))
+            self.COMPAT["APPINFO_CACHE"].clear()
+            common = steam / "steamapps/common"
+            for folder, name, data in (("X86", "game.x86_64", elf(62)), ("Arm", "bin/game", elf(183)),
+                                       ("Script", "Start", b"#!/bin/sh\n"), ("Script", "lib/libgame.so", elf(62)),
+                                       ("Fresh", "game.x86_64", elf(62)), ("Generic", "game.x86_64", elf(62))):
+                (common / folder / name).parent.mkdir(parents=True, exist_ok=True)
+                (common / folder / name).write_bytes(data)
+            for app in ("30", "31", "32", "33", "34", "35"):
+                self.manifest(steam, app)
+            tool, fex = self.COMPAT["TOOL"], self.COMPAT["FEX_TOOL"]
+            state = Path(tmp) / "state"
+            state.mkdir()
+            (state / "state.json").write_text(json.dumps({"native_choices": ["30", "31", "32", "34", "35"]}))
+            catalog = [{"name": tool, "display": "Proton Experimental ARM64", "dir": "Proton Experimental (ARM64)", "valve": True}]
+            config = steam / "config/config.vdf"
+            config.parent.mkdir()
+            config.write_text('"InstallConfigStore" { "Software" { "Valve" { "Steam" { "CompatToolMapping" { '
+                              '"0" { "name" "%s" "config" "" "priority" "75" } } } } } }' % tool)
+            for _ in range(2):
+                self.COMPAT["register_default"](str(config), ["30", "31", "32", "33", "34", "35"], catalog=catalog, directory=str(state))
+                self.assertEqual(self.COMPAT["read_config_mapping"](str(config)),
+                                 {"0": tool, "30": fex, "32": fex, "33": tool, "35": fex})
+                self.assertEqual(json.loads((state / "state.json").read_text())["native_choices"], ["30", "31", "32", "34", "35"])
+
     def linux_shortcut_mapping(self, **options):
         with tempfile.TemporaryDirectory() as tmp:
             steam = Path(tmp) / "Steam"
@@ -1686,6 +1734,22 @@ class AppInfoTest(unittest.TestCase):
             with mock.patch.dict(os.environ, {"DD_VALVE_PROTON": "1"}):
                 (steam / "steamapps/appmanifest_4427310.acf").unlink()
                 self.assertEqual(downloads(str(steam)), [("4427310", "install")])
+
+    def test_droiddeck_bionic_counts_as_own_proton_only_without_proot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            steam = Path(tmp)
+            needed = self.COMPAT["valve_proton_needed"]
+            bionic = steam / "compatibilitytools.d/DroidDeck-Bionic-14.1-r223"
+            bionic.mkdir(parents=True)
+            (bionic / "droiddeck-proton-wrap").write_text("")
+            (bionic / "compatibilitytool.vdf").write_text(
+                '"compatibilitytools" { "compat_tools" { "DroidDeck-Bionic-14.1-r223" { "install_path" "." } } }')
+            with mock.patch.dict(os.environ, {"DD_VALVE_PROTON": "0"}):
+                os.environ.pop("DDNATV_ROOT", None)
+                self.assertTrue(needed(str(steam), {"DroidDeck-Bionic-14.1-r223"}))
+                os.environ["DDNATV_ROOT"] = "/data/rootfs"
+                self.assertFalse(needed(str(steam), {"DroidDeck-Bionic-14.1-r223"}))
+                self.assertTrue(needed(str(steam), {self.COMPAT["TOOL"]}))
 
     def test_titles_with_a_valve_pick_are_found_installed_or_not(self):
         def deck(oslist, runtime, kind="game"):

@@ -1349,8 +1349,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        setTheme(R.style.AppTheme)
         super.onCreate(savedInstanceState)
         drivers.restartBlocked = ::runtimeChangesBlocked
+        drivers.onRouteChanged = { ui.post { refreshSteamGpuDrawing() } }
         drivers.loadTpUbwcMode()
         // Frozen sessions of another app build cannot be thawed; without this they would sit unseen and keep their space.
         if (savedInstanceState == null && !SessionState.running) Thread({ com.droiddeck.launcher.session.SessionSnapshots.sweep(this) }, "snapshot-sweep").start()
@@ -1666,15 +1668,20 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         onRuntime = { onRuntimeButton() },
                         onVkBridge = { on ->
                             SessionPrefs.setVkBridge(this, on); SessionPrefs.setMaliFallbackByAuto(this, ""); vkBridge = on
+                            refreshSteamGpuDrawing()
                             if (!on) com.droiddeck.launcher.session.ComponentsManager.settleAutoDxvk(this)
                         },
                         onVenus = { on ->
                             SessionPrefs.setVenus(this, on)
                             SessionPrefs.setMaliFallbackByAuto(this, "")
                             venus = on
+                            refreshSteamGpuDrawing()
                             if (on && !com.droiddeck.launcher.core.DeviceSupport.adreno()) Thread({
                                 com.droiddeck.launcher.gpu.VulkanInfo.query()["api"]?.let { SessionPrefs.setHostVulkanApi(this, it) }
-                                runOnUiThread { venusHostVulkan = com.droiddeck.launcher.session.VenusComponent.hostVulkanTooOld(this) }
+                                runOnUiThread {
+                                    venusHostVulkan = com.droiddeck.launcher.session.VenusComponent.hostVulkanTooOld(this)
+                                    refreshSteamGpuDrawing()
+                                }
                             }, "venus-host-vulkan").start()
                         },
                         onVkBridgeSafe = { on -> SessionPrefs.setVkBridgeSafe(this, on); vkBridgeSafe = on },
@@ -1735,8 +1742,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                             gameDebugLogsNeedsRestart = gameDebugLogsNeedsRestart()
                         },
                         onSteamGpuDrawing = {
-                            SessionPrefs.setSteamGpuCompositing(this, !SessionPrefs.steamGpuCompositing(this))
-                            steamGpuDrawing = SessionPrefs.steamGpuCompositing(this)
+                            SessionPrefs.setSteamGpuCompositing(this, !SessionPrefs.steamGpuDrawingShown(this))
+                            refreshSteamGpuDrawing()
                         },
                         onGraphicsLogs = {
                             SessionPrefs.setDetailedGraphicsLogs(this, !SessionPrefs.detailedGraphicsLogs(this))
@@ -2202,6 +2209,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         if (hasFocus) {
             com.droiddeck.launcher.ui.DualScreenPanel.yieldTo(taskId, false)
             applyLauncherFullscreen()
+            com.droiddeck.launcher.stores.epic.EpicCodeLogin.resumed(this)
         }
     }
 
@@ -2796,6 +2804,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             downloads = components.compDownloads,
             requestInitialFocus = focusComponentsContent,
             onProton = { components.chooseProton(it) },
+            onViewProton = { components.compProton = it },
+            defaultProtonId = components.compDefault,
             onComp = { components.compComp = it },
             onSwap = { file -> components.compProton?.let { pid -> components.componentAction(getString(R.string.comp_busy_swapping)) { ComponentsManager.swap(this, pid, file) } } },
             onRestore = { version -> components.compProton?.let { pid -> components.componentAction(getString(R.string.comp_busy_restoring)) { ComponentsManager.restore(this, pid, components.compComp, version) } } },
@@ -2812,12 +2822,19 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             compAutoHeld = components.compAutoHeld,
             compAutoChecking = components.compAutoChecking,
             onCompMode = { comp, mode -> components.chooseComponentMode(comp, mode) },
+            fex = components.fexBuilds.copy(checking = components.fexChecking || components.compAutoChecking),
+            fexActions = com.droiddeck.launcher.ui.FexBuildsActions(
+                onMode = { m -> components.chooseFexMode(m) },
+                onPair = { tag -> components.chooseFexPair(tag) },
+                onLinux = { tag -> components.chooseFexLinux(tag) },
+                onWindows = { file -> components.chooseFexWindows(file) },
+                onRefresh = { components.refreshFexBuilds() },
+            ),
             onImport = { pickComponent.launch(InAppFilePicker.buildIntent(this, WCP_EXT, getString(R.string.comp_pick_wcp))) },
             onBack = { if (!com.droiddeck.launcher.ui.Hops.back { showComponents = false }) showComponents = false },
             games = steamGames,
             initialGameKey = componentsGameKey,
             generalFexPreset = fexPreset,
-            onGeneralFexPreset = { id -> SessionPrefs.setFexPreset(this, id); fexPreset = id },
             gpu = drivers.state(),
             gpuActions = com.droiddeck.launcher.ui.GpuDriversActions(
                 onAuto = { on -> drivers.setMode(on) },
@@ -3577,6 +3594,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             .show()
     }
 
+    private fun refreshSteamGpuDrawing() {
+        steamGpuDrawing = SessionPrefs.steamGpuDrawingShown(this)
+    }
+
     private fun refresh() {
         val listX64 = SessionPrefs.activeSteamClientArch(this) == "x86_64"
         if (listX64 != steamGamesX64) {
@@ -3613,7 +3634,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         agentCommands = com.droiddeck.launcher.agent.AgentAccess.commandsEnabled(this)
         graphicsLogs = SessionPrefs.detailedGraphicsLogs(this)
         buildWatermark = SessionPrefs.buildWatermarkEnabled(this)
-        steamGpuDrawing = SessionPrefs.steamGpuCompositing(this)
+        refreshSteamGpuDrawing()
         bridgeFellBack = SessionPrefs.bridgeFellBack(this)
         bridgeFellBackMemory = SessionPrefs.bridgeFellBackForMemory(this)
         clearCachedApps = SessionPrefs.clearCachedApps(this)

@@ -62,6 +62,7 @@ PROVIDED_NEEDS = {
 GLIBC_BUILD = re.compile(r"^(?:ld|lib[A-Za-z_]+)-2\.[0-9]+\.so$|^libSegFault\.so$")
 GUEST_LIBDIRS = (("x86_64", "lib/x86_64-linux-gnu"), ("i386", "lib/i386-linux-gnu"))
 PRELOAD_NAMES = ("libddsession.so", "libfakeinput.so")
+PROOT_NSS = "libnss_droiddeck_proot.so.2"
 FAULT_REPORT = "libfaultreport.so"
 VULKAN_PIN = "libvulkan-thunk.so"
 VULKAN_PIN_DIR = "lib/x86_64-linux-gnu/droiddeck/vulkan"
@@ -439,6 +440,16 @@ def install_preloads(root):
             if os.path.isfile(source):
                 copy_if_changed(source, os.path.join(root, libdir, "droiddeck", name))
                 shipped.setdefault(name, set()).add(arch)
+                if name == "libddsession.so":
+                    link = os.path.join(root, libdir, PROOT_NSS)
+                    target = "droiddeck/libddsession.so"
+                    if not os.path.islink(link) or os.readlink(link) != target:
+                        try:
+                            if os.path.lexists(link):
+                                os.unlink(link)
+                            os.symlink(target, link)
+                        except OSError as error:
+                            say("could not stage the PRoot name service (%s)" % error)
     pin = os.path.join(PRELOADS, "x86_64", VULKAN_PIN)
     if os.path.isfile(pin):
         copy_if_changed(pin, os.path.join(root, VULKAN_PIN_DIR, "libvulkan.so.1"))

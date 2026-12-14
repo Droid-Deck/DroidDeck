@@ -45,11 +45,9 @@ object Onboarding {
     }
 
     /** Everything first run installs is in place, with the same Proton rule as [recheck]. */
-    private fun installedAndReady(context: Context): Boolean {
-        val own = ProtonExtras.tools.first { it.id == ProtonExtras.OWN }
-        return LinuxRuntime.isInstalled(context) && !SteamClientPrefetch.pending(context) &&
-            (ProtonExtras.declined(context) || ProtonExtras.installedAll(context, own).isNotEmpty())
-    }
+    private fun installedAndReady(context: Context): Boolean =
+        LinuxRuntime.isInstalled(context) && !SteamClientPrefetch.pending(context) &&
+            (ProtonExtras.declined(context) || ProtonExtras.ownProtonInstalled(context))
 
     private const val PREFS = "onboarding"
     private const val KEY_FIRST_RUN_DONE = "first_run_done"
@@ -78,10 +76,9 @@ object Onboarding {
 
     @Synchronized fun recheck(context: Context) {
         val runtime = LinuxRuntime.isInstalled(context)
-        val own = ProtonExtras.tools.first { it.id == ProtonExtras.OWN }
         facts.value = Facts(
             runtime = runtime,
-            proton = ProtonExtras.declined(context) || ProtonExtras.installedAll(context, own).isNotEmpty(),
+            proton = ProtonExtras.declined(context) || ProtonExtras.ownProtonInstalled(context),
             steam = runtime && !SteamClientPrefetch.pending(context),
         )
         settle()
