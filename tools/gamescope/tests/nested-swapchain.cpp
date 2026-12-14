@@ -2,6 +2,9 @@
 #include "nested_surface_format.hpp"
 #include "dmabuf_import.hpp"
 #include "sdl_refresh.hpp"
+#include "output_image_pick.hpp"
+#include <fcntl.h>
+#include <unistd.h>
 #include <cassert>
 #include <cstdio>
 
@@ -152,5 +155,43 @@ int main()
     assert(DmabufMemoryType(memory, 7, 0, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) == UINT32_MAX);
     assert(DmabufMemoryType(memory, 7, 4, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
                            VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) == UINT32_MAX);
+
+    using gamescope::PickOutputImage;
+    auto none = [](uint32_t) { return false; };
+    auto pick = PickOutputImage(5, 2, 1, 0, none, none);
+    assert(pick.image == 2 && !pick.scanoutPending);
+    auto heldTwo = [](uint32_t i) { return i == 2; };
+    pick = PickOutputImage(5, 2, 1, 0, heldTwo, none);
+    assert(pick.image == 3 && !pick.scanoutPending);
+    auto scanningTwo = [](uint32_t i) { return i == 2; };
+    pick = PickOutputImage(5, 2, 1, 0, none, scanningTwo);
+    assert(pick.image == 3 && !pick.scanoutPending);
+    auto scanningAll = [](uint32_t) { return true; };
+    pick = PickOutputImage(5, 2, 1, 0, heldTwo, scanningAll);
+    assert(pick.image == 3 && pick.scanoutPending);
+    auto heldAll = [](uint32_t) { return true; };
+    auto scanningOne = [](uint32_t i) { return i == 1; };
+    pick = PickOutputImage(5, 2, 1, 0, heldAll, none);
+    assert(pick.image == 2 && !pick.scanoutPending);
+    pick = PickOutputImage(5, 1, 0, 1, heldAll, scanningOne);
+    assert(pick.image == 1 && pick.scanoutPending);
+    pick = PickOutputImage(3, 1, 0, 2, none, none);
+    assert(pick.image == 1 && !pick.scanoutPending);
+    pick = PickOutputImage(3, 1, 0, 2, none, scanningOne);
+    assert(pick.image == 2 && !pick.scanoutPending);
+
+    int fds[2];
+    assert(pipe(fds) == 0);
+    assert(!gamescope::DmabufScanoutPending(fds[1]));
+    assert(!gamescope::DmabufScanoutPending(-1));
+    fcntl(fds[1], F_SETFL, O_NONBLOCK);
+    char block[4096] = {};
+    while (write(fds[1], block, sizeof(block)) > 0) {}
+    assert(gamescope::DmabufScanoutPending(fds[1]));
+    gamescope::WaitDmabufScanout(fds[1], 1);
+    while (read(fds[0], block, sizeof(block)) == sizeof(block) && gamescope::DmabufScanoutPending(fds[1])) {}
+    assert(!gamescope::DmabufScanoutPending(fds[1]));
+    close(fds[0]);
+    close(fds[1]);
     std::puts("Gamescope presentation and DMA-BUF import tests passed");
 }
