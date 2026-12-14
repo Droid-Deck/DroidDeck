@@ -251,6 +251,24 @@ class BwrapSpawnerPlanTest {
         }
     }
 
+    @Test fun sandboxedAppsReachTheGuestNameService() {
+        val context = RuntimeEnvironment.getApplication()
+        val service = File(LinuxRuntime.rootDir(context), "run/nscd")
+        try {
+            val without = BwrapSpawner.plan(context, request(op("t" to "dir", "dest" to "/tmp")), File(dir, "a"))
+            assertFalse(without.binds.any { it.guest == "/run/nscd" })
+            service.mkdirs()
+            val plan = BwrapSpawner.plan(context, request(op("t" to "dir", "dest" to "/run")), File(dir, "b"))
+            assertEquals(service.path, plan.binds.single { it.guest == "/run/nscd" }.host)
+            val fex = BwrapSpawner.plan(context, request(op("t" to "dir", "dest" to "/tmp"))
+                .put("envTool", "/run/droiddeck-fex/bin/env"), File(dir, "c"))
+            assertEquals(service.path, fex.binds.single { it.guest == "/run/nscd" }.host)
+            assertTrue(fex.binds.none { it.guest.startsWith("/run/droiddeck-preload") })
+        } finally {
+            service.deleteRecursively()
+        }
+    }
+
     @Test fun sandboxesSwitchOnTheLseEmulatorWhenItIsPreloaded() {
         val context = RuntimeEnvironment.getApplication()
         val rootfs = LinuxRuntime.rootDir(context)
