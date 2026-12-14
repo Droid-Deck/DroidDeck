@@ -96,6 +96,9 @@ open class GuestWorker : Service() {
             // Out of the way first, so that placing one fd cannot overwrite another not yet placed.
             val above = maxOf(MOVED_FDS, top + 1, binderTop + 1)
             val moved = fds.map { pfd -> pfd?.let { Os.fcntlInt(it.fileDescriptor, OsConstants.F_DUPFD, above) } }
+            // A guest handoff's shell places every fd (PLACE_FDS): between the dup2 below and the
+            // exec, another thread of the app can close a low number (Wine's server socket at 5).
+            val deferAll = env.any { it.startsWith("$DEFER_FDS_VAR=") }
             val deferred = ArrayList<String>()
             // The exit report table is found by the number DDH_TABLE names, before the spawn shell runs
             // (hook/handoff.c closes other tables): when it cannot be placed, DDH_TABLE names where it is.
@@ -105,9 +108,9 @@ open class GuestWorker : Service() {
             moved.forEachIndexed { i, fd ->
                 if (fd == null || i >= targets.size) return@forEachIndexed
                 val source = ParcelFileDescriptor.adoptFd(fd).also { kept.add(it) }.fileDescriptor
-                // Replacing the fd libbinder's threads use wakes them onto the program's fd, and libbinder
-                // aborts the process before the exec. A guest's shell places these after the exec instead.
-                if (!fillBinderFd && targets[i] in liveBinderFds) {
+                // A guest's shell places its fds after the exec: replacing one libbinder's threads use
+                // wakes them onto the program's fd, and libbinder aborts the process before the exec.
+                if (!fillBinderFd && (deferAll || targets[i] in liveBinderFds)) {
                     if (targets[i] == tableTarget) tableAt = fd else deferred.add("${targets[i]}:$fd")
                     return@forEachIndexed
                 }
@@ -138,7 +141,10 @@ open class GuestWorker : Service() {
             // under another name and reads it once they are in place.
             val startup = { v: String -> if (deferred.isNotEmpty() && v.startsWith("BASH_ENV=")) "$BASH_ENV_VAR=" + v.removePrefix("BASH_ENV=") else v }
             Os.execve(argv[0], argv.map(fill).toTypedArray(),
-                env.filterNot { it.startsWith("DDH_WORKER_PID=") || (table != null && it.startsWith("DDH_TABLE=")) }
+                env.filterNot {
+                    it.startsWith("DDH_WORKER_PID=") || it.startsWith("$DEFER_FDS_VAR=") ||
+                        (table != null && it.startsWith("DDH_TABLE="))
+                }
                     .map(fill).map(startup).toTypedArray() + listOfNotNull(table) + mask + moves +
                     "DDH_WORKER_PID=${Process.myPid()}")
         } catch (e: ErrnoException) {
@@ -179,6 +185,8 @@ open class GuestWorker : Service() {
         const val FD_MOVES_VAR = "DDH_FD_MOVES"
         /** BASH_ENV, held back from the spawn shell until its fds are in place. */
         const val BASH_ENV_VAR = "DDH_BASH_ENV"
+        /** A guest handoff whose shell places every fd, not the worker before its exec. */
+        const val DEFER_FDS_VAR = "DDH_DEFER_FDS"
         // Longer than the app may wait for the hook's "go" (GuestWorkers.ACK_TIMEOUT_MS) before it commits
         private const val GO_TIMEOUT_MS = 15000
         private val BINDER_DEVICES = setOf("/dev/binder", "/dev/hwbinder", "/dev/vndbinder")
@@ -738,7 +746,43 @@ object GuestWorkers {
 
     private fun reportEnd(app: Context, slot: Slot) {
         val onExit = slot.onExit ?: return
-        Thread({ onExit(exitStatus(app, slot.pid)) }, "guest-worker-exit").start()
+        Thread({
+            val status = exitStatus(app, slot.pid)
+            Log.i(TAG, "worker ${slot.index} (pid ${slot.pid}) ended: ${endCause(app, slot.pid, status)}")
+            onExit(status)
+        }, "guest-worker-exit").start()
+    }
+
+    // Android's kill reports for a worker (am_kill "empty #1") come after the program is already gone:
+    // what ended it is in its exit record (the low-memory killer, a signal, its own exit).
+    private fun endCause(app: Context, pid: Int, status: Int): String {
+        val code = if (status < 0) "status unknown" else if (status and 0x7f == 0) "exit ${(status shr 8) and 0xff}" else "signal ${status and 0x7f}"
+        if (android.os.Build.VERSION.SDK_INT < 30) return code
+        val info = runCatching {
+            app.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(app.packageName, pid, 1).firstOrNull()
+        }.getOrNull() ?: return code
+        val reason = when (info.reason) {
+            android.app.ApplicationExitInfo.REASON_EXIT_SELF -> "exited"
+            android.app.ApplicationExitInfo.REASON_SIGNALED -> "signaled"
+            android.app.ApplicationExitInfo.REASON_LOW_MEMORY -> "low-memory killer"
+            android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "native crash"
+            android.app.ApplicationExitInfo.REASON_OTHER -> "killed by Android"
+            else -> "reason ${info.reason}"
+        }
+        return "$code, $reason" + (info.description?.let { " ($it)" } ?: "")
+    }
+
+    /**
+     * A wait status from an exit record, or null while Android may still complete it. Android records
+     * the death first and the zygote's status later: as UNKNOWN, 0, or, when the app unbound the worker
+     * before Android saw its program exit, as its own kill of an empty process (OTHER, "too many
+     * empty", 0), and then EXIT_SELF with the exit code or the signal.
+     */
+    internal fun waitStatus(reason: Int, status: Int): Int? = when {
+        // an exit code only when the process exited itself; a signal number otherwise (a native crash)
+        reason == android.app.ApplicationExitInfo.REASON_EXIT_SELF -> (status and 0xff) shl 8
+        status in 1..64 -> status and 0x7f
+        else -> null
     }
 
     /** The worker's exit as a wait status (exit code << 8, or the signal), -1 when unknown. */
@@ -749,12 +793,7 @@ object GuestWorkers {
         repeat(20) {
             am.getHistoricalProcessExitReasons(app.packageName, pid, 1).firstOrNull()?.let {
                 recorded = true
-                // an exit code only when the process exited itself; a signal number otherwise (a native crash)
-                if (it.reason == android.app.ApplicationExitInfo.REASON_EXIT_SELF) return (it.status and 0xff) shl 8
-                if (it.status in 1..64) return it.status and 0x7f
-                // Android records the death first and the zygote's status later (as UNKNOWN, 0, then
-                // EXIT_SELF): a reason without a status may still be completed
-                if (it.reason != android.app.ApplicationExitInfo.REASON_UNKNOWN) return OsConstants.SIGKILL
+                waitStatus(it.reason, it.status)?.let { status -> return status }
             }
             Thread.sleep(50)
         }
@@ -993,6 +1032,8 @@ object GuestWorkers {
             // The shell above: the hook restores nothing there (bash changes its own signal mask),
             // only in the program it execs, which no longer has this.
             env["DDH_WRAPPER"] = "1"
+            // The worker's shell places the program's fds (PLACE_FDS), not the worker before its exec.
+            env[GuestWorker.DEFER_FDS_VAR] = "1"
             val child = request.optInt("child", -1)
             val exited = CountDownLatch(1)
             var status = -1
