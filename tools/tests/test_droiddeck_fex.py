@@ -1915,6 +1915,32 @@ class GameEnvironmentTest(FexTestCase):
         self.assertIn("prefix system DLL check skipped (boom-dll)", stderr.getvalue())
         self.assertIn("ProgramData owner check skipped (boom-sd)", stderr.getvalue())
 
+    def test_proton_prefix_repair_uses_post_config_compat_data_path(self):
+        original = str(self.tmp / "compatdata/original")
+        override = str(self.tmp / "compatdata/override")
+        config = self.write(self.tmp / "game-environment.json",
+                            json.dumps({"version": 1, "games": {"581320": {"STEAM_COMPAT_DATA_PATH": override}}}))
+        proton = [str(self.tmp / "proton/proton"), "waitforexitandrun", "C:/game/game.exe"]
+        repaired = []
+
+        original_run_path = FEX["runpy"].run_path
+
+        def tracking_run_path(path, *args, **kwargs):
+            mod = original_run_path(path, *args, **kwargs)
+            if path.endswith("droiddeck-game-env"):
+                mod["restore_compatible_system_dlls"] = lambda p, *a: repaired.append(("restore", p)) or []
+                mod["repair_foreign_system_dlls"] = lambda p, *a: repaired.append(("repair", p)) or []
+                mod["heal_shared_data"] = lambda p: repaired.append(("heal", p)) or ([], [])
+            return mod
+
+        with mock.patch.dict(G, {"GAME_ENVIRONMENT": str(config)}), \
+                mock.patch.object(FEX["runpy"], "run_path", side_effect=tracking_run_path), \
+                contextlib.redirect_stderr(io.StringIO()):
+            env = G["game_environment"]({"SteamAppId": "581320", "STEAM_COMPAT_DATA_PATH": original},
+                                        proton[2:], proton)
+        self.assertEqual(env["STEAM_COMPAT_DATA_PATH"], override)
+        self.assertEqual(repaired, [("restore", override), ("repair", override), ("heal", override)])
+
 
 if __name__ == "__main__":
     unittest.main()

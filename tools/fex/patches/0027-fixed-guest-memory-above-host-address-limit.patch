@@ -13,7 +13,7 @@ writes to code in them invalidate translated blocks.
 Builds on StonkGuy's anti-cheat emulation from https://github.com/StonkGuy/FEX (eac-2611, MIT).
 ---
  Source/Tools/LinuxEmulation/CMakeLists.txt    |    1 +
- .../LinuxSyscalls/GuestHighMemory.cpp         | 2758 +++++++++++++++++
+ .../LinuxSyscalls/GuestHighMemory.cpp         | 2780 +++++++++++++++++
  .../LinuxSyscalls/GuestHighMemory.h           |   74 +
  .../LinuxSyscalls/SignalDelegator.cpp         |    5 +
  .../LinuxEmulation/LinuxSyscalls/Syscalls.cpp |   53 +-
@@ -21,7 +21,7 @@ Builds on StonkGuy's anti-cheat emulation from https://github.com/StonkGuy/FEX (
  .../LinuxSyscalls/SyscallsSMCTracking.cpp     |   61 +-
  .../LinuxSyscalls/ThreadManager.cpp           |    2 +
  .../LinuxSyscalls/ThreadManager.h             |   34 +
- 9 files changed, 2988 insertions(+), 30 deletions(-)
+ 9 files changed, 3010 insertions(+), 30 deletions(-)
  create mode 100644 Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
  create mode 100644 Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.h
 
@@ -42,7 +42,7 @@ new file mode 100644
 index 0000000..4483499
 --- /dev/null
 +++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestHighMemory.cpp
-@@ -0,0 +1,2758 @@
+@@ -0,0 +1,2780 @@
 +#include "LinuxSyscalls/GuestHighMemory.h"
 +#include "LinuxSyscalls/Syscalls.h"
 +#include "LinuxSyscalls/SignalDelegator.h"
@@ -2308,6 +2308,24 @@ index 0000000..4483499
 +    }
 +    return 0;
 +  }
++
++  bool OverlapsMapped(uint64_t Address, uint64_t Size) {
++    if (Count.load(std::memory_order_relaxed) == 0) [[likely]] {
++      return false;
++    }
++    const auto End = Address + Size;
++    return ReadConsistent([&] {
++      const auto Entries = Count.load(std::memory_order_acquire);
++      for (uint32_t i = 0; i < Entries; ++i) {
++        const auto Guest = Regions[i].Guest.load(std::memory_order_relaxed);
++        const auto RegionEnd = Guest + Regions[i].Size.load(std::memory_order_relaxed);
++        if (RegionEnd > Address && Guest < End) {
++          return true;
++        }
++      }
++      return false;
++    });
++  }
 +} // namespace
 +
 +bool Contains(uint64_t Address) {
@@ -2318,15 +2336,19 @@ index 0000000..4483499
 +  if (!(Flags & MAP_FIXED) || (Flags & MAP_FIXED_NOREPLACE) || Length == 0) {
 +    return false;
 +  }
-+  // Decline speculative PROT_NONE|MAP_NORESERVE probes (e.g. wine-preloader) while keeping PROT_NONE decommits.
-+  if (Prot == PROT_NONE && (Flags & MAP_NORESERVE)) {
-+    return false;
-+  }
 +  if (Address & (FEXCore::Utils::FEX_PAGE_SIZE - 1)) {
 +    return false;
 +  }
 +  const auto Size = FEXCore::AlignUp(Length, FEXCore::Utils::FEX_PAGE_SIZE);
-+  return Contains(Address) && Size <= TaskTop - Address;
++  if (Size == 0 || !Contains(Address) || Size > TaskTop - Address) {
++    return false;
++  }
++  // Decline fresh PROT_NONE|MAP_NORESERVE probes (e.g. wine-preloader) while keeping
++  // MAP_FIXED replacements of existing high mappings and PROT_NONE decommits.
++  if (Prot == PROT_NONE && (Flags & MAP_NORESERVE) && !OverlapsMapped(Address, Size)) {
++    return false;
++  }
++  return true;
 +}
 +
 +uint64_t Map(uint64_t Address, uint64_t Length, int Prot, int Flags, int FD, off_t Offset) {

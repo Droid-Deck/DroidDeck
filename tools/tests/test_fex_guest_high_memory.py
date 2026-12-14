@@ -274,6 +274,17 @@ int main() {
   Show("claims_none", ClaimsMapping(High, Page, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED));
   Show("claims_rwx", ClaimsMapping(High, Page, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED));
   Show("claims_rw_noreserve", ClaimsMapping(High, Page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE));
+  Show("claims_wrap_length", ClaimsMapping(High, ~uint64_t {0}, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED));
+  {
+    const uint64_t ReplaceProbe = 0x700100000000ULL;
+    const uint64_t ReplaceInitial = Map(ReplaceProbe, Page, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+    Show("claims_none_noreserve_mapped", ClaimsMapping(ReplaceProbe, Page, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE));
+    Show("claims_none_noreserve_unmapped_sibling", ClaimsMapping(ReplaceProbe + Page, Page, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE));
+    const uint64_t ReplaceMapped = Map(ReplaceProbe, Page, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE, -1, 0);
+    Show("claims_none_noreserve_replaced", ReplaceInitial == ReplaceProbe && ReplaceMapped == ReplaceProbe);
+    Show("claims_none_noreserve_unmap", Unmap(ReplaceProbe, Page));
+    Show("claims_none_noreserve_after_unmap", ClaimsMapping(ReplaceProbe, Page, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE));
+  }
 
   auto* Backing = static_cast<uint8_t*>(mmap(nullptr, 8 * Page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
   const uint64_t Base = reinterpret_cast<uint64_t>(Backing);
@@ -2530,8 +2541,19 @@ class GuestHighMemoryTest(unittest.TestCase):
 
     def test_uncommitted_noreserve_probes_are_not_claimed(self):
         self.assertEqual(
-            [self.value(name) for name in ("claims_none_noreserve", "claims_none", "claims_rwx", "claims_rw_noreserve")],
-            [0, 1, 1, 1],
+            [self.value(name) for name in (
+                "claims_none_noreserve",
+                "claims_none",
+                "claims_rwx",
+                "claims_rw_noreserve",
+                "claims_wrap_length",
+                "claims_none_noreserve_mapped",
+                "claims_none_noreserve_unmapped_sibling",
+                "claims_none_noreserve_replaced",
+                "claims_none_noreserve_unmap",
+                "claims_none_noreserve_after_unmap",
+            )],
+            [0, 1, 1, 1, 0, 1, 0, 1, 0, 0],
         )
 
     def test_only_pointer_arguments_are_translated(self):

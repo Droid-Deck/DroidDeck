@@ -830,7 +830,6 @@ def game_environment(env, command, proton=None):
     try:
         game_env = runpy.run_path(os.path.join(BIN_DIR, "droiddeck-game-env"))
         env = game_env["game_gpu"](env)
-        prefix_path = env.get("STEAM_COMPAT_DATA_PATH", "").rstrip("/")
         app = game_env["game_id"](env) or env.get("SteamAppId") or env.get("SteamGameId")
         if app:
             fixes = {}
@@ -849,6 +848,7 @@ def game_environment(env, command, proton=None):
         else:
             game = None
             config = {"version": 1}
+        prefix_path = env.get("STEAM_COMPAT_DATA_PATH", "").rstrip("/")
         if proton and prefix_path:
             repair_proton_prefix(game_env, prefix_path, proton[0], env)
         if not app:
