@@ -119,7 +119,7 @@ object PortsState {
     private val markedAt = mutableMapOf<String, Long>()
 
     internal fun markDelivered(app: Context, key: String, path: String) {
-        editPartial(app) { PortPartial.finish(it, path) }
+        editPartial(app) { PortPartial.finish(it, path, folder = File(path).isDirectory) }
         main.post {
             markedAt[key] = ++marks
             delivered = delivered + (key to path)

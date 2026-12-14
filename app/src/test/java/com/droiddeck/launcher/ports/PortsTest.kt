@@ -809,8 +809,20 @@ class PortsTest {
         val nested = "$root/export"
         val incoming = "$nested/sub"
         val sibling = "$root/unrelated"
-        val done = PortPartial.finish(PortPartial.begin(PortPartial.begin(emptySet(), root), nested), nested)
+        val child = "$nested/Data.rsdk"
+        val paused = PortPartial.begin(emptySet(), root)
+        val fileReady = PortPartial.finish(paused, child)
+        assertTrue(PortPartial.isPartial(fileReady, "$child/descendant"))
+        val writing = PortPartial.begin(fileReady, nested)
+        assertTrue(PortPartial.isPartial(writing, child))
+        val done = PortPartial.finish(writing, nested, folder = true)
         assertFalse(PortPartial.isPartial(done, nested))
+        assertFalse(PortPartial.isPartial(done, child))
+        assertFalse(PortPartial.isPartial(PortPartial.prune(done) { true }, child))
+        val pendingNested = PortPartial.begin(paused, incoming)
+        val completeParent = PortPartial.finish(PortPartial.begin(pendingNested, nested), nested, folder = true)
+        assertTrue(PortPartial.isPartial(completeParent, "$incoming/incomplete.bin"))
+        assertFalse(PortPartial.isPartial(completeParent, child))
         assertTrue(PortPartial.isPartial(done, root))
         assertTrue(PortPartial.isPartial(done, sibling))
         assertTrue(PortPartial.isPartial(PortPartial.begin(done, incoming), nested))
