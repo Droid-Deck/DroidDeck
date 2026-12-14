@@ -594,7 +594,7 @@ RUN
   for src in "$arm_tools"/*/; do
     src=${src%/}; name=${src##*/}
     [ -f "$src/compatibilitytool.vdf" ] && [ -f "$src/toolmanifest.vdf" ] || continue
-    case $name in droiddeck-direct|droiddeck-fex) continue ;; esac
+    case $name in droiddeck-direct|droiddeck-fex|machlator) continue ;; esac
     dst=$STEAM_X64/compatibilitytools.d/$name
     mkdir -p "$dst"
     rm -f "$dst/droiddeck-proton-wrap" "$dst/toolmanifest.vdf.droiddeck-orig"

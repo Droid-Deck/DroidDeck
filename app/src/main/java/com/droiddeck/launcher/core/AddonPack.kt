@@ -179,5 +179,8 @@ internal class AddonPack(
         val UPSCALE = AddonPack("upscale", BuildConfig.PACK_UPSCALE_SHA256, BuildConfig.PACK_UPSCALE_SIZE,
             listOf("bridges/x86_64-windows/libxess.dll", "bridges/x86_64-windows/nvngx.dll"))
         val EPIC = AddonPack("epic", BuildConfig.PACK_EPIC_SHA256, BuildConfig.PACK_EPIC_SIZE, listOf("EpicGamesLauncher.exe"))
+        /** The Machlator runtime for macOS arm64 games (tools/packs/machlator), staged by MacGames. */
+        val MACHLATOR = AddonPack("machlator", BuildConfig.PACK_MACHLATOR_SHA256, BuildConfig.PACK_MACHLATOR_SIZE,
+            listOf("version", "machlator"))
     }
 }
