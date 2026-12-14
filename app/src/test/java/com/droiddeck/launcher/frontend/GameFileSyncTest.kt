@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.frontend
 
+import com.droiddeck.launcher.core.AddonPack
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.session.SessionPrefs
 import org.junit.Assert.*
@@ -16,9 +17,10 @@ class GameFileSyncTest {
     @Test fun syncUsesFreshInstalledManifestsAndStopsWhenDisabled() {
         val context = RuntimeEnvironment.getApplication()
         val root = LinuxRuntime.rootDir(context)
-        listOf("usr/bin/gamescope", LinuxRuntime.SESSION_SCRIPT.removePrefix("/"), "opt/android-host/proot", "opt/android-host/loader").forEach { path ->
+        listOf("usr/bin/gamescope", LinuxRuntime.SESSION_SCRIPT.removePrefix("/")).forEach { path ->
             File(root, path).apply { parentFile!!.mkdirs(); writeText("") }
         }
+        AddonPack.PROOT.file(context, AddonPack.COMPLETE).apply { parentFile!!.mkdirs(); writeText("") }
         SessionPrefs.setGameStorage(context, SessionPrefs.GAME_STORAGE_OFF, "")
         SessionPrefs.setAddedGamesDirs(context, emptyList())
         val steamapps = File(root, "root/.local/share/Steam/steamapps").apply { mkdirs() }
@@ -46,5 +48,261 @@ class GameFileSyncTest {
         assertNull(GameFileSync.folder(context))
         assertFalse(File(folder, "Geometry Wars.steam").exists())
         assertEquals(0, folder.listFiles()!!.count { it.extension == GameFiles.EXTENSION })
+    }
+
+    @Test fun libraryNotCreatedYetOnPresentStorageIsEmptyNotUnavailable() {
+        val context = RuntimeEnvironment.getApplication()
+        val root = LinuxRuntime.rootDir(context)
+        listOf("usr/bin/gamescope", LinuxRuntime.SESSION_SCRIPT.removePrefix("/")).forEach { path ->
+            File(root, path).apply { parentFile!!.mkdirs(); writeText("") }
+        }
+        AddonPack.PROOT.file(context, AddonPack.COMPLETE).apply { parentFile!!.mkdirs(); writeText("") }
+        SessionPrefs.setAddedGamesDirs(context, emptyList())
+        File(root, "root/.local/share/Steam/steamapps").mkdirs()
+        val volume = File(context.filesDir, "card").apply { mkdirs() }
+        val library = File(volume, "steam")
+        SessionPrefs.setGameStorage(context, library.path, "Card")
+        val folder = File(context.filesDir, "exports-card").apply { mkdirs() }
+        GameFileSync.enable(context, folder)
+        assertEquals(folder.path, GameFileSync.folder(context))
+        assertFalse(library.exists())
+        library.writeText("")
+        assertThrows(IllegalStateException::class.java) { GameFileSync.syncConfigured(context) }
+        assertTrue(library.delete())
+        GameFileSync.disable(context)
+    }
+
+    @Test fun unmountedAddedGamesKeepTheirFilesWithoutStoppingTheSync() {
+        val context = RuntimeEnvironment.getApplication()
+        val root = LinuxRuntime.rootDir(context)
+        listOf("usr/bin/gamescope", LinuxRuntime.SESSION_SCRIPT.removePrefix("/")).forEach { path ->
+            File(root, path).apply { parentFile!!.mkdirs(); writeText("") }
+        }
+        AddonPack.PROOT.file(context, AddonPack.COMPLETE).apply { parentFile!!.mkdirs(); writeText("") }
+        SessionPrefs.setGameStorage(context, SessionPrefs.GAME_STORAGE_OFF, "")
+        SessionPrefs.setAddedGamesDirs(context, emptyList())
+        val steamapps = File(root, "root/.local/share/Steam/steamapps").apply { mkdirs() }
+        val manifest = File(steamapps, "appmanifest_8400.acf").apply {
+            writeText("\"AppState\"\n{\n\"name\" \"Geometry Wars\"\n\"StateFlags\" \"4\"\n}")
+        }
+        val card = File(context.filesDir, "old-card/Games")
+        val solo = File(context.filesDir, "old-card/Solo")
+        SessionPrefs.setGameFolderBinds(context, listOf(card.path to "${AddedGames.GUEST_DIR}/Games", solo.path to "${AddedGames.GUEST_DIR}/Solo"))
+        val shortcuts = listOf("Card Game" to 0xC0FFEE01L, "Card Removed" to 0xC0FFEE02L, "Card Copy" to 0xC0FFEE03L, "Solo" to 0xC0FFEE04L).map { (name, appId) ->
+            val dir = if (name == "Solo") solo else File(card, name)
+            AddedExes.put(context, AddedExes.Entry(dir.path, File(dir, "game.exe").path))
+            SessionPrefs.addedGameAppId(context, dir.path, appId)
+            Library.SteamGame(0, name, null, Library.ADDED, (appId shl 32) or 0x02000000L, gameFiles = dir)
+        }
+        val (kept, removed, copied, single) = shortcuts
+        val folder = File(context.filesDir, "exports-added").apply { mkdirs() }
+        GameFileSync.enable(context, folder)
+        assertEquals(folder.path, GameFileSync.folder(context))
+        assertEquals("8400", File(folder, "Geometry Wars.steam").readText())
+        GameFiles.sync(context, folder, Library.launchableGames(context, strictRead = true) + shortcuts)
+        shortcuts.forEach { assertEquals(it.gameIdString, File(folder, "${it.name}.steam").readText()) }
+        SessionPrefs.setAddedGameRemoved(context, removed.gameFiles!!.path, true)
+        assertTrue(manifest.delete())
+        File(steamapps, "appmanifest_620.acf").writeText("\"AppState\"\n{\n\"name\" \"Portal 2\"\n\"StateFlags\" \"4\"\n}")
+        GameFileSync.syncConfigured(context)
+        assertEquals("620", File(folder, "Portal 2.steam").readText())
+        assertFalse(File(folder, "Geometry Wars.steam").exists())
+        assertEquals(kept.gameIdString, File(folder, "Card Game.steam").readText())
+        assertEquals(copied.gameIdString, File(folder, "Card Copy.steam").readText())
+        assertEquals(single.gameIdString, File(folder, "Solo.steam").readText())
+        assertFalse(File(folder, "Card Removed.steam").exists())
+        val copy = Library.SteamGame(0, "Card Copy", null, Library.ADDED, (0xBEEF0003L shl 32) or 0x02000000L,
+            gameFiles = File(context.filesDir, "new-card/Games/Card Copy"))
+        val steamCopy = Library.SteamGame(8400, "Card Game", null, "internal", gameFiles = File(context.filesDir, "steam/Card Game"))
+        assertEquals(setOf(kept.gameIdString, single.gameIdString), AddedGames.unmountedShortcuts(context, listOf(copy, steamCopy)))
+        assertTrue(card.mkdirs())
+        assertEquals(setOf(single.gameIdString), AddedGames.unmountedShortcuts(context, emptyList()))
+        assertTrue(solo.mkdirs())
+        assertTrue(AddedGames.unmountedShortcuts(context, emptyList()).isEmpty())
+        GameFileSync.syncConfigured(context)
+        shortcuts.forEach { assertFalse(File(folder, "${it.name}.steam").exists()) }
+        assertTrue(File(folder, "Portal 2.steam").isFile)
+        GameFileSync.disable(context)
+        shortcuts.forEach { AddedExes.drop(context, it.gameFiles!!.path) }
+        SessionPrefs.setGameFolderBinds(context, emptyList())
+    }
+
+    @Test fun unavailableBindKeepsAnUnscannedGameWhoseSubdirectoryStillExists() {
+        val context = RuntimeEnvironment.getApplication()
+        SessionPrefs.setAddedGamesDirs(context, emptyList())
+        val bind = File(context.filesDir, "accessible-child").apply { mkdirs() }
+        val game = File(bind, "Game").apply { mkdirs() }
+        val nearby = File(context.filesDir, "accessible-child-other/Game").apply { mkdirs() }
+        SessionPrefs.setGameFolderBinds(context, listOf(bind.path to "${AddedGames.GUEST_DIR}/test"))
+        val appId = 0xC0FFEE10L
+        val otherId = 0xC0FFEE11L
+        for ((folder, id) in listOf(game to appId, nearby to otherId)) {
+            AddedExes.put(context, AddedExes.Entry(folder.path, File(folder, "Game.exe").path))
+            SessionPrefs.addedGameAppId(context, folder.path, id)
+        }
+
+        assertTrue(game.isDirectory)
+        assertEquals(
+            setOf(java.lang.Long.toUnsignedString((appId shl 32) or 0x02000000L)),
+            AddedGames.unmountedShortcuts(context, emptyList(), canList = { it != bind }),
+        )
+        assertTrue(AddedGames.unmountedShortcuts(context, emptyList()).isEmpty())
+    }
+
+    @Test fun routedAddedGameKeepsItsFrontendFileAfterSteamRegeneratesRoutes() {
+        val context = RuntimeEnvironment.getApplication()
+        val root = LinuxRuntime.rootDir(context)
+        listOf("usr/bin/gamescope", LinuxRuntime.SESSION_SCRIPT.removePrefix("/")).forEach { path ->
+            File(root, path).apply { parentFile!!.mkdirs(); writeText("") }
+        }
+        AddonPack.PROOT.file(context, AddonPack.COMPLETE).apply { parentFile!!.mkdirs(); writeText("") }
+        SessionPrefs.setGameStorage(context, SessionPrefs.GAME_STORAGE_OFF, "")
+        SessionPrefs.setAddedGamesDirs(context, emptyList())
+        val steam = SessionPrefs.activeSteamRoot(context)
+        val steamapps = File(steam, "steamapps").apply { mkdirs() }
+        val native = File(steamapps, "appmanifest_8400.acf").apply {
+            writeText("\"AppState\"\n{\n\"name\" \"Geometry Wars\"\n\"StateFlags\" \"4\"\n}")
+        }
+        val appId = 0xC0FFEE20L
+        val routes = File(steam, "userdata/42/config/.droiddeck-routes.json").apply {
+            parentFile!!.mkdirs()
+            writeText(org.json.JSONObject().put(appId.toString(), 620).toString())
+        }
+        val bind = File(context.filesDir, "routed-card").apply { mkdirs() }
+        val game = File(bind, "Routed Game").apply { mkdirs() }
+        val exe = File(game, "Game.exe").apply { writeText("game") }
+        SessionPrefs.setGameFolderBinds(context, listOf(bind.path to "${AddedGames.GUEST_DIR}/routed"))
+        AddedExes.put(context, AddedExes.Entry(game.path, exe.path))
+        SessionPrefs.addedGameAppId(context, game.path, appId)
+
+        val exports = File(context.filesDir, "exports-routed").apply { mkdirs() }
+        val routed = File(exports, "Routed Game.steam")
+        GameFileSync.enable(context, exports)
+        assertEquals("620", routed.readText())
+        assertEquals("8400", File(exports, "Geometry Wars.steam").readText())
+
+        assertTrue(bind.renameTo(File(bind.parentFile, "routed-card-detached")))
+        routes.writeText("{}")
+        assertTrue(native.delete())
+        repeat(2) {
+            GameFileSync.syncConfigured(context)
+            assertEquals("620", routed.readText())
+            assertFalse(File(exports, "Geometry Wars.steam").exists())
+        }
+
+        SessionPrefs.setAddedGameRemoved(context, game.path, true)
+        GameFileSync.syncConfigured(context)
+        assertFalse(routed.exists())
+        GameFileSync.disable(context)
+    }
+
+    @Test fun seededManifestRetainsTheAddedOriginWithoutClaimingAnUnrelatedNativeInstall() {
+        val context = RuntimeEnvironment.getApplication()
+        val root = LinuxRuntime.rootDir(context)
+        listOf("usr/bin/gamescope", LinuxRuntime.SESSION_SCRIPT.removePrefix("/")).forEach { path ->
+            File(root, path).apply { parentFile!!.mkdirs(); writeText("") }
+        }
+        AddonPack.PROOT.file(context, AddonPack.COMPLETE).apply { parentFile!!.mkdirs(); writeText("") }
+        SessionPrefs.setGameStorage(context, SessionPrefs.GAME_STORAGE_OFF, "")
+        SessionPrefs.setAddedGamesDirs(context, emptyList())
+        val steam = SessionPrefs.activeSteamRoot(context)
+        val steamapps = File(steam, "steamapps").apply { mkdirs() }
+        val common = File(steamapps, "common").apply { mkdirs() }
+        val bind = File(context.filesDir, "seeded-card").apply { mkdirs() }
+        val guest = "${AddedGames.GUEST_DIR}/seeded"
+        SessionPrefs.setGameFolderBinds(context, listOf(bind.path to guest))
+        val addedId = 0xC0FFEE31L
+        val unrelatedAddedId = 0xC0FFEE32L
+        val imported = File(bind, "Imported Source")
+        val unrelated = File(bind, "Other Source")
+        for ((dir, id) in listOf(imported to addedId, unrelated to unrelatedAddedId)) {
+            assertTrue(dir.mkdirs())
+            val exe = File(dir, "Game.exe").apply { writeText("game") }
+            AddedExes.put(context, AddedExes.Entry(dir.path, exe.path))
+            SessionPrefs.addedGameAppId(context, dir.path, id)
+        }
+        val routes = File(steam, "userdata/42/config/.droiddeck-routes.json").apply {
+            parentFile!!.mkdirs()
+            writeText(org.json.JSONObject().put(addedId.toString(), 620).put(unrelatedAddedId.toString(), 440).toString())
+        }
+        // Steam seeds a symlink to the guest path, not to the Android host path.
+        java.nio.file.Files.createSymbolicLink(File(common, "DroidDeck-620").toPath(), File("$guest/${imported.name}").toPath())
+        File(common, "Native Install").mkdirs()
+        fun manifest(id: Int, name: String, installDir: String) = File(steamapps, "appmanifest_$id.acf").apply {
+            writeText("""
+                "AppState"
+                {
+                    "name" "$name"
+                    "StateFlags" "4"
+                    "installdir" "$installDir"
+                }
+            """.trimIndent())
+        }
+        val seeded = manifest(620, "Steam Import", "DroidDeck-620")
+        val native = manifest(440, "Native Install", "Native Install")
+        assertEquals(setOf(620, 440), AddedGames.scan(context).map { it.steamAppId }.toSet())
+        val games = Library.launchableGames(context, strictRead = true)
+        assertEquals(listOf("internal"), games.filter { it.gameId == 620L }.map { it.library })
+        assertEquals(listOf("internal"), games.filter { it.gameId == 440L }.map { it.library })
+        val exports = File(context.filesDir, "exports-seeded").apply { mkdirs() }
+        val importedExport = File(exports, "Steam Import.steam")
+        val nativeExport = File(exports, "Native Install.steam")
+        GameFileSync.enable(context, exports)
+        assertEquals("620", importedExport.readText())
+        assertEquals("440", nativeExport.readText())
+
+        assertTrue(bind.renameTo(File(bind.parentFile, "seeded-card-detached")))
+        // Sync may run before Steam has parked the now-dangling manifest.
+        GameFileSync.syncConfigured(context)
+        assertEquals("620", importedExport.readText())
+        val parked = File(steamapps, ".droiddeck-parked").apply { mkdirs() }
+        assertTrue(seeded.renameTo(File(parked, seeded.name)))
+        assertTrue(native.delete())
+        // Simulate an upgraded inventory: the old native export has only its numeric ID.
+        // The stale route to 440 must not turn it into an export belonging to Other Source.
+        val inventory = File(exports, ".droiddeck-sync.json")
+        val record = org.json.JSONObject(inventory.readText())
+        inventory.writeText(record.apply { getJSONObject("origins").remove(nativeExport.name) }.toString())
+        GameFileSync.syncConfigured(context)
+        assertEquals("620", importedExport.readText())
+        assertFalse(nativeExport.exists())
+
+        routes.writeText("{}")
+        GameFileSync.syncConfigured(context)
+        assertEquals("620", importedExport.readText())
+        assertFalse(nativeExport.exists())
+
+        SessionPrefs.setAddedGameRemoved(context, imported.path, true)
+        GameFileSync.syncConfigured(context)
+        assertFalse(importedExport.exists())
+        GameFileSync.disable(context)
+    }
+
+    @Test fun libraryReadableOnlyWhenListableOrNotCreatedOnPresentParent() {
+        val base = File(RuntimeEnvironment.getApplication().filesDir, "readable").apply { mkdirs() }
+        assertTrue(GameFileSync.libraryReadable(File(base, "dir").apply { mkdirs() }))
+        assertTrue(GameFileSync.libraryReadable(File(base, "missing")))
+        assertFalse(GameFileSync.libraryReadable(File(base, "gone/steam")))
+        assertFalse(GameFileSync.libraryReadable(File(base, "file").apply { writeText("") }))
+    }
+
+    @Test fun previousAutomaticLibraryNotCreatedYetKeepsSyncingButRemovedDriveStops() {
+        val context = RuntimeEnvironment.getApplication()
+        val root = LinuxRuntime.rootDir(context)
+        listOf("usr/bin/gamescope", LinuxRuntime.SESSION_SCRIPT.removePrefix("/")).forEach { path ->
+            File(root, path).apply { parentFile!!.mkdirs(); writeText("") }
+        }
+        AddonPack.PROOT.file(context, AddonPack.COMPLETE).apply { parentFile!!.mkdirs(); writeText("") }
+        SessionPrefs.setAddedGamesDirs(context, emptyList())
+        SessionPrefs.setGameStorage(context, "", "")
+        File(root, "root/.local/share/Steam/steamapps").mkdirs()
+        val folder = File(context.filesDir, "exports-auto").apply { mkdirs() }
+        val prefs = context.getSharedPreferences("game_files", android.content.Context.MODE_PRIVATE)
+        val volume = File(context.filesDir, "auto-card").apply { mkdirs() }
+        prefs.edit().putString("storageSetting", "").putString("storagePath", File(volume, "steam").path).apply()
+        GameFileSync.enable(context, folder)
+        prefs.edit().putString("storageSetting", "").putString("storagePath", File(context.filesDir, "removed-card/steam").path).apply()
+        assertThrows(IllegalStateException::class.java) { GameFileSync.syncConfigured(context) }
+        GameFileSync.disable(context)
     }
 }

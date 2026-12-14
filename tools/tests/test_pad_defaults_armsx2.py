@@ -1,0 +1,196 @@
+import os
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+
+REPO = Path(__file__).resolve().parents[2]
+SCRIPT = REPO / "tools/linuxfs/overlay/usr/local/bin/droiddeck-pad-defaults"
+
+
+def write_ps2_bios(path: Path, size: int = 4 << 20, offset: int = 0x1000) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "wb") as f:
+        f.truncate(size)
+        f.seek(offset)
+        f.write(struct.pack("<10sHI", b"RESET", 0, 0x2700))
+        f.write(struct.pack("<10sHI", b"ROMDIR", 0, 0x100))
+        f.write(struct.pack("<10sHI", b"EXTINFO", 0, 0x100))
+        f.write(struct.pack("<10sHI", b"ROMVER", 0, 0x10))
+        f.write(b"\x00" * 16)
+    return path
+
+
+def write_dummy_file(path: Path, size: int = 4 << 20, header: bytes = b"PK\x03\x04") -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "wb") as f:
+        f.truncate(size)
+        f.seek(0)
+        f.write(header)
+    return path
+
+
+def parse_ini(path: Path) -> dict[tuple[str, str], str]:
+    section = None
+    values = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        s = line.strip()
+        if s.startswith("[") and s.endswith("]"):
+            section = s[1:-1].strip()
+        elif section and "=" in line:
+            key, val = line.split("=", 1)
+            values[(section, key.strip())] = val.strip()
+    return values
+
+
+class Armsx2BiosDefaults(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.roms = self.tmp / "ROMs"
+        self.roms.mkdir()
+        self.config_home = self.tmp / "config"
+        self.ini = self.config_home / "ARMSX2/inis/PCSX2.ini"
+        self.script = self.tmp / "pad-defaults.py"
+        text = SCRIPT.read_text(encoding="utf-8").replace('ROMS = "/root/ROMs"', f"ROMS = {str(self.roms)!r}")
+        self.script.write_text(text, encoding="utf-8")
+
+    def run_script(self) -> dict[tuple[str, str], str]:
+        env = {"HOME": str(self.tmp), "XDG_CONFIG_HOME": str(self.config_home), "PATH": os.environ["PATH"]}
+        subprocess.run([sys.executable, "-I", str(self.script)], env=env, check=True, capture_output=True)
+        return parse_ini(self.ini)
+
+    def test_standard_ps2_bios_folder(self):
+        write_ps2_bios(self.roms / "ps2/bios/ps2-0230a-20080220.bin")
+        values = self.run_script()
+        self.assertEqual(values[("Folders", "Bios")], str(self.roms / "ps2/bios"))
+        self.assertEqual(values[("Filenames", "BIOS")], "ps2-0230a-20080220.bin")
+        before = self.ini.read_bytes()
+        self.run_script()
+        self.assertEqual(self.ini.read_bytes(), before)
+
+    def test_ps2_bios_folder_has_priority_over_root_bios(self):
+        write_ps2_bios(self.roms / "ps2/bios/scph39001.bin")
+        write_ps2_bios(self.roms / "bios/other.bin")
+        write_ps2_bios(self.roms / "root.bin")
+        values = self.run_script()
+        self.assertEqual(values[("Folders", "Bios")], str(self.roms / "ps2/bios"))
+        self.assertEqual(values[("Filenames", "BIOS")], "scph39001.bin")
+
+    def test_root_roms_bios_subfolders_are_detected(self):
+        for sub in ("bios", "BIOS", "firmware"):
+            with self.subTest(sub=sub):
+                shutil.rmtree(self.roms)
+                shutil.rmtree(self.config_home, ignore_errors=True)
+                self.roms.mkdir()
+                write_ps2_bios(self.roms / sub / "ps2-0230a-20080220.bin")
+                values = self.run_script()
+                self.assertEqual(values[("Folders", "Bios")], str(self.roms / sub))
+                self.assertEqual(values[("Filenames", "BIOS")], "ps2-0230a-20080220.bin")
+                self.assertFalse((self.roms / "ps2/bios").exists())
+
+    def test_root_roms_direct_bios_ignores_non_bios_files(self):
+        write_dummy_file(self.roms / "00-game.iso", size=5 << 20, header=b"CD001")
+        write_dummy_file(self.roms / "01-archive.zip", size=4 << 20)
+        write_ps2_bios(self.roms / "ps2-0230a-20080220.bin")
+        values = self.run_script()
+        self.assertEqual(values[("Folders", "Bios")], str(self.roms))
+        self.assertEqual(values[("Filenames", "BIOS")], "ps2-0230a-20080220.bin")
+        self.assertFalse((self.roms / "ps2/bios").exists())
+
+    def test_existing_ini_with_default_relative_bios_dir_recovers(self):
+        self.ini.parent.mkdir(parents=True)
+        (self.config_home / "ARMSX2/bios").mkdir(parents=True)
+        self.ini.write_text("[UI]\nSettingsVersion = 1\n\n[Folders]\nBios = bios\n", encoding="utf-8")
+        write_ps2_bios(self.roms / "ps2/bios/ps2-0230a-20080220.bin")
+        values = self.run_script()
+        self.assertEqual(values[("Folders", "Bios")], str(self.roms / "ps2/bios"))
+        self.assertEqual(values[("Filenames", "BIOS")], "ps2-0230a-20080220.bin")
+
+    def test_existing_ini_with_empty_ps2_bios_dir_falls_back_to_root_bios(self):
+        (self.roms / "ps2/bios").mkdir(parents=True)
+        self.ini.parent.mkdir(parents=True)
+        self.ini.write_text(
+            f"[UI]\nSettingsVersion = 1\n\n[Folders]\nBios = {self.roms / 'ps2/bios'}\n",
+            encoding="utf-8",
+        )
+        write_ps2_bios(self.roms / "bios/ps2-0230a-20080220.bin")
+        values = self.run_script()
+        self.assertEqual(values[("Folders", "Bios")], str(self.roms / "bios"))
+        self.assertEqual(values[("Filenames", "BIOS")], "ps2-0230a-20080220.bin")
+
+    def test_existing_ini_missing_folders_bios_writes_both_keys(self):
+        self.ini.parent.mkdir(parents=True)
+        self.ini.write_text("[UI]\nSettingsVersion = 1\n", encoding="utf-8")
+        write_ps2_bios(self.roms / "ps2/bios/ps2-0230a-20080220.bin")
+        values = self.run_script()
+        self.assertEqual(values[("Folders", "Bios")], str(self.roms / "ps2/bios"))
+        self.assertEqual(values[("Filenames", "BIOS")], "ps2-0230a-20080220.bin")
+
+    def test_existing_ini_recovers_from_invalid_configured_bios_filename(self):
+        write_dummy_file(self.roms / "ps2/bios/00-not-a-bios.zip", size=4 << 20)
+        write_ps2_bios(self.roms / "ps2/bios/ps2-0230a-20080220.bin")
+        self.ini.parent.mkdir(parents=True)
+        self.ini.write_text(
+            "[UI]\nSettingsVersion = 1\n\n"
+            f"[Folders]\nBios = {self.roms / 'ps2/bios'}\n\n"
+            "[Filenames]\nBIOS = 00-not-a-bios.zip\n",
+            encoding="utf-8",
+        )
+        values = self.run_script()
+        self.assertEqual(values[("Folders", "Bios")], str(self.roms / "ps2/bios"))
+        self.assertEqual(values[("Filenames", "BIOS")], "ps2-0230a-20080220.bin")
+
+    def test_existing_ini_recovers_from_truncated_configured_bios(self):
+        write_ps2_bios(self.roms / "ps2/bios/00-truncated.bin", size=1 << 20)
+        write_ps2_bios(self.roms / "ps2/bios/ps2-0230a-20080220.bin", size=4 << 20)
+        self.ini.parent.mkdir(parents=True)
+        self.ini.write_text(
+            "[UI]\nSettingsVersion = 1\n\n"
+            f"[Folders]\nBios = {self.roms / 'ps2/bios'}\n\n"
+            "[Filenames]\nBIOS = 00-truncated.bin\n",
+            encoding="utf-8",
+        )
+        values = self.run_script()
+        self.assertEqual(values[("Folders", "Bios")], str(self.roms / "ps2/bios"))
+        self.assertEqual(values[("Filenames", "BIOS")], "ps2-0230a-20080220.bin")
+
+    def test_custom_user_bios_folder_with_valid_bios_is_preserved(self):
+        custom = self.tmp / "my-bios"
+        write_ps2_bios(custom / "custom.bin")
+        write_ps2_bios(self.roms / "ps2/bios/other.bin")
+        self.ini.parent.mkdir(parents=True)
+        self.ini.write_text(
+            f"[UI]\nSettingsVersion = 1\n\n[Folders]\nBios = {custom}\n",
+            encoding="utf-8",
+        )
+        values = self.run_script()
+        self.assertEqual(values[("Folders", "Bios")], str(custom))
+        self.assertEqual(values[("Filenames", "BIOS")], "custom.bin")
+
+    def test_custom_user_bios_folder_preserved_when_no_bios_exists_anywhere(self):
+        custom = self.tmp / "my-bios"
+        custom.mkdir()
+        write_dummy_file(self.roms / "not-a-bios.bin", size=4 << 20, header=b"\x00" * 16)
+        self.ini.parent.mkdir(parents=True)
+        self.ini.write_text(
+            f"[UI]\nSettingsVersion = 1\n\n[Folders]\nBios = {custom}\n",
+            encoding="utf-8",
+        )
+        values = self.run_script()
+        self.assertEqual(values[("Folders", "Bios")], str(custom))
+        self.assertNotIn(("Filenames", "BIOS"), values)
+
+    def test_prefers_us_bios_when_multiple_dumps_present(self):
+        write_ps2_bios(self.roms / "bios/scph-10000-jp.bin")
+        write_ps2_bios(self.roms / "bios/scph-39001-usa.bin")
+        values = self.run_script()
+        self.assertEqual(values[("Folders", "Bios")], str(self.roms / "bios"))
+        self.assertEqual(values[("Filenames", "BIOS")], "scph-39001-usa.bin")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -70,6 +70,13 @@ class NoSteamLaunchTest {
         assertEquals(NoSteamLaunch.EPIC to listOf("run"), epic.program to epic.args)
     }
 
+    @Test fun onlyAnAddedGameStartedFromItsOwnFilesHasItsFolderRead() {
+        assertTrue(NoSteamLaunch.needsAddedGame(shortcut))
+        assertFalse(NoSteamLaunch.needsAddedGame(Library.SteamGame(shortcut.appId, shortcut.name, null, Library.ADDED, source = com.droiddeck.launcher.stores.Store.BATTLENET.id)))
+        assertFalse(NoSteamLaunch.needsAddedGame(steamGame))
+        assertFalse(NoSteamLaunch.needsAddedGame(launcher))
+    }
+
     @Test fun anAddedGameOwnedOnSteamUsesItsSteamIdForSettingsAndLaunch() {
         val routed = AddedGames.Game(
             File("/x/Stardew Valley"), "Stardew Valley", File("/x/Stardew Valley/Stardew Valley.exe"),
@@ -83,6 +90,14 @@ class NoSteamLaunchTest {
         assertEquals(NoSteamLaunch.PROTON_RUN to listOf("--app", "413150"), command.program to command.args)
         val plain = AddedGames.Game(File("/x/a"), "a", File("/x/a/a.exe"), "/g/a.exe", "/g", 2733369024L, 0L, emptyList())
         assertEquals(2733369024L, NoSteamLaunch.settingsId(plain))
+    }
+
+    @Test fun aLinuxGameIsNeverStartedThroughProtonWithoutSteam() {
+        val linux = AddedGames.Game(
+            File("/x/Lin"), "Lin", File("/x/Lin/Lin.x86_64"), "/g/Lin/Lin.x86_64", "/g/Lin", 2733369024L, 0L, emptyList(),
+            source = "itch", linux = true,
+        )
+        assertNull(NoSteamLaunch.command(shortcut, linux))
     }
 
     @Test fun theRunningSessionIsNamedAfterItsGame() {

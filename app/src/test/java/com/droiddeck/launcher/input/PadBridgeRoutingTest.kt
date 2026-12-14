@@ -71,7 +71,7 @@ class PadBridgeRoutingTest {
             InputDevice.KEYBOARD_TYPE_NONE, id = -1)
         assertTrue(virtual.isVirtual)
         assertFalse(PadBridge.isFromController(virtual))
-        for (uinputName in listOf("uinput-xiaomi", "uinput-fpc", "uinput_nav")) {
+        for (uinputName in listOf("uinput-xiaomi", "uinput-fpc", "uinput_nav", "ui-input-xiaomi")) {
             val phantom = device(
                 InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK,
                 InputDevice.KEYBOARD_TYPE_NONE,
@@ -82,6 +82,18 @@ class PadBridgeRoutingTest {
             assertFalse(PadBridge.isControllerKeyEvent(key(phantom, KeyEvent.KEYCODE_BUTTON_A, KeyEvent.ACTION_DOWN)))
         }
         assertFalse(PadBridge.anyControllerConnected())
+    }
+
+    @Test fun scrcpyGamepadDoesNotHideControlsOrLoopBackIntoSteam() {
+        fun xbox(external: Boolean) = device(
+            InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK, InputDevice.KEYBOARD_TYPE_NONE,
+            name = "Microsoft X-Box 360 Pad", external = external, vendor = 0x045e, product = 0x028e,
+        )
+        val mirrored = xbox(external = false)
+        assertFalse(PadBridge.anyControllerConnected())
+        assertFalse(PadBridge.isControllerKeyEvent(key(mirrored, KeyEvent.KEYCODE_BUTTON_A, KeyEvent.ACTION_DOWN)))
+        assertTrue(PadBridge.isFromController(xbox(external = true)))
+        assertTrue(PadBridge.anyControllerConnected())
     }
 
     @Test fun homeShortcutsIgnoreHomeFromSystemKeys() {
@@ -171,9 +183,11 @@ class PadBridgeRoutingTest {
     private var nextId = 10
 
     private fun device(sources: Int, type: Int, keys: IntArray = intArrayOf(KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_DPAD_UP),
-        rangeSource: Int? = null, axis: Int = MotionEvent.AXIS_X, id: Int = nextId++, name: String = "routing fixture $id"): InputDevice {
+        rangeSource: Int? = null, axis: Int = MotionEvent.AXIS_X, id: Int = nextId++, name: String = "routing fixture $id",
+        external: Boolean = true, vendor: Int = 0, product: Int = 0): InputDevice {
         val builder = InputDeviceBuilder.newBuilder().setId(id).setName(name)
-            .setDescriptor("routing-$id").setExternal(true).setSources(sources).setKeyboardType(type)
+            .setDescriptor("routing-$id").setExternal(external).setVendorId(vendor).setProductId(product)
+            .setSources(sources).setKeyboardType(type)
             .setKeyCharacterMap(KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD))
         if (rangeSource != null) builder.addMotionRange(axis, rangeSource, -1f, 1f, 0f, 0f, 0f)
         val device = builder.build()
@@ -191,12 +205,24 @@ class PadBridgeRoutingTest {
     @Implements(KeyEvent::class)
     class RegisteredKeyEvent : ShadowKeyEvent() {
         @RealObject private lateinit var event: KeyEvent
-        @Implementation override fun getDevice(): InputDevice? = Shadow.directlyOn(event as InputEvent, InputEvent::class.java, "getDevice")
+        @Implementation override fun getDevice(): InputDevice? {
+            if (lookupsLeft == 0) return null
+            if (lookupsLeft > 0) lookupsLeft--
+            return Shadow.directlyOn(event as InputEvent, InputEvent::class.java, "getDevice")
+        }
+
+        companion object { @JvmField var lookupsLeft = -1 }
     }
 
     @Implements(MotionEvent::class)
     class RegisteredMotionEvent : ShadowMotionEvent() {
         @RealObject private lateinit var event: MotionEvent
-        @Implementation override fun getDevice(): InputDevice? = Shadow.directlyOn(event as InputEvent, InputEvent::class.java, "getDevice")
+        @Implementation override fun getDevice(): InputDevice? {
+            if (lookupsLeft == 0) return null
+            if (lookupsLeft > 0) lookupsLeft--
+            return Shadow.directlyOn(event as InputEvent, InputEvent::class.java, "getDevice")
+        }
+
+        companion object { @JvmField var lookupsLeft = -1 }
     }
 }

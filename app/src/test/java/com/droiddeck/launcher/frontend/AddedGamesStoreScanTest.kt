@@ -66,11 +66,61 @@ class AddedGamesStoreScanTest {
         assertTrue(game.guestExe.endsWith("/Tools/Editor.exe"))
     }
 
+    @Test fun everyStoreKeepsItsLauncherWhenItsOwnExeIsReselected() {
+        for (store in listOf(Store.GOG, Store.AMAZON, Store.EPIC)) {
+            val folder = install(store, "own-${store.id}", "Own ${store.label}", "Binaries/Game.exe", launcher = true)
+            val own = File(folder, "Binaries/Game.exe")
+            val before = AddedGames.scan(app).single { it.folder.absolutePath == folder.absolutePath }
+            assertTrue(AddedGames.addExe(app, own) is AddedGames.AddResult.Existing)
+            val game = AddedGames.scan(app).single { it.folder.absolutePath == folder.absolutePath }
+            assertEquals(own.path, game.exe.path)
+            assertTrue(game.guestExe.endsWith("/" + StoreLaunch.LAUNCHER))
+            assertEquals(before.appId, game.appId)
+        }
+    }
+
+    @Test fun aDifferentPickedExeOnAnyStoreGameIsRunDirectly() {
+        val folder = install(Store.GOG, "tool", "Tool GOG", "Binaries/Game.exe", launcher = true)
+        val tool = File(folder, "Tools/Editor.exe").apply { parentFile!!.mkdirs(); writeText("tool") }
+        AddedExes.put(app, AddedExes.Entry(folder.path, tool.path, picked = true))
+        val game = AddedGames.scan(app).single { it.folder.absolutePath == folder.absolutePath }
+        assertTrue(game.guestExe.endsWith("/Tools/Editor.exe"))
+    }
+
     @Test fun anOlderSidecarsSteamSwitchIsIgnoredEveryInstallIsListed() {
         val folder = install(Store.AMAZON, "amzn1.adg.product.x", "Yakuza 0", "Yakuza0.exe")
         val file = StoreGameSidecar.file(folder)
         file.writeText(file.readText().replaceFirst("{", "{\"addToSteam\": false,"))
         assertTrue(AddedGames.scan(app).any { it.folder.absolutePath == folder.absolutePath })
+    }
+
+    private fun installLinux(): File {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        val folder = File(StoreInstallRoot.storeDir(StoreInstallRoot.installRoot(app), Store.ITCH), StoreInstallRoot.folderName("Lin Game", "77"))
+        File(folder, "LinGame.x86_64").apply { parentFile!!.mkdirs(); writeText("game") }
+        StoreGameSidecar(Store.ITCH, "77", "Lin Game", "LinGame.x86_64", extra = mapOf("platform" to "linux")).write(folder)
+        return folder
+    }
+
+    @Test fun aLinuxInstallIsListedAsLinuxWithItsProgramAsTheExe() {
+        val folder = installLinux()
+        val game = AddedGames.scan(app).single { it.folder.absolutePath == folder.absolutePath }
+        assertTrue(game.linux)
+        assertEquals("LinGame.x86_64", game.exe.name)
+        assertTrue(game.guestExe.endsWith("/LinGame.x86_64"))
+        assertEquals(Store.ITCH.id, game.source)
+    }
+
+    @Test fun onlyALinuxGameCarriesTheLinuxMarkInTheListing() {
+        val linux = installLinux()
+        val windows = install(Store.GOG, "1207658924", "Heroes of Might and Magic 3: Complete", "HOMM3.exe")
+        val games = AddedGames.scan(app)
+        val listing = org.json.JSONArray(AddedGames.writeListing(app, games).readText())
+        val byName = (0 until listing.length()).map { listing.getJSONObject(it) }.associateBy { it.getString("name") }
+        assertTrue(byName.getValue("Lin Game").optBoolean("linux"))
+        assertFalse(byName.getValue("Heroes of Might and Magic 3: Complete").has("linux"))
+        assertFalse(games.single { it.folder.absolutePath == windows.absolutePath }.linux)
+        assertTrue(games.single { it.folder.absolutePath == linux.absolutePath }.linux)
     }
 
     @Test fun theListingCarriesTheLauncherAndTheTitle() {
@@ -80,6 +130,23 @@ class AddedGamesStoreScanTest {
         assertTrue(listing.contains("\"name\":\"Celeste\""))
         assertTrue(listing.contains(StoreLaunch.LAUNCHER))
         assertTrue(listing.contains("\"store\":\"${Store.EPIC.id}\""))
+    }
+
+    @Test fun anEaGamesSavedLaunchOptionsReachTheListingAndOtherStoresIgnoreThem() {
+        val ea = install(Store.EA, "Origin.OFR.1", "Burnout Paradise", "bin/Game.exe", launcher = true)
+        val gog = install(Store.GOG, "42", "Plain Gog", "Game.exe")
+        AddedGames.scan(app)
+        AddedGameEdits.setLaunchOptions(app, ea.path, "-dx11")
+        AddedGameEdits.setLaunchOptions(app, gog.path, "-ignored")
+        val games = AddedGames.scan(app)
+        assertEquals("-dx11", games.single { it.folder.absolutePath == ea.absolutePath }.launchOptions)
+        assertEquals("", games.single { it.folder.absolutePath == gog.absolutePath }.launchOptions)
+        assertTrue(AddedGames.writeListing(app, games).readText().contains("\"launch\":\"-dx11\""))
+    }
+
+    @Test fun anEaGameWithoutSavedLaunchOptionsHasNone() {
+        val ea = install(Store.EA, "Origin.OFR.2", "Other EA", "bin/Game.exe", launcher = true)
+        assertEquals("", AddedGames.scan(app).single { it.folder.absolutePath == ea.absolutePath }.launchOptions)
     }
 
     // GOG runs a task from its declared working directory; the install root when it declares none.
@@ -115,5 +182,31 @@ class AddedGamesStoreScanTest {
         AddedExes.put(app, AddedExes.Entry(folder.path, File(folder, "System/witcher.exe").path, picked = true))
         val game = AddedGames.scan(app).single { it.folder.absolutePath == folder.absolutePath }
         assertEquals("/root/Games/Stores/GOG/Witcher Game", game.guestDir)
+    }
+
+    @Test fun aStoreGameThatIsUpdatingIsNotListedThroughItsSavedExe() {
+        val folder = install(Store.GOG, "upd", "Updating GOG", "Binaries/Game.exe", launcher = true)
+        val own = File(folder, "Binaries/Game.exe")
+        assertTrue(AddedGames.addExe(app, own) is AddedGames.AddResult.Existing)
+        assertTrue(AddedGames.scan(app).any { it.folder.absolutePath == folder.absolutePath })
+        StoreGameSidecar.read(folder)!!.copy(state = StoreGameSidecar.STATE_UPDATING).write(folder)
+        assertTrue(AddedGames.scan(app).none { it.folder.absolutePath == folder.absolutePath })
+    }
+
+    @Test fun reselectingTheMappedExeReplacesAnUnmappedAliasOfIt() {
+        val folder = install(Store.EPIC, "alias", "Alias Epic", "Binaries/Game.exe", launcher = true)
+        val own = File(folder, "Binaries/Game.exe")
+        val alias = File(java.nio.file.Files.createTempDirectory("alias").toFile(), "bin")
+        try {
+            java.nio.file.Files.createSymbolicLink(alias.toPath(), File(folder, "Binaries").toPath())
+        } catch (e: Exception) {
+            org.junit.Assume.assumeNoException(e)
+        }
+        val aliased = File(alias, "Game.exe")
+        assertNull(AddedGames.guestPath(app, aliased))
+        SessionPrefs.setAddedGameExe(app, folder.path, aliased.path)
+        assertTrue(AddedGames.addExe(app, own) is AddedGames.AddResult.Existing)
+        assertEquals(own.path, SessionPrefs.addedGameExe(app, folder.path))
+        assertEquals(own.path, AddedExes.list(app).single { it.folder == folder.path }.exe)
     }
 }

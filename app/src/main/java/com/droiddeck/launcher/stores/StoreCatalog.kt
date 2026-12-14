@@ -75,6 +75,8 @@ fun <T> sortGames(
     lastPlayed: (T) -> Long = { 0L },
     installedAt: (T) -> Long = { 0L },
     size: (T) -> Long = { 0L },
+    metacritic: (T) -> Int = { 0 },
+    steamRating: (T) -> Double = { -1.0 },
 ): List<T> {
     val byTitle = compareBy<T> { title(it).lowercase() }
     return when (sort) {
@@ -85,6 +87,8 @@ fun <T> sortGames(
         "sizeDesc" -> items.sortedWith(compareByDescending(size).then(byTitle))
         "sizeAsc" -> items.sortedWith(compareBy<T> { size(it).takeIf { b -> b > 0 } ?: Long.MAX_VALUE }.then(byTitle))
         "releaseDateDesc" -> items.sortedWith(compareByDescending<T> { releaseDateValue(releaseDate(it)) }.then(byTitle))
+        "metacriticDesc" -> items.sortedWith(compareByDescending(metacritic).then(byTitle))
+        "steamRatingDesc" -> items.sortedWith(compareByDescending(steamRating).then(byTitle))
         else -> items
     }
 }
@@ -106,6 +110,7 @@ fun detailCatalogItem(
     library.firstOrNull { it.store == store && it.id == id }
         ?: found.firstOrNull { it.store == store && it.id == id }
         ?: shelves?.all?.firstOrNull { it.store == store && it.id == id }
+        ?: shelves?.all?.firstOrNull { it.store == store && it.extra[StoreFront.STORE_CARD] == id }
 
 fun mergeItems(old: List<CatalogItem>?, new: List<CatalogItem>): List<CatalogItem> {
     if (old.isNullOrEmpty()) return new

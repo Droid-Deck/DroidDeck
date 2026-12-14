@@ -14,9 +14,14 @@ internal object WebCookies {
             }
     }
 
+    fun scopes(url: String, paths: List<String>): List<String> {
+        val segments = runCatching { java.net.URI(url).path }.getOrNull().orEmpty().split('/').filter { it.isNotEmpty() }
+        return (paths + segments.indices.map { i -> "/" + segments.take(i + 1).joinToString("/") }).distinct()
+    }
+
     fun expire(urls: List<String>, domain: String, paths: List<String>, done: (Int) -> Unit) {
         val cookies = CookieManager.getInstance()
-        val lines = urls.flatMap { url -> expired(cookies.getCookie(url), domain, paths, Uri.parse(url).host).map { url to it } }
+        val lines = urls.flatMap { url -> expired(cookies.getCookie(url), domain, scopes(url, paths), Uri.parse(url).host).map { url to it } }
         if (lines.isEmpty()) {
             done(0)
             return

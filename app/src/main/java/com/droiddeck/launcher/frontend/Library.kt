@@ -6,6 +6,7 @@ import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.session.GameStorage
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.SteamLibraries
+import com.droiddeck.launcher.stores.steam.SteamClient
 import com.droiddeck.launcher.session.SecondaryLibrary
 import java.io.File
 
@@ -19,9 +20,11 @@ object Library {
         val storeId: String? = null,
         val logo: File? = null,
         val installedAt: Long = 0L,
+        val soundtrack: Boolean = false,
+        internal val addedShortcutOrigin: String? = null,
     ) {
         fun withArt(art: File?, hero: File?, icon: File?, logo: File? = this.logo) =
-            SteamGame(appId, name, art, library, gameId, hero, lastPlayed, gameFiles, protonPrefix, icon, source, storeId, logo, installedAt)
+            SteamGame(appId, name, art, library, gameId, hero, lastPlayed, gameFiles, protonPrefix, icon, source, storeId, logo, installedAt, soundtrack, addedShortcutOrigin)
 
         val gameIdString: String get() = java.lang.Long.toUnsignedString(gameId)
         val launchKey: String get() = if (storeId != null) "$source:$storeId" else gameIdString
@@ -38,6 +41,7 @@ object Library {
     const val BATTLENET_LAUNCHER = "battlenet-launcher"
     const val XBOX_CLOUD = "xbox-cloud"
     const val SOURCE_STEAM = "steam"
+    const val SOURCE_COLLECTION = "collection"
 
     class Rom(val name: String, val hostPath: File, val guestPath: String, val emulatorId: String, val art: File? = null)
     class Emulator(val id: String, val name: String, val system: String, val program: String, val installed: Boolean, val games: List<Rom>) {
@@ -93,12 +97,18 @@ object Library {
         val root = SessionPrefs.steamRoot(context, arch)
         val card = GameStorage.effective(context)
         val added = SteamLibraries.list(context).filter { it.host.isDirectory }
-        if (arch == "x86_64") return listOfNotNull(root to "internal", card?.let { File(it.path, GameStorage.X64_CARD_DIR) to it.label }) +
-            added.map { it.x64Host to it.label }
-        return listOfNotNull(
-            root to "internal",
-            card?.let { File(it.path) to it.label },
-        ) + added.map { it.host to it.label } + GameStorage.gamesFolderLibraries(context).map { it.host to it.label }
+        val configured = if (arch == SteamClient.X86_64) {
+            listOfNotNull(root to "internal", card?.let { File(it.path, GameStorage.X64_CARD_DIR) to it.label }) +
+                added.map { it.x64Host to it.label }
+        } else {
+            listOfNotNull(root to "internal", card?.let { File(it.path) to it.label }) +
+                added.map { it.host to it.label } + GameStorage.gamesFolderLibraries(context).map { it.host to it.label }
+        }
+        // Include folders created in Steam Storage itself. Shared games are read from the owning
+        // client below, rather than treating the synthetic symlink view as the source of truth.
+        val registered = SteamClient.libraries(context, arch).filter { !it.sharedView && it.host.isDirectory }
+            .map { it.host to it.label.ifBlank { File(it.guest).name } }
+        return (configured + registered).distinctBy { SteamLibraries.canonical(it.first) }
     }
 
     fun protonPrefix(
@@ -123,54 +133,95 @@ object Library {
             .distinctBy { runCatching { it.canonicalPath }.getOrDefault(it.absolutePath) }
     }
 
+    fun soundtracks(context: Context, arch: String = SessionPrefs.activeSteamClientArch(context)): List<SteamGame> =
+        steamGames(context, arch = arch, withShared = false, soundtracks = true, soundtracksOnly = true)
+
     fun steamGames(
         context: Context, strictRead: Boolean = false, arch: String = SessionPrefs.activeSteamClientArch(context),
-        withShared: Boolean = true,
+        withShared: Boolean = true, soundtracks: Boolean = false, soundtracksOnly: Boolean = false,
+        onlyAppIds: Set<Int>? = null,
     ): List<SteamGame> {
         val root = SessionPrefs.steamRoot(context, arch)
         val cache = File(root, "appcache/librarycache")
         val libraries = steamLibraries(context, arch)
         val roots = libraries.map { it.first }
         val out = LinkedHashMap<Int, SteamGame>()
+        val seededOrigins by lazy(LazyThreadSafetyMode.NONE) { AddedGames.seededShortcutOrigins(context) }
         for ((library, label) in libraries) {
             val steamapps = File(library, "steamapps")
             val manifests = steamapps.listFiles { f -> f.isFile && f.name.startsWith("appmanifest_") && f.name.endsWith(".acf") }
             if (strictRead && steamapps.isDirectory) check(manifests != null) { context.getString(R.string.game_sync_err_manifests) }
             manifests?.sortedBy { it.name }?.forEach { manifest ->
                     val appId = manifest.name.removePrefix("appmanifest_").removeSuffix(".acf").toIntOrNull() ?: return@forEach
-                    if (appId in NOT_GAMES || out.containsKey(appId)) return@forEach
+                    if (appId in NOT_GAMES || out.containsKey(appId) ||
+                        (onlyAppIds != null && appId !in onlyAppIds)
+                    ) return@forEach
                     val text = try { manifest.readText() } catch (e: Exception) { if (strictRead) throw e; return@forEach }
                     val name = NAME.find(text)?.groupValues?.get(1)?.trim().orEmpty()
                     val flags = STATE.find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 0
                     if (name.isEmpty() || flags and 4 == 0) return@forEach
+                    val installDir = INSTALL_DIR.find(text)?.groupValues?.get(1)?.trim()
+                        ?.takeIf { it.isNotEmpty() && it != "." && it != ".." && '/' !in it && '\\' !in it }
+                    val gameFiles = installDir?.let { File(steamapps, "common/$it").takeIf(File::isDirectory) }
+                    // A seeded install can use a guest symlink that Android cannot follow.
+                    val addedOrigin = if (installDir == "DroidDeck-$appId") runCatching {
+                        java.nio.file.Files.readSymbolicLink(File(steamapps, "common/$installDir").toPath()).toString()
+                    }.getOrNull()?.let { seededOrigins[it] } else null
+                    val musicFiles = if (gameFiles == null) installDir?.let { File(steamapps, "music/$it").takeIf(File::isDirectory) } else null
+                    if (musicFiles != null && !soundtracks) return@forEach
+                    if (soundtracksOnly && musicFiles == null) return@forEach
                     val images = SteamCacheImages(File(cache, appId.toString()))
                     val art = images.find(STEAM_CAPSULES)
                     val hero = images.find(STEAM_HEROES)
                     val lastPlayed = LAST_PLAYED.find(text)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
-                    val installDir = INSTALL_DIR.find(text)?.groupValues?.get(1)?.trim()
-                        ?.takeIf { it.isNotEmpty() && it != "." && it != ".." && '/' !in it && '\\' !in it }
-                    val gameFiles = installDir?.let { File(steamapps, "common/$it").takeIf(File::isDirectory) }
                     out[appId] = SteamGameArt.withOverrides(context, SteamGame(
-                        appId, name, art, label, hero = hero, lastPlayed = lastPlayed,
-                        gameFiles = gameFiles,
+                        appId, name, art ?: musicFiles?.let { Soundtrack.firstCover(context, it) }, label, hero = hero, lastPlayed = lastPlayed,
+                        gameFiles = gameFiles ?: musicFiles, soundtrack = musicFiles != null,
                         protonPrefix = protonPrefix(context, appId.toLong(), library, roots),
                         icon = images.icon(),
                         logo = images.find(STEAM_LOGOS),
+                        addedShortcutOrigin = addedOrigin,
                     ))
                 }
         }
         if (withShared) {
             val other = if (arch == "x86_64") "arm64" else "x86_64"
-            val shared = sharedApps(context, arch) - out.keys
-            if (shared.isNotEmpty()) runCatching { steamGames(context, arch = other, withShared = false) }.getOrDefault(emptyList())
-                .filter { it.appId in shared }.forEach { out[it.appId] = it }
+            val shared = try {
+                sharedApps(context, arch) - out.keys
+            } catch (e: IllegalStateException) {
+                if (strictRead) throw e
+                emptySet()
+            }
+            if (shared.isNotEmpty()) {
+                val otherGames = try {
+                    steamGames(
+                        context,
+                        strictRead = strictRead,
+                        arch = other,
+                        withShared = false,
+                        soundtracks = soundtracks,
+                        onlyAppIds = shared,
+                    )
+                } catch (e: Exception) {
+                    if (strictRead) throw e
+                    emptyList()
+                }
+                otherGames.forEach { out[it.appId] = it }
+            }
         }
         return out.values.toList()
     }
 
     internal fun sharedApps(context: Context, arch: String): Set<Int> {
         val view = File(LinuxRuntime.rootDir(context), "root/.droiddeck-x64/shared/${if (arch == "x86_64") "arm64" else "x86-64"}/steamapps")
-        return view.list().orEmpty().mapNotNull { Regex("appmanifest_(\\d+)\\.acf").matchEntire(it)?.groupValues?.get(1)?.toIntOrNull() }.toSet()
+        val entries = view.list()
+        if (entries == null) {
+            if (!view.exists()) return emptySet()
+            throw IllegalStateException("Unable to read the shared Steam library.")
+        }
+        return entries.mapNotNull {
+            Regex("appmanifest_(\\d+)\\.acf").matchEntire(it)?.groupValues?.get(1)?.toIntOrNull()
+        }.toSet()
     }
 
     fun steamLibraryArt(context: Context): List<Pair<Int, File>> {
@@ -185,16 +236,7 @@ object Library {
 
     internal fun concealedSteamApps(root: File): Set<Long> {
         val config = AddedGames.accountConfig(root) ?: return emptySet()
-        val hidden = runCatching {
-            val entries = org.json.JSONArray(File(config, "cloudstorage/cloud-storage-namespace-1.json").readText())
-            val entry = (0 until entries.length()).map { entries.getJSONArray(it) }
-                .firstOrNull { it.optString(0) == "user-collections.hidden" }?.optJSONObject(1)
-            if (entry == null || entry.optBoolean("is_deleted")) emptySet() else {
-                val collection = org.json.JSONObject(entry.optString("value"))
-                fun ids(key: String) = collection.optJSONArray(key)?.let { a -> (0 until a.length()).map { a.optLong(it) } }.orEmpty()
-                ids("added").toSet() - ids("removed").toSet()
-            }
-        }.getOrDefault(emptySet())
+        val hidden = SteamHidden.read(root)
         val private = runCatching {
             PRIVATE_APPS.find(File(config, "localconfig.vdf").readText())?.groupValues?.get(1)
                 ?.split(',')?.mapNotNull { it.trim().toLongOrNull() }?.toSet()
@@ -265,6 +307,7 @@ object Library {
                 g.steamAppId ?: g.appId.toInt(), g.name, art.portrait ?: art.header, ADDED, g.gameId,
                 hero = art.hero ?: art.header, lastPlayed = maxOf(lastPlayed, recordedPlay(context, g.gameId)), gameFiles = g.folder,
                 protonPrefix = if (g.source == com.droiddeck.launcher.stores.Store.BATTLENET.id) File(com.droiddeck.launcher.runtime.BattleNet.prefix(context), "pfx").takeIf { it.isDirectory }
+                    else if (g.source == com.droiddeck.launcher.stores.Store.UBISOFT.id) File(com.droiddeck.launcher.stores.ubisoft.UbisoftConnect.prefix(context), "pfx").takeIf { it.isDirectory }
                     else protonPrefix(context, g.steamAppId?.toLong() ?: g.appId, libraries = roots),
                 icon = art.icon?.takeIf { it.extension.lowercase() != "ico" },
                 source = g.source, storeId = g.storeId,

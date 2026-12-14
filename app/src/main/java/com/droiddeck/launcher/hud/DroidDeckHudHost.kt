@@ -10,11 +10,9 @@ import android.view.View
 import android.view.animation.PathInterpolator
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import com.droiddeck.launcher.gpu.FrameGen
 import com.droiddeck.launcher.gpu.GpuInfo
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.session.SessionPrefs
-import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.ui.Motion
 import com.droiddeck.launcher.wayland.WaylandCompositor
@@ -24,7 +22,7 @@ import kotlin.math.roundToInt
 class DroidDeckHudHost(context: Context) {
     private val context = context.applicationContext
     private val handler = Handler(Looper.getMainLooper())
-    private val feed = GameFrameFeed(File(LinuxRuntime.rootDir(this.context), HudFrames.PATH))
+    private val feed = GameFrameFeed.forRoot(LinuxRuntime.rootDir(this.context))
     private val readings = MangoReadings(File(this.context.filesDir, "session"), LinuxRuntime.rootDir(this.context))
     private var view: DroidDeckHudView? = null
     private var parent: ViewGroup? = null
@@ -39,11 +37,42 @@ class DroidDeckHudHost(context: Context) {
     private var snapping = false
     private var previewFade: ValueAnimator? = null
     private var flingX = 0f
+    private var flingY = 0f
+    private var throwSpring: com.droiddeck.launcher.ui.FlingSpring? = null
     private var engine = ""
     private var gpuName = ""
     private var protonPid = 0
     private var proton = ""
     @Volatile private var lastWindow: String? = null
+    @Volatile private var lastCompositorFrameNanos = 0L
+    @Volatile private var lastVisibilityGameActive = false
+    private var candidateGameActive = false
+    private var candidateGameActiveSinceNs = 0L
+    private var stableGameActive = false
+
+    private fun isGameActive(): Boolean {
+        val now = System.nanoTime()
+        val compositorLive = lastCompositorFrameNanos > 0L &&
+            now - lastCompositorFrameNanos <= 1_000_000_000L
+        val detected = if (feed.live) {
+            feed.steamFocusKnown && !feed.steamFocused
+        } else {
+            compositorLive
+        }
+
+        if (detected != candidateGameActive) {
+            candidateGameActive = detected
+            candidateGameActiveSinceNs = now
+        }
+
+        if (detected != stableGameActive &&
+            now - candidateGameActiveSinceNs >= GAME_ACTIVITY_STABLE_NS
+        ) {
+            stableGameActive = detected
+        }
+
+        return stableGameActive
+    }
 
     var onPresentingWindowChanged: (() -> Unit)? = null
 
@@ -66,6 +95,12 @@ class DroidDeckHudHost(context: Context) {
         }
 
         override fun onGameFrame() {
+            if (feed.live && (!feed.steamFocusKnown || feed.steamFocused)) return
+            lastCompositorFrameNanos = System.nanoTime()
+            feed.onCompositorFrame(lastCompositorFrameNanos)
+        }
+
+        override fun onCompositorFrame() {
             feed.onCompositorFrame(System.nanoTime())
         }
     }
@@ -73,7 +108,9 @@ class DroidDeckHudHost(context: Context) {
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
             if (!running || !polling) return
-            if (feed.poll(System.nanoTime())) view?.onFrames()
+            val added = feed.poll(System.nanoTime())
+            reconcileGameActivity()
+            if (added && view?.visibility == View.VISIBLE) view?.onFrames()
             Choreographer.getInstance().postFrameCallback(this)
         }
     }
@@ -95,26 +132,35 @@ class DroidDeckHudHost(context: Context) {
             stopMotion(hud)
             shrinkPastEdge(hud, rawX, rawY)
         }
-        hud.setOnFlungListener { vx, _ -> flingX = vx }
+        hud.setOnFlungListener { vx, vy -> flingX = vx; flingY = vy }
         hud.setOnTabDraggedListener { x, y -> dragTab(hud, x, y) }
         hud.setOnTabDroppedListener { dropTab(hud) }
         hud.setOnTabDragCancelledListener { snapping = false; keepOnScreen(hud) }
         hud.setOnMovedListener { x, y ->
             wantX = x; wantY = y
             val vx = flingX
+            val vy = flingY
             flingX = 0f
-            dockEdgeFor(hud)?.let { edge -> setDock(hud, edge); return@setOnMovedListener }
+            flingY = 0f
+            // A throw only carries the strip into its tab; a floating HUD flung across goes to the other side.
+            val coast = hud.isStrip
+            dockEdgeFor(hud, if (coast) vx else 0f, if (coast) vy else 0f)?.let { edge -> setDock(hud, edge); return@setOnMovedListener }
             stopMotion(hud)
             fadeDockPreview(hud)
-            if (snaps && !hud.isStrip) { snapToAnchor(hud, vx); return@setOnMovedListener }
+            if (snaps && !hud.isStrip) { snapToAnchor(hud, vx, vy); return@setOnMovedListener }
             val fromX = hud.x; val fromY = hud.y
             keepOnScreen(hud)
             wantX = hud.x; wantY = hud.y
             SessionPrefs.setDroidDeckHudPosition(context, hud.x, hud.y)
             glideFrom(hud, fromX, fromY)
         }
-        hud.setOnSizeCycledListener { size -> DroidDeckHudConfig.set(context, "hudSize", size); onConfigChanged?.invoke() }
+        hud.setOnSizeCycledListener { size ->
+            if (running && hud.visibility == View.VISIBLE) visibleRows = hud.enabledRows
+            DroidDeckHudConfig.set(context, "hudSize", size)
+            onConfigChanged?.invoke()
+        }
         hud.setOnDockChangedListener { token -> setDock(hud, DroidDeckHudDock.from(token)) }
+        hud.setOnHoldListener { rawX, rawY -> collapseAt(hud, rawX, rawY) }
         hud.setOnScaledListener { percent ->
             DroidDeckHudConfig.set(context, "hudScale", percent.toString())
             onConfigChanged?.invoke()
@@ -142,11 +188,12 @@ class DroidDeckHudHost(context: Context) {
         snaps = config["hudSnap"] != "0"
         if (!snaps) anchorX = Float.NaN
         view?.applyConfig(DroidDeckHudConfig.encode(config))
+        if (running && view?.visibility == View.VISIBLE) visibleRows = view?.enabledRows.orEmpty()
     }
 
     fun refresh() {
         applyConfig()
-        if (!enabled) stop() else if (!running) start()
+        if (!enabled) stop() else if (!running) start() else applyShown()
     }
 
     fun start() {
@@ -158,7 +205,7 @@ class DroidDeckHudHost(context: Context) {
 
     fun stop() {
         running = false
-        showing = false
+        visibleRows = emptyList()
         polling = false
         Choreographer.getInstance().removeFrameCallback(frameCallback)
         WaylandCompositor.clearGameListener(listener)
@@ -176,15 +223,26 @@ class DroidDeckHudHost(context: Context) {
         applyShown()
     }
 
+    private fun reconcileGameActivity() {
+        if (!SessionPrefs.hudOnlyDuringGame(context)) {
+            lastVisibilityGameActive = isGameActive()
+            return
+        }
+        if (isGameActive() != lastVisibilityGameActive) applyShown()
+    }
+
     private fun applyShown() {
         if (!running) return
-        val show = !hidden && !backgrounded
-        val visible = show && SessionState.mode != SessionService.MODE_DESKTOP
-        view?.visibility = if (visible) View.VISIBLE else View.GONE
-        showing = visible
-        if (show != polling) {
-            polling = show
-            if (show) Choreographer.getInstance().postFrameCallback(frameCallback)
+        val onlyDuringGame = SessionPrefs.hudOnlyDuringGame(context)
+        val gameActive = isGameActive()
+        val show = !hidden && !backgrounded && (!onlyDuringGame || gameActive)
+        view?.visibility = if (show) View.VISIBLE else View.GONE
+        visibleRows = if (show) view?.enabledRows.orEmpty() else emptyList()
+        lastVisibilityGameActive = gameActive
+        val shouldPoll = !hidden && !backgrounded && (show || onlyDuringGame)
+        if (shouldPoll != polling) {
+            polling = shouldPoll
+            if (shouldPoll) Choreographer.getInstance().postFrameCallback(frameCallback)
             else Choreographer.getInstance().removeFrameCallback(frameCallback)
         }
     }
@@ -195,16 +253,35 @@ class DroidDeckHudHost(context: Context) {
         val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
         val file = File(dir, "HUD-diagnostics-$stamp.txt")
         val metrics = HudMetrics(context)
-        metrics.setMangoReadings(MangoReadings(File(context.filesDir, "session"), LinuxRuntime.rootDir(context)))
-        metrics.snapshot()
-        Thread.sleep(500)
-        val mango = metrics.snapshot()
+        val readings = MangoReadings(File(context.filesDir, "session"), LinuxRuntime.rootDir(context),
+            gpuSampleAfterMs = System.currentTimeMillis())
+        metrics.setMangoReadings(readings)
+        diagnostics.incrementAndGet()
+        val mango = try {
+            metrics.snapshot()
+            Thread.sleep(500)
+            // A paused GPU counter needs two producer ticks to report a delta.
+            if (com.droiddeck.launcher.session.GpuStatsComponent.sources.isNotEmpty()) {
+                for (attempt in 1..4) {
+                    if (readings.gpuPercent() != null) break
+                    Thread.sleep(250)
+                }
+            }
+            metrics.snapshot()
+        } finally {
+            diagnostics.decrementAndGet()
+        }
         fun shown(value: Any?, unit: String) = if (value == null) "none" else "$value$unit"
         val readers = com.droiddeck.launcher.session.GpuStatsComponent.readerStatus()
+        val vram = mango.vramText() ?: run {
+            val root = LinuxRuntime.rootDir(context)
+            com.droiddeck.launcher.session.GpuMemComponent(File(root, MangoReadings.VRAM_FILE), root)
+                .sample()?.let { HudMetrics.formatGiB(it) }
+        }
         file.writeText(metrics.also { it.setMangoReadings(null) }.buildDiagnosticsReport(context) + "\n== As the HUD shows them (MangoHud's sources) ==\n" +
             "CPU ${shown(mango.cpuPercent, "%")} ${shown(mango.cpuTempC, "°C")}, GPU ${shown(mango.gpuPercent, "%")} " +
             "${shown(mango.gpuClockMhz, "MHz")} ${shown(mango.gpuTempC, "°C")}, " +
-            "RAM ${mango.ramUsedText()}/${mango.ramTotalText()}, VRAM ${mango.vramText()}, battery ${mango.battery.percent}% " +
+            "RAM ${mango.ramUsedText()}/${mango.ramTotalText()}, VRAM $vram, battery ${mango.battery.percent}% " +
             "${mango.battery.watts}W charging=${mango.battery.charging}\n" +
             "GPU feeds: ${com.droiddeck.launcher.session.GpuStatsComponent.sources.ifEmpty { "none (no session, or kgsl absent)" }}\n" +
             (if (readers.isNotEmpty()) "GPU readers without root: $readers\n" else "") +
@@ -223,43 +300,60 @@ class DroidDeckHudHost(context: Context) {
         if (feed.engine.isNotBlank() && !feed.steamFocused) engine = feed.engine
         hud.setEngineLabel(engine)
         if (gpuName.isNotBlank()) hud.setGpuModel(gpuName)
-        val feedResolution = if (feed.outputWidth > 0 && feed.outputHeight > 0) buildString {
-            append(feed.outputWidth).append('x').append(feed.outputHeight)
-            if (feed.refreshMilliHz > 0) append(" @ ").append((feed.refreshMilliHz + 499) / 1000).append("Hz")
-        } else ""
-        hud.setResolution(feedResolution.ifBlank { sessionResolution() })
-        val pid = feed.pid
-        if (pid > 0 && pid != protonPid) {
-            protonPid = pid
-            proton = protonName(pid) ?: proton
+        val rows = hud.enabledRows
+        if ("showResolution" in rows) {
+            hud.setResolution(if (feed.outputWidth > 0 && feed.outputHeight > 0) buildString {
+                append(feed.outputWidth).append('x').append(feed.outputHeight)
+                if (feed.refreshMilliHz > 0) append(" @ ").append((feed.refreshMilliHz + 499) / 1000).append("Hz")
+            } else sessionResolution())
         }
-        hud.setWineVersion(proton)
-        hud.setPresentedFps(presentedFps())
+        if ("showProton" in rows) {
+            val pid = feed.pid
+            if (pid > 0 && pid != protonPid) {
+                protonPid = pid
+                proton = protonName(pid) ?: proton
+            }
+            hud.setWineVersion(proton)
+        }
+        if ("showUpscale" in rows) {
+            hud.setUpscale(com.droiddeck.launcher.session.UpscaleComponent.status(context)?.takeIf { it.active }?.let {
+                it.backendTag + " " + (it.ms?.let { ms -> String.format(java.util.Locale.ROOT, "%.1f", ms) } ?: "—") + "ms"
+            })
+        }
+        if ("showFPS" in rows) hud.setPresentedFps(presentedFps())
     }
 
     private fun presentedFps(): Float {
-        if (FrameGen.mode(context).engine == FrameGen.ENGINE_OFF) return 0f
-        val stats = runCatching { WaylandCompositor.nativeFrameGenStats() }.getOrNull() ?: return 0f
+        if (!runCatching { WaylandCompositor.nativeFrameGenActive() }
+                .getOrDefault(false)) return 0f
+
+        val stats = runCatching {
+            WaylandCompositor.nativeFrameGenStats()
+        }.getOrNull() ?: return 0f
+
         return if (stats.size > 3 && stats[3] > 1f) stats[3] else 0f
     }
 
-    private fun dockEdgeFor(v: View): DroidDeckHudDock? {
-        val over = overhang(v) ?: return null
+    /** The edge the HUD tucks into: one it hangs far enough over, or would once a throw at [vx], [vy] coasts out. */
+    private fun dockEdgeFor(v: View, vx: Float = 0f, vy: Float = 0f): DroidDeckHudDock? {
+        val over = overhang(v, vx * com.droiddeck.launcher.ui.EdgeFling.COAST_S, vy * com.droiddeck.launcher.ui.EdgeFling.COAST_S) ?: return null
         return over.key.takeIf { over.value >= DOCK_OVERHANG }
     }
 
-    private fun overhang(v: View): Map.Entry<DroidDeckHudDock, Float>? {
+    private fun overhang(v: View, dx: Float = 0f, dy: Float = 0f): Map.Entry<DroidDeckHudDock, Float>? {
         val p = v.parent as? View ?: return null
         if (p.width <= 0 || p.height <= 0 || v.width <= 0 || v.height <= 0) return null
         val strip = (v as? DroidDeckHudView)?.isStrip == true
         val density = v.resources.displayMetrics.density
         val w = if (strip) minOf(v.width.toFloat(), STRIP_PULL_ACROSS_DP * density) else v.width.toFloat()
         val h = if (strip) maxOf(v.height.toFloat(), STRIP_PULL_OFF_DP * density) else v.height.toFloat()
+        val x = v.x + dx
+        val y = v.y + dy
         return mapOf(
-            DroidDeckHudDock.LEFT to -v.x / w,
-            DroidDeckHudDock.RIGHT to (v.x + v.width - p.width) / w,
-            DroidDeckHudDock.TOP to -v.y / h,
-            DroidDeckHudDock.BOTTOM to (v.y + v.height - p.height) / h,
+            DroidDeckHudDock.LEFT to -x / w,
+            DroidDeckHudDock.RIGHT to (x + v.width - p.width) / w,
+            DroidDeckHudDock.TOP to -y / h,
+            DroidDeckHudDock.BOTTOM to (y + v.height - p.height) / h,
         ).maxByOrNull { it.value }
     }
 
@@ -280,7 +374,7 @@ class DroidDeckHudHost(context: Context) {
             DroidDeckHudDock.RIGHT -> (maxX - hud.x) / hud.width
             DroidDeckHudDock.TOP -> hud.y / hud.height
             DroidDeckHudDock.BOTTOM -> (maxY - hud.y) / hud.height
-            DroidDeckHudDock.NONE -> 0f
+            DroidDeckHudDock.NONE, DroidDeckHudDock.FLOAT -> 0f
         }
         if (pulled >= 1f) { setDock(hud, DroidDeckHudDock.NONE); return }
         wantX = hud.x; wantY = hud.y
@@ -294,6 +388,7 @@ class DroidDeckHudHost(context: Context) {
     }
 
     private fun stopMotion(hud: DroidDeckHudView) {
+        throwSpring?.cancel()
         hud.animate().setUpdateListener(null)
         hud.animate().cancel()
     }
@@ -323,23 +418,21 @@ class DroidDeckHudHost(context: Context) {
         }
     }
 
-    private fun snapToAnchor(hud: DroidDeckHudView, vx: Float) {
+    /** Sends the HUD to a side the way a chat head goes: by where the throw would carry it, springing on from its speed. */
+    private fun snapToAnchor(hud: DroidDeckHudView, vx: Float, vy: Float) {
         val p = hud.parent as? View ?: return
         val maxX = (p.width - hud.width).toFloat().coerceAtLeast(0f)
         val maxY = (p.height - hud.height).toFloat().coerceAtLeast(0f)
-        anchorX = if (hud.x + vx * FLING_REACH_S < maxX / 2f) 0f else 1f
+        val right = com.droiddeck.launcher.ui.EdgeFling.toRight(hud.x + hud.width / 2f, p.width.toFloat(), vx, context.resources.displayMetrics.density)
+        anchorX = if (right) 1f else 0f
         wantX = anchorX * maxX
-        wantY = hud.y.coerceIn(0f, maxY)
+        wantY = com.droiddeck.launcher.ui.EdgeFling.restY(hud.y, vy, 0f, maxY)
         SessionPrefs.setDroidDeckHudPosition(context, wantX, wantY)
         stopMotion(hud)
-        if (Motion.scale == 0f) {
-            hud.scaleX = 1f; hud.scaleY = 1f
-            hud.x = wantX; hud.y = wantY
-            return
-        }
+        hud.scaleX = 1f; hud.scaleY = 1f
         snapping = true
-        hud.animate().x(wantX).y(wantY).scaleX(1f).scaleY(1f).setDuration(Motion.ms(260).toLong()).setInterpolator(EASE)
-            .withEndAction { snapping = false; keepOnScreen(hud) }.start()
+        val spring = throwSpring ?: com.droiddeck.launcher.ui.FlingSpring { sx, sy -> hud.x = sx; hud.y = sy }.also { throwSpring = it }
+        spring.start(hud.x, hud.y, vx, vy, wantX, wantY) { snapping = false; keepOnScreen(hud) }
     }
 
     private fun shrinkPastEdge(hud: DroidDeckHudView, rawX: Float, rawY: Float) {
@@ -365,12 +458,30 @@ class DroidDeckHudHost(context: Context) {
         hud.scaleX = s; hud.scaleY = s
     }
 
-    private fun setDock(hud: DroidDeckHudView, edge: DroidDeckHudDock) {
+    private fun setDock(hud: DroidDeckHudView, edge: DroidDeckHudDock, center: Pair<Float, Float>? = null) {
         if (edge == hud.dock) return
-        animateDock(hud, edge) { commitDock(hud, edge) }
+        animateDock(hud, edge, center) { commitDock(hud, edge) }
     }
 
+    private fun collapseAt(hud: DroidDeckHudView, rawX: Float, rawY: Float) {
+        if (hud.dock != DroidDeckHudDock.NONE) return
+        val p = hud.parent as? View ?: return
+        val at = IntArray(2).also { p.getLocationOnScreen(it) }
+        val x = rawX - at[0]
+        val y = rawY - at[1]
+        val edge = if (snaps) nearestEdge(x, y, p.width.toFloat(), p.height.toFloat()) else DroidDeckHudDock.FLOAT
+        setDock(hud, edge, Pair(x, y))
+    }
+
+    private fun nearestEdge(x: Float, y: Float, width: Float, height: Float): DroidDeckHudDock = mapOf(
+        DroidDeckHudDock.LEFT to x,
+        DroidDeckHudDock.RIGHT to width - x,
+        DroidDeckHudDock.TOP to y,
+        DroidDeckHudDock.BOTTOM to height - y,
+    ).minByOrNull { it.value }!!.key
+
     private fun commitDock(hud: DroidDeckHudView, edge: DroidDeckHudDock) {
+        snapping = false
         val tabX = hud.x; val tabY = hud.y
         if (edge != DroidDeckHudDock.NONE) {
             val p = hud.parent as? View
@@ -397,12 +508,17 @@ class DroidDeckHudHost(context: Context) {
         SessionPrefs.setDroidDeckHudPosition(context, wantX, wantY)
     }
 
-    private fun animateDock(hud: DroidDeckHudView, edge: DroidDeckHudDock, commit: () -> Unit) {
+    private fun animateDock(hud: DroidDeckHudView, edge: DroidDeckHudDock, center: Pair<Float, Float>?, commit: () -> Unit) {
         stopMotion(hud)
         previewFade?.cancel(); previewFade = null
         snapping = false
         hud.alpha = 1f
         val p = hud.parent as? View
+        if (edge != DroidDeckHudDock.NONE && center != null) {
+            val (tabW, tabH) = hud.dockTabSize()
+            wantX = center.first - tabW / 2f
+            wantY = center.second - tabH / 2f
+        }
         if (Motion.scale == 0f || p == null || !hud.isLaidOut || hud.width <= 0) {
             hud.scaleX = 1f; hud.scaleY = 1f
             hud.setDockPreview(DroidDeckHudDock.NONE, 0f)
@@ -414,11 +530,14 @@ class DroidDeckHudHost(context: Context) {
             hud.pivotX = 0f; hud.pivotY = 0f
             hud.x = left; hud.y = top
             val (tabW, tabH) = hud.dockTabSize()
-            wantX = left + (shownW - tabW) / 2f
-            wantY = top + (shownH - tabH) / 2f
+            if (center == null) {
+                wantX = left + (shownW - tabW) / 2f
+                wantY = top + (shownH - tabH) / 2f
+            }
             val (tabX, tabY) = settled(p, edge, tabW, tabH)
             val sx = tabW / hud.width; val sy = tabH / hud.height
             val from = hud.dockPreviewBlend
+            snapping = true
             hud.animate().x(tabX).y(tabY).scaleX(sx).scaleY(sy).setDuration(Motion.ms(220).toLong()).setInterpolator(EASE)
                 .setUpdateListener { hud.setDockPreview(edge, from + (1f - from) * it.animatedFraction) }
                 .withEndAction {
@@ -463,7 +582,7 @@ class DroidDeckHudHost(context: Context) {
             DroidDeckHudDock.RIGHT -> x = maxX
             DroidDeckHudDock.TOP -> y = 0f
             DroidDeckHudDock.BOTTOM -> y = maxY
-            DroidDeckHudDock.NONE -> {}
+            DroidDeckHudDock.NONE, DroidDeckHudDock.FLOAT -> {}
         }
         return Pair(x, y)
     }
@@ -495,16 +614,18 @@ class DroidDeckHudHost(context: Context) {
     }
 
     companion object {
+        private const val GAME_ACTIVITY_STABLE_NS = 350_000_000L
         private const val DOCK_OVERHANG = 0.4f
-        private const val FLING_REACH_S = 0.18f
         private const val PREVIEW_FROM = 0.55f
-        private const val STRIP_PULL_ACROSS_DP = 600f
-        private const val STRIP_PULL_OFF_DP = 150f
+        private const val STRIP_PULL_ACROSS_DP = 360f
+        private const val STRIP_PULL_OFF_DP = 100f
         private const val EXPAND_FADE = 0.5f
         private val EASE = PathInterpolator(0.2f, 0.8f, 0.2f, 1f)
 
-        @Volatile @JvmStatic var showing = false
+        @Volatile internal var visibleRows: List<String> = emptyList()
             private set
+        private val diagnostics = java.util.concurrent.atomic.AtomicInteger()
+        internal val collectingDiagnostics get() = diagnostics.get() > 0
 
         internal fun cleanGpuName(name: String): String = name.replace("(TM)", "").replace(Regex("\\s+"), " ").trim()
 

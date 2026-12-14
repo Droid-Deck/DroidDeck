@@ -1,6 +1,6 @@
 
 #include "lsfg_vkd.h"
-#include "../VulkanRendererContext.h"
+#include "../VkDispatchTable.h"
 
 #include <android/log.h>
 
@@ -57,6 +57,13 @@ bool lsfgVkdInit(const VkTable& table) {
     COPY(UnmapMemory);
     COPY(UpdateDescriptorSets);
 #undef COPY
+    vkd.CmdCopyBufferToImage = table.CmdCopyBufferToImage;
+    vkd.CmdCopyImageToBuffer = table.CmdCopyImageToBuffer;
+    vkd.WaitForFences = table.WaitForFences;
+    vkd.GetPhysicalDeviceFormatProperties = table.GetPhysicalDeviceFormatProperties;
+    vkd.GetPhysicalDeviceImageFormatProperties = table.GetPhysicalDeviceImageFormatProperties;
+    vkd.GetImageSubresourceLayout = table.GetImageSubresourceLayout;
+    vkd.GetMemoryFdPropertiesKHR = table.GetMemoryFdPropertiesKHR;
 
     g_ready = ok;
     return ok;

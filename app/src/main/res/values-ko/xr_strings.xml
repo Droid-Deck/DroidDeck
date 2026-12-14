@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="android_xr_not_ready">몰입형 SteamVR에 들어가기 전에 Steam 세션을 시작하세요.</string>
+</resources>
