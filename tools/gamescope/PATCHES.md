@@ -507,6 +507,14 @@ it is still being scanned out, the backend now composites every frame into its o
 latch under 0146, and the client's buffers return as soon as the composite has read them: the Steam UI then runs at
 the full 120 fps. Hosts that release a buffer only after scanout never take this path and keep forwarding.
 
+## 0149 rendervulkan: release Vulkan objects before exit
+
+Ported from JROtto5's ValveSoftware/gamescope#2542. Gamescope's device and output are globals, so their Vulkan-backed
+objects otherwise destruct after the driver's exit handlers. Shutdown now joins the pipeline thread, waits up to one
+second for submitted work, and releases command buffers, the cached ReShade pipeline and output textures while the
+driver is available. If work does not drain, pending command buffers and the cached pipeline are leaked to avoid
+calling their destructors after driver teardown.
+
 ## 0998 Wayland backend: verified producer acquire fences for forwarded frames
 
 When the app opts in and the parent Wayland registry actually advertises
