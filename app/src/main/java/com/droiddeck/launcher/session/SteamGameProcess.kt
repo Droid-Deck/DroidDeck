@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.session
 
+import org.json.JSONObject
 import java.io.File
 
 object SteamGameProcess {
@@ -55,12 +56,28 @@ object SteamGameProcess {
         return false
     }
 
-    fun running(gameId: String, proc: File = File("/proc")): Boolean =
-        proc.listFiles()?.any { p ->
-            p.name.all(Char::isDigit) &&
-                runCatching { File(p, "cmdline").readBytes() }
-                    .getOrNull()?.let { matches(it, gameId) } == true
-        } == true
+    fun running(gameId: String, proc: File = File("/proc")): Boolean = runningPid(gameId, null, proc) != null
+
+    fun runningPid(gameId: String, known: String?, proc: File = File("/proc")): String? {
+        if (known != null && runs(File(proc, known), gameId)) return known
+        return proc.listFiles()?.firstOrNull { p -> p.name.all(Char::isDigit) && runs(p, gameId) }?.name
+    }
+
+    // A window of the game in the agent's focus snapshot whose process still runs. Steam's launch chain can end
+    // before the game does: on a game's first start, after Proton made the prefix, the reaper exited with code 0
+    // and the game (Megabonk) kept running outside it, so its command line no longer showed the game.
+    fun windowOpen(gameId: String, focus: JSONObject?, proc: File = File("/proc")): Boolean {
+        val appId = steamAppIdForGameId(gameId)?.toLongOrNull() ?: return false
+        val windows = focus?.optJSONArray("focusableWindows") ?: return false
+        return (0 until windows.length()).any { i ->
+            val w = windows.optJSONObject(i) ?: return@any false
+            val pid = w.optLong("pid")
+            w.optLong("appId") == appId && pid > 0 && File(proc, pid.toString()).isDirectory
+        }
+    }
+
+    private fun runs(process: File, gameId: String): Boolean =
+        runCatching { File(process, "cmdline").readBytes() }.getOrNull()?.let { matches(it, gameId) } == true
 
     // A front end that resumes a player by launching the same game again would otherwise have Steam
     // start it a second time, which Steam answers with "Game already running".
