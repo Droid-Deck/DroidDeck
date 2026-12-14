@@ -91,6 +91,8 @@
     <string name="lsfg_npu_unavailable">Apps can\'t use this device\'s NPU</string>
     <string name="lsfg_npu_dll">This version of Lossless Scaling doesn\'t work with the NPU</string>
     <string name="lsfg_npu_failed">The NPU engine didn\'t start</string>
+    <string name="lsfg_npu_hud_hold_title">HUD hold (BacterIA)</string>
+    <string name="lsfg_npu_hud_hold_hint">Protects static HUD elements from warping using the BacterIA neural model on the NPU.</string>
     <string name="lsfg_flow_scale">Flow scale %1$d%%</string>
     <string name="lsfg_flow_scale_hint">Applies to all games. Higher shows fewer artifacts and uses more GPU</string>
     <string name="hud_fg_unsupported">%1$s: unsupported</string>
