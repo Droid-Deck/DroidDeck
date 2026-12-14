@@ -340,6 +340,8 @@
     <string name="frozen_empty">還沒有即時存檔。從工作階段選單即時存檔後，它會在此等候，直到你讀取或捨棄它。更新應用程式會捨棄即時存檔。</string>
     <string name="frozen_busy">請先停止執行中的工作階段，才能讀取此即時存檔。</string>
     <string name="snapshot_save_failed">無法儲存工作階段：%1$s</string>
+    <string name="mode_disk_spill">休眠到儲存空間</string>
+    <string name="mode_disk_spill_hint">工作階段休眠時，其記憶體會寫入儲存空間，而不是留在 RAM 中，因此 Android 較不容易將其結束。喚醒會稍慢一些。</string>
     <string name="mode_suspend_note">「自動」會在背景時暫停，並在重新顯示時繼續。「手動」會等你點擊「繼續」。「從不」則會持續執行。</string>
     <string name="mode_startup">啟動</string>
     <string name="mode_startup_session">啟動時開啟</string>
@@ -492,11 +494,11 @@
     <string name="comp_display_driver_hint">在兩種模式下都負責將畫面輸出到螢幕。重新啟動應用程式後生效。</string>
     <string name="comp_import_adrenotools">匯入 AdrenoTools zip…</string>
     <string name="comp_never">從未</string>
-    <string name="comp_nightlies_checked">Nightlies 檢查時間：%1$s</string>
+    <string name="comp_nightlies_checked">套件檢查時間：%1$s</string>
     <string name="comp_title">元件</string>
     <string name="comp_about">關於元件</string>
     <string name="comp_check_drivers">檢查新驅動程式</string>
-    <string name="comp_check_nightlies">檢查 Nightlies 中的新套件</string>
+    <string name="comp_check_nightlies">檢查新套件</string>
     <string name="comp_proton">Proton</string>
     <string name="comp_proton_note">這裡選擇的 Proton 會執行所有未在 Steam 中自選 Proton 的遊戲，在 Steam 中所做的變更也會顯示在這裡。Steam 更新時會取代 Valve 的 Proton；每個組建版本的原始檔案都會保留。</string>
     <string name="comp_scope">設定</string>
@@ -578,10 +580,10 @@
     <string name="comp_delete_package_body">從應用程式中移除此套件。之後可以再次下載。</string>
     <string name="comp_delete_original_title">刪除這個原始版本？</string>
     <string name="comp_delete_original_body">這個 %1$s 原始版本來自 %2$s 的較早組建。目前組建的原始版本一律會保留。</string>
-    <string name="comp_nightlies_count">Nightlies 中 · %1$d</string>
+    <string name="comp_nightlies_count">可用 · %1$d</string>
     <string name="comp_channel_stable">穩定版</string>
     <string name="comp_channel_nightly">每夜版</string>
-    <string name="comp_refresh_to_list">重新整理以列出 Nightlies 和 DroidDeck 中的套件。</string>
+    <string name="comp_refresh_to_list">重新整理以列出 DroidDeck 套件。</string>
     <string name="comp_nothing_new">自上次檢查以來沒有新內容。</string>
     <string name="comp_import_wcp">匯入 .wcp</string>
     <string name="comp_restore_original">還原此 Proton 的原始檔案</string>
@@ -1673,7 +1675,7 @@
     <string name="comp_imported">已匯入 %1$s</string>
     <string name="comp_swap_cancelled">已取消等待中的換入。</string>
     <string name="comp_pick_wcp">選擇元件套件（-linux .wcp）</string>
-    <string name="comp_nightlies_unreachable">無法連線到 Nightlies</string>
+    <string name="comp_nightlies_unreachable">無法連線到套件發行來源</string>
     <string name="comp_stored">已儲存 %1$s</string>
     <string name="comp_download_failed">下載失敗：%1$s</string>
     <string name="drivers_pick_linux">選擇 Linux 執行環境驅動程式（-Linux zip 或 Android + Linux 套件組合）</string>
@@ -2438,7 +2440,7 @@
     <string name="cmgr_original_kept">已安裝組建的原始版本會保留，以便還原。</string>
     <string name="cmgr_not_stored">未儲存</string>
     <string name="cmgr_deleted_original">已刪除 %2$s 來自 %1$s 的原始版本。</string>
-    <string name="cmgr_nightlies_only">只會從 Nightlies 和 DroidDeck 發行版本下載</string>
+    <string name="cmgr_nightlies_only">只會從 DroidDeck 發行版本下載</string>
     <string name="cmgr_nightly_replaced">下載失敗：此每夜版本可能已被較新的版本取代。請重新整理清單後再試一次。</string>
     <string name="cmgr_list_predates_checksums">此套件清單早於校驗碼機制 - 請重新整理後再試一次</string>
     <string name="cmgr_checksum_mismatch">校驗碼不符</string>

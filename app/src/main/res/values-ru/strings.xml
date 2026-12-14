@@ -340,6 +340,8 @@
     <string name="frozen_empty">Сохранённых состояний пока нет. Сохраните состояние из меню сеанса, и оно будет ждать здесь, пока вы не загрузите или не отбросите его. Обновление приложения удаляет сохранённые состояния.</string>
     <string name="frozen_busy">Остановите запущенный сеанс, чтобы загрузить это состояние.</string>
     <string name="snapshot_save_failed">Не удалось сохранить сеанс: %1$s</string>
+    <string name="mode_disk_spill">Сон в хранилище</string>
+    <string name="mode_disk_spill_hint">Пока сеанс спит, его память записывается в хранилище, а не остаётся в ОЗУ, поэтому Android реже его завершает. Пробуждение занимает чуть больше времени.</string>
     <string name="mode_suspend_note">Авто: пауза в фоне и возобновление при показе. Вручную: ждет нажатия «Продолжить». Никогда: сессия продолжает работать.</string>
     <string name="mode_startup">Запуск</string>
     <string name="mode_startup_session">Открывать при запуске</string>
@@ -498,11 +500,11 @@
     <string name="comp_display_driver_hint">Отвечает за вывод изображения на экран в обоих режимах. Вступит в силу после перезапуска приложения.</string>
     <string name="comp_import_adrenotools">Импорт AdrenoTools zip…</string>
     <string name="comp_never">никогда</string>
-    <string name="comp_nightlies_checked">Nightlies проверены: %1$s</string>
+    <string name="comp_nightlies_checked">Пакеты проверены: %1$s</string>
     <string name="comp_title">Компоненты</string>
     <string name="comp_about">О компонентах</string>
     <string name="comp_check_drivers">Проверить новые драйверы</string>
-    <string name="comp_check_nightlies">Проверить новые пакеты в Nightlies</string>
+    <string name="comp_check_nightlies">Проверить новые пакеты</string>
     <string name="comp_proton">Proton</string>
     <string name="comp_proton_note">Выбранный здесь Proton запускает все игры, для которых в Steam не выбран свой; изменение, сделанное в Steam, тоже отображается здесь. При обновлении Steam заменяет Proton от Valve; оригинальные файлы каждой сборки сохраняются.</string>
     <string name="comp_scope">Конфигурация</string>
@@ -584,10 +586,10 @@
     <string name="comp_delete_package_body">Удаляет пакет из приложения. Его можно будет скачать снова.</string>
     <string name="comp_delete_original_title">Удалить оригинальную версию?</string>
     <string name="comp_delete_original_body">Эта оригинальная версия %1$s из более ранней сборки %2$s. Оригинальная версия текущей сборки всегда сохраняется.</string>
-    <string name="comp_nightlies_count">В Nightlies · %1$d</string>
+    <string name="comp_nightlies_count">Доступно · %1$d</string>
     <string name="comp_channel_stable">Стабильная</string>
     <string name="comp_channel_nightly">Ночная</string>
-    <string name="comp_refresh_to_list">Обновите, чтобы увидеть пакеты в Nightlies и DroidDeck.</string>
+    <string name="comp_refresh_to_list">Обновите, чтобы увидеть пакеты DroidDeck.</string>
     <string name="comp_nothing_new">С момента последней проверки нового нет.</string>
     <string name="comp_import_wcp">Импорт .wcp</string>
     <string name="comp_restore_original">Восстановить оригинальные файлы этого Proton</string>
@@ -1715,7 +1717,7 @@
     <string name="comp_imported">Импортировано: %1$s</string>
     <string name="comp_swap_cancelled">Ожидающая замена отменена.</string>
     <string name="comp_pick_wcp">Выберите пакет компонентов (-linux .wcp)</string>
-    <string name="comp_nightlies_unreachable">Не удалось подключиться к Nightlies</string>
+    <string name="comp_nightlies_unreachable">Не удалось подключиться к выпускам пакетов</string>
     <string name="comp_stored">Сохранено: %1$s</string>
     <string name="comp_download_failed">Ошибка загрузки: %1$s</string>
     <string name="drivers_pick_linux">Выберите драйвер среды выполнения Linux (-Linux zip или пакет Android + Linux)</string>
@@ -2520,7 +2522,7 @@
     <string name="cmgr_original_kept">Оригинал установленной сборки сохраняется: через него можно вернуться.</string>
     <string name="cmgr_not_stored">Не сохранено</string>
     <string name="cmgr_deleted_original">Удален оригинал %2$s из сборки %1$s.</string>
-    <string name="cmgr_nightlies_only">Загрузки доступны только из выпусков Nightlies и DroidDeck</string>
+    <string name="cmgr_nightlies_only">Загрузки доступны только из выпусков DroidDeck</string>
     <string name="cmgr_nightly_replaced">Не удалось загрузить: возможно, эта ночная сборка заменена более новой. Обновите список и повторите попытку.</string>
     <string name="cmgr_list_predates_checksums">Этот список пакетов создан до появления контрольных сумм — обновите его и повторите попытку</string>
     <string name="cmgr_checksum_mismatch">Контрольная сумма не совпадает</string>

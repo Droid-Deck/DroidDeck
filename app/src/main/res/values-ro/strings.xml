@@ -340,6 +340,8 @@
     <string name="frozen_empty">Încă nu există stări salvate. Salvați starea din meniul unei sesiuni și va aștepta aici până o încărcați sau renunțați la ea. O actualizare a aplicației elimină stările salvate.</string>
     <string name="frozen_busy">Opriți sesiunea în desfășurare pentru a încărca această stare.</string>
     <string name="snapshot_save_failed">Sesiunea nu a putut fi salvată: %1$s</string>
+    <string name="mode_disk_spill">Repaus în stocare</string>
+    <string name="mode_disk_spill_hint">Cât timp o sesiune doarme, memoria ei este scrisă în stocare în loc să rămână în RAM, astfel încât Android o închide mai greu. Reluarea durează puțin mai mult.</string>
     <string name="mode_suspend_note">Automat pune pe pauză în fundal și reia atunci când este afișată. Manual așteaptă Reluare. Niciodată continuă să ruleze.</string>
     <string name="mode_startup">Pornire</string>
     <string name="mode_startup_session">Deschide la pornire</string>
@@ -496,11 +498,11 @@
     <string name="comp_display_driver_hint">Desenează cadrele pe ecran în ambele moduri. Repornește aplicația pentru a aplica.</string>
     <string name="comp_import_adrenotools">Importă o arhivă AdrenoTools…</string>
     <string name="comp_never">niciodată</string>
-    <string name="comp_nightlies_checked">Versiunile nightly verificate %1$s</string>
+    <string name="comp_nightlies_checked">Pachete verificate %1$s</string>
     <string name="comp_title">Componente</string>
     <string name="comp_about">Despre Componente</string>
     <string name="comp_check_drivers">Verifică drivere noi</string>
-    <string name="comp_check_nightlies">Verifică versiunile nightly pentru pachete noi</string>
+    <string name="comp_check_nightlies">Caută pachete noi</string>
     <string name="comp_proton">Proton</string>
     <string name="comp_proton_note">Proton-ul ales aici rulează orice joc care nu și-a ales propriul în Steam, și o modificare făcută în Steam apare și aici. Steam înlocuiește Proton-ul Valve la actualizare; originalele sunt păstrate pentru fiecare versiune.</string>
     <string name="comp_scope">Configurare</string>
@@ -582,10 +584,10 @@
     <string name="comp_delete_package_body">Elimină pachetul din aplicație. Îl poți descărca din nou.</string>
     <string name="comp_delete_original_title">Ștergi acest original?</string>
     <string name="comp_delete_original_body">Acest original %1$s este dintr-o versiune anterioară a %2$s. Originalul versiunii curente este păstrat mereu.</string>
-    <string name="comp_nightlies_count">Pe versiunile nightly · %1$d</string>
+    <string name="comp_nightlies_count">Disponibile · %1$d</string>
     <string name="comp_channel_stable">Stabilă</string>
     <string name="comp_channel_nightly">Nightly</string>
-    <string name="comp_refresh_to_list">Reîmprospătează pentru a lista pachetele din Nightlies și DroidDeck.</string>
+    <string name="comp_refresh_to_list">Reîmprospătează pentru a lista pachetele DroidDeck.</string>
     <string name="comp_nothing_new">Nimic nou de la ultima verificare.</string>
     <string name="comp_import_wcp">Importă .wcp</string>
     <string name="comp_restore_original">Restaurează originalul acestui Proton</string>
@@ -1701,7 +1703,7 @@
     <string name="comp_imported">Importat %1$s</string>
     <string name="comp_swap_cancelled">Comutarea în așteptare a fost anulată.</string>
     <string name="comp_pick_wcp">Alege un pachet de componente (-linux .wcp)</string>
-    <string name="comp_nightlies_unreachable">Versiunile nightly nu au putut fi accesate</string>
+    <string name="comp_nightlies_unreachable">Versiunile pachetelor nu au putut fi accesate</string>
     <string name="comp_stored">Salvat %1$s</string>
     <string name="comp_download_failed">Descărcarea a eșuat: %1$s</string>
     <string name="drivers_pick_linux">Alege un driver pentru mediul de execuție Linux (arhivă -Linux sau pachet Android + Linux)</string>
@@ -2492,7 +2494,7 @@
     <string name="cmgr_original_kept">Originalul versiunii instalate este păstrat: este calea de revenire.</string>
     <string name="cmgr_not_stored">Nesalvat</string>
     <string name="cmgr_deleted_original">S-a șters originalul %1$s al %2$s.</string>
-    <string name="cmgr_nightlies_only">Descărcările vin doar din versiunile Nightlies și DroidDeck</string>
+    <string name="cmgr_nightlies_only">Descărcările vin doar din versiunile DroidDeck</string>
     <string name="cmgr_nightly_replaced">Descărcarea a eșuat: această versiune nightly poate fi fost înlocuită cu una mai nouă. Reîmprospătează lista și încearcă din nou.</string>
     <string name="cmgr_list_predates_checksums">Această listă de pachete e anterioară sumelor de control - reîmprospătează-o și încearcă din nou</string>
     <string name="cmgr_checksum_mismatch">Sumă de control incorectă</string>

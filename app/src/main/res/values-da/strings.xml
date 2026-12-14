@@ -340,6 +340,8 @@
     <string name="frozen_empty">Ingen gemte tilstande endnu. Gem tilstanden fra en sessions menu, så venter den her, indtil du indlæser eller kasserer den. En opdatering af appen kasserer gemte tilstande.</string>
     <string name="frozen_busy">Stop den kørende session for at indlæse denne tilstand.</string>
     <string name="snapshot_save_failed">Sessionen kunne ikke gemmes: %1$s</string>
+    <string name="mode_disk_spill">Sov til lager</string>
+    <string name="mode_disk_spill_hint">Mens en session sover, skrives dens hukommelse til lageret i stedet for at blive i RAM, så Android er mindre tilbøjelig til at afslutte den. Det tager lidt længere tid at vågne.</string>
     <string name="mode_suspend_note">Auto sætter på pause i baggrunden og genoptager, når den vises. Manuel venter på Genoptag. Aldrig fortsætter med at køre.</string>
     <string name="mode_startup">Opstart</string>
     <string name="mode_startup_session">Åbn ved start</string>
@@ -494,11 +496,11 @@
     <string name="comp_display_driver_hint">Tegner billeder til skærmen i begge tilstande. Genstart appen for at anvende.</string>
     <string name="comp_import_adrenotools">Importer en AdrenoTools-zip…</string>
     <string name="comp_never">aldrig</string>
-    <string name="comp_nightlies_checked">Nightlies kontrolleret %1$s</string>
+    <string name="comp_nightlies_checked">Pakker kontrolleret %1$s</string>
     <string name="comp_title">Komponenter</string>
     <string name="comp_about">Om Komponenter</string>
     <string name="comp_check_drivers">Søg efter nye drivere</string>
-    <string name="comp_check_nightlies">Søg Nightlies for nye pakker</string>
+    <string name="comp_check_nightlies">Søg efter nye pakker</string>
     <string name="comp_proton">Proton</string>
     <string name="comp_proton_note">Den Proton, der vælges her, kører alle spil, der ikke selv har valgt en i Steam, og en ændring foretaget i Steam vises også her. Steam erstatter Valves Proton, når den opdaterer; originalerne bevares for hver build.</string>
     <string name="comp_scope">Konfiguration</string>
@@ -580,10 +582,10 @@
     <string name="comp_delete_package_body">Fjerner pakken fra appen. Du kan downloade den igen.</string>
     <string name="comp_delete_original_title">Slet denne original?</string>
     <string name="comp_delete_original_body">Denne original af %1$s er fra en tidligere build af %2$s. Den aktuelle builds original bevares altid.</string>
-    <string name="comp_nightlies_count">På Nightlies · %1$d</string>
+    <string name="comp_nightlies_count">Tilgængelige · %1$d</string>
     <string name="comp_channel_stable">Stabil</string>
     <string name="comp_channel_nightly">Nightly</string>
-    <string name="comp_refresh_to_list">Opdater for at se pakker på Nightlies og DroidDeck.</string>
+    <string name="comp_refresh_to_list">Opdater for at se DroidDeck-pakkerne.</string>
     <string name="comp_nothing_new">Intet nyt siden sidste kontrol.</string>
     <string name="comp_import_wcp">Importer .wcp</string>
     <string name="comp_restore_original">Gendan denne Protons original</string>
@@ -1687,7 +1689,7 @@
     <string name="comp_imported">Importerede %1$s</string>
     <string name="comp_swap_cancelled">Den ventende udskiftning blev annulleret.</string>
     <string name="comp_pick_wcp">Vælg en komponentpakke (-linux .wcp)</string>
-    <string name="comp_nightlies_unreachable">Nightlies kunne ikke nås</string>
+    <string name="comp_nightlies_unreachable">Pakkeudgivelserne kunne ikke nås</string>
     <string name="comp_stored">Gemte %1$s</string>
     <string name="comp_download_failed">Download mislykkedes: %1$s</string>
     <string name="drivers_pick_linux">Vælg en Linux-runtime-driver (-Linux-zip eller Android + Linux-bundle)</string>
@@ -2465,7 +2467,7 @@
     <string name="cmgr_original_kept">Originalen af den installerede version beholdes: den er vejen tilbage.</string>
     <string name="cmgr_not_stored">Ikke gemt</string>
     <string name="cmgr_deleted_original">Slettede %1$s-originalen af %2$s.</string>
-    <string name="cmgr_nightlies_only">Downloads kommer kun fra Nightlies- og DroidDeck-udgivelserne</string>
+    <string name="cmgr_nightlies_only">Downloads kommer kun fra DroidDeck-udgivelser</string>
     <string name="cmgr_nightly_replaced">Download mislykkedes: denne nightly kan være erstattet af en nyere build. Opdater listen, og prøv igen.</string>
     <string name="cmgr_list_predates_checksums">Denne pakkeliste er ældre end tjeksummer - opdater den, og forsøg igen</string>
     <string name="cmgr_checksum_mismatch">Tjeksum stemmer ikke</string>

@@ -340,6 +340,8 @@
     <string name="frozen_empty">Noch keine Spielstände. Speichere den Spielstand über das Menü einer Sitzung, dann wartet er hier, bis du ihn lädst oder verwirfst. Ein App-Update verwirft Spielstände.</string>
     <string name="frozen_busy">Beende die laufende Sitzung, um diesen Spielstand zu laden.</string>
     <string name="snapshot_save_failed">Die Sitzung konnte nicht gespeichert werden: %1$s</string>
+    <string name="mode_disk_spill">Ruhezustand im Speicher</string>
+    <string name="mode_disk_spill_hint">Während eine Sitzung schläft, wird ihr Arbeitsspeicher in den Speicher geschrieben statt im RAM zu bleiben, sodass Android sie seltener beendet. Das Aufwachen dauert etwas länger.</string>
     <string name="mode_suspend_note">Auto pausiert im Hintergrund und setzt fort, sobald die App wieder sichtbar ist. Manuell wartet auf „Fortsetzen“. Nie lässt alles weiterlaufen.</string>
     <string name="mode_startup">Start</string>
     <string name="mode_startup_session">Beim Start öffnen</string>
@@ -494,11 +496,11 @@
     <string name="comp_display_driver_hint">Bringt in beiden Modi die Frames auf den Bildschirm. Starte die App neu, um dies anzuwenden.</string>
     <string name="comp_import_adrenotools">AdrenoTools-ZIP importieren…</string>
     <string name="comp_never">nie</string>
-    <string name="comp_nightlies_checked">Nightlies geprüft: %1$s</string>
+    <string name="comp_nightlies_checked">Pakete geprüft: %1$s</string>
     <string name="comp_title">Komponenten</string>
     <string name="comp_about">Über Komponenten</string>
     <string name="comp_check_drivers">Nach neuen Treibern suchen</string>
-    <string name="comp_check_nightlies">Nightlies nach neuen Paketen durchsuchen</string>
+    <string name="comp_check_nightlies">Nach neuen Paketen suchen</string>
     <string name="comp_proton">Proton</string>
     <string name="comp_proton_note">Das hier gewählte Proton führt jedes Spiel aus, das in Steam kein eigenes gewählt hat, und eine Änderung in Steam erscheint auch hier. Steam ersetzt Valves Proton bei Updates; die Originale werden pro Build aufbewahrt.</string>
     <string name="comp_scope">Konfiguration</string>
@@ -580,10 +582,10 @@
     <string name="comp_delete_package_body">Entfernt das Paket aus der App. Du kannst es erneut herunterladen.</string>
     <string name="comp_delete_original_title">Dieses Original löschen?</string>
     <string name="comp_delete_original_body">Dieses %1$s-Original stammt aus einem früheren Build von %2$s. Das Original des aktuellen Builds wird immer behalten.</string>
-    <string name="comp_nightlies_count">In den Nightlies · %1$d</string>
+    <string name="comp_nightlies_count">Verfügbar · %1$d</string>
     <string name="comp_channel_stable">Stabil</string>
     <string name="comp_channel_nightly">Nightly</string>
-    <string name="comp_refresh_to_list">Aktualisiere, um die Pakete in den Nightlies und bei DroidDeck aufzulisten.</string>
+    <string name="comp_refresh_to_list">Aktualisiere, um die DroidDeck-Pakete aufzulisten.</string>
     <string name="comp_nothing_new">Nichts Neues seit der letzten Prüfung.</string>
     <string name="comp_import_wcp">.wcp importieren</string>
     <string name="comp_restore_original">Original dieses Protons wiederherstellen</string>
@@ -1679,7 +1681,7 @@
     <string name="comp_imported">%1$s importiert</string>
     <string name="comp_swap_cancelled">Der wartende Austausch wurde abgebrochen.</string>
     <string name="comp_pick_wcp">Komponentenpaket auswählen (-linux .wcp)</string>
-    <string name="comp_nightlies_unreachable">Die Nightlies waren nicht erreichbar</string>
+    <string name="comp_nightlies_unreachable">Die Paket-Releases waren nicht erreichbar</string>
     <string name="comp_stored">%1$s gespeichert</string>
     <string name="comp_download_failed">Download fehlgeschlagen: %1$s</string>
     <string name="drivers_pick_linux">Laufzeittreiber auswählen (-Linux-ZIP oder Android + Linux-Bundle)</string>
@@ -2457,7 +2459,7 @@
     <string name="cmgr_original_kept">Das Original des installierten Builds bleibt erhalten: Es ist der Weg zurück.</string>
     <string name="cmgr_not_stored">Nicht gespeichert</string>
     <string name="cmgr_deleted_original">Das %1$s-Original von %2$s wurde gelöscht.</string>
-    <string name="cmgr_nightlies_only">Downloads kommen nur aus den Nightlies- und DroidDeck-Releases</string>
+    <string name="cmgr_nightlies_only">Downloads kommen nur aus DroidDeck-Releases</string>
     <string name="cmgr_nightly_replaced">Download fehlgeschlagen: Dieser Nightly-Build wurde vielleicht durch einen neueren ersetzt. Aktualisiere die Liste und versuche es erneut.</string>
     <string name="cmgr_list_predates_checksums">Diese Paketliste stammt aus der Zeit vor Prüfsummen - aktualisiere sie und versuche es erneut</string>
     <string name="cmgr_checksum_mismatch">Prüfsumme stimmt nicht überein</string>
