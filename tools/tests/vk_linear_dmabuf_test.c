@@ -57,12 +57,14 @@ static void check_path_choice(void) {
 }
 
 static void check_implicit_reads_linear(void) {
-    assert(vkp_implicit_dmabuf_reads_linear(0, 1, 0));
-    assert(!vkp_implicit_dmabuf_reads_linear(1, 1, 0));
-    assert(!vkp_implicit_dmabuf_reads_linear(0, 1, 1));
-    assert(!vkp_implicit_dmabuf_reads_linear(1, 1, 1));
-    assert(!vkp_implicit_dmabuf_reads_linear(0, 0, 0));
-    assert(!vkp_implicit_dmabuf_reads_linear(1, 0, 0));
+    assert(vkp_implicit_dmabuf_reads_linear(0, 1, 1, 0));
+    assert(!vkp_implicit_dmabuf_reads_linear(0, 0, 1, 0));
+    assert(!vkp_implicit_dmabuf_reads_linear(1, 1, 1, 0));
+    assert(!vkp_implicit_dmabuf_reads_linear(0, 1, 1, 1));
+    assert(!vkp_implicit_dmabuf_reads_linear(1, 1, 1, 1));
+    assert(!vkp_implicit_dmabuf_reads_linear(0, 1, 0, 0));
+    assert(!vkp_implicit_dmabuf_reads_linear(1, 1, 0, 0));
+    assert(!vkp_implicit_dmabuf_reads_linear(0, 0, 0, 0));
 }
 
 static void check_describable_layouts(void) {

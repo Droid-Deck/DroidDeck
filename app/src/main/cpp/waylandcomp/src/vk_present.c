@@ -1906,7 +1906,8 @@ struct vkp_image *vkp_image_import_dmabuf(int fd, uint32_t drm_format, uint64_t 
                                           uint32_t stride, uint32_t offset, int as_blit_dst) {
     if (w <= 0 || h <= 0 || dev_init() != 0) return NULL;
     const uint64_t client_modifier = modifier;
-    const int implicit_linear = vkp_implicit_dmabuf_reads_linear(g_drm_modifiers, modifier == MOD_INVALID, as_blit_dst);
+    const int implicit_linear = vkp_implicit_dmabuf_reads_linear(g_drm_modifiers, g_ahb_import,
+                                                                 modifier == MOD_INVALID, as_blit_dst);
     if (implicit_linear) modifier = MOD_LINEAR;
     if (modifier == MOD_INVALID) return NULL;
     if (as_blit_dst && !vkp_dmabuf_layout_describable(g_drm_modifiers, modifier)) {

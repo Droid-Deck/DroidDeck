@@ -148,8 +148,8 @@ class VkLinearDmabufTest(unittest.TestCase):
         body = function((SRC / "vk_present.c").read_text(), "vkp_image_import_dmabuf")
         keep = body.index("const uint64_t client_modifier = modifier;")
         decide = body.index(
-            "const int implicit_linear = "
-            "vkp_implicit_dmabuf_reads_linear(g_drm_modifiers, modifier == MOD_INVALID, as_blit_dst);")
+            "const int implicit_linear = vkp_implicit_dmabuf_reads_linear(g_drm_modifiers, g_ahb_import,\n"
+            "                                                                 modifier == MOD_INVALID, as_blit_dst);")
         relabel = body.index("if (implicit_linear) modifier = MOD_LINEAR;")
         self.assertLess(keep, decide)
         self.assertLess(decide, relabel)
@@ -161,6 +161,15 @@ class VkLinearDmabufTest(unittest.TestCase):
         self.assertLess(refuse, body.index("vkp_linear_dmabuf_through_buffer(g_drm_modifiers, modifier, as_blit_dst)"))
         self.assertLess(refuse, body.index("if (stride == 0 && modifier == 0)"))
         self.assertLess(refuse, body.index("image_track_dmabuf(img, fd, drm_format, client_modifier, stride, offset);"))
+
+    def test_implicit_relabel_requires_the_enabled_foreign_queue_family(self):
+        vk = (SRC / "vk_present.c").read_text()
+        init = vk.index("g_ahb_import = has_ext(exts, ne, VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME) &&")
+        self.assertIn("has_ext(exts, ne, VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME);", vk[init:init + 200])
+        enable = vk.index("dev_exts[n_dev_exts++] = VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME;")
+        self.assertIn("if (g_ahb_import) {", vk[init:enable])
+        self.assertIn("return implicit && !drm_modifiers && queue_foreign && !blit_dst;",
+                      (SRC / "vk_linear_dmabuf.h").read_text())
 
     def test_implicit_client_buffer_never_reaches_modifier_tiling_when_the_buffer_copy_fails(self):
         body = function((SRC / "vk_present.c").read_text(), "vkp_image_import_dmabuf")
