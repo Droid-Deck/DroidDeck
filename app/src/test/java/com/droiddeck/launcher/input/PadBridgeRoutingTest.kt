@@ -84,6 +84,18 @@ class PadBridgeRoutingTest {
         assertFalse(PadBridge.anyControllerConnected())
     }
 
+    @Test fun scrcpyGamepadDoesNotHideControlsOrLoopBackIntoSteam() {
+        fun xbox(external: Boolean) = device(
+            InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK, InputDevice.KEYBOARD_TYPE_NONE,
+            name = "Microsoft X-Box 360 Pad", external = external, vendor = 0x045e, product = 0x028e,
+        )
+        val mirrored = xbox(external = false)
+        assertFalse(PadBridge.anyControllerConnected())
+        assertFalse(PadBridge.isControllerKeyEvent(key(mirrored, KeyEvent.KEYCODE_BUTTON_A, KeyEvent.ACTION_DOWN)))
+        assertTrue(PadBridge.isFromController(xbox(external = true)))
+        assertTrue(PadBridge.anyControllerConnected())
+    }
+
     @Test fun homeShortcutsIgnoreHomeFromSystemKeys() {
         val gpio = device(InputDevice.SOURCE_KEYBOARD, InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC, name = "gpio-keys")
         val pad = device(InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_KEYBOARD, InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC)
@@ -171,9 +183,11 @@ class PadBridgeRoutingTest {
     private var nextId = 10
 
     private fun device(sources: Int, type: Int, keys: IntArray = intArrayOf(KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_DPAD_UP),
-        rangeSource: Int? = null, axis: Int = MotionEvent.AXIS_X, id: Int = nextId++, name: String = "routing fixture $id"): InputDevice {
+        rangeSource: Int? = null, axis: Int = MotionEvent.AXIS_X, id: Int = nextId++, name: String = "routing fixture $id",
+        external: Boolean = true, vendor: Int = 0, product: Int = 0): InputDevice {
         val builder = InputDeviceBuilder.newBuilder().setId(id).setName(name)
-            .setDescriptor("routing-$id").setExternal(true).setSources(sources).setKeyboardType(type)
+            .setDescriptor("routing-$id").setExternal(external).setVendorId(vendor).setProductId(product)
+            .setSources(sources).setKeyboardType(type)
             .setKeyCharacterMap(KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD))
         if (rangeSource != null) builder.addMotionRange(axis, rangeSource, -1f, 1f, 0f, 0f, 0f)
         val device = builder.build()
