@@ -41,7 +41,8 @@ internal fun CompanionLibraryPanel(appId: Long?) {
     var note by remember { mutableStateOf<String?>(null) }
     val installed = remember(revision) { CompanionStore.installed(context) }
     val enabled = remember(revision, appId) { appId?.let { CompanionStore.enabledId(context, it) } }
-    val files = remember(revision) {
+    // Tapping Packages rereads the import folder, even when the list was already showing.
+    val files = remember(revision, CompanionUi.libraryOpen.value) {
         CompanionUi.importDir().also { it.mkdirs() }.listFiles()
             ?.filter { it.isFile && (it.name.endsWith(".ddcompanion", true) || it.name.endsWith(".zip", true)) }
             ?.sortedByDescending { it.lastModified() }.orEmpty()
