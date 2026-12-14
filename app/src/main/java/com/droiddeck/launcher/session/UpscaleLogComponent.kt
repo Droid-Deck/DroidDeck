@@ -13,7 +13,7 @@ import java.util.Locale
 
 /**
  * upscaler.log in the session folder, so Share logs carries it: the NPU check, each game start the in-game upscaler
- * scanned, every change of what its layer reports (engine, sizes, NPU state, reason) and the layer's own log lines.
+ * scanned, every change of what its layer reports (engine, sizes, NPU state, reason) and log lines about the NPU.
  * The file appears only once a game of this session starts with the upscaler or its layer writes a status.
  */
 class UpscaleLogComponent(private val logFile: File, private val since: Long = System.currentTimeMillis()) : SessionPart() {
@@ -90,7 +90,7 @@ class UpscaleLogComponent(private val logFile: File, private val since: Long = S
 
     @Synchronized private fun startLayerLog() {
         if (!running || logcatPid != -1) return
-        logcatPid = HostProcess.startUncounted(command(since), null, logFile.parentFile, null, onLine = { line ->
+        logcatPid = HostProcess.startUncounted(command(since, Process.myUid()), null, logFile.parentFile, null, onLine = { line ->
             write("layer: $line", stamp = false)
         })
         if (logcatPid == -1) write("layer log: logcat could not be started")
@@ -112,19 +112,18 @@ class UpscaleLogComponent(private val logFile: File, private val since: Long = S
         private const val PERIOD_MS = 1000L
         private const val MAX_BYTES = 1L shl 20
 
-        /** The layer's log tags (tools/upscale/layer): an app reads its own processes' lines without READ_LOGS. */
-        private val LAYER_TAGS = listOf(
-            "DroidDeckUpscale", "DroidDeckUpscaleNPU", "DroidDeckUpscalePipe", "DroidDeckUpscaleFSR40",
-            "DroidDeckUpscaleFSR411", "DroidDeckUpscaleFSR412", "DroidDeckUpscaleFSR3", "DroidDeckUpscaleSGSR2",
-            "DroidDeckUpscaleRetire",
-        )
+        /**
+         * Lines of this app's processes about the upscaler or the NPU: the layer's own and those of Qualcomm's FastRPC and
+         * QNN libraries in the game process (they log under the game's name). Matched on the message, as logcat's regex is.
+         */
+        private const val LAYER_LINES = "QNN|Qnn|HTP|FastRPC|fastrpc|adsprpc|cdsp|rpcmem|NPU|FSR4|fsr4|SGSR|XeSS"
 
         /** Status fields that change every frame; the rest make a line only when they change. */
         private val TIMING_KEYS = setOf("gpu_us", "htp_us", "dispatches", "ts_ms")
 
-        internal fun command(sinceMillis: Long): String {
+        internal fun command(sinceMillis: Long, uid: Int): String {
             val since = "%d.%03d".format(Locale.US, sinceMillis / 1000, sinceMillis % 1000)
-            return "/system/bin/logcat -v threadtime -T $since -s " + LAYER_TAGS.joinToString(" ") { "$it:V" }
+            return "/system/bin/logcat -v threadtime -T $since --uid=$uid --regex=$LAYER_LINES"
         }
 
         internal fun statusKey(text: String): String = text.lineSequence().map { it.trim() }

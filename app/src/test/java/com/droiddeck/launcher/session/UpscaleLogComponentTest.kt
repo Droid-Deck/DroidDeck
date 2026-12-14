@@ -43,9 +43,10 @@ class UpscaleLogComponentTest {
         assertEquals("NPU check: chip ?, FastRPC no, NPU none for this chip", UpscaleLogComponent.npuLine("", false, null, null))
     }
 
-    @Test fun theLayerLogTakesOnlyTheUpscalerTagsSinceTheSessionStarted() {
-        val command = UpscaleLogComponent.command(1797204804999)
-        assertTrue(command.startsWith("/system/bin/logcat -v threadtime -T 1797204804.999 -s "))
-        assertTrue(command.contains("DroidDeckUpscaleNPU:V"))
+    @Test fun theLayerLogTakesThisAppsNpuLinesSinceTheSessionStarted() {
+        val command = UpscaleLogComponent.command(1797204804999, 10138)
+        assertTrue(command.startsWith("/system/bin/logcat -v threadtime -T 1797204804.999 --uid=10138 --regex="))
+        assertTrue(command.contains("fastrpc") && command.contains("QNN"))
+        assertEquals("the regex stays one argument", 7, command.split(' ').size)
     }
 }
