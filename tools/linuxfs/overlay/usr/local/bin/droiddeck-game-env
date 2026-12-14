@@ -1919,12 +1919,12 @@ def main():
             env = apply_game_debug_logs(env, config, debug_dir)
             if env is not before_debug:
                 print("droiddeck-game-env: game debug logs enabled for this launch", file=sys.stderr)
-            for line in launch_settings(app_id, launch_config if launch_config_valid else None, command, env):
-                print("droiddeck-game-env: " + line, file=sys.stderr)
         if gl_default and env.get("vblank_mode") == "0":
             print("droiddeck-game-env: OpenGL does not wait for the screen refresh (vblank_mode=0)", file=sys.stderr)
     if app_id and len(command) > 1 and command[1] == "waitforexitandrun":
         command = offline_without_anticheat(command, env)
+        for line in launch_settings(app_id, launch_config if launch_config_valid else None, command, env):
+            print("droiddeck-game-env: " + line, file=sys.stderr)
     env = game_logs(command, env, app_id)
     if mic_enabled == "0":
         env["AUDIO_DIRECT_MIC"] = "0"
