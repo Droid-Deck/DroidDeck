@@ -323,10 +323,25 @@ int inotify_add_watch(int fd, const char *pathname, uint32_t mask) {
     char buf[PATH_MAX];
     const char *target = rewrite_path(pathname, buf, sizeof(buf));
     if (!orig_inotify_add_watch) return -1;
+    unsigned restores = __atomic_load_n(&g_watch_restores, __ATOMIC_ACQUIRE);
     int wd = orig_inotify_add_watch(fd, target, mask);
     if (wd < 0 && errno == ENOENT && (mask & IN_ONLYDIR)) {
         ensure_dir_exists(target);
         wd = orig_inotify_add_watch(fd, target, mask);
+    }
+    while (wd > 0) {
+        unsigned mine = watch_noted(fd, wd, mask, target);
+        unsigned now = __atomic_load_n(&g_watch_restores, __ATOMIC_ACQUIRE);
+        if (now == restores) break;
+        // A restore came after the kernel added the watch, maybe before it was noted and so not replayed:
+        // added again on the restored instance, which gives the replayed watch's number if it was. Not when
+        // another thread changed or removed the watch since: the replay carried that, the later state.
+        restores = now;
+        // a record that could not be made (no memory) is repaired too: the replay had nothing of it
+        if (mine && watch_seq_of(fd, wd) != mine) break;
+        int again = orig_inotify_add_watch(fd, target, mask & ~IN_MASK_CREATE);
+        if (again != wd) watch_forget(fd, wd);
+        wd = again;
     }
     return wd;
 }
@@ -422,6 +437,7 @@ static ssize_t copy_readlink_result(char *buf, size_t bufsiz, const char *out, s
     if (ret <= 0 || out == buf) return ret;
     size_t n = (size_t)ret < bufsiz ? (size_t)ret : bufsiz;
     memcpy(buf, out, n);
+    if (n < bufsiz) buf[n] = '\0';
     return (ssize_t)n;
 }
 
@@ -454,6 +470,7 @@ ssize_t readlink(const char *pathname, char *buf, size_t bufsiz) {
 ssize_t readlinkat(int dirfd, const char *pathname, char *buf, size_t bufsiz) {
     static ssize_t (*orig_readlinkat)(int, const char *, char *, size_t) = NULL;
     if (!orig_readlinkat) orig_readlinkat = (ssize_t (*)(int, const char *, char *, size_t))dlsym(RTLD_NEXT, "readlinkat");
+    const char *given = pathname;
     DDNATV_AT_REMAP(dirfd, pathname);
     // after the remap: "proc/self/exe" relative to a descriptor for "/" is /proc/self/exe as well
     {
@@ -478,7 +495,7 @@ ssize_t readlinkat(int dirfd, const char *pathname, char *buf, size_t bufsiz) {
         const char *retry = usrmerge_retry_path(target, alt, sizeof(alt));
         if (retry) ret = orig_readlinkat(dirfd, retry, out, outsiz);
     }
-    return copy_readlink_result(buf, bufsiz, out, postprocess_readlink(pathname, out, ret, outsiz));
+    return copy_readlink_result(buf, bufsiz, out, postprocess_named_readlink(pathname, pathname == given ? pathname : NULL, out, ret, outsiz));
 }
 
 // Fortified readlink variants used by dpkg / update-alternatives
@@ -739,10 +756,8 @@ char *getcwd(char *buf, size_t size) {
     static char *(*orig_getcwd)(char *, size_t) = NULL;
     if (!orig_getcwd) orig_getcwd = (char *(*)(char *, size_t))dlsym(RTLD_NEXT, "getcwd");
     char *res = orig_getcwd ? orig_getcwd(buf, size) : NULL;
-    if (res) {
-        size_t len = strlen(res);
-        guest_path_of_mount_source(res, len, buf ? size : len + 1, NULL);
-    }
+    if (res && !buf) return guest_path_of_allocated_mount_source(res);
+    if (res) guest_path_of_mount_source(res, strlen(res), size, NULL);
     return res;
 }
 
@@ -778,7 +793,7 @@ char *realpath(const char *path, char *resolved_path) {
     char pbuf[PATH_MAX];
     const char *target = rewrite_path(path, pbuf, sizeof(pbuf));
     char *res = orig_realpath ? orig_realpath(target, resolved_path) : NULL;
-    if (res && g_ddnatv_root[0] != '\0') {
+    if (res && g_ddnatv_root[0] != '\0' && !is_rootfs_real_path(path)) {
         size_t rlen = g_ddnatv_root_len;
         if (strncmp(res, g_ddnatv_root, rlen) == 0 && (res[rlen] == '/' || res[rlen] == '\0')) {
             size_t rem_len = strlen(res + rlen);
@@ -790,7 +805,8 @@ char *realpath(const char *path, char *resolved_path) {
             }
         }
     }
-    if (res) guest_path_of_mount_source(res, strlen(res), resolved_path ? PATH_MAX : strlen(res) + 1, NULL);
+    if (res && !resolved_path) return guest_path_of_allocated_mount_source(res);
+    if (res) guest_path_of_mount_source(res, strlen(res), PATH_MAX, NULL);
     return res;
 }
 

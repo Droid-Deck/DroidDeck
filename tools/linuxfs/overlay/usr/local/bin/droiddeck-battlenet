@@ -350,6 +350,17 @@ def keeps_open(root):
     return isinstance(client, dict) and LAUNCH_BEHAVIOR[0] in client and client[LAUNCH_BEHAVIOR[0]] != LAUNCH_BEHAVIOR[1]
 
 
+def chosen_folder(root, current, library):
+    current = current.strip()
+    folder = windows_path(root, current) if current else None
+    if not folder or rootfs_drive(root, current) or not os.path.isdir(folder):
+        return False
+    try:
+        return volume_root(os.path.realpath(folder)) == volume_root(os.path.realpath(library))
+    except OSError:
+        return False
+
+
 def write_config(root, library=None):
     path = os.path.join(drive_c(root), *CONFIG)
     key, value = LAUNCH_BEHAVIOR
@@ -374,6 +385,7 @@ def write_config(root, library=None):
         client["HardwareAcceleration"] = "false"
         changes.append("acceleration")
     if library and isinstance(client.setdefault("Install", {}), dict) \
+            and not chosen_folder(root, str(client["Install"].get("DefaultInstallPath", "")), library) \
             and str(client["Install"].get("DefaultInstallPath", "")).rstrip("/\\") != install_path(root, library).rstrip("\\"):
         client["Install"]["DefaultInstallPath"] = install_path(root, library)
         changes.append("library")

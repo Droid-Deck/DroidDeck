@@ -68,6 +68,7 @@ static jmethodID g_on_compositor_frame;
 static jmethodID g_on_game_program;
 static jmethodID g_on_pointer_lock;
 static jmethodID g_on_clipboard;
+static jmethodID g_on_text_input_fallback;
 static jmethodID g_on_text_input;
 static jmethodID g_on_overlay_planes;
 static jmethodID g_on_refresh_target;
@@ -92,6 +93,8 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
             if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); g_on_game_program = NULL; }
             g_on_pointer_lock = (*env)->GetStaticMethodID(env, g_compositor_cls, "onPointerLock", "(ZII)V");
             g_on_clipboard = (*env)->GetStaticMethodID(env, g_compositor_cls, "onClipboardText", "([B)V");
+            g_on_text_input_fallback = (*env)->GetStaticMethodID(env, g_compositor_cls, "onTextInputFallback",
+                                                                "([BI)Z");
             g_on_text_input = (*env)->GetStaticMethodID(env, g_compositor_cls, "onTextInput",
                                                         "(ZLjava/lang/String;IIII)V");
             g_on_overlay_planes = (*env)->GetStaticMethodID(env, g_compositor_cls, "onOverlayPlanes", "(I)V");
@@ -201,6 +204,20 @@ void droiddeck_on_clipboard_text(const char *utf8, int len) {
     (*env)->CallStaticVoidMethod(env, g_compositor_cls, g_on_clipboard, arr);
     if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
     (*env)->DeleteLocalRef(env, arr);
+}
+
+int droiddeck_on_text_input_fallback(const char *utf8, int len, int token) {
+    JNIEnv *env;
+    if (len <= 0 || token <= 0 || !utf8 || !g_compositor_cls || !g_on_text_input_fallback || !(env = thread_env()))
+        return 0;
+    jbyteArray arr = (*env)->NewByteArray(env, len);
+    if (!arr) { (*env)->ExceptionClear(env); return 0; }
+    (*env)->SetByteArrayRegion(env, arr, 0, len, (const jbyte *)utf8);
+    jboolean accepted = (*env)->CallStaticBooleanMethod(env, g_compositor_cls, g_on_text_input_fallback, arr,
+                                                        (jint)token);
+    if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); accepted = JNI_FALSE; }
+    (*env)->DeleteLocalRef(env, arr);
+    return accepted == JNI_TRUE ? 1 : 0;
 }
 
 void droiddeck_on_text_input(int enabled, const char *program, int x, int y, int w, int h) {
@@ -376,6 +393,18 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSendKey(
     droiddeck_wayland_send_key(evdev, state);
 }
 
+JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSendKeyOrdered(
+        JNIEnv *env, jclass clazz, jint evdev, jint state) {
+    droiddeck_host_key(evdev, state);
+}
+
+JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSelectGameField(
+        JNIEnv *env, jclass clazz, jboolean copy) {
+    droiddeck_host_select_game_field(copy);
+}
+
 JNIEXPORT jboolean JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeFocusTakesTouch(
         JNIEnv *env, jclass clazz) {
@@ -430,6 +459,11 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetZeroCopy(JNIEnv *
     if (!live) { g_zero_copy = on ? 1 : 0; droiddeck_dmabuf_formats_stale(); }
     droiddeck_host_zero_copy(on ? 1 : 0, live);
     __android_log_print(ANDROID_LOG_INFO, TAG, "zero-copy layer mode %s%s", on ? "on" : "off", live ? " (live)" : "");
+}
+
+JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetMirrorCapture(JNIEnv *env, jclass clazz, jboolean on) {
+    droiddeck_host_mirror_capture(on ? 1 : 0);
 }
 
 JNIEXPORT void JNICALL
@@ -551,6 +585,11 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetUpscaler(JNIEnv *
 JNIEXPORT void JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetUpscaleSharpness(JNIEnv *env, jclass clazz, jint sharpness) {
     vkp_effects_set_upscale_sharpness(sharpness);
+}
+
+JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetUpscaleFrameGenOrder(JNIEnv *env, jclass clazz, jint order) {
+    vkp_effects_set_framegen_order(order);
 }
 
 JNIEXPORT void JNICALL
@@ -808,6 +847,15 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeTextInputCommit(JNIE
 }
 
 JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeTextInputCommitAndSubmit(
+        JNIEnv *env, jclass clazz, jbyteArray utf8) {
+    int len;
+    char *buf = dup_bytes(env, utf8, &len);
+    if (buf && len) droiddeck_host_text_commit_and_submit(buf, len);
+    free(buf);
+}
+
+JNIEXPORT void JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeTextInputPreedit(JNIEnv *env, jclass clazz, jbyteArray utf8,
                                                                         jint cursorBegin, jint cursorEnd) {
     int len;
@@ -819,6 +867,12 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeTextInputPreedit(JNI
 JNIEXPORT void JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeTextInputDelete(JNIEnv *env, jclass clazz, jint before, jint after) {
     droiddeck_host_text_delete(before, after);
+}
+
+JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeCompleteTextInputFallback(
+        JNIEnv *env, jclass clazz, jint token, jint result) {
+    droiddeck_host_text_input_fallback_complete(token, result);
 }
 
 extern void adrenotools_set_turbo(bool turbo);
@@ -871,4 +925,43 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeStreamFrame(JNIEnv *
 JNIEXPORT jint JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeStreamFrames(JNIEnv *env, jclass clazz) {
     return (jint)droiddeck_stream_frames();
+}
+
+
+#ifdef DROIDDECK_FRAME_ACQUIRE_PROBE
+extern int droiddeck_frame_worker_grant(int owner, pid_t pid, uint64_t expires, const char *path,
+                                         uint64_t dev, uint64_t ino, uint64_t receipt);
+extern void droiddeck_frame_worker_revoke(int owner, int pid);
+#endif
+
+JNIEXPORT jboolean JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_frameWorkerProbeEnabled(JNIEnv *env, jclass c) {
+#ifdef DROIDDECK_FRAME_ACQUIRE_PROBE
+    return JNI_TRUE;
+#else
+    return JNI_FALSE;
+#endif
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_frameWorkerProbeGrant(JNIEnv *env, jclass c,
+        jint owner, jint pid, jlong expires, jstring path, jlong dev, jlong ino, jlong start_ticks) {
+#ifdef DROIDDECK_FRAME_ACQUIRE_PROBE
+    if (!path || expires <= 0 || ino <= 0 || start_ticks <= 0) return JNI_FALSE;
+    const char *name = (*env)->GetStringUTFChars(env, path, NULL);
+    if (!name) return JNI_FALSE;
+    int granted = droiddeck_frame_worker_grant(owner, pid, (uint64_t)expires, name, (uint64_t)dev, (uint64_t)ino, (uint64_t)start_ticks);
+    (*env)->ReleaseStringUTFChars(env, path, name);
+    return granted ? JNI_TRUE : JNI_FALSE;
+#else
+    return JNI_FALSE;
+#endif
+}
+
+JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_frameWorkerProbeRevoke(JNIEnv *env, jclass c,
+        jint owner, jint pid) {
+#ifdef DROIDDECK_FRAME_ACQUIRE_PROBE
+    droiddeck_frame_worker_revoke(owner, pid);
+#endif
 }
