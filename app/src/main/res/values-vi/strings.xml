@@ -1726,8 +1726,8 @@
     <string name="drivers_updated_to_restart">Đã cập nhật lên %1$s %2$s. Driver hiển thị áp dụng sau khi DroidDeck khởi động lại.</string>
     <string name="drivers_auto_waits_for_session">Bản cập nhật driver sẽ chờ phiên dừng.</string>
     <string name="drivers_auto_waits_for_network">%1$s %2$s sẽ tải xuống khi bạn thoát dữ liệu di động và chế độ tiết kiệm pin.</string>
-    <string name="drivers_skipping_bad">%1$s %2$s không khởi động được phiên ở đây, nên Tự động giữ các driver đã chạy được.</string>
-    <string name="drivers_rolled_back">%1$s không khởi động được phiên hai lần, nên Tự động quay lại các driver đang hoạt động.</string>
+    <string name="drivers_skipping_bad">%1$s %2$s không chạy được trò chơi nào ở đây, nên Tự động vẫn dùng trình điều khiển đã chạy được.</string>
+    <string name="drivers_rolled_back">%1$s hai lần không chạy được trò chơi, nên Tự động đã quay lại trình điều khiển từng hoạt động.</string>
     <string name="drivers_switched_to">Đã chuyển sang %1$s %2$s.</string>
     <string name="drivers_switched_to_restart">Đã chuyển sang %1$s %2$s. Driver hiển thị áp dụng sau khi DroidDeck khởi động lại.</string>
     <string name="drivers_using">Đang dùng %1$s %2$s.</string>
@@ -4624,7 +4624,6 @@
     <string name="game_upscaler_sharpness">Độ sắc nét</string>
     <string name="game_upscaler_sharpness_value">%1$d%%</string>
     <string name="game_upscaler_sigfix">Sửa chữ ký DLSS</string>
-    <string name="game_upscaler_npu_sync">Đồng bộ NPU</string>
     <string name="game_upscaler_files">Tệp của bộ phóng to</string>
     <string name="game_upscaler_files_ready">Sẵn sàng</string>
     <string name="game_upscaler_files_missing">Chưa tải xuống</string>
@@ -4639,6 +4638,15 @@
     <string name="game_upscaler_npu_prep_failed">Chuẩn bị NPU thất bại</string>
     <string name="game_upscaler_npu_prep_progress">Đang chuẩn bị… %1$d%%</string>
     <string name="game_upscaler_npu_prep_button_ready">Sẵn sàng · %1$d%%</string>
+    <string name="game_upscaler_npu_off">NPU đang tắt</string>
+    <string name="game_upscaler_bionic_next">Dùng DroidDeck-Bionic từ lần chạy tới</string>
+    <string name="game_upscaler_bionic_later">DroidDeck-Bionic sẽ được cài sau phiên này</string>
+    <string name="game_upscaler_render">Kích thước kết xuất</string>
+    <string name="game_upscaler_render_game">Theo game</string>
+    <string name="game_upscaler_render_quality">Chất lượng</string>
+    <string name="game_upscaler_render_balanced">Cân bằng</string>
+    <string name="game_upscaler_render_performance">Hiệu năng</string>
+    <string name="game_upscaler_render_ultra">Hiệu năng cực cao</string>
     <string name="hud_metric_upscale">Phóng to trong game</string>
     <string name="upd_published_on">Phát hành %1$s · %2$s</string>
     <string name="games_files_android">Mở trong Tệp của Android</string>

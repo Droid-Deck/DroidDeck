@@ -997,8 +997,8 @@
     <string name="setup_linux_apps">Linux 应用（测试版）</string>
     <string name="drivers_auto_waits_for_session">驱动更新会等到会话结束后进行。</string>
     <string name="drivers_auto_waits_for_network">退出移动数据与省电模式后，将下载 %1$s %2$s。</string>
-    <string name="drivers_skipping_bad">%1$s %2$s 在此设备上未能启动会话，自动模式继续使用可用的驱动。</string>
-    <string name="drivers_rolled_back">%1$s 两次未能启动会话，自动模式已回到可用的驱动。</string>
+    <string name="drivers_skipping_bad">%1$s %2$s 在此设备上无法运行游戏，因此自动模式继续使用可用的驱动。</string>
+    <string name="drivers_rolled_back">%1$s 两次无法运行游戏，因此自动模式已改回可用的驱动。</string>
     <string name="drivers_using_quest">使用内置的 Quest 显示驱动与运行时默认值。</string>
     <string name="drivers_using_quest_restart">使用内置的 Quest 显示驱动与运行时默认值。显示驱动将在 DroidDeck 重启后生效。</string>
     <string name="stores_target_free_unknown">可用空间未知</string>
@@ -4626,7 +4626,6 @@
     <string name="game_upscaler_sharpness">锐度</string>
     <string name="game_upscaler_sharpness_value">%1$d%%</string>
     <string name="game_upscaler_sigfix">DLSS 签名修复</string>
-    <string name="game_upscaler_npu_sync">NPU 同步</string>
     <string name="game_upscaler_files">放大文件</string>
     <string name="game_upscaler_files_ready">就绪</string>
     <string name="game_upscaler_files_missing">未下载</string>
@@ -4641,6 +4640,15 @@
     <string name="game_upscaler_npu_prep_failed">NPU 准备失败</string>
     <string name="game_upscaler_npu_prep_progress">正在准备… %1$d%%</string>
     <string name="game_upscaler_npu_prep_button_ready">就绪 · %1$d%%</string>
+    <string name="game_upscaler_npu_off">NPU 已关闭</string>
+    <string name="game_upscaler_bionic_next">下次启动起使用 DroidDeck-Bionic</string>
+    <string name="game_upscaler_bionic_later">DroidDeck-Bionic 将在本次会话结束后安装</string>
+    <string name="game_upscaler_render">渲染尺寸</string>
+    <string name="game_upscaler_render_game">由游戏决定</string>
+    <string name="game_upscaler_render_quality">质量</string>
+    <string name="game_upscaler_render_balanced">平衡</string>
+    <string name="game_upscaler_render_performance">性能</string>
+    <string name="game_upscaler_render_ultra">超级性能</string>
     <string name="hud_metric_upscale">游戏内放大</string>
     <string name="upd_published_on">发布于 %1$s · %2$s</string>
     <string name="games_files_android">在 Android 文件中打开</string>

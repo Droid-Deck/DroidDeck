@@ -122,6 +122,14 @@ class UpscalerSettingsTest(unittest.TestCase):
             result, _ = MODULE["upscale_settings"](env, None)
         self.assertEqual("fsr4_1_lite_gpu", result["DROIDDECK_UPSCALE_BACKEND"])
 
+    def test_render_size_reaches_the_bridges_and_npu_sync_is_ignored(self):
+        env, _ = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr", "DROIDDECK_UPSCALE_RENDER": "performance",
+                                             "DROIDDECK_UPSCALE_NPU_SYNC": "1"}, None)
+        self.assertEqual("2.0", env["DROIDDECK_UPSCALE_RENDER_SCALE"])
+        self.assertEqual("async", env["DROIDDECK_UPSCALE_NPU_SYNC"])
+        env, _ = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr", "DROIDDECK_UPSCALE_RENDER": "bogus"}, None)
+        self.assertNotIn("DROIDDECK_UPSCALE_RENDER_SCALE", env)
+
     def test_fsr_mode_overrides_the_upscaler_dlls_without_spoofing(self):
         env, _ = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr", "WINEDLLOVERRIDES": "dxgi=n"}, None)
         self.assertEqual("1", env["DROIDDECK_UPSCALE"])

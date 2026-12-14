@@ -1739,8 +1739,8 @@
     <string name="drivers_updated_to_restart">Opdateret til %1$s %2$s. Skærmdriveren træder i kraft, når DroidDeck genstarter.</string>
     <string name="drivers_auto_waits_for_session">Driveropdateringer venter, til sessionen stoppes.</string>
     <string name="drivers_auto_waits_for_network">%1$s %2$s hentes, når du forlader mobildata og batterisparetilstand.</string>
-    <string name="drivers_skipping_bad">%1$s %2$s startede ingen session her, så Automatisk holder sig til de drivere, der gjorde.</string>
-    <string name="drivers_rolled_back">%1$s startede ingen session to gange, så Automatisk gik tilbage til de drivere, der virkede.</string>
+    <string name="drivers_skipping_bad">%1$s %2$s kunne ikke få et spil til at køre her, så Automatisk bliver ved de drivere, der kunne.</string>
+    <string name="drivers_rolled_back">%1$s kunne ikke få et spil til at køre to gange, så Automatisk gik tilbage til de drivere, der virkede.</string>
     <string name="drivers_switched_to">Skiftet til %1$s %2$s.</string>
     <string name="drivers_switched_to_restart">Skiftet til %1$s %2$s. Skærmdriveren træder i kraft, når DroidDeck genstarter.</string>
     <string name="drivers_using">Bruger %1$s %2$s.</string>
@@ -4655,7 +4655,6 @@
     <string name="game_upscaler_sharpness">Skarphed</string>
     <string name="game_upscaler_sharpness_value">%1$d%%</string>
     <string name="game_upscaler_sigfix">DLSS-signaturrettelse</string>
-    <string name="game_upscaler_npu_sync">NPU-synkronisering</string>
     <string name="game_upscaler_files">Opskaleringsfiler</string>
     <string name="game_upscaler_files_ready">Klar</string>
     <string name="game_upscaler_files_missing">Ikke hentet</string>
@@ -4670,6 +4669,15 @@
     <string name="game_upscaler_npu_prep_failed">Forberedelse af NPU mislykkedes</string>
     <string name="game_upscaler_npu_prep_progress">Forbereder… %1$d%%</string>
     <string name="game_upscaler_npu_prep_button_ready">Klar · %1$d%%</string>
+    <string name="game_upscaler_npu_off">NPU slået fra</string>
+    <string name="game_upscaler_bionic_next">Bruger DroidDeck-Bionic fra næste start</string>
+    <string name="game_upscaler_bionic_later">DroidDeck-Bionic installeres efter denne session</string>
+    <string name="game_upscaler_render">Renderstørrelse</string>
+    <string name="game_upscaler_render_game">Spillets valg</string>
+    <string name="game_upscaler_render_quality">Kvalitet</string>
+    <string name="game_upscaler_render_balanced">Balanceret</string>
+    <string name="game_upscaler_render_performance">Ydelse</string>
+    <string name="game_upscaler_render_ultra">Ultra-ydelse</string>
     <string name="hud_metric_upscale">Opskalering i spil</string>
     <string name="upd_published_on">Udgivet %1$s · %2$s</string>
     <string name="games_files_android">Åbn i Android Filer</string>
