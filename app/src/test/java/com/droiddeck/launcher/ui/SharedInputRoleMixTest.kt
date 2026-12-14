@@ -57,9 +57,9 @@ class SharedInputRoleMixTest {
     }
     @Test fun gameOwnedPartsCannotBecomeSharedChoices() {
         val library = InputLibraries.read(context)
-            .withGamePart(false, "game:private", "Private", InputRole.PHYSICAL, bindingsId = "private-physical")
-        assertFalse(quickRoleChoices(library, InputRole.PHYSICAL).any { it.first == "private-physical" })
-        assertTrue(runCatching { library.selectPart(false, InputRole.PHYSICAL, "private-physical") }.isFailure)
-        assertTrue(runCatching { library.chooseBindings("game", InputRole.PHYSICAL, "private-physical") }.isFailure)
+            .withGamePart(false, "game:private", "Private", InputRole.PRIMARY, bindingsId = "private-primary")
+        assertFalse(quickRoleChoices(library, InputRole.PRIMARY).any { it.first == "private-primary" })
+        assertTrue(runCatching { library.selectPart(false, InputRole.PRIMARY, "private-primary") }.isFailure)
+        assertTrue(runCatching { library.chooseBindings("game", InputRole.PRIMARY, "private-primary") }.isFailure)
     }
 }
