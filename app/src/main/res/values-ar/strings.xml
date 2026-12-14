@@ -4470,7 +4470,6 @@
     <string name="theme_custom_rgb">وضع RGB</string>
     <string name="theme_custom_rgb_hint">تدوير اللونين الأساسي والإبراز عبر ألوان قوس قزح.</string>
     <string name="theme_custom_rgb_locked">يتم التحكم فيه بواسطة وضع RGB عند تفعيله.</string>
-<<<<<<< HEAD
     <string name="shader_prep_title">تحضير المظللات</string>
     <string name="shader_prep_complete">مكتمل</string>
     <string name="shader_prep_waiting">في الانتظار</string>
@@ -5176,7 +5175,6 @@
     <string name="comp_games_none">لا توجد لعبة بإعدادات خاصة بعد.</string>
     <string name="comp_games_add">إضافة لعبة</string>
     <string name="comp_auto_other_protons">للوضع التلقائي إصدارات لـ %1$s</string>
-=======
     <string name="input_hold_properties">خصائص الضغط المطوّل</string>
     <string name="input_hold_name">%1$s · ضغط مطوّل</string>
     <string name="input_double_properties">خصائص النقر المزدوج</string>
@@ -5189,5 +5187,4 @@
     <string name="input_millis">مللي ثانية</string>
     <string name="input_repeat_delay">فاصل التكرار</string>
     <string name="input_export_dropped">لا يمكن لتنسيق تخطيط Steam تخزين الضغط المطوّل أو النقر المزدوج أو التكرار، لذلك لا يوجد تصدير لهذا التخطيط.</string>
->>>>>>> ff2eac3bb (feat(input): hold and double-tap actions, autofire, and physical button bindings for screen keys)
 </resources>

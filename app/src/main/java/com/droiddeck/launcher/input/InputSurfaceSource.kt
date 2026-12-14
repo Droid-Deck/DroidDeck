@@ -140,7 +140,7 @@ class InputSurfaceSource(private val pad: PadBridge, private val role: InputRole
         }
         if (double.configured) {
             pendingSingle = true
-            if (!hold.configured && !element.repeat) handler.postDelayed(startHeld, ScreenKeyTiming.doubleMs)
+            if (!hold.configured && !element.turbo) handler.postDelayed(startHeld, ScreenKeyTiming.doubleMs)
         } else update(1f)
         if (hold.configured) handler.postDelayed(startHold, ScreenKeyTiming.holdMs)
     }

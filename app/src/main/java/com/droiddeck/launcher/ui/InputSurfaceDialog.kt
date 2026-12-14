@@ -66,11 +66,8 @@ import com.droiddeck.launcher.input.*
 import com.droiddeck.launcher.session.SessionState
 
 private data class SurfaceSnapshot(val elements: List<InputSurfaceElement>, val actions: Map<String, InputAction>,
-<<<<<<< HEAD
-    val clicks: Map<String, InputAction>, val scale: Float, val aspect: Float, val hidden: Set<InputCommand>, val gamepad: GamepadScaler?)
-=======
-    val clicks: Map<String, InputAction>, val holds: Map<String, InputAction>, val doubles: Map<String, InputAction>, val scale: Float, val aspect: Float)
->>>>>>> ff2eac3bb (feat(input): hold and double-tap actions, autofire, and physical button bindings for screen keys)
+    val clicks: Map<String, InputAction>, val holds: Map<String, InputAction>, val doubles: Map<String, InputAction>,
+    val scale: Float, val aspect: Float, val hidden: Set<InputCommand>, val gamepad: GamepadScaler?)
 
 private class GamepadScaler(private val context: android.content.Context, val width: Int, val height: Int,
     private val layout: SavedInputLayout) {
@@ -131,17 +128,19 @@ private class SurfaceDraft(val layout: SavedInputLayout, val preset: SavedInputB
         return OnScreenLayout.fit(placed, from, 1f, (aspect * 1000).roundToInt().coerceAtLeast(1), 1000, Rect())
     }
     val element get() = elements.firstOrNull { it.id == selected } ?: shown.firstOrNull { it.id == selected }
-<<<<<<< HEAD
-    val dirty get() = elements != layout.elements || actions != preset.elements || clicks != preset.clicks || layoutScale != layout.scale ||
+    val dirty get() = elements != layout.elements || actions != preset.elements || clicks != preset.clicks ||
+        holds != preset.holds || doubles != preset.doubles || layoutScale != layout.scale ||
         aspect != layout.aspect || hidden != layout.style.hidden
     private var lastAssigned: String? = null
-    fun checkpoint() { lastAssigned = null; history = (history + SurfaceSnapshot(elements, actions, clicks, layoutScale, aspect, hidden, gamepad)).takeLast(40) }
+    fun checkpoint() { lastAssigned = null; history = (history + SurfaceSnapshot(elements, actions, clicks, holds, doubles, layoutScale, aspect, hidden, gamepad)).takeLast(40) }
     fun undo() {
         val saved = history.lastOrNull() ?: return
         lastAssigned = null
         elements = saved.elements
         actions = saved.actions
         clicks = saved.clicks
+        holds = saved.holds
+        doubles = saved.doubles
         layoutScale = saved.scale
         aspect = saved.aspect
         hidden = saved.hidden
@@ -151,12 +150,6 @@ private class SurfaceDraft(val layout: SavedInputLayout, val preset: SavedInputB
         pieceLayout = null
         history = history.dropLast(1)
     }
-=======
-    val dirty get() = elements != layout.elements || actions != preset.elements || clicks != preset.clicks ||
-        holds != preset.holds || doubles != preset.doubles || layoutScale != layout.scale || aspect != layout.aspect
-    fun checkpoint() { history = (history + SurfaceSnapshot(elements, actions, clicks, holds, doubles, layoutScale, aspect)).takeLast(40) }
-    fun undo() { history.lastOrNull()?.let { elements = it.elements; actions = it.actions; clicks = it.clicks; holds = it.holds; doubles = it.doubles; layoutScale = it.scale; aspect = it.aspect; history = history.dropLast(1) } }
->>>>>>> ff2eac3bb (feat(input): hold and double-tap actions, autofire, and physical button bindings for screen keys)
     private fun adoptDisplayedFrame(context: android.content.Context): Boolean {
         if (canvas.width <= 0 || canvas.height <= 0 || shown.isEmpty() || aspect <= 0f || (aspect < 1f) == (canvasAspect < 1f)) return false
         val open = toolsExpanded
@@ -345,25 +338,18 @@ internal fun InputSurfaceDialog(profile: String, onDismiss: () -> Unit, onChange
             return library.withLayout(framed.copy(style = framed.style.copy(hidden = draft.hidden))).withPreset(bindings.copy(
                     elements = draft.actions.filterKeys { id -> draft.elements.any { it.id == id } },
                     clicks = draft.clicks.filterKeys { id -> draft.elements.any { it.id == id && it.hasClick } },
+                    holds = draft.holds.filterKeys { id -> draft.elements.any { it.id == id && it.hasHold } },
+                    doubles = draft.doubles.filterKeys { id -> draft.elements.any { it.id == id && it.hasHold } },
                 ))
         }
         var forked: String? = null
         runCatching {
             InputLibraries.update(context) { latest ->
-<<<<<<< HEAD
                 if (gameEdit == null) change(latest, savedLayout.id, savedBindings.id)
                 else gameEdit.apply(latest) { editable, part ->
                     forked = requireNotNull(part.layout).takeIf { it != savedLayout.id }
                     change(editable, requireNotNull(part.layout), part.bindings)
                 }
-=======
-                val l = latest.layouts.first { it.id == savedLayout.id }
-                val p = latest.preset(savedBindings.id)
-                latest.withLayout(OnScreenLayout.withFrame(context, l, draft.elements, draft.aspect, draft.layoutScale)).withPreset(p.copy(elements = draft.actions.filterKeys { id -> draft.elements.any { it.id == id } },
-                    clicks = draft.clicks.filterKeys { id -> draft.elements.any { it.id == id && it.hasClick } },
-                    holds = draft.holds.filterKeys { id -> draft.elements.any { it.id == id && it.hasHold } },
-                    doubles = draft.doubles.filterKeys { id -> draft.elements.any { it.id == id && it.hasHold } }))
->>>>>>> ff2eac3bb (feat(input): hold and double-tap actions, autofire, and physical button bindings for screen keys)
             }
         }.onSuccess {
             forked?.let { com.droiddeck.launcher.input.AirTriggerPrefs.copyLayout(context, savedLayout.id, it) }
@@ -411,7 +397,7 @@ internal fun InputSurfaceDialog(profile: String, onDismiss: () -> Unit, onChange
             when {
                 draft.properties && element != null -> {
                     var properties by remember(element.id) { mutableStateOf(element) }
-                    var holdRepeat by remember(element.id) { mutableStateOf(element.repeat) }
+                    var holdRepeat by remember(element.id) { mutableStateOf(element.turbo) }
                     val menuHost = rememberMenuHost()
                     InputActionEditor(if (draft.actionPart == ElementSource.CLICK) InputControl.A else element.control,
                         draft.actionFor(element, draft.actionPart),
@@ -432,10 +418,6 @@ internal fun InputSurfaceDialog(profile: String, onDismiss: () -> Unit, onChange
                         }, detail = if (bindingUsers > 1) stringResource(R.string.input_shared_detail, savedBindings.name, bindingUsers)
                             else "${library.profile(profile).name} · ${roleLabel(role)}", onSave = { action ->
                             draft.checkpoint()
-<<<<<<< HEAD
-                            if (draft.clickProperties) draft.clicks = draft.clicks + (element.id to action) else draft.actions = draft.actions + (element.id to action)
-                            draft.update(properties.copy(name = properties.name.trim().ifBlank { element.name }), checkpointed = true)
-=======
                             when (draft.actionPart) {
                                 ElementSource.CLICK -> draft.clicks = draft.clicks + (element.id to action)
                                 ElementSource.HOLD -> draft.holds = if (action is InputAction.Disabled) draft.holds - element.id else draft.holds + (element.id to action)
@@ -443,8 +425,7 @@ internal fun InputSurfaceDialog(profile: String, onDismiss: () -> Unit, onChange
                                 null -> draft.actions = draft.actions + (element.id to action)
                             }
                             draft.update(properties.copy(name = properties.name.trim().ifBlank { element.name },
-                                repeat = if (draft.actionPart == ElementSource.HOLD) holdRepeat else properties.repeat))
->>>>>>> ff2eac3bb (feat(input): hold and double-tap actions, autofire, and physical button bindings for screen keys)
+                                turbo = if (draft.actionPart == ElementSource.HOLD) holdRepeat else properties.turbo))
                             draft.properties = false
                         })
                 }

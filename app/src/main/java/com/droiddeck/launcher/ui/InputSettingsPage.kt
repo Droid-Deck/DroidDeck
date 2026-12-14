@@ -65,13 +65,8 @@ private fun InputSettingsPane(onBack: () -> Unit, onChanged: () -> Unit) {
     }
 }
 
-<<<<<<< HEAD
 private enum class InputPage { HOME, PROFILE, BUTTONS, SOURCE, LAYOUTS, REUSE }
-private data class InputBindingEdit(val preset: String, val control: InputControl, val element: InputSurfaceElement? = null, val key: PhysicalInputKey? = null, val click: Boolean = false)
-=======
-private enum class InputPage { HOME, PROFILE, SOURCE, LAYOUTS, REUSE }
-private data class InputBindingEdit(val preset: String, val control: InputControl, val element: InputSurfaceElement? = null, val key: PhysicalInputKey? = null, val part: ElementSource? = null)
->>>>>>> ff2eac3bb (feat(input): hold and double-tap actions, autofire, and physical button bindings for screen keys)
+private data class InputBindingEdit(val preset: String, val control: InputControl, val element: InputSurfaceElement? = null, val key: PhysicalInputKey? = null, val part: ElementSource? = null, val click: Boolean = false)
 private data class InputNameRequest(val title: Int, val initial: String, val sources: List<Pair<String, String>> = emptyList(),
     val source: String = "", val offerSharing: Boolean = false, val save: (String, String, Boolean) -> Unit)
 private data class InputConfirmation(val title: String, val detail: String, val action: () -> Unit)
@@ -500,20 +495,13 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
                 managingLayout = null
                 rename(R.string.input_rename_layout, saved.name) { name -> update { it.withLayout(saved.copy(name = name)) } }
             }
-<<<<<<< HEAD
-            val exported = remember(saved, library) { exportedLayout(saved) }
-=======
             val exportBindings = remember(saved, library) {
                 library.bindings.firstOrNull { it.id == preset.id && it.layoutId == saved.id }
                     ?: library.bindings.firstOrNull { it.layoutId == saved.id }
             }
             val dropped = remember(saved, exportBindings) { InputLayoutFile.droppedFeatures(saved, exportBindings) }
-            val exported = remember(saved, exportBindings) {
-                val metrics = inputDisplayMetrics(context, if (saved.screen == InputLayoutScreen.SECONDARY) InputRole.SECONDARY else InputRole.PRIMARY)
-                InputLayoutFile.export(saved, exportBindings, metrics.widthPixels, metrics.heightPixels)
-            }
+            val exported = remember(saved, library) { exportedLayout(saved) }
             if (dropped) InputHint(stringResource(R.string.input_export_dropped))
->>>>>>> ff2eac3bb (feat(input): hold and double-tap actions, autofire, and physical button bindings for screen keys)
             if (exported != null) SecondaryButton(stringResource(R.string.screen_key_layout_export)) {
                 managingLayout = null
                 exporting = exported

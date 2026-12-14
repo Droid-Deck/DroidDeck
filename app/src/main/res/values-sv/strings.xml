@@ -4306,7 +4306,6 @@
     <string name="theme_custom_rgb">RGB-läge</string>
     <string name="theme_custom_rgb_hint">Växlar huvudfärgen och markeringsfärgen genom regnbågens färger.</string>
     <string name="theme_custom_rgb_locked">Styrs av RGB-läget när det är aktiverat.</string>
-<<<<<<< HEAD
     <string name="shader_prep_title">Förbered shaders</string>
     <string name="shader_prep_complete">Klart</string>
     <string name="shader_prep_waiting">Väntar</string>
@@ -5012,7 +5011,6 @@
     <string name="comp_games_none">Inget spel har egna inställningar ännu.</string>
     <string name="comp_games_add">Lägg till ett spel</string>
     <string name="comp_auto_other_protons">Auto har byggen för %1$s</string>
-=======
     <string name="input_hold_properties">Egenskaper för långt tryck</string>
     <string name="input_hold_name">%1$s · Långt tryck</string>
     <string name="input_double_properties">Egenskaper för dubbeltryck</string>
@@ -5025,5 +5023,4 @@
     <string name="input_millis">ms</string>
     <string name="input_repeat_delay">Upprepningsintervall</string>
     <string name="input_export_dropped">Steams layoutformat sparar inte långt tryck, dubbeltryck eller upprepning, så den här layouten kan inte exporteras.</string>
->>>>>>> ff2eac3bb (feat(input): hold and double-tap actions, autofire, and physical button bindings for screen keys)
 </resources>

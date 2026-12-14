@@ -4306,7 +4306,6 @@
     <string name="theme_custom_rgb">RGB-modus</string>
     <string name="theme_custom_rgb_hint">Veksler hovedfargen og fremhevingsfargen gjennom regnbuens farger.</string>
     <string name="theme_custom_rgb_locked">Styres av RGB-modus når den er aktivert.</string>
-<<<<<<< HEAD
     <string name="shader_prep_title">Forbered shadere</string>
     <string name="shader_prep_complete">Fullført</string>
     <string name="shader_prep_waiting">Venter</string>
@@ -5012,7 +5011,6 @@
     <string name="comp_games_none">Ingen spill har egne innstillinger ennå.</string>
     <string name="comp_games_add">Legg til et spill</string>
     <string name="comp_auto_other_protons">Auto har bygg for %1$s</string>
-=======
     <string name="input_hold_properties">Egenskaper for langt trykk</string>
     <string name="input_hold_name">%1$s · Langt trykk</string>
     <string name="input_double_properties">Egenskaper for dobbeltklikk</string>
@@ -5025,5 +5023,4 @@
     <string name="input_millis">ms</string>
     <string name="input_repeat_delay">Gjentakelsesintervall</string>
     <string name="input_export_dropped">Steams layoutformat lagrer ikke langt trykk, dobbeltklikk eller gjentakelse, så dette oppsettet kan ikke eksporteres.</string>
->>>>>>> ff2eac3bb (feat(input): hold and double-tap actions, autofire, and physical button bindings for screen keys)
 </resources>

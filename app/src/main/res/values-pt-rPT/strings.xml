@@ -4345,7 +4345,6 @@
     <string name="theme_custom_rgb">Modo RGB</string>
     <string name="theme_custom_rgb_hint">Percorre as cores principal e de destaque por todo o arco-íris.</string>
     <string name="theme_custom_rgb_locked">Controlado pelo modo RGB enquanto estiver ativado.</string>
-<<<<<<< HEAD
     <string name="shader_prep_title">Preparar shaders</string>
     <string name="shader_prep_complete">Concluído</string>
     <string name="shader_prep_waiting">A aguardar</string>
@@ -5051,7 +5050,6 @@
     <string name="comp_games_none">Ainda nenhum jogo tem definições próprias.</string>
     <string name="comp_games_add">Adicionar um jogo</string>
     <string name="comp_auto_other_protons">O Auto tem versões para %1$s</string>
-=======
     <string name="input_hold_properties">Propriedades de pressão longa</string>
     <string name="input_hold_name">%1$s · Pressão longa</string>
     <string name="input_double_properties">Propriedades de duplo toque</string>
@@ -5064,5 +5062,4 @@
     <string name="input_millis">ms</string>
     <string name="input_repeat_delay">Intervalo de repetição</string>
     <string name="input_export_dropped">O formato de esquema do Steam não guarda pressão longa, duplo toque nem repetição, por isso este esquema não pode ser exportado.</string>
->>>>>>> ff2eac3bb (feat(input): hold and double-tap actions, autofire, and physical button bindings for screen keys)
 </resources>

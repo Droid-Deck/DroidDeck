@@ -4275,7 +4275,6 @@
     <string name="theme_custom_rgb">RGB モード</string>
     <string name="theme_custom_rgb_hint">メインカラーと強調表示の色を虹色に切り替えます。</string>
     <string name="theme_custom_rgb_locked">有効時は RGB モードによって制御されます。</string>
-<<<<<<< HEAD
     <string name="shader_prep_title">シェーダーを準備</string>
     <string name="shader_prep_complete">完了</string>
     <string name="shader_prep_waiting">待機中</string>
@@ -4981,7 +4980,6 @@
     <string name="comp_games_none">個別の設定があるゲームはまだありません。</string>
     <string name="comp_games_add">ゲームを追加</string>
     <string name="comp_auto_other_protons">自動のビルドがあるのは %1$s です</string>
-=======
     <string name="input_hold_properties">長押しのプロパティ</string>
     <string name="input_hold_name">%1$s · 長押し</string>
     <string name="input_double_properties">ダブルタップのプロパティ</string>
@@ -4994,5 +4992,4 @@
     <string name="input_millis">ミリ秒</string>
     <string name="input_repeat_delay">リピート間隔</string>
     <string name="input_export_dropped">Steam のレイアウト形式は長押し・ダブルタップ・リピートを保存できないため、このレイアウトは書き出せません。</string>
->>>>>>> ff2eac3bb (feat(input): hold and double-tap actions, autofire, and physical button bindings for screen keys)
 </resources>

@@ -35,8 +35,9 @@ internal class InputActionDraft(initial: InputAction) {
     }
 }
 
-internal fun InputAction.validAs(control: InputControl, element: InputSurfaceElement?, click: Boolean) =
-    if (click) validForClick() else if (element != null) validFor(element) else validFor(control)
+internal fun InputAction.validAs(control: InputControl, element: InputSurfaceElement?, click: Boolean, tapOnly: Boolean = false, nativeAllowed: Boolean = true) =
+    if (tapOnly) (nativeAllowed || this !is InputAction.Native) && validForTap()
+    else if (click) validForClick() else if (element != null) validFor(element) else validFor(control)
 
 @Composable
 internal fun InputActionEditor(
@@ -46,42 +47,14 @@ internal fun InputActionEditor(
     click: Boolean = false, tapOnly: Boolean = false,
 ) {
     val host = rememberMenuHost()
-<<<<<<< HEAD
     val draft = remember(current, title) { InputActionDraft(current) }
-=======
-    var draft by remember(current, title) { mutableStateOf(current) }
-    val drafts = remember(current, title) { mutableMapOf<String, InputAction>() }
-    fun typeOf(action: InputAction): String = when (action) {
-        is InputAction.Native -> "native"; InputAction.Disabled -> "disabled"
-        is InputAction.MouseButton -> "mouse"; is InputAction.Command -> "command"
-        is InputAction.Pointer -> "pointer"; is InputAction.Scroll -> "scroll"
-        is InputAction.Directions -> "directions"; is InputAction.Keys -> "keys"
-    }
-    var localType by remember(current, title) { mutableStateOf(typeOf(current).takeUnless { it == "native" || it == "disabled" } ?: "keys") }
-    fun switch(type: String, initial: () -> InputAction) {
-        drafts[typeOf(draft)] = draft
-        draft = drafts[type] ?: initial()
-        if (type != "native" && type != "disabled") localType = type
-    }
-    var keys by remember { mutableStateOf(false) }
-    var direction by remember { mutableStateOf<Int?>(null) }
-    val nativeAllowed = !tapOnly || nativeTargets
-    fun valid(action: InputAction) = if (tapOnly) (nativeAllowed || action !is InputAction.Native) && action.validForTap()
-        else if (click) action.validForClick()
-        else if (element != null) action.validFor(element) else action.validFor(control)
-    val nativeOptions = remember(control, element, nativeTargets, click, tapOnly) {
-        (listOf(InputAction.Native()) + if (nativeTargets) InputControl.entries.map { InputAction.Native(it) } else emptyList()).filter(::valid)
-    }
-    val route = when (draft) { is InputAction.Native -> 0; InputAction.Disabled -> 2; else -> 1 }
->>>>>>> ff2eac3bb (feat(input): hold and double-tap actions, autofire, and physical button bindings for screen keys)
     BackHandler(onBack = onBack)
     SettingsPage(host, title, onBack, eyebrow = stringResource(R.string.input_properties), lede = detail,
-        action = { PrimaryButton(stringResource(R.string.gesture_save_changes), enabled = draft.action.validAs(control, element, click),
+        action = { PrimaryButton(stringResource(R.string.gesture_save_changes), enabled = draft.action.validAs(control, element, click, tapOnly, !tapOnly || nativeTargets),
             modifier = Modifier.testTag("input-action-save")) { onSave(draft.action) } }) {
         properties?.invoke(this, draft.action)
         Spacer(Modifier.height(12.dp))
-<<<<<<< HEAD
-        InputActionFields(host, control, draft, element, nativeTargets, click)
+        InputActionFields(host, control, draft, element, nativeTargets, click, tapOnly)
     }
 }
 
@@ -89,14 +62,14 @@ internal fun InputActionEditor(
 @Composable
 internal fun InputActionFields(
     host: MenuHost, control: InputControl, draft: InputActionDraft,
-    element: InputSurfaceElement? = null, nativeTargets: Boolean = true, click: Boolean = false,
+    element: InputSurfaceElement? = null, nativeTargets: Boolean = true, click: Boolean = false, tapOnly: Boolean = false,
 ) {
     val context = LocalContext.current
     var keys by remember { mutableStateOf(false) }
     var direction by remember { mutableStateOf<Int?>(null) }
     val nativeOptions = remember(control, element, nativeTargets, click) {
         (listOf(InputAction.Native()) + if (nativeTargets) InputControl.entries.map { InputAction.Native(it) } else emptyList())
-            .filter { it.validAs(control, element, click) }
+            .filter { it.validAs(control, element, click, tapOnly, !tapOnly || nativeTargets) }
     }
     val route = when (draft.action) { is InputAction.Native -> 0; InputAction.Disabled -> 2; else -> 1 }
     SheetChips(listOf(stringResource(R.string.flow_route_pad), stringResource(R.string.flow_route_keys), stringResource(R.string.flow_route_none)), route, width = 64.dp) {
@@ -133,37 +106,6 @@ internal fun InputActionFields(
                         control.dimensions == 2 -> R.string.input_axis_action_hint
                         control == InputControl.LT || control == InputControl.RT -> R.string.input_trigger_action_hint
                         else -> null
-=======
-        SheetChips((if (nativeAllowed) listOf(stringResource(R.string.input_route_controller)) else emptyList()) +
-            listOf(stringResource(R.string.input_route_local), stringResource(R.string.input_disabled)),
-            if (nativeAllowed) route else route - 1) { chips ->
-            when (val it = if (nativeAllowed) chips else chips + 1) {
-                0 -> switch("native") { nativeOptions.firstOrNull() ?: InputAction.Disabled }
-                2 -> switch("disabled") { InputAction.Disabled }
-                else -> switch(localType) { InputAction.Keys(listOf(28)) }
-            }
-        }
-        Spacer(Modifier.height(16.dp))
-        when (route) {
-            0 -> SettingsGroup(stringResource(R.string.input_route_controller)) {
-                ChoiceRow(host, "native-target", stringResource(R.string.input_remap_native), stringResource(R.string.input_controller_route_hint),
-                    nativeOptions.map { it to (it.target?.label ?: stringResource(if (nativeTargets) R.string.input_native else R.string.input_normal_binding)) },
-                    draft as InputAction.Native) { draft = it }
-            }
-            2 -> Unit
-            else -> {
-                val types = listOf("keys" to stringResource(R.string.input_keys), "mouse" to stringResource(R.string.input_mouse_click),
-                    "command" to stringResource(R.string.input_command)) + if (!tapOnly && control.dimensions == 2) listOf(
-                    "pointer" to stringResource(R.string.input_pointer), "scroll" to stringResource(R.string.input_scroll),
-                    "directions" to stringResource(R.string.input_direction_keys)) else emptyList()
-                val type = when (draft) { is InputAction.MouseButton -> "mouse"; is InputAction.Command -> "command";
-                    is InputAction.Pointer -> "pointer"; is InputAction.Scroll -> "scroll"; is InputAction.Directions -> "directions"; else -> "keys" }
-                SettingsGroup(stringResource(R.string.input_action)) {
-                    ChoiceRow(host, "action-type", stringResource(R.string.input_action), null, types, type) {
-                        switch(it) { when (it) { "mouse" -> InputAction.MouseButton(272); "command" -> InputAction.Command(InputCommand.MENU);
-                            "pointer" -> InputAction.Pointer(); "scroll" -> InputAction.Scroll();
-                            "directions" -> InputAction.Directions(103, 106, 108, 105); else -> InputAction.Keys(listOf(28)) } }
->>>>>>> ff2eac3bb (feat(input): hold and double-tap actions, autofire, and physical button bindings for screen keys)
                     }
                     hint?.let { Text(stringResource(it), Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }

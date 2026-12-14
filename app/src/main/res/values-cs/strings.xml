@@ -4388,7 +4388,6 @@
     <string name="theme_custom_rgb">Režim RGB</string>
     <string name="theme_custom_rgb_hint">Mění hlavní barvu a barvu zvýraznění v celém spektru duhy.</string>
     <string name="theme_custom_rgb_locked">Při zapnutí je řízeno režimem RGB.</string>
-<<<<<<< HEAD
     <string name="shader_prep_title">Připravit shadery</string>
     <string name="shader_prep_complete">Dokončeno</string>
     <string name="shader_prep_waiting">Čeká se</string>
@@ -5094,7 +5093,6 @@
     <string name="comp_games_none">Zatím žádná hra nemá vlastní nastavení.</string>
     <string name="comp_games_add">Přidat hru</string>
     <string name="comp_auto_other_protons">Auto má sestavení pro %1$s</string>
-=======
     <string name="input_hold_properties">Vlastnosti dlouhého stisku</string>
     <string name="input_hold_name">%1$s · Dlouhý stisk</string>
     <string name="input_double_properties">Vlastnosti dvojitého klepnutí</string>
@@ -5107,5 +5105,4 @@
     <string name="input_millis">ms</string>
     <string name="input_repeat_delay">Interval opakování</string>
     <string name="input_export_dropped">Formát rozvržení Steamu neumí uložit dlouhý stisk, dvojité klepnutí ani opakování, proto toto rozvržení nelze exportovat.</string>
->>>>>>> ff2eac3bb (feat(input): hold and double-tap actions, autofire, and physical button bindings for screen keys)
 </resources>

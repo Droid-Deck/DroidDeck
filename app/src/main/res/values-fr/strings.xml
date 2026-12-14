@@ -4345,7 +4345,6 @@
     <string name="theme_custom_rgb">Mode RGB</string>
     <string name="theme_custom_rgb_hint">Fait défiler les couleurs principale et de mise en évidence dans tout l’arc-en-ciel.</string>
     <string name="theme_custom_rgb_locked">Contrôlé par le mode RGB lorsqu’il est activé.</string>
-<<<<<<< HEAD
     <string name="shader_prep_title">Préparer les shaders</string>
     <string name="shader_prep_complete">Terminé</string>
     <string name="shader_prep_waiting">En attente</string>
@@ -5051,7 +5050,6 @@
     <string name="comp_games_none">Aucun jeu n\'a encore ses propres réglages.</string>
     <string name="comp_games_add">Ajouter un jeu</string>
     <string name="comp_auto_other_protons">Auto a des versions pour %1$s</string>
-=======
     <string name="input_hold_properties">Propriétés de l\'appui long</string>
     <string name="input_hold_name">%1$s · Appui long</string>
     <string name="input_double_properties">Propriétés du double appui</string>
@@ -5064,5 +5062,4 @@
     <string name="input_millis">ms</string>
     <string name="input_repeat_delay">Intervalle de répétition</string>
     <string name="input_export_dropped">Le format de disposition de Steam ne conserve pas l\'appui long, le double appui ni la répétition : cette disposition n\'a pas d\'export.</string>
->>>>>>> ff2eac3bb (feat(input): hold and double-tap actions, autofire, and physical button bindings for screen keys)
 </resources>

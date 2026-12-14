@@ -4306,7 +4306,6 @@
     <string name="theme_custom_rgb">Λειτουργία RGB</string>
     <string name="theme_custom_rgb_hint">Εναλλάσσει το βασικό χρώμα και το χρώμα επισήμανσης σε όλο το ουράνιο τόξο.</string>
     <string name="theme_custom_rgb_locked">Ελέγχεται από τη λειτουργία RGB όταν είναι ενεργή.</string>
-<<<<<<< HEAD
     <string name="shader_prep_title">Προετοιμασία shader</string>
     <string name="shader_prep_complete">Ολοκληρώθηκε</string>
     <string name="shader_prep_waiting">Σε αναμονή</string>
@@ -5012,7 +5011,6 @@
     <string name="comp_games_none">Κανένα παιχνίδι δεν έχει ακόμη δικές του ρυθμίσεις.</string>
     <string name="comp_games_add">Προσθήκη παιχνιδιού</string>
     <string name="comp_auto_other_protons">Το Auto έχει εκδόσεις για %1$s</string>
-=======
     <string name="input_hold_properties">Ιδιότητες παρατεταμένου πατήματος</string>
     <string name="input_hold_name">%1$s · Παρατεταμένο πάτημα</string>
     <string name="input_double_properties">Ιδιότητες διπλού πατήματος</string>
@@ -5025,5 +5023,4 @@
     <string name="input_millis">ms</string>
     <string name="input_repeat_delay">Διάστημα επανάληψης</string>
     <string name="input_export_dropped">Η μορφή διάταξης του Steam δεν αποθηκεύει παρατεταμένο πάτημα, διπλό πάτημα ή επανάληψη, οπότε αυτή η διάταξη δεν εξάγεται.</string>
->>>>>>> ff2eac3bb (feat(input): hold and double-tap actions, autofire, and physical button bindings for screen keys)
 </resources>

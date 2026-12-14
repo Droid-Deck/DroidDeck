@@ -4346,7 +4346,6 @@
     <string name="theme_custom_rgb">Modalità RGB</string>
     <string name="theme_custom_rgb_hint">Alterna i colori principale e di evidenziazione lungo tutto l’arcobaleno.</string>
     <string name="theme_custom_rgb_locked">Controllato dalla modalità RGB quando è attiva.</string>
-<<<<<<< HEAD
     <string name="shader_prep_title">Prepara shader</string>
     <string name="shader_prep_complete">Completato</string>
     <string name="shader_prep_waiting">In attesa</string>
@@ -5052,7 +5051,6 @@
     <string name="comp_games_none">Nessun gioco ha ancora impostazioni proprie.</string>
     <string name="comp_games_add">Aggiungi un gioco</string>
     <string name="comp_auto_other_protons">Auto ha build per %1$s</string>
-=======
     <string name="input_hold_properties">Proprietà pressione prolungata</string>
     <string name="input_hold_name">%1$s · Pressione prolungata</string>
     <string name="input_double_properties">Proprietà doppio tocco</string>
@@ -5065,5 +5063,4 @@
     <string name="input_millis">ms</string>
     <string name="input_repeat_delay">Intervallo di ripetizione</string>
     <string name="input_export_dropped">Il formato di layout di Steam non salva pressione prolungata, doppio tocco o ripetizione, quindi questo layout non è esportabile.</string>
->>>>>>> ff2eac3bb (feat(input): hold and double-tap actions, autofire, and physical button bindings for screen keys)
 </resources>

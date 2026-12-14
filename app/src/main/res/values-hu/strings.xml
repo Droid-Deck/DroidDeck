@@ -4306,7 +4306,6 @@
     <string name="theme_custom_rgb">RGB mód</string>
     <string name="theme_custom_rgb_hint">A fő- és kiemelőszínt végigváltja a szivárvány színein.</string>
     <string name="theme_custom_rgb_locked">Bekapcsolt állapotban az RGB mód vezérli.</string>
-<<<<<<< HEAD
     <string name="shader_prep_title">Shaderek előkészítése</string>
     <string name="shader_prep_complete">Kész</string>
     <string name="shader_prep_waiting">Várakozik</string>
@@ -5012,7 +5011,6 @@
     <string name="comp_games_none">Még egyik játéknak sincs saját beállítása.</string>
     <string name="comp_games_add">Játék hozzáadása</string>
     <string name="comp_auto_other_protons">Az Auto a következőkhöz kínál buildeket: %1$s</string>
-=======
     <string name="input_hold_properties">Hosszú nyomás tulajdonságai</string>
     <string name="input_hold_name">%1$s · Hosszú nyomás</string>
     <string name="input_double_properties">Dupla koppintás tulajdonságai</string>
@@ -5025,5 +5023,4 @@
     <string name="input_millis">ms</string>
     <string name="input_repeat_delay">Ismétlési időköz</string>
     <string name="input_export_dropped">A Steam elrendezésformátuma nem tárolja a hosszú nyomást, a dupla koppintást és az ismétlést, ezért ez az elrendezés nem exportálható.</string>
->>>>>>> ff2eac3bb (feat(input): hold and double-tap actions, autofire, and physical button bindings for screen keys)
 </resources>
