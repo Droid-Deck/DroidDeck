@@ -4953,6 +4953,7 @@
     <string name="ports_zip_needed">Make a game ZIP</string>
     <string name="ports_zip_needed_detail">The game folder is staged. Make a ZIP that OpenSA2 can import. The folder stays intact.</string>
     <string name="ports_make_zip">Make ZIP</string>
+    <string name="ports_zip_source_incomplete">Finish copying or downloading the game files before making a ZIP.</string>
     <string name="ports_zip_ready">ZIP ready to import</string>
     <string name="ports_zip_import">Import in OpenSA2</string>
     <string name="ports_zip_import_detail">In OpenSA2, tap “Choose game ZIP” and select %1$s.</string>

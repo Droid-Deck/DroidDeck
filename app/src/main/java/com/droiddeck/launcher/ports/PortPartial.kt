@@ -21,6 +21,13 @@ internal object PortPartial {
         return false
     }
 
+    // A whole-folder archive must not include incomplete children, even when its root is ready.
+    fun isTreePartial(paths: Set<String>, path: String): Boolean {
+        if (isPartial(paths, path)) return true
+        val folder = File(path).absoluteFile
+        return paths.any { mark -> readyPath(mark) == null && beneath(File(mark), folder) }
+    }
+
     fun begin(paths: Set<String>, path: String): Set<String> {
         val file = File(path).absoluteFile
         return paths.filterNotTo(HashSet()) {

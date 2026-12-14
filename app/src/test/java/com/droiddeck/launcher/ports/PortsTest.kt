@@ -111,6 +111,21 @@ class PortsTest {
         assertEquals("not a zip", prior.readText())
     }
 
+    @Test fun openSa2WholeFolderZipWaitsForPartialDescendants() {
+        val root = tmp.newFolder("open-sa2-staged")
+        val resource = File(root, "resource")
+        val otherRoot = File(root.parentFile, "open-sa2-staged-other")
+        val zip = File(root.parentFile, root.name + ".zip")
+        val pending = PortPartial.begin(emptySet(), resource.path)
+
+        assertFalse(PortPartial.isPartial(pending, root.path))
+        assertTrue(PortPartial.isTreePartial(pending, root.path))
+        assertFalse(PortPartial.isTreePartial(pending, otherRoot.path))
+        assertFalse(PortPartial.isTreePartial(pending, zip.path))
+        assertFalse(PortPartial.isTreePartial(PortPartial.finish(pending, resource.path, folder = true), root.path))
+        assertTrue(PortPartial.isTreePartial(PortPartial.begin(emptySet(), root.path), resource.path))
+    }
+
     @Test fun openSa2DoesNotHideADifferentSelectedTransfer() {
         val staged = tmp.newFolder("staged")
         val other = tmp.newFolder("new-source")

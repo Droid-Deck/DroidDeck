@@ -467,6 +467,9 @@ object PortsState {
                             if (!DownloadQueue.stopForRemoval(app, o.key)) throw Refused(app.getString(R.string.ports_move_store_busy, o.title))
                             reserve(o.key)
                         }
+                        if (keepExistingZip && synchronized(partialLock) {
+                                PortPartial.isTreePartial(pendingEdits.applyTo(readPartial(app)), source.path)
+                            }) throw Refused(app.getString(R.string.ports_zip_source_incomplete))
                         val record = File(app.filesDir, "ports/copies/%08x.json".format(target.absolutePath.hashCode()))
                         val plan = PortData.plan(port, need, source, target, shape, named, record, move, origin?.keep.orEmpty())
                         PortData.copy(plan, { stop.get() || handle.isCancelled },

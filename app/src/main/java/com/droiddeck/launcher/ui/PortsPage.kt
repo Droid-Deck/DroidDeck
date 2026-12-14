@@ -770,7 +770,7 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
             if (running != null) return@LaunchedEffect
             openSa2Input = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 PortData.openSa2Input(listOfNotNull(recorded?.let(::File), zip, staging)
-                    .distinct().filterNot { partial(it.path) })
+                    .distinct().filterNot { PortPartial.isTreePartial(unfinished, it.path) })
             }
         } else {
             onDisk = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
