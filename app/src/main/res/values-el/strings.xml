@@ -340,6 +340,8 @@
     <string name="frozen_empty">Δεν υπάρχουν ακόμη αποθηκευμένες καταστάσεις. Αποθηκεύστε την κατάσταση από το μενού μιας συνεδρίας και θα περιμένει εδώ μέχρι να τη φορτώσετε ή να την απορρίψετε. Μια ενημέρωση της εφαρμογής απορρίπτει τις αποθηκευμένες καταστάσεις.</string>
     <string name="frozen_busy">Σταματήστε την ενεργή συνεδρία για να φορτώσετε αυτήν την κατάσταση.</string>
     <string name="snapshot_save_failed">Δεν ήταν δυνατή η αποθήκευση της συνεδρίας: %1$s</string>
+    <string name="mode_disk_spill">Αναστολή στον αποθηκευτικό χώρο</string>
+    <string name="mode_disk_spill_hint">Όσο μια συνεδρία κοιμάται, η μνήμη της γράφεται στον αποθηκευτικό χώρο αντί να μένει στη RAM, ώστε το Android να την τερματίζει πιο δύσκολα. Η επαναφορά διαρκεί λίγο περισσότερο.</string>
     <string name="mode_suspend_note">Το Αυτόματο θέτει σε παύση στο παρασκήνιο και συνεχίζει όταν εμφανίζεται. Το Μη αυτόματο περιμένει το Συνέχιση. Το Ποτέ συνεχίζει να εκτελείται.</string>
     <string name="mode_startup">Εκκίνηση</string>
     <string name="mode_startup_session">Άνοιγμα κατά την εκκίνηση</string>
@@ -494,11 +496,11 @@
     <string name="comp_display_driver_hint">Σχεδιάζει τα καρέ στην οθόνη και στις δύο λειτουργίες. Κάντε επανεκκίνηση της εφαρμογής για εφαρμογή.</string>
     <string name="comp_import_adrenotools">Εισαγωγή zip AdrenoTools…</string>
     <string name="comp_never">ποτέ</string>
-    <string name="comp_nightlies_checked">Έλεγχος Nightlies %1$s</string>
+    <string name="comp_nightlies_checked">Έλεγχος πακέτων %1$s</string>
     <string name="comp_title">Στοιχεία</string>
     <string name="comp_about">Σχετικά με τα Στοιχεία</string>
     <string name="comp_check_drivers">Έλεγχος για νέα προγράμματα οδήγησης</string>
-    <string name="comp_check_nightlies">Έλεγχος των Nightlies για νέα πακέτα</string>
+    <string name="comp_check_nightlies">Έλεγχος για νέα πακέτα</string>
     <string name="comp_proton">Proton</string>
     <string name="comp_proton_note">Το Proton που επιλέγεται εδώ εκτελεί κάθε παιχνίδι που δεν έχει επιλέξει το δικό του στο Steam, και μια αλλαγή που γίνεται στο Steam εμφανίζεται και εδώ. Το Steam αντικαθιστά το Proton της Valve όταν ενημερώνεται· τα πρωτότυπα διατηρούνται ανά build.</string>
     <string name="comp_scope">Διαμόρφωση</string>
@@ -580,10 +582,10 @@
     <string name="comp_delete_package_body">Αφαιρεί το πακέτο από την εφαρμογή. Μπορείτε να το λάβετε ξανά.</string>
     <string name="comp_delete_original_title">Διαγραφή αυτού του πρωτοτύπου;</string>
     <string name="comp_delete_original_body">Αυτό το πρωτότυπο %1$s είναι από προηγούμενο build του %2$s. Το πρωτότυπο του τρέχοντος build διατηρείται πάντα.</string>
-    <string name="comp_nightlies_count">Στα Nightlies · %1$d</string>
+    <string name="comp_nightlies_count">Διαθέσιμα · %1$d</string>
     <string name="comp_channel_stable">Σταθερή</string>
     <string name="comp_channel_nightly">Νυχτερινή</string>
-    <string name="comp_refresh_to_list">Ανανεώστε για να εμφανιστούν τα πακέτα στα Nightlies και στο DroidDeck.</string>
+    <string name="comp_refresh_to_list">Ανανεώστε για να εμφανιστούν τα πακέτα του DroidDeck.</string>
     <string name="comp_nothing_new">Τίποτα νέο από τον τελευταίο έλεγχο.</string>
     <string name="comp_import_wcp">Εισαγωγή .wcp</string>
     <string name="comp_restore_original">Επαναφορά του πρωτοτύπου αυτού του Proton</string>
@@ -1687,7 +1689,7 @@
     <string name="comp_imported">Έγινε εισαγωγή %1$s</string>
     <string name="comp_swap_cancelled">Η εκκρεμής εναλλαγή ακυρώθηκε.</string>
     <string name="comp_pick_wcp">Επιλέξτε ένα πακέτο στοιχείων (-linux .wcp)</string>
-    <string name="comp_nightlies_unreachable">Δεν ήταν δυνατή η πρόσβαση στα Nightlies</string>
+    <string name="comp_nightlies_unreachable">Δεν ήταν δυνατή η πρόσβαση στις κυκλοφορίες των πακέτων</string>
     <string name="comp_stored">Αποθηκεύτηκε %1$s</string>
     <string name="comp_download_failed">Η λήψη απέτυχε: %1$s</string>
     <string name="drivers_pick_linux">Επιλέξτε πρόγραμμα οδήγησης runtime Linux (-Linux zip ή πακέτο Android + Linux)</string>
@@ -1710,6 +1712,8 @@
     <string name="upd_stage_downloading">Λήψη</string>
     <string name="upd_stage_installing">Εγκατάσταση</string>
     <string name="upd_stage_confirm">Περιμένει να επιβεβαιώσετε</string>
+    <string name="epic_copy_code">Πατήστε παρατεταμένα τα γράμματα και τους αριθμούς μετά το authorizationCode, αντιγράψτε τα και επιστρέψτε εδώ</string>
+    <string name="stores_login_in_browser">Πρόγραμμα περιήγησης</string>
     <string name="upd_failed">Η ενημέρωση απέτυχε</string>
     <string name="upd_not_offered">Το Android δεν πρότεινε την εγκατάσταση της ενημέρωσης</string>
     <string name="decky_install_failed">Η εγκατάσταση του Decky απέτυχε: %1$s</string>
@@ -2463,7 +2467,7 @@
     <string name="cmgr_original_kept">Το αρχικό της εγκατεστημένης έκδοσης διατηρείται: είναι ο δρόμος της επιστροφής.</string>
     <string name="cmgr_not_stored">Δεν είναι αποθηκευμένο</string>
     <string name="cmgr_deleted_original">Διαγράφηκε το αρχικό %1$s του %2$s.</string>
-    <string name="cmgr_nightlies_only">Οι λήψεις προέρχονται μόνο από τις κυκλοφορίες Nightlies και DroidDeck</string>
+    <string name="cmgr_nightlies_only">Οι λήψεις προέρχονται μόνο από τις κυκλοφορίες του DroidDeck</string>
     <string name="cmgr_nightly_replaced">Η λήψη απέτυχε: αυτή η νυχτερινή έκδοση ίσως αντικαταστάθηκε από νεότερη. Ανανεώστε τη λίστα και δοκιμάστε ξανά.</string>
     <string name="cmgr_list_predates_checksums">Αυτή η λίστα πακέτων προηγείται των αθροισμάτων ελέγχου - ανανεώστε την και δοκιμάστε ξανά</string>
     <string name="cmgr_checksum_mismatch">Αναντιστοιχία αθροίσματος ελέγχου</string>

@@ -340,6 +340,8 @@
     <string name="frozen_empty">Збережених станів ще немає. Збережіть стан із меню сеансу, і він чекатиме тут, доки ви не завантажите або не відкинете його. Оновлення застосунку видаляє збережені стани.</string>
     <string name="frozen_busy">Зупиніть запущений сеанс, щоб завантажити цей стан.</string>
     <string name="snapshot_save_failed">Не вдалося зберегти сеанс: %1$s</string>
+    <string name="mode_disk_spill">Сон у сховище</string>
+    <string name="mode_disk_spill_hint">Поки сеанс спить, його пам\'ять записується у сховище, а не залишається в ОЗП, тому Android рідше його завершує. Пробудження триває трохи довше.</string>
     <string name="mode_suspend_note">«Авто» призупиняє сеанс у фоні й відновлює, коли додаток знову на екрані. «Вручну» чекає на «Відновити». «Ніколи» — сеанс працює далі.</string>
     <string name="mode_startup">Запуск</string>
     <string name="mode_startup_session">Відкривати під час запуску</string>
@@ -498,11 +500,11 @@
     <string name="comp_display_driver_hint">Виводить кадри на екран в обох режимах. Перезапустіть додаток, щоб застосувати.</string>
     <string name="comp_import_adrenotools">Імпортувати zip AdrenoTools…</string>
     <string name="comp_never">ніколи</string>
-    <string name="comp_nightlies_checked">Нічні збірки перевірено %1$s</string>
+    <string name="comp_nightlies_checked">Пакети перевірено %1$s</string>
     <string name="comp_title">Компоненти</string>
     <string name="comp_about">Про компоненти</string>
     <string name="comp_check_drivers">Шукати нові драйвери</string>
-    <string name="comp_check_nightlies">Шукати нові пакети в нічних збірках</string>
+    <string name="comp_check_nightlies">Шукати нові пакети</string>
     <string name="comp_proton">Proton</string>
     <string name="comp_proton_note">Вибраний тут Proton запускає кожну гру, для якої в Steam не вибрано власний, а зміна, зроблена в Steam, теж відображається тут. Під час оновлення Steam замінює Proton від Valve; оригінали зберігаються для кожної збірки.</string>
     <string name="comp_scope">Конфігурація</string>
@@ -584,10 +586,10 @@
     <string name="comp_delete_package_body">Видаляє пакет із додатка. Ви зможете завантажити його знову.</string>
     <string name="comp_delete_original_title">Видалити цей оригінал?</string>
     <string name="comp_delete_original_body">Цей оригінал %1$s походить із попередньої збірки %2$s. Оригінал поточної збірки зберігається завжди.</string>
-    <string name="comp_nightlies_count">У нічних збірках · %1$d</string>
+    <string name="comp_nightlies_count">Доступно · %1$d</string>
     <string name="comp_channel_stable">Стабільна</string>
     <string name="comp_channel_nightly">Нічна</string>
-    <string name="comp_refresh_to_list">Оновіть, щоб побачити пакети з Nightlies і DroidDeck.</string>
+    <string name="comp_refresh_to_list">Оновіть, щоб побачити пакети DroidDeck.</string>
     <string name="comp_nothing_new">Нічого нового з часу останньої перевірки.</string>
     <string name="comp_import_wcp">Імпортувати .wcp</string>
     <string name="comp_restore_original">Відновити оригінал цього Proton</string>
@@ -1715,7 +1717,7 @@
     <string name="comp_imported">Імпортовано %1$s</string>
     <string name="comp_swap_cancelled">Заміну в очікуванні скасовано.</string>
     <string name="comp_pick_wcp">Виберіть пакет компонента (-linux .wcp)</string>
-    <string name="comp_nightlies_unreachable">Сервер Nightlies недоступний</string>
+    <string name="comp_nightlies_unreachable">Випуски пакетів недоступні</string>
     <string name="comp_stored">Збережено %1$s</string>
     <string name="comp_download_failed">Помилка завантаження: %1$s</string>
     <string name="drivers_pick_linux">Виберіть драйвер для середовища Linux (zip -Linux або набір Android + Linux)</string>
@@ -1738,6 +1740,8 @@
     <string name="upd_stage_downloading">Завантаження</string>
     <string name="upd_stage_installing">Встановлення</string>
     <string name="upd_stage_confirm">Очікування вашого підтвердження</string>
+    <string name="epic_copy_code">Утримуйте літери й цифри після authorizationCode, скопіюйте їх і поверніться сюди</string>
+    <string name="stores_login_in_browser">Браузер</string>
     <string name="upd_failed">Не вдалося оновити</string>
     <string name="upd_not_offered">Android не запропонував встановити оновлення</string>
     <string name="decky_install_failed">Не вдалося встановити Decky: %1$s</string>
@@ -2517,7 +2521,7 @@
     <string name="cmgr_original_kept">Оригінал встановленої збірки збережено: це шлях назад.</string>
     <string name="cmgr_not_stored">Не збережено</string>
     <string name="cmgr_deleted_original">Видалено оригінал %2$s зі збірки %1$s.</string>
-    <string name="cmgr_nightlies_only">Завантаження надходять лише з випусків Nightlies і DroidDeck</string>
+    <string name="cmgr_nightlies_only">Завантаження надходять лише з випусків DroidDeck</string>
     <string name="cmgr_nightly_replaced">Не вдалося завантажити: можливо, цю нічну збірку замінено новішою. Оновіть список і спробуйте ще раз.</string>
     <string name="cmgr_list_predates_checksums">Цей список пакетів створено до появи контрольних сум - оновіть його і спробуйте ще раз</string>
     <string name="cmgr_checksum_mismatch">Контрольна сума не збіглася</string>

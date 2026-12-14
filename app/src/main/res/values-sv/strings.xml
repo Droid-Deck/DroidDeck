@@ -340,6 +340,8 @@
     <string name="frozen_empty">Inga sparade tillstånd än. Spara tillståndet från en sessions meny så väntar det här tills du läser in eller slänger det. En appuppdatering tar bort sparade tillstånd.</string>
     <string name="frozen_busy">Stoppa den pågående sessionen för att läsa in det här tillståndet.</string>
     <string name="snapshot_save_failed">Sessionen kunde inte sparas: %1$s</string>
+    <string name="mode_disk_spill">Viloläge till lagring</string>
+    <string name="mode_disk_spill_hint">Medan en session sover skrivs dess minne till lagringen i stället för att ligga kvar i RAM, så Android avslutar den mer sällan. Det tar lite längre tid att vakna.</string>
     <string name="mode_suspend_note">Auto pausar i bakgrunden och återupptar när den visas. Manuell väntar på Återuppta. Aldrig fortsätter köra.</string>
     <string name="mode_startup">Uppstart</string>
     <string name="mode_startup_session">Öppna vid start</string>
@@ -494,11 +496,11 @@
     <string name="comp_display_driver_hint">Ritar bildrutor på skärmen i båda lägena. Starta om appen för att verkställa.</string>
     <string name="comp_import_adrenotools">Importera en AdrenoTools-zip…</string>
     <string name="comp_never">aldrig</string>
-    <string name="comp_nightlies_checked">Nattbyggena kontrollerade %1$s</string>
+    <string name="comp_nightlies_checked">Paket kontrollerade %1$s</string>
     <string name="comp_title">Komponenter</string>
     <string name="comp_about">Om komponenter</string>
     <string name="comp_check_drivers">Sök efter nya drivrutiner</string>
-    <string name="comp_check_nightlies">Sök i nattbyggena efter nya paket</string>
+    <string name="comp_check_nightlies">Sök efter nya paket</string>
     <string name="comp_proton">Proton</string>
     <string name="comp_proton_note">Den Proton som väljs här kör varje spel som inte har valt sin egen i Steam, och en ändring som görs i Steam visas även här. Steam ersätter Valves Proton när den uppdateras; originalen behålls för varje bygge.</string>
     <string name="comp_scope">Konfiguration</string>
@@ -580,10 +582,10 @@
     <string name="comp_delete_package_body">Tar bort paketet från appen. Du kan ladda ned det igen.</string>
     <string name="comp_delete_original_title">Ta bort det här originalet?</string>
     <string name="comp_delete_original_body">Det här originalet av %1$s är från ett tidigare bygge av %2$s. Originalet från det aktuella bygget behålls alltid.</string>
-    <string name="comp_nightlies_count">I nattbyggena · %1$d</string>
+    <string name="comp_nightlies_count">Tillgängliga · %1$d</string>
     <string name="comp_channel_stable">Stabil</string>
     <string name="comp_channel_nightly">Nattbygge</string>
-    <string name="comp_refresh_to_list">Uppdatera för att lista paket i Nightlies och DroidDeck.</string>
+    <string name="comp_refresh_to_list">Uppdatera för att lista DroidDeck-paketen.</string>
     <string name="comp_nothing_new">Inget nytt sedan senaste kontrollen.</string>
     <string name="comp_import_wcp">Importera .wcp</string>
     <string name="comp_restore_original">Återställ den här Protonens original</string>
@@ -1687,7 +1689,7 @@
     <string name="comp_imported">Importerade %1$s</string>
     <string name="comp_swap_cancelled">Det väntande bytet avbröts.</string>
     <string name="comp_pick_wcp">Välj ett komponentpaket (-linux .wcp)</string>
-    <string name="comp_nightlies_unreachable">Nightlies kunde inte nås</string>
+    <string name="comp_nightlies_unreachable">Paketutgåvorna kunde inte nås</string>
     <string name="comp_stored">Sparade %1$s</string>
     <string name="comp_download_failed">Nedladdningen misslyckades: %1$s</string>
     <string name="drivers_pick_linux">Välj en drivrutin för Linux-körmiljön (-Linux-zip eller Android + Linux-paket)</string>
@@ -1710,6 +1712,8 @@
     <string name="upd_stage_downloading">Laddar ned</string>
     <string name="upd_stage_installing">Installerar</string>
     <string name="upd_stage_confirm">Väntar på att du bekräftar</string>
+    <string name="epic_copy_code">Tryck länge på bokstäverna och siffrorna efter authorizationCode, kopiera dem och kom sedan tillbaka hit</string>
+    <string name="stores_login_in_browser">Webbläsare</string>
     <string name="upd_failed">Uppdateringen misslyckades</string>
     <string name="upd_not_offered">Android erbjöd inte att installera uppdateringen</string>
     <string name="decky_install_failed">Decky-installationen misslyckades: %1$s</string>
@@ -2463,7 +2467,7 @@
     <string name="cmgr_original_kept">Den installerade versionens original behålls: det är vägen tillbaka.</string>
     <string name="cmgr_not_stored">Inte sparad</string>
     <string name="cmgr_deleted_original">Tog bort %1$s-originalet av %2$s.</string>
-    <string name="cmgr_nightlies_only">Nedladdningar kommer bara från Nightlies- och DroidDeck-utgåvorna</string>
+    <string name="cmgr_nightlies_only">Nedladdningar kommer bara från DroidDeck-utgåvor</string>
     <string name="cmgr_nightly_replaced">Nedladdningen misslyckades: det här nattbygget kan ha ersatts av ett nyare. Uppdatera listan och försök igen.</string>
     <string name="cmgr_list_predates_checksums">Den här paketlistan är från innan kontrollsummor fanns - uppdatera den och försök igen</string>
     <string name="cmgr_checksum_mismatch">Kontrollsumman stämmer inte</string>
