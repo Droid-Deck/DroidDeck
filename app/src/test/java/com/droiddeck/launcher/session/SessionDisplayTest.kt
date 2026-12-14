@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.session
 
+import com.droiddeck.launcher.R
+import com.droiddeck.launcher.gpu.FrameGen
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -188,5 +190,59 @@ class SessionDisplayTest {
         assertFalse(SessionPrefs.upscalerHasSharpness(1))
         assertFalse(SessionPrefs.upscalerHasSharpness(2))
         for (mode in 3..8) assertTrue(SessionPrefs.upscalerHasSharpness(mode))
+        assertFalse(SessionPrefs.upscalerIsSpatial(0))
+        assertFalse(SessionPrefs.upscalerIsSpatial(2))
+        assertFalse(SessionPrefs.upscalerIsSpatial(6))
+        for (mode in listOf(3, 4, 5, 7, 8)) assertTrue(SessionPrefs.upscalerIsSpatial(mode))
+        assertTrue(SessionPrefs.autoUpscaleAfterFrameGen(3, lsfgNpu = true))
+        assertTrue(SessionPrefs.autoUpscaleAfterFrameGen(8, lsfgNpu = true))
+        assertFalse(SessionPrefs.autoUpscaleAfterFrameGen(4, lsfgNpu = true))
+        assertFalse(SessionPrefs.autoUpscaleAfterFrameGen(7, lsfgNpu = true))
+        assertTrue(SessionPrefs.autoUpscaleAfterFrameGen(4, lsfgNpu = false))
+        assertTrue(SessionPrefs.autoUpscaleAfterFrameGen(7, lsfgNpu = false))
+        assertEquals(true, SessionPrefs.autoUpscaleOrderHint(4, lsfgNpu = false, afterMayBeUnavailable = false))
+        assertEquals(true, SessionPrefs.autoUpscaleOrderHint(3, lsfgNpu = true, afterMayBeUnavailable = false))
+        assertNull(SessionPrefs.autoUpscaleOrderHint(4, lsfgNpu = false, afterMayBeUnavailable = true))
+        assertNull(SessionPrefs.autoUpscaleOrderHint(3, lsfgNpu = true, afterMayBeUnavailable = true))
+        assertEquals(false, SessionPrefs.autoUpscaleOrderHint(4, lsfgNpu = true, afterMayBeUnavailable = false))
+        assertEquals(false, SessionPrefs.autoUpscaleOrderHint(4, lsfgNpu = true, afterMayBeUnavailable = true))
+        assertNull(SessionPrefs.autoUpscaleOrderHint(4, lsfgNpu = false, afterMayBeUnavailable = false, appliesToLiveOutput = false))
+        assertNull(SessionPrefs.autoUpscaleOrderHint(4, lsfgNpu = true, afterMayBeUnavailable = false, appliesToLiveOutput = false))
+        assertEquals(true, SessionPrefs.autoUpscaleOrderHint(4, lsfgNpu = false, afterMayBeUnavailable = false, appliesToLiveOutput = true))
+        assertEquals(false, SessionPrefs.autoUpscaleOrderHint(4, lsfgNpu = true, afterMayBeUnavailable = false, appliesToLiveOutput = true))
+    }
+
+    @Test
+    fun upscaleOrderHintFollowsTheFrameGenerationTheCompositorRuns() {
+        val lsfgGpu = FrameGen.Mode(FrameGen.ENGINE_LSFG)
+        val lsfgNpu = FrameGen.Mode(FrameGen.ENGINE_LSFG, npu = true)
+        // AMD FSR 1 (4) runs after LSFG on the GPU and before LSFG on the NPU; Snapdragon GSR (3) after both.
+        assertEquals(true, SessionPrefs.autoUpscaleOrderHint(4, lsfgGpu, afterMayBeUnavailable = false))
+        assertEquals(false, SessionPrefs.autoUpscaleOrderHint(4, lsfgNpu, afterMayBeUnavailable = false))
+        assertEquals(true, SessionPrefs.autoUpscaleOrderHint(3, lsfgNpu, afterMayBeUnavailable = false))
+        // The NPU switch counts for LSFG only, as in vkp_framegen_lsfg_npu().
+        assertEquals(true, SessionPrefs.autoUpscaleOrderHint(4, FrameGen.Mode(FrameGen.ENGINE_DDFG, npu = true), afterMayBeUnavailable = false))
+        // No frame generation runs: not applied, off, or held off for picture-in-picture.
+        assertNull(SessionPrefs.autoUpscaleOrderHint(4, null, afterMayBeUnavailable = false))
+        assertNull(SessionPrefs.autoUpscaleOrderHint(4, FrameGen.Mode.OFF, afterMayBeUnavailable = false))
+        assertNull(SessionPrefs.autoUpscaleOrderHint(4, lsfgGpu, afterMayBeUnavailable = true))
+        assertNull(SessionPrefs.autoUpscaleOrderHint(4, lsfgGpu, afterMayBeUnavailable = false, appliesToLiveOutput = false))
+    }
+
+    @Test
+    fun settingsDialogStatesTheUpscaleOrderRuleAndNoOrderInUse() {
+        val lsfgGpu = FrameGen.Mode(FrameGen.ENGINE_LSFG)
+        val lsfgNpu = FrameGen.Mode(FrameGen.ENGINE_LSFG, npu = true)
+        val ddfgNpu = FrameGen.Mode(FrameGen.ENGINE_DDFG, npu = true)
+        assertEquals(R.string.display_upscale_order_rule_after, SessionPrefs.autoUpscaleOrderRule(4, lsfgGpu))
+        assertEquals(R.string.display_upscale_order_rule_before, SessionPrefs.autoUpscaleOrderRule(4, lsfgNpu))
+        assertEquals(R.string.display_upscale_order_rule_after, SessionPrefs.autoUpscaleOrderRule(3, lsfgNpu))
+        assertEquals(R.string.display_upscale_order_rule_after, SessionPrefs.autoUpscaleOrderRule(4, ddfgNpu))
+        // The in-game menu's lines name the order in use, which the dialog cannot know: effects, a game's own
+        // filter and frame generation, HDR, and a VR, side-by-side 3D or virtual screen view are all outside it.
+        val inUse = setOf(R.string.display_upscale_order_auto_after, R.string.display_upscale_order_auto_before)
+        for (filter in listOf(3, 4, 5, 7, 8)) for (mode in listOf(lsfgGpu, lsfgNpu, ddfgNpu)) {
+            assertFalse(SessionPrefs.autoUpscaleOrderRule(filter, mode) in inUse)
+        }
     }
 }

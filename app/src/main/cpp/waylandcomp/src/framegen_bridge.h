@@ -36,6 +36,8 @@ void vkp_framegen_set_pacer(int on);
 /* 1 when the layer pass presents the real frame itself after its generated frames (the composed route): only
  * then can the pacer time the whole group. The direct route keeps the layer's own timing. */
 void vkp_framegen_set_paced_route(int composed);
+/* ZeroFG with its pacer on: the pacer only times frames that go through the compositor pass. */
+int vkp_framegen_pacer_needs_pass(void);
 /* Reset pacing history when a planned real-frame pair is aborted before presentation. */
 void vkp_framegen_pacer_abort(void);
 /* Refresh planned for output k of the last run (k == gens: its real frame; 0: use layer timing). */

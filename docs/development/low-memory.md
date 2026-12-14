@@ -120,6 +120,15 @@ and lets the threads go. A process that cannot be traced, or whose spill wrote n
 and pages out to zram instead. A helper that ends before it puts everything back takes the
 process with it, and a restore that fails kills the process without answering.
 
+The request carries the resume count it was asked under (`4 <count>`), and the restore marker names
+that count, so a late marker from an earlier spill cannot complete a later one. A request that
+reaches the handler after a resume has moved the count is dropped, and one cancelled by a resume
+answers `-2`. The app keeps asking resume until every spilled process has its marker: a resume whose
+count cannot be written, or whose restore does not finish, leaves the session held and is retried with
+growing delays (five attempts, starting at five seconds). A process that ended without its memory
+back is counted as lost: the resume finishes, but the session stays reported as failed, because no
+retry can bring that memory back.
+
 On an AYN Thor with Bully at its menu, 30 processes wrote 1,227 MB in 2.1 seconds and read it
 back in 1.3 seconds; system anonymous memory fell from 2.53 to 1.21 GB while asleep.
 
@@ -265,6 +274,12 @@ device:
 - The app and its workers are at 0 while the session's activity is the top one. With the second
   screen's own launcher focused they are at 50 (a visible activity with a foreground service that
   was on top), inside the range the critical event kills. An app cannot keep 0 without the focus.
+- The event's first victims include that launcher (100). Android restarts it on its screen and it
+  takes the focus about 0.5 s later, which drops the session to 50 and gets it killed about 0.3 s
+  after that. While the session runs and memory stalls (PSI `full` avg10 of 0.5 or more), the
+  session's activity therefore moves its task back to the front whenever it loses the focus, at
+  most once every 250 ms. It does not while the session is in picture-in-picture or the session's
+  typing window holds the focus, and leaves the focus alone when memory does not stall.
 
 What a game does to the zone, measured with a probe that takes GPU memory through the same ioctl:
 
