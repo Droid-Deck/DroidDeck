@@ -432,41 +432,14 @@ pub fn publish(
             .filter_map(|f| f.sha1.map(|s| (f.path.as_str(), s)))
             .collect();
         for (name, src, from_overlay) in &slots {
-            let mut content = fs::read(src).map_err(|e| format!("save read {}: {e}", src.display()))?;
-            // A file the overlay did not change must still be the bytes the base manifest
-            // describes: the mirror was hash-verified when it was built, but a corrupted
-            // cache entry would otherwise be repacked into the cloud silently. A
-            // save-folder copy that still matches the manifest is used instead; if neither
-            // copy matches, the publish aborts retriable and the next snapshot rebuilds
-            // the mirror from the cloud.
-            if !*from_overlay {
-                if let Some(want) = base_sha1.get(name.as_str()) {
-                    let got: Sha1 = Sha1Hasher::digest(&content).into();
-                    if got != *want {
-                        match resolve_under(save_root, name)? {
-                            Some(alt) => {
-                                let alt_content = fs::read(&alt)
-                                    .map_err(|e| format!("save read {}: {e}", alt.display()))?;
-                                let alt_sha: Sha1 = Sha1Hasher::digest(&alt_content).into();
-                                if alt_sha == *want {
-                                    content = alt_content;
-                                } else {
-                                    return Err(format!(
-                                        "save file {name} does not match its checksum in the base manifest; the next snapshot rebuilds the mirror"
-                                    )
-                                    .into());
-                                }
-                            }
-                            None => {
-                                return Err(format!(
-                                    "save file {name} does not match its checksum in the base manifest and is missing from {save_dir}"
-                                )
-                                .into());
-                            }
-                        }
-                    }
-                }
-            }
+            let content = read_slot_bytes(
+                src,
+                *from_overlay,
+                name,
+                save_root,
+                save_dir,
+                base_sha1.get(name.as_str()).copied(),
+            )?;
             write_staged(&staging, name, &content)?;
             let sha = packer.push(name, &content, &mut |_, block| on_block(block))?;
             published.push(json!({
@@ -527,14 +500,27 @@ pub fn publish(
         }
         let manifest_bytes = saveformat::write(&manifest);
         if let Err(error) = cloud.write(&write_link, manifest_bytes.clone()) {
-            let confirmed = cloud.list(access_token, account_id, app_name).ok().and_then(|(files, _)| {
+            let confirmation = cloud.list(access_token, account_id, app_name).ok().and_then(|(files, _)| {
+                let newest = latest_manifest(files.iter().map(|f| net::str_of(f, "name")));
                 let entry = files.iter().find(|f| net::str_of(f, "name") == manifest_name)?;
                 let link = net::str_of(entry, "readLink");
                 if link.is_empty() { return None; }
-                cloud.read(link).ok()
+                let bytes = cloud.read(link).ok()?;
+                Some((bytes, newest))
             });
-            if confirmed.as_ref() != Some(&manifest_bytes) {
-                return Err(PublishError::CommitUnknown(format!("Epic manifest upload outcome is unknown: {error}")));
+            match confirmation {
+                Some((bytes, newest)) if bytes == manifest_bytes => {
+                    if newest.as_deref() != Some(manifest_name.as_str()) {
+                        return Err(PublishError::Conflict {
+                            latest: newest.unwrap_or_default(),
+                        });
+                    }
+                }
+                _ => {
+                    return Err(PublishError::CommitUnknown(format!(
+                        "Epic manifest upload outcome is unknown: {error}"
+                    )));
+                }
             }
         }
         Ok(json!({
@@ -608,6 +594,56 @@ fn upload_block(
 /// Resolves `name` inside `dir` to a readable file's path: `None` when the name or the
 /// folder does not resolve, an error when the name is unsafe or resolves outside `dir`
 /// once symlinks are followed. Names are screened by `safe_save_path` first.
+/// Reads one file slot, falling back to `save_root` if an unchanged mirror entry is unreadable
+/// or corrupted on disk.
+fn read_slot_bytes(
+    src: &Path,
+    from_overlay: bool,
+    name: &str,
+    save_root: &Path,
+    save_dir: &str,
+    want: Option<Sha1>,
+) -> Result<Vec<u8>, PublishError> {
+    if from_overlay {
+        return fs::read(src).map_err(|e| format!("save read {}: {e}", src.display()).into());
+    }
+    match fs::read(src) {
+        Ok(content) => match want {
+            Some(expected) if Sha1::from(Sha1Hasher::digest(&content)) != expected => {
+                match resolve_under(save_root, name)? {
+                    Some(alt) => read_verified_fallback(&alt, name, Some(expected)),
+                    None => Err(format!(
+                        "save file {name} does not match its checksum in the base manifest and is missing from {save_dir}"
+                    )
+                    .into()),
+                }
+            }
+            _ => Ok(content),
+        },
+        Err(read_err) => match resolve_under(save_root, name)? {
+            Some(alt) if alt != src => read_verified_fallback(&alt, name, want),
+            _ => Err(format!("save read {}: {read_err}", src.display()).into()),
+        },
+    }
+}
+
+fn read_verified_fallback(
+    alt: &Path,
+    name: &str,
+    want: Option<Sha1>,
+) -> Result<Vec<u8>, PublishError> {
+    let content = fs::read(alt).map_err(|e| format!("save read {}: {e}", alt.display()))?;
+    if let Some(expected) = want {
+        if Sha1::from(Sha1Hasher::digest(&content)) != expected {
+            return Err(format!(
+                "save file {name} does not match its checksum in the base manifest; the next snapshot rebuilds the mirror"
+            )
+            .into());
+        }
+    }
+    Ok(content)
+}
+
 fn resolve_under(dir: &Path, name: &str) -> Result<Option<PathBuf>, String> {
     if !safe_save_path(name) {
         return Err(format!("unsafe save path: {name}"));
@@ -2115,6 +2151,104 @@ mod tests {
 
         let err = snapshot_with(&cloud, "token", "acc", "App", &root.join("cache").to_string_lossy()).unwrap_err();
         assert!(err.contains("SHA-1"), "{err}");
+        let no_generation = fs::read_dir(root.join("cache"))
+            .unwrap()
+            .flatten()
+            .all(|e| !e.file_name().to_string_lossy().starts_with("files.new-"));
+        assert!(no_generation);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_mirror_file_falls_back_to_the_save_folder() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = temp_root("unreadable-mirror");
+        let cloud = cloud_with_manifest(&[("a.txt", "AAA"), ("b.txt", "BBB")]);
+        let mirror_a = root.join("cache/files/a.txt");
+        fs::write(&mirror_a, "AAA").unwrap();
+        fs::write(root.join("saves/a.txt"), "AAA").unwrap();
+        fs::write(root.join("saves/b.txt"), "BBB-new").unwrap();
+        fs::set_permissions(&mirror_a, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::read(&mirror_a).is_ok() {
+            fs::set_permissions(&mirror_a, fs::Permissions::from_mode(0o644)).unwrap();
+            let _ = fs::remove_dir_all(&root);
+            return;
+        }
+
+        let answer = publish_on(&cloud, &root, &["b.txt"]).unwrap();
+        fs::set_permissions(&mirror_a, fs::Permissions::from_mode(0o644)).unwrap();
+        let files = decoded(&cloud, answer["manifest"].as_str().unwrap());
+        assert_eq!(files[0].content, b"AAA");
+        assert_eq!(files[1].content, b"BBB-new");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_lost_acknowledgement_superseded_by_a_newer_manifest_reports_conflict() {
+        struct SupersededAfterLostAck {
+            inner: FakeCloud,
+            superseding: &'static str,
+        }
+
+        impl Cloud for SupersededAfterLostAck {
+            fn list(
+                &self,
+                access_token: &str,
+                account_id: &str,
+                app_name: &str,
+            ) -> Result<(Vec<Value>, Option<i64>), String> {
+                let (mut files, time) = self.inner.list(access_token, account_id, app_name)?;
+                if self.inner.writes.borrow().iter().any(|k| k.starts_with("manifests/")) {
+                    files.push(json!({
+                        "name": self.superseding,
+                        "lastModified": "",
+                        "hash": "",
+                        "readLink": format!("fake://{}", self.superseding),
+                    }));
+                }
+                Ok((files, time))
+            }
+
+            fn read(&self, link: &str) -> Result<Vec<u8>, String> {
+                self.inner.read(link)
+            }
+
+            fn write_links(
+                &self,
+                access_token: &str,
+                account_id: &str,
+                app_name: &str,
+                names: &[String],
+            ) -> Result<Value, String> {
+                self.inner.write_links(access_token, account_id, app_name, names)
+            }
+
+            fn write(&self, link: &str, data: Vec<u8>) -> Result<(), String> {
+                self.inner.write(link, data)
+            }
+        }
+
+        let root = temp_root("lost-ack-superseded");
+        fs::write(root.join("saves/a.txt"), "BBB").unwrap();
+        let mut inner = cloud_with_manifest(&[("a.txt", "AAA")]);
+        inner.lose_manifest_ack = true;
+        let pc_manifest = "manifests/2026.01.01-00.06.00.manifest";
+        let cloud = SupersededAfterLostAck { inner, superseding: pc_manifest };
+        let err = publish(
+            &cloud,
+            "token",
+            "acc",
+            "App",
+            &root.join("cache").to_string_lossy(),
+            &root.join("saves").to_string_lossy(),
+            &["a.txt".into()],
+            BASE_MANIFEST,
+            &root.join("cache/files"),
+        )
+        .unwrap_err();
+        assert_eq!(err, PublishError::Conflict { latest: pc_manifest.into() });
         let no_generation = fs::read_dir(root.join("cache"))
             .unwrap()
             .flatten()

@@ -800,8 +800,13 @@ mod tests {
     }
 
     /// A manifest body whose meta holds the four empty strings, no prereq ids and then
-    /// `meta_tail`, over an empty chunk list, the given file list and an empty custom section.
-    fn body_with(meta_tail: &[u8], file_list: &[u8], custom: &[u8]) -> Vec<u8> {
+    /// `meta_tail`, over the given chunk list, file list and custom sections.
+    fn body_with_sections(
+        meta_tail: &[u8],
+        chunk_list: &[u8],
+        file_list: &[u8],
+        custom: &[u8],
+    ) -> Vec<u8> {
         let mut meta = vec![0u8];
         meta.extend_from_slice(&0u32.to_le_bytes());
         meta.push(0u8);
@@ -812,12 +817,15 @@ mod tests {
         meta.extend_from_slice(&0i32.to_le_bytes());
         meta.extend_from_slice(meta_tail);
         let mut body = Vec::new();
-        let empty = [0u8, 0, 0, 0, 0];
         section(&mut body, &meta);
-        section(&mut body, &empty);
+        section(&mut body, chunk_list);
         section(&mut body, file_list);
         section(&mut body, custom);
         body
+    }
+
+    fn body_with(meta_tail: &[u8], file_list: &[u8], custom: &[u8]) -> Vec<u8> {
+        body_with_sections(meta_tail, &[0, 0, 0, 0, 0], file_list, custom)
     }
 
     #[test]
@@ -939,7 +947,7 @@ mod tests {
         for _ in 0..2 {
             cdl.extend_from_slice(&0i64.to_le_bytes());
         }
-        let err = read(&wrap_body(&body_with(&cdl, &[0, 0, 0, 0, 0], &[0, 0, 0, 0, 0]))).unwrap_err();
+        let err = read(&wrap_body(&body_with_sections(&[], &cdl, &[0, 0, 0, 0, 0], &[0, 0, 0, 0, 0]))).unwrap_err();
         assert!(err.contains("repeats GUID"), "{err}");
     }
 
