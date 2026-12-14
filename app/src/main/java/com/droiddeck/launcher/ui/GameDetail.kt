@@ -632,8 +632,17 @@ internal fun GameActions(
                             } else if (BattleNetInstall.updates[id] == true) {
                                 SecondaryButton(stringResource(R.string.bnet_update)) { BattleNetInstall.update(ctx, installed) }
                             }
+                            val kept = com.droiddeck.launcher.stores.battlenet.BattleNetAuth.saved.intValue
+                            val needsTicket = remember(installed.folder, kept) {
+                                com.droiddeck.launcher.stores.battlenet.BattleNetBackend.needsTicket(ctx, installed)
+                            }
+                            if (needsTicket) SecondaryButton(stringResource(R.string.stores_login_title, installed.sidecar.title)) {
+                                com.droiddeck.launcher.stores.battlenet.BattleNetBackend.signInFor(ctx, installed)
+                            }
                         }
-                        SecondaryButton(stringResource(R.string.bnet_open)) { a.onBattleNet() }
+                        if (installed?.sidecar?.extra?.containsKey(com.droiddeck.launcher.stores.battlenet.BattleNetDownload.PRODUCT) != true) {
+                            SecondaryButton(stringResource(R.string.bnet_open)) { a.onBattleNet() }
+                        }
                     }
                     if (game != null && !compactMenu) {
                         HideButton(hideKey(game), game)
