@@ -26,7 +26,7 @@ object AutoDriverTrial {
 
     class GameWatch(private val provenMs: Long = GAME_PROVEN_MS, private val goneMs: Long = GAME_GONE_MS) {
         private var launched = false
-        private var shownAt = -1L
+        private var launchedAt = -1L
         private var goneAt = -1L
 
         fun step(now: Long, running: Boolean, shown: Boolean): Verdict {
@@ -35,17 +35,16 @@ object AutoDriverTrial {
                 if (goneAt < 0) goneAt = now
                 return if (now - goneAt >= goneMs) end() else Verdict.NONE
             }
+            if (!launched) launchedAt = now
             launched = true
             goneAt = -1L
-            if (!shown) return Verdict.NONE
-            if (shownAt < 0) shownAt = now
-            return if (now - shownAt >= provenMs) Verdict.PROVEN else Verdict.NONE
+            return if (shown && now - launchedAt >= provenMs) Verdict.PROVEN else Verdict.NONE
         }
 
         fun end(): Verdict {
             val failed = launched
             launched = false
-            shownAt = -1L
+            launchedAt = -1L
             goneAt = -1L
             return if (failed) Verdict.FAILED else Verdict.NONE
         }
@@ -125,12 +124,12 @@ object AutoDriverTrial {
 
     fun sessionEnded() {
         val context = app ?: return
-        val verdict = synchronized(this) {
-            if (watching == null) return
-            watch.end().also { watching = null }
+        synchronized(this) {
+            val trial = watching ?: return
+            if (watch.end() == Verdict.FAILED) gameFailed(context, trial)
+            watching = null
         }
         displaySurvived(context)
-        if (verdict == Verdict.FAILED) gameFailed(context)
     }
 
     private fun watchGames(gen: Int) {
@@ -147,13 +146,12 @@ object AutoDriverTrial {
         val verdict = synchronized(this) {
             if (gen != generation) return false
             val trial = watching ?: return false
-            watch.step(now, running, shown).also { if (it == Verdict.PROVEN) { kept = trial; watching = null } }
+            watch.step(now, running, shown).also {
+                if (it == Verdict.PROVEN) { kept = trial; watching = null }
+                if (it == Verdict.FAILED) gameFailed(context, trial)
+            }
         }
-        when (verdict) {
-            Verdict.PROVEN -> { kept?.let { proven(context, it) }; return false }
-            Verdict.FAILED -> gameFailed(context)
-            Verdict.NONE -> Unit
-        }
+        if (verdict == Verdict.PROVEN) { kept?.let { proven(context, it) }; return false }
         return true
     }
 
@@ -171,9 +169,9 @@ object AutoDriverTrial {
     }
 
     @Synchronized
-    private fun gameFailed(context: Context) {
+    private fun gameFailed(context: Context, trial: Trial) {
         val p = prefs(context)
-        if (p.getString("release", null) == null) return
+        if (p.getString("release", null) != trial.release) return
         val failed = p.getInt("failed", 0) + 1
         Log.w(TAG, "${p.getString("release", "")}: a game did not get running ($failed)")
         p.edit().putInt("failed", failed).commit()

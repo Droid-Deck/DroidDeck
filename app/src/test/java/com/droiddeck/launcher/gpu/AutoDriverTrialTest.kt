@@ -196,4 +196,20 @@ class AutoDriverTrialTest {
         AutoDriverTrial.observe(proven, running = true, shown = true)
         assertEquals("banner@r5", AutoDriverTrial.current(context)?.release)
     }
+
+    @Test fun aGameThatShowsItsFirstFrameLateIsProvenByItsRuntime() {
+        session()
+        AutoDriverTrial.observe(0, running = true, shown = false)
+        AutoDriverTrial.observe(proven - 10_000, running = true, shown = true)
+        assertFalse(AutoDriverTrial.observe(proven, running = true, shown = true))
+        assertNull(AutoDriverTrial.current(context))
+    }
+
+    @Test fun aFailureFromAnEarlierTrialDoesNotCountAgainstTheNextOne() {
+        session()
+        AutoDriverTrial.observe(0, running = true, shown = true)
+        AutoDriverTrial.begin(context, "banner@r6", "Banners r6", "new-display", "new-linux", "old-display", "old-linux")
+        AutoDriverTrial.sessionEnded()
+        assertEquals(0, AutoDriverTrial.current(context)?.failed)
+    }
 }
