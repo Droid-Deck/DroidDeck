@@ -704,8 +704,10 @@ if [ -z "${MACHLATOR_STEAM_LIBDIR:-}" ] && [ -f "${STEAM_COMPAT_CLIENT_INSTALL_P
   export MACHLATOR_STEAM_LIBDIR=${STEAM_COMPAT_CLIENT_INSTALL_PATH:-$HOME/.local/share/Steam}/linuxarm64
 fi
 # droiddeck-session passes touches through to the games listed here while their process lives (Machlator makes a
-# finger the mouse). The exec below keeps this pid.
-[ -z "${SteamAppId:-}" ] || echo "$SteamAppId $$" >> "${DD_MACHLATOR_APPS:-/tmp/droiddeck-machlator-apps}"
+# finger the mouse). The exec below keeps this pid and its start time (/proc/<pid>/stat field 22), which tells the game
+# from a later process given the same pid.
+[ -z "${SteamAppId:-}" ] ||
+  echo "$SteamAppId $$ $(sed 's/.*) //' /proc/$$/stat | cut -d' ' -f20)" >> "${DD_MACHLATOR_APPS:-/tmp/droiddeck-machlator-apps}"
 exec ${DD_TASKSET:-} @RUNTIME@ --data "$data" "$@" > "$data/logs/last-run.txt" 2>&1
 """.replace("@RUNTIME@", MAC_RUNTIME)
 

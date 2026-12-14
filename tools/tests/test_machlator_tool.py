@@ -57,7 +57,8 @@ class MachlatorToolTest(unittest.TestCase):
         if shutil.which("bash") is None or os.name == "nt":
             self.skipTest("needs bash")
         out = self.tmp / "args"
-        self.make_runtime('#!/bin/sh\nprintf "%%s\\n" "$@" > %s\nenv > %s.env\necho $$ > %s.pid\n' % (out, out, out))
+        self.make_runtime('#!/bin/sh\nprintf "%%s\\n" "$@" > %s\nenv > %s.env\necho $$ > %s.pid\n'
+                          'sed "s/.*) //" /proc/$$/stat | cut -d" " -f20 > %s.start\n' % (out, out, out, out))
         launcher = self.tmp / "machlator-tool"
         launcher.write_text(COMPAT["MAC_LAUNCHER_SH"].replace(COMPAT["MAC_RUNTIME"], str(self.runtime)))
         launcher.chmod(0o755)
@@ -72,8 +73,9 @@ class MachlatorToolTest(unittest.TestCase):
         self.assertEqual(out.read_text().split("\n")[:4], ["--data", str(compat / "machlator"), game, "-arg"])
         environment = (self.tmp / "args.env").read_text()
         self.assertNotIn("ENABLE_GAMESCOPE_WSI=0", environment)
-        # The game's own pid (the launcher execs the runtime), not the launch's history.
-        self.assertEqual(listed.read_text(), "1562430 %s\n" % (self.tmp / "args.pid").read_text().strip())
+        # The game's own pid and start time (the launcher execs the runtime), not the launch's history.
+        self.assertEqual(listed.read_text(), "1562430 %s %s\n" % ((self.tmp / "args.pid").read_text().strip(),
+                                                                 (self.tmp / "args.start").read_text().strip()))
         self.assertIn("DISABLE_VK_LAYER_VALVE_steam_fossilize_1=1", environment)
         self.assertTrue((compat / "machlator" / "logs").is_dir())
 
@@ -83,8 +85,13 @@ class MachlatorToolTest(unittest.TestCase):
         session = (BIN / "droiddeck-session").read_text().splitlines()
         start = next(i for i, line in enumerate(session) if line.strip() == "machlator_apps() {")
         end = next(i for i in range(start, len(session)) if session[i].strip() == "}")
+        me = os.getpid()
+        began = Path("/proc/%d/stat" % me).read_text().rsplit(") ", 1)[1].split()[19]
         listed = self.tmp / "machlator-apps"
-        listed.write_text("1562430 %d\n620 999999999\n" % os.getpid())
+        listed.write_text("1562430 %d %s\n"   # running
+                          "620 999999999 1\n"  # gone
+                          "730 %d %d\n"        # its pid now belongs to another process (another start time)
+                          "840 %d\n" % (me, began, me, int(began) + 1, me))  # no start time
         result = subprocess.run(["bash", "-c", "\n".join(session[start:end + 1]) + "\nmachlator_apps"],
                                 env=dict(os.environ, DD_MACHLATOR_APPS=str(listed)), capture_output=True, text=True)
         self.assertEqual(result.stdout.split(), ["1562430"])
