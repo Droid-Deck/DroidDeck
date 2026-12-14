@@ -86,10 +86,18 @@ internal object EpicUpdates {
         sidecar.extra["catalogItemId"]?.isNotEmpty() == true
 
     /** true when the game has an update (or an interrupted one to resume). */
-    private fun checkOne(app: Context, game: InstalledStoreGame, force: Boolean): Boolean {
+    internal fun checkOne(
+        app: Context,
+        game: InstalledStoreGame,
+        force: Boolean,
+        runCheck: (Context, InstalledStoreGame, Boolean) -> Boolean = { a, g, f -> checkOneReserved(a, g, f) },
+    ): Boolean {
         if (!inFlight.add(game.key)) return game.key in available
         return try {
-            checkOneReserved(app, game, force)
+            runCheck(app, game, force)
+        } catch (e: Exception) {
+            StoresState.logLine("Epic: update check failed for ${game.sidecar.title}: ${e.message ?: e.javaClass.simpleName}")
+            false
         } finally {
             inFlight.remove(game.key)
         }
@@ -117,7 +125,11 @@ internal object EpicUpdates {
         val snapshot = sidecar.installVersion
         if (!isLoggedIn(app)) return key in available
         if (sidecar.state == StoreGameSidecar.STATE_UPDATING) {
-            StoresState.post { if (started == generation) available[key] = EpicUpdate("") }
+            StoresState.post {
+                if (started == generation && currentSidecar(key)?.state == StoreGameSidecar.STATE_UPDATING) {
+                    available[key] = EpicUpdate("")
+                }
+            }
             return true
         }
         if (snapshot.isBlank()) return false

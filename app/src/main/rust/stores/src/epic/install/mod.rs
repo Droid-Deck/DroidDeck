@@ -140,13 +140,21 @@ fn cancelled(cancel: &AtomicBool) -> Result<(), Stop> {
 /// Only files from the recorded list are ever removed; anything else (user files, mods,
 /// the launcher metadata) is left alone.
 fn prune_orphans(game_dir: &Path, previous: &[String], selected: &HashSet<&str>, log: &dyn Fn(&str)) -> usize {
+    let Ok(canonical_root) = fs::canonicalize(game_dir) else { return 0 };
     let mut removed = 0usize;
     for rel in previous {
         if !safe_relative(rel) || selected.contains(rel.as_str()) {
             continue;
         }
         let path = game_dir.join(rel);
-        if fs::symlink_metadata(&path).map(|m| m.is_file()).unwrap_or(false) && fs::remove_file(&path).is_ok() {
+        let Some(parent) = path.parent() else { continue };
+        let Ok(canonical_parent) = fs::canonicalize(parent) else { continue };
+        if !canonical_parent.starts_with(&canonical_root) {
+            continue;
+        }
+        let Some(name) = path.file_name() else { continue };
+        let safe_path = canonical_parent.join(name);
+        if fs::symlink_metadata(&safe_path).map(|m| m.is_file()).unwrap_or(false) && fs::remove_file(&safe_path).is_ok() {
             log(&format!("removed {} (not in the installed build)", rel));
             removed += 1;
         }

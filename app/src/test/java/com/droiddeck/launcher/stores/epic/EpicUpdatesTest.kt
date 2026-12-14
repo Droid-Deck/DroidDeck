@@ -77,4 +77,40 @@ class EpicUpdatesTest {
         assertEquals(2, calls)
         assertEquals("2.0.0", EpicUpdates.available[game.key]?.buildVersion)
     }
+
+    @Test fun aCompletedUpdateIsNotMarkedInterrupted() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val stale = StoreGameSidecar(
+            Store.EPIC, "app2", "App2", "app.exe",
+            installVersion = "1.0.0",
+            state = StoreGameSidecar.STATE_UPDATING,
+            extra = mapOf("namespace" to "ns", "catalogItemId" to "cat"),
+        )
+        val completed = StoreGameSidecar(
+            Store.EPIC, "app2", "App2", "app.exe",
+            installVersion = "2.0.0",
+            state = StoreGameSidecar.STATE_INSTALLED,
+            extra = mapOf("namespace" to "ns", "catalogItemId" to "cat"),
+        )
+        val game = InstalledStoreGame(stale, File("/tmp/epic-test-2"))
+        EpicUpdates.checkOneReserved(
+            ctx, game, force = false, nowMs = 1_000_000_000L,
+            isLoggedIn = { true },
+            currentSidecar = { completed },
+        )
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertNull(EpicUpdates.available[game.key])
+    }
+
+    @Test fun checkOneContainsExceptionsAndReleasesInFlight() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val sidecar = StoreGameSidecar(
+            Store.EPIC, "app3", "App3", "app.exe",
+            installVersion = "1.0.0",
+            extra = mapOf("namespace" to "ns", "catalogItemId" to "cat"),
+        )
+        val game = InstalledStoreGame(sidecar, File("/tmp/epic-test-3"))
+        assertFalse(EpicUpdates.checkOne(ctx, game, false) { _, _, _ -> throw java.io.IOException("disk full") })
+        assertTrue(EpicUpdates.checkOne(ctx, game, false) { _, _, _ -> true })
+    }
 }

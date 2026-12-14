@@ -567,3 +567,23 @@ fn guid_names_are_cache_names() {
     assert_eq!(cache::entry_name(&c, 0), guid_text(&c.guid));
     assert_eq!(cache::entry_name(&c, 2), format!("{}.2", guid_text(&c.guid)));
 }
+
+#[cfg(unix)]
+#[test]
+fn prune_orphans_skips_files_behind_a_symlinked_parent() {
+    let root = temp_game("prune-symlink-parent");
+    let game = root.join("game");
+    let outside = root.join("outside");
+    fs::create_dir_all(&game).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("keep.bin"), b"outside").unwrap();
+    fs::write(game.join("local.bin"), b"inside").unwrap();
+    std::os::unix::fs::symlink(&outside, game.join("data")).unwrap();
+
+    let previous = vec!["data/keep.bin".to_string(), "local.bin".to_string()];
+    let removed = prune_orphans(&game, &previous, &HashSet::new(), &|_| {});
+    assert_eq!(removed, 1);
+    assert!(outside.join("keep.bin").exists());
+    assert!(!game.join("local.bin").exists());
+    let _ = fs::remove_dir_all(&root);
+}
