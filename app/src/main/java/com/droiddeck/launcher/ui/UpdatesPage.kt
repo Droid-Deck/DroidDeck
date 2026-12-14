@@ -91,6 +91,7 @@ class UpdatesState(
     val stage: String? = null,
     val percent: Int = -1,
     val askPermission: Boolean = false,
+    val saveStatesAtRisk: Int = 0,
 ) {
     val hasUpdate: Boolean get() = AppUpdates.hasUpdate(catalog, follow)
 }
@@ -101,6 +102,8 @@ class UpdatesActions(
     val onInstall: (Release) -> Unit = {},
     val onAllowInstalls: () -> Unit = {},
     val onDismissPermission: () -> Unit = {},
+    val onConfirmSaveStateLoss: () -> Unit = {},
+    val onDismissSaveStateWarning: () -> Unit = {},
     val onSeen: (Release) -> Unit = {},
 )
 
@@ -160,6 +163,23 @@ internal fun UpdatesPage(s: FrontEndState, a: FrontEndActions, modifier: Modifie
             }
         }
     }
+    if (u.saveStatesAtRisk > 0) AlertDialog(
+        onDismissRequest = ua.onDismissSaveStateWarning,
+        title = { Text(stringResource(R.string.upd_save_states_title)) },
+        text = {
+            Text(pluralStringResource(R.plurals.upd_save_states_warning, u.saveStatesAtRisk, u.saveStatesAtRisk))
+        },
+        confirmButton = {
+            TextButton(onClick = ua.onConfirmSaveStateLoss, modifier = Modifier.focusGlide(CircleShape)) {
+                Text(stringResource(R.string.upd_save_states_install))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = ua.onDismissSaveStateWarning, modifier = Modifier.focusGlide(CircleShape)) {
+                Text(stringResource(R.string.common_cancel))
+            }
+        },
+    )
     if (u.askPermission) AlertDialog(
         onDismissRequest = ua.onDismissPermission,
         title = { Text(stringResource(R.string.upd_perm_title)) },
@@ -191,11 +211,16 @@ private fun InstalledCard(s: FrontEndState, u: UpdatesState, me: AppUpdates.Inst
     val catalog = u.catalog
     val lab = com.droiddeck.launcher.lab.LabOverlay.active
     val basePr = if (me.pr > 0) me.pr else Regex("""\bpr(\d+)\b""").find(s.buildLabel)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+    val stable = catalog?.stable?.takeIf { lab == null && me.pr == 0 && AppUpdates.isRunning(it, me) }
+    val preview = if (catalog == null || lab != null || me.pr > 0 || stable != null) null
+    else catalog.previewBuilds.getOrNull(AppUpdates.previewIndex(catalog, me))
+        ?: catalog.preview?.takeIf { AppUpdates.isRunning(it, me) }
+    val release = stable ?: preview
     val kind = when {
         lab != null -> stringResource(R.string.upd_kind_lab)
         me.pr > 0 -> stringResource(R.string.upd_kind_test)
-        catalog?.stable?.let { AppUpdates.isRunning(it, me) } == true -> stringResource(R.string.upd_stable)
-        catalog?.preview?.let { AppUpdates.isRunning(it, me) } == true -> stringResource(R.string.upd_preview)
+        stable != null -> stringResource(R.string.upd_stable)
+        preview != null -> stringResource(R.string.upd_preview)
         else -> null
     }
     val tint = if (lab != null || me.pr > 0) TEST_TINT else pal.signal
@@ -208,14 +233,25 @@ private fun InstalledCard(s: FrontEndState, u: UpdatesState, me: AppUpdates.Inst
         lab != null && basePr > 0 -> stringResource(R.string.upd_lab_on_pr, basePr)
         lab != null -> stringResource(R.string.upd_lab_on_version, me.version)
         me.pr > 0 -> catalog?.tests?.firstOrNull { it.pr == me.pr }?.title?.takeIf { it.isNotBlank() }?.let(::changeTitle)
+        preview != null -> preview.title.takeIf { it.isNotBlank() }?.let(::changeTitle)
+        stable != null -> stable.title.takeIf { it.isNotBlank() && !it.equals(title, ignoreCase = true) }
         else -> null
+    }
+    val published = release?.let { it.publishedAt.takeIf { t -> t > 0 } ?: it.committedAt }?.takeIf { it > 0 }
+    val publishedLine = published?.let {
+        val date = android.text.format.DateUtils.formatDateTime(
+            LocalContext.current, it,
+            android.text.format.DateUtils.FORMAT_SHOW_DATE or android.text.format.DateUtils.FORMAT_SHOW_TIME or
+                android.text.format.DateUtils.FORMAT_ABBREV_MONTH,
+        )
+        stringResource(R.string.upd_published_on, date, ago(it).replaceFirstChar { c -> c.lowercase() })
     }
     val built = lab?.built?.takeIf { it > 0 } ?: me.committedAt
     val meta = listOfNotNull(
         me.version.takeIf { lab != null || me.pr > 0 },
         stringResource(R.string.upd_version_code, me.versionCode),
         me.commit.take(7).takeIf { it.length == 7 },
-        built.takeIf { it > 0 }?.let { stringResource(R.string.upd_built_ago, ago(it).replaceFirstChar { c -> c.lowercase() }) },
+        built.takeIf { it > 0 && published == null }?.let { stringResource(R.string.upd_built_ago, ago(it).replaceFirstChar { c -> c.lowercase() }) },
     ).joinToString(" · ")
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
@@ -234,7 +270,8 @@ private fun InstalledCard(s: FrontEndState, u: UpdatesState, me: AppUpdates.Inst
             }
             if (subtitle != null) Text(subtitle, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = colors.onBackground, maxLines = 2,
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
-            Text(meta, fontSize = 12.5.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+            if (publishedLine != null) Text(publishedLine, fontSize = 12.5.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+            Text(meta, fontSize = 12.5.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = if (publishedLine != null) 0.dp else 4.dp))
         }
         ToolIcon(Icons.Outlined.ContentCopy, stringResource(R.string.upd_copy_build)) {
             clipboard.setText(AnnotatedString(details))
@@ -706,7 +743,8 @@ private fun TestList(tests: List<Release>, me: AppUpdates.Installed, u: UpdatesS
     val followed = u.follow.pr.takeIf { u.follow.channel == Channel.TEST }
     val rowShown = followed != null && (ready.any { it.pr == followed } || (oldShown && old.any { it.pr == followed }))
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (!rowShown) status(false)
+        // A followed test's row carries the status; browsing Tests while following Stable or Preview shows it only for an install running or failed.
+        if (if (followed != null) !rowShown else u.stage != null || u.error != null) status(false)
         Column(Modifier.padding(start = 18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (tests.size > 5 || query.isNotEmpty()) AdbTextField(
                 value = query, onValueChange = { query = it }, label = stringResource(R.string.upd_tests_find),

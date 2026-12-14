@@ -798,6 +798,17 @@ private fun AppMenu(
                 onDismiss()
                 HomeIcons.clear(ctx, app.key)
             }
+            val steamApps = com.droiddeck.launcher.frontend.AndroidSteamApps
+            if (!app.work && steamApps.supports(app.packageName)) {
+                val added = steamApps.contains(ctx, app.packageName)
+                MenuItem(stringResource(if (added) R.string.apps_remove_from_steam else R.string.apps_add_to_steam), checked = false) {
+                    onDismiss()
+                    steamApps.set(ctx, app.packageName, !added)
+                    val message = if (!added && !com.droiddeck.launcher.core.WirelessAdbFix.hasSavedPairing(ctx))
+                        R.string.apps_steam_pairing_required else R.string.apps_steam_restart
+                    android.widget.Toast.makeText(ctx, message, android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
             MenuItem(stringResource(R.string.apps_app_info), checked = false) {
                 onDismiss()
                 runCatching { HomeApp.openAppInfo(ctx, app) }
