@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="droiddeck_frame_acquire_v1">
+  <interface name="droiddeck_frame_acquire_v1" version="1">
+    <description summary="DroidDeck producer write completion for a single Wayland attachment">
+      Optional explicit acquire sideband independent of DRM syncobj and buffer
+      allocation. Binding does not opt the client out of ordinary wl_buffer
+      release or existing synchronization protocols. The server advertises it
+      only when it implements all semantics for the selected display path and
+      only to the test fixture's app-authorized Gamescope worker.
+    </description>
+    <request name="destroy" type="destructor"/>
+    <enum name="error">
+      <entry name="invalid_attachment" value="0" summary="not the same client's pending DMA-BUF attachment"/>
+      <entry name="duplicate_fence" value="1" summary="that attachment already has an acquire fence"/>
+      <entry name="invalid_fence" value="2" summary="not a real successfully signaled Linux sync_file"/>
+      <entry name="unauthorized_peer" value="3" summary="not the paired test peer"/>
+    </enum>
+    <request name="set_acquire_fence">
+      <description summary="set a one-shot kernel sync_file for the pending attachment">
+        After wl_surface.attach of a non-null buffer, and before its next
+        wl_surface.commit, send the producer's final writer fence for that
+        exact attachment. This outer probe requires that fence to have already
+        successfully signaled. The fence must be a real Linux sync_file, not a
+        dma-buf, eventfd, or Vulkan OPAQUE_FD. The server consumes its received
+        descriptor once for that attachment; the caller closes its local FD
+        after marshalling.
+
+        The receiver validates the matching pending surface and buffer and
+        validates the descriptor. A duplicate, invalid, pending or mismatched
+        request is a protocol error; it is never downgraded to implicit sync. Another attach (even the same
+        wl_buffer), detach, surface/resource loss or supersession makes the
+        old proof inapplicable. Metadata-only commits may amend receiver-side
+        still-pending state but cannot introduce or re-use a fence themselves.
+        If no request was made, the receiver keeps its established safe path.
+        If a valid fence has been accepted and later the layer is ineligible,
+        the buffer must not be copied/read before that fence is satisfied or
+        imported as the source dependency. Transport never implies readiness
+        on missed deadlines and never changes release/retirement requirements.
+      </description>
+      <arg name="surface" type="object" interface="wl_surface"/>
+      <arg name="buffer" type="object" interface="wl_buffer"/>
+      <arg name="fence" type="fd" summary="producer's native acquire sync_file"/>
+    </request>
+  </interface>
+</protocol>
