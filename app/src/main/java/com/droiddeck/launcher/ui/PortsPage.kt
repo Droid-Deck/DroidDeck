@@ -504,6 +504,9 @@ private fun appSteps(row: PortRow, apk: PortCatalog.Apk?, inst: PortApk.Installe
     val filesError = failed(p.id, PortsState.JobKind.DATA) ?: failed(p.id, PortsState.JobKind.STORE)
     val error = failed(p.id, PortsState.JobKind.APK) ?: PortsState.errors[p.id]?.takeIf { it != filesError }
     // An update asks for the permission when it is pressed; listed here it would hold a playable port below "ready".
+    val packageConflict = remember(p, inst, PortsView.resumes) {
+        inst == null && PortApk.hasPackageConflict(ctx, p)
+    }
     val wantsInstall = inst == null || switching
     val mayInstall = remember(PortsView.resumes) { PortsState.canInstall(ctx) }
     val allow = stringResource(R.string.ports_allow)
@@ -516,7 +519,8 @@ private fun appSteps(row: PortRow, apk: PortCatalog.Apk?, inst: PortApk.Installe
         add(when {
             job != null -> Step(CheckState.BUSY, stringResource(R.string.ports_check_app_busy), jobText(job, PortsState.JobKind.APK), "port-check-app") { DownloadsLink(p.id) }
             inst == null -> Step(CheckState.WARN, stringResource(R.string.ports_check_app),
-                error ?: listOfNotNull(size, stringResource(R.string.ports_check_app_detail)).joinToString(" · "), "port-check-app")
+                error ?: if (packageConflict) stringResource(R.string.ports_package_conflict)
+                else listOfNotNull(size, stringResource(R.string.ports_check_app_detail)).joinToString(" · "), "port-check-app")
             inst.trust == PortApk.Trust.UNVERIFIED && apk != null && !switching -> Step(CheckState.WARN, stringResource(R.string.ports_check_app_ok),
                 error ?: stringResource(R.string.ports_unverified), "port-check-app") {
                 SecondaryButton(stringResource(R.string.ports_reinstall), compact = true, modifier = Modifier.testTag("port-reinstall-${p.id}")) { PortsState.installApk(ctx, p, apk) }
