@@ -83,10 +83,13 @@ class SteamSession(private val cellId: Int = 0, private val onAccountRegion: (cu
      */
     fun receivedBytes(depotIds: Collection<Int>): Long = depotIds.sumOf { traffic[it]?.get() ?: 0L }
 
+    private val okHttp = httpClient(traffic)
+
     internal val client = SteamClient(
         SteamConfiguration.create {
             it.withProtocolTypes(EnumSet.of(ProtocolTypes.WEB_SOCKET))
-            it.withHttpClient(httpClient(traffic))
+            it.withConnectionFactory { _, _ -> OkHttpWebSocketConnection(okHttp) }
+            it.withHttpClient(okHttp)
             // The region downloads are served from, when the player chose one (0: Steam decides).
             if (cellId > 0) it.withCellID(cellId)
         },

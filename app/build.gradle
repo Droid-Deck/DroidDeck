@@ -404,6 +404,11 @@ def buildVkBridgeServer = tasks.register('buildVkBridgeServer', Exec) {
 android.sourceSets.main.jniLibs.srcDir(vkbridgeJniLibsDir)
 tasks.named('preBuild').configure { dependsOn(buildVkBridgeServer) }
 
+configurations.configureEach {
+    // JavaSteam brings the full protobuf runtime, which also holds the lite classes another library ships on their own.
+    exclude group: 'com.google.protobuf', module: 'protobuf-javalite'
+}
+
 dependencies {
     implementation project(':xr-core')
     implementation "org.opencv:opencv:${trackingPack.OPENCV_VERSION}"
