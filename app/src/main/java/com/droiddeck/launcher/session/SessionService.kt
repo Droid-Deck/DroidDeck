@@ -759,6 +759,10 @@ class SessionService : Service() {
             it.attach(this)
             components.add(it)
         }
+        UpscaleLogComponent(File(sessionDir, "upscaler.log")).let {
+            it.attach(this)
+            components.add(it)
+        }
 
         guest.add("DD_WIDTH=" + size.first)
         guest.add("DD_HEIGHT=" + size.second)
@@ -2196,7 +2200,7 @@ class SessionService : Service() {
                     }
                 }
                 gamePid = SteamGameProcess.runningPid(gameId, gamePid)
-                if (gamePid != null) {
+                if (gamePid != null || gameWindowOpen(gameId)) {
                     if (!seen) {
                         Log.i(TAG, "game $gameId started; tracking its exit")
                         mainHandler.post {
@@ -2304,7 +2308,10 @@ class SessionService : Service() {
     }
 
     private fun steamGameRunning(gameId: String): Boolean =
-        SteamGameProcess.running(gameId)
+        SteamGameProcess.running(gameId) || gameWindowOpen(gameId)
+
+    private fun gameWindowOpen(gameId: String): Boolean =
+        SteamGameProcess.windowOpen(gameId, com.droiddeck.launcher.agent.AgentGuest.focus(this))
 
     private fun resumeSession(panelVisible: Boolean = true, restartRecovery: Boolean = true) {
         // An explicit resume restarts the pacing; an automatic one (XR visibility, a queued launch) only marks a
@@ -2765,6 +2772,7 @@ class SessionService : Service() {
                 com.droiddeck.launcher.glasses.Glasses.cancelSteamVrStart()
                 com.droiddeck.launcher.glasses.Glasses.setVrActive(false)
                 com.droiddeck.launcher.glasses.Glasses.set3dForVr(false)
+                com.droiddeck.launcher.gpu.AutoDriverTrial.sessionEnded()
                 SessionState.notifyEnded(status)
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()

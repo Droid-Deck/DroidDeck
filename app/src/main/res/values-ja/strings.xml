@@ -1726,8 +1726,8 @@
     <string name="drivers_updated_to_restart">%1$s %2$sに更新しました。ディスプレイドライバーはDroidDeckの再起動後に有効になります。</string>
     <string name="drivers_auto_waits_for_session">ドライバーの更新はセッションの終了後に行われます。</string>
     <string name="drivers_auto_waits_for_network">モバイルデータと省電力モードを解除すると、%1$s %2$s をダウンロードします。</string>
-    <string name="drivers_skipping_bad">%1$s %2$s はこのデバイスでセッションを開始できなかったため、自動モードは利用できるドライバーを使い続けます。</string>
-    <string name="drivers_rolled_back">%1$s は 2 回セッションを開始できなかったため、自動モードは利用できるドライバーに戻しました。</string>
+    <string name="drivers_skipping_bad">%1$s %2$s はこのデバイスでゲームを起動できなかったため、自動モードは利用できるドライバーを使い続けます。</string>
+    <string name="drivers_rolled_back">%1$s は 2 回ゲームを起動できなかったため、自動モードは利用できるドライバーに戻しました。</string>
     <string name="drivers_switched_to">%1$s %2$sに切り替えました。</string>
     <string name="drivers_switched_to_restart">%1$s %2$sに切り替えました。ディスプレイドライバーはDroidDeckの再起動後に有効になります。</string>
     <string name="drivers_using">%1$s %2$sを使用中。</string>
@@ -4624,7 +4624,6 @@
     <string name="game_upscaler_sharpness">シャープネス</string>
     <string name="game_upscaler_sharpness_value">%1$d%%</string>
     <string name="game_upscaler_sigfix">DLSSシグネチャ修正</string>
-    <string name="game_upscaler_npu_sync">NPU同期</string>
     <string name="game_upscaler_files">アップスケーラーのファイル</string>
     <string name="game_upscaler_files_ready">準備完了</string>
     <string name="game_upscaler_files_missing">未ダウンロード</string>
@@ -4639,6 +4638,15 @@
     <string name="game_upscaler_npu_prep_failed">NPUの準備に失敗しました</string>
     <string name="game_upscaler_npu_prep_progress">準備中… %1$d%%</string>
     <string name="game_upscaler_npu_prep_button_ready">準備完了 · %1$d%%</string>
+    <string name="game_upscaler_npu_off">NPU オフ</string>
+    <string name="game_upscaler_bionic_next">次回の起動から DroidDeck-Bionic を使用</string>
+    <string name="game_upscaler_bionic_later">DroidDeck-Bionic はこのセッションの後にセットアップされます</string>
+    <string name="game_upscaler_render">レンダリング解像度</string>
+    <string name="game_upscaler_render_game">ゲームの設定</string>
+    <string name="game_upscaler_render_quality">品質</string>
+    <string name="game_upscaler_render_balanced">バランス</string>
+    <string name="game_upscaler_render_performance">パフォーマンス</string>
+    <string name="game_upscaler_render_ultra">ウルトラパフォーマンス</string>
     <string name="hud_metric_upscale">ゲーム内アップスケーラー</string>
     <string name="upd_published_on">公開 %1$s · %2$s</string>
     <string name="games_files_android">Androidのファイルで開く</string>
