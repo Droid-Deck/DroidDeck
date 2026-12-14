@@ -12,6 +12,7 @@ import stat
 import struct
 import subprocess
 import sys
+import tarfile
 import time
 
 HOME = os.environ.get("HOME") or "/root"
@@ -34,12 +35,14 @@ OWN_FEX = "/usr/local"
 OWN_FEX_TAG = os.path.join(OWN_FEX, "share", "fex-emu", ".droiddeck-tag")
 SNIPER_APPID = "1628350"
 SLR4_APPID = "4183110"
-INSTALL_DIRS = {FEX_APPID: "FEX-Emu", SNIPER_APPID: "SteamLinuxRuntime_sniper", SLR4_APPID: "SteamLinuxRuntime_4"}
+SCOUT_APPID = "1070560"
+INSTALL_DIRS = {FEX_APPID: "FEX-Emu", SNIPER_APPID: "SteamLinuxRuntime_sniper", SLR4_APPID: "SteamLinuxRuntime_4",
+                SCOUT_APPID: "Steam Linux Runtime 1.0 (scout)"}
 RUNTIMES = {SNIPER_APPID: ("sniper_platform_", "Steam Linux Runtime 3.0 (sniper"),
             SLR4_APPID: ("steamrt4_platform_", "Steam Linux Runtime 4.0 (steamrt4")}
 MARKER = ".droiddeck-fex"
 LAYOUT = 1
-ROOTFS_LAYOUT = 10
+ROOTFS_LAYOUT = 11
 BLOB_DIRS = re.compile(r"^(?:\.ref|[0-9a-f]{2})$")
 ROOTFS_LIBRARY_DIRS = ("lib", "lib64")
 ARCH_DIRS = ("x86_64-linux-gnu", "i386-linux-gnu")
@@ -60,6 +63,11 @@ PROVIDED_NEEDS = {
     "libgbm.so.1": ("libdrm.so.2", "libexpat.so.1"),
 }
 GLIBC_BUILD = re.compile(r"^(?:ld|lib[A-Za-z_]+)-2\.[0-9]+\.so$|^libSegFault\.so$")
+SCOUT_SKIP_PREFIXES = (
+    "libsteam-runtime-", "libGL.", "libGLX", "libGLdispatch", "libOpenGL", "libEGL", "libGLES", "libvulkan",
+    "libdrm", "libgbm", "libwayland", "libX11", "libxcb", "libc.so", "libm.so", "libdl.so", "libpthread",
+    "librt.so", "libstdc++", "libgcc_s", "ld-linux",
+)
 GUEST_LIBDIRS = (("x86_64", "lib/x86_64-linux-gnu"), ("i386", "lib/i386-linux-gnu"))
 PRELOAD_NAMES = ("libddsession.so", "libfakeinput.so")
 PROOT_NSS = "libnss_droiddeck_proot.so.2"
@@ -376,7 +384,178 @@ def mirror(source, provider, name, target, root):
         clone(path, os.path.join(target, name))
 
 
-def build_rootfs(base, provider):
+def elf_soname(path):
+    try:
+        with open(path, "rb") as f:
+            head = f.read(64)
+            if len(head) < 52 or head[:4] != b"\x7fELF":
+                return None
+            cls, endian = head[4], head[5]
+            if cls not in (1, 2) or endian not in (1, 2):
+                return None
+            order = "<" if endian == 1 else ">"
+            if cls == 1:
+                shoff = struct.unpack_from(order + "I", head, 32)[0]
+                shentsize, shnum = struct.unpack_from(order + "HH", head, 46)
+                sh_fmt, sh_min = order + "10I", 40
+                dyn_fmt, dyn_step = order + "iI", 8
+            else:
+                shoff = struct.unpack_from(order + "Q", head, 40)[0]
+                shentsize, shnum = struct.unpack_from(order + "HH", head, 58)
+                sh_fmt, sh_min = order + "IIQQQQIIQQ", 64
+                dyn_fmt, dyn_step = order + "qQ", 16
+            if not shoff or shentsize < sh_min or shnum == 0 or shnum > 4096:
+                return None
+            f.seek(shoff)
+            raw_sh = f.read(shentsize * shnum)
+            if len(raw_sh) < shentsize * shnum:
+                return None
+            shdrs = [struct.unpack_from(sh_fmt, raw_sh, i * shentsize) for i in range(shnum)]
+            dyn = next((s for s in shdrs if s[1] == 6), None)
+            if not dyn or dyn[6] >= shnum:
+                return None
+            strtab = shdrs[dyn[6]]
+            if dyn[5] > 1048576 or strtab[5] > 16777216:
+                return None
+            f.seek(dyn[4])
+            dyn_data = f.read(dyn[5])
+            f.seek(strtab[4])
+            strs = f.read(strtab[5])
+            for pos in range(0, len(dyn_data) - dyn_step + 1, dyn_step):
+                tag, val = struct.unpack_from(dyn_fmt, dyn_data, pos)
+                if tag == 0:
+                    break
+                if tag == 14 and val < len(strs):
+                    end = strs.find(b"\0", val)
+                    return (strs[val:end] if end >= 0 else strs[val:]).decode("utf-8", "replace")
+    except (OSError, struct.error):
+        return None
+    return None
+
+
+def scout_source():
+    candidates = []
+    tool = app_dir(SCOUT_APPID)
+    if tool:
+        candidates.append(os.path.join(tool, "steam-runtime"))
+    candidates.append(os.path.join(STEAM_ROOT, "ubuntu12_32", "steam-runtime"))
+    for path in candidates:
+        if any(os.path.isdir(os.path.join(path, top, arch)) for top in ("lib", "usr/lib") for arch in ARCH_DIRS):
+            return ("dir", path)
+    archive = os.path.join(STEAM_ROOT, "ubuntu12_32", "steam-runtime.tar.xz")
+    if os.path.isfile(archive):
+        return ("tar", archive)
+    return None
+
+
+def scout_stamp(scout):
+    if not scout:
+        return "\nscout missing"
+    kind, path = scout
+    real = os.path.realpath(path)
+    if kind == "tar":
+        try:
+            info = os.stat(path)
+            return "\nscout tar %s %d %d %d %d" % (real, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+        except OSError:
+            return "\nscout missing"
+    version = (read_text(os.path.join(path, "version.txt")) or "").strip()
+    parts = ["\nscout dir %s %s" % (real, version)]
+    for top in ("lib", "usr/lib"):
+        for arch in ARCH_DIRS:
+            d = os.path.join(path, top, arch)
+            try:
+                info = os.stat(d)
+                parts.append("%s/%s:%d:%d" % (top, arch, info.st_ino, info.st_mtime_ns))
+            except OSError:
+                pass
+    return " ".join(parts)
+
+
+def scout_skip(name):
+    return (".so" not in name or name in PROVIDED or GLIBC_BUILD.match(name) is not None
+            or name.startswith(SCOUT_SKIP_PREFIXES))
+
+
+def overlay_scout_dir(scout_dir, root):
+    for arch in ARCH_DIRS:
+        target = os.path.join(root, "lib", arch)
+        if not os.path.isdir(target):
+            continue
+        existing = set(os.listdir(target))
+        aliases = []
+        for top in ("lib", "usr/lib"):
+            src_dir = os.path.join(scout_dir, top, arch)
+            if not os.path.isdir(src_dir):
+                continue
+            for name in sorted(os.listdir(src_dir)):
+                if name in existing or scout_skip(name):
+                    continue
+                src = os.path.join(src_dir, name)
+                if not os.path.isfile(src):
+                    continue
+                soname = elf_soname(src)
+                if soname == name:
+                    clone(src, os.path.join(target, name))
+                    existing.add(name)
+                elif os.path.islink(src) and soname and soname != name:
+                    aliases.append((name, soname))
+        for name, soname in aliases:
+            if name not in existing and soname in existing:
+                os.symlink(soname, os.path.join(target, name))
+                existing.add(name)
+
+
+def overlay_scout(scout, root):
+    if not scout:
+        return
+    kind, path = scout
+    if kind == "dir":
+        overlay_scout_dir(path, root)
+        return
+    extract_dir = "%s.scout.%d.tmp" % (os.path.join(STATE, "rootfs"), os.getpid())
+    os.makedirs(extract_dir, exist_ok=True)
+    try:
+        wanted = ["steam-runtime/%s/%s" % (top, arch) for top in ("lib", "usr/lib") for arch in ARCH_DIRS]
+        tar_bin = shutil.which("tar")
+        extracted_ok = False
+        if tar_bin:
+            rc = subprocess.call(
+                [tar_bin, "-xJf", path, "-C", extract_dir, "--ignore-failed-read"] + wanted,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            extracted_ok = rc == 0 and any(os.path.isdir(os.path.join(extract_dir, w)) for w in wanted)
+        if not extracted_ok:
+            prefixes = tuple(w + "/" for w in wanted)
+            with tarfile.open(path, "r:xz") as tf:
+                for member in tf:
+                    norm = os.path.normpath(member.name)
+                    if norm.startswith(("/", "..")) or not norm.startswith(prefixes):
+                        continue
+                    dest = os.path.join(extract_dir, norm)
+                    if member.isdir():
+                        os.makedirs(dest, exist_ok=True)
+                    elif member.issym():
+                        if not member.linkname.startswith("/") and ".." not in member.linkname.split("/"):
+                            os.makedirs(os.path.dirname(dest), exist_ok=True)
+                            if os.path.lexists(dest):
+                                os.unlink(dest)
+                            os.symlink(member.linkname, dest)
+                    elif member.isfile():
+                        os.makedirs(os.path.dirname(dest), exist_ok=True)
+                        src_f = tf.extractfile(member)
+                        if src_f is not None:
+                            with src_f, open(dest, "wb") as dst_f:
+                                shutil.copyfileobj(src_f, dst_f)
+                            os.chmod(dest, member.mode & 0o777 or 0o755)
+        overlay_scout_dir(os.path.join(extract_dir, "steam-runtime"), root)
+    except (OSError, tarfile.TarError) as error:
+        say("could not read Steam Linux Runtime 1.0 (scout) libraries (%s)" % error)
+    finally:
+        remove_tree(extract_dir)
+
+
+def build_rootfs(base, provider, scout=None):
     base_files, provider_files = os.path.join(base, "files"), os.path.join(provider, "files")
     rootfs = os.path.join(STATE, "rootfs")
     stamp = "%d\n%s\n%s%s\n%s" % (ROOTFS_LAYOUT, os.path.realpath(base), read_text(os.path.join(base_files, MARKER)) or "",
@@ -391,6 +570,7 @@ def build_rootfs(base, provider):
                                                         info.st_mtime_ns, info.st_ctime_ns)
                 except OSError:
                     stamp += "\n%s missing" % path
+    stamp += scout_stamp(scout)
     if read_text(os.path.join(rootfs, MARKER)) == stamp:
         return False
     for entry in os.listdir(STATE):
@@ -414,6 +594,7 @@ def build_rootfs(base, provider):
                     mirror(path, provided, name, os.path.join(tmp, top, entry), tmp)
             else:
                 mirror(source, None, entry, os.path.join(tmp, top), tmp)
+    overlay_scout(scout, tmp)
     write_if_changed(os.path.join(tmp, MARKER), stamp)
     old = "%s.%d.old" % (rootfs, os.getpid())
     if os.path.lexists(rootfs):
@@ -609,7 +790,8 @@ def prepare(app=SNIPER_APPID):
                 say("%s has no newer C and C++ libraries than %s" % (os.path.basename(provider), os.path.basename(platform)))
                 provider = None
             else:
-                if build_rootfs(platform, provider):
+                scout = scout_source()
+                if build_rootfs(platform, provider, scout):
                     say("built the x86 runtime from %s with the C and C++ libraries of %s"
                         % (os.path.basename(platform), os.path.basename(provider)))
                 root = os.path.join(STATE, "rootfs")
@@ -799,13 +981,13 @@ def launch(command, env, mode, decide=None, keep_compat=False):
     folder = decide if decide and os.path.isdir(decide) else os.path.dirname(program)
     if thunks == "on" and x86_64 and os.path.isfile(os.path.join(PRELOADS, "x86_64", VULKAN_PIN)) \
             and vulkan_thunk_loads(fex, folder):
-        guest["LD_LIBRARY_PATH"] = ":".join(["/usr/" + VULKAN_PIN_DIR] + split_paths(guest.get("LD_LIBRARY_PATH")))
+        guest["LD_LIBRARY_PATH"] = ":".join(["/usr/" + VULKAN_PIN_DIR] + [part for part in (guest.get("LD_LIBRARY_PATH") or "").split(":") if part])
         thunks = "on, its own Vulkan loader too"
     say("running %s with %s (runtime %s, thunks %s)" % (program, fex["bin"], guest.get("FEX_ROOTFS", "none"), thunks))
     return os.execve(fex["bin"], [fex["bin"], program] + command[1:], guest)
 
 
-def game_environment(env, command, proton=None):
+def game_environment(env, command, proton=None, extra=None):
     try:
         game_env = runpy.run_path(os.path.join(BIN_DIR, "droiddeck-game-env"))
         env = game_env["game_gpu"](env)
@@ -813,11 +995,22 @@ def game_environment(env, command, proton=None):
         if not app:
             return env
         fixes = {}
-        game = game_env["Game"](resolve(command[0], env), command[1:])
+        game = game_env["Game"](resolve(command[0], env), command[1:], str(app))
         for check in game_env["FIXES"]:
             found = check(game)
-            if found and found[0]:
-                fixes.update(found[0])
+            if not found:
+                continue
+            applied = False
+            if found[0]:
+                for name, value in found[0].items():
+                    if name == "WINEDLLOVERRIDES" and fixes.get(name):
+                        value = fixes[name] + ";" + value
+                    fixes[name] = value
+                applied = True
+            if extra is not None and found[1]:
+                extra.extend(found[1])
+                applied = True
+            if applied:
                 say(found[2])
         try:
             with open(GAME_ENVIRONMENT, encoding="utf-8") as source:
@@ -1008,11 +1201,15 @@ def main(argv):
             return 0
         if not command:
             return 2
-        return launch(command, game_environment(dict(os.environ), command), os.environ.get("DROIDDECK_FEX", "auto"))
+        extra = [] if verb == "waitforexitandrun" else None
+        env = game_environment(dict(os.environ), command, extra=extra)
+        return launch(command + (extra or []), env, os.environ.get("DROIDDECK_FEX", "auto"))
     if action == "proton":
         if len(args) < 2:
             return 2
-        return launch(args, game_environment(dict(os.environ), args[2:] or args, args), "on", keep_compat=True)
+        extra = [] if len(args) > 2 and args[1] == "waitforexitandrun" else None
+        env = game_environment(dict(os.environ), args[2:] or args, args, extra=extra)
+        return launch(args + (extra or []), env, "on", keep_compat=True)
     if action == "run":
         try:
             mode, decide, command = parse_run(args)

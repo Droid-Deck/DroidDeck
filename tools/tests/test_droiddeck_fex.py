@@ -9,6 +9,7 @@ import stat
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -22,10 +23,42 @@ G = FEX["main"].__globals__
 def elf(machine, data=1, size=64):
     head = bytearray(size)
     head[0:4] = b"\x7fELF"
-    head[4] = 2
+    head[4] = 1 if machine == 3 else 2
     head[5] = data
     struct.pack_into("<H" if data == 1 else ">H", head, 18, machine)
     return bytes(head)
+
+
+def elf_with_soname(machine, soname):
+    cls = 1 if machine == 3 else 2
+    strs = b"\0" + soname.encode("utf-8") + b"\0"
+    if cls == 1:
+        head = bytearray(52)
+        str_off = 52
+        dyn = struct.pack("<iIiI", 14, 1, 0, 0)
+        dyn_off = (str_off + len(strs) + 7) & ~7
+        shoff = dyn_off + len(dyn)
+        head[0:6] = b"\x7fELF\x01\x01"
+        struct.pack_into("<H", head, 18, machine)
+        struct.pack_into("<I", head, 32, shoff)
+        struct.pack_into("<HH", head, 46, 40, 3)
+        shdrs = (b"\0" * 40
+                 + struct.pack("<10I", 0, 3, 0, 0, str_off, len(strs), 0, 0, 1, 0)
+                 + struct.pack("<10I", 0, 6, 0, 0, dyn_off, len(dyn), 1, 0, 4, 8))
+    else:
+        head = bytearray(64)
+        str_off = 64
+        dyn = struct.pack("<qQqQ", 14, 1, 0, 0)
+        dyn_off = (str_off + len(strs) + 7) & ~7
+        shoff = dyn_off + len(dyn)
+        head[0:6] = b"\x7fELF\x02\x01"
+        struct.pack_into("<H", head, 18, machine)
+        struct.pack_into("<Q", head, 40, shoff)
+        struct.pack_into("<HH", head, 58, 64, 3)
+        shdrs = (b"\0" * 64
+                 + struct.pack("<IIQQQQIIQQ", 0, 3, 0, 0, str_off, len(strs), 0, 0, 1, 0)
+                 + struct.pack("<IIQQQQIIQQ", 0, 6, 0, 0, dyn_off, len(dyn), 1, 0, 8, 16))
+    return bytes(head) + strs + b"\0" * (dyn_off - str_off - len(strs)) + dyn + shdrs
 
 
 class FexTestCase(unittest.TestCase):
@@ -964,6 +997,76 @@ class PrepareTest(FexTestCase):
         self.assertIsNone(fex)
         self.assertIn("FEXServer beside", said)
 
+    def test_scout_directory_overlays_only_missing_sonames_and_compat_aliases(self):
+        self.fex_tool()
+        sniper = self.runtime()
+        FEX["materialize"](str(sniper))
+        self.graphics(sniper)
+        self.write(sniper / "files/lib/i386-linux-gnu/libcurl.so.4", b"sniper-curl")
+
+        scout = self.steam / "steamapps/common/Steam Linux Runtime 1.0 (scout)/steam-runtime"
+        self.write(self.steam / "steamapps/appmanifest_1070560.acf",
+                   '"AppState" { "installdir" "Steam Linux Runtime 1.0 (scout)" }')
+        self.write(scout / "version.txt", "steam-runtime_1.0.1\n")
+        png_bytes = elf_with_soname(3, "libpng12.so.0")
+        gtk_bytes = elf_with_soname(62, "libgtk-x11-2.0.so.0")
+        curl_bytes = elf_with_soname(3, "libcurl.so.4")
+        self.write(scout / "lib/i386-linux-gnu/libpng12.so.0.46.0", png_bytes)
+        os.symlink("libpng12.so.0.46.0", scout / "lib/i386-linux-gnu/libpng12.so.0")
+        self.write(scout / "usr/lib/x86_64-linux-gnu/libgtk-x11-2.0.so.0.2400.10", gtk_bytes)
+        os.symlink("libgtk-x11-2.0.so.0.2400.10", scout / "usr/lib/x86_64-linux-gnu/libgtk-x11-2.0.so.0")
+        self.write(scout / "usr/lib/i386-linux-gnu/libcurl.so.4.2.0", curl_bytes)
+        os.symlink("libcurl.so.4.2.0", scout / "usr/lib/i386-linux-gnu/libcurl.so.4")
+        os.symlink("libcurl.so.4", scout / "usr/lib/i386-linux-gnu/libcurl.so.3")
+        self.write(scout / "lib/i386-linux-gnu/libc.so.6", elf_with_soname(3, "libc.so.6"))
+        self.write(scout / "lib/x86_64-linux-gnu/libGL.so.1", elf_with_soname(62, "libGL.so.1"))
+        self.write(scout / "usr/lib/i386-linux-gnu/libsteam-runtime-fake.so.0",
+                   elf_with_soname(3, "libsteam-runtime-fake.so.0"))
+
+        fex, said = self.quiet(FEX["prepare"])
+        rootfs = Path(fex["rootfs"])
+        i386 = rootfs / "lib/i386-linux-gnu"
+        x64 = rootfs / "lib/x86_64-linux-gnu"
+        self.assertEqual((i386 / "libpng12.so.0").read_bytes(), png_bytes)
+        self.assertFalse((i386 / "libpng12.so.0.46.0").exists())
+        self.assertEqual((x64 / "libgtk-x11-2.0.so.0").read_bytes(), gtk_bytes)
+        self.assertEqual((i386 / "libcurl.so.4").read_bytes(), b"sniper-curl")
+        self.assertTrue((i386 / "libcurl.so.3").is_symlink())
+        self.assertEqual(os.readlink(i386 / "libcurl.so.3"), "libcurl.so.4")
+        self.assertEqual((i386 / "libc.so.6").read_bytes(), b"GLIBC_2.41")
+        self.assertFalse((x64 / "libGL.so.1").exists())
+        self.assertFalse((i386 / "libsteam-runtime-fake.so.0").exists())
+        self.assertIn("built the x86 runtime", said)
+        _, second = self.quiet(FEX["prepare"])
+        self.assertNotIn("built the x86 runtime", second)
+
+    def test_scout_tarball_fallback_overlays_missing_sonames(self):
+        self.fex_tool()
+        sniper = self.runtime()
+        FEX["materialize"](str(sniper))
+        self.graphics(sniper)
+        png_bytes = elf_with_soname(3, "libpng12.so.0")
+        archive = self.steam / "ubuntu12_32/steam-runtime.tar.xz"
+        archive.parent.mkdir(parents=True, exist_ok=True)
+        with tarfile.open(archive, "w:xz") as tf:
+            real = tarfile.TarInfo("steam-runtime/lib/i386-linux-gnu/libpng12.so.0.46.0")
+            real.size = len(png_bytes)
+            real.mode = 0o755
+            tf.addfile(real, io.BytesIO(png_bytes))
+            link = tarfile.TarInfo("steam-runtime/lib/i386-linux-gnu/libpng12.so.0")
+            link.type = tarfile.SYMTYPE
+            link.linkname = "libpng12.so.0.46.0"
+            tf.addfile(link)
+        for tar_path in (shutil.which("tar"), None):
+            with self.subTest(tar_path=bool(tar_path)):
+                state_rootfs = self.home / ".local/share/droiddeck-fex/rootfs"
+                if state_rootfs.exists():
+                    shutil.rmtree(state_rootfs)
+                with mock.patch("shutil.which", return_value=tar_path):
+                    fex, _ = self.quiet(FEX["prepare"])
+                self.assertEqual((Path(fex["rootfs"]) / "lib/i386-linux-gnu/libpng12.so.0").read_bytes(), png_bytes)
+                self.assertFalse([p for p in state_rootfs.parent.iterdir() if p.name.startswith("rootfs.")])
+
 
 class ExtractTest(FexTestCase):
     def setUp(self):
@@ -1263,6 +1366,24 @@ class LaunchTest(FexTestCase):
         self.assertEqual(guest["GCONV_PATH"], "")
         own = FEX["guest_environment"]({"portable": True}, {"GCONV_PATH": "/opt/gconv"})
         self.assertEqual(own["GCONV_PATH"], "/opt/gconv")
+
+    def test_ld_library_path_preserves_spaces(self):
+        guest = FEX["guest_environment"](
+            {"portable": True},
+            {"LD_LIBRARY_PATH": "/games/Left 4 Dead 2/bin:/usr/lib/aarch64-linux-gnu:/opt/my libs"},
+        )
+        self.assertEqual(guest["LD_LIBRARY_PATH"], "/games/Left 4 Dead 2/bin:/opt/my libs")
+        tool = self.fex_tool()
+        self.runtime()
+        self.write(tool / "usr/share/fex-emu/GuestThunks/libvulkan-guest.so",
+                   elf(62) + b"\0libc.so.6\0GLIBC_2.2.5\0")
+        self.write(self.tmp / "preloads/x86_64/libvulkan-thunk.so", elf(62) + b"\0libc.so.6\0GLIBC_2.2.5\0")
+        run = self.write(self.tmp / "My Game/game.x86_64", elf(62), 0o755)
+        self.write(self.tmp / "My Game/libc.so.6", elf(62) + b"\0GLIBC_2.2.5\0")
+        with mock.patch("os.execve") as emulated:
+            self.quiet(FEX["launch"], [str(run)], {"LD_LIBRARY_PATH": "/games/Left 4 Dead 2/bin:/opt/lib"}, "auto")
+        self.assertEqual(emulated.call_args[0][2]["LD_LIBRARY_PATH"],
+                         "/usr/lib/x86_64-linux-gnu/droiddeck/vulkan:/games/Left 4 Dead 2/bin:/opt/lib")
 
     def test_proton_runs_in_the_runtime_its_manifest_requires(self):
         self.fex_tool()
@@ -1806,6 +1927,29 @@ class GameEnvironmentTest(FexTestCase):
             started = G["game_environment"]({"SteamAppId": "1229490"}, proton[2:], proton[:1] + ["run"] + proton[2:])
         self.assertEqual(launched["FEX_SMCCHECKS"], "mtrack")
         self.assertEqual(started["FEX_SMCCHECKS"], "none")
+
+    def test_steam_launch_applies_extra_args_from_game_fixes_for_waitforexitandrun_only(self):
+        self.fex_tool()
+        self.runtime()
+        l4d = self.tmp / "Left 4 Dead 2"
+        hl2 = self.write(l4d / "hl2.sh", "#!/bin/sh\n", 0o755)
+        self.write(l4d / "hl2_linux", elf(3), 0o755)
+        self.write(l4d / "bin/libdxvk_d3d9.so", elf(3))
+        self.write(l4d / "left4dead2/steam.inf", "appID=550\n")
+        config = self.write(self.tmp / "game-environment.json", json.dumps({"version": 1}))
+        with mock.patch.dict(G, {"GAME_ENVIRONMENT": str(config)}), \
+                mock.patch.dict(os.environ, {"SteamAppId": "550"}, clear=False):
+            with mock.patch("os.execve") as emulated:
+                self.quiet(FEX["main"], ["steam", "waitforexitandrun", str(hl2), "-game", "left4dead2", "-steam"])
+            self.assertEqual(emulated.call_args[0][1][1:], [str(hl2), "-game", "left4dead2", "-steam", "-vulkan"])
+
+            with mock.patch("os.execve") as emulated:
+                self.quiet(FEX["main"], ["steam", "run", str(hl2), "-game", "left4dead2"])
+            self.assertEqual(emulated.call_args[0][1][1:], [str(hl2), "-game", "left4dead2"])
+
+            with mock.patch("os.execve") as emulated:
+                self.quiet(FEX["main"], ["steam", "waitforexitandrun", str(hl2), "-game", "left4dead2", "-gl"])
+            self.assertEqual(emulated.call_args[0][1][1:], [str(hl2), "-game", "left4dead2", "-gl"])
 
 
 if __name__ == "__main__":
