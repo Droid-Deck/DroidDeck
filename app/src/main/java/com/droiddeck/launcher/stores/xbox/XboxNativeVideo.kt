@@ -129,7 +129,9 @@ internal class XboxNativeVideo(private val context: Context, eglBase: EglBase, p
             val buffer = image.hardwareBuffer
             val now = System.nanoTime()
             val target = fpsTarget
-            val skip = frameGen == FG_OFF && target in 1 until 60 && run {
+            // A target below the stream's 60 fps drops real frames too: ZeroFG only stops
+            // generating at the cap, it never holds back a real frame.
+            val skip = (frameGen == FG_OFF || isZeroFg(frameGen)) && target in 1 until 60 && run {
                 val interval = 1_000_000_000L / target
                 if (nextDueNs == 0L || now - nextDueNs > interval) nextDueNs = now
                 if (now + 4_000_000L < nextDueNs) true else { nextDueNs += interval; false }
