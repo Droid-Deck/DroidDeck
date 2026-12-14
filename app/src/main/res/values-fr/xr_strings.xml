@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="android_xr_not_ready">Démarrez une session Steam avant de passer en SteamVR immersif.</string>
+</resources>
