@@ -57,7 +57,7 @@ object UpscaleRunner {
     }
 
     /** The game's saved upscaler choice still names an NPU engine (read now, not from an earlier copy). */
-    private fun wantsNpu(context: Context, scope: String): Boolean =
+    internal fun wantsNpu(context: Context, scope: String): Boolean =
         runCatching { GameEnvironmentStore.read(context) }.getOrNull()
             ?.let { com.droiddeck.launcher.core.GameUpscaler.choice(it, scope)?.engine?.npu } == true
 
