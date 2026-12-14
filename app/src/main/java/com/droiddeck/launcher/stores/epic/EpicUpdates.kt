@@ -11,7 +11,6 @@ import com.droiddeck.launcher.stores.StoresState
 import com.droiddeck.launcher.stores.download.DownloadQueue
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicBoolean
 
 internal class EpicUpdate(val buildVersion: String)
 
@@ -20,8 +19,11 @@ internal object EpicUpdates {
     private const val GAP_MS = 1_000L
 
     val available = mutableStateMapOf<String, EpicUpdate>()
-    private val checked = ConcurrentHashMap<String, Long>()
-    private val running = AtomicBoolean(false)
+    private val checked = ConcurrentHashMap<String, Pair<String, Long>>()
+    private val checkLock = Any()
+    private var running = false
+    private var pending = false
+    private var pendingForce = false
     private val inFlight = ConcurrentHashMap.newKeySet<String>()
     @Volatile private var generation = 0
 
@@ -32,22 +34,59 @@ internal object EpicUpdates {
 
     fun check(context: Context, force: Boolean = false) {
         val app = context.applicationContext
-        if (!running.compareAndSet(false, true)) return
+        if (!tryStartOrQueueBulk(force)) return
         Thread({
-            try {
+            runBulkLoop(force) { passForce ->
                 val games = StoresState.installed.filter { eligible(it.sidecar) }
                 var found = 0
                 games.forEachIndexed { i, game ->
                     if (i > 0) {
                         try { Thread.sleep(GAP_MS) } catch (_: InterruptedException) {}
                     }
-                    if (checkOne(app, game, force)) found++
+                    if (checkOne(app, game, passForce)) found++
                 }
                 StoresState.logLine("Epic: checked ${games.size} installed games, $found with updates")
-            } finally {
-                running.set(false)
             }
         }, "epic-updates").start()
+    }
+
+    internal fun tryStartOrQueueBulk(force: Boolean): Boolean = synchronized(checkLock) {
+        if (running) {
+            pending = true
+            if (force) pendingForce = true
+            false
+        } else {
+            running = true
+            true
+        }
+    }
+
+    internal fun runBulkLoop(force: Boolean, runPass: (Boolean) -> Unit) {
+        var nextForce = force
+        var finished = false
+        try {
+            while (true) {
+                runPass(nextForce)
+                synchronized(checkLock) {
+                    if (!pending) {
+                        running = false
+                        finished = true
+                        return
+                    }
+                    nextForce = pendingForce
+                    pending = false
+                    pendingForce = false
+                }
+            }
+        } finally {
+            if (!finished) {
+                synchronized(checkLock) {
+                    running = false
+                    pending = false
+                    pendingForce = false
+                }
+            }
+        }
     }
 
     fun checkGame(context: Context, game: InstalledStoreGame, force: Boolean = false) {
@@ -71,11 +110,16 @@ internal object EpicUpdates {
     }
 
     fun applied(context: Context, key: String) {
+        checked.remove(key)
         StoresState.post { available.remove(key) }
     }
 
     fun clear() {
         generation++
+        synchronized(checkLock) {
+            pending = false
+            pendingForce = false
+        }
         checked.clear()
         StoresState.post { available.clear() }
     }
@@ -120,9 +164,10 @@ internal object EpicUpdates {
         val sidecar = game.sidecar
         if (!eligible(sidecar)) return key in available
         if (StoresState.uninstalling.containsKey(key) || DownloadQueue.isActive(key)) return key in available
-        if (!force && nowMs - (checked[key] ?: 0L) < RECHECK_MS) return key in available
-        val started = generation
         val snapshot = sidecar.installVersion
+        val prior = checked[key]
+        if (!force && prior != null && prior.first == snapshot && nowMs - prior.second < RECHECK_MS) return key in available
+        val started = generation
         if (!isLoggedIn(app)) return key in available
         if (sidecar.state == StoreGameSidecar.STATE_UPDATING) {
             StoresState.post {
@@ -142,7 +187,9 @@ internal object EpicUpdates {
             checked.remove(key)
             return false
         }
-        checked[key] = nowMs
+        if (currentSidecar(key)?.installVersion == snapshot) {
+            checked[key] = snapshot to nowMs
+        }
         val update = evaluate(info.optString("buildVersion"), snapshot)
         StoresState.post {
             val current = currentSidecar(key)

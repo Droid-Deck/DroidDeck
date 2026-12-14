@@ -113,4 +113,62 @@ class EpicUpdatesTest {
         assertFalse(EpicUpdates.checkOne(ctx, game, false) { _, _, _ -> throw java.io.IOException("disk full") })
         assertTrue(EpicUpdates.checkOne(ctx, game, false) { _, _, _ -> true })
     }
+
+    @Test fun bulkCheckCoalescesRequestsThatArriveDuringARun() {
+        assertTrue(EpicUpdates.tryStartOrQueueBulk(false))
+        val passes = mutableListOf<Boolean>()
+        EpicUpdates.runBulkLoop(false) { force ->
+            passes.add(force)
+            if (passes.size == 1) {
+                assertFalse(EpicUpdates.tryStartOrQueueBulk(false))
+                assertFalse(EpicUpdates.tryStartOrQueueBulk(true))
+            }
+        }
+        assertEquals(listOf(false, true), passes)
+        assertTrue(EpicUpdates.tryStartOrQueueBulk(false))
+        EpicUpdates.runBulkLoop(false) {}
+    }
+
+    @Test fun aStaleInstalledVersionResultDoesNotThrottleTheUpdatedVersion() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val v1 = StoreGameSidecar(
+            Store.EPIC, "app4", "App4", "app.exe",
+            installVersion = "1.0.0",
+            extra = mapOf("namespace" to "ns", "catalogItemId" to "cat"),
+        )
+        val v2 = v1.copy(installVersion = "2.0.0")
+        val oldGame = InstalledStoreGame(v1, File("/tmp/epic-test-4"))
+        val newGame = InstalledStoreGame(v2, File("/tmp/epic-test-4"))
+        var current = v1
+        var calls = 0
+
+        val stale = EpicUpdates.checkOneReserved(
+            ctx, oldGame, force = false, nowMs = 1_000_000_000L,
+            isLoggedIn = { true },
+            accessToken = { "tok" },
+            currentSidecar = { current },
+        ) { _, _, _, _ ->
+            calls++
+            current = v2
+            JSONObject().put("buildVersion", "2.0.0")
+        }
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertNull(EpicUpdates.available[oldGame.key])
+        // `stale` returns whether the old snapshot was behind `2.0.0`, without throttling `2.0.0`.
+        assertTrue(stale)
+
+        val fresh = EpicUpdates.checkOneReserved(
+            ctx, newGame, force = false, nowMs = 1_000_001_000L,
+            isLoggedIn = { true },
+            accessToken = { "tok" },
+            currentSidecar = { current },
+        ) { _, _, _, _ ->
+            calls++
+            JSONObject().put("buildVersion", "3.0.0")
+        }
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(fresh)
+        assertEquals(2, calls)
+        assertEquals("3.0.0", EpicUpdates.available[newGame.key]?.buildVersion)
+    }
 }

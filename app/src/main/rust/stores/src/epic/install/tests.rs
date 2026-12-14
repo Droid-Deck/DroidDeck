@@ -301,8 +301,12 @@ fn an_update_removes_files_that_left_the_manifest_and_records_the_list() {
     assert!(!game.join("old.bin").exists(), "the file that left the manifest is removed");
     assert!(game.join("notes.txt").exists(), "files outside the recorded list are kept");
     assert_eq!(fs::read(game.join("a.bin")).unwrap(), a_bytes, "the unchanged file is untouched");
+    assert_eq!(events.replaced.load(Ordering::SeqCst), 1);
     assert!(events.logs.lock().unwrap().iter().any(|l| l.contains("pruned 1 files")));
-    assert_eq!(fs::read_to_string(&list).unwrap(), "a.bin\n");
+    assert_eq!(
+        fs::read_to_string(&list).unwrap(),
+        format!("{}\na.bin\n", install_dir_key(&game)),
+    );
     let _ = fs::remove_dir_all(&game);
     let _ = fs::remove_dir_all(list.parent().unwrap());
 }
@@ -378,7 +382,10 @@ fn an_update_that_downloads_removes_the_files_that_left_the_build_too() {
     assert_eq!(fs::read(game.join("a.bin")).unwrap(), d3, "the changed file is replaced");
     assert!(!game.join("old.bin").exists(), "the file that left the build is removed");
     assert!(events.logs.lock().unwrap().iter().any(|l| l.contains("pruned 1 files")));
-    assert_eq!(fs::read_to_string(&list).unwrap(), "a.bin\n");
+    assert_eq!(
+        fs::read_to_string(&list).unwrap(),
+        format!("{}\na.bin\n", install_dir_key(&game)),
+    );
     let _ = fs::remove_dir_all(&game);
     let _ = fs::remove_dir_all(list.parent().unwrap());
 }
@@ -581,9 +588,41 @@ fn prune_orphans_skips_files_behind_a_symlinked_parent() {
     std::os::unix::fs::symlink(&outside, game.join("data")).unwrap();
 
     let previous = vec!["data/keep.bin".to_string(), "local.bin".to_string()];
-    let removed = prune_orphans(&game, &previous, &HashSet::new(), &|_| {});
+    let removed = prune_orphans(&game, &previous, &HashSet::new(), &mut || true, &|_| {}).unwrap();
     assert_eq!(removed, 1);
     assert!(outside.join("keep.bin").exists());
     assert!(!game.join("local.bin").exists());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn file_list_for_a_different_install_folder_is_ignored() {
+    let root = temp_game("file-list-folder-binding");
+    let card_dir = root.join("sd/game");
+    let internal_dir = root.join("internal/game");
+    fs::create_dir_all(&card_dir).unwrap();
+    fs::create_dir_all(&internal_dir).unwrap();
+    let list = root.join("installs/app.files");
+    fs::create_dir_all(list.parent().unwrap()).unwrap();
+    fs::write(&list, format!("{}\nold.bin\n", install_dir_key(&card_dir))).unwrap();
+
+    assert_eq!(read_file_list(Some(&list), &card_dir), vec!["old.bin"]);
+    assert!(read_file_list(Some(&list), &internal_dir).is_empty());
+
+    fs::write(&list, "old.bin\n").unwrap();
+    assert!(read_file_list(Some(&list), &internal_dir).is_empty());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn prune_orphans_aborts_before_deleting_when_replace_gate_refuses() {
+    let root = temp_game("prune-refused");
+    fs::write(root.join("old.bin"), b"keep").unwrap();
+    let ev = Recorder { refuse: true, ..Default::default() };
+    let prev = vec!["old.bin".to_string()];
+    let err = prune_orphans(&root, &prev, &HashSet::new(), &mut || ev.before_replace(), &|_| {}).unwrap_err();
+    assert!(matches!(err, Stop::Failed(ref m) if m.contains("updating")), "{err:?}");
+    assert_eq!(ev.replaced.load(Ordering::SeqCst), 1);
+    assert!(root.join("old.bin").exists());
     let _ = fs::remove_dir_all(&root);
 }

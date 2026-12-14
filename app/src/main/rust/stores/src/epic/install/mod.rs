@@ -138,10 +138,17 @@ fn cancelled(cancel: &AtomicBool) -> Result<(), Stop> {
 
 /// Deletes files recorded by the previous install that the new build no longer ships.
 /// Only files from the recorded list are ever removed; anything else (user files, mods,
-/// the launcher metadata) is left alone.
-fn prune_orphans(game_dir: &Path, previous: &[String], selected: &HashSet<&str>, log: &dyn Fn(&str)) -> usize {
-    let Ok(canonical_root) = fs::canonicalize(game_dir) else { return 0 };
+/// the launcher metadata) is left alone. `before_delete` runs once before the first removal.
+fn prune_orphans(
+    game_dir: &Path,
+    previous: &[String],
+    selected: &HashSet<&str>,
+    before_delete: &mut dyn FnMut() -> bool,
+    log: &dyn Fn(&str),
+) -> Result<usize, Stop> {
+    let Ok(canonical_root) = fs::canonicalize(game_dir) else { return Ok(0) };
     let mut removed = 0usize;
+    let mut gate_passed = false;
     for rel in previous {
         if !safe_relative(rel) || selected.contains(rel.as_str()) {
             continue;
@@ -154,17 +161,49 @@ fn prune_orphans(game_dir: &Path, previous: &[String], selected: &HashSet<&str>,
         }
         let Some(name) = path.file_name() else { continue };
         let safe_path = canonical_parent.join(name);
-        if fs::symlink_metadata(&safe_path).map(|m| m.is_file()).unwrap_or(false) && fs::remove_file(&safe_path).is_ok() {
+        if !fs::symlink_metadata(&safe_path).map(|m| m.is_file()).unwrap_or(false) {
+            continue;
+        }
+        if !gate_passed {
+            if !before_delete() {
+                return Err(Stop::Failed(
+                    "The install record could not be switched to updating; nothing was replaced".into(),
+                ));
+            }
+            gate_passed = true;
+        }
+        if fs::remove_file(&safe_path).is_ok() {
             log(&format!("removed {} (not in the installed build)", rel));
             removed += 1;
         }
     }
-    removed
+    Ok(removed)
 }
 
-fn write_file_list(path: Option<&Path>, selected: &[usize], manifest: &Manifest, log: &dyn Fn(&str)) {
+fn install_dir_key(game_dir: &Path) -> String {
+    fs::canonicalize(game_dir)
+        .unwrap_or_else(|_| game_dir.to_path_buf())
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn read_file_list(path: Option<&Path>, game_dir: &Path) -> Vec<String> {
+    let Some(path) = path else { return Vec::new() };
+    let Ok(text) = fs::read_to_string(path) else { return Vec::new() };
+    let mut lines = text.lines();
+    let Some(owner) = lines.next() else { return Vec::new() };
+    // First line binds the list to `game_dir`; since `safe_relative` rejects leading `/`,
+    // this cannot collide with any recorded game file path.
+    if !owner.starts_with('/') || owner != install_dir_key(game_dir) {
+        return Vec::new();
+    }
+    lines.map(str::to_string).collect()
+}
+
+fn write_file_list(path: Option<&Path>, game_dir: &Path, selected: &[usize], manifest: &Manifest, log: &dyn Fn(&str)) {
     let Some(path) = path else { return };
-    let mut text = String::new();
+    let mut text = install_dir_key(game_dir);
+    text.push('\n');
     for &i in selected {
         text.push_str(manifest.files[i].path.as_str());
         text.push('\n');
@@ -172,7 +211,9 @@ fn write_file_list(path: Option<&Path>, selected: &[usize], manifest: &Manifest,
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    if let Err(e) = fs::write(path, text) {
+    let tmp = path.with_extension("tmp");
+    if let Err(e) = fs::write(&tmp, text).and_then(|()| fs::rename(&tmp, path)) {
+        let _ = fs::remove_file(&tmp);
         log(&format!("file list write: {e}"));
     }
 }
@@ -201,12 +242,7 @@ fn resume_from(stage: &Path, parts: &[PlanPart], size: u64) -> Option<HashSet<u6
 
 pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finished, Stop> {
     let failed = |m: String| Stop::Failed(m);
-    let previous_files: Vec<String> = req
-        .file_list
-        .as_ref()
-        .and_then(|p| fs::read_to_string(p).ok())
-        .map(|text| text.lines().map(str::to_string).collect::<Vec<_>>())
-        .unwrap_or_default();
+    let previous_files = read_file_list(req.file_list.as_deref(), &req.game_dir);
     ev.status("Downloading the manifest…");
     let log = |line: &str| ev.log(line);
     let manifest = fetch_manifest(&req.info, &log).map_err(failed)?;
@@ -284,12 +320,12 @@ pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finish
         ev.log("every selected file is already up to date");
         clean_caches();
         if !previous_files.is_empty() {
-            let removed = prune_orphans(&req.game_dir, &previous_files, &selected_paths, &log);
+            let removed = prune_orphans(&req.game_dir, &previous_files, &selected_paths, &mut || ev.before_replace(), &log)?;
             if removed > 0 {
                 ev.log(&format!("pruned {removed} files that left the build"));
             }
         }
-        write_file_list(req.file_list.as_deref(), &selected, &manifest, &log);
+        write_file_list(req.file_list.as_deref(), &req.game_dir, &selected, &manifest, &log);
         ev.installing(disk_bytes, disk_bytes, total_selected, total_selected);
         return Ok(finished);
     }
@@ -418,12 +454,12 @@ cache_budget_mib={} overlap_mib={} free_game={free_game} workers={} process_work
     finished.files_written = stats.files_written;
     clean_caches();
     if !previous_files.is_empty() {
-        let removed = prune_orphans(&req.game_dir, &previous_files, &selected_paths, &log);
+        let removed = prune_orphans(&req.game_dir, &previous_files, &selected_paths, &mut || true, &log)?;
         if removed > 0 {
             ev.log(&format!("pruned {removed} files that left the build"));
         }
     }
-    write_file_list(req.file_list.as_deref(), &selected, &manifest, &log);
+    write_file_list(req.file_list.as_deref(), &req.game_dir, &selected, &manifest, &log);
     ev.installing(disk_bytes, disk_bytes, total_selected, total_selected);
     Ok(finished)
 }
