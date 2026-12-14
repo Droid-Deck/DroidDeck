@@ -4691,7 +4691,8 @@
     <string name="stores_notification_downloaded">%1$s ladattu</string>
     <string name="session_end_bridge_low_memory">Android sulki pelin, koska laitteen muisti loppui. Sulje muita sovelluksia tai laske pelin tekstuurien laatua tai tarkkuutta ja yritä uudelleen.</string>
     <string name="session_end_bridge_killed">Android pysäytti MaliBridgen grafiikkapalvelimen pelin aikana, joten peli sulkeutui. Jos tämä toistuu, napauta %1$s.</string>
-    <string name="session_end_bridge_crashed">MaliBridgen grafiikkapalvelin kaatui pelin aikana, joten peli sulkeutui (%1$s). Jos tämä toistuu, napauta %2$s.</string>
+    <string name="session_end_bridge_crashed">MaliBridgen grafiikkapalvelin kaatui istunnon aikana, joten istunto päättyi (%1$s). Jos tämä toistuu, napauta %2$s.</string>
+    <string name="session_end_bridge_exit_status">poistumistila %1$d</string>
     <string name="rail_ports">Recomps</string>
     <string name="ports_search">Hae Android-porttauksia</string>
     <string name="ports_sort_suggested">Ehdotetut</string>

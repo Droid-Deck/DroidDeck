@@ -4660,7 +4660,8 @@
     <string name="stores_notification_downloaded">%1$sをダウンロードしました</string>
     <string name="session_end_bridge_low_memory">端末のメモリ不足により、Androidがゲームを終了しました。他のアプリを閉じるか、ゲームのテクスチャ品質や解像度を下げてから、もう一度お試しください。</string>
     <string name="session_end_bridge_killed">ゲームの実行中にAndroidがMaliBridgeのグラフィックスサーバーを停止したため、ゲームが終了しました。繰り返す場合は、%1$sをタップしてください。</string>
-    <string name="session_end_bridge_crashed">ゲームの実行中にMaliBridgeのグラフィックスサーバーがクラッシュしたため、ゲームが終了しました（%1$s）。繰り返す場合は、%2$sをタップしてください。</string>
+    <string name="session_end_bridge_crashed">セッション中にMaliBridgeのグラフィックスサーバーがクラッシュしたため、セッションが終了しました（%1$s）。繰り返す場合は、%2$sをタップしてください。</string>
+    <string name="session_end_bridge_exit_status">終了ステータス %1$d</string>
     <string name="rail_ports">Recomps</string>
     <string name="ports_search">Android移植版を検索</string>
     <string name="ports_sort_suggested">おすすめ</string>

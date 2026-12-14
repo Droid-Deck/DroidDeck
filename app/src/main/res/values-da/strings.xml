@@ -4691,7 +4691,8 @@
     <string name="stores_notification_downloaded">%1$s hentet</string>
     <string name="session_end_bridge_low_memory">Android lukkede spillet, fordi enheden løb tør for hukommelse. Luk andre apps, eller sænk spillets teksturkvalitet eller opløsning, og prøv så igen.</string>
     <string name="session_end_bridge_killed">Android stoppede MaliBridges grafikserver, mens spillet kørte, så spillet lukkede. Sker det igen, så tryk på %1$s.</string>
-    <string name="session_end_bridge_crashed">MaliBridges grafikserver gik ned, mens spillet kørte, så spillet lukkede (%1$s). Sker det igen, så tryk på %2$s.</string>
+    <string name="session_end_bridge_crashed">MaliBridges grafikserver gik ned under sessionen, så sessionen sluttede (%1$s). Sker det igen, så tryk på %2$s.</string>
+    <string name="session_end_bridge_exit_status">afslutningsstatus %1$d</string>
     <string name="rail_ports">Recomps</string>
     <string name="ports_search">Søg Android-ports</string>
     <string name="ports_sort_suggested">Foreslået</string>

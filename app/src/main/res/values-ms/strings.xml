@@ -4660,7 +4660,8 @@
     <string name="stores_notification_downloaded">%1$s dimuat turun</string>
     <string name="session_end_bridge_low_memory">Android menutup permainan kerana peranti kehabisan memori. Tutup apl lain, atau turunkan kualiti tekstur atau resolusi permainan, kemudian cuba lagi.</string>
     <string name="session_end_bridge_killed">Android menghentikan pelayan grafik MaliBridge semasa permainan berjalan, jadi permainan ditutup. Jika ia berterusan, ketik %1$s.</string>
-    <string name="session_end_bridge_crashed">Pelayan grafik MaliBridge terhempas semasa permainan berjalan, jadi permainan ditutup (%1$s). Jika ia berterusan, ketik %2$s.</string>
+    <string name="session_end_bridge_crashed">Pelayan grafik MaliBridge terhempas semasa sesi, jadi sesi ditamatkan (%1$s). Jika ia berterusan, ketik %2$s.</string>
+    <string name="session_end_bridge_exit_status">status keluar %1$d</string>
     <string name="rail_ports">Recomps</string>
     <string name="ports_search">Cari port Android</string>
     <string name="ports_sort_suggested">Dicadangkan</string>

@@ -4691,7 +4691,8 @@
     <string name="stores_notification_downloaded">%1$s डाउनलोड हो गया</string>
     <string name="session_end_bridge_low_memory">डिवाइस में मेमोरी कम होने पर Android ने गेम बंद कर दिया। दूसरे ऐप बंद करें, या गेम की टेक्सचर क्वालिटी या रिज़ॉल्यूशन घटाएँ, फिर कोशिश करें।</string>
     <string name="session_end_bridge_killed">गेम चलते समय Android ने MaliBridge का ग्राफ़िक्स सर्वर रोक दिया, इसलिए गेम बंद हो गया। ऐसा बार-बार हो तो %1$s पर टैप करें।</string>
-    <string name="session_end_bridge_crashed">गेम चलते समय MaliBridge का ग्राफ़िक्स सर्वर क्रैश हो गया, इसलिए गेम बंद हो गया (%1$s)। ऐसा बार-बार हो तो %2$s पर टैप करें।</string>
+    <string name="session_end_bridge_crashed">सत्र के दौरान MaliBridge का ग्राफ़िक्स सर्वर क्रैश हो गया, इसलिए सत्र समाप्त हो गया (%1$s)। ऐसा बार-बार हो तो %2$s पर टैप करें।</string>
+    <string name="session_end_bridge_exit_status">निकास स्थिति %1$d</string>
     <string name="rail_ports">Recomps</string>
     <string name="ports_search">Android पोर्ट सर्च करें</string>
     <string name="ports_sort_suggested">सुझाए गए</string>

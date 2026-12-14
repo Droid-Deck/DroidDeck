@@ -4660,7 +4660,8 @@
     <string name="stores_notification_downloaded">%1$s 다운로드됨</string>
     <string name="session_end_bridge_low_memory">기기 메모리가 부족해 Android가 게임을 종료했습니다. 다른 앱을 닫거나 게임의 텍스처 품질이나 해상도를 낮춘 뒤 다시 시도하세요.</string>
     <string name="session_end_bridge_killed">게임이 실행 중일 때 Android가 MaliBridge의 그래픽 서버를 중지해 게임이 종료되었습니다. 계속 발생하면 %1$s을(를) 탭하세요.</string>
-    <string name="session_end_bridge_crashed">게임이 실행 중일 때 MaliBridge의 그래픽 서버가 충돌해 게임이 종료되었습니다(%1$s). 계속 발생하면 %2$s을(를) 탭하세요.</string>
+    <string name="session_end_bridge_crashed">세션 중에 MaliBridge의 그래픽 서버가 충돌해 세션이 종료되었습니다(%1$s). 계속 발생하면 %2$s을(를) 탭하세요.</string>
+    <string name="session_end_bridge_exit_status">종료 상태 %1$d</string>
     <string name="rail_ports">리컴프스</string>
     <string name="ports_search">안드로이드 포트 검색</string>
     <string name="ports_sort_suggested">추천순</string>

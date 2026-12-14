@@ -4691,7 +4691,8 @@
     <string name="stores_notification_downloaded">%1$s letöltve</string>
     <string name="session_end_bridge_low_memory">Az Android bezárta a játékot, mert az eszköz memóriája elfogyott. Zárj be más alkalmazásokat, vagy csökkentsd a játék textúraminőségét vagy felbontását, majd próbáld újra.</string>
     <string name="session_end_bridge_killed">Az Android játék közben leállította a MaliBridge grafikus kiszolgálóját, ezért a játék bezárult. Ha ez továbbra is előfordul, koppints erre: %1$s.</string>
-    <string name="session_end_bridge_crashed">A MaliBridge grafikus kiszolgálója összeomlott játék közben, ezért a játék bezárult (%1$s). Ha ez továbbra is előfordul, koppints erre: %2$s.</string>
+    <string name="session_end_bridge_crashed">A MaliBridge grafikus kiszolgálója összeomlott a munkamenet során, ezért a munkamenet véget ért (%1$s). Ha ez továbbra is előfordul, koppints erre: %2$s.</string>
+    <string name="session_end_bridge_exit_status">kilépési állapot %1$d</string>
     <string name="rail_ports">Recomps</string>
     <string name="ports_search">Keresés az Android-portok között</string>
     <string name="ports_sort_suggested">Javasolt</string>
