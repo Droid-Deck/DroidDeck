@@ -31,6 +31,7 @@ object AddedGames {
         val exeUncertain: Boolean = false,
         val launchOptions: String = "",
         val single: Boolean = false,
+        val linux: Boolean = false,
         val steamProgram: Boolean = true,
     ) {
         fun folderName(): String = folder.name
@@ -245,7 +246,16 @@ object AddedGames {
         for (folder in libraryDepotInstalls(context)) if (folder.path !in removed) scanGame(context, folder, out, reuse = true)
         for (folder in StoreInstallRoot.gameFolders(context)) if (StoreInstallRoot.isFinished(folder)) scanGame(context, folder, out, reuse = true)
         for (game in com.droiddeck.launcher.runtime.BattleNet.games(context)) {
-            if (game.folder.path !in removed) com.droiddeck.launcher.runtime.BattleNet.shortcut(context, game)?.let(out::add)
+            if (game.folder.path in removed) continue
+            val adopted = com.droiddeck.launcher.stores.battlenet.BattleNetBackend.adoptedFolder(game)
+            // The store engine's finished record is the listing (the folder may sit outside the store
+            // folders). A game being updated keeps the Agent's entry, so it stays in the library
+            // without its half-replaced files becoming launchable directly.
+            if (adopted != null && StoreInstallRoot.isFinished(adopted)) {
+                if (adopted.path !in removed) scanGame(context, adopted, out, reuse = true)
+                continue
+            }
+            com.droiddeck.launcher.runtime.BattleNet.shortcut(context, game)?.let(out::add)
         }
         return out.distinctBy { it.folder.canonicalPath }
     }
@@ -534,7 +544,8 @@ object AddedGames {
                     sidecar.store == Store.EA -> SessionPrefs.addedGameLaunch(context, folder.path)
                     else -> ""
                 },
-                single = single != null, steamProgram = steamProgram))
+                single = single != null, steamProgram = steamProgram,
+                linux = sidecar?.extra?.get(com.droiddeck.launcher.stores.StoreGameSidecar.PLATFORM) == com.droiddeck.launcher.stores.StoreGameSidecar.LINUX))
         }
     }
 
@@ -629,6 +640,7 @@ object AddedGames {
                 .append(",\"seen\":").append(SessionPrefs.addedGameExeSeen(context, g.folder.path))
             if (g.launchOptions.isNotEmpty()) json.append(",\"launch\":").append(quote(g.launchOptions))
             if (g.source != Library.ADDED) json.append(",\"store\":").append(quote(g.source))
+            if (g.linux) json.append(",\"linux\":true")
             if (!g.steamProgram) json.append(",\"route\":false")
             val art = AddedGameArt.resolve(context, g)
             val pieces = listOf("p" to art.portrait, "header" to art.header, "hero" to art.hero, "logo" to art.logo, "icon" to art.icon)

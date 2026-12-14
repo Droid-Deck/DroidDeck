@@ -316,6 +316,10 @@ private fun Content(
         AgentPage(modifier.padding(horizontal = padH).padding(top = padV))
         return
     }
+    if (selected == PORTS_TAB) {
+        PortsPage(s, a, modifier.padding(horizontal = padH).padding(top = padV))
+        return
+    }
     if (selected == "android-apps") {
         AndroidAppsPage(s, a, modifier, onAndroidAppClick)
         return

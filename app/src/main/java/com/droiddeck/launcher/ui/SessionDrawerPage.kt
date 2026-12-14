@@ -10,6 +10,7 @@ import com.droiddeck.launcher.session.SessionPrefs
 internal enum class SessionDrawerPage(val firstControl: String) {
     CONTROLLER("section-controller-input"),
     HUD("section-performance-pacing"),
+    POWER("section-power-manage"),
     FRAMEGEN("fg"),
     DISPLAY("section-display"),
     EFFECTS("section-effects-look"),
