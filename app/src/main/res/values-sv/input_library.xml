@@ -113,6 +113,8 @@
     <string name="input_back_taps_hint">Första åtgärden: ett tryck. Andra åtgärden: dubbeltryck.</string>
     <string name="input_toggle_button">Växlingsknapp</string>
     <string name="input_toggle_button_hint">Tryck för att hålla, tryck igen för att släppa. Att öppna en meny eller byta profil släpper knappen.</string>
+    <string name="input_turbo_button">Turbo</string>
+    <string name="input_turbo_button_hint">Trycker på knappen ungefär tio gånger i sekunden medan du håller den.</string>
     <string name="input_button_shape">Form</string>
     <string name="input_shape_rounded">Rundad</string>
     <string name="input_shape_pill">Kapsel</string>
@@ -126,4 +128,6 @@
     <string name="input_diagonal_neighbors">Angränsande riktningar</string>
     <string name="input_imported_keys_hint">Dina gamla skärmtangenter är sparade som importerade profiler nedan. Välj en för att använda eller redigera den. Dina nuvarande profilval har behållits.</string>
     <string name="input_import_failed">De gamla skärmtangenterna kunde inte importeras automatiskt. De ursprungliga inställningarna har behållits.</string>
+    <string name="input_adaptive_capture">Adaptivt pekområde</string>
+    <string name="input_library_recovery_saved">De tidigare handkontrollsinställningarna sparades i en återställningskopia. Du kan fortsätta redigera dina nuvarande profiler.</string>
 </resources>

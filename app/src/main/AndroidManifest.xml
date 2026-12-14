@@ -115,6 +115,10 @@
             </intent-filter>
             <meta-data android:name="android.service.wallpaper" android:resource="@xml/steam_wall_wallpaper" />
         </service>
+        <activity android:name=".ui.ReservationActivity" android:exported="false" />
+        <receiver android:name=".ui.ReservationRefresh" android:exported="true"
+            android:permission="android.permission.DUMP" />
+        <receiver android:name=".ui.ReservationTakeover" android:exported="false" />
         <activity android:name=".wallpaper.WallpaperSettingsActivity"
             android:label="@string/steam_wall_label"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
