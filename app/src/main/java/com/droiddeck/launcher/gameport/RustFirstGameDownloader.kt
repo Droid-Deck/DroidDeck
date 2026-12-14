@@ -17,7 +17,7 @@ import org.json.JSONObject
 
 /**
  * Game downloads go to DroidDeck's own Steam engine (the Rust one the Steam tab and Recomps use), which is fast and resumes. What it
- * cannot do yet (listing a manifest, a single file of a depot, Workshop items) stays with the JavaSteam downloader.
+ * cannot do yet (listing a manifest, a single file of a depot) stays with JavaSteam.
  */
 internal class RustFirstGameDownloader(private val app: Context, private val other: GameDownloader) : GameDownloader by other {
     override suspend fun download(
@@ -66,14 +66,6 @@ internal class RustFirstGameDownloader(private val app: Context, private val oth
                 if (handle != 0L) runCatching { SteamNative.nativeRelease(handle) }
             }
         }
-        if (!outcome.optBoolean("ok", true)) {
-            // An app the engine's planner cannot resolve (a depot it does not list for the account) goes the way GamePort's own downloader does.
-            if (outcome.optString("error") == "no_android_depot") {
-                android.util.Log.w("GamePortDownload", "the Steam engine found no Android depot for $appId; using the other downloader")
-                other.download(appId, depotIds, directory, depotBytes, branch, onProgress)
-                return
-            }
-            throw IllegalStateException(SteamStore.errorText(app, outcome))
-        }
+        if (!outcome.optBoolean("ok", true)) throw IllegalStateException(SteamStore.errorText(app, outcome))
     }
 }

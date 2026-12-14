@@ -5,7 +5,6 @@ package com.droiddeck.launcher.gameport.core.sync
 import android.os.SystemClock
 import android.util.Log
 import com.droiddeck.launcher.gameport.core.install.GameInstallRepository
-import com.droiddeck.launcher.gameport.core.install.UpdateGate
 import com.droiddeck.launcher.gameport.core.steam.SteamAuthRepository
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -32,8 +31,8 @@ internal fun shouldRelease(quit: Boolean, working: Boolean): Boolean = quit && !
 class ConnectionKeeper @Inject constructor(
     private val auth: SteamAuthRepository,
     private val playtime: PlaytimeTracker,
-    private val gate: UpdateGate,
     private val installer: GameInstallRepository,
+    private val coordinator: CloudSyncCoordinator,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -89,7 +88,7 @@ class ConnectionKeeper @Inject constructor(
                 val stopped = installer.stopDownloadsForExit()
                 if (stopped > 0) Log.i(TAG, "GamePort is quit: $stopped download(s) stopped, they go on when it is opened again")
                 // Asked at every look: a short task that opened the connection again (a game's ticket, a send) is closed behind it.
-                if (shouldRelease(quit = true, working = gate.currentBlocker() != null)) runCatching { auth.release() }
+                if (shouldRelease(quit = true, working = installer.isBusy.value || coordinator.isSyncing)) runCatching { auth.release() }
             }
         }
     }

@@ -2,7 +2,6 @@ package com.droiddeck.launcher.gameport.core.steam.session
 
 // Adapted from GamePort (gameport-project/gameport-app, GPLv3): core/steam/session/SteamSession.kt
 
-import `in`.dragonbra.javasteam.depotdownloader.DepotDownloader
 import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesClientserver.CMsgClientGamesPlayed
 import `in`.dragonbra.javasteam.enums.EResult
 import `in`.dragonbra.javasteam.steam.authentication.AuthSessionDetails
@@ -12,7 +11,6 @@ import `in`.dragonbra.javasteam.steam.authentication.IChallengeUrlChanged
 import `in`.dragonbra.javasteam.steam.handlers.steamuser.LogOnDetails
 import `in`.dragonbra.javasteam.steam.handlers.steamuser.SteamUser
 import `in`.dragonbra.javasteam.steam.handlers.steamuser.callback.LoggedOnCallback
-import `in`.dragonbra.javasteam.steam.handlers.steamuser.callback.WalletInfoCallback
 import `in`.dragonbra.javasteam.steam.steamclient.SteamClient
 import `in`.dragonbra.javasteam.steam.steamclient.callbackmgr.CallbackManager
 import `in`.dragonbra.javasteam.steam.steamclient.callbacks.ConnectedCallback
@@ -73,7 +71,7 @@ data class SessionIdentity(val steamId: Long, val displayName: String)
  * Thin wrapper around a JavaSteam client: connection, callback pump, QR authentication and
  * refresh-token log on. It exposes coroutines and knows nothing about Android or UI state.
  */
-class SteamSession(private val cellId: Int = 0, private val onAccountRegion: (currency: String?, country: String?) -> Unit = { _, _ -> }) {
+class SteamSession(private val cellId: Int = 0) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val traffic = ConcurrentHashMap<Int, AtomicLong>()
 
@@ -359,10 +357,7 @@ class SteamSession(private val cellId: Int = 0, private val onAccountRegion: (cu
             lost = true
             if (!closedOnPurpose) onLost?.invoke()
         }
-        callbacks.subscribe(LoggedOnCallback::class.java) {
-            if (it.result == EResult.OK) onAccountRegion(null, it.ipCountryCode)
-            loggedOn?.complete(it)
-        }
+        callbacks.subscribe(LoggedOnCallback::class.java) { loggedOn?.complete(it) }
         callbacks.subscribe(LoggedOffCallback::class.java) {
             if (it.result == EResult.LogonSessionReplaced) wasReplaced = true
             // Right after the account was declared as playing, it is Steam saying another session plays: it does not accept a second one.
@@ -370,8 +365,6 @@ class SteamSession(private val cellId: Int = 0, private val onAccountRegion: (cu
             android.util.Log.i("GPSteamTicket", "Steam logged this connection off: ${it.result}" + if (justDeclared) " (just after playing was declared)" else "")
             if (justDeclared) connectTokens.refusedPlaying()
         }
-        // The wallet tells what the account is billed in, which decides the prices shown.
-        callbacks.subscribe(WalletInfoCallback::class.java) { if (it.isHasWallet) onAccountRegion(it.currency?.name, null) }
         callbacks.subscribe(LicenseListCallback::class.java) { _licenses.value = it.licenseList }
         callbacks.subscribe(`in`.dragonbra.javasteam.steam.handlers.steamfriends.callback.PersonaStateCallback::class.java) {
             val name: String? = it.playerName
@@ -386,12 +379,6 @@ class SteamSession(private val cellId: Int = 0, private val onAccountRegion: (cu
             }
         }
     }
-
-    /** A depot downloader bound to this session; the caller closes it. */
-    fun newDepotDownloader(): DepotDownloader =
-        // More parallel chunks than before: a slow cache server held a slot until it timed out, and four slots
-        // left the link idle (measured on device: 2.8 MB/s on a connection above 400 Mbit/s, CPU mostly idle).
-        DepotDownloader(client, _licenses.value.orEmpty(), maxDownloads = MAX_PARALLEL_DOWNLOADS, maxDecompress = MAX_PARALLEL_DECOMPRESS)
 
     suspend fun connect() {
         if (client.isConnected) return
@@ -481,8 +468,6 @@ class SteamSession(private val cellId: Int = 0, private val onAccountRegion: (cu
         private const val REFUSAL_WINDOW_MS = 10_000L
         private const val TAKE_WAIT_MS = 3_000L
         private const val PLAYING_TIMEOUT_MS = DEFAULT_TICKET_TAIL_MS
-        private const val MAX_PARALLEL_DOWNLOADS = 12
-        private const val MAX_PARALLEL_DECOMPRESS = 3
         private const val CONNECT_TIMEOUT_MS = 30_000L
         private const val ACCOUNT_INFO_TIMEOUT_MS = 5_000L
     }

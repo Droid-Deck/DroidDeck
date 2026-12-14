@@ -87,10 +87,10 @@ internal object GamePortUi {
         scope.launch { g.gameUpdatesRepository.updates.collect { list -> updates = list.map { it.appId }.toSet() } }
         scope.launch { g.steamAuthRepository.authState.collect { auth = it } }
         scope.launch { runCatching { g.androidCatalogRepository.refreshIfStale() } }
-        // What the games cost, in the country that fits the account.
+        // What the games cost in the device's country: a free one can be added to the account.
         scope.launch {
             runCatching {
-                val country = g.priceRepository.observeIndex().first { it != null }?.countryFor(g.accountRegion.country.value ?: java.util.Locale.getDefault().country, g.accountRegion.currency.value)
+                val country = g.priceRepository.observeIndex().first { it != null }?.countryFor(java.util.Locale.getDefault().country)
                 if (country != null) {
                     g.priceRepository.refreshIfStale(country)
                     g.priceRepository.observeNow(country).collect { prices = it?.all().orEmpty() }

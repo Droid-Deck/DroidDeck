@@ -7,7 +7,6 @@ import android.util.Log
 import com.droiddeck.launcher.gameport.core.install.GameEventLog
 import com.droiddeck.launcher.gameport.core.install.InstalledGames
 import com.droiddeck.launcher.gameport.core.model.SteamConnection
-import com.droiddeck.launcher.gameport.core.settings.UserSettings
 import com.droiddeck.launcher.gameport.core.steam.AchievementUpload
 import com.droiddeck.launcher.gameport.core.steam.AchievementUploader
 import com.droiddeck.launcher.gameport.core.steam.AchievementsRepository
@@ -37,7 +36,6 @@ import org.json.JSONObject
 class SteamAchievementSync @Inject constructor(
     @ApplicationContext context: Context,
     private val installed: InstalledGames,
-    private val settings: UserSettings,
     private val uploader: AchievementUploader,
     private val auth: SteamAuthRepository,
     private val achievements: AchievementsRepository,
@@ -56,7 +54,7 @@ class SteamAchievementSync @Inject constructor(
 
     /** [names] are the achievements [packageName] just unlocked (the names the game uses). */
     fun unlocked(packageName: String, names: List<String>) {
-        if (names.isEmpty() || !settings.sendAchievementsToSteam.value) return
+        if (names.isEmpty()) return
         val appId = installed.all().entries.firstOrNull { it.value == packageName }?.key ?: return
         scope.launch {
             lock.withLock { save(load().toMutableMap().also { it[appId] = (it[appId].orEmpty() + names).distinct() }) }
@@ -70,7 +68,6 @@ class SteamAchievementSync @Inject constructor(
      * ever taken out of the record. Follows the same option as the sending.
      */
     suspend fun mergedRecord(packageName: String, current: String): String? {
-        if (!settings.sendAchievementsToSteam.value) return null
         val appId = installed.all().entries.firstOrNull { it.value == packageName }?.key ?: return null
         val list = achievements.forSync(appId, PULL_TIMEOUT_MS) ?: return null
         val merged = EarnedRecord.merge(current, list.items)
@@ -79,7 +76,6 @@ class SteamAchievementSync @Inject constructor(
     }
 
     private suspend fun flush() = lock.withLock {
-        if (!settings.sendAchievementsToSteam.value) return@withLock
         val waiting = load()
         if (waiting.isEmpty()) return@withLock
         val remaining = waiting.toMutableMap()

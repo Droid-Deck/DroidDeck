@@ -47,20 +47,11 @@ object GamePortStartup {
         g.steamAchievementSync.start()
         g.saveCatchUp.start()
         g.connectionKeeper.start()
-        g.verdictSender.start()
-        g.controllerFeedbackSender.start()
-        g.reportSender.start()
-        g.compatRepository.start()
-        g.gameDefaults.start()
-        g.verdictAsker.start()
-        g.verdictAsker.checkRuns()
         g.expansionVerifier.start()
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityStarted(activity: Activity) {
                 g.connectionKeeper.screenShown()
-                g.verdictAsker.checkRuns()
                 g.steamLibraryRepository.refreshLibrary(manual = false)
-                g.gameDefaults.start()
             }
             override fun onActivityStopped(activity: Activity) {}
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = g.connectionKeeper.screenOpened()

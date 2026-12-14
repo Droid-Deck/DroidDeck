@@ -124,29 +124,20 @@ class AndroidCatalogRepository internal constructor(
     transport: CatalogTransport,
     /** Whether adult apps may be shown (see AgePolicy): when it is false they are left out of what this repository gives, whoever asks. */
     private val canSeeAdult: kotlinx.coroutines.flow.StateFlow<Boolean> = MutableStateFlow(true),
-    private val adult: com.droiddeck.launcher.gameport.core.settings.AdultApps? = null,
     now: () -> Long = System::currentTimeMillis,
 ) {
     @Inject
-    constructor(@ApplicationContext context: Context, age: com.droiddeck.launcher.gameport.core.settings.AgeStore, adult: com.droiddeck.launcher.gameport.core.settings.AdultApps) : this(
+    constructor(@ApplicationContext context: Context) : this(
         folder = context.filesDir,
         snapshot = { kotlin.runCatching { context.assets.open(SNAPSHOT).bufferedReader().use { it.readText() } }.getOrNull() },
         transport = HttpCatalogTransport(HttpCatalogTransport.BASE),
-        canSeeAdult = age.canSeeAdult,
-        adult = adult,
+        canSeeAdult = MutableStateFlow(false),
     )
 
     private val kept = KeptFile(folder, "android-catalog.json", "v1/catalog.json", transport, now, REFRESH_MS)
     private val lock = Mutex()
     private val catalog = MutableStateFlow(AndroidCatalog.parse(kept.read()) ?: AndroidCatalog.parse(snapshot()))
 
-    init {
-        learnAdult(catalog.value)
-    }
-
-    private fun learnAdult(read: AndroidCatalog?) {
-        read?.let { adult?.learn(it.apps.filter { app -> app.isAdult }.map { app -> app.appid }) }
-    }
 
     /** The catalog, or null if neither a kept copy nor the shipped one can be read. */
     fun observe(): Flow<AndroidCatalog?> = kotlinx.coroutines.flow.combine(catalog, canSeeAdult) { kept, ok -> kept?.visibleTo(ok) }
@@ -168,7 +159,7 @@ class AndroidCatalogRepository internal constructor(
     /** Asks for a newer file when the one kept is old. Safe to call whenever a screen that needs the catalog opens. */
     suspend fun refreshIfStale() {
         lock.withLock {
-            kept.refreshIfStale { AndroidCatalog.parse(it) != null }?.let { catalog.value = AndroidCatalog.parse(it); learnAdult(catalog.value) }
+            kept.refreshIfStale { AndroidCatalog.parse(it) != null }?.let { catalog.value = AndroidCatalog.parse(it) }
         }
     }
 

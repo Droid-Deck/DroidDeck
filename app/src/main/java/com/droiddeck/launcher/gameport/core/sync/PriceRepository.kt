@@ -3,10 +3,8 @@ package com.droiddeck.launcher.gameport.core.sync
 // Adapted from GamePort (gameport-project/gameport-app, GPLv3): core/sync/PriceRepository.kt
 
 import android.content.Context
-import com.droiddeck.launcher.gameport.core.model.PriceHistory
 import com.droiddeck.launcher.gameport.core.model.PriceIndex
 import com.droiddeck.launcher.gameport.core.model.PriceNow
-import com.droiddeck.launcher.gameport.core.model.PricePoint
 import com.droiddeck.launcher.gameport.di.ApplicationContext
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -19,8 +17,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * The prices, read from the catalog repository in the pieces an app shows: the index, the current prices of one country for the lists, and the history of one game for
- * its page. Each piece is kept on the device and asked again when it is a few hours old; what GamePort ships shows until the first answer, and when none ever comes.
+ * The prices, read from the catalog repository in the pieces an app shows: the index, and the current prices of one country for the lists. Each piece is kept on the device and asked again when it is a few hours old; what GamePort ships shows until the first answer, and when none ever comes.
  * A piece that is not of the version this app reads never replaces the one kept.
  */
 @Singleton
@@ -64,18 +61,9 @@ class PriceRepository internal constructor(
         }
     }
 
-    /** The history of a game as it is on the device now, kept or shipped, with no network: what the page shows at once. Lines by country. */
-    fun historyOnDevice(appId: Int): Map<String, List<PricePoint>>? =
-        PriceHistory.parse(kept("history-$appId.json", "", 0).read()) ?: PriceHistory.parse(asset("history/$appId.json"))
-
-    /** Asks again for the history of a game when what is kept is old; the new lines when an answer came, null otherwise. */
-    suspend fun refreshHistory(appId: Int): Map<String, List<PricePoint>>? =
-        kept("history-$appId.json", "$REMOTE/history/$appId.json", HISTORY_REFRESH_MS).refreshIfStale { PriceHistory.parse(it) != null }?.let(PriceHistory::parse)
-
     private companion object {
         const val ASSETS = "android-catalog/prices"
         const val REMOTE = "v1/prices"
         const val REFRESH_MS = 3 * 60 * 60 * 1000L
-        const val HISTORY_REFRESH_MS = 6 * 60 * 60 * 1000L
     }
 }

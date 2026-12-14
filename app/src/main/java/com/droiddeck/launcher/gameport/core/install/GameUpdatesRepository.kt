@@ -27,7 +27,6 @@ class GameUpdatesRepository @Inject constructor(
     private val builds: InstalledBuilds,
     private val sessions: SteamSessionHolder,
     private val library: com.droiddeck.launcher.gameport.core.steam.SteamLibraryRepository,
-    private val gameSettings: com.droiddeck.launcher.gameport.core.settings.GameSettingsStore,
     private val packages: PackageGateway,
 ) {
     private val _updates = MutableStateFlow<List<GameUpdate>>(emptyList())
@@ -45,7 +44,7 @@ class GameUpdatesRepository @Inject constructor(
             return
         }
         // A game installed from another channel is compared with that channel, not the normal one.
-        val current = runCatching { session.currentBuilds(appIds) { appId -> gameSettings.get(appId).channelName } }
+        val current = runCatching { session.currentBuilds(appIds) { com.droiddeck.launcher.gameport.core.model.UpdateChannels.NORMAL } }
             .onFailure { Log.w(TAG, "update check failed", it) }
             .getOrNull() ?: return
         val before = _updates.value.map { it.appId }.toSet()

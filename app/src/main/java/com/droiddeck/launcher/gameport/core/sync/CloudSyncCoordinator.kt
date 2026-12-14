@@ -73,14 +73,12 @@ class CloudSyncCoordinator @Inject constructor(
     private val syncStatus: SyncStatusStore,
     private val snapshots: SaveSnapshotStore,
     private val pending: PendingSyncStore,
-    private val gate: com.droiddeck.launcher.gameport.core.install.UpdateGate,
     private val decisions: PlayDecisions,
     private val events: com.droiddeck.launcher.gameport.core.install.GameEventLog,
     private val ticketDenials: TicketDenials,
     private val spaces: SaveSpaceStore,
     private val pcBackups: PcSaveBackups,
     private val packages: com.droiddeck.launcher.gameport.core.install.PackageGateway,
-    private val userSettings: com.droiddeck.launcher.gameport.core.settings.UserSettings,
 ) {
     private class Active(
         val packageName: String,
@@ -130,7 +128,7 @@ class CloudSyncCoordinator @Inject constructor(
      * How long the account stays declared in the game after a ticket, when nothing else holds it. The player turned off the counting of the time on Steam: the declaration a ticket needs
      * is kept only as long as a service needs to check it, because Steam counts all the time the account is declared in the game, tickets included.
      */
-    private fun ticketTailMs(): Long = com.droiddeck.launcher.gameport.core.steam.session.ticketTailMs(userSettings.countPlaytimeOnSteam.value)
+    private fun ticketTailMs(): Long = com.droiddeck.launcher.gameport.core.steam.session.ticketTailMs(true)
 
     /** What a request for a ticket came to. */
     sealed interface TicketOutcome {
@@ -338,7 +336,6 @@ class CloudSyncCoordinator @Inject constructor(
                 ?.let { changeNumber = it }
         }
         active[packageName] = Active(packageName, appId, game.name, session, paths, cloud, changeNumber, thisPass)
-        gate.setSyncing(true)
         showCloud(appId, thisPass, cloud.values.map { SnapFile(it.rel, it.size, it.timestamp, it.sha1) })
         syncStatus.record(appId, SyncStatus.OK)
         return BeginResult.Ready(paths.expandedRules(), more = pass < passes.size - 1)
@@ -649,10 +646,12 @@ class CloudSyncCoordinator @Inject constructor(
         File(context.cacheDir, "cloud-push").deleteRecursively()
     }
 
+    /** A game's saves are being synced with Steam. */
+    val isSyncing: Boolean get() = active.isNotEmpty()
+
     /** The game is done (or gone) for this launch. */
     fun end(packageName: String) {
         active.remove(packageName)?.pushed?.values?.forEach { it.delete() }
-        gate.setSyncing(active.isNotEmpty())
         clearConflict(packageName)
     }
 

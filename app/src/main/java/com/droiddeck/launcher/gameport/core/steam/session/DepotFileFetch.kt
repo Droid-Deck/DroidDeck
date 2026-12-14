@@ -1,6 +1,6 @@
 package com.droiddeck.launcher.gameport.core.steam.session
 
-// Adapted from GamePort (gameport-project/gameport-app, GPLv3): core/steam/session/SteamWorkshopFetch.kt
+// Adapted from GamePort (gameport-project/gameport-app, GPLv3): core/steam/session/SteamWorkshopFetch.kt (DepotFileFetch)
 
 import `in`.dragonbra.javasteam.enums.EDepotFileFlag
 import `in`.dragonbra.javasteam.steam.cdn.Client
@@ -13,11 +13,10 @@ import kotlinx.coroutines.future.await
 import kotlinx.coroutines.withTimeout
 
 /**
- * Downloads the files of one depot at one manifest into a folder, chunk by chunk, with the account's own session. A Workshop item is the depot of its game at the manifest its
- * record names; the downloader of the library asks Steam for the item's details first, with calls that are not answered here, so the manifest is read the way
- * [SteamInspector] reads it and the chunks are fetched from the same servers.
+ * Downloads the files of one depot at one manifest into a folder, chunk by chunk, with the account's own session: the manifest is read the way [SteamInspector]
+ * reads it and the chunks are fetched from the same servers.
  */
-object SteamWorkshopFetch {
+object DepotFileFetch {
     /** Each step with Steam gets this long; a step that does not answer in time ends the download, and the player is told. */
     private const val STEP_TIMEOUT_MS = 30_000L
 

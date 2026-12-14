@@ -49,8 +49,6 @@ class JavaSteamLibraryRepository @Inject constructor(
     private val sessions: SteamSessionHolder,
     private val cacheStore: LibraryCacheStore,
     auth: SteamAuthRepository,
-    private val age: com.droiddeck.launcher.gameport.core.settings.AgeStore,
-    private val adult: com.droiddeck.launcher.gameport.core.settings.AdultApps,
     private val known: KnownAndroidApps,
 ) : SteamLibraryRepository {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -81,13 +79,12 @@ class JavaSteamLibraryRepository @Inject constructor(
             }
         }
         .onEach { lib ->
-            adult.learn((lib.games + lib.gone).filter { it.isAdult }.map { it.appId })
             goneIds = lib.gone.map { it.appId }.toSet()
         }
         .shareIn(scope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), replay = 1)
 
-    /** What the player may see: adult games are left out unless the date of birth says 18 or more (see AgePolicy). */
-    private val visible: Flow<Library> = combine(library, age.canSeeAdult) { lib, canSeeAdult -> lib.visibleTo(canSeeAdult) }
+    /** Adult games are left out (see AgePolicy). */
+    private val visible: Flow<Library> = library.map { it.visibleTo(false) }
 
     override fun observeLibrary(): Flow<Library> = visible
 

@@ -7,7 +7,6 @@ import android.util.Log
 import com.droiddeck.launcher.gameport.core.install.InstalledGames
 import com.droiddeck.launcher.gameport.core.model.PlaytimeMeter
 import com.droiddeck.launcher.gameport.core.settings.PlaytimeStore
-import com.droiddeck.launcher.gameport.core.settings.UserSettings
 import com.droiddeck.launcher.gameport.core.steam.SteamAuthRepository
 import com.droiddeck.launcher.gameport.core.steam.session.SteamSession
 import com.droiddeck.launcher.gameport.core.steam.session.SteamSessionHolder
@@ -36,7 +35,6 @@ class PlaytimeTracker @Inject constructor(
     private val auth: SteamAuthRepository,
     private val installed: InstalledGames,
     private val store: PlaytimeStore,
-    private val settings: UserSettings,
 ) {
     /** Told when a game has left for good (it did not come back after a short grace), and when one that was left comes back. */
     interface SessionListener {
@@ -69,7 +67,7 @@ class PlaytimeTracker @Inject constructor(
         Log.i(TAG, "$packageName came to the screen")
         listener?.seen(packageName, paused = false)
         listener?.back(packageName)
-        if (!game.steamHeld && settings.countPlaytimeOnSteam.value) {
+        if (!game.steamHeld) {
             game.steamHeld = true
             scope.launch { withSession { it.holdPlaying(game.appId, processId) } }
         }
