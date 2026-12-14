@@ -63,9 +63,12 @@ class SessionScalingPrefsTest {
         assertEquals("steam", SessionPrefs.displayMode(context, "steam", script))
     }
 
-    @Test fun freshSettingsUseTheConcreteDefaultAndCustomSizesAreNormalized() {
+    @Test fun freshSteamUsesThePanelAndCustomSizesAreNormalized() {
         val context = RuntimeEnvironment.getApplication()
-        assertEquals(SessionDisplay.DEFAULT_RESOLUTION, SessionPrefs.resolutionChoice(context, "steam", 2400 to 1080))
+        val panel = 2400 to 1080
+        val choice = SessionPrefs.resolutionChoice(context, "steam", panel)
+        assertEquals(SessionDisplay.MATCH_SCREEN, choice)
+        assertEquals(panel, SessionDisplay.resolveChoice(panel, choice))
         SessionPrefs.setResolutionChoice(context, "steam", "900p")
         assertEquals("900p", SessionPrefs.resolutionChoice(context, "steam", 2400 to 1080))
         SessionPrefs.setResolutionChoice(context, "steam", "1025×769")
