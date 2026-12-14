@@ -58,6 +58,14 @@ object TpUbwcHint {
         return cached
     }
 
+    fun prefetch() {
+        Thread({
+            runCatching { GpuInfo.detect() }.getOrNull()
+                ?.takeIf { it.model == 740 && !it.oneUi8Gen2 }
+                ?.let { GlesInfo.start() }
+        }, "ubwc-prefetch").start()
+    }
+
     fun restartRequired(context: Context): Boolean = resolved && activeMode != SessionPrefs.tpUbwcMode(context)
 
     fun applyToProcess(context: Context) {

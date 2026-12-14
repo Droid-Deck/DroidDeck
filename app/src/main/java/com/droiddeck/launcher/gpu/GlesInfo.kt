@@ -9,23 +9,22 @@ import java.util.concurrent.atomic.AtomicReference
 object GlesInfo {
     private const val TAG = "GlesInfo"
 
-    @Volatile private var resolved = false
-    @Volatile private var cached: String? = null
+    private val result = AtomicReference<String?>()
+    @Volatile private var done = false
+    private var worker: Thread? = null
 
     @Synchronized
-    fun version(): String? {
-        if (resolved) return cached
-        val result = AtomicReference<String?>()
-        val thread = Thread({
-            result.set(runCatching { read() }
-                .onFailure { Log.w(TAG, "GL version query failed: ${it.javaClass.simpleName}") }
-                .getOrNull())
-        }, "gles-info")
-        thread.start()
-        thread.join(2000)
-        cached = result.get()
-        resolved = true
-        return cached
+    fun start(): Thread = worker ?: Thread({
+        result.set(runCatching { read() }
+            .onFailure { Log.w(TAG, "GL version query failed: ${it.javaClass.simpleName}") }
+            .getOrNull())
+        done = true
+    }, "gles-info").also { worker = it; it.start() }
+
+    fun version(timeoutMs: Long = 1000): String? {
+        val thread = start()
+        if (!done) thread.join(timeoutMs)
+        return result.get()
     }
 
     private fun read(): String? {
