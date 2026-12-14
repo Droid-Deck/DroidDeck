@@ -1,0 +1,56 @@
+name: Publish Tegra VirGL package
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out Termux package build system
+        uses: actions/checkout@v4
+        with:
+          repository: termux/termux-packages
+          ref: 3ef3a06c92d9602a67c03163ae67600a3b84e164
+          path: termux-packages
+
+      - name: Build virglrenderer-android for aarch64
+        working-directory: termux-packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./scripts/run-docker.sh ./build-package.sh -I -f -a aarch64 virglrenderer-android
+          package=$(find output -type f -name 'virglrenderer-android_1.3.0-1_aarch64.deb' -print -quit)
+          test -n "$package"
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp "$package" "$GITHUB_WORKSPACE/dist/virglrenderer-android_1.3.0-1_aarch64.deb"
+
+      - name: Verify package metadata and calculate digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          package=dist/virglrenderer-android_1.3.0-1_aarch64.deb
+          test "$(dpkg-deb -f "$package" Package)" = virglrenderer-android
+          test "$(dpkg-deb -f "$package" Version)" = 1.3.0-1
+          test "$(dpkg-deb -f "$package" Architecture)" = aarch64
+          sha256sum "$package" | tee "$package.sha256"
+
+      - name: Publish GitHub Release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=tegra-virgl-1.3.0-1
+          package=dist/virglrenderer-android_1.3.0-1_aarch64.deb
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" "$package" "$package.sha256" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$tag" "$package" "$package.sha256" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "Tegra VirGL runtime 1.3.0-1" \
+              --notes "Built for aarch64 from the Termux virglrenderer-android package recipe. Package metadata is verified before publishing; the generated SHA-256 file accompanies the package."
+          fi

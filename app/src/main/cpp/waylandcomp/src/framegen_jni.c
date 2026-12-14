@@ -30,6 +30,21 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetLsfgCachePath(JNI
 }
 
 JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetLsfgNpu(JNIEnv *env, jclass clazz, jboolean on,
+                                                                   jstring dspDir, jstring paramsDir) {
+    (void)clazz;
+    const char *dsp = NULL, *params = NULL;
+    if (dspDir && !(dsp = (*env)->GetStringUTFChars(env, dspDir, NULL))) return;
+    if (paramsDir && !(params = (*env)->GetStringUTFChars(env, paramsDir, NULL))) {
+        if (dsp) (*env)->ReleaseStringUTFChars(env, dspDir, dsp);
+        return;
+    }
+    vkp_framegen_set_lsfg_npu(on && dsp && params, dsp, params);
+    if (dsp) (*env)->ReleaseStringUTFChars(env, dspDir, dsp);
+    if (params) (*env)->ReleaseStringUTFChars(env, paramsDir, params);
+}
+
+JNIEXPORT void JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetFrameGenTuning(JNIEnv *env, jclass clazz,
                                                                          jfloat flowScale, jfloat refreshHz) {
     (void)env; (void)clazz;
