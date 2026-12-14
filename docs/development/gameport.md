@@ -1,6 +1,6 @@
-# GamePort: Steam's Android builds as apps
+# Steam APKs: Steam's Android builds as apps
 
-The GamePort tab (More → GamePort, key `gameport`) lists the Steam games that ship a native Android build, downloads
+The Steam APKs tab (More → Steam APKs, key `gameport`) lists the Steam games that ship a native Android build, downloads
 that build from Steam with the player's own account, patches it so it runs as a Steam game under that account, and
 installs it as an app of its own. Its saves follow the account through Steam Cloud.
 
