@@ -22,14 +22,24 @@ object NativeGuest {
     }
 
     fun enabled(context: Context): Boolean =
-        SessionPrefs.nativeUserland(context) && available(LinuxRuntime.rootDir(context))
+        available(LinuxRuntime.rootDir(context))
+
+    /**
+     * Whether the next session will start natively. The session stages the hook from the APK before
+     * it starts, so the rootfs's loader decides, and a runtime still to be
+     * installed will have one.
+     */
+    fun nextSession(context: Context): Boolean =
+        willRun(LinuxRuntime.rootDir(context), LinuxRuntime.isInstalled(context))
+
+    internal fun willRun(root: File, installed: Boolean): Boolean = !installed || loader(root) != null
 
     /** The mode the running session started in; null between sessions. */
     @Volatile var sessionMode: Boolean? = null
 
     /**
      * Whether a session's helpers (root commands, Flatpak sandboxes, installers) run natively: the
-     * session's own mode while one runs, as the setting can change under it and the rootfs is only
+     * session's own mode while one runs, as the rootfs is only
      * prepared for native programs at a session's start.
      */
     fun forSession(context: Context): Boolean = sessionMode ?: enabled(context)
@@ -50,6 +60,42 @@ object NativeGuest {
 
     fun hook(root: File): File = File(root, HOOK)
 
+    /**
+     * libddexec.so, which starts the rootfs loader on Android 10+, where a targetSdk 29+ app may not
+     * execute its data files; null where the kernel still starts them directly.
+     */
+    @Volatile var execLoader: String? = null
+        private set
+
+    /** What starts the program at [path] from the host: nothing before it, or [execLoader] and the path. */
+    fun execPrefix(path: String): List<String> = execLoader?.let { listOf(it, path) }.orEmpty()
+
+    fun init(context: Context) {
+        execLoader = File(context.applicationInfo.nativeLibraryDir, "libddexec.so")
+            .takeIf { android.os.Build.VERSION.SDK_INT >= 29 && it.isFile }?.path
+    }
+
+    /**
+     * [execLoader] through a symlink in the app's files that every call points at the current install;
+     * the native library directory gets a new name whenever the app is installed again. Null when there
+     * is no exec helper or no link could be made.
+     */
+    fun stableExecLoader(context: Context): String? {
+        val target = execLoader ?: return null
+        val link = File(context.filesDir, "libddexec.so")
+        return try {
+            val current = runCatching { android.system.Os.readlink(link.path) }.getOrNull()
+            if (current != target) {
+                link.delete()
+                android.system.Os.symlink(target, link.path)
+            }
+            link.path
+        } catch (e: Exception) {
+            android.util.Log.w("NativeGuest", "no stable link to the exec helper", e)
+            null
+        }
+    }
+
     fun loader(root: File): File? =
         listOf("usr/lib/ld-linux-aarch64.so.1", "lib/ld-linux-aarch64.so.1").map { File(root, it) }.firstOrNull { it.exists() }
 
@@ -58,32 +104,40 @@ object NativeGuest {
     fun libraryPath(root: File): String = LIB_DIRS.joinToString(":") { File(root, it).path }
 
     /** Environment every native process starts with; a guest `env -i` is re-seeded by the hook. */
-    fun environment(root: File, preload: List<String> = emptyList()): Map<String, String> = linkedMapOf(
+    fun environment(root: File, program: String, preload: List<String> = emptyList()): Map<String, String> = linkedMapOf(
         "DDNATV_ROOT" to root.path,
-        "LD_LIBRARY_PATH" to libraryPath(root),
+        "DDNATV_EXEC" to execLoader.orEmpty(),
+        "DDNATV_REAL_EXE" to hostProgram(root, program).path,
         "LD_PRELOAD" to (preload.map { File(root, it.removePrefix("/")).path } + hook(root).path).joinToString(":"),
-    )
+    ).filterValues { it.isNotEmpty() }
 
     /**
      * The host command line for the guest program at [program] (an absolute guest path to a real
      * file, not a symlink).
      */
-    fun command(root: File, program: String, args: List<String>): List<String> {
+    fun command(root: File, program: String, args: List<String>, libraryPath: String = libraryPath(root)): List<String> {
         val loader = checkNotNull(loader(root)) { "no glibc loader in ${root.path}" }
-        val host = File(root, program.removePrefix("/"))
-        val launch = listOf(loader.path, "--argv0", host.name, host.path) + args
-        return simulator(root)?.let { it + launch } ?: launch
+        val host = hostProgram(root, program)
+        val launch = listOf(loader.path, "--library-path", libraryPath, "--argv0", host.name, host.path) + args
+        return simulator(root)?.let { it + launch } ?: (execPrefix(loader.path) + launch)
     }
 
+    private fun hostProgram(root: File, program: String): File = File(root, program.removePrefix("/"))
+
     /** The environment of the session process: the hook's root, the mounts proot used to make, the preload list. */
-    fun sessionEnvironment(root: File, binds: List<String>, hostname: String? = null): Map<String, String> {
-        val preload = preloadList(root)
+    fun sessionEnvironment(
+        root: File, binds: List<String>, program: String, hostname: String? = null, lseEmu: String? = null,
+    ): Map<String, String> {
+        val preload = preloadList(root).filterNot { lseEmu == "0" && it.substringAfterLast('/') == "liblse_emu.so" }
+        val lse = lseEmu ?: "1".takeIf { preload.any { it.substringAfterLast('/') == "liblse_emu.so" } }
         return linkedMapOf(
             "DDNATV_ROOT" to root.path,
+            "DDNATV_EXEC" to execLoader.orEmpty(),
+            "DDNATV_REAL_EXE" to hostProgram(root, program).path,
             "DDNATV_HOSTNAME" to hostname.orEmpty(),
             "DDNATV_BINDS" to binds.joinToString("|") { if (it.contains(':')) it else "$it:$it" },
             "DDNATV_PRELOAD" to preload.joinToString(":"),
-            "LD_LIBRARY_PATH" to libraryPath(root),
+            "LSE_EMU" to lse.orEmpty(),
             "LD_PRELOAD" to (preload.map { File(root, it.removePrefix("/")).path } + hook(root).path).joinToString(":"),
         ).filterValues { it.isNotEmpty() }
     }
@@ -93,15 +147,17 @@ object NativeGuest {
         File(BwrapSpawner.hostPath(binds.map { BwrapSpawner.Bind.parse(it) }, root.path, cwd)).takeIf { it.isDirectory } ?: root
 
     /** A process for [guest] (argv) started as proot would with [binds], in guest directory [cwd]. */
-    fun processBuilder(context: Context, root: File, binds: List<String>, guest: List<String>, cwd: String = "/root"): ProcessBuilder =
-        ProcessBuilder(command(root, guest.first(), guest.drop(1)))
+    fun processBuilder(context: Context, root: File, binds: List<String>, guest: List<String>, cwd: String = "/root"): ProcessBuilder {
+        if (sessionMode == null) prepare(context, root)
+        return ProcessBuilder(command(root, guest.first(), guest.drop(1)))
             .directory(workingDirectory(root, binds, cwd))
             .also { builder ->
                 builder.environment().apply {
                     remove("LD_AUDIT")
-                    putAll(sessionEnvironment(root, binds, SessionPrefs.guestHostname(context)))
+                    putAll(sessionEnvironment(root, binds, guest.first(), SessionPrefs.guestHostname(context)))
                 }
             }
+    }
 
     private const val RUNPATH_CONF = "etc/ld.so.conf.d/zz-droiddeck-native.conf"
     private val SCAN_DIRS = listOf("usr/lib", "usr/local/lib", "opt")
@@ -130,12 +186,45 @@ object NativeGuest {
     }
 
     /** What a rootfs needs before anything runs in it natively; cheap once done. */
+    @Synchronized
     fun prepare(context: Context, root: File) {
         val relinked = relinkAbsoluteSymlinks(context, root)
         if (relinked > 0) android.util.Log.i(TAG, "native userland: $relinked absolute symlinks made relative")
         val patched = patchForSeccomp(root)
         if (patched > 0) android.util.Log.i(TAG, "native userland: $patched system call sites in ld.so and libc answer Android's blocked calls")
+        prepareNameService(root)
+        prepareProotNameService(root)
         syncLibraryDirs(root)
+    }
+
+    // glibc loads name-service modules by filename. Use the already loaded guest hook.
+    internal fun prepareNameService(root: File) {
+        val hook = hook(root).toPath()
+        stageNameService(hook, hook.resolveSibling("libnss_droiddeck_android.so.2"))
+    }
+
+    internal fun prepareProotNameService(root: File) {
+        stageNameService(
+            root.resolve("usr/local/lib/libddsession.so").toPath(),
+            root.resolve("usr/lib/aarch64-linux-gnu/libnss_droiddeck_proot.so.2").toPath(),
+        )
+    }
+
+    private fun stageNameService(target: java.nio.file.Path, module: java.nio.file.Path) {
+        if (!Files.isRegularFile(target)) return
+        val relative = module.parent.relativize(target)
+        runCatching {
+            if (Files.isSymbolicLink(module) && Files.readSymbolicLink(module) == relative) return
+            Files.createDirectories(module.parent)
+            val staged = module.resolveSibling(".${module.fileName}.staged")
+            Files.deleteIfExists(staged)
+            try {
+                Files.createSymbolicLink(staged, relative)
+                Files.move(staged, module, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            } finally {
+                Files.deleteIfExists(staged)
+            }
+        }.onFailure { android.util.Log.w(TAG, "Could not stage the Android name service ${module.fileName}", it) }
     }
 
     /** See [ElfSeccompPatch]: the linker and libc must survive Android's seccomp filter before the hook loads. */
@@ -150,8 +239,91 @@ object NativeGuest {
                 }
             }
 
+    private const val RELINK_STAMP = "etc/droiddeck/native-symlinks"
+
+    @JvmStatic
+    fun relinkAfterProot(root: File) {
+        File(root, RELINK_STAMP).delete()
+    }
+
     private val HOST_LINK_TARGETS = listOf("/proc", "/dev", "/sys", "/sdcard", "/storage", "/data", "/system", "/vendor", "/apex",
-        "/system_ext", "/product", "/odm", "/linkerconfig", "/mnt")
+        "/system_ext", "/product", "/odm", "/linkerconfig", "/mnt", "/root/Storage")
+
+    private val RELINK_SKIP_DIRS = setOf(
+        listOf("proc"),
+        listOf("sys"),
+        listOf("dev"),
+        listOf("var", "cache"),
+        listOf("root", ".cache"),
+        listOf("root", ".droiddeck-x64", ".cache"),
+        listOf("root", ".local", "share", "flatpak", "repo"),
+        listOf("root", "ROMs"),
+        listOf("root", "Games", "Stores"),
+    )
+
+    private val STEAM_ROOTS = listOf(
+        listOf("root", ".local", "share", "Steam"),
+        listOf("root", ".droiddeck-x64", ".local", "share", "Steam"),
+    )
+
+    private val STEAM_SKIP_SUBDIRS = setOf(
+        listOf("appcache"),
+        listOf("config", "htmlcache"),
+        listOf("steamapps", "shadercache"),
+        listOf("steamapps", "workshop"),
+        listOf("steamapps", "downloading"),
+        listOf("steamapps", "temp"),
+    )
+
+    private val COMPATDATA_SKIP_DRIVE_C_DIRS = setOf(
+        "Program Files",
+        "Program Files (x86)",
+        "ProgramData",
+    )
+
+    private val COMPATDATA_SKIP_USER_DIRS = setOf(
+        "AppData",
+        "Documents",
+        "Saved Games",
+    )
+
+    private fun isSteamRuntimeOrToolDir(name: String): Boolean {
+        val lower = name.lowercase(java.util.Locale.ROOT)
+        return lower.startsWith("steamlinuxruntime") ||
+            lower.startsWith("steam linux runtime") ||
+            lower.startsWith("proton") ||
+            lower == "steamworks shared" ||
+            lower == "steamvr"
+    }
+
+    internal fun shouldSkipRelinkDir(relative: java.nio.file.Path): Boolean {
+        val count = relative.nameCount
+        if (count == 0) return false
+        val parts = List(count) { relative.getName(it).toString() }
+        if (parts in RELINK_SKIP_DIRS) return true
+        val rest = STEAM_ROOTS.firstNotNullOfOrNull { prefix ->
+            if (parts.size > prefix.size && parts.subList(0, prefix.size) == prefix) {
+                parts.subList(prefix.size, parts.size)
+            } else {
+                null
+            }
+        } ?: return false
+        if (rest in STEAM_SKIP_SUBDIRS) return true
+        // Enter steamapps/common so direct-child game symlinks (droiddeck-steam-share,
+        // droiddeck-steam-games) are still rewritten, and leave runtime/Proton tools unpruned.
+        if (rest.size == 3 && rest[0] == "steamapps" && rest[1] == "common") {
+            return !isSteamRuntimeOrToolDir(rest[2])
+        }
+        // Keep compatdata/<id>/pfx/dosdevices, drive_c/windows, and user-folder symlinks visited;
+        // prune bulk Windows program/user data directories inside each prefix.
+        if (rest.size >= 6 && rest[0] == "steamapps" && rest[1] == "compatdata" &&
+            rest[3] == "pfx" && rest[4] == "drive_c"
+        ) {
+            if (rest.size == 6 && rest[5] in COMPATDATA_SKIP_DRIVE_C_DIRS) return true
+            if (rest.size == 8 && rest[5] == "users" && rest[7] in COMPATDATA_SKIP_USER_DIRS) return true
+        }
+        return false
+    }
 
     /**
      * Symbolic links the kernel follows by itself (ld.so, Steam, anything that skips the hook) read
@@ -159,13 +331,23 @@ object NativeGuest {
      * which reads the target inside the rootfs, so each is rewritten as a relative link, which
      * resolves the same way under proot and without it. Rerun when the runtime changes.
      */
-    fun relinkAbsoluteSymlinks(context: Context, root: File): Int {
-        val stamp = File(root, "etc/droiddeck/native-symlinks")
-        val version = com.droiddeck.launcher.runtime.LinuxRuntimeInstaller.installedVersion(context).orEmpty() + "/2"
+    fun relinkAbsoluteSymlinks(context: Context, root: File, commands: () -> Sequence<List<String>> = ::procCommands): Int {
+        val stamp = File(root, RELINK_STAMP)
+        val version = com.droiddeck.launcher.runtime.LinuxRuntimeInstaller.installedVersion(context).orEmpty() + "/3"
         if (stamp.isFile && stamp.readText() == version) return 0
         val rootPath = root.toPath()
         var rewritten = 0
         Files.walkFileTree(rootPath, object : java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
+            override fun preVisitDirectory(
+                dir: java.nio.file.Path,
+                attrs: java.nio.file.attribute.BasicFileAttributes,
+            ): java.nio.file.FileVisitResult {
+                if (dir != rootPath && shouldSkipRelinkDir(rootPath.relativize(dir))) {
+                    return java.nio.file.FileVisitResult.SKIP_SUBTREE
+                }
+                return java.nio.file.FileVisitResult.CONTINUE
+            }
+
             override fun visitFile(file: java.nio.file.Path, attrs: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult {
                 if (attrs.isSymbolicLink) {
                     try {
@@ -187,10 +369,19 @@ object NativeGuest {
 
             override fun visitFileFailed(file: java.nio.file.Path, exc: java.io.IOException) = java.nio.file.FileVisitResult.CONTINUE
         })
-        stamp.parentFile?.mkdirs()
-        stamp.writeText(version)
+        if (!prootRunning(LinuxRuntime.prootBinary(context).path, commands())) {
+            stamp.parentFile?.mkdirs()
+            stamp.writeText(version)
+        }
         return rewritten
     }
+
+    internal fun prootRunning(proot: String, commands: Sequence<List<String>>): Boolean =
+        commands.any { args -> args.take(2).any { it == proot } }
+
+    private fun procCommands(): Sequence<List<String>> = (File("/proc").listFiles() ?: emptyArray()).asSequence()
+        .filter { it.name.all(Char::isDigit) }
+        .mapNotNull { runCatching { File(it, "cmdline").readText().split('\u0000') }.getOrNull() }
 
     /**
      * The guest path that host path [target] stands for in a session with [binds] ("src:dst"), or null
@@ -256,12 +447,14 @@ object NativeGuest {
 
     fun builder(root: File, cwd: String, argv: List<String>, env: Map<String, String>, preload: List<String> = emptyList()): ProcessBuilder {
         val program = argv.first()
-        val cmd = command(root, program, argv.drop(1))
+        val callerDirs = env["LD_LIBRARY_PATH"]?.takeIf { it.isNotEmpty() }?.split(':').orEmpty()
+        val rootDirs = libraryPath(root).split(':').filterNot { it in callerDirs }
+        val cmd = command(root, program, argv.drop(1), (callerDirs + rootDirs).joinToString(":"))
         val builder = ProcessBuilder(cmd).redirectErrorStream(false)
         builder.directory(File(root, cwd.removePrefix("/")).takeIf { it.isDirectory } ?: root)
         builder.environment().apply {
             clear()
-            putAll(environment(root, preload))
+            putAll(environment(root, program, preload))
             putAll(env)
         }
         return builder

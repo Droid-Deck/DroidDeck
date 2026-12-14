@@ -25,12 +25,15 @@ object DesktopLanguage {
 
     /** KDE ships region packs (pt_BR, zh_TW) beside bare-language ones (pt, es). */
     internal fun candidates(locale: Locale): List<String> {
-        val region = DesktopLocale.lang(locale).removeSuffix(".UTF-8")
-        if (region == DesktopLocale.DEFAULT.removeSuffix(".UTF-8") || region.startsWith("en")) return emptyList()
-        return listOfNotNull(region, "zh_TW".takeIf { region == "zh_HK" }, region.substringBefore('_')).distinct()
+        val language = DesktopLocale.language(locale) ?: return emptyList()
+        if (language.startsWith("en_")) return emptyList()
+        return language.split(':')
     }
 
     internal fun baseUrl(desktopUrl: String) = desktopUrl.substringBeforeLast('/') + "/"
+
+    /** The index carries every pack's sha256, so it never goes through a download mirror. */
+    internal fun fetchIndex(base: String): Map<String, Pack>? = Downloader.downloadDirect(base + INDEX)?.let(::parseIndex)
 
     private fun marker(root: File, tag: String, name: String) = File(root, ".droiddeck-i18n-$tag-$name")
 
@@ -44,7 +47,7 @@ object DesktopLanguage {
         val pending = candidates(locale).filterNot { marker(root, tag, it).isFile }
         if (pending.isEmpty()) return true
         val base = baseUrl(BuildConfig.DESKTOP_KDE_URL)
-        val index = parseIndex(Downloader.downloadString(base + INDEX) ?: return false)
+        val index = fetchIndex(base) ?: return false
         var complete = true
         for (name in pending) {
             val pack = index[name]

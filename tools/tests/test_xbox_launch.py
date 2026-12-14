@@ -57,7 +57,7 @@ class XboxLaunchTest(unittest.TestCase):
                  patch.dict(xbox['launch'].__globals__, wine=unittest.mock.Mock(return_value=7)):
                 launch = xbox['launch']
                 self.assertEqual(launch(['/proton', 'waitforexitandrun', '/encrypted/Game.exe'],
-                                        {'BL_LAUNCH_DIR': '/launch', 'DROIDDECK_XBOX_CREDENTIAL_SOCKET': 'stale',
+                                        {'DD_LAUNCH_DIR': '/launch', 'DROIDDECK_XBOX_CREDENTIAL_SOCKET': 'stale',
                                          'DROIDDECK_XBOX_CREDENTIAL_PORT': '4100', 'DROIDDECK_XBOX_CREDENTIAL_KEY': 'stale-key'}), 7)
                 wine = launch.__globals__['wine']
                 self.assertEqual(wine.call_args.args[0], ['/private/Game.exe'])
@@ -80,7 +80,7 @@ class XboxLaunchTest(unittest.TestCase):
             with patch('runpy.run_path', return_value={'find_store_game': lambda argv: (root, {'store': 'xbox', 'id': 'GAME'}), 'ask': ask}), \
                  patch.dict(xbox['launch'].__globals__, RUNTIME=root, bridge=unittest.mock.Mock(side_effect=OSError('bind failed'))):
                 with self.assertRaises(OSError):
-                    xbox['launch'](['/proton', 'waitforexitandrun', '/Game.exe'], {'BL_LAUNCH_DIR': '/launch'})
+                    xbox['launch'](['/proton', 'waitforexitandrun', '/Game.exe'], {'DD_LAUNCH_DIR': '/launch'})
             self.assertEqual(ask.call_args.args[1], {'op': 'xbox-released', 'lease': 'lease-1'})
 
     def test_bridge_authenticates_before_forwarding(self):
@@ -177,6 +177,167 @@ class XboxLaunchTest(unittest.TestCase):
             self.assertEqual(os.readlink(devices / 'x:'), str(live))
             self.assertEqual(sorted(p.name for p in devices.iterdir()), ['v:', 'w:', 'x:'])
             self.assertEqual(xbox['view_drive'](root / 'pfx', '/games/Game.exe'), ('/games/Game.exe', None))
+
+    def test_package_install_actions_run_once_and_stay_inside_the_game(self):
+        with tempfile.TemporaryDirectory() as root:
+            game, prefix = Path(root) / 'game', Path(root) / 'pfx'
+            (game / 'Installers').mkdir(parents=True)
+            (game / 'Installers' / 'GameInputRedist.msi').write_bytes(b'msi')
+            (game / 'Emu.exe').write_bytes(b'exe')
+            (Path(root) / 'outside.msi').write_bytes(b'msi')
+            (game / 'MicrosoftGame.config').write_text(
+                '<Game><DesktopRegistration><CustomInstallActions><Folder>Installers</Folder><InstallActionList>'
+                '<InstallAction File="GameInputRedist.msi" Name="InstallGameInput" Arguments="/quiet"/>'
+                '<InstallAction File="..\\..\\outside.msi" Name="Escape"/>'
+                '</InstallActionList></CustomInstallActions></DesktopRegistration></Game>')
+            with patch('subprocess.run', return_value=subprocess.CompletedProcess([], 0)) as child:
+                xbox['run_install_actions']('/selected/proton', prefix, str(game / 'Emu.exe'), {'A': '1'})
+                xbox['run_install_actions']('/selected/proton', prefix, str(game / 'Emu.exe'), {'A': '1'})
+            self.assertEqual(child.call_count, 1)
+            command = child.call_args.args[0]
+            self.assertEqual(command[:4], ['/selected/proton', 'run', 'msiexec', '/i'])
+            self.assertTrue(command[4].startswith('Z:') and command[4].endswith('GameInputRedist.msi'))
+            self.assertEqual(command[5:], ['/quiet'])
+            # The Xbox store accepts the file name in any case.
+            (game / 'MicrosoftGame.config').rename(game / 'microsoftgame.config')
+            self.assertEqual(xbox['game_config'](str(game / 'Emu.exe')), game / 'microsoftgame.config')
+            # A manifest that does not parse gives way to one in a parent folder, as in droiddeck-game-env.
+            (game / 'Sub').mkdir()
+            (game / 'Sub' / 'microsoftgame.config').write_text('<Game><Identity')
+            self.assertEqual(xbox['game_config'](str(game / 'Sub' / 'Emu.exe')), game / 'microsoftgame.config')
+
+    def test_original_xbox_games_keep_the_gameinput_redistributable_without_its_service_class(self):
+        key = '[Software\\\\Classes\\\\CLSID\\\\{B773D0F8-01F8-41E7-9F23-6871DA0AACFF}] 1796254516\n'
+        delete = ['delete', 'HKLM\\Software\\Classes\\CLSID\\{B773D0F8-01F8-41E7-9F23-6871DA0AACFF}', '/f']
+        with tempfile.TemporaryDirectory() as root:
+            game, prefix = Path(root) / 'game', Path(root) / 'pfx'
+            (game / 'Installers').mkdir(parents=True)
+            prefix.mkdir()
+            for name in ('GameInputRedist.msi', 'other.msi'):
+                (game / 'Installers' / name).write_bytes(b'msi')
+            (game / 'Emu.exe').write_bytes(b'exe')
+            actions = ('<CustomInstallActions><Folder>Installers</Folder><InstallActionList>'
+                       '<InstallAction File="GameInputRedist.msi" Name="InstallGameInput" Arguments="/quiet"/>'
+                       '<InstallAction File="other.msi" Name="Other"/></InstallActionList></CustomInstallActions>')
+            (game / 'MicrosoftGame.config').write_text(
+                '<Game><Identity Name="Xbox360BackwardCompatibil.PrimaryFuzionFrenzyFuzio"/>'
+                '<DesktopRegistration>%s</DesktopRegistration></Game>' % actions)
+            # A fresh prefix: the redistributable installs, and its class goes even before Wine writes system.reg.
+            (prefix / 'system.reg').write_text('WINE REGISTRY Version 2\n')
+            # The installers run without the emulator's switches and with FEX's full ordering and precision.
+            game_env = {'A': '1', 'WINE_SPECIAL_APC_INTERRUPT': '1', 'VKD3D_PACKED_422': '1', 'FEX_LOOPSUSPENDCHECK': '1',
+                        'FEX_VECTORTSOENABLED': '0', 'FEX_X87REDUCEDPRECISION': '1'}
+            installer_env = {'A': '1', 'FEX_TSOENABLED': '1', 'FEX_VECTORTSOENABLED': '1', 'FEX_MEMCPYSETTSOENABLED': '1',
+                             'FEX_HALFBARRIERTSOENABLED': '1', 'FEX_X87REDUCEDPRECISION': '0'}
+            with patch('subprocess.run', return_value=subprocess.CompletedProcess([], 0)) as child:
+                xbox['run_install_actions']('/p', prefix, str(game / 'Emu.exe'), game_env)
+            self.assertEqual([call.args[0][:3] for call in child.call_args_list],
+                             [['/p', 'run', 'msiexec'], ['/p', 'run', 'msiexec'], ['/p', 'run', 'reg.exe']])
+            self.assertTrue(child.call_args_list[0].args[0][4].endswith('GameInputRedist.msi'))
+            self.assertEqual(child.call_args_list[2].args[0][3:], delete)
+            self.assertEqual([call.kwargs['env'] for call in child.call_args_list], [installer_env] * 3)
+            self.assertEqual(game_env['FEX_X87REDUCEDPRECISION'], '1')
+            # After the install action: a key reg.exe does not find stays quiet, a reg.exe that never answers is reported.
+            for outcome, reported in (({'return_value': subprocess.CompletedProcess([], 1)}, False),
+                                      ({'side_effect': subprocess.TimeoutExpired('reg.exe', 90)}, True),
+                                      ({'side_effect': FileNotFoundError(2, 'No such file or directory')}, True)):
+                with patch('subprocess.run', **outcome), patch('sys.stderr', new_callable=io.StringIO) as err:
+                    xbox['remove_gameinput_service']('/p', prefix, {}, installed=True)
+                self.assertEqual('could not be removed' in err.getvalue(), reported, outcome)
+            # Installed earlier and the class is gone: nothing runs.
+            with patch('subprocess.run') as child:
+                xbox['run_install_actions']('/p', prefix, str(game / 'Emu.exe'), {})
+            child.assert_not_called()
+            # A prefix where the redistributable ran before: only the class is removed.
+            (prefix / 'system.reg').write_text('WINE REGISTRY Version 2\n\n' + key + '@="GameInputService"\n\n')
+            with patch('subprocess.run', return_value=subprocess.CompletedProcess([], 0)) as child:
+                xbox['run_install_actions']('/p', prefix, str(game / 'Emu.exe'), {})
+            self.assertEqual([call.args[0][2:] for call in child.call_args_list], [['reg.exe'] + delete])
+            with patch('subprocess.run', side_effect=subprocess.TimeoutExpired('reg.exe', 90)), \
+                    patch('sys.stderr', new_callable=io.StringIO) as err:
+                xbox['run_install_actions']('/p', prefix, str(game / 'Emu.exe'), {})
+            self.assertIn('could not be removed', err.getvalue())
+            # Other packages keep the class.
+            (game / 'MicrosoftGame.config').write_text(
+                '<Game><Identity Name="Microsoft.PsychonautsforWindows10"/><DesktopRegistration>%s</DesktopRegistration></Game>' % actions)
+            with patch('subprocess.run', return_value=subprocess.CompletedProcess([], 0)) as child:
+                xbox['run_install_actions']('/p', prefix / 'other', str(game / 'Emu.exe'), {'FEX_X87REDUCEDPRECISION': '1'})
+            self.assertEqual([call.args[0][2] for call in child.call_args_list], ['msiexec', 'msiexec'])
+            self.assertEqual(child.call_args.kwargs['env'], {'FEX_X87REDUCEDPRECISION': '1'})
+
+    def test_a_failed_install_action_is_retried_on_the_next_launch(self):
+        with tempfile.TemporaryDirectory() as root:
+            game, prefix = Path(root) / 'game', Path(root) / 'pfx'
+            game.mkdir()
+            (game / 'setup.exe').write_bytes(b'exe')
+            (game / 'MicrosoftGame.config').write_text(
+                '<Game><CustomInstallActions><InstallActionList><InstallAction File="setup.exe" Name="Setup"/>'
+                '</InstallActionList></CustomInstallActions></Game>')
+            with patch('subprocess.run', return_value=subprocess.CompletedProcess([], 1)) as child:
+                xbox['run_install_actions']('/p', prefix, str(game / 'setup.exe'), {})
+                xbox['run_install_actions']('/p', prefix, str(game / 'setup.exe'), {})
+            self.assertEqual(child.call_count, 2)
+            self.assertEqual(child.call_args.args[0][:2], ['/p', 'run'])
+
+    def test_install_action_arguments_follow_windows_command_line_rules(self):
+        parse = xbox['windows_arguments']
+        self.assertEqual(parse('/quiet /log "C:\\ProgramData\\Game Setup\\install.log"'),
+                         ['/quiet', '/log', 'C:\\ProgramData\\Game Setup\\install.log'])
+        self.assertEqual(parse('a\\\\b "x\\"y" "\\\\" ""  c""d "e""f"'), ['a\\\\b', 'x"y', '\\', '', 'cd', 'e"f'])
+        self.assertEqual(parse('  '), [])
+        with tempfile.TemporaryDirectory() as root:
+            game, prefix = Path(root) / 'game', Path(root) / 'pfx'
+            game.mkdir()
+            (game / 'setup.msi').write_bytes(b'msi')
+            (game / 'MicrosoftGame.config').write_text(
+                '<Game><CustomInstallActions><InstallActionList><InstallAction File="setup.msi" Name="Setup" '
+                'Arguments="/quiet /log &quot;C:\\ProgramData\\Game Setup\\install.log&quot;"/>'
+                '</InstallActionList></CustomInstallActions></Game>')
+            with patch('subprocess.run', return_value=subprocess.CompletedProcess([], 0)) as child:
+                xbox['run_install_actions']('/p', prefix, str(game / 'setup.msi'), {})
+            self.assertEqual(child.call_args.args[0][5:], ['/quiet', '/log', 'C:\\ProgramData\\Game Setup\\install.log'])
+
+    def test_actions_whose_names_differ_only_in_punctuation_each_run(self):
+        with tempfile.TemporaryDirectory() as root:
+            game, prefix = Path(root) / 'game', Path(root) / 'pfx'
+            game.mkdir()
+            (game / 'setup.exe').write_bytes(b'exe')
+            (game / 'MicrosoftGame.config').write_text(
+                '<Game><CustomInstallActions><InstallActionList>'
+                '<InstallAction File="setup.exe" Name="Setup A" Arguments="/a"/>'
+                '<InstallAction File="setup.exe" Name="SetupA" Arguments="/b"/>'
+                '</InstallActionList></CustomInstallActions></Game>')
+            with patch('subprocess.run', return_value=subprocess.CompletedProcess([], 0)) as child:
+                xbox['run_install_actions']('/p', prefix, str(game / 'setup.exe'), {})
+                xbox['run_install_actions']('/p', prefix, str(game / 'setup.exe'), {})
+            self.assertEqual([call.args[0][-1] for call in child.call_args_list], ['/a', '/b'])
+
+    def test_an_install_action_error_never_stops_the_launch(self):
+        with tempfile.TemporaryDirectory() as root:
+            game, prefix = Path(root) / 'game', Path(root) / 'pfx'
+            game.mkdir()
+            (game / 'first.exe').write_bytes(b'exe')
+            (game / 'second.exe').write_bytes(b'exe')
+            (game / 'MicrosoftGame.config').write_text(
+                '<Game><CustomInstallActions><InstallActionList>'
+                '<InstallAction File="first.exe" Name="First"/><InstallAction File="second.exe" Name="Second"/>'
+                '</InstallActionList></CustomInstallActions></Game>')
+            real_open = Path.open
+            def unreadable(path, *args, **kwargs):
+                if path.name == 'first.exe':
+                    raise PermissionError('denied')
+                return real_open(path, *args, **kwargs)
+            with patch.object(Path, 'open', unreadable), \
+                    patch('subprocess.run', return_value=subprocess.CompletedProcess([], 0)) as child:
+                xbox['run_install_actions']('/p', prefix, str(game / 'first.exe'), {})
+            self.assertEqual(child.call_count, 1)
+            self.assertTrue(child.call_args.args[0][2].endswith('second.exe'))
+            with patch('subprocess.run', side_effect=OSError('no proton')):
+                xbox['run_install_actions']('/p', prefix, str(game / 'first.exe'), {})
+            with patch.object(Path, 'touch', side_effect=OSError('read-only')), \
+                    patch('subprocess.run', return_value=subprocess.CompletedProcess([], 0)) as child:
+                xbox['run_install_actions']('/p', prefix / 'other', str(game / 'first.exe'), {})
+            self.assertEqual(child.call_count, 2)
 
     def test_missing_runtime_classes_are_registered_once(self):
         with tempfile.TemporaryDirectory() as root:
@@ -391,6 +552,6 @@ class PlayFabProxyTest(unittest.TestCase):
                      patch.dict(xbox['launch'].__globals__, RUNTIME=root, bridge=lambda path: (1, 'key', lambda: None),
                                 wine=wine, stage_playfab_proxy=stage):
                     self.assertEqual(xbox['launch'](['/proton', 'waitforexitandrun', '/Game.exe'],
-                                                    {'BL_LAUNCH_DIR': '/launch', 'WINEDLLOVERRIDES': 'd3d11=n'}), 0)
+                                                    {'DD_LAUNCH_DIR': '/launch', 'WINEDLLOVERRIDES': 'd3d11=n'}), 0)
                 self.assertEqual(wine.call_args.args[1]['WINEDLLOVERRIDES'], 'd3d11=n')
             self.assertEqual(staged, [root])
