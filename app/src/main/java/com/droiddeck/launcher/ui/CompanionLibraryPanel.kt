@@ -53,6 +53,10 @@ internal fun CompanionLibraryPanel(appId: Long?) {
         catalog = loaded
         catalogFailed = loaded == null
     }
+    // Shown on its own only while no package is on, so turning one on would swap it for the page and drop the restart notice.
+    fun keepOpen() {
+        CompanionUi.libraryOpen.value = true
+    }
     fun work(label: String, body: () -> String?) {
         if (busy != null) return
         busy = label
@@ -78,8 +82,10 @@ internal fun CompanionLibraryPanel(appId: Long?) {
                     ToggleSwitch(on, enabled = busy == null, label = m.name) { wanted ->
                         work(m.name) {
                             val before = CompanionStore.enabledFor(context, appId)?.manifest
+                            val restart = m.needsRestart || before?.needsRestart == true
+                            if (restart) keepOpen()
                             CompanionStore.setEnabled(context, appId, if (wanted) m.id else null)
-                            if (m.needsRestart || before?.needsRestart == true) context.getString(R.string.companion_restart_game) else null
+                            if (restart) context.getString(R.string.companion_restart_game) else null
                         }
                     }
                 }
@@ -95,8 +101,10 @@ internal fun CompanionLibraryPanel(appId: Long?) {
                     // Read before the install, which may replace this very package with its update.
                     val before = CompanionStore.enabledFor(context, appId!!)?.manifest
                     val pkg = CompanionCatalog.install(context, entry)
+                    val restart = pkg.manifest.needsRestart || before?.needsRestart == true
+                    if (restart) keepOpen()
                     CompanionStore.setEnabled(context, appId, pkg.manifest.id)
-                    if (pkg.manifest.needsRestart || before?.needsRestart == true) context.getString(R.string.companion_restart_game)
+                    if (restart) context.getString(R.string.companion_restart_game)
                     else context.getString(R.string.companion_imported, pkg.manifest.name, pkg.manifest.version)
                 }
             }
