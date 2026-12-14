@@ -429,7 +429,7 @@ def elf_soname(path):
                 if tag == 14 and val < len(strs):
                     end = strs.find(b"\0", val)
                     return (strs[val:end] if end >= 0 else strs[val:]).decode("utf-8", "replace")
-    except (OSError, struct.error):
+    except (struct.error, OverflowError):
         return None
     return None
 

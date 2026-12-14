@@ -1161,6 +1161,38 @@ class PrepareTest(FexTestCase):
         _, steady = self.quiet(FEX["prepare"])
         self.assertNotIn("built the x86 runtime", steady)
 
+    def test_scout_unreadable_library_marks_rootfs_incomplete_and_retries(self):
+        self.fex_tool()
+        sniper = self.runtime()
+        FEX["materialize"](str(sniper))
+        self.graphics(sniper)
+        scout = self.steam / "ubuntu12_32/steam-runtime"
+        png_bytes = elf_with_soname(3, "libpng12.so.0")
+        png = self.write(scout / "lib/i386-linux-gnu/libpng12.so.0", png_bytes)
+        self.write(scout / "lib/i386-linux-gnu/libmalformed.so.0", elf(62, size=56))
+
+        real_open = open
+
+        def denied_open(file, *args, **kwargs):
+            if str(file) == str(png):
+                raise PermissionError("permission denied")
+            return real_open(file, *args, **kwargs)
+
+        with mock.patch("builtins.open", side_effect=denied_open):
+            fex, said = self.quiet(FEX["prepare"])
+        rootfs = Path(fex["rootfs"])
+        self.assertIn("could not read Steam Linux Runtime 1.0 (scout) libraries", said)
+        self.assertIn("scout incomplete", (rootfs / ".droiddeck-fex").read_text())
+        self.assertFalse((rootfs / "lib/i386-linux-gnu/libpng12.so.0").exists())
+
+        fex, retry = self.quiet(FEX["prepare"])
+        self.assertIn("built the x86 runtime", retry)
+        self.assertNotIn("scout incomplete", (rootfs / ".droiddeck-fex").read_text())
+        self.assertEqual((rootfs / "lib/i386-linux-gnu/libpng12.so.0").read_bytes(), png_bytes)
+        self.assertFalse((rootfs / "lib/i386-linux-gnu/libmalformed.so.0").exists())
+        _, steady = self.quiet(FEX["prepare"])
+        self.assertNotIn("built the x86 runtime", steady)
+
 
 class ExtractTest(FexTestCase):
     def setUp(self):
