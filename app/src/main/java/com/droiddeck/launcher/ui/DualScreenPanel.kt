@@ -85,6 +85,7 @@ object DualScreenPanel {
 
     val shownOn: Int get() = if (presentation != null || activity != null || launching) displayId else -1
     val attached: Boolean get() = presentation != null || activity != null
+    val presentationShown: Boolean get() = presentation?.isShowing == true
     var available by mutableStateOf(false)
         private set
 

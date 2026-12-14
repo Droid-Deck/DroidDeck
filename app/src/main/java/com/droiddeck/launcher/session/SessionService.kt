@@ -270,6 +270,7 @@ class SessionService : Service() {
                 stopSession(0)
                 return START_NOT_STICKY
             }
+            ACTION_REFRESH_PRIORITY -> return START_NOT_STICKY
             ACTION_PIP_BEGIN -> {
                 pipTask = true
                 return START_NOT_STICKY
@@ -3227,6 +3228,7 @@ class SessionService : Service() {
         private const val ACTION_ACTIVITY_HIDDEN = "com.droiddeck.launcher.ACTIVITY_HIDDEN"
         private const val ACTION_ACTIVITY_DISPLAY = "com.droiddeck.launcher.ACTIVITY_DISPLAY"
         private const val ACTION_ACTIVITY_DISPLAY_CHANGED = "com.droiddeck.launcher.ACTIVITY_DISPLAY_CHANGED"
+        private const val ACTION_REFRESH_PRIORITY = "com.droiddeck.launcher.REFRESH_PRIORITY"
         private const val EXTRA_DISPLAY_ID = "displayId"
         private const val EXTRA_ACTIVITY_DISPLAY_ID = "activityDisplayId"
         private const val ACTION_XR_ACTIVITY_VISIBLE = "com.droiddeck.launcher.XR_ACTIVITY_VISIBLE"
@@ -3337,6 +3339,16 @@ class SessionService : Service() {
             context.startService(Intent(context, SessionService::class.java).setAction(action)
                 .putExtra(EXTRA_DISPLAY_ID, displayId)
                 .putExtra(EXTRA_ACTIVITY_DISPLAY_ID, displayId))
+        }
+
+        /**
+         * Android recomputes the session's priority only on its next process event, which after the session takes
+         * the top back can come most of a second later, while the low-memory killer kills every 100 ms. A start
+         * request is such an event.
+         */
+        fun refreshPriority(context: Context) {
+            if (!SessionState.running) return
+            runCatching { context.startService(Intent(context, SessionService::class.java).setAction(ACTION_REFRESH_PRIORITY)) }
         }
 
         fun setActivityDisplay(context: Context, displayId: Int) {

@@ -7270,9 +7270,24 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             uiHandler.postDelayed(topBackRetry, wait)
             return
         }
-        if (!com.droiddeck.launcher.core.MemoryStall.now()) return
+        val covered = otherScreenCovered()
+        if (!covered && !com.droiddeck.launcher.core.MemoryStall.now()) return
+        if (covered) Log.i(TAG, "the top went to the other screen under our panel; taking it back")
         topTakenBackAt = SystemClock.uptimeMillis()
         com.droiddeck.launcher.ui.DualScreenPanel.moveTaskToFront(this, taskId)
+        SessionService.refreshPriority(this)
+    }
+
+    /**
+     * A panel of ours covers the other screen and was not just touched, so no app the user opened there can be the
+     * one that took the top: it is that screen's launcher, which Android restarts there after the low-memory killer
+     * kills it. Memory pressure would tell the same, but SELinux keeps it from apps on the Thor.
+     */
+    private fun otherScreenCovered(): Boolean {
+        if (SystemClock.uptimeMillis() - otherDisplayTouchedAt < FOCUS_RECLAIM_WINDOW_MS) return false
+        if (secondScreenPresentation?.isShowing != true) return com.droiddeck.launcher.ui.DualScreenPanel.presentationShown
+        // The terminal and the docked menu there are typed into, so they keep the focus a touch gave them.
+        return secondScreenMode != SecondScreenMode.TERMINAL && !menuShownOnBottom()
     }
 
     override fun onPause() {

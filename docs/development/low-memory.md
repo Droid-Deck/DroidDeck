@@ -280,6 +280,12 @@ device:
   session's activity therefore moves its task back to the front whenever it loses the focus, at
   most once every 250 ms. It does not while the session is in picture-in-picture or the session's
   typing window holds the focus, and leaves the focus alone when memory does not stall.
+- SELinux keeps `/proc/pressure/memory` (and `/proc/zoneinfo`) from apps on the Thor, so there the
+  stall never shows. The session also takes the focus back when one of its panels covers the other
+  screen (no app opened there can be on top of it) and that panel was not just touched; the
+  terminal and the docked menu keep a focus their touch gave them. Android recomputes the session's
+  priority only on its next process event, which came about 0.7 s later, so the session then sends
+  its service a start request, which counts as one: it is back at 0 within about 0.1 s.
 
 What a game does to the zone, measured with a probe that takes GPU memory through the same ioctl:
 
