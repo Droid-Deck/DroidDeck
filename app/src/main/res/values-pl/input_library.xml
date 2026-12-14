@@ -128,4 +128,6 @@
     <string name="input_diagonal_neighbors">Sąsiednie kierunki</string>
     <string name="input_imported_keys_hint">Twoje stare klawisze ekranowe są zapisane poniżej jako zaimportowane profile. Wybierz jeden, aby go użyć lub edytować. Bieżące wybory profili zostały zachowane.</string>
     <string name="input_import_failed">Nie udało się automatycznie zaimportować starych klawiszy ekranowych. Oryginalne ustawienia zostały zachowane.</string>
+    <string name="input_adaptive_capture">Adaptacyjny obszar dotyku</string>
+    <string name="input_library_recovery_saved">Poprzednie ustawienia kontrolera zapisano w kopii zapasowej. Możesz dalej edytować bieżące profile.</string>
 </resources>
