@@ -4,6 +4,8 @@ import json
 import os
 import re
 import runpy
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -61,8 +63,9 @@ class LibraryListTest(unittest.TestCase):
             target.start()
             self.addCleanup(target.stop)
 
-    def run_main(self, listing=True):
-        with patch.dict(os.environ), patch("sys.argv", ["droiddeck-steam-library", str(self.steam)]):
+    def run_main(self, listing=True, x64=False):
+        argv = ["droiddeck-steam-library", str(self.steam)] + (["--x64"] if x64 else [])
+        with patch.dict(os.environ), patch("sys.argv", argv):
             os.environ.pop("DD_STEAM_LIBRARIES", None)
             if listing:
                 os.environ["DD_STEAM_LIBRARIES"] = str(self.listing)
@@ -113,10 +116,49 @@ class LibraryListTest(unittest.TestCase):
         text = self.run_main()
         self.assertEqual([self.steam, self.old, self.user, self.card], self.paths(text))
 
+    def test_x64_registration_does_not_apply_arm_pruning(self):
+        self.listing.write_text("[]")
+        self.assertEqual([self.steam, self.old, self.user, self.card], self.paths(self.run_main(x64=True)))
+
     def test_labels_cannot_break_the_vdf(self):
         self.listing.write_text(json.dumps([{"path": str(self.pc), "label": 'P"C\\'}]))
         text = self.run_main()
         self.assertIn('"label"\t\t"P C "', text)
+
+
+class SteamX64LibraryCleanupTest(unittest.TestCase):
+    def test_startup_only_removes_unlisted_droiddeck_mounts_in_both_registries(self):
+        script = (BIN / "droiddeck-steam-x64").read_text()
+        start = script.index("import json, os, re, sys\nkeep =")
+        cleanup = script[start:script.index("\nPY\n", start)]
+        with tempfile.TemporaryDirectory() as tmp:
+            steam = Path(tmp) / "Steam"
+            registries = [steam / name / "libraryfolders.vdf" for name in ("steamapps", "config")]
+            shared = Path(tmp) / "shared/arm64"
+            active = "/mnt/droiddeck-lib/42/x86-64"
+            stale = "/mnt/droiddeck-lib/21/x86-64"
+            card = "/mnt/droiddeck-sd/x86-64"
+            custom = ["/root/Storage/Lenovo/Steam Library", "/root/Games/PC",
+                      stale + "/Personal Library", "/mnt/droiddeck-lib/other/x86-64"]
+            original = [str(steam), str(shared), active, stale + "/", card] + custom
+            text = '"libraryfolders"\n{\n' + "".join(entry(i, path) for i, path in enumerate(original)) + "}\n"
+            for registry in registries:
+                registry.parent.mkdir(parents=True)
+                registry.write_text(text)
+            listing = Path(tmp) / "libraries.json"
+            args = [sys.executable, "-c", cleanup, str(steam), str(listing), *map(str, registries)]
+            env = dict(os.environ, DD_X64_SHARED=str(shared))
+            listing.write_text("{}")
+            self.assertEqual(3, subprocess.run(args, env=env, capture_output=True).returncode)
+            for registry in registries:
+                self.assertEqual(text, registry.read_text())
+
+            listing.write_text(json.dumps([{"path": active, "label": "On card"}]))
+            result = subprocess.run(args, env=env, capture_output=True, text=True)
+            self.assertEqual(0, result.returncode, result.stderr)
+            for registry in registries:
+                paths = re.findall(r'"path"\s+"([^"]*)"', registry.read_text())
+                self.assertEqual([str(steam), str(shared), active] + custom, paths)
 
 
 class CompatLibrariesTest(unittest.TestCase):

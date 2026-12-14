@@ -44,7 +44,7 @@ object EaBackend : StoreBackend {
         signOuts.incrementAndGet()
         StoresState.post { StoresState.shelves.remove(store) }
         EaUpdates.available.clear()
-        runCatching { WebCookies.expire(EaLogin.SIGN_IN_URLS, ".ea.com", listOf("/")) {} }
+        EaLogin.forget {}
     }
 
     override fun syncLibrary(context: Context, force: Boolean) {
@@ -100,9 +100,7 @@ internal class EaLogin(private val pending: EaAuth.Pending, override val userAge
 
     override fun isRedirect(url: String): Boolean = url.startsWith("qrc:", ignoreCase = true)
 
-    override fun forgetSignIn(done: () -> Unit) {
-        runCatching { WebCookies.expire(SIGN_IN_URLS, ".ea.com", listOf("/")) { done() } }.onFailure { done() }
-    }
+    override fun forgetSignIn(done: () -> Unit) = forget(done)
 
     override fun finish(activity: StoreLoginActivity, view: WebView, url: String): String? {
         val code = EaAuth.redirectValue(url, "code") ?: return activity.getString(R.string.stores_login_error_verification)
@@ -116,7 +114,11 @@ internal class EaLogin(private val pending: EaAuth.Pending, override val userAge
     }
 
     companion object {
-        val SIGN_IN_URLS = listOf("https://accounts.ea.com", "https://signin.ea.com", "https://www.ea.com")
+        val SIGN_IN_URLS = listOf(EaAuth.AUTH_URL, "https://signin.ea.com/p/juno/login", "https://www.ea.com")
+
+        fun forget(done: () -> Unit) {
+            runCatching { WebCookies.expire(SIGN_IN_URLS, ".ea.com", listOf("/")) { done() } }.onFailure { done() }
+        }
     }
 }
 

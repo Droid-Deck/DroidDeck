@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.stores
 
+import com.droiddeck.launcher.stores.xbox.XboxBackend
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -239,6 +240,7 @@ object StoresState {
     var pendingInstall by mutableStateOf<CatalogItem?>(null)
     var itchPicking by mutableStateOf<CatalogItem?>(null)
     var gameJoltPicking by mutableStateOf<CatalogItem?>(null)
+    var humblePicking by mutableStateOf<CatalogItem?>(null)
 
     /** Store cards whose free game is being added to the account. */
     val claiming = mutableStateMapOf<String, Boolean>()
@@ -266,6 +268,7 @@ object StoresState {
         if (item.store == Store.STEAM) { com.droiddeck.launcher.stores.steam.SteamStore.requestInstall(context, item); return }
         if (item.store == Store.ITCH && item.extra["uploadId"].isNullOrEmpty()) { itchPicking = item; return }
         if (item.store == Store.GAMEJOLT && item.extra["buildId"].isNullOrEmpty()) { gameJoltPicking = item; return }
+        if (com.droiddeck.launcher.ui.humbleNeedsPicker(item)) { humblePicking = item; return }
         if (isUnfinished(item)) { install(context, item); return }
         val targets = StoreInstallRoot.targets(context)
         val preferred = StoreInstallRoot.defaultTarget(context)
@@ -280,7 +283,7 @@ object StoresState {
         }
     }
 
-    fun install(context: Context, item: CatalogItem, root: java.io.File? = null, language: String? = null) {
+    fun install(context: Context, item: CatalogItem, root: java.io.File? = null, language: String? = null, xboxStarted: Boolean = false) {
         val app = context.applicationContext
         if (item.store == Store.STEAM) { com.droiddeck.launcher.stores.steam.SteamStore.restore(app, item); return }
         val targetRoot = root ?: StoreInstallRoot.defaultTarget(app)?.root ?: StoreInstallRoot.installRoot(app)
@@ -303,14 +306,19 @@ object StoresState {
                 bytesTotal = tagged.sizeBytes,
                 location = StoreInstallRoot.labelFor(app, folder)
             )
-            com.droiddeck.launcher.stores.download.SavedQueue.remember(app, tagged, target)
+            if (tagged.store != Store.XBOX) com.droiddeck.launcher.stores.download.SavedQueue.remember(app, tagged, target)
             com.droiddeck.launcher.stores.download.DownloadQueue.recordFailed(app, entry, errorMsg) {
-                install(app, tagged, target, code)
+                install(app, tagged, target, code, xboxStarted)
             }
             return
         }
-        com.droiddeck.launcher.stores.download.SavedQueue.remember(app, tagged, target)
-        backends[tagged.store]?.install(app, tagged, target) ?: logLine("${tagged.store.label}: this build cannot install yet")
+        val backend = backends[tagged.store]
+        if (backend === XboxBackend) {
+            XboxBackend.install(app, tagged, target, xboxStarted)
+        } else {
+            com.droiddeck.launcher.stores.download.SavedQueue.remember(app, tagged, target)
+            backend?.install(app, tagged, target) ?: logLine("${tagged.store.label}: this build cannot install yet")
+        }
     }
 
     val uninstalling = mutableStateMapOf<String, Float>()
@@ -346,6 +354,7 @@ object StoresState {
                 uninstalling.remove(key)
                 if (game.sidecar.store == Store.ITCH) com.droiddeck.launcher.stores.itch.ItchUpdates.applied(app, key)
                 if (game.sidecar.store == Store.GAMEJOLT) com.droiddeck.launcher.stores.gamejolt.GameJoltUpdates.applied(app, key)
+                if (game.sidecar.store == Store.HUMBLE) com.droiddeck.launcher.stores.humble.HumbleUpdates.applied(app, key)
             }
         })
         main.post(onDone)

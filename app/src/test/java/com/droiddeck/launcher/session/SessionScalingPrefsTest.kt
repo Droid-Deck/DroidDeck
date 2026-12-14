@@ -72,6 +72,33 @@ class SessionScalingPrefsTest {
         assertEquals("1024x768", SessionPrefs.resolutionChoice(context, "steam", 2400 to 1080))
     }
 
+    @Test fun picturePositionDefaultsToTopInPortraitAndCenterInLandscape() {
+        val ctx = RuntimeEnvironment.getApplication()
+        assertEquals("top", SessionPrefs.picturePosition(ctx, portrait = true))
+        assertEquals("center", SessionPrefs.picturePosition(ctx, portrait = false))
+    }
+
+    @Test fun eachOrientationKeepsItsOwnPicturePosition() {
+        val ctx = RuntimeEnvironment.getApplication()
+        SessionPrefs.setPicturePosition(ctx, portrait = true, position = "bottom")
+        assertEquals("center", SessionPrefs.picturePosition(ctx, portrait = false))
+        SessionPrefs.setPicturePosition(ctx, portrait = false, position = "right")
+        assertEquals("bottom", SessionPrefs.picturePosition(ctx, portrait = true))
+        assertEquals("right", SessionPrefs.picturePosition(ctx, portrait = false))
+    }
+
+    @Test fun legacyPicturePositionIsPreservedUntilEachOrientationIsChanged() {
+        val ctx = RuntimeEnvironment.getApplication()
+        ctx.getSharedPreferences("session", Context.MODE_PRIVATE).edit().putString("picturePosition", "left").commit()
+        assertEquals("left", SessionPrefs.picturePosition(ctx, portrait = true))
+        assertEquals("left", SessionPrefs.picturePosition(ctx, portrait = false))
+        SessionPrefs.setPicturePosition(ctx, portrait = true, position = "top")
+        assertEquals("top", SessionPrefs.picturePosition(ctx, portrait = true))
+        assertEquals("left", SessionPrefs.picturePosition(ctx, portrait = false))
+        assertTrue(SettingsReset.isSessionSetting("picturePosition.portrait"))
+        assertTrue(SettingsReset.isSessionSetting("picturePosition.landscape"))
+    }
+
     @Test fun legacySavedFiltersStillResolveToAVisibleEquivalentChoice() {
         val context = RuntimeEnvironment.getApplication()
         val prefs = context.getSharedPreferences("session", Context.MODE_PRIVATE)
@@ -84,6 +111,22 @@ class SessionScalingPrefsTest {
         assertEquals(4, prefs.getInt("upscaler", -1))
         SessionPrefs.setUpscaler(context, 1)
         assertEquals(0, prefs.getInt("upscaler", -1))
+    }
+
+    @Test fun upscaleFrameGenOrderPersistsClampsAndResets() {
+        val context = RuntimeEnvironment.getApplication()
+        val prefs = context.getSharedPreferences("session", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        assertEquals(SessionPrefs.UPSCALE_ORDER_AUTO, SessionPrefs.upscaleFrameGenOrder(context))
+        SessionPrefs.setUpscaleFrameGenOrder(context, SessionPrefs.UPSCALE_ORDER_BEFORE_FRAMEGEN)
+        assertEquals(SessionPrefs.UPSCALE_ORDER_BEFORE_FRAMEGEN, SessionPrefs.upscaleFrameGenOrder(context))
+        SessionPrefs.setUpscaleFrameGenOrder(context, SessionPrefs.UPSCALE_ORDER_AFTER_FRAMEGEN)
+        assertEquals(SessionPrefs.UPSCALE_ORDER_AFTER_FRAMEGEN, SessionPrefs.upscaleFrameGenOrder(context))
+        SessionPrefs.setUpscaleFrameGenOrder(context, 99)
+        assertEquals(SessionPrefs.UPSCALE_ORDER_AFTER_FRAMEGEN, SessionPrefs.upscaleFrameGenOrder(context))
+        SessionPrefs.setUpscaleFrameGenOrder(context, -5)
+        assertEquals(SessionPrefs.UPSCALE_ORDER_AUTO, SessionPrefs.upscaleFrameGenOrder(context))
+        assertTrue(SettingsReset.isSessionSetting("upscaleFrameGenOrder"))
     }
 
     private fun fpsContext(): Context = RuntimeEnvironment.getApplication().also {

@@ -506,3 +506,15 @@ on a 120 Hz screen (frames alternately one and two refreshes apart). The first t
 it is still being scanned out, the backend now composites every frame into its own output images. Those are reused at
 latch under 0146, and the client's buffers return as soon as the composite has read them: the Steam UI then runs at
 the full 120 fps. Hosts that release a buffer only after scanout never take this path and keep forwarding.
+
+## 0998 Wayland backend: verified producer acquire fences for forwarded frames
+
+When the app opts in and the parent Wayland registry actually advertises
+`droiddeck_frame_acquire_v1`, Gamescope offers a separate v1 acquire global
+to nested clients. A validated native sync_file stays with one matching
+surface attachment and commit generation. Pending fences go through the
+existing readiness waiter; a failed fence never marks a frame ready.
+Only a forwarded, unchanged source buffer can carry its completed fence to
+the parent. Composited output, unsupported clients, older hosts, and X11
+continue through their existing paths. The host and producer do not need
+to upgrade simultaneously to retain the existing copy fallback.
