@@ -143,14 +143,16 @@ internal fun SteamInstallWhereDialog(item: CatalogItem, onDismiss: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val shown = rememberShown(onDismiss)
     val close = { shown.targetState = false }
-    val targets by produceState<List<SteamClient.Target>?>(null, item.key) {
-        value = withContext(Dispatchers.IO) { runCatching { SteamClient.targets(ctx) }.getOrDefault(emptyList()) }
+    val destinations by produceState<SteamClient.Destinations?>(null, item.key) {
+        value = withContext(Dispatchers.IO) {
+            runCatching { SteamClient.destinations(ctx) }.getOrElse { SteamClient.Destinations(emptyList(), emptyList()) }
+        }
     }
     val needed by produceState(StoreSizes.size(item), item.key) {
         val bytes = withContext(Dispatchers.IO) { runCatching { SteamStore.plannedBytes(ctx, item) }.getOrDefault(0L) }
         if (bytes > 0L) value = bytes
     }
-    val list = targets
+    val list = destinations?.targets
     val focus = remember(list?.size) { List(list?.size ?: 0) { FocusRequester() } }
     LaunchedEffect(focus) { if (focus.isNotEmpty()) focusWithinFrames({ false }) { focus[0] } }
     AppDialog(shown, close, "steamInstallWhere", wide = false, maxWidth = 440.dp) {
@@ -187,6 +189,16 @@ internal fun SteamInstallWhereDialog(item: CatalogItem, onDismiss: () -> Unit) {
                         }
                     }
                 }
+            }
+        }
+        val awaiting = destinations?.awaitingRegistration.orEmpty()
+        if (awaiting.isNotEmpty()) Rise(2) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    awaiting.joinToString { it.label.ifBlank { it.host.name } },
+                    fontSize = 13.sp, color = colors.onSurfaceVariant,
+                )
+                Note(stringResource(R.string.steam_install_library_needs_registration))
             }
         }
     }

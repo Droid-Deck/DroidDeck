@@ -21,9 +21,10 @@ library list, before anything is published.
   trip to Xwayland on the paint thread; with no image, wlserver's position is used as upstream does.
 - `0101-nested-wayland-cursor-routing.patch` - this app: `gamescope_cursor_composite=2` lets the
   nested Wayland session paint its cursor in the output using the real X pointer position; client
-  cursor surfaces are cleared to prevent a duplicate at the host pointer, while Gamescope's original
-  default host-cursor fallback is preserved when its no-keyboard-focus policy selects it. Empty
-  client cursor images and Gamescope's hidden flag still suppress the painted cursor.
+  cursor surfaces are cleared to prevent a duplicate at the host pointer, and so is Gamescope's
+  default host-cursor fallback, which would otherwise show a second arrow until Gamescope gets
+  keyboard focus. Empty client cursor images and Gamescope's hidden flag still suppress the
+  painted cursor.
 - `0110-wayland-backend-touch.patch` - this app: the nested Wayland backend bound only the host's
   pointer and keyboard, so a finger on the phone's screen never reached Steam. It now binds
   `wl_touch` too and hands each finger to wlserver's touch path (`wlserver_touchdown` / `motion` /
@@ -131,6 +132,17 @@ app's Wayland-hosted gamescope never reaches, or need a newer gamescope than the
   the Mali bridge rejected both of the backend's modifiers for AR24, so the session ended at start
   (0933's "no usable modifier"); the bridge makes such images without the handle type and exports
   them through a dma-heap.
+- `0936-nested-swapchain-remake-retries.patch`: recreating the nested swapchain asserted
+  `bRet` (`vulkan_remake_swapchain`) on the first failure and logged no VkResult. A Pixel 10 Pro
+  (PowerVR D-Series through libhybris) built two swapchains and aborted on the third, as Steam's
+  Big Picture took focus. Failed `vkCreateSwapchainKHR`, `vkGetPhysicalDeviceSurfaceCapabilitiesKHR`,
+  `vkQueuePresentKHR` and `vkAcquireNextImageKHR` calls now log their VkResult. A failed attempt
+  releases whatever it created, so a retry never finds the surface still owned by a half-built
+  swapchain, and is retried up to 10 times, 100 ms apart. A swapchain that still cannot be made
+  ends gamescope with a logged reason instead of the assertion. A texture whose
+  `vkAllocateMemory` (or bind onto shared memory) failed kept its `VkImage`, which the destructor only
+  destroys together with owned memory; it is destroyed on that failure, so a retry that succeeds
+  leaves nothing behind.
 
 The shared DroidDeck patch also includes `0116-release-cursor-shm-buffers.patch`: pointer cursor
 surfaces have no X11/xdg window association, so routing their commits through `g_PendingCommits`
@@ -349,7 +361,7 @@ relative motion and touches still place the pointer. gamescope now compares the 
 motion while the seat is locked) with how the X pointer moves. A hinted constraint starts relative, as upstream, also when its hint arrives with the game's first warp, and is released
 after 30 moving frames on which the X pointer follows. Any constraint goes relative once the X pointer moves less than a quarter
 of that motion on three frames within half a second, as it does when the game recentres it or clips it to a small rectangle
-(PEAK). `tools/tests/test_gamescope_pointer_hold.py` compiles the rule from this patch.
+(PEAK). `relative_mouse` 3, sent by DroidDeck for Auto with a physical mouse, treats a constraint for a hidden cursor as held while the latest pointer input came from a mouse. Touch warps clear that state, so mode 3 does not force Direct touch into relative motion. This fixes games that clip a hidden cursor to the screen without recentring it, which stopped camera movement at a screen edge. `tools/tests/test_gamescope_pointer_hold.py` compiles the rule from this patch.
 
 ## 0134 wlserver: a touch presses the emulated click button only once
 
@@ -396,6 +408,13 @@ turn, 40 for one and two, and a limit that divides the refresh rate is paced as 
 refresh late, or more than a refresh early, starts the line again from that frame, so a stall is not followed by a
 burst. `tools/tests/test_gamescope_limiter_cadence.py` compiles the two rules from this patch and runs them across
 refresh rates and limits.
+
+A limit the refresh rate divides is paced from each frame's own latch instead of the line. The line advances by the
+limited cycle worked out from the nominal refresh, but a nested gamescope gets its vblanks at the host's real rate
+(120.16 Hz on a panel set to 120 Hz), so the line drifted about a millisecond a second against them, crossed the
+half-refresh tolerance every few seconds, and held a frame for an extra refresh: a 25 ms frame every ~6 s at 60 fps
+on 120 Hz. For these limits the gate also measures from the last latch, so a refresh rate or limit change cannot
+hold a frame on a stale line. Limits the refresh rate does not divide still use the line.
 
 ## 0139 HDR output can be switched while a session runs
 
@@ -474,3 +493,78 @@ Short strokes never released it, and taps kept landing at the relative pointer i
 counts its touch-down warps, and a frame that contains one is left out of the hold decision. Touch drags, mouse motion
 and mouse warps still count, so a drag on a game that follows the pointer releases the hold and a recentring game is
 still held. `tools/tests/test_gamescope_pointer_hold_touch_down.py` compiles the rule with the 0133 rule.
+
+## 0146 rendervulkan: composite only into output images the display has finished scanning out
+
+The host compositor now releases a zero-copy display buffer as soon as the display latches the next one, and attaches
+the display's release fence to the buffer's dma-buf instead of waiting for it on the CPU. That wait had held every
+release back by about one refresh, so a chain of three buffers ran at two thirds of the refresh rate. KGSL Turnip does
+not wait on fences attached to a dma-buf, so the composite now checks each output image's dma-buf with `poll(POLLOUT)`.
+It picks the next image that is neither held by the host nor still being scanned out. Only when every free image is
+still on the display does it wait for one, up to 100 ms. On kernels that cannot attach the fence, the host keeps
+waiting itself and nothing changes. `tools/gamescope/tests/nested-swapchain.cpp` covers the choice and the busy check.
+
+## 0147 Wayland backend: a forwarded client buffer goes back to its client only after scanout
+
+When no composite is needed, gamescope hands a client's own buffer to the host compositor as a plane. The host now
+releases a buffer as soon as the display latches the next one and leaves its release fence on the buffer's dma-buf.
+gamescope returned the buffer to the client on that release, and a client whose Vulkan driver does not wait on
+fences attached to a dma-buf then drew into it while the display was still scanning it out, which showed as black
+tiles in compressed buffers. A forwarded client buffer now stays held until `poll(POLLOUT)` on its dma-buf reports
+that the display has finished with it, on a waiter thread so nothing else blocks. A release that arrives after the
+buffer was shown again is dropped, so the later release decides. A pending wait holds its own reference on the
+buffer, since that later release can drop the host's reference before the wait ends. Composite output images keep the 0146 path, and a
+host that waits for the fence itself releases buffers that are already idle, so nothing changes there.
+
+## 0148 Wayland backend: composite every frame when the host releases buffers before scanout
+
+With 0147 a forwarded client buffer stays held until the display has finished scanning it out, about one refresh after
+the host releases it. Steam's web helper cycles three buffers of its own, so forwarding them held the Steam UI at 80 fps
+on a 120 Hz screen (frames alternately one and two refreshes apart). The first time a forwarded buffer comes back while
+it is still being scanned out, the backend now composites every frame into its own output images. Those are reused at
+latch under 0146, and the client's buffers return as soon as the composite has read them: the Steam UI then runs at
+the full 120 fps. Hosts that release a buffer only after scanout never take this path and keep forwarding.
+
+## 0149 rendervulkan: release Vulkan objects before exit
+
+Ported from JROtto5's ValveSoftware/gamescope#2542. Gamescope's device and output are globals, so their Vulkan-backed
+objects otherwise destruct after the driver's exit handlers. Shutdown now joins the pipeline thread, waits up to one
+second for submitted work, and releases command buffers, the cached ReShade pipeline and output textures while the
+driver is available. If work does not drain, pending command buffers and the cached pipeline are leaked to avoid
+calling their destructors after driver teardown.
+
+## 0150 steamcompmgr: the corner park resends its motion once Steam's page is under the pointer
+
+Steam's Big Picture window is created at 1280x800 and gamescope then resizes it to the screen. Chromium resizes its
+own child windows inside it only after that. On a screen taller than 800 pixels (the Retroid Pocket Nova is 1280x960),
+the pointer parked by 0142 at the screen's bottom-right corner is outside those children for a moment, and the page
+gets a mouseleave. When the children grow back under the pointer, Xwayland sends an EnterNotify with the right
+position (1279,959), but on starts from the launcher's Play button Chromium dispatched the page's enter at (0,0) two
+milliseconds after the leave. Every later hover update reused that position, so Big Picture's search bar in the
+top-left header stayed hovered on every start. A Steam Deck's 1280x800 screen never resizes the window, so it never
+sees this.
+
+For five seconds after each corner park, `MouseCursor::checkCornerPark` asks the X server every 20 ms which window
+inside Steam's is under the pointer, following it down to the innermost one: Chromium draws into a window nested in
+another child, which grows back about 100 ms after its parent. Each time the pointer is at the corner and that window
+changes, one real motion is sent there (one pixel in, then back). Chromium then reads the true position and only the
+bottom bar under the parked pointer is hovered, as on a clean start. The check stops early when the focus leaves Steam.
+Watching only Steam's direct child was tried first: its motion reached the outer child before Chromium's own window
+covered the corner, and the search bar stayed hovered.
+
+On the Nova, before the patch, every launcher start hovered the search bar (7 of 7). A single 1 px X motion at the corner
+in such a session moved the hover to the bottom bar. With the patch, 46 of 47 launcher starts hovered only the bottom
+bar. The one exception was in an early batch whose log was not kept, so it may not have run the patched binary. The
+last 40 starts in a row were clean.
+
+## 0998 Wayland backend: verified producer acquire fences for forwarded frames
+
+When the app opts in and the parent Wayland registry actually advertises
+`droiddeck_frame_acquire_v1`, Gamescope offers a separate v1 acquire global
+to nested clients. A validated native sync_file stays with one matching
+surface attachment and commit generation. Pending fences go through the
+existing readiness waiter; a failed fence never marks a frame ready.
+Only a forwarded, unchanged source buffer can carry its completed fence to
+the parent. Composited output, unsupported clients, older hosts, and X11
+continue through their existing paths. The host and producer do not need
+to upgrade simultaneously to retain the existing copy fallback.

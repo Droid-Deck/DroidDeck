@@ -128,6 +128,12 @@ What it does, per feature:
   - Pipelines and `vkCmdSetColorBlendEquationEXT` both.
   - Why alpha: output 0's color is the paint, its alpha is the usual coverage. Per-channel coverage collapses to one value; blending stays plain alpha blending, not tinted by the paint.
 
+Limits the layer lowers:
+- `maxBoundDescriptorSets`: at most 8 on ARM's driver (vendor `0x13B5`), whatever the driver reports.
+  - The Mali-G715 driver on a Pixel 9 Pro XL accepts a vkd3d-proton pipeline layout of 10 sets and then crashes the render server in `vkCreatePipelineLayout` (`hal::halp::resource_table_layout::init`, fault address `0x900000018`).
+  - The function keeps one 32-bit value per set in an 8-entry stack array. Entries 8 and 9 overwrite the first set layout pointer with `0x0000000900000008`, which `init` then reads.
+  - vkd3d-proton checks `maxBoundDescriptorSets` before it creates a layout (`vkd3d_create_pipeline_layout`), so with 8 it fails that root signature with an error instead.
+
 The SPIR-V version the driver gets:
 - The phone's own driver compiles the guest's SPIR-V, and its compiler is old: on the MT6897
   Mali-G615 (r44p1, "Vulkan 1.3.247") it dies with a null read in `cmpbe_v2_compile_multiple_shaders`
@@ -150,6 +156,19 @@ The SPIR-V version the driver gets:
 - This is what Dawn ("Disable SPIR-V 1.4 on Android ARM"), ANGLE (`supportsSPIRV14`) and naga
   (`AVOID_SPIRV_COPY_LOGICAL`) do for a proprietary compiler they cannot trust.
 
+Geometry shaders:
+- The Mali-G610's driver (r38p1) crashes compiling Zink's geometry shaders, always at the same
+  place (SIGSEGV at 0x40 in `cmpbe_v2_compile_multiple_shaders`): its shader for `GL_QUADS`, and
+  a GLSL geometry shader that only passes triangles on.
+- A geometry shader that only passes triangles on, from a plain Vulkan program, does not crash it
+  but draws nothing, in SPIR-V 1.0, 1.3 and 1.6, with and without the layer.
+- Zink writes them in SPIR-V 1.6 with the Vulkan memory model, which the version cap leaves alone.
+  Lowering them would not help, since the plain shader draws nothing at 1.0 and 1.3 either.
+- On ARM GPUs the layer reports no `geometryShader` to Zink (engine name `mesa zink`). Mesa then
+  splits quads into triangles itself, and Zink still offers OpenGL 3.2. DXVK keeps the feature: it
+  needs it for D3D10 and 11.
+- `DROIDDECK_MALI_COMPAT_NO_GS=0` keeps the feature for Zink, `=1` hides it from every application.
+
 Files:
 - `layer.c`: loader plumbing, feature and limit reporting, device creation, the hook table.
 - `pipeline.c`: pipelines, shader modules, viewports.
@@ -162,6 +181,7 @@ When it is active:
 - `DROIDDECK_MALI_COMPAT=1` forces it on, `0` off. `DROIDDECK_MALI_COMPAT_DISABLE=1` keeps the loader from loading it.
 - Wine's own `explorer.exe` uses Zink, so it gets the layer too.
 - It logs one line per device: `droiddeck-mali-compat: emulating …`.
+- When active, if the driver lacks `vkGetDeviceBufferMemoryRequirements`, the layer tries the corresponding `vkGetDeviceBufferMemoryRequirementsKHR` entry.
 
 How it ships:
 - `build-apk.sh` copies `layer/` into the APK's `assets/linuxfs/usr/local/…`.

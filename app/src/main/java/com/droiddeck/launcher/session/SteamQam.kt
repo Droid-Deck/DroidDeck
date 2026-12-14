@@ -10,9 +10,23 @@ import java.io.File
 // browser view placed outside the Big Picture window, composition capped at "notification" so gamescope keeps the game
 // focused, and gamepad focus on the main UI. The hold is a lease the app renews, so Steam recovers if the app goes away.
 object SteamQam {
-    data class Target(val port: Int, val path: String)
+    /** [mainPath] is Steam's main menu page, shown beside the quick access menu in the split layout. */
+    data class Target(val port: Int, val path: String, val mainPath: String? = null)
 
+    const val MAIN_MENU = 1
     const val QUICK_ACCESS = 2
+
+    /** Height in CSS pixels both menus are laid out at in the split layout, so they show at one scale. */
+    const val SPLIT_CSS_HEIGHT = 480
+
+    /** Steam's own width for the main menu; quick access takes the rest of the panel. */
+    const val MAIN_CSS_WIDTH = 240
+
+    /** Holds the parked main menu in place and spreads its item rows (not dividers) over the full height, at most 80 px each. */
+    private const val MAIN_PARKED_CSS =
+        ".BasicUI > .Panel { transform: none !important; width: 100% !important; height: 100% !important; margin: 0 !important; } " +
+            ".BasicUI > .Panel > :has(> .Focusable) { flex: 1 1 0 !important; height: auto !important; max-height: 80px; } " +
+            ".BasicUI > .Panel > :has(> .Focusable) > .Panel { height: 100% !important; }"
     const val LEASE_MS = 5_000
     private const val TAG = "SteamQam"
     private const val EVAL_MS = 6_000L
@@ -26,21 +40,54 @@ object SteamQam {
      * Takes or renews the lease for [owner], or releases it. A live lease held by a newer panel is never taken back by an
      * older one, so a late request from a panel being torn down cannot end its replacement's lease or change its layout.
      */
-    internal fun leaseScript(on: Boolean, owner: Long, aspect: Float = 0f): String =
+    internal fun leaseScript(on: Boolean, owner: Long, aspect: Float = 0f, split: Boolean = false): String =
         if (on) "if (!(g.__ddQamUntil > Date.now()) || !(g.__ddQamOwner > $owner)) { g.__ddQamOwner = $owner; g.__ddQamUntil = Date.now() + $LEASE_MS;" +
-            (if (aspect > 0f) " g.__ddQamAspect = $aspect;" else "") + " }"
+            (if (aspect > 0f) " g.__ddQamAspect = $aspect;" else "") + " g.__ddQamSplit = $split; }"
         else "if (g.__ddQamOwner === $owner) g.__ddQamUntil = 0;"
 
-    /** [aspect] is the panel's width over height: the menu is laid out at that shape so every tab shows at one scale. */
-    internal fun script(on: Boolean, aspect: Float = 0f, owner: Long = 0): String = """(() => {
-        const g = globalThis, QAM = 2;
+    /**
+     * [aspect] is the panel's width over height: the menu is laid out at that shape so every tab shows at one scale. With
+     * [split], Steam's main menu is kept rendered at its own width beside the quick access menu, which gets the rest.
+     */
+    internal fun script(on: Boolean, aspect: Float = 0f, owner: Long = 0, split: Boolean = false): String = """(() => {
+        const g = globalThis, QAM = 2, MAIN = 1;
         const W = SteamUIStore.WindowStore.SteamUIWindows[0];
         const m = W.MenuStore, c = W.m_CompositionStateStore;
         const nav = W.m_FocusNavContext;
         const popup = g_PopupManager.GetExistingPopup("SP BPM_uid0");
         const held = () => g.__ddQamUntil > Date.now();
-        const ours = () => held() && m.m_eOpenSideMenu === QAM && !g.__ddQamTop;
+        const split = () => held() && g.__ddQamSplit === true;
+        // Steam's views carry no names: the main menu's is the one Steam focuses while the main menu is open. Until Steam
+        // has shown it, the main menu is opened once with its view parked like the quick access menu's.
+        const probing = () => g.__ddMainProbe > Date.now();
+        const ours = () => held() && !g.__ddQamTop && (m.m_eOpenSideMenu === QAM || (probing() && m.m_eOpenSideMenu === MAIN));
         const width = (h) => g.__ddQamAspect > 0 ? Math.round(h * g.__ddQamAspect) : 0;
+        const parkX = () => popup.m_popup.innerWidth + 64;
+        const mainSize = () => [$MAIN_CSS_WIDTH, $SPLIT_CSS_HEIGHT];
+        const qamSplitSize = () => [Math.max(Math.round($SPLIT_CSS_HEIGHT * (g.__ddQamAspect > 0 ? g.__ddQamAspect : 1)) - $MAIN_CSS_WIDTH, 320), $SPLIT_CSS_HEIGHT];
+        const size = (w, h) => split() ? qamSplitSize() : [width(h) || w, h];
+        const mainView = () => views().find(v => v.__ddMain);
+        // Only the quick access view is parked: the one Steam focuses while quick access is open. Before Steam has
+        // focused it, any view but the main menu's and the header's web page (Store and other pages) may be it.
+        const headerView = () => W.m_HeaderStore?.m_currentBrowserAndBackstack?.m_browserView;
+        const isQam = (v) => !v.__ddMain && v !== headerView() &&
+            (!!v.__ddQamView || !views().some(o => o.__ddQamView) || (probing() && m.m_eOpenSideMenu === MAIN));
+        const mainParked = () => split() && (m.m_eOpenSideMenu !== MAIN || probing());
+        const mainDoc = () => {
+            for (const s of SteamUIStore.m_GamepadNavigationManager?.m_rgGamepadInputSources || []) {
+                try { const d = s.m_targetWindow?.document; if (d?.title?.startsWith("MainMenu")) return d; } catch (e) {}
+            }
+            return null;
+        };
+        // Steam slides the main menu out whenever it is not the open side menu; parked, it stays in place and fills its view.
+        const mainStyle = (on) => {
+            const d = mainDoc();
+            let s = d?.getElementById("dd-main-split");
+            if (!on) { s?.remove(); return; }
+            if (!d?.head) return;
+            if (!s) { s = d.createElement("style"); s.id = "dd-main-split"; d.head.appendChild(s); }
+            if (s.textContent !== "$MAIN_PARKED_CSS") s.textContent = "$MAIN_PARKED_CSS";
+        };
         if (!c.__ddQam) {
             c.__ddQam = c.ComputeOverallMinimumRequestedComposition;
             m.__ddQam = m.OnMenuDeactivated;
@@ -59,6 +106,18 @@ object SteamQam {
                 return without >= 2 ? v : 1;
             };
         }
+        // Steam frosts its Store page while a side menu is open; a parked menu is not over it.
+        const inst = m.m_Instance;
+        if (inst?.SetStoreBrowserGlass && !inst.__ddQamGlass) {
+            inst.__ddQamGlass = inst.SetStoreBrowserGlass;
+            inst.SetStoreBrowserGlass = function (e) { return inst.__ddQamGlass.call(this, ours() ? 0 : e); };
+        }
+        const glass = () => {
+            const on = !ours() && m.m_eOpenSideMenu !== 0;
+            if (g.__ddQamGlassOn === on) return;
+            g.__ddQamGlassOn = on;
+            inst?.SetStoreBrowserGlass?.(m.m_eOpenSideMenu);
+        };
         const views = () => popup?.m_rgChildBrowserViews || [];
         const backdrop = (hide) => {
             const doc = popup?.m_popup?.document;
@@ -75,16 +134,61 @@ object SteamQam {
         };
         const keep = () => {
             for (const v of views()) {
-                if (v.__ddQam) continue;
-                v.__ddQam = v.SetBounds;
+                if (!v.__ddQam) v.__ddQam = v.SetBounds;
+                if (v.__ddQamW === 4) continue;
+                v.__ddQamW = 4;
+                v.__ddQamVis = v.__ddQamVis || v.SetVisible;
+                v.__ddQamFocus = v.__ddQamFocus || v.SetFocus;
                 v.SetBounds = function (x, y, w, h, ...r) {
+                    if (v.__ddMain && mainParked()) {
+                        if (w > 0) v.__ddMainAsked = [x, y, w, h];
+                        [w, h] = mainSize();
+                        v.__ddMainOn = true; v.__ddMainW = w; v.__ddMainH = h;
+                        return v.__ddQam.call(this, parkX(), 0, w, h, ...r);
+                    }
+                    if (v.__ddMain && w > 0) mainStyle(false);
                     v.__ddAsked = [x, y, w, h];
-                    if (w > 0 && ours()) { x = popup.m_popup.innerWidth + 64; w = width(h) || w; }
+                    if (w > 0 && ours() && isQam(v)) { x = parkX(); [w, h] = size(w, h); }
                     v.__ddAt = x;
                     v.__ddW = w;
+                    v.__ddH = h;
                     return v.__ddQam.call(this, x, y, w, h, ...r);
                 };
+                v.SetVisible = function (on, ...r) {
+                    return v.__ddQamVis.call(this, on || (!!v.__ddMain && mainParked()), ...r);
+                };
+                v.SetFocus = function (on, ...r) {
+                    if (on && m.m_eOpenSideMenu === MAIN && v !== headerView()) {
+                        for (const o of views()) if (o !== v) delete o.__ddMain;
+                        v.__ddMain = true;
+                        delete v.__ddQamView;
+                    }
+                    if (on && m.m_eOpenSideMenu === QAM && !v.__ddMain && v !== headerView()) {
+                        for (const o of views()) if (o !== v) delete o.__ddQamView;
+                        v.__ddQamView = true;
+                    }
+                    return v.__ddQamFocus.call(this, on, ...r);
+                };
             }
+            if (g.__ddMainProbe && !probing()) { g.__ddMainProbe = 0; g.__ddMainProbed = true; }
+            if (probing() && mainView()) { g.__ddMainProbe = 0; g.__ddMainProbed = true; }
+            const mv = mainView();
+            if (mv && !probing()) {
+                if (mainParked()) {
+                    const [w, h] = mainSize();
+                    if (!mv.__ddMainOn || mv.__ddMainW !== w || mv.__ddMainH !== h) {
+                        mv.__ddQam.call(mv, parkX(), 0, w, h);
+                        mv.__ddQamVis.call(mv, true);
+                        mv.__ddMainOn = true; mv.__ddMainW = w; mv.__ddMainH = h;
+                    }
+                } else if (mv.__ddMainOn) {
+                    mv.__ddMainOn = false;
+                    if (m.m_eOpenSideMenu !== MAIN) { mv.__ddQamVis.call(mv, false); mv.__ddQam.call(mv, 0, 0, 0, 0); }
+                    else if (mv.__ddMainAsked) mv.__ddQam.call(mv, ...mv.__ddMainAsked);
+                }
+            }
+            mainStyle(!!mv && mainParked() && !probing());
+            glass();
             if (!held()) {
                 const parked = !g.__ddQamTop;
                 g.__ddQamTop = false;
@@ -124,6 +228,25 @@ object SteamQam {
                 }
                 g.__ddQamTop = false;
             }
+            // Each Split activation gets a fresh probe budget, and a spent one refills after a backoff, so a Steam that was
+            // still loading does not leave the main menu undiscovered for good.
+            if (split() !== !!g.__ddQamSplitOn) { g.__ddQamSplitOn = split(); if (split()) g.__ddMainProbes = 0; }
+            if (split() && !mv) {
+                if (probing()) return;
+                if ((g.__ddMainProbes || 0) >= 3 && Date.now() - (g.__ddMainProbeLast || 0) > 30000) g.__ddMainProbes = 0;
+                if ((g.__ddMainProbes || 0) < 3 && m.m_eOpenSideMenu !== MAIN) {
+                    g.__ddMainProbes = (g.__ddMainProbes || 0) + 1;
+                    g.__ddMainProbeLast = Date.now();
+                    g.__ddMainProbe = Date.now() + 1500;
+                    m.OpenMainMenu();
+                    c.EnsureCorrectComposition?.();
+                    return;
+                }
+            }
+            if (g.__ddMainProbed) {
+                g.__ddMainProbed = false;
+                if (m.m_eOpenSideMenu === MAIN) m.OpenQuickAccessMenu(g.__ddQamTab ?? undefined);
+            }
             const decky = !!g.DeckyPluginLoader?.tabsHook?.qamBrowserViewPatch;
             // Decky hooks the menu after Steam starts; the menu has to unmount for its tab to appear, so reopen on the next tick.
             if (m.m_eOpenSideMenu === QAM && decky && !g.__ddQamDecky) { g.__ddQamDecky = true; m.CloseSideMenus(); return; }
@@ -136,18 +259,26 @@ object SteamQam {
             if (m.m_eQuickAccessTab != null) g.__ddQamTab = m.m_eQuickAccessTab;
             if (!g.__ddQamOn) { g.__ddQamOn = true; c.EnsureCorrectComposition?.(); }
             for (const v of views()) {
+                if (v.__ddMain) continue;
+                if (!isQam(v)) {
+                    // A view parked before the quick access view was known goes back where Steam asked for it.
+                    const a = v.__ddAsked;
+                    if (a?.[2] > 0 && v.__ddAt >= popup.m_popup.innerWidth) { v.__ddQam.call(v, ...a); v.__ddAt = a[0]; v.__ddW = a[2]; v.__ddH = a[3]; }
+                    continue;
+                }
                 if (!v.__ddAsked) {
                     const b = v.GetBounds?.();
-                    if (b && b.width > 0) { v.__ddAsked = [b.x, b.y, b.width, b.height]; v.__ddAt = b.x; v.__ddW = b.width; }
+                    if (b && b.width > 0) { v.__ddAsked = [b.x, b.y, b.width, b.height]; v.__ddAt = b.x; v.__ddW = b.width; v.__ddH = b.height; }
                 }
                 const a = v.__ddAsked;
-                if (a?.[2] > 0 && (v.__ddAt < popup.m_popup.innerWidth || (width(a[3]) && v.__ddW !== width(a[3])))) v.SetBounds(...a);
+                const [w, h] = a?.[2] > 0 ? size(a[2], a[3]) : [0, 0];
+                if (a?.[2] > 0 && (v.__ddAt < popup.m_popup.innerWidth || v.__ddW !== w || v.__ddH !== h)) v.SetBounds(...a);
             }
             const main = nav?.m_rgGamepadNavigationTrees?.find(t => t.m_ID === "GamepadUI_Full_Root");
-            if (main && nav.m_LastActiveNavTree?.m_ID?.startsWith("QuickAccess")) nav.SetActiveNavTree(main);
+            if (main && /^(QuickAccess|MainMenu)/.test(nav.m_LastActiveNavTree?.m_ID ?? "")) nav.SetActiveNavTree(main);
             backdrop(true);
         };
-        ${leaseScript(on, owner, aspect)}
+        ${leaseScript(on, owner, aspect, split)}
         keep();
         if (held() && !g.__ddQamTimer) {
             g.__ddQamTimer = setInterval(() => {
@@ -161,7 +292,8 @@ object SteamQam {
     /** [open] is Steam's open side menu; [top] is true while the menu is shown on the top screen. */
     data class Hold(val open: Int, val top: Boolean)
 
-    fun hold(context: Context, aspect: Float, owner: Long): Hold? = eval(context, script(true, aspect, owner))?.let(::parseHold)
+    fun hold(context: Context, aspect: Float, owner: Long, split: Boolean = false): Hold? =
+        eval(context, script(true, aspect, owner, split))?.let(::parseHold)
 
     internal fun parseHold(text: String): Hold? = runCatching {
         val a = JSONArray(text)
@@ -181,7 +313,9 @@ object SteamQam {
     fun target(context: Context): Target? = runCatching {
         val devtools = File(AgentGuest.dir(context), "cdp-port").readText().trim().toInt()
         val (relay, secret) = parseRelay(helper(context, "start", devtools.toString())) ?: return null
-        val found = runCatching { parseTarget(relay, get(relay, "/$secret/json"))?.let { it.copy(path = "/$secret${it.path}") } }
+        val found = runCatching {
+            parseTarget(relay, get(relay, "/$secret/json"))?.let { t -> t.copy(path = "/$secret${t.path}", mainPath = t.mainPath?.let { "/$secret$it" }) }
+        }
         if (found.getOrNull() == null) helper(context, "stop", relay.toString())
         found.getOrThrow()
     }.onFailure { android.util.Log.e(TAG, "no quick access target: $it") }.getOrNull()
@@ -232,14 +366,16 @@ object SteamQam {
 
     internal fun parseTarget(port: Int, json: String): Target? {
         val list = JSONArray(json)
-        for (i in 0 until list.length()) {
-            val t = list.optJSONObject(i) ?: continue
-            if (!t.optString("title").startsWith("QuickAccess")) continue
-            val ws = t.optString("webSocketDebuggerUrl")
-            val path = Regex("^ws://[^/]+(/devtools/page/[A-Za-z0-9-]+)$").find(ws)?.groupValues?.get(1) ?: continue
-            return Target(port, path)
+        fun page(prefix: String): String? {
+            for (i in 0 until list.length()) {
+                val t = list.optJSONObject(i) ?: continue
+                if (!t.optString("title").startsWith(prefix)) continue
+                val ws = t.optString("webSocketDebuggerUrl")
+                Regex("^ws://[^/]+(/devtools/page/[A-Za-z0-9-]+)$").find(ws)?.groupValues?.get(1)?.let { return it }
+            }
+            return null
         }
-        return null
+        return page("QuickAccess")?.let { Target(port, it, page("MainMenu")) }
     }
 
     private fun eval(context: Context, expression: String): String? = runCatching {
