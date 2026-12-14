@@ -62,8 +62,40 @@ struct entry {
 static struct wl_list g_entries;
 static struct wl_event_loop *g_loop;
 static uint64_t g_next_id = 1;
-static int g_refused_logged;
 static int g_ubwc_promised;
+
+#define DISPLAY_BUFFER_MISMATCH_SIGNATURES 64u
+struct display_buffer_mismatch_signature {
+    uint32_t kind, format, stride, offset;
+    int width, height;
+    uint64_t modifier;
+};
+static struct display_buffer_mismatch_signature g_mismatch_signatures[DISPLAY_BUFFER_MISMATCH_SIGNATURES];
+static uint32_t g_mismatch_signature_count;
+static int g_mismatch_limit_logged;
+
+static int mismatch_should_log(const struct dmabuf_buffer *b, uint32_t kind) {
+    const struct display_buffer_mismatch_signature key = {
+        .kind = kind, .format = b->format, .stride = b->stride[0], .offset = b->offset[0],
+        .width = b->width, .height = b->height, .modifier = b->modifier};
+    for (uint32_t i = 0; i < g_mismatch_signature_count; i++) {
+        const struct display_buffer_mismatch_signature *seen = &g_mismatch_signatures[i];
+        if (seen->kind == key.kind && seen->format == key.format && seen->stride == key.stride &&
+            seen->offset == key.offset && seen->width == key.width && seen->height == key.height &&
+            seen->modifier == key.modifier)
+            return 0;
+    }
+    if (g_mismatch_signature_count >= DISPLAY_BUFFER_MISMATCH_SIGNATURES) {
+        if (!g_mismatch_limit_logged) {
+            g_mismatch_limit_logged = 1;
+            droiddeck_log("layer", "display buffers: further mismatch diagnostics suppressed after %u distinct buffer signatures",
+                          DISPLAY_BUFFER_MISMATCH_SIGNATURES);
+        }
+        return 0;
+    }
+    g_mismatch_signatures[g_mismatch_signature_count++] = key;
+    return 1;
+}
 static int g_ubwc_probed[2];
 
 static uint32_t ahb_format_of(uint32_t drm, uint64_t modifier) {
@@ -238,16 +270,51 @@ static void handle_alloc(struct peer *p, const struct display_buffers_request *q
     } else {
         if (ahb) AHardwareBuffer_release(ahb);
         fd = -1;
-        if (sized && wanted && (compressed || !g_refused_logged)) {
-            g_refused_logged = 1;
-            droiddeck_log(compressed ? "error" : "layer", "display buffers: no gralloc buffer matches pid %d's %ux%u "
-                       "%c%c%c%c %s layout (stride %u bytes, pixels at %u, %llu bytes; gralloc's layout has pixels at "
-                       "%llu, %llu bytes): %s", (int)p->pid, q->width, q->height,
-                       q->format & 0xff, (q->format >> 8) & 0xff, (q->format >> 16) & 0xff, (q->format >> 24) & 0xff,
-                       compressed ? "UBWC" : "linear", q->stride, q->offset, (unsigned long long)q->size,
-                       (unsigned long long)(compressed ? ubwc_meta_size(q->width, q->height) : 0),
-                       (unsigned long long)(compressed ? ubwc_size(q->width, q->height, q->stride) : q->size),
-                       compressed ? "its compressed frames cannot be shown" : "its frames keep the copy path");
+        static struct {
+            pid_t pid;
+            uint32_t width, height, format, stride, offset, reason;
+            uint64_t size, modifier;
+        } refused[32];
+        static unsigned refused_count;
+        static int refused_limit_logged;
+        uint32_t reason = !sized ? 1u : !sane ? 2u : !wanted ? 3u :
+                          !ahb_swapchain_advertised() ? 4u :
+                          p->count >= DISPLAY_BUFFERS_MAX_PER_CLIENT ? 5u : 6u;
+        int seen = 0;
+        for (unsigned i = 0; i < refused_count; i++) {
+            if (refused[i].pid == p->pid && refused[i].width == q->width && refused[i].height == q->height &&
+                refused[i].format == q->format && refused[i].stride == q->stride && refused[i].offset == q->offset &&
+                refused[i].size == q->size && refused[i].modifier == q->modifier && refused[i].reason == reason) {
+                seen = 1;
+                break;
+            }
+        }
+        if (!seen && refused_count < 32) {
+            refused[refused_count].pid = p->pid;
+            refused[refused_count].width = q->width;
+            refused[refused_count].height = q->height;
+            refused[refused_count].format = q->format;
+            refused[refused_count].stride = q->stride;
+            refused[refused_count].offset = q->offset;
+            refused[refused_count].size = q->size;
+            refused[refused_count].modifier = q->modifier;
+            refused[refused_count].reason = reason;
+            refused_count++;
+            const char *why = reason == 1 ? "invalid dimensions, format, or stride" :
+                              reason == 2 ? "size/offset/layout sanity check failed" :
+                              reason == 3 ? "zero-copy or UBWC offering is disabled" :
+                              reason == 4 ? "AHardwareBuffer swapchain is not advertised" :
+                              reason == 5 ? "per-client allocation limit reached" :
+                                            "gralloc allocation/fd/size validation failed";
+            droiddeck_log(compressed ? "error" : "layer",
+                          "display buffers: allocation refused for pid %d: %s; request %ux%u %c%c%c%c %s stride=%u offset=%u size=%llu modifier=0x%llx (client has %d allocations)",
+                          (int)p->pid, why, q->width, q->height,
+                          q->format & 0xff, (q->format >> 8) & 0xff, (q->format >> 16) & 0xff, (q->format >> 24) & 0xff,
+                          compressed ? "UBWC" : "linear", q->stride, q->offset,
+                          (unsigned long long)q->size, (unsigned long long)q->modifier, p->count);
+        } else if (!seen && !refused_limit_logged) {
+            refused_limit_logged = 1;
+            droiddeck_log("layer", "display buffers: further allocation-refusal diagnostics suppressed after 32 signatures");
         }
     }
     if (reply(p, &r, fd) != 0 && e) entry_free(e);
@@ -299,9 +366,18 @@ static int on_listen(int fd, uint32_t mask, void *data) {
 }
 
 void display_buffers_match(struct wl_client *c, struct wl_resource *buffer, struct dmabuf_buffer *b) {
+    static int invalid_logged;
     struct stat st;
     struct entry *e;
-    if (!g_loop || wl_list_empty(&g_entries) || b->n_planes != 1 || b->offset[0] != 0 || fstat(b->fd[0], &st) != 0) return;
+    if (!g_loop || wl_list_empty(&g_entries)) return;
+    if (b->n_planes != 1 || b->offset[0] != 0 || fstat(b->fd[0], &st) != 0) {
+        if (!invalid_logged) {
+            invalid_logged = 1;
+            droiddeck_log("layer", "display buffers: cannot associate %s's DMA-BUF with gralloc (plane count %u; expected one plane at offset 0, or fstat failed)",
+                       droiddeck_client_name(c), b->n_planes);
+        }
+        return;
+    }
     wl_list_for_each(e, &g_entries, link) {
         if (e->dev != st.st_dev || e->ino != st.st_ino) continue;
         AHardwareBuffer_Desc d;
@@ -311,10 +387,26 @@ void display_buffers_match(struct wl_client *c, struct wl_resource *buffer, stru
                                           (uint32_t)b->height == e->height
                                         : (b->modifier == MOD_LINEAR || b->modifier == MOD_INVALID) &&
                                           e->stride == b->stride[0];
-        if (laid_out && e->format == ahb_format_of(b->format, e->modifier) && b->width > 0 && b->height > 0 &&
-            (uint32_t)b->width <= d.width && (uint32_t)b->height <= d.height)
+        const uint32_t expected_format = ahb_format_of(b->format, e->modifier);
+        const int dimensions = b->width > 0 && b->height > 0 &&
+                              (uint32_t)b->width <= d.width && (uint32_t)b->height <= d.height;
+        if (laid_out && e->format == expected_format && dimensions) {
             ahb_swapchain_adopt(c, buffer, b, e->ahb, e->modifier);
+        } else if (mismatch_should_log(b, 2)) {
+            droiddeck_log("layer", "display buffers: gralloc DMA-BUF identity matched but layout was rejected for %s: %c%c%c%c %dx%d stride %u offset %u modifier 0x%llx; gralloc %ux%u stride %u format 0x%x, expected format 0x%x (layout %s, dimensions %s)",
+                       droiddeck_client_name(c), b->format & 0xff, (b->format >> 8) & 0xff,
+                       (b->format >> 16) & 0xff, (b->format >> 24) & 0xff, b->width, b->height,
+                       b->stride[0], b->offset[0], (unsigned long long)b->modifier,
+                       e->width, e->height, e->stride, e->format, expected_format,
+                       laid_out ? "ok" : "mismatch", dimensions ? "ok" : "mismatch");
+        }
         return;
+    }
+    if (mismatch_should_log(b, 1)) {
+        droiddeck_log("layer", "display buffers: no registered gralloc allocation matches %s's DMA-BUF identity: %c%c%c%c %dx%d stride %u offset %u modifier 0x%llx; imported normally, copy path only",
+                   droiddeck_client_name(c), b->format & 0xff, (b->format >> 8) & 0xff,
+                   (b->format >> 16) & 0xff, (b->format >> 24) & 0xff, b->width, b->height,
+                   b->stride[0], b->offset[0], (unsigned long long)b->modifier);
     }
 }
 

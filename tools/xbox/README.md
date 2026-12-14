@@ -120,10 +120,32 @@ from the content service. The WU endpoint needs no Xbox credential but chains to
 Product Root CA 2018, which Android's CA bundle does not carry, so that one public root is
 pinned in `wu-root.pem` for these requests. Only `.eappx`/`.eappxbundle` files from a WU result
 are kept; the `.appx` framework packages and `.cab` metadata beside them are dropped. Licensing
-runs before the first byte and must return content keys. Free space is checked against the
-download plus two copies of the largest container, and each container is deleted once unpacked.
+runs before the first byte and must return content keys. Bundle members are read in place, and
+where the filesystem can punch holes the container blocks already decrypted are freed as the
+unpack runs, so an install needs about the size of the download free before it starts. After the
+download, the packages' blockmaps give an exact check before anything is unpacked: growth from
+inflation, two blocks per file and the data in flight; a failed check keeps the download. Storage
+that cannot punch holes needs the download plus the largest container and a tenth of it before the
+download, and the container plus its full unpacked size after it; a package that cannot be measured
+(a bundle with compressed members) counts its own size and a tenth. A container is renamed to
+`.unpacking` before its first block is freed, so an interrupted unpack downloads it again, and it is
+renamed back when the filesystem refuses the first punch. An intact download is reusable, but
+only writable containers count toward reclaimable space. If a tight-space install cannot reclaim
+blocks from its actual container, it stops rather than treating reclaim as optional. Extraction
+writes to a marked staging area and records when it finishes before checking publish collisions.
+Before publishing, the installer verifies the license for the recorded build. If that build is
+permanently refused before any live files move, it can try another build. An interrupted publication
+finishes the already-licensed file moves for that exact build, without combining builds or downloading
+again. Updates leave unrelated files in place. Android retires the completed receipt only after
+recording the install, so an interrupted registration can also retry without another download.
 The download has no control channel: cancelling kills it and the next attempt starts that
 container from zero.
+
+`droiddeck-legacy-offer-parent.patch` keeps an entitlement whose `satisfiedByProductId` is a GUID.
+A purchased original Xbox or Xbox 360 title names its marketplace offer there (Red Faction II did),
+not a Store product, so it is not a subscription plan; the backend dropped the whole row as malformed
+and the game never reached the library. The row keeps its own status, trial, sharing and expiry
+checks, and any other parent that is not a product id is still rejected.
 
 `droiddeck-msixvc2.patch` installs MSIXVC2 packages, the format Xbox 360 backward-compatible
 titles ship in. The package Windows Update serves is only an index (`XboxPackage.cbor`, chunk and

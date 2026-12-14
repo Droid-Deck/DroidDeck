@@ -9,6 +9,18 @@ PE_MACHINES = {
 }
 
 
+WINE_BUILTIN_MARKS = (b"Wine builtin DLL", b"Wine placeholder DLL")
+
+
+def wine_builtin_image(path):
+    try:
+        with open(path, "rb") as image:
+            head = image.read(512)
+    except OSError:
+        return False
+    return any(mark in head for mark in WINE_BUILTIN_MARKS)
+
+
 def pe_machine(path):
     try:
         with open(path, "rb") as image:

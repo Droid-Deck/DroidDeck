@@ -54,7 +54,6 @@
     <string name="input_edit_layout">แก้ไขบนหน้าจอ</string>
     <string name="input_saved_layouts">เลย์เอาต์ที่บันทึก…</string>
     <string name="input_saved_layouts_hint">เลือกเลย์เอาต์หรือสร้างของคุณเอง</string>
-    <string name="input_second_screen_enable">เลือกการควบคุมโปรไฟล์ในเมนูเซสชันของหน้าจอรอง ตัวเลือกโปรไฟล์และหน้าจอรองในเมนูคอนโทรลเลอร์กำหนดว่าจะแสดงการควบคุมใด</string>
     <string name="input_assign_actions">การทำงานของปุ่ม</string>
     <string name="input_shared_with">แชร์กับ %1$s การแก้ไขมีผลกับโปรไฟล์เหล่านั้นด้วย</string>
     <string name="input_reuse">ใช้การตั้งค่าซ้ำ</string>
@@ -83,7 +82,6 @@
     <string name="input_profile">โปรไฟล์</string>
     <string name="input_mouse_gestures">ท่าทางทัชแพดเมาส์</string>
     <string name="input_mouse_gestures_hint">เมื่อกำหนดให้ตัวชี้เมาส์: แตะเพื่อคลิก กดค้างเพื่อลาก และเลื่อนด้วยสองนิ้ว</string>
-    <string name="input_quick_override_hint">%1$s มีการแทนที่เมนูด่วน เลือกอัตโนมัติที่นั่นเพื่อใช้โปรไฟล์เริ่มต้นและทั้งสามส่วนที่บันทึกไว้</string>
     <string name="input_route_local">อินพุต DroidDeck</string>
     <string name="input_axis_action_hint" formatted="false">ถูกกดค้างขณะก้านถูกเลื่อนไปทุกทิศทาง: กดเมื่อเกิน 55% ปล่อยเมื่อต่ำกว่า 35% ใช้ปุ่มทิศทางเพื่อกำหนดแต่ละทิศแยกกัน คำสั่ง DroidDeck ทำงานครั้งเดียวต่อการเอียง คลิกก้านตั้งค่าแยก</string>
     <string name="input_contact_action_hint">ถูกกดค้างขณะแตะทัชแพด และปล่อยเมื่อยกนิ้ว คำสั่ง DroidDeck ทำงานครั้งเดียวต่อการแตะ คลิกทัชแพดตั้งค่าแยก</string>
@@ -115,6 +113,8 @@
     <string name="input_back_taps_hint">การทำงานแรก: แตะครั้งเดียว การทำงานที่สอง: แตะสองครั้ง</string>
     <string name="input_toggle_button">ปุ่มสลับ</string>
     <string name="input_toggle_button_hint">แตะเพื่อกดค้าง แตะอีกครั้งเพื่อปล่อย การเปิดเมนูหรือสลับโปรไฟล์จะปล่อยปุ่ม</string>
+    <string name="input_turbo_button">เทอร์โบ</string>
+    <string name="input_turbo_button_hint">กดปุ่มประมาณสิบครั้งต่อวินาทีขณะที่คุณกดค้างไว้</string>
     <string name="input_button_shape">รูปร่าง</string>
     <string name="input_shape_rounded">มุมมน</string>
     <string name="input_shape_pill">แคปซูล</string>
@@ -128,4 +128,6 @@
     <string name="input_diagonal_neighbors">ทิศข้างเคียง</string>
     <string name="input_imported_keys_hint">ปุ่มหน้าจอเดิมของคุณถูกบันทึกเป็นโปรไฟล์ที่นำเข้าไว้ด้านล่าง เลือกหนึ่งรายการเพื่อใช้หรือแก้ไข ตัวเลือกโปรไฟล์ปัจจุบันยังคงอยู่</string>
     <string name="input_import_failed">ไม่สามารถนำเข้าปุ่มหน้าจอเดิมโดยอัตโนมัติได้ การตั้งค่าเดิมยังคงอยู่</string>
+    <string name="input_adaptive_capture">พื้นที่สัมผัสแบบปรับได้</string>
+    <string name="input_library_recovery_saved">การตั้งค่าคอนโทรลเลอร์ก่อนหน้าถูกบันทึกไว้ในสำเนาสำรองแล้ว คุณยังแก้ไขโปรไฟล์ปัจจุบันได้</string>
 </resources>
