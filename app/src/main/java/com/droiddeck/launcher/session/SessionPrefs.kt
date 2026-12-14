@@ -1640,9 +1640,11 @@ object SessionPrefs {
         resolutionStored(context, mode, panel, true, nativeSteamDefault), portrait,
     )
 
-    fun followScales(context: Context, mode: String, panel: Pair<Int, Int>): Pair<Float?, Float?> =
-        SessionDisplay.followScale(resolutionChoice(context, mode, panel, false)) to
-            SessionDisplay.followScale(resolutionChoice(context, mode, panel, true))
+    fun followScales(
+        context: Context, mode: String, panel: Pair<Int, Int>, nativeSteamDefault: Boolean = true,
+    ): Pair<Float?, Float?> =
+        SessionDisplay.followScale(resolutionChoice(context, mode, panel, false, nativeSteamDefault)) to
+            SessionDisplay.followScale(resolutionChoice(context, mode, panel, true, nativeSteamDefault))
 
     fun resolutionStored(
         context: Context, mode: String, panel: Pair<Int, Int>, portrait: Boolean, nativeSteamDefault: Boolean = true,

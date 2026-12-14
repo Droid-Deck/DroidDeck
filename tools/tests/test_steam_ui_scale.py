@@ -1,7 +1,9 @@
 from pathlib import Path
+import math
 import runpy
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 BIN = Path(__file__).resolve().parents[1] / 'linuxfs/overlay/usr/local/bin'
@@ -56,6 +58,37 @@ class SteamUiScaleTest(unittest.TestCase):
         self.marker.write_text('1\n')
         self.assertTrue(initialize(self.root, 1920, 1080))
         self.assertAlmostEqual(initial_scale(1920, 1080), float(self.scale(self.config.read_text())))
+
+    def test_legacy_area_based_scale_migrates_on_a_native_4_3_panel(self):
+        old_scale = initial_scale(1280, 720) * math.sqrt(960 / 720)
+        self.config.write_text(seed_text('"InstallConfigStore" {}', old_scale)[0])
+        self.marker.write_text('1\n')
+        self.assertTrue(initialize(self.root, 1280, 960))
+        self.assertAlmostEqual(initial_scale(1280, 960), float(self.scale(self.config.read_text())))
+
+    def test_recovers_when_config_or_final_marker_cannot_be_written(self):
+        real_write = MODULE['atomic_write']
+        for failed_write in ('config', 'marker'):
+            with self.subTest(failed_write=failed_write):
+                self.config.unlink(missing_ok=True)
+                self.marker.unlink(missing_ok=True)
+                initialize(self.root, 1280, 720)
+
+                def write(path, text):
+                    if (failed_write == 'config' and path == self.config) or (
+                        failed_write == 'marker' and path == self.marker and text.startswith('scale:')
+                    ):
+                        raise OSError('interrupted write')
+                    real_write(path, text)
+
+                with patch.dict(initialize.__globals__, atomic_write=write):
+                    with self.assertRaises(OSError):
+                        initialize(self.root, 1920, 1080)
+                self.assertTrue(self.marker.read_text().startswith('pending:'))
+                self.assertEqual(failed_write == 'config', initialize(self.root, 1920, 1080))
+                self.assertTrue(self.marker.read_text().startswith('scale:'))
+                self.assertTrue(initialize(self.root, 1280, 960))
+                self.assertAlmostEqual(initial_scale(1280, 960), float(self.scale(self.config.read_text())))
 
     def test_does_not_take_control_of_an_old_manual_or_auto_setting(self):
         for value in (1.4, 1.7, -1):

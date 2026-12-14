@@ -1050,7 +1050,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         applyOutputPacing()
         if (!SessionState.running) {
             SessionState.followScales = SessionPrefs.followScales(this, displayMode(),
-                com.droiddeck.launcher.session.SessionDisplay.panelSize(this))
+                SessionDisplay.panelSize(this), nativeSteamDefault = steamSession())
         }
         applyFollowChoice()
         applyFollowOrientation(resources.configuration)
@@ -3534,7 +3534,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (bottomGame != null) return when {
             SessionState.followScreen ->
                 com.droiddeck.launcher.session.SessionDisplay.followSize(width, height, false, SessionState.followScale)
-            steamMatchesPanel() -> bottomGame?.display?.let(SessionDisplay::panelSize)
+            steamMatchesPanel() -> bottomGame?.display?.let { SessionDisplay.panelSize(it, portrait = height > width) }
             resolutionChoice() == SessionDisplay.MATCH_SCREEN -> (width and 1.inv()) to (height and 1.inv())
             else -> null
         }
@@ -3668,7 +3668,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun outputSize(): Pair<Int, Int> {
         val choice = resolutionChoice()
         if (steamMatchesPanel(choice)) {
-            bottomGame?.display?.let { return SessionDisplay.panelSize(it) }
+            bottomGame?.display?.let { return SessionDisplay.orientedPanelSize(it) }
             if (controlsBelowWanted()) return SessionDisplay.steamControlsSize(rootContentWidth(), rootContentHeight())
         }
         return SessionDisplay.resolveChoice(SessionDisplay.panelSize(this), choice, portraitOutput())
@@ -7793,7 +7793,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val panel = (if (glasses.sbs) glasses.width / 2 else glasses.width) to glasses.height
         val mode = displayMode()
         val display = com.droiddeck.launcher.session.SessionDisplay
-        val choice = SessionPrefs.resolutionChoice(this, mode, panel)
+        val choice = SessionPrefs.resolutionChoice(this, mode, panel, nativeSteamDefault = steamSession())
         val size = display.resolveChoice(panel, choice)
         val fixed = choice != display.MATCH_SCREEN && !display.isFollow(choice) && display.presetHeight(choice) == null
         return if (fixed) display.resolve(panel, minOf(size.first, size.second), SessionPrefs.SHAPE_AUTO) else size
