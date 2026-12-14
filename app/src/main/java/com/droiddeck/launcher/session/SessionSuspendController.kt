@@ -476,6 +476,9 @@ internal class SessionSuspendController(
             spilledTargets = spilledTargets.filterNot { it in answered }
             release(control, answered)
         }
+        // A guest that is gone has no handler left to wait for the count; a loss it was watched for stays counted.
+        val gone = spillAsked.filter { ended(it) }
+        if (gone.isNotEmpty()) spillAsked = spillAsked.filterNot { it in gone }
         val counter = resumeFile(control)
         val ok = try {
             // An unreadable counter is no counter: writing 1 over a count the helpers wait on could stay put.

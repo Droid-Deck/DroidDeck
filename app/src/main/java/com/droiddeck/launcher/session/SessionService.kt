@@ -2590,6 +2590,7 @@ class SessionService : Service() {
                         // Some processes are still held: only a resume can release them.
                         if (rollbackPending) {
                             SessionState.suspended = true
+                            updateBridgeNoFramePauseState()
                             SessionState.resumeFailed = true
                             Log.w(TAG, "could not return the session to running after the suspend failed")
                             refreshNotification()
@@ -2628,6 +2629,7 @@ class SessionService : Service() {
                         suspendAttemptFailed = false
                         resumeRecovery.reset()
                         mainHandler.removeCallbacks(retryResume)
+                        updateBridgeNoFramePauseState()
                         runCatching { com.droiddeck.launcher.power.PowerManager.onSuspendChanged(this, false) }
                         SessionEvents.transition(SessionEvents.resumePhase(), "session.resume_lost_guest")
                         Log.w(TAG, "a game ended before its memory was read back from storage")

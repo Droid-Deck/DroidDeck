@@ -191,14 +191,14 @@ int main(int argc, char **argv) {
   }
   if (argc > 1 && !strcmp(argv[1], "pageout")) {
     // whether this host pages anonymous memory out at all (swap, and a kernel that is not emulated)
-    size_t n = 64u << 20;
+    size_t n = 128u << 20;
     unsigned char *p = mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (p == MAP_FAILED) return 1;
     fill(p, n, 3);
     long before = rss_kb(getpid());
     madvise(p, n, 21 /* MADV_PAGEOUT */);
     long after = rss_kb(getpid());
-    return before >= 0 && after >= 0 && after < before - 32 * 1024 ? 0 : 1;
+    return before >= 0 && after >= 0 && after < before - 64 * 1024 ? 0 : 1;
   }
   ctl = argv[1];
   size = (size_t)atol(argv[2]) << 20;
