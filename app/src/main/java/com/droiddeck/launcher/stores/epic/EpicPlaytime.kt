@@ -141,9 +141,9 @@ internal object EpicPlaytime {
                     after == null || (after[artifact] ?: 0L) - before >= minutes
                 }
             }
+            pendingTarget(prefs, gains.account, artifact)?.let { retried += artifact to it }
             if (landed) {
                 pending.remove(artifact)
-                pendingTarget(prefs, gains.account, artifact)?.let { retried += artifact to it }
                 prefs.edit()
                     .remove(PENDING_PREFIX + gains.account + ":" + artifact)
                     .remove(PENDING_TARGET_PREFIX + gains.account + ":" + artifact)

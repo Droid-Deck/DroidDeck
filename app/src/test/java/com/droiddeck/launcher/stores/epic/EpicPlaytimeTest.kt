@@ -183,6 +183,35 @@ class EpicPlaytimeTest {
     }
 
     @Test
+    fun aRefusedRetryStillShowsTheFetchedServerTotal() {
+        signIn("A")
+        val appId = install("epic", 2154891481L)
+        val file = steamFile().also { writeConfig(it, appId to 100L) }
+        val server = Server().apply { reply = null }
+
+        startSession()
+        writeConfig(file, appId to 115L)
+        server.end()
+        assertTrue(server.uploads.isEmpty())
+
+        server.reply = totals("epic" to 108_000)
+        server.result = PutResult.REJECTED
+        startSession()
+        server.end()
+        assertEquals(listOf(Upload("A", "epic", 15)), server.uploads)
+        assertEquals(1815L, minutes(file, appId))
+        assertEquals(15L, EpicPrefs.get(app).getLong("playPending:A:epic", 0L))
+        assertTrue(EpicPrefs.get(app).contains("playPendingTarget:A:epic"))
+
+        server.result = PutResult.ACCEPTED
+        startSession()
+        server.end()
+        assertEquals(listOf(Upload("A", "epic", 15), Upload("A", "epic", 15)), server.uploads)
+        assertEquals(1815L, minutes(file, appId))
+        assertFalse(EpicPrefs.get(app).contains("playPendingTarget:A:epic"))
+    }
+
+    @Test
     fun aSessionThatEndedUnderAnotherAccountIsSkipped() {
         signIn("A")
         val appId = install("epic", 2154891481L)
