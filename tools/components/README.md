@@ -77,3 +77,6 @@ tag they are made for. `apply-series.sh <series> <source>` applies a whole serie
 patches named after the source directory. The `DXVK and VKD3D-Proton patch series` workflow applies
 both at their release and runs the DXVK checks. `tools/powervr/dxvk.env` records the upstream commit
 and patches the shipped PowerVR pack DLLs were built from.
+
+The `DXVK and VKD3D-Proton releases` workflow checks both upstreams every day. When a newer release
+than `release` is out, it opens one issue for it saying whether each series still applies.
