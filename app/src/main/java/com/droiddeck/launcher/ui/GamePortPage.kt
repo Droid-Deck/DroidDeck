@@ -235,6 +235,18 @@ private fun GamePortActions(e: Entry, state: InstallState, installed: String?, u
                 PrimaryButton(stringResource(R.string.gameport_resume), main = true, modifier = lead.testTag("gameport-resume")) { GamePortUi.install(e) }
                 SecondaryButton(stringResource(R.string.gameport_discard), modifier = Modifier.testTag("gameport-discard")) { GamePortUi.discard(e.appId) }
             }
+            is InstallState.ChoosingDuplicate -> {
+                PrimaryButton(stringResource(R.string.gameport_duplicate_replace), main = true, modifier = lead.testTag("gameport-duplicate-replace")) { GamePortUi.chooseDuplicate(e.appId, true) }
+                SecondaryButton(stringResource(R.string.gameport_duplicate_keep), modifier = Modifier.testTag("gameport-duplicate-keep")) { GamePortUi.chooseDuplicate(e.appId, false) }
+            }
+            is InstallState.ChoosingVersion -> {
+                state.options.forEachIndexed { i, o ->
+                    val label = GamePortUi.versionLabel(ctx, o)
+                    if (i == 0) PrimaryButton(label, main = true, modifier = lead.testTag("gameport-version-${o.id}")) { GamePortUi.chooseVersion(e.appId, o.id) }
+                    else SecondaryButton(label, modifier = Modifier.testTag("gameport-version-${o.id}")) { GamePortUi.chooseVersion(e.appId, o.id) }
+                }
+                SecondaryButton(stringResource(R.string.ports_cancel), modifier = Modifier.testTag("gameport-version-cancel")) { GamePortUi.chooseVersion(e.appId, null) }
+            }
             is InstallState.Failed -> {
                 PrimaryButton(stringResource(R.string.gameport_try_again), main = true, modifier = lead.testTag("gameport-retry")) { GamePortUi.install(e) }
                 SecondaryButton(stringResource(R.string.gameport_discard), modifier = Modifier.testTag("gameport-discard")) { GamePortUi.discard(e.appId) }

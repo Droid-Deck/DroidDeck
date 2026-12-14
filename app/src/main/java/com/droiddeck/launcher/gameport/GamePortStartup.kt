@@ -3,6 +3,7 @@ package com.droiddeck.launcher.gameport
 import android.app.Activity
 import android.app.Application
 import android.content.Context
+import android.content.ContextWrapper
 import android.os.Bundle
 
 // What GamePort's own Application did at start-up, run once and only after the player has opened the GamePort tab: nothing
@@ -18,16 +19,27 @@ object GamePortStartup {
     // The player opened the tab: from now on GamePort's services start with DroidDeck.
     fun markUsed(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(USED, true).apply()
-        start(context)
+        // First use: the window showing the tab was created before the callbacks below were registered, so count it here, or the
+        // connection keeper takes the app for closed and stops every download five seconds later.
+        if (start(context)) activityOf(context)?.let { GamePortGraph.connectionKeeper.screenOpened() }
     }
 
-    // Called when the app starts, and when the tab is first opened.
-    fun start(context: Context) {
+    private fun activityOf(context: Context): Activity? {
+        var c: Context? = context
+        while (c is ContextWrapper) {
+            if (c is Activity) return c
+            c = c.baseContext
+        }
+        return null
+    }
+
+    // Called when the app starts, and when the tab is first opened. True when this call started the services.
+    fun start(context: Context): Boolean {
         val app = context.applicationContext as Application
         GamePortGraph.init(app)
-        if (!inUse(app)) return
+        if (!inUse(app)) return false
         synchronized(this) {
-            if (started) return
+            if (started) return false
             started = true
         }
         val g = GamePortGraph
@@ -57,5 +69,6 @@ object GamePortStartup {
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
             override fun onActivityDestroyed(activity: Activity) = g.connectionKeeper.screenClosed()
         })
+        return true
     }
 }

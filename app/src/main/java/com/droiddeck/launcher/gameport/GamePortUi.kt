@@ -201,9 +201,14 @@ internal object GamePortUi {
                 installed != null -> installed
                 state is InstallState.Failed -> errorText(ctx, state.error)
                 else -> stateLine(ctx, state)
-            }, busy = installed == null && state !is InstallState.NotInstalled && state !is InstallState.Failed),
+            }, busy = installed == null && state !is InstallState.NotInstalled && state !is InstallState.Failed &&
+                state !is InstallState.ChoosingDuplicate && state !is InstallState.ChoosingVersion),
         )
     }
+
+    private fun appLabel(ctx: Context, pkg: String): String = runCatching {
+        ctx.packageManager.getApplicationLabel(ctx.packageManager.getApplicationInfo(pkg, 0)).toString()
+    }.getOrDefault(pkg)
 
     private fun stateLine(ctx: Context, state: InstallState): String? = when (state) {
         is InstallState.Downloading -> progressLine(state)
@@ -211,6 +216,9 @@ internal object GamePortUi {
         InstallState.Patching -> ctx.getString(R.string.gameport_patching)
         is InstallState.Installing, InstallState.Finishing -> ctx.getString(R.string.ports_waiting_android)
         InstallState.Interrupted -> ctx.getString(R.string.gameport_interrupted)
+        is InstallState.ChoosingDuplicate -> state.otherGamePort?.let { ctx.getString(R.string.gameport_duplicate_other, appLabel(ctx, it)) }
+            ?: ctx.getString(R.string.gameport_duplicate)
+        is InstallState.ChoosingVersion -> ctx.getString(R.string.gameport_choose_version)
         else -> null
     }
 
@@ -251,6 +259,14 @@ internal object GamePortUi {
     fun discard(appId: Int) = GamePortGraph.gameInstallRepository.discard(appId)
 
     fun uninstall(appId: Int) = GamePortGraph.gameInstallRepository.uninstall(appId)
+
+    // Answers to the two questions an install can stop on: a copy from elsewhere is already installed, or the download holds several builds.
+    fun chooseDuplicate(appId: Int, replace: Boolean) = GamePortGraph.gameInstallRepository.chooseDuplicate(appId, replace)
+
+    fun chooseVersion(appId: Int, optionId: String?) = GamePortGraph.gameInstallRepository.chooseVersion(appId, optionId)
+
+    fun versionLabel(ctx: Context, o: com.droiddeck.launcher.gameport.core.model.VersionOption): String =
+        (o.versionName ?: o.versionCode.toString()) + if (o.forHeadset) " · " + ctx.getString(R.string.gameport_filter_vr) else ""
 
     fun launch(context: Context, appId: Int): Boolean = installedPackage(appId)?.let { PortApk.launch(context, it) } ?: false
 

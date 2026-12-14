@@ -4821,6 +4821,11 @@
     <string name="gameport_step_owned">On your account</string>
     <string name="gameport_step_app">App</string>
     <string name="gameport_queued">Waiting for a free download slot</string>
+    <string name="gameport_duplicate">A copy of this game from somewhere else is installed. Replace it with one that runs on your Steam account? Its saves on this device go with it.</string>
+    <string name="gameport_duplicate_other">%1$s installed this game. Replace its copy with DroidDeck\'s? Saves in Steam Cloud stay.</string>
+    <string name="gameport_duplicate_replace">Replace</string>
+    <string name="gameport_duplicate_keep">Keep the other copy</string>
+    <string name="gameport_choose_version">This download holds more than one build. Pick one.</string>
     <string name="gameport_interrupted">A download was started and can be resumed</string>
     <string name="gameport_checking">Checking files</string>
     <string name="gameport_downloading">Downloading</string>
