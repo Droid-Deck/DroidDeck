@@ -24,6 +24,8 @@ object UpscaleRunner {
         NO_NATIVE,
         /** DroidDeck-Bionic is missing and cannot be installed now (a session runs, or another Proton install does). */
         BUSY,
+        /** The game was switched off its NPU engine while DroidDeck-Bionic downloaded: its Proton is left as it was. */
+        NOT_WANTED,
         FAILED,
     }
 
@@ -32,30 +34,62 @@ object UpscaleRunner {
     private const val PENDING_PREFS = "upscaler-bionic-pending"
     private const val PENDING_KEY = "scopes"
 
+    private val pendingLock = Any()
+    private val pendingRunning = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** Runs the waiting moves after a Proton install ends (set by the front end, which reports the results). */
+    @Volatile var retryPending: ((Context) -> Unit)? = null
+
+    private fun pending(context: Context): Set<String> =
+        context.getSharedPreferences(PENDING_PREFS, Context.MODE_PRIVATE).getStringSet(PENDING_KEY, emptySet()).orEmpty()
+
     /** Games whose move to DroidDeck-Bionic waited ([Result.BUSY]): retried by [runPending] when no session runs. */
-    fun addPending(context: Context, scope: String) {
-        val prefs = context.getSharedPreferences(PENDING_PREFS, Context.MODE_PRIVATE)
-        val now = prefs.getStringSet(PENDING_KEY, emptySet()).orEmpty()
-        if (scope !in now) prefs.edit().putStringSet(PENDING_KEY, now + scope).apply()
+    fun addPending(context: Context, scope: String) = synchronized(pendingLock) {
+        val now = pending(context)
+        if (scope !in now) context.getSharedPreferences(PENDING_PREFS, Context.MODE_PRIVATE).edit()
+            .putStringSet(PENDING_KEY, now + scope).commit()
+    }
+
+    private fun removePending(context: Context, scope: String) = synchronized(pendingLock) {
+        val now = pending(context)
+        if (scope in now) context.getSharedPreferences(PENDING_PREFS, Context.MODE_PRIVATE).edit()
+            .putStringSet(PENDING_KEY, now - scope).commit()
+    }
+
+    /** The game's saved upscaler choice still names an NPU engine (read now, not from an earlier copy). */
+    private fun wantsNpu(context: Context, scope: String): Boolean =
+        runCatching { GameEnvironmentStore.read(context) }.getOrNull()
+            ?.let { com.droiddeck.launcher.core.GameUpscaler.choice(it, scope)?.engine?.npu } == true
+
+    /** A Proton install ended: retry the waiting moves, unless a session runs or it was a session's own install. */
+    internal fun installFinished(context: Context) {
+        if (SessionState.running || pending(context).isEmpty()) return
+        retryPending?.invoke(context.applicationContext)
     }
 
     /**
      * Retries the waiting moves for games that still have an NPU engine; a game switched off or to a GPU engine meanwhile
-     * is dropped. Blocks: call it off the main thread. [onResult] gets each game's result.
+     * is dropped. Games queued while this runs are taken in the same pass. Blocks: call it off the main thread.
+     * [onResult] gets each game's result.
      */
     fun runPending(context: Context, onInstall: () -> Unit = {}, onResult: (Result, String?) -> Unit = { _, _ -> }) {
-        if (SessionState.running) return
-        val prefs = context.getSharedPreferences(PENDING_PREFS, Context.MODE_PRIVATE)
-        val waiting = prefs.getStringSet(PENDING_KEY, emptySet()).orEmpty()
-        if (waiting.isEmpty()) return
-        val config = runCatching { GameEnvironmentStore.read(context) }.getOrNull() ?: return
-        val left = waiting.filter { scope ->
-            if (com.droiddeck.launcher.core.GameUpscaler.choice(config, scope)?.engine?.npu != true) return@filter false
-            val (result, problem) = ensureBionic(context, scope, onInstall)
-            onResult(result, problem)
-            result == Result.BUSY
-        }.toSet()
-        prefs.edit().putStringSet(PENDING_KEY, left).apply()
+        if (SessionState.running || !pendingRunning.compareAndSet(false, true)) return
+        try {
+            val tried = HashSet<String>()
+            while (!SessionState.running) {
+                val scope = synchronized(pendingLock) { pending(context).firstOrNull { it !in tried } } ?: break
+                tried += scope
+                if (!wantsNpu(context, scope)) {
+                    removePending(context, scope)
+                    continue
+                }
+                val (result, problem) = ensureBionic(context, scope, onInstall)
+                onResult(result, problem)
+                if (result != Result.BUSY) removePending(context, scope)
+            }
+        } finally {
+            pendingRunning.set(false)
+        }
     }
 
     internal fun isBionic(dir: String?, prefix: String): Boolean = dir != null && dir.startsWith(prefix)
@@ -82,6 +116,8 @@ object UpscaleRunner {
             if (SessionState.running || ProtonExtras.installInProgress) return@runCatching Result.BUSY to null
             onInstall()
             ProtonExtras.install(context, tool) { _, _ -> }?.let { problem -> return@runCatching Result.FAILED to problem }
+            // The download can take minutes: the player may have picked a GPU engine or Off meanwhile.
+            if (!wantsNpu(context, scope)) return@runCatching Result.NOT_WANTED to null
         }
         val dir = ProtonExtras.installed(context, tool) ?: return@runCatching Result.FAILED to null
         val proton = ComponentsManager.protons(context).firstOrNull { !it.valve && it.dir.name == dir }

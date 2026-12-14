@@ -344,7 +344,7 @@ object ProtonExtras {
     fun install(context: Context, tool: Tool, cancelled: java.util.function.BooleanSupplier? = null,
                 startingSession: Boolean = false, onProgress: (String, Int) -> Unit): String? {
         if (!acquireProtonInstallLock(installLock, cancelled)) return context.getString(R.string.pextra_interrupted)
-        return try {
+        val result = try {
             if (installInProgress || prefetching) return context.getString(R.string.pextra_busy)
             if (startingSession && installed(context, tool) != null) return null
             installInProgress = true
@@ -352,6 +352,9 @@ object ProtonExtras {
         } finally {
             installLock.unlock()
         }
+        // An in-game upscaler move to DroidDeck-Bionic may have waited for this install to end.
+        if (!startingSession) runCatching { UpscaleRunner.installFinished(context) }
+        return result
     }
 
     private fun fetchArchive(context: Context, tool: Tool, asset: Asset, archive: File, onProgress: (String, Int) -> Unit,

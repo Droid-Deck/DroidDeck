@@ -593,13 +593,24 @@ object UpscaleComponent {
         return parseSize(prefs.getString(scope, null))
     }
 
-    /** The size Render size labels use before the game has run with the upscaler: the game resolution DroidDeck sets. */
+    /**
+     * The size Render size labels use before the game has run with the upscaler: the session's output (the running one,
+     * else the one the launch would pick from the display settings), or the game resolution DroidDeck sets on it.
+     */
     fun gameOutputGuess(context: Context, config: GameEnvironment.Config?, scope: String): Pair<Int, Int> {
-        val screen = SessionDisplay.screenSize(SessionDisplay.panelSize(context))
-        val resolution = config?.let { runCatching { GameEnvironment.gameResolution(it, scope) }.getOrNull() }
         val noSteam = config?.let { GameEnvironment.gameNoSteam(it, scope) } == true
-        return if (noSteam && resolution != null) com.droiddeck.launcher.core.GameResolution.resolve(resolution, screen) else screen
+        val output = if (SessionState.running) SessionState.outputSize else launchOutput(context, noSteam)
+        val resolution = config?.let { runCatching { GameEnvironment.gameResolution(it, scope) }.getOrNull() }
+        return if (noSteam && resolution != null) com.droiddeck.launcher.core.GameResolution.resolve(resolution, output) else output
     }
+
+    /** The output a new session gets from the display settings (SessionActivity.outputSize, landscape). */
+    private fun launchOutput(context: Context, noSteam: Boolean): Pair<Int, Int> = runCatching {
+        val panel = SessionDisplay.panelSize(context)
+        val mode = SessionPrefs.displayMode(context, if (noSteam) SessionService.MODE_RUN else SessionService.MODE_STEAM,
+            if (noSteam) NoSteamLaunch.PROTON_RUN else null)
+        SessionDisplay.resolveChoice(panel, SessionPrefs.resolutionChoice(context, mode, panel))
+    }.getOrElse { SessionDisplay.screenSize(SessionDisplay.panelSize(context)) }
 
     /** What the layer reports, if it wrote in the last few seconds and since the last launch scan. */
     fun status(context: Context, nowMs: Long = System.currentTimeMillis()): GameUpscaler.Status? =

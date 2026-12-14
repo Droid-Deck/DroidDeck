@@ -754,6 +754,10 @@ class SessionService : Service() {
             it.attach(this)
             components.add(it)
         }
+        UpscaleLogComponent(File(sessionDir, "upscaler.log")).let {
+            it.attach(this)
+            components.add(it)
+        }
 
         guest.add("DD_WIDTH=" + size.first)
         guest.add("DD_HEIGHT=" + size.second)

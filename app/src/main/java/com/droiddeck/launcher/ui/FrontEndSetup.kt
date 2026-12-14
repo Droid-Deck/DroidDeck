@@ -1124,8 +1124,10 @@ private fun reportBionicMove(app: android.content.Context, scope: String?, resul
         com.droiddeck.launcher.session.UpscaleRunner.Result.MOVED -> toast(app.getString(R.string.game_upscaler_bionic_next))
         com.droiddeck.launcher.session.UpscaleRunner.Result.FAILED ->
             toast(app.getString(R.string.game_upscaler_bionic_failed, problem ?: "?"))
-        // A session runs (or another Proton install does): the move is kept and retried when the front end returns.
+        // A session runs (or another Proton install does): the move is kept and retried when the front end returns
+        // or that install ends.
         com.droiddeck.launcher.session.UpscaleRunner.Result.BUSY -> {
+            com.droiddeck.launcher.session.UpscaleRunner.retryPending = ::runPendingBionicMoves
             if (scope != null) com.droiddeck.launcher.session.UpscaleRunner.addPending(app, scope)
             toast(app.getString(R.string.game_upscaler_bionic_later))
         }
