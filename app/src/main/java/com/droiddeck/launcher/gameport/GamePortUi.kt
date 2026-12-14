@@ -29,7 +29,7 @@ import kotlinx.coroutines.launch
 // What the GamePort tab shows and does: the ported engine's repositories (library, catalog, installs, saves) read into Compose state.
 // The page itself is DroidDeck's, in ui/GamePortPage.kt.
 internal object GamePortUi {
-    enum class Filter { LIBRARY, INSTALLED, STORE }
+    enum class Filter { LIBRARY, INSTALLED, STORE, VR }
 
     // One game of the list: an owned game with its Android build, or a catalog game to get.
     class Entry(
@@ -126,6 +126,8 @@ internal object GamePortUi {
         Filter.LIBRARY -> e.owned && e.flat
         Filter.INSTALLED -> installedPackage(e.appId) != null || states[e.appId].let { it != null && it != InstallState.NotInstalled }
         Filter.STORE -> !e.owned && e.flat
+        // Games that need a headset: kept apart so a handheld's lists stay about what it can run, but there for anyone who wants them.
+        Filter.VR -> !e.flat
     }
 
     fun visible(all: List<Entry>): List<Entry> {

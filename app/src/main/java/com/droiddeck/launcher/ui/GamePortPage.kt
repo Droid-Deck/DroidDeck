@@ -124,6 +124,7 @@ private fun filterLabel(f: Filter) = stringResource(when (f) {
     Filter.LIBRARY -> R.string.gameport_filter_library
     Filter.INSTALLED -> R.string.ports_filter_installed
     Filter.STORE -> R.string.gameport_filter_store
+    Filter.VR -> R.string.gameport_filter_vr
 })
 
 @Composable
@@ -196,6 +197,7 @@ private fun GamePortDetail(e: Entry, modifier: Modifier) {
                     Text(GamePortUi.progressLine(d), fontSize = 12.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
                 }
             }
+            if (!e.flat) Box(Modifier.padding(top = 12.dp)) { Note(stringResource(R.string.gameport_vr_only_note)) }
             GamePortUi.claimError?.takeIf { it.first == e.appId }?.let { Box(Modifier.padding(top = 12.dp)) { Note(it.second) } }
             val pending = steps.firstOrNull { !it.ok }
             Box(Modifier.padding(top = 12.dp).testTag("gameport-readiness")) {

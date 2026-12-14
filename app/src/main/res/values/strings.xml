@@ -4812,6 +4812,7 @@
     <string name="gameport_update">Update</string>
     <string name="gameport_patching">Adding Steam to the app…</string>
     <string name="gameport_filter_library">Library</string>
+    <string name="gameport_filter_vr">VR</string>
     <string name="gameport_filter_store">Get more</string>
     <string name="gameport_connecting">Connecting to Steam…</string>
     <string name="gameport_failed">Failed</string>
@@ -4870,7 +4871,7 @@
     <string name="gameport_filter_yours">Yours</string>
     <string name="gameport_soon">Soon</string>
     <string name="gameport_soon_note">Steam lists an Android build for this game, but it is not ready to download yet.</string>
-    <string name="gameport_vr_only_note">This game needs a VR headset and will not run on this device.</string>
+    <string name="gameport_vr_only_note">This game needs a VR headset. It can be installed here, but it will not run on a device without one.</string>
     <string name="gameport_not_owned_note">Your Steam account does not own this game. Steam only gives a build to its owners, or to a family member you share with.</string>
     <string name="gameport_flat">Flat screen</string>
     <string name="gameport_flat_or_vr">Flat or VR</string>
