@@ -4139,9 +4139,18 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun sessionExitHint(status: Int): EndHint? {
-        val hint = if (status == 0) bridgeKilledHint() ?: sessionEndHint(SessionState.logFile)
-            else runtimeDamageHint() ?: bridgeKilledHint() ?: sessionEndHint(SessionState.logFile) ?: startFailureHint()
+        val hint = if (status == 0) bridgeCrashedHint() ?: bridgeKilledHint() ?: sessionEndHint(SessionState.logFile)
+            else runtimeDamageHint() ?: bridgeCrashedHint() ?: bridgeKilledHint() ?: sessionEndHint(SessionState.logFile) ?: startFailureHint()
         return hint?.takeIf { status != 0 || it.evenOnSuccess }
+    }
+
+    /** The bridge server crashed while the session ran (DroidDeck#4116: the Mali driver's shader compiler aborts
+     *  inside its own thread; the server is the session's only Vulkan, so the game and the compositor end with it).
+     *  The session ends as a plain guest exit, so say why instead of closing as if the game had ended by itself. */
+    private fun bridgeCrashedHint(): EndHint? {
+        val crashed = com.droiddeck.launcher.gpu.VkBridgeComponent.crashedDuringSession() ?: return null
+        val why = crashed.reason.ifEmpty { "exit status ${crashed.status}" }
+        return EndHint(getString(R.string.session_end_bridge_crashed, why, getString(R.string.report_problem)), evenOnSuccess = true)
     }
 
     /** The bridge server killed by the system while the session ran (MaliBridge#18): the game ended with it,

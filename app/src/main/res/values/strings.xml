@@ -4406,6 +4406,7 @@
     <string name="session_end_steam_sigill">Steam stopped with an illegal instruction (SIGILL). This can be a CPU instruction compatibility problem or a client crash. Share the logs with your device details.</string>
     <string name="session_end_bridge_low_memory">Android closed the game because the device ran low on memory. Close other apps, or lower the game\'s texture quality or resolution, then try again.</string>
     <string name="session_end_bridge_killed">Android stopped MaliBridge\'s graphics server while the game was running, so the game closed. If it keeps happening, tap %1$s.</string>
+    <string name="session_end_bridge_crashed">MaliBridge\'s graphics server crashed while the game was running, so the game closed (%1$s). If it keeps happening, tap %2$s.</string>
     <string name="session_end_steam_try_x64">You can try Steam settings → Steam client → x86-64 (experimental). It needs an additional download and may run more slowly.</string>
     <string name="session_end_fex_kernel">x86 programs and the x86-64 Steam client run through FEX, which cannot run because this device\'s Linux kernel (%1$s) does not expose CPU ID registers (missing cpuid).</string>
     <string name="session_end_vulkan_device">The Linux graphics driver could not find a usable Vulkan device. Check that the selected Linux GPU driver supports this GPU.</string>

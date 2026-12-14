@@ -21,6 +21,7 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
         synchronized(owners) {
             latest = this
             killed = null
+            crashed = null
         }
         val binary = File(app().applicationInfo.nativeLibraryDir, BINARY)
         if (!binary.isFile) {
@@ -56,14 +57,21 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
     @VisibleForTesting internal fun noteExit(status: Int) {
         val byAndroid = isKilledBySystem(status, stopping)
         val low = byAndroid && runCatching { lowMemoryAtEnd(logTail(logFile)) }.getOrDefault(false)
+        val crash = isCrashStatus(status, stopping)
+        val why = if (crash) runCatching { crashReason(logTail(logFile)) }.getOrDefault("") else ""
         // the check and the write under the lock the resets take: a late callback of an older session never publishes after one
-        synchronized(owners) { if (byAndroid && latest === this) killed = Killed(status, low) }
+        synchronized(owners) {
+            if (byAndroid && latest === this) killed = Killed(status, low)
+            if (crash && latest === this) crashed = Crashed(status, why)
+        }
         exited = true
         Log.w(TAG, "server exited with status $status")
         runCatching {
             logFile.appendText("== vkbridge server exited with status $status\n")
             if (byAndroid) logFile.appendText("== killed by the system while the session ran" +
                 (if (low) ", with memory low" else "") + " (not stopped by the app)\n")
+            if (crash) logFile.appendText("== the server crashed while the session ran" +
+                (if (why.isNotEmpty()) ": $why" else "") + " (not stopped by the app)\n")
         }
     }
 
@@ -74,6 +82,7 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
         synchronized(owners) {
             latest = this
             killed = null
+            crashed = null
         }
         pid = serverPid
     }
@@ -125,14 +134,22 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
      *  whether its log said memory was low at the end. */
     data class Killed(val status: Int, val lowMemory: Boolean)
 
+    /** How the bridge server ended when it crashed while the session ran (DroidDeck#4116: the Mali driver's shader
+     *  compiler aborts inside its own thread and takes the server, and with it every program, down): its exit
+     *  status and the last word of its log on why. */
+    data class Crashed(val status: Int, val reason: String)
+
     companion object {
         private const val TAG = "VkBridge"
         private const val CACHE_DIR = "vkbridge-pipelines"
         private const val MODE_FILE = "mode"
         private val owners = ConcurrentHashMap<String, VkBridgeComponent>()
         private const val SIGKILL_STATUS = 128 + 9
+        // SIGILL, SIGABRT, SIGBUS, SIGFPE, SIGSEGV
+        private val CRASH_STATUSES = intArrayOf(128 + 4, 128 + 6, 128 + 7, 128 + 8, 128 + 11)
         @Volatile private var latest: VkBridgeComponent? = null
         @Volatile private var killed: Killed? = null
+        @Volatile private var crashed: Crashed? = null
 
         /** The current session's bridge server, if the system killed it while the session ran (MaliBridge#18:
          *  Android's low-memory killer takes the server, and the game goes with it). Waits briefly for an exit
@@ -143,6 +160,7 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
             synchronized(owners) {
                 latest = null
                 killed = null
+                crashed = null
             }
         }
 
@@ -151,9 +169,32 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
             return killed
         }
 
+        /** The current session's bridge server, if it crashed while the session ran. Waits briefly for an exit
+         *  that has happened but is not noted yet. */
+        fun crashedDuringSession(waitMs: Long = 1_000L): Crashed? {
+            latest?.awaitExitNoted(waitMs)
+            return crashed
+        }
+
         /** SIGKILL that the app did not send: Android's low-memory killer or its phantom-process limits. A crash
          *  is another signal and has its own reports; the app's own stop kills with SIGKILL too. */
         fun isKilledBySystem(status: Int, stopping: Boolean): Boolean = status == SIGKILL_STATUS && !stopping
+
+        /** A signal that ended the server on its own while the session ran: the driver's compiler calling abort()
+         *  (134, DroidDeck#4116), or a fault in the driver or the server. Not the app's own stop, which is SIGKILL. */
+        fun isCrashStatus(status: Int, stopping: Boolean): Boolean = !stopping && CRASH_STATUSES.any { it == status }
+
+        /** The last word of the server's log on why it crashed: the "LLVM ERROR: ..." a compiler abort prints, else
+         *  the crash handler's own line. "" when the log has neither. */
+        fun crashReason(lines: Sequence<String>): String {
+            var reason = ""
+            for (line in lines) {
+                val llvm = line.indexOf("LLVM ERROR: ")
+                if (llvm >= 0) reason = line.substring(llvm).trim()
+                else if (reason.isEmpty() && line.contains("vkbridge-server E crashed with signal")) reason = line.trim()
+            }
+            return reason.take(160)
+        }
 
         /** True when the server's last word on memory was "low": the last `mem:` line marked `(low)`, or a
          *  "memory low:" warning not followed by the line that says it is back. */
