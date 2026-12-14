@@ -237,7 +237,8 @@ object PortData {
         }
     }
 
-    fun copy(plan: Plan, cancelled: () -> Boolean = { false }, keepExistingZip: Boolean = false, progress: (Progress) -> Unit = {}): File {
+    fun copy(plan: Plan, cancelled: () -> Boolean = { false }, starting: () -> Unit = {},
+             keepExistingZip: Boolean = false, progress: (Progress) -> Unit = {}): File {
         // A move must be able to find the same published archive when cleanup resumes.
         require(!keepExistingZip || (plan.shape == Shape.ZIP && !plan.move))
         val out = if (plan.shape == Shape.ZIP) plan.zipFile else plan.target
@@ -286,6 +287,8 @@ object PortData {
             if (plan.move) { list.forEach { if (it.rel !in plan.keep) remove(it.file) }; pruneEmpty(plan) }
             return published
         }
+        if (cancelled()) throw InterruptedException()
+        starting()
         if (!plan.target.isDirectory && !plan.target.mkdirs()) throw IOException("could not create ${plan.target}")
         val record = readRecord(plan.record)
         var unsaved = 0

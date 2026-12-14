@@ -73,6 +73,7 @@ import com.droiddeck.launcher.ports.PortApk
 import com.droiddeck.launcher.ports.PortCatalog
 import com.droiddeck.launcher.ports.PortData
 import com.droiddeck.launcher.ports.PortMatch
+import com.droiddeck.launcher.ports.PortPartial
 import com.droiddeck.launcher.ports.PortsState
 import com.droiddeck.launcher.stores.Store
 import com.droiddeck.launcher.stores.StoresState
@@ -757,24 +758,33 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
     val recorded = PortsState.delivered[PortsState.deliveryKey(p.id, need)]
         // A copy into another build's private folder doesn't serve this one.
         ?.takeUnless { appFolder.containsMatchIn(it) && (portTarget == null || (it != portTarget.path && !it.startsWith(portTarget.path.trimEnd('/') + "/"))) }
-    var onDisk by remember(key, portTarget?.path, zipImport) { mutableStateOf<String?>(null) }
-    var openSa2Input by remember(key, zipImport, recorded) { mutableStateOf<PortData.OpenSa2Input?>(null) }
-    LaunchedEffect(key, portTarget?.path, PortsView.resumes, recorded, zipImport, running.takeIf { zipImport }) {
+    val unfinished = PortsState.partial
+    var onDisk by remember(key, portTarget?.path, zipImport, recorded, unfinished) { mutableStateOf<String?>(null) }
+    var openSa2Input by remember(key, zipImport, recorded, unfinished) { mutableStateOf<PortData.OpenSa2Input?>(null) }
+    LaunchedEffect(key, portTarget?.path, PortsView.resumes, recorded, zipImport, running.takeIf { zipImport }, unfinished) {
         val zip = File(staging.path + ".zip")
+        val partial = { path: String -> PortPartial.isPartial(unfinished, path) }
         if (zipImport) {
             if (running != null) return@LaunchedEffect
             openSa2Input = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                PortData.openSa2Input(listOfNotNull(recorded?.let(::File), zip, staging).distinct())
+                PortData.openSa2Input(listOfNotNull(recorded?.let(::File), zip, staging)
+                    .distinct().filterNot { partial(it.path) })
             }
         } else {
             onDisk = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                runCatching { listOfNotNull(portTarget, staging).firstOrNull { holdsGame(it, need) }?.path
-                    ?: zip.takeIf { zipFits && zipHoldsGame(it, need) }?.path }.getOrNull()
+                runCatching {
+                    val delivered = recorded?.let(::File)?.takeIf {
+                        if (it.isDirectory) PortMatch.holdsGame(it, need, partial) else !partial(it.path)
+                    }
+                    delivered?.path
+                        ?: listOfNotNull(portTarget, staging).firstOrNull { PortMatch.holdsGame(it, need, partial) }?.path
+                        ?: zip.takeIf { !partial(it.path) && zipFits && zipHoldsGame(it, need) }?.path
+                }.getOrNull()
             }
         }
     }
     val zipInput = openSa2Input?.takeIf { zipImport && running == null }
-    val out = (if (zipImport) zipInput?.file?.path else recorded ?: onDisk)?.takeIf { running == null }
+    val out = (if (zipImport) zipInput?.file?.path else onDisk)?.takeIf { running == null }
     val stepTitle: (Int) -> String = { res -> if (several && need != null) "${ctx.getString(res)}: ${need.label}" else ctx.getString(res) }
     val error = failed(p.id, PortsState.JobKind.DATA) ?: failed(p.id, PortsState.JobKind.STORE)
     val steps = buildList {
@@ -960,14 +970,6 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
         }
     }
     return Files(steps, done = out != null && (!zipImport || zipInput?.isZip == true), zipToImport = zipInput?.isZip == true, group = group)
-}
-
-// Whether [dir] has what [need] names: its file, every file its instructions list, or for a need that names none, anything.
-private fun holdsGame(dir: File, need: PortCatalog.DataNeed?): Boolean {
-    if (!dir.isDirectory) return false
-    need?.fileName?.let { return PortMatch.locate(dir, it)?.isFile == true }
-    if (need != null && need.names.isNotEmpty()) return PortData.present(dir, need.names).size == need.names.size
-    return !dir.list().isNullOrEmpty()
 }
 
 // A build's own folder under Android/data, media or obb.
