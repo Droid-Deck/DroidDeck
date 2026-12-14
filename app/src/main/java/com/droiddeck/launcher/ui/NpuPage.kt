@@ -115,6 +115,17 @@ private fun protonShown(context: android.content.Context, scope: String): Proton
     return name.takeIf { it.isNotEmpty() }?.let { ProtonShown(it, own == null) }
 }
 
+/**
+ * The game's folder scan is finished, or there is none to wait for (DroidDeck does not know the folder). Until then a
+ * game that is off cannot be switched on: the scan decides whether it ships an upscaler the bridges replace.
+ */
+private fun scanDone(game: Library.SteamGame, scans: Map<String, Set<UpscalerDllScan.Kind>?>): Boolean =
+    game.gameFiles == null || scans.containsKey(game.profileKey)
+
+/** A game that is off can be switched on: its scan is done and did not find "none". */
+private fun canSwitchOn(game: Library.SteamGame, scans: Map<String, Set<UpscalerDllScan.Kind>?>): Boolean =
+    scanDone(game, scans) && scans[game.profileKey]?.isEmpty() != true
+
 /** The layer's status while a game runs with the upscaler, and that game's profile key. */
 private data class NpuLive(val status: GameUpscaler.Status, val scope: String)
 
@@ -164,16 +175,25 @@ internal fun NpuTabPage(s: FrontEndState, a: FrontEndActions, modifier: Modifier
     var filter by rememberSaveable { mutableStateOf(NpuFilter.ALL) }
     var recheck by remember { mutableIntStateOf(0) }
     val settings = rememberGameSettings("")
+    // Bumped by every save from this page: a refresh read before a save finished must not replace what it wrote.
+    val saves = remember { intArrayOf(0) }
+    fun save(change: (android.content.Context) -> GameEnvironment.Config?) {
+        saves[0]++
+        settings.save(change)
+    }
     val games = remember(s.steamGames) {
         s.steamGames.filter { it.upscalerShown() }.distinctBy { it.profileKey }.sortedBy { it.name.lowercase() }
     }
     val npu by produceState<NpuInfo?>(null, recheck) { value = withContext(Dispatchers.IO) { readNpuInfo() } }
     // Read again whenever the page shows or is checked again: the in-game menu and the game page change it too.
     LaunchedEffect(recheck) {
-        settings.config = withContext(Dispatchers.IO) { runCatching { GameEnvironmentStore.read(appContext) }.getOrNull() }
+        val before = saves[0]
+        val read = withContext(Dispatchers.IO) { runCatching { GameEnvironmentStore.read(appContext) }.getOrNull() }
+        if (read != null && before == saves[0] && !settings.saving) settings.config = read
     }
     val scans = remember { androidx.compose.runtime.mutableStateMapOf<String, Set<UpscalerDllScan.Kind>?>() }
-    LaunchedEffect(games) {
+    LaunchedEffect(games, recheck) {
+        scans.keys.filter { scans[it] == null }.forEach { scans.remove(it) }
         for (g in games) {
             val dir = g.gameFiles ?: continue
             if (scans.containsKey(g.profileKey)) continue
@@ -239,8 +259,8 @@ internal fun NpuTabPage(s: FrontEndState, a: FrontEndActions, modifier: Modifier
         if (game != null) {
             NpuGamePage(
                 game = game, config = settings.config, npu = npu, live = live?.takeIf { it.scope == game.profileKey },
-                scan = scans[game.profileKey], saving = settings.saving, top = pageTop,
-                save = { settings.save(it) }, onBack = { gameKey = null }, onProfile = { a.onGameComponents(game) },
+                scan = scans[game.profileKey], scanned = scanDone(game, scans), saving = settings.saving, top = pageTop,
+                save = ::save, onBack = { gameKey = null }, onProfile = { a.onGameComponents(game) },
             )
             return@Column
         }
@@ -260,7 +280,7 @@ internal fun NpuTabPage(s: FrontEndState, a: FrontEndActions, modifier: Modifier
                     val previous = choices[g.profileKey]
                     val next = if (on) GameUpscaler.Choice(GameUpscaler.Mode.AUTO,
                         engine = defaultUpscaleEngine(npuDefaultHere(appContext, state == NpuState.READY, state == NpuState.OFF))) else null
-                    saveUpscaleChoice(appContext, g.profileKey, previous, next, state == NpuState.READY, state == NpuState.OFF) { settings.save(it) }
+                    saveUpscaleChoice(appContext, g.profileKey, previous, next, state == NpuState.READY, state == NpuState.OFF, ::save)
                 },
             )
         }
@@ -413,7 +433,7 @@ private fun NpuOverview(
                             Column(Modifier.weight(1f)) {
                                 Text(running.name, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = colors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(
-                                    listOfNotNull(choice?.let { engineShown(it.engine, state) }, "${dims(now.status.render)} → ${dims(now.status.output)}".takeIf { now.status.output.isNotEmpty() })
+                                    listOfNotNull(now.status.backendTag.takeIf { it.isNotEmpty() } ?: choice?.let { engineShown(it.engine, state) }, "${dims(now.status.render)} → ${dims(now.status.output)}".takeIf { now.status.output.isNotEmpty() })
                                         .joinToString(" · "),
                                     fontSize = 12.5.sp, color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
                                 )
@@ -516,7 +536,7 @@ private fun NpuGames(
                                 }
                                 StatePill(running = live?.scope == g.profileKey && choice != null, active = choice != null, noUpscaler = scan?.isEmpty() == true)
                                 // A game whose folder has none of the DLLs the bridges replace can only be switched off.
-                                ToggleSwitch(choice != null, enabled = ready && (choice != null || scan?.isEmpty() != true), label = g.name) { on -> onToggle(g, on) }
+                                ToggleSwitch(choice != null, enabled = ready && (choice != null || canSwitchOn(g, scans)), label = g.name) { on -> onToggle(g, on) }
                             }
                         }
                     }
@@ -530,7 +550,7 @@ private fun NpuGames(
 @Composable
 private fun NpuGamePage(
     game: Library.SteamGame, config: GameEnvironment.Config?, npu: NpuInfo?, live: NpuLive?, scan: Set<UpscalerDllScan.Kind>?,
-    saving: Boolean, top: FocusRequester, save: ((android.content.Context) -> GameEnvironment.Config?) -> Unit,
+    scanned: Boolean, saving: Boolean, top: FocusRequester, save: ((android.content.Context) -> GameEnvironment.Config?) -> Unit,
     onBack: () -> Unit, onProfile: () -> Unit,
 ) {
     val appContext = LocalContext.current.applicationContext
@@ -564,15 +584,16 @@ private fun NpuGamePage(
     )
     val modes = listOf<GameUpscaler.Mode?>(null) + GameUpscaler.Mode.entries
     val modeOptions = modes.map { it to upscaleModeLabel(it) }
-    val engines = GameUpscaler.Engine.entries.filter { !it.npu || npuHere || npuOff }
+    val npuListed = npuDefaultHere(appContext, npuHere, npuOff)
+    val engines = GameUpscaler.Engine.entries.filter { !it.npu || npuListed }
     val engineOptions = engines.map { it to engineShown(it, state) }
-    val selectedEngine = upscale?.engine?.let { if (it.npu && !npuHere && !npuOff) GameUpscaler.effectiveEngine(it, false) else it } ?: defaultEngine
+    val selectedEngine = upscale?.engine?.let { if (it.npu && !npuListed) GameUpscaler.effectiveEngine(it, false) else it } ?: defaultEngine
     val sharpOptions = GameUpscaler.sharpnessSteps.map { it to stringResource(R.string.game_upscaler_sharpness_value, it) }
     val renderOptions = listOf<GameUpscaler.RenderSize?>(null).plus(GameUpscaler.RenderSize.entries).map { r ->
         r to (r?.let { val (w, h) = it.size(renderOutput); "$w×$h · ${renderNames.getValue(it)}" } ?: renderGame)
     }
     val on = upscale != null
-    val canTurnOn = scan?.isEmpty() != true
+    val canTurnOn = scanned && scan?.isEmpty() != true
 
     Box(Modifier.focusRequester(top)) { BackLink(game.name, compact = true, onClick = onBack) }
     Spacer(Modifier.height(4.dp))
@@ -625,11 +646,11 @@ private fun NpuGamePage(
                 modifier = Modifier.padding(top = 14.dp),
             ) {
                 SecondaryButton(stringResource(R.string.npu_game_profile), onClick = onProfile)
-                if (on) FocusText(stringResource(R.string.npu_reset), MaterialTheme.colorScheme.error) { confirmReset = true }
+                if (on && !saving) FocusText(stringResource(R.string.npu_reset), MaterialTheme.colorScheme.error) { confirmReset = true }
             }
         },
     )
-    if (confirmReset) ConfirmDialog(
+    if (confirmReset && !saving) ConfirmDialog(
         stringResource(R.string.npu_reset_title, game.name), stringResource(R.string.npu_reset_body), stringResource(R.string.npu_reset),
         onConfirm = { confirmReset = false; pick(null) }, onDismiss = { confirmReset = false },
     )

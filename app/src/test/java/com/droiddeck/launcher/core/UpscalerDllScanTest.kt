@@ -44,11 +44,27 @@ class UpscalerDllScanTest {
         assertEquals(emptySet<UpscalerDllScan.Kind>(), UpscalerDllScan.scan(root))
     }
 
-    @Test fun stopsWhenTheTimeBudgetIsUsed() {
+    @Test fun aScanThatRunsOutOfTimeIsUnknownNotNone() {
         val root = tmp.newFolder("game")
         file(root, "a/nvngx_dlss.dll")
         var t = 0L
-        assertEquals(emptySet<UpscalerDllScan.Kind>(), UpscalerDllScan.scan(root) { t.also { t += UpscalerDllScan.BUDGET_MS } })
+        assertNull(UpscalerDllScan.scan(root) { t.also { t += UpscalerDllScan.BUDGET_MS } })
+    }
+
+    @Test fun anUnknownScanIsNotKept() {
+        val root = tmp.newFolder("slow")
+        file(root, "a/nvngx_dlss.dll")
+        var t = 0L
+        assertNull(UpscalerDllScan.scan(root) { t.also { t += UpscalerDllScan.BUDGET_MS } })
+        assertNull(UpscalerDllScan.cached(root))
+        assertEquals(setOf(UpscalerDllScan.Kind.DLSS), UpscalerDllScan.scanCached(root))
+        assertEquals(setOf(UpscalerDllScan.Kind.DLSS), UpscalerDllScan.cached(root))
+    }
+
+    @Test fun aCompleteScanWithNothingIsNone() {
+        val root = tmp.newFolder("plain")
+        file(root, "game.exe")
+        assertEquals(emptySet<UpscalerDllScan.Kind>(), UpscalerDllScan.scan(root))
     }
 
     @Test fun aMissingFolderIsUnknown() {

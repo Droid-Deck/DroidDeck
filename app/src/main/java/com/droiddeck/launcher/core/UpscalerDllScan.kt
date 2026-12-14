@@ -29,7 +29,10 @@ object UpscalerDllScan {
 
     private val cache = ConcurrentHashMap<String, Set<Kind>>()
 
-    /** The kinds in [root], or null when it is not a folder. Blocks: call it off the main thread. */
+    /**
+     * The kinds in [root]; null when it is not a folder or the scan ran out of folders or time before it found any
+     * (unknown, not "none"). Blocks: call it off the main thread.
+     */
     fun scan(root: File, now: () -> Long = System::currentTimeMillis): Set<Kind>? {
         if (!root.isDirectory) return null
         val found = sortedSetOf<Kind>()
@@ -56,11 +59,12 @@ object UpscalerDllScan {
                 }
             }
         }
-        return found
+        val complete = queue.isEmpty() || found.size == Kind.entries.size
+        return if (complete || found.isNotEmpty()) found else null
     }
 
     fun cached(root: File): Set<Kind>? = cache[root.path]
 
-    /** [scan], kept per folder. */
+    /** [scan], kept per folder; an unknown result is not kept, so the next call scans again. */
     fun scanCached(root: File): Set<Kind>? = cache[root.path] ?: scan(root)?.also { cache[root.path] = it }
 }
