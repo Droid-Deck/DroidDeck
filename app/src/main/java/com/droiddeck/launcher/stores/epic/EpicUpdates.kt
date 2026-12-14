@@ -95,34 +95,45 @@ internal object EpicUpdates {
         }
     }
 
-    private fun checkOneReserved(app: Context, game: InstalledStoreGame, force: Boolean): Boolean {
+    internal fun checkOneReserved(
+        app: Context,
+        game: InstalledStoreGame,
+        force: Boolean,
+        nowMs: Long = System.currentTimeMillis(),
+        isLoggedIn: (Context) -> Boolean = EpicCredentialStore::isLoggedIn,
+        accessToken: (Context) -> String? = EpicCredentialStore::getValidAccessToken,
+        currentSidecar: (String) -> StoreGameSidecar? = { k -> StoresState.installed.firstOrNull { it.key == k }?.sidecar },
+        fetchManifest: (String, String, String, String) -> JSONObject? = { token, ns, itemId, appName ->
+            EpicApiClient.getManifestApiJson(token, ns, itemId, appName)
+                ?.let { text -> runCatching { JSONObject(text) }.getOrNull() }
+        },
+    ): Boolean {
         val key = game.key
         val sidecar = game.sidecar
         if (!eligible(sidecar)) return key in available
         if (StoresState.uninstalling.containsKey(key) || DownloadQueue.isActive(key)) return key in available
-        val now = System.currentTimeMillis()
-        if (!force && now - (checked[key] ?: 0L) < RECHECK_MS) return key in available
+        if (!force && nowMs - (checked[key] ?: 0L) < RECHECK_MS) return key in available
         val started = generation
         val snapshot = sidecar.installVersion
-        if (!EpicCredentialStore.isLoggedIn(app)) return key in available
+        if (!isLoggedIn(app)) return key in available
         if (sidecar.state == StoreGameSidecar.STATE_UPDATING) {
             StoresState.post { if (started == generation) available[key] = EpicUpdate("") }
             return true
         }
         if (snapshot.isBlank()) return false
-        val token = EpicCredentialStore.getValidAccessToken(app)
+        val token = accessToken(app)
         val info = token?.let {
-            EpicApiClient.getManifestApiJson(it, sidecar.extra["namespace"].orEmpty(), sidecar.extra["catalogItemId"].orEmpty(), sidecar.id)
-                ?.let { text -> runCatching { JSONObject(text) }.getOrNull() }
+            fetchManifest(it, sidecar.extra["namespace"].orEmpty(), sidecar.extra["catalogItemId"].orEmpty(), sidecar.id)
         }
+        if (started != generation) return false
         if (info == null) {
             checked.remove(key)
             return false
         }
-        checked[key] = now
+        checked[key] = nowMs
         val update = evaluate(info.optString("buildVersion"), snapshot)
         StoresState.post {
-            val current = StoresState.installed.firstOrNull { it.key == key }?.sidecar
+            val current = currentSidecar(key)
             if (started == generation && current != null && current.installVersion == snapshot) {
                 if (update != null) available[key] = update else available.remove(key)
             }
