@@ -261,7 +261,7 @@ object HomeApp {
 
     fun showFrontEnd(context: Context, intent: Intent = Intent(context, FrontEndActivity::class.java)) {
         val frontEnd = FrontEndActivity::class.java.name
-        val tasks = runCatching { context.getSystemService(android.app.ActivityManager::class.java)?.appTasks }.getOrNull().orEmpty()
+        val tasks = com.droiddeck.launcher.core.AppTasks.all(context)
         val own = tasks.firstOrNull { task ->
             runCatching { task.taskInfo.let { it.baseIntent.component?.className == frontEnd && it.topActivity?.className == frontEnd } }
                 .getOrDefault(false)
