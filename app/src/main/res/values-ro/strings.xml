@@ -340,6 +340,8 @@
     <string name="frozen_empty">Încă nu există stări salvate. Salvați starea din meniul unei sesiuni și va aștepta aici până o încărcați sau renunțați la ea. O actualizare a aplicației elimină stările salvate.</string>
     <string name="frozen_busy">Opriți sesiunea în desfășurare pentru a încărca această stare.</string>
     <string name="snapshot_save_failed">Sesiunea nu a putut fi salvată: %1$s</string>
+    <string name="mode_disk_spill">Repaus în stocare</string>
+    <string name="mode_disk_spill_hint">Cât timp o sesiune doarme, memoria ei este scrisă în stocare în loc să rămână în RAM, astfel încât Android o închide mai greu. Reluarea durează puțin mai mult.</string>
     <string name="mode_suspend_note">Automat pune pe pauză în fundal și reia atunci când este afișată. Manual așteaptă Reluare. Niciodată continuă să ruleze.</string>
     <string name="mode_startup">Pornire</string>
     <string name="mode_startup_session">Deschide la pornire</string>

@@ -340,6 +340,8 @@
     <string name="frozen_empty">还没有即时存档。从会话菜单中即时存档后，它会在此等待，直到你读取或舍弃它。更新应用会舍弃即时存档。</string>
     <string name="frozen_busy">请先停止正在运行的会话，才能读取此即时存档。</string>
     <string name="snapshot_save_failed">无法保存会话：%1$s</string>
+    <string name="mode_disk_spill">休眠到存储</string>
+    <string name="mode_disk_spill_hint">会话休眠时，其内存会写入存储，而不是留在 RAM 中，因此 Android 更不容易将其结束。唤醒会稍慢一些。</string>
     <string name="mode_suspend_note">自动会在后台暂停并在显示时恢复。手动会等待点按恢复。“从不”则保持运行。</string>
     <string name="mode_startup">启动</string>
     <string name="mode_startup_session">启动时打开</string>
