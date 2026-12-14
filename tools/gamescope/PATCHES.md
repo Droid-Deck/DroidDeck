@@ -533,6 +533,25 @@ second for submitted work, and releases command buffers, the cached ReShade pipe
 driver is available. If work does not drain, pending command buffers and the cached pipeline are leaked to avoid
 calling their destructors after driver teardown.
 
+## 0150 steamcompmgr: the corner park resends its motion once Steam's page is under the pointer
+
+Steam's Big Picture window is created at 1280x800 and gamescope then resizes it to the screen. Chromium resizes its
+own child windows inside it only after that. On a screen taller than 800 pixels (the Retroid Pocket Nova is 1280x960),
+the pointer parked by 0142 at the screen's bottom-right corner is outside those children for a moment, and the page
+gets a mouseleave. When the children grow back under the pointer, Xwayland sends an EnterNotify with the right
+position (1279,959), but on starts from the launcher's Play button Chromium dispatched the page's enter at (0,0) two
+milliseconds after the leave. Every later hover update reused that position, so Big Picture's search bar in the
+top-left header stayed hovered on every start. A Steam Deck's 1280x800 screen never resizes the window, so it never
+sees this.
+
+For five seconds after each corner park, `MouseCursor::checkCornerPark` asks the X server every 20 ms which child of
+Steam's window is under the pointer. When the pointer is at the corner and goes from no child to a child, one real
+motion is sent there (one pixel in, then back). Chromium then reads the true position and only the bottom bar under the
+parked pointer is hovered, as on a clean start. The check stops early when the focus leaves Steam.
+
+On the Nova, before the patch: 3 of 3 launcher starts hovered the search bar. A single 1 px X motion at the corner in
+such a session moved the hover to the bottom bar.
+
 ## 0998 Wayland backend: verified producer acquire fences for forwarded frames
 
 When the app opts in and the parent Wayland registry actually advertises
