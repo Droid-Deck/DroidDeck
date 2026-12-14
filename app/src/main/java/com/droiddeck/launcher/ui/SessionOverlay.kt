@@ -51,6 +51,7 @@ import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.PictureInPictureAlt
@@ -201,6 +202,7 @@ internal val SessionDrawerPage.title: Int get() = when (this) {
     SessionDrawerPage.VR -> R.string.drawer_page_vr
     SessionDrawerPage.EFFECTS -> R.string.drawer_page_effects
     SessionDrawerPage.GAMES -> R.string.drawer_page_game
+    SessionDrawerPage.TASKS -> R.string.drawer_page_tasks
     SessionDrawerPage.ACHIEVEMENTS -> R.string.achievements_title
     SessionDrawerPage.AGENT -> R.string.rail_agent
     SessionDrawerPage.SESSION -> R.string.mode_session
@@ -216,6 +218,7 @@ internal val SessionDrawerPage.icon get() = when (this) {
     SessionDrawerPage.VR -> VrHeadsetIcon
     SessionDrawerPage.EFFECTS -> Icons.Outlined.AutoFixHigh
     SessionDrawerPage.GAMES -> Icons.Outlined.Layers
+    SessionDrawerPage.TASKS -> Icons.Outlined.Memory
     SessionDrawerPage.ACHIEVEMENTS -> Icons.Outlined.EmojiEvents
     SessionDrawerPage.AGENT -> Icons.Outlined.Terminal
     SessionDrawerPage.SESSION -> Icons.Outlined.Settings
@@ -759,6 +762,7 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                         SessionDrawerPage.DISPLAY -> DrawerDisplayPage(host, a, track)
                         SessionDrawerPage.EFFECTS -> ScreenEffectsGroup(host, a, track)
                         SessionDrawerPage.GAMES -> DrawerGamePage(host, a, track)
+                        SessionDrawerPage.TASKS -> TasksPage { key -> focus.track(page, key) }
                         SessionDrawerPage.VR -> DrawerVrPage(host, a, glasses, glassesSettings, track)
                         SessionDrawerPage.SESSION -> DrawerSessionPage(host, a, track) { app ->
                             host.open = null

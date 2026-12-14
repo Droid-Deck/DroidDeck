@@ -126,6 +126,8 @@ class SessionService : Service() {
     private var pendingSteamGameId: String? = null
     private var pendingSteamPreviousGameId: String? = null
     private var pendingSteamPreviousGamePending = false
+    private var launchTrainers: String? = null
+    private var launchTrainerGame: String? = null
     private var pendingSteamGameGeneration = -1
     private var pendingSteamGameExitWatchToken = -1
     @Volatile private var gameExitWatchToken = 0
@@ -465,6 +467,8 @@ class SessionService : Service() {
         pipTask = false
         SessionState.program = intent?.getStringExtra(EXTRA_PROGRAM)
         SessionState.programArgs = intent?.getStringArrayExtra(EXTRA_PROGRAM_ARGS)?.toList().orEmpty()
+        launchTrainers = intent?.getStringExtra(EXTRA_TRAINERS)
+        launchTrainerGame = intent?.getStringExtra(EXTRA_TRAINER_GAME)
         SessionState.steamUi = intent?.getStringExtra(EXTRA_STEAM_UI)
         val launchSteamUrl = intent?.getStringExtra(EXTRA_STEAM_URL)
         val frontendSteamGame = intent?.getBooleanExtra(EXTRA_FRONTEND_STEAM_GAME, false) == true
@@ -893,6 +897,24 @@ class SessionService : Service() {
         }
         // Proton builds up to 11.12 report X11 text fields under this name.
         guest.add("BL_LAUNCH_DIR=" + sessionRoot.path)
+        if (SessionState.mode == MODE_RUN && SessionState.program == NoSteamLaunch.PROTON_RUN) {
+            val added = runCatching { NoSteamLaunch.addedGame(this, SessionState.programArgs) }.getOrNull()
+            val trainers = launchTrainers?.takeIf { it.isNotEmpty() } ?: added?.let { game ->
+                runCatching { com.droiddeck.launcher.frontend.Trainers.entriesJson(this, game) }
+                    .onFailure { Log.w(TAG, "could not read the game's trainers", it) }
+                    .getOrDefault("")
+            }.orEmpty()
+            val exe = launchTrainerGame?.takeIf { it.isNotEmpty() } ?: added?.guestExe.orEmpty()
+            val file = File(sessionRoot, "trainers.json")
+            if (trainers.isNotEmpty() && exe.isNotEmpty() && runCatching { file.writeText(trainers) }.isSuccess) {
+                guest.add("BL_TRAINERS=" + file.path)
+                guest.add("BL_TRAINER_GAME=" + exe)
+                Log.i(TAG, "trainers: ${trainers.length} bytes after $exe")
+            } else {
+                file.delete()
+                File(sessionRoot, "trainers.log").delete()
+            }
+        }
         GameStorage.effective(this)?.let { guest.add("DD_LIBRARY_LABEL=" + it.label.replace('"', ' ')) }
         if (SessionState.mode == MODE_STEAM && SessionState.steamUi == "desktop") guest.add("DD_STEAM_UI=desktop")
         if (SessionPrefs.desktopAsUser(this)) guest.add("DD_DESKTOP_USER=1")
@@ -3436,6 +3458,10 @@ class SessionService : Service() {
         // Never copied from an exported intent or Agent command.
         internal const val EXTRA_FRONTEND_STEAM_GAME = "com.droiddeck.launcher.FRONTEND_STEAM_GAME"
         const val EXTRA_GAME_ID = "gameId"
+        // The added game's trainers, written by the frontend when it launches the game: the session
+        // cannot look the game up again, and an empty list must mean "no trainers", not "not found".
+        const val EXTRA_TRAINERS = "trainers"
+        const val EXTRA_TRAINER_GAME = "trainerGame"
 
         fun start(
             context: Context, mode: String = MODE_STEAM, program: String? = null,
@@ -3445,6 +3471,8 @@ class SessionService : Service() {
             frontendSteamGame: Boolean = false,
             restore: Boolean = false,
             restoreSlot: String? = null,
+            trainers: String? = null,
+            trainerGame: String? = null,
         ) {
             SteamClientPrefetch.cancel()
             SessionState.activityDisplayId = displayId
@@ -3459,6 +3487,8 @@ class SessionService : Service() {
             if (steamUrl != null) intent.putExtra(EXTRA_STEAM_URL, steamUrl)
             if (frontendSteamGame) intent.putExtra(EXTRA_FRONTEND_STEAM_GAME, true)
             if (gameId != null) intent.putExtra(EXTRA_GAME_ID, gameId)
+            if (trainers != null) intent.putExtra(EXTRA_TRAINERS, trainers)
+            if (trainerGame != null) intent.putExtra(EXTRA_TRAINER_GAME, trainerGame)
             if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent)
             else context.startService(intent)
         }

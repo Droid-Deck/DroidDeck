@@ -8,6 +8,7 @@ import re
 import os
 import select
 import selectors
+import shlex
 import signal
 import socket
 import struct
@@ -30,7 +31,7 @@ FOCUS_PROPS = (
 )
 WINDOW_PROPS = (
     "STEAM_GAME", "WM_STATE", "_NET_WM_PID", "WM_CLASS", "_NET_WM_WINDOW_OPACITY", "STEAM_OVERLAY",
-    "GAMESCOPE_EXTERNAL_OVERLAY", "STEAM_INPUT_FOCUS", "_NET_WM_STATE",
+    "GAMESCOPE_EXTERNAL_OVERLAY", "STEAM_INPUT_FOCUS", "_NET_WM_STATE", "_NET_WM_NAME", "WM_NAME",
 )
 MAP_STATE = ("unmapped", "unviewable", "viewable")
 WM_STATES = {0: "withdrawn", 1: "normal", 3: "iconic"}
@@ -151,6 +152,47 @@ class X:
         r = self.request(struct.pack("<BxHI", 14, 2, window))
         return struct.unpack_from("<hhHH", r, 12) if r else None
 
+    def map_raised(self, window):
+        # XMapRaised (opcode 9): map the window if needed and raise it to the top.
+        self.s.sendall(struct.pack("<BxHI", 9, 2, window))
+
+    def set_input_focus(self, window, revert=1):
+        # XSetInputFocus (opcode 42): make the window the input focus.
+        # revert=1 -> PointerRoot; time=0 -> CurrentTime.
+        self.s.sendall(struct.pack("<BBHII", 42, revert, 3, window, 0))
+
+    def client_message(self, window, type_atom, data):
+        # A ClientMessage event (type 33) carried by SendEvent (opcode 25) to the root: how a client
+        # asks a window manager, gamescope's included, to act on a window it owns.
+        event = struct.pack("<BBHII", 33, 32, 0, window, type_atom) + struct.pack("<5I", *data)
+        self.s.sendall(struct.pack("<BBHII", 25, 0, 11, self.root, (1 << 19) | (1 << 20)) + event)
+
+    def active_window(self, window):
+        self.map_raised(window)
+        self.set_input_focus(window)
+        atom = self.atom("_NET_ACTIVE_WINDOW")
+        if atom:
+            # _NET_ACTIVE_WINDOW: source 2 means the user asked for this window, timestamp CurrentTime.
+            self.client_message(window, atom, [2, 0, 0, 0, 0])
+
+    def active_window_is(self, window, attempts=30, pause=0.05):
+        # The window manager owns _NET_ACTIVE_WINDOW: it answers with the window it focused, so this
+        # reads back whether the switch was taken rather than only that the request was sent.
+        # gamescope keeps the focused window in GAMESCOPE_FOCUSED_WINDOW and not always in the root
+        # property, so either one proves the switch.
+        if not (self.atom("_NET_ACTIVE_WINDOW") or self.atom("GAMESCOPE_FOCUSED_WINDOW")):
+            return False
+        for _ in range(attempts):
+            for name in ("_NET_ACTIVE_WINDOW", "GAMESCOPE_FOCUSED_WINDOW"):
+                value = self.prop(self.root, name)
+                if value and value[0] == window:
+                    return True
+            time.sleep(pause)
+        return False
+
+    def prop(self, window, name):
+        return self.properties(window, (name,))[name]
+
     def properties(self, window, names):
         # Resolve atoms before pipelining GetProperty so no InternAtom consumes a pending reply.
         atoms = {name: self.atom(name) for name in names}
@@ -214,6 +256,8 @@ def windows(x):
         geo = x.geometry(win) or (0, 0, 0, 0)
         cls = props["WM_CLASS"]
         state = props["WM_STATE"]
+        name = props["_NET_WM_NAME"] or props["WM_NAME"]
+        title = name.decode(errors="replace").replace("\0", " ").strip() if isinstance(name, (bytes, bytearray)) else None
         entry = {
             "window": win,
             "map": MAP_STATE[attrs[0]] if attrs[0] < 3 else attrs[0],
@@ -227,6 +271,8 @@ def windows(x):
         }
         if props["_NET_WM_WINDOW_OPACITY"]:
             entry["opacity"] = props["_NET_WM_WINDOW_OPACITY"][0]
+        if title:
+            entry["title"] = title
         for key, name in (("overlay", "STEAM_OVERLAY"), ("externalOverlay", "GAMESCOPE_EXTERNAL_OVERLAY"),
                           ("inputFocus", "STEAM_INPUT_FOCUS")):
             if props[name]:
@@ -1282,6 +1328,124 @@ def run_exec(req):
             "seconds": round(time.monotonic() - started, 3), "stdout": text("stdout"), "stderr": text("stderr")}
 
 
+DRIVE_C_CANDIDATES = ("dosdevices/c", "drive_c")
+
+
+def steam_libraries(steam):
+    """Every Steam library the client knows, the default root first."""
+    found = [steam]
+    try:
+        text = Path(steam, "steamapps", "libraryfolders.vdf").read_text(errors="replace")
+    except OSError:
+        text = ""
+    for path in re.findall(r'"path"\s+"((?:[^"\\]|\\.)*)"', text):
+        found.append(re.sub(r"\\(.)", r"\1", path))
+    seen, out = set(), []
+    for library in found:
+        key = os.path.realpath(library)
+        if key not in seen:
+            seen.add(key)
+            out.append(library)
+    return out
+
+
+def prefix_roots(app):
+    """The Proton prefixes an attached program runs in, so a bare name like taskmgr.exe resolves in the
+    game's own prefix: the runner looks the same folders up when it joins the app id's prefix."""
+    steam = os.environ.get("STEAM_COMPAT_CLIENT_INSTALL_PATH") or os.path.join(
+        os.environ.get("HOME") or "/root", ".local", "share", "Steam")
+    number = int(app)
+    # A game installed in a second library keeps its compatdata there; a shortcut id may be named
+    # with its signed 32-bit value.
+    names = [str(number)]
+    signed = number - 2 ** 32 if number >= 2 ** 31 else number
+    if str(signed) != names[0]:
+        names.append(str(signed))
+    found, seen = [], set()
+    for library in steam_libraries(steam):
+        for name in names:
+            base = os.path.join(library, "steamapps", "compatdata", name)
+            key = os.path.realpath(base)
+            if key in seen:
+                continue
+            seen.add(key)
+            found.append(os.path.join(base, "pfx"))
+            found.append(base)
+    return found
+
+
+def resolve_exe(words, start, app=None):
+    """A bare Windows program name (taskmgr.exe, wfm.exe) is not a path on the host: turn it into one
+    by looking it up in the prefix's emulated C: drive, before the runner turns it into a cwd path."""
+    program = words[0]
+    if os.sep in program or not program.lower().endswith((".exe", ".msi", ".bat", ".cmd")):
+        return words
+    roots = [start] if isinstance(start, str) and start else []
+    if app:
+        try:
+            roots.extend(prefix_roots(app))
+        except (TypeError, ValueError):
+            pass
+    roots.append(os.getcwd())
+    for root in roots:
+        if not root:
+            continue
+        for candidate in DRIVE_C_CANDIDATES:
+            base = os.path.join(root, candidate, "windows")
+            for leaf in ("system32", "syswow64"):
+                found = os.path.join(base, leaf, program)
+                if os.path.isfile(found):
+                    return [found] + words[1:]
+        drive = os.path.join(root, DRIVE_C_CANDIDATES[0])
+        for base in (drive, root):
+            found = os.path.join(base, program)
+            if os.path.isfile(found):
+                return [found] + words[1:]
+    return words
+
+
+def run_launch(req):
+    """The task manager's Run program: one command line, no shell, detached so it outlives the answer."""
+    command = req.get("command")
+    if not isinstance(command, str) or not command.strip() or "\0" in command:
+        raise AgentError("INVALID_REQUEST", "launch needs a command line")
+    try:
+        words = shlex.split(command)
+    except ValueError as error:
+        raise AgentError("INVALID_REQUEST", "the command line could not be split: %s" % error)
+    if not words:
+        raise AgentError("INVALID_REQUEST", "launch needs a command line")
+    app = str(req.get("appId") or "")
+    start = req.get("dir")
+    if app and not (app.isdigit() and 0 < int(app) < 2 ** 32):
+        raise AgentError("INVALID_REQUEST", "appId must be a decimal app id")
+    if start is not None and (not isinstance(start, str) or not os.path.isabs(start)):
+        raise AgentError("INVALID_REQUEST", "dir must be an absolute path")
+    words = resolve_exe(words, start, app)
+    if words[0].lower().endswith((".exe", ".msi", ".bat", ".cmd")):
+        runner = "/usr/local/bin/droiddeck-proton-run"
+        if not os.access(runner, os.X_OK):
+            raise AgentError("UNAVAILABLE", "this runtime cannot start Windows programs")
+        argv = [runner]
+        if app:
+            argv += ["--attach", app]
+        if isinstance(start, str) and start:
+            argv += ["--dir", start]
+        argv += ["--"] + words
+    else:
+        argv = words
+    log_path = os.path.join(os.environ.get("BL_LAUNCH_DIR") or "/tmp", "launch.log")
+    try:
+        with open(log_path, "ab") as log_file:
+            os.fchmod(log_file.fileno(), 0o600)
+            proc = subprocess.Popen(argv, cwd=start or None, stdin=subprocess.DEVNULL,
+                                    stdout=log_file, stderr=subprocess.STDOUT, start_new_session=True)
+    except OSError as error:
+        raise AgentError("EXEC_FAILED", "%s: %s" % (argv[0], error))
+    log("launch %s (pid %d)" % (argv[0], proc.pid))
+    return {"pid": proc.pid, "program": argv[0]}
+
+
 def request_timeout(req, default):
     try:
         timeout = float(req.get("timeout", default))
@@ -1292,14 +1456,36 @@ def request_timeout(req, default):
     return timeout
 
 
+def switch_window(agent_dir, req):
+    window = req.get("window")
+    if not isinstance(window, int) or window <= 0:
+        raise AgentError("INVALID_REQUEST", "switch-window needs a positive integer window id")
+    shown = displays()
+    if not shown:
+        raise AgentError("NO_DISPLAY", "This session has no X display")
+    x = X(shown[0])
+    try:
+        x.active_window(window)
+        switched = x.active_window_is(window)
+    finally:
+        x.close()
+    if not switched:
+        return {"window": window, "switched": False, "reason": "no window manager took the request"}
+    return {"window": window, "switched": True}
+
+
 def handle(agent_dir, req):
     kind = req.get("kind")
     if kind == "ping":
         return {"pid": os.getpid(), "version": VERSION, "displays": displays()}
     if kind == "exec":
         return run_exec(req)
+    if kind == "launch":
+        return run_launch(req)
     if kind == "focus":
         return focus_snapshot()
+    if kind == "switch-window":
+        return switch_window(agent_dir, req)
     if kind == "cdp":
         if req.get("op") == "targets":
             return {"targets": [{k: t.get(k) for k in ("title", "url", "type")} for t in cdp_targets(agent_dir)]}

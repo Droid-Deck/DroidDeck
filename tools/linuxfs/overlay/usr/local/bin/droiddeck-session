@@ -1021,6 +1021,16 @@ case $mode in
         3|62) fex=(/usr/local/bin/droiddeck-fex run --mode on --) ;;
       esac
     fi
+    if [ -n "${BL_TRAINERS:-}" ]; then
+      if [ -f "$BL_TRAINERS" ] && [ -x /usr/local/bin/droiddeck-trainers ]; then
+        /usr/local/bin/droiddeck-trainers "$BL_TRAINERS" "${BL_TRAINER_GAME:-}" &
+      else
+        echo "== trainer: $BL_TRAINERS is not visible, or droiddeck-trainers is missing" >&2
+        if [ -n "${BL_LAUNCH_DIR:-}" ]; then
+          echo "$(date +%H:%M:%S) the trainer list or runner is missing" >> "$BL_LAUNCH_DIR/trainers.log"
+        fi
+      fi
+    fi
     case ${target,,} in
       *.appimage)
         run_program /usr/local/bin/droiddeck-appimage-exec "$target" "$@"

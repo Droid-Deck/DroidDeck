@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Image
@@ -76,6 +77,7 @@ import com.droiddeck.launcher.frontend.SteamGameArt
 import com.droiddeck.launcher.frontend.SteamGridDb
 import com.droiddeck.launcher.frontend.SteamInputOverride
 import com.droiddeck.launcher.frontend.SteamLaunchOptions
+import com.droiddeck.launcher.frontend.Trainers
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.SessionState
 import kotlinx.coroutines.Dispatchers
@@ -484,6 +486,11 @@ internal fun AddedGameEditor(
     var version by remember { mutableIntStateOf(0) }
     var game by remember { mutableStateOf<AddedGames.Game?>(null) }
     var arts by remember { mutableStateOf<List<AddedGameArt.SlotState>>(emptyList()) }
+    var trainers by remember { mutableStateOf<List<Trainers.Trainer>>(emptyList()) }
+    var trainerOpen by remember { mutableStateOf<String?>(null) }
+    var trainerField by remember { mutableStateOf<String?>(null) }
+    var trainerAdd by remember { mutableStateOf(false) }
+    var replaceTarget by remember { mutableStateOf<String?>(null) }
     var ranked by remember { mutableStateOf<List<File>?>(null) }
     var targetOpen by remember { mutableStateOf(request.openTarget) }
     var armed by remember { mutableStateOf(false) }
@@ -501,6 +508,7 @@ internal fun AddedGameEditor(
             if (g != null) {
                 ranked = g.candidates.let { list -> if (list.any { it.path == g.exe.path }) list else listOf(g.exe) + list }
                 arts = AddedGameArt.describe(app, g)
+                trainers = Trainers.load(app, folder)
             }
         }
     }
@@ -556,6 +564,20 @@ internal fun AddedGameEditor(
             }
             val launch = g?.launchOptions ?: preview.launchOptions
             FieldRow(stringResource(R.string.edit_launch_options), onClick = { editing = "launch" }) { ValueText(launch.ifEmpty { "—" }, muted = launch.isEmpty()) }
+            Text(stringResource(R.string.trainer_title), fontSize = 12.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, top = 8.dp))
+            if (trainers.isEmpty()) Text(
+                stringResource(R.string.trainer_none), fontSize = 12.sp, color = colors.onSurfaceVariant,
+                modifier = Modifier.padding(start = 4.dp, bottom = 2.dp),
+            )
+            for (trainer in trainers) key(trainer.exe) {
+                FieldRow(File(trainer.exe).name, onClick = { if (g != null) trainerOpen = trainer.exe }) {
+                    ValueText(
+                        if (trainer.enabled) stringResource(R.string.trainer_delay_value, trainer.delay) else stringResource(R.string.trainer_off),
+                        muted = !trainer.enabled,
+                    )
+                }
+            }
+            PickerRow(Icons.Filled.Add, stringResource(R.string.trainer_add), null, enabled = g != null) { replaceTarget = null; trainerAdd = true }
             Text(stringResource(R.string.edit_artwork), fontSize = 12.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, top = 8.dp))
             for (slot in AddedGameArt.Slot.values()) key(slot) {
                 val state = arts.firstOrNull { it.slot == slot }
@@ -598,6 +620,61 @@ internal fun AddedGameEditor(
             }
         }
     }
+    val updateTrainers: (List<Trainers.Trainer>) -> Unit = { list -> change { AddedGameEdits.setTrainers(app, folder, list) } }
+    val openTrainer = trainers.firstOrNull { it.exe == trainerOpen }
+    if (openTrainer != null) {
+        val index = trainers.indexOfFirst { it.exe == openTrainer.exe }
+        TrainerDialog(
+            trainer = openTrainer,
+            canMoveUp = index > 0,
+            canMoveDown = index in 0 until trainers.lastIndex,
+            onClose = { trainerOpen = null },
+            onProgram = { replaceTarget = openTrainer.exe; trainerAdd = true },
+            onArgs = { trainerField = "args" },
+            onDelay = { trainerField = "delay" },
+            onEnabled = { on -> updateTrainers(trainers.map { if (it.exe == openTrainer.exe) it.with(enabled = on) else it }) },
+            onMove = { step ->
+                val to = index + step
+                if (to in trainers.indices) updateTrainers(Trainers.move(trainers, index, to))
+            },
+            onRemove = {
+                updateTrainers(trainers.filterNot { it.exe == openTrainer.exe })
+                trainerOpen = null
+            },
+        )
+    }
+    when (trainerField) {
+        "args" -> openTrainer?.let { trainer ->
+            TextEntryDialog(stringResource(R.string.trainer_args), trainer.args, onDismiss = { trainerField = null }) { value ->
+                updateTrainers(trainers.map { if (it.exe == trainer.exe) it.with(args = value) else it })
+                trainerField = null
+            }
+        }
+        "delay" -> openTrainer?.let { trainer ->
+            TextEntryDialog(stringResource(R.string.trainer_delay), trainer.delay.toString(), onDismiss = { trainerField = null }) { value ->
+                val seconds = value.trim().toIntOrNull()?.coerceIn(0, 600)
+                if (seconds != null) updateTrainers(trainers.map { if (it.exe == trainer.exe) it.with(delay = seconds) else it })
+                trainerField = null
+            }
+        }
+    }
+    if (trainerAdd) ExePickerDialog(
+        stringResource(if (replaceTarget == null) R.string.trainer_add else R.string.trainer_program),
+        start = g.folder,
+        onDismiss = { trainerAdd = false; replaceTarget = null },
+        onPick = { exe ->
+            val target = replaceTarget
+            trainerAdd = false
+            replaceTarget = null
+            change {
+                val next = if (target == null) Trainers.add(app, folder, trainers, exe)
+                else if (!exe.isFile || AddedGames.guestPath(app, exe) == null ||
+                    trainers.any { it.exe == exe.path && it.exe != target }) trainers
+                else trainers.map { if (it.exe == target) it.with(exe = exe.path) else it }
+                AddedGameEdits.setTrainers(app, folder, next)
+            }
+        },
+    )
     if (otherExe) ExePickerDialog(stringResource(R.string.games_pick_exe_title), start = g.folder, onDismiss = { otherExe = false }, onPick = { exe ->
         targetOpen = false
         scope.launch {
@@ -614,6 +691,55 @@ internal fun AddedGameEditor(
     val logoTarget = artTarget
     val loaded = position
     if (logoOpen && logoTarget != null && loaded != null) LogoPositionHost(logoTarget, arts, loaded, onBack = { logoOpen = false }, onCloseAll = { logoOpen = false; close() }) { version++; onChanged() }
+}
+
+@Composable
+private fun TrainerDialog(
+    trainer: Trainers.Trainer, canMoveUp: Boolean, canMoveDown: Boolean,
+    onClose: () -> Unit, onProgram: () -> Unit, onArgs: () -> Unit, onDelay: () -> Unit,
+    onEnabled: (Boolean) -> Unit, onMove: (Int) -> Unit, onRemove: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val shown = rememberShown(onClose)
+    val close = { shown.targetState = false }
+    var armed by remember(trainer.exe) { mutableStateOf(false) }
+    AppDialog(shown, close, "trainer", wide = false, maxWidth = 460.dp) {
+        DialogTitleRow(File(trainer.exe).name, onClose = close)
+        Column(
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+        ) {
+            FieldRow(stringResource(R.string.trainer_program), onClick = onProgram) { ValueText(File(trainer.exe).name) }
+            FieldRow(stringResource(R.string.trainer_args), onClick = onArgs) {
+                ValueText(trainer.args.ifEmpty { "—" }, muted = trainer.args.isEmpty())
+            }
+            FieldRow(stringResource(R.string.trainer_delay), onClick = onDelay) {
+                ValueText(stringResource(R.string.trainer_delay_value, trainer.delay))
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+            ) {
+                Text(stringResource(R.string.trainer_enabled), fontSize = 14.sp, color = colors.onBackground, modifier = Modifier.weight(1f))
+                ToggleSwitch(trainer.enabled, label = stringResource(R.string.trainer_enabled), onChange = onEnabled)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                SecondaryButton(stringResource(R.string.trainer_move_up), enabled = canMoveUp, compact = true, modifier = Modifier.weight(1f)) { onMove(-1) }
+                SecondaryButton(stringResource(R.string.trainer_move_down), enabled = canMoveDown, compact = true, modifier = Modifier.weight(1f)) { onMove(1) }
+            }
+            Box(
+                Modifier.fillMaxWidth().padding(top = 8.dp).clip(Shape12)
+                    .background(if (armed) colors.error.copy(alpha = 0.18f) else androidx.compose.ui.graphics.Color.Transparent)
+                    .clickable(role = Role.Button) { if (!armed) armed = true else onRemove() }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    stringResource(if (armed) R.string.trainer_remove_confirm else R.string.trainer_remove),
+                    fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.error,
+                )
+            }
+        }
+    }
 }
 
 private fun hostPath(context: android.content.Context, game: AddedGames.Game): String {

@@ -1899,6 +1899,13 @@ object SessionPrefs {
         prefs(context).edit().putString("addedLaunch:$folderPath", options.trim()).apply()
     }
 
+    fun addedGameTrainers(context: Context, folderPath: String): String =
+        prefs(context).getString("addedTrainers:$folderPath", "") ?: ""
+
+    fun setAddedGameTrainers(context: Context, folderPath: String, json: String) {
+        prefs(context).edit().putString("addedTrainers:$folderPath", json).apply()
+    }
+
     fun addedGameAdopted(context: Context, folderPath: String, field: String): String? =
         prefs(context).getString("addedAdopted:$field:$folderPath", null)
 

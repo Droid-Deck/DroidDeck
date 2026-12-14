@@ -1204,5 +1204,98 @@ class VrFocusTest(unittest.TestCase):
         self.assertEqual(signal.SIG_IGN, signal.getsignal(36))
 
 
+class Recorder:
+    def __init__(self):
+        self.sent = []
+
+    def sendall(self, data):
+        self.sent.append(data)
+
+
+class SwitchWindowTest(unittest.TestCase):
+    def test_the_window_is_asked_of_the_window_manager(self):
+        x = agent.X.__new__(agent.X)
+        x.s = Recorder()
+        x.root = 0x900
+        x._atoms = {"_NET_ACTIVE_WINDOW": 0x1234}
+        x.active_window(0x45)
+        self.assertEqual(x.s.sent[0], struct.pack("<BxHI", 9, 2, 0x45))
+        self.assertEqual(x.s.sent[1], struct.pack("<BBHII", 42, 1, 3, 0x45, 0))
+        head = struct.unpack("<BBHII", x.s.sent[2][:12])
+        self.assertEqual(head, (25, 0, 11, 0x900, (1 << 19) | (1 << 20)))
+        event = struct.unpack("<BBHII5I", x.s.sent[2][12:])
+        self.assertEqual(event[:5], (33, 32, 0, 0x45, 0x1234))
+        self.assertEqual(event[5], 2)
+
+    def test_the_manager_answer_is_waited_for(self):
+        x = agent.X.__new__(agent.X)
+        x.s = Recorder()
+        x.root = 0x900
+        x._atoms = {"_NET_ACTIVE_WINDOW": 0x1234}
+        x.prop = lambda window, name, length=1024: [0x45]
+        with patch.object(agent.time, "sleep"):
+            self.assertTrue(x.active_window_is(0x45))
+        x.prop = lambda window, name, length=1024: [0x99]
+        with patch.object(agent.time, "sleep"):
+            self.assertFalse(x.active_window_is(0x45))
+
+    def test_switching_reports_only_a_window_the_manager_took(self):
+        for answer, switched in ((True, True), (False, False)):
+            with self.subTest(switched=switched):
+                class FakeX:
+                    def __init__(self, display):
+                        self.activated = []
+
+                    def active_window(self, window):
+                        self.activated.append(window)
+
+                    def active_window_is(self, window):
+                        return answer
+
+                    def close(self):
+                        pass
+
+                with patch.object(agent, "X", FakeX), patch.object(agent, "displays", return_value=[":0"]):
+                    fake = FakeX(":0")
+                    with patch.object(agent, "X", lambda display: fake):
+                        reply = agent.switch_window(Path("/"), {"window": 9})
+                self.assertEqual(reply["window"], 9)
+                self.assertEqual(reply["switched"], switched)
+                self.assertEqual(fake.activated, [9])
+
+    def test_bad_requests_are_refused(self):
+        with self.assertRaises(agent.AgentError):
+            agent.switch_window(Path("/"), {"window": 0})
+        with patch.object(agent, "displays", return_value=[]):
+            with self.assertRaises(agent.AgentError):
+                agent.switch_window(Path("/"), {"window": 9})
+
+
+class RunProgramTest(unittest.TestCase):
+    def test_a_bare_program_name_resolves_in_the_attached_prefix(self):
+        with tempfile.TemporaryDirectory() as steam, \
+             patch.dict(os.environ, {"STEAM_COMPAT_CLIENT_INSTALL_PATH": steam}):
+            found = Path(steam) / "steamapps" / "compatdata" / "123" / "pfx" / "dosdevices" / "c" / "windows" / "system32"
+            found.mkdir(parents=True)
+            (found / "taskmgr.exe").write_bytes(b"")
+            self.assertEqual(agent.resolve_exe(["taskmgr.exe"], None, "123"),
+                             [str(found / "taskmgr.exe")])
+            self.assertEqual(agent.resolve_exe(["/full/path/x.exe"], None, "123"), ["/full/path/x.exe"])
+            self.assertEqual(agent.resolve_exe(["taskmgr.exe"], None, None), ["taskmgr.exe"])
+
+    def test_a_bare_name_resolves_in_a_second_library_and_a_signed_prefix(self):
+        with tempfile.TemporaryDirectory() as steam, tempfile.TemporaryDirectory() as library:
+            os.makedirs(os.path.join(steam, "steamapps"))
+            found = (Path(library) / "steamapps" / "compatdata" / "-1418194900" / "pfx" /
+                     "dosdevices" / "c" / "windows" / "system32")
+            found.mkdir(parents=True)
+            (found / "taskmgr.exe").write_bytes(b"")
+            (Path(steam) / "steamapps" / "libraryfolders.vdf").write_text(
+                '"libraryfolders" { "0" { "path" "%s" } }' % library)
+            with patch.dict(os.environ, {"STEAM_COMPAT_CLIENT_INSTALL_PATH": steam}):
+                self.assertEqual(agent.resolve_exe(["taskmgr.exe"], None, "2876772396"),
+                                 [str(found / "taskmgr.exe")])
+
+
 if __name__ == "__main__":
     unittest.main()
