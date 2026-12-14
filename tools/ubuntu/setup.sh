@@ -85,10 +85,14 @@ install_turnip() {
 }
 
 divert_to() {
-  local path=$1 target=$2 owner=$3
+  local path=$1 target=$2 owner=$3 kind=${4:-link}
   [ -e "$path" ] || [ -L "$path" ] || return 0
   dpkg-divert --package "$owner" --rename --divert "$path.distrib" --add "$path"
-  ln -sf "$target" "$path"
+  if [ "$kind" = stub ]; then
+    sh "$here/diversion-stub" "$path" "$target" install
+  else
+    ln -sf "$target" "$path"
+  fi
 }
 
 record_apt_state() {
@@ -97,6 +101,15 @@ record_apt_state() {
   for f in /etc/apt/sources.list /etc/apt/sources.list.d/* /etc/apt/keyrings/* /etc/apt/trusted.gpg.d/* /usr/share/keyrings/*; do
     [ -f "$f" ] && echo "$f $(sha256sum "$f" | cut -d' ' -f1)"
   done > /usr/share/droiddeck/apt/system-sources.txt
+}
+
+verify_ibus_runtime() {
+  local path
+  for path in /usr/bin/ibus /usr/bin/ibus-daemon /usr/libexec/ibus-dconf; do
+    [ -x "$path" ] || { printf 'Missing executable required for Steam IBus: %s\n' "$path" >&2; return 1; }
+  done
+  /usr/bin/ibus-daemon --version
+  /usr/bin/python3 -c 'import gi; gi.require_version("IBus", "1.0"); from gi.repository import IBus; assert IBus.Bus'
 }
 
 finish() {
@@ -129,6 +142,7 @@ if [ "$stage" = runtime ]; then
 
   grep -v '^$' "$here/packages-runtime.txt" | xargs apt-get install -y --no-install-recommends
   install_held
+  verify_ibus_runtime
   build_package droiddeck-runtime "$here/overlay-runtime" "$here/protected-runtime.txt" "DroidDeck's Ubuntu runtime"
 
   update-alternatives --install /usr/bin/sudo sudo /usr/local/bin/sudo 1000
@@ -179,8 +193,8 @@ grep -v '^$' "$here/packages-desktop.txt" | xargs apt-get install -y firefox
 install_held
 build_package droiddeck-desktop "$here/overlay-desktop" "$here/protected-desktop.txt" "DroidDeck's Plasma desktop"
 
-divert_to /usr/bin/pkexec /usr/local/bin/pkexec droiddeck-desktop
-divert_to /usr/lib/snapd/snap-confine /usr/local/bin/droiddeck-snap-confine droiddeck-desktop
+divert_to /usr/bin/pkexec /usr/local/bin/pkexec droiddeck-desktop stub
+divert_to /usr/lib/snapd/snap-confine /usr/local/bin/droiddeck-snap-confine droiddeck-desktop stub
 mkdir -p /snap/bin /var/lib/snapd/desktop/applications
 rm -rf /etc/skel/Desktop
 finish

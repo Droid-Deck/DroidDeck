@@ -209,7 +209,7 @@ class AgentSecurityTest {
 
     @Test fun fastPathLibraryIsValidatedAndSelectedForOneSession() {
         AgentAccess.setCommandsEnabled(context, true)
-        val source = File(AgentEnv.inbox(context).apply { mkdirs() }, "libblfastpath.so")
+        val source = File(AgentEnv.inbox(context).apply { mkdirs() }, "libddfastpath.so")
         source.writeText("wrong architecture")
         refused("INVALID_LIBRARY") { AgentEnv.override(context, source.name) }
         val header = ByteArray(64)
@@ -227,9 +227,41 @@ class AgentSecurityTest {
         assertEquals(64, response.getString("sha256").length)
         assertEquals(ProotFastPath.LIBRARY, AgentEnv.fastPathLibrary(context))
         AgentEnv.beginSession(context)
-        assertEquals("/opt/droiddeck-agent/bin/libblfastpath.so", AgentEnv.fastPathLibrary(context))
+        assertEquals("/opt/droiddeck-agent/bin/libddfastpath.so", AgentEnv.fastPathLibrary(context))
         AgentEnv.endSession(context)
         assertEquals(ProotFastPath.LIBRARY, AgentEnv.fastPathLibrary(context))
+    }
+
+    @Test fun aFastPathOverrideQueuedUnderTheOldNameStillApplies() {
+        AgentAccess.setCommandsEnabled(context, true)
+        File(AgentEnv.inbox(context).apply { mkdirs() }, "libblfastpath.so").writeText("old")
+        refused("INVALID_NAME") { AgentEnv.override(context, "libblfastpath.so") }
+        val bin = File(LinuxRuntime.rootDir(context), "opt/droiddeck-agent/bin").apply { mkdirs() }
+        File(bin, "libblfastpath.so").writeText("queued")
+        File(context.filesDir, "agent-env.json").writeText("""{"pendingOverrides":["libblfastpath.so"]}""")
+        AgentEnv.beginSession(context)
+        assertEquals("/opt/droiddeck-agent/bin/libddfastpath.so", AgentEnv.fastPathLibrary(context))
+        assertEquals("queued", File(bin, "libddfastpath.so").readText())
+        assertFalse(File(bin, "libblfastpath.so").exists())
+        AgentEnv.endSession(context)
+    }
+
+    @Test fun aQueuedOldNameOverrideThatCannotBeRenamedWaits() {
+        AgentAccess.setCommandsEnabled(context, true)
+        val bin = File(LinuxRuntime.rootDir(context), "opt/droiddeck-agent/bin").apply { mkdirs() }
+        File(bin, "libblfastpath.so").writeText("queued")
+        File(context.filesDir, "agent-env.json").writeText("""{"pendingOverrides":["libblfastpath.so"]}""")
+        bin.setWritable(false)
+        try {
+            org.junit.Assume.assumeFalse(bin.canWrite())
+            AgentEnv.beginSession(context)
+            assertEquals(ProotFastPath.LIBRARY, AgentEnv.fastPathLibrary(context))
+            assertTrue(File(bin, "libblfastpath.so").isFile)
+            val state = JSONObject(File(context.filesDir, "agent-env.json").readText())
+            assertEquals("libddfastpath.so", state.getJSONArray("pendingOverrides").getString(0))
+        } finally {
+            bin.setWritable(true)
+        }
     }
 
     @Test fun environmentValuesAreNotLogged() {
@@ -299,6 +331,15 @@ class AgentSecurityTest {
         assertTrue(AgentPrefs.set(context, "session", "test", "bool", "true").getBoolean("value"))
         val error = refused("INVALID_PREF") { AgentPrefs.set(context, "session", "test", "int", "synthetic-private-value") }
         assertFalse(error.message!!.contains("synthetic-private-value"))
+    }
+
+    @Test fun preferenceGetReportsStoredTypes() {
+        AgentAccess.setCommandsEnabled(context, true)
+        AgentPrefs.set(context, "session", "position", "long", "5000")
+        AgentPrefs.set(context, "session", "scale", "float", "1")
+        val types = AgentPrefs.get(context, "session").getJSONObject("types")
+        assertEquals("long", types.getString("position"))
+        assertEquals("float", types.getString("scale"))
     }
 
     @Test fun overrideRefusesLinksAndTraversalNames() {

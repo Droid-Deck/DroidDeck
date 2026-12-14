@@ -27,9 +27,45 @@ class LibraryEntriesTest {
         assertNull(entries[2].game)
     }
 
+    @Test fun ownedSteamGamesJoinTheSteamTabAndAnInstalledOneShowsOnce() {
+        val games = listOf(Library.SteamGame(440, "Team Fortress 2", null, "Steam library"))
+        val library = mapOf(Store.STEAM to listOf(owned(Store.STEAM, "440", "Team Fortress 2"), owned(Store.STEAM, "620", "Portal 2")))
+        val entries = libraryEntries(games, library, emptySet())
+        assertEquals(listOf("app:440", "app:steamstore:620"), entries.map { it.key })
+        assertEquals(listOf(Library.SOURCE_STEAM, Library.SOURCE_STEAM), entries.map { it.source })
+        assertFalse(entries[1].installed)
+        assertEquals("app:620", entries[1].favoriteKey)
+        assertEquals(listOf("steam"), librarySources(entries, listOf(Store.STEAM.id, "epic")))
+    }
+
     @Test fun theEpicLauncherIsNotAGame() {
         val launcher = Library.SteamGame(0, Library.EPIC_LAUNCHER_NAME, null, Library.EPIC_LAUNCHER)
         assertEquals(emptyList<String>(), libraryEntries(listOf(launcher), emptyMap(), emptySet()).map { it.key })
+    }
+
+    @Test fun randomGamesIncludeInstalledShortcutsAndOwnedGamesFromEveryStore() {
+        val local = Library.SteamGame(-5, "Custom game", null, Library.ADDED)
+        val owned = Store.entries.associateWith { listOf(owned(it, "owned")) }
+        val entries = libraryEntries(listOf(local), owned, emptySet())
+        assertEquals(listOf("app:-5") + Store.entries.map { "app:${it.id}:owned" }, randomGameEntries(entries) { false }.map { it.key })
+    }
+
+    @Test fun randomGamesExcludeHiddenGamesSoundtracksLaunchersAndUnownedProducts() {
+        val game = Library.SteamGame(440, "Game", null, "internal")
+        val soundtrack = Library.SteamGame(620, "Soundtrack", null, "internal", soundtrack = true)
+        val launcher = Library.SteamGame(-5, "Battle.net", null, Library.BATTLENET_LAUNCHER)
+        val unowned = CatalogItem(Store.ITCH, "collection", "Not owned", null)
+        val entries = libraryEntries(listOf(game, soundtrack, launcher), mapOf(Store.ITCH to listOf(unowned)), emptySet())
+        assertEquals(listOf("app:440"), randomGameEntries(entries) { false }.map { it.key })
+        assertTrue(randomGameEntries(entries) { it.key == "app:440" }.isEmpty())
+    }
+
+    @Test fun randomGamesKeepInstalledGamesAfterAccessExpiresAndSubscriptionGamesBeforeInstall() {
+        val installed = Library.SteamGame(-5, "Installed", null, Library.ADDED, source = "xbox", storeId = "expired")
+        val expired = CatalogItem(Store.XBOX, "expired", "Expired access", null)
+        val subscription = CatalogItem(Store.XBOX, "subscription", "Game Pass", null, subscription = true)
+        val entries = libraryEntries(listOf(installed), mapOf(Store.XBOX to listOf(expired, subscription)), emptySet())
+        assertEquals(entries, randomGameEntries(entries) { false })
     }
 
     @Test fun aStoreInstallTheLibraryHasNotScannedYetCountsAsInstalled() {
@@ -82,6 +118,25 @@ class LibraryEntriesTest {
         assertEquals(listOf("steam", "xbox", "epic", "gog", "added"), librarySources(entries, listOf("xbox", "epic", "gog")))
     }
 
+    @Test fun theLibrarysOwnTabsSitAfterTheTabTheyFollow() {
+        val entries = listOf("added", "gog", "steam", "epic", "xbox").map { LibraryEntry(it, it, it, null, null, true) }
+        val order = listOf("xbox", "epic", "gog")
+        assertEquals(listOf("steam", "xbox", "added", "epic", "gog"), librarySources(entries, order, places = listOf("added" to "xbox")))
+        assertEquals(listOf("added", "steam", "xbox", "epic", "gog"), librarySources(entries, order, places = listOf("added" to "", "favorites" to "added", "steam" to "favorites")))
+        assertEquals(listOf("xbox", "epic", "steam", "gog", "added"), librarySources(entries, order, places = listOf("favorites" to "epic", "steam" to "favorites", "added" to "nope")))
+    }
+
+    @Test fun hidingTheTabALibraryTabFollowsKeepsItInPlace() {
+        val entries = listOf("added", "gog", "epic", "xbox").map { LibraryEntry(it, it, it, null, null, true) }
+        assertEquals(listOf("xbox", "added", "gog"), librarySources(entries, listOf("xbox", "epic", "gog"), places = listOf("added" to "epic"), offStores = setOf("epic")))
+    }
+
+    @Test fun placesRoundTripThroughTheirOrder() {
+        val order = listOf("epic", "steam", "favorites", LIBRARY_HIDDEN, "gog", "xbox", "added")
+        assertEquals(order, placeLibraryTabs(listOf("epic", "gog", "xbox"), libraryPlacesOf(order)))
+        assertEquals(listOf("favorites", "steam", "epic", "gog", "added", LIBRARY_HIDDEN), placeLibraryTabs(listOf("epic", "gog"), emptyList()))
+    }
+
     @Test fun librarySourcesIgnoreUnknownAndDuplicateOrderEntriesAndAppendNewStores() {
         val entries = listOf("epic", "gog", "battlenet").map { LibraryEntry(it, it, it, null, null, false) }
         assertEquals(listOf("epic", "gog", "battlenet"), librarySources(entries, listOf("missing", "epic", "epic", "amazon")))
@@ -90,6 +145,19 @@ class LibraryEntriesTest {
     @Test fun aSignedInStoreWithNoGamesKeepsItsPlaceInTheStoreOrder() {
         val entries = listOf("steam", "xbox").map { LibraryEntry(it, it, it, null, null, true) }
         assertEquals(listOf("steam", "xbox", "itch", "gamejolt"), librarySources(entries, listOf("xbox", "itch", "gamejolt"), setOf("itch", "gamejolt")))
+    }
+
+    @Test fun everySignedInStoreKeepsItsTabWhenItsLibraryIsEmptyOrFailedToLoad() {
+        val entries = listOf(LibraryEntry("epic:1", "epic", "Game", null, null, true))
+        val order = listOf("epic", Store.ROCKSTAR.id, "gog")
+        val always = alwaysLibraryTabs(listOf(Store.STEAM, Store.ROCKSTAR), stores = true, soundMode = false)
+        assertEquals(listOf("steam", "epic", "rockstar", "battlenet", "added"), librarySources(entries, order, always))
+    }
+
+    @Test fun signedOutStoresAndSoundtrackModeDoNotGainEmptyTabs() {
+        assertEquals(setOf("added", "battlenet"), alwaysLibraryTabs(emptyList(), stores = true, soundMode = false))
+        assertEquals(setOf("added", "battlenet"), alwaysLibraryTabs(listOf(Store.STEAM, Store.ROCKSTAR), stores = true, soundMode = true))
+        assertEquals(emptySet<String>(), alwaysLibraryTabs(emptyList(), stores = false, soundMode = false))
     }
 
     @Test fun gameKeysNameEitherAnAppOrAStoreProduct() {

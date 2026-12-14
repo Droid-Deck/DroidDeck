@@ -5,7 +5,10 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import runpy
+import shlex
 import tempfile
+import time
 import unittest
 import zlib
 from unittest.mock import Mock, patch
@@ -24,6 +27,15 @@ def load(name):
 imports = load('droiddeck-steam-games')
 shortcuts = load('droiddeck-steam-shortcuts')
 library = load('droiddeck-steam-library')
+
+
+class ManifestTextTest(unittest.TestCase):
+    def test_minimal_and_bare_text_is_exact(self):
+        build = runpy.run_path(str(BIN / 'steam-compatibility'))['manifest_text']
+        minimal = ('"AppState"\n{\n    "appid" "7"\n    "Universe" "1"\n    "name" "A \\"B\\" C D"\n'
+                   '    "StateFlags" "4"\n    "installdir" "DroidDeck-7"\n}\n')
+        self.assertEqual(minimal, build(7, 'A "B"\nC\rD', 'DroidDeck-7'))
+        self.assertEqual(minimal[:-2] + '    "AutoUpdateBehavior" "1"\n}\n', build(7, 'A "B"\nC\rD', 'DroidDeck-7', True))
 
 
 class ImportsTest(unittest.TestCase):
@@ -247,6 +259,27 @@ class ImportsTest(unittest.TestCase):
     def test_watch_never_looks_up_store_installs(self):
         listing = self.root / 'games.json'
         listing.write_text(json.dumps([dict(self.game, store='gog')]))
+        with patch.object(imports, 'identify') as identify:
+            imports.watch(str(self.steam), str(listing))
+        identify.assert_not_called()
+
+    def test_another_program_of_a_steam_install_stays_a_shortcut_beside_the_steam_app(self):
+        game, library = self.steam_install()
+        other = dict(game, name='Mod Launcher', exe=str(Path(game['folder']) / 'ModLauncher.exe'),
+                     appid=0x87654322, route=False)
+        Path(other['exe']).write_bytes(b'mod')
+        imports.save_json(self.acct / 'config' / imports.STATE,
+                          dict(account='123', owned={'42': True}, candidates={game['folder']: 42},
+                               sources={game['folder']: imports.source_stamp(game)}))
+        games, routes = imports.route(self.steam, self.acct, [game, other])
+        self.assertEqual([other], games)
+        self.assertEqual({str(game['appid']): 42}, routes)
+        link = self.steam / 'steamapps/compatdata' / str(other['appid'] & 0xFFFFFFFF)
+        self.assertEqual(library / 'steamapps/compatdata/42', link.resolve())
+
+    def test_watch_never_looks_up_programs_that_are_not_the_steam_apps_own(self):
+        listing = self.root / 'games.json'
+        listing.write_text(json.dumps([dict(self.game, route=False)]))
         with patch.object(imports, 'identify') as identify:
             imports.watch(str(self.steam), str(listing))
         identify.assert_not_called()
@@ -682,6 +715,21 @@ class ImportsTest(unittest.TestCase):
         self.assert_not_imported_as(480)
         self.assertEqual(b'game', self.exe.read_bytes())
 
+    def test_spacewar_import_is_released_for_a_program_that_is_not_the_steam_apps_own(self):
+        self.import_as(480)
+        other = dict(self.game, appid=0x87654322, route=False)
+        with patch('builtins.print'):
+            self.assertEqual(([other], {}), imports.route(self.steam, self.acct, [other]))
+        self.assert_not_imported_as(480)
+        self.assertEqual(b'game', self.exe.read_bytes())
+
+    def test_a_steam_import_stays_when_another_program_of_the_install_is_listed(self):
+        self.snapshot()
+        imports.route(self.steam, self.acct, [self.game])
+        other = dict(self.game, appid=0x87654322, route=False)
+        imports.route(self.steam, self.acct, [other])
+        self.assertTrue((self.steam / 'steamapps/appmanifest_42.acf').is_file())
+
     def test_import_follows_the_app_the_files_name_now(self):
         self.snapshot()
         imports.route(self.steam, self.acct, [self.game])
@@ -848,6 +896,54 @@ class SteamProbeTest(unittest.TestCase):
         self.assertEqual({'42': True, '43': False}, result['owned'])
         self.assertEqual([('user', 7, 9), ('pipe', 7)], calls)
         library.CreateInterface.assert_called_once_with(b'SteamClient020', None)
+
+
+def gone(pid):
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z"
+    except FileNotFoundError:
+        return True
+
+
+class ClientLibraryTest(unittest.TestCase):
+    def setUp(self):
+        env = patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("DD_STEAMCLIENT", None)
+        os.environ.pop("DD_STEAMCLIENT_FROM", None)
+
+    def test_the_selected_client_supplies_its_own_library(self):
+        self.assertEqual(Path("/steam/steamrtarm64/steamclient.so"), imports.client_library("/steam"))
+
+    def test_another_client_is_reached_through_the_library_its_build_names(self):
+        with patch.dict(os.environ, {"DD_STEAMCLIENT_FROM": "echo /matched/linuxarm64"}):
+            self.assertEqual(Path("/matched/linuxarm64/steamclient.so"), imports.client_library("/steam"))
+
+    def test_a_library_resolved_by_the_watcher_is_used_as_given(self):
+        with patch.dict(os.environ, {"DD_STEAMCLIENT": "/given/steamclient.so", "DD_STEAMCLIENT_FROM": "false"}):
+            self.assertEqual(Path("/given/steamclient.so"), imports.client_library("/steam"))
+
+    def test_a_selection_past_its_deadline_is_stopped_with_everything_it_started(self):
+        with tempfile.TemporaryDirectory() as work:
+            pid = Path(work) / "pid"
+            source = f"""sh -c 'sleep 30 & echo $! > "$1"; wait' sh {shlex.quote(str(pid))}"""
+            with patch.dict(os.environ, {"DD_STEAMCLIENT_FROM": source}), patch.object(imports, "SDK_DEADLINE", 1):
+                with self.assertRaises(RuntimeError):
+                    imports.client_library("/steam")
+            child = int(pid.read_text())
+            for _ in range(50):
+                if gone(child):
+                    break
+                time.sleep(0.1)
+            self.assertTrue(gone(child))
+
+    def test_no_library_is_loaded_when_none_matches_the_running_client(self):
+        for source in ("false", "true"):
+            with patch.dict(os.environ, {"DD_STEAMCLIENT_FROM": source}), patch.object(imports.C, "CDLL") as loaded:
+                with self.assertRaises(RuntimeError):
+                    imports.probe("/steam", [1])
+                loaded.assert_not_called()
 
 
 if __name__ == '__main__':
