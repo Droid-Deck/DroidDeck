@@ -1725,8 +1725,8 @@
     <string name="drivers_updated_to_restart">已更新到 %1$s %2$s。顯示驅動程式會在 DroidDeck 重新啟動後生效。</string>
     <string name="drivers_auto_waits_for_session">驅動程式更新會等到工作階段結束後進行。</string>
     <string name="drivers_auto_waits_for_network">結束行動數據與省電模式後，將下載 %1$s %2$s。</string>
-    <string name="drivers_skipping_bad">%1$s %2$s 在此裝置上未能啟動工作階段，自動模式繼續使用可用的驅動程式。</string>
-    <string name="drivers_rolled_back">%1$s 兩次未能啟動工作階段，自動模式已回到可用的驅動程式。</string>
+    <string name="drivers_skipping_bad">%1$s %2$s 在此裝置上無法執行遊戲，因此自動模式會繼續使用可用的驅動程式。</string>
+    <string name="drivers_rolled_back">%1$s 兩次無法執行遊戲，因此自動模式已改回可用的驅動程式。</string>
     <string name="drivers_switched_to">已切換到 %1$s %2$s。</string>
     <string name="drivers_switched_to_restart">已切換到 %1$s %2$s。顯示驅動程式會在 DroidDeck 重新啟動後生效。</string>
     <string name="drivers_using">正在使用 %1$s %2$s。</string>
@@ -4626,7 +4626,6 @@
     <string name="game_upscaler_sharpness">銳利度</string>
     <string name="game_upscaler_sharpness_value">%1$d%%</string>
     <string name="game_upscaler_sigfix">DLSS 簽章修正</string>
-    <string name="game_upscaler_npu_sync">NPU 同步</string>
     <string name="game_upscaler_files">放大器檔案</string>
     <string name="game_upscaler_files_ready">就緒</string>
     <string name="game_upscaler_files_missing">尚未下載</string>
@@ -4641,6 +4640,15 @@
     <string name="game_upscaler_npu_prep_failed">NPU 準備失敗</string>
     <string name="game_upscaler_npu_prep_progress">正在準備… %1$d%%</string>
     <string name="game_upscaler_npu_prep_button_ready">就緒 · %1$d%%</string>
+    <string name="game_upscaler_npu_off">NPU 已關閉</string>
+    <string name="game_upscaler_bionic_next">下次啟動起使用 DroidDeck-Bionic</string>
+    <string name="game_upscaler_bionic_later">DroidDeck-Bionic 將在本次工作階段結束後安裝</string>
+    <string name="game_upscaler_render">渲染尺寸</string>
+    <string name="game_upscaler_render_game">由遊戲決定</string>
+    <string name="game_upscaler_render_quality">品質</string>
+    <string name="game_upscaler_render_balanced">平衡</string>
+    <string name="game_upscaler_render_performance">效能</string>
+    <string name="game_upscaler_render_ultra">超級效能</string>
     <string name="hud_metric_upscale">遊戲內放大</string>
     <string name="upd_published_on">發佈於 %1$s · %2$s</string>
     <string name="games_files_android">在 Android「檔案」中開啟</string>

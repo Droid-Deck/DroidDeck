@@ -1767,8 +1767,8 @@
     <string name="drivers_updated_to_restart">Zaktualizowano do %1$s %2$s. Sterownik wyświetlania zadziała po ponownym uruchomieniu DroidDeck.</string>
     <string name="drivers_auto_waits_for_session">Aktualizacje sterowników poczekają, aż sesja się zakończy.</string>
     <string name="drivers_auto_waits_for_network">%1$s %2$s zostanie pobrany, gdy wyłączysz transmisję danych i oszczędzanie baterii.</string>
-    <string name="drivers_skipping_bad">%1$s %2$s nie uruchomił tu sesji, więc Automatyczny zostaje przy sterownikach, które to zrobiły.</string>
-    <string name="drivers_rolled_back">%1$s dwa razy nie uruchomił sesji, więc Automatyczny wrócił do sterowników, które działały.</string>
+    <string name="drivers_skipping_bad">%1$s %2$s nie uruchomił tu żadnej gry, więc tryb automatyczny zostaje przy sterownikach, które działały.</string>
+    <string name="drivers_rolled_back">%1$s dwa razy nie uruchomił gry, więc tryb automatyczny wrócił do sterowników, które działały.</string>
     <string name="drivers_switched_to">Przełączono na %1$s %2$s.</string>
     <string name="drivers_switched_to_restart">Przełączono na %1$s %2$s. Sterownik wyświetlania zadziała po ponownym uruchomieniu DroidDeck.</string>
     <string name="drivers_using">Używany: %1$s %2$s.</string>
@@ -4737,7 +4737,6 @@
     <string name="game_upscaler_sharpness">Ostrość</string>
     <string name="game_upscaler_sharpness_value">%1$d%%</string>
     <string name="game_upscaler_sigfix">Poprawka podpisu DLSS</string>
-    <string name="game_upscaler_npu_sync">Synchronizacja NPU</string>
     <string name="game_upscaler_files">Pliki skalowania</string>
     <string name="game_upscaler_files_ready">Gotowe</string>
     <string name="game_upscaler_files_missing">Nie pobrano</string>
@@ -4752,6 +4751,15 @@
     <string name="game_upscaler_npu_prep_failed">Przygotowanie NPU nie powiodło się</string>
     <string name="game_upscaler_npu_prep_progress">Przygotowywanie… %1$d%%</string>
     <string name="game_upscaler_npu_prep_button_ready">Gotowe · %1$d%%</string>
+    <string name="game_upscaler_npu_off">NPU wyłączone</string>
+    <string name="game_upscaler_bionic_next">Od następnego uruchomienia używa DroidDeck-Bionic</string>
+    <string name="game_upscaler_bionic_later">DroidDeck-Bionic zostanie zainstalowany po tej sesji</string>
+    <string name="game_upscaler_render">Rozmiar renderowania</string>
+    <string name="game_upscaler_render_game">Wybór gry</string>
+    <string name="game_upscaler_render_quality">Jakość</string>
+    <string name="game_upscaler_render_balanced">Zrównoważony</string>
+    <string name="game_upscaler_render_performance">Wydajność</string>
+    <string name="game_upscaler_render_ultra">Ultra wydajność</string>
     <string name="hud_metric_upscale">Skalowanie w grze</string>
     <string name="upd_published_on">Opublikowano %1$s · %2$s</string>
     <string name="games_files_android">Otwórz w Plikach Androida</string>
