@@ -77,8 +77,9 @@ internal fun CompanionLibraryPanel(appId: Long?) {
                 SettingsRow(m.name, changes(m, stringResource(R.string.companion_game_files)) ?: listOf(m.author, m.version).filter { it.isNotEmpty() }.joinToString(" · ")) {
                     ToggleSwitch(on, enabled = busy == null, label = m.name) { wanted ->
                         work(m.name) {
+                            val before = CompanionStore.enabledFor(context, appId)?.manifest
                             CompanionStore.setEnabled(context, appId, if (wanted) m.id else null)
-                            if (m.needsRestart) context.getString(R.string.companion_restart_game) else null
+                            if (m.needsRestart || before?.needsRestart == true) context.getString(R.string.companion_restart_game) else null
                         }
                     }
                 }
@@ -91,9 +92,11 @@ internal fun CompanionLibraryPanel(appId: Long?) {
             if (catalogFailed) PanelRow(stringResource(R.string.companion_catalog_offline))
             for (entry in forGame) CatalogRow(entry, versions[entry.id] != null, busy == null) {
                 work(entry.name) {
+                    // Read before the install, which may replace this very package with its update.
+                    val before = CompanionStore.enabledFor(context, appId!!)?.manifest
                     val pkg = CompanionCatalog.install(context, entry)
-                    CompanionStore.setEnabled(context, appId!!, pkg.manifest.id)
-                    if (pkg.manifest.needsRestart) context.getString(R.string.companion_restart_game)
+                    CompanionStore.setEnabled(context, appId, pkg.manifest.id)
+                    if (pkg.manifest.needsRestart || before?.needsRestart == true) context.getString(R.string.companion_restart_game)
                     else context.getString(R.string.companion_imported, pkg.manifest.name, pkg.manifest.version)
                 }
             }
