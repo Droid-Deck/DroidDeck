@@ -130,6 +130,7 @@ import com.droiddeck.launcher.session.GameProfileFollowState
 import com.droiddeck.launcher.session.GameProfileInventoryCache
 import com.droiddeck.launcher.session.GameProfileRefreshState
 import com.droiddeck.launcher.session.FullscreenMode
+import com.droiddeck.launcher.session.SessionDisplay
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.SessionEvents
 import com.droiddeck.launcher.session.SessionArtifacts
@@ -1049,7 +1050,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         applyOutputPacing()
         if (!SessionState.running) {
             SessionState.followScales = SessionPrefs.followScales(this, displayMode(),
-                com.droiddeck.launcher.session.SessionDisplay.panelSize(this))
+                SessionDisplay.panelSize(this), nativeSteamDefault = steamSession())
         }
         applyFollowChoice()
         applyFollowOrientation(resources.configuration)
@@ -1192,7 +1193,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             android.view.ViewConfiguration.get(this).scaledMinimumFlingVelocity.toFloat(), scrollListener)
         applyPlatformPointer(appUiOwnsPointer())
 
-        loading = LoadingState(this, steam = loadingMode() == SessionService.MODE_STEAM)
+        loading = LoadingState(this, steam = activeSessionMode() == SessionService.MODE_STEAM)
         if (!SessionState.running) {
             val repair = intent.getBooleanExtra(EXTRA_REPAIR_RUNTIME, false)
             intent.removeExtra(EXTRA_REPAIR_RUNTIME)
@@ -1447,7 +1448,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 if (loading.visible && !(thawing && !loading.ended)) LoadingOverlay(
                     loading.step, loading.percent, loading.elapsed, loading.hint, loading.ended,
                     topic = loading.topic, readable = loading.readable,
-                    title = loadingTitle(), steam = loadingMode() == SessionService.MODE_STEAM,
+                    title = loadingTitle(), steam = activeSessionMode() == SessionService.MODE_STEAM,
                     onCancel = { SessionService.cancelThaw(this@SessionActivity); finish() },
                     endedDetail = loading.endedDetail,
                     onRetry = { retrySession() },
@@ -3008,7 +3009,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         )
     }
 
-    private fun loadingMode(): String =
+    private fun activeSessionMode(): String =
         if (SessionState.running) SessionState.mode
         else intent.getStringExtra(SessionService.EXTRA_MODE) ?: SessionService.MODE_STEAM
 
@@ -3019,7 +3020,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         else -> getString(R.string.load_steam_paused)
     }
 
-    private fun loadingTitle(): String = when (loadingMode()) {
+    private fun loadingTitle(): String = when (activeSessionMode()) {
         SessionService.MODE_DESKTOP -> getString(R.string.session_starting_desktop)
         SessionService.MODE_RUN -> {
             val program = if (SessionState.running) SessionState.program else intent.getStringExtra(SessionService.EXTRA_PROGRAM)
@@ -3533,8 +3534,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (bottomGame != null) return when {
             SessionState.followScreen ->
                 com.droiddeck.launcher.session.SessionDisplay.followSize(width, height, false, SessionState.followScale)
-            resolutionChoice() == com.droiddeck.launcher.session.SessionDisplay.MATCH_SCREEN ->
-                (width and 1.inv()) to (height and 1.inv())
+            steamMatchesPanel() -> bottomGame?.display?.let { SessionDisplay.panelSize(it, portrait = height > width) }
+            resolutionChoice() == SessionDisplay.MATCH_SCREEN -> (width and 1.inv()) to (height and 1.inv())
             else -> null
         }
         return if (SessionState.followScreen)
@@ -3653,22 +3654,33 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         android.graphics.Rect(0, 0, metrics.widthPixels, metrics.heightPixels)
     }
 
-    private fun displayMode(): String = SessionPrefs.displayMode(this,
-        intent.getStringExtra(SessionService.EXTRA_MODE) ?: SessionService.MODE_STEAM, intent.getStringExtra(SessionService.EXTRA_PROGRAM))
+    private fun activeSessionProgram(): String? =
+        if (SessionState.running) SessionState.program else intent.getStringExtra(SessionService.EXTRA_PROGRAM)
+
+    private fun displayMode(): String = SessionPrefs.displayMode(this, activeSessionMode(), activeSessionProgram())
 
     private fun portraitOutput(): Boolean = SessionPrefs.portrait(this, SessionState.mode) && !controlsBelowWanted()
 
-    private fun outputSize(): Pair<Int, Int> =
-        com.droiddeck.launcher.session.SessionDisplay.resolveChoice(com.droiddeck.launcher.session.SessionDisplay.panelSize(this),
-            resolutionChoice(), portraitOutput())
+    private fun steamSession(): Boolean = activeSessionMode() == SessionService.MODE_STEAM
+
+    private fun steamMatchesPanel(choice: String = resolutionChoice()): Boolean =
+        steamSession() && choice == SessionDisplay.MATCH_SCREEN
+
+    private fun outputSize(): Pair<Int, Int> {
+        val choice = resolutionChoice()
+        if (steamMatchesPanel(choice)) {
+            bottomGame?.display?.let { return SessionDisplay.orientedPanelSize(it) }
+            if (controlsBelowWanted()) return SessionDisplay.steamControlsSize(rootContentWidth(), rootContentHeight())
+        }
+        return SessionDisplay.resolveChoice(SessionDisplay.panelSize(this), choice, portraitOutput())
+    }
 
     private fun resolutionChoice(portrait: Boolean = SessionPrefs.portrait(this, SessionState.mode)): String {
         val mode = displayMode()
-        val program = intent.getStringExtra(SessionService.EXTRA_PROGRAM)
-        return if (intent.getStringExtra(SessionService.EXTRA_MODE) == SessionService.MODE_RUN &&
-            Library.drawsAtPanel(program) && !SessionPrefs.resolutionChosen(this, mode, portrait))
-            com.droiddeck.launcher.session.SessionDisplay.MATCH_SCREEN
-        else SessionPrefs.resolutionChoice(this, mode, com.droiddeck.launcher.session.SessionDisplay.panelSize(this), portrait)
+        return if (activeSessionMode() == SessionService.MODE_RUN &&
+            Library.drawsAtPanel(activeSessionProgram()) && !SessionPrefs.resolutionChosen(this, mode, portrait))
+            SessionDisplay.MATCH_SCREEN
+        else SessionPrefs.resolutionChoice(this, mode, SessionDisplay.panelSize(this), portrait, nativeSteamDefault = steamSession())
     }
 
     private fun refreshHz(): Float = refreshHz(null)
@@ -5095,7 +5107,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         dualControlsProvisional = ::loading.isInitialized && loading.visible
     }
 
-    private val desktopSession get() = loadingMode() == SessionService.MODE_DESKTOP
+    private val desktopSession get() = activeSessionMode() == SessionService.MODE_DESKTOP
 
     private fun leaveDeckPanel() {
         if (secondScreenMode == SecondScreenMode.DECK_CONTROLS && !SessionState.deckPad) selectSecondScreenMode(secondScreenMode)
@@ -5151,7 +5163,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
      * copied for the game only when the editor saves an actual change.
      */
     private fun openInputEditor(role: InputRole) {
-        val desktop = loadingMode() == SessionService.MODE_DESKTOP
+        val desktop = activeSessionMode() == SessionService.MODE_DESKTOP
         val game = inputGameKey()?.takeUnless { SessionState.inputForAllGames }
         val name = inputGameName()
         val opened = runCatching {
@@ -5554,7 +5566,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun refreshInputProfile() {
         val library = com.droiddeck.launcher.input.InputLibraries.read(this)
-        val desktop = loadingMode() == SessionService.MODE_DESKTOP
+        val desktop = activeSessionMode() == SessionService.MODE_DESKTOP
         val game = inputGameKey()
         SessionState.inputGame = game
         gameDeadZone = game?.let { library.games[it]?.deadZone }
@@ -5652,8 +5664,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val width = rootContentWidth()
         val height = rootContentHeight()
         val wanted = controlsBelowWanted()
-        val outputAspect = if (!wanted || SessionState.followScreen) 0f
-            else outputSize().let { it.first.toFloat() / it.second.coerceAtLeast(1) }
+        val outputAspect = when {
+            !wanted || SessionState.followScreen -> 0f
+            steamMatchesPanel() -> SessionDisplay.STEAM_CONTROLS_ASPECT
+            else -> outputSize().let { it.first.toFloat() / it.second.coerceAtLeast(1) }
+        }
         val gameHeight = if (wanted) com.droiddeck.launcher.session.SessionDisplay.unfoldedGameHeight(width, height, aspect = outputAspect)
             else FrameLayout.LayoutParams.MATCH_PARENT
         val params = surfaceView.layoutParams as FrameLayout.LayoutParams
@@ -7778,7 +7793,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val panel = (if (glasses.sbs) glasses.width / 2 else glasses.width) to glasses.height
         val mode = displayMode()
         val display = com.droiddeck.launcher.session.SessionDisplay
-        val choice = SessionPrefs.resolutionChoice(this, mode, panel)
+        val choice = SessionPrefs.resolutionChoice(this, mode, panel, nativeSteamDefault = steamSession())
         val size = display.resolveChoice(panel, choice)
         val fixed = choice != display.MATCH_SCREEN && !display.isFollow(choice) && display.presetHeight(choice) == null
         return if (fixed) display.resolve(panel, minOf(size.first, size.second), SessionPrefs.SHAPE_AUTO) else size

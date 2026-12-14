@@ -1739,8 +1739,8 @@
     <string name="drivers_updated_to_restart">%1$s %2$s में अपडेट हो गया। DroidDeck रीस्टार्ट होने के बाद डिस्प्ले ड्राइवर लागू होता है।</string>
     <string name="drivers_auto_waits_for_session">ड्राइवर अपडेट सेशन रुकने का इंतज़ार करेंगे।</string>
     <string name="drivers_auto_waits_for_network">मोबाइल डेटा और बैटरी सेवर बंद करते ही %1$s %2$s डाउनलोड होगा।</string>
-    <string name="drivers_skipping_bad">%1$s %2$s ने यहाँ सेशन शुरू नहीं किया, इसलिए ऑटो उन्हीं ड्राइवर पर रहेगा जिन्होंने किया।</string>
-    <string name="drivers_rolled_back">%1$s ने दो बार सेशन शुरू नहीं किया, इसलिए ऑटो उन ड्राइवर पर लौट गया जो काम कर रहे थे।</string>
+    <string name="drivers_skipping_bad">%1$s %2$s इस डिवाइस पर कोई गेम नहीं चला सका, इसलिए ऑटो उन्हीं ड्राइवरों पर बना हुआ है जो चले थे।</string>
+    <string name="drivers_rolled_back">%1$s दो बार गेम नहीं चला सका, इसलिए ऑटो उन ड्राइवरों पर लौट गया जो काम करते थे।</string>
     <string name="drivers_switched_to">%1$s %2$s में बदल दिया गया।</string>
     <string name="drivers_switched_to_restart">%1$s %2$s में बदल दिया गया। DroidDeck रीस्टार्ट होने के बाद डिस्प्ले ड्राइवर लागू होता है।</string>
     <string name="drivers_using">%1$s %2$s इस्तेमाल हो रहा है।</string>
@@ -4655,7 +4655,6 @@
     <string name="game_upscaler_sharpness">शार्पनेस</string>
     <string name="game_upscaler_sharpness_value">%1$d%%</string>
     <string name="game_upscaler_sigfix">DLSS सिग्नेचर फ़िक्स</string>
-    <string name="game_upscaler_npu_sync">NPU सिंक</string>
     <string name="game_upscaler_files">अपस्केलर फ़ाइलें</string>
     <string name="game_upscaler_files_ready">तैयार</string>
     <string name="game_upscaler_files_missing">डाउनलोड नहीं हुआ</string>
@@ -4670,6 +4669,15 @@
     <string name="game_upscaler_npu_prep_failed">NPU तैयार नहीं हो सका</string>
     <string name="game_upscaler_npu_prep_progress">तैयार हो रहा है… %1$d%%</string>
     <string name="game_upscaler_npu_prep_button_ready">तैयार · %1$d%%</string>
+    <string name="game_upscaler_npu_off">NPU बंद</string>
+    <string name="game_upscaler_bionic_next">अगली शुरुआत से DroidDeck-Bionic का उपयोग</string>
+    <string name="game_upscaler_bionic_later">DroidDeck-Bionic इस सत्र के बाद सेट होगा</string>
+    <string name="game_upscaler_render">रेंडर आकार</string>
+    <string name="game_upscaler_render_game">गेम की पसंद</string>
+    <string name="game_upscaler_render_quality">गुणवत्ता</string>
+    <string name="game_upscaler_render_balanced">संतुलित</string>
+    <string name="game_upscaler_render_performance">परफ़ॉर्मेंस</string>
+    <string name="game_upscaler_render_ultra">अल्ट्रा परफ़ॉर्मेंस</string>
     <string name="hud_metric_upscale">गेम के अंदर अपस्केलर</string>
     <string name="upd_published_on">प्रकाशित %1$s · %2$s</string>
     <string name="games_files_android">Android Files में खोलें</string>

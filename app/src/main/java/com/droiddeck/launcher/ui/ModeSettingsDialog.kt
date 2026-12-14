@@ -260,7 +260,9 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
         val landscapeChoice = sessionDisplay.effectiveChoice(s.resolution, s.resolutionPortrait, false)
         val portraitChoice = sessionDisplay.effectiveChoice(s.resolution, s.resolutionPortrait, true)
         val activeChoice = if (portraitWindow) portraitChoice else landscapeChoice
-        val displaySize = sessionDisplay.resolveChoice(s.panelSize, activeChoice, portrait)
+        val displaySize = if (controlsBelow && s.mode == SessionService.MODE_STEAM && activeChoice == sessionDisplay.MATCH_SCREEN)
+            sessionDisplay.steamControlsSize(if (portraitWindow) shortSide else longSide, if (portraitWindow) longSide else shortSide)
+        else sessionDisplay.resolveChoice(s.panelSize, activeChoice, portrait)
         SettingsGroup(stringResource(R.string.display_session)) {
             ResolutionRow(host, "resolution", stringResource(R.string.display_resolution_landscape), s.resolution, landscapeChoice,
                 com.droiddeck.launcher.session.SessionDisplay.LINK_PORTRAIT,
@@ -269,9 +271,7 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
             ResolutionRow(host, "resolution-portrait", stringResource(R.string.display_resolution_portrait), s.resolutionPortrait, portraitChoice,
                 com.droiddeck.launcher.session.SessionDisplay.LINK_LANDSCAPE,
                 if (sessionDisplay.isLink(s.resolution)) portraitChoice else sessionDisplay.orientCustom(s.resolution, true),
-                s.panelSize, a.onResolutionPortrait, portrait = true,
-                defaultChoice = if (s.mode == SessionService.MODE_STEAM) sessionDisplay.DEFAULT_STEAM_PORTRAIT_RESOLUTION
-                    else sessionDisplay.DEFAULT_RESOLUTION)
+                s.panelSize, a.onResolutionPortrait, portrait = true)
             s.picturePositionLandscape?.let { position ->
                 PicturePositionRow(host, position, key = "picture-position-landscape",
                     labelRes = R.string.display_picture_position_landscape) { a.onPicturePosition(false, it) }

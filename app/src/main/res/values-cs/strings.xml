@@ -1767,8 +1767,8 @@
     <string name="drivers_updated_to_restart">Aktualizováno na %1$s %2$s. Ovladač zobrazení se použije po restartu DroidDecku.</string>
     <string name="drivers_auto_waits_for_session">Aktualizace ovladačů počkají, až se relace zastaví.</string>
     <string name="drivers_auto_waits_for_network">%1$s %2$s se stáhne, jakmile opustíš mobilní data a spořič baterie.</string>
-    <string name="drivers_skipping_bad">%1$s %2$s tady nespustil relaci, takže Automaticky zůstává u ovladačů, které ano.</string>
-    <string name="drivers_rolled_back">%1$s dvakrát nespustil relaci, takže Automaticky se vrátil k ovladačům, které fungovaly.</string>
+    <string name="drivers_skipping_bad">%1$s %2$s tu nedokázal spustit žádnou hru, takže Automaticky zůstává u ovladačů, které to zvládly.</string>
+    <string name="drivers_rolled_back">%1$s dvakrát nedokázal spustit hru, takže Automaticky se vrátil k ovladačům, které fungovaly.</string>
     <string name="drivers_switched_to">Přepnuto na %1$s %2$s.</string>
     <string name="drivers_switched_to_restart">Přepnuto na %1$s %2$s. Ovladač zobrazení se použije po restartu DroidDecku.</string>
     <string name="drivers_using">Používá se %1$s %2$s.</string>
@@ -4737,7 +4737,6 @@
     <string name="game_upscaler_sharpness">Ostrost</string>
     <string name="game_upscaler_sharpness_value">%1$d%%</string>
     <string name="game_upscaler_sigfix">Oprava podpisu DLSS</string>
-    <string name="game_upscaler_npu_sync">Synchronizace NPU</string>
     <string name="game_upscaler_files">Soubory škálování</string>
     <string name="game_upscaler_files_ready">Připraveno</string>
     <string name="game_upscaler_files_missing">Nestaženo</string>
@@ -4752,6 +4751,15 @@
     <string name="game_upscaler_npu_prep_failed">Příprava NPU selhala</string>
     <string name="game_upscaler_npu_prep_progress">Příprava… %1$d%%</string>
     <string name="game_upscaler_npu_prep_button_ready">Připraveno · %1$d%%</string>
+    <string name="game_upscaler_npu_off">NPU vypnuta</string>
+    <string name="game_upscaler_bionic_next">Od příštího spuštění použije DroidDeck-Bionic</string>
+    <string name="game_upscaler_bionic_later">DroidDeck-Bionic se nainstaluje po této relaci</string>
+    <string name="game_upscaler_render">Velikost vykreslení</string>
+    <string name="game_upscaler_render_game">Volba hry</string>
+    <string name="game_upscaler_render_quality">Kvalita</string>
+    <string name="game_upscaler_render_balanced">Vyvážené</string>
+    <string name="game_upscaler_render_performance">Výkon</string>
+    <string name="game_upscaler_render_ultra">Ultra výkon</string>
     <string name="hud_metric_upscale">Škálování ve hře</string>
     <string name="upd_published_on">Vydáno %1$s · %2$s</string>
     <string name="games_files_android">Otevřít v aplikaci Soubory</string>

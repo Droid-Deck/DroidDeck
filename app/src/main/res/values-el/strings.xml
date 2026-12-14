@@ -1739,8 +1739,8 @@
     <string name="drivers_updated_to_restart">Ενημερώθηκε σε %1$s %2$s. Το πρόγραμμα οδήγησης οθόνης εφαρμόζεται μετά την επανεκκίνηση του DroidDeck.</string>
     <string name="drivers_auto_waits_for_session">Οι ενημερώσεις προγραμμάτων οδήγησης περιμένουν να σταματήσει η συνεδρία.</string>
     <string name="drivers_auto_waits_for_network">Το %1$s %2$s θα ληφθεί μόλις βγεις από δεδομένα κινητής και εξοικονόμηση μπαταρίας.</string>
-    <string name="drivers_skipping_bad">Το %1$s %2$s δεν ξεκίνησε συνεδρία εδώ, οπότε το Αυτόματο μένει στα προγράμματα οδήγησης που ξεκίνησαν.</string>
-    <string name="drivers_rolled_back">Το %1$s δεν ξεκίνησε συνεδρία δύο φορές, οπότε το Αυτόματο επέστρεψε στα προγράμματα οδήγησης που δούλευαν.</string>
+    <string name="drivers_skipping_bad">Το %1$s %2$s δεν μπόρεσε να εκτελέσει κάποιο παιχνίδι εδώ, οπότε η Αυτόματη λειτουργία μένει στα προγράμματα οδήγησης που τα κατάφεραν.</string>
+    <string name="drivers_rolled_back">Το %1$s δεν μπόρεσε να εκτελέσει παιχνίδι δύο φορές, οπότε η Αυτόματη λειτουργία επέστρεψε στα προγράμματα οδήγησης που λειτουργούσαν.</string>
     <string name="drivers_switched_to">Έγινε αλλαγή σε %1$s %2$s.</string>
     <string name="drivers_switched_to_restart">Έγινε αλλαγή σε %1$s %2$s. Το πρόγραμμα οδήγησης οθόνης εφαρμόζεται μετά την επανεκκίνηση του DroidDeck.</string>
     <string name="drivers_using">Χρήση %1$s %2$s.</string>
@@ -4655,7 +4655,6 @@
     <string name="game_upscaler_sharpness">Ευκρίνεια</string>
     <string name="game_upscaler_sharpness_value">%1$d%%</string>
     <string name="game_upscaler_sigfix">Διόρθωση υπογραφής DLSS</string>
-    <string name="game_upscaler_npu_sync">Συγχρονισμός NPU</string>
     <string name="game_upscaler_files">Αρχεία κλιμάκωσης</string>
     <string name="game_upscaler_files_ready">Έτοιμο</string>
     <string name="game_upscaler_files_missing">Χωρίς λήψη</string>
@@ -4670,6 +4669,15 @@
     <string name="game_upscaler_npu_prep_failed">Η προετοιμασία του NPU απέτυχε</string>
     <string name="game_upscaler_npu_prep_progress">Προετοιμασία… %1$d%%</string>
     <string name="game_upscaler_npu_prep_button_ready">Έτοιμο · %1$d%%</string>
+    <string name="game_upscaler_npu_off">NPU ανενεργή</string>
+    <string name="game_upscaler_bionic_next">Χρήση DroidDeck-Bionic από την επόμενη εκκίνηση</string>
+    <string name="game_upscaler_bionic_later">Το DroidDeck-Bionic θα εγκατασταθεί μετά από αυτή τη συνεδρία</string>
+    <string name="game_upscaler_render">Μέγεθος απόδοσης</string>
+    <string name="game_upscaler_render_game">Επιλογή παιχνιδιού</string>
+    <string name="game_upscaler_render_quality">Ποιότητα</string>
+    <string name="game_upscaler_render_balanced">Ισορροπία</string>
+    <string name="game_upscaler_render_performance">Επιδόσεις</string>
+    <string name="game_upscaler_render_ultra">Μέγιστες επιδόσεις</string>
     <string name="hud_metric_upscale">Κλιμάκωση εντός παιχνιδιού</string>
     <string name="upd_published_on">Δημοσιεύτηκε %1$s · %2$s</string>
     <string name="games_files_android">Άνοιγμα στην εφαρμογή Αρχεία του Android</string>

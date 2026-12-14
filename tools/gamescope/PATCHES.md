@@ -409,6 +409,13 @@ refresh late, or more than a refresh early, starts the line again from that fram
 burst. `tools/tests/test_gamescope_limiter_cadence.py` compiles the two rules from this patch and runs them across
 refresh rates and limits.
 
+A limit the refresh rate divides is paced from each frame's own latch instead of the line. The line advances by the
+limited cycle worked out from the nominal refresh, but a nested gamescope gets its vblanks at the host's real rate
+(120.16 Hz on a panel set to 120 Hz), so the line drifted about a millisecond a second against them, crossed the
+half-refresh tolerance every few seconds, and held a frame for an extra refresh: a 25 ms frame every ~6 s at 60 fps
+on 120 Hz. For these limits the gate also measures from the last latch, so a refresh rate or limit change cannot
+hold a frame on a stale line. Limits the refresh rate does not divide still use the line.
+
 ## 0139 HDR output can be switched while a session runs
 
 The Wayland backend read `hdr_enabled` once, when the host compositor described its output, and kept the answer: a
@@ -526,7 +533,31 @@ second for submitted work, and releases command buffers, the cached ReShade pipe
 driver is available. If work does not drain, pending command buffers and the cached pipeline are leaked to avoid
 calling their destructors after driver teardown.
 
-## 0150 Steam's overscan scale applies only to an external screen
+## 0150 steamcompmgr: the corner park resends its motion once Steam's page is under the pointer
+
+Steam's Big Picture window is created at 1280x800 and gamescope then resizes it to the screen. Chromium resizes its
+own child windows inside it only after that. On a screen taller than 800 pixels (the Retroid Pocket Nova is 1280x960),
+the pointer parked by 0142 at the screen's bottom-right corner is outside those children for a moment, and the page
+gets a mouseleave. When the children grow back under the pointer, Xwayland sends an EnterNotify with the right
+position (1279,959), but on starts from the launcher's Play button Chromium dispatched the page's enter at (0,0) two
+milliseconds after the leave. Every later hover update reused that position, so Big Picture's search bar in the
+top-left header stayed hovered on every start. A Steam Deck's 1280x800 screen never resizes the window, so it never
+sees this.
+
+For five seconds after each corner park, `MouseCursor::checkCornerPark` asks the X server every 20 ms which window
+inside Steam's is under the pointer, following it down to the innermost one: Chromium draws into a window nested in
+another child, which grows back about 100 ms after its parent. Each time the pointer is at the corner and that window
+changes, one real motion is sent there (one pixel in, then back). Chromium then reads the true position and only the
+bottom bar under the parked pointer is hovered, as on a clean start. The check stops early when the focus leaves Steam.
+Watching only Steam's direct child was tried first: its motion reached the outer child before Chromium's own window
+covered the corner, and the search bar stayed hovered.
+
+On the Nova, before the patch, every launcher start hovered the search bar (7 of 7). A single 1 px X motion at the corner
+in such a session moved the hover to the bottom bar. With the patch, 46 of 47 launcher starts hovered only the bottom
+bar. The one exception was in an early batch whose log was not kept, so it may not have run the patched binary. The
+last 40 starts in a row were clean.
+
+## 0151 Steam's overscan scale applies only to an external screen
 
 Steam publishes `STEAM_SCREEN_SCALE` on the root window to shrink the picture inside a TV's overscan. gamescope
 multiplied every window's scale by it on any screen. The nested Wayland backend always reports an internal screen,
