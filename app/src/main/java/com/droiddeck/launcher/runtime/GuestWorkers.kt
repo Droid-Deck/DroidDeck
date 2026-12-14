@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.runtime
 
 import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import android.app.Service
 import android.content.ComponentName
 import android.content.Context
@@ -9,6 +10,7 @@ import android.content.ServiceConnection
 import android.net.LocalServerSocket
 import android.net.LocalSocket
 import android.os.Binder
+import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -20,6 +22,8 @@ import android.system.Os
 import android.system.OsConstants
 import android.system.StructPollfd
 import android.util.Log
+import androidx.annotation.RequiresApi
+import com.droiddeck.launcher.core.DeviceReport
 import org.json.JSONObject
 import java.io.DataInputStream
 import java.io.File
@@ -671,42 +675,40 @@ object GuestWorkers {
     private fun reportEnd(app: Context, slot: Slot) {
         val onExit = slot.onExit ?: return
         Thread({
-            val status = exitStatus(app, slot.pid)
-            logEnd(app, slot)
-            onExit(status)
+            if (slot.pid <= 0 || Build.VERSION.SDK_INT < 30) return@Thread onExit(-1)
+            val record = exitRecord(app, slot.pid)
+            Log.i(TAG, record?.let { endLine(slot.index, slot.pid, it.processName, it.reason, it.status, it.description, it.importance) }
+                ?: "worker ${slot.index} (pid ${slot.pid}) ended: no exit record")
+            onExit(waitStatus(record))
         }, "guest-worker-exit").start()
     }
 
-    private fun logEnd(app: Context, slot: Slot) {
-        if (slot.pid <= 0 || android.os.Build.VERSION.SDK_INT < 30) return
-        runCatching { app.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(app.packageName, slot.pid, 1).firstOrNull() }
-            .getOrNull()?.let { Log.i(TAG, endLine(slot.index, slot.pid, it.processName, it.reason, it.status, it.description, it.importance)) }
-    }
-
     internal fun endLine(index: Int, pid: Int, processName: String?, reason: Int, status: Int, description: String?, importance: Int): String =
-        "worker $index (pid $pid) ended: " +
-            com.droiddeck.launcher.core.DeviceReport.exitSummary(processName, reason, status, description) +
-            "  importance=$importance"
+        "worker $index (pid $pid) ended: " + DeviceReport.exitSummary(processName, reason, status, description) + "  importance=$importance"
 
-    /** The worker's exit as a wait status (exit code << 8, or the signal), -1 when unknown. */
-    private fun exitStatus(app: Context, pid: Int): Int {
-        if (pid <= 0 || android.os.Build.VERSION.SDK_INT < 30) return -1
+    @RequiresApi(30)
+    private fun exitRecord(app: Context, pid: Int): ApplicationExitInfo? {
         val am = app.getSystemService(ActivityManager::class.java)
-        var recorded = false
+        var latest: ApplicationExitInfo? = null
         repeat(20) {
             am.getHistoricalProcessExitReasons(app.packageName, pid, 1).firstOrNull()?.let {
-                recorded = true
-                // an exit code only when the process exited itself; a signal number otherwise (a native crash)
-                if (it.reason == android.app.ApplicationExitInfo.REASON_EXIT_SELF) return (it.status and 0xff) shl 8
-                if (it.status in 1..64) return it.status and 0x7f
+                latest = it
                 // Android records the death first and the zygote's status later (as UNKNOWN, 0, then
                 // EXIT_SELF): a reason without a status may still be completed
-                if (it.reason != android.app.ApplicationExitInfo.REASON_UNKNOWN) return OsConstants.SIGKILL
+                if (it.reason != ApplicationExitInfo.REASON_UNKNOWN || it.status in 1..64) return it
             }
             Thread.sleep(50)
         }
+        return latest
+    }
+
+    @RequiresApi(30)
+    private fun waitStatus(record: ApplicationExitInfo?): Int {
+        if (record == null) return -1
+        if (record.reason == ApplicationExitInfo.REASON_EXIT_SELF) return (record.status and 0xff) shl 8
+        if (record.status in 1..64) return record.status and 0x7f
         // killed by Android with no signal recorded, not a clean exit
-        return if (recorded) OsConstants.SIGKILL else -1
+        return OsConstants.SIGKILL
     }
 
     /** The pids of session [of]'s guest programs running in workers. */
