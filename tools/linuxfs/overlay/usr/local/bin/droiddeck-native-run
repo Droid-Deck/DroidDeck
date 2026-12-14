@@ -1,0 +1,392 @@
+#!/usr/bin/python3
+import fcntl
+import hashlib
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def game_files(src, profile, app):
+    manifest = src.parent.parent / f"appmanifest_{app}.acf"
+    build = re.search(r'(?i)"buildid"\s+"(\d+)"', manifest.read_text())
+    if not build or build[1] not in profile.get("builds", [profile["build"]]):
+        raise ValueError("Unsupported Steam build")
+    files = {}
+    for pattern in profile["assets"]:
+        matches = list(src.glob(pattern))
+        if not matches:
+            raise ValueError(f"Missing {pattern}")
+        for item in matches:
+            if item.is_symlink() or not item.stat().st_size and not item.is_dir():
+                raise ValueError(f"Incomplete or linked asset: {item.name}")
+            files[item.name] = item
+    for name, expected in profile["sha256"].items():
+        if digest(files[name]) != expected:
+            raise ValueError(f"Unexpected {name}")
+    return files
+
+
+def prepare(state, files, folder="game"):
+    game = state / folder
+    game.mkdir(exist_ok=True)
+    for old in game.iterdir():
+        if old.is_symlink() and old.name not in files:
+            old.unlink()
+    for name, item in files.items():
+        target = game / name
+        if target.is_symlink():
+            if target.readlink() == item:
+                continue
+            target.unlink()
+        target.symlink_to(item)
+    return game
+
+
+def direct_vulkan(env, *, check=False):
+    # Snapshot command recording grows by ~200 MiB/s in the first mission.
+    # Only use the manifest belonging to the session's selected driver.
+    shim = "/usr/local/lib/droiddeck-snapshot/vkshim_icd.json"
+    if env.get("VK_DRIVER_FILES") != shim:
+        return
+    driver = Path(env.get("DD_VKSHIM_DRIVER", ""))
+    manifest = driver.with_name("icd.json") if driver.is_absolute() and driver.name else None
+    if not manifest or not manifest.is_file() or not driver.is_file():
+        raise ValueError("Disable session snapshots for this game or select Proton")
+    icd = json.loads(manifest.read_text()).get("ICD", {})
+    if icd.get("library_path") != str(driver):
+        raise ValueError("Session Vulkan driver mismatch")
+    if check:
+        return
+    env["VK_DRIVER_FILES"] = env["VK_ICD_FILENAMES"] = str(manifest)
+    print("Using session Vulkan driver directly, game snapshots unavailable", flush=True)
+
+
+def android_path(path, root, binds):
+    # Match the longest no-proot bind, like DroidDeck-Bionic's Proton entry.
+    path = Path(os.path.normpath(path))
+    if not path.is_absolute():
+        raise ValueError("Expected an absolute guest path")
+    best = None
+    for bind in binds.split("|"):
+        host, sep, guest = bind.partition(":")
+        if sep and guest.startswith("/") and host.startswith("/") and path.is_relative_to(guest):
+            if best is None or len(guest) > len(best[0]):
+                best = guest, host
+    if best:
+        return Path(best[1]) / path.relative_to(best[0])
+    if path.parts[1:2] in (("data",), ("storage",), ("sdcard",), ("system",)):
+        return path
+    return Path(root) / path.relative_to("/")
+
+
+def import_mania_save(steam, account, game):
+    """Seed an empty Android profile from a matching Steam Remote Storage cache."""
+    dest = game / "SaveData.bin"
+    if not account or dest.exists() or dest.is_symlink():
+        return False
+    users = (steam / "config/loginusers.vdf").read_text()
+    matches = [int(sid) - 76561197960265728
+               for sid, block in re.findall(r'"(\d{17})"\s*\{([^{}]*)\}', users)
+               if re.search(r'"AccountName"\s*"' + re.escape(account) + '"', block, re.I)]
+    if len(matches) != 1 or not 0 < matches[0] < 2**32:
+        return False
+    cache = steam / "userdata" / str(matches[0]) / "584400"
+    meta = (cache / "remotecache.vdf").read_text()
+    entry = re.search(r'"SaveData\.bin"\s*\{([^{}]*)\}', meta)
+    if not entry:
+        return False
+    fields = dict(re.findall(r'"(\w+)"\s*"([^"]*)"', entry[1]))
+    if fields.get("root") != "0" or fields.get("syncstate") != "1" or fields.get("size") != "65536":
+        return False
+    source = cache / "remote/SaveData.bin"
+    if source.is_symlink() or source.stat().st_size != 65536:
+        return False
+    data = source.read_bytes()
+    if len(data) != 65536 or hashlib.sha1(data).hexdigest() != fields.get("sha"):
+        return False
+    with tempfile.NamedTemporaryFile(dir=game) as tmp:
+        tmp.write(data)
+        tmp.flush()
+        os.link(tmp.name, dest)
+    return True
+
+
+def steam_actions(output):
+    """Read Sonic Mania's native Steam Input actions in the glibc guest."""
+    import ctypes as c
+    import select
+    import time
+
+    method = runpy.run_path("/usr/local/bin/droiddeck-steam-games")["method"]
+    sdk = Path.home() / ".local/share/Steam/steamrtarm64/steamclient.so"
+    library = c.CDLL(str(sdk))
+    library.CreateInterface.argtypes = [c.c_char_p, c.c_void_p]
+    library.CreateInterface.restype = c.c_void_p
+    client = library.CreateInterface(b"SteamClient020", None)
+    pipe = method(client, 0, c.c_int)(client)
+    if not pipe:
+        raise RuntimeError("No Steam pipe")
+    user = 0
+    pad = None
+    try:
+        user = method(client, 2, c.c_int, c.c_int)(client, pipe)
+        if not user:
+            raise RuntimeError("Steam user unavailable")
+        utils = method(client, 9, c.c_void_p, c.c_int, c.c_char_p)(client, pipe, b"SteamUtils010")
+        if method(utils, 9, c.c_uint)(utils) != 584400:
+            raise RuntimeError("Unexpected Steam Input game")
+        interface = method(client, 12, c.c_void_p, c.c_int, c.c_int, c.c_char_p)
+        inputs = interface(client, user, pipe, b"SteamInput006")
+        if not method(inputs, 0, c.c_bool, c.c_bool)(inputs, True):
+            raise RuntimeError("Steam Input initialization failed")
+        pad = inputs
+        handle = c.c_uint64
+        devices = (handle * 16)()
+        frame = method(pad, 3, None, c.c_bool)
+        connected = method(pad, 6, c.c_int, c.POINTER(handle))
+        get_set = method(pad, 9, handle, c.c_char_p)
+        activate = method(pad, 10, None, handle, handle)
+        action = method(pad, 16, handle, c.c_char_p)
+        # InputDigitalActionData_t has a state byte followed by an active byte.
+        data = method(pad, 17, c.c_uint16, handle, handle)
+        names = b"up Down left right button1 button2 button3 button4 start".split()
+        monitor = select.poll()
+        monitor.register(output, select.POLLERR | select.POLLHUP)
+        previous = controls = None
+        while not monitor.poll(0):
+            frame(pad, True)
+            mask = 0
+            if connected(pad, devices):
+                if not controls:
+                    controls = get_set(pad, b"controls")
+                    keys = [action(pad, key) for key in names]
+                    if not all(keys):
+                        controls = None
+                if controls:
+                    activate(pad, devices[0], controls)
+                    mask = sum(1 << i for i, key in enumerate(keys)
+                               if data(pad, devices[0], key) == 0x101)
+            if mask != previous:
+                os.write(output, mask.to_bytes(2, "little"))
+                previous = mask
+            time.sleep(.008)
+    finally:
+        if pad:
+            method(pad, 1, c.c_bool)(pad)
+        if user:
+            method(client, 4, None, c.c_int, c.c_int)(client, user, pipe)
+        method(client, 1, c.c_bool, c.c_int)(client, pipe)
+
+
+def launch_bionic(release, engine, game, actions=False, sdl_core=None):
+    root = os.environ["DDNATV_ROOT"]
+    binds = os.getenv("DDNATV_BINDS", "")
+    work = android_path(game, root, binds)
+    binary = android_path(engine, root, binds)
+    libs = android_path(release / "lib", root, binds)
+    # Let the Android shell set the Bionic loader paths after leaving the guest.
+    env = {k: v for k, v in os.environ.items() if k.startswith(
+        ("Steam", "STEAM_", "ANDROID_", "FAKE_", "SDL_")) or k in ("DISPLAY", "TZ")}
+    env.update(HOME=str(work), PATH="/system/bin", TMPDIR=root + "/tmp",
+               SDL_RENDER_DRIVER="software", SDL_VIDEODRIVER="x11")
+    if actions:
+        # Keep the guest's glibc and path translation in the Steam SDK process.
+        fd, output = os.pipe()
+        if os.fork() == 0:
+            os.close(fd)
+            try:
+                steam_actions(output)
+            except BrokenPipeError:
+                pass
+            except Exception as exc:
+                print(f"Steam Input unavailable: {exc}", flush=True)
+            finally:
+                os._exit(0)
+        os.close(output)
+        os.set_blocking(fd, False)
+        os.set_inheritable(fd, True)
+        env["DD_ACTION_FD"] = str(fd)
+    script = ('cd "$1" || exit 1\n'
+              'export LD_LIBRARY_PATH="$2:/system/lib64"\n'
+              'export LD_PRELOAD="libnotag.so:libfakeinput.so"\n'
+              'if [ -n "$DD_ACTION_FD" ]; then export LD_PRELOAD=libnotag.so; fi\n'
+              'exec /system/bin/linker64 "$3"')
+    if sdl_core:
+        env["DD_GAME_LIBRARY"] = sdl_core
+        script = ('cd "$1" || exit 1\n'
+                  'export LD_LIBRARY_PATH="$2:/system/lib64"\n'
+                  'if [ -f "$2/libc++_shared.so" ]; then export LD_PRELOAD="$2/libc++_shared.so"; fi\n'
+                  'exec /system/bin/linker64 "$3"')
+    os.execve("/system/bin/sh", ["sh", "-c", script, "native", str(work), str(libs), str(binary)], env)
+
+
+def resolve_launch(args):
+    app = os.environ.get("SteamAppId", "")
+    if not app.isdecimal() or len(args) < 2 or args[0] not in ("run", "waitforexitandrun"):
+        raise ValueError("Expected a Steam game launch")
+    tool = Path(__file__).resolve().parent
+    slot = tool / "apps" / app
+    if not (slot / "current").is_symlink():
+        raise ValueError(f"No native runtime for {app}")
+    release = (slot / "current").resolve(strict=True)
+    if release.parent != slot.resolve() or not re.fullmatch("[a-f0-9]{20}", release.name):
+        raise ValueError("Unexpected runtime directory")
+    profile = json.loads((release / "profile.json").read_text())
+    if not os.access(release / profile["engine"], os.X_OK) or not all(
+            (release / "lib" / name).is_file() for name in profile["libraries"]):
+        raise ValueError("Incomplete native package")
+    target = Path(args[1].replace("\\", "/"))
+    if target.name.lower() != profile["target"].lower():
+        raise ValueError(f"Unexpected launch target: {target.name}")
+    src = Path(os.environ.get("STEAM_COMPAT_INSTALL_PATH") or target.parent).absolute()
+    if not (src / profile["target"]).is_file():
+        src = target.absolute().parent
+    if not (src / profile["target"]).is_file():
+        raise ValueError("Steam game executable missing")
+    files = game_files(src, profile, app)
+    if profile.get("bionic"):
+        if not os.getenv("DDNATV_ROOT") or not Path("/system/bin/linker64").is_file():
+            raise ValueError("Android game libraries require the no-proot guest")
+        cores = {profile.get("core", "libGame.so"): profile["core_sha256"], **profile.get("dependencies", {})}
+        if any(digest(release / "lib" / name) != sha for name, sha in cores.items()):
+            raise ValueError("Unexpected APK game library")
+        files = {name: android_path(p, os.environ["DDNATV_ROOT"], os.getenv("DDNATV_BINDS", ""))
+                 for name, p in files.items()}
+    return app, release, profile, files
+
+
+def proton(tools):
+    candidates = []
+    for path in tools.glob("DroidDeck-Proton*"):
+        wrapper = path / "droiddeck-proton-wrap"
+        if ((path / "bionic/launch.sh").exists() or not os.access(wrapper, os.X_OK)
+                or not (path / "proton").is_file() or not (path / "files/bin-arm64").is_dir()):
+            continue
+        candidates.append((tuple(map(int, re.findall(r"\d+", path.name))), path.name, wrapper))
+    if candidates:
+        return max(candidates)[2]
+    return tools / "droiddeck-proton-arm64/droiddeck-proton"
+
+
+def dispatch(args):
+    tool = Path(__file__).resolve().parent
+    try:
+        app = os.getenv("SteamAppId", "")
+        installer = tool / "native-install"
+        if app.isdecimal() and args and args[0] in ("run", "waitforexitandrun") and installer.is_file():
+            runtime = runpy.run_path(str(installer))
+            spec = runtime["PROFILES"].get(app)
+            if not spec:
+                raise ValueError(f"No native runtime for {app}")
+            if (not (tool / "apps" / app / "current").is_symlink() and
+                    len(args) > 1 and Path(args[1]).name.lower() == spec["target"].lower()):
+                target = Path(args[1])
+                src = Path(os.getenv("STEAM_COMPAT_INSTALL_PATH") or target.parent).absolute()
+                if not (src / spec["target"]).is_file():
+                    src = target.absolute().parent
+                if not (src / spec["target"]).is_file():
+                    raise ValueError("Steam game executable missing")
+                game_files(src, spec, app)
+                runtime["ensure"](tool.parent.parent, app)
+        _, _, profile, _ = resolve_launch(args)
+        if profile.get("direct_vulkan"):
+            direct_vulkan(os.environ, check=True)
+    except (OSError, ValueError, KeyError, TypeError, tarfile.TarError, http.client.HTTPException, EOFError) as exc:
+        wrapper = proton(tool.parent)
+        message = f"{exc}. Using {wrapper.parent.name} for this launch."
+        print(f"DroidDeck Native: {message}", file=sys.stderr, flush=True)
+        if args and args[0] == "waitforexitandrun" and os.getenv("DBUS_SESSION_BUS_ADDRESS"):
+            try:
+                subprocess.run(["notify-send", "DroidDeck Native", message], timeout=1, check=False)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+    else:
+        wrapper = tool / "native-environment"
+    os.execv(wrapper, [str(wrapper), *args])
+
+
+def main(args):
+    if args and args[0] == "--dispatch":
+        dispatch(args[1:])
+    app, release, profile, files = resolve_launch(args)
+    account = os.environ.get("SteamAppUser") or os.environ.get("SteamUser") or "local"
+    key = hashlib.sha256(account.encode()).hexdigest()[:16]
+    state = Path.home() / ".local/share/droiddeck-native" / app / key
+    state.mkdir(parents=True, exist_ok=True)
+    lock = os.open(state / "running.lock", os.O_CREAT | os.O_RDWR, 0o600)
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    os.set_inheritable(lock, True)
+    game = prepare(state, files, "android" if profile.get("bionic") else "game")
+    if app == "10150" and profile.get("defaults"):
+        try:
+            with (state / "protodroid.ini").open("x") as ini:
+                for option, value in profile["defaults"].items():
+                    print(f"{option} = {value}", file=ini)
+        except FileExistsError:
+            pass
+    os.chdir(state)
+    with open("console.log", "w") as out:
+        os.dup2(out.fileno(), 1)
+        os.dup2(out.fileno(), 2)
+    print(f"AppID={app} build={profile['build']} runtime={release.name} pid={os.getpid()}", flush=True)
+    if profile.get("direct_vulkan"):
+        guard = os.open(state.parents[1] / "snapshot.lock", os.O_CREAT | os.O_RDWR, 0o600)
+        fcntl.lockf(guard, fcntl.LOCK_SH)
+        os.set_inheritable(guard, True)
+        direct_vulkan(os.environ)
+    os.environ["SDL_VIDEODRIVER"] = "x11"
+    os.environ["SDL_VIDEO_X11_WMCLASS"] = "DroidDeckNative"
+    # SDL2 ignores Steam's virtual pad identity on this guest. Expose only
+    # the game's side of Steam Input as a standard evdev controller.
+    if os.getenv("FAKE_EVDEV_UINPUT") == "1":
+        os.environ["FAKE_EVDEV_STEAM_PAD_AS_X360"] = "1"
+        os.environ["SDL_JOYSTICK_DISABLE_UDEV"] = "1"
+        pads = [f"/dev/input/event{i}" for i in range(16, 64)
+                if Path(f"/dev/input/.uinput-event{i}").exists()]
+        if pads:
+            os.environ["SDL_JOYSTICK_DEVICE"] = ":".join(pads)
+            # Steam excludes physical Xbox pads. The guest's virtual pad
+            # now shares that ID, so allow that specific mapping for SDL2.
+            ignore = "SDL_GAMECONTROLLER_IGNORE_DEVICES"
+            if ignore in os.environ:
+                os.environ[ignore] = ",".join(
+                    item for item in os.environ[ignore].split(",")
+                    if item.lower() != "0x045e/0x028e")
+    engine = release / profile["engine"]
+    if profile.get("bionic"):
+        try:
+            if app == "584400" and import_mania_save(Path.home() / ".local/share/Steam", os.getenv("SteamAppUser"), game):
+                print("Imported a copy of Steam's cached Sonic Mania save", flush=True)
+        except (OSError, UnicodeError):
+            print("Steam save cache unavailable, using private Android state", flush=True)
+        if profile.get("direct_pad"):
+            # Limit the override to this child. Steam still owns the Guide menu.
+            os.environ.update(FAKE_EVDEV_DECK="0", FAKE_EVDEV_UINPUT="0",
+                              SDL_JOYSTICK_DEVICE="/dev/input/event0", SDL_JOYSTICK_DISABLE_UDEV="1")
+        launch_bionic(release, engine, game, actions=profile.get("steam_actions", False),
+                      sdl_core=profile["core"] if profile.get("host_id", "").startswith("bionic-sdl2") else None)
+    os.environ["LD_LIBRARY_PATH"] = os.pathsep.join(filter(None, [str(release / "lib"), os.getenv("LD_LIBRARY_PATH")]))
+    if app == "584400":
+        # RSDK reads Data.rsdk and writes settings and saves in its working directory.
+        os.chdir(game)
+        os.execv(engine, [str(engine)])
+    os.execv(engine, [str(engine), str(game)])
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except (OSError, ValueError) as exc:
+        sys.exit(f"DroidDeck Native: {exc}")

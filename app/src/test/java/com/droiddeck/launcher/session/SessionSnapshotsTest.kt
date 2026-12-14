@@ -14,6 +14,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
+import java.io.RandomAccessFile
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33])
@@ -41,6 +42,25 @@ class SessionSnapshotsTest {
     }
 
     private fun dumped(id: String) = File(base, "$id.new").apply { mkdirs(); File(this, "set").writeText("new") }
+
+    @Test fun nativeGamesHoldASharedLockThatPreventsSessionSnapshots() {
+        val root = com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(app)
+        val active = File(root, "root/.local/share/droiddeck-native/snapshot.lock")
+        val sharedChannel = RandomAccessFile(active.apply { parentFile!!.mkdirs() }, "rw").channel
+        val shared = sharedChannel.lock(0, Long.MAX_VALUE, true)
+        try {
+            assertNull(SessionSnapshots.nativeSaveGuard(root))
+        } finally {
+            shared.release()
+            sharedChannel.close()
+        }
+
+        val saveGuard = SessionSnapshots.nativeSaveGuard(root)
+        assertNotNull(saveGuard)
+        assertNull(SessionSnapshots.nativeSaveGuard(root))
+        saveGuard!!.close()
+        assertNotNull(SessionSnapshots.nativeSaveGuard(root)?.also { it.close() })
+    }
 
     @Test fun aStageDeletedByANewStartFailsTheSaveAndKeepsTheSlot() {
         slot("fA", 1L)

@@ -1,0 +1,383 @@
+#!/usr/bin/env python3
+"""Install a reviewed native engine without modifying a Steam game's files."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sys
+import tarfile
+import tempfile
+import urllib.request
+import zipfile
+
+
+SOURCE = Path(__file__).resolve().parent
+RELEASES = "https://github.com/Droid-Deck/DroidDeck-Native-Runtimes/releases/download"
+MAX_SIZE = 512 * 1024 * 1024
+PINS = {}
+SNAPSHOT = "droiddeck-native.json"
+DATA = Path.home() / ".local/share/droiddeck-native"
+
+
+def load_catalog(path):
+    if path.stat().st_size > 4 * 1024**2:
+        raise ValueError("Oversize recipe catalog")
+    data = json.loads(path.read_text(encoding="utf8"))
+    if not isinstance(data, dict) or data.get("schema_version") != 1 or not isinstance(data.get("games"), dict):
+        raise ValueError("Invalid recipe catalog")
+    if not isinstance(data.get("listings"), list):
+        raise ValueError("Missing listings")
+    for app, game in data["games"].items():
+        if (not re.fullmatch("[a-z0-9-]+", app) or game["status"] not in ("enabled", "experimental")
+                or (game["status"] == "enabled" and not app.isdecimal())):
+            raise ValueError("Unknown runtime status")
+        if not (game.get("local") or game.get("android")):
+            raise ValueError("Missing runtime")
+        for kind in ("local", "android"):
+            if kind not in game:
+                continue
+            spec = game[kind]
+            names = [spec["engine"], *spec["libraries"]]
+            if kind == "android":
+                if not spec["bionic"] or (spec["host_id"] == "bionic-rsdk") != (app == "584400"):
+                    raise ValueError("Unexpected host adapter")
+                pins = [spec["apk_sha256"], spec["host_sha256"], spec["core_sha256"],
+                        *spec["dependencies"].values()]
+                if "member" in spec:
+                    pins.append(spec["member_sha256"])
+                if not all(re.fullmatch("[a-f0-9]{64}", h) for h in pins):
+                    raise ValueError("Invalid package pin")
+                names.append(spec["host_asset"])
+                if "host_tag" in spec:
+                    names.append(spec["host_tag"])
+                if (not re.fullmatch(r"https://github\.com/[\w.-]+/[\w.-]+/releases/download/[^/?#]+/[^/?#]+", spec["apk_url"])
+                        or spec["core"] not in spec["libraries"] or spec["core"] in spec["dependencies"]
+                        or not set(spec["dependencies"]) <= set(spec["libraries"])
+                        or len(spec["libraries"]) != len(set(spec["libraries"]))
+                        or not 0 < spec["apk_bytes"] <= MAX_SIZE):
+                    raise ValueError("Invalid APK recipe")
+            if not all(re.fullmatch(r"[\w][\w.+-]*", name) for name in names):
+                raise ValueError("Invalid runtime filename")
+            if game["status"] == "enabled":
+                if (not spec["builds"] or not spec["sha256"] or not spec["assets"] or
+                        not re.fullmatch(r"[\w][\w .+-]*", spec["target"]) or
+                        not all(re.fullmatch(r"[\w*][\w .*+-]*", n) for n in spec["assets"])):
+                    raise ValueError("Missing game pins")
+    return data
+
+
+def active_catalog():
+    override = DATA / "runtime.json"
+    if override.exists() and not (__name__ == "__main__" and sys.argv[1:2] in (["--bundled"], ["--import-catalog"])):
+        return load_catalog(override)
+    return load_catalog(SOURCE / SNAPSHOT)
+
+
+CATALOG = active_catalog()
+GAMES = CATALOG["games"]
+PROFILES = {app: game.get("local") or game["android"] for app, game in GAMES.items()
+            if game["status"] == "enabled"}
+APK_CORE = {app: game["android"] for app, game in GAMES.items()
+            if game["status"] == "enabled" and "android" in game}
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def write_file(src, dest, mode):
+    if dest.is_file() and not dest.is_symlink() and digest(src) == digest(dest):
+        dest.chmod(mode)
+        return
+    with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as stream:
+        tmp = Path(stream.name)
+        try:
+            with src.open("rb") as source:
+                shutil.copyfileobj(source, stream)
+            stream.flush()
+            tmp.chmod(mode)
+            tmp.replace(dest)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+def register(steam):
+    tool = steam / "compatibilitytools.d" / "DroidDeck Native"
+    if tool.is_symlink() or (tool.exists() and not (tool / ".ddnative").is_file()):
+        raise ValueError(f"Unmanaged directory: {tool}")
+    tool.mkdir(parents=True, exist_ok=True)
+    (tool / ".ddnative").touch(exist_ok=True)
+    if SOURCE != tool.resolve():
+        write_file(SOURCE / SNAPSHOT, tool / SNAPSHOT, 0o644)
+        write_file(SOURCE / "droiddeck-native-run", tool / "native-run", 0o755)
+        write_file(SOURCE / "droiddeck-native", tool / "native-install", 0o755)
+    return tool
+
+
+def unpack(archive, spec, dest, expected):
+    if not re.fullmatch("[0-9a-f]{64}", expected) or digest(archive) != expected:
+        raise ValueError("Runtime archive checksum mismatch")
+    wanted = {spec["engine"], *("lib/" + lib for lib in spec["libraries"])}
+    remaining = MAX_SIZE
+    with tarfile.open(archive, mode="r:gz") as bundle:
+        for member in bundle:
+            if member.name not in wanted or not member.isfile() or not 20 <= member.size <= remaining:
+                raise ValueError("Unexpected runtime archive entry")
+            remaining -= member.size
+            wanted.remove(member.name)
+            path = dest / member.name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with bundle.extractfile(member) as source, path.open("xb") as output:
+                header = source.read(20)
+                if header[:6] != b"\x7fELF\x02\x01" or header[18:20] != b"\xb7\x00":
+                    raise ValueError("Expected a Linux ARM64 runtime")
+                output.write(header)
+                shutil.copyfileobj(source, output)
+    if wanted:
+        raise ValueError("Incomplete runtime archive")
+
+
+def fetch(url, dest, limit):
+    with urllib.request.urlopen(url, timeout=15) as source, dest.open("xb") as output:
+        while chunk := source.read(1024 * 1024):
+            if output.tell() + len(chunk) > limit:
+                raise ValueError("Oversize runtime")
+            output.write(chunk)
+
+
+def pinned_download(url, sha, limit, directory):
+    if (not re.fullmatch("[0-9a-f]{64}", sha) or not url.startswith("https://github.com/")
+            or not 0 < limit <= 2 * 1024**3):
+        raise ValueError("Invalid download pin")
+    directory.mkdir(parents=True, exist_ok=True)
+    cached = directory / sha
+    if cached.is_file() and not cached.is_symlink() and cached.stat().st_size <= limit and digest(cached) == sha:
+        return cached
+    with tempfile.TemporaryDirectory(dir=directory) as tmp:
+        archive = Path(tmp) / "download"
+        fetch(url, archive, limit)
+        if digest(archive) != sha:
+            raise ValueError("Unexpected APK checksum or changed host")
+        archive.replace(cached)
+    return cached
+
+
+def zip_file(bundle, name, path, expected, limit):
+    matches = [m for m in bundle.infolist() if m.filename == name]
+    if len(matches) != 1 or not 0 < matches[0].file_size <= limit:
+        raise ValueError(f"Missing, duplicate or oversized APK entry: {name}")
+    with bundle.open(matches[0]) as src, path.open("xb") as dest:
+        shutil.copyfileobj(src, dest)
+    if expected and digest(path) != expected:
+        raise ValueError(f"Unexpected APK game library or member: {name}")
+    return matches[0].file_size
+
+
+def inner_apk(archive, spec, work):
+    if "member" not in spec:
+        return archive
+    apk = work / "nested.apk"
+    with zipfile.ZipFile(archive) as outer:
+        zip_file(outer, spec["member"], apk, spec["member_sha256"], MAX_SIZE)
+    return apk
+
+
+def core_files(spec):
+    return {spec["core"]: spec["core_sha256"], **spec["dependencies"]}
+
+
+def stage(spec, host, root):
+    cores = core_files(spec)
+    host_spec = dict(spec, libraries=[lib for lib in spec["libraries"] if lib not in cores])
+    unpack(host, host_spec, root, spec["host_sha256"])
+    cache = Path.home() / ".cache/droiddeck-native"
+    archive = pinned_download(spec["apk_url"], spec["apk_sha256"], spec["apk_bytes"], cache)
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            apk = inner_apk(archive, spec, Path(tmp))
+            with zipfile.ZipFile(apk) as bundle:
+                remaining = MAX_SIZE
+                for name, sha in cores.items():
+                    remaining -= zip_file(bundle, "lib/arm64-v8a/" + name, root / "lib" / name, sha, remaining)
+                if spec["host_id"] == "bionic-sdl2-passage":
+                    assets = [m.filename for m in bundle.infolist()
+                              if re.fullmatch(r"assets/(graphics|music)/[A-Za-z]+[.]tga", m.filename)]
+                    if len(assets) != 11:
+                        raise ValueError("Unexpected Passage assets")
+                    for name in assets:
+                        path = root / name
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        zip_file(bundle, name, path, None, 1024**2)
+                        path.chmod(0o444)
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError) as exc:
+        raise ValueError("Invalid Android runtime APK") from exc
+
+
+def host_for(spec):
+    hosts = Path.home() / ".local/share/droiddeck-native/hosts"
+    host = hosts / spec["host_asset"]
+    if host.is_file():
+        return host
+    if "host_tag" in spec:
+        url = f"{RELEASES}/{spec['host_tag']}/{spec['host_asset']}"
+        return pinned_download(url, spec["host_sha256"], MAX_SIZE, hosts)
+    raise ValueError(f"Local host required: {host.name}")
+
+
+def apk_install(steam, app, host):
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        stage(APK_CORE[app], host, root)
+        return install(steam, app, root, apk_core=True)
+
+
+def ensure(steam, app):
+    if app in APK_CORE and os.getenv("DDNATV_ROOT"):
+        return apk_install(steam, app, host_for(APK_CORE[app]))
+    if app not in PINS:
+        return
+    tag, asset, sha = PINS[app]
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        archive = root / "runtime.tar.gz"
+        fetch(f"{RELEASES}/{tag}/{asset}", archive, MAX_SIZE)
+        unpack(archive, PROFILES[app], root, sha)
+        install(steam, app, root)
+
+
+def install(steam, app, package, *, apk_core=False, direct_pad=False):
+    profiles = APK_CORE if apk_core else {k: v for k, v in PROFILES.items() if not v.get("bionic")}
+    if app not in profiles:
+        raise ValueError("No approved native profile for this AppID")
+    spec = profiles[app]
+    if direct_pad:
+        if not apk_core or app != "584400":
+            raise ValueError("Direct controller mode requires --apk-core")
+        spec = dict(spec, direct_pad=True)
+    sources = {spec["engine"]: package / spec["engine"]}
+    for lib in spec["libraries"]:
+        sources[f"lib/{lib}"] = package / "lib" / lib
+    hashes = {name: digest(path) for name, path in sources.items()}
+    if apk_core and not direct_pad and hashes[spec["engine"]] == spec.get("actions_engine_sha256"):
+        spec = dict(spec, steam_actions=True)
+    if apk_core and any(hashes["lib/" + n] != sha for n, sha in core_files(spec).items()):
+        raise ValueError("Unexpected APK game library")
+    profile = (json.dumps(spec, sort_keys=True) + "\n").encode()
+    hashes["profile.json"] = hashlib.sha256(profile).hexdigest()
+    version = hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest()[:20]
+    tool = register(steam)
+    slot = tool / "apps" / app
+    release = slot / version
+    slot.mkdir(parents=True, exist_ok=True)
+    if release.exists():
+        if any(digest(release / name) != value for name, value in hashes.items()):
+            raise ValueError(f"Damaged engine cache: {release}")
+    else:
+        with tempfile.TemporaryDirectory(dir=slot) as stage:
+            base = Path(stage) / "release"
+            (base / "lib").mkdir(parents=True)
+            (base / "profile.json").write_bytes(profile)
+            for name, src in sources.items():
+                dest = base / name
+                shutil.copyfile(src, dest)
+                dest.chmod(0o755 if name == spec["engine"] else 0o644)
+                if digest(dest) != hashes[name]:
+                    raise ValueError(f"Package changed while installing: {name}")
+            base.rename(release)
+    current = slot / "current"
+    if not current.is_symlink() or current.readlink() != Path(version):
+        with tempfile.TemporaryDirectory(dir=slot) as tmp:
+            link = Path(tmp) / "new"
+            link.symlink_to(version)
+            os.replace(link, current)
+    return release
+
+
+def catalog_command(args):
+    cli = argparse.ArgumentParser(description="Inspect Android releases or stage a local probe")
+    group = cli.add_mutually_exclusive_group(required=True)
+    group.add_argument("--list", action="store_true")
+    group.add_argument("--inspect", metavar="LISTING")
+    group.add_argument("--prepare", metavar="PACKAGE")
+    group.add_argument("--import-catalog", type=Path)
+    group.add_argument("--bundled", action="store_true")
+    cli.add_argument("--repo")
+    cli.add_argument("--sha256")
+    cli.add_argument("--out", type=Path)
+    opts = cli.parse_args(args)
+    if opts.bundled:
+        (DATA / "runtime.json").unlink(missing_ok=True)
+        return
+    if opts.import_catalog:
+        DATA.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=DATA) as tmp:
+            path = Path(tmp) / "runtime.json"
+            shutil.copyfile(opts.import_catalog, path)
+            if digest(path) != opts.sha256:
+                raise ValueError("Expected trusted catalog SHA-256")
+            load_catalog(path)
+            path.replace(DATA / "runtime.json")
+        return
+    if opts.list:
+        for game in CATALOG["listings"]:
+            for port in game["ports"]:
+                key = port.get("package", "-")
+                print(game["id"], game["game"], ",".join(game["steam"]) or "-", port["repo"],
+                      port["route"], key, GAMES.get(key, {}).get("status", "inspection"), sep="\t")
+        return
+    if opts.inspect:
+        ports = [p for g in CATALOG["listings"] if opts.inspect in [g["id"], *g["steam"]]
+                 for p in g["ports"] if not opts.repo or p["repo"] == opts.repo]
+        if len(ports) != 1:
+            cli.error("select one listing and port with --repo, see --list")
+        port = ports[0]
+        if not port["sha256"]:
+            raise ValueError("No pinned release available")
+        path = pinned_download(port["url"], port["sha256"], port["bytes"], Path.home() / ".cache/droiddeck-native")
+        with tempfile.TemporaryDirectory() as tmp:
+            with zipfile.ZipFile(inner_apk(path, port, Path(tmp))) as z:
+                names = [n for n in z.namelist() if re.fullmatch(r"lib/arm64-v8a/[\w.+-]+\.so", n)]
+        print(json.dumps(dict(port, members=names), indent=2))
+        return
+    profile = GAMES.get(opts.prepare, {}).get("android")
+    if not profile or not opts.out or opts.out.exists():
+        cli.error("select an Android package and a new --out directory")
+    opts.out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=opts.out.parent) as tmp:
+        root = Path(tmp) / "runtime"
+        root.mkdir()
+        stage(profile, host_for(profile), root)
+        (root / "profile.json").write_text(json.dumps(profile, indent=2))
+        root.rename(opts.out)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] and sys.argv[1] in ("--list", "--prepare", "--inspect", "--import-catalog", "--bundled"):
+        try:
+            catalog_command(sys.argv[1:])
+        except (ValueError, OSError, KeyError, TypeError, tarfile.TarError, zipfile.BadZipFile) as exc:
+            sys.exit(f"DroidDeck Native: {exc}")
+        sys.exit(0)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("appid")
+    parser.add_argument("package", type=Path)
+    parser.add_argument("--sha256", help="required for a local .tar.gz package")
+    parser.add_argument("--apk-core", action="store_true", help="install a Bionic host and pinned Android game library")
+    parser.add_argument("--direct-pad", action="store_true", help="use DroidDeck pad 1 when Steam Input is silent")
+    parser.add_argument("--steam", type=Path, default=Path.home() / ".local/share/Steam")
+    args = parser.parse_args()
+    profiles = APK_CORE if args.apk_core else PROFILES
+    if args.appid not in profiles:
+        parser.error("unknown AppID")
+    if args.package.is_dir() and not args.sha256:
+        print(install(args.steam, args.appid, args.package, apk_core=args.apk_core, direct_pad=args.direct_pad))
+    elif args.sha256:
+        with tempfile.TemporaryDirectory() as temp:
+            unpack(args.package, profiles[args.appid], Path(temp), args.sha256)
+            print(install(args.steam, args.appid, Path(temp), apk_core=args.apk_core, direct_pad=args.direct_pad))
+    else:
+        parser.error("archive requires --sha256")

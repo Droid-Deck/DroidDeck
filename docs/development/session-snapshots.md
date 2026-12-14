@@ -48,6 +48,25 @@ Save state and quit (off by default), and the tab stays when it is off. The swit
 default because a session started with it records every Vulkan command, which costs CPU-bound games
 up to half their frame rate.
 
+Native recomp pilots can also be incompatible with snapshot recording. On an AYN Thor, Prototype
+reached its first mission with the Vulkan snapshot shim enabled, then process RSS grew from about
+1.7 GiB to 3.5 GiB in eight seconds. The last 300 allocation samples were dominated by
+`libvkshim.so`. Android's low-memory killer ended both Xwayland instances and Gamescope during
+earlier attempts. Running the same ARM64 engine against the selected Turnip ICD directly kept RSS
+near 650 MiB through a measured minute of gameplay at 540p and 30 FPS. That per-game direct-driver
+path cannot be frozen or restored by DDSnap.
+
+The native launcher holds a shared advisory lock at
+`/root/.local/share/droiddeck-native/snapshot.lock` while the recomp process runs. Before
+starting a dump, the app acquires an exclusive lock and retains it through the dump. A running
+native game therefore rejects the save before DDSnap starts. The existing save-state preference
+continues to work for other games. Restore of existing Proton snapshots remains available.
+
+Follow up by tracing retained Vulkan command records in `tools/snapshot/vkshim`, then add
+bounded or discardable command-buffer bookkeeping and stress tests. Re-enable game snapshots only
+after repeated save and thaw cycles pass on a device, including memory-pressure checks. The current
+guard covers the tested native-game launcher and does not make the direct-driver process restorable.
+
 The virtual pad's files (`SessionSnapshots.keepInput`) are kept with the slot and put back before a
 restore, so the controller works in a thawed session.
 
