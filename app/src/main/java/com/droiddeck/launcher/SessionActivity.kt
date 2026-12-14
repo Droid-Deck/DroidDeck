@@ -729,7 +729,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var dualScreenSessionMode by mutableStateOf(com.droiddeck.launcher.input.DualScreen.MODE_AUTO)
     private var backActionsInverted by mutableStateOf(false)
     private var backDoubleTapMs by mutableStateOf(500)
-    private var lowLatency by mutableStateOf(true)
+    private var lowLatency by mutableStateOf(SessionPrefs.LOW_LATENCY_DEFAULT)
     private var evdevMouseOn by mutableStateOf(false)
     private var directCursorOn by mutableStateOf(false)
     private var mouseWriter: com.droiddeck.launcher.input.FakeInputWriter? = null
@@ -851,6 +851,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var fexPreset by mutableStateOf("")
     private var suspendPolicy by mutableStateOf(SessionPrefs.SUSPEND_MANUAL)
     private var steamDownloadsInBackground by mutableStateOf(false)
+    private var diskSpill by mutableStateOf(false)
     private var oscMode by mutableStateOf(SessionPrefs.OSC_AUTO)
     private var oscRearButtons by mutableStateOf(false)
     private var oscTrackpads by mutableStateOf(false)
@@ -1883,6 +1884,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         readPrefs()
         applyFrameGen(force = true)
     }
+    private val menuOnLsfgFlowScale: () -> Unit = { applyFrameGen(force = true) }
     private val menuOnAirTriggers: (Boolean) -> Unit = { on -> AirTriggerPrefs.setEnabled(this@SessionActivity, on); refreshAirTriggers() }
     private val menuOnAirTriggerButton: (AirTrigger, String) -> Unit = { trigger, id ->
         AirTriggerPrefs.setButton(this@SessionActivity, primaryInputLayout?.id.orEmpty(), trigger, id)
@@ -2034,7 +2036,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             hasGameOverride = frameGenHasGameOverride,
             lossless = lossless,
             oscMode = oscMode, suspendPolicy = suspendPolicy,
-            steamDownloadsInBackground = steamDownloadsInBackground, touchMode = touchMode,
+            steamDownloadsInBackground = steamDownloadsInBackground, diskSpill = diskSpill, touchMode = touchMode,
             micAvailable = SessionState.micAvailable && !SessionState.suspended,
             micEnabled = SessionState.micEnabled,
             onMicEnabled = { SessionService.setMicEnabled(this@SessionActivity, it) },
@@ -2110,6 +2112,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onHdr = { on -> com.droiddeck.launcher.session.SessionHdr.set(this@SessionActivity, hdrPrefMode(), on); hdrWanted = on },
             onFrameGenPick = menuOnFrameGenPick,
             onFrameGenReset = menuOnFrameGenReset,
+            onLsfgFlowScale = menuOnLsfgFlowScale,
             onKeyboard = { drawerOpen = false; pcKeyboardOpen = false; togglePrimaryKeyboard() },
             onHardwareKeyboard = ::togglePcKeyboard,
             wowChatShown = com.droiddeck.launcher.ui.WowChat.isWow(AgentGuest.gameProgram),
@@ -2152,6 +2155,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onOsc = menuOnOsc,
             onSuspendPolicy = menuOnSuspendPolicy,
             onSteamDownloadsInBackground = menuOnSteamDownloadsInBackground,
+            onDiskSpill = { on -> SessionPrefs.setDiskSpill(this@SessionActivity, on); diskSpill = on },
             onTouch = { v -> SessionPrefs.setTouchMode(this@SessionActivity, v); readPrefs() },
             onInputSettings = { leaveImmersiveForDialog(); releasePads(); drawerOpen = false; inputEditor = null; inputSettingsOpen = true },
             onInputSelection = { releasePads(); refreshInputProfile() },
@@ -3154,6 +3158,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         fexPreset = SessionPrefs.fexPreset(this)
         suspendPolicy = SessionPrefs.suspendPolicy(this, SessionState.mode)
         steamDownloadsInBackground = SessionPrefs.steamDownloadsInBackground(this)
+        diskSpill = SessionPrefs.diskSpill(this)
         oscMode = SessionPrefs.oscMode(this, SessionState.mode == SessionService.MODE_STEAM)
         oscRearButtons = SessionPrefs.oscRearButtons(this)
         oscTrackpads = SessionPrefs.oscTrackpads(this)
@@ -5141,7 +5146,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun inputGameKey(): String? = bottomGameKey()?.let(::boundedInputGameKey)
 
-    /** Opens the effective controls. Fork a per-game part only when the editor saves an actual change. */
+    /**
+     * Opens the effective controls. Button changes for a game are stored as overrides on top of them; an on-screen part is
+     * copied for the game only when the editor saves an actual change.
+     */
     private fun openInputEditor(role: InputRole) {
         val desktop = loadingMode() == SessionService.MODE_DESKTOP
         val game = inputGameKey()?.takeUnless { SessionState.inputForAllGames }
@@ -5323,7 +5331,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
         gamePanelPending = false
         val remembered = game?.let { bottomGameKey() }?.let {
-            SessionPrefs.gameSecondScreenPanel(this, it, SessionPrefs.secondScreenPanel(this, desktopSession))
+            val saved = SessionPrefs.gameSecondScreenPanel(this, it, SessionPrefs.secondScreenPanel(this, desktopSession))
+            val companion = game.toLongOrNull()?.let { app -> com.droiddeck.launcher.companion.CompanionStore.enabledId(this, app) } != null
+            // A game with a companion package opens it, unless the player picked another panel for that game.
+            if (companion && (!SessionPrefs.hasGameSecondScreenPanel(this, it) || saved == SecondScreenMode.MENU.id)) SecondScreenMode.COMPANION.id
+            else saved
         }
         val wanted = when {
             remembered != null -> SecondScreenMode.opening(remembered, SessionState.deckPad, true,

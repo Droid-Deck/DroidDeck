@@ -120,6 +120,15 @@ and lets the threads go. A process that cannot be traced, or whose spill wrote n
 and pages out to zram instead. A helper that ends before it puts everything back takes the
 process with it, and a restore that fails kills the process without answering.
 
+The request carries the resume count it was asked under (`4 <count>`), and the restore marker names
+that count, so a late marker from an earlier spill cannot complete a later one. A request that
+reaches the handler after a resume has moved the count is dropped, and one cancelled by a resume
+answers `-2`. The app keeps asking resume until every spilled process has its marker: a resume whose
+count cannot be written, or whose restore does not finish, leaves the session held and is retried with
+growing delays (five attempts, starting at five seconds). A process that ended without its memory
+back is counted as lost: the resume finishes, but the session stays reported as failed, because no
+retry can bring that memory back.
+
 On an AYN Thor with Bully at its menu, 30 processes wrote 1,227 MB in 2.1 seconds and read it
 back in 1.3 seconds; system anonymous memory fell from 2.53 to 1.21 GB while asleep.
 
