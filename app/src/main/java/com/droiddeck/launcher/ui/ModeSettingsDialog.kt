@@ -73,6 +73,7 @@ class ModeSettings(
     val pen: SessionPrefs.Pen? = null,
     val suspendPolicy: String,
     val steamDownloadsInBackground: Boolean = false,
+    val diskSpill: Boolean = false,
     val pipSupported: Boolean = false,
     val pipAutoEnter: Boolean = false,
     val oscMode: String?,
@@ -139,6 +140,7 @@ class ModeSettingsActions(
     val onPen: (key: String, value: String) -> Unit = { _, _ -> },
     val onSuspendPolicy: (String) -> Unit,
     val onSteamDownloadsInBackground: (Boolean) -> Unit = {},
+    val onDiskSpill: (Boolean) -> Unit = {},
     val onPipAutoEnter: (Boolean) -> Unit = {},
     val onOsc: (String) -> Unit,
     val onInputSettings: () -> Unit,
@@ -200,7 +202,7 @@ internal fun fexVersionOfTag(tag: String): String? =
 private fun x64FexVersion(context: android.content.Context): String? = remember {
     val root = com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(context)
     runCatching { java.io.File(root, "usr/local/share/fex-emu/.droiddeck-tag").readText() }.getOrNull()?.let(::fexVersionOfTag)
-        ?: com.droiddeck.launcher.session.FexCatalog.cached(context)?.tag?.let(::fexVersionOfTag)
+        ?: com.droiddeck.launcher.session.ComponentUpdater.fexLinux(context)?.build?.tag?.let(::fexVersionOfTag)
         ?: runCatching {
             context.assets.open("linuxfs/usr/local/bin/droiddeck-fex-update").bufferedReader().use { fexVersionOf(it.readText()) }
         }.getOrNull()
@@ -258,7 +260,9 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
         val landscapeChoice = sessionDisplay.effectiveChoice(s.resolution, s.resolutionPortrait, false)
         val portraitChoice = sessionDisplay.effectiveChoice(s.resolution, s.resolutionPortrait, true)
         val activeChoice = if (portraitWindow) portraitChoice else landscapeChoice
-        val displaySize = sessionDisplay.resolveChoice(s.panelSize, activeChoice, portrait)
+        val displaySize = if (controlsBelow && s.mode == SessionService.MODE_STEAM && activeChoice == sessionDisplay.MATCH_SCREEN)
+            sessionDisplay.steamControlsSize(if (portraitWindow) shortSide else longSide, if (portraitWindow) longSide else shortSide)
+        else sessionDisplay.resolveChoice(s.panelSize, activeChoice, portrait)
         SettingsGroup(stringResource(R.string.display_session)) {
             ResolutionRow(host, "resolution", stringResource(R.string.display_resolution_landscape), s.resolution, landscapeChoice,
                 com.droiddeck.launcher.session.SessionDisplay.LINK_PORTRAIT,
@@ -267,9 +271,7 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
             ResolutionRow(host, "resolution-portrait", stringResource(R.string.display_resolution_portrait), s.resolutionPortrait, portraitChoice,
                 com.droiddeck.launcher.session.SessionDisplay.LINK_LANDSCAPE,
                 if (sessionDisplay.isLink(s.resolution)) portraitChoice else sessionDisplay.orientCustom(s.resolution, true),
-                s.panelSize, a.onResolutionPortrait, portrait = true,
-                defaultChoice = if (s.mode == SessionService.MODE_STEAM) sessionDisplay.DEFAULT_STEAM_PORTRAIT_RESOLUTION
-                    else sessionDisplay.DEFAULT_RESOLUTION)
+                s.panelSize, a.onResolutionPortrait, portrait = true)
             s.picturePositionLandscape?.let { position ->
                 PicturePositionRow(host, position, key = "picture-position-landscape",
                     labelRes = R.string.display_picture_position_landscape) { a.onPicturePosition(false, it) }
@@ -434,6 +436,10 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
                 host, "background-downloads", stringResource(R.string.mode_background_downloads),
                 stringResource(R.string.mode_background_downloads_hint),
                 s.steamDownloadsInBackground, onChange = a.onSteamDownloadsInBackground,
+            )
+            if (s.suspendPolicy != SessionPrefs.SUSPEND_NEVER || s.diskSpill) ToggleRow(
+                host, "disk-spill", stringResource(R.string.mode_disk_spill),
+                stringResource(R.string.mode_disk_spill_hint), s.diskSpill, onChange = a.onDiskSpill,
             )
             if (s.syncBackend != null) ChoiceRow(
                 host, "sync", stringResource(R.string.sync_backend_title), stringResource(R.string.sync_backend_hint),

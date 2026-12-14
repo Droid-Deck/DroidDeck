@@ -229,6 +229,8 @@ static WlXessCtx *xess_unwrap(xess_context_handle_t h) {
 
 static float xess_quality_ratio(xess_quality_settings_t q, int legacy) {
     (void)legacy;
+    float forced = dd_render_scale(); /* DroidDeck Render size */
+    if (forced > 0.0f) return forced;
     switch (q) {
         case XESS_QUALITY_SETTING_ULTRA_PERFORMANCE:  return 3.0f;
         case XESS_QUALITY_SETTING_PERFORMANCE:        return 2.0f;

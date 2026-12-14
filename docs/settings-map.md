@@ -53,6 +53,7 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Controller haptics | Settings › Launcher (`droiddeck://settings/launcher`) | vibration, rumble |
 | Dual screen launcher | Settings › Launcher (`droiddeck://settings/launcher`) | thor, second screen, bottom screen |
 | Warn when storage is low | Settings › Launcher (`droiddeck://settings/launcher`) |  |
+| Show my game on Discord | Settings › Launcher (`droiddeck://settings/launcher`) | discord, rich presence, status, activity |
 | SteamGridDB API key | Settings › Launcher (`droiddeck://settings/launcher`) | artwork, steamgriddb |
 | Source | Settings › Launcher (`droiddeck://settings/launcher`) | mirror, china |
 | HTTP proxy | Settings › Launcher (`droiddeck://settings/launcher`) |  |
@@ -105,6 +106,7 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | PC keyboard | In-game menu › Controller | keyboard, typing |
 | Report a problem | In-game menu › Session | logs, log, bug, crash, share, zip |
 | Background behavior | In-game menu › Session | sleep, background, native, resume |
+| Sleep to storage | In-game menu › Session | sleep, memory, ram, zram, storage, disk |
 
 ## Steam quick menu (•••)
 
@@ -122,5 +124,6 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Offline mode | Steam or Desktop options (swipe up) › Steam | offline, steam |
 | Microphone | Steam or Desktop options (swipe up) › Audio | microphone, voice |
 | Background behavior | Steam or Desktop options (swipe up) › Session | sleep, background |
+| Sleep to storage | Steam or Desktop options (swipe up) › Session | sleep, memory, ram, zram, storage, disk |
 | Library | Steam or Desktop options (swipe up) › Library | second library, sd card, steam library |
 
