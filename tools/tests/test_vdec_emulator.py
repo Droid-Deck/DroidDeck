@@ -43,12 +43,32 @@ struct ion_alloc { uint64_t len; uint32_t heap_id_mask, flags, fd, unused; };
 struct ion_legacy_alloc { size_t len, align; uint32_t heap_id_mask, flags; int32_t handle; };
 struct ion_fd { int32_t handle, fd; };
 struct ion_handle { int32_t handle; };
+struct ion_heap_data { char name[32]; uint32_t type, heap_id, reserved[3]; };
+struct ion_heap_query { uint32_t cnt, reserved0; uint64_t heaps; uint32_t reserved1, reserved2; };
 
 #define HEAP_DMA 0
 #define HEAP_ION 1
 #define HEAP_ION_LEGACY 2
 #define HEAP_NONE 3
+#define HEAP_ION_OTHER_ID 4
+#define HEAP_ION_NO_QUERY 5
+#define HEAP_ION_BROKEN 6
+#define HEAP_ION_NO_SYSTEM 7
 #define HEAP_PATH (HEAP_MODE == HEAP_DMA ? "/dev/dma_heap/system" : HEAP_MODE == HEAP_NONE ? "" : "/dev/ion")
+#define ION_NEW (HEAP_MODE == HEAP_ION || HEAP_MODE >= HEAP_ION_OTHER_ID)
+#define ION_QUERY (ION_NEW && HEAP_MODE != HEAP_ION_NO_QUERY)
+
+#if HEAP_MODE == HEAP_ION_OTHER_ID
+static const struct ion_heap_data ion_heaps[] = { { "carveout", 2, 25 }, { "ion_system_heap", 0, 1 } };
+#define SYSTEM_HEAP_ID 1
+#elif HEAP_MODE == HEAP_ION_NO_SYSTEM
+static const struct ion_heap_data ion_heaps[] = { { "carveout", 2, 25 } };
+#define SYSTEM_HEAP_ID 32
+#else
+static const struct ion_heap_data ion_heaps[] = { { "carveout", 2, 27 }, { "system", 0, 25 } };
+#define SYSTEM_HEAP_ID 25
+#endif
+#define ION_HEAPS (sizeof ion_heaps / sizeof ion_heaps[0])
 
 static int heap = -1;
 static int ion_handles[8];
@@ -82,9 +102,22 @@ static int heap_ioctl(unsigned long req, void *arg) {
         a->fd = (uint32_t)buf;
         return 0;
     }
-    if (HEAP_MODE == HEAP_ION && req == _IOWR('I', 0, struct ion_alloc)) {
+    if (ION_QUERY && req == _IOWR('I', 8, struct ion_heap_query)) {
+        struct ion_heap_query *q = arg;
+        if (q->reserved0 || q->reserved1 || q->reserved2) return errno = EINVAL, -1;
+        if (!q->heaps) {
+            q->cnt = ION_HEAPS;
+            return 0;
+        }
+        uint32_t n = q->cnt < ION_HEAPS ? q->cnt : ION_HEAPS;
+        memcpy((void *)(uintptr_t)q->heaps, ion_heaps, n * sizeof ion_heaps[0]);
+        q->cnt = n;
+        return 0;
+    }
+    if (ION_NEW && req == _IOWR('I', 0, struct ion_alloc)) {
         struct ion_alloc *a = arg;
-        int buf = a->heap_id_mask == 1u << 25 ? new_buffer(a->len) : (errno = ENODEV, -1);
+        if (HEAP_MODE == HEAP_ION_BROKEN) return errno = ENOMEM, -1;
+        int buf = a->heap_id_mask == 1ull << SYSTEM_HEAP_ID ? new_buffer(a->len) : (errno = ENODEV, -1);
         if (buf < 0) return -1;
         a->fd = (uint32_t)buf;
         return 0;
@@ -301,7 +334,8 @@ class FakeDecoder(threading.Thread):
                 conn.send(RESULT.pack(9, 0, 1))
 
 
-HEAP_DMA, HEAP_ION, HEAP_ION_LEGACY, HEAP_NONE = range(4)
+(HEAP_DMA, HEAP_ION, HEAP_ION_LEGACY, HEAP_NONE, HEAP_ION_OTHER_ID, HEAP_ION_NO_QUERY, HEAP_ION_BROKEN,
+ HEAP_ION_NO_SYSTEM) = range(8)
 
 
 class VdecEmulatorTest(unittest.TestCase):
@@ -334,19 +368,35 @@ class VdecEmulatorTest(unittest.TestCase):
     def test_remote_play_client_decodes_through_the_app_socket(self):
         self.assertNotIn('ION', self.assert_decodes(HEAP_DMA))
 
+    def assert_stays_off(self, heap, message):
+        with tempfile.TemporaryDirectory() as tmp:
+            done, server = self.run_client(Path(tmp), heap)
+            self.assertEqual(done.returncode, 3, done.stdout + done.stderr)
+            self.assertIn(message, done.stderr)
+            self.assertEqual(server.configs, [])
+
     def test_kernels_without_dma_heaps_decode_into_ion_buffers(self):
-        self.assertIn('Remote Play buffers come from ION', self.assert_decodes(HEAP_ION))
+        self.assertIn('Remote Play buffers come from ION heap 25', self.assert_decodes(HEAP_ION))
+
+    def test_ion_system_heap_is_found_by_type_not_by_id(self):
+        self.assertIn('Remote Play buffers come from ION heap 1', self.assert_decodes(HEAP_ION_OTHER_ID))
+
+    def test_ion_without_heap_query_uses_heap_25(self):
+        self.assertIn('Remote Play buffers come from ION heap 25', self.assert_decodes(HEAP_ION_NO_QUERY))
 
     def test_kernels_with_legacy_ion_share_and_free_each_buffer(self):
-        self.assertIn('Remote Play buffers come from legacy ION', self.assert_decodes(HEAP_ION_LEGACY))
+        self.assertIn('Remote Play buffers come from legacy ION heap 25', self.assert_decodes(HEAP_ION_LEGACY))
 
     def test_decoding_stays_off_without_any_buffer_heap(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            done, server = self.run_client(Path(tmp), HEAP_NONE)
-            self.assertEqual(done.returncode, 3, done.stdout + done.stderr)
-            self.assertIn('no /dev/dma_heap/system (No such file or directory) or /dev/ion (No such file or directory), '
-                          'Remote Play decoding stays off', done.stderr)
-            self.assertEqual(server.configs, [])
+        self.assert_stays_off(HEAP_NONE, 'no /dev/dma_heap/system (No such file or directory) or /dev/ion '
+                                         '(No such file or directory), Remote Play decoding stays off')
+
+    def test_decoding_stays_off_when_ion_cannot_allocate(self):
+        self.assert_stays_off(HEAP_ION_BROKEN,
+                              'ION cannot allocate buffers (Cannot allocate memory), Remote Play decoding stays off')
+
+    def test_decoding_stays_off_when_ion_has_no_system_heap(self):
+        self.assert_stays_off(HEAP_ION_NO_SYSTEM, '/dev/ion has no system heap, Remote Play decoding stays off')
 
     def test_other_programs_keep_the_real_libdrm(self):
         with tempfile.TemporaryDirectory() as tmp:
