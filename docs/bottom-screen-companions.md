@@ -4,6 +4,10 @@ On a dual-screen handheld (AYN Thor, Retroid Pocket Duo), a companion package pu
 
 ![Isaac Duo on the Thor's bottom screen](images/companion-isaac-duo.png)
 
+Some games need no mod at all. **Source Console** uses Portal 2's own console port: it shows the current map and the live console, and saves or loads with a tap.
+
+![Source Console on the Thor while Portal 2 saves](images/companion-source-console.png)
+
 ## Install one
 
 1. Start the game.
