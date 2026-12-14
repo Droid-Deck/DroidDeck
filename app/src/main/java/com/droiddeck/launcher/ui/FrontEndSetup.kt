@@ -525,6 +525,14 @@ internal fun SetupPanel(
                                     s.animationsEnabled, onChange = a.onAnimationsEnabled)
                                 ToggleRow(host, "low-storage-warning", stringResource(R.string.setup_low_storage_warning), stringResource(R.string.setup_low_storage_warning_hint),
                                     s.lowStorageWarning, onChange = a.onLowStorageWarning)
+                                if (com.droiddeck.launcher.discord.DiscordPresence.available) {
+                                    val discordContext = androidx.compose.ui.platform.LocalContext.current
+                                    var discordPresence by remember { mutableStateOf(SessionPrefs.discordPresence(discordContext)) }
+                                    ToggleRow(host, "discord-presence", stringResource(R.string.setup_discord_presence), stringResource(R.string.setup_discord_presence_hint), discordPresence) {
+                                        discordPresence = it
+                                        com.droiddeck.launcher.discord.DiscordPresence.setEnabled(discordContext, it)
+                                    }
+                                }
                                 val railContext = androidx.compose.ui.platform.LocalContext.current
                                 remember { RailLabels.load(railContext) }
                                 ToggleRow(host, "rail-labels", stringResource(R.string.setup_rail_labels), stringResource(R.string.setup_rail_labels_hint), RailLabels.shown) { RailLabels.set(railContext, it) }
@@ -727,6 +735,12 @@ internal fun SetupPanel(
                                 DeveloperTools.set(ctx, it)
                             }
                             if (DeveloperTools.on) ToggleRow(host, "agent-commands", stringResource(R.string.setup_agent_commands), stringResource(R.string.setup_agent_commands_hint), s.agentCommands, sideBySide = true) { a.onAgentCommands() }
+                            if (DeveloperTools.on && ctx.packageName == DeviceReservation.STANDARD) ActionRow(
+                                stringResource(R.string.reservations_title), stringResource(R.string.reservations_hint),
+                                stringResource(R.string.reservations_manage),
+                                onClick = { ctx.startActivity(android.content.Intent(ctx, ReservationActivity::class.java)) },
+                                sideBySide = true,
+                            )
                             if (DeveloperTools.on && com.droiddeck.launcher.agent.AgentHost.available) {
                                 ToggleRow(host, "agent-pet", stringResource(R.string.rail_agent), stringResource(R.string.dev_harness_overlay_hint), AgentPet.enabled, sideBySide = true) {
                                     AgentPet.set(ctx, it)

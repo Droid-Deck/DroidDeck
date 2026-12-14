@@ -113,6 +113,8 @@
     <string name="input_back_taps_hint">Erste Aktion: einmal tippen. Zweite Aktion: zweimal tippen.</string>
     <string name="input_toggle_button">Umschalttaste</string>
     <string name="input_toggle_button_hint">Tippen zum Halten, erneut tippen zum Loslassen. Das Öffnen eines Menüs oder ein Profilwechsel lässt die Taste los.</string>
+    <string name="input_turbo_button">Turbo</string>
+    <string name="input_turbo_button_hint">Drückt die Taste etwa zehnmal pro Sekunde, solange du sie hältst.</string>
     <string name="input_button_shape">Form</string>
     <string name="input_shape_rounded">Abgerundet</string>
     <string name="input_shape_pill">Pille</string>
@@ -126,4 +128,6 @@
     <string name="input_diagonal_neighbors">Benachbarte Richtungen</string>
     <string name="input_imported_keys_hint">Ihre alten Bildschirmtasten sind unten als importierte Profile gespeichert. Wählen Sie eines zum Verwenden oder Bearbeiten. Ihre aktuellen Profilauswahlen bleiben erhalten.</string>
     <string name="input_import_failed">Die alten Bildschirmtasten konnten nicht automatisch importiert werden. Die ursprünglichen Einstellungen wurden beibehalten.</string>
+    <string name="input_adaptive_capture">Adaptiver Touchbereich</string>
+    <string name="input_library_recovery_saved">Die bisherigen Controller-Einstellungen wurden in einer Wiederherstellungskopie gesichert. Du kannst deine aktuellen Profile weiter bearbeiten.</string>
 </resources>

@@ -38,10 +38,11 @@ fastgl-x11egl-mesa-d8cfbe8-r1):
   Mike Blumenkrantz.
 
 From The412Banner/bionic-vulkan-wrapper (https://github.com/The412Banner/bionic-vulkan-wrapper, release
-wayland-adapter-placed-export-r1):
-- adapter/libvulkan_wrapper.so: the Wayland adapter Bannerlator ships (branch banner/wayland-wsi-bgra-native) plus
-  placed-mapping fixes for 32-bit OpenGL / WineD3D (branch banner/wayland-wsi-placed-export), a Mesa tree (MIT) in
-  the line of Pipetto-crypto's wrapper and leegao's bionic Vulkan wrapper. adapter/adapter.json records the build.
+wayland-adapter-system-placed-r1):
+- adapter/libvulkan_wrapper.so: the Wayland adapter Bannerlator ships (branch banner/wayland-wsi-system-placed:
+  Wayland HDR from upstream Mesa's colour-management WSI, gralloc swapchains for Qualcomm's own driver, and the
+  placed-mapping fixes for 32-bit OpenGL / WineD3D), a Mesa tree (MIT) in the line of Pipetto-crypto's wrapper and
+  leegao's bionic Vulkan wrapper. adapter/adapter.json records the build.
 
 Taken unchanged from DroidDeck-Proton (https://github.com/Droid-Deck/DroidDeck-Proton, release DroidDeck-Proton-11-12.8):
 - d7vk/ddraw.dll: D7VK by WinterSnowfall (zlib, https://github.com/WinterSnowfall/d7vk, commit 06656b9e), Direct3D 7
