@@ -7,6 +7,7 @@ import com.droiddeck.launcher.stores.StoresState
 import com.droiddeck.launcher.stores.steam.SteamClient
 import com.droiddeck.launcher.stores.steam.SteamLibraryFolders
 import java.io.File
+import java.nio.file.Files
 
 // Whether the player has the PC game a port needs: installed (with its folder) or only owned in a store.
 // A Steam app ID the catalog mentions is matched by ID alone; everything else by title, with Decomp Buddy's rules.
@@ -142,7 +143,9 @@ object PortMatch {
         if (partial(dir.path)) return false
         val names = need?.names.orEmpty()
         if (names.isNotEmpty()) return names.all { name -> locate(dir, name) { !partial(it.path) } != null }
-        return !dir.list().isNullOrEmpty()
+        return dir.walkTopDown()
+            .onEnter { it == dir || (it.name != ".droiddeck-gog" && !Files.isSymbolicLink(it.toPath()) && !partial(it.path)) }
+            .any { it.isFile && !Files.isSymbolicLink(it.toPath()) && !partial(it.path) }
     }
 
     // Each step of the name must stay inside [inside] (a canonical folder path ending in "/"), so no part of the search

@@ -819,6 +819,21 @@ class PortsTest {
         assertTrue(PortMatch.holdsGame(root, need) { PortPartial.isPartial(pending, it) })
     }
 
+    @Test fun unnamedDiscoveryNeedsACompletedFileOutsidePartialSubtrees() {
+        val root = tmp.newFolder("unnamed-scan")
+        val sub = root.resolve("container/export").apply { mkdirs() }
+        val half = sub.resolve("half.bin").apply { writeText("half") }
+        root.resolve(".droiddeck-gog").apply { mkdir() }.resolve("manifest.json").writeText("{}")
+        root.resolve("empty").mkdir()
+        val pending = PortPartial.begin(emptySet(), sub.path)
+        assertFalse(PortMatch.holdsGame(root, null) { PortPartial.isPartial(pending, it) })
+        assertFalse(PortMatch.holdsGame(root, null) { it == half.path })
+        val done = PortPartial.finish(pending, sub.path, folder = true)
+        assertTrue(PortMatch.holdsGame(root, null) { PortPartial.isPartial(done, it) })
+        root.resolve("container/complete.bin").writeText("valid")
+        assertTrue(PortMatch.holdsGame(root, null) { PortPartial.isPartial(pending, it) })
+    }
+
     @Test fun aCompletedNestedFolderIsReadyUntilAnOverlappingWrite() {
         val root = tmp.newFolder("paused-parent").path
         val nested = "$root/export"
