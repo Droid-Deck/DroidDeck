@@ -527,10 +527,10 @@ object AppUpdates {
         val recentPreviews = root.optJSONArray("recentPreviews") ?: JSONArray()
         val previews = root.optJSONArray("previews") ?: JSONArray()
         return Catalog(
-            root.optJSONObject("stable")?.let { readPublishedRelease(it, packageName, sourceRepo, ciRepo) },
-            root.optJSONObject("preview")?.let { readPublishedRelease(it, packageName, sourceRepo, ciRepo) },
+            root.optJSONObject("stable")?.let { readPublishedRelease(it, packageName, canonicalSource, canonicalCi) },
+            root.optJSONObject("preview")?.let { readPublishedRelease(it, packageName, canonicalSource, canonicalCi) },
             (0 until tests.length())
-                .map { readPublishedRelease(tests.getJSONObject(it), packageName, sourceRepo, ciRepo) }
+                .map { readPublishedRelease(tests.getJSONObject(it), packageName, canonicalSource, canonicalCi) }
                 .filter { it.pr > 0 }
                 .sortedByDescending { it.publishedAt },
             checkedAt,
@@ -541,7 +541,7 @@ object AppUpdates {
                 .take(10),
             sourceId,
             (0 until previews.length())
-                .map { readPublishedRelease(previews.getJSONObject(it), packageName, sourceRepo, ciRepo) }
+                .map { readPublishedRelease(previews.getJSONObject(it), packageName, canonicalSource, canonicalCi) }
                 .filter { it.pr == 0 }
                 .distinctBy { it.commit.lowercase() },
         )
@@ -560,14 +560,15 @@ object AppUpdates {
         }
         val versionCode = o.getInt("versionCode")
         if (versionCode <= 0) throw IOException("The update catalog contains an invalid versionCode")
+        val tag = o.getString("tag")
         val apk = o.optJSONObject("apks")?.optJSONObject(packageName)?.let {
-            readPublishedApk(it, packageName, sourceRepo, ciRepo)
+            readPublishedApk(it, packageName, sourceRepo, ciRepo, tag)
         }
         if (apk != null && apk.versionCode != versionCode) {
             throw IOException("The update catalog disagrees about the APK versionCode")
         }
         return Release(
-            o.getString("tag"),
+            tag,
             o.optString("title"),
             o.optString("summary"),
             commit,
@@ -585,7 +586,7 @@ object AppUpdates {
         )
     }
 
-    private fun readPublishedApk(o: JSONObject, packageName: String, sourceRepo: String, ciRepo: String): Apk {
+    private fun readPublishedApk(o: JSONObject, packageName: String, sourceRepo: String, ciRepo: String, tag: String): Apk {
         val actualPackage = o.getString("packageName")
         val versionCode = o.getInt("versionCode")
         val signer = o.getString("signerSha256").lowercase()
@@ -605,11 +606,8 @@ object AppUpdates {
         if (!Regex("^[0-9a-f]{64}$").matches(signer)) {
             throw IOException("The update catalog has an invalid signer identity")
         }
-        val allowed = listOf(
-            "https://github.com/$sourceRepo/releases/download/",
-            "https://github.com/$ciRepo/releases/download/",
-        )
-        if (allowed.none { url.startsWith(it) }) {
+        if (!GitHubArtifacts.releaseAssetUrlMatches(sourceRepo, tag, name, url) &&
+            !GitHubArtifacts.releaseAssetUrlMatches(ciRepo, tag, name, url)) {
             throw IOException("The update catalog has an unexpected download URL")
         }
         return Apk(

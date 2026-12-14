@@ -59,7 +59,7 @@ internal class ProtonMenu(
     }
     @VisibleForTesting internal var latestCheck: (Boolean) -> Boolean = { force -> ProtonExtras.checkLatest(activity, force) }
     @VisibleForTesting internal var experimentalRefresh: (() -> Boolean) -> List<ExperimentalProtons.Release>? = { current ->
-        ExperimentalProtons.refresh(activity, current)
+        ExperimentalProtons.refresh(activity, current) { ui.post { onRemoved() } }
     }
     @VisibleForTesting internal var installer: (ProtonExtras.Tool, (String, Int) -> Unit) -> String? =
         { tool, progress -> ProtonExtras.install(activity, tool, onProgress = progress) }
@@ -159,7 +159,8 @@ internal class ProtonMenu(
                 protonBusyId = null
                 protonStage = null
                 refreshProtons()
-                if (!removed) android.widget.Toast.makeText(activity, activity.getString(R.string.xproton_remove_failed, dir), android.widget.Toast.LENGTH_LONG).show()
+                if (removed) onRemoved()
+                else android.widget.Toast.makeText(activity, activity.getString(R.string.xproton_remove_failed, dir), android.widget.Toast.LENGTH_LONG).show()
             }
         }, "remove-proton-experimental").start()
     }
@@ -203,15 +204,16 @@ internal class ProtonMenu(
                     onComplete?.invoke(null)
                     return@post
                 }
-                val before = experimentalDirs
                 if (experimental != null) {
                     Operation.fetchedSource = fetchedSource
                     Operation.fetchedReleases = if (fetchedSource != null) experimental else emptyList()
                 }
                 if (result.getOrDefault(false) || result.isFailure) refreshProtons() else refreshExperimental()
-                if (!experimentalDirs.containsAll(before)) onRemoved()
-                val feedback = if (force) (result.exceptionOrNull() ?: experimentalResult.exceptionOrNull())
-                    ?.let { GitHubArtifacts.failureMessage(activity, it) } else null
+                val feedback = if (force) {
+                    val errors = listOfNotNull(result.exceptionOrNull(), experimentalResult.exceptionOrNull())
+                    (errors.firstOrNull(GitHubArtifacts::isRateLimited) ?: errors.firstOrNull())
+                        ?.let { GitHubArtifacts.failureMessage(activity, it) }
+                } else null
                 if (feedback != null && onComplete == null) {
                     android.widget.Toast.makeText(activity, feedback, android.widget.Toast.LENGTH_LONG).show()
                 }

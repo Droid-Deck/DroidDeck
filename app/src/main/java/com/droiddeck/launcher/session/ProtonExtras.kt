@@ -103,7 +103,10 @@ object ProtonExtras {
         if (!RepositorySources.isCurrent(context, SOURCE_SCOPE, sourceBuiltIns(), source, generation)) return null
         return if (source.repositoryId != null) source else runCatching {
             GitHubArtifacts.bindSource(context, SOURCE_SCOPE, sourceBuiltIns(), source, generation)
-        }.getOrNull()
+        }.getOrElse { error ->
+            if (GitHubArtifacts.isRateLimited(error)) throw error
+            null
+        }
     }
 
     internal fun ownSourceCurrent(
@@ -450,11 +453,19 @@ object ProtonExtras {
     fun queued(context: Context, tool: Tool): Boolean =
         requestLines(context).any { it.trim() == tool.id || it.trim().startsWith(tool.id + " ") }
 
-    fun unqueue(context: Context, tool: Tool) {
-        val lines = requestLines(context).filterNot { it.trim() == tool.id || it.trim().startsWith(tool.id + " ") }
-        val file = requests(context)
-        if (lines.isEmpty()) file.delete()
-        else file.writeText(lines.joinToString("\n") + "\n")
+    fun unqueue(context: Context, tool: Tool) = removeQueuedRequest(requests(context), tool.id)
+
+    @Synchronized
+    internal fun removeQueuedRequest(file: File, id: String, write: (File, ByteArray) -> Unit = RepositorySources::atomicWrite) {
+        if (!file.isFile) return
+        // A failed rewrite must leave both the committed installation and the original queue usable.
+        runCatching {
+            val lines = file.readLines()
+            val remaining = lines.filterNot { it.trim() == id || it.trim().startsWith("$id ") }
+            if (remaining.size == lines.size) return
+            if (remaining.isEmpty()) check(file.delete() || !file.exists()) { "Could not clear the Proton queue" }
+            else write(file, remaining.joinToString("\n", postfix = "\n").toByteArray(Charsets.UTF_8))
+        }.onFailure { Log.w(TAG, "remove queued request for $id", it) }
     }
 
     fun remove(context: Context, tool: Tool, dir: String? = null) {
@@ -720,9 +731,13 @@ object ProtonExtras {
         val source = RepositorySources.source(asset.repository).copy(repositoryId = asset.repositoryId)
         val sidecar = runCatching {
             GitHubArtifacts.readBuiltInChecksum(source, sourceBuiltIns(), asset.tag, checksum, cancelled)
-        }.getOrNull()
+        }
         if (cancelled?.asBoolean == true) return null to context.getString(R.string.pextra_interrupted)
-        val expected = sidecar?.toString(Charsets.UTF_8)?.let { sha512FromSidecar(it, asset.name) }
+        val bytes = sidecar.getOrElse { error ->
+            if (GitHubArtifacts.isRateLimited(error)) return null to GitHubArtifacts.failureMessage(context, error)
+            return null to context.getString(R.string.pextra_checksum_unreadable)
+        }
+        val expected = sha512FromSidecar(bytes.toString(Charsets.UTF_8), asset.name)
             ?: return null to context.getString(R.string.pextra_checksum_unreadable)
         if (!expected.equals(Hashes.sha512(archive), ignoreCase = true)) {
             return null to context.getString(R.string.pextra_checksum_mismatch)
@@ -815,7 +830,8 @@ object ProtonExtras {
         val asset = if (checked) listedAsset.copy(sha256 = checkedDigest) else {
             val (verified, problem) = verifyArchive(context, tool, listedAsset, archive, cancelled)
             if (verified == null) {
-                if (problem != context.getString(R.string.pextra_interrupted)) archive.delete()
+                if (problem != context.getString(R.string.pextra_interrupted) &&
+                    problem != context.getString(R.string.sources_github_rate_limited)) archive.delete()
                 return problem ?: context.getString(R.string.pextra_checksum_unreadable)
             }
             verified
@@ -940,30 +956,18 @@ object ProtonExtras {
             reconcilePendingRegistration(context)
             return context.getString(R.string.pextra_could_not_install, selected.name)
         }
-        val completed = runCatching {
-            fun complete(): Boolean {
-                val marker = File(placed, REGISTRATION_PENDING)
-                return if (pending) marker.isFile && !Files.isSymbolicLink(marker.toPath()) && marker.delete()
-                    else placed.isDirectory && !registrationPending(placed)
-            }
-            when {
-                expectedSource != null && expectedSourceGeneration != null -> RepositorySources.whileListedCurrent(
-                    context, SOURCE_SCOPE, sourceBuiltIns(), expectedSource, expectedSourceGeneration,
-                ) { complete() }
-                expectedSourceGeneration != null -> RepositorySources.whileCurrent(
-                    context, SOURCE_SCOPE, sourceBuiltIns(), selected.sourceId, expectedSourceGeneration,
-                ) { complete() }
-                else -> complete()
-            }
-        }.getOrDefault(false)
+        val completed = commitRegistration(
+            context, selected, placed, pending, expectedSourceGeneration, expectedSource, cancelled,
+        )
         if (!completed) {
             reconcilePendingRegistration(context)
+            if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
             return if (placementSourceCurrent(context, selected, expectedSourceGeneration, expectedSource)) {
                 context.getString(R.string.pextra_could_not_install, selected.name)
             } else "Proton source changed while installing"
         }
-        unqueue(context, tool)
         record(context, selected, directory, tag)
+        unqueue(context, tool)
         if (tool.baseId in REPLACED) replaceOlder(context, selected)
         if (!startingSession && EsyncPacks.enabled(context)) {
             onProgress(context.getString(R.string.esync_fetching), -1)
@@ -972,6 +976,32 @@ object ProtonExtras {
         }
         return null
     }
+
+    internal fun commitRegistration(
+        context: Context,
+        selected: Tool,
+        placed: File,
+        pending: Boolean,
+        expectedSourceGeneration: Long?,
+        expectedSource: RepositorySources.Source?,
+        cancelled: BooleanSupplier?,
+    ): Boolean = runCatching {
+        fun complete(): Boolean {
+            val marker = File(placed, REGISTRATION_PENDING)
+            if (pending && (!marker.isFile || Files.isSymbolicLink(marker.toPath()))) return false
+            if (cancelled?.asBoolean == true) return false
+            return if (pending) marker.delete() else placed.isDirectory && !registrationPending(placed)
+        }
+        when {
+            expectedSource != null && expectedSourceGeneration != null -> RepositorySources.whileListedCurrent(
+                context, SOURCE_SCOPE, sourceBuiltIns(), expectedSource, expectedSourceGeneration,
+            ) { complete() }
+            expectedSourceGeneration != null -> RepositorySources.whileCurrent(
+                context, SOURCE_SCOPE, sourceBuiltIns(), selected.sourceId, expectedSourceGeneration,
+            ) { complete() }
+            else -> complete()
+        }
+    }.getOrDefault(false)
 
     private fun placementSourceCurrent(
         context: Context,

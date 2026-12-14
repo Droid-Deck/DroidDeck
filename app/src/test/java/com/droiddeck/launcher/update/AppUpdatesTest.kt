@@ -346,6 +346,23 @@ class AppUpdatesTest {
     }
 
     @Test
+    fun apkUrlsAllowGitHubRepositoryCaseDifferencesButRequireTheDeclaredRelease() {
+        val raw = publishedCatalog().put("ciRepo", "droid-deck/droiddeck-ci")
+        val pkg = "com.droiddeck.launcher"
+        val apk = raw.getJSONObject("preview").getJSONObject("apks").getJSONObject(pkg)
+        val url = apk.getString("url")
+        assertEquals(url, AppUpdates.readPublishedCatalog(raw, pkg, 1).preview!!.apk!!.url)
+        for (invalid in listOf(
+            url.replace("https://", "http://"), url.replace("github.com/", "github.com.example/"),
+            url.replace("DroidDeck-CI/", "DroidDeck-CI-other/"), url.replace("/download/", "/tag/"),
+            url.replace("/main-deadbee/", "/other/"), url.replace(".apk", "-other.apk"),
+        )) {
+            apk.put("url", invalid)
+            assertTrue(invalid, runCatching { AppUpdates.readPublishedCatalog(raw, pkg, 1) }.isFailure)
+        }
+    }
+
+    @Test
     fun publishedCatalogReadsOptionalPreviewHistoryAndDeduplicates() {
         val first = "a".repeat(40)
         val newest = "b".repeat(40)

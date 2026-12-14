@@ -129,7 +129,7 @@ internal class UpdatesMenu(private val activity: Activity, private val ui: Handl
         pending = null
         saveStateWarning = null
         askPermission = false
-        sources = AppUpdates.sources(activity).filterNot { it.hidden }
+        sources = RepositorySources.visible(activity, AppUpdates.SOURCE_SCOPE, AppUpdates.sourceBuiltIns())
         if (sources.none { it.id == follow.sourceId }) {
             catalog = null
             error = null
@@ -261,7 +261,7 @@ internal class UpdatesMenu(private val activity: Activity, private val ui: Handl
     }
 
     fun start() {
-        sources = AppUpdates.sources(activity).filterNot { it.hidden }
+        sources = RepositorySources.visible(activity, AppUpdates.SOURCE_SCOPE, AppUpdates.sourceBuiltIns())
         follow = AppUpdates.follow(activity, null)
         catalog = AppUpdates.cached(activity, follow.sourceId)
         follow = AppUpdates.follow(activity, catalog)

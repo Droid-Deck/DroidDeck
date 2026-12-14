@@ -141,7 +141,7 @@ internal fun UpdatesPage(s: FrontEndState, a: FrontEndActions, modifier: Modifie
             val channel: @Composable () -> Unit = {
                 SectionLabel(stringResource(R.string.upd_channel))
                 UpdateSourcePicker(u, ua)
-                ChannelPicker(u, ua) { StatusPanel(s, u, ua, me, embedded = it) }
+                ChannelPicker(u, ua, me) { StatusPanel(s, u, ua, me, embedded = it) }
             }
             val testers: @Composable () -> Unit = {
                 SectionLabel(stringResource(R.string.upd_testers), top = 22.dp)
@@ -510,12 +510,13 @@ private fun changeTitle(t: String): String =
 private fun megabytes(bytes: Long) = stringResource(R.string.upd_mb, ((bytes + 524_288) / 1_048_576).toInt())
 
 @Composable
-private fun ChannelPicker(u: UpdatesState, ua: UpdatesActions, status: @Composable (embedded: Boolean) -> Unit) {
+private fun ChannelPicker(
+    u: UpdatesState, ua: UpdatesActions, me: AppUpdates.Installed, status: @Composable (embedded: Boolean) -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
     val catalog = u.catalog
     val tests = catalog?.tests.orEmpty()
-    val me = remember { AppUpdates.installed() }
     val ready = tests.count { AppUpdates.installable(it, me) }
     var showTests by rememberSaveable { mutableStateOf(false) }
     val listing = (showTests || u.follow.channel == Channel.TEST) && tests.isNotEmpty()

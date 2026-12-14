@@ -89,6 +89,27 @@ class ComponentUpdatesTest {
         assertFalse(ComponentUpdates.arm64x(ByteArray(16)))
     }
 
+    @Test fun arm64xChecksOnlyManagedHeadersAndHandlesDistantMetadataWithoutReadingWholeDlls() {
+        val image = pe(0xaa64, true, true)
+        val distant = 4 * 1024 * 1024
+        val bytes = image.copyOf(distant + 208)
+        ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).putInt(0x98 + 240 + 20, distant - 0x100)
+        image.copyInto(bytes, distant, 0x500, 0x500 + 208)
+        var read = 0
+        val managed = object : java.io.ByteArrayInputStream(bytes) {
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                read += len
+                return super.read(b, off, len)
+            }
+        }
+        val unrelated = object : java.io.InputStream() {
+            override fun read(): Int = error("unmanaged file should not be probed")
+        }
+        assertTrue(ComponentUpdates.allArm64x(sequenceOf("debug.pdb" to unrelated, "D3D11.DLL" to managed), setOf("d3d11.dll")))
+        assertTrue(read in 1..512)
+        assertFalse(ComponentUpdates.arm64x(bytes.copyOf(512)))
+    }
+
     @Test fun anArm64ecLineNeedsArm64xUnlessTheProtonsOwnBuildIsKnownNotToBe() {
         val ec = ComponentUpdates.line("dxvk", true)
         assertTrue(ComponentUpdates.needsArm64x(ec, listOf(true)))
@@ -481,6 +502,23 @@ class ComponentUpdatesTest {
             SessionPrefs.setFexChoice(context, FexCatalog.Choice())
             ComponentsManager.saveSources(context, "fex", original)
         }
+    }
+
+    @Test fun autoFexHonoursRepositoryRejectionsEvenWhenTheDigestChanges() {
+        val file = "DD-FEXCore-2612.1-r24.wcp"
+        val tag = "fex-2612-r24"
+        val republished = item(file, "fex", tag).copy(localFile = "new-digest.wcp")
+        val windows = FexCatalog.Windows(file, republished.url, republished.digest.substringAfter(':'), republished.size)
+        val builds = listOf(FexCatalog.Build(tag, "linux", "0".repeat(64), windows = windows))
+        fun preferred(choice: FexCatalog.Choice, cutoff: String, repository: String = republished.repository) =
+            ComponentUpdater.requestedWindows(listOf(republished), builds, choice, setOf("old-digest.wcp"), mapOf(repository to cutoff))
+
+        assertNull(preferred(FexCatalog.Choice(), file))
+        assertNull(preferred(FexCatalog.Choice(), "DD-FEXCore-2612.1-r25.wcp"))
+        assertEquals(republished, preferred(FexCatalog.Choice(), "DD-FEXCore-2612.1-r23.wcp"))
+        assertEquals(republished, preferred(FexCatalog.Choice(), file, "other/repo"))
+        assertEquals(republished, preferred(FexCatalog.Choice(FexCatalog.PAIR, pair = tag), file))
+        assertEquals(republished, preferred(FexCatalog.Choice(FexCatalog.MIX, windows = republished.localFile), file))
     }
 
     @Test fun aChosenWindowsFexIsPinnedWithoutTheNetwork() {

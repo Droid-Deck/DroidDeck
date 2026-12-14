@@ -10,6 +10,8 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.URI
 import java.net.URISyntaxException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.Locale
 
@@ -26,6 +28,7 @@ object RepositorySources {
         val hidden: Boolean,
         val repositoryId: Long? = null,
         val catalogBranch: String? = null,
+        internal val invalidBranchText: String? = null,
     )
 
     private data class Policy(
@@ -52,12 +55,14 @@ object RepositorySources {
                 "Use an HTTPS GitHub repository URL"
             }
             require(uri.rawAuthority.equals("github.com", true)) { "Invalid GitHub authority" }
-            uri.rawPath.removePrefix("/")
+            uri.rawPath.removePrefix("/").removeSuffix("/")
         } else value
         val parts = path.split('/')
         require(parts.size == 2) { "Use owner/repository, without extra path segments" }
         val owner = parts[0]
-        val name = parts[1].removeSuffix(".git")
+        val repo = parts[1]
+        val name = if (repo.endsWith(".git", ignoreCase = true)) repo.dropLast(4) else repo
+        require(!name.endsWith(".git", ignoreCase = true)) { "Ambiguous GitHub clone suffix" }
         require(Regex("[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})").matches(owner) && !owner.endsWith('-')) {
             "Invalid GitHub owner"
         }
@@ -158,22 +163,33 @@ object RepositorySources {
         val defaults = defaults(builtIns)
         val previous = read(context, key, builtIns)
         val seen = HashSet<String>()
+        val retainedInvalid = HashSet<String>()
         val normalized = rows.map { row ->
             val canonical = canonicalRepository(row.repository)
             require(seen.add(canonical)) { "Repository is already listed" }
             require(row.id == digest(canonical)) { "Repository source identity changed" }
             val bound = previous.bindings[canonical]
             require(row.repositoryId == null || row.repositoryId == bound) { "Repository identity cannot be changed" }
-            Source(
-                row.id, canonical, defaults.any { it.repository == canonical }, row.hidden, bound,
-                normalizeCatalogBranch(row.catalogBranch),
-            )
+            val saved = previous.rows.firstOrNull { it.id == row.id }
+            if (saved?.invalidBranchText != null && row.invalidBranchText == saved.invalidBranchText &&
+                row.catalogBranch == saved.catalogBranch) {
+                retainedInvalid.add(row.id)
+                saved.copy(hidden = row.hidden)
+            } else {
+                Source(
+                    row.id, canonical, defaults.any { it.repository == canonical }, row.hidden, bound,
+                    normalizeCatalogBranch(row.catalogBranch),
+                )
+            }
         }
         require(defaults.all { original -> normalized.any { it.id == original.id } }) {
             "Built-in repositories can be hidden but cannot be removed"
         }
         val nextGeneration = maxOf(System.currentTimeMillis(), previous.generation.coerceAtLeast(0) + 1)
-        write(context, key, Policy(nextGeneration, normalized, previous.bindings))
+        write(context, key, Policy(
+            nextGeneration, normalized, previous.bindings, retainedInvalid,
+            previous.rawInvalidCatalogBranches.filterKeys { it in retainedInvalid },
+        ))
         normalized
     }
 
@@ -318,6 +334,7 @@ object RepositorySources {
                 }
                 Source(
                     id, repo, initial.any { it.repository == repo }, item.getBoolean("hidden"), bindings[repo], branch,
+                    invalidBranchText = if (id in invalidBranchSourceIds) savedBranchValue.toString() else null,
                 )
             }.toMutableList()
             initial.filter { original -> rows.none { it.id == original.id } }.forEach {
@@ -349,15 +366,23 @@ object RepositorySources {
     }
 
     internal fun atomicWrite(file: File, bytes: ByteArray) {
-        file.parentFile?.let { if (!it.isDirectory && !it.mkdirs()) throw IOException("Cannot create metadata directory") }
-        val atomic = AtomicFile(file)
-        val output = atomic.startWrite()
+        val parent = file.absoluteFile.parentFile ?: throw IOException("Missing metadata directory")
+        if (!parent.isDirectory && !parent.mkdirs() && !parent.isDirectory) throw IOException("Cannot create metadata directory")
+        // Recover earlier AtomicFile writes before publishing, or a later openRead could roll our write back.
+        val backup = File(file.path + ".bak")
+        if (backup.exists()) {
+            AtomicFile(file).openRead().close()
+            if (backup.exists()) throw IOException("Cannot recover previous metadata")
+        }
+        val staged = File.createTempFile(".metadata-", ".tmp", parent)
         try {
-            output.write(bytes)
-            atomic.finishWrite(output)
-        } catch (error: Throwable) {
-            atomic.failWrite(output)
-            throw error
+            staged.outputStream().use { output ->
+                output.write(bytes)
+                output.fd.sync()
+            }
+            Files.move(staged.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        } finally {
+            staged.delete()
         }
     }
 

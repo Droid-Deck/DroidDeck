@@ -4,6 +4,12 @@ import android.app.Activity
 import android.os.Handler
 import android.os.Looper
 import com.droiddeck.launcher.session.ComponentsManager
+import com.droiddeck.launcher.session.FexCatalog
+import com.droiddeck.launcher.session.SessionPrefs
+import com.github.luben.zstd.ZstdOutputStream
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
+import java.io.File
 import org.junit.After
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
@@ -35,6 +41,7 @@ class ComponentsMenuSourceRaceTest {
     @After
     fun tearDown() {
         componentsCatalogReader = productionReader
+        waitForWorker("components-fex-picker")
     }
 
     @Test
@@ -59,12 +66,115 @@ class ComponentsMenuSourceRaceTest {
             menu.sourcesChanged("fex")
             assertTrue(cachedRead.await(5, TimeUnit.SECONDS))
             waitForWorker("components-catalog")
+            waitForWorker("components-fex-picker")
             assertEquals(listOf(fresh.localFile), menu.fexBuilds.windowsRows.map { it.id })
         } finally {
             releaseCache.countDown()
             waitForWorker("components")
+            waitForWorker("components-fex-picker")
         }
         assertEquals(listOf(fresh.localFile), menu.fexBuilds.windowsRows.map { it.id })
+    }
+
+    private fun writeFexPackage(activity: Activity, name: String) {
+        val archive = File(activity.filesDir, "components/packages/$name")
+        archive.parentFile!!.mkdirs()
+        TarArchiveOutputStream(ZstdOutputStream(archive.outputStream())).use { tar ->
+            val body = """{"type":"FEXCore-Linux","versionName":"imported"}""".toByteArray()
+            tar.putArchiveEntry(TarArchiveEntry("profile.json").apply { size = body.size.toLong() })
+            tar.write(body)
+            tar.closeArchiveEntry()
+        }
+    }
+
+    @Test
+    fun aNewImportSurvivesTheCatalogWinningItsRaceWithACacheRead() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val menu = ComponentsMenu(activity, Handler(Looper.getMainLooper()))
+        val fresh = item("fex", "DD-FEXCore-fresh.wcp").copy(release = ComponentsManager.DD_NIGHTLY)
+        val stale = item("fex", "DD-FEXCore-stale.wcp").copy(release = ComponentsManager.DD_NIGHTLY)
+        val cacheRead = CountDownLatch(1)
+        val releaseCache = CountDownLatch(1)
+        componentsCatalogReader = { _, force, _ ->
+            if (force) ComponentsManager.Catalog(listOf(fresh), 2) else {
+                cacheRead.countDown()
+                check(releaseCache.await(5, TimeUnit.SECONDS))
+                ComponentsManager.Catalog(listOf(stale), 1)
+            }
+        }
+        menu.refreshComponentCatalog(components = setOf("fex"))
+        joinWorker("components-catalog")
+        writeFexPackage(activity, "manual.wcp")
+        menu.refreshComponents()
+        try {
+            assertTrue(cacheRead.await(5, TimeUnit.SECONDS))
+            shadowOf(Looper.getMainLooper()).idle()
+        } finally {
+            releaseCache.countDown()
+            waitForWorker("components")
+            waitForWorker("components-fex-picker")
+        }
+        assertEquals(setOf("manual.wcp", fresh.localFile), menu.fexBuilds.windowsRows.map { it.id }.toSet())
+    }
+
+    @Test
+    fun hidingFexImmediatelyInvalidatesRemoteClicksButKeepsLocalChoices() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val menu = ComponentsMenu(activity, Handler(Looper.getMainLooper()))
+        val remote = item("fex", "DD-FEXCore-remote.wcp").copy(release = ComponentsManager.DD_NIGHTLY)
+        val original = ComponentsManager.sources(activity, "fex")
+        val saved = SessionPrefs.fexChoice(activity)
+        writeFexPackage(activity, "manual.wcp")
+        componentsCatalogReader = { _, _, _ -> ComponentsManager.Catalog(listOf(remote), 1) }
+        menu.refreshComponentCatalog(components = setOf("fex"))
+        waitForWorker("components-catalog")
+        waitForWorker("components-fex-picker")
+        assertEquals(setOf("manual.wcp", remote.file), menu.fexBuilds.windowsRows.map { it.id }.toSet())
+        val release = CountDownLatch(1)
+        try {
+            ComponentsManager.saveSources(activity, "fex", original.map { it.copy(hidden = true) })
+            menu.chooseFexWindows(remote.file)
+            assertEquals(saved, SessionPrefs.fexChoice(activity))
+            componentsCatalogReader = { _, _, _ ->
+                check(release.await(5, TimeUnit.SECONDS))
+                ComponentsManager.Catalog(emptyList(), 2)
+            }
+            menu.sourcesChanged("fex")
+            assertEquals(listOf("manual.wcp"), menu.fexBuilds.windowsRows.map { it.id })
+            menu.chooseFexWindows(remote.file)
+            assertEquals(saved, SessionPrefs.fexChoice(activity))
+        } finally {
+            release.countDown()
+            waitForWorker("components-catalog")
+            waitForWorker("components")
+            waitForWorker("components-fex-picker")
+            ComponentsManager.saveSources(activity, "fex", original)
+        }
+    }
+
+    @Test
+    fun windowsRefreshChecksCustomSourcesWithoutContactingTheHiddenOfficialCatalog() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val menu = ComponentsMenu(activity, Handler(Looper.getMainLooper()))
+        val original = ComponentsManager.sources(activity, "fex")
+        val previousRefresh = FexCatalog.refreshedAt
+        try {
+            ComponentsManager.saveSources(activity, "fex", original.map { it.copy(hidden = true) } +
+                com.droiddeck.launcher.artifact.RepositorySources.source("custom/fex"))
+            val custom = item("fex", "DD-FEXCore-custom.wcp").copy(
+                release = ComponentsManager.DD_NIGHTLY, repository = "custom/fex")
+            componentsCatalogReader = { _, force, wanted ->
+                check(force && wanted == setOf("fex"))
+                ComponentsManager.Catalog(listOf(custom), 2)
+            }
+            menu.refreshFexBuilds()
+            waitForWorker("components-catalog")
+            waitForWorker("components-fex-picker")
+            assertEquals(listOf(custom.localFile), menu.fexBuilds.windowsRows.map { it.id })
+            assertEquals(previousRefresh, FexCatalog.refreshedAt)
+        } finally {
+            ComponentsManager.saveSources(activity, "fex", original)
+        }
     }
 
     @Test
@@ -436,12 +546,12 @@ class ComponentsMenuSourceRaceTest {
             shadowOf(Looper.getMainLooper()).idle()
             Thread.sleep(5)
         }
-        assertTrue(menu.compChecking)
-        releaseScoped.countDown()
-        val doneDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-        while (menu.compChecking && System.nanoTime() < doneDeadline) {
-            shadowOf(Looper.getMainLooper()).idle()
-            Thread.sleep(5)
+        try {
+            assertFalse(menu.compChecking)
+        } finally {
+            releaseScoped.countDown()
+            waitForWorker("components-catalog")
+            waitForWorker("components-fex-picker")
         }
 
         assertEquals(setOf(allDxvk.id, fex.id), menu.compCatalog.map { it.id }.toSet())
@@ -455,11 +565,15 @@ class ComponentsMenuSourceRaceTest {
     )
 
     private fun waitForWorker(name: String) {
+        joinWorker(name)
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun joinWorker(name: String) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
         while (Thread.getAllStackTraces().keys.any { it.name == name && it.isAlive } && System.nanoTime() < deadline) {
             Thread.sleep(5)
         }
         assertFalse(Thread.getAllStackTraces().keys.any { it.name == name && it.isAlive })
-        shadowOf(Looper.getMainLooper()).idle()
     }
 }

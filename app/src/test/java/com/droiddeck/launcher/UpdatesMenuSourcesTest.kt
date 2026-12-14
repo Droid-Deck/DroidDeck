@@ -7,6 +7,7 @@ import com.droiddeck.launcher.artifact.GitHubArtifacts
 import com.droiddeck.launcher.artifact.RepositorySources
 import com.droiddeck.launcher.update.AppUpdates
 import com.droiddeck.launcher.update.SelfInstaller
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -87,6 +88,25 @@ class UpdatesMenuSourcesTest {
         assertFalse(menu.checking)
         assertEquals(selected, menu.follow.sourceId)
         assertTrue(menu.sources.isEmpty())
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun invalidSavedBranchesStayEditableButCannotBecomeTheUpdateSource() {
+        val selected = menu.follow.sourceId
+        val custom = RepositorySources.source("example/droiddeck-ci")
+        AppUpdates.saveSources(activity, AppUpdates.sources(activity) + custom)
+        val file = RepositorySources.policyFile(activity, AppUpdates.SOURCE_SCOPE)
+        val policy = JSONObject(file.readText())
+        policy.getJSONArray("sources").getJSONObject(1).put("catalogBranch", 123)
+        file.writeText(policy.toString())
+        respondWith(404)
+        menu.actions().onSourcesChanged()
+        finishCheck()
+        assertEquals(2, AppUpdates.sources(activity).size)
+        assertEquals(listOf(selected), menu.sources.map { it.id })
+        menu.actions().onSource(custom.id)
+        assertEquals(selected, menu.follow.sourceId)
         assertEquals(1, calls)
     }
 

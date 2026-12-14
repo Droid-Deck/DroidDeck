@@ -102,7 +102,12 @@ object GitHubArtifacts {
                     validateTag(tag)
                     requireCurrent(context, key, builtIns, source, generation)
                     val endpoint = URI("https://api.github.com/repositories/${bound.repositoryId}/releases/tags/${segment(tag)}")
-                    val bytes = fetch(endpoint.toString(), MAX_JSON_BYTES, cancelled) { it == endpoint }
+                    val bytes = try {
+                        fetch(endpoint.toString(), MAX_JSON_BYTES, cancelled) { it == endpoint }
+                    } catch (error: HttpException) {
+                        if (error.status == 404 || error.status == 410) continue
+                        throw error
+                    }
                     val item = JSONObject(bytes.toString(Charsets.UTF_8))
                     require(!item.optBoolean("draft") && item.getString("tag_name") == tag) { "Unexpected pinned release" }
                     val release = parseRelease(bound, item, includeUndigested)

@@ -49,7 +49,9 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
     var compAutoHeld by mutableStateOf<Set<String>>(emptySet())
     var compAutoChecking by mutableStateOf(false)
     var fexBuilds by mutableStateOf(FexBuildsState())
-    var fexChecking by mutableStateOf(false)
+    private var refreshingFexBuilds by mutableStateOf(false)
+    private var refreshingFexCatalog by mutableStateOf(false)
+    val fexChecking get() = refreshingFexBuilds || refreshingFexCatalog
     private var shownDefault: String? = null
     private var nextCatalogRequest = 0
     private val catalogRequestByComponent = ComponentsManager.COMPONENTS.associateWith { 0 }.toMutableMap()
@@ -57,15 +59,44 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
     private val catalogAtByComponent = ComponentsManager.COMPONENTS.associateWith { 0L }.toMutableMap()
     private val activeCatalogRequests = HashMap<Int, Boolean>()
 
-    private fun fexBuildsState(catalog: List<ComponentsManager.CatalogItem>, packages: List<ComponentsManager.Package>, checkedAt: Long): FexBuildsState {
+    private data class FexPicker(
+        val builds: FexBuildsState,
+        val installedWindows: Set<String>,
+        val installedPairs: Map<String, String>,
+        val windowsSources: Map<String, String>,
+    )
+
+    private var pickerRequest = 0
+    private var picker = FexPicker(FexBuildsState(), emptySet(), emptyMap(), emptyMap())
+
+    private fun refreshFexPicker() {
+        val request = ++pickerRequest
+        val accepted = compCatalog.filter { it.comp == "fex" }
+        val checkedAt = catalogAtByComponent.getValue("fex") * 1000
+        Thread({
+            val result = runCatching { fexBuildsState(accepted, ComponentsManager.packages(activity), checkedAt) }
+                .onFailure { Log.w(TAG, "FEX picker", it) }.getOrNull() ?: return@Thread
+            ui.post {
+                if (request != pickerRequest) return@post
+                picker = result
+                fexBuilds = result.builds
+            }
+        }, "components-fex-picker").start()
+    }
+
+    private fun fexBuildsState(catalog: List<ComponentsManager.CatalogItem>, packages: List<ComponentsManager.Package>, checkedAt: Long): FexPicker {
         val builds = FexCatalog.cachedBuilds(activity)
         val choice = SessionPrefs.fexChoice(activity)
         val linux = ComponentUpdater.fexLinux(activity)
         val windowsLines = ComponentUpdater.status(activity, "fex")
         val official = ComponentsManager.officialSourceVisible(activity, "fex")
+        val installed = packages.filter { it.comp == "fex" && !ComponentsManager.bionicFex(it.releaseName) }
+        val installedIds = installed.mapTo(HashSet()) { it.file }
+        val installedPairs = HashMap<String, String>()
         val available = builds.mapNotNull { build ->
             val item = ComponentsManager.fexWindowsItem(activity, build) ?: return@mapNotNull null
-            if (official || ComponentsManager.storedFexWindows(activity, item)) build to item else null
+            if (item.localFile in installedIds && ComponentsManager.storedFexWindows(activity, item)) installedPairs[build.tag] = item.localFile
+            if (official || build.tag in installedPairs) build to item else null
         }
         val windowsFile = when (choice.mode) {
             FexCatalog.PAIR -> available.firstOrNull { it.first.tag == choice.pair }?.second?.localFile
@@ -82,12 +113,12 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
             ?: packages.firstOrNull { it.file == windowsFile }?.releaseName
             ?: catalog.firstOrNull { it.localFile == windowsFile }?.file ?: windowsFile).removeSuffix(".wcp")
         val series = available.map { (b, item) -> DriverRow(item.localFile, item.file.removeSuffix(".wcp"), b.tag.removePrefix("fex-"), false) }
-        val stored = packages.filter { it.comp == "fex" && !ComponentsManager.bionicFex(it.releaseName) && series.none { s -> s.id == it.file } }
+        val stored = installed.filter { series.none { s -> s.id == it.file } }
             .map { DriverRow(it.file, it.releaseName.removeSuffix(".wcp"), it.source ?: it.version, it.file != windowsFile) }
         val nightlies = catalog.filter { it.comp == "fex" && it.release == ComponentsManager.DD_NIGHTLY && !ComponentsManager.bionicFex(it.file) }
             .filter { n -> series.none { it.id == n.localFile } && stored.none { it.id == n.localFile } }
             .map { DriverRow(it.localFile, it.file.removeSuffix(".wcp"), it.repository, false) }
-        return FexBuildsState(
+        val state = FexBuildsState(
             mode = choice.mode,
             linux = DriverSlot(linuxName, source, status = linux?.build?.let { listOf(it.fex, it.series).filter(String::isNotEmpty).joinToString(" · ") }.orEmpty()),
             windows = DriverSlot(windowsName, source, status = available.firstOrNull { it.second.localFile == windowsFile }?.first?.series.orEmpty()),
@@ -108,6 +139,8 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
                 else -> activity.getString(R.string.gpu_summary_mix, linuxName, windowsName)
             },
         )
+        val sources = (catalog + available.map { it.second }).associate { it.localFile to it.repository }
+        return FexPicker(state, installedIds, installedPairs, sources)
     }
 
     fun chooseFexMode(mode: String) {
@@ -116,30 +149,55 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
         chooseFex(when (mode) {
             FexCatalog.PAIR -> c.copy(mode = mode, pair = shown.pairs.firstOrNull { it.key == c.pair }?.key
                 ?: shown.pairs.firstOrNull { it.key == shown.linuxSelected }?.key ?: shown.pairs.firstOrNull()?.key ?: return)
-            FexCatalog.MIX -> c.copy(mode = mode, linux = c.linux.ifEmpty { shown.linuxSelected }, windows = c.windows.ifEmpty { shown.windowsSelected })
+            FexCatalog.MIX -> c.copy(mode = mode, linux = c.linux.ifEmpty { shown.linuxSelected },
+                windows = shown.windowsRows.firstOrNull { it.id == c.windows }?.id
+                    ?: shown.windowsRows.firstOrNull { it.id == shown.windowsSelected }?.id.orEmpty())
             else -> c.copy(mode = FexCatalog.AUTO)
         })
     }
 
     fun chooseFexPair(tag: String) = chooseFex(SessionPrefs.fexChoice(activity).copy(mode = FexCatalog.PAIR, pair = tag))
 
-    fun chooseFexLinux(tag: String) = chooseFex(SessionPrefs.fexChoice(activity).copy(mode = FexCatalog.MIX, linux = tag))
+    fun chooseFexLinux(tag: String) {
+        val choice = SessionPrefs.fexChoice(activity)
+        chooseFex(choice.copy(mode = FexCatalog.MIX, linux = tag,
+            windows = choice.windows.takeIf { file -> fexBuilds.windowsRows.any { it.id == file } }.orEmpty()))
+    }
 
     fun chooseFexWindows(file: String) = chooseFex(SessionPrefs.fexChoice(activity).copy(mode = FexCatalog.MIX, windows = file))
 
     private fun chooseFex(choice: FexCatalog.Choice) {
+        if (choice.mode == FexCatalog.PAIR) {
+            if (fexBuilds.pairs.none { it.key == choice.pair }) return
+            val stored = picker.installedPairs[choice.pair]?.let { ComponentsManager.isStored(activity, it) } == true
+            if (!stored && !ComponentsManager.officialSourceVisible(activity, "fex")) return
+        }
+        if (choice.mode == FexCatalog.MIX && choice.windows.isNotEmpty()) {
+            if (fexBuilds.windowsRows.none { it.id == choice.windows }) return
+            if (choice.windows !in picker.installedWindows || !ComponentsManager.isStored(activity, choice.windows)) {
+                val source = picker.windowsSources[choice.windows] ?: return
+                if (ComponentsManager.sources(activity, "fex").none { it.repository == source && !it.hidden }) return
+            }
+        }
+        pickerRequest++
         SessionPrefs.setFexChoice(activity, choice)
         fexBuilds = fexBuilds.copy(mode = choice.mode, pairs = fexBuilds.pairs.map { it.copy(active = choice.mode == FexCatalog.PAIR && it.key == choice.pair) })
         checkComponentUpdates(force = true)
     }
 
-    fun refreshFexBuilds() {
+    fun refreshFexBuilds(linux: Boolean = false) {
         if (fexChecking) return
-        fexChecking = true
+        if (!linux && !ComponentsManager.officialSourceVisible(activity, "fex")) {
+            refreshComponentCatalog(components = setOf("fex"))
+            return
+        }
+        refreshingFexBuilds = true
         Thread({
-            runCatching { FexCatalog.refresh(activity, force = true) }.onFailure { Log.w(TAG, "fex builds", it) }
+            if (linux || ComponentsManager.officialSourceVisible(activity, "fex")) {
+                runCatching { FexCatalog.refresh(activity, force = true) }.onFailure { Log.w(TAG, "fex builds", it) }
+            }
             ui.post {
-                fexChecking = false
+                refreshingFexBuilds = false
                 checkComponentUpdates(force = true)
             }
         }, "fex-builds").start()
@@ -159,10 +217,7 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
             val modes = ComponentsManager.COMPONENTS.associateWith { SessionPrefs.componentMode(activity, it) }
             val auto = ComponentsManager.COMPONENTS.associateWith { runCatching { ComponentUpdater.status(activity, it) }.getOrDefault(emptyList()) }
             val held = if (runCatching { ComponentsManager.autoDxvkHeld(activity) }.getOrDefault(false)) setOf("dxvk") else emptySet()
-            val fex = runCatching { fexBuildsState(cat?.items.orEmpty(), snap?.packages.orEmpty(), (cat?.fetchedAt ?: 0L) * 1000) }.onFailure { Log.w(TAG, "fex builds", it) }.getOrNull()
             ui.post {
-                if (fex != null && catalogRequestByComponent["fex"] == requested["fex"] &&
-                    catalogAppliedByComponent["fex"] == applied["fex"]) fexBuilds = fex
                 compModes = modes
                 compAuto = auto
                 compAutoHeld = held
@@ -173,6 +228,7 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
                     }
                     mergeCatalog(cat, current)
                 }
+                refreshFexPicker()
                 // A Make default started after this read began reconciles the badge itself when it completes.
                 if (defaultChoices == defaultsAtStart) compDefault = chosen
                 if (chosen != null && chosen != shownDefault) {
@@ -267,19 +323,18 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
         wanted.forEach { catalogRequestByComponent[it] = id }
         activeCatalogRequests[id] = force
         compChecking = true
+        if ("fex" in wanted) refreshingFexCatalog = true
         Thread({
             val result = runCatching { componentsCatalogReader(activity, force, wanted) }
             val cat = result.getOrNull()
-            val fex = if ("fex" in wanted && cat != null) runCatching {
-                fexBuildsState(cat.items, ComponentsManager.packages(activity), cat.fetchedAt * 1000)
-            }.onFailure { Log.w(TAG, "FEX catalog", it) }.getOrNull() else null
             ui.post {
                 activeCatalogRequests.remove(id)
-                compChecking = activeCatalogRequests.isNotEmpty()
+                compChecking = catalogRequestByComponent.values.any(activeCatalogRequests::containsKey)
+                refreshingFexCatalog = catalogRequestByComponent.getValue("fex") in activeCatalogRequests
                 val current = wanted.filterTo(LinkedHashSet()) { catalogRequestByComponent[it] == id }
                 if (cat != null && current.isNotEmpty()) {
                     mergeCatalog(cat, current)
-                    if ("fex" in current && fex != null) fexBuilds = fex
+                    if ("fex" in current) refreshFexPicker()
                     current.forEach { catalogAppliedByComponent[it] = id }
                 }
                 val currentFailures = cat?.failed.orEmpty().filter { failure ->
@@ -303,6 +358,13 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
     fun sourcesChanged(component: String) {
         if (component !in ComponentsManager.COMPONENTS) return
         compCatalog = compCatalog.filterNot { it.comp == component }
+        if (component == "fex") {
+            pickerRequest++
+            fexBuilds = fexBuilds.copy(
+                windowsRows = fexBuilds.windowsRows.filter { it.id in picker.installedWindows },
+                pairs = fexBuilds.pairs.filter { it.key in picker.installedPairs },
+            )
+        }
         refreshComponentCatalog(force = true, components = setOf(component))
         if (component == "fex") refreshComponents()
     }

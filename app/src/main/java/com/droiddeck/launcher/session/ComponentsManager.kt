@@ -1675,18 +1675,7 @@ object ComponentsManager {
     ): List<CatalogItem> {
         val items = ArrayList<CatalogItem>()
         for (release in releases) {
-            if (RELEASES[release.tag] == comp) {
-                release.assets.filter { it.name.endsWith(".wcp", ignoreCase = true) }.forEach { asset ->
-                    items.add(catalogItem(comp, source, release, asset))
-                }
-                continue
-            }
-            if (release.tag == DD_NIGHTLY ||
-                (source.repository == DD_COMPONENTS && release.tag in setOf(DD_BIONIC, DD_XBOX))) {
-                release.assets.filter { it.name.endsWith(".wcp", ignoreCase = true) && assetComp(release.tag, it.name) == comp }
-                    .forEach { asset -> items.add(catalogItem(comp, source, release, asset)) }
-                if (release.tag != DD_NIGHTLY) continue
-            }
+            var declared = false
             val sidecars = release.assets.filter {
                 it.name == "droiddeck-component.json" || it.name == "droiddeck-component-$comp.json"
             }
@@ -1703,6 +1692,7 @@ object ComponentsManager {
                 try {
                     val manifest = JSONObject(bytes.toString(Charsets.UTF_8))
                     if (manifest.optString("component") != comp) continue
+                    declared = true
                     require(manifest.getInt("schema") == 1) { "Component manifest has an invalid schema" }
                     val rows = manifest.optJSONArray("artifacts") ?: JSONArray().apply {
                         manifest.optJSONObject("artifact")?.let { put(it) }
@@ -1726,6 +1716,11 @@ object ComponentsManager {
                     Log.w(TAG, "sidecar ${sidecar.name} in ${release.tag}", error)
                 }
             }
+            if (declared) continue
+            if (release.tag in setOf(DD_BIONIC, DD_XBOX) && source.repository != DD_COMPONENTS) continue
+            release.assets.filter { asset ->
+                asset.name.endsWith(".wcp", ignoreCase = true) && assetComp(release.tag, asset.name) == comp
+            }.forEach { asset -> items.add(catalogItem(comp, source, release, asset)) }
         }
         return items.distinctBy { it.id }
     }
@@ -1788,7 +1783,9 @@ object ComponentsManager {
         val preferred = File(dir, safeName(qualified))
         val oldQualified = File(dir, "${item.digest.substringAfter(':')}-${item.sourceId}.wcp")
         val builtIn = item.repository in DOWNLOAD_REPOS && item.sourceId == RepositorySources.source(item.repository).id
-        val candidates = listOfNotNull(preferred, oldQualified.takeIf { builtIn || item.comp == "fex" && bionicFex(item.file) },
+        val abi = if (item.comp == "fex" && bionicFex(item.file)) "-bionic" else ""
+        val remote = File(dir, "${item.digest.substringAfter(':')}-${item.sourceId}-remote$abi.wcp")
+        val candidates = listOfNotNull(preferred, remote, oldQualified.takeIf { builtIn || item.comp == "fex" && bionicFex(item.file) },
             File(dir, safeName(item.file)).takeIf { builtIn }).distinct()
         for (file in candidates) {
             if (!file.isFile || file.length() != item.size) continue
@@ -1803,11 +1800,7 @@ object ComponentsManager {
                 }
             }
         }
-        if (preferred.isFile) {
-            val abi = if (item.comp == "fex" && bionicFex(item.file)) "-bionic" else ""
-            return item.copy(localFile = "${item.digest.substringAfter(':')}-${item.sourceId}-remote$abi.wcp")
-        }
-        return item.copy(localFile = preferred.name)
+        return item.copy(localFile = if (preferred.isFile) remote.name else preferred.name)
     }
 
     private fun writeProvenance(file: File, item: CatalogItem) {
@@ -1892,51 +1885,55 @@ object ComponentsManager {
 
     private val ARM64EC_PROBE = mapOf("dxvk" to "d3d11.dll", "vkd3d" to "d3d12.dll")
 
-    fun arm64ec(context: Context, p: Proton, comp: String): Boolean? = stockProbe(context, p, comp)?.let(ComponentUpdates::arm64ec)
+    fun arm64ec(context: Context, p: Proton, comp: String): Boolean? = stockProbe(context, p, comp, arm64Only = false)
 
-    fun arm64x(context: Context, p: Proton, comp: String): Boolean? = stockProbe(context, p, comp)?.let(ComponentUpdates::arm64x)
+    fun arm64x(context: Context, p: Proton, comp: String): Boolean? = stockProbe(context, p, comp, arm64Only = true)
 
     fun packageArm64x(context: Context, file: String, comp: String): Boolean {
         val dir = "${COMP_DIR[comp] ?: return false}/aarch64-windows/"
         val f = File(packagesDir(context), safeName(file)).takeIf { it.isFile } ?: return false
-        val dlls = runCatching {
+        return runCatching {
             readWcp(f) { tar ->
-                val found = HashMap<String, ByteArray>()
-                var entries = 0
-                while (true) {
-                    val e = tar.nextTarEntry ?: break
-                    require(++entries <= MAX_WCP_ENTRIES) { "Component archive has too many entries" }
-                    val rel = safeArchivePath(e)
-                    if (e.isFile && rel.startsWith(dir) && '/' !in rel.removePrefix(dir)) {
-                        found[rel.removePrefix(dir)] = readEntry(tar, e.size, MAX_WCP_FILE_BYTES)
+                val dlls = sequence {
+                    var entries = 0
+                    while (true) {
+                        val entry = tar.nextTarEntry ?: break
+                        require(++entries <= MAX_WCP_ENTRIES) { "Component archive has too many entries" }
+                        val rel = safeArchivePath(entry)
+                        if (!entry.isFile || !rel.startsWith(dir)) continue
+                        require(entry.size in 0..MAX_WCP_FILE_BYTES) { "archive entry is too large" }
+                        yield(rel.removePrefix(dir) to tar)
                     }
                 }
-                found
+                ComponentUpdates.allArm64x(dlls, COMP_DLLS.getValue(comp))
             }
-        }.getOrNull() ?: return false
-        return ComponentUpdates.allArm64x(dlls, COMP_DLLS.getValue(comp))
+        }.getOrDefault(false)
     }
 
-    private fun readWcpEntry(f: File, rel: String): ByteArray? = readWcp(f) { tar ->
-        var entries = 0
-        while (true) {
-            val e = tar.nextTarEntry ?: break
-            require(++entries <= MAX_WCP_ENTRIES) { "Component archive has too many entries" }
-            val entry = safeArchivePath(e)
-            if (e.isFile && entry == rel) return@readWcp readEntry(tar, e.size, MAX_WCP_FILE_BYTES)
-        }
-        null
-    }
-
-    private fun stockProbe(context: Context, p: Proton, comp: String): ByteArray? {
+    private fun stockProbe(context: Context, p: Proton, comp: String, arm64Only: Boolean): Boolean? {
         val rel = "${COMP_DIR[comp] ?: return null}/aarch64-windows/${ARM64EC_PROBE.getValue(comp)}"
         val original = synchronized(lock) {
             val swapped = loadState(context).optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(comp)
                 ?.let { liveSelection("active", it, p) } == true
-            if (!swapped) return File(p.dir, rel).takeIf { it.isFile }?.let { runCatching { it.readBytes() }.getOrNull() }
+            if (!swapped) return runCatching {
+                File(p.dir, rel).inputStream().use { ComponentUpdates.hybridImage(it, arm64Only) }
+            }.getOrNull()
             originalFile(context, p, comp).takeIf { it.isFile } ?: return null
         }
-        return runCatching { readWcpEntry(original, rel) }.getOrNull()
+        return runCatching {
+            readWcp(original) { tar ->
+                var entries = 0
+                while (true) {
+                    val entry = tar.nextTarEntry ?: break
+                    require(++entries <= MAX_WCP_ENTRIES) { "Component archive has too many entries" }
+                    if (safeArchivePath(entry) == rel && entry.isFile) {
+                        require(entry.size in 0..MAX_WCP_FILE_BYTES) { "archive entry is too large" }
+                        return@readWcp ComponentUpdates.hybridImage(tar, arm64Only)
+                    }
+                }
+                null
+            }
+        }.getOrNull()
     }
 
     // DroidDeck-Bionic loads only Android builds of FEX's unix libraries; other Protons only glibc builds.

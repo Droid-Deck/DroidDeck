@@ -82,6 +82,15 @@ class ProtonSha512VerificationTest {
         assertTrue(problem!!.isNotEmpty())
     }
 
+    @Test fun throttledChecksumLookupKeepsTheArchiveUnverifiedAndReportsTheRateLimit() {
+        val archive = Files.createTempFile("proton", ".tar").toFile().apply { writeText("pending") }
+        val listed = asset(archive.readBytes())
+        GitHubArtifacts.openConnection = { throw GitHubArtifacts.RateLimitException(Long.MAX_VALUE) }
+        val (verified, problem) = ProtonExtras.verifyArchive(app, tool, listed, archive, null)
+        assertNull(verified)
+        assertEquals(app.getString(com.droiddeck.launcher.R.string.sources_github_rate_limited), problem)
+    }
+
     @Test fun advertisedDigestOnChecksumFileMustAlsoMatch() {
         val content = "verified archive".toByteArray()
         val archive = Files.createTempFile("proton", ".tar").toFile().apply { writeBytes(content) }

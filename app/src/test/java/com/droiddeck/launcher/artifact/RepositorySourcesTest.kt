@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.artifact
 
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -27,13 +28,40 @@ class RepositorySourcesTest {
         assertEquals("droid-deck/components", RepositorySources.canonicalRepository("https://github.com/Droid-Deck/Components.git"))
         assertEquals(RepositorySources.source("Droid-Deck/Components").id,
             RepositorySources.source("https://github.com/droid-deck/components").id)
+        for (value in listOf("owner/demo.GIT", "https://github.com/Owner/Demo.git/", "https://github.com/owner/demo/")) {
+            val source = RepositorySources.source(value)
+            assertEquals("owner/demo", source.repository)
+            assertEquals(source, RepositorySources.source(source.repository))
+            val saved = RepositorySources.save(app, key, defaults, listOf(RepositorySources.source(defaults.single()), source))
+            assertEquals(source, saved.last())
+        }
         val invalid = listOf(
+            "owner/demo.git.git", "https://github.com/owner/demo.GIT.git/",
             "https://me@github.com/a/b", "https://github.com:443/a/b", "https://github.com/a/b?x=1",
-            "https://github.com/a/b#x", "https://github.com/a/%62", "https://github.com/a/b/",
+            "https://github.com/a/b#x", "https://github.com/a/%62", "https://github.com/a/b//",
             "https://github.com/a/..", "a/b/c", "a\\b", "http://github.com/a/b", "https://github.com.evil/a/b",
             "https://github.com/[bad/repo",
         )
         invalid.forEach { assertTrue(it, runCatching { RepositorySources.canonicalRepository(it) }.isFailure) }
+    }
+
+    @Test fun failedMetadataReplacementPreservesDestinationAndCleansStaging() {
+        val root = File(app.cacheDir, "metadata-write-test").apply { mkdirs() }
+        val directory = File(root, "catalog.json").apply { mkdirs() }
+        val original = File(directory, "keep").apply { writeText("original") }
+        val result = runCatching { RepositorySources.atomicWrite(directory, "replacement".toByteArray()) }
+        assertTrue(result.exceptionOrNull() is IOException)
+        assertEquals("original", original.readText())
+        assertEquals(listOf(directory), root.listFiles()!!.toList())
+    }
+
+    @Test fun replacementSupersedesAnInterruptedLegacyWrite() {
+        val file = File(app.cacheDir, "legacy-policy.json")
+        File(file.path + ".bak").writeText("previous")
+        file.writeText("partial")
+        RepositorySources.atomicWrite(file, "published".toByteArray())
+        assertEquals("published", android.util.AtomicFile(file).openRead().bufferedReader().use { it.readText() })
+        assertFalse(File(file.path + ".bak").exists())
     }
 
     @Test fun catalogBranchesFollowGitBranchSyntaxWithoutChangingCase() {
@@ -138,6 +166,12 @@ class RepositorySourcesTest {
         assertEquals(listOf(original.id, custom.id), afterBinding.map { it.id })
         assertEquals(listOf(original.id), RepositorySources.visible(app, policyKey, defaults).map { it.id })
         assertEquals(123, JSONObject(file.readText()).getJSONArray("sources").getJSONObject(1).getInt("catalogBranch"))
+
+        val saved = RepositorySources.save(app, policyKey, defaults, listOf(afterBinding[0].copy(hidden = true), afterBinding[1]))
+        assertTrue(RepositorySources.visible(app, policyKey, defaults).isEmpty())
+        assertEquals(123, JSONObject(file.readText()).getJSONArray("sources").getJSONObject(1).get("catalogBranch"))
+        RepositorySources.save(app, policyKey, defaults, listOf(saved[0], saved[1].copy(catalogBranch = "dev")))
+        assertEquals("dev", RepositorySources.visible(app, policyKey, defaults).single().catalogBranch)
     }
 
     @Test fun builtInsCanBeHiddenButNotRemovedOrDuplicated() {

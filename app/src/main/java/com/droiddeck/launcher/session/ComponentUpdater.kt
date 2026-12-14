@@ -86,6 +86,7 @@ object ComponentUpdater {
 
     internal fun requestedWindows(
         catalog: List<ComponentsManager.CatalogItem>, builds: List<FexCatalog.Build>, choice: FexCatalog.Choice, bad: Set<String>,
+        rejectedThrough: Map<String, String> = emptyMap(),
     ): ComponentsManager.CatalogItem? {
         if (choice.mode == FexCatalog.MIX && choice.windows.isNotEmpty()) {
             return catalog.firstOrNull {
@@ -96,11 +97,13 @@ object ComponentUpdater {
             FexCatalog.windows(builds, choice, bad)?.let { FexCatalog.seriesOf(builds, it) }
         } ?: return null
         val windows = build.windows ?: return null
-        return catalog.firstOrNull {
+        val target = catalog.firstOrNull {
             it.comp == "fex" && it.repository == ComponentsManager.DD_COMPONENTS && it.release == build.tag &&
-                it.file == windows.file && it.digest == "sha256:${windows.sha256}" &&
-                (choice.mode != FexCatalog.AUTO || it.localFile !in bad)
-        }
+                it.file == windows.file && it.digest == "sha256:${windows.sha256}"
+        } ?: return null
+        if (choice.mode != FexCatalog.AUTO) return target
+        val line = ComponentUpdates.line("fex", false).copy(release = build.tag)
+        return ComponentUpdates.pick(listOf(target), line, bad, rejectedThrough)
     }
 
     internal fun pinned(choice: String?, stored: (String) -> Boolean): String? = when {
@@ -238,7 +241,7 @@ object ComponentUpdater {
                 if (ProtonExtras.compareVersions(item.file, cutoff[item.repository].orEmpty()) > 0) cutoff[item.repository] = item.file
             }
             if (cutoff.isNotEmpty()) ls.put("rejectedThrough", JSONObject(cutoff as Map<*, *>))
-            val preferred = choice?.let { requestedWindows(catalog, FexCatalog.cachedBuilds(context), it, rejected) }
+            val preferred = choice?.let { requestedWindows(catalog, FexCatalog.cachedBuilds(context), it, rejected, cutoff) }
             if (manualWindows && preferred == null) continue
             val target = preferred ?: ComponentUpdates.pick(catalog, line, rejected, cutoff) ?: continue
             val stored = if (choice?.mode == FexCatalog.PAIR) ComponentsManager.storedFexWindows(context, target)

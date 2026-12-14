@@ -5,6 +5,9 @@ import java.io.File
 import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.net.HttpURLConnection
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import com.droiddeck.launcher.artifact.GitHubArtifacts
 import com.droiddeck.launcher.artifact.RepositorySources
 import org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry
@@ -304,6 +307,33 @@ class ExperimentalProtonsTest {
         assertTrue(dirs.all { it.isDirectory })
         ExperimentalProtons.reconcile(activity, complete) { true }
         assertTrue(dirs.none { it.exists() })
+    }
+
+    @Test
+    fun supersededRemovalRechecksAfterWaitingForEitherLock() {
+        val tools = File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(activity), "root/.local/share/Steam/compatibilitytools.d")
+        val complete = ProtonExtras.ReleaseFetch(JSONArray(), true)
+        val dir = File(tools, "Experimental-old").apply { mkdirs() }
+        File(dir, ".droiddeck-experimental.json").writeText(JSONObject().put("releaseTag", "old").toString())
+        for (lock in listOf(ExperimentalProtons, SessionState.startLock)) {
+            val current = AtomicBoolean(true)
+            val task = FutureTask {
+                ExperimentalProtons.reconcile(activity, complete, current = current::get,
+                    onRemoved = { error("superseded check detached the tool") }) { true }
+            }
+            val worker = Thread(task)
+            synchronized(lock) {
+                worker.start()
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                while (worker.state != Thread.State.BLOCKED && !task.isDone && System.nanoTime() < deadline) Thread.sleep(5)
+                assertEquals(Thread.State.BLOCKED, worker.state)
+                assertTrue(worker.stackTrace.any { it.className == ExperimentalProtons::class.java.name && it.methodName == "remove" })
+                current.set(false)
+            }
+            task.get(5, TimeUnit.SECONDS)
+            assertTrue(dir.isDirectory)
+        }
+        assertTrue(ExperimentalProtons.remove(activity, dir.name))
     }
 
     @Test

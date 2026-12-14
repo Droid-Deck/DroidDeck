@@ -25,6 +25,7 @@ import com.droiddeck.launcher.R
 import com.droiddeck.launcher.artifact.RepositorySources
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -340,6 +341,29 @@ class RepositorySourcesEditorTest {
         compose.onNodeWithText(context.getString(R.string.sources_save)).performClick()
         compose.waitUntil(5_000) { saves == 2 }
         assertNull(RepositorySources.list(context, scope, builtIns).single().catalogBranch)
+    }
+
+    @Test fun malformedBranchSurvivesAnUnrelatedSaveUntilExplicitlyCleared() {
+        val scope = "editor/repair-branch"
+        RepositorySources.save(context, scope, builtIns, RepositorySources.list(context, scope, builtIns))
+        val file = RepositorySources.policyFile(context, scope)
+        val policy = JSONObject(file.readText())
+        policy.getJSONArray("sources").getJSONObject(0).put("catalogBranch", 123)
+        file.writeText(policy.toString())
+        var saves = 0
+        show(scope, showCatalogBranch = true, onSaved = { saves++ })
+        open()
+        compose.onNodeWithText(context.getString(R.string.sources_invalid_catalog_branch)).assertExists()
+        compose.onNodeWithText(context.getString(R.string.sources_save)).performClick()
+        compose.waitUntil(5_000) { saves == 1 }
+        assertTrue(RepositorySources.visible(context, scope, builtIns).isEmpty())
+        assertEquals(123, JSONObject(file.readText()).getJSONArray("sources").getJSONObject(0).get("catalogBranch"))
+
+        open()
+        compose.onNodeWithText(context.getString(R.string.sources_catalog_branch)).performTextReplacement("")
+        compose.onNodeWithText(context.getString(R.string.sources_save)).performClick()
+        compose.waitUntil(5_000) { saves == 2 }
+        assertNull(RepositorySources.visible(context, scope, builtIns).single().catalogBranch)
     }
 
     @Test fun invalidCatalogBranchHasADistinctError() {

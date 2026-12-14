@@ -62,8 +62,10 @@ private data class SourceDraft(
     val hidden: Boolean,
     val catalogBranch: String,
     val original: RepositorySources.Source? = null,
+    val branchEdited: Boolean = false,
 ) {
     val builtIn: Boolean get() = original?.builtIn == true
+    val preserveInvalidBranch: Boolean get() = original?.invalidBranchText != null && !branchEdited
 }
 
 @Composable
@@ -105,7 +107,7 @@ internal fun RepositorySourcesButton(
         try {
             rows = withContext(ioDispatcher) {
                 RepositorySources.list(context, scopeKey, builtIns).map {
-                    SourceDraft(it.id, it.repository, it.hidden, it.catalogBranch.orEmpty(), it)
+                    SourceDraft(it.id, it.repository, it.hidden, it.invalidBranchText ?: it.catalogBranch.orEmpty(), it)
                 }
             }
             loaded = true
@@ -190,17 +192,18 @@ internal fun RepositorySourcesButton(
                             OutlinedTextField(
                                 value = row.catalogBranch,
                                 onValueChange = { text ->
-                                    rows = rows.map { if (it.key == row.key) it.copy(catalogBranch = text) else it }
+                                    rows = rows.map { if (it.key == row.key) it.copy(catalogBranch = text, branchEdited = true) else it }
                                     error = null
                                 },
                                 enabled = editable,
                                 singleLine = true,
+                                isError = row.preserveInvalidBranch,
                                 label = { Text(stringResource(R.string.sources_catalog_branch)) },
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             Text(
-                                stringResource(R.string.sources_catalog_branch_default),
-                                color = colors.onSurfaceVariant,
+                                if (row.preserveInvalidBranch) invalidCatalogBranch else stringResource(R.string.sources_catalog_branch_default),
+                                color = if (row.preserveInvalidBranch) palette.error else colors.onSurfaceVariant,
                                 fontSize = 12.sp,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
                             )
@@ -226,15 +229,23 @@ internal fun RepositorySourcesButton(
                     enabled = enabledState.value && open && loaded && !loading && !saving,
                 ) {
                     val branches = try {
-                        rows.map { RepositorySources.normalizeCatalogBranch(it.catalogBranch) }
+                        rows.map { row ->
+                            if (row.preserveInvalidBranch) {
+                                require(row.repository == row.original?.repository)
+                                row.original?.catalogBranch
+                            } else RepositorySources.normalizeCatalogBranch(row.catalogBranch)
+                        }
                     } catch (_: IllegalArgumentException) {
                         error = invalidCatalogBranch
                         return@PrimaryButton
                     }
                     val sources = try {
                         rows.zip(branches).map { (row, branch) ->
-                            if (row.builtIn) row.original!!.copy(hidden = row.hidden, catalogBranch = branch)
-                            else RepositorySources.source(row.repository, row.hidden, branch)
+                            when {
+                                row.preserveInvalidBranch -> row.original!!.copy(hidden = row.hidden)
+                                row.builtIn -> row.original!!.copy(hidden = row.hidden, catalogBranch = branch, invalidBranchText = null)
+                                else -> RepositorySources.source(row.repository, row.hidden, branch)
+                            }
                         }
                     } catch (_: IllegalArgumentException) {
                         error = invalidRepository

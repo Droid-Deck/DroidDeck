@@ -138,10 +138,11 @@ class GitHubArtifactsTest {
         }
         val lookups = mutableListOf<String>()
         var wrongTag = false
-        GitHubArtifacts.openConnection = { url ->
+        GitHubArtifacts.openConnection = open@ { url ->
             val body = when (url.path) {
                 "/repos/example/drivers" -> """{"id":123,"full_name":"Example/Drivers"}"""
                 "/repositories/123/releases" -> page.toString()
+                "/repositories/123/releases/tags/withdrawn" -> return@open Response(url, status = 404)
                 "/repositories/123/releases/tags/v1" -> {
                     lookups.add(url.path)
                     release().put("id", 42).put("tag_name", if (wrongTag) "v2" else "v1").toString()
@@ -151,7 +152,7 @@ class GitHubArtifactsTest {
             Response(url, body = body)
         }
         fun refresh() = GitHubArtifacts.refreshReleases(app, key, defaults, source,
-            maxPages = 1, requiredTags = setOf("v1", "recent-1"))
+            maxPages = 1, requiredTags = setOf("withdrawn", "v1", "recent-1"))
         val releases = refresh()
         assertEquals(31, releases.size)
         assertEquals(sha, releases.single { it.tag == "v1" }.assets.single().sha256)

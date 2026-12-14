@@ -333,6 +333,32 @@ class ComponentsCatalogSourcesTest {
     }
 
     @Test
+    fun aConventionalReleaseWithAnExplicitManifestOffersOnlyTheDeclaredPackage() {
+        val comp = "dxvk"
+        val source = RepositorySources.source("example/custom")
+        ComponentsManager.saveSources(context, comp, ComponentsManager.sources(context, comp) + source)
+        val tag = "Dxvk-Linux"
+        fun asset(id: Long, name: String) = GitHubArtifacts.Asset(
+            id, name, GitHubArtifacts.releaseAssetUrl(source.repository, tag, name), 123, id.toString().padStart(64, '0'),
+        )
+        val selected = asset(11, "chosen.wcp")
+        val assets = listOf(selected, asset(12, "unlisted.wcp"), asset(13, "droiddeck-component.json"))
+        val release = GitHubArtifacts.Release(10, tag, "", "", "", false, assets)
+        ComponentsManager.catalogReleaseRefresher = { _, _, _ -> ComponentsManager.ReleaseRefresh(123, listOf(release)) }
+        var declared = "dxvk"
+        ComponentsManager.catalogSidecarReader = { _, _, _, _, _, _, _ ->
+            JSONObject().put("schema", 1).put("component", declared).put("artifact",
+                JSONObject().put("name", selected.name).put("size", selected.size).put("sha256", selected.sha256)
+            ).toString().toByteArray()
+        }
+        fun offered() = ComponentsManager.refreshCatalogSource(context, comp, source, ComponentsManager.CatalogRefreshCache())
+            .map { it.file }
+        assertEquals(listOf("chosen.wcp"), offered())
+        declared = "fex"
+        assertEquals(listOf("chosen.wcp", "unlisted.wcp"), offered())
+    }
+
+    @Test
     fun legacyPackageCannotBeReplacedBetweenValidationAndReceiptWrite() {
         val comp = "dxvk"
         val source = ComponentsManager.sources(context, comp).single {
@@ -639,6 +665,24 @@ class ComponentsCatalogSourcesTest {
     }
 
     @Test
+    fun verifiedAlternateFilenameSurvivesRemovalOfTheUnrelatedLocalPackage() {
+        val payload = File(context.cacheDir, "download.wcp").also { writeWcp(it, "remote") }
+        writeLegacyCatalog(listOf(legacyItem("dxvk", "published.wcp", payload.length(), Hashes.sha256(payload))))
+        fun current() = ComponentsManager.catalog(context, false).items.single()
+        val preferred = current().localFile
+        val collision = File(context.filesDir, "components/packages/$preferred")
+        writeWcp(collision, "local")
+        val alternate = current()
+        assertTrue(alternate.localFile.endsWith("-remote.wcp"))
+        ComponentsManager.packageDownloader = { _, destination, _, _ -> payload.copyTo(destination); true }
+        ComponentsManager.download(context, alternate) {}
+        assertTrue(collision.delete())
+        assertEquals(alternate.localFile, current().localFile)
+        assertTrue(File(collision.parentFile, alternate.localFile).delete())
+        assertEquals(preferred, current().localFile)
+    }
+
+    @Test
     fun unboundLegacyNightliesDownloadRequiresItsCanonicalVisibleSourceAndUrl() {
         val name = "dxvk-legacy-download.wcp"
         val payload = File(context.cacheDir, "legacy-download.wcp")
@@ -746,6 +790,12 @@ class ComponentsCatalogSourcesTest {
         assertTrue(legacyCommitted)
     }
 
+    private fun assertStagingCleared(part: File) {
+        assertEquals(".downloads", part.parentFile?.name)
+        assertFalse(part.exists())
+        assertFalse(File(part.path + ".resume.properties").exists())
+    }
+
     @Test
     fun receiptFailurePreservesExistingPackagesAndRemovesNewPackages() {
         val comp = "dxvk"
@@ -757,7 +807,13 @@ class ComponentsCatalogSourcesTest {
         writeWcp(payload, "new package")
         val digest = Hashes.sha256(payload)
         val packages = File(context.filesDir, "components/packages").apply { mkdirs() }
-        ComponentsManager.packageDownloader = { _, destination, _, _ -> payload.copyTo(destination, overwrite = true); true }
+        lateinit var staging: File
+        ComponentsManager.packageDownloader = { _, destination, _, _ ->
+            staging = destination
+            File(staging.path + ".resume.properties").writeText("validator")
+            payload.copyTo(destination, overwrite = true)
+            true
+        }
 
         for (scenario in listOf("identical", "different", "new")) {
             val name = "receipt-$scenario.wcp"
@@ -780,7 +836,7 @@ class ComponentsCatalogSourcesTest {
             assertTrue("$scenario should fail", runCatching { ComponentsManager.download(context, item) {} }.isFailure)
             if (previous == null) assertFalse(dest.exists()) else assertArrayEquals(previous, dest.readBytes())
             assertEquals("previous receipt", receipt.readText())
-            assertFalse(File(packages, "$name.part").exists())
+            assertStagingCleared(staging)
             assertTrue(packages.listFiles().orEmpty().none { it.name.endsWith(".backup") })
 
             ComponentsManager.packageReceiptWriter = productionReceiptWriter
@@ -809,7 +865,13 @@ class ComponentsCatalogSourcesTest {
             payload.length(), "sha256:${Hashes.sha256(payload)}", bound.id, bound.repository,
             bound.repositoryId!!, 44, 55, dest.name,
         )
-        ComponentsManager.packageDownloader = { _, output, _, _ -> payload.copyTo(output, overwrite = true); true }
+        lateinit var staging: File
+        ComponentsManager.packageDownloader = { _, output, _, _ ->
+            staging = output
+            File(staging.path + ".resume.properties").writeText("validator")
+            payload.copyTo(output, overwrite = true)
+            true
+        }
         val hashing = CountDownLatch(1)
         val releaseHash = CountDownLatch(1)
         ComponentsManager.packageHasher = { file ->
@@ -843,7 +905,7 @@ class ComponentsCatalogSourcesTest {
         assertEquals(1, errors.size)
         assertArrayEquals(previous, dest.readBytes())
         assertEquals("previous receipt", receipt.readText())
-        assertFalse(File(packages, "slow.wcp.part").exists())
+        assertStagingCleared(staging)
         assertTrue(packages.listFiles().orEmpty().none { it.name.endsWith(".backup") })
     }
 
@@ -958,7 +1020,13 @@ class ComponentsCatalogSourcesTest {
             payload.length(), "sha256:${Hashes.sha256(payload)}", bound.id, bound.repository,
             bound.repositoryId!!, 44, 55, dest.name,
         )
-        ComponentsManager.packageDownloader = { _, output, _, _ -> payload.copyTo(output, overwrite = true); true }
+        lateinit var staging: File
+        ComponentsManager.packageDownloader = { _, output, _, _ ->
+            staging = output
+            File(staging.path + ".resume.properties").writeText("validator")
+            payload.copyTo(output, overwrite = true)
+            true
+        }
         ComponentsManager.packageBackupWriter = { source, backup ->
             source.copyTo(backup, overwrite = true)
             val next = File(packages, ".replacement").apply { writeBytes(replacement) }
@@ -969,7 +1037,7 @@ class ComponentsCatalogSourcesTest {
         assertTrue(runCatching { ComponentsManager.download(context, item) {} }.isFailure)
         assertArrayEquals(replacement, dest.readBytes())
         assertTrue(packages.listFiles().orEmpty().none { it.name.endsWith(".backup") })
-        assertFalse(File(packages, "replacement.wcp.part").exists())
+        assertStagingCleared(staging)
     }
 
     @Test
@@ -993,6 +1061,7 @@ class ComponentsCatalogSourcesTest {
         var downloadedPart: File? = null
         ComponentsManager.packageDownloader = { _, output, _, _ ->
             downloadedPart = output
+            File(output.path + ".resume.properties").writeText("validator")
             payload.copyTo(output, overwrite = true)
             true
         }
@@ -1007,7 +1076,8 @@ class ComponentsCatalogSourcesTest {
 
         assertTrue(runCatching { ComponentsManager.download(context, item) {} }.isFailure)
         assertArrayEquals(previous, dest.readBytes())
-        assertTrue(packages.listFiles().orEmpty().none { it.name.endsWith(".backup") || it.name.endsWith(".part") })
+        assertStagingCleared(requireNotNull(downloadedPart))
+        assertTrue(packages.listFiles().orEmpty().none { it.name.endsWith(".backup") })
     }
 
     @Test
@@ -1031,7 +1101,13 @@ class ComponentsCatalogSourcesTest {
             payload.length(), "sha256:${Hashes.sha256(payload)}", bound.id, bound.repository,
             bound.repositoryId!!, 44, 55, dest.name,
         )
-        ComponentsManager.packageDownloader = { _, output, _, _ -> payload.copyTo(output, overwrite = true); true }
+        lateinit var staging: File
+        ComponentsManager.packageDownloader = { _, output, _, _ ->
+            staging = output
+            File(staging.path + ".resume.properties").writeText("validator")
+            payload.copyTo(output, overwrite = true)
+            true
+        }
         val unpacked = File(
             LinuxRuntime.rootDir(context),
             "root/.local/share/droiddeck-components/store/${ComponentsManager.unpackedCacheKey(dest.name)}",
@@ -1044,7 +1120,7 @@ class ComponentsCatalogSourcesTest {
             dest.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS,
         ).fileKey())
         assertTrue(packages.listFiles().orEmpty().none { it.name.endsWith(".backup") })
-        assertFalse(File(packages, "cache-failure.wcp.part").exists())
+        assertStagingCleared(staging)
     }
 
     @Test
@@ -1094,7 +1170,10 @@ class ComponentsCatalogSourcesTest {
         assertEquals(1, calls)
 
         val stale = item.copy(assetId = 56L, localFile = "$digest-${bound.id}-stale.wcp")
+        lateinit var staging: File
         ComponentsManager.packageDownloader = { _, destination, _, _ ->
+            staging = destination
+            File(staging.path + ".resume.properties").writeText("validator")
             calls++
             payload.copyTo(destination, overwrite = true)
             ComponentsManager.saveSources(context, comp, ComponentsManager.sources(context, comp).map {
@@ -1106,7 +1185,7 @@ class ComponentsCatalogSourcesTest {
         assertEquals(2, calls)
         val packages = File(context.filesDir, "components/packages")
         assertFalse(File(packages, stale.localFile).exists())
-        assertFalse(File(packages, stale.localFile + ".part").exists())
+        assertStagingCleared(staging)
         assertFalse(File(packages, stale.localFile + ".source.json").exists())
     }
 

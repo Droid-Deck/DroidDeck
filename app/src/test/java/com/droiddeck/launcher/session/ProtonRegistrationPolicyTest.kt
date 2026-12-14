@@ -59,6 +59,40 @@ class ProtonRegistrationPolicyTest {
         }
     }
 
+    @Test fun cancellationAtThePolicyGuardPreservesBothFreshAndRetryMarkers() {
+        val source = ProtonExtras.sources(context).single { it.id == ProtonExtras.ownSourceId }
+        val tool = ProtonExtras.tools.single { it.id == ProtonExtras.OWN }.copy(sourceId = source.id)
+        val generation = ProtonExtras.sourceGeneration(context)
+        val placement = File(context.filesDir, "placed").apply { mkdirs() }
+        for (expected in listOf(null, source)) {
+            val marker = File(placement, ".droiddeck-registration-pending").apply { createNewFile() }
+            var checkedInGuard = false
+            assertFalse(ProtonExtras.commitRegistration(context, tool, placement, true, generation, expected) {
+                checkedInGuard = Thread.holdsLock(RepositorySources.lock)
+                true
+            })
+            assertTrue(checkedInGuard)
+            assertTrue(marker.isFile)
+            assertTrue(ProtonExtras.commitRegistration(context, tool, placement, true, generation, expected) { false })
+            assertFalse(marker.exists())
+        }
+    }
+
+    @Test fun aFailedPostRegistrationQueueRewriteKeepsBothRequestsForRetry() {
+        val queue = File(context.filesDir, ".dd-proton-extra")
+        val original = "ge --tag v2\ncachyos\n"
+        queue.writeText(original)
+        var attempted = false
+        ProtonExtras.removeQueuedRequest(queue, "ge") { _, _ ->
+            attempted = true
+            throw IOException("queue unavailable")
+        }
+        assertTrue(attempted)
+        assertEquals(original, queue.readText())
+        ProtonExtras.removeQueuedRequest(queue, "ge")
+        assertEquals("cachyos\n", queue.readText())
+    }
+
     @Test fun detachedCleanupRetriesTheOriginalPathAfterForgetFails() {
         val tools = File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/compatibilitytools.d")
         val trash = File(tools, ProtonExtras.REMOVED).also { it.deleteRecursively() }

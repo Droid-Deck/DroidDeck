@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.ui.geometry.Rect
+import com.droiddeck.launcher.artifact.GitHubArtifacts
 import com.droiddeck.launcher.frontend.AutoComponents
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.runtime.NativeGuest
@@ -28,7 +29,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
+import java.io.ByteArrayInputStream
 import java.io.File
+import java.net.HttpURLConnection
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -193,6 +196,78 @@ class ProtonMenuAutoTest {
         menu.sourcesChanged()
         waitUntil { !menu.checkingForUpdates }
         assertTrue(menu.experimentalReleases.isEmpty())
+    }
+
+    @Test fun rateLimitedExperimentalBindingTakesPrecedenceOverAnUnrelatedStableError() {
+        idle = false
+        val original = GitHubArtifacts.openConnection
+        val watched = ProtonMenu(activity, Handler(Looper.getMainLooper())) { false }
+        val refresh = watched.experimentalRefresh
+        try {
+            watched.latestCheck = { false }
+            watched.experimentalRefresh = { listOf(prerelease("kept-offer")) }
+            watched.checkUpdates(force = true)
+            waitUntil { !watched.checkingForUpdates }
+            watched.latestCheck = { error("separate stable failure") }
+            watched.experimentalRefresh = refresh
+            GitHubArtifacts.openConnection = { throw GitHubArtifacts.RateLimitException(Long.MAX_VALUE) }
+            var message: String? = null
+            watched.checkUpdates(force = true) { message = it }
+            waitUntil { !watched.checkingForUpdates }
+            assertEquals(activity.getString(R.string.sources_github_rate_limited), message)
+            assertEquals(listOf("kept-offer"), watched.experimentalReleases.map { it.tag })
+        } finally {
+            GitHubArtifacts.openConnection = original
+        }
+    }
+
+    @Test fun aCommittedRemovalStillRefreshesComponentsWhenTheSourceCheckIsSuperseded() {
+        val tool = install("Experimental-old")
+        File(tool, ".droiddeck-experimental.json").writeText(JSONObject().put("releaseTag", "old").toString())
+        val notifications = AtomicInteger()
+        val watched = ProtonMenu(activity, Handler(Looper.getMainLooper()), onRemoved = { notifications.incrementAndGet() }) { false }
+        val original = GitHubArtifacts.openConnection
+        val removed = CountDownLatch(1)
+        val allowReturn = CountDownLatch(1)
+        try {
+            GitHubArtifacts.openConnection = { url ->
+                val body = if (url.path.startsWith("/repos/")) {
+                    """{"id":42,"full_name":"droid-deck/droiddeck-proton"}"""
+                } else {
+                    """[{"tag_name":"old","prerelease":false,"assets":[]}]"""
+                }
+                object : HttpURLConnection(url) {
+                    override fun connect() {}
+                    override fun disconnect() {}
+                    override fun usingProxy() = false
+                    override fun getResponseCode() = 200
+                    override fun getInputStream() = ByteArrayInputStream(body.toByteArray())
+                }
+            }
+            watched.refreshProtons()
+            assertTrue(tool.name in watched.experimentalDirs)
+            watched.latestCheck = { false }
+            val refresh = watched.experimentalRefresh
+            watched.experimentalRefresh = { current ->
+                refresh(current)
+                removed.countDown()
+                allowReturn.await(5, TimeUnit.SECONDS)
+                listOf(prerelease("stale-offer"))
+            }
+            watched.checkUpdates(force = true)
+            assertTrue(removed.await(5, TimeUnit.SECONDS))
+            assertFalse(tool.exists())
+            watched.experimentalRefresh = { listOf(prerelease("current-offer")) }
+            watched.sourcesChanged()
+            allowReturn.countDown()
+            waitUntil { !watched.checkingForUpdates }
+            assertEquals(1, notifications.get())
+            assertFalse(tool.name in watched.experimentalDirs)
+            assertEquals(listOf("current-offer"), watched.experimentalReleases.map { it.tag })
+        } finally {
+            allowReturn.countDown()
+            GitHubArtifacts.openConnection = original
+        }
     }
 
     private fun waitUntil(done: () -> Boolean) {

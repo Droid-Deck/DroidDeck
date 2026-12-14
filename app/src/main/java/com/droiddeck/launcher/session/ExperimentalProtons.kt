@@ -63,20 +63,28 @@ object ExperimentalProtons {
             ?.sortedBy { it.dir }
             ?: emptyList()
 
+    fun remove(context: Context, dir: String): Boolean = remove(context, dir, { true }, {})
+
     @Synchronized
-    fun remove(context: Context, dir: String): Boolean {
+    private fun remove(context: Context, dir: String, current: () -> Boolean, onRemoved: () -> Unit): Boolean {
+        if (!current()) return false
         val tools = toolsDir(context)
         val target = File(tools, dir)
         if (!File(target, MARKER).isFile) return false
         val doomed = File(File(tools, REMOVED).apply { mkdirs() }, dir)
         if (!deleteTree(doomed)) return false
-        val detached = synchronized(SessionState.startLock) { !SessionState.running && target.renameTo(doomed) }
+        val detached = synchronized(SessionState.startLock) { !SessionState.running && current() && target.renameTo(doomed) }
         if (!detached) return false
-        ComponentsManager.forgetProton(context, dir)
-        deleteTree(doomed)
-        deleteTree(File(File(tools, BACKUPS), dir))
-        deleteTree(File(File(tools, INCOMING), dir))
-        return true
+        try {
+            ComponentsManager.forgetProton(context, dir)
+            deleteTree(doomed)
+            deleteTree(File(File(tools, BACKUPS), dir))
+            deleteTree(File(File(tools, INCOMING), dir))
+            return true
+        } finally {
+            // The directory was detached even if a newer request supersedes this refresh.
+            onRemoved()
+        }
     }
 
     internal fun dirName(tree: String, label: String?): String {
@@ -91,7 +99,10 @@ object ExperimentalProtons {
         return assets.filterNot { bionic.assetPattern.containsMatchIn(it.name) }
     }
 
-    fun refresh(context: Context, requested: () -> Boolean = { true }): List<Release>? = synchronized(refreshLock) {
+    fun refresh(context: Context, requested: () -> Boolean = { true }): List<Release>? =
+        refresh(context, requested, {})
+
+    internal fun refresh(context: Context, requested: () -> Boolean, onRemoved: () -> Unit): List<Release>? = synchronized(refreshLock) {
         if (!requested()) return@synchronized null
         val generation = ProtonExtras.sourceGeneration(context)
         val source = ProtonExtras.ownBoundSource(context, generation) ?: return@synchronized null
@@ -106,7 +117,7 @@ object ExperimentalProtons {
             Release(it.tag, it.name, it.url, it.sha512, it.size, it.releaseName, generation, source)
         }.distinctBy { it.tag }
         if (!SessionState.running) {
-            reconcile(context, fetched, current = current) { tag -> ProtonExtras.releaseGone(repositoryId, tag) }
+            reconcile(context, fetched, current = current, onRemoved = onRemoved) { tag -> ProtonExtras.releaseGone(repositoryId, tag) }
             if (fetched.complete && current()) removeStaleDownloads(context, fetched.releases.tags())
         }
         rows.takeIf { current() }
@@ -142,11 +153,12 @@ object ExperimentalProtons {
         context: Context,
         fetched: ProtonExtras.ReleaseFetch,
         current: () -> Boolean = { true },
+        onRemoved: () -> Unit = {},
         gone: (String) -> Boolean = { false },
     ) {
         for (build in installed(context)) {
             if (SessionState.running || !current()) return
-            if (shouldRemove(build.releaseTag, fetched, gone) && current()) remove(context, build.dir)
+            if (shouldRemove(build.releaseTag, fetched, gone)) remove(context, build.dir, current, onRemoved)
         }
     }
 
