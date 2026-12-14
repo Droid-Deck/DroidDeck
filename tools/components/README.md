@@ -78,3 +78,6 @@ patches named after the source directory. `tools/dxvk/patches/gplasync` is the g
 applied on top of the DXVK series for the gplasync packages. The `DXVK and VKD3D-Proton patch series` workflow applies
 both at their release and runs the DXVK checks. `tools/powervr/dxvk.env` records the upstream commit
 and patches the shipped PowerVR pack DLLs were built from.
+
+The `DXVK and VKD3D-Proton releases` workflow checks both upstreams every day. When a newer release
+than `release` is out, it opens one issue for it saying whether each series still applies.
