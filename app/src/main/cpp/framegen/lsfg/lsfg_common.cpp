@@ -187,17 +187,103 @@ LsfgImage::LsfgImage(const Device& device_, VkExtent2D extent_, VkFormat format_
     }
 }
 
+LsfgImage LsfgImage::CreateLinearHost(const Device& device_, VkExtent2D extent_, VkFormat format_) {
+    LsfgImage out;
+    if (!vkd.GetImageSubresourceLayout) return out;
+    out.device = device_.Handle();
+    out.extent = {std::max(1u, extent_.width), std::max(1u, extent_.height)};
+    out.format = format_;
+
+    VkImageCreateInfo image_ci{};
+    image_ci.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    image_ci.imageType = VK_IMAGE_TYPE_2D;
+    image_ci.format = out.format;
+    image_ci.extent = {out.extent.width, out.extent.height, 1};
+    image_ci.mipLevels = 1;
+    image_ci.arrayLayers = 1;
+    image_ci.samples = VK_SAMPLE_COUNT_1_BIT;
+    image_ci.tiling = VK_IMAGE_TILING_LINEAR;
+    image_ci.usage = VK_IMAGE_USAGE_STORAGE_BIT;
+    image_ci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    image_ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    if (vkd.CreateImage(out.device, &image_ci, nullptr, &out.image) != VK_SUCCESS) {
+        out.image = VK_NULL_HANDLE;
+        return out;
+    }
+
+    VkMemoryRequirements requirements{};
+    vkd.GetImageMemoryRequirements(out.device, out.image, &requirements);
+
+    const VkMemoryPropertyFlags host_cached =
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
+        VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+    VkMemoryAllocateInfo allocate_info{};
+    allocate_info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    allocate_info.allocationSize = requirements.size;
+    allocate_info.memoryTypeIndex =
+        device_.FindMemoryType(requirements.memoryTypeBits, host_cached);
+    if (allocate_info.memoryTypeIndex == UINT32_MAX ||
+        vkd.AllocateMemory(out.device, &allocate_info, nullptr, &out.memory) != VK_SUCCESS) {
+        out.Release();
+        return out;
+    }
+    if (vkd.BindImageMemory(out.device, out.image, out.memory, 0) != VK_SUCCESS ||
+        vkd.MapMemory(out.device, out.memory, 0, VK_WHOLE_SIZE, 0, &out.mapped_base) != VK_SUCCESS) {
+        out.mapped_base = nullptr;
+        out.Release();
+        return out;
+    }
+
+    VkImageSubresource sub{};
+    sub.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    sub.mipLevel = 0;
+    sub.arrayLayer = 0;
+    VkSubresourceLayout sub_layout{};
+    vkd.GetImageSubresourceLayout(out.device, out.image, &sub, &sub_layout);
+    if (sub_layout.rowPitch < out.extent.width ||
+        sub_layout.offset + sub_layout.rowPitch * (out.extent.height - 1) + out.extent.width >
+            requirements.size) {
+        out.Release();
+        return out;
+    }
+
+    VkImageViewCreateInfo view_ci{};
+    view_ci.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    view_ci.image = out.image;
+    view_ci.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    view_ci.format = out.format;
+    view_ci.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    view_ci.subresourceRange.levelCount = 1;
+    view_ci.subresourceRange.layerCount = 1;
+    if (vkd.CreateImageView(out.device, &view_ci, nullptr, &out.view) != VK_SUCCESS) {
+        out.view = VK_NULL_HANDLE;
+        out.Release();
+        return out;
+    }
+
+    out.linear_data = static_cast<const uint8_t*>(out.mapped_base) + sub_layout.offset;
+    out.row_pitch = static_cast<uint32_t>(sub_layout.rowPitch);
+    out.linear_host = true;
+    return out;
+}
+
 LsfgImage::~LsfgImage() {
     Release();
 }
 
 LsfgImage::LsfgImage(LsfgImage&& other) noexcept
     : device{other.device}, image{other.image}, view{other.view}, memory{other.memory},
-      extent{other.extent}, format{other.format}, layout{other.layout} {
+      mapped_base{other.mapped_base}, linear_data{other.linear_data}, row_pitch{other.row_pitch},
+      linear_host{other.linear_host}, extent{other.extent}, format{other.format},
+      layout{other.layout} {
     other.device = VK_NULL_HANDLE;
     other.image = VK_NULL_HANDLE;
     other.view = VK_NULL_HANDLE;
     other.memory = VK_NULL_HANDLE;
+    other.mapped_base = nullptr;
+    other.linear_data = nullptr;
+    other.row_pitch = 0;
+    other.linear_host = false;
 }
 
 LsfgImage& LsfgImage::operator=(LsfgImage&& other) noexcept {
@@ -207,6 +293,10 @@ LsfgImage& LsfgImage::operator=(LsfgImage&& other) noexcept {
         image = other.image;
         view = other.view;
         memory = other.memory;
+        mapped_base = other.mapped_base;
+        linear_data = other.linear_data;
+        row_pitch = other.row_pitch;
+        linear_host = other.linear_host;
         extent = other.extent;
         format = other.format;
         layout = other.layout;
@@ -214,18 +304,29 @@ LsfgImage& LsfgImage::operator=(LsfgImage&& other) noexcept {
         other.image = VK_NULL_HANDLE;
         other.view = VK_NULL_HANDLE;
         other.memory = VK_NULL_HANDLE;
+        other.mapped_base = nullptr;
+        other.linear_data = nullptr;
+        other.row_pitch = 0;
+        other.linear_host = false;
     }
     return *this;
 }
 
 void LsfgImage::Release() {
     if (device == VK_NULL_HANDLE) return;
+    if (mapped_base) {
+        vkd.UnmapMemory(device, memory);
+        mapped_base = nullptr;
+    }
     if (view) vkd.DestroyImageView(device, view, nullptr);
     if (image) vkd.DestroyImage(device, image, nullptr);
     if (memory) vkd.FreeMemory(device, memory, nullptr);
     view = VK_NULL_HANDLE;
     image = VK_NULL_HANDLE;
     memory = VK_NULL_HANDLE;
+    linear_data = nullptr;
+    row_pitch = 0;
+    linear_host = false;
 }
 
 LsfgResources::~LsfgResources() {

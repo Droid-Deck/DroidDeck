@@ -551,6 +551,7 @@ pub fn run(input: &EngineInput<'_>, stop: &AtomicBool, events: &dyn Events) -> R
         process_workers: input.process_workers.max(1),
         label: "epic".to_string(),
         stream: false,
+        body_limit: None,
     };
 
     events.progress(input.progress_base, engine.total_bytes, 0, input.files.len() as u32);

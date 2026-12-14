@@ -104,7 +104,7 @@ class StreamSizeTest(unittest.TestCase):
             (tmp / 'driver.c').write_text(DRIVER)
             (tmp / 'stream.bin').write_bytes(data)
             exe = tmp / 'driver'
-            subprocess.run(['gcc', '-std=gnu11', '-DDD_VDEC_ANY_ARCH', '-I', str(VDEC.parent), '-o', str(exe), str(tmp / 'driver.c'), str(VDEC.parent / 'venc.c'), '-ldl', '-lpthread'],
+            subprocess.run(['gcc', '-std=gnu11', '-DDD_VDEC_ANY_ARCH', '-I', str(VDEC.parent), '-o', str(exe), str(tmp / 'driver.c'), str(VDEC.parent / 'venc.c'), str(VDEC.parent / 'realsym.c'), '-ldl', '-lpthread'],
                            check=True, capture_output=True, text=True)
             return subprocess.run([str(exe), str(tmp / 'stream.bin')] + (['h265'] if hevc else []), check=True, capture_output=True, text=True).stdout.split()
 

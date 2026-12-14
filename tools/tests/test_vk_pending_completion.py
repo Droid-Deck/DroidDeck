@@ -47,13 +47,18 @@ static int g_dev_state, g_base_black;
 static uintptr_t g_dev = 1;
 static struct { int64_t wait_ns, wait_max_ns; unsigned waits; } g_perf;
 static VkResult answer;
+static unsigned timeouts, wait_calls;
 static unsigned destroyed, unmapped, freed_memory, forgotten, errors;
 static int64_t perf_now(void) { return 10; }
 static void perf_add(int64_t *s, int64_t *m, unsigned *c, int64_t d) { *s+=d; *m=d; ++*c; }
 static void __attribute__((unused)) droiddeck_log(const char *tag, const char *fmt, ...) { (void)tag; (void)fmt; ++errors; }
 #define LOGE(...) droiddeck_log("error", __VA_ARGS__)
 static VkResult wait_fn(uintptr_t dev, unsigned n, const VkFence *f, int all, uint64_t timeout) {
-    (void)dev; (void)n; (void)f; (void)all; (void)timeout; return answer;
+    (void)dev; (void)n; (void)f; (void)all;
+    ++wait_calls;
+    if (wait_calls > 1) assert(timeout == UINT64_MAX);
+    if (timeouts) { --timeouts; return VK_TIMEOUT; }
+    return answer;
 }
 static void unmap_fn(uintptr_t dev, uintptr_t mem) { (void)dev; (void)mem; ++unmapped; }
 static void destroy_fn(uintptr_t dev, uintptr_t img, void *allocator) { (void)dev; (void)img; (void)allocator; ++destroyed; }
@@ -91,6 +96,7 @@ struct vkp_image {
     struct vkp_image *next;
 };
 static void image_unregister(struct vkp_image *img) { (void)img; }
+static void vkp_queue_settle(void) {}
 static void blendp_forget_image(uintptr_t image) { (void)image; ++forgotten; }
 /* PRODUCTION_FUNCTIONS */
 static struct vkp_image *image(void) {
@@ -104,8 +110,15 @@ int main(void) {
     vkp_image_destroy(image());
     assert(destroyed==1 && unmapped==1 && freed_memory==1 && forgotten==1);
 
-    g_dev_state=1; g_base_black=1; answer=VK_TIMEOUT;
-    assert(timed_wait(1, 1000)==VK_TIMEOUT);
+    for (unsigned delays=1; delays<=3; ++delays) {
+        g_dev_state=1; g_base_black=1; answer=VK_SUCCESS;
+        timeouts=delays; wait_calls=0;
+        assert(timed_wait(1, 1000)==VK_SUCCESS);
+        assert(g_dev_state==1 && g_base_black==1 && wait_calls==delays+1);
+    }
+
+    g_dev_state=1; g_base_black=1; answer=VK_ERROR_UNKNOWN; wait_calls=0;
+    assert(timed_wait(1, 1000)==VK_ERROR_UNKNOWN);
     assert(g_dev_state!=1 && g_dev_state!=-2); /* pending work is not DEVICE_LOST */
     struct vkp_image *pending=image();
     vkp_image_destroy(pending);
@@ -116,14 +129,14 @@ int main(void) {
     assert(errors==first_errors); /* one terminal diagnostic, no repeated recovery */
     free(pending); /* fake GPU exists only in this test */
 
-    g_dev_state=1; answer=VK_ERROR_OUT_OF_HOST_MEMORY;
+    g_dev_state=1; answer=VK_ERROR_OUT_OF_HOST_MEMORY; wait_calls=0; timeouts=1;
     assert(timed_wait(1, 1000)==VK_ERROR_OUT_OF_HOST_MEMORY);
     assert(g_dev_state!=1 && g_dev_state!=-2);
     pending=image(); vkp_image_destroy(pending);
     assert(destroyed==1 && unmapped==1 && freed_memory==1 && forgotten==1);
     free(pending);
 
-    g_dev_state=1; answer=VK_ERROR_DEVICE_LOST;
+    g_dev_state=1; answer=VK_ERROR_DEVICE_LOST; wait_calls=0; timeouts=2;
     assert(timed_wait(1, 1000)==VK_ERROR_DEVICE_LOST);
     assert(g_dev_state==1); /* existing caller performs genuine device-loss cleanup */
     return 0;
@@ -155,6 +168,8 @@ static struct {
     void (*DestroySurfaceKHR)(uintptr_t, uintptr_t, void *);
 } g_vk={idle_fn, destroy_fn, destroy_fn};
 static void reset_sync(void) { ++resets; }
+/* The swapchain test isolates idle-failure behavior; semaphore cleanup is tested separately. */
+static void destroy_present_semaphores(void) {}
 static void blendp_forget_image(uintptr_t img) { (void)img; ++forgotten; }
 static void device_lost(const char *where) { (void)where; ++lost; g_dev_state=-2; }
 /* PRODUCTION_FUNCTIONS */

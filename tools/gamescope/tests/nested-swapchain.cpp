@@ -2,6 +2,10 @@
 #include "nested_surface_format.hpp"
 #include "dmabuf_import.hpp"
 #include "sdl_refresh.hpp"
+#include "swapchain_remake.hpp"
+#include "output_image_pick.hpp"
+#include <fcntl.h>
+#include <unistd.h>
 #include <cassert>
 #include <cstdio>
 
@@ -152,5 +156,89 @@ int main()
     assert(DmabufMemoryType(memory, 7, 0, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) == UINT32_MAX);
     assert(DmabufMemoryType(memory, 7, 4, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
                            VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) == UINT32_MAX);
+    using gamescope::RemakeSwapchainWithRetries;
+    using gamescope::k_unSwapchainRemakeAttempts;
+    using gamescope::k_unSwapchainRemakeDelayMs;
+    struct RemakeTrace
+    {
+        uint32_t makes = 0;
+        uint32_t releases = 0;
+        uint32_t waits = 0;
+        uint32_t waitedMs = 0;
+        bool live = false;
+        bool makeOverLive = false;
+    };
+    auto remake = [](RemakeTrace &trace, uint32_t failures)
+    {
+        return RemakeSwapchainWithRetries(
+            [&trace, failures]()
+            {
+                trace.makeOverLive |= trace.live;
+                trace.live = true;
+                return ++trace.makes > failures;
+            },
+            [&trace]() { trace.live = false; ++trace.releases; },
+            [&trace](uint32_t delayMs) { ++trace.waits; trace.waitedMs += delayMs; });
+    };
+
+    RemakeTrace first;
+    assert(remake(first, 0) == 1);
+    assert(first.makes == 1 && first.releases == 0 && first.waits == 0 && first.live);
+
+    RemakeTrace transient;
+    assert(remake(transient, 3) == 4);
+    assert(transient.makes == 4 && transient.releases == 3 && transient.waits == 3);
+    assert(transient.waitedMs == 3 * k_unSwapchainRemakeDelayMs);
+    assert(transient.live && !transient.makeOverLive);
+
+    RemakeTrace lastChance;
+    assert(remake(lastChance, k_unSwapchainRemakeAttempts - 1) == k_unSwapchainRemakeAttempts);
+    assert(lastChance.live && !lastChance.makeOverLive);
+
+    RemakeTrace persistent;
+    assert(remake(persistent, UINT32_MAX) == 0);
+    assert(persistent.makes == k_unSwapchainRemakeAttempts);
+    assert(persistent.releases == k_unSwapchainRemakeAttempts);
+    assert(persistent.waits == k_unSwapchainRemakeAttempts - 1);
+    assert(!persistent.live && !persistent.makeOverLive);
+
+
+    using gamescope::PickOutputImage;
+    auto none = [](uint32_t) { return false; };
+    auto pick = PickOutputImage(5, 2, 1, 0, none, none);
+    assert(pick.image == 2 && !pick.scanoutPending);
+    auto heldTwo = [](uint32_t i) { return i == 2; };
+    pick = PickOutputImage(5, 2, 1, 0, heldTwo, none);
+    assert(pick.image == 3 && !pick.scanoutPending);
+    auto scanningTwo = [](uint32_t i) { return i == 2; };
+    pick = PickOutputImage(5, 2, 1, 0, none, scanningTwo);
+    assert(pick.image == 3 && !pick.scanoutPending);
+    auto scanningAll = [](uint32_t) { return true; };
+    pick = PickOutputImage(5, 2, 1, 0, heldTwo, scanningAll);
+    assert(pick.image == 3 && pick.scanoutPending);
+    auto heldAll = [](uint32_t) { return true; };
+    auto scanningOne = [](uint32_t i) { return i == 1; };
+    pick = PickOutputImage(5, 2, 1, 0, heldAll, none);
+    assert(pick.image == 2 && !pick.scanoutPending);
+    pick = PickOutputImage(5, 1, 0, 1, heldAll, scanningOne);
+    assert(pick.image == 1 && pick.scanoutPending);
+    pick = PickOutputImage(3, 1, 0, 2, none, none);
+    assert(pick.image == 1 && !pick.scanoutPending);
+    pick = PickOutputImage(3, 1, 0, 2, none, scanningOne);
+    assert(pick.image == 2 && !pick.scanoutPending);
+
+    int fds[2];
+    assert(pipe(fds) == 0);
+    assert(!gamescope::DmabufScanoutPending(fds[1]));
+    assert(!gamescope::DmabufScanoutPending(-1));
+    fcntl(fds[1], F_SETFL, O_NONBLOCK);
+    char block[4096] = {};
+    while (write(fds[1], block, sizeof(block)) > 0) {}
+    assert(gamescope::DmabufScanoutPending(fds[1]));
+    gamescope::WaitDmabufScanout(fds[1], 1);
+    while (read(fds[0], block, sizeof(block)) == sizeof(block) && gamescope::DmabufScanoutPending(fds[1])) {}
+    assert(!gamescope::DmabufScanoutPending(fds[1]));
+    close(fds[0]);
+    close(fds[1]);
     std::puts("Gamescope presentation and DMA-BUF import tests passed");
 }
