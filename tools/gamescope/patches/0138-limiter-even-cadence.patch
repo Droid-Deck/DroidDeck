@@ -2,7 +2,7 @@ diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
 index d7d11b3..cfec551 100644
 --- a/src/steamcompmgr.cpp
 +++ b/src/steamcompmgr.cpp
-@@ -7188,6 +7188,22 @@ init_runtime_info()
+@@ -7188,6 +7188,23 @@ init_runtime_info()
  	update_runtime_info();
  }
  
@@ -17,15 +17,16 @@ index d7d11b3..cfec551 100644
 +	return ( bLate || bEarly ) ? ulLatched : ulTarget;
 +}
 +
-+static bool limiter_holds_vblank( uint64_t ulTarget, uint64_t ulNow, uint64_t ulLimitedCycle, uint64_t ulRefreshCycle )
++static bool limiter_holds_vblank( uint64_t ulTarget, uint64_t ulLatched, uint64_t ulNow, uint64_t ulLimitedCycle, uint64_t ulRefreshCycle )
 +{
-+	return ulNow + ulRefreshCycle / 2 < ulTarget + ulLimitedCycle;
++	const uint64_t ulFrom = ulLimitedCycle % ulRefreshCycle == 0 ? ulLatched : ulTarget;
++	return ulNow + ulRefreshCycle / 2 < ulFrom + ulLimitedCycle;
 +}
 +
  static void
  steamcompmgr_flush_frame_done( steamcompmgr_win_t *w )
  {
-@@ -7206,6 +7222,9 @@ steamcompmgr_flush_frame_done( steamcompmgr_win_t *w )
+@@ -7206,6 +7223,9 @@ steamcompmgr_flush_frame_done( steamcompmgr_win_t *w )
  
  		w->last_commit_first_latch_time = timespec_to_nanos(now);
  
@@ -35,17 +36,18 @@ index d7d11b3..cfec551 100644
  		// Acknowledge commit once.
  		wlserver_lock();
  
-@@ -7258,8 +7277,7 @@ static bool steamcompmgr_should_vblank_window( bool bShouldLimitFPS, uint64_t vb
+@@ -7258,8 +7278,8 @@ static bool steamcompmgr_should_vblank_window( bool bShouldLimitFPS, uint64_t vb
  		{
  			if ( w && now )
  			{
 -				uint64_t schedule = w->last_commit_first_latch_time + g_SteamCompMgrLimitedAppRefreshCycle;
 -				if ( now + g_SteamCompMgrAppRefreshCycle / 2 < schedule )
-+				if ( limiter_holds_vblank( w->limiter_latch_target_time, now, g_SteamCompMgrLimitedAppRefreshCycle, g_SteamCompMgrAppRefreshCycle ) )
++				if ( limiter_holds_vblank( w->limiter_latch_target_time, w->last_commit_first_latch_time, now,
++					g_SteamCompMgrLimitedAppRefreshCycle, g_SteamCompMgrAppRefreshCycle ) )
  					bSendCallback = false;
  			}
  			else
-@@ -11047,9 +11065,7 @@ steamcompmgr_main(int argc, char **argv)
+@@ -11047,9 +11067,7 @@ steamcompmgr_main(int argc, char **argv)
  				}
  				else
  				{

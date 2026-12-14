@@ -35,13 +35,14 @@ static Run run(int hz, int fps, int vblanks, uint64_t latency, uint64_t period =
     const uint64_t cycle = 1000000000ull / hz;
     const uint64_t limited = cycle * hz / fps;
     const uint64_t step = period ? period : cycle;
-    uint64_t target = 0;
+    uint64_t target = 0, latched = 0;
     int last = -1;
     Run r;
     for (int i = 0; i < vblanks; i++) {
         const uint64_t now = (1000ull + i) * step;
-        if (limiter_holds_vblank(target, now, limited, cycle)) continue;
-        target = limiter_latch_target(target, now + latency, limited, cycle);
+        if (limiter_holds_vblank(target, latched, now, limited, cycle)) continue;
+        latched = now + latency;
+        target = limiter_latch_target(target, latched, limited, cycle);
         if (last >= 0) r.gaps.push_back(i - last);
         last = i;
         r.frames++;
@@ -69,6 +70,8 @@ static void check(int hz, int fps, uint64_t latency) {
 
 static void check_drift(int hz, int fps, uint64_t period) {
     const Run r = run(hz, fps, hz * 60, 0, period);
+    const double expected_frames = hz * 60 * period / 1e9 * fps;
+    assert(r.frames >= expected_frames * 0.99 && r.frames <= expected_frames * 1.01);
     if (hz % fps == 0) {
         const int expected = hz / fps;
         for (int gap : r.gaps) {
@@ -76,6 +79,26 @@ static void check_drift(int hz, int fps, uint64_t period) {
                 std::printf("%d Hz at %d fps with a real vblank period of %llu: a frame was held for %d refreshes, expected %d\n", hz, fps, (unsigned long long)period, gap, expected);
                 assert(false);
             }
+        }
+    }
+}
+
+static void check_refresh_change() {
+    uint64_t cycle = 1000000000ull / 90;
+    uint64_t limited = cycle * 90 / 60;
+    uint64_t now = 1000 * cycle, target = 0, latched = 0;
+    const int switch_at = 91; // The 60 fps target is half a 90 Hz refresh ahead of the latch.
+    for (int i = 0; i <= switch_at + 120; i++, now += cycle) {
+        const bool held = limiter_holds_vblank(target, latched, now, limited, cycle);
+        if (i > switch_at) assert(held == ((i - switch_at) % 2 == 1));
+        if (!held) {
+            latched = now;
+            target = limiter_latch_target(target, latched, limited, cycle);
+        }
+        if (i == switch_at) {
+            assert(!held && target > latched);
+            cycle = 1000000000ull / 120;
+            limited = cycle * 120 / 60;
         }
     }
 }
@@ -103,8 +126,12 @@ int main() {
     check_drift(120, 30, 8322340);
     check_drift(60, 30, 16644680);
     check_drift(144, 72, 6935000);
+    check_drift(90, 60, 11100000);
+    check_drift(165, 80, 6067000);
+    check_refresh_change();
 
     const uint64_t cycle = 16666666, limited = cycle * 60 / 45;
+    assert(limiter_latch_target(1000 * cycle, 1002 * cycle + 1, 2 * cycle, cycle) == 1002 * cycle + 1);
     assert(limiter_latch_target(1000 * cycle, 1500 * cycle, limited, cycle) == 1500 * cycle);
     assert(limiter_latch_target(1500 * cycle, 1000 * cycle, limited, cycle) == 1000 * cycle);
     assert(limiter_latch_target(1000 * cycle, 1001 * cycle, limited, cycle) == 1000 * cycle + limited);
@@ -130,7 +157,6 @@ class GamescopeLimiterCadenceTest(unittest.TestCase):
     def test_the_limited_cycle_is_no_longer_a_whole_number_of_refreshes(self):
         added = added_source()
         self.assertIn("g_SteamCompMgrAppRefreshCycle * nRealRefreshHz / nTargetFPS", added)
-        self.assertIn("ulLimitedCycle % ulRefreshCycle == 0", added)
         removed = "\n".join(line[1:] for line in PATCH.read_text().splitlines() if line.startswith("-") and not line.startswith("---"))
         self.assertIn("nVblankDivisor", removed)
 
