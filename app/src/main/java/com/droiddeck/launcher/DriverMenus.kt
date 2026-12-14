@@ -88,6 +88,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
     fun chooseTpUbwcMode(mode: String) {
         if (gpu.model != 740) return
         SessionPrefs.setTpUbwcMode(activity, mode)
+        com.droiddeck.launcher.gpu.TpUbwcHint.prefetch(activity)
         tpUbwcMode = mode
     }
 
