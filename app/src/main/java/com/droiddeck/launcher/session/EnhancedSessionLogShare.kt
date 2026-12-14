@@ -751,7 +751,7 @@ internal object EnhancedSessionLogShare {
                 partial = partial || products.partial
                 products.files.forEach { product ->
                     UNITY_PLAYER_LOGS.map { File(product, it) }
-                        .filter { Files.isRegularFile(it.toPath(), LinkOption.NOFOLLOW_LINKS) && recent(it) }
+                        .filter { lstat(it.toPath()) { partial = true }?.isRegularFile == true && recent(it) }
                         .forEach { add(it, root, "unity/$appId/${company.name}/${product.name}/${it.name}", "unity") }
                 }
             }
@@ -857,15 +857,7 @@ internal object EnhancedSessionLogShare {
             prefixes.filter { !Files.isSymbolicLink(it.toPath()) }.mapNotNull { prefix ->
                 val appId = steamAppId(prefix.name) ?: return@mapNotNull null
                 val root = File(prefix, relative)
-                val directory = try {
-                    Files.readAttributes(root.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).isDirectory
-                } catch (_: NoSuchFileException) {
-                    false
-                } catch (_: Exception) {
-                    partial = true
-                    false
-                }
-                if (!directory) return@mapNotNull null
+                if (lstat(root.toPath()) { partial = true }?.isDirectory != true) return@mapNotNull null
                 val base = "$appId/library${library + 1}"
                 val key = base.takeIf { seen.add(it) } ?: "$base-${prefix.name}".takeIf { seen.add(it) }
                 if (key != null) key to root else { partial = true; null }
@@ -960,7 +952,7 @@ internal object EnhancedSessionLogShare {
                 while (iterator.hasNext() && found.size < MAX_BATTLENET_DIRECTORIES) {
                     val path = iterator.next()
                     if (path.fileName.toString().startsWith(prefix) &&
-                        Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS) && !Files.isSymbolicLink(path)) found += path.toFile()
+                        lstat(path) { partial = true }?.isDirectory == true) found += path.toFile()
                 }
                 truncated = iterator.hasNext()
             }
@@ -968,6 +960,15 @@ internal object EnhancedSessionLogShare {
             partial = true
         }
         return ScanResult(found, truncated, partial)
+    }
+
+    private fun lstat(path: Path, onError: () -> Unit): BasicFileAttributes? = try {
+        Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+    } catch (_: NoSuchFileException) {
+        null
+    } catch (_: Exception) {
+        onError()
+        null
     }
 
     private fun recent(file: File): Boolean = file.lastModified() >= System.currentTimeMillis() - RECENT_MILLIS
