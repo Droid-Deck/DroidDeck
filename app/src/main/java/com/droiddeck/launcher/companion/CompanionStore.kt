@@ -25,6 +25,9 @@ object CompanionStore {
     /** Held by every change to packages, their game files and the published launch changes; the UI and agent both make them. */
     private val lock = Any()
 
+    /** Token reads happen while a page composes, so they must not wait behind installs and downloads holding [lock]. */
+    private val tokenLock = Any()
+
     /** Bumped whenever packages or their game choices change, so open pages reload. */
     val revision = mutableIntStateOf(0)
 
@@ -51,7 +54,7 @@ object CompanionStore {
     /** The secret a token link expects as the mod's first line; the game gets it in its environment. */
     fun token(context: Context, manifest: CompanionManifest): String? {
         if (manifest.link?.token != true) return null
-        return synchronized(lock) {
+        return synchronized(tokenLock) {
             val prefs = prefs(context)
             prefs.getString("token.${manifest.id}", null) ?: ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
                 .joinToString("") { "%02x".format(it) }

@@ -78,7 +78,7 @@ internal fun CompanionLibraryPanel(appId: Long?) {
                     ToggleSwitch(on, enabled = busy == null, label = m.name) { wanted ->
                         work(m.name) {
                             CompanionStore.setEnabled(context, appId, if (wanted) m.id else null)
-                            if (m.changesLaunch) context.getString(R.string.companion_restart_game) else null
+                            if (m.needsRestart) context.getString(R.string.companion_restart_game) else null
                         }
                     }
                 }
@@ -93,7 +93,7 @@ internal fun CompanionLibraryPanel(appId: Long?) {
                 work(entry.name) {
                     val pkg = CompanionCatalog.install(context, entry)
                     CompanionStore.setEnabled(context, appId!!, pkg.manifest.id)
-                    if (pkg.manifest.changesLaunch) context.getString(R.string.companion_restart_game)
+                    if (pkg.manifest.needsRestart) context.getString(R.string.companion_restart_game)
                     else context.getString(R.string.companion_imported, pkg.manifest.name, pkg.manifest.version)
                 }
             }

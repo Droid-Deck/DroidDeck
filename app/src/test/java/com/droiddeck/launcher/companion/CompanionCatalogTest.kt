@@ -137,6 +137,28 @@ class CompanionCatalogTest {
     }
 
     @Test
+    fun anOversizedFirstLineCannotBeSkippedToReachTheSecret() = runBlocking {
+        val port = ServerSocket(0).use { it.localPort }
+        val link = CompanionManifest.Link(true, CompanionManifest.Transport.TCP, port, "/", CompanionManifest.Framing.LINES, token = true)
+        val bridge = CompanionBridge(link, "secret")
+        val messages = CopyOnWriteArrayList<String>()
+        val job = async(kotlinx.coroutines.Dispatchers.IO) { bridge.run({}, { messages += it }) }
+        val socket = run {
+            repeat(50) { runCatching { return@run Socket("127.0.0.1", port) }; Thread.sleep(50) }
+            error("bridge never listened")
+        }
+        runCatching {
+            socket.getOutputStream().write(("x".repeat(CompanionBridge.MAX_LINE + 1) + "\nsecret\nHELLO\n").toByteArray())
+            socket.soTimeout = 5_000
+            socket.getInputStream().read()
+        }
+        socket.close()
+        job.cancelAndJoin()
+        bridge.close()
+        assertEquals(emptyList<String>(), messages.toList())
+    }
+
+    @Test
     fun aMismatchedCatalogDownloadLeavesTheInstalledPackageAlone() {
         val context = RuntimeEnvironment.getApplication()
         CompanionStore.import(context, zip(*packageText("1")))

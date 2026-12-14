@@ -116,7 +116,8 @@ class CompanionBridge(private val link: CompanionManifest.Link, private val toke
                     if (!trusted.get()) runCatching { socket.close() }
                 }
                 blocking({ socket.close() }) {
-                    readLines(socket.getInputStream()) { line ->
+                    val tooLong = { if (!trusted.get()) throw java.io.IOException("the first line is longer than the companion token") }
+                    readLines(socket.getInputStream(), tooLong) { line ->
                         if (trusted.get()) return@readLines onMessage(line)
                         if (line != token) throw java.io.IOException("the first line is not the companion token")
                         trusted.set(true)
@@ -155,8 +156,8 @@ class CompanionBridge(private val link: CompanionManifest.Link, private val toke
         const val TOKEN_TIMEOUT_MS = 3_000
         const val MAX_LINE = 1 shl 20
 
-        /** Splits UTF-8 lines, dropping any line longer than [MAX_LINE] rather than holding it all. */
-        internal fun readLines(input: InputStream, onLine: (String) -> Unit) {
+        /** Splits UTF-8 lines, dropping any line longer than [MAX_LINE] rather than holding it all; [onOverflow] hears of each one. */
+        internal fun readLines(input: InputStream, onOverflow: () -> Unit = {}, onLine: (String) -> Unit) {
             val buffer = java.io.ByteArrayOutputStream()
             var overflow = false
             val chunk = ByteArray(16 * 1024)
@@ -169,6 +170,8 @@ class CompanionBridge(private val link: CompanionManifest.Link, private val toke
                     if (!overflow && buffer.size() + (i - start) <= MAX_LINE) {
                         buffer.write(chunk, start, i - start)
                         onLine(buffer.toString(Charsets.UTF_8.name()).removeSuffix("\r"))
+                    } else if (!overflow) {
+                        onOverflow()
                     }
                     buffer.reset()
                     overflow = false
@@ -179,6 +182,7 @@ class CompanionBridge(private val link: CompanionManifest.Link, private val toke
                     if (buffer.size() > MAX_LINE) {
                         buffer.reset()
                         overflow = true
+                        onOverflow()
                     }
                 }
             }

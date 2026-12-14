@@ -62,6 +62,9 @@ data class CompanionManifest(
     /** Whether enabling the package changes how the game starts, and so needs an entry in the guest's launch file. */
     val changesLaunch: Boolean get() = install.changesLaunch || link?.token == true
 
+    /** Whether a running game only sees the package after a restart: launch changes, or files put in its folder. */
+    val needsRestart: Boolean get() = changesLaunch || install.files.isNotEmpty() || install.downloads.isNotEmpty()
+
     companion object {
         const val FILE = "companion.json"
         const val TOKEN = "{token}"
