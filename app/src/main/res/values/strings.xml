@@ -4898,6 +4898,7 @@
     <string name="ports_filter_updates">Updates</string>
     <string name="ports_update_all">Update all (%1$d)</string>
     <string name="ports_old_key">The app\'s author changed signing keys, so the new release can\'t install over this one. Uninstall it, then install again.</string>
+    <string name="ports_package_conflict">An installed app uses this port’s package name, but its signing key does not match. Android cannot install this port over it.</string>
     <string name="ports_unknown_signer">This copy is signed by someone the catalogs don\'t list, so DroidDeck won\'t update it.</string>
     <string name="ports_to_text_folder">The folder its instructions name</string>
     <string name="ports_to_buddy_folder">The folder Decomp Buddy lists</string>
