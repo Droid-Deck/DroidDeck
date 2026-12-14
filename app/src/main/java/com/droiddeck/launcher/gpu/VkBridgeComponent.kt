@@ -13,6 +13,10 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
     @Volatile private var pid = -1
     @Volatile private var exited = false
     @Volatile private var stopping = false
+    // The server's stdout and stderr, merged: its own crash line and the driver's ("LLVM ERROR: ...") come out here, not
+    // into logFile, which holds the server's log stream only.
+    private val output = java.util.ArrayDeque<String>()
+    @Volatile private var outputDone = false
 
     override fun start() {
         killServer()
@@ -37,11 +41,14 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
         }
         socket.delete()
         exited = false
+        synchronized(output) { output.clear() }
+        outputDone = false
         val cmd = listOf(binary.absolutePath, "--socket", socket.absolutePath, "--log", logFile.absolutePath,
             "--cache-dir", cacheDir.absolutePath)
             .joinToString(" ") { it.replace("\\", "\\\\").replace(" ", "\\ ") }
         val env = arrayOf("HOME=" + app().filesDir)
-        pid = HostProcess.start(cmd, env, app().filesDir, { status -> noteExit(status) }, { line -> Log.i(TAG, line) })
+        pid = HostProcess.start(cmd, env, app().filesDir, { status -> noteExit(status) },
+            { line -> Log.i(TAG, line); noteOutput(line) }, null, { outputDone = true })
         val began = System.currentTimeMillis()
         val deadline = began + 15_000L
         while (!socket.exists() && !exited && System.currentTimeMillis() < deadline) {
@@ -53,12 +60,30 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
         if (!socket.exists() && VkBridgeNative.start(app(), socket, logFile, cacheDir)) Log.i(TAG, "server ready in the app's process at $socket")
     }
 
+    @VisibleForTesting internal fun noteOutput(line: String) {
+        synchronized(output) {
+            if (output.size >= OUTPUT_LINES) output.removeFirst()
+            output.addLast(line)
+        }
+    }
+
+    /** The reader thread may still be draining the process's output when the exit callback runs: give it a moment, then
+     *  take the process output first (the driver's own word) and the server's log as the fallback. */
+    private fun crashReasonAfterOutput(): String {
+        val until = System.currentTimeMillis() + OUTPUT_DRAIN_MS
+        while (!outputDone && System.currentTimeMillis() < until) {
+            try { Thread.sleep(10L) } catch (e: InterruptedException) { Thread.currentThread().interrupt(); break }
+        }
+        val lines = synchronized(output) { output.toList() }
+        return crashReason(lines.asSequence()).ifEmpty { crashReason(logTail(logFile)) }
+    }
+
     /** The server process's exit callback. */
     @VisibleForTesting internal fun noteExit(status: Int) {
         val byAndroid = isKilledBySystem(status, stopping)
         val low = byAndroid && runCatching { lowMemoryAtEnd(logTail(logFile)) }.getOrDefault(false)
         val crash = isCrashStatus(status, stopping)
-        val why = if (crash) runCatching { crashReason(logTail(logFile)) }.getOrDefault("") else ""
+        val why = if (crash) runCatching { crashReasonAfterOutput() }.getOrDefault("") else ""
         // the check and the write under the lock the resets take: a late callback of an older session never publishes after one
         synchronized(owners) {
             if (byAndroid && latest === this) killed = Killed(status, low)
@@ -79,6 +104,7 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
     @VisibleForTesting internal fun adopt(serverPid: Int) {
         stopping = false
         exited = false
+        outputDone = true // nobody reads its output here
         synchronized(owners) {
             latest = this
             killed = null
@@ -145,6 +171,8 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
         private const val MODE_FILE = "mode"
         private val owners = ConcurrentHashMap<String, VkBridgeComponent>()
         private const val SIGKILL_STATUS = 128 + 9
+        private const val OUTPUT_LINES = 64      // the last lines of the server's output kept for the crash reason
+        private const val OUTPUT_DRAIN_MS = 250L // how long the exit callback waits for the reader thread to finish
         // SIGILL, SIGABRT, SIGBUS, SIGFPE, SIGSEGV
         private val CRASH_STATUSES = intArrayOf(128 + 4, 128 + 6, 128 + 7, 128 + 8, 128 + 11)
         @Volatile private var latest: VkBridgeComponent? = null
@@ -176,6 +204,13 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
             return crashed
         }
 
+        /** Both ways the server can have ended on its own while the session ran, after one wait: a crash and a system
+         *  kill. One wait for both, so that a callback landing during it is not lost to a later, separate read. */
+        fun endedDuringSession(waitMs: Long = 1_000L): Pair<Crashed?, Killed?> {
+            latest?.awaitExitNoted(waitMs)
+            synchronized(owners) { return crashed to killed }
+        }
+
         /** SIGKILL that the app did not send: Android's low-memory killer or its phantom-process limits. A crash
          *  is another signal and has its own reports; the app's own stop kills with SIGKILL too. */
         fun isKilledBySystem(status: Int, stopping: Boolean): Boolean = status == SIGKILL_STATUS && !stopping
@@ -184,8 +219,8 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
          *  (134, DroidDeck#4116), or a fault in the driver or the server. Not the app's own stop, which is SIGKILL. */
         fun isCrashStatus(status: Int, stopping: Boolean): Boolean = !stopping && CRASH_STATUSES.any { it == status }
 
-        /** The last word of the server's log on why it crashed: the "LLVM ERROR: ..." a compiler abort prints, else
-         *  the crash handler's own line. "" when the log has neither. */
+        /** The last word on why the server crashed, in the lines given: the "LLVM ERROR: ..." a compiler abort prints,
+         *  else the crash handler's own line. "" when there is neither. */
         fun crashReason(lines: Sequence<String>): String {
             var reason = ""
             for (line in lines) {
