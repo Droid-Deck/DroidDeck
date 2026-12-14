@@ -113,10 +113,8 @@ object DesktopCatalog {
         else installed(context, PROTON_SEED_ID) == null &&
             !File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/steamapps/appmanifest_4427310.acf").isFile
 
-    fun ownProtonMissing(context: Context): Boolean {
-        val extras = com.droiddeck.launcher.session.ProtonExtras
-        return extras.installedAll(context, extras.tools.first { it.id == extras.OWN }).isEmpty()
-    }
+    fun ownProtonMissing(context: Context): Boolean =
+        !com.droiddeck.launcher.session.ProtonExtras.ownProtonInstalled(context)
 
     const val DESKTOP_ID = "desktop-kde"
     const val EMULATORS_ID = "emulators"

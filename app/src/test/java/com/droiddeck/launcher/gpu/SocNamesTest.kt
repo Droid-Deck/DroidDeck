@@ -17,6 +17,10 @@ class SocNamesTest {
     @Test fun knownModelsAndPlatformsGetTheirNames() {
         assertEquals("Snapdragon 8 Gen 2", SocNames.name("QCS8550", ""))
         assertEquals("Snapdragon G3 Gen 3", SocNames.name("SG8350P", "pineapple"))
+        assertEquals("Snapdragon 730G", SocNames.name("SM7150-AB", "sm6150"))
+        assertEquals("Snapdragon 730", SocNames.name("SDM730", "sm6150"))
+        assertNull(SocNames.name("UNKNOWN", "sm6150"))
+        assertNull(SocNames.name("UNKNOWN", "sm7150"))
         assertNull(SocNames.name("XYZ123", "nowhere"))
         assertEquals("Snapdragon 8 Gen 2 (QCS8550)", SocNames.label("QCS8550", ""))
         assertEquals("Snapdragon G3 Gen 3 (SG8350P)", SocNames.label("SG8350P", "pineapple"))
