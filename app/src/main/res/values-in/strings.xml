@@ -1727,8 +1727,8 @@
     <string name="drivers_updated_to_restart">Diperbarui ke %1$s %2$s. Driver tampilan berlaku setelah DroidDeck dimulai ulang.</string>
     <string name="drivers_auto_waits_for_session">Pembaruan driver menunggu sesi berhenti.</string>
     <string name="drivers_auto_waits_for_network">%1$s %2$s akan diunduh setelah keluar dari data seluler dan penghemat baterai.</string>
-    <string name="drivers_skipping_bad">%1$s %2$s tidak memulai sesi di sini, jadi Otomatis tetap memakai driver yang berhasil.</string>
-    <string name="drivers_rolled_back">%1$s gagal memulai sesi dua kali, jadi Otomatis kembali ke driver yang berfungsi.</string>
+    <string name="drivers_skipping_bad">%1$s %2$s tidak bisa menjalankan game di sini, jadi Otomatis tetap memakai driver yang berhasil.</string>
+    <string name="drivers_rolled_back">%1$s dua kali tidak bisa menjalankan game, jadi Otomatis kembali ke driver yang berfungsi.</string>
     <string name="drivers_switched_to">Beralih ke %1$s %2$s.</string>
     <string name="drivers_switched_to_restart">Beralih ke %1$s %2$s. Driver tampilan berlaku setelah DroidDeck dimulai ulang.</string>
     <string name="drivers_using">Menggunakan %1$s %2$s.</string>

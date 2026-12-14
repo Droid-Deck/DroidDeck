@@ -1726,8 +1726,8 @@
     <string name="drivers_updated_to_restart">Đã cập nhật lên %1$s %2$s. Driver hiển thị áp dụng sau khi DroidDeck khởi động lại.</string>
     <string name="drivers_auto_waits_for_session">Bản cập nhật driver sẽ chờ phiên dừng.</string>
     <string name="drivers_auto_waits_for_network">%1$s %2$s sẽ tải xuống khi bạn thoát dữ liệu di động và chế độ tiết kiệm pin.</string>
-    <string name="drivers_skipping_bad">%1$s %2$s không khởi động được phiên ở đây, nên Tự động giữ các driver đã chạy được.</string>
-    <string name="drivers_rolled_back">%1$s không khởi động được phiên hai lần, nên Tự động quay lại các driver đang hoạt động.</string>
+    <string name="drivers_skipping_bad">%1$s %2$s không chạy được trò chơi nào ở đây, nên Tự động vẫn dùng trình điều khiển đã chạy được.</string>
+    <string name="drivers_rolled_back">%1$s hai lần không chạy được trò chơi, nên Tự động đã quay lại trình điều khiển từng hoạt động.</string>
     <string name="drivers_switched_to">Đã chuyển sang %1$s %2$s.</string>
     <string name="drivers_switched_to_restart">Đã chuyển sang %1$s %2$s. Driver hiển thị áp dụng sau khi DroidDeck khởi động lại.</string>
     <string name="drivers_using">Đang dùng %1$s %2$s.</string>

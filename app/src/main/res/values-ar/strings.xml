@@ -1795,8 +1795,8 @@
     <string name="drivers_updated_to_restart">تم التحديث إلى %1$s %2$s. يُطبَّق برنامج تشغيل العرض بعد إعادة تشغيل DroidDeck.</string>
     <string name="drivers_auto_waits_for_session">تنتظر تحديثات برامج التشغيل توقف الجلسة.</string>
     <string name="drivers_auto_waits_for_network">سيتم تنزيل %1$s %2$s بعد إيقاف بيانات الجوال وتوفير البطارية.</string>
-    <string name="drivers_skipping_bad">لم يبدأ %1$s %2$s أي جلسة هنا، لذا يبقى الوضع التلقائي على برامج التشغيل التي بدأت.</string>
-    <string name="drivers_rolled_back">فشل %1$s في بدء الجلسة مرتين، لذا رجع الوضع التلقائي إلى برامج التشغيل التي عملت.</string>
+    <string name="drivers_skipping_bad">لم يتمكن %1$s %2$s من تشغيل أي لعبة على هذا الجهاز، لذا يبقى الوضع التلقائي على برامج التشغيل التي نجحت.</string>
+    <string name="drivers_rolled_back">لم يتمكن %1$s من تشغيل لعبة مرتين، لذا عاد الوضع التلقائي إلى برامج التشغيل التي نجحت.</string>
     <string name="drivers_switched_to">تم التبديل إلى %1$s %2$s.</string>
     <string name="drivers_switched_to_restart">تم التبديل إلى %1$s %2$s. يُطبَّق برنامج تشغيل العرض بعد إعادة تشغيل DroidDeck.</string>
     <string name="drivers_using">يتم استخدام %1$s %2$s.</string>

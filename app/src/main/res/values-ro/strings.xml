@@ -1753,8 +1753,8 @@
     <string name="drivers_updated_to_restart">Actualizat la %1$s %2$s. Driverul de afișaj se aplică după repornirea DroidDeck.</string>
     <string name="drivers_auto_waits_for_session">Actualizările de drivere așteaptă oprirea sesiunii.</string>
     <string name="drivers_auto_waits_for_network">%1$s %2$s se va descărca după ce ieși din datele mobile și din modul de economisire a bateriei.</string>
-    <string name="drivers_skipping_bad">%1$s %2$s nu a pornit o sesiune aici, așa că Automat rămâne la driverele care au funcționat.</string>
-    <string name="drivers_rolled_back">%1$s nu a pornit sesiunea de două ori, așa că Automat a revenit la driverele care funcționau.</string>
+    <string name="drivers_skipping_bad">%1$s %2$s nu a putut rula niciun joc aici, așa că Automat rămâne la driverele care au mers.</string>
+    <string name="drivers_rolled_back">%1$s nu a putut rula un joc de două ori, așa că Automat a revenit la driverele care funcționau.</string>
     <string name="drivers_switched_to">Comutat la %1$s %2$s.</string>
     <string name="drivers_switched_to_restart">Comutat la %1$s %2$s. Driverul de afișaj se aplică după repornirea DroidDeck.</string>
     <string name="drivers_using">Se folosește %1$s %2$s.</string>

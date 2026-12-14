@@ -1725,8 +1725,8 @@
     <string name="drivers_updated_to_restart">已更新至 %1$s %2$s。顯示驅動程式會在 DroidDeck 重新啟動後生效。</string>
     <string name="drivers_auto_waits_for_session">驅動程式更新會等到會話結束後進行。</string>
     <string name="drivers_auto_waits_for_network">結束流動數據與省電模式後，將下載 %1$s %2$s。</string>
-    <string name="drivers_skipping_bad">%1$s %2$s 在此裝置上未能啟動會話，自動模式繼續使用可用的驅動程式。</string>
-    <string name="drivers_rolled_back">%1$s 兩次未能啟動會話，自動模式已回到可用的驅動程式。</string>
+    <string name="drivers_skipping_bad">%1$s %2$s 在此裝置上無法運行遊戲，因此自動模式繼續使用可用的驅動程式。</string>
+    <string name="drivers_rolled_back">%1$s 兩次無法運行遊戲，因此自動模式已改回可用的驅動程式。</string>
     <string name="drivers_switched_to">已切換至 %1$s %2$s。</string>
     <string name="drivers_switched_to_restart">已切換至 %1$s %2$s。顯示驅動程式會在 DroidDeck 重新啟動後生效。</string>
     <string name="drivers_using">正在使用 %1$s %2$s。</string>

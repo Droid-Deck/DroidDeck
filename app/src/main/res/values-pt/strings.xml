@@ -1752,8 +1752,8 @@
     <string name="drivers_updated_to_restart">Atualizado para %1$s %2$s. O driver de vídeo é aplicado depois que o DroidDeck reiniciar.</string>
     <string name="drivers_auto_waits_for_session">As atualizações de driver esperam a sessão terminar.</string>
     <string name="drivers_auto_waits_for_network">%1$s %2$s será baixado quando você sair dos dados móveis e da economia de bateria.</string>
-    <string name="drivers_skipping_bad">%1$s %2$s não iniciou uma sessão aqui, então o Automático continua nos drivers que funcionaram.</string>
-    <string name="drivers_rolled_back">%1$s não iniciou uma sessão duas vezes, então o Automático voltou aos drivers que funcionavam.</string>
+    <string name="drivers_skipping_bad">%1$s %2$s não conseguiu rodar nenhum jogo aqui, então o Automático continua nos drivers que funcionaram.</string>
+    <string name="drivers_rolled_back">%1$s não conseguiu rodar um jogo duas vezes, então o Automático voltou para os drivers que funcionavam.</string>
     <string name="drivers_switched_to">Alterado para %1$s %2$s.</string>
     <string name="drivers_switched_to_restart">Alterado para %1$s %2$s. O driver de vídeo é aplicado depois que o DroidDeck reiniciar.</string>
     <string name="drivers_using">Usando %1$s %2$s.</string>

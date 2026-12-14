@@ -997,8 +997,8 @@
     <string name="setup_linux_apps">Linux 应用（测试版）</string>
     <string name="drivers_auto_waits_for_session">驱动更新会等到会话结束后进行。</string>
     <string name="drivers_auto_waits_for_network">退出移动数据与省电模式后，将下载 %1$s %2$s。</string>
-    <string name="drivers_skipping_bad">%1$s %2$s 在此设备上未能启动会话，自动模式继续使用可用的驱动。</string>
-    <string name="drivers_rolled_back">%1$s 两次未能启动会话，自动模式已回到可用的驱动。</string>
+    <string name="drivers_skipping_bad">%1$s %2$s 在此设备上无法运行游戏，因此自动模式继续使用可用的驱动。</string>
+    <string name="drivers_rolled_back">%1$s 两次无法运行游戏，因此自动模式已改回可用的驱动。</string>
     <string name="drivers_using_quest">使用内置的 Quest 显示驱动与运行时默认值。</string>
     <string name="drivers_using_quest_restart">使用内置的 Quest 显示驱动与运行时默认值。显示驱动将在 DroidDeck 重启后生效。</string>
     <string name="stores_target_free_unknown">可用空间未知</string>

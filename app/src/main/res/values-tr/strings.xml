@@ -1731,8 +1731,8 @@
     <string name="drivers_updated_to_restart">%1$s %2$s sürümüne güncellendi. Ekran sürücüsü, DroidDeck yeniden başlatıldıktan sonra uygulanır.</string>
     <string name="drivers_auto_waits_for_session">Sürücü güncellemeleri oturum bitene kadar bekler.</string>
     <string name="drivers_auto_waits_for_network">%1$s %2$s, mobil veriden ve pil tasarrufundan çıkınca indirilecek.</string>
-    <string name="drivers_skipping_bad">%1$s %2$s burada oturum başlatamadı, bu yüzden Otomatik, oturum başlatabilen sürücülerde kalıyor.</string>
-    <string name="drivers_rolled_back">%1$s iki kez oturum başlatamadı, bu yüzden Otomatik, sorunsuz çalışan önceki sürücülere döndü.</string>
+    <string name="drivers_skipping_bad">%1$s %2$s burada hiçbir oyunu çalıştıramadı, bu yüzden Otomatik çalışan sürücülerde kalıyor.</string>
+    <string name="drivers_rolled_back">%1$s iki kez oyun çalıştıramadı, bu yüzden Otomatik çalışan sürücülere geri döndü.</string>
     <string name="drivers_switched_to">%1$s %2$s sürümüne geçildi.</string>
     <string name="drivers_switched_to_restart">%1$s %2$s sürümüne geçildi. Ekran sürücüsü, DroidDeck yeniden başlatıldıktan sonra uygulanır.</string>
     <string name="drivers_using">Kullanılan: %1$s %2$s.</string>

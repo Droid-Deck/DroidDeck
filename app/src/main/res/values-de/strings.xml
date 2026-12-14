@@ -1731,8 +1731,8 @@
     <string name="drivers_updated_to_restart">Auf %1$s %2$s aktualisiert. Der Anzeigetreiber gilt nach einem Neustart von DroidDeck.</string>
     <string name="drivers_auto_waits_for_session">Treiber-Updates werden nach dem Ende der Sitzung ausgeführt.</string>
     <string name="drivers_auto_waits_for_network">Sobald mobile Daten und Energiesparmodus aus sind, wird %1$s %2$s geladen.</string>
-    <string name="drivers_skipping_bad">%1$s %2$s konnte auf diesem Gerät keine Sitzung starten, deshalb bleibt der Automatikmodus beim funktionierenden Treiber.</string>
-    <string name="drivers_rolled_back">%1$s konnte zweimal keine Sitzung starten, deshalb ist der Automatikmodus zum funktionierenden Treiber zurückgekehrt.</string>
+    <string name="drivers_skipping_bad">%1$s %2$s konnte auf diesem Gerät kein Spiel zum Laufen bringen, deshalb bleibt der Automatikmodus beim funktionierenden Treiber.</string>
+    <string name="drivers_rolled_back">%1$s konnte zweimal kein Spiel zum Laufen bringen, deshalb ist der Automatikmodus zum funktionierenden Treiber zurückgekehrt.</string>
     <string name="drivers_switched_to">Zu %1$s %2$s gewechselt.</string>
     <string name="drivers_switched_to_restart">Zu %1$s %2$s gewechselt. Der Anzeigetreiber gilt nach einem Neustart von DroidDeck.</string>
     <string name="drivers_using">%1$s %2$s wird verwendet.</string>

@@ -1726,8 +1726,8 @@
     <string name="drivers_updated_to_restart">Dikemas kini ke %1$s %2$s. Pemacu paparan berkuat kuasa selepas DroidDeck dimulakan semula.</string>
     <string name="drivers_auto_waits_for_session">Kemas kini pemacu menunggu sesi berhenti.</string>
     <string name="drivers_auto_waits_for_network">%1$s %2$s akan dimuat turun selepas anda keluar daripada data mudah alih dan penjimat bateri.</string>
-    <string name="drivers_skipping_bad">%1$s %2$s tidak memulakan sesi di sini, jadi Automatik kekal dengan pemacu yang berjaya.</string>
-    <string name="drivers_rolled_back">%1$s gagal memulakan sesi dua kali, jadi Automatik kembali kepada pemacu yang berfungsi.</string>
+    <string name="drivers_skipping_bad">%1$s %2$s tidak dapat menjalankan permainan di sini, jadi Auto kekal pada pemacu yang berjaya.</string>
+    <string name="drivers_rolled_back">%1$s tidak dapat menjalankan permainan dua kali, jadi Auto kembali kepada pemacu yang berfungsi.</string>
     <string name="drivers_switched_to">Ditukar ke %1$s %2$s.</string>
     <string name="drivers_switched_to_restart">Ditukar ke %1$s %2$s. Pemacu paparan berkuat kuasa selepas DroidDeck dimulakan semula.</string>
     <string name="drivers_using">Menggunakan %1$s %2$s.</string>

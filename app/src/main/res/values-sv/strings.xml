@@ -1739,8 +1739,8 @@
     <string name="drivers_updated_to_restart">Uppdaterad till %1$s %2$s. Skärmdrivrutinen tillämpas efter att DroidDeck har startats om.</string>
     <string name="drivers_auto_waits_for_session">Drivrutinsuppdateringar väntar tills sessionen stoppas.</string>
     <string name="drivers_auto_waits_for_network">%1$s %2$s hämtas när du lämnar mobildata och batterisparläge.</string>
-    <string name="drivers_skipping_bad">%1$s %2$s startade ingen session här, så Automatiskt håller sig till de drivrutiner som gjorde det.</string>
-    <string name="drivers_rolled_back">%1$s misslyckades med att starta en session två gånger, så Automatiskt gick tillbaka till drivrutinerna som fungerade.</string>
+    <string name="drivers_skipping_bad">%1$s %2$s kunde inte få igång något spel här, så Automatiskt stannar kvar på drivrutinerna som klarade det.</string>
+    <string name="drivers_rolled_back">%1$s kunde inte få igång ett spel två gånger, så Automatiskt gick tillbaka till drivrutinerna som fungerade.</string>
     <string name="drivers_switched_to">Bytte till %1$s %2$s.</string>
     <string name="drivers_switched_to_restart">Bytte till %1$s %2$s. Skärmdrivrutinen tillämpas efter att DroidDeck har startats om.</string>
     <string name="drivers_using">Använder %1$s %2$s.</string>

@@ -1739,8 +1739,8 @@
     <string name="drivers_updated_to_restart">Päivitetty versioon %1$s %2$s. Näyttöajuri otetaan käyttöön, kun DroidDeck käynnistyy uudelleen.</string>
     <string name="drivers_auto_waits_for_session">Ajuripäivitykset odottavat, kunnes istunto pysäytetään.</string>
     <string name="drivers_auto_waits_for_network">%1$s %2$s ladataan, kun poistut mobiilidatasta ja virransäästöstä.</string>
-    <string name="drivers_skipping_bad">%1$s %2$s ei käynnistänyt istuntoa täällä, joten Automaattinen pysyy ajureissa, jotka käynnistivät.</string>
-    <string name="drivers_rolled_back">%1$s ei käynnistänyt istuntoa kahdesti, joten Automaattinen palasi toimineisiin ajureihin.</string>
+    <string name="drivers_skipping_bad">%1$s %2$s ei saanut peliä käyntiin tällä laitteella, joten Automaattinen pysyy toimineissa ajureissa.</string>
+    <string name="drivers_rolled_back">%1$s ei saanut peliä käyntiin kahdesti, joten Automaattinen palasi toimineisiin ajureihin.</string>
     <string name="drivers_switched_to">Vaihdettu versioon %1$s %2$s.</string>
     <string name="drivers_switched_to_restart">Vaihdettu versioon %1$s %2$s. Näyttöajuri otetaan käyttöön, kun DroidDeck käynnistyy uudelleen.</string>
     <string name="drivers_using">Käytössä %1$s %2$s.</string>
