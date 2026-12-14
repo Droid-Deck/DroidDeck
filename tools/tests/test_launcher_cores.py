@@ -15,6 +15,7 @@ NICE = MODULE['NICE']
 HELPER = 'C:\\Program Files\\Rockstar Games\\Social Club\\SocialClubHelper.exe'
 LAUNCHER = 'C:\\Program Files\\Rockstar Games\\Launcher\\Launcher.exe'
 GAME = 'S:\\steamapps\\common\\Red Dead Redemption 2\\RDR2.exe'
+SDK_GAME = 'S:\\steamapps\\common\\L.A.Noire\\LANoire.exe'
 ALL = set(range(8))
 
 
@@ -56,10 +57,14 @@ class LauncherCoresTest(unittest.TestCase):
         self.now = 0.0
         self.governor = Governor(self.focus, self.holder, clock=lambda: self.now)
 
-    def process(self, pid, argv0, threads=(), cpus=ALL, nice=0):
+    def process(self, pid, argv0, threads=(), cpus=ALL, nice=0, stat=True):
         directory = self.proc / str(pid)
         (directory / 'task').mkdir(parents=True)
         (directory / 'cmdline').write_bytes(argv0.encode() + b'\0--type=renderer\0')
+        self.ticks = getattr(self, 'ticks', 1000) + 50
+        if stat:
+            fields = ['S', '1'] + ['0'] * 15 + ['8', '0', str(self.ticks), '0']
+            (directory / 'stat').write_text(f'{pid} (wine64-preloa) ) ' + ' '.join(fields) + '\n')
         for tid in (pid, *threads):
             self.thread(pid, tid, cpus, nice)
 
@@ -73,6 +78,7 @@ class LauncherCoresTest(unittest.TestCase):
             (self.proc / str(pid) / 'task' / tid).rmdir()
         (self.proc / str(pid) / 'task').rmdir()
         (self.proc / str(pid) / 'cmdline').unlink()
+        (self.proc / str(pid) / 'stat').unlink(missing_ok=True)
         (self.proc / str(pid)).rmdir()
 
     def focus_on(self, pid, app=1174180):
@@ -213,6 +219,48 @@ class LauncherCoresTest(unittest.TestCase):
         self.governor.tick()
         self.assertEqual([], self.cores.calls)
 
+
+    def test_helpers_the_game_starts_after_it_keep_their_own_priority(self):
+        self.process(100, LAUNCHER)
+        self.process(200, HELPER, (201,), nice=-2)
+        self.process(400, SDK_GAME, (401,))
+        self.process(500, HELPER, (501,), nice=-10)
+        self.focus_on(400, app=110800)
+        self.governor.tick()
+        self.assertTrue(self.held(200))
+        self.assertTrue(self.held(201))
+        self.assertEqual((ALL, -10), self.cores.state[500])
+        self.assertEqual((ALL, -10), self.cores.state[501])
+        self.process(600, HELPER, nice=-5)
+        self.now += 10
+        self.governor.tick()
+        self.assertEqual((ALL, -5), self.cores.state[600])
+        self.assertEqual([200], list(self.holder.held))
+
+    def test_a_game_helper_stays_free_after_the_game_returns_to_the_client(self):
+        self.process(200, HELPER)
+        self.process(400, SDK_GAME)
+        self.process(500, HELPER, nice=-10)
+        self.process(9, '/root/.local/share/Steam/steamrtarm64/steam')
+        self.focus_on(400, app=110800)
+        self.governor.tick()
+        self.focus_on(9, app=769)
+        self.governor.tick()
+        self.assertTrue(self.held(200))
+        self.assertEqual((ALL, -10), self.cores.state[500])
+
+    def test_a_focused_game_without_a_start_time_holds_every_helper(self):
+        self.process(400, GAME, stat=False)
+        self.process(200, HELPER, (201,))
+        self.focus_on(400)
+        self.governor.tick()
+        self.assertTrue(self.held(200))
+        self.assertTrue(self.held(201))
+
+    def test_start_time_follows_the_last_parenthesis_of_the_name(self):
+        self.process(200, HELPER)
+        self.assertEqual(self.ticks, self.holder.started(200))
+        self.assertIsNone(self.holder.started(999))
 
 if __name__ == '__main__':
     unittest.main()
