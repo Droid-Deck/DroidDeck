@@ -106,7 +106,7 @@ internal object GamePortUi {
         val fromLibrary = games.map { game ->
             val app = catalog.firstOrNull { it.appid == game.appId }
             Entry(
-                game.appId, game.name, game.capsuleUrl, app?.developer?.firstOrNull().orEmpty(), app?.release.orEmpty().take(4),
+                game.appId, game.name, app?.cover ?: game.capsuleUrl, app?.developer?.firstOrNull().orEmpty(), app?.release.orEmpty().take(4),
                 vr = (game.androidBuild?.isVr ?: app?.vr) == true, flat = app?.vrMode != "only" && game.androidBuild?.isVr != true || app?.vrMode == "supported",
                 reviewPercent = app?.reviewPercent, controller = app?.controller, size = app?.installBytes?.takeIf { it > 0 }, game = game,
                 owned = true, installable = true, price = prices[game.appId],
@@ -114,7 +114,7 @@ internal object GamePortUi {
         }
         val rest = catalog.filter { it.appid !in owned && it.android == "ready" && it.installable }.map { app ->
             Entry(
-                app.appid, app.name, SteamImages.asset(app.appid, "library_600x900.jpg"), app.developer.firstOrNull().orEmpty(), app.release.orEmpty().take(4),
+                app.appid, app.name, app.cover ?: app.header ?: SteamImages.asset(app.appid, "library_600x900.jpg"), app.developer.firstOrNull().orEmpty(), app.release.orEmpty().take(4),
                 vr = app.vr, flat = app.vrMode != "only", reviewPercent = app.reviewPercent, controller = app.controller,
                 size = app.installBytes?.takeIf { it > 0 }, game = null, owned = false, installable = true, price = prices[app.appid],
             )
