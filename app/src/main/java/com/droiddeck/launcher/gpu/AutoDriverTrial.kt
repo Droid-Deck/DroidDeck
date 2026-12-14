@@ -54,7 +54,8 @@ object AutoDriverTrial {
     @Volatile private var app: Context? = null
     @Volatile private var watching: Trial? = null
     private var watch = GameWatch()
-    private var generation = 0
+    @Volatile internal var generation = 0
+        private set
 
     fun release(pair: DriverPairs.DriverPair) = "${pair.key}@${pair.version}"
 
@@ -90,12 +91,14 @@ object AutoDriverTrial {
 
     fun bad(context: Context): Set<String> = prefs(context).getStringSet("bad", emptySet()).orEmpty()
 
+    @Synchronized
     fun displayStarting(context: Context, display: String) {
         val p = prefs(context)
         if (p.getString("release", null) == null || p.getString("display", "") != display) return
         p.edit().putInt("failed", p.getInt("failed", 0) + 1).putBoolean("displayPending", true).commit()
     }
 
+    @Synchronized
     private fun displaySurvived(context: Context) {
         val p = prefs(context)
         if (!p.getBoolean("displayPending", false)) return
@@ -134,14 +137,15 @@ object AutoDriverTrial {
         while (true) {
             runCatching { Thread.sleep(WATCH_EVERY_MS) }
             if (gen != generation || !SessionState.running) return
-            if (!observe(System.currentTimeMillis(), gameRunning(), gameShown())) return
+            if (!observe(System.currentTimeMillis(), gameRunning(), gameShown(), gen)) return
         }
     }
 
-    internal fun observe(now: Long, running: Boolean, shown: Boolean): Boolean {
+    internal fun observe(now: Long, running: Boolean, shown: Boolean, gen: Int = generation): Boolean {
         val context = app ?: return false
         var kept: Trial? = null
         val verdict = synchronized(this) {
+            if (gen != generation) return false
             val trial = watching ?: return false
             watch.step(now, running, shown).also { if (it == Verdict.PROVEN) { kept = trial; watching = null } }
         }
@@ -166,6 +170,7 @@ object AutoDriverTrial {
         prune(context, setOf(trial.display, trial.linux))
     }
 
+    @Synchronized
     private fun gameFailed(context: Context) {
         val p = prefs(context)
         if (p.getString("release", null) == null) return

@@ -186,4 +186,14 @@ class AutoDriverTrialTest {
         assertNull(AutoDriverTrial.current(context))
         assertEquals(setOf("new-display", "new-linux"), SessionPrefs.gpuAutoInstalled(context))
     }
+
+    @Test fun aWatcherFromAnEarlierSessionCannotJudgeTheNextOne() {
+        session()
+        val stale = AutoDriverTrial.generation
+        AutoDriverTrial.sessionEnded()
+        session()
+        assertFalse(AutoDriverTrial.observe(0, running = true, shown = true, gen = stale))
+        AutoDriverTrial.observe(proven, running = true, shown = true)
+        assertEquals("banner@r5", AutoDriverTrial.current(context)?.release)
+    }
 }
