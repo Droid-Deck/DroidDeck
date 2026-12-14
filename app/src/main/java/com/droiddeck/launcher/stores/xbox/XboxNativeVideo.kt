@@ -151,6 +151,8 @@ internal class XboxNativeVideo(private val context: Context, eglBase: EglBase, p
         val mode = when {
             frameGen == FG_DDFG -> FrameGen.Mode(FrameGen.ENGINE_DDFG, 2)
             isLsfg(frameGen) -> FrameGen.Mode(FrameGen.ENGINE_LSFG, multiplier(frameGen))
+            // Below the stream's 60 fps the real frames alone fill the target: nothing to generate.
+            isZeroFg(frameGen) && fpsTarget in 1 until 60 -> FrameGen.Mode.OFF
             isZeroFg(frameGen) -> FrameGen.Mode(FrameGen.ENGINE_ZEROFG, multiplier(frameGen))
             else -> FrameGen.Mode.OFF
         }
