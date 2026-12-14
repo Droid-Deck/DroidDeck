@@ -115,6 +115,7 @@ object ComponentUpdater {
         if (choice.mode == FexCatalog.AUTO) return null
         val ls = state.obj("lines").obj(FEX_WINDOWS)
         val pair = if (choice.mode == FexCatalog.PAIR) {
+            if (!ComponentsManager.officialSourceVisible(context, "fex") && FexCatalog.installedLinuxTag(context) != choice.pair) return null
             val build = FexCatalog.cachedBuilds(context).firstOrNull { it.tag == choice.pair } ?: return null
             ComponentsManager.fexWindowsItem(context, build)?.takeIf { ComponentsManager.storedFexWindows(context, it) } ?: return null
         } else null
@@ -504,6 +505,7 @@ object ComponentUpdater {
         logLines(context, File(SessionPrefs.steamRoot(context, "x86_64"), "logs")) to logLines(context)
 
     private fun trialFexLinux(context: Context, state: JSONObject, notes: MutableList<String>) {
+        if (!ComponentsManager.officialSourceVisible(context, "fex")) return
         val builds = FexCatalog.cachedBuilds(context)
         if (builds.isEmpty()) return
         val ls = state.obj(FEX_LINUX)
@@ -563,6 +565,10 @@ object ComponentUpdater {
         val state = load(context)
         val ls = state.optJSONObject(FEX_LINUX) ?: JSONObject()
         val builds = FexCatalog.cachedBuilds(context)
+        if (!ComponentsManager.officialSourceVisible(context, "fex")) {
+            val installed = FexCatalog.installedLinuxTag(context) ?: return null
+            return builds.firstOrNull { it.tag == installed }?.let { FexCatalog.Pick(it, null) }
+        }
         val choice = SessionPrefs.fexChoice(context)
         if (choice.mode == FexCatalog.PAIR) {
             val build = builds.firstOrNull { it.tag == choice.pair }

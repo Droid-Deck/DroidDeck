@@ -89,13 +89,14 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
         val linux = ComponentUpdater.fexLinux(activity)
         val windowsLines = ComponentUpdater.status(activity, "fex")
         val official = ComponentsManager.officialSourceVisible(activity, "fex")
+        val installedLinux = FexCatalog.installedLinuxTag(activity)
         val installed = packages.filter { it.comp == "fex" && !ComponentsManager.bionicFex(it.releaseName) }
         val installedIds = installed.mapTo(HashSet()) { it.file }
         val installedPairs = HashMap<String, String>()
         val available = builds.mapNotNull { build ->
             val item = ComponentsManager.fexWindowsItem(activity, build) ?: return@mapNotNull null
             if (item.localFile in installedIds && ComponentsManager.storedFexWindows(activity, item)) installedPairs[build.tag] = item.localFile
-            if (official || build.tag in installedPairs) build to item else null
+            if (official || build.tag == installedLinux && build.tag in installedPairs) build to item else null
         }
         val windowsFile = when (choice.mode) {
             FexCatalog.PAIR -> available.firstOrNull { it.first.tag == choice.pair }?.second?.localFile
@@ -107,7 +108,14 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
             FexCatalog.PAIR -> R.string.gpu_src_pair
             else -> R.string.gpu_src_chosen
         })
-        val linuxName = linux?.build?.tag?.removePrefix("fex-").orEmpty()
+        val linuxTag = linux?.build?.tag ?: installedLinux.orEmpty()
+        val linuxName = linuxTag.removePrefix("fex-")
+        val linuxRows = builds.filter { official || it.tag == installedLinux }.map { build ->
+            DriverRow(build.tag, build.tag.removePrefix("fex-"), listOf(build.fex, build.series).filter(String::isNotEmpty).joinToString(" · "), false)
+        }.toMutableList()
+        if (installedLinux != null && linuxRows.none { it.id == installedLinux }) {
+            linuxRows.add(DriverRow(installedLinux, installedLinux.removePrefix("fex-"), "", false))
+        }
         val windowsName = (available.firstOrNull { it.second.localFile == windowsFile }?.second?.file
             ?: packages.firstOrNull { it.file == windowsFile }?.releaseName
             ?: catalog.firstOrNull { it.localFile == windowsFile }?.file ?: windowsFile).removeSuffix(".wcp")
@@ -124,8 +132,8 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
                 PairRow(b.tag, b.tag.removePrefix("fex-"), b.fex, b.series, recommended = i == 0, suits = true, complete = true, installed = false,
                     active = choice.mode == FexCatalog.PAIR && choice.pair == b.tag)
             },
-            linuxRows = builds.map { b -> DriverRow(b.tag, b.tag.removePrefix("fex-"), listOf(b.fex, b.series).filter(String::isNotEmpty).joinToString(" · "), false) },
-            linuxSelected = linux?.build?.tag.orEmpty(),
+            linuxRows = linuxRows,
+            linuxSelected = linuxTag,
             windowsRows = (series + stored + remote).distinctBy { it.id },
             windowsSelected = windowsFile,
             auto = listOfNotNull(ComponentUpdater.fexLinuxStatus(activity)) + windowsLines,
@@ -147,7 +155,7 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
         chooseFex(when (mode) {
             FexCatalog.PAIR -> c.copy(mode = mode, pair = shown.pairs.firstOrNull { it.key == c.pair }?.key
                 ?: shown.pairs.firstOrNull { it.key == shown.linuxSelected }?.key ?: shown.pairs.firstOrNull()?.key ?: return)
-            FexCatalog.MIX -> c.copy(mode = mode, linux = c.linux.ifEmpty { shown.linuxSelected },
+            FexCatalog.MIX -> c.copy(mode = mode, linux = shown.linuxRows.firstOrNull { it.id == c.linux }?.id ?: shown.linuxSelected,
                 windows = shown.windowsRows.firstOrNull { it.id == c.windows }?.id
                     ?: shown.windowsRows.firstOrNull { it.id == shown.windowsSelected }?.id.orEmpty())
             else -> c.copy(mode = FexCatalog.AUTO)
@@ -157,6 +165,8 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
     fun chooseFexPair(tag: String) = chooseFex(SessionPrefs.fexChoice(activity).copy(mode = FexCatalog.PAIR, pair = tag))
 
     fun chooseFexLinux(tag: String) {
+        if (fexBuilds.linuxRows.none { it.id == tag }) return
+        if (!ComponentsManager.officialSourceVisible(activity, "fex") && FexCatalog.installedLinuxTag(activity) != tag) return
         val choice = SessionPrefs.fexChoice(activity)
         chooseFex(choice.copy(mode = FexCatalog.MIX, linux = tag,
             windows = choice.windows.takeIf { file -> fexBuilds.windowsRows.any { it.id == file } }.orEmpty()))
@@ -168,7 +178,8 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
         if (choice.mode == FexCatalog.PAIR) {
             if (fexBuilds.pairs.none { it.key == choice.pair }) return
             val stored = picker.installedPairs[choice.pair]?.let { ComponentsManager.isStored(activity, it) } == true
-            if (!stored && !ComponentsManager.officialSourceVisible(activity, "fex")) return
+            if (!ComponentsManager.officialSourceVisible(activity, "fex") &&
+                (!stored || FexCatalog.installedLinuxTag(activity) != choice.pair)) return
         }
         if (choice.mode == FexCatalog.MIX && choice.windows.isNotEmpty()) {
             if (fexBuilds.windowsRows.none { it.id == choice.windows }) return
@@ -178,13 +189,16 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
             }
         }
         pickerRequest++
-        SessionPrefs.setFexChoice(activity, choice)
+        val selected = if (choice.mode == FexCatalog.MIX && !ComponentsManager.officialSourceVisible(activity, "fex")) {
+            choice.copy(linux = FexCatalog.installedLinuxTag(activity).orEmpty())
+        } else choice
+        SessionPrefs.setFexChoice(activity, selected)
         fexBuilds = fexBuilds.copy(mode = choice.mode, pairs = fexBuilds.pairs.map { it.copy(active = choice.mode == FexCatalog.PAIR && it.key == choice.pair) })
         checkComponentUpdates(force = true)
     }
 
     fun refreshFexBuilds() {
-        if (!fexChecking) refreshComponentCatalog(components = setOf("fex"))
+        if (!fexChecking) refreshComponentCatalog(components = setOf("fex"), applyFexUpdates = true)
     }
 
     fun refreshComponents(snapshotFirst: Boolean = false) {
@@ -296,6 +310,7 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
     fun refreshComponentCatalog(
         force: Boolean = true,
         components: Set<String> = ComponentsManager.COMPONENTS.toSet(),
+        applyFexUpdates: Boolean = false,
         onComplete: ((String?) -> Unit)? = null,
     ) {
         val wanted = components.filterTo(LinkedHashSet()) { component ->
@@ -334,6 +349,7 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
                     if (onComplete == null) android.widget.Toast.makeText(activity, message, android.widget.Toast.LENGTH_LONG).show()
                     else feedback = message
                 }
+                if (applyFexUpdates && "fex" in current) checkComponentUpdates(force = true)
                 onComplete?.invoke(feedback)
             }
         }, "components-catalog").start()
@@ -344,9 +360,13 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
         compCatalog = compCatalog.filterNot { it.comp == component }
         if (component == "fex") {
             pickerRequest++
+            val official = ComponentsManager.officialSourceVisible(activity, "fex")
+            val installed = FexCatalog.installedLinuxTag(activity)
             fexBuilds = fexBuilds.copy(
+                linuxRows = fexBuilds.linuxRows.filter { official || it.id == installed },
+                linuxSelected = if (official) fexBuilds.linuxSelected else installed.orEmpty(),
                 windowsRows = fexBuilds.windowsRows.filter { it.id in picker.installedWindows },
-                pairs = fexBuilds.pairs.filter { it.key in picker.installedPairs },
+                pairs = fexBuilds.pairs.filter { it.key in picker.installedPairs && (official || installed == it.key) },
             )
         }
         refreshComponentCatalog(force = true, components = setOf(component))

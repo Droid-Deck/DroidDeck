@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.droiddeck.launcher.core.DownloadSource
 import com.droiddeck.launcher.core.Downloader
+import com.droiddeck.launcher.runtime.LinuxRuntime
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -81,6 +82,19 @@ object FexCatalog {
         val listed = runCatching { JSONObject(text).optJSONArray("builds") }.getOrNull() ?: JSONArray()
         val builds = (0 until listed.length()).mapNotNull { listed.optJSONObject(it)?.let(::entry) }.distinctBy { it.tag }
         return if (top == null || builds.any { it.tag == top.tag }) builds else listOf(top) + builds
+    }
+
+    internal fun installedLinuxTag(context: Context): String? {
+        val root = LinuxRuntime.rootDir(context)
+        val binary = File(root, "usr/local/bin/FEX")
+        if (!binary.isFile || !binary.canExecute()) return null
+        val marker = File(root, "usr/local/share/fex-emu/.droiddeck-tag")
+        return runCatching { marker.readText().trim() }.getOrNull()?.takeIf(TAG_FORMAT::matches)
+    }
+
+    internal fun sessionEnvironment(context: Context): List<String> {
+        if (!ComponentsManager.officialSourceVisible(context, "fex")) return listOf("DD_FEX_OFFLINE=1")
+        return ComponentUpdater.fexLinux(context)?.let { environment(it) }.orEmpty()
     }
 
     fun cached(context: Context): Build? = runCatching { parse(file(context).readText()) }.getOrNull()

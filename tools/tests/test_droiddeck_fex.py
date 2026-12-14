@@ -234,6 +234,15 @@ class LocateTest(FexTestCase):
         fex = FEX["fex_install"]()
         self.assertEqual((fex["bin"], fex["server"], fex["portable"]), (str(own / "bin/FEX"), str(own / "bin/FEXServer"), False))
 
+    def test_hidden_source_uses_a_runnable_legacy_install_without_calling_the_updater(self):
+        own = self.own_fex("fex-2610-r6")
+        Path(G["OWN_FEX_TAG"]).unlink()
+        with mock.patch.dict(os.environ, {"DD_FEX_OFFLINE": "1", "DD_FEX_TAG": "fex-2610-r7"}), \
+                mock.patch.object(G["subprocess"], "call") as updater:
+            FEX["update_own_fex"]()
+            updater.assert_not_called()
+            self.assertEqual(str(own / "bin/FEX"), FEX["fex_install"]()["bin"])
+
     def test_the_build_the_session_names_is_installed_once(self):
         self.own_fex("fex-2610-r6")
         calls = []

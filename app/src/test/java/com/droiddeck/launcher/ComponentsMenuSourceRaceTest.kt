@@ -153,6 +153,42 @@ class ComponentsMenuSourceRaceTest {
     }
 
     @Test
+    fun hidingFexRetainsOnlyTheInstalledLinuxBuildAndRejectsStaleSelections() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val menu = ComponentsMenu(activity, Handler(Looper.getMainLooper()))
+        val original = ComponentsManager.sources(activity, "fex")
+        val saved = SessionPrefs.fexChoice(activity)
+        val root = com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(activity)
+        val marker = File(root, "usr/local/share/fex-emu/.droiddeck-tag")
+        marker.parentFile!!.mkdirs()
+        marker.writeText("fex-2612-r1")
+        File(root, "usr/local/bin/FEX").apply { parentFile!!.mkdirs(); writeText("FEX"); check(setExecutable(true)) }
+        val url = "https://github.com/Droid-Deck/DroidDeck-Components/releases/download/fex-2612-r2/fex.tzst"
+        File(activity.filesDir, "fex-catalog.json").writeText(
+            """{"release":"fex-2612-r2","url":"$url","sha256":"${"a".repeat(64)}"}""")
+        componentsCatalogReader = { _, _, _ -> ComponentsManager.Catalog(emptyList(), 1) }
+        try {
+            menu.refreshComponentCatalog(components = setOf("fex"))
+            waitForWorker("components-catalog")
+            waitForWorker("components-fex-picker")
+            assertTrue(menu.fexBuilds.linuxRows.any { it.id == "fex-2612-r2" })
+            ComponentsManager.saveSources(activity, "fex", original.map { it.copy(hidden = true) })
+            menu.chooseFexLinux("fex-2612-r2")
+            assertEquals(saved, SessionPrefs.fexChoice(activity))
+            menu.sourcesChanged("fex")
+            assertEquals(listOf("fex-2612-r1"), menu.fexBuilds.linuxRows.map { it.id })
+            finishFexRefresh()
+            menu.chooseFexLinux("fex-2612-r1")
+            finishFexRefresh()
+            assertEquals("fex-2612-r1", SessionPrefs.fexChoice(activity).linux)
+            assertEquals(listOf("DD_FEX_OFFLINE=1"), FexCatalog.sessionEnvironment(activity))
+        } finally {
+            SessionPrefs.setFexChoice(activity, saved)
+            ComponentsManager.saveSources(activity, "fex", original)
+        }
+    }
+
+    @Test
     fun windowsRefreshWithoutProtonIncludesCustomReleasesButDoesNotPromoteThemToPairs() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         val menu = ComponentsMenu(activity, Handler(Looper.getMainLooper()))
@@ -163,15 +199,19 @@ class ComponentsMenuSourceRaceTest {
         val sidecar = custom.copy(release = "creator-v3", file = "sidecar.wcp", localFile = "sidecar-source.wcp")
         val bionic = custom.copy(file = "tool-bionic.wcp", localFile = "bionic-source.wcp")
         var checks = 0
+        var snapshots = 0
         componentsCatalogReader = { _, force, wanted ->
-            check(force && wanted == setOf("fex"))
-            checks++
+            if (force) {
+                check(wanted == setOf("fex"))
+                checks++
+            } else snapshots++
             ComponentsManager.Catalog(listOf(custom, sidecar, bionic), 2)
         }
         menu.refreshFexBuilds()
-        waitForWorker("components-catalog")
-        waitForWorker("components-fex-picker")
+        menu.refreshFexBuilds()
+        finishFexRefresh()
         assertEquals(1, checks)
+        assertEquals(1, snapshots)
         assertEquals(setOf(custom.localFile, sidecar.localFile), menu.fexBuilds.windowsRows.map { it.id }.toSet())
         assertTrue(menu.fexBuilds.pairs.isEmpty())
     }
@@ -188,17 +228,69 @@ class ComponentsMenuSourceRaceTest {
             val custom = item("fex", "DD-FEXCore-custom.wcp").copy(
                 release = ComponentsManager.DD_NIGHTLY, repository = "custom/fex")
             componentsCatalogReader = { _, force, wanted ->
-                check(force && wanted == setOf("fex"))
+                if (force) check(wanted == setOf("fex"))
                 ComponentsManager.Catalog(listOf(custom), 2)
             }
             menu.refreshFexBuilds()
-            waitForWorker("components-catalog")
-            waitForWorker("components-fex-picker")
+            finishFexRefresh()
             assertEquals(listOf(custom.localFile), menu.fexBuilds.windowsRows.map { it.id })
             assertEquals(previousRefresh, FexCatalog.refreshedAt)
         } finally {
             ComponentsManager.saveSources(activity, "fex", original)
         }
+    }
+
+    @Test
+    fun failedFexRefreshStillShowsFeedbackAndRunsTheUpdater() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val menu = ComponentsMenu(activity, Handler(Looper.getMainLooper()))
+        var snapshots = 0
+        componentsCatalogReader = { _, force, _ ->
+            if (force) throw java.io.IOException("unavailable")
+            snapshots++
+            ComponentsManager.Catalog(emptyList(), 0)
+        }
+        menu.refreshFexBuilds()
+        finishFexRefresh()
+        assertEquals(activity.getString(R.string.comp_nightlies_unreachable), ShadowToast.getTextOfLatestToast())
+        assertEquals(1, snapshots)
+        assertFalse(menu.compAutoChecking)
+    }
+
+    @Test
+    fun supersededFexRefreshCannotStartTheUpdaterOrReportAnOldFailure() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val menu = ComponentsMenu(activity, Handler(Looper.getMainLooper()))
+        val oldStarted = CountDownLatch(1)
+        val releaseOld = CountDownLatch(1)
+        var snapshots = 0
+        componentsCatalogReader = { _, force, wanted ->
+            if (force && wanted == setOf("fex")) {
+                oldStarted.countDown()
+                check(releaseOld.await(5, TimeUnit.SECONDS))
+                throw java.io.IOException("superseded")
+            }
+            if (!force) snapshots++
+            ComponentsManager.Catalog(emptyList(), 2)
+        }
+        try {
+            menu.refreshFexBuilds()
+            assertTrue(oldStarted.await(5, TimeUnit.SECONDS))
+            menu.refreshComponentCatalog()
+        } finally {
+            releaseOld.countDown()
+            finishFexRefresh()
+        }
+        assertEquals(0, snapshots)
+        assertNull(ShadowToast.getTextOfLatestToast())
+        assertFalse(menu.compAutoChecking)
+    }
+
+    private fun finishFexRefresh() {
+        waitForWorker("components-catalog")
+        waitForWorker("component-updates")
+        waitForWorker("components")
+        waitForWorker("components-fex-picker")
     }
 
     @Test
