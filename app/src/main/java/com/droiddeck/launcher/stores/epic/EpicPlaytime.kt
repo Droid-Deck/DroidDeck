@@ -36,6 +36,7 @@ internal object EpicPlaytime {
     private const val TIMEOUT_MS = 3000
     private const val PUT_TIMEOUT_MS = 10_000
     private const val PENDING_PREFIX = "playPending:"
+    private const val PENDING_TARGET_PREFIX = "playPendingTarget:"
     private val RETIRED_PREFIXES = listOf("playOwner:", "playFileBase:")
     private const val MACHINE_KEY = "playMachine"
 
@@ -111,6 +112,7 @@ internal object EpicPlaytime {
             for (key in prefs.all.keys) when {
                 RETIRED_PREFIXES.any(key::startsWith) -> remove(key)
                 key.startsWith(PENDING_PREFIX) && !key.startsWith(PENDING_PREFIX + gains.account + ":") -> remove(key)
+                key.startsWith(PENDING_TARGET_PREFIX) && !key.startsWith(PENDING_TARGET_PREFIX + gains.account + ":") -> remove(key)
             }
         }.apply()
         val pending = pendingMinutes(prefs, gains.account).toMutableMap()
@@ -118,10 +120,12 @@ internal object EpicPlaytime {
         if (pending.isEmpty()) return
         val editor = prefs.edit()
         for ((artifact, minutes) in pending) editor.putLong(PENDING_PREFIX + gains.account + ":" + artifact, minutes)
+        for (game in played.keys) editor.putString(PENDING_TARGET_PREFIX + gains.account + ":" + game.artifact, "${gains.file.path}\n${game.appId}")
         editor.apply()
         // Sought only once the minutes are safe: without a token they wait for the next session end.
         val token = EpicCredentialStore.getValidAccessToken(app) ?: return
         var totals = fetch(gains.account, token)?.let(::parseMinutes) ?: return
+        val retried = ArrayList<Pair<String, DisplayGame>>()
         for (artifact in pending.keys.toList()) {
             val minutes = pending.getValue(artifact)
             val before = totals[artifact] ?: 0L
@@ -139,13 +143,18 @@ internal object EpicPlaytime {
             }
             if (landed) {
                 pending.remove(artifact)
-                prefs.edit().remove(PENDING_PREFIX + gains.account + ":" + artifact).apply()
+                pendingTarget(prefs, gains.account, artifact)?.let { retried += artifact to it }
+                prefs.edit()
+                    .remove(PENDING_PREFIX + gains.account + ":" + artifact)
+                    .remove(PENDING_TARGET_PREFIX + gains.account + ":" + artifact)
+                    .apply()
             } else {
                 Log.w(TAG, "upload app $artifact: $minutes min not confirmed; retries with the next session")
             }
         }
         fun target(artifact: String) = DisplayTotal(artifact, totals[artifact] ?: 0L)
         waitingToShow.replaceAll { game, old -> if (game.account == gains.account) target(old.artifact) else old }
+        for ((artifact, display) in retried) waitingToShow[display] = target(artifact)
         for (game in played.keys) waitingToShow[DisplayGame(gains.account, gains.file, game.appId)] = target(game.artifact)
     }
 
@@ -175,9 +184,11 @@ internal object EpicPlaytime {
         val token = EpicCredentialStore.getValidAccessToken(app) ?: return
         val totals = fetch(account, token)?.let(::parseMinutes) ?: return
         editLocalConfig(file) { text, shown ->
+            if (activeConfig(app) != file) return@editLocalConfig null
             if (game.appId in shown) return@editLocalConfig null
             if (EpicCredentialStore.load(app)?.accountId != account) return@editLocalConfig null
-            val target = (totals[game.artifact] ?: 0L) + (pendingMinutes(EpicPrefs.get(app), account)[game.artifact] ?: 0L)
+            val server = totals[game.artifact] ?: return@editLocalConfig null
+            val target = server + (pendingMinutes(EpicPrefs.get(app), account)[game.artifact] ?: 0L)
             if (target <= 0L) return@editLocalConfig null
             SteamLocalConfig.setPlaytime(text, game.appId, target)
         }
@@ -220,6 +231,14 @@ internal object EpicPlaytime {
     private fun pendingMinutes(prefs: SharedPreferences, account: String): Map<String, Long> {
         val prefix = PENDING_PREFIX + account + ":"
         return buildMap { for ((key, value) in prefs.all) if (key.startsWith(prefix)) (value as? Long)?.let { put(key.removePrefix(prefix), it) } }
+    }
+
+    private fun pendingTarget(prefs: SharedPreferences, account: String, artifact: String): DisplayGame? {
+        val raw = prefs.getString(PENDING_TARGET_PREFIX + account + ":" + artifact, null) ?: return null
+        val split = raw.lastIndexOf('\n')
+        if (split <= 0) return null
+        val appId = raw.substring(split + 1).toIntOrNull() ?: return null
+        return DisplayGame(account, File(raw.substring(0, split)), appId)
     }
 
     private fun steamStopped(): Boolean =

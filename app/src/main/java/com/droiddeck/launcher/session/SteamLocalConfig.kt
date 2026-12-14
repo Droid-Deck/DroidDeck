@@ -103,9 +103,12 @@ object SteamLocalConfig {
         entries(updated, app.valueStart, app.end).firstOrNull { !it.section && it.key.equals(key, true) }?.let {
             return updated.replaceRange(it.valueStart, it.end + 1, value)
         }
-        val lineStart = closingLine(updated, app) ?: return null
-        val indent = updated.substring(lineStart, app.end) + "\t"
-        return updated.substring(0, lineStart) + indent + "\"${escape(key)}\"\t\t" + value + newline + updated.substring(lineStart)
+        closingLine(updated, app)?.let { lineStart ->
+            val indent = updated.substring(lineStart, app.end) + "\t"
+            return updated.substring(0, lineStart) + indent + "\"${escape(key)}\"\t\t" + value + newline + updated.substring(lineStart)
+        }
+        val pad = if (app.end > 0 && !updated[app.end - 1].isWhitespace()) " " else ""
+        return updated.substring(0, app.end) + "$pad\"${escape(key)}\" $value " + updated.substring(app.end)
     }
 
     internal fun withoutAppValue(text: String, appId: Int, key: String, base: List<String> = STEAM): String {
@@ -195,9 +198,12 @@ object SteamLocalConfig {
 
     private fun withSection(text: String, parent: Entry, key: String, newline: String): String? {
         if (entries(text, parent.valueStart, parent.end).any { it.section && it.key.equals(key, true) }) return text
-        val lineStart = closingLine(text, parent) ?: return null
-        val indent = text.substring(lineStart, parent.end) + "\t"
-        return text.substring(0, lineStart) + "$indent\"$key\"$newline$indent{$newline$indent}$newline" + text.substring(lineStart)
+        closingLine(text, parent)?.let { lineStart ->
+            val indent = text.substring(lineStart, parent.end) + "\t"
+            return text.substring(0, lineStart) + "$indent\"$key\"$newline$indent{$newline$indent}$newline" + text.substring(lineStart)
+        }
+        val pad = if (parent.end > 0 && !text[parent.end - 1].isWhitespace()) " " else ""
+        return text.substring(0, parent.end) + "$pad\"$key\" { } " + text.substring(parent.end)
     }
 
     private fun closingLine(text: String, section: Entry): Int? {

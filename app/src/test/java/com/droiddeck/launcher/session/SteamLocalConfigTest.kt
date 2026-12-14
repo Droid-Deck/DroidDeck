@@ -121,9 +121,12 @@ class SteamLocalConfigTest {
         val file = temporary.newFile("localconfig.vdf")
         file.writeText(shortcut)
         val updated = SteamLocalConfig.setPlaytime(shortcut, signed, 90L)!!
+        val staleOther = SteamLocalConfig.setPlaytime(shortcut, signed, 150L)!!
         assertTrue(SteamLocalConfig.writeConfig(file, shortcut, updated))
         assertFalse(SteamLocalConfig.writeConfig(file, shortcut, shortcut))
+        assertFalse(SteamLocalConfig.writeConfig(file, shortcut, staleOther))
         assertEquals(updated, file.readText())
+        assertEquals(listOf("localconfig.vdf"), file.parentFile!!.list()?.toList())
     }
 
     @Test
@@ -142,5 +145,17 @@ class SteamLocalConfigTest {
         """.trimIndent()
         assertEquals(mapOf(620 to null, 123456 to 9L), SteamLocalConfig.playtimes(unreadable))
         assertEquals(0L, SteamLocalConfig.appStats(unreadable, 620)?.playtimeMinutes)
+    }
+
+    @Test
+    fun insertsPlaytimeIntoInlineBlocksAndInlineParents() {
+        val inline = """"UserLocalConfigStore" { "apps" { "620" { "LastPlayed" "1" } } }"""
+        val added = SteamLocalConfig.setPlaytime(inline, 620, 45L)!!
+        assertEquals(45L, SteamLocalConfig.appStats(added, 620)?.playtimeMinutes)
+        assertEquals(1L, SteamLocalConfig.appStats(added, 620)?.lastPlayed)
+
+        val emptyParent = """"UserLocalConfigStore" { "apps" { } }"""
+        val created = SteamLocalConfig.setPlaytime(emptyParent, 620, 12L)!!
+        assertEquals(12L, SteamLocalConfig.appStats(created, 620)?.playtimeMinutes)
     }
 }

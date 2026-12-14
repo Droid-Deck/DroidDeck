@@ -174,11 +174,12 @@ class EpicPlaytimeTest {
         assertTrue(server.uploads.isEmpty())
         assertEquals(1, server.fetches)
 
-        server.reply = totals("epic" to 6000)
+        server.reply = totals("epic" to 108_000)
         startSession()
         server.end()
         assertEquals(listOf(Upload("A", "epic", 15)), server.uploads)
-        assertEquals(115L, minutes(file, appId))
+        assertEquals(1815L, minutes(file, appId))
+        assertFalse(EpicPrefs.get(app).contains("playPendingTarget:A:epic"))
     }
 
     @Test
@@ -499,6 +500,40 @@ class EpicPlaytimeTest {
         EpicPlaytime.downloaded(app, epicFolder("epic")) { account, token ->
             server.fetch(account, token).also { signIn("B") }
         }
+
+        assertEquals(1, server.fetches)
+        assertEquals(before, file.readText())
+        assertNull(minutes(file, appId))
+    }
+
+    @Test
+    fun downloadedSkipsWriteWhenActiveSteamConfigChangesDuringFetch() {
+        signIn("A")
+        val appId = install("epic", 2154891481L)
+        val file = steamFile().also { writeConfig(it) }
+        val before = file.readText()
+        val server = Server().apply { reply = totals("epic" to 108_000) }
+        try {
+            EpicPlaytime.downloaded(app, epicFolder("epic")) { account, token ->
+                server.fetch(account, token).also { SessionPrefs.setSteamClientArch(app, "x86_64") }
+            }
+            assertEquals(before, file.readText())
+            assertNull(minutes(file, appId))
+        } finally {
+            SessionPrefs.setSteamClientArch(app, "arm64")
+        }
+    }
+
+    @Test
+    fun downloadedRequiresServerEntryEvenWithPendingMinutes() {
+        signIn("A")
+        val appId = install("epic", 2154891481L)
+        val file = steamFile().also { writeConfig(it) }
+        val before = file.readText()
+        EpicPrefs.get(app).edit().putLong("playPending:A:epic", 15L).apply()
+        val server = Server().apply { reply = "[]" }
+
+        EpicPlaytime.downloaded(app, epicFolder("epic"), server::fetch)
 
         assertEquals(1, server.fetches)
         assertEquals(before, file.readText())
