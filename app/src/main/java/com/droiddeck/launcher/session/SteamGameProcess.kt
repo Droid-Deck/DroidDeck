@@ -19,6 +19,21 @@ object SteamGameProcess {
                 runCatching { File(p, "cmdline").readBytes() }
                     .getOrNull()?.let(::matches) == true
         } == true
+    fun playing(cmdline: ByteArray): Boolean {
+        val args = String(cmdline).split('\u0000')
+        return args.indices.any { i ->
+            args[i] == "SteamLaunch" && args.getOrNull(i + 1)?.startsWith("AppId=") == true &&
+                "Install=1" !in args.drop(i + 2).takeWhile { it != "--" }
+        }
+    }
+
+    fun playing(): Boolean =
+        File("/proc").listFiles()?.any { p ->
+            p.name.all(Char::isDigit) &&
+                runCatching { File(p, "cmdline").readBytes() }
+                    .getOrNull()?.let(::playing) == true
+        } == true
+
     private fun steamAppIdForGameId(gameId: String): String? {
         if (gameId.isEmpty() || !gameId.all(Char::isDigit)) return null
 

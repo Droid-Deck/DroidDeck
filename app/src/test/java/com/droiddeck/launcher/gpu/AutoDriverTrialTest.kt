@@ -30,9 +30,12 @@ class AutoDriverTrialTest {
 
     private fun session() = AutoDriverTrial.sessionStarting(context, "new-display", "new-linux")
 
+    private val gone = AutoDriverTrial.GAME_GONE_MS
+
     private fun gameCrashes() {
         assertTrue(AutoDriverTrial.observe(0, running = true, shown = true))
         assertTrue(AutoDriverTrial.observe(2_000, running = false, shown = false))
+        assertTrue(AutoDriverTrial.observe(2_000 + gone, running = false, shown = false))
     }
 
     @Test fun aGameThatKeepsRunningKeepsTheNewDriversAndDropsTheOldOnes() {
@@ -108,7 +111,7 @@ class AutoDriverTrialTest {
     @Test fun gamesOnOtherDriversDoNotCountTowardsTheTrial() {
         AutoDriverTrial.sessionStarting(context, "old-display", "new-linux")
         AutoDriverTrial.observe(0, running = true, shown = true)
-        AutoDriverTrial.observe(2_000, running = false, shown = false)
+        AutoDriverTrial.observe(2_000 + gone, running = false, shown = false)
         AutoDriverTrial.sessionEnded()
         assertEquals(0, AutoDriverTrial.current(context)?.failed)
     }
@@ -153,5 +156,25 @@ class AutoDriverTrialTest {
         AutoDriverTrial.reset(context)
         assertTrue(AutoDriverTrial.bad(context).isEmpty())
         assertNull(AutoDriverTrial.current(context))
+    }
+
+    @Test fun aGameThatHandsOverToItsNextProcessIsOneLaunch() {
+        session()
+        AutoDriverTrial.observe(0, running = true, shown = true)
+        AutoDriverTrial.observe(2_000, running = false, shown = false)
+        AutoDriverTrial.observe(4_000, running = true, shown = true)
+        assertEquals(0, AutoDriverTrial.current(context)?.failed)
+        assertFalse(AutoDriverTrial.observe(4_000 + proven, running = true, shown = true))
+        assertNull(AutoDriverTrial.current(context))
+    }
+
+    @Test fun aGameThatStaysGoneCountsOnce() {
+        session()
+        AutoDriverTrial.observe(0, running = true, shown = true)
+        AutoDriverTrial.observe(2_000, running = false, shown = false)
+        AutoDriverTrial.observe(2_000 + gone, running = false, shown = false)
+        AutoDriverTrial.observe(4_000 + gone, running = false, shown = false)
+        AutoDriverTrial.sessionEnded()
+        assertEquals(1, AutoDriverTrial.current(context)?.failed)
     }
 }

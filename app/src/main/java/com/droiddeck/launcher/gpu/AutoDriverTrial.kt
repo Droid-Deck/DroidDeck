@@ -12,6 +12,7 @@ object AutoDriverTrial {
     private const val PREFS = "gpu_auto_trial"
     const val FAILED_LAUNCHES_BEFORE_ROLLBACK = 2
     const val GAME_PROVEN_MS = 30_000L
+    const val GAME_GONE_MS = 6_000L
     private const val WATCH_EVERY_MS = 2_000L
 
     class Trial(
@@ -23,13 +24,19 @@ object AutoDriverTrial {
 
     enum class Verdict { NONE, PROVEN, FAILED }
 
-    class GameWatch(private val provenMs: Long = GAME_PROVEN_MS) {
+    class GameWatch(private val provenMs: Long = GAME_PROVEN_MS, private val goneMs: Long = GAME_GONE_MS) {
         private var launched = false
         private var shownAt = -1L
+        private var goneAt = -1L
 
         fun step(now: Long, running: Boolean, shown: Boolean): Verdict {
-            if (!running) return end()
+            if (!running) {
+                if (!launched) return Verdict.NONE
+                if (goneAt < 0) goneAt = now
+                return if (now - goneAt >= goneMs) end() else Verdict.NONE
+            }
             launched = true
+            goneAt = -1L
             if (!shown) return Verdict.NONE
             if (shownAt < 0) shownAt = now
             return if (now - shownAt >= provenMs) Verdict.PROVEN else Verdict.NONE
@@ -39,6 +46,7 @@ object AutoDriverTrial {
             val failed = launched
             launched = false
             shownAt = -1L
+            goneAt = -1L
             return if (failed) Verdict.FAILED else Verdict.NONE
         }
     }
@@ -145,7 +153,7 @@ object AutoDriverTrial {
     }
 
     private fun gameRunning(): Boolean =
-        if (SessionState.mode == SessionService.MODE_RUN) SessionState.running else SteamGameProcess.running()
+        if (SessionState.mode == SessionService.MODE_RUN) SessionState.running else SteamGameProcess.playing()
 
     private fun gameShown(): Boolean =
         SessionState.mode != SessionService.MODE_RUN || SessionState.firstFrameSeen
