@@ -503,7 +503,8 @@ private fun NpuGames(
                                     if (line.isNotEmpty()) Text(line, fontSize = 12.5.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 StatePill(running = live?.scope == g.profileKey && choice != null, active = choice != null, noUpscaler = scan?.isEmpty() == true)
-                                ToggleSwitch(choice != null, enabled = ready, label = g.name) { on -> onToggle(g, on) }
+                                // A game whose folder has none of the DLLs the bridges replace can only be switched off.
+                                ToggleSwitch(choice != null, enabled = ready && (choice != null || scan?.isEmpty() != true), label = g.name) { on -> onToggle(g, on) }
                             }
                         }
                     }
@@ -559,13 +560,14 @@ private fun NpuGamePage(
         r to (r?.let { val (w, h) = it.size(renderOutput); "$w×$h · ${renderNames.getValue(it)}" } ?: renderGame)
     }
     val on = upscale != null
+    val canTurnOn = scan?.isEmpty() != true
 
     Box(Modifier.focusRequester(top)) { BackLink(game.name, compact = true, onClick = onBack) }
     Spacer(Modifier.height(4.dp))
     TwoColumns(
         first = {
             SettingsGroup(stringResource(R.string.game_upscaler_engine)) {
-                ChoiceRow(host, "npu-mode", stringResource(R.string.game_upscaler_title), null, modeOptions, upscale?.mode, enabled = ready) { mode ->
+                ChoiceRow(host, "npu-mode", stringResource(R.string.game_upscaler_title), null, modeOptions, upscale?.mode, enabled = ready && (on || canTurnOn)) { mode ->
                     pick(mode?.let { (upscale ?: GameUpscaler.Choice(it, engine = defaultEngine)).copy(mode = it) })
                 }
                 ChoiceRow(host, "npu-engine", stringResource(R.string.game_upscaler_engine), null, engineOptions, selectedEngine, enabled = ready && on) { engine ->
