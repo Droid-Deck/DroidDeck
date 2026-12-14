@@ -981,6 +981,20 @@ fi
 
 [ "${DD_DESKTOP:-}" = 1 ] || start_agent
 
+# The game's trainers, started by the app for this launch. A run session has the added game's own
+# program; a Steam session only gets the list and the game's executable to wait for.
+start_trainers() {
+  [ -n "${BL_TRAINERS:-}" ] || return 0
+  if [ -f "$BL_TRAINERS" ] && [ -x /usr/local/bin/droiddeck-trainers ]; then
+    /usr/local/bin/droiddeck-trainers "$BL_TRAINERS" "${BL_TRAINER_GAME:-}" &
+  else
+    echo "== trainer: $BL_TRAINERS is not visible, or droiddeck-trainers is missing" >&2
+    if [ -n "${BL_LAUNCH_DIR:-}" ]; then
+      echo "$(date +%H:%M:%S) the trainer list or runner is missing" >> "$BL_LAUNCH_DIR/trainers.log"
+    fi
+  fi
+}
+
 case $mode in
   desktop)
     exec pcmanfm
@@ -1021,16 +1035,7 @@ case $mode in
         3|62) fex=(/usr/local/bin/droiddeck-fex run --mode on --) ;;
       esac
     fi
-    if [ -n "${BL_TRAINERS:-}" ]; then
-      if [ -f "$BL_TRAINERS" ] && [ -x /usr/local/bin/droiddeck-trainers ]; then
-        /usr/local/bin/droiddeck-trainers "$BL_TRAINERS" "${BL_TRAINER_GAME:-}" &
-      else
-        echo "== trainer: $BL_TRAINERS is not visible, or droiddeck-trainers is missing" >&2
-        if [ -n "${BL_LAUNCH_DIR:-}" ]; then
-          echo "$(date +%H:%M:%S) the trainer list or runner is missing" >> "$BL_LAUNCH_DIR/trainers.log"
-        fi
-      fi
-    fi
+    start_trainers
     case ${target,,} in
       *.appimage)
         run_program /usr/local/bin/droiddeck-appimage-exec "$target" "$@"
@@ -1054,6 +1059,7 @@ case $mode in
     export MOZ_DISABLE_CONTENT_SANDBOX=1 MOZ_DISABLE_GMP_SANDBOX=1 MOZ_DISABLE_RDD_SANDBOX=1
     export MOZ_DISABLE_SOCKET_PROCESS_SANDBOX=1 MOZ_DISABLE_UTILITY_SANDBOX=1
     export MOZ_SHM_NO_SEALS=1
+    start_trainers
     steam_x64=0
     [ "${DD_STEAM_CLIENT_ARCH:-}" = x86_64 ] && steam_x64=1
     steam_cef_gpu=1
@@ -2354,7 +2360,7 @@ case $mode in
     }
     requests=
     if [ -n "${DD_LAUNCH_DIR:-}" ] && [ -d "$DD_LAUNCH_DIR" ]; then
-      rm -f "$DD_LAUNCH_DIR/steam-stop" "$DD_LAUNCH_DIR/steam-game" "$DD_LAUNCH_DIR/steam-game.tmp"
+      rm -f "$DD_LAUNCH_DIR/steam-stop" "$DD_LAUNCH_DIR/steam-game" "$DD_LAUNCH_DIR/steam-game.tmp" "$DD_LAUNCH_DIR/trainers-game" "$DD_LAUNCH_DIR/trainers-game.tmp"
       requests=1
     fi
     _dd_job_requests() {
@@ -2439,6 +2445,16 @@ case $mode in
                 "${steam_client[@]}" "steam://uninstall/$uninstall_id" >/dev/null 2>&1 &
                 ;;
             esac
+          fi
+          if [ -f "$DD_LAUNCH_DIR/trainers-game" ]; then
+            trainer_game=$(cat "$DD_LAUNCH_DIR/trainers-game" 2>/dev/null)
+            rm -f "$DD_LAUNCH_DIR/trainers-game"
+            if [ -n "$trainer_game" ] && [ -f "$DD_LAUNCH_DIR/trainers.json" ]; then
+              echo "== trainer: requested for $trainer_game in the running client"
+              local trainers_list="$BL_TRAINERS" trainers_target="$BL_TRAINER_GAME"
+              BL_TRAINERS="$DD_LAUNCH_DIR/trainers.json" BL_TRAINER_GAME="$trainer_game" start_trainers
+              BL_TRAINERS="$trainers_list" BL_TRAINER_GAME="$trainers_target"
+            fi
           fi
           if [ -f "$DD_LAUNCH_DIR/steam-game" ]; then
             game_id=$(cat "$DD_LAUNCH_DIR/steam-game" 2>/dev/null)

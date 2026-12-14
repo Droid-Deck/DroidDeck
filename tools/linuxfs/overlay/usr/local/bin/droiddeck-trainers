@@ -17,7 +17,9 @@ import sys
 import time
 
 RUNNER = "/usr/local/bin/droiddeck-proton-run"
-WAIT_SECONDS = 180
+# A Steam session has to boot the client before the game runs, so the game may take minutes to appear;
+# a run session starts it in seconds.
+WAIT_SECONDS = 900
 POLL = 0.5
 # The session's own helpers: a script's argv holds the game's path long before the game runs, so a
 # match inside them is not the game. Proton itself is a Python script (its argv carries the game's

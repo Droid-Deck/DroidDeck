@@ -124,6 +124,8 @@ class SessionService : Service() {
     private var freezePending = false
     private var freezeCancelled = false
     private var pendingSteamGameId: String? = null
+    private var pendingSteamTrainers: String? = null
+    private var pendingSteamTrainerGame: String? = null
     private var pendingSteamPreviousGameId: String? = null
     private var pendingSteamPreviousGamePending = false
     private var launchTrainers: String? = null
@@ -218,7 +220,11 @@ class SessionService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_LAUNCH_GAME -> {
-                queueSteamGame(intent.getStringExtra(EXTRA_GAME_ID))
+                queueSteamGame(
+                    intent.getStringExtra(EXTRA_GAME_ID),
+                    intent.getStringExtra(EXTRA_TRAINERS),
+                    intent.getStringExtra(EXTRA_TRAINER_GAME),
+                )
                 return START_NOT_STICKY
             }
             ACTION_TRACK_AUXILIARY -> {
@@ -897,23 +903,25 @@ class SessionService : Service() {
         }
         // Proton builds up to 11.12 report X11 text fields under this name.
         guest.add("BL_LAUNCH_DIR=" + sessionRoot.path)
-        if (SessionState.mode == MODE_RUN && SessionState.program == NoSteamLaunch.PROTON_RUN) {
-            val added = runCatching { NoSteamLaunch.addedGame(this, SessionState.programArgs) }.getOrNull()
-            val trainers = launchTrainers?.takeIf { it.isNotEmpty() } ?: added?.let { game ->
-                runCatching { com.droiddeck.launcher.frontend.Trainers.entriesJson(this, game) }
-                    .onFailure { Log.w(TAG, "could not read the game's trainers", it) }
-                    .getOrDefault("")
-            }.orEmpty()
-            val exe = launchTrainerGame?.takeIf { it.isNotEmpty() } ?: added?.guestExe.orEmpty()
-            val file = File(sessionRoot, "trainers.json")
-            if (trainers.isNotEmpty() && exe.isNotEmpty() && runCatching { file.writeText(trainers) }.isSuccess) {
-                guest.add("BL_TRAINERS=" + file.path)
-                guest.add("BL_TRAINER_GAME=" + exe)
-                Log.i(TAG, "trainers: ${trainers.length} bytes after $exe")
-            } else {
-                file.delete()
-                File(sessionRoot, "trainers.log").delete()
-            }
+        // Trainers come with the launch intent in every mode: a Steam session starts the added game through
+        // the client, so it needs the same list the no-steam path can look up again by app id.
+        val added = if (SessionState.mode == MODE_RUN && SessionState.program == NoSteamLaunch.PROTON_RUN) {
+            runCatching { NoSteamLaunch.addedGame(this, SessionState.programArgs) }.getOrNull()
+        } else null
+        val trainers = launchTrainers?.takeIf { it.isNotEmpty() } ?: added?.let { game ->
+            runCatching { com.droiddeck.launcher.frontend.Trainers.entriesJson(this, game) }
+                .onFailure { Log.w(TAG, "could not read the game's trainers", it) }
+                .getOrDefault("")
+        }.orEmpty()
+        val exe = launchTrainerGame?.takeIf { it.isNotEmpty() } ?: added?.guestExe.orEmpty()
+        val trainerList = File(sessionRoot, "trainers.json")
+        if (trainers.isNotEmpty() && exe.isNotEmpty() && runCatching { trainerList.writeText(trainers) }.isSuccess) {
+            guest.add("BL_TRAINERS=" + trainerList.path)
+            guest.add("BL_TRAINER_GAME=" + exe)
+            Log.i(TAG, "trainers: ${trainers.length} bytes after $exe")
+        } else {
+            trainerList.delete()
+            File(sessionRoot, "trainers.log").delete()
         }
         GameStorage.effective(this)?.let { guest.add("DD_LIBRARY_LABEL=" + it.label.replace('"', ' ')) }
         if (SessionState.mode == MODE_STEAM && SessionState.steamUi == "desktop") guest.add("DD_STEAM_UI=desktop")
@@ -2222,7 +2230,7 @@ class SessionService : Service() {
         return !File("/proc/$pid").exists()
     }
 
-    private fun queueSteamGame(gameId: String?) {
+    private fun queueSteamGame(gameId: String?, trainers: String? = null, trainerGame: String? = null) {
         SessionState.gameLaunchPending = false
         if (!GameLaunchLink.validId(gameId.orEmpty()) || !SessionState.running ||
             SessionState.mode != MODE_STEAM || SessionState.stopRequested) {
@@ -2242,6 +2250,8 @@ class SessionService : Service() {
         if (pendingSteamGameId != null) {
             Log.i(TAG, "replacing queued game ${pendingSteamGameId} with $accepted")
         }
+        pendingSteamTrainers = trainers?.takeIf { it.isNotEmpty() }
+        pendingSteamTrainerGame = trainerGame?.takeIf { it.isNotEmpty() }
         pendingSteamGameExitWatchToken = ++gameExitWatchToken
         SessionState.gameId = accepted
         val effectsProfileId = SessionPrefs.screenEffectsProfileId(MODE_STEAM, accepted, null)
@@ -2296,8 +2306,17 @@ class SessionService : Service() {
         val directory = LinuxRuntime.sessionRoot(this)
         val staged = File(directory, STEAM_GAME_REQUEST + ".tmp")
         val request = File(directory, STEAM_GAME_REQUEST)
+        val trainers = pendingSteamTrainers
+        val trainerGame = pendingSteamTrainerGame
         val written = runCatching {
             directory.mkdirs()
+            val trainerRequest = File(directory, TRAINERS_REQUEST)
+            val trainerStaged = File(directory, TRAINERS_REQUEST + ".tmp")
+            if (trainers != null && trainerGame != null) {
+                File(directory, "trainers.json").writeText(trainers)
+                trainerStaged.writeText("$trainerGame\n")
+                check(trainerStaged.renameTo(trainerRequest)) { "could not publish trainer request" }
+            }
             staged.writeText("$gameId\n")
             check(staged.renameTo(request)) { "could not publish Steam game request" }
         }.onFailure { Log.w(TAG, "could not queue Steam game $gameId", it) }.isSuccess
@@ -2306,6 +2325,8 @@ class SessionService : Service() {
             return
         }
         pendingSteamGameId = null
+        pendingSteamTrainers = null
+        pendingSteamTrainerGame = null
         pendingSteamGameGeneration = -1
         pendingSteamGameExitWatchToken = -1
         SessionEvents.record("steam.game_launch_requested", mapOf("gameId" to gameId, "generation" to gen))
@@ -2506,6 +2527,8 @@ class SessionService : Service() {
     private fun cancelQueuedSteamGame(clearMailbox: Boolean = true) {
         mainHandler.removeCallbacks(flushSteamGame)
         pendingSteamGameId = null
+        pendingSteamTrainers = null
+        pendingSteamTrainerGame = null
         pendingSteamPreviousGameId = null
         pendingSteamPreviousGamePending = false
         pendingSteamGameGeneration = -1
@@ -2518,6 +2541,8 @@ class SessionService : Service() {
         val directory = LinuxRuntime.sessionRoot(this)
         File(directory, STEAM_GAME_REQUEST).delete()
         File(directory, STEAM_GAME_REQUEST + ".tmp").delete()
+        File(directory, TRAINERS_REQUEST).delete()
+        File(directory, TRAINERS_REQUEST + ".tmp").delete()
     }
 
     private fun killGuestLeftovers(ended: File?) {
@@ -3432,6 +3457,7 @@ class SessionService : Service() {
         private const val GAME_LAUNCH_RETRY_MS = 250L
         private const val DOWNLOAD_POLL_MS = 2_000L
         private const val STEAM_GAME_REQUEST = "steam-game"
+        private const val TRAINERS_REQUEST = "trainers-game"
         private const val GAME_URL_PREFIX = "steam://rungameid/"
         private const val GAME_START_TIMEOUT_MS = 20 * 60_000L
         private const val GAME_EXIT_GRACE_MS = 10_000L
@@ -3574,7 +3600,10 @@ class SessionService : Service() {
             context.startService(Intent(context, SessionService::class.java).setAction(ACTION_RESUME))
         }
 
-        fun launchGame(context: Context, gameId: String): Boolean {
+        fun launchGame(
+            context: Context, gameId: String,
+            trainers: String? = null, trainerGame: String? = null,
+        ): Boolean {
             synchronized(SessionState.launchLock) {
                 if (!GameLaunchLink.validId(gameId) || !SessionState.running ||
                     SessionState.mode != MODE_STEAM || SessionState.stopRequested) return false
@@ -3584,7 +3613,9 @@ class SessionService : Service() {
                 context.startService(
                     Intent(context, SessionService::class.java)
                         .setAction(ACTION_LAUNCH_GAME)
-                        .putExtra(EXTRA_GAME_ID, gameId),
+                        .putExtra(EXTRA_GAME_ID, gameId)
+                        .putExtra(EXTRA_TRAINERS, trainers)
+                        .putExtra(EXTRA_TRAINER_GAME, trainerGame),
                 )
                 true
             }.getOrElse {
