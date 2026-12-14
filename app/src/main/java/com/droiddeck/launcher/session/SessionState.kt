@@ -156,6 +156,8 @@ object SessionState {
 
     @Volatile
     var followScreen = false
+
+    @Volatile
     var followScale = 1f
 
     @Volatile

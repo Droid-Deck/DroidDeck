@@ -65,8 +65,8 @@ class GameResolutionTest {
         val config = GameEnvironment.withGameResolution(GameEnvironment.Config(), "570", GameResolution.Fixed(1280, 800))
         val scope = NoSteamLaunch.scopeOf(NoSteamLaunch.PROTON_RUN, listOf("--app", "570"))
         assertEquals("570", scope)
-        assertEquals(1280 to 800, NoSteamLaunch.resolution(config, scope, 2560 to 1600, 2560 to 1600))
-        assertNull(NoSteamLaunch.resolution(config, "440", 2560 to 1600, 2560 to 1600))
+        assertEquals(1280 to 800, NoSteamLaunch.resolution(config, scope, 2560 to 1600))
+        assertNull(NoSteamLaunch.resolution(config, "440", 2560 to 1600))
         assertEquals("123", NoSteamLaunch.scopeOf(NoSteamLaunch.BATTLENET, listOf("launch", "WTCG")) { if (it == "WTCG") "123" else null })
         assertEquals(com.droiddeck.launcher.runtime.BattleNet.APP_ID.toString(),
             NoSteamLaunch.scopeOf(NoSteamLaunch.BATTLENET, listOf("launch", "Pro")))
@@ -74,17 +74,26 @@ class GameResolutionTest {
     }
 
     @Test
-    fun aScaledGameDividesTheScreenItsMenuShowsNotAScaledSessionOutput() {
+    fun aScaledGameDividesTheSizeTheSessionScaledItsOutputFrom() {
         val config = GameEnvironment.withGameResolution(GameEnvironment.Config(), "570", GameResolution.Scaled(2f))
-        assertEquals(1092 to 984, NoSteamLaunch.resolution(config, "570", 1968 to 2184, 1092 to 984))
-        assertEquals(1092 to 984, NoSteamLaunch.resolution(config, "570", 2184 to 1968, 2184 to 1968))
-        assertEquals(984 to 1092, NoSteamLaunch.resolution(config, "570", 2184 to 1968, 984 to 1092))
+        assertEquals(1092 to 984, NoSteamLaunch.resolution(config, "570", 1092 to 984, 2f))
+        assertEquals(984 to 1092, NoSteamLaunch.resolution(config, "570", 984 to 1092, 2f))
+        assertEquals(1092 to 984, NoSteamLaunch.resolution(config, "570", 2184 to 1968, 1f))
+        assertEquals(1092 to 984, NoSteamLaunch.resolution(config, "570", 2184 to 1968))
     }
 
     @Test
-    fun fixedGameSizesAndGamesWithoutAChoiceIgnoreTheScreen() {
+    fun aScaledGameKeepsTheShapeOfAnOutputThatDiffersFromThePanel() {
+        val config = GameEnvironment.withGameResolution(GameEnvironment.Config(), "570", GameResolution.Scaled(2f))
+        assertEquals(960 to 540, NoSteamLaunch.resolution(config, "570", 960 to 540, 2f))
+        assertEquals(1092 to 614, NoSteamLaunch.resolution(config, "570", 1092 to 614, 2f))
+        assertEquals(640 to 360, NoSteamLaunch.resolution(config, "570", 1280 to 720, 1f))
+    }
+
+    @Test
+    fun fixedGameSizesAndGamesWithoutAChoiceIgnoreTheOutput() {
         val config = GameEnvironment.withGameResolution(GameEnvironment.Config(), "570", GameResolution.Fixed(1280, 720))
-        assertEquals(1280 to 720, NoSteamLaunch.resolution(config, "570", 2184 to 1968, 1092 to 984))
-        assertNull(NoSteamLaunch.resolution(config, "440", 2184 to 1968, 1092 to 984))
+        assertEquals(1280 to 720, NoSteamLaunch.resolution(config, "570", 1092 to 984, 2f))
+        assertNull(NoSteamLaunch.resolution(config, "440", 1092 to 984, 2f))
     }
 }
