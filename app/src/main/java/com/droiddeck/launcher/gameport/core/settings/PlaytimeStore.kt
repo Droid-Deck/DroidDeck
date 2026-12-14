@@ -3,17 +3,13 @@ package com.droiddeck.launcher.gameport.core.settings
 // Adapted from GamePort (gameport-project/gameport-app, GPLv3): core/settings/PlaytimeStore.kt
 
 import android.content.Context
-import com.droiddeck.launcher.gameport.di.ApplicationContext
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 
 /** The time each game was played on this device, counted by GamePort while the game is on screen. */
-@Singleton
-class PlaytimeStore @Inject constructor(
-    @ApplicationContext context: Context,
+class PlaytimeStore(
+    context: Context,
 ) {
     private val prefs = context.getSharedPreferences("gameport_playtime", Context.MODE_PRIVATE)
     private val totals = MutableStateFlow(prefs.all.mapNotNull { (key, value) -> key.toIntOrNull()?.let { id -> (value as? Long)?.let { id to it } } }.toMap())

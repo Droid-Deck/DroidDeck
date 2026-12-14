@@ -3,10 +3,7 @@ package com.droiddeck.launcher.gameport.core.sync
 // Adapted from GamePort (gameport-project/gameport-app, GPLv3): core/sync/BaselineStore.kt
 
 import android.content.Context
-import com.droiddeck.launcher.gameport.di.ApplicationContext
 import java.io.File
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -14,9 +11,8 @@ import kotlinx.serialization.json.Json
 private data class StoredBaseline(val changeNumber: Long, val files: Map<String, String>)
 
 /** Remembers, per account and game, what both sides held after the last successful sync. */
-@Singleton
-class BaselineStore @Inject constructor(
-    @ApplicationContext context: Context,
+class BaselineStore(
+    context: Context,
 ) {
     private val directory = File(context.filesDir, "cloud-sync")
     private val json = Json { ignoreUnknownKeys = true }

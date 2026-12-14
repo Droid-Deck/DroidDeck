@@ -4,8 +4,6 @@ package com.droiddeck.launcher.gameport.core.steam
 
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -26,8 +24,7 @@ internal fun shopDlcIds(body: String, appId: Int): List<Int> = runCatching {
  * Every extra content (DLC) Steam's shop lists for a game, the ones with files for Android or not: a game that sells unlocks as DLC counts them one by one, and a game told of none
  * offers to buy what the account already has. Asked once per game for a while, and empty when the shop cannot be reached (the game is then patched with what the library knows).
  */
-@Singleton
-class ShopDlcIds @Inject constructor() {
+class ShopDlcIds() {
     private val client by lazy { OkHttpClient.Builder().callTimeout(10, TimeUnit.SECONDS).build() }
     private val kept = ConcurrentHashMap<Int, Pair<Long, List<Int>>>()
 

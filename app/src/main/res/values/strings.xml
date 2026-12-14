@@ -4806,9 +4806,6 @@
     <string name="shader_prep_start">Prepare</string>
     <string name="shader_prep_preparing">Preparing shaders</string>
     <string name="shader_prep_clear">Clear shader cache</string>
-    <string name="gameport_patch_on">Steam support: on</string>
-    <string name="gameport_patch_off">Steam support: off</string>
-    <string name="gameport_patch_note">Adds a stand-in for the Steam client, so a game that quits without Steam can start and see your account. Off by default: a game that starts fine can quit with it. Changing it after installing means uninstalling first.</string>
     <string name="gameport_update">Update</string>
     <string name="gameport_patching">Adding Steam to the app…</string>
     <string name="gameport_filter_library">Library</string>
@@ -4865,17 +4862,11 @@
     <string name="gameport_achievements_line">%1$d of %2$d unlocked</string>
     <string name="gameport_extras">Extra content</string>
     <string name="gameport_remove">Remove</string>
-    <string name="gameport_open">Open in GamePort</string>
     <string name="rail_gameport">Steam APKs</string>
     <string name="gameport_search">Search Steam APKs</string>
-    <string name="gameport_empty">The list of Android games could not be loaded. Check the connection and open this tab again.</string>
     <string name="gameport_none_yours">None of the games you own has an Android version that is not installed yet.</string>
     <string name="gameport_none_here">No game matches.</string>
     <string name="gameport_sign_in">Sign in to Steam in the Library to install the games you own.</string>
-    <string name="gameport_filter_flat">Handheld</string>
-    <string name="gameport_filter_yours">Yours</string>
-    <string name="gameport_soon">Soon</string>
-    <string name="gameport_soon_note">Steam lists an Android build for this game, but it is not ready to download yet.</string>
     <string name="gameport_vr_only_note">This game needs a VR headset. It can be installed here, but it will not run on a device without one.</string>
     <string name="gameport_not_owned_note">Your Steam account does not own this game. Steam only gives a build to its owners, or to a family member you share with.</string>
     <string name="gameport_flat">Flat screen</string>
@@ -4884,8 +4875,6 @@
     <string name="gameport_reviews">%d%% positive</string>
     <string name="gameport_controller_full">Full controller support</string>
     <string name="gameport_controller_partial">Partial controller support</string>
-    <string name="gameport_owned">On your account</string>
-    <string name="gameport_not_owned">Not on your account</string>
     <string name="gameport_uninstall">Uninstall</string>
     <string name="gameport_no_apk">Steam gave no Android app for this game.</string>
     <string name="gameport_obb_failed">The app is installed, but its data files could not be placed where it reads them: %1$s</string>
@@ -5214,9 +5203,6 @@
 
     <!-- Ported from GamePort core/install and core/sync -->
     <string name="install_channel_name">Game installs</string>
-    <string name="memory_channel_name">Memory freed</string>
-    <string name="memory_freed">Memory freed: %1$s</string>
-    <string name="memory_nothing_to_free">Nothing to free: no app was left running in the background.</string>
     <string name="install_notification_title">GamePort</string>
     <string name="install_notification_text">Installing a game…</string>
     <string name="game_run_channel_name">Game running</string>
@@ -5232,16 +5218,4 @@
         <item quantity="one">%d achievement unlocked</item>
         <item quantity="other">%d achievements unlocked</item>
     </plurals>
-    <string name="alert_channel">New Android games</string>
-    <string name="alert_channel_description">Tells when a game of the library or of the wishlist gets an Android version.</string>
-    <string name="alert_title">New Android game</string>
-    <string name="alert_text_one">%1$s now has an Android version.</string>
-    <string name="alert_text_many">%1$d games now have an Android version.</string>
-    <string name="sharpening_channel">Sharpening</string>
-    <string name="sharpening_stopped_title">Sharpening turned off</string>
-    <string name="sharpening_stopped_text">%1$s: it cost too many FPS.</string>
-    <string name="steadier_channel">Steadier image</string>
-    <string name="steadier_title">Uneven image</string>
-    <string name="steadier_text_rate">%1$d fps out of %2$d. %3$d Hz or a lower resolution would help.</string>
-    <string name="steadier_text_resolution">%1$d fps out of %2$d. A lower resolution would help.</string>
 </resources>

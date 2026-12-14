@@ -18,11 +18,8 @@ import com.droiddeck.launcher.gameport.core.install.InstalledGames
 import com.droiddeck.launcher.gameport.core.model.AchievementArtwork
 import com.droiddeck.launcher.gameport.core.model.AchievementNames
 import com.droiddeck.launcher.gameport.core.steam.AchievementsRepository
-import com.droiddeck.launcher.gameport.di.ApplicationContext
 import java.io.File
 import java.net.URL
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -41,9 +38,8 @@ import org.json.JSONObject
  * A headset stops GamePort by force when a game is left, and Android then removes all its notifications. So the announced
  * achievements are kept, and posted again, silently, when GamePort starts again, until the player has removed or opened them.
  */
-@Singleton
-class AchievementNotifier @Inject constructor(
-    @ApplicationContext private val context: Context,
+class AchievementNotifier(
+    private val context: Context,
     private val installed: InstalledGames,
     private val achievements: AchievementsRepository,
     private val notifications: GamePortNotifications,

@@ -12,10 +12,7 @@ import com.droiddeck.launcher.gameport.core.steam.AchievementUploader
 import com.droiddeck.launcher.gameport.core.steam.AchievementsRepository
 import com.droiddeck.launcher.gameport.core.steam.EarnedRecord
 import com.droiddeck.launcher.gameport.core.steam.SteamAuthRepository
-import com.droiddeck.launcher.gameport.di.ApplicationContext
 import java.io.File
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -32,9 +29,8 @@ import org.json.JSONObject
  * stopped, is not lost. What Steam refuses is dropped after being noted in the game's events, since asking again would give the
  * same answer. Nothing is queued while the option is off, and nothing is sent for what was unlocked before it was turned on.
  */
-@Singleton
-class SteamAchievementSync @Inject constructor(
-    @ApplicationContext context: Context,
+class SteamAchievementSync(
+    context: Context,
     private val installed: InstalledGames,
     private val uploader: AchievementUploader,
     private val auth: SteamAuthRepository,
@@ -80,8 +76,10 @@ class SteamAchievementSync @Inject constructor(
         if (waiting.isEmpty()) return@withLock
         val remaining = waiting.toMutableMap()
         for ((appId, names) in waiting) {
-            val outcome = runCatching { uploader.upload(appId, names) }.getOrElse {
-                events.failure(appId, "adding achievements to Steam", it)
+            val result = runCatching { uploader.upload(appId, names) }
+            val outcome = result.getOrNull()
+            if (outcome == null) {
+                result.exceptionOrNull()?.let { events.failure(appId, "adding achievements to Steam", it) }
                 continue
             }
             when (outcome) {

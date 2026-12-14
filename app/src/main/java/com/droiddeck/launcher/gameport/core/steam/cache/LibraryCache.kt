@@ -3,10 +3,7 @@ package com.droiddeck.launcher.gameport.core.steam.cache
 // Adapted from GamePort (gameport-project/gameport-app, GPLv3): core/steam/cache/LibraryCache.kt
 
 import android.content.Context
-import com.droiddeck.launcher.gameport.di.ApplicationContext
 import java.io.File
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -141,9 +138,8 @@ interface LibraryCacheStore {
 /** Version 4 adds the save rules used for the cloud sync, version 6 the build id of each depot, version 8 the artwork names and the parent app, version 10 the Windows copy of the saves, version 11 the DLC apps with an Android depot of their own, and the private data root, version 12 the folder of the saves of a game whose path is written from Android/data, version 13 the order of the two cloud names of such a game, version 14 the channels of a game, version 15 the games whose Android build is only on a test channel (they are read again), version 16 whether the game has a Workshop. */
 const val CACHE_VERSION = 16
 
-@Singleton
-class FileLibraryCacheStore @Inject constructor(
-    @ApplicationContext context: Context,
+class FileLibraryCacheStore(
+    context: Context,
 ) : LibraryCacheStore {
     private val directory = File(context.filesDir, "library-cache")
     private val json = Json { ignoreUnknownKeys = true }

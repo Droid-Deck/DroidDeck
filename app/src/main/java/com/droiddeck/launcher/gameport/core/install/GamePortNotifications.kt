@@ -9,9 +9,6 @@ import android.graphics.drawable.Icon
 import android.os.Bundle
 import androidx.annotation.DrawableRes
 import com.droiddeck.launcher.gameport.core.device.DeviceProfile
-import com.droiddeck.launcher.gameport.di.ApplicationContext
-import javax.inject.Inject
-import javax.inject.Singleton
 
 /**
  * The one place that starts every notification of GamePort, so that the same notification is the same on every headset and what a headset needs is written once.
@@ -33,9 +30,8 @@ import javax.inject.Singleton
  * | Meta Quest                     | added (ignored by Meta)                                 | no (large picture)    | yes                     | yes                |
  * | other headset, phone, tablet   | added (ignored)                                         | no (large picture)    | yes                     | yes                |
  */
-@Singleton
-class GamePortNotifications @Inject constructor(
-    @ApplicationContext private val context: Context,
+class GamePortNotifications(
+    private val context: Context,
     private val device: DeviceProfile,
 ) {
     /** Whether the picture of a notification is its small icon on this device, and not its large picture (see [builder]). */

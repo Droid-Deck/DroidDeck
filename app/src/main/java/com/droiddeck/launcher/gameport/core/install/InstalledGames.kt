@@ -3,18 +3,14 @@ package com.droiddeck.launcher.gameport.core.install
 // Adapted from GamePort (gameport-project/gameport-app, GPLv3): core/install/InstalledGames.kt
 
 import android.content.Context
-import com.droiddeck.launcher.gameport.di.ApplicationContext
 import java.io.File
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 
 /** Remembers which Android package belongs to which Steam app, once its install succeeded. */
-@Singleton
-class InstalledGames @Inject constructor(
-    @ApplicationContext context: Context,
+class InstalledGames(
+    context: Context,
 ) {
     private val file = File(context.filesDir, "installed-games.json")
     private val serializer = MapSerializer(Int.serializer(), String.serializer())

@@ -16,15 +16,12 @@ import com.droiddeck.launcher.gameport.core.steam.session.SteamSessionHolder
 import com.droiddeck.launcher.gameport.core.steam.session.downloadCloudFile
 import com.droiddeck.launcher.gameport.core.steam.session.fetchCloud
 import com.droiddeck.launcher.gameport.core.steam.session.uploadToCloud
-import com.droiddeck.launcher.gameport.di.ApplicationContext
 import java.io.File
 import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -62,9 +59,8 @@ data class PendingConflict(
  * Nothing is ever overwritten silently: when both sides changed, the player chooses, and the
  * side that loses is backed up first.
  */
-@Singleton
-class CloudSyncCoordinator @Inject constructor(
-    @ApplicationContext private val context: Context,
+class CloudSyncCoordinator(
+    private val context: Context,
     private val sessions: SteamSessionHolder,
     private val auth: SteamAuthRepository,
     private val library: LibraryCacheStore,

@@ -5,11 +5,8 @@ package com.droiddeck.launcher.gameport.core.sync
 import android.content.Context
 import com.droiddeck.launcher.gameport.core.model.PriceIndex
 import com.droiddeck.launcher.gameport.core.model.PriceNow
-import com.droiddeck.launcher.gameport.di.ApplicationContext
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,15 +17,13 @@ import kotlinx.coroutines.sync.withLock
  * The prices, read from the catalog repository in the pieces an app shows: the index, and the current prices of one country for the lists. Each piece is kept on the device and asked again when it is a few hours old; what GamePort ships shows until the first answer, and when none ever comes.
  * A piece that is not of the version this app reads never replaces the one kept.
  */
-@Singleton
 class PriceRepository internal constructor(
     private val folder: File,
     private val asset: (String) -> String?,
     private val transport: CatalogTransport,
     private val now: () -> Long = System::currentTimeMillis,
 ) {
-    @Inject
-    constructor(@ApplicationContext context: Context) : this(
+    constructor(context: Context) : this(
         folder = File(context.filesDir, "prices").also { it.mkdirs() },
         asset = { path -> kotlin.runCatching { context.assets.open("$ASSETS/$path").bufferedReader().use { it.readText() } }.getOrNull() },
         transport = HttpCatalogTransport(HttpCatalogTransport.BASE),

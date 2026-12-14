@@ -11,8 +11,6 @@ import com.droiddeck.launcher.gameport.core.steam.SteamAuthRepository
 import com.droiddeck.launcher.gameport.core.steam.session.SteamSession
 import com.droiddeck.launcher.gameport.core.steam.session.SteamSessionHolder
 import com.droiddeck.launcher.gameport.core.steam.session.playtimeMinutes
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -29,8 +27,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * when the player allows it, Steam is told the account is in the game for exactly as long, so its
  * time counts on the account. A device asleep or a game left behind sends nothing: nothing is counted.
  */
-@Singleton
-class PlaytimeTracker @Inject constructor(
+class PlaytimeTracker(
     private val sessions: SteamSessionHolder,
     private val auth: SteamAuthRepository,
     private val installed: InstalledGames,

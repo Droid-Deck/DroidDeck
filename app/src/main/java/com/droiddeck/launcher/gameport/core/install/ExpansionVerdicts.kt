@@ -3,10 +3,7 @@ package com.droiddeck.launcher.gameport.core.install
 // Adapted from GamePort (gameport-project/gameport-app, GPLv3): core/install/ExpansionVerdicts.kt
 
 import android.content.Context
-import com.droiddeck.launcher.gameport.di.ApplicationContext
 import java.io.File
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -41,9 +38,8 @@ data class ExpansionVerdict(
 }
 
 /** Remembers what each game said, so a game is asked once per build and not at every start. */
-@Singleton
-class ExpansionVerdicts @Inject constructor(
-    @ApplicationContext context: Context,
+class ExpansionVerdicts(
+    context: Context,
 ) {
     private val file = File(context.filesDir, "expansion-verdicts.json")
     private val serializer = MapSerializer(Int.serializer(), ExpansionVerdict.serializer())

@@ -15,8 +15,6 @@ import `in`.dragonbra.javasteam.steam.authentication.AuthenticationException
 import com.droiddeck.launcher.gameport.core.steam.session.SteamSession
 import com.droiddeck.launcher.gameport.core.steam.session.SteamSessionHolder
 import com.droiddeck.launcher.gameport.core.steam.session.TokenStore
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -30,8 +28,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.asStateFlow
 
-@Singleton
-class JavaSteamAuthRepository @Inject constructor(
+class JavaSteamAuthRepository(
     private val tokenStore: TokenStore,
     private val sessions: SteamSessionHolder,
     private val identities: SteamIdentityStore,

@@ -17,9 +17,6 @@ import com.droiddeck.launcher.gameport.core.model.SteamConnection
 import com.droiddeck.launcher.gameport.core.steam.SteamAuthRepository
 import com.droiddeck.launcher.gameport.core.steam.session.SteamInspector
 import com.droiddeck.launcher.gameport.core.steam.session.SteamSessionHolder
-import com.droiddeck.launcher.gameport.di.ApplicationContext
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -40,9 +37,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  * has one is asked. One that does not answer (its hook is from before this existed) is asked again only after it was patched or updated, so its process is not started at
  * every launch of GamePort.
  */
-@Singleton
-class ExpansionVerifier @Inject constructor(
-    @ApplicationContext private val context: Context,
+class ExpansionVerifier(
+    private val context: Context,
     private val auth: SteamAuthRepository,
     private val installer: GameInstallRepository,
     private val installed: InstalledGames,

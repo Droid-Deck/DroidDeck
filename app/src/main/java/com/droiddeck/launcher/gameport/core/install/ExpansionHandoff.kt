@@ -5,11 +5,8 @@ package com.droiddeck.launcher.gameport.core.install
 import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
-import com.droiddeck.launcher.gameport.di.ApplicationContext
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -67,9 +64,8 @@ internal class HandoffStaging(private val root: File) {
     }
 }
 
-@Singleton
-class ExpansionHandoff @Inject constructor(
-    @ApplicationContext private val context: Context,
+class ExpansionHandoff(
+    private val context: Context,
 ) {
     private val staging by lazy { HandoffStaging(context.getExternalFilesDir("obb-handoff") ?: File(context.filesDir, "obb-handoff")) }
     private val requests = ConcurrentHashMap<String, Request>()

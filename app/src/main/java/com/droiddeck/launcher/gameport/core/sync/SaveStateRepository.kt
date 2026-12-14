@@ -6,14 +6,11 @@ import com.droiddeck.launcher.gameport.core.model.SaveDirection
 import com.droiddeck.launcher.gameport.core.model.SaveFileInfo
 import com.droiddeck.launcher.gameport.core.model.SaveFileState
 import com.droiddeck.launcher.gameport.core.model.SaveOverview
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 
 /** What the saves page of a game shows and does: the two sides side by side, and the player's choices. */
-@Singleton
-class SaveStateRepository @Inject constructor(
+class SaveStateRepository(
     private val snapshots: SaveSnapshotStore,
     private val pending: PendingSyncStore,
     private val coordinator: CloudSyncCoordinator,

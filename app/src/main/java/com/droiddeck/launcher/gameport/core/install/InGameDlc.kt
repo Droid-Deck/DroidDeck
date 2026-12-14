@@ -4,8 +4,6 @@ package com.droiddeck.launcher.gameport.core.install
 
 import com.droiddeck.launcher.gameport.core.steam.SteamLibraryRepository
 import java.util.concurrent.ConcurrentHashMap
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -13,8 +11,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * The extra contents a game asks to install itself (Steam's "install this DLC" call, relayed by the hook, see the `dlc` call of the provider). It does what the game's
  * settings page does: [GameInstallRepository.installDlc], and the state of the work is handed back for the game to show.
  */
-@Singleton
-class InGameDlc @Inject constructor(
+class InGameDlc(
     private val installed: InstalledGames,
     private val installer: GameInstallRepository,
     private val library: SteamLibraryRepository,

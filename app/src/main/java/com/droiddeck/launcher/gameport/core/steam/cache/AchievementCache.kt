@@ -5,10 +5,7 @@ package com.droiddeck.launcher.gameport.core.steam.cache
 import android.content.Context
 import com.droiddeck.launcher.gameport.core.model.Achievement
 import com.droiddeck.launcher.gameport.core.model.AchievementList
-import com.droiddeck.launcher.gameport.di.ApplicationContext
 import java.io.File
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -39,8 +36,7 @@ private const val VERSION = 1
  * The last achievements Steam gave for each game, so the page still shows them without a connection. They belong to an
  * account: a list kept for another account is not shown, and signing out removes them all.
  */
-@Singleton
-class AchievementCache @Inject constructor(@ApplicationContext context: Context) {
+class AchievementCache(context: Context) {
     private val folder = File(context.filesDir, "achievements")
     private val json = Json { ignoreUnknownKeys = true }
 

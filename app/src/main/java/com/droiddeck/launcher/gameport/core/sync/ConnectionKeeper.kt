@@ -6,8 +6,6 @@ import android.os.SystemClock
 import android.util.Log
 import com.droiddeck.launcher.gameport.core.install.GameInstallRepository
 import com.droiddeck.launcher.gameport.core.steam.SteamAuthRepository
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,8 +25,7 @@ internal fun shouldRelease(quit: Boolean, working: Boolean): Boolean = quit && !
  * connection to Steam is closed. The only thing that keeps GamePort connected is a game being played, which needs its ticket, its saves and
  * its play time. Everything starts again by itself: when GamePort is opened, or when a game asks for the session.
  */
-@Singleton
-class ConnectionKeeper @Inject constructor(
+class ConnectionKeeper(
     private val auth: SteamAuthRepository,
     private val playtime: PlaytimeTracker,
     private val installer: GameInstallRepository,

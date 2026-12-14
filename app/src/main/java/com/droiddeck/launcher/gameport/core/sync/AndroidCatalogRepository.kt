@@ -5,12 +5,9 @@ package com.droiddeck.launcher.gameport.core.sync
 import android.content.Context
 import com.droiddeck.launcher.gameport.core.model.AndroidCatalog
 import com.droiddeck.launcher.gameport.core.model.visibleTo
-import com.droiddeck.launcher.gameport.di.ApplicationContext
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -116,7 +113,6 @@ internal class KeptFile(
  * hours old. The catalog shipped with GamePort is what shows until the first answer, and when none ever comes. An answer that is not a catalog never
  * replaces the one kept.
  */
-@Singleton
 class AndroidCatalogRepository internal constructor(
     folder: File,
     private val snapshot: () -> String?,
@@ -125,8 +121,7 @@ class AndroidCatalogRepository internal constructor(
     private val canSeeAdult: kotlinx.coroutines.flow.StateFlow<Boolean> = MutableStateFlow(true),
     now: () -> Long = System::currentTimeMillis,
 ) {
-    @Inject
-    constructor(@ApplicationContext context: Context) : this(
+    constructor(context: Context) : this(
         folder = context.filesDir,
         snapshot = { kotlin.runCatching { context.assets.open(SNAPSHOT).bufferedReader().use { it.readText() } }.getOrNull() },
         transport = HttpCatalogTransport(HttpCatalogTransport.BASE),

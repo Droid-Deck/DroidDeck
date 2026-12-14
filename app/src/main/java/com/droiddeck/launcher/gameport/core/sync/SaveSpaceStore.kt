@@ -3,9 +3,6 @@ package com.droiddeck.launcher.gameport.core.sync
 // Adapted from GamePort (gameport-project/gameport-app, GPLv3): core/sync/SaveSpaceStore.kt
 
 import android.content.Context
-import com.droiddeck.launcher.gameport.di.ApplicationContext
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
@@ -27,9 +24,8 @@ enum class SaveSpaceMode {
 }
 
 /** Remembers, per game, how its saves are kept (see [SaveSpaceMode]). */
-@Singleton
-class SaveSpaceStore @Inject constructor(
-    @ApplicationContext context: Context,
+class SaveSpaceStore(
+    context: Context,
 ) {
     private val prefs = context.getSharedPreferences("gameport_save_space", Context.MODE_PRIVATE)
     private val state = MutableStateFlow(read())

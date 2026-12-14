@@ -22,11 +22,8 @@ import com.droiddeck.launcher.gameport.patch.GamePatcher
 import com.droiddeck.launcher.gameport.patch.PatchContext
 import com.droiddeck.launcher.gameport.core.steam.GameDownloader
 import com.droiddeck.launcher.gameport.core.steam.SteamAuthRepository
-import com.droiddeck.launcher.gameport.di.ApplicationContext
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CoroutineScope
@@ -54,9 +51,8 @@ import kotlinx.coroutines.withContext
  * are deleted as soon as the install succeeded; they are kept only when it failed or was
  * dismissed, so a retry does not start from zero, and removed on cancel or uninstall.
  */
-@Singleton
-class GameInstallRepository @Inject constructor(
-    @ApplicationContext private val context: Context,
+class GameInstallRepository(
+    private val context: Context,
     private val downloader: GameDownloader,
     private val auth: SteamAuthRepository,
     private val patcher: GamePatcher,

@@ -9,9 +9,6 @@ import com.droiddeck.launcher.gameport.core.install.InstalledGames
 import com.droiddeck.launcher.gameport.core.install.SavesBeforeRemoval
 import com.droiddeck.launcher.gameport.core.model.SteamConnection
 import com.droiddeck.launcher.gameport.core.steam.SteamAuthRepository
-import com.droiddeck.launcher.gameport.di.ApplicationContext
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -41,9 +38,8 @@ internal fun gamesToCatchUp(statuses: Map<Int, SyncStatus>, installed: Map<Int, 
  *
  * Only games with a sync that did not go through are touched, one at a time, so nothing happens when all is up to date.
  */
-@Singleton
-class SaveCatchUp @Inject constructor(
-    @ApplicationContext private val context: Context,
+class SaveCatchUp(
+    private val context: Context,
     private val auth: SteamAuthRepository,
     private val syncStatus: SyncStatusStore,
     private val installed: InstalledGames,

@@ -4,9 +4,6 @@ package com.droiddeck.launcher.gameport.core.sync
 
 import android.content.Context
 import android.content.SharedPreferences
-import com.droiddeck.launcher.gameport.di.ApplicationContext
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -16,9 +13,8 @@ import kotlinx.coroutines.flow.update
  * What to do when Steam says another device plays with the account, as the game starts. Steam allows one playing session per account, and
  * the ticket a game may need cannot be given while another one plays. The game waits for the answer, as it does for a conflict of saves.
  */
-@Singleton
 class PlayDecisions(private val prefs: SharedPreferences?) {
-    @Inject constructor(@ApplicationContext context: Context) : this(context.getSharedPreferences("play_decisions", Context.MODE_PRIVATE))
+    constructor(context: Context) : this(context.getSharedPreferences("play_decisions", Context.MODE_PRIVATE))
 
     constructor() : this(null as SharedPreferences?)
 

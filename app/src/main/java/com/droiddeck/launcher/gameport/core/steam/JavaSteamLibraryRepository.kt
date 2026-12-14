@@ -26,8 +26,6 @@ import com.droiddeck.launcher.gameport.core.model.visibleTo
 import com.droiddeck.launcher.gameport.core.steam.cache.LibraryCacheStore
 import com.droiddeck.launcher.gameport.core.steam.session.SteamSessionHolder
 import com.droiddeck.launcher.gameport.core.steam.session.androidGames
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -43,8 +41,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.shareIn
 
 /** One scan shared by every screen; it restarts when the signed-in session changes. */
-@Singleton
-class JavaSteamLibraryRepository @Inject constructor(
+class JavaSteamLibraryRepository(
     private val sessions: SteamSessionHolder,
     private val cacheStore: LibraryCacheStore,
     auth: SteamAuthRepository,

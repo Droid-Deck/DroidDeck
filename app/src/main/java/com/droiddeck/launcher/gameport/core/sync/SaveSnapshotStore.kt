@@ -3,10 +3,7 @@ package com.droiddeck.launcher.gameport.core.sync
 // Adapted from GamePort (gameport-project/gameport-app, GPLv3): core/sync/SaveSnapshotStore.kt
 
 import android.content.Context
-import com.droiddeck.launcher.gameport.di.ApplicationContext
 import java.io.File
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
@@ -31,9 +28,8 @@ data class SaveSnapshot(
  * app's folders, so the local side is whatever the game reported at its last launch or after it
  * downloaded something.
  */
-@Singleton
-class SaveSnapshotStore @Inject constructor(
-    @ApplicationContext context: Context,
+class SaveSnapshotStore(
+    context: Context,
 ) {
     private val directory = File(context.filesDir, "save-snapshots")
     private val json = Json { ignoreUnknownKeys = true }

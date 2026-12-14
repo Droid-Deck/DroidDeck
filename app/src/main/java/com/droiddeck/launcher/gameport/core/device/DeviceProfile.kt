@@ -8,15 +8,11 @@ import android.os.Build
 import com.droiddeck.launcher.gameport.core.model.vr.DeviceInfo
 import com.droiddeck.launcher.gameport.core.model.vr.VrPlatform
 import com.droiddeck.launcher.gameport.core.model.vr.VrPlatforms
-import com.droiddeck.launcher.gameport.di.ApplicationContext
 import java.io.File
-import javax.inject.Inject
-import javax.inject.Singleton
 
 /** The device GamePort runs on, seen through [VrPlatforms]; the one place that reads `Build`. */
-@Singleton
-class DeviceProfile @Inject constructor(
-    @ApplicationContext private val context: Context,
+class DeviceProfile(
+    private val context: Context,
 ) {
     private val info: DeviceInfo by lazy {
         val real = DeviceInfo(

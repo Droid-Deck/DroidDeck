@@ -7,8 +7,6 @@ import com.droiddeck.launcher.gameport.core.model.AuthState
 import com.droiddeck.launcher.gameport.core.steam.cache.AchievementCache
 import com.droiddeck.launcher.gameport.core.steam.session.SteamSessionHolder
 import com.droiddeck.launcher.gameport.core.steam.session.achievements
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -19,8 +17,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * The achievements of a game for the signed-in account, read from Steam and kept for when there is no connection.
  * Nothing is written to Steam from here.
  */
-@Singleton
-class AchievementsRepository @Inject constructor(
+class AchievementsRepository(
     private val auth: SteamAuthRepository,
     private val sessions: SteamSessionHolder,
     private val cache: AchievementCache,

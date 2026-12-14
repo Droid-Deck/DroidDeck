@@ -5,8 +5,6 @@ package com.droiddeck.launcher.gameport.core.install
 import android.util.Log
 import com.droiddeck.launcher.gameport.core.steam.session.SteamSessionHolder
 import com.droiddeck.launcher.gameport.core.steam.session.currentBuilds
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,8 +19,7 @@ data class GameUpdate(val appId: Int, val name: String)
  * depot with the one the game was installed from. A game installed before builds were recorded is
  * taken as up to date the first time it is seen.
  */
-@Singleton
-class GameUpdatesRepository @Inject constructor(
+class GameUpdatesRepository(
     private val installed: InstalledGames,
     private val builds: InstalledBuilds,
     private val sessions: SteamSessionHolder,

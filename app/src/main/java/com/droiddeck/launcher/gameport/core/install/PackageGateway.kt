@@ -12,10 +12,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
 import com.droiddeck.launcher.gameport.core.device.DeviceProfile
-import com.droiddeck.launcher.gameport.di.ApplicationContext
 import java.io.File
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.ensureActive
@@ -27,9 +24,8 @@ import com.droiddeck.launcher.gameport.core.model.InstallStep
 import kotlin.coroutines.resume
 
 /** Talks to Android's package installer. Both install and uninstall may ask the user to confirm. */
-@Singleton
-class PackageGateway @Inject constructor(
-    @ApplicationContext private val context: Context,
+class PackageGateway(
+    private val context: Context,
     private val device: DeviceProfile,
 ) {
     private val packageManager get() = context.packageManager

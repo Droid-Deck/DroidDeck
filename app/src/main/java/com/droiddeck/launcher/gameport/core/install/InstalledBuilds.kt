@@ -3,10 +3,7 @@ package com.droiddeck.launcher.gameport.core.install
 // Adapted from GamePort (gameport-project/gameport-app, GPLv3): core/install/InstalledBuilds.kt
 
 import android.content.Context
-import com.droiddeck.launcher.gameport.di.ApplicationContext
 import java.io.File
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
@@ -47,9 +44,8 @@ data class InstalledBuild(
 }
 
 /** Remembers what each installed game was installed from, to tell when Steam publishes a newer build. */
-@Singleton
-class InstalledBuilds @Inject constructor(
-    @ApplicationContext context: Context,
+class InstalledBuilds(
+    context: Context,
 ) {
     private val file = File(context.filesDir, "installed-builds.json")
     private val serializer = MapSerializer(Int.serializer(), InstalledBuild.serializer())

@@ -13,8 +13,6 @@ import com.droiddeck.launcher.gameport.core.steam.session.storeStats
 import `in`.dragonbra.javasteam.enums.EResult
 import `in`.dragonbra.javasteam.steam.handlers.steamuserstats.SteamUserStats
 import `in`.dragonbra.javasteam.types.SteamID
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -51,8 +49,7 @@ private const val TAG = "GPAchievements"
  * change are stored with the checksum Steam gave. Only bits are ever added; nothing is taken away or reset. Only what the
  * game itself reported is sent, never the numeric stats the Steamworks shim keeps.
  */
-@Singleton
-class AchievementUploader @Inject constructor(
+class AchievementUploader(
     private val auth: SteamAuthRepository,
     private val sessions: SteamSessionHolder,
 ) {

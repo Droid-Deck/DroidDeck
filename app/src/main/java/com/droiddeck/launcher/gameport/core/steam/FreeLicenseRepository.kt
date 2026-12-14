@@ -4,8 +4,6 @@ package com.droiddeck.launcher.gameport.core.steam
 
 import com.droiddeck.launcher.gameport.core.steam.session.SteamSessionHolder
 import com.droiddeck.launcher.gameport.core.steam.session.requestFreeLicense
-import javax.inject.Inject
-import javax.inject.Singleton
 
 /** What came of asking Steam to add a free app to the account. */
 sealed interface FreeLicenseOutcome {
@@ -41,8 +39,7 @@ internal fun freeLicenseOutcome(result: `in`.dragonbra.javasteam.enums.EResult, 
     else -> FreeLicenseOutcome.NotFree
 }
 
-@Singleton
-class JavaSteamFreeLicenseRepository @Inject constructor(
+class JavaSteamFreeLicenseRepository(
     private val sessions: SteamSessionHolder,
     private val library: JavaSteamLibraryRepository,
 ) : FreeLicenseRepository {

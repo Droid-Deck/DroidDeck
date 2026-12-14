@@ -3,10 +3,7 @@ package com.droiddeck.launcher.gameport.core.install
 // Adapted from GamePort (gameport-project/gameport-app, GPLv3): core/install/IncompleteInstalls.kt
 
 import android.content.Context
-import com.droiddeck.launcher.gameport.di.ApplicationContext
 import java.io.File
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
@@ -15,9 +12,8 @@ import kotlinx.serialization.json.Json
  * The games whose APK Android accepted but whose expansion files could not be placed: the package that is on the device, by game. Such a game is not installed
  * (it is not offered to play), its download is kept so the files can be placed again, and the player can remove it.
  */
-@Singleton
-class IncompleteInstalls @Inject constructor(
-    @ApplicationContext context: Context,
+class IncompleteInstalls(
+    context: Context,
 ) {
     private val file = File(context.filesDir, "incomplete-installs.json")
     private val serializer = MapSerializer(Int.serializer(), String.serializer())

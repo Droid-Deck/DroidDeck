@@ -4,8 +4,6 @@ package com.droiddeck.launcher.gameport.core.sync
 
 import android.os.IBinder
 import android.util.Log
-import javax.inject.Inject
-import javax.inject.Singleton
 
 /**
  * Knows the moment a game's process is gone. The patched game gives GamePort a witness of life (see the hook), and Android tells GamePort at once
@@ -13,8 +11,7 @@ import javax.inject.Singleton
  * witness: its end is then found out later, from its signs of life (see [VerdictAsker]). Only what lives in memory: if GamePort is stopped, it
  * is given a witness again with the next sign the game gives.
  */
-@Singleton
-class LifeWatch @Inject constructor(
+class LifeWatch(
     private val playtime: PlaytimeTracker,
 ) {
     private class Watch(val witness: IBinder, val recipient: IBinder.DeathRecipient)

@@ -3,9 +3,6 @@ package com.droiddeck.launcher.gameport.core.sync
 // Adapted from GamePort (gameport-project/gameport-app, GPLv3): core/sync/SyncStatusStore.kt
 
 import android.content.Context
-import com.droiddeck.launcher.gameport.di.ApplicationContext
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -14,9 +11,8 @@ import kotlinx.coroutines.flow.asStateFlow
 enum class SyncStatus { OK, OFFLINE, FAILED, PENDING }
 
 /** Remembers, per Steam app, the outcome of the last save sync so the game's page can report a problem. */
-@Singleton
-class SyncStatusStore @Inject constructor(
-    @ApplicationContext context: Context,
+class SyncStatusStore(
+    context: Context,
 ) {
     private val prefs = context.getSharedPreferences("gameport_sync_status", Context.MODE_PRIVATE)
     private val _statuses = MutableStateFlow(read())
