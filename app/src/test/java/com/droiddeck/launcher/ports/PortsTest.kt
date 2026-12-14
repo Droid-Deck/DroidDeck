@@ -104,11 +104,29 @@ class PortsTest {
             if (!late.exists()) late.writeText("another copy finished first")
         }
         assertEquals("Sonic Adventure 2 (3).zip", zip.name)
-        assertEquals(PortData.OpenSa2Input(zip, true), PortData.openSa2Input(listOf(prior, zip, game)))
+        assertEquals(PortData.OpenSa2Input(zip, true), PortData.openSa2Input(listOf(game, prior, zip)))
         assertEquals("another copy finished first", late.readText())
         assertEquals("exe", executable.readText())
         assertEquals("asset", asset.readText())
         assertEquals("not a zip", prior.readText())
+    }
+
+    @Test fun openSa2ZipRejectsIncompleteAndSelectedOnlyContentBeforePublishing() {
+        val game = tmp.newFolder("open-sa2-incomplete")
+        val resource = game.resolve("resource").apply { mkdir() }
+        val asset = resource.resolve("asset").apply { writeText("data") }
+        val zip = File(game.parentFile, "not-ready.zip")
+        val whole = PortData.Plan(game, zip, PortData.Shape.ZIP)
+        assertThrows(PortData.MissingFile::class.java) { PortData.copy(whole, keepExistingZip = true) }
+        val exe = game.resolve("sonic2app.exe").apply { writeText("exe") }
+        val selected = PortData.Plan(game, zip, PortData.Shape.ZIP, listOf(exe))
+        assertThrows(PortData.MissingFile::class.java) { PortData.copy(selected, keepExistingZip = true) }
+        asset.writeText("")
+        assertThrows(PortData.MissingFile::class.java) { PortData.copy(whole, keepExistingZip = true) }
+        assertFalse(zip.exists())
+        assertEquals("exe", exe.readText())
+        asset.writeText("data")
+        assertEquals(zip, PortData.copy(whole, keepExistingZip = true))
     }
 
     @Test fun openSa2WholeFolderZipWaitsForPartialDescendants() {

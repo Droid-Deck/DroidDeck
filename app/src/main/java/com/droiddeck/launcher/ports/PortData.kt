@@ -38,19 +38,26 @@ object PortData {
     internal fun sameZipTransfer(staged: File, source: File?, target: File?, shape: Shape): Boolean =
         shape == Shape.ZIP && source == staged && target == staged
 
-    internal fun openSa2Input(files: List<File>): OpenSa2Input? = files.firstNotNullOfOrNull { file ->
-        when {
-            file.isDirectory && file.resolve("sonic2app.exe").let { it.isFile && it.length() > 0 } &&
-                openSa2ResourcesPresent(File(file, "resource")) -> OpenSa2Input(file, isZip = false)
+    private const val OPEN_SA2_EXE = "sonic2app.exe"
+    private const val OPEN_SA2_RESOURCES = "resource"
+    private fun openSa2Asset(path: String, size: Long): Boolean =
+        size > 0 && path.startsWith("$OPEN_SA2_RESOURCES/")
+
+    internal fun openSa2Input(files: List<File>): OpenSa2Input? {
+        val archive = files.firstOrNull { file ->
             file.isFile && file.extension.equals("zip", ignoreCase = true) && runCatching {
                 ZipFile(file).use { zip ->
-                    (zip.getEntry("sonic2app.exe")?.size ?: 0) > 0 && zip.entries().asSequence().any {
-                        !it.isDirectory && it.name.startsWith("resource/") && it.size > 0
+                    (zip.getEntry(OPEN_SA2_EXE)?.size ?: 0) > 0 && zip.entries().asSequence().any {
+                        !it.isDirectory && openSa2Asset(it.name, it.size)
                     }
                 }
-            }.getOrDefault(false) -> OpenSa2Input(file, isZip = true)
-            else -> null
+            }.getOrDefault(false)
         }
+        if (archive != null) return OpenSa2Input(archive, isZip = true)
+        return files.firstOrNull { file ->
+            file.isDirectory && file.resolve(OPEN_SA2_EXE).let { it.isFile && it.length() > 0 } &&
+                openSa2ResourcesPresent(File(file, OPEN_SA2_RESOURCES))
+        }?.let { OpenSa2Input(it, isZip = false) }
     }
 
     private fun openSa2ResourcesPresent(dir: File): Boolean = runCatching {
@@ -248,6 +255,11 @@ object PortData {
         if (list.isEmpty()) {
             if (plan.move && plan.result.exists()) return plan.result
             throw IOException("no files in ${plan.source}")
+        }
+        // OpenSA2's non-destructive ZIP path: validate the exact planned entries, including selected-only copies.
+        if (keepExistingZip) {
+            if (list.none { it.rel == OPEN_SA2_EXE && it.size > 0 }) throw MissingFile(OPEN_SA2_EXE)
+            if (list.none { openSa2Asset(it.rel, it.size) }) throw MissingFile(OPEN_SA2_RESOURCES)
         }
         val total = list.sumOf { it.size }
         var done = 0L
