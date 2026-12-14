@@ -4876,6 +4876,7 @@
     <string name="ports_to_port_folder">Where the app looks for it</string>
     <string name="ports_to_new_folder">A new folder</string>
     <string name="ports_to_zip">A ZIP file</string>
+    <string name="ports_to_zip_in_folder">ZIP in this folder</string>
     <string name="ports_to_choose">Choose a folder…</string>
     <string name="ports_private_folder">Android lets only the app itself write to %1$s. Copy to %2$s instead and import it from the app, or copy it there from a computer over USB.</string>
     <string name="ports_copy">Copy game files</string>
@@ -4951,6 +4952,14 @@
     <string name="ports_allow">Allow</string>
     <string name="ports_change">Change</string>
     <string name="ports_copy_again">Copy again</string>
+    <string name="ports_zip_needed">Make a game ZIP</string>
+    <string name="ports_zip_needed_detail">The game folder is staged. Make a ZIP that OpenSA2 can import. The folder stays intact.</string>
+    <string name="ports_make_zip">Make ZIP</string>
+    <string name="ports_zip_source_incomplete">Finish copying or downloading the game files before making a ZIP.</string>
+    <string name="ports_zip_ready">ZIP ready to import</string>
+    <string name="ports_zip_import">Import in OpenSA2</string>
+    <string name="ports_zip_import_detail">In OpenSA2, tap “Choose game ZIP” and select %1$s.</string>
+    <string name="ports_opensa2_instructions">Use a clean Windows Steam copy of Sonic Adventure 2. OpenSA2’s file picker takes a ZIP of the whole game folder.</string>
     <string name="ports_move">Move game files</string>
     <string name="ports_move_size">Move game files (%1$s)</string>
     <string name="ports_move_again">Move again</string>
