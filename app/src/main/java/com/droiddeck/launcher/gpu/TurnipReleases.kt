@@ -32,7 +32,13 @@ object TurnipReleases {
     private class Kind(val linux: Boolean, val label: String, val pair: String, val bundle: Boolean = false)
 
     /** [prerelease]: a source whose bundles are all test builds offers them from pre-releases too. */
-    private class Source(val label: String, val repo: String, val prerelease: Boolean = false, val classify: (name: String, tag: String) -> Kind?)
+    private class Source(
+        val label: String, val repo: String, val prerelease: Boolean = false,
+        val webAsset: ((tag: String) -> String)? = null,
+        val classify: (name: String, tag: String) -> Kind?,
+    )
+
+    internal class RateLimited(message: String) : IOException(message)
 
     private val SOURCES = listOf(
         Source("Banners-Turnip", "The412Banner/Banners-Turnip") { name, tag ->
@@ -57,7 +63,7 @@ object TurnipReleases {
             val gpus = if (m.groupValues[3] == "Axxx") "all Adreno" else m.groupValues[3]
             Kind(m.groupValues[1].isNotEmpty(), "$gpus · $flavour", "wn-" + m.groupValues[2])
         },
-        Source("DroidDeck", "Droid-Deck/Drivers-CI") { name, tag ->
+        Source("DroidDeck", "Droid-Deck/Drivers-CI", webAsset = { tag -> "$tag.zip" }) { name, tag ->
             if (!Regex("""^DD-Turnip-v\d+\.\d+\.\d+\.zip$""").matches(name)) return@Source null
             Kind(false, "Android + Linux · all Adreno", DriverPairs.ddTurnip(tag), bundle = true)
         },
@@ -124,8 +130,16 @@ object TurnipReleases {
                 for (i in 0 until found.length()) assets.put(found.get(i))
                 if (newest != null) latest.put(JSONObject().put("source", src.label).put("tag", newest))
             } catch (e: Exception) {
-                failed.add(src.label)
-                lastError = e
+                val web = if (e is RateLimited) runCatching { latestFromWeb(context, src) }
+                    .onFailure { Log.i(TAG, "${src.label} release page: ${it.message}") }.getOrNull() else null
+                if (web != null) {
+                    Log.i(TAG, "${src.label} listing rate-limited; ${web.getString("name")} read from its release page")
+                    assets.put(web)
+                    latest.put(JSONObject().put("source", src.label).put("tag", web.getString("tag")))
+                } else {
+                    failed.add(src.label)
+                    lastError = e
+                }
             }
         }
         if (failed.size == sources.size) throw lastError ?: IOException("no source answered")
@@ -141,6 +155,55 @@ object TurnipReleases {
     }
 
     internal var fetch: (Context, String, String) -> String = { context, source, url -> get(context, source, url) }
+
+    internal var latestTag: (String) -> String? = { repo -> releaseTagBehind("https://github.com/$repo/releases/latest", repo) }
+
+    internal var assetSize: (String) -> Long = { url -> contentLength(url) }
+
+    private val SHA256 = Regex("^[0-9a-f]{64}$")
+
+    private fun latestFromWeb(context: Context, src: Source): JSONObject? {
+        val assetName = src.webAsset ?: return null
+        val tag = latestTag(src.repo) ?: return null
+        val name = assetName(tag)
+        val kind = src.classify(name, tag) ?: return null
+        val url = "https://github.com/${src.repo}/releases/download/$tag/$name"
+        val fields = fetch(context, "$url.sha256", "$url.sha256").trim().split(Regex("\\s+"))
+        val sha = fields.firstOrNull()?.lowercase()?.takeIf { SHA256.matches(it) } ?: return null
+        if (fields.getOrNull(1)?.removePrefix("*") != name) return null
+        val size = runCatching { assetSize(url) }.getOrDefault(0L)
+        return JSONObject().put("source", src.label).put("tag", tag).put("name", name).put("url", url).put("size", size)
+            .put("linux", kind.linux).put("label", kind.label).put("sha256", sha).put("pair", kind.pair).put("bundle", kind.bundle)
+    }
+
+    private fun connection(url: String): HttpURLConnection = (URL(url).openConnection() as HttpURLConnection).apply {
+        connectTimeout = 15_000
+        readTimeout = 20_000
+        setRequestProperty("User-Agent", "DroidDeck-app")
+    }
+
+    private fun contentLength(url: String): Long {
+        val c = connection(url)
+        c.requestMethod = "HEAD"
+        try {
+            return if (c.responseCode == 200) c.contentLengthLong.coerceAtLeast(0L) else 0L
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    private fun releaseTagBehind(page: String, repo: String): String? {
+        val c = connection(page)
+        c.instanceFollowRedirects = false
+        try {
+            if (c.responseCode / 100 != 3) return null
+            val prefix = "https://github.com/$repo/releases/tag/"
+            return c.getHeaderField("Location")?.takeIf { it.startsWith(prefix) }?.removePrefix(prefix)
+                ?.let { java.net.URLDecoder.decode(it, "UTF-8") }?.takeIf { it.isNotEmpty() && '/' !in it }
+        } finally {
+            c.disconnect()
+        }
+    }
 
     internal fun carryOver(failed: List<String>, previous: JSONObject?, assets: JSONArray, latest: JSONArray) {
         if (previous == null || failed.isEmpty()) return
@@ -168,14 +231,11 @@ object TurnipReleases {
     }
 
     private fun get(context: Context, source: String, url: String): String {
-        val c = URL(source).openConnection() as HttpURLConnection
-        c.connectTimeout = 15_000
-        c.readTimeout = 20_000
+        val c = connection(source)
         c.setRequestProperty("Accept", "application/vnd.github+json")
-        c.setRequestProperty("User-Agent", "DroidDeck-app")
         try {
             val code = c.responseCode
-            if (code == 403 || code == 429) throw IOException(context.getString(R.string.turnip_rate_limited))
+            if (code == 403 || code == 429) throw RateLimited(context.getString(R.string.turnip_rate_limited))
             if (code != 200) throw IOException(context.getString(R.string.turnip_github_http, code))
             return c.inputStream.bufferedReader().use { it.readText() }
         } finally {
