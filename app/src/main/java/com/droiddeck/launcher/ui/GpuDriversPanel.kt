@@ -167,7 +167,6 @@ class FexBuildsActions(
     val onLinux: (String) -> Unit = {},
     val onWindows: (String) -> Unit = {},
     val onRefresh: () -> Unit = {},
-    val onRefreshLinux: () -> Unit = onRefresh,
 )
 
 class GpuDriversActions(

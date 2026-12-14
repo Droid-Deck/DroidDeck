@@ -162,6 +162,7 @@ object RepositorySources {
         require(rows.size <= MAX_SOURCES) { "Too many repository sources" }
         val defaults = defaults(builtIns)
         val previous = read(context, key, builtIns)
+        if (previous.damaged) throw IOException("Cannot overwrite a damaged repository policy")
         val seen = HashSet<String>()
         val retainedInvalid = HashSet<String>()
         val normalized = rows.map { row ->

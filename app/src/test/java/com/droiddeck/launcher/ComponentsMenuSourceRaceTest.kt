@@ -153,6 +153,30 @@ class ComponentsMenuSourceRaceTest {
     }
 
     @Test
+    fun windowsRefreshWithoutProtonIncludesCustomReleasesButDoesNotPromoteThemToPairs() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val menu = ComponentsMenu(activity, Handler(Looper.getMainLooper()))
+        assertTrue(ComponentsManager.protons(activity).isEmpty())
+        assertTrue(ComponentsManager.officialSourceVisible(activity, "fex"))
+        val custom = item("fex", "example.wcp").copy(
+            release = "FexCore-Linux", repository = "custom/fex", localFile = "example-source.wcp")
+        val sidecar = custom.copy(release = "creator-v3", file = "sidecar.wcp", localFile = "sidecar-source.wcp")
+        val bionic = custom.copy(file = "tool-bionic.wcp", localFile = "bionic-source.wcp")
+        var checks = 0
+        componentsCatalogReader = { _, force, wanted ->
+            check(force && wanted == setOf("fex"))
+            checks++
+            ComponentsManager.Catalog(listOf(custom, sidecar, bionic), 2)
+        }
+        menu.refreshFexBuilds()
+        waitForWorker("components-catalog")
+        waitForWorker("components-fex-picker")
+        assertEquals(1, checks)
+        assertEquals(setOf(custom.localFile, sidecar.localFile), menu.fexBuilds.windowsRows.map { it.id }.toSet())
+        assertTrue(menu.fexBuilds.pairs.isEmpty())
+    }
+
+    @Test
     fun windowsRefreshChecksCustomSourcesWithoutContactingTheHiddenOfficialCatalog() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         val menu = ComponentsMenu(activity, Handler(Looper.getMainLooper()))

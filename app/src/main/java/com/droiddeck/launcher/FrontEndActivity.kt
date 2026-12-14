@@ -2839,7 +2839,6 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 onLinux = { tag -> components.chooseFexLinux(tag) },
                 onWindows = { file -> components.chooseFexWindows(file) },
                 onRefresh = { components.refreshFexBuilds() },
-                onRefreshLinux = { components.refreshFexBuilds(linux = true) },
             ),
             onImport = { pickComponent.launch(InAppFilePicker.buildIntent(this, WCP_EXT, getString(R.string.comp_pick_wcp))) },
             onBack = { if (!com.droiddeck.launcher.ui.Hops.back { showComponents = false }) showComponents = false },

@@ -521,6 +521,19 @@ class ComponentUpdatesTest {
         assertEquals(republished, preferred(FexCatalog.Choice(FexCatalog.MIX, windows = republished.localFile), file))
     }
 
+    @Test fun anExactMixSelectionCanDownloadFromAnOtherwiseNonNightlyCatalog() {
+        val item = item("custom.wcp", "fex", "FexCore-Linux").copy(repository = "example/fex", localFile = "source-custom.wcp")
+        val choice = FexCatalog.Choice(FexCatalog.MIX, windows = item.localFile)
+        for (candidate in listOf(item, item.copy(release = "creator-v3"))) {
+            val catalog = listOf(candidate)
+            assertTrue(ComponentUpdater.hasUpdateOffers(catalog, choice))
+            assertEquals(candidate, ComponentUpdater.requestedWindows(catalog, emptyList(), choice, emptySet()))
+            assertFalse(ComponentUpdater.hasUpdateOffers(catalog, FexCatalog.Choice()))
+            assertFalse(ComponentUpdater.hasUpdateOffers(catalog, choice.copy(windows = "another-source.wcp")))
+        }
+        assertFalse(ComponentUpdater.hasUpdateOffers(listOf(item.copy(file = "custom-bionic.wcp")), choice))
+    }
+
     @Test fun aChosenWindowsFexIsPinnedWithoutTheNetwork() {
         val stored = setOf("mine.wcp")
         assertEquals("mine.wcp", ComponentUpdater.pinned("mine.wcp") { it in stored })

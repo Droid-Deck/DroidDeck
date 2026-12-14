@@ -1465,10 +1465,18 @@ object ComponentsManager {
     }
     internal var unpackedCacheCleaner: (File) -> Boolean = File::deleteRecursively
 
+    // Every forced check covers all visible sources for each requested component.
+    // Register its ownership before any shared release list or sidecar is fetched.
+    private val latestCatalogRequest = mutableMapOf<String, Any>()
+
     fun catalog(context: Context, force: Boolean): Catalog = catalog(context, force, COMPONENTS.toSet())
 
     internal fun catalog(context: Context, force: Boolean, components: Set<String>): Catalog {
         require(components.all { it in COMPONENTS }) { "Unknown component catalog scope" }
+        val request = Any()
+        if (force) synchronized(RepositorySources.lock) {
+            components.forEach { latestCatalogRequest[it] = request }
+        }
         val items = ArrayList<CatalogItem>()
         var fetchedAt = 0L
         val failed = ArrayList<String>()
@@ -1481,7 +1489,7 @@ object ComponentsManager {
             val builtIns = sourceBuiltIns(comp)
             for (configured in RepositorySources.visible(context, scope, builtIns)) {
                 var cached: Catalog? = null
-                if (force) {
+                if (force && synchronized(RepositorySources.lock) { latestCatalogRequest[comp] === request }) {
                     val generation = RepositorySources.generation(context, scope, builtIns)
                     runCatching {
                         val refreshed = catalogRefresher(context, comp, configured, refreshCache)
@@ -1489,8 +1497,9 @@ object ComponentsManager {
                             .singleOrNull { it.id == configured.id }
                             ?: throw IOException("Component source changed while checking")
                         val checkedAt = System.currentTimeMillis() / 1000
-                        writeSourceCatalog(context, comp, bound, refreshed, checkedAt, generation)
-                        Catalog(refreshed.map { resolveLegacyLocalFile(context, it) }, checkedAt)
+                        if (writeSourceCatalog(context, comp, bound, refreshed, checkedAt, generation, request)) {
+                            Catalog(refreshed.map { resolveLegacyLocalFile(context, it) }, checkedAt)
+                        } else null
                     }.onSuccess {
                         cached = it
                     }.onFailure {
@@ -1511,7 +1520,10 @@ object ComponentsManager {
             }
         }
         if ("fex" in components && officialSourceVisible(context, "fex")) {
-            if (force) runCatching { FexCatalog.refresh(context) }.onFailure { Log.w(TAG, "FEX release catalog", it) }
+            if (force && synchronized(RepositorySources.lock) { latestCatalogRequest["fex"] === request }) {
+                runCatching { FexCatalog.refresh(context, force = components.size == 1) }
+                    .onFailure { Log.w(TAG, "FEX release catalog", it) }
+            }
             val builds = FexCatalog.cachedBuilds(context).mapNotNull { fexWindowsItem(context, it) }
             if (officialSourceVisible(context, "fex")) items.addAll(builds)
         }
@@ -1564,7 +1576,8 @@ object ComponentsManager {
         items: List<CatalogItem>,
         checkedAt: Long,
         generation: Long,
-    ) {
+        request: Any,
+    ): Boolean {
         val repositoryId = source.repositoryId ?: throw IOException("Component source identity is not bound")
         require(items.size <= 2000 && items.all {
             it.comp == comp && it.sourceId == source.id && it.repository == source.repository &&
@@ -1577,8 +1590,10 @@ object ComponentsManager {
             .put("checkedAt", checkedAt).put("items", rows)
         val bytes = json.toString().toByteArray(Charsets.UTF_8)
         require(bytes.size <= 8 * 1024 * 1024) { "Component catalog cache is too large" }
-        RepositorySources.whileCurrent(context, sourceScope(comp), sourceBuiltIns(comp), source.id, generation) {
+        return RepositorySources.whileCurrent(context, sourceScope(comp), sourceBuiltIns(comp), source.id, generation) {
+            if (latestCatalogRequest[comp] !== request) return@whileCurrent false
             RepositorySources.atomicWrite(sourceCatalogFile(context, comp, source), bytes)
+            true
         }
     }
 
@@ -1692,7 +1707,6 @@ object ComponentsManager {
                 try {
                     val manifest = JSONObject(bytes.toString(Charsets.UTF_8))
                     if (manifest.optString("component") != comp) continue
-                    declared = true
                     require(manifest.getInt("schema") == 1) { "Component manifest has an invalid schema" }
                     val rows = manifest.optJSONArray("artifacts") ?: JSONArray().apply {
                         manifest.optJSONObject("artifact")?.let { put(it) }
@@ -1711,6 +1725,7 @@ object ComponentsManager {
                         require(row.getLong("size") == asset.size) { "Component artifact size does not match" }
                         items.add(catalogItem(comp, source, release, asset))
                     }
+                    declared = true
                 } catch (error: Exception) {
                     items.subList(start, items.size).clear()
                     Log.w(TAG, "sidecar ${sidecar.name} in ${release.tag}", error)

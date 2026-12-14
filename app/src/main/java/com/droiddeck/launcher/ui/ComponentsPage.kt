@@ -1156,7 +1156,7 @@ fun ComponentsPage(
                             importLabel = if (linux) null else stringResource(R.string.comp_import_wcp),
                             canRestore = !linux && fex.mode != FexCatalog.AUTO,
                             onSelect = if (linux) fexActions.onLinux else fexActions.onWindows, onDelete = onDeletePackage,
-                            onRefresh = if (linux) fexActions.onRefreshLinux else fexActions.onRefresh,
+                            onRefresh = fexActions.onRefresh,
                             onDownload = {}, onImport = onImport, onRestore = { fexActions.onMode(FexCatalog.AUTO) }, onBack = { driverPage = null },
                             sourceKey = if (linux) "" else ComponentsManager.sourceScope("fex"),
                             sourceBuiltIns = ComponentsManager.sourceBuiltIns("fex"),

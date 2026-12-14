@@ -219,8 +219,31 @@ class RepositorySourcesTest {
         assertTrue(RepositorySources.visible(app, key, defaults).isEmpty())
         assertTrue(RepositorySources.list(app, key, defaults).all { it.hidden })
         assertFalse(RepositorySources.isCurrent(app, key, defaults, RepositorySources.source(defaults.single()).id, 0))
-        RepositorySources.save(app, key, defaults, RepositorySources.list(app, key, defaults))
+        val save = runCatching { RepositorySources.save(app, key, defaults, RepositorySources.list(app, key, defaults)) }
+        assertTrue(save.exceptionOrNull() is IOException)
+        assertEquals("{broken", file.readText())
         assertTrue(RepositorySources.visible(app, key, defaults).isEmpty())
+    }
+
+    @Test fun invalidHiddenFlagCannotOverwriteCustomSourcesAndBindingsWithFallbackRows() {
+        val custom = RepositorySources.source("example/components", catalogBranch = "dev")
+        RepositorySources.save(app, key, defaults, RepositorySources.list(app, key, defaults) + custom)
+        val bound = RepositorySources.bind(app, key, defaults, custom, 456, RepositorySources.generation(app, key, defaults))
+        val file = RepositorySources.policyFile(app, key)
+        val policy = JSONObject(file.readText())
+        val savedCustom = policy.getJSONArray("sources").getJSONObject(1)
+        savedCustom.put("hidden", "invalid")
+        val damaged = policy.toString()
+        file.writeText(damaged)
+
+        val fallback = RepositorySources.list(app, key, defaults)
+        assertTrue(fallback.single().hidden)
+        assertTrue(runCatching { RepositorySources.save(app, key, defaults, fallback) }.exceptionOrNull() is IOException)
+        assertEquals(damaged, file.readText())
+
+        savedCustom.put("hidden", false)
+        file.writeText(policy.toString())
+        assertEquals(bound, RepositorySources.visible(app, key, defaults).last())
     }
 
     @Test fun bindingDoesNotInvalidateConcurrentChecksButCannotBindHiddenSources() {

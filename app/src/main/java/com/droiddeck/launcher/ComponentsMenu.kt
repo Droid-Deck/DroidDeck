@@ -49,9 +49,8 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
     var compAutoHeld by mutableStateOf<Set<String>>(emptySet())
     var compAutoChecking by mutableStateOf(false)
     var fexBuilds by mutableStateOf(FexBuildsState())
-    private var refreshingFexBuilds by mutableStateOf(false)
-    private var refreshingFexCatalog by mutableStateOf(false)
-    val fexChecking get() = refreshingFexBuilds || refreshingFexCatalog
+    var fexChecking by mutableStateOf(false)
+        private set
     private var shownDefault: String? = null
     private var nextCatalogRequest = 0
     private val catalogRequestByComponent = ComponentsManager.COMPONENTS.associateWith { 0 }.toMutableMap()
@@ -115,8 +114,7 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
         val series = available.map { (b, item) -> DriverRow(item.localFile, item.file.removeSuffix(".wcp"), b.tag.removePrefix("fex-"), false) }
         val stored = installed.filter { series.none { s -> s.id == it.file } }
             .map { DriverRow(it.file, it.releaseName.removeSuffix(".wcp"), it.source ?: it.version, it.file != windowsFile) }
-        val nightlies = catalog.filter { it.comp == "fex" && it.release == ComponentsManager.DD_NIGHTLY && !ComponentsManager.bionicFex(it.file) }
-            .filter { n -> series.none { it.id == n.localFile } && stored.none { it.id == n.localFile } }
+        val remote = catalog.filter { !ComponentsManager.bionicFex(it.file) }
             .map { DriverRow(it.localFile, it.file.removeSuffix(".wcp"), it.repository, false) }
         val state = FexBuildsState(
             mode = choice.mode,
@@ -128,7 +126,7 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
             },
             linuxRows = builds.map { b -> DriverRow(b.tag, b.tag.removePrefix("fex-"), listOf(b.fex, b.series).filter(String::isNotEmpty).joinToString(" · "), false) },
             linuxSelected = linux?.build?.tag.orEmpty(),
-            windowsRows = series + stored + nightlies,
+            windowsRows = (series + stored + remote).distinctBy { it.id },
             windowsSelected = windowsFile,
             auto = listOfNotNull(ComponentUpdater.fexLinuxStatus(activity)) + windowsLines,
             status = if (builds.isEmpty()) activity.getString(R.string.fex_none_listed) else "",
@@ -185,22 +183,8 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
         checkComponentUpdates(force = true)
     }
 
-    fun refreshFexBuilds(linux: Boolean = false) {
-        if (fexChecking) return
-        if (!linux && !ComponentsManager.officialSourceVisible(activity, "fex")) {
-            refreshComponentCatalog(components = setOf("fex"))
-            return
-        }
-        refreshingFexBuilds = true
-        Thread({
-            if (linux || ComponentsManager.officialSourceVisible(activity, "fex")) {
-                runCatching { FexCatalog.refresh(activity, force = true) }.onFailure { Log.w(TAG, "fex builds", it) }
-            }
-            ui.post {
-                refreshingFexBuilds = false
-                checkComponentUpdates(force = true)
-            }
-        }, "fex-builds").start()
+    fun refreshFexBuilds() {
+        if (!fexChecking) refreshComponentCatalog(components = setOf("fex"))
     }
 
     fun refreshComponents(snapshotFirst: Boolean = false) {
@@ -323,14 +307,14 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
         wanted.forEach { catalogRequestByComponent[it] = id }
         activeCatalogRequests[id] = force
         compChecking = true
-        if ("fex" in wanted) refreshingFexCatalog = true
+        if ("fex" in wanted) fexChecking = true
         Thread({
             val result = runCatching { componentsCatalogReader(activity, force, wanted) }
             val cat = result.getOrNull()
             ui.post {
                 activeCatalogRequests.remove(id)
                 compChecking = catalogRequestByComponent.values.any(activeCatalogRequests::containsKey)
-                refreshingFexCatalog = catalogRequestByComponent.getValue("fex") in activeCatalogRequests
+                fexChecking = catalogRequestByComponent.getValue("fex") in activeCatalogRequests
                 val current = wanted.filterTo(LinkedHashSet()) { catalogRequestByComponent[it] == id }
                 if (cat != null && current.isNotEmpty()) {
                     mergeCatalog(cat, current)

@@ -120,6 +120,7 @@ object FexCatalog {
 
     @Synchronized
     fun refresh(context: Context, now: Long = System.currentTimeMillis(), force: Boolean = false): Build? {
+        if (!ComponentsManager.officialSourceVisible(context, "fex")) return cached(context)
         if (!force && now - refreshedAt < REFRESH_MS) return cached(context)
         refreshedAt = now
         val text = Downloader.downloadDirect(CATALOG_URL) ?: return cached(context)

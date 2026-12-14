@@ -37,6 +37,7 @@ import java.nio.file.LinkOption
 import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
@@ -346,16 +347,48 @@ class ComponentsCatalogSourcesTest {
         val release = GitHubArtifacts.Release(10, tag, "", "", "", false, assets)
         ComponentsManager.catalogReleaseRefresher = { _, _, _ -> ComponentsManager.ReleaseRefresh(123, listOf(release)) }
         var declared = "dxvk"
+        var schema = 1
         ComponentsManager.catalogSidecarReader = { _, _, _, _, _, _, _ ->
-            JSONObject().put("schema", 1).put("component", declared).put("artifact",
+            JSONObject().put("schema", schema).put("component", declared).put("artifact",
                 JSONObject().put("name", selected.name).put("size", selected.size).put("sha256", selected.sha256)
             ).toString().toByteArray()
         }
         fun offered() = ComponentsManager.refreshCatalogSource(context, comp, source, ComponentsManager.CatalogRefreshCache())
             .map { it.file }
         assertEquals(listOf("chosen.wcp"), offered())
+        schema = 2
+        assertEquals(listOf("chosen.wcp", "unlisted.wcp"), offered())
+        schema = 1
         declared = "fex"
         assertEquals(listOf("chosen.wcp", "unlisted.wcp"), offered())
+    }
+
+    @Test
+    fun lateRefreshCannotReplaceANewerCatalogEvenWhenItsSourcePolicyIsUnchanged() {
+        val sources = bindBuiltIns()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val first = java.util.concurrent.atomic.AtomicBoolean(true)
+        ComponentsManager.catalogRefresher = { _, comp, _, _ ->
+            val filename = if (comp == "dxvk" && first.getAndSet(false)) {
+                entered.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+                "old.wcp"
+            } else "current-$comp.wcp"
+            listOf(item(comp, sources.getValue(comp), filename))
+        }
+        val older = FutureTask { ComponentsManager.catalog(context, true, setOf("dxvk", "vkd3d")) }
+        thread { older.run() }
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val newer = ComponentsManager.catalog(context, true, setOf("dxvk"))
+            assertEquals("current-dxvk.wcp", newer.items.single().file)
+        } finally {
+            release.countDown()
+        }
+        val expected = setOf("current-dxvk.wcp", "current-vkd3d.wcp")
+        assertEquals(expected, older.get(5, TimeUnit.SECONDS).items.map { it.file }.toSet())
+        assertEquals(expected, ComponentsManager.catalog(context, false).items.map { it.file }.toSet())
     }
 
     @Test

@@ -186,6 +186,12 @@ object ComponentUpdater {
         notes
     }
 
+    internal fun hasUpdateOffers(catalog: List<ComponentsManager.CatalogItem>, choice: FexCatalog.Choice): Boolean {
+        if (catalog.any { it.release == ComponentsManager.DD_NIGHTLY || it.comp == "fex" && it.release.startsWith("fex-") }) return true
+        return choice.mode == FexCatalog.MIX && choice.windows.isNotEmpty() &&
+            requestedWindows(catalog, emptyList(), choice, emptySet()) != null
+    }
+
     private fun check(
         context: Context, state: JSONObject, protons: List<ComponentsManager.Proton>, wanted: List<String>, force: Boolean, notes: MutableList<String>,
     ): Boolean {
@@ -195,7 +201,7 @@ object ComponentUpdater {
         }
         val catalog = runCatching { ComponentsManager.catalog(context, true).items }
             .onFailure { Log.w(TAG, "catalog", it) }.getOrDefault(emptyList())
-        if (catalog.none { it.release == ComponentsManager.DD_NIGHTLY || it.comp == "fex" && it.release.startsWith("fex-") }) {
+        if (!hasUpdateOffers(catalog, SessionPrefs.fexChoice(context))) {
             state.put("note", context.getString(R.string.comp_auto_check_failed))
             return false
         }
