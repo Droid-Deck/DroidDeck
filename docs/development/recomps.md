@@ -147,6 +147,14 @@ For each thing the port needs, the page offers (see above for where folders come
 - When the catalog names one file (`DIABDAT.MPQ`, `Data.rsdk`), only that file is copied, found without case up to four
   folders deep. Otherwise the whole game folder is copied.
 
+**Copy or move:** a copy leaves the installed game as it is. A move takes each file out of the source once its copy is
+in place (a rename when both folders are on one volume, so it is instant and the game never takes its size twice),
+removes the folders it emptied, and then uninstalls what is left of the store install the way the Library would
+(`StoresState.uninstall` for DroidDeck's store installs, whose `.droiddeck-store.json` stays for it; `SteamStore.uninstall`
+for the Steam library, which removes the app manifest). A move from a folder the player picked only empties that folder.
+A Steam move waits for Steam to be closed, and no move starts while the store is downloading or updating that game. A
+stopped move resumes from where it stopped; the files already moved are in the target.
+
 `PortData.copy` skips files already in the target with the same size, so a stopped copy picks up where it was. A ZIP is
 written to `.part` and renamed when complete. Copying needs all-files access; the button asks for it.
 
