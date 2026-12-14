@@ -103,6 +103,12 @@ object NativeGuest {
 
     fun libraryPath(root: File): String = LIB_DIRS.joinToString(":") { File(root, it).path }
 
+    fun preloadWithHook(root: File, preload: String?): String {
+        val hook = hook(root).path
+        val entries = preload.orEmpty().split(':', ' ').filter { it.isNotEmpty() }
+        return if (hook in entries) preload.orEmpty() else (entries + hook).joinToString(":")
+    }
+
     /** Environment every native process starts with; a guest `env -i` is re-seeded by the hook. */
     fun environment(root: File, program: String, preload: List<String> = emptyList()): Map<String, String> = linkedMapOf(
         "DDNATV_ROOT" to root.path,

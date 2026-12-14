@@ -54,15 +54,22 @@ static int preload_has_entry(const char *chain, const char *entry, size_t entry_
     return 0;
 }
 
-static char *merge_preload_env(const char *host, const char *mapped) {
+static char *merge_preload_env(const char *host, const char *hook, const char *mapped) {
     size_t host_len = host ? strlen(host) : 0;
-    char *out = malloc(11 + host_len + 1 + strlen(mapped) + 1);
+    size_t hook_len = hook ? strlen(hook) : 0;
+    if (hook_len && (preload_has_entry(host, hook, hook_len) || preload_has_entry(mapped, hook, hook_len))) hook_len = 0;
+    char *out = malloc(11 + host_len + 1 + hook_len + 1 + strlen(mapped) + 1);
     if (!out) return NULL;
     memcpy(out, "LD_PRELOAD=", 11);
     size_t used = 11;
     if (host_len) {
         memcpy(out + used, host, host_len);
         used += host_len;
+    }
+    if (hook_len) {
+        if (used > 11) out[used++] = ':';
+        memcpy(out + used, hook, hook_len);
+        used += hook_len;
     }
     for (const char *p = mapped; *p; ) {
         size_t n = strcspn(p, ": ");
@@ -268,7 +275,9 @@ static char **prepare_ddnatv_env(char *const envp[], const char *real_exe, const
             // program loads (DDNATV_PRELOAD) come first
             char *mapped = map_preload_paths(preload_value, lse_emu_disabled);
             if (mapped) {
-                char *str = merge_preload_env(host_preload, mapped);
+                char hook_lib_buf[PATH_MAX];
+                const char *hook_lib = g_ddnatv_root[0] != '\0' ? ddnatv_hook_library(hook_lib_buf, sizeof(hook_lib_buf)) : NULL;
+                char *str = merge_preload_env(host_preload, hook_lib, mapped);
                 free(mapped);
                 if (str) {
                     new_env[dst++] = str;
