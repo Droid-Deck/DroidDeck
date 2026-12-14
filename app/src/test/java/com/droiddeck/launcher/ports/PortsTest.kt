@@ -103,6 +103,15 @@ class PortsTest {
         assertEquals("not a zip", prior.readText())
     }
 
+    @Test fun openSa2DoesNotHideADifferentSelectedTransfer() {
+        val staged = tmp.newFolder("staged")
+        val other = tmp.newFolder("new-source")
+        assertTrue(PortData.sameZipTransfer(staged, staged, staged, PortData.Shape.ZIP))
+        assertFalse(PortData.sameZipTransfer(staged, other, staged, PortData.Shape.ZIP))
+        assertFalse(PortData.sameZipTransfer(staged, staged, other, PortData.Shape.ZIP))
+        assertFalse(PortData.sameZipTransfer(staged, null, staged, PortData.Shape.FOLDER))
+    }
+
     @Test fun collisionSafeZipCannotMoveAnySourceFiles() {
         val game = tmp.newFolder("open-sa2-source")
         val file = game.resolve("sonic2app.exe").apply { writeText("original") }

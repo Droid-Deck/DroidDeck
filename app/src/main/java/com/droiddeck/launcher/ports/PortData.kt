@@ -35,6 +35,9 @@ object PortData {
 
     internal data class OpenSa2Input(val file: File, val isZip: Boolean)
 
+    internal fun sameZipTransfer(staged: File, source: File?, target: File?, shape: Shape): Boolean =
+        shape == Shape.ZIP && source == staged && target == staged
+
     internal fun openSa2Input(files: List<File>): OpenSa2Input? = files.firstNotNullOfOrNull { file ->
         when {
             file.isDirectory && file.resolve("sonic2app.exe").let { it.isFile && it.length() > 0 } &&

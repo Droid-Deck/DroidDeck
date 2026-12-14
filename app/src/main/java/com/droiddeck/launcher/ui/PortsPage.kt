@@ -800,12 +800,16 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
             }
             zipInput != null && !zipInput.isZip -> Step(CheckState.WARN, ctx.getString(R.string.ports_zip_needed),
                 error ?: ctx.getString(R.string.ports_zip_needed_detail), tag) {
-                SecondaryButton(stringResource(R.string.ports_make_zip), compact = true, modifier = Modifier.testTag("port-make-zip")) {
-                    withAccess {
-                        val folder = zipInput.file
-                        val zipTarget = File(folder.parentFile, folder.name + ".zip")
-                        PortsState.copyData(ctx, p, need, folder, zipTarget, PortData.Shape.ZIP, keepExistingZip = true)
+                val folder = zipInput.file
+                val sameZip = PortData.sameZipTransfer(folder, source, target, shape)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SecondaryButton(stringResource(R.string.ports_make_zip), compact = true, modifier = Modifier.testTag("port-make-zip")) {
+                        withAccess {
+                            val zipTarget = File(folder.parentFile, folder.name + ".zip")
+                            PortsState.copyData(ctx, p, need, folder, zipTarget, PortData.Shape.ZIP, keepExistingZip = true)
+                        }
                     }
+                    if (!sameZip && goEnabled) goButton(goLabel)
                 }
             }
             zipInput?.isZip == true -> Step(CheckState.OK, ctx.getString(R.string.ports_zip_import),
