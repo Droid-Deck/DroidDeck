@@ -743,15 +743,42 @@ def project_zomboid_jvm(command):
         print("droiddeck-game-env: Project Zomboid JVM settings left as is (%s)" % error, file=sys.stderr)
 
 
+def eac_settings_file(folder):
+    direct = os.path.join(folder, "EasyAntiCheat", "settings.json")
+    if os.path.isfile(direct):
+        return direct
+    try:
+        search = folder or "."
+        eac_dir = next(
+            (entry for entry in sorted(os.listdir(search))
+             if entry.lower() == "easyanticheat" and os.path.isdir(os.path.join(search, entry))),
+            None,
+        )
+        if not eac_dir:
+            return None
+        eac_path = os.path.join(folder, eac_dir)
+        settings = next(
+            (entry for entry in sorted(os.listdir(eac_path))
+             if entry.lower() == "settings.json" and os.path.isfile(os.path.join(eac_path, entry))),
+            None,
+        )
+        return os.path.join(eac_path, settings) if settings else None
+    except OSError:
+        return None
+
+
 def offline_without_anticheat(command, env):
     if (env.get("DROIDDECK_ANTICHEAT_OFFLINE") != "1" or len(command) <= 2
             or command[1] != "waitforexitandrun"
-            or not re.fullmatch(r"start_protected_game(?:_?x64|_?64)?\.exe",
+            or not re.fullmatch(r"(?:start_protected_game.*|.*eac.*)\.exe",
                                 os.path.basename(command[2]), re.IGNORECASE)):
         return command
     folder = os.path.dirname(command[2])
+    settings = eac_settings_file(folder)
+    if not settings:
+        return command
     try:
-        with open(os.path.join(folder, "EasyAntiCheat", "settings.json"), encoding="utf-8-sig") as source:
+        with open(settings, encoding="utf-8-sig") as source:
             executable = json.load(source).get("executable")
     except (OSError, ValueError, AttributeError):
         return command

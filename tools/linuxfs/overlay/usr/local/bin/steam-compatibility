@@ -381,6 +381,7 @@ dd_anticheat() {
   fi
   dd_game_cpus
   declare -F dd_components >/dev/null && dd_components "$tool"
+  if declare -F dd_libpath >/dev/null; then dd_libpath; else export PROTON_USE_PIPEWIRE=${PROTON_USE_PIPEWIRE:-0}; fi
   echo "droiddeck-proton: anti-cheat files in ${found#$game/}; running ${tool##*/} under FEX" >&2
   exec ${DD_TASKSET:-} /usr/local/bin/droiddeck-fex proton "$tool/proton" "$verb" "$@"
 }
@@ -586,7 +587,9 @@ if [ -n "${PROOT_FP_KEY:-}" ] && [ -f "$audit" ]; then
   esac
 fi
 if dd_x86_64_proton "$here"; then
+  dd_components "$here"
   dd_game_cpus
+  dd_libpath
   exec ${DD_TASKSET:-} /usr/local/bin/droiddeck-fex proton "$here/%s" "$verb" "$@"
 fi
 DD_AC_TOOL=$(basename "$(cd "$here" && pwd -P)") dd_anticheat "$@"

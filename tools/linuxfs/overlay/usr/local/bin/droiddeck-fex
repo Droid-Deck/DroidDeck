@@ -805,27 +805,59 @@ def launch(command, env, mode, decide=None, keep_compat=False):
     return os.execve(fex["bin"], [fex["bin"], program] + command[1:], guest)
 
 
+def repair_proton_prefix(game_env, prefix_path, proton_bin, env):
+    try:
+        restored = game_env["restore_compatible_system_dlls"](prefix_path, proton_bin, env)
+        fixed = game_env["repair_foreign_system_dlls"](prefix_path, proton_bin, env)
+    except OSError as error:
+        restored = fixed = []
+        say("prefix system DLL check skipped (%s)" % error)
+    try:
+        unlocked, cleared = game_env["heal_shared_data"](prefix_path)
+    except OSError as error:
+        unlocked = cleared = []
+        say("ProgramData owner check skipped (%s)" % error)
+    if cleared:
+        say("cleared %d stale Windows owners in ProgramData; unlocked: %s"
+            % (len(cleared), ", ".join(unlocked) or "none"))
+    if restored:
+        say("restored system DLLs this Proton's own programs do not load: %s" % ", ".join(restored))
+    if fixed:
+        say("replaced foreign-architecture system DLLs with this Proton's own: %s" % ", ".join(fixed))
+
+
 def game_environment(env, command, proton=None):
     try:
         game_env = runpy.run_path(os.path.join(BIN_DIR, "droiddeck-game-env"))
         env = game_env["game_gpu"](env)
+        prefix_path = env.get("STEAM_COMPAT_DATA_PATH", "").rstrip("/")
         app = game_env["game_id"](env) or env.get("SteamAppId") or env.get("SteamGameId")
+        if app:
+            fixes = {}
+            game = game_env["Game"](resolve(command[0], env), command[1:])
+            for check in game_env["FIXES"]:
+                found = check(game)
+                if found and found[0]:
+                    fixes.update(found[0])
+                    say(found[2])
+            try:
+                with open(GAME_ENVIRONMENT, encoding="utf-8") as source:
+                    config = json.load(source)
+            except FileNotFoundError:
+                config = {"version": 1}
+            env = game_env["apply_config"](env, config, str(app), fixes)
+        else:
+            game = None
+            config = {"version": 1}
+        if proton and prefix_path:
+            repair_proton_prefix(game_env, prefix_path, proton[0], env)
         if not app:
             return env
-        fixes = {}
-        game = game_env["Game"](resolve(command[0], env), command[1:])
-        for check in game_env["FIXES"]:
-            found = check(game)
-            if found and found[0]:
-                fixes.update(found[0])
-                say(found[2])
-        try:
-            with open(GAME_ENVIRONMENT, encoding="utf-8") as source:
-                config = json.load(source)
-        except FileNotFoundError:
-            config = {"version": 1}
-        env = game_env["apply_config"](env, config, str(app), fixes)
         if proton and len(proton) > 2 and proton[1] == "waitforexitandrun":
+            for helper in ("keyboard_helper_off", "nvapi_off"):
+                note = game_env[helper](env)
+                if note:
+                    say(note)
             note = game_env["mono_code_tracking"](game.exe, env)
             if note:
                 say(note)
