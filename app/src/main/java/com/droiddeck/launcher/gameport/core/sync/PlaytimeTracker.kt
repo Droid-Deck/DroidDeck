@@ -119,10 +119,6 @@ class PlaytimeTracker @Inject constructor(
     @Synchronized
     fun isOnScreen(packageName: String): Boolean = games[packageName]?.meter?.running == true
 
-    /** True once the game said it left the screen and has not come back. */
-    @Synchronized
-    fun isPaused(packageName: String): Boolean = games[packageName]?.let { !it.meter.running } ?: false
-
     private fun gameOf(packageName: String): Game? {
         games[packageName]?.let { return it }
         val appId = installed.all().entries.firstOrNull { it.value == packageName }?.key ?: return null

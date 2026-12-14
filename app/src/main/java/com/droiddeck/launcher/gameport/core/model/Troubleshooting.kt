@@ -14,7 +14,6 @@ enum class TroubleshootAdvice { PATCH_OUTDATED, STORAGE_PERMISSION, EXPANSION_NO
  */
 data class Troubleshooting(
     val fixed: List<ObbTroubleshoot.Rename> = emptyList(),
-    val advice: List<TroubleshootAdvice> = emptyList(),
     val reinstall: ObbTroubleshoot.ReinstallReason? = null,
 ) {
     val outcome: TroubleshootOutcome

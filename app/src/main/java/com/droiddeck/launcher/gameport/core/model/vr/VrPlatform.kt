@@ -171,9 +171,6 @@ object VrPlatforms {
     /** Whether a game that did not start is worth offering to install again under a name of GamePort's own on the headset family [id]. */
     fun renameMayHelp(id: String?): Boolean = all.firstOrNull { it.id == id }?.renameMayHelp == true
 
-    /** The platform whose id a device profile reports, or null. */
-    fun byId(id: String?): VrPlatform? = all.firstOrNull { it.id == id }
-
     /**
      * Whether the headset family [id] (as a device profile reports it) refuses a game it knows the package name of but not the signature of
      * ([VrPlatform.refusesReSignedGames]).

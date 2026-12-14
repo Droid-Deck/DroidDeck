@@ -2,7 +2,6 @@ package com.droiddeck.launcher.gameport.core.install
 
 // Adapted from GamePort (gameport-project/gameport-app, GPLv3): core/install/InterruptedWork.kt
 
-import com.droiddeck.launcher.gameport.core.model.InstallState
 
 /**
  * What to do with the files a stopped download left behind, and whether an installed game's update is going on. An update cut short (GamePort closed, the
@@ -23,12 +22,5 @@ internal object InterruptedWork {
         // What is left next to an installed game is something else, unless it is the update that was running.
         installed -> if (hasUpdateMarker) Resume.UPDATE else Resume.NO
         else -> Resume.DOWNLOAD
-    }
-
-    /** The update of an installed game is going on (or about to go on again): its cover shows a spinner, not the "update available" mark. */
-    fun updating(operation: InstallState?, hasUpdateMarker: Boolean, paused: Boolean, failed: Boolean): Boolean {
-        if (!hasUpdateMarker) return false
-        if (operation != null) return operation !is InstallState.Failed && operation !is InstallState.Installed && operation !is InstallState.NotInstalled
-        return !paused && !failed
     }
 }

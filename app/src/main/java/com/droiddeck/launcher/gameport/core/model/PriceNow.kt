@@ -14,8 +14,6 @@ import kotlinx.serialization.json.longOrNull
 
 /** What each game costs now in one country: the file of the catalog repository that the lists read. A game it does not have is not sold there. */
 class PriceNow(val country: String, val currency: String, private val prices: Map<Int, StorePrice>) {
-    fun priceOf(appId: Int): StorePrice? = prices[appId]
-
     /** Every price of the country, by app id. */
     fun all(): Map<Int, StorePrice> = prices
 

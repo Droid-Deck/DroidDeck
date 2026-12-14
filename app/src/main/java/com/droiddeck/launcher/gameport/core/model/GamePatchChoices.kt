@@ -33,9 +33,6 @@ object RenamedPackages {
         PackageNameMode.AUTO -> if (refusesReSigned) nameFor(appId) else null
     }
 
-    /** True for a name GamePort gave a game: an app that knows games by their package name (Quest Games Optimizer) does not know it. */
-    fun isOurs(packageName: String): Boolean = packageName.startsWith(PREFIX)
-
     // A part of a package name cannot begin with a digit, so the app id follows a letter.
     private const val PREFIX = "com.gameport.g"
 }

@@ -33,7 +33,6 @@ import androidx.compose.ui.unit.sp
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.core.AppUiPrefs
 import com.droiddeck.launcher.gameport.GamePortGraph
-import com.droiddeck.launcher.gameport.core.sync.PendingConflict
 import com.droiddeck.launcher.gameport.core.sync.PlayDecisions
 import com.droiddeck.launcher.gameport.core.sync.Side
 import com.droiddeck.launcher.gameport.core.sync.SideSummary

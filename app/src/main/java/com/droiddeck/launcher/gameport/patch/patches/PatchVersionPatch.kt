@@ -3,7 +3,6 @@ package com.droiddeck.launcher.gameport.patch.patches
 
 import com.droiddeck.launcher.gameport.patch.ApkPatch
 import com.droiddeck.launcher.gameport.patch.PatchAssets
-import com.droiddeck.launcher.gameport.patch.PatchCatalog
 import com.droiddeck.launcher.gameport.patch.PatchContext
 import com.droiddeck.launcher.gameport.patch.PatchSession
 import com.droiddeck.launcher.gameport.patch.json.ATTR_NAME

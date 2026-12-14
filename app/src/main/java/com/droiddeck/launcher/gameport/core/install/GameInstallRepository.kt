@@ -9,30 +9,18 @@ import android.os.Environment
 import com.droiddeck.launcher.gameport.core.model.AndroidDepot
 import com.droiddeck.launcher.gameport.core.model.Game
 import com.droiddeck.launcher.gameport.core.model.InstallError
-import com.droiddeck.launcher.gameport.core.model.ExpansionCheck
 import com.droiddeck.launcher.gameport.core.model.InstallState
 import com.droiddeck.launcher.gameport.core.model.UpdateChannels
 import com.droiddeck.launcher.gameport.core.model.reportable
 import com.droiddeck.launcher.gameport.core.model.ObbNames
-import com.droiddeck.launcher.gameport.core.model.ObbTroubleshoot
-import com.droiddeck.launcher.gameport.core.model.TroubleshootAdvice
-import com.droiddeck.launcher.gameport.core.model.Troubleshooting
 import com.droiddeck.launcher.gameport.core.model.RenamedPackages
 import com.droiddeck.launcher.gameport.core.model.PackageNameMode
-import com.droiddeck.launcher.gameport.core.model.StorageAccess
 import com.droiddeck.launcher.gameport.core.model.VersionOption
 import com.droiddeck.launcher.gameport.core.model.AuthState
 import com.droiddeck.launcher.gameport.core.model.vr.VrPlatforms
 import com.droiddeck.launcher.gameport.patch.GamePatcher
 import com.droiddeck.launcher.gameport.patch.ApkPatch
-import com.droiddeck.launcher.gameport.core.model.SteamFramePluginState
-import com.droiddeck.launcher.gameport.patch.PatchCatalog
 import com.droiddeck.launcher.gameport.patch.PatchContext
-import com.droiddeck.launcher.gameport.patch.PatchVersioning
-import com.droiddeck.launcher.gameport.patch.patches.GamePortRemovalPatch
-import com.droiddeck.launcher.gameport.patch.patches.PackageRenamePatch
-import com.droiddeck.launcher.gameport.patch.patches.PatchVersionPatch
-import com.droiddeck.launcher.gameport.patch.patches.VrLauncherPatch
 import com.droiddeck.launcher.gameport.core.steam.GameDownloader
 import com.droiddeck.launcher.gameport.core.steam.SteamAuthRepository
 import com.droiddeck.launcher.gameport.di.ApplicationContext
@@ -47,7 +35,6 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -105,8 +92,6 @@ class GameInstallRepository @Inject constructor(
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
     private val _uninstalled = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 8)
 
-    /** The package name of each game that was just uninstalled, for what is kept about it elsewhere. */
-    val uninstalled: kotlinx.coroutines.flow.SharedFlow<String> = _uninstalled
     // Declared before the init block below, which starts work at once on other threads: a property declared after it can still be null when that work reads it.
     /** Games being installed over right now: their copy kept aside belongs to that install, which puts it back itself. */
     private val steppingAside = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
@@ -263,25 +248,6 @@ class GameInstallRepository @Inject constructor(
     fun observe(appId: Int): Flow<InstallState> =
         combine(operations, packages.packageChanges()) { ops, _ -> stateOf(appId, ops) }
 
-    /** The extra content chosen for the install of [appId], in the order it is put in place; empty when none or when no install is going. */
-    fun observeExtras(appId: Int): Flow<List<com.droiddeck.launcher.gameport.core.model.ExtraPlanItem>> = extrasPlan.map { it[appId].orEmpty() }.distinctUntilChanged()
-
-    /**
-     * The installed games whose update is going on, or was cut short and is about to go on: a spinner shows on their cover instead of the
-     * "update available" mark. A paused or failed update is not going on, so the mark stays.
-     */
-    fun observeUpdating(): Flow<Set<Int>> =
-        combine(operations, packages.packageChanges()) { ops, _ ->
-            installed.all().filter { (appId, pkg) -> packages.isInstalled(pkg) && isUpdating(appId, ops) }.keys
-        }
-
-    private fun isUpdating(appId: Int, ops: Map<Int, InstallState>): Boolean {
-        // Nothing is waiting to go on again while GamePort is offline or replacing itself: the resume does not start then.
-        if (ops[appId] == null && (auth.offline.value)) return false
-        val directory = downloadDirectory(appId)
-        return InterruptedWork.updating(ops[appId], File(directory, UPDATE_FILE).exists(), File(directory, PAUSED_FILE).exists(), File(directory, FAILED_FILE).exists())
-    }
-
     /** Every game that is being installed, left half-installed, or installed: the downloads page. */
     fun observeAll(): Flow<Map<Int, InstallState>> =
         combine(operations, packages.packageChanges()) { ops, _ ->
@@ -300,13 +266,6 @@ class GameInstallRepository @Inject constructor(
     internal fun leftoverIds(): List<Int> =
         downloadsRoot().listFiles { file -> file.isDirectory && file.list()?.isNotEmpty() == true }
             ?.mapNotNull { it.name.toIntOrNull() }.orEmpty()
-
-    /** Stops everything and deletes all downloaded data. Installed games are left alone. */
-    fun discardAll() {
-        jobs.values.forEach { it.cancel() }
-        downloadsRoot().deleteRecursively()
-        operations.update { emptyMap() }
-    }
 
     /**
      * Installs the base game plus the chosen [dlc] (only DLC the account owns is fetched). With
@@ -637,9 +596,6 @@ class GameInstallRepository @Inject constructor(
         _isBusy.value = activeJobs.get() > 0
     }
 
-    /** When the game was last installed or updated on this device, in milliseconds, or null if it is not installed. */
-    fun installedAt(appId: Int): Long? = installed.all()[appId]?.let(packages::lastUpdateTimeOf)
-
     /** What is being done with the extra content of the game now, or what went wrong with the last try; null when nothing. */
     fun observeDlcWork(appId: Int): Flow<com.droiddeck.launcher.gameport.core.model.DlcWork?> = dlcWork.map { it[appId] }.distinctUntilChanged()
 
@@ -651,9 +607,6 @@ class GameInstallRepository @Inject constructor(
         val present = build?.dlc.orEmpty().filter { id -> folder == null || build?.dlcFiles?.get(id)?.all { File(folder, it).exists() } != false }.toSet()
         present to present
     }.distinctUntilChanged()
-
-    /** Dismisses the error of the last try on an extra content. */
-    fun clearDlcError(appId: Int) = dlcWork.update { work -> if (work[appId]?.error != null) work - appId else work }
 
     private fun dlcDirectory(appId: Int, dlcAppId: Int): File = File(downloadsRoot().parentFile ?: context.filesDir, "dlc-downloads/$appId-$dlcAppId")
 
@@ -802,10 +755,6 @@ class GameInstallRepository @Inject constructor(
         return DlcRemoval.plan(dlcFiles, kept, keptPlaced, packageName, originalPackageOf(packageName))
     }
 
-    /** The Android package of the game if it is installed on this device. */
-    /** The installed game is an Unreal one: the engine that keeps shader caches in the game's folder. */
-    fun isUnrealGame(appId: Int): Boolean = installedPackage(appId)?.let(packages::isUnreal) == true
-
     fun installedPackage(appId: Int): String? = if (appId in installingExtra) null else installed.all()[appId]?.takeIf(packages::isInstalled)
 
     /**
@@ -823,32 +772,8 @@ class GameInstallRepository @Inject constructor(
         return RenamedPackages.chosen(mode, appId, VrPlatforms.refusesReSignedGames(packages.vrFamily))
     }
 
-    /** True when this system can be got round with GamePort's name and logo (a Pico, a Quest from Horizon OS 2.10). */
-    val storeDisguiseAvailable: Boolean get() = packages.storeDisguise
-
     /** True when the copy of the game installed now carries GamePort's name or logo. */
     fun carriesStoreDisguise(packageName: String): Boolean = packages.carriesStoreDisguise(packageName)
-
-    /**
-     * The name a game that did not start may be installed again under, which the card on its page offers: its name of GamePort's own, or null when the player chose to keep
-     * the game's own. It does not depend on what is installed now, unlike [renamedPackageFor], which leaves a game that is there alone.
-     */
-    fun offeredRenamedPackage(appId: Int): String? =
-        RenamedPackages.nameFor(appId)
-
-    /**
-     * True when the installed game declares the Quests it is made for (its own list, or the one GamePort added): a Quest then offers it the frame rates of the current ones.
-     * A game that does not is run in compatibility mode, and a frame rate asked for is refused.
-     */
-    fun declaresSupportedDevices(appId: Int): Boolean =
-        installedPackage(appId)?.let { packages.metaDataString(it, com.droiddeck.launcher.gameport.patch.patches.MetaSupportedDevicesPatch.NAME) != null } == true
-
-    /** True when GamePort added that declaration (it leaves a mark): patching the game again with the choice off takes it away. */
-    fun carriesSupportedDevicesMark(appId: Int): Boolean =
-        installedPackage(appId)?.let { packages.metaDataString(it, com.droiddeck.launcher.gameport.patch.patches.MetaSupportedDevicesPatch.MARK) != null } == true
-
-    /** The name the game is installed under, whether or not GamePort chose it. */
-    fun installPackageFor(appId: Int): String? = renamedPackageFor(appId) ?: installedPackage(appId)
 
     /**
      * True when the game must be put back under the name its APK came with: the player chose to keep the game's own name, and the copy on the device carries one
@@ -858,77 +783,8 @@ class GameInstallRepository @Inject constructor(
         return false
     }
 
-    /** True when the game is installed under a name GamePort chose for it. */
-    fun isRenamed(appId: Int): Boolean {
-        val packageName = installedPackage(appId) ?: return false
-        return packageName == renamedPackageFor(appId)
-    }
-
-    /**
-     * True when the game is on the device under a name that is not the one it must have now: it has to be installed again for it to start here
-     * (see [RenamedPackages]).
-     */
-    fun observeRenameNeeded(appId: Int): Flow<Boolean> = packages.packageChanges().map { needsRename(appId) }
-
-    /**
-     * True when the game is on the device under a name that is not the one it must have now: it has to be installed again for it to start here
-     * (see [RenamedPackages]).
-     */
-    fun needsRename(appId: Int): Boolean {
-        val packageName = installedPackage(appId) ?: return false
-        // No name wanted means the game's own: a copy that carries one GamePort gave it has to go back.
-        val wanted = renamedPackageFor(appId) ?: return packages.originalPackageOf(packageName) != null
-        return wanted != packageName
-    }
-
-    /** True when the installed game was patched by an older patcher than this GamePort has. */
-    fun observePatchOutdated(appId: Int): Flow<Boolean> =
-        packages.packageChanges().map { isPatchOutdated(appId) }
-
-    /** Installed games whose patch is older than this GamePort's: they get an attention badge. */
-    fun observeOutdatedPatches(): Flow<Set<Int>> =
-        kotlinx.coroutines.flow.combine(
-            packages.packageChanges().map { installed.all().keys.filter(::isPatchOutdated).toSet() },
-            // A game with no licence any more is not offered a patch. Until the library says something, nothing is left out.
-            library.observeLibrary().map { loaded -> loaded.gone.map { it.appId }.toSet() }.onStart { emit(emptySet()) }.distinctUntilChanged(),
-        ) { behind, gone -> behind - gone }.distinctUntilChanged()
-
     private val _patchAll = MutableStateFlow<com.droiddeck.launcher.gameport.core.model.PatchAllState?>(null)
     private var patchAllJob: Job? = null
-
-    /** Where "patch all" stands, null when none has run. */
-    val patchAll: StateFlow<com.droiddeck.launcher.gameport.core.model.PatchAllState?> = _patchAll.asStateFlow()
-
-    /**
-     * Patches [appIds] again, one after the other: they rewrite whole games and Android installs one at a time, and the player may be asked
-     * to confirm each update. A game that fails (no room, refused update) is noted and the others go on. Games that are not outdated
-     * any more are skipped. The games Android updates without asking go first (see [PatchAllOrder]), so the run does not wait on a
-     * confirmation while some games could already be done.
-     */
-    fun repatchAll(requested: List<Int>) {
-        if (patchAllJob?.isActive == true) return
-        val appIds = PatchAllOrder.silentFirst(requested) { appId -> installed.all()[appId]?.let(packages::updatesWithoutConfirmation) == true }
-        _patchAll.value = com.droiddeck.launcher.gameport.core.model.PatchAllState(total = appIds.size, done = 0, current = null, failed = emptyList(), finished = appIds.isEmpty(), ids = appIds)
-        patchAllJob = scope.launch {
-            val failed = mutableListOf<Int>()
-            var done = 0
-            try {
-                for ((index, appId) in appIds.withIndex()) {
-                    done = index
-                    _patchAll.value = com.droiddeck.launcher.gameport.core.model.PatchAllState(appIds.size, index, appId, failed.toList(), finished = false, ids = appIds)
-                    if (!isPatchOutdated(appId)) continue
-                    repatchInRun(appId)
-                    jobs[appId]?.join()
-                    if (isPatchOutdated(appId)) failed += appId
-                }
-                done = appIds.size
-            } finally {
-                // Whether it ended or was stopped, the run is over; the games not reached count as not patched.
-                val left = appIds.drop(done).filter(::isPatchOutdated)
-                _patchAll.value = com.droiddeck.launcher.gameport.core.model.PatchAllState(appIds.size, done, null, (failed + left).distinct(), finished = true, ids = appIds)
-            }
-        }
-    }
 
     /** Stops "patch all": the game being patched is stopped too, the ones after it are not started. */
     fun cancelPatchAll() {
@@ -936,97 +792,6 @@ class GameInstallRepository @Inject constructor(
         patchAllJob?.cancel()
         current?.let { jobs[it]?.cancel() }
     }
-
-    /** Closes the report of "patch all". */
-    fun clearPatchAll() {
-        if (patchAllJob?.isActive != true) _patchAll.value = null
-    }
-
-    /** Patches [appId] again and waits for it: true when the game is up to date afterwards. */
-    suspend fun repatchAndAwait(appId: Int): Boolean {
-        if (!isPatchOutdated(appId)) return true
-        repatch(appId)
-        jobs[appId]?.join()
-        return !isPatchOutdated(appId)
-    }
-
-    private fun isPatchOutdated(appId: Int): Boolean {
-        val packageName = installed.all()[appId]?.takeIf(packages::isInstalled) ?: return false
-        val version = packages.metaDataInt(packageName, PatchVersionPatch.META_KEY) ?: 0
-        // A player who took the patch off did so on purpose: nothing to update.
-        return version != PatchVersionPatch.REMOVED && PatchVersioning.isOutdated(version, context)
-    }
-
-    /** True while the installed game holds the VR entry [com.droiddeck.launcher.gameport.patch.patches.VrGameActivityPatch] gives its own activity. */
-    fun observeVrGameActivityEntry(appId: Int): Flow<Boolean> = packages.packageChanges().map {
-        val packageName = installed.all()[appId]?.takeIf(packages::isInstalled)
-        packageName != null && packages.hasMetaData(packageName, com.droiddeck.launcher.gameport.patch.patches.VrGameActivityPatch.META_KEY)
-    }
-
-    /** True while the installed game holds the stand-in [com.droiddeck.launcher.gameport.patch.patches.OvrPluginStandInPatch] gave it for Meta's OVRPlugin. */
-    fun observeOvrPluginStandIn(appId: Int): Flow<Boolean> = packages.packageChanges().map {
-        val packageName = installed.all()[appId]?.takeIf(packages::isInstalled)
-        packageName != null && packages.hasMetaData(packageName, com.droiddeck.launcher.gameport.patch.patches.OvrPluginStandInPatch.META_KEY)
-    }
-
-    /**
-     * What the installed game says of Valve's Unreal plugin for the Steam Frame (see [SteamFramePluginState]): read from the marks the patch wrote in the game. A game patched before GamePort
-     * looked for the plugin has none, and says [SteamFramePluginState.NONE] until it is patched again.
-     */
-    fun observeSteamFramePlugin(appId: Int): Flow<SteamFramePluginState> = packages.packageChanges().map { steamFramePluginOf(appId) }
-
-    /** The same, once. The vote asks for it when the player answers. */
-    fun steamFramePluginOf(appId: Int): SteamFramePluginState {
-        val packageName = installed.all()[appId]?.takeIf(packages::isInstalled) ?: return SteamFramePluginState.NONE
-        // A game the player took GamePort's patch off has nothing to choose: whatever marks an earlier patch left, it says nothing.
-        if (packages.metaDataInt(packageName, PatchVersionPatch.META_KEY) == PatchVersionPatch.REMOVED) return SteamFramePluginState.NONE
-        return when {
-            !packages.hasMetaData(packageName, com.droiddeck.launcher.gameport.patch.patches.SteamFrameExtensionsPatch.META_PLUGIN) -> SteamFramePluginState.NONE
-            packages.hasMetaData(packageName, com.droiddeck.launcher.gameport.patch.patches.SteamFrameExtensionsPatch.META_OFFERED) -> SteamFramePluginState.OFFERED
-            else -> SteamFramePluginState.AVAILABLE
-        }
-    }
-
-    /** True when the player took GamePort's patch off this installed game. */
-    fun observePatchRemoved(appId: Int): Flow<Boolean> = packages.packageChanges().map {
-        val packageName = installed.all()[appId]?.takeIf(packages::isInstalled)
-        packageName != null && packages.metaDataInt(packageName, PatchVersionPatch.META_KEY) == PatchVersionPatch.REMOVED
-    }
-
-    /**
-     * Patches an installed game again with the current patcher and installs the result over it.
-     * It starts from the installed APK, so nothing is downloaded and the saves stay where they are.
-     */
-    fun repatch(appId: Int, disguise: Boolean = false) = reinstall(appId, PatchCatalog.recommended, disguise = disguise)
-
-    /** Patches [appId] again, and says whether a patch really started (a game already being worked on, an update of GamePort, no account, no room: none does). */
-    fun repatchStarted(appId: Int): Boolean {
-        repatch(appId)
-        return synchronized(jobs) { jobs[appId]?.isActive == true }
-    }
-
-    private fun repatchInRun(appId: Int) = reinstall(appId, PatchCatalog.recommended, confirmTimeoutMs = RUN_CONFIRM_TIMEOUT_MS)
-
-    /**
-     * Takes GamePort's patch off an installed game, from the installed APK as well. The game then
-     * knows nothing of the Steam account, the cloud saves or the OpenXR layer.
-     */
-    fun removePatch(appId: Int) = reinstall(appId, listOf(VrLauncherPatch, GamePortRemovalPatch))
-
-    /**
-     * Development: takes GamePort's patch off first, then applies only the named patches, to find
-     * which one a game does not get along with.
-     */
-    fun repatchWith(appId: Int, patchIds: Set<String>, disguise: Boolean = false) = reinstall(
-        appId,
-        listOf(VrLauncherPatch, GamePortRemovalPatch) +
-            PatchCatalog.all.filter { it.id in patchIds && it !== VrLauncherPatch && it !== PatchVersionPatch } +
-            PatchVersionPatch,
-        disguise = disguise,
-    )
-
-    /** Development: patches the game again with everything GamePort gives a game, except the named patches, to tell what the game owes to them. */
-    fun repatchWithout(appId: Int, patchIds: Set<String>, disguise: Boolean = false) = reinstall(appId, PatchCatalog.recommended.filter { it.id !in patchIds }, disguise = disguise)
 
     /**
      * [confirmTimeoutMs], when given, bounds the wait for the player to confirm the update: a game left unconfirmed is given up (and counts as
@@ -1141,12 +906,6 @@ class GameInstallRepository @Inject constructor(
     }
 
     /**
-     * Opens again the confirmation window Android asked for the install under way: a window that was closed, covered or lost leaves the install waiting, and this brings it back
-     * (see [PackageGateway.reopenConfirmation]). False when there is no window to open.
-     */
-    fun reopenInstallConfirmation(): Boolean = packages.reopenConfirmation()
-
-    /**
      * Removes the copy of a game that a renamed install left under its old name: two of the same game would be on the device, and the old one is the one the device refuses.
      * It waits for the turn of the installs so its window is not lost behind another one. A removal nobody confirms is not forgotten: [removeLeftoverCopy] is asked again whenever
      * the game's page is opened.
@@ -1249,26 +1008,6 @@ class GameInstallRepository @Inject constructor(
     }
 
     /**
-     * Called when GamePort comes to the front, which is when the player is there to see Android's window: a headset closes the ones opened while nobody wears it. Every game
-     * a renamed install left a copy of is looked at, one at a time through the turn of the installs.
-     */
-    fun removeLeftoverCopies() {
-        installed.all().keys.forEach { removeLeftoverCopy(it, asked = false) }
-    }
-
-    /**
-     * Brings the confirmation of the install back: the window is opened again when it still exists (covered, lost behind something), and when the player closed it, which
-     * ended its session, the install is asked for again so that a new one is made. [game] is the game's entry, needed to install a game that is not on the device yet.
-     */
-    fun askConfirmationAgain(appId: Int, game: Game?) {
-        if (reopenInstallConfirmation()) return
-        if (installedPackage(appId) != null) repatch(appId) else game?.let { install(it, null) }
-    }
-
-    /** True while the confirmation window Android asked for can still be brought back; false once the player closed it and the install has to be asked for again. */
-    fun hasInstallConfirmation(): Boolean = packages.hasConfirmationWindow()
-
-    /**
      * Gives up an install that waits for its turn or for Android's confirmation. The session Android holds for it is given up with it. What was downloaded stays, so the game shows as
      * interrupted and goes on from the install; a game being patched again is left as it was. An install whose confirmation window was closed leaves no work behind: what the page
      * still shows of it is let go of.
@@ -1348,65 +1087,8 @@ class GameInstallRepository @Inject constructor(
         return true
     }
 
-    /**
-     * The player said the game does not work and agreed to start again: the game is uninstalled, then installed from scratch with the same extra content as before.
-     * Nothing is installed when the uninstall did not go through.
-     */
-    fun reinstallFromScratch(game: Game) {
-        // Before anything is removed: what cannot be downloaded again must stay.
-        if (isGone(game)) return
-        scope.launch {
-            val dlc = builds.get(game.appId)?.dlc
-            if (uninstallNow(game.appId)) install(game, dlc)
-        }
-    }
-
-    /**
-     * What the installed game's request for access to shared storage comes to (see [StorageAccess]), read from the system each time: nothing is remembered, so the answer is
-     * right as soon as the player comes back from the settings. Some games ask again at every resume, and on a headset that request takes the focus from the game until they
-     * crash (seen with Underdogs), which is why a game that can be given the access does not start without it.
-     */
-    fun storageAccessOf(appId: Int): StorageAccess {
-        val packageName = installed.all()[appId]?.takeIf(packages::isInstalled) ?: return StorageAccess.NOT_NEEDED
-        return StorageAccess.of(packages.lacksStorageAccess(packageName), packages.targetSdkOf(packageName), packages.deviceSdk, storageVisits.getInt(storageVisitsKey(appId, packageName), 0))
-    }
-
-    /** The page of the permissions of the game was opened: counted, so Play is freed if the device never gives the access (see [StorageAccess.MAX_SETTINGS_VISITS]). */
-    fun markStoragePermissionSettingsOpened(appId: Int) {
-        val packageName = installed.all()[appId] ?: return
-        val key = storageVisitsKey(appId, packageName)
-        storageVisits.edit().putInt(key, storageVisits.getInt(key, 0) + 1).apply()
-    }
-
-    /** The player chose to start the game without the access (this device does not offer it, or they do not want it): Play is never held for it again for this install. */
-    fun acceptWithoutStorageAccess(appId: Int) {
-        val packageName = installed.all()[appId] ?: return
-        storageVisits.edit().putInt(storageVisitsKey(appId, packageName), StorageAccess.MAX_SETTINGS_VISITS).apply()
-    }
-
-    // Tied to the install the game has now: a new patch or a new version starts the count again.
-    private fun storageVisitsKey(appId: Int, packageName: String) = "$appId:${packages.lastUpdateTimeOf(packageName)}"
-
     /** The unlocks the shim was last told about by a complete answer, per game (see [OwnedDlcList]). */
     private val dlcLists by lazy { context.getSharedPreferences("gameport_dlc_lists", Context.MODE_PRIVATE) }
-
-    private val storageVisits by lazy { context.getSharedPreferences("gameport_storage_visits", Context.MODE_PRIVATE) }
-
-    /** True when Play waits: the game asks for the access to files, lacks it, and the system lets it be given. */
-    fun storagePermissionBlocksPlay(appId: Int): Boolean = storageAccessOf(appId) == StorageAccess.GRANTABLE
-
-    /**
-     * The system page where the game's access to files is given. Which one depends on what the game asks for: a game that asks for the special access to all files gets the page of that
-     * access for this game (its switch is greyed for a game that never asked for it, as on a Quest); a game that asks for the usual storage permission gets the general page of its settings,
-     * where that permission is given (a Quest sends it through its own page).
-     */
-    fun appSettingsIntent(appId: Int): Intent? = installed.all()[appId]?.takeIf(packages::isInstalled)?.let { packageName ->
-        val uri = android.net.Uri.parse("package:$packageName")
-        val filesAccess = Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, uri)
-        val intent = if (packages.requestsAllFilesAccess(packageName) && filesAccess.resolveActivity(context.packageManager) != null) filesAccess
-        else Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, uri)
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
 
     /** Checked before the download: see [SpaceNeeds]. Games whose size Steam does not tell are not checked. */
     private fun notEnoughSpace(appId: Int, depots: List<AndroidDepot>): InstallError? {
@@ -1433,17 +1115,6 @@ class GameInstallRepository @Inject constructor(
     /** True when the download holds expansion files: a `.obb`, or an `obb/` folder the depot spells out. */
     private fun downloadHasExpansion(directory: File): Boolean = directory.walkTopDown().onEnter { it.name != PATCHED_DIR }.any { file ->
         file.isFile && (file.name.endsWith(".obb", ignoreCase = true) || file.relativeTo(directory).path.replace('\\', '/').startsWith("obb/"))
-    }
-
-    /**
-     * True for an installed game that has expansion files and whose version code an earlier patch raised: the version its files are named after and the one it
-     * has may then disagree (some engines write the name they ask for into their own code). A game installed from scratch keeps its version and never is.
-     */
-    fun reinstallMayHelp(packageName: String): Boolean {
-        val original = packages.originalVersionCodeOf(packageName) ?: return false
-        val installedCode = packages.versionCodeOf(packageName) ?: return false
-        // Only the expansion files named after a version code can be left unfound by a raised version; the small data files some games put beside it are not.
-        return original != installedCode && ObbNames.hasVersioned(File(Environment.getExternalStorageDirectory(), "Android/obb/$packageName").list().orEmpty().toList(), packageName)
     }
 
     /**
@@ -1481,13 +1152,6 @@ class GameInstallRepository @Inject constructor(
     /** What the patch is told about the family, kept so a later change of copy is known to need a new patch. */
     private fun familySharedOf(game: com.droiddeck.launcher.gameport.core.model.Game): Boolean = familySharedNow(game).also { familyPrefs.edit().putBoolean(game.appId.toString(), it).apply() }
 
-    /** The copy picked now is not the kind the installed game was patched for (the shim was told another thing about the family). */
-    fun familyNeedsRepatch(game: com.droiddeck.launcher.gameport.core.model.Game): Boolean {
-        if (installed.all()[game.appId] == null || !com.droiddeck.launcher.gameport.core.model.FamilyChoice.hasChoice(game.owners)) return false
-        val patched = if (familyPrefs.contains(game.appId.toString())) familyPrefs.getBoolean(game.appId.toString(), false) else return false
-        return patched != familySharedNow(game)
-    }
-
     /**
      * The DLC the account has, as the shim is told: the ones with files for Android, and every other one the shop lists for the game that the account owns (a game that sells unlocks as DLC
      * counts them one by one, and one that is told of none offers to buy what the account already has). The shop is asked once and kept; when it cannot be reached only the first kind goes.
@@ -1506,35 +1170,12 @@ class GameInstallRepository @Inject constructor(
     }
 
     /**
-     * The installed games that may be missing their expansion files (see [ExpansionCheck]): GamePort cannot look in Android/obb, so it compares what Steam says the game
-     * weighs with its APKs and with what was written down at the install. Looked at again whenever the library or the installed games change.
-     */
-    val expansionMayBeMissing: Flow<Set<Int>> = combine(library.observeLibrary(), observeAll(), verdicts.all) { loaded, _, said ->
-        val installedIds = installed.all()
-        loaded.games.filter { it.appId in installedIds }.mapNotNull { game ->
-            val packageName = installedIds[game.appId] ?: return@mapNotNull null
-            if (!packages.isInstalled(packageName)) return@mapNotNull null
-            // A game that said its files are all there, for this build, is no longer a doubt; one that said some are missing is told apart (see [expansionMissing]).
-            val verdict = said[game.appId]?.takeIf { it.manifests == builds.get(game.appId)?.manifests }
-            if (verdict != null && verdict.state != ExpansionVerdict.State.UNKNOWN) return@mapNotNull null
-            val apkBytes = packages.apkFilesOf(packageName).sumOf { it.length() }
-            game.appId.takeIf { ExpansionCheck.mayBeMissing(game.androidBuild?.installBytes, apkBytes, builds.get(game.appId)?.expansionBytes) }
-        }.toSet()
-    }.distinctUntilChanged().flowOn(Dispatchers.IO)
-
-    /**
      * Every game that is installed on the device, for the check of the expansion files: none is left out for the size it weighs, since a small game can have an expansion too.
      * What a game needs is told by the files Steam lists for its build (see [com.droiddeck.launcher.gameport.core.sync.ExpansionVerifier]), and only a game that has some is asked.
      */
     val installedOnDevice: Flow<Map<Int, Long?>> = observeAll().map { _ ->
         // With the time of the last update of each package, so that a game patched again is looked at again: the list of games alone does not change then.
         installed.all().filterValues { packages.isInstalled(it) }.mapValues { packages.lastUpdateTimeOf(it.value) }
-    }.distinctUntilChanged().flowOn(Dispatchers.IO)
-
-    /** The installed games that said some of the files Steam lists for them are not there, by the number missing. Only for the build the game was asked about. */
-    val expansionMissing: Flow<Map<Int, Int>> = combine(verdicts.all, observeAll()) { said, _ ->
-        said.filter { (appId, verdict) -> verdict.state == ExpansionVerdict.State.MISSING && verdict.manifests == builds.get(appId)?.manifests && appId in installed.all() }
-            .mapValues { it.value.missing }
     }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
     /**
@@ -1548,40 +1189,6 @@ class GameInstallRepository @Inject constructor(
         incomplete.put(game.appId, packageName)
         install(game, builds.get(game.appId)?.dlc.orEmpty())
     }
-
-    /**
-     * The checks the player asks for on an installed game, one after the other: its expansion files under the names its engine asks for (put right on the spot, and said in the
-     * game's events), the files it should have and does not, the patch left behind by a newer one, the access to storage that holds Play back, and the files the game itself said
-     * are missing. Nothing is uninstalled or deleted: a game that needs its files again is only said to, and the page offers the repair or the reinstallation, each after a question.
-     * The same renaming runs by itself whenever the installed games are looked at (see [runObbRule]), so what is found here is what it could not do.
-     */
-    suspend fun troubleshoot(appId: Int): Troubleshooting = withContext(Dispatchers.IO) {
-        val packageName = installed.all()[appId]?.takeIf(packages::isInstalled) ?: return@withContext Troubleshooting()
-        val folder = obbFolder(packageName)
-        val unreal = packages.isUnreal(packageName)
-        val original = originalPackageOf(packageName)
-        val advice = mutableListOf<TroubleshootAdvice>()
-        var fixed = emptyList<ObbTroubleshoot.Rename>()
-        if (!belongsToOtherGamePort(packageName)) {
-            // The shared naming rule, the same that runs by itself (see [runObbRule]): what it renames is said, what it cannot do for want of access is advised.
-            val outcome = runObbRule(packageName)
-            if (outcome != null) {
-                fixed = outcome.done.filter { it.type == com.droiddeck.launcher.gameport.hook.ObbRule.OpType.RENAME }.map { ObbTroubleshoot.Rename(it.from, it.to) }
-                if (outcome.decision.ops.any { it.type != com.droiddeck.launcher.gameport.hook.ObbRule.OpType.DELETE } && outcome.done.isEmpty() && !canWriteObbFolder(packageName)) advice += TroubleshootAdvice.EXPANSION_NOT_WRITABLE
-            }
-        }
-        val expectsExpansion = (builds.get(appId)?.expansionBytes ?: 0L) > 0L
-        val reason = ObbTroubleshoot.reinstallReason(filesOf(folder), packageName, original, unreal, expectsExpansion)
-            ?: ObbTroubleshoot.ReinstallReason.REPORTED_MISSING.takeIf { appId in expansionMissing.first() }
-        if (observePatchOutdated(appId).first()) advice += TroubleshootAdvice.PATCH_OUTDATED
-        if (storagePermissionBlocksPlay(appId)) advice += TroubleshootAdvice.STORAGE_PERMISSION
-        val result = Troubleshooting(fixed, advice, reason)
-        events.note(appId, "troubleshooting: ${result.outcome}, ${fixed.size} file(s) renamed${fixed.joinToString(prefix = " (", postfix = ")") { "${it.from} to ${it.to}" }.takeIf { fixed.isNotEmpty() }.orEmpty()}, advice ${advice.joinToString()}, reinstall reason $reason")
-        result
-    }
-
-    /** The files of a game's expansion folder, name to size (the ones at its top). */
-    private fun filesOf(folder: File): Map<String, Long> = folder.listFiles()?.filter { it.isFile }?.associate { it.name to it.length() }.orEmpty()
 
     /** The DLC of [game] the library lists and the account does not have. */
     private fun missingDlcOf(game: Game): List<Int> = game.androidBuild?.dlc?.filter { !it.owned }?.map { it.appId }.orEmpty()
@@ -1635,18 +1242,6 @@ class GameInstallRepository @Inject constructor(
     private fun downloadsRoot(): File = context.getExternalFilesDir("downloads") ?: File(context.filesDir, "downloads")
 
     internal fun downloadDirectory(appId: Int): File = File(downloadsRoot(), appId.toString())
-
-    /** What is in the game's download folder and what its APKs say about themselves, for a problem report. */
-    fun downloadReport(appId: Int): String = buildString {
-        val directory = downloadDirectory(appId)
-        appendLine("download folder exists=${directory.exists()} freeSpace=${directory.usableSpace / (1024 * 1024)} MiB")
-        directory.walkTopDown().filter { it.isFile }.take(500).forEach { appendLine("  ${it.relativeTo(directory).path}  ${it.length()} bytes") }
-        appendLine("APKs found in the download:")
-        (findApks(directory) + patchedApks(directory)).forEach { file ->
-            val info = packages.inspect(file)
-            appendLine("  ${file.relativeTo(directory).path}: package=${info?.packageName} versionCode=${info?.versionCode} versionName=${info?.versionName} watch=${info?.forWatch} headset=${info?.forHeadset}")
-        }
-    }
 
     private fun readChosenDlc(directory: File): Set<Int> =
         runCatching { File(directory, CHOICE_FILE).readText().split(',').mapNotNull { it.trim().toIntOrNull() }.toSet() }

@@ -26,12 +26,6 @@ class CloudPaths(rules: List<SaveRule>, steamId64: Long, accountId: Long) {
         return if (rule.localDir.isEmpty()) remainder else "${rule.localDir}/$remainder"
     }
 
-    /** Cloud name for a local file, or null if it is not a save file under any rule. */
-    fun toCloud(rel: String): String? {
-        val rule = rules.filter { covers(it, rel) }.maxByOrNull { it.localDir.length } ?: return null
-        return cloudNameOf(rule, rel)
-    }
-
     private fun cloudNameOf(rule: SaveRule, rel: String): String {
         val remainder = rel.removePrefix(rule.localDir).trimStart('/')
         return when {

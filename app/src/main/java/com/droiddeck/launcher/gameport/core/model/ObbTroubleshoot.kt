@@ -15,17 +15,4 @@ object ObbTroubleshoot {
 
     /** Why an Unreal game's expansion files cannot be put right by renaming them: they are not there, or one is empty. */
     enum class ReinstallReason { NO_MAIN_FILE, EMPTY_FILE, REPORTED_MISSING }
-
-    /**
-     * Why the game has to be given its expansion files again, or null when nothing says so. [expectsExpansion] is true when the game has expansion files (what Steam lists for it,
-     * or what was written down at its install). Only for an Unreal game: another engine's folder is not read here.
-     */
-    fun reinstallReason(files: Map<String, Long>, packageName: String, original: String?, unreal: Boolean, expectsExpansion: Boolean): ReinstallReason? {
-        if (!unreal || !expectsExpansion) return null
-        val regex = Regex("^(main|patch|overflow\\d+)(?:\\.(\\d+))?\\.(${listOfNotNull(packageName, original).distinct().joinToString("|") { Regex.escape(it) }})\\.obb$")
-        val expansion = files.filterKeys { regex.matches(it) }
-        if (expansion.keys.none { it.startsWith("main.") }) return ReinstallReason.NO_MAIN_FILE
-        if (expansion.values.any { it == 0L }) return ReinstallReason.EMPTY_FILE
-        return null
-    }
 }

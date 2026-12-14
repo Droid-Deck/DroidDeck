@@ -4,7 +4,6 @@ package com.droiddeck.launcher.gameport.core.model
 
 /** How long a game was played: on this device (counted by GamePort) and in total on the Steam account (null until Steam answered). */
 data class Playtime(
-    val deviceMillis: Long = 0L,
     val steamMinutes: Int? = null,
 )
 

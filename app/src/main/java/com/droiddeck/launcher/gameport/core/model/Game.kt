@@ -18,9 +18,6 @@ object FamilyChoice {
         me in owners -> me
         else -> owners.firstOrNull()
     }
-
-    /** Only a game several accounts have can be chosen between. */
-    fun hasChoice(owners: List<Long>): Boolean = owners.distinct().size > 1
 }
 
 /** One Steam depot of the Android build, with the space it takes. */
@@ -95,12 +92,6 @@ data class AndroidBuild(
     /** Steam files the game under "Steam Workshop": its Workshop can be browsed from the game's page. */
     val hasWorkshop: Boolean = false,
 ) {
-    /**
-     * True when no Android build is published on the normal channel and the Android version of the game is only on other channels (a test version): the game is listed with what
-     * one of them holds, and has to be installed from one of them.
-     */
-    val onlyOnOtherChannels: Boolean get() = channels.isNotEmpty() && channels.none { it.isNormal }
-
     /** Space the base game takes once installed, or null if Steam did not announce it. */
     val installBytes: Long? get() = baseDepots.sumOf { it.installBytes }.takeIf { it > 0 }
 
@@ -138,29 +129,6 @@ data class Game(
 ) {
     /** Portrait capsule, used in grids. */
     val capsuleUrl: String get() = artwork.capsule?.let { SteamImages.asset(appId, it) } ?: SteamImages.asset(appId, "library_600x900.jpg")
-
-    /** Wide hero artwork, used in the carousel and on the game page. */
-    val heroUrl: String get() = artwork.hero?.let { SteamImages.asset(appId, it) } ?: SteamImages.asset(appId, "library_hero.jpg")
-
-    /** Landscape header, a fallback when the other artwork is missing. */
-    val headerUrl: String get() = artwork.header?.let { SteamImages.asset(appId, it) } ?: SteamImages.asset(appId, "header.jpg")
-
-    /** The cover, with everything to try after it. The one way a cover is shown (see [Art]). */
-    val capsuleArt: Art get() = Art(capsuleUrl, capsuleFallbacks)
-
-    /** The wide hero picture, with everything to try after it. */
-    val heroArt: Art get() = Art(heroUrl, heroFallbacks)
-
-    /** What to try after [capsuleUrl], in order: the old file name, the header, then the full game's artwork. */
-    val capsuleFallbacks: List<String>
-        get() = listOf(SteamImages.asset(appId, "library_600x900.jpg"), headerUrl, SteamImages.asset(appId, "header.jpg")) + parentArtwork("library_600x900.jpg")
-
-    /** What to try after [heroUrl], in order. */
-    val heroFallbacks: List<String>
-        get() = listOf(SteamImages.asset(appId, "library_hero.jpg"), headerUrl, SteamImages.asset(appId, "header.jpg")) + parentArtwork("library_hero.jpg")
-
-    private fun parentArtwork(file: String): List<String> =
-        parentAppId?.let { listOf(SteamImages.asset(it, file), SteamImages.asset(it, "header.jpg")) }.orEmpty()
 }
 
 /** Public artwork served by Steam's CDN. */

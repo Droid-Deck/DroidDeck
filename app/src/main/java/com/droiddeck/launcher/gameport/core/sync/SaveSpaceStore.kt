@@ -24,8 +24,6 @@ enum class SaveSpaceMode {
     /** As [USE_PC], and this device also writes to the Windows saves, both ways. The player asked for it, knowing the risk. */
     USE_PC_AND_SEND,
     ;
-
-    val usesPc: Boolean get() = this != ANDROID
 }
 
 /** Remembers, per game, how its saves are kept (see [SaveSpaceMode]). */

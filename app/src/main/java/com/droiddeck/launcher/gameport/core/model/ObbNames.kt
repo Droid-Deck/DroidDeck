@@ -20,12 +20,6 @@ object ObbNames {
 
     private fun expansion(names: List<String>) = Regex("^($ROLES)\\.(\\d+)\\.(${names.joinToString("|") { Regex.escape(it) }})\\.obb$")
 
-    /** True when one of [names] is an expansion file named after a version code (`main.<code>.<package>.obb` and its kind): the ones that the raised version of a patched game can leave unfound. */
-    fun hasVersioned(names: Collection<String>, packageName: String): Boolean {
-        val pattern = expansion(listOf(packageName))
-        return names.any { pattern.matches(it) }
-    }
-
     /**
      * True when the depot itself puts [relativePath] in an obb folder (`obb/…`, `Android/obb/…`, or under the package's own folder). A depot
      * that has such a folder says what belongs there: the rest of it (the unpacked APK, the debug files of the build) is not for the device.

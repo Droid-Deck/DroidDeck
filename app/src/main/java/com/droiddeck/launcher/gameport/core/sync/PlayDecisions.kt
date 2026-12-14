@@ -67,17 +67,8 @@ class PlayDecisions(private val prefs: SharedPreferences?) {
     /** Games for which the window about another device was opened during their launch: what they did then says little about the offline mode. */
     private val asked = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
-    /** True, once, when that window was opened for [packageName] since the last time this was asked. */
-    fun consumeAsked(packageName: String): Boolean = asked.remove(packageName)
-
     /** Games whose launch the player cancelled: they close at once, which says nothing about whether they work. */
     private val quit = java.util.concurrent.ConcurrentHashMap<String, Long>()
-
-    /**
-     * True when the player cancelled the launch of [packageName] a moment ago, so that its end is not the end of a game that was played. It stays true
-     * for a while rather than once: the end reaches GamePort from more than one side.
-     */
-    fun wasQuitRecently(packageName: String, now: Long = System.currentTimeMillis()): Boolean = quit[packageName]?.let { now - it < QUIT_MEMORY_MS } == true
 
     /**
      * Games for which the question is put at every start as if another device played, "all" for all of them: only the debug build can set it, to try
@@ -85,11 +76,6 @@ class PlayDecisions(private val prefs: SharedPreferences?) {
      */
     private val simulated = java.util.concurrent.ConcurrentHashMap.newKeySet<String>().apply {
         prefs?.getStringSet(SIMULATED_KEY, null)?.let { addAll(it) }
-    }
-
-    fun simulate(packageName: String, on: Boolean) {
-        if (on) simulated.add(packageName) else simulated.remove(packageName)
-        prefs?.edit()?.putStringSet(SIMULATED_KEY, HashSet(simulated))?.apply()
     }
 
     fun isSimulated(packageName: String): Boolean = ALL in simulated || packageName in simulated
@@ -106,6 +92,5 @@ class PlayDecisions(private val prefs: SharedPreferences?) {
     private companion object {
         const val SIMULATED_KEY = "simulated"
         const val ALL = "all"
-        const val QUIT_MEMORY_MS = 120_000L
     }
 }

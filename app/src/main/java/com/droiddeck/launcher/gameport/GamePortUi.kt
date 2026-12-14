@@ -14,7 +14,6 @@ import com.droiddeck.launcher.gameport.core.model.AuthState
 import com.droiddeck.launcher.gameport.core.model.Game
 import com.droiddeck.launcher.gameport.core.model.InstallError
 import com.droiddeck.launcher.gameport.core.model.InstallState
-import com.droiddeck.launcher.gameport.core.model.Ownership
 import com.droiddeck.launcher.gameport.core.model.SaveOverview
 import com.droiddeck.launcher.gameport.core.model.SteamImages
 import com.droiddeck.launcher.gameport.core.model.StorePrice

@@ -18,9 +18,5 @@ sealed interface StorePrice {
             runCatching { format.currency = Currency.getInstance(currency) }
             return format.format(cents / 100.0)
         }
-
-        fun finalText(locale: Locale = Locale.getDefault()) = format(finalCents, locale)
-
-        fun initialText(locale: Locale = Locale.getDefault()) = format(initialCents, locale)
     }
 }

@@ -4,7 +4,6 @@ package com.droiddeck.launcher.gameport.core.steam
 
 import com.droiddeck.launcher.gameport.core.model.AchievementList
 import com.droiddeck.launcher.gameport.core.model.AuthState
-import com.droiddeck.launcher.gameport.core.model.SteamLanguage
 import com.droiddeck.launcher.gameport.core.steam.cache.AchievementCache
 import com.droiddeck.launcher.gameport.core.steam.session.SteamSessionHolder
 import com.droiddeck.launcher.gameport.core.steam.session.achievements

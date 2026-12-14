@@ -38,10 +38,4 @@ object PatchCatalog {
     )
 
     val recommended: List<ApkPatch> get() = all.filter { it.recommended }
-
-    /** The patches that only make sense in a headset: a flat device never gets them. */
-    val vrOnly: Set<ApkPatch> = setOf(
-        VrLauncherPatch, PicoMetadataPatch, PicoStoreMarksPatch, PicoDisguisePatch, MetaSupportedDevicesPatch, UnityMultiviewViewportsPatch, UnityVertexInputDynamicStatePatch,
-        UnrealUnityPlayerStubPatch, VrGameActivityPatch, OvrPluginStandInPatch, PassthroughFeaturePatch, XrLayerPatch, SteamFrameExtensionsPatch, XrLoaderPatch, MetaLoaderStubPatch,
-    )
 }

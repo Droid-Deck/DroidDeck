@@ -315,17 +315,6 @@ class SteamSession(private val cellId: Int = 0) {
     @Volatile private var openedWith: String? = null
     @Volatile private var steamId64: Long = 0L
 
-    /**
-     * What steamcommunity.com needs to see the signed-in account: an access token made from the refresh token the session was opened with, as Steam's own apps do for their web pages.
-     * No password and no Steam Guard code is asked for. Null when the session was not opened by [logOn].
-     */
-    suspend fun webCookies(): WebCookies? {
-        val token = openedWith ?: return null
-        if (steamId64 == 0L) return null
-        val result = client.authentication.generateAccessTokenForApp(SteamID(steamId64), token, false).await()
-        return result.accessToken.takeIf { it.isNotEmpty() }?.let { WebCookies(steamId64, it) }
-    }
-
     /** Set once Steam dropped the connection: the session is then dead and cannot be used again. */
     @Volatile private var lost = false
 
@@ -467,7 +456,6 @@ class SteamSession(private val cellId: Int = 0) {
         private const val KICK_SETTLE_MS = 1_500L
         private const val REFUSAL_WINDOW_MS = 10_000L
         private const val TAKE_WAIT_MS = 3_000L
-        private const val PLAYING_TIMEOUT_MS = DEFAULT_TICKET_TAIL_MS
         private const val CONNECT_TIMEOUT_MS = 30_000L
         private const val ACCOUNT_INFO_TIMEOUT_MS = 5_000L
     }

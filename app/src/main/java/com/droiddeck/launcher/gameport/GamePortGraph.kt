@@ -41,7 +41,6 @@ import com.droiddeck.launcher.gameport.core.sync.CloudSyncCoordinator
 import com.droiddeck.launcher.gameport.core.sync.ConnectionKeeper
 import com.droiddeck.launcher.gameport.core.sync.ExpansionVerifier
 import com.droiddeck.launcher.gameport.core.sync.LifeWatch
-import com.droiddeck.launcher.gameport.core.sync.PcSaveBackups
 import com.droiddeck.launcher.gameport.core.sync.PendingSyncStore
 import com.droiddeck.launcher.gameport.core.sync.PlaytimeTracker
 import com.droiddeck.launcher.gameport.core.sync.SaveCatchUp
@@ -85,7 +84,7 @@ internal object GamePortGraph {
     val achievementUploader by lazy { AchievementUploader(steamAuthRepository, steamSessionHolder) }
     val achievementsRepository by lazy { AchievementsRepository(steamAuthRepository, steamSessionHolder, achievementCache, achievementLanguage) }
     val baselineStore by lazy { BaselineStore(app) }
-    val cloudSyncCoordinator by lazy { CloudSyncCoordinator(app, steamSessionHolder, steamAuthRepository, libraryCacheStore, installedGames, baselineStore, syncStatusStore, saveSnapshotStore, pendingSyncStore, playDecisions, gameEventLog, ticketDenials, saveSpaceStore, pcSaveBackups, packageGateway) }
+    val cloudSyncCoordinator by lazy { CloudSyncCoordinator(app, steamSessionHolder, steamAuthRepository, libraryCacheStore, installedGames, baselineStore, syncStatusStore, saveSnapshotStore, pendingSyncStore, playDecisions, gameEventLog, ticketDenials, saveSpaceStore, packageGateway) }
     val connectionKeeper by lazy { ConnectionKeeper(steamAuthRepository, playtimeTracker, gameInstallRepository, cloudSyncCoordinator) }
     val deviceProfile by lazy { DeviceProfile(app) }
     val downloadRegion by lazy { DownloadRegion(app) }
@@ -115,7 +114,6 @@ internal object GamePortGraph {
     val tokenStore: TokenStore get() = clientLoginTokenStore
     val lifeWatch by lazy { LifeWatch(playtimeTracker) }
     val packageGateway by lazy { PackageGateway(app, deviceProfile) }
-    val pcSaveBackups by lazy { PcSaveBackups(app) }
     val pendingSyncStore by lazy { PendingSyncStore(app) }
     val playtimeStore by lazy { PlaytimeStore(app) }
     val playtimeTracker by lazy { PlaytimeTracker(steamSessionHolder, steamAuthRepository, installedGames, playtimeStore) }

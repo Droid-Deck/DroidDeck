@@ -39,7 +39,6 @@ object VersionCodePatch : ApkPatch {
     override val locked = false
 
     const val META_ORIGINAL = "app.gameport.original_version_code"
-    private const val ATTR_VERSION_CODE = 16843291
 
     /** Grows with every release and every development change to the patches, and never shrinks. */
     val offset: Int get() = PatchVersioning.GENERATION * 10 + PatchVersioning.DEV_REVISION

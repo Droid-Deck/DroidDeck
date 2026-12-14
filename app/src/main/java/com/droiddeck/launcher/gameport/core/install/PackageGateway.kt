@@ -2,13 +2,11 @@ package com.droiddeck.launcher.gameport.core.install
 
 // Adapted from GamePort (gameport-project/gameport-app, GPLv3): core/install/PackageGateway.kt
 
-import android.app.ActivityManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.os.Build
@@ -71,11 +69,6 @@ class PackageGateway @Inject constructor(
         (listOf(info.sourceDir) + info.splitSourceDirs.orEmpty()).map(::File)
     }.getOrDefault(emptyList())
 
-    /** Whether the package's manifest metadata holds [key]. */
-    fun hasMetaData(packageName: String, key: String): Boolean = runCatching {
-        packageManager.getApplicationInfo(packageName, PackageManager.GET_META_DATA).metaData?.containsKey(key) == true
-    }.getOrDefault(false)
-
     /** An integer from the package's manifest metadata, or null when it has none. */
     fun metaDataInt(packageName: String, key: String): Int? = runCatching {
         packageManager.getApplicationInfo(packageName, PackageManager.GET_META_DATA)
@@ -106,50 +99,6 @@ class PackageGateway @Inject constructor(
             ?: if (meta?.containsKey("app.gameport.patch_version") == true) "app.gameport" else null
     }.getOrNull()
 
-    /** True when the package asks for [permission] in its manifest and has not been given it. */
-    fun requestsButLacks(packageName: String, permission: String): Boolean = runCatching {
-        val info = packageManager.getPackageInfo(packageName, PackageManager.GET_PERMISSIONS)
-        val index = info.requestedPermissions?.indexOf(permission) ?: -1
-        index >= 0 && (info.requestedPermissionsFlags?.get(index) ?: 0) and android.content.pm.PackageInfo.REQUESTED_PERMISSION_GRANTED == 0
-    }.getOrDefault(false)
-
-    /**
-     * True when the package asks for the access to files of the device (`READ_EXTERNAL_STORAGE`) and has not been given it in any form the system offers: the permission itself, the media
-     * permissions that replace it on Android 13 and later, or the access to all files. Giving the access in one of the other forms leaves the first one reported as missing, which
-     * must not be taken for a refusal.
-     */
-    fun lacksStorageAccess(packageName: String): Boolean = runCatching {
-        val info = packageManager.getPackageInfo(packageName, PackageManager.GET_PERMISSIONS)
-        val requested = info.requestedPermissions ?: return@runCatching false
-        val flags = info.requestedPermissionsFlags ?: return@runCatching false
-        fun granted(permission: String): Boolean {
-            val index = requested.indexOf(permission)
-            return index >= 0 && flags[index] and android.content.pm.PackageInfo.REQUESTED_PERMISSION_GRANTED != 0
-        }
-        if (!requested.contains(READ_EXTERNAL_STORAGE)) return@runCatching false
-        if (STORAGE_ALTERNATIVES.any(::granted)) return@runCatching false
-        if (allFilesAccessAllowed(packageName)) return@runCatching false
-        !granted(READ_EXTERNAL_STORAGE)
-    }.getOrDefault(false)
-
-    /** True when the package's manifest asks for the special access to all files; false for a game that only asks for the usual storage permission (which no all-files page can give it). */
-    fun requestsAllFilesAccess(packageName: String): Boolean = runCatching {
-        packageManager.getPackageInfo(packageName, PackageManager.GET_PERMISSIONS).requestedPermissions.orEmpty().contains("android.permission.MANAGE_EXTERNAL_STORAGE")
-    }.getOrDefault(false)
-
-    /** True when the player gave the package the access to all files (the system's own switch, which is not a permission flag). */
-    private fun allFilesAccessAllowed(packageName: String): Boolean = runCatching {
-        val uid = packageManager.getApplicationInfo(packageName, 0).uid
-        val ops = context.getSystemService(Context.APP_OPS_SERVICE) as android.app.AppOpsManager
-        ops.unsafeCheckOpNoThrow("android:manage_external_storage", uid, packageName) == android.app.AppOpsManager.MODE_ALLOWED
-    }.getOrDefault(false)
-
-    /** The version of Android the installed package was built for (its target SDK), or null when it is not installed. */
-    fun targetSdkOf(packageName: String): Int? = runCatching { packageManager.getApplicationInfo(packageName, 0).targetSdkVersion }.getOrNull()
-
-    /** When the package was first installed (epoch millis), or null when it is not installed. */
-    fun installTimeOf(packageName: String): Long? = runCatching { packageManager.getPackageInfo(packageName, 0).firstInstallTime }.getOrNull()
-
     /** The version code of the installed package, or null when it is not installed. */
     /** When the package was last installed or updated (a patch counts), in milliseconds, or null if it is not installed. */
     fun lastUpdateTimeOf(packageName: String): Long? = runCatching { packageManager.getPackageInfo(packageName, 0).lastUpdateTime }.getOrNull()
@@ -165,57 +114,10 @@ class PackageGateway @Inject constructor(
     /** The version code the game had before GamePort raised it (written into the patched APK), or null for a package GamePort did not patch that way. */
     fun originalVersionCodeOf(packageName: String): Long? = metaDataInt(packageName, "app.gameport.original_version_code")?.toLong()
 
-    /** True for an Unreal game: its manifest carries the engine's own entries (`com.epicgames.ue4.GameActivity.*`, `com.epicgames.unreal.GameActivity.*`). */
-    fun isUnreal(packageName: String): Boolean = runCatching {
-        packageManager.getApplicationInfo(packageName, PackageManager.GET_META_DATA).metaData?.keySet()?.any { it.startsWith("com.epicgames.") } == true
-    }.getOrDefault(false)
-
-    /**
-     * True when Android updates this game without asking: GamePort installed it, and the system is Android 12 or later with a game that targets
-     * Android 12 or later (the ones that target an older version still ask, and Android 11 always asks). Seen on a device, it is the system
-     * that decides in the end, so this tells what to expect, not a promise.
-     */
-    fun updatesWithoutConfirmation(packageName: String): Boolean = runCatching {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return@runCatching false
-        val target = packageManager.getApplicationInfo(packageName, 0).targetSdkVersion
-        val installer = packageManager.getInstallSourceInfo(packageName).installingPackageName
-        target >= Build.VERSION_CODES.S && installer == context.packageName
-    }.getOrDefault(false)
-
     fun isInstalled(packageName: String): Boolean = runCatching {
         packageManager.getPackageInfo(packageName, 0)
         true
     }.getOrDefault(false)
-
-    /**
-     * The intent that starts the game. On a headset it carries the platform's immersive category,
-     * which is what makes the system open the game as a VR app rather than in a flat window.
-     */
-    fun launchIntent(packageName: String, immersive: Boolean = true): Intent? =
-        packageManager.getLaunchIntentForPackage(packageName)?.apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (immersive) device.vrPlatform?.immersiveLauncherCategories?.forEach(::addCategory)
-        }
-
-    /** The memory the system can still give out, in bytes. */
-    fun availableMemory(): Long {
-        val manager = context.getSystemService(ActivityManager::class.java) ?: return 0
-        return ActivityManager.MemoryInfo().also(manager::getMemoryInfo).availMem
-    }
-
-    /**
-     * Asks the apps the user installed to close their background processes, except the ones in [keep] and GamePort: the memory they hold goes back
-     * to the game about to start. Android only closes what is not on screen and not doing foreground work. Returns how many apps were asked.
-     */
-    fun trimBackground(keep: Set<String>): Int {
-        val manager = context.getSystemService(ActivityManager::class.java) ?: return 0
-        val system = ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP
-        val candidates = runCatching { packageManager.getInstalledApplications(0) }.getOrDefault(emptyList())
-            .map { BackgroundTrim.Candidate(it.packageName, it.flags and system != 0) }
-        val targets = BackgroundTrim.targets(candidates, keep + context.packageName)
-        targets.forEach { runCatching { manager.killBackgroundProcesses(it) } }
-        return targets.size
-    }
 
     /**
      * Installs one APK, or a base APK with its splits, in a single session. [note] is told the steps (the files handed to the system, the confirmation it asks for),
@@ -232,18 +134,6 @@ class PackageGateway @Inject constructor(
 
     /** The session of the install in flight, -1 when there is none. */
     @Volatile private var inFlightSession = -1
-
-    /**
-     * Opens again the confirmation Android asked for the install in flight: a window that was closed, covered or lost leaves the install waiting, and this is the button that
-     * brings it back. False when there is nothing to open.
-     */
-    fun reopenConfirmation(): Boolean {
-        val intent = confirmation ?: return false
-        return runCatching { context.startActivity(Intent(intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
-    }
-
-    /** True while the confirmation window Android asked for can still be opened again; false once it went with the session (the player closed it). */
-    fun hasConfirmationWindow(): Boolean = confirmation != null
 
     /**
      * Called with the turn held, before the session of the install is made: installs go one at a time, so every other session of GamePort is nobody's. A process that ended while a

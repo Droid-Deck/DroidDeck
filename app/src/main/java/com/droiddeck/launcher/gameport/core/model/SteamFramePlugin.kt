@@ -19,11 +19,4 @@ enum class SteamFramePluginState {
 
     /** True when the game carries the plugin, offered or not. */
     val carriesPlugin: Boolean get() = this != NONE
-
-    /** What a vote says: true when the extensions were offered, false when the game carries the plugin and they were not, null when there is no plugin to speak of. */
-    val vote: Boolean? get() = when (this) {
-        NONE -> null
-        AVAILABLE -> false
-        OFFERED -> true
-    }
 }

@@ -27,11 +27,4 @@ object UpdateChannels {
     /** The normal channel first, then the others from the most recently updated to the least. */
     fun ordered(channels: List<UpdateChannel>): List<UpdateChannel> =
         channels.sortedWith(compareByDescending<UpdateChannel> { it.isNormal }.thenByDescending { it.updatedSeconds }.thenBy { it.name })
-
-    /** Whether there is anything to show beyond the normal channel. */
-    fun hasOthers(channels: List<UpdateChannel>): Boolean = channels.any { !it.isNormal }
-
-    /** Whether [channel] carries an Android build that is not the normal channel's and was published after it: a version that may be more recent. */
-    fun mayBeNewer(channel: UpdateChannel, normal: UpdateChannel?): Boolean =
-        !channel.isNormal && !channel.sameAsNormal && normal != null && channel.updatedSeconds > normal.updatedSeconds
 }

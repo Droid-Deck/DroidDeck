@@ -32,13 +32,6 @@ object PatchVersioning {
     /** The number written into a game patched by this build of GamePort. */
     fun current(context: Context): Int = cached ?: compute(context).also { cached = it }
 
-    /** Whether a game recorded as patched by [installed] should be patched again. */
-    fun isOutdated(installed: Int, context: Context): Boolean {
-        val current = current(context)
-        // Any difference counts: development fingerprints do not grow with time, and going back from an alpha to the release must patch the games again too.
-        return installed != current
-    }
-
     private fun compute(context: Context): Int {
         val base = GENERATION * STEP
         if (!isDebuggable(context)) return base + DEV_REVISION

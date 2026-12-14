@@ -4,7 +4,6 @@ import com.droiddeck.launcher.R
 
 // Adapted from GamePort (gameport-project/gameport-app, GPLv3): core/install/InstallForegroundService.kt
 
-import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
