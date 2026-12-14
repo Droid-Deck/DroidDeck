@@ -663,6 +663,10 @@ exec ${DD_TASKSET:-} /usr/local/bin/droiddeck-fex steam "$verb" "$@"
 # Machlator runs a game's macOS arm64 build: "from_oslist" "macos" makes Steam install the title's macOS depot when the
 # tool is picked, and its macOS launch entry (the .app bundle) comes here. The runtime is staged from its add-on pack.
 MAC_TOOL = "machlator"
+# A dot folder: Steam loads tools from it, and every DroidDeck build's adopt_extras (older ones too, which do not know
+# Machlator) passes it over. A plain "machlator" folder was adopted as a Proton by such a build (windows -> linux), and
+# Steam then replaced the installed Mac game with its Windows depot.
+MAC_TOOL_DIR = "." + MAC_TOOL
 MAC_LAUNCHER = "machlator-tool"
 MAC_FILES = ("toolmanifest.vdf", "compatibilitytool.vdf", MAC_LAUNCHER)
 MAC_RUNTIME = "/usr/local/lib/droiddeck-machlator/machlator"
@@ -2020,6 +2024,17 @@ def build_mac_tool(tool_dir, runtime=MAC_RUNTIME):
     return True
 
 
+def place_mac_tool(tools, runtime=MAC_RUNTIME):
+    """Machlator in its dot folder; a plain "machlator" folder (registered there before, or adopted by a build that does not
+    know Machlator) would be a second tool of that name and goes."""
+    plain = os.path.join(tools, MAC_TOOL)
+    if os.path.islink(plain):
+        os.unlink(plain)
+    elif os.path.isdir(plain):
+        shutil.rmtree(plain)
+    return build_mac_tool(os.path.join(tools, MAC_TOOL_DIR), runtime)
+
+
 def remove_tool(tool_dir):
     if os.path.isdir(tool_dir) and not os.path.islink(tool_dir) and not set(os.listdir(tool_dir)) - set(OWN_FILES) - {LEGACY_LAUNCHER}:
         shutil.rmtree(tool_dir)
@@ -2108,7 +2123,7 @@ def main():
             "no ARM64 Proton depot yet; the session asks the client to fetch it"))
     build_fex_tool(os.path.join(tools, FEX_TOOL))
     print("steam-compatibility: registered %s" % FEX_TOOL)
-    if build_mac_tool(os.path.join(tools, MAC_TOOL)):
+    if place_mac_tool(tools):
         print("steam-compatibility: registered %s" % MAC_TOOL)
     extras = adopt_extras(tools)
     for name, directory in sorted(extras.items()):

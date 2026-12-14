@@ -16,7 +16,7 @@ class MachlatorToolTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp)
         self.tools = self.tmp / "compatibilitytools.d"
         self.tools.mkdir()
-        self.tool = self.tools / COMPAT["MAC_TOOL"]
+        self.tool = self.tools / COMPAT["MAC_TOOL_DIR"]
         self.runtime = self.tmp / "runtime" / "machlator"
         self.runtime.parent.mkdir()
 
@@ -47,6 +47,30 @@ class MachlatorToolTest(unittest.TestCase):
         self.assertEqual(COMPAT["adopt_extras"](str(self.tools)), {})
         self.assertEqual((self.tool / "compatibilitytool.vdf").read_text(), before)
         self.assertFalse((self.tool / COMPAT["EXTRA_WRAPPER"]).exists())
+
+    def test_a_build_that_does_not_know_machlator_leaves_it_alone(self):
+        # Such a build's adopt_extras has no Machlator exemption; the dot folder is what keeps it out.
+        self.make_runtime()
+        COMPAT["place_mac_tool"](str(self.tools), str(self.runtime))
+        before = (self.tool / "compatibilitytool.vdf").read_text()
+        saved = COMPAT["MAC_TOOL"]
+        COMPAT["MAC_TOOL"] = "not-known-here"
+        try:
+            self.assertEqual(COMPAT["adopt_extras"](str(self.tools)), {})
+        finally:
+            COMPAT["MAC_TOOL"] = saved
+        self.assertEqual((self.tool / "compatibilitytool.vdf").read_text(), before)
+        self.assertIn('"from_oslist" "macos"', before)
+
+    def test_a_plain_machlator_folder_is_replaced_by_the_dot_folder(self):
+        self.make_runtime()
+        adopted = self.tools / COMPAT["MAC_TOOL"]
+        adopted.mkdir()
+        (adopted / "compatibilitytool.vdf").write_text('"from_oslist" "windows"')
+        (adopted / COMPAT["EXTRA_WRAPPER"]).write_text("#!/bin/sh\n")
+        self.assertTrue(COMPAT["place_mac_tool"](str(self.tools), str(self.runtime)))
+        self.assertFalse(adopted.exists())
+        self.assertEqual(sorted(os.listdir(self.tool)), sorted(COMPAT["MAC_FILES"]))
 
     def test_the_x86_64_client_does_not_mirror_it_as_a_proton(self):
         script = (BIN / "droiddeck-steam-x64").read_text()
