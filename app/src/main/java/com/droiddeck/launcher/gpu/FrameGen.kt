@@ -1,15 +1,8 @@
 package com.droiddeck.launcher.gpu
 
-import android.app.Activity
 import android.content.Context
-import android.content.Intent
-import android.os.SystemClock
 import android.util.Log
-import android.widget.Toast
 import com.droiddeck.launcher.R
-import com.droiddeck.launcher.session.SessionPhase
-import com.droiddeck.launcher.session.SessionService
-import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.wayland.WaylandCompositor
 
 object FrameGen {
@@ -30,7 +23,13 @@ object FrameGen {
 
     private const val PREFS = "frame_gen"
 
-    data class Mode(val engine: String, val multiplier: Int = 2, val target: Int = 0, val npu: Boolean = false) {
+    data class Mode(
+        val engine: String,
+        val multiplier: Int = 2,
+        val target: Int = 0,
+        val npu: Boolean = false,
+        val npuHudHold: Boolean = false,
+    ) {
         val outputFactor: Int get() = if (engine == ENGINE_OFF) 1 else multiplier
 
         companion object {
@@ -50,8 +49,16 @@ object FrameGen {
             .let { if (it == LEGACY_ENGINE_WINFG) ENGINE_DDFG else it ?: ENGINE_OFF }
         val target = prefs.getInt(gamePrefix + "target", 0)
         val npu = prefs.getBoolean(gamePrefix + "npu", false)
-        if (engine == ENGINE_LSFG && target in ADAPTIVE_TARGETS) return Mode(engine, target = target, npu = npu)
-        return Mode(engine, prefs.getInt(gamePrefix + "multiplier", 2).coerceIn(2, 4), npu = npu)
+        val npuHudHold = prefs.getBoolean(gamePrefix + "npu_hud_hold", false)
+        if (engine == ENGINE_LSFG && target in ADAPTIVE_TARGETS) {
+            return Mode(engine, target = target, npu = npu, npuHudHold = npuHudHold)
+        }
+        return Mode(
+            engine,
+            prefs.getInt(gamePrefix + "multiplier", 2).coerceIn(2, 4),
+            npu = npu,
+            npuHudHold = npuHudHold,
+        )
     }
 
     fun hasGameOverride(context: Context, appId: String): Boolean =
@@ -64,6 +71,7 @@ object FrameGen {
             .putInt(prefix + "multiplier", mode.multiplier)
             .putInt(prefix + "target", mode.target)
             .putBoolean(prefix + "npu", mode.npu)
+            .putBoolean(prefix + "npu_hud_hold", mode.npuHudHold)
             .apply()
     }
 
@@ -74,13 +82,14 @@ object FrameGen {
             .remove(prefix + "multiplier")
             .remove(prefix + "target")
             .remove(prefix + "npu")
+            .remove(prefix + "npu_hud_hold")
             .apply()
     }
 
     fun set(context: Context, mode: Mode) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString("engine", mode.engine).putInt("multiplier", mode.multiplier).putInt("target", mode.target)
-            .putBoolean("npu", mode.npu).apply()
+            .putBoolean("npu", mode.npu).putBoolean("npu_hud_hold", mode.npuHudHold).apply()
     }
 
     fun pacerEnabled(context: Context): Boolean =
@@ -91,76 +100,9 @@ object FrameGen {
         WaylandCompositor.nativeSetFrameGenPacer(enabled)
     }
 
-    /** The compositor GPU priority (opt-in, off by default). Read once per app process, when the compositor
-     *  creates its device: a change applies after DroidDeck restarts. */
-    fun gpuPriorityEnabled(context: Context): Boolean =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("gpu_priority", false)
-
-    /** Written with commit(), not apply(): "Restart now" exits the process right after the switch, and a background
-     *  write could be lost with it. False when the value could not be saved (storage full, say): commit() has already
-     *  changed the value in memory, so the old one is put back there and no restart is offered for an unsaved switch. */
-    fun setGpuPriority(context: Context, enabled: Boolean): Boolean {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        if (prefs.edit().putBoolean("gpu_priority", enabled).commit()) return true
-        Log.w(TAG, "GPU priority switch not saved")
-        prefs.edit().putBoolean("gpu_priority", !enabled).commit()
-        return false
-    }
-
-    /** True when the switch differs from what the compositor's live device was created with, so only a restart
-     *  applies it. False before the first device: that one reads the switch as it is. */
-    fun gpuPriorityNeedsRestart(context: Context): Boolean {
-        val live = gpuPriorityLive()
-        return live >= 0 && (live == 1) != gpuPriorityEnabled(context)
-    }
-
-    /** Whether the compositor's device exists yet (gpuPriorityNeedsRestart is false before it). */
-    fun gpuPriorityDeviceLive(): Boolean = gpuPriorityLive() >= 0
-
-    private fun gpuPriorityLive(): Int =
-        runCatching { WaylandCompositor.nativeCompositorGpuPriorityLive() }.getOrDefault(-1)
-
-    /** Restarts DroidDeck so the compositor creates its device again. A running session ends first through its own stop
-     *  (the notification's), so Steam, wine and proot are swept before the process goes; the menu says so. If the stop
-     *  takes longer than 15 s it does not restart (that would cut the sweep) and says to press again once it ended.
-     *  A cloud-save upload the restart interrupts has not cleared its dirty mark (only a finished upload or a final
-     *  skip, such as cloud saves off, clears it), so the next start's recovery retries it. */
-    fun restartToApply(activity: Activity) {
-        val launch = activity.packageManager.getLaunchIntentForPackage(activity.packageName) ?: return
-        val restart = {
-            activity.startActivity(Intent.makeRestartActivityTask(launch.component))
-            Runtime.getRuntime().exit(0)
-        }
-        if (sessionEnded()) {
-            restart()
-            return
-        }
-        // The session's own stop: with no session running it cancels a runtime install or a start still on its way.
-        SessionService.stop(activity)
-        Thread({
-            val deadline = SystemClock.elapsedRealtime() + 15_000
-            while (!sessionEnded() && SystemClock.elapsedRealtime() < deadline)
-                SystemClock.sleep(50)
-            activity.runOnUiThread {
-                // Checked again here: a session started between the wait and this callback must not be cut.
-                if (sessionEnded()) restart()
-                else Toast.makeText(activity, R.string.frame_gen_gpu_priority_restart_wait, Toast.LENGTH_LONG).show()
-            }
-        }, "gpu-priority-restart").start()
-    }
-
-    /** No session, no startup and no teardown left: FAILED alone can come from a late startup failure in the middle
-     *  of a stop. A snapshot save outlives the session's teardown (it is cleared once the save is in place or has
-     *  failed), and ending the process inside it could lose both the new save and the slot it replaces. */
-    private fun sessionEnded() =
-        !SessionState.running && !SessionState.busy && !SessionState.savingSnapshot &&
-            SessionState.phase in SESSION_ENDED
-
-    private val SESSION_ENDED = setOf(SessionPhase.IDLE, SessionPhase.FAILED)
-
     fun clearGlobal(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .remove("engine").remove("multiplier").remove("target").remove("npu").apply()
+            .remove("engine").remove("multiplier").remove("target").remove("npu").remove("npu_hud_hold").apply()
     }
 
     fun lsfgFlowPercent(context: Context): Int =
@@ -222,6 +164,7 @@ object FrameGen {
                 WaylandCompositor.nativeSetFrameGenEngine(WaylandCompositor.FG_ENGINE_LSFG)
                 WaylandCompositor.nativeSetLsfgCachePath(cachePath)
                 WaylandCompositor.nativeSetLsfgNpu(mode.npu, LsfgNpu.dspDir(context).path, LsfgNpu.paramsDir(context).path)
+                WaylandCompositor.nativeSetLsfgNpuHudHold(mode.npu && mode.npuHudHold)
                 WaylandCompositor.nativeSetFrameGenTuning(lsfgFlowPercent(context) / 100f, refreshHz)
                 WaylandCompositor.nativeSetFrameGenArmed(true, mode.multiplier, mode.target)
             }

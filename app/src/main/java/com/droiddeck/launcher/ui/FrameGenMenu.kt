@@ -1,6 +1,5 @@
 package com.droiddeck.launcher.ui
 
-import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -70,7 +69,9 @@ internal fun FrameGenMenu(
     sessionHost: MenuHost? = null,
 ) {
     val pickMode = onPick
-    @Suppress("NAME_SHADOWING") val onPick: (FrameGen.Mode) -> Unit = { pickMode(it.copy(npu = mode.npu)) }
+    @Suppress("NAME_SHADOWING") val onPick: (FrameGen.Mode) -> Unit = {
+        pickMode(it.copy(npu = mode.npu, npuHudHold = mode.npuHudHold))
+    }
     val sessionEngineAnchor = remember { FocusRequester() }
     val need = stringResource(R.string.lsfg_needs_steam)
     val selectedEngine = mode.engine.takeIf { it != FrameGen.ENGINE_OFF }
@@ -78,14 +79,6 @@ internal fun FrameGenMenu(
     val offLabel = FrameGen.label(context, FrameGen.Mode.OFF)
     val colors = MaterialTheme.colorScheme
     var pacerEnabled by remember { mutableStateOf(FrameGen.pacerEnabled(context)) }
-    var gpuPriority by remember { mutableStateOf(FrameGen.gpuPriorityEnabled(context)) }
-    var priorityNeedsRestart by remember { mutableStateOf(FrameGen.gpuPriorityNeedsRestart(context)) }
-    // The menu can open while the compositor is still creating its device, which reads the switch on its way: the
-    // comparison means something only once that device is live, so it is made again then.
-    LaunchedEffect(Unit) {
-        while (!FrameGen.gpuPriorityDeviceLive()) delay(250)
-        priorityNeedsRestart = FrameGen.gpuPriorityNeedsRestart(context)
-    }
     var flowPercent by remember(context) { mutableStateOf(FrameGen.lsfgFlowPercent(context)) }
     val flowHint = stringResource(R.string.lsfg_flow_scale_hint)
     val pickFlow: (Int) -> Unit = { percent ->
@@ -105,7 +98,7 @@ internal fun FrameGenMenu(
         }
         Column(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = 8.dp)) {
             options.forEachIndexed { index, option ->
-                val selected = mode.copy(npu = false) == option ||
+                val selected = mode.copy(npu = false, npuHudHold = false) == option ||
                     (option.engine == FrameGen.ENGINE_OFF && selectedEngine == null)
                 val enabled = option.engine != FrameGen.ENGINE_LSFG || lossless.ready || selected
                 val pick = { onPick(option) }
@@ -158,8 +151,6 @@ internal fun FrameGenMenu(
                     Text(stringResource(R.string.comp_game_use_general) + if (hasGameOverride) "" else " ✓")
                 }
             }
-            // The switch lives in the in-session menu; after the session stops, the launcher's menu offers the restart.
-            if (priorityNeedsRestart) GpuPriorityRestart(sessionHost)
         }
         return
     }
@@ -303,36 +294,6 @@ internal fun FrameGenMenu(
             }
         }
 
-        // Opt-in, and only with frame generation on (it can always be switched off). The compositor keeps one device for
-        // the whole app process, so the hint says the change applies after DroidDeck restarts.
-        val priorityEnabled = selectedEngine != null || gpuPriority
-        val toggleGpuPriority = {
-            val enabled = !gpuPriority
-            if (FrameGen.setGpuPriority(context, enabled)) gpuPriority = enabled
-            else Toast.makeText(context, R.string.frame_gen_gpu_priority_not_saved, Toast.LENGTH_LONG).show()
-            priorityNeedsRestart = FrameGen.gpuPriorityNeedsRestart(context)
-        }
-        OutlinedButton(
-            onClick = toggleGpuPriority,
-            enabled = priorityEnabled,
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
-                .controllerConfirm(enabled = priorityEnabled, onClick = toggleGpuPriority).frameGenFocus(sessionHost),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-            colors = ButtonDefaults.outlinedButtonColors(
-                containerColor = if (gpuPriority) colors.primary.copy(alpha = 0.16f) else colors.surface,
-                contentColor = if (gpuPriority) colors.primary else colors.onSurface,
-            ),
-        ) {
-            Text(stringResource(R.string.frame_gen_gpu_priority) + if (gpuPriority) " ✓" else "")
-        }
-        Text(
-            stringResource(R.string.frame_gen_gpu_priority_hint),
-            style = MaterialTheme.typography.bodySmall,
-            color = colors.onSurfaceVariant,
-            modifier = Modifier.fillMaxWidth().padding(start = 4.dp, top = 4.dp),
-        )
-        if (priorityNeedsRestart) GpuPriorityRestart(sessionHost)
-
         if (selectedEngine == FrameGen.ENGINE_LSFG) {
             if (listLayout) {
                 Column(
@@ -406,31 +367,6 @@ internal fun FrameGenMenu(
     }
 }
 
-// The live compositor device still has the other GPU priority: offer the restart, as the display driver does. In a
-// session the button ends it first (the text says so).
-@Composable
-private fun GpuPriorityRestart(sessionHost: MenuHost?) {
-    val context = LocalContext.current
-    Text(
-        stringResource(if (SessionState.running) R.string.frame_gen_gpu_priority_restart_session else R.string.frame_gen_gpu_priority_restart),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.fillMaxWidth().padding(start = 4.dp, top = 4.dp),
-    )
-    val activity = context.findActivity()
-    if (activity != null) {
-        val restart = { FrameGen.restartToApply(activity) }
-        OutlinedButton(
-            onClick = restart,
-            modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
-                .controllerConfirm(onClick = restart).frameGenFocus(sessionHost),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-        ) {
-            Text(stringResource(R.string.gpu_restart_now))
-        }
-    }
-}
-
 @Composable
 private fun LsfgFlowScaleButton(
     percent: Int,
@@ -471,6 +407,15 @@ private fun LsfgNpuRow(mode: FrameGen.Mode, onPick: (FrameGen.Mode) -> Unit, liv
             mode.npu, enabled = reason == null || mode.npu, label = title,
             modifier = Modifier.testTag("setting-lsfg-npu"),
         ) { on -> onPick(mode.copy(npu = on)) }
+    }
+    if (mode.npu) {
+        val hudTitle = stringResource(R.string.lsfg_npu_hud_hold_title)
+        SettingsRow(hudTitle, stringResource(R.string.lsfg_npu_hud_hold_hint)) {
+            ToggleSwitch(
+                mode.npuHudHold, enabled = reason == null || mode.npuHudHold, label = hudTitle,
+                modifier = Modifier.testTag("setting-lsfg-npu-hud-hold"),
+            ) { on -> onPick(mode.copy(npuHudHold = on)) }
+        }
     }
 }
 

@@ -25,7 +25,6 @@
 #include <sys/ioctl.h>
 #include <time.h>
 #include <pthread.h>
-#include <stdatomic.h>
 #include <stdarg.h>
 #include <android/log.h>
 #include <android/hardware_buffer.h>
@@ -35,16 +34,9 @@
 #define LOGE(...) droiddeck_log("error", __VA_ARGS__)
 #define MOD_INVALID VKP_MOD_INVALID
 #include "../../adrenotools/include/adrenotools/driver.h"
-/* KGSL priority for the compositor's draw contexts when the opt-in GPU priority is on (1 highest .. 15 lowest, KGSL's
- * default 8), as in ZeroFG's original Xendroid integration. */
+/* KGSL priority of the compositor's draw contexts when its queue asks for high global priority (1 highest .. 15
+ * lowest, KGSL's default 8), as in ZeroFG's original Xendroid integration. */
 #define VKP_KGSL_PRIORITY 4
-/* Set from the Frame Generation menu before the compositor starts; read when its device is created. */
-static int g_gpu_priority_wanted;
-void vkp_present_set_gpu_priority(int on) { g_gpu_priority_wanted = on != 0; }
-/* The switch the live device was created with: -1 before the first device, else 0 or 1. The menu compares it with the
- * switch to offer a restart. */
-static atomic_int g_gpu_priority_live = -1;   // written on the compositor thread, read by the menu (JNI, UI thread)
-int vkp_present_gpu_priority_live(void) { return atomic_load(&g_gpu_priority_live); }
 
 enum vkp_image_source {
     VKP_IMAGE_SOURCE_NONE = 0,
@@ -840,6 +832,32 @@ static int has_ext(VkExtensionProperties *e, uint32_t n, const char *name) {
     return 0;
 }
 
+static VkResult create_device(const VkDeviceCreateInfo *dci, VkDeviceQueueCreateInfo *qci, int *high_priority) {
+    VkDeviceQueueGlobalPriorityCreateInfoEXT gp = {
+        .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_EXT,
+        .globalPriority = VK_QUEUE_GLOBAL_PRIORITY_HIGH_EXT};
+    qci->pNext = *high_priority ? &gp : NULL;
+    /* Turnip on KGSL accepts the Vulkan request without acting on it. With a custom driver, the adrenotools hook
+     * (libkgsl_priority_hook.so) sets the KGSL priority of the draw contexts this vkCreateDevice creates. It is raised
+     * only together with the Vulkan request, so a driver that refuses the request gets neither. */
+    adrenotools_set_context_priority(*high_priority ? VKP_KGSL_PRIORITY : 0);
+    VkResult dr = g_vk.CreateDevice(g_pd, dci, NULL, &g_dev);
+    if (dr == VK_ERROR_NOT_PERMITTED_EXT && *high_priority) {
+        qci->pNext = NULL;
+        adrenotools_set_context_priority(0);
+        const VkResult plain = g_vk.CreateDevice(g_pd, dci, NULL, &g_dev);
+        if (plain == VK_SUCCESS) {
+            droiddeck_log("gpu", "the driver refused a high-priority compositor queue (%s); using the default priority",
+                          vk_result_name(dr));
+            *high_priority = 0;
+        }
+        dr = plain;
+    }
+    adrenotools_set_context_priority(0);
+    qci->pNext = NULL;
+    return dr;
+}
+
 static int is_proprietary(VkDriverId id) {
     return id == VK_DRIVER_ID_ARM_PROPRIETARY || id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY ||
            id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY || id == VK_DRIVER_ID_SAMSUNG_PROPRIETARY ||
@@ -1002,75 +1020,38 @@ static int dev_init_once(void) {
         dev_exts[n_dev_exts++] = VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME;
         dev_exts[n_dev_exts++] = VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME;
     }
-    /* Opt-in (Frame Generation menu, off by default; read once per app process, when the compositor creates its
-     * device, so a change applies after DroidDeck restarts): the compositor's queue asks for high global priority, so its work (copy, upscale, frame generation) is not queued behind a game that
-     * saturates the GPU. Turnip on KGSL accepts the Vulkan request without effect, so the KGSL context priority
-     * hook does it there. KGSL is raised only together with an accepted Vulkan request: a driver without the
-     * extension, or one that refuses it, gets neither. */
-    const int want_priority = g_gpu_priority_wanted;
-    const char *global_priority_ext = !want_priority ? NULL
-                                    : has_ext(exts, ne, "VK_KHR_global_priority") ? "VK_KHR_global_priority"
-                                    : has_ext(exts, ne, "VK_EXT_global_priority") ? "VK_EXT_global_priority" : NULL;
-    if (global_priority_ext) dev_exts[n_dev_exts++] = global_priority_ext;
+    const char *priority_ext = has_ext(exts, ne, "VK_KHR_global_priority") ? "VK_KHR_global_priority"
+                             : has_ext(exts, ne, VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME) ? VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME
+                             : NULL;
+    if (priority_ext) dev_exts[n_dev_exts++] = priority_ext;
+    int high_priority = priority_ext != NULL;
     free(exts);
 
     float prio = 1.0f;
-    VkDeviceQueueGlobalPriorityCreateInfoKHR global_priority = {
-        .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_KHR,
-        .globalPriority = VK_QUEUE_GLOBAL_PRIORITY_HIGH_KHR};
     VkDeviceQueueCreateInfo qci = {.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
-                                   .pNext = global_priority_ext ? &global_priority : NULL,
                                    .queueFamilyIndex = g_qfam, .queueCount = 1, .pQueuePriorities = &prio};
     const void *fg_features = vkp_framegen_device_features(g_inst, vk_loader_gipa(), g_pd);
     VkDeviceCreateInfo dci = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = fg_features,
                               .queueCreateInfoCount = 1, .pQueueCreateInfos = &qci,
                               .enabledExtensionCount = n_dev_exts, .ppEnabledExtensionNames = dev_exts};
-    const uint32_t raised_before = adrenotools_context_priority_raised();
-    adrenotools_set_context_priority(global_priority_ext ? VKP_KGSL_PRIORITY : 0);
-    VkResult dr = g_vk.CreateDevice(g_pd, &dci, NULL, &g_dev);
-    const char *global_priority_state = !want_priority ? "off" : global_priority_ext ? "high" : "unsupported";
-    if (global_priority_ext && (dr == VK_ERROR_NOT_PERMITTED_KHR || dr == VK_ERROR_INITIALIZATION_FAILED)) {
-        global_priority_state = "refused";
-        qci.pNext = NULL;
-        dci.enabledExtensionCount = --n_dev_exts;
-        adrenotools_set_context_priority(0);
-        dr = g_vk.CreateDevice(g_pd, &dci, NULL, &g_dev);
-    }
+    const uint32_t kgsl_raised_before = adrenotools_context_priority_raised();
+    VkResult dr = create_device(&dci, &qci, &high_priority);
     if (dr != VK_SUCCESS && fg_features) {
         droiddeck_log("framegen", "the driver refused the LSFG feature set (%s); device created without it",
                    vk_result_name(dr));
         dci.pNext = NULL;
         fg_features = NULL;
-        /* The first refusal may have been the feature set's rather than the priority's: ask for the
-         * priority again without it. */
-        if (global_priority_ext && !qci.pNext) {
-            global_priority_state = "high";
-            qci.pNext = &global_priority;
-            dci.enabledExtensionCount = ++n_dev_exts;
-            adrenotools_set_context_priority(VKP_KGSL_PRIORITY);
-        }
-        dr = g_vk.CreateDevice(g_pd, &dci, NULL, &g_dev);
-        /* The priority may be what this driver refuses once the feature set is gone. */
-        if (qci.pNext && (dr == VK_ERROR_NOT_PERMITTED_KHR || dr == VK_ERROR_INITIALIZATION_FAILED)) {
-            global_priority_state = "refused";
-            qci.pNext = NULL;
-            dci.enabledExtensionCount = --n_dev_exts;
-            adrenotools_set_context_priority(0);
-            dr = g_vk.CreateDevice(g_pd, &dci, NULL, &g_dev);
-        }
+        dr = create_device(&dci, &qci, &high_priority);
     }
-    adrenotools_set_context_priority(0);
-    if (want_priority)
-        droiddeck_log("perf", "compositor GPU priority: vk_global_priority=%s kgsl_priority requested=%d contexts_raised=%u",
-                      global_priority_state, qci.pNext ? VKP_KGSL_PRIORITY : 0,
-                      adrenotools_context_priority_raised() - raised_before);
     if (dr != VK_SUCCESS) {
         LOGE("present: vkCreateDevice failed"); g_dev_state = -1;
         set_fault("vkCreateDevice failed on %s (%s)", g_gpu_name[0] ? g_gpu_name : "the display GPU", vk_result_name(dr));
         return -1;
     }
-    atomic_store(&g_gpu_priority_live, want_priority);
     vk_loader_load_device(g_dev);
+    if (high_priority) droiddeck_log("gpu", "compositor queue runs at high GPU priority");
+    const uint32_t kgsl_raised = adrenotools_context_priority_raised() - kgsl_raised_before;
+    if (kgsl_raised) droiddeck_log("gpu", "compositor KGSL contexts at priority %d: %u", VKP_KGSL_PRIORITY, kgsl_raised);
     log_display_driver();
     g_vk.GetDeviceQueue(g_dev, g_qfam, 0, &g_queue);
     vkp_gpu_busy_device(g_pd, g_dev, g_qfam);
@@ -1616,7 +1597,7 @@ static void init_black_image(void) {
 }
 
 static int record_bars_clear(VkCommandBuffer cmd, VkImage img, const VkImageBlit *covered) {
-    if (g_black_state != 1 || !covered) return 0;
+    if (!covered) return 0;
     const int W = (int)g_extent.width, H = (int)g_extent.height;
     int x0 = covered->dstOffsets[0].x, x1 = covered->dstOffsets[1].x;
     int y0 = covered->dstOffsets[0].y, y1 = covered->dstOffsets[1].y;
@@ -1633,6 +1614,7 @@ static int record_bars_clear(VkCommandBuffer cmd, VkImage img, const VkImageBlit
     if (x0 > 0) { rects[n][0] = 0;  rects[n][1] = y0; rects[n][2] = x0; rects[n][3] = y1; n++; }
     if (x1 < W) { rects[n][0] = x1; rects[n][1] = y0; rects[n][2] = W;  rects[n][3] = y1; n++; }
     if (!n) return 1;
+    if (g_black_state != 1) return 0;
     VkImageBlit blits[4];
     for (int i = 0; i < n; i++)
         blits[i] = (VkImageBlit){.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
@@ -2468,6 +2450,32 @@ static int draw_to_scene_blit(const struct vkp_draw *d, int scene_w, int scene_h
     return map_draw(d, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, (float)scene_w, (float)scene_h, blit);
 }
 
+static int find_opaque_cover(const struct vkp_draw *draws, int n, int scene_w, int scene_h,
+                             int to_scene, VkImageBlit *blit) {
+    for (int i = n - 1; i >= 0; i--) {
+        const struct vkp_draw *d = &draws[i];
+        if (!d->img || d->blend || d->dx > 0 || d->dy > 0 || d->dx + d->dw < scene_w ||
+            d->dy + d->dh < scene_h) continue;
+        if (to_scene ? draw_to_scene_blit(d, scene_w, scene_h, blit) : draw_to_blit(d, blit))
+            return 1;
+    }
+    return 0;
+}
+
+static int scene_fully_replaced(const struct vkp_draw *draws, int n, int w, int h) {
+    for (int i = n - 1; i >= 0; i--) {
+        const struct vkp_draw *d = &draws[i];
+        if (!d->img || d->blend || d->dx > 0 || d->dy > 0 || d->dx + d->dw < w ||
+            d->dy + d->dh < h) continue;
+        VkImageBlit blit;
+        if (!draw_to_scene_blit(d, w, h, &blit)) continue;
+        if (blit.dstOffsets[0].x == 0 && blit.dstOffsets[0].y == 0 &&
+            blit.dstOffsets[1].x == w && blit.dstOffsets[1].y == h)
+            return 1;
+    }
+    return 0;
+}
+
 /* The NPU's work grows with the picture: in Auto mode a light filter runs on each image shown, a heavy one once
  * on the game's. The user can explicitly place the spatial upscaler before or after frame generation. */
 static int upscale_after_generation(void) {
@@ -2660,8 +2668,10 @@ static int compose_hdr(VkCommandBuffer cmd, const struct vkp_draw *draws, int n,
                               .srcAccessMask = VK_ACCESS_SHADER_READ_BIT, .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT};
     g_vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                             0, 0, NULL, 0, NULL, 1, &b);
-    VkClearColorValue black = {.float32 = {0.0f, 0.0f, 0.0f, 1.0f}};
-    g_vk.CmdClearColorImage(cmd, g_mixed.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
+    if (!scene_fully_replaced(draws, n, scene_w, scene_h)) {
+        VkClearColorValue black = {.float32 = {0.0f, 0.0f, 0.0f, 1.0f}};
+        g_vk.CmdClearColorImage(cmd, g_mixed.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
+    }
     VkMemoryBarrier mb = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
                           .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT};
     g_vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
@@ -3087,17 +3097,10 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
     free(bars);
 
     VkImage target = pass ? scene_img : g_images[img];
-    int covered = 0;
     VkImageBlit cover_blit;
-    if (!(hf && pass)) {
-        for (int i = draw_n - 1; i >= 0 && !covered; i--) {
-            const struct vkp_draw *d = pass ? &pass_draws[i] : &draws[i];
-            const int target_w = pass ? input_w : scene_w, target_h = pass ? input_h : scene_h;
-            if (!d->img || d->blend || d->dx > 0 || d->dy > 0 || d->dx + d->dw < target_w ||
-                d->dy + d->dh < target_h) continue;
-            covered = pass ? draw_to_scene_blit(d, input_w, input_h, &cover_blit) : draw_to_blit(d, &cover_blit);
-        }
-    }
+    const int covered = !(hf && pass) &&
+        find_opaque_cover(pass ? pass_draws : draws, draw_n,
+                          pass ? input_w : scene_w, pass ? input_h : scene_h, pass, &cover_blit);
     const int cleared = covered && (pass || record_bars_clear(cmd, target, &cover_blit));
     if (!cleared) {
         VkClearColorValue black = {.float32 = {0.0f, 0.0f, 0.0f, 1.0f}};
@@ -4016,15 +4019,8 @@ int vkp_pass_begin_generate_t2(int scene_w, int scene_h, const struct vkp_draw *
                             VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, (uint32_t)nb, bars);
     free(bars);
 
-    int covered = 0;
-    for (int i = pass_n - 1; i >= 0 && !covered; i--) {
-        const struct vkp_draw *d = &pass_draws[i];
-        VkImageBlit cover_blit;
-        if (!d->img || d->blend || d->dx > 0 || d->dy > 0 || d->dx + d->dw < input_w ||
-            d->dy + d->dh < input_h) continue;
-        covered = draw_to_scene_blit(d, input_w, input_h, &cover_blit);
-    }
-    if (!covered) {
+    VkImageBlit cover_blit;
+    if (!find_opaque_cover(pass_draws, pass_n, input_w, input_h, 1, &cover_blit)) {
         VkClearColorValue black = {.float32 = {0.0f, 0.0f, 0.0f, 1.0f}};
         g_vk.CmdClearColorImage(cmd, compose_dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
         VkMemoryBarrier mb = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
@@ -4235,15 +4231,8 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
         }
         if (vkp_effects_active()) vkp_effects_set_formats(scene_fmt, scene_fmt, !hf->tonemap);
     } else {
-        int covered = 0;
-        for (int i = pass_n - 1; i >= 0 && !covered; i--) {
-            const struct vkp_draw *d = &pass_draws[i];
-            VkImageBlit cover_blit;
-            if (!d->img || d->blend || d->dx > 0 || d->dy > 0 || d->dx + d->dw < input_w ||
-                d->dy + d->dh < input_h) continue;
-            covered = draw_to_scene_blit(d, input_w, input_h, &cover_blit);
-        }
-        if (!covered) {
+        VkImageBlit cover_blit;
+        if (!find_opaque_cover(pass_draws, pass_n, input_w, input_h, 1, &cover_blit)) {
             VkClearColorValue black = {.float32 = {0.0f, 0.0f, 0.0f, 1.0f}};
             g_vk.CmdClearColorImage(cmd, scene_img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
             VkMemoryBarrier mb = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
