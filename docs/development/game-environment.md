@@ -85,6 +85,18 @@ environment entries and is intentionally narrower than **Reset game profile**.
 Values are literal strings, with no shell expansion; quotes are only needed when
 the consuming program expects them.
 
+## Call of Duty 4 single player
+
+The Steam release of Call of Duty 4 (7940) searches for `Steam.dll` beside
+`iw3sp.exe` and in its parent folders. It does not find the copy in Proton's
+Windows Steam folder. This can stop startup with "Application load error (0x02)".
+
+For that launch, DroidDeck copies the Steam client's own 32-bit
+`legacycompat/Steam.dll` next to the executable if no copy exists. It removes
+the file after Proton exits only if the file is still the same and unchanged.
+An interrupted session can leave a copy behind. The launcher never replaces
+an existing copy. Multiplayer and other games do not use this workaround.
+
 ## Saved compatibility mappings
 
 The file-backed `steam-compatibility` writer applies planned changes in a batch,

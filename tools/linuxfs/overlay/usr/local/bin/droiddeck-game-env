@@ -13,6 +13,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 import xml.etree.ElementTree as ElementTree
 
@@ -2200,9 +2201,52 @@ def diagnostic_game_exit(app_id, raw_code, source=None, wrapper_status=None):
     diagnostic_game_event("game_exit", app_id, values)
 
 
+@contextmanager
+def legacy_steam_dll(launch, env):
+  # COD4 SP searches the executable's ancestors, never Proton's Program Files (x86)/Steam.
+  if (len(launch) < 3 or launch[1] != "waitforexitandrun" or game_id(env) != "7940"
+      or Path(launch[2]).name.lower() != "iw3sp.exe"):
+    yield False
+    return
+  client = env.get("DD_X64_STEAM_ROOT") or env.get("STEAM_COMPAT_CLIENT_INSTALL_PATH")
+  install = env.get("STEAM_COMPAT_INSTALL_PATH")
+  folder = Path(launch[2]).parent
+  target = folder / "Steam.dll"
+  owned = None
+  ready = False
+  try:
+    try:
+      if client and install and folder.samefile(install) and not any(name.lower() == "steam.dll" for name in os.listdir(folder)):
+        source = Path(client) / "legacycompat/Steam.dll"
+        if pe_machine(source) == 0x14C:
+          data = source.read_bytes()
+          with target.open("xb") as output:
+            owned = os.fstat(output.fileno())
+            output.write(data)
+          ready = True
+    except OSError as error:
+      print(f"droiddeck-game-env: could not stage Steam.dll: {error}", file=sys.stderr)
+      if owned is not None:
+        raise
+    yield ready
+  finally:
+    if owned is not None:
+      try:
+        current = target.lstat()
+        expected = data if ready else data[:current.st_size]
+        if (os.path.samestat(owned, current) and current.st_size == len(expected)
+            and target.read_bytes() == expected and os.path.samestat(owned, target.lstat())):
+          target.unlink()
+      except FileNotFoundError:
+        pass
+      except OSError as error:
+        print(f"droiddeck-game-env: could not remove staged Steam.dll: {error}", file=sys.stderr)
+
+
 def start(launch, launch_env, digest, after=None, diagnostic_app_id=None):
     with GAME_DEBUG["desktop_program_logs"](launch_env) as (env, output):
-        code = start_process(launch, env, digest, after, diagnostic_app_id, output)
+        with legacy_steam_dll(launch, env) as staged:
+          code = start_process(launch, env, digest, after, diagnostic_app_id, output, staged)
         if output is not None:
             try:
                 print("droiddeck-game-env: desktop program exited with status %d" % code, file=sys.stderr, flush=True)
@@ -2211,13 +2255,13 @@ def start(launch, launch_env, digest, after=None, diagnostic_app_id=None):
         return code
 
 
-def start_process(launch, launch_env, digest, after=None, diagnostic_app_id=None, output=None):
+def start_process(launch, launch_env, digest, after=None, diagnostic_app_id=None, output=None, staged=False):
     if len(launch) > 1 and launch[1] == "waitforexitandrun":
         ubisoft_composition_off(launch[0], launch_env)
     launch, launch_env = system_graphics_launch(launch, launch_env)
     if len(launch) > 1 and launch[1] == "waitforexitandrun":
         record_replay_env(launch_env)
-    if after or diagnostic_app_id is not None or output is not None:
+    if staged or after or diagnostic_app_id is not None or output is not None:
         process = subprocess.Popen(launch, env=launch_env, stderr=output)
         if diagnostic_app_id is not None:
             diagnostic_game_event("game_start", diagnostic_app_id)

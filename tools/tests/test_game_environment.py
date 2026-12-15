@@ -967,6 +967,99 @@ class ReplayEnvRecordTest(unittest.TestCase):
             self.assertEqual(target.read_text(), "kept")
 
 
+class LegacySteamLoaderTest(unittest.TestCase):
+  def setUp(self):
+    folder = tempfile.TemporaryDirectory()
+    self.addCleanup(folder.cleanup)
+    root = Path(folder.name)
+    game = root / "Call of Duty 4"
+    game.mkdir()
+    self.target = game / "Steam.dll"
+    self.source = root / "Steam/legacycompat/Steam.dll"
+    self.source.parent.mkdir(parents=True)
+    self.source.write_bytes(pe_image(0x14C))
+    self.env = dict(STEAM_COMPAT_CLIENT_INSTALL_PATH=str(root / "Steam"),
+                    STEAM_COMPAT_INSTALL_PATH=str(game), STEAM_COMPAT_DATA_PATH=str(root / "7940"))
+    self.command = ["proton", "waitforexitandrun", str(game / "iw3sp.exe")]
+
+  def test_single_player_sees_the_client_copy_only_until_proton_exits(self):
+    def launch(*args, **kwargs):
+      self.assertEqual(self.source.read_bytes(), self.target.read_bytes())
+      self.assertFalse(self.target.samefile(self.source))
+      return mock.Mock(wait=lambda: 17)
+
+    with patch("subprocess.Popen", side_effect=launch), patch("os.execvpe", side_effect=AssertionError("must wait")):
+      self.assertEqual(17, MODULE["start"](self.command, self.env, None))
+    self.assertFalse(self.target.exists())
+
+  def test_failed_spawn_removes_our_copy_but_a_game_replacement_is_kept(self):
+    with patch("subprocess.Popen", side_effect=FileNotFoundError), self.assertRaises(FileNotFoundError):
+      MODULE["start"](self.command, self.env, None)
+    self.assertFalse(self.target.exists())
+    with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
+      self.assertTrue(staged)
+      self.target.write_bytes(b"custom")
+    self.assertEqual(b"custom", self.target.read_bytes())
+
+  def test_other_games_verbs_install_folders_and_incompatible_sources_get_no_copy(self):
+    for command, env in [
+      (self.command, dict(self.env, STEAM_COMPAT_DATA_PATH="/compatdata/42")),
+      (self.command, dict(self.env, STEAM_COMPAT_INSTALL_PATH="/other")),
+      ([*self.command[:2], str(self.target.with_name("iw3mp.exe"))], self.env),
+      (["proton", "run", self.command[2]], self.env),
+    ]:
+      with MODULE["legacy_steam_dll"](command, env) as staged:
+        self.assertFalse(staged)
+        self.assertFalse(self.target.exists())
+    self.source.write_bytes(pe_image(0x8664))
+    with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
+      self.assertFalse(staged)
+      self.assertFalse(self.target.exists())
+
+  def test_another_file_swapped_in_during_cleanup_is_not_removed(self):
+    read = Path.read_bytes
+
+    def swap_after_read(file):
+      data = read(file)
+      if file == self.target:
+        replacement = file.with_suffix(".new")
+        replacement.write_bytes(b"replacement")
+        replacement.replace(file)
+      return data
+
+    with patch.object(Path, "read_bytes", swap_after_read), MODULE["legacy_steam_dll"](self.command, self.env) as staged:
+      self.assertTrue(staged)
+    self.assertEqual(b"replacement", self.target.read_bytes())
+
+  def test_existing_dll_of_any_case_or_dangling_link_is_not_touched(self):
+    custom = self.target.with_name("STEAM.DLL")
+    custom.write_bytes(b"mod")
+    with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
+      self.assertFalse(staged)
+      self.assertFalse(self.target.is_file() and not custom.samefile(self.target))
+    self.assertEqual(b"mod", custom.read_bytes())
+    custom.unlink()
+    self.target.symlink_to("missing")
+    with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
+      self.assertFalse(staged)
+    self.assertTrue(self.target.is_symlink())
+
+  def test_disk_full_removes_the_partial_copy_before_proton_can_start(self):
+    original = Path.open
+
+    def partial_open(file, mode="r", *args, **kwargs):
+      handle = original(file, mode, *args, **kwargs)
+      if mode == "xb":
+        handle.write(b"MZ")
+        handle.write = mock.Mock(side_effect=OSError("disk full"))
+      return handle
+
+    with patch.object(Path, "open", partial_open), self.assertRaisesRegex(OSError, "disk full"):
+      with MODULE["legacy_steam_dll"](self.command, self.env):
+        self.fail("the partial DLL must not reach Proton")
+    self.assertFalse(self.target.exists())
+
+
 class SystemGraphicsLaunchTest(unittest.TestCase):
     def test_start_configures_ubisoft_with_proton_before_wrapping_the_game(self):
         with tempfile.TemporaryDirectory() as tmp:
