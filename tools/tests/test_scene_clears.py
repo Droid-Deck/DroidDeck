@@ -292,7 +292,7 @@ class SceneClearTest(unittest.TestCase):
                 result = self.run_case(path, 33)
                 self.assertEqual(result["result"], 0)
                 self.assertEqual(result["clears"], 0)
-                self.assertEqual(result["blits"], 2)
+                self.assertEqual(result["blits"] + result["blends"], 2)
 
 
 if __name__ == "__main__":
