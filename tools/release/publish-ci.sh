@@ -6,6 +6,7 @@ rm signed/SHA256SUMS-*.txt
 notes="$(cat notes-head.md)
 
 Signed build of $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA - in main, not yet in a DroidDeck release; for testing.
+Install in DroidDeck: https://droid-deck.dev/install/?build=$tag
 Commit: $GITHUB_SHA
 VersionCode: $(sed -n 's/^ *versionCode \([0-9][0-9]*\)$/\1/p' app/build.gradle)
 Each apk installs over a DroidDeck release and keeps its data. \`standard\` is the normal app; the others are the same app under another package name, installed beside it.
