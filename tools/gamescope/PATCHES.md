@@ -564,10 +564,14 @@ the app's "Touch cursor" switch (off by default) no longer hid anything: in the 
 and the X pointer move that follows it cleared `bCursorHidden`, and a game's own cursor image appeared under the
 finger. The new int convar `touch_cursor` (default 1, upstream behaviour; an int because the environment override goes
 through Lua, where 0 is true) is set from that switch, at session start through `gamescope_touch_cursor` and live
-through `gamescopectl`. At 0 a finger warp keeps the cursor hidden and counts itself in `ulHiddenTouchWarps`, and
-`MouseCursor::UpdatePosition` leaves the cursor hidden for the X pointer move that answers such a warp. Mouse motion,
-button presses, nested pointer warps, controller cursors moved through XTest and the game's own warps still show the
-cursor. Passthrough, which Big Picture uses, never warps the pointer for a finger and is unchanged.
+through `gamescopectl`. At 0 a finger warp keeps the cursor hidden and marks it `bCursorHiddenByTouch`; a warp that
+moves the pointer also stamps `ulLastHiddenTouchMoveTime`. X cannot say who moved its pointer, so
+`MouseCursor::UpdatePosition` leaves the cursor hidden for an X pointer move within `TouchPointerMoveWindow` (500 ms)
+of that stamp, which covers Xwayland's lag and coalesced warps without counting them, and forced relative mouse no
+longer re-shows a cursor a finger hid. Mouse motion, button presses and nested pointer warps clear both and show the
+cursor; controller cursors moved through XTest and the game's own warps show it once the window has passed, and right
+away after a tap that did not move the pointer. Passthrough, which Big Picture uses, never warps the pointer for a
+finger and is unchanged.
 
 ## 0998 Wayland backend: verified producer acquire fences for forwarded frames
 

@@ -27,23 +27,34 @@ MAIN = r'''
 struct Cursor {
     bool hidden = true;
     bool hasImage = true;
-    uint64_t hiddenTouchWarps = 0;
-    uint64_t seenHiddenTouchWarps = 0;
+    bool hiddenByTouch = false;
+    uint64_t lastHiddenTouchMove = 0;
+    uint64_t now = 1'000'000'000ul;
 
-    void warp(bool synthetic, bool fromTouch, bool touchCursor) {
+    void warp(bool synthetic, bool fromTouch, bool touchCursor, bool moves = true) {
         if (PointerWarpHidesCursor(synthetic, fromTouch, touchCursor)) {
-            hiddenTouchWarps++;
+            if (moves)
+                lastHiddenTouchMove = now;
+            hiddenByTouch = true;
             hidden = true;
         } else if (PointerWarpShowsCursor(synthetic, fromTouch, touchCursor)) {
             hidden = !hasImage;
+            hiddenByTouch = false;
+            lastHiddenTouchMove = 0;
         }
     }
 
     void xPointerMoved() {
-        if (PointerMoveShowsCursor(hiddenTouchWarps, seenHiddenTouchWarps))
+        if (PointerMoveShowsCursor(now, lastHiddenTouchMove))
             hidden = !hasImage;
-        seenHiddenTouchWarps = hiddenTouchWarps;
     }
+
+    void forcedRelativeFrame() {
+        if (ForcedRelativeShowsCursor(true, hidden, hiddenByTouch))
+            hidden = false;
+    }
+
+    void wait(uint64_t ns) { now += ns; }
 };
 
 int main() {
@@ -55,17 +66,44 @@ int main() {
     assert(off.hidden);
     off.xPointerMoved();
     assert(off.hidden);
+    off.wait(TouchPointerMoveWindow + 1);
     off.xPointerMoved();
     assert(!off.hidden);
 
-    Cursor drag;
-    drag.warp(false, true, false);
-    drag.warp(false, true, false);
-    drag.warp(false, true, false);
-    drag.xPointerMoved();
-    assert(drag.hidden);
-    drag.warp(false, false, false);
-    assert(!drag.hidden);
+    Cursor lagging;
+    lagging.warp(false, true, false);
+    lagging.wait(8'000'000ul);
+    lagging.warp(false, true, false);
+    lagging.xPointerMoved();
+    assert(lagging.hidden);
+    lagging.wait(50'000'000ul);
+    lagging.xPointerMoved();
+    assert(lagging.hidden);
+    lagging.warp(false, false, false);
+    assert(!lagging.hidden);
+    lagging.xPointerMoved();
+    assert(!lagging.hidden);
+
+    Cursor sameSpotTap;
+    sameSpotTap.warp(false, false, false);
+    sameSpotTap.wait(TouchPointerMoveWindow + 1);
+    sameSpotTap.warp(false, true, false, false);
+    assert(sameSpotTap.hidden);
+    sameSpotTap.warp(true, false, false);
+    sameSpotTap.xPointerMoved();
+    assert(!sameSpotTap.hidden);
+
+    Cursor forced;
+    forced.warp(false, true, false);
+    forced.forcedRelativeFrame();
+    assert(forced.hidden);
+    forced.wait(TouchPointerMoveWindow + 1);
+    forced.forcedRelativeFrame();
+    assert(forced.hidden);
+    forced.warp(false, false, false);
+    forced.hidden = true;
+    forced.forcedRelativeFrame();
+    assert(!forced.hidden);
 
     Cursor on;
     on.warp(false, true, true);
@@ -98,8 +136,10 @@ class GamescopeTouchCursorTest(unittest.TestCase):
             "PointerWarpHidesCursor",
             "PointerWarpShowsCursor",
             "PointerMoveShowsCursor",
+            "ForcedRelativeShowsCursor",
         ))
-        source = "#include <cstdint>\n" + helpers + MAIN
+        window = added[added.index("constexpr uint64_t TouchPointerMoveWindow"):]
+        source = "#include <cstdint>\n" + window[:window.index("\n") + 1] + helpers + MAIN
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "touch_cursor.cpp"
             exe = Path(tmp) / "touch_cursor"
@@ -112,7 +152,9 @@ class GamescopeTouchCursorTest(unittest.TestCase):
         self.assertRegex(added, r'ConVar<int> cv_touch_cursor\( "touch_cursor", 1,')
         self.assertIn("gamescope::PointerWarpHidesCursor( bSynthetic, bFromTouch, cv_touch_cursor.Get() != 0 )", added)
         self.assertIn("gamescope::PointerWarpShowsCursor( bSynthetic, bFromTouch, cv_touch_cursor.Get() != 0 )", added)
-        self.assertIn("gamescope::PointerMoveShowsCursor( ulHiddenTouchWarps, m_ulHiddenTouchWarps )", added)
+        self.assertIn("gamescope::PointerMoveShowsCursor( get_time_in_nanos(), wlserver.ulLastHiddenTouchMoveTime )", added)
+        self.assertIn("gamescope::ForcedRelativeShowsCursor( relative_mouse_forced(), wlserver.bCursorHidden, wlserver.bCursorHiddenByTouch )", added)
+        self.assertEqual(added.count("wlserver_end_touch_cursor_hide();"), 4)
         self.assertIn("TEST_CASE(\"mouse, nested pointer and synthetic warps keep their cursor behaviour\"", added)
 
     def test_the_app_sends_its_touch_cursor_switch_to_gamescope(self):
