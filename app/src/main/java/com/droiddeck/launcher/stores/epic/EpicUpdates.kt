@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.stores.epic
 
 import android.content.Context
+import android.os.Looper
 import androidx.compose.runtime.mutableStateMapOf
 import com.droiddeck.launcher.stores.CatalogItem
 import com.droiddeck.launcher.stores.InstalledStoreGame
@@ -27,6 +28,7 @@ internal object EpicUpdates {
     private val inFlightLock = Any()
     private val inFlight = HashSet<String>()
     private val pendingGame = HashMap<String, Pair<InstalledStoreGame, Boolean>>()
+    private val keyGeneration = HashMap<String, Int>()
     @Volatile private var generation = 0
 
     internal fun evaluate(buildVersion: String, installVersion: String): EpicUpdate? {
@@ -119,9 +121,17 @@ internal object EpicUpdates {
         val root = game.folder.parentFile?.parentFile ?: return
         val language = sidecar.extra[StoreLanguage.EXTRA]
         val item = itemForStart(app, sidecar)
-        available.remove(game.key)
-        checked.remove(game.key)
+        invalidate(game.key)
         StoresState.install(app, item, root, language)
+    }
+
+    internal fun invalidate(key: String) {
+        synchronized(inFlightLock) {
+            keyGeneration[key] = (keyGeneration[key] ?: 0) + 1
+            checked.remove(key)
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) available.remove(key)
+        else StoresState.post { available.remove(key) }
     }
 
     internal fun itemForStart(app: Context, sidecar: StoreGameSidecar): CatalogItem {
@@ -142,6 +152,7 @@ internal object EpicUpdates {
     fun clear() {
         synchronized(inFlightLock) {
             generation++
+            keyGeneration.clear()
             pendingGame.clear()
             checked.clear()
         }
@@ -230,11 +241,15 @@ internal object EpicUpdates {
         val snapshot = sidecar.installVersion
         val prior = checked[key]
         if (!force && prior != null && prior.first == snapshot && nowMs - prior.second < RECHECK_MS) return key in available
-        val started = generation
+        val (started, startedKey) = synchronized(inFlightLock) {
+            generation to (keyGeneration[key] ?: 0)
+        }
+        val stillValidLocked = { started == generation && (keyGeneration[key] ?: 0) == startedKey }
+        val stillValid = { synchronized(inFlightLock) { stillValidLocked() } }
         if (!isLoggedIn(app)) return key in available
         if (sidecar.state == StoreGameSidecar.STATE_UPDATING) {
             StoresState.post {
-                if (started == generation && currentSidecar(key)?.state == StoreGameSidecar.STATE_UPDATING) {
+                if (stillValid() && currentSidecar(key)?.state == StoreGameSidecar.STATE_UPDATING) {
                     available[key] = EpicUpdate("")
                 }
             }
@@ -242,7 +257,7 @@ internal object EpicUpdates {
         }
         if (snapshot.isBlank()) return false
         val token = accessToken(app)
-        val info = if (token != null && started == generation) {
+        val info = if (token != null && stillValid()) {
             beforeFetch()
             fetchManifest(token, sidecar.extra["namespace"].orEmpty(), sidecar.extra["catalogItemId"].orEmpty(), sidecar.id)
         } else {
@@ -250,12 +265,12 @@ internal object EpicUpdates {
         }
         val manifest = info ?: run {
             synchronized(inFlightLock) {
-                if (started == generation) checked.remove(key)
+                if (stillValidLocked()) checked.remove(key)
             }
             return false
         }
         val stale = synchronized(inFlightLock) {
-            if (started != generation) return@synchronized true
+            if (!stillValidLocked()) return@synchronized true
             if (currentSidecar(key)?.installVersion == snapshot) {
                 checked[key] = snapshot to nowMs
             }
@@ -265,7 +280,7 @@ internal object EpicUpdates {
         val update = evaluate(manifest.optString("buildVersion"), snapshot)
         StoresState.post {
             val current = currentSidecar(key)
-            if (started == generation && current != null && current.installVersion == snapshot) {
+            if (stillValid() && current != null && current.installVersion == snapshot) {
                 if (update != null) available[key] = update else available.remove(key)
             }
         }

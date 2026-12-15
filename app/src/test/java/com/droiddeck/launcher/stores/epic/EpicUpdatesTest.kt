@@ -271,4 +271,43 @@ class EpicUpdatesTest {
 
         assertEquals(listOf(false, true), seen)
     }
+
+    @Test fun invalidateDuringInFlightCheckDiscardsAvailableAndThrottle() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val sidecar = StoreGameSidecar(
+            Store.EPIC, "app7", "App7", "app.exe",
+            installVersion = "1.0.0",
+            extra = mapOf("namespace" to "ns", "catalogItemId" to "cat"),
+        )
+        val game = InstalledStoreGame(sidecar, File("/tmp/epic-test-7"))
+        var calls = 0
+
+        val stale = EpicUpdates.checkOneReserved(
+            ctx, game, force = false, nowMs = 1_000_000_000L,
+            isLoggedIn = { true },
+            accessToken = { "tok" },
+            currentSidecar = { sidecar },
+        ) { _, _, _, _ ->
+            calls++
+            EpicUpdates.invalidate(game.key)
+            JSONObject().put("buildVersion", "2.0.0")
+        }
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(stale)
+        assertNull(EpicUpdates.available[game.key])
+
+        val fresh = EpicUpdates.checkOneReserved(
+            ctx, game, force = false, nowMs = 1_000_001_000L,
+            isLoggedIn = { true },
+            accessToken = { "tok" },
+            currentSidecar = { sidecar },
+        ) { _, _, _, _ ->
+            calls++
+            JSONObject().put("buildVersion", "2.0.0")
+        }
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(fresh)
+        assertEquals(2, calls)
+        assertEquals("2.0.0", EpicUpdates.available[game.key]?.buildVersion)
+    }
 }

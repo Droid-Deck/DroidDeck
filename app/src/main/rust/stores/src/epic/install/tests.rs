@@ -687,14 +687,49 @@ fn prune_orphans_propagates_deletion_errors_and_retries_idempotently() {
     let first = prune_orphans(&root, &prev, &HashSet::new(), &cancel, &mut || true, &|_| {});
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
 
-    if let Err(err) = first {
-        assert!(matches!(err, Stop::Failed(ref m) if m.contains("locked/stuck.bin")), "{err:?}");
-        assert!(!root.join("first.bin").exists());
-        assert!(locked.join("stuck.bin").exists());
+    match first {
+        Ok(removed) => {
+            assert_eq!(removed, 2);
+            assert!(!root.join("first.bin").exists());
+            assert!(!locked.join("stuck.bin").exists());
+        }
+        Err(err) => {
+            assert!(matches!(err, Stop::Failed(ref m) if m.contains("locked/stuck.bin")), "{err:?}");
+            assert!(!root.join("first.bin").exists());
+            assert!(locked.join("stuck.bin").exists());
 
-        let retried = prune_orphans(&root, &prev, &HashSet::new(), &cancel, &mut || true, &|_| {}).unwrap();
-        assert_eq!(retried, 1);
-        assert!(!locked.join("stuck.bin").exists());
+            let retried = prune_orphans(&root, &prev, &HashSet::new(), &cancel, &mut || true, &|_| {}).unwrap();
+            assert_eq!(retried, 1);
+            assert!(!locked.join("stuck.bin").exists());
+        }
     }
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn safe_relative_rejects_line_breaks() {
+    assert!(!safe_relative("save\nnotes.txt"));
+    assert!(!safe_relative("save\rnotes.txt"));
+    assert!(!safe_relative("save.txt\r"));
+    assert!(safe_relative("sub/save-notes.txt"));
+}
+
+#[test]
+fn prune_orphans_preserves_selected_file_when_another_path_shares_inode() {
+    let root = temp_game("prune-same-inode");
+    let real = root.join("real");
+    let old = root.join("old");
+    fs::create_dir_all(&real).unwrap();
+    fs::create_dir_all(&old).unwrap();
+    fs::write(real.join("selected.bin"), b"keep").unwrap();
+    fs::hard_link(real.join("selected.bin"), old.join("alias.bin")).unwrap();
+
+    let prev = vec!["old/alias.bin".to_string()];
+    let selected = HashSet::from(["real/selected.bin"]);
+    let cancel = AtomicBool::new(false);
+    let removed = prune_orphans(&root, &prev, &selected, &cancel, &mut || true, &|_| {}).unwrap();
+    assert_eq!(removed, 0);
+    assert!(real.join("selected.bin").exists());
+    assert!(old.join("alias.bin").exists());
     let _ = fs::remove_dir_all(&root);
 }

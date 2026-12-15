@@ -113,6 +113,7 @@ impl Finished {
 pub fn safe_relative(path: &str) -> bool {
     !path.is_empty()
         && !path.starts_with('/')
+        && !path.contains(['\r', '\n'])
         && path.split('/').all(|seg| !seg.is_empty() && seg != "." && seg != "..")
 }
 
@@ -147,7 +148,17 @@ fn prune_orphans(
     before_delete: &mut dyn FnMut() -> bool,
     log: &dyn Fn(&str),
 ) -> Result<usize, Stop> {
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+
     let Ok(canonical_root) = fs::canonicalize(game_dir) else { return Ok(0) };
+    #[cfg(unix)]
+    let selected_ids: HashSet<(u64, u64)> = selected
+        .iter()
+        .filter_map(|rel| fs::metadata(canonical_root.join(rel)).ok())
+        .filter(|m| m.is_file())
+        .map(|m| (m.dev(), m.ino()))
+        .collect();
     let mut removed = 0usize;
     let mut gate_passed = false;
     'outer: for rel in previous {
@@ -166,7 +177,12 @@ fn prune_orphans(
                 }
             }
         }
-        if !fs::symlink_metadata(&cur).map(|m| m.is_file()).unwrap_or(false) {
+        let Ok(meta) = fs::symlink_metadata(&cur) else { continue };
+        if !meta.is_file() {
+            continue;
+        }
+        #[cfg(unix)]
+        if selected_ids.contains(&(meta.dev(), meta.ino())) {
             continue;
         }
         if !gate_passed {

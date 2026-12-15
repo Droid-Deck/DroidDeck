@@ -78,8 +78,9 @@ installed record (`StoreInstalls.complete`). Resume, update and repair are the s
 When the request names a `fileList`, a run that succeeds also writes the selected files there, one
 path per line, and removes the files the previous run recorded that this build no longer ships. Only
 a recorded path is removed, and only when it is a relative path inside the game folder and a regular
-file; anything else in the folder (saves, mods, the launcher metadata) is never in the list. A run
-that fails or is cancelled neither removes nor records. The first update of an install made before
+file; anything else in the folder (saves, mods, the launcher metadata) is never in the list. If a run
+fails or is cancelled during pruning, files already removed stay deleted, but the previous list is
+kept unchanged so the next run can retry idempotently. The first update of an install made before
 the list existed removes nothing.
 
 - **Schedule** (`epic/install/schedule.rs`). The pending files' parts form one timeline. A chunk is
