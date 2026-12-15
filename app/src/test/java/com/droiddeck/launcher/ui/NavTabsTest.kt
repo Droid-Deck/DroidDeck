@@ -147,7 +147,7 @@ class NavTabsTest : NavTabsFixture() {
 
     @Test fun companionsSitInMoreOnDualScreenDevicesOnly() {
         assertFalse("companions" in NavTabs.listed(state()))
-        assertEquals(listOf("frozen", "stores", "recomps", "soundtracks", "components", "storage", "sync", "decky", "boot-movies", "companions"),
+        assertEquals(listOf("frozen", "stores", "recomps", "soundtracks", "components", "storage", "sync", "decky", "boot-movies", "npu", "companions"),
             NavTabs.more(dualScreen()))
         ctx.getSharedPreferences("session", Context.MODE_PRIVATE).edit()
             .putInt("navTabLayout", 3)
