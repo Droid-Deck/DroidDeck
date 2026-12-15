@@ -595,7 +595,8 @@ def main(argv):
     env = environment(os.environ, target, folder, root, window, game_id)
     env.update(extra)
     if not argv:
-        link = None if verb != VERB or x86_64_tool(folder) else steam_ea_link(app, target.install, env["STEAM_COMPAT_DATA_PATH"])
+        handoff = verb == VERB and desktop is None and not x86_64_tool(folder)
+        link = steam_ea_link(app, target.install, env["STEAM_COMPAT_DATA_PATH"]) if handoff else None
         if link:
             say("%s is an EA game from Steam: DroidDeck's EA step starts it, as with the Steam client" % app)
             program = link

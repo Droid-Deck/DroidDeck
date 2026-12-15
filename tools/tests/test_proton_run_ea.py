@@ -64,7 +64,7 @@ class SteamEaLinkTest(unittest.TestCase):
 
 
 class NoSteamLaunchTest(unittest.TestCase):
-    def launch(self, tmp, tool_files=(), options="", verb=None):
+    def launch(self, tmp, tool_files=(), options="", verb=None, desktop=None):
         install, compatdata = SteamEaLinkTest.game(None, tmp)
         exe = install / "Game/Binaries/Win64/Game.exe"
         tool = Path(tmp) / "compatibilitytools.d/Tool"
@@ -86,7 +86,7 @@ class NoSteamLaunchTest(unittest.TestCase):
             "choose_tool": lambda appid, current, available: ("Tool", "test"),
         }), mock.patch("os.execve", execve), mock.patch("os.chdir"):
             with self.assertRaises(SystemExit):
-                RUN["main"](["--app", "1774580"] + (["--verb", verb] if verb else []))
+                RUN["main"](["--app", "1774580"] + (["--verb", verb] if verb else []) + (["--desktop", desktop] if desktop else []))
         return seen["argv"][2:], exe
 
     def test_an_arm64_tool_gets_the_ea_link(self):
@@ -103,6 +103,12 @@ class NoSteamLaunchTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             args, exe = self.launch(tmp, ("files/bin-arm64",), verb="run")
             self.assertEqual(args, [str(exe), "-own"])
+
+    def test_a_desktop_launch_keeps_the_game_itself(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args, exe = self.launch(tmp, ("files/bin-arm64",), desktop="1280x720")
+            self.assertEqual(args[0], "explorer.exe")
+            self.assertTrue(args[2].endswith("Game.exe"))
 
     def test_the_prefix_from_the_launch_options_decides(self):
         with tempfile.TemporaryDirectory() as tmp:
