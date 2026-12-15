@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.session
 
 import com.droiddeck.launcher.runtime.LinuxRuntime
+import com.droiddeck.launcher.runtime.NativeGuest
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -300,6 +301,23 @@ class ProtonExtrasTest {
         assertFalse(File(tools, "DroidDeck-Bionic-12.8-r3").exists())
         assertFalse(File(tools, "DroidDeck-Bionic-12.8-r5").exists())
         assertTrue(File(outside, "keep.txt").isFile)
+    }
+
+    @Test
+    fun bionicStandsInForDroidDeckProtonOnlyWithoutProot() {
+        val context = RuntimeEnvironment.getApplication()
+        val root = LinuxRuntime.rootDir(context)
+        val tools = File(root, "root/.local/share/Steam/compatibilitytools.d")
+        installTool(tools, "droiddeck-proton-arm64")
+        assertFalse(ProtonExtras.ownProtonInstalled(context))
+        installTool(tools, "DroidDeck-Bionic-14.1-r223")
+        assertFalse(ProtonExtras.ownProtonInstalled(context))
+        NativeGuest.hook(root).apply { parentFile?.mkdirs(); writeText("") }
+        File(root, "usr/lib/ld-linux-aarch64.so.1").writeText("")
+        assertTrue(ProtonExtras.ownProtonInstalled(context))
+        NativeGuest.hook(root).delete()
+        installTool(tools, "DroidDeck-Proton 11-14.1")
+        assertTrue(ProtonExtras.ownProtonInstalled(context))
     }
 
     @Test
