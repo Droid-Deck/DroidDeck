@@ -44,6 +44,7 @@ class GameGpuLaunchersTest(unittest.TestCase):
                            "    -*) ;;\n"
                            "    *) if [ -z \"$app\" ]; then app=$a; else deployment=$deployment-$a; fi ;;\n"
                            "  esac; done\n"
+                           "  case $app in app/*/*) app=${app#app/}; app=${app%%%%/*} ;; esac\n"
                            "  [ \"$app\" = org.example.App ] || exit 0\n"
                            "  if [ -n \"$show\" ]; then cat %s$deployment 2>/dev/null; else echo %s; fi\n"
                            "  exit 0\n"
@@ -67,9 +68,8 @@ class GameGpuLaunchersTest(unittest.TestCase):
     def wrapper(self, *args, session=SESSION):
         return self.run_env([sys.executable, str(BIN / "droiddeck-game-gpu"), *args, "--", str(self.report)], session)
 
-    def flatpak(self, session=SESSION, options=()):
-        return self.run_env(["bash", str(BIN / "droiddeck-flatpak-run"), *options, "--command=app", "org.example.App"],
-                            session)
+    def flatpak(self, session=SESSION, options=(), app="org.example.App"):
+        return self.run_env(["bash", str(BIN / "droiddeck-flatpak-run"), *options, "--command=app", app], session)
 
     def test_the_wrapper_gives_a_program_the_game_setting(self):
         self.assertEqual({key: "unset" for key in KEYS}, self.wrapper())
@@ -234,6 +234,9 @@ class GameGpuLaunchersTest(unittest.TestCase):
         game = {"TU_DEBUG": "sysmem", "DROIDDECK_GAME_TU_DEBUG": "nolrz"}
         self.assertEqual("sysmem", self.flatpak(game, options=("--commit=kept",))["TU_DEBUG"])
         self.assertEqual("nolrz", self.flatpak(game, options=("--commit=missing",))["TU_DEBUG"])
+        ref = "app/org.example.App/x86_64/stable"
+        self.assertEqual("sysmem", self.flatpak(game, options=("--commit=kept",), app=ref)["TU_DEBUG"])
+        self.assertEqual("nolrz", self.flatpak(game, options=("--commit=missing",), app=ref)["TU_DEBUG"])
 
     def test_a_snap_gets_the_game_setting_unless_it_is_chromium(self):
         try:
