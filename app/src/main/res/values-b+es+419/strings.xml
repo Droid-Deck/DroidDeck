@@ -2348,6 +2348,19 @@
     <string name="nexus_busy">Espera a que termine la descarga actual e inténtalo de nuevo.</string>
     <string name="nexus_game_moved">Los mods de Nexus de %1$s están registrados en %2$s, que ya no es donde está el juego. Quítalos antes de instalar más.</string>
     <string name="nexus_link_waiting">No se pudo contactar a Nexus Mods para encontrar el juego de este enlace. Se instalará en cuanto Nexus Mods responda.</string>
+    <string name="nexus_fomod_choose">%1$s tiene opciones. Elígelas abajo y luego presiona Instalar.</string>
+    <string name="nexus_fomod_step">Paso %1$d de %2$d · %3$s</string>
+    <string name="nexus_fomod_next">Siguiente</string>
+    <string name="nexus_fomod_pick_one">Elige uno</string>
+    <string name="nexus_fomod_pick_one_or_none">Elige uno o ninguno</string>
+    <string name="nexus_fomod_pick_some">Elige al menos uno</string>
+    <string name="nexus_fomod_pick_all">Todo incluido</string>
+    <string name="nexus_fomod_pick_any">Elige los que quieras</string>
+    <string name="nexus_fomod_required">Obligatorio</string>
+    <string name="nexus_fomod_recommended">Recomendado</string>
+    <string name="nexus_fomod_not_usable">No se puede usar con el juego tal como está configurado</string>
+    <string name="nexus_fomod_unmet">El instalador de %1$s indica que no funciona con este juego tal como está configurado.</string>
+    <string name="nexus_fomod_broken">No se pudo leer el instalador de %1$s: %2$s</string>
     <string name="nexus_endorsements">%1$s recomendaciones</string>
     <string name="nexus_downloads_count">%1$s descargas</string>
     <string name="nexus_sign_in_first">Inicia sesión en Nexus Mods con tu clave API para descargar.</string>
@@ -2373,7 +2386,6 @@
     <string name="nexus_installed">%1$s está instalado en %2$s.</string>
     <string name="nexus_file_gone">Nexus Mods ya no ofrece este archivo.</string>
     <string name="nexus_free_download">Presiona \"Slow download\" en Nexus Mods. DroidDeck instala el archivo cuando el sitio lo entrega.</string>
-    <string name="nexus_has_choices">%1$s tiene un instalador con opciones que DroidDeck todavía no puede elegir por ti. Elige un archivo sin opciones.</string>
     <string name="nexus_empty">%1$s no tiene archivos.</string>
     <string name="nexus_needs">Necesita</string>
     <string name="nexus_need_missing">Falta</string>

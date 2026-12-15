@@ -2227,6 +2227,19 @@
     <string name="nexus_busy">รอให้การดาวน์โหลดปัจจุบันเสร็จก่อน แล้วลองอีกครั้ง</string>
     <string name="nexus_game_moved">ม็อด Nexus ของ %1$s ถูกบันทึกไว้ที่ %2$s ซึ่งไม่ใช่ที่อยู่ของเกมแล้ว ลบออกก่อนติดตั้งเพิ่ม</string>
     <string name="nexus_link_waiting">ติดต่อ Nexus Mods เพื่อหาเกมของลิงก์นี้ไม่ได้ จะติดตั้งทันทีที่ Nexus Mods ตอบกลับ</string>
+    <string name="nexus_fomod_choose">%1$s มีตัวเลือก เลือกด้านล่าง แล้วกดติดตั้ง</string>
+    <string name="nexus_fomod_step">ขั้นที่ %1$d จาก %2$d · %3$s</string>
+    <string name="nexus_fomod_next">ถัดไป</string>
+    <string name="nexus_fomod_pick_one">เลือกหนึ่งรายการ</string>
+    <string name="nexus_fomod_pick_one_or_none">เลือกหนึ่งรายการหรือไม่เลือก</string>
+    <string name="nexus_fomod_pick_some">เลือกอย่างน้อยหนึ่งรายการ</string>
+    <string name="nexus_fomod_pick_all">รวมทั้งหมด</string>
+    <string name="nexus_fomod_pick_any">เลือกได้ตามต้องการ</string>
+    <string name="nexus_fomod_required">จำเป็น</string>
+    <string name="nexus_fomod_recommended">แนะนำ</string>
+    <string name="nexus_fomod_not_usable">ใช้กับเกมตามการตั้งค่าปัจจุบันไม่ได้</string>
+    <string name="nexus_fomod_unmet">ตัวติดตั้งของ %1$s แจ้งว่าใช้ไม่ได้กับเกมนี้ตามการตั้งค่าปัจจุบัน</string>
+    <string name="nexus_fomod_broken">อ่านตัวติดตั้งของ %1$s ไม่ได้: %2$s</string>
     <string name="nexus_endorsements">%1$s การรับรอง</string>
     <string name="nexus_downloads_count">%1$s ดาวน์โหลด</string>
     <string name="nexus_sign_in_first">ลงชื่อเข้าใช้ Nexus Mods ด้วยคีย์ API เพื่อดาวน์โหลด</string>
@@ -2252,7 +2265,6 @@
     <string name="nexus_installed">ติดตั้ง %1$s ใน %2$s แล้ว</string>
     <string name="nexus_file_gone">Nexus Mods ไม่มีไฟล์นี้ให้แล้ว</string>
     <string name="nexus_free_download">กด \"Slow download\" บน Nexus Mods แล้ว DroidDeck จะติดตั้งไฟล์เมื่อเว็บไซต์ส่งมาให้</string>
-    <string name="nexus_has_choices">%1$s มีตัวติดตั้งพร้อมตัวเลือกที่ DroidDeck ยังเลือกแทนคุณไม่ได้ เลือกไฟล์ที่ไม่มีตัวเลือก</string>
     <string name="nexus_empty">%1$s ไม่มีไฟล์</string>
     <string name="nexus_needs">ต้องการ</string>
     <string name="nexus_need_missing">ขาดหาย</string>

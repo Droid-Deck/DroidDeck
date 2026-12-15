@@ -2252,6 +2252,19 @@
     <string name="nexus_busy">Várd meg, amíg a mostani letöltés befejeződik, majd próbáld újra.</string>
     <string name="nexus_game_moved">A(z) %1$s Nexus-modjai itt vannak nyilvántartva: %2$s, de a játék már nem ott van. Távolítsd el őket, mielőtt újakat telepítesz.</string>
     <string name="nexus_link_waiting">A Nexus Mods nem volt elérhető a hivatkozáshoz tartozó játék megkereséséhez. Amint a Nexus Mods válaszol, települ.</string>
+    <string name="nexus_fomod_choose">A(z) %1$s beállítási lehetőségeket kínál. Válaszd ki őket lent, majd nyomd meg a Telepítés gombot.</string>
+    <string name="nexus_fomod_step">%1$d. lépés / %2$d · %3$s</string>
+    <string name="nexus_fomod_next">Tovább</string>
+    <string name="nexus_fomod_pick_one">Válassz egyet</string>
+    <string name="nexus_fomod_pick_one_or_none">Válassz egyet vagy egyet se</string>
+    <string name="nexus_fomod_pick_some">Válassz legalább egyet</string>
+    <string name="nexus_fomod_pick_all">Mind benne van</string>
+    <string name="nexus_fomod_pick_any">Válassz tetszés szerint</string>
+    <string name="nexus_fomod_required">Kötelező</string>
+    <string name="nexus_fomod_recommended">Ajánlott</string>
+    <string name="nexus_fomod_not_usable">A játék jelenlegi beállításával nem használható</string>
+    <string name="nexus_fomod_unmet">A(z) %1$s telepítője szerint nem működik ezzel a játékkal a jelenlegi beállítás mellett.</string>
+    <string name="nexus_fomod_broken">A(z) %1$s telepítője nem olvasható: %2$s</string>
     <string name="nexus_endorsements">%1$s ajánlás</string>
     <string name="nexus_downloads_count">%1$s letöltés</string>
     <string name="nexus_sign_in_first">A letöltéshez jelentkezz be a Nexus Modsba az API-kulcsoddal.</string>
@@ -2277,7 +2290,6 @@
     <string name="nexus_installed">%1$s telepítve ide: %2$s.</string>
     <string name="nexus_file_gone">A Nexus Mods már nem kínálja ezt a fájlt.</string>
     <string name="nexus_free_download">Nyomd meg a \"Slow download\" gombot a Nexus Modson. A DroidDeck telepíti a fájlt, amikor az oldal átadja.</string>
-    <string name="nexus_has_choices">A(z) %1$s telepítője választási lehetőségeket kínál, amelyeket a DroidDeck még nem tud helyetted kiválasztani. Válassz egy választás nélküli fájlt.</string>
     <string name="nexus_empty">A(z) %1$s nem tartalmaz fájlokat.</string>
     <string name="nexus_needs">Szükséges</string>
     <string name="nexus_need_missing">Hiányzik</string>

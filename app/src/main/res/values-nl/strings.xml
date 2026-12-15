@@ -2252,6 +2252,19 @@
     <string name="nexus_busy">Wacht tot de huidige download klaar is en probeer het dan opnieuw.</string>
     <string name="nexus_game_moved">De Nexus-mods van %1$s staan geregistreerd in %2$s, waar de game niet meer staat. Verwijder ze voordat je er meer installeert.</string>
     <string name="nexus_link_waiting">Nexus Mods was niet bereikbaar om de game van deze link te vinden. Hij wordt geïnstalleerd zodra Nexus Mods antwoordt.</string>
+    <string name="nexus_fomod_choose">%1$s heeft opties. Kies ze hieronder en druk dan op Installeren.</string>
+    <string name="nexus_fomod_step">Stap %1$d van %2$d · %3$s</string>
+    <string name="nexus_fomod_next">Volgende</string>
+    <string name="nexus_fomod_pick_one">Kies er één</string>
+    <string name="nexus_fomod_pick_one_or_none">Kies er één of geen</string>
+    <string name="nexus_fomod_pick_some">Kies er minstens één</string>
+    <string name="nexus_fomod_pick_all">Alles inbegrepen</string>
+    <string name="nexus_fomod_pick_any">Kies wat je wilt</string>
+    <string name="nexus_fomod_required">Vereist</string>
+    <string name="nexus_fomod_recommended">Aanbevolen</string>
+    <string name="nexus_fomod_not_usable">Niet bruikbaar met de game zoals die nu is ingesteld</string>
+    <string name="nexus_fomod_unmet">Het installatieprogramma van %1$s meldt dat het niet werkt met deze game zoals die nu is ingesteld.</string>
+    <string name="nexus_fomod_broken">Kan het installatieprogramma van %1$s niet lezen: %2$s</string>
     <string name="nexus_endorsements">%1$s aanbevelingen</string>
     <string name="nexus_downloads_count">%1$s downloads</string>
     <string name="nexus_sign_in_first">Log in bij Nexus Mods met je API-sleutel om te downloaden.</string>
@@ -2277,7 +2290,6 @@
     <string name="nexus_installed">%1$s is geïnstalleerd in %2$s.</string>
     <string name="nexus_file_gone">Nexus Mods biedt dit bestand niet meer aan.</string>
     <string name="nexus_free_download">Druk op Nexus Mods op \"Slow download\". DroidDeck installeert het bestand zodra de site het doorgeeft.</string>
-    <string name="nexus_has_choices">%1$s heeft een installatieprogramma met opties die DroidDeck nog niet voor je kan kiezen. Kies een bestand zonder opties.</string>
     <string name="nexus_empty">%1$s bevat geen bestanden.</string>
     <string name="nexus_needs">Vereist</string>
     <string name="nexus_need_missing">Ontbreekt</string>

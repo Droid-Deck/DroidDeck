@@ -2278,6 +2278,19 @@
     <string name="nexus_busy">Așteaptă să se termine descărcarea curentă, apoi încearcă din nou.</string>
     <string name="nexus_game_moved">Modurile Nexus pentru %1$s sunt înregistrate în %2$s, unde jocul nu mai este. Elimină-le înainte de a instala altele.</string>
     <string name="nexus_link_waiting">Nexus Mods nu a putut fi contactat pentru a găsi jocul acestui link. Se va instala imediat ce Nexus Mods răspunde.</string>
+    <string name="nexus_fomod_choose">%1$s are opțiuni. Alege-le mai jos, apoi apasă Instalează.</string>
+    <string name="nexus_fomod_step">Pasul %1$d din %2$d · %3$s</string>
+    <string name="nexus_fomod_next">Înainte</string>
+    <string name="nexus_fomod_pick_one">Alege una</string>
+    <string name="nexus_fomod_pick_one_or_none">Alege una sau niciuna</string>
+    <string name="nexus_fomod_pick_some">Alege cel puțin una</string>
+    <string name="nexus_fomod_pick_all">Toate incluse</string>
+    <string name="nexus_fomod_pick_any">Alege oricâte</string>
+    <string name="nexus_fomod_required">Obligatoriu</string>
+    <string name="nexus_fomod_recommended">Recomandat</string>
+    <string name="nexus_fomod_not_usable">Nu poate fi folosit cu jocul așa cum este configurat</string>
+    <string name="nexus_fomod_unmet">Programul de instalare al %1$s spune că nu funcționează cu acest joc așa cum este configurat.</string>
+    <string name="nexus_fomod_broken">Nu s-a putut citi programul de instalare al %1$s: %2$s</string>
     <string name="nexus_endorsements">%1$s aprecieri</string>
     <string name="nexus_downloads_count">%1$s descărcări</string>
     <string name="nexus_sign_in_first">Conectează-te la Nexus Mods cu cheia API pentru a descărca.</string>
@@ -2303,7 +2316,6 @@
     <string name="nexus_installed">%1$s este instalat în %2$s.</string>
     <string name="nexus_file_gone">Nexus Mods nu mai oferă acest fișier.</string>
     <string name="nexus_free_download">Apasă \"Slow download\" pe Nexus Mods. DroidDeck instalează fișierul când site-ul îl predă.</string>
-    <string name="nexus_has_choices">%1$s are un program de instalare cu opțiuni pe care DroidDeck încă nu le poate alege pentru tine. Alege un fișier fără opțiuni.</string>
     <string name="nexus_empty">%1$s nu conține fișiere.</string>
     <string name="nexus_needs">Necesită</string>
     <string name="nexus_need_missing">Lipsește</string>

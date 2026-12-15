@@ -2227,6 +2227,19 @@
     <string name="nexus_busy">Hãy chờ lượt tải hiện tại xong rồi thử lại.</string>
     <string name="nexus_game_moved">Các mod Nexus của %1$s được ghi nhận tại %2$s, nơi trò chơi không còn ở đó. Hãy gỡ chúng trước khi cài thêm.</string>
     <string name="nexus_link_waiting">Không thể kết nối Nexus Mods để tìm trò chơi cho liên kết này. Liên kết sẽ được cài ngay khi Nexus Mods phản hồi.</string>
+    <string name="nexus_fomod_choose">%1$s có các tùy chọn. Hãy chọn bên dưới rồi nhấn Cài đặt.</string>
+    <string name="nexus_fomod_step">Bước %1$d/%2$d · %3$s</string>
+    <string name="nexus_fomod_next">Tiếp</string>
+    <string name="nexus_fomod_pick_one">Chọn một</string>
+    <string name="nexus_fomod_pick_one_or_none">Chọn một hoặc không chọn</string>
+    <string name="nexus_fomod_pick_some">Chọn ít nhất một</string>
+    <string name="nexus_fomod_pick_all">Bao gồm tất cả</string>
+    <string name="nexus_fomod_pick_any">Chọn tùy ý</string>
+    <string name="nexus_fomod_required">Bắt buộc</string>
+    <string name="nexus_fomod_recommended">Khuyên dùng</string>
+    <string name="nexus_fomod_not_usable">Không dùng được với game theo thiết lập hiện tại</string>
+    <string name="nexus_fomod_unmet">Trình cài đặt của %1$s cho biết nó không hoạt động với game này theo thiết lập hiện tại.</string>
+    <string name="nexus_fomod_broken">Không đọc được trình cài đặt của %1$s: %2$s</string>
     <string name="nexus_endorsements">%1$s lượt ủng hộ</string>
     <string name="nexus_downloads_count">%1$s lượt tải</string>
     <string name="nexus_sign_in_first">Đăng nhập Nexus Mods bằng khóa API để tải xuống.</string>
@@ -2252,7 +2265,6 @@
     <string name="nexus_installed">Đã cài %1$s vào %2$s.</string>
     <string name="nexus_file_gone">Nexus Mods không còn cung cấp tệp này.</string>
     <string name="nexus_free_download">Nhấn \"Slow download\" trên Nexus Mods. DroidDeck sẽ cài tệp khi trang web chuyển giao.</string>
-    <string name="nexus_has_choices">%1$s có trình cài đặt với các tùy chọn mà DroidDeck chưa thể chọn thay bạn. Hãy chọn tệp không có tùy chọn.</string>
     <string name="nexus_empty">%1$s không có tệp nào.</string>
     <string name="nexus_needs">Cần</string>
     <string name="nexus_need_missing">Thiếu</string>

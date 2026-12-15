@@ -2304,6 +2304,19 @@
     <string name="nexus_busy">Počkejte na dokončení aktuálního stahování a zkuste to znovu.</string>
     <string name="nexus_game_moved">Mody z Nexusu pro %1$s jsou zaznamenány v %2$s, kde už hra není. Než nainstalujete další, odeberte je.</string>
     <string name="nexus_link_waiting">Nexus Mods se nepodařilo kontaktovat kvůli nalezení hry pro tento odkaz. Nainstaluje se, jakmile Nexus Mods odpoví.</string>
+    <string name="nexus_fomod_choose">%1$s má možnosti. Vyberte je níže a pak stiskněte Instalovat.</string>
+    <string name="nexus_fomod_step">Krok %1$d z %2$d · %3$s</string>
+    <string name="nexus_fomod_next">Další</string>
+    <string name="nexus_fomod_pick_one">Vyberte jednu</string>
+    <string name="nexus_fomod_pick_one_or_none">Vyberte jednu, nebo žádnou</string>
+    <string name="nexus_fomod_pick_some">Vyberte aspoň jednu</string>
+    <string name="nexus_fomod_pick_all">Vše zahrnuto</string>
+    <string name="nexus_fomod_pick_any">Vyberte libovolné</string>
+    <string name="nexus_fomod_required">Povinné</string>
+    <string name="nexus_fomod_recommended">Doporučené</string>
+    <string name="nexus_fomod_not_usable">Nelze použít s hrou v jejím současném nastavení</string>
+    <string name="nexus_fomod_unmet">Instalátor %1$s hlásí, že s touto hrou v jejím současném nastavení nefunguje.</string>
+    <string name="nexus_fomod_broken">Instalátor %1$s nelze přečíst: %2$s</string>
     <string name="nexus_endorsements">Doporučení: %1$s</string>
     <string name="nexus_downloads_count">Stažení: %1$s</string>
     <string name="nexus_sign_in_first">Ke stahování se přihlaste do Nexus Mods svým klíčem API.</string>
@@ -2329,7 +2342,6 @@
     <string name="nexus_installed">%1$s je nainstalován do %2$s.</string>
     <string name="nexus_file_gone">Nexus Mods tento soubor už nenabízí.</string>
     <string name="nexus_free_download">Na Nexus Mods stiskněte \"Slow download\". DroidDeck soubor nainstaluje, jakmile ho stránka předá.</string>
-    <string name="nexus_has_choices">%1$s má instalátor s možnostmi, které za vás DroidDeck zatím neumí zvolit. Vyberte soubor bez možností.</string>
     <string name="nexus_empty">%1$s neobsahuje žádné soubory.</string>
     <string name="nexus_needs">Vyžaduje</string>
     <string name="nexus_need_missing">Chybí</string>

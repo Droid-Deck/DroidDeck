@@ -32,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -133,11 +134,11 @@ internal fun NexusPage(s: FrontEndState, modifier: Modifier) {
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { NexusAccount.key(context); NexusAccount.refresh(context) } }
     val current = targets.list.firstOrNull { it.target.key == NexusView.game } ?: targets.list.firstOrNull()
     // A link from the site's download button installs into the game it is for. It stays pending while another job runs
-    // and while games are still being looked up, and is cleared only once handled.
+    // or an installer's options wait, and while games are still being looked up, and is cleared only once handled.
     val incoming = NexusInstaller.incoming
-    LaunchedEffect(incoming, targets, NexusInstaller.busy) {
+    LaunchedEffect(incoming, targets, NexusInstaller.busy, NexusInstaller.choosing) {
         val link = incoming ?: return@LaunchedEffect
-        if (NexusInstaller.busy != null) return@LaunchedEffect
+        if (NexusInstaller.busy != null || NexusInstaller.choosing != null) return@LaunchedEffect
         val match = targets.list.firstOrNull { it.game.domain == link.domain }
         val target = withContext(Dispatchers.IO) { NexusInstaller.waitingFor(context, link) } ?: match?.target
         if (target == null) {
@@ -247,13 +248,17 @@ private fun NexusBrowser(targets: List<NexusTarget>, current: NexusTarget, insta
             NexusView.installedOnly = true
         }
     }
-    NexusStatus(current.target.key)
+    // An installer's options can be long, so they scroll with the grid instead of squeezing it. Options waiting for another
+    // game show here too, since nothing else can start until they are installed or cancelled.
+    val picking = NexusInstaller.choosing != null && NexusInstaller.busy == null
+    if (!picking) NexusStatus(current.target.key)
     val level = LibraryDisplay.level
     LazyVerticalGrid(
         columns = remember(level) { LevelCells(NexusTileWidth, level) }, state = NexusView.grid,
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp), modifier = Modifier.fillMaxSize().testTag("nexus-list"),
     ) {
+        if (picking) item(key = "choices", span = { GridItemSpan(maxLineSpan) }) { NexusStatus(current.target.key) }
         if (NexusView.installedOnly) {
             if (mine.isEmpty()) item(key = "none", span = { GridItemSpan(maxLineSpan) }) { Note(stringResource(R.string.nexus_none_installed)) }
             else item(key = "installed", span = { GridItemSpan(maxLineSpan) }) { NexusInstalledGroup(mine, current) }
@@ -286,6 +291,14 @@ private fun sortLabel(sort: NexusMods.Sort) = stringResource(when (sort) {
 @Composable
 internal fun NexusStatus(game: Long) {
     val busy = NexusInstaller.busy
+    NexusInstaller.choosing?.takeIf { busy == null }?.let { choice ->
+        Column(Modifier.fillMaxWidth().padding(top = 4.dp).testTag("nexus-status")) {
+            NexusInstaller.note?.let { Note(it) }
+            if (choice.target.key != game) Note(stringResource(R.string.nexus_installs_in, choice.target.name))
+            key(choice) { NexusFomodChoices(choice) }
+        }
+        return
+    }
     val text = busy ?: NexusInstaller.note?.takeIf { NexusInstaller.noteFor == game } ?: NexusPageNotes.note ?: return
     Column(Modifier.fillMaxWidth().padding(top = 4.dp).testTag("nexus-status")) {
         Note(text)
