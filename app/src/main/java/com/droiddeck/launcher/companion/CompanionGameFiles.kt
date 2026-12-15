@@ -28,6 +28,12 @@ object CompanionGameFiles {
         dir?.takeIf { it.isNotEmpty() && '/' !in it }?.let { File(library, "steamapps/common/$it") }?.takeIf { it.isDirectory }
     }
 
+    /** [appId]'s name from its Steam manifest in any library DroidDeck knows, or null when it is not installed. */
+    fun gameName(context: Context, appId: Long): String? = Library.steamLibraries(context).firstNotNullOfOrNull { (library, _) ->
+        val manifest = File(library, "steamapps/appmanifest_$appId.acf").takeIf { it.isFile } ?: return@firstNotNullOfOrNull null
+        runCatching { KeyValues.parse(manifest.readText()).let { it.child("AppState") ?: it }.string("name") }.getOrNull()?.ifEmpty { null }
+    }
+
     private fun stateDir(context: Context) = File(CompanionStore.root(context), STATE)
 
     /** Whether files a package put in [appId]'s folder are still recorded there. */

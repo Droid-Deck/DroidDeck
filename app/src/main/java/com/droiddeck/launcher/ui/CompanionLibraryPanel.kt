@@ -30,9 +30,10 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.companion.CompanionCatalog
+import com.droiddeck.launcher.companion.CompanionGameFiles
 import com.droiddeck.launcher.companion.CompanionManifest
 import com.droiddeck.launcher.companion.CompanionStore
-import com.droiddeck.launcher.input.SteamTouchConfig
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -80,17 +81,26 @@ internal class CompanionPackagesActions(
 
 internal data class OfferLabels(val verified: String, val imported: String, val gameFiles: String)
 
+/** What the bottom-screen list and the Companions tab both read. */
+internal class CompanionLibrary(
+    val installed: List<CompanionStore.Installed>,
+    val catalog: List<CompanionCatalog.Entry>?,
+    val catalogFailed: Boolean,
+    val names: Map<Long, String>,
+    val verified: Set<String>,
+    val files: List<File>,
+    val labels: OfferLabels,
+) {
+    val games: Set<Long> get() = (installed.flatMap { it.manifest.steamApps } + catalog.orEmpty().flatMap { it.games }).toSet()
+}
+
+/** Installed packages, the catalog, game names and the import folder; [rereadFiles] changing rereads the folder. */
 @Composable
-internal fun CompanionLibraryPanel(appId: Long?) {
+internal fun rememberCompanionLibrary(extraGame: Long? = null, rereadFiles: Any? = null): CompanionLibrary {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val revision = CompanionStore.revision.intValue
-    var busy by remember { mutableStateOf<String?>(null) }
-    var note by remember { mutableStateOf<String?>(null) }
     val installed = remember(revision) { CompanionStore.installed(context) }
-    val enabled = remember(revision, appId) { appId?.let { CompanionStore.enabledId(context, it) } }
-    // Tapping Packages rereads the import folder, even when the list was already showing.
-    val files = remember(revision, CompanionUi.libraryOpen.value) {
+    val files = remember(revision, rereadFiles) {
         CompanionUi.importDir().also { it.mkdirs() }.listFiles()
             ?.filter { it.isFile && (it.name.endsWith(".ddcompanion", true) || it.name.endsWith(".zip", true)) }
             ?.sortedByDescending { it.lastModified() }.orEmpty()
@@ -103,12 +113,12 @@ internal fun CompanionLibraryPanel(appId: Long?) {
         catalog = loaded
         catalogFailed = loaded == null
     }
-    val games = remember(installed, catalog, appId) {
-        (installed.flatMap { it.manifest.steamApps } + catalog.orEmpty().flatMap { it.games } + listOfNotNull(appId)).toSet()
+    val games = remember(installed, catalog, extraGame) {
+        (installed.flatMap { it.manifest.steamApps } + catalog.orEmpty().flatMap { it.games } + listOfNotNull(extraGame)).toSet()
     }
     LaunchedEffect(games) {
         names = withContext(Dispatchers.IO) {
-            games.mapNotNull { id -> SteamTouchConfig.gameName(context, id.toInt())?.let { id to it } }.toMap()
+            games.mapNotNull { id -> CompanionGameFiles.gameName(context, id)?.let { id to it } }.toMap()
         }
     }
     val verified = remember(installed) { installed.filter { CompanionCatalog.verified(context, it) }.map { it.manifest.id }.toSet() }
@@ -116,12 +126,18 @@ internal fun CompanionLibraryPanel(appId: Long?) {
         verified = stringResource(R.string.companion_verified), imported = stringResource(R.string.companion_unverified),
         gameFiles = stringResource(R.string.companion_game_files),
     )
-    val offers = remember(installed, catalog, enabled, names, verified, labels) {
-        companionOffers(installed, catalog.orEmpty(), enabled, names, verified, labels)
-    }
+    return CompanionLibrary(installed, catalog, catalogFailed, names, verified, files, labels)
+}
 
-    // Turning a package on shows its page, unless the list must stay to say the game needs a restart.
-    fun work(label: String, body: () -> String?) {
+/** Runs one package change at a time off the main thread and keeps what it said, or its error, to show. */
+internal class CompanionJobs(private val scope: CoroutineScope) {
+    var busy by mutableStateOf<String?>(null)
+        private set
+    var note by mutableStateOf<String?>(null)
+        private set
+    val status: String? get() = busy ?: note
+
+    fun run(label: String, body: () -> String?) {
         if (busy != null) return
         busy = label
         note = null
@@ -135,6 +151,31 @@ internal fun CompanionLibraryPanel(appId: Long?) {
             }
         }
     }
+}
+
+@Composable
+internal fun rememberCompanionJobs(): CompanionJobs {
+    val scope = rememberCoroutineScope()
+    return remember(scope) { CompanionJobs(scope) }
+}
+
+@Composable
+internal fun CompanionLibraryPanel(appId: Long?) {
+    val context = LocalContext.current
+    val revision = CompanionStore.revision.intValue
+    val jobs = rememberCompanionJobs()
+    // Tapping Packages rereads the import folder, even when the list was already showing.
+    val library = rememberCompanionLibrary(appId, CompanionUi.libraryOpen.value)
+    val catalog = library.catalog
+    val files = library.files
+    val names = library.names
+    val enabled = remember(revision, appId) { appId?.let { CompanionStore.enabledId(context, it) } }
+    val offers = remember(library.installed, catalog, enabled, names, library.verified, library.labels) {
+        companionOffers(library.installed, catalog.orEmpty(), setOfNotNull(enabled), names, library.verified, library.labels)
+    }
+
+    // Turning a package on shows its page, unless the list must stay to say the game needs a restart.
+    fun work(label: String, body: () -> String?) = jobs.run(label, body)
     val restartNote = stringResource(R.string.companion_restart_game)
     val offLabel = stringResource(R.string.companion_off)
     val actions = CompanionPackagesActions(
@@ -184,9 +225,9 @@ internal fun CompanionLibraryPanel(appId: Long?) {
             forGame = appId?.let { id -> offers.filter { id in it.games } }.orEmpty(),
             all = offers,
             files = files.map { it.name to android.text.format.Formatter.formatShortFileSize(context, it.length()) },
-            status = busy ?: note,
-            busy = busy != null,
-            catalogOffline = catalogFailed,
+            status = jobs.status,
+            busy = jobs.busy != null,
+            catalogOffline = library.catalogFailed,
         ),
         actions,
     )
@@ -194,7 +235,7 @@ internal fun CompanionLibraryPanel(appId: Long?) {
 
 /** Installed packages and catalog entries merged by id, installed ones first, each part sorted by name. */
 internal fun companionOffers(
-    installed: List<CompanionStore.Installed>, catalog: List<CompanionCatalog.Entry>, enabled: String?,
+    installed: List<CompanionStore.Installed>, catalog: List<CompanionCatalog.Entry>, on: Set<String>,
     names: Map<Long, String>, verified: Set<String>, labels: OfferLabels,
 ): List<CompanionOffer> {
     val byId = installed.associateBy { it.manifest.id }
@@ -206,7 +247,7 @@ internal fun companionOffers(
         val game = games.firstNotNullOfOrNull { names[it] }
         val hint = if (pkg != null) {
             val origin = if (id in verified) labels.verified else labels.imported
-            (if (id == enabled) changes(pkg, labels.gameFiles) else null)
+            (if (id in on) companionChanges(pkg, labels.gameFiles) else null)
                 ?: listOfNotNull(origin, game, pkg.author.ifEmpty { null }, pkg.version).joinToString(" · ")
         } else {
             entry!!.description.ifEmpty { listOfNotNull(game, entry.author.ifEmpty { null }).joinToString(" · ") }
@@ -219,7 +260,7 @@ internal fun companionOffers(
             games = games,
             installed = pkg != null,
             update = pkg != null && entry != null && entry.version != pkg.version,
-            on = id == enabled,
+            on = id in on,
         )
     }.sortedWith(compareBy({ !it.installed }, { it.name.lowercase() }))
 }
@@ -294,7 +335,7 @@ private fun OfferArt(offer: CompanionOffer) {
 }
 
 /** What turning a package on changes, in one line, so the player sees it before agreeing. */
-private fun changes(m: CompanionManifest, gameFiles: String): String? = buildList {
+internal fun companionChanges(m: CompanionManifest, gameFiles: String): String? = buildList {
     m.install.exe?.let { add("${it.replace} → ${it.with.substringAfterLast('/')}") }
     if (m.install.args.isNotEmpty()) add(m.install.args.joinToString(" "))
     if (m.writesGameFiles) add(gameFiles)
