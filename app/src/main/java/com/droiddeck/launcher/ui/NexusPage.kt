@@ -134,11 +134,11 @@ internal fun NexusPage(s: FrontEndState, modifier: Modifier) {
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { NexusAccount.key(context); NexusAccount.refresh(context) } }
     val current = targets.list.firstOrNull { it.target.key == NexusView.game } ?: targets.list.firstOrNull()
     // A link from the site's download button installs into the game it is for. It stays pending while another job runs
-    // and while games are still being looked up, and is cleared only once handled.
+    // or an installer's options wait, and while games are still being looked up, and is cleared only once handled.
     val incoming = NexusInstaller.incoming
-    LaunchedEffect(incoming, targets, NexusInstaller.busy) {
+    LaunchedEffect(incoming, targets, NexusInstaller.busy, NexusInstaller.choosing) {
         val link = incoming ?: return@LaunchedEffect
-        if (NexusInstaller.busy != null) return@LaunchedEffect
+        if (NexusInstaller.busy != null || NexusInstaller.choosing != null) return@LaunchedEffect
         val match = targets.list.firstOrNull { it.game.domain == link.domain }
         val target = withContext(Dispatchers.IO) { NexusInstaller.waitingFor(context, link) } ?: match?.target
         if (target == null) {
