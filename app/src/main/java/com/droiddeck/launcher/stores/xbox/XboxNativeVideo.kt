@@ -161,7 +161,10 @@ internal class XboxNativeVideo(private val context: Context, eglBase: EglBase, p
         log("native frame generation: $frameGen, target ${if (fpsTarget > 0) fpsTarget else "screen"} fps" + (problem?.let { " ($it)" } ?: ""))
     }
 
-    fun stats(): FloatArray? = synchronized(lock) { if (attached) WaylandCompositor.nativeFrameGenStats() else null }
+    // No engine running (off, or it failed to start): no rates, so the overlay never shows a stopped engine's last numbers.
+    fun stats(): FloatArray? = synchronized(lock) {
+        if (attached && WaylandCompositor.nativeFrameGenActive()) WaylandCompositor.nativeFrameGenStats() else null
+    }
 
     fun frameGenProblem(): Int = synchronized(lock) { if (attached) WaylandCompositor.nativeFrameGenProblem() else -1 }
 
