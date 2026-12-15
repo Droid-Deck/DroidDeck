@@ -164,7 +164,11 @@ object AgentSetup {
         keys = harness.keys(LinuxRuntime.rootDir(app))
         if (privileged == null && !QuestExperimental.isSupported()) Thread({
             val available = runCatching { WirelessAdbFix.privilegeAvailable() }.getOrDefault(false)
-            main.post { if (privileged == null) privileged = available }
+            main.post {
+                if (privileged != null) return@post
+                privileged = available
+                if (available && detail[Step.CONNECTION] == app.getString(R.string.agent_connection_off)) detail.remove(Step.CONNECTION)
+            }
         }, "agent-privilege").start()
         val probes = mutableListOf<Pair<Step, List<String>>>()
         val generation = connectionGeneration
@@ -353,6 +357,8 @@ object AgentSetup {
             val last = output.lines().lastOrNull { it.isNotBlank() && !noise(it.trim()) }?.trim()?.take(160)
             when {
                 ok -> detail.remove(step)
+                // Where Connect stands in for Pair, the row keeps its own hint rather than the line about pairing.
+                step == Step.CONNECTION && privileged == true -> detail.remove(step)
                 step == Step.CONNECTION -> detail[step] = app.getString(
                     if (QuestExperimental.isSupported()) R.string.agent_connection_quest_off else R.string.agent_connection_off)
                 step.required && last != null -> detail[step] = last
