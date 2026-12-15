@@ -59,6 +59,7 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SdStorage
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -212,6 +213,7 @@ internal fun railLabelIcon(key: String): Pair<Int, ImageVector> = when (key) {
     "sync" -> R.string.rail_sync to Icons.Filled.Sync
     "decky" -> R.string.rail_decky to DeckyIcon
     "boot-movies" -> R.string.rail_boot_movies to Icons.Filled.Movie
+    "npu" -> R.string.rail_npu to Icons.Filled.Memory
     NavTabs.MORE -> R.string.rail_more to Icons.Filled.MoreHoriz
     else -> R.string.rail_updates to updatesIcon(RunningBuild.kind())
 }
