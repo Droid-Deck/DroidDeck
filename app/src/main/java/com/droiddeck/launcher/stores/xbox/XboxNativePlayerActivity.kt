@@ -535,8 +535,8 @@ class XboxNativePlayerActivity : ComponentActivity() {
             }
             val fg = video?.stats()
             val generating = XboxNativeVideo.generates(settings.frameGen, settings.fpsTarget)
-            // Generation shows only while output runs above the source: at a matching rate nothing is generated.
-            val fgOn = fg != null && generating && fg[2] > 1f && fg[3] > fg[2] + 1f
+            // Generation shows only while the latest pair planned generated frames (fg[0]), not from smoothed rates.
+            val fgOn = fg != null && generating && fg[0] >= 1f && fg[2] > 1f
             val fgWaitMs = if (fgOn) 1000.0 / fg!![2] else 0.0
             val fgGpuMs = if (fgOn && fg!![5] > 0f) fg[5].toDouble() else 0.0
             @Suppress("DEPRECATION") val refreshMs = 1000.0 / windowManager.defaultDisplay.refreshRate
