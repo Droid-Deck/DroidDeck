@@ -116,8 +116,18 @@ class NoSteamLaunchTest(unittest.TestCase):
                 file = Path(tmp) / "steamapps/common/Test Game" / marker
                 file.parent.mkdir(parents=True, exist_ok=True)
                 file.write_bytes(b"")
-                args, exe = self.launch(tmp, ("files/bin-arm64",))
+                with mock.patch.dict(os.environ, {"DROIDDECK_ANTICHEAT": "auto"}):
+                    args, exe = self.launch(tmp, ("files/bin-arm64",))
                 self.assertEqual(args, [str(exe), "-own"])
+
+    def test_anticheat_files_in_an_install_path_from_the_launch_options_count(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            other = Path(tmp) / "alt/Game"
+            (other / "BattlEye").mkdir(parents=True)
+            (other / "BattlEye/BEClient_x64.so").write_bytes(b"")
+            with mock.patch.dict(os.environ, {"DROIDDECK_ANTICHEAT": "auto"}):
+                args, exe = self.launch(tmp, ("files/bin-arm64",), "STEAM_COMPAT_INSTALL_PATH=%s %%command%%" % other)
+            self.assertEqual(args, [str(exe), "-own"])
 
     def test_anticheat_routing_switched_off_keeps_the_ea_link(self):
         with tempfile.TemporaryDirectory() as tmp:
