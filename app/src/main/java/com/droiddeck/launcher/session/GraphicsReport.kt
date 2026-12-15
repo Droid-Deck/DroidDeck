@@ -71,8 +71,12 @@ object GraphicsReport {
             else -> "user (picked on its own)"
         })
         val linux = SessionPrefs.linuxDriver(context)
-        appendLine("runtime driver: " + (com.droiddeck.launcher.gpu.DeviceInfo.hostRoute(context)
-            ?.let { "$it (picked ${linux.ifEmpty { "runtime default" }}, not used)" } ?: linux.ifEmpty { "(runtime default)" }))
+        if (SessionState.mode == SessionService.MODE_DESKTOP && "DD_VKBRIDGE=1" in guest && guest.any { it.startsWith("DD_VKBRIDGE_FALLBACK_ICD=") }) {
+            appendLine("runtime driver at session start: the Mali bridge")
+        } else {
+            appendLine("runtime driver: " + (com.droiddeck.launcher.gpu.DeviceInfo.hostRoute(context)
+                ?.let { "$it (picked ${linux.ifEmpty { "runtime default" }}, not used)" } ?: linux.ifEmpty { "(runtime default)" }))
+        }
         if (linux.isNotEmpty()) {
             val dir = com.droiddeck.launcher.gpu.LinuxVulkanDriverManager(context).getDriverDir(linux)
             appendLine("runtime driver dir: ${dir.path} (" + (dir.listFiles()?.filter { it.name.endsWith(".so") }?.joinToString { it.name } ?: "missing") + ")")
@@ -163,6 +167,13 @@ object GraphicsReport {
 
     private fun read(path: String): String? = FileUtils.readString(File(path))?.trim()?.takeIf { it.isNotEmpty() }
 
+    internal fun desktopDriverRoute(log: File): String? = runCatching {
+        val prefix = "== droiddeck-desktop: "
+        log.takeIf { it.isFile }?.useLines { lines ->
+            lines.firstOrNull { it.startsWith("${prefix}KWin uses MaliBridge") }?.removePrefix(prefix)
+        }
+    }.getOrNull()
+
     /** The compositor's driver lines from the app's own log. */
     internal val COMPOSITOR = Regex(
         """vk_present|waylandcomp|vk_loader|compositor|vkCreateDevice|extension|adrenotools|hook_impl|TurnipDriver|""" +
@@ -195,6 +206,7 @@ object GraphicsReport {
             val audio = File(dir, "audio.log").takeIf { it.isFile }?.readText().orEmpty()
             report.appendText(buildString {
                 limits?.let { appendLine("open files limit: $it") }
+                desktopDriverRoute(File(dir, "desktop.log"))?.let { appendLine(it) }
                 fellBack?.let {
                     if (fallbackReason == "memory") appendLine("!! MALI BRIDGE FELL BACK: memory sharing = none (no method passed the server's self-test); the session ran on $it")
                     else appendLine("!! MALI BRIDGE FELL BACK: the self-test failed images or draws; the session ran on $it")

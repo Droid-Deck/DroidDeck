@@ -344,13 +344,20 @@ object ProtonExtras {
     fun install(context: Context, tool: Tool, cancelled: java.util.function.BooleanSupplier? = null,
                 startingSession: Boolean = false, onProgress: (String, Int) -> Unit): String? {
         if (!acquireProtonInstallLock(installLock, cancelled)) return context.getString(R.string.pextra_interrupted)
-        return try {
-            if (installInProgress || prefetching) return context.getString(R.string.pextra_busy)
-            if (startingSession && installed(context, tool) != null) return null
-            installInProgress = true
-            try { installNow(context, tool, cancelled, startingSession, onProgress) } finally { installInProgress = false }
+        var attempted = false
+        try {
+            return try {
+                if (installInProgress || prefetching) return context.getString(R.string.pextra_busy)
+                if (startingSession && installed(context, tool) != null) return null
+                installInProgress = true
+                attempted = true
+                try { installNow(context, tool, cancelled, startingSession, onProgress) } finally { installInProgress = false }
+            } finally {
+                installLock.unlock()
+            }
         } finally {
-            installLock.unlock()
+            // An in-game upscaler move to DroidDeck-Bionic may have waited for this install to end, failed or not.
+            if (attempted && !startingSession) runCatching { UpscaleRunner.retryIfFree(context) }
         }
     }
 
