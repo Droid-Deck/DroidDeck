@@ -3,6 +3,7 @@ import importlib.util
 import os
 import re
 import runpy
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -70,8 +71,8 @@ class ToolArguments(unittest.TestCase):
         text = LAUNCH.read_text()
         block = text[text.index('LIBS=$PACK/egl:'):text.index('is_builtin()')]
         base = '/pack/egl:/files/lib:/pack/lib:/system/lib64'
-        with tempfile.TemporaryDirectory() as tmp:
-            block = re.sub(r'(/system)?/vendor/lib64', tmp + r'\g<0>', block)
+        with tempfile.TemporaryDirectory(prefix='vendor paths ') as tmp:
+            block = re.sub(r'(/system)?/vendor/lib64', lambda m: shlex.quote(tmp + m[0]), block)
             script = block + 'linker() { echo "$LD_LIBRARY_PATH"; }\nLINKER=linker\nwine_\nwineserver_\n'
 
             def libs(layer=':/layer', npu='1'):
