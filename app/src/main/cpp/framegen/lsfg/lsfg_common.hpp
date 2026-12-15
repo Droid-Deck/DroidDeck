@@ -67,6 +67,10 @@ public:
         return device;
     }
 
+    [[nodiscard]] VkPhysicalDevice PhysicalHandle() const {
+        return physical_device;
+    }
+
     [[nodiscard]] uint32_t FindMemoryType(uint32_t bits, VkMemoryPropertyFlags properties) const;
 
 private:
@@ -109,6 +113,8 @@ class LsfgImage {
 public:
     LsfgImage() = default;
     LsfgImage(const Device& device, VkExtent2D extent, VkFormat format = LSFG_DEFAULT_FORMAT);
+    [[nodiscard]] static LsfgImage CreateLinearHost(const Device& device, VkExtent2D extent,
+                                                    VkFormat format);
     ~LsfgImage();
 
     LsfgImage(const LsfgImage&) = delete;
@@ -140,6 +146,18 @@ public:
         return image != VK_NULL_HANDLE;
     }
 
+    [[nodiscard]] bool IsLinearHost() const {
+        return linear_host;
+    }
+
+    [[nodiscard]] const uint8_t* LinearHostData() const {
+        return linear_data;
+    }
+
+    [[nodiscard]] uint32_t LinearRowPitch() const {
+        return row_pitch;
+    }
+
     void SetLayout(VkImageLayout new_layout) {
         layout = new_layout;
     }
@@ -151,6 +169,10 @@ private:
     VkImage image{VK_NULL_HANDLE};
     VkImageView view{VK_NULL_HANDLE};
     VkDeviceMemory memory{VK_NULL_HANDLE};
+    void* mapped_base{nullptr};
+    const uint8_t* linear_data{nullptr};
+    uint32_t row_pitch{};
+    bool linear_host{};
     VkExtent2D extent{};
     VkFormat format{VK_FORMAT_UNDEFINED};
     VkImageLayout layout{VK_IMAGE_LAYOUT_UNDEFINED};
