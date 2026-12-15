@@ -68,6 +68,7 @@ internal fun FrameGenMenu(
     legacyButtons: Boolean = false,
     listLayout: Boolean = false,
     sessionHost: MenuHost? = null,
+    installLossless: Boolean = false,
 ) {
     val pickMode = onPick
     @Suppress("NAME_SHADOWING") val onPick: (FrameGen.Mode) -> Unit = {
@@ -79,7 +80,7 @@ internal fun FrameGenMenu(
     var installed by remember { mutableStateOf<Lossless.State?>(null) }
     LaunchedEffect(lossless) {
         installed = null
-        if (lossless.ready) return@LaunchedEffect
+        if (lossless.ready || !installLossless) return@LaunchedEffect
         val app = context.applicationContext
         while (true) {
             val state = withContext(Dispatchers.IO) {

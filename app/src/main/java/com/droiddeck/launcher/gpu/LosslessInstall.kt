@@ -19,7 +19,7 @@ object LosslessInstall {
     const val APP_ID = 993090
     private const val TAG = "LosslessInstall"
     private const val NAME = "Lossless Scaling"
-    private const val CLIENT_WAIT_MS = 20 * 60_000L
+    private const val WIZARD_WAIT_MS = 2 * 60_000L
     private const val RETRY_MS = 5 * 60_000L
     private const val POLL_MS = 4_000L
     private const val EVAL_TIMEOUT_MS = 15_000L
@@ -31,37 +31,44 @@ object LosslessInstall {
     @Volatile private var holdUntil = 0L
     @Volatile private var watcher: Thread? = null
 
-    /** Counts installs that made LSFG ready, so a session can turn on the LSFG mode it was waiting for. */
-    @Volatile var finished = 0
-        private set
+    /**
+     * An install started here once per run of the app. One the user cancelled, or one that failed, is not started
+     * again by itself; the user can still install from Steam or retry it from Downloads.
+     */
+    @Volatile private var attempted = false
 
     internal enum class Answer { ASKED, INSTALLED, NOT_OWNED, UNKNOWN }
 
-    fun installing(): Boolean = clientInstalling() || queued()
+    fun installing(context: Context): Boolean = queued() || clientInstalling(context)
 
-    private fun clientInstalling(): Boolean =
-        askedAt != 0L && SystemClock.elapsedRealtime() - askedAt < CLIENT_WAIT_MS && SessionState.running
+    /** Until Steam writes the app manifest, only the wizard's own wait tells an asked install from a cancelled one. */
+    private fun clientInstalling(context: Context): Boolean {
+        if (askedAt == 0L || !SessionState.running) return false
+        return SystemClock.elapsedRealtime() - askedAt < WIZARD_WAIT_MS || Lossless.steamInstallPending(context)
+    }
 
     private fun queued(): Boolean = StoresState.latestDownloads.any {
-        it.store == Store.STEAM && it.id == APP_ID.toString() && (it.state == DownloadState.RUNNING || it.state == DownloadState.QUEUED)
+        it.store == Store.STEAM && it.id == APP_ID.toString() && it.isActive
     }
 
     /**
      * Starts an install when Lossless Scaling is missing: through the running Steam client, or with the Steam store
      * engine while no session can run the client. Reaches the client or the network; call off the main thread.
+     * Returns whether an install is under way.
      */
     @Synchronized
     fun request(context: Context): Boolean {
         val app = context.applicationContext
-        if (installing()) return true
+        if (installing(app)) return true
         if (Lossless.sync(app) == LsfgNative.STATUS_OK) return false
-        if (SystemClock.elapsedRealtime() < holdUntil) return false
+        if (attempted || SystemClock.elapsedRealtime() < holdUntil) return false
         val wait = when {
             clientRunning() -> askClient(app)
             !SteamClient.clientMayRun() && Lossless.owned(app) -> queueDownload(app)
             else -> 0L
         }
         holdUntil = if (wait > 0) SystemClock.elapsedRealtime() + wait else 0L
+        if (wait == STARTED) watch(app)
         return wait == STARTED
     }
 
@@ -80,7 +87,7 @@ object LosslessInstall {
             Answer.ASKED -> {
                 Log.i(TAG, "asked the Steam client to install $NAME")
                 askedAt = SystemClock.elapsedRealtime()
-                watch(app)
+                attempted = true
                 STARTED
             }
             Answer.INSTALLED -> {
@@ -151,26 +158,31 @@ object LosslessInstall {
             storeUrl = "https://store.steampowered.com/app/$APP_ID/", owned = true,
         )
         SteamStore.install(app, item, target)
+        attempted = true
+        // The store records a download it refuses, such as one without room, as failed in Downloads.
+        if (!queued()) {
+            Log.w(TAG, "the Steam store did not queue $NAME")
+            return RETRY_MS
+        }
         Log.i(TAG, "queued $NAME for ${target.label}")
-        watch(app)
         return STARTED
     }
 
-    /** Prepares LSFG as soon as the files land, whether or not a menu is open. */
+    /** Prepares LSFG as soon as the files land, whether or not a menu is open, for as long as the install lasts. */
     private fun watch(app: Context) {
         if (watcher?.isAlive == true) return
         watcher = Thread({
-            val start = SystemClock.elapsedRealtime()
-            while (SystemClock.elapsedRealtime() - start < CLIENT_WAIT_MS) {
+            while (true) {
                 try { Thread.sleep(POLL_MS) } catch (e: InterruptedException) { break }
-                val busy = installing()
+                val busy = installing(app)
                 if (Lossless.sync(app) == LsfgNative.STATUS_OK) {
                     Log.i(TAG, "$NAME installed; LSFG is ready")
-                    finished++
                     break
                 }
-                // The queued download shows up a moment after it is enqueued.
-                if (!busy && SystemClock.elapsedRealtime() - start > 3 * POLL_MS) break
+                if (!busy) {
+                    Log.i(TAG, "the install of $NAME ended without it")
+                    break
+                }
             }
             askedAt = 0L
         }, "lossless-install").apply { isDaemon = true; start() }

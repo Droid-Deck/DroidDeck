@@ -840,7 +840,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     @Volatile private var frameGenActivityActive = true
     private val frameGenForcePending = java.util.concurrent.atomic.AtomicBoolean()
     @Volatile private var lsfgAwaitsInstall = false
-    private var losslessInstallsSeen = LosslessInstall.finished
+    private val losslessCheck = java.util.concurrent.atomic.AtomicBoolean()
     private var losslessTicks = 0
     @Volatile private var frameGenInventoryIds: Set<Long>? = null
     @Volatile private var frameGenInventoryRevision = -1L
@@ -3992,18 +3992,21 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     /** A game set to LSFG before Lossless Scaling was installed gets it installed, then LSFG turns on by itself. */
     private fun watchLosslessInstall() {
-        val finished = LosslessInstall.finished
-        if (finished != losslessInstallsSeen) {
-            losslessInstallsSeen = finished
-            syncLossless()
-            applyFrameGen(force = true)
-            return
-        }
-        if (!lsfgAwaitsInstall || lossless.ready || lossless.installing || !SessionState.running) return
+        if (!lsfgAwaitsInstall || !SessionState.running || !losslessCheck.compareAndSet(false, true)) return
         Thread({
-            LosslessInstall.request(this)
-            val state = Lossless.state(this)
-            runOnUiThread { lossless = state }
+            try {
+                LosslessInstall.request(this)
+                val state = Lossless.state(this)
+                runOnUiThread {
+                    lossless = state
+                    if (state.ready && lsfgAwaitsInstall) {
+                        lsfgAwaitsInstall = false
+                        applyFrameGen(force = true)
+                    }
+                }
+            } finally {
+                losslessCheck.set(false)
+            }
         }, "lossless-install-request").start()
     }
 

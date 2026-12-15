@@ -34,8 +34,12 @@ object Lossless {
 
     fun state(context: Context): State {
         val ready = cacheFile(context)?.isFile == true
-        return State(owned(context), ready, installing = !ready && LosslessInstall.installing())
+        return State(owned(context), ready, installing = !ready && LosslessInstall.installing(context))
     }
+
+    /** Steam has an app manifest for Lossless Scaling whose install or update has not finished, paused or not. */
+    fun steamInstallPending(context: Context): Boolean =
+        libraries(context).any { File(it, STEAM_MANIFEST).let { acf -> acf.isFile && !fullyInstalled(acf) } }
 
     fun owned(context: Context): Boolean {
         if (prefs(context).getBoolean(KEY_OWNED, false)) return true
@@ -137,14 +141,16 @@ object Lossless {
             ?.forEach { it.delete() }
     }
 
-    private fun steamDll(context: Context): File? {
+    private fun steamDll(context: Context): File? = installedSteamDll(libraries(context))
+
+    private fun libraries(context: Context): List<File> {
         val libraries = listOfNotNull(
             File(LinuxRuntime.rootDir(context), "root/.local/share/Steam"),
             File(LinuxRuntime.rootDir(context), "root/.droiddeck-x64/.local/share/Steam"),
             GameStorage.effective(context)?.path?.let(::File),
             GameStorage.x64CardLibrary(context),
         ) + com.droiddeck.launcher.frontend.AddedGames.roots(context).map { it.host } + registeredLibraries(context)
-        return installedSteamDll(libraries.distinctBy { it.absolutePath })
+        return libraries.distinctBy { it.absolutePath }
     }
 
     /** Libraries either client lists in libraryfolders.vdf, such as one added from Steam's storage settings. */

@@ -89,6 +89,16 @@ class LosslessTest {
         assertEquals(dll, Lossless.installedSteamDll(listOf(library)))
     }
 
+    @Test fun anUnfinishedSteamInstallIsPendingUntilSteamMarksItInstalled() {
+        assertFalse(Lossless.steamInstallPending(context))
+        val acf = File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/steamapps/appmanifest_993090.acf")
+        acf.parentFile!!.mkdirs()
+        acf.writeText(manifest(1026))
+        assertTrue(Lossless.steamInstallPending(context))
+        acf.writeText(manifest(4))
+        assertFalse(Lossless.steamInstallPending(context))
+    }
+
     private fun manifest(flags: Int) = "\"AppState\"\n{\n\t\"appid\"\t\t\"993090\"\n\t\"StateFlags\"\t\t\"$flags\"\n}\n"
 
     @Test fun aCopyInALibraryAddedFromSteamsStorageSettingsIsFound() {
