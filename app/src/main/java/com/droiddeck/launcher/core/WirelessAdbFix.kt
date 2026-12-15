@@ -35,6 +35,7 @@ object WirelessAdbFix {
     private const val PRIVILEGED_CHECK_MS = 30_000L
     @Volatile private var privilegedOpened = false
     @Volatile private var privilegedCheckedAt = 0L
+    @Volatile private var privilegedTurnedOnAdb = false
 
     @Synchronized
     private fun loadOrCreateIdentity(context: Context) {
@@ -123,11 +124,13 @@ object WirelessAdbFix {
         return openPrivileged(app, writer)
     }
 
-    /** Shuts port 5555 again when this process opened it. Blocks. */
+    /** Shuts port 5555 again when this process opened it, and USB debugging when the open turned it on. Blocks. */
     fun closePrivileged(context: Context) {
         if (!privilegedOpened) return
         privilegedOpened = false
-        privilegedWriter()?.exec("setprop service.adb.tcp.port ''; setprop ctl.restart adbd")
+        val adbOff = if (privilegedTurnedOnAdb) "; settings put global adb_enabled 0" else ""
+        privilegedTurnedOnAdb = false
+        privilegedWriter()?.exec("setprop service.adb.tcp.port ''; setprop ctl.restart adbd$adbOff")
     }
 
     private fun privilegedWriter(): com.droiddeck.launcher.power.PowerWriter? =
@@ -139,11 +142,15 @@ object WirelessAdbFix {
         writeAtomically(app, key, (AdbPublicKey.line(File(dir, KEY_FILE).readBytes(), "DroidDeck") + "\n").toByteArray())
         val script = File(dir, PRIVILEGED_SCRIPT)
         writeAtomically(app, script, openScript(key.path, TCP_PORT).toByteArray())
+        val adbWasOff = runCatching {
+            android.provider.Settings.Global.getInt(app.contentResolver, android.provider.Settings.Global.ADB_ENABLED, 0) == 0
+        }.getOrDefault(false)
         // The firmware service takes 240 characters per call, so the steps run from a file.
         writer.exec("sh ${script.path}")
         val deadline = android.os.SystemClock.elapsedRealtime() + PRIVILEGED_WAIT_MS
         while (android.os.SystemClock.elapsedRealtime() < deadline) {
             if (answers(LOOPBACK, TCP_PORT, 300) && acceptsKey(app, LOOPBACK, TCP_PORT)) {
+                if (adbWasOff) privilegedTurnedOnAdb = true
                 privilegedOpened = true
                 privilegedCheckedAt = android.os.SystemClock.elapsedRealtime()
                 return true
