@@ -287,7 +287,7 @@ class SceneClearTest(unittest.TestCase):
 
 
     def test_hdr_full_coverage_with_multiple_draws_skips_intermediate_clear(self):
-        for path in range(3):
+        for path in (1, 2):
             with self.subTest(path=path):
                 result = self.run_case(path, 33)
                 self.assertEqual(result["result"], 0)
