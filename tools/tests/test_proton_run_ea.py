@@ -134,6 +134,33 @@ class FallbackTest(unittest.TestCase):
             self.assertIn("Game.exe", launcher)
             self.assertFalse((compatdata / STORE["STEAM_EA_STATE"]).exists())
 
+    def test_an_io_error_in_the_ea_step_still_starts_the_game_bare(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            install, compatdata = SteamEaLinkTest.game(None, tmp)
+            prepare = STORE["prepare_steam_ea"]
+
+            def broken(*args, **kwargs):
+                raise OSError("channel gone")
+
+            env = {"STEAM_COMPAT_INSTALL_PATH": str(install), STORE["STEAM_EA_FALLBACK"]: "1"}
+            with mock.patch.dict(os.environ, env), mock.patch.dict(prepare.__globals__, {"prepare_ea": broken}):
+                code = prepare(["steam2ea://launchgame/1774580?platform=steam"], str(compatdata), str(Path(tmp) / "launch"))
+            self.assertEqual(code, STORE["REPLACED"])
+            self.assertTrue((compatdata / STORE["STEAM_EA_LAUNCHER"]).exists())
+
+    def test_through_the_steam_client_an_io_error_is_not_hidden(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            install, compatdata = SteamEaLinkTest.game(None, tmp)
+            prepare = STORE["prepare_steam_ea"]
+
+            def broken(*args, **kwargs):
+                raise OSError("channel gone")
+
+            with mock.patch.dict(os.environ, {"STEAM_COMPAT_INSTALL_PATH": str(install)}), \
+                    mock.patch.dict(prepare.__globals__, {"prepare_ea": broken}):
+                with self.assertRaises(OSError):
+                    prepare(["steam2ea://launchgame/1774580?platform=steam"], str(compatdata), str(Path(tmp) / "launch"))
+
     def test_through_the_steam_client_a_failed_ea_step_leaves_the_link(self):
         with tempfile.TemporaryDirectory() as tmp:
             code, compatdata = self.prepare(tmp, False)

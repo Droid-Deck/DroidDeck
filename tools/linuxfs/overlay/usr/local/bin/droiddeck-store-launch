@@ -1891,8 +1891,15 @@ def steam_ea_launcher(folder, exe, parameters, compat_data):
 
 def prepare_steam_ea(argv, compat_data, launch_dir):
     """Steam's copies of EA games start through the EA app, which does not install here: start the game itself."""
-    result = steam_ea_session(argv, compat_data, launch_dir)
-    if result == REPLACED or os.environ.get(STEAM_EA_FALLBACK) != "1" or not compat_data:
+    fallback = os.environ.get(STEAM_EA_FALLBACK) == "1" and bool(compat_data)
+    try:
+        result = steam_ea_session(argv, compat_data, launch_dir)
+    except OSError as error:
+        if not fallback:
+            raise
+        log("steam ea: the EA step failed (%s)" % type(error).__name__)
+        result = 0
+    if result == REPLACED or not fallback:
         return result
     return steam_ea_fallback(compat_data)
 
