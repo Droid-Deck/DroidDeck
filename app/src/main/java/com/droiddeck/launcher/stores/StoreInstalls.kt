@@ -23,6 +23,19 @@ object StoreInstalls {
     fun markUpdating(folder: File) {
         val before = StoreGameSidecar.read(folder) ?: return
         if (!before.isInstalled) return
+        writeUpdating(folder, before)
+    }
+
+    /** True once the record says the game is being updated; false when the record cannot be read or is neither installed nor updating. */
+    fun markUpdatingChecked(folder: File, owns: (StoreGameSidecar) -> Boolean = { true }): Boolean {
+        val before = StoreGameSidecar.read(folder)?.takeIf(owns) ?: return false
+        if (before.state == StoreGameSidecar.STATE_UPDATING) return true
+        if (!before.isInstalled) return false
+        writeUpdating(folder, before)
+        return StoreGameSidecar.read(folder)?.let { it.state == StoreGameSidecar.STATE_UPDATING && owns(it) } == true
+    }
+
+    private fun writeUpdating(folder: File, before: StoreGameSidecar) {
         val stage = File.createTempFile(".droiddeck-update-", ".stage", folder)
         try {
             java.io.FileOutputStream(stage).use {
@@ -51,7 +64,7 @@ object StoreInstalls {
         try { StoreArt.fetchInto(folder, finished) } catch (e: Exception) { Log.w(TAG, "art for ${folder.name}: ${e.message}") }
         onStep?.invoke(2, STEPS)
         register(app)
-        AddedGames.single(app, folder.path)?.let { com.droiddeck.launcher.frontend.AutoComponents.refreshLater(app, Library.addedGame(app, it)) }
+        AddedGames.single(app, folder.path)?.takeUnless { it.linux }?.let { com.droiddeck.launcher.frontend.AutoComponents.refreshLater(app, Library.addedGame(app, it)) }
         onStep?.invoke(STEPS, STEPS)
     }
 
@@ -120,12 +133,19 @@ object StoreInstalls {
         return into
     }
 
-    fun discard(context: Context, folder: File, caches: List<File>) {
+    /** [ready] runs on the cleanup thread first, and may wait for whatever is still writing the folder. */
+    fun discard(context: Context, folder: File, caches: List<File>, ready: () -> Boolean = { true }) {
         val app = context.applicationContext
+        inBackground(folder) { if (ready()) discardNow(app, folder, caches) }
+    }
+
+    fun deleteLater(dir: File) = inBackground(dir) { deleteTree(dir) }
+
+    private fun inBackground(folder: File, work: () -> Unit) {
         beginDiscard(folder)
         val worker = Thread({
             try {
-                discardNow(app, folder, caches)
+                work()
             } finally {
                 endDiscard(folder)
             }
