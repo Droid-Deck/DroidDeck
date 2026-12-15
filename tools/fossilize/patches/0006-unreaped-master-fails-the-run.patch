@@ -1,0 +1,11 @@
+--- a/fossilize_external_replayer_linux.hpp
++++ b/fossilize_external_replayer_linux.hpp
+@@ -470,7 +470,7 @@
+ 		if (r == 0)
+ 		{
+ 			LOGW("waitpid loop timed out.\n");
+-			wstatus = 0;
++			wstatus = -ETIMEDOUT;
+ 			synthesized_exit_code = true;
+ 		}
+ 	}

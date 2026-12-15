@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="drivers_mali_venus_auto">Mali 橋接程式在此手機上未顯示畫面：已改用 Mali (Venus)。</string>
+</resources>
