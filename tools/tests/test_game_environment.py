@@ -543,7 +543,8 @@ class AppLocalUcrtbaseTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         root = Path(self.tmp.name)
-        self.game = root / "common/FINAL FANTASY XII THE ZODIAC AGE"
+        self.steam = root / "Steam"
+        self.game = self.steam / "steamapps/common/FINAL FANTASY XII THE ZODIAC AGE"
         self.exe = self.game / "x64/FFXII_TZA.exe"
         self.exe.parent.mkdir(parents=True)
         self.exe.write_bytes(pe_image(0x8664))
@@ -574,8 +575,24 @@ class AppLocalUcrtbaseTest(unittest.TestCase):
     def run_fix(self, app_id="595520", exe=None, env=None):
         errors = io.StringIO()
         with mock.patch("subprocess.run", side_effect=self.unpack), mock.patch("sys.stderr", errors):
-            placed = MODULE["app_local_ucrtbase"](app_id, str(exe or self.exe), str(self.proton), env or {})
+            placed = MODULE["app_local_ucrtbase"](app_id, str(exe or self.exe), str(self.proton),
+                                                  env or {"STEAM_COMPAT_CLIENT_INSTALL_PATH": str(self.steam)})
         return placed, errors.getvalue()
+
+    def shared_installer(self, library):
+        installer = library / "steamapps/common/Steamworks Shared/_CommonRedist/vcredist/2015/vc_redist.x64.exe"
+        installer.parent.mkdir(parents=True)
+        installer.write_bytes(b"MZ shared bundle")
+        return installer
+
+    def move_game(self, library):
+        moved = library / "steamapps/common" / self.game.name
+        moved.parent.mkdir(parents=True)
+        self.game.rename(moved)
+        self.game = moved
+        self.exe = moved / "x64/FFXII_TZA.exe"
+        self.target = self.exe.parent / "ucrtbase.dll"
+        self.installer = moved / "_CommonRedist/vcredist/2015/vc_redist.x64.exe"
 
     def test_places_the_x64_ucrtbase_from_the_games_own_installer(self):
         placed, message = self.run_fix()
@@ -595,7 +612,9 @@ class AppLocalUcrtbaseTest(unittest.TestCase):
 
     def test_a_ucrtbase_that_is_not_x64_is_left_alone(self):
         self.target.write_bytes(pe_image(0xAA64))
-        self.assertEqual((False, ""), self.run_fix())
+        placed, message = self.run_fix()
+        self.assertFalse(placed)
+        self.assertIn("not an x64 image", message)
         self.assertEqual(pe_image(0xAA64), self.target.read_bytes())
         self.assertEqual([], self.calls)
 
@@ -627,9 +646,43 @@ class AppLocalUcrtbaseTest(unittest.TestCase):
 
     def test_a_missing_installer_places_nothing(self):
         self.installer.unlink()
-        self.assertEqual((False, ""), self.run_fix())
+        placed, message = self.run_fix()
+        self.assertFalse(placed)
+        self.assertIn("no _CommonRedist/vcredist/2015/vc_redist.x64.exe in", message)
+        self.assertIn(str(self.steam / "steamapps/common/Steamworks Shared/_CommonRedist/vcredist/2015"), message)
         self.assertEqual([], self.calls)
         self.assertFalse(self.target.exists())
+
+    def test_the_clients_shared_redistributable_is_used(self):
+        self.installer.unlink()
+        shared = self.shared_installer(self.steam)
+        self.assertTrue(self.run_fix()[0])
+        self.assertEqual([str(shared)], [call[2] for call in self.calls])
+        self.assertEqual(pe_image(0x8664, b"microsoft x64"), self.target.read_bytes())
+
+    def test_the_games_own_installer_comes_before_the_shared_one(self):
+        self.shared_installer(self.steam)
+        self.assertTrue(self.run_fix()[0])
+        self.assertEqual(self.installer.resolve(), Path(self.calls[0][2]).resolve())
+
+    def test_a_game_on_another_library_finds_the_shared_redistributable(self):
+        card = Path(self.tmp.name) / "sd"
+        self.move_game(card)
+        self.installer.unlink()
+        shared = self.shared_installer(self.steam)
+        self.assertTrue(self.run_fix()[0])
+        self.assertEqual([str(shared)], [call[2] for call in self.calls])
+        self.assertTrue(self.target.is_file())
+
+    def test_a_shared_redistributable_on_a_listed_library_is_used(self):
+        card = Path(self.tmp.name) / "sd"
+        self.installer.unlink()
+        shared = self.shared_installer(card)
+        (self.steam / "steamapps/libraryfolders.vdf").write_text(
+            '"libraryfolders"\n{\n\t"0"\n\t{\n\t\t"path"\t\t"%s"\n\t}\n\t"1"\n\t{\n\t\t"path"\t\t"%s"\n\t}\n}\n'
+            % (self.steam, card))
+        self.assertTrue(self.run_fix()[0])
+        self.assertEqual([str(shared)], [call[2] for call in self.calls])
 
     def test_a_failed_copy_leaves_no_partial_file(self):
         with mock.patch("shutil.copyfile", side_effect=OSError("no space")):
@@ -649,9 +702,13 @@ class AppLocalUcrtbaseTest(unittest.TestCase):
     def test_x64_proton_keeps_the_builtin_ucrtbase(self):
         (self.proton.parent / "files/lib/wine/aarch64-unix").rmdir()
         (self.proton.parent / "files/lib/wine/x86_64-unix").mkdir()
-        self.assertEqual((False, ""), self.run_fix())
+        placed, message = self.run_fix()
+        self.assertFalse(placed)
+        self.assertIn("keeps the builtin ucrtbase.dll", message)
         (self.proton.parent / "files/lib/wine/aarch64-unix").mkdir()
-        self.assertEqual((False, ""), self.run_fix(env={"PROTON_USE_ARM64": "0"}))
+        placed, message = self.run_fix(env={"PROTON_USE_ARM64": "0"})
+        self.assertFalse(placed)
+        self.assertIn("keeps the builtin ucrtbase.dll", message)
         self.assertEqual([], self.calls)
         self.assertFalse(self.target.exists())
 
@@ -678,7 +735,7 @@ class AppLocalUcrtbaseTest(unittest.TestCase):
         return result.stdout.splitlines()[-1].split(";"), result.stderr
 
     def test_launch_loads_the_native_ucrtbase_only_for_the_game(self):
-        note = MODULE["APP_LOCAL_UCRTBASE"]["595520"][2]
+        note = MODULE["APP_LOCAL_UCRTBASE"]["595520"][3]
         overrides, errors = self.launch("595520")
         self.assertIn("ucrtbase=n,b", overrides)
         self.assertIn(note, errors)

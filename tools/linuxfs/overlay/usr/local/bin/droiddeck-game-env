@@ -819,10 +819,12 @@ def death_stranding_allocator(app_id, exe):
 MSI_INSTALL = Path(__file__).resolve().parent / "droiddeck-msi-install"
 X64_MACHINE = 0x8664
 APP_LOCAL_UCRTBASE = {
-    "595520": ("ffxii_tza.exe", "../_CommonRedist/vcredist/2015/vc_redist.x64.exe",
+    "595520": ("ffxii_tza.exe", "..", "_CommonRedist/vcredist/2015/vc_redist.x64.exe",
                "FINAL FANTASY XII THE ZODIAC AGE: Microsoft's ucrtbase from the game's own VC++ 2015 installer"
                " (the builtin one overwrites the stack the game reads its save folder name from)"),
 }
+STEAM_SHARED_REDIST = "steamapps/common/Steamworks Shared"
+LIBRARY_PATH = re.compile(r'^\s*"path"\s+"(.*)"\s*$', re.MULTILINE)
 
 
 def unpack_result(run):
@@ -837,21 +839,58 @@ def unpack_result(run):
     return None
 
 
+def steam_root(env):
+    return Path(env.get("DD_X64_STEAM_ROOT") or env.get("STEAM_COMPAT_CLIENT_INSTALL_PATH") or Path.home() / ".local/share/Steam")
+
+
+def steam_libraries(exe, env):
+    parts = Path(exe).parts
+    lowered = [part.lower() for part in parts]
+    libraries = []
+    if "steamapps" in lowered:
+        libraries.append(Path(*parts[:len(lowered) - 1 - lowered[::-1].index("steamapps")]))
+    root = steam_root(env)
+    libraries.append(root)
+    try:
+        text = (root / "steamapps/libraryfolders.vdf").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        text = ""
+    libraries += [Path(path.replace("\\\\", "\\")) for path in LIBRARY_PATH.findall(text)]
+    unique = []
+    for library in libraries:
+        if library not in unique:
+            unique.append(library)
+    return unique
+
+
+def redist_installers(exe, game_root, redist, env):
+    return [Path(exe).parent / game_root / redist] + [library / STEAM_SHARED_REDIST / redist
+                                                      for library in steam_libraries(exe, env)]
+
+
 def app_local_ucrtbase(app_id, exe, proton, env):
     wanted = APP_LOCAL_UCRTBASE.get(app_id or "")
-    if not wanted or os.path.basename(exe).lower() != wanted[0]:
+    name = os.path.basename(exe)
+    if not wanted or name.lower() != wanted[0]:
         return False
     if PE["proton_pe_machines"](proton, env) != PE["PE_MACHINES"]:
+        print("droiddeck-game-env: %s keeps the builtin ucrtbase.dll (this Proton does not run ARM64 Windows code)" % name,
+              file=sys.stderr)
         return False
     folder = Path(exe).parent
     target = folder / "ucrtbase.dll"
     if os.path.lexists(target):
         if pe_machine(target) != X64_MACHINE:
+            print("droiddeck-game-env: %s keeps the builtin ucrtbase.dll (the one beside it is not an x64 image)" % name,
+                  file=sys.stderr)
             return False
-        print("droiddeck-game-env: " + wanted[2], file=sys.stderr)
+        print("droiddeck-game-env: " + wanted[3], file=sys.stderr)
         return True
-    installer = folder / wanted[1]
-    if not installer.is_file():
+    candidates = redist_installers(exe, wanted[1], wanted[2], env)
+    installer = next((path for path in candidates if path.is_file()), None)
+    if installer is None:
+        print("droiddeck-game-env: %s keeps the builtin ucrtbase.dll (no %s in %s)"
+              % (name, wanted[2], ", ".join(str(path.parent) for path in candidates)), file=sys.stderr)
         return False
     partial = folder / ".ucrtbase.dll.dd-new"
     try:
@@ -879,7 +918,7 @@ def app_local_ucrtbase(app_id, exe, proton, env):
             pass
         print("droiddeck-game-env: app-local ucrtbase.dll not placed (%s)" % error, file=sys.stderr)
         return False
-    print("droiddeck-game-env: " + wanted[2], file=sys.stderr)
+    print("droiddeck-game-env: " + wanted[3], file=sys.stderr)
     return True
 
 
@@ -1238,8 +1277,8 @@ EVALUATOR_SCRIPT = re.compile(r"(?:^|[\\/])evaluatorscript_[0-9]+\.vdf$", re.IGN
 def mark_install_scripts(command, env):
     if not any(arg.lower().replace("\\", "/").endswith("iscriptevaluator.exe") for arg in command):
         return []
-    root = env.get("DD_X64_STEAM_ROOT") or env.get("STEAM_COMPAT_CLIENT_INSTALL_PATH") or str(Path.home() / ".local/share/Steam")
-    scripts = [str(Path(root) / arg.replace("\\", "/")) for arg in command if EVALUATOR_SCRIPT.search(arg)]
+    root = steam_root(env)
+    scripts = [str(root / arg.replace("\\", "/")) for arg in command if EVALUATOR_SCRIPT.search(arg)]
     scripts = [path for path in scripts if os.path.isfile(path)]
     if not scripts:
         return []
