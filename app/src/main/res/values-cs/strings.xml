@@ -1293,7 +1293,7 @@
     <string name="agent_action_prepare">Připravit</string>
     <string name="agent_connection_off">Bezdrátové ladění není dostupné; Spárovat ho zapne</string>
     <string name="agent_step_connection_root_hint">Aby agent viděl a ovládal DroidDeck</string>
-    <string name="agent_action_connect">Připojit</string>
+    <string name="agent_action_root">Root</string>
     <string name="agent_connection_root_failed">Nepodařilo se připojit; místo toho použijte Spárovat</string>
     <string name="agent_action_pair">Spárovat</string>
     <string name="agent_step_connection_quest_hint">Quest nemá obrazovku párování. Z počítače jednou spusťte: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS a adb tcpip 5555. Pak klepněte na Povolit a potvrďte výzvu v headsetu</string>

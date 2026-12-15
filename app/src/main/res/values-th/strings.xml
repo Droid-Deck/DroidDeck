@@ -1279,7 +1279,7 @@
     <string name="agent_action_prepare">เตรียม</string>
     <string name="agent_connection_off">เชื่อมต่อการดีบักแบบไร้สายไม่ได้; จับคู่จะเปิดใช้งาน</string>
     <string name="agent_step_connection_root_hint">เพื่อให้เอเจนต์มองเห็นและควบคุม DroidDeck ได้</string>
-    <string name="agent_action_connect">เชื่อมต่อ</string>
+    <string name="agent_action_root">Root</string>
     <string name="agent_connection_root_failed">เชื่อมต่อไม่ได้; ใช้ปุ่มจับคู่แทน</string>
     <string name="agent_action_pair">จับคู่</string>
     <string name="agent_step_connection_quest_hint">Quest ไม่มีหน้าจอจับคู่ จากคอมพิวเตอร์ ให้รันหนึ่งครั้ง: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS และ adb tcpip 5555 จากนั้นแตะอนุญาตและยอมรับข้อความในเฮดเซ็ต</string>

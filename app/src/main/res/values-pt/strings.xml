@@ -1287,7 +1287,7 @@
     <string name="agent_action_prepare">Preparar</string>
     <string name="agent_connection_off">A depuração sem fio não está acessível; Parear a ativa</string>
     <string name="agent_step_connection_root_hint">Para que o agente possa ver e controlar o DroidDeck</string>
-    <string name="agent_action_connect">Conectar</string>
+    <string name="agent_action_root">Root</string>
     <string name="agent_connection_root_failed">Não foi possível conectar; use Parear</string>
     <string name="agent_action_pair">Parear</string>
     <string name="agent_step_connection_quest_hint">O Quest não tem tela de pareamento. Em um computador, execute uma vez: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS e adb tcpip 5555. Depois toque em Permitir e aceite o aviso no headset</string>

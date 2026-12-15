@@ -1315,7 +1315,7 @@
     <string name="agent_action_prepare">Preparar</string>
     <string name="agent_connection_off">No se puede acceder a la depuración inalámbrica; Vincular la activa</string>
     <string name="agent_step_connection_root_hint">Para que el agente pueda ver y controlar DroidDeck</string>
-    <string name="agent_action_connect">Conectar</string>
+    <string name="agent_action_root">Root</string>
     <string name="agent_connection_root_failed">No se pudo conectar; usa Vincular en su lugar</string>
     <string name="agent_action_pair">Vincular</string>
     <string name="agent_step_connection_quest_hint">Quest no tiene pantalla de vinculación. Desde una computadora, ejecuta una vez: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS y adb tcpip 5555. Luego toca Permitir y acepta el aviso en el visor</string>

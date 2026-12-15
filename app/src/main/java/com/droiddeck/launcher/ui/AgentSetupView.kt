@@ -149,7 +149,13 @@ internal fun AgentSetupView(modifier: Modifier, firstControl: Modifier = Modifie
                     } else if ((status == Status.TODO || status == Status.FAILED) && !blocked) {
                         val label = stringResource(if (status == Status.FAILED) R.string.agent_setup_retry else action(step))
                         val run = { if (step == Step.CONNECTION) pair(context) else AgentSetup.run(context, step) }
-                        if (step.required) PrimaryButton(label, compact = true, onClick = run) else SecondaryButton(label, compact = true, onClick = run)
+                        // With root or the handheld's firmware service, the user picks root or Wireless debugging pairing.
+                        if (step == Step.CONNECTION && AgentSetup.privileged == true && !QuestExperimental.isSupported()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                PrimaryButton(stringResource(R.string.agent_action_root), compact = true) { AgentSetup.connectWithPrivilege(context) }
+                                SecondaryButton(stringResource(R.string.agent_action_pair), compact = true, onClick = run)
+                            }
+                        } else if (step.required) PrimaryButton(label, compact = true, onClick = run) else SecondaryButton(label, compact = true, onClick = run)
                     }
                 }
                 if (showKey) {
@@ -302,11 +308,7 @@ private fun labels(step: Step, harness: String, keyed: Boolean = false): Pair<St
 }
 
 private fun action(step: Step): Int = when (step) {
-    Step.CONNECTION -> when {
-        QuestExperimental.isSupported() -> R.string.agent_action_allow
-        AgentSetup.privileged == true -> R.string.agent_action_connect
-        else -> R.string.agent_action_pair
-    }
+    Step.CONNECTION -> if (QuestExperimental.isSupported()) R.string.agent_action_allow else R.string.agent_action_pair
     Step.INSTALL -> R.string.agent_action_install
     Step.SIGN_IN, Step.GITHUB -> R.string.agent_action_sign_in
     Step.BUILD_TOOLS -> R.string.agent_action_install
@@ -316,7 +318,6 @@ private fun action(step: Step): Int = when (step) {
 /** The pairing DroidDeck already uses for the phantom process fix; the agent reuses its key. */
 private fun pair(context: android.content.Context) {
     if (QuestExperimental.isSupported()) return AgentSetup.trustOnDevice(context)
-    if (AgentSetup.privileged == true) return AgentSetup.connectWithPrivilege(context)
     if (!WirelessAdbPairingService.notificationsEnabled(context)) {
         context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
             .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)

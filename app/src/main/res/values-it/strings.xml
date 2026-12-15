@@ -1279,7 +1279,7 @@
     <string name="agent_action_prepare">Prepara</string>
     <string name="agent_connection_off">Il debug wireless non è raggiungibile; Associa lo attiva</string>
     <string name="agent_step_connection_root_hint">Così l\'agente può vedere e controllare DroidDeck</string>
-    <string name="agent_action_connect">Connetti</string>
+    <string name="agent_action_root">Root</string>
     <string name="agent_connection_root_failed">Impossibile connettersi; usa invece Associa</string>
     <string name="agent_action_pair">Associa</string>
     <string name="agent_step_connection_quest_hint">Quest non ha una schermata di accoppiamento. Da un computer, esegui una volta: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS e adb tcpip 5555. Poi tocca Consenti e accetta la richiesta nel visore</string>

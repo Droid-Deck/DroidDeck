@@ -1571,7 +1571,7 @@
     <string name="agent_action_prepare">Prepare</string>
     <string name="agent_connection_off">Wireless debugging isn\'t reachable; Pair turns it on</string>
     <string name="agent_step_connection_root_hint">So the agent can see and drive DroidDeck</string>
-    <string name="agent_action_connect">Connect</string>
+    <string name="agent_action_root">Root</string>
     <string name="agent_connection_root_failed">Couldn\'t connect; Pair works instead</string>
     <string name="agent_action_pair">Pair</string>
     <string name="agent_step_connection_quest_hint">Quest has no pairing screen. From a computer, run once: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS and adb tcpip 5555. Then tap Allow and accept the prompt in the headset</string>

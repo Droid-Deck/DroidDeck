@@ -1278,7 +1278,7 @@
     <string name="agent_action_prepare">準備</string>
     <string name="agent_connection_off">無線偵錯無法連線；按「配對」即可開啟</string>
     <string name="agent_step_connection_root_hint">讓代理程式能查看及操作 DroidDeck</string>
-    <string name="agent_action_connect">連接</string>
+    <string name="agent_action_root">Root</string>
     <string name="agent_connection_root_failed">無法連接；請改按「配對」</string>
     <string name="agent_action_pair">配對</string>
     <string name="agent_step_connection_quest_hint">Quest 沒有配對畫面。請在電腦上執行一次：adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS 及 adb tcpip 5555。然後輕按「允許」，並在頭戴裝置中接受提示</string>
