@@ -22,7 +22,12 @@ import com.droiddeck.launcher.update.UpdateLink
 import com.droiddeck.launcher.update.UpdateWatch
 import java.io.File
 
-internal class UpdatesMenu(private val activity: Activity, private val ui: Handler) {
+internal class UpdatesMenu(
+    private val activity: Activity,
+    private val ui: Handler,
+    private val lookUpLink: (Runnable) -> Unit = { Thread(it, "app-update-link").start() },
+    private val refresh: (Context) -> AppUpdates.Catalog = AppUpdates::refresh,
+) {
     var catalog by mutableStateOf<AppUpdates.Catalog?>(null)
     var follow by mutableStateOf(AppUpdates.Follow(AppUpdates.Channel.STABLE))
     var checking by mutableStateOf(false)
@@ -110,8 +115,8 @@ internal class UpdatesMenu(private val activity: Activity, private val ui: Handl
         val id = request
         checking = true
         error = null
-        Thread({
-            val result = runCatching { AppUpdates.refresh(activity) }
+        lookUpLink {
+            val result = runCatching { refresh(activity) }
             ui.post {
                 if (id != request || activity.isFinishing || activity.isDestroyed) return@post
                 checking = false
@@ -136,7 +141,7 @@ internal class UpdatesMenu(private val activity: Activity, private val ui: Handl
                     else -> install(target)
                 }
             }
-        }, "app-update-link").start()
+        }
     }
 
     private fun openWaitingLink() {
