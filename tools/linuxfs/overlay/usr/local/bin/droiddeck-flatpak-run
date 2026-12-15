@@ -51,7 +51,11 @@ done
 gpu=("${BASH_SOURCE[0]%/*}/droiddeck-game-gpu")
 location=
 [ -n "$app" ] && location=$(flatpak info "${selectors[@]}" --show-location "$app" "${branch[@]}" 2>/dev/null)
-[ -n "$location" ] && [ -n "$commit" ] && location=${location%/*}/$commit
+if [ -n "$location" ] && [ -n "$commit" ]; then
+  deployed=${location%/*}/$commit
+  [ -d "$deployed" ] || deployed=${location%/*/*/*/*/*}/.removed/${app%%/*}-$commit
+  location=$deployed
+fi
 [ -n "$location" ] && gpu+=(--for "$location/files")
 filesystems=
 [ -n "$location" ] && [ -n "$stored" ] && filesystems=$(flatpak info "${selectors[@]}" --show-permissions "$app" "${branch[@]}" 2>/dev/null | sed -n 's/^filesystems=//p')

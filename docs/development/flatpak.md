@@ -78,6 +78,8 @@ or the session's home path (`/root`, `~`), or the launch arguments deny `host`. 
 are read from the deployment being launched, with the same `--arch`, `--branch` and installation options.
 With `--sandbox`, Flatpak drops the stored permissions and overrides, so only the launch arguments count.
 `flatpak info` cannot read another commit's permissions, so a `--commit` launch gets no `home` grant.
+The GPU wrapper checks that commit's deployment, in the branch directory or, for a commit an update
+retired while in use, in the installation's `.removed/<app id>-<commit>`, as Flatpak resolves it.
 On the Linux desktop, the apps' exported
 menu entries appear in Plasma's launcher. Games are wrapped through `droiddeck-gpu` like the
 rootfs's own, since the desktop composites in software.

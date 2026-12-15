@@ -23,7 +23,7 @@ class GameGpuLaunchersTest(unittest.TestCase):
         self.out = self.tmp / "env"
         self.tools = self.tmp / "tools"
         self.tools.mkdir()
-        self.app = self.tmp / "deploy"
+        self.app = self.tmp / "app/org.example.App/x86_64/stable/active"
         (self.app / "files/bin").mkdir(parents=True)
         self.report = self.tools / "report"
         self.report.write_text("#!/bin/sh\nfor k in %s; do eval \"echo $k=\\${$k-unset}\"; done > %s\n"
@@ -220,12 +220,20 @@ class GameGpuLaunchersTest(unittest.TestCase):
         self.assertEqual(["--filesystem=home"], self.flatpak_filesystems("host;", options=("--runtime-commit=old",)))
 
     def test_the_game_setting_follows_the_launched_commit(self):
-        old = self.tmp / "old/files/lib/browser"
+        old = self.app.parent / "old/files/lib/browser"
         old.mkdir(parents=True)
         (old / "chrome_100_percent.pak").write_bytes(b"")
         game = {"TU_DEBUG": "sysmem", "DROIDDECK_GAME_TU_DEBUG": "nolrz"}
         self.assertEqual("nolrz", self.flatpak(game)["TU_DEBUG"])
         self.assertEqual("sysmem", self.flatpak(game, options=("--commit=old",))["TU_DEBUG"])
+
+    def test_the_game_setting_follows_a_retained_removed_commit(self):
+        kept = self.tmp / ".removed/org.example.App-kept/files/lib/browser"
+        kept.mkdir(parents=True)
+        (kept / "chrome_100_percent.pak").write_bytes(b"")
+        game = {"TU_DEBUG": "sysmem", "DROIDDECK_GAME_TU_DEBUG": "nolrz"}
+        self.assertEqual("sysmem", self.flatpak(game, options=("--commit=kept",))["TU_DEBUG"])
+        self.assertEqual("nolrz", self.flatpak(game, options=("--commit=missing",))["TU_DEBUG"])
 
     def test_a_snap_gets_the_game_setting_unless_it_is_chromium(self):
         try:
