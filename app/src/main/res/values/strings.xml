@@ -2684,6 +2684,19 @@
     <string name="nexus_busy">Wait for the current download to finish, then try again.</string>
     <string name="nexus_game_moved">%1$s\'s Nexus mods are recorded in %2$s, which is not where the game is now. Remove them before installing more.</string>
     <string name="nexus_link_waiting">Nexus Mods could not be reached to find the game for this link. It will install once Nexus Mods answers.</string>
+    <string name="nexus_fomod_choose">%1$s has options. Pick them below, then press Install.</string>
+    <string name="nexus_fomod_step">Step %1$d of %2$d · %3$s</string>
+    <string name="nexus_fomod_next">Next</string>
+    <string name="nexus_fomod_pick_one">Pick one</string>
+    <string name="nexus_fomod_pick_one_or_none">Pick one or none</string>
+    <string name="nexus_fomod_pick_some">Pick at least one</string>
+    <string name="nexus_fomod_pick_all">All included</string>
+    <string name="nexus_fomod_pick_any">Pick any</string>
+    <string name="nexus_fomod_required">Required</string>
+    <string name="nexus_fomod_recommended">Recommended</string>
+    <string name="nexus_fomod_not_usable">Not usable with this game as it is set up</string>
+    <string name="nexus_fomod_unmet">%1$s\'s installer says it does not work with this game as it is set up.</string>
+    <string name="nexus_fomod_broken">Couldn\'t read %1$s\'s installer: %2$s</string>
     <string name="nexus_endorsements">%1$s endorsements</string>
     <string name="nexus_downloads_count">%1$s downloads</string>
     <string name="nexus_sign_in_first">Sign in to Nexus Mods with your API key to download.</string>
@@ -2709,7 +2722,6 @@
     <string name="nexus_installed">%1$s is installed in %2$s.</string>
     <string name="nexus_file_gone">Nexus Mods no longer offers this file.</string>
     <string name="nexus_free_download">Press \"Slow download\" on Nexus Mods. DroidDeck installs the file when the site hands it over.</string>
-    <string name="nexus_has_choices">%1$s has an installer with options, which DroidDeck cannot choose for you yet. Pick a file without options.</string>
     <string name="nexus_empty">%1$s has no files.</string>
     <string name="nexus_needs">Needs</string>
     <string name="nexus_need_missing">Missing</string>

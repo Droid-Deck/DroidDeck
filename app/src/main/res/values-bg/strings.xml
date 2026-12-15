@@ -2252,6 +2252,19 @@
     <string name="nexus_busy">Изчакайте текущото изтегляне да приключи и опитайте отново.</string>
     <string name="nexus_game_moved">Модовете от Nexus за %1$s са записани в %2$s, а играта вече не е там. Премахнете ги, преди да инсталирате още.</string>
     <string name="nexus_link_waiting">Nexus Mods не отговори, за да бъде намерена играта за тази връзка. Ще се инсталира, щом Nexus Mods отговори.</string>
+    <string name="nexus_fomod_choose">%1$s има опции. Изберете ги по-долу и натиснете Инсталиране.</string>
+    <string name="nexus_fomod_step">Стъпка %1$d от %2$d · %3$s</string>
+    <string name="nexus_fomod_next">Напред</string>
+    <string name="nexus_fomod_pick_one">Изберете една</string>
+    <string name="nexus_fomod_pick_one_or_none">Изберете една или нито една</string>
+    <string name="nexus_fomod_pick_some">Изберете поне една</string>
+    <string name="nexus_fomod_pick_all">Всички са включени</string>
+    <string name="nexus_fomod_pick_any">Изберете произволни</string>
+    <string name="nexus_fomod_required">Задължително</string>
+    <string name="nexus_fomod_recommended">Препоръчано</string>
+    <string name="nexus_fomod_not_usable">Не може да се използва с играта, както е настроена</string>
+    <string name="nexus_fomod_unmet">Инсталаторът на %1$s съобщава, че не работи с тази игра, както е настроена.</string>
+    <string name="nexus_fomod_broken">Инсталаторът на %1$s не може да бъде прочетен: %2$s</string>
     <string name="nexus_endorsements">Одобрения: %1$s</string>
     <string name="nexus_downloads_count">Изтегляния: %1$s</string>
     <string name="nexus_sign_in_first">Влезте в Nexus Mods с API ключа си, за да изтегляте.</string>
@@ -2277,7 +2290,6 @@
     <string name="nexus_installed">%1$s е инсталиран в %2$s.</string>
     <string name="nexus_file_gone">Nexus Mods вече не предлага този файл.</string>
     <string name="nexus_free_download">Натиснете \"Slow download\" в Nexus Mods. DroidDeck ще инсталира файла, когато сайтът го предаде.</string>
-    <string name="nexus_has_choices">%1$s има инсталатор с опции, които DroidDeck все още не може да избере вместо вас. Изберете файл без опции.</string>
     <string name="nexus_empty">%1$s не съдържа файлове.</string>
     <string name="nexus_needs">Изисква</string>
     <string name="nexus_need_missing">Липсва</string>
