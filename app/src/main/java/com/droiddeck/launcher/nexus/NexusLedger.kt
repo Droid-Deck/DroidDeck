@@ -31,13 +31,17 @@ internal class NexusLedger private constructor(private val file: File, private v
 
     val layers = ArrayList<Layer>()
 
+    /** Folders, relative to [root], that mods created; only these are taken away once empty. */
+    private val created = LinkedHashSet<String>()
+
     private fun keptCopy(layer: Layer, path: String) = File(keep, "${layer.id}/$path")
 
     fun save() {
         file.parentFile!!.mkdirs()
         val partial = File(file.path + ".part")
         FileOutputStream(partial).use { out ->
-            out.write(JSONObject().put("root", root.path).put("layers", JSONArray(layers.map { it.json() })).toString().toByteArray())
+            out.write(JSONObject().put("root", root.path).put("layers", JSONArray(layers.map { it.json() })).put("created", JSONArray(created))
+                .toString().toByteArray())
             out.fd.sync()
         }
         Files.move(partial.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
@@ -62,6 +66,11 @@ internal class NexusLedger private constructor(private val file: File, private v
                 layer.before[path] = Before.ABSENT
             }
             layer.files += path
+            var dir = target.parentFile
+            while (dir != null && dir != root && !dir.exists()) {
+                created += dir.relativeTo(root).invariantSeparatorsPath
+                dir = dir.parentFile
+            }
             save()
         }
         target.parentFile!!.mkdirs()
@@ -102,8 +111,10 @@ internal class NexusLedger private constructor(private val file: File, private v
                 } else {
                     check(!target.exists() || target.delete()) { "Could not delete $path" }
                     var dir = target.parentFile
-                    while (dir != null && dir != root && dir.path.startsWith(root.path) && dir.list()?.isEmpty() == true) {
-                        dir.delete()
+                    while (dir != null && dir != root && dir.path.startsWith(root.path)) {
+                        val rel = dir.relativeTo(root).invariantSeparatorsPath
+                        if (rel !in created || dir.list()?.isEmpty() != true || !dir.delete()) break
+                        created -= rel
                         dir = dir.parentFile
                     }
                 }
@@ -152,6 +163,7 @@ internal class NexusLedger private constructor(private val file: File, private v
                 ledger.layers += Layer(o.getString("id"), o.getJSONObject("mod"), o.optBoolean("complete"), files, states(o.optJSONObject("before")),
                     states(o.optJSONObject("plugins")))
             }
+            json.optJSONArray("created")?.let { a -> for (i in 0 until a.length()) ledger.created += a.getString(i) }
             return ledger
         }
 

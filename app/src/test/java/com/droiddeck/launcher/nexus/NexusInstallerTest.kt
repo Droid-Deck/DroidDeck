@@ -212,6 +212,15 @@ class NexusInstallerTest {
     }
 
     @Test
+    fun onlyFoldersAModCreatedAreTakenAway() {
+        File(game, "Data/SKSE/Plugins").mkdirs()
+        install(mod(6, 6, "Mod"), zip("m.zip", mapOf("SKSE/Plugins/x.dll" to "x", "textures/sky/y.dds" to "y")))
+        NexusInstaller.uninstall(context, installed(6))
+        assertTrue(File(game, "Data/SKSE/Plugins").isDirectory)
+        assertFalse(File(game, "Data/textures").exists())
+    }
+
+    @Test
     fun aGameDeletedFromItsStorageIsForgotten() {
         install(mod(4, 4, "Mod"), zip("m.zip", mapOf("textures/x.dds" to "x")))
         game.deleteRecursively()
