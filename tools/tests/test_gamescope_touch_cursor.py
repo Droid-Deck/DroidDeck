@@ -15,6 +15,10 @@ def added_source():
     return "\n".join(line[1:] for line in PATCH.read_text().splitlines() if line.startswith("+") and not line.startswith("+++"))
 
 
+def patched_source():
+    return "\n".join(line[1:] for line in PATCH.read_text().splitlines() if line[:1] in (" ", "+") and not line.startswith("+++"))
+
+
 def helper(text, name):
     begin = text.index(f"constexpr bool {name}(")
     return text[begin:text.index("\n    }", begin) + 6]
@@ -161,6 +165,7 @@ class GamescopeTouchCursorTest(unittest.TestCase):
 
     def test_the_convar_defaults_to_upstream_and_gates_both_unhide_paths(self):
         added = added_source()
+        patched = patched_source()
         self.assertRegex(added, r'ConVar<int> cv_touch_cursor\( "touch_cursor", 1,')
         self.assertIn("gamescope::PointerWarpHidesCursor( bSynthetic, bFromTouch, cv_touch_cursor.Get() != 0 )", added)
         self.assertIn("gamescope::PointerWarpShowsCursor( bSynthetic, bFromTouch, cv_touch_cursor.Get() != 0 )", added)
@@ -184,7 +189,7 @@ class GamescopeTouchCursorTest(unittest.TestCase):
             "\t\t\twlserver_end_touch_cursor_hide();\n"
             "\t\t}\n"
             "\t\twlserver_unlock();\n",
-            added,
+            patched,
         )
         self.assertIn(
             "\t\twlserver_lock();\n"
@@ -194,7 +199,7 @@ class GamescopeTouchCursorTest(unittest.TestCase):
             "\t\t\thasRepaintNonBasePlane = true;\n"
             "\t\t}\n"
             "\t\twlserver_unlock();\n",
-            added,
+            patched,
         )
         self.assertIn("TEST_CASE(\"mouse, nested pointer and synthetic warps keep their cursor behaviour\"", added)
 
