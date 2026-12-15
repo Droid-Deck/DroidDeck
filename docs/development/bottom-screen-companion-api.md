@@ -134,7 +134,7 @@ How other dual-screen projects package companions, researched 2026-12-11:
 | Page | JSON widgets at fixed positions | Layout tree + CSS | HTML/JS WebView | HTML/JS WebView |
 | Logic | JSON expressions, native `.so` | Sandboxed Lua | JavaScript | JavaScript |
 | Game data | Memory, per build | Memory from Lua | Memory via patched emulators | A mod in the game, over loopback |
-| Sharing | One repo's releases, file import | `companions.json` index, file import | Repo zip, gallery | File import now; index planned |
+| Sharing | One repo's releases, file import | `companions.json` index, file import | Repo zip, gallery | `companions.json` index in the panel, file import |
 
 ### Layout
 
@@ -171,6 +171,8 @@ A zip whose only top folder holds `companion.json` (a GitHub source archive) is 
 - `install.files` copy from the package's `game/` folder into the game's install folder. `downloads` are fetched over https and pinned by `sha256`, so packages need not redistribute third-party tools. Every written file is recorded before it is written and a game file it replaces is kept aside, so turning the package off deletes what it wrote and restores those files, even after DroidDeck was killed halfway through. If the game's storage is missing (an SD card taken out), turning it off fails and keeps the record until the storage is back.
 - `exe`, `args` and `env` are written to `/root/.config/droiddeck/companions.json` in the guest, which `droiddeck-game-env` applies at launch: the exe is swapped only when the replacement exists inside the game folder, the arguments go after the game's own, and environment values are defaults that the game's explicit settings override. The player's Steam launch options are not touched.
 - `permissions`: `commands` lets the page send messages to the mod; `game-files:read` lets it read the game's folder (art, fonts, data) without Android's all-files access.
+- `link.token`: DroidDeck keeps a random secret per package and gives the game `DROIDDECK_COMPANION_TOKEN` and `DROIDDECK_COMPANION_PORT` in its environment, and replaces `{token}` in `install.args` with it. On a listening link the mod's first line must be the secret within 3 seconds, or DroidDeck closes the connection, so other apps on the device cannot feed the page or receive its commands. New mods should set it; mods that already exist (isaacDuo) cannot send it and leave it off.
+- `link.hello` (connect links only): a line DroidDeck sends right after it connects, before anything from the page, at most 256 characters. `{token}` in it is replaced with the secret, which needs `"token": true`. This lets a game's own server authenticate DroidDeck, as in the Source Console example: the game starts with `-netconpassword {token}` and the link sends `PASS {token}`.
 
 Code: [`companion/CompanionManifest.kt`](../../app/src/main/java/com/droiddeck/launcher/companion/CompanionManifest.kt), [`CompanionStore.kt`](../../app/src/main/java/com/droiddeck/launcher/companion/CompanionStore.kt), [`CompanionGameFiles.kt`](../../app/src/main/java/com/droiddeck/launcher/companion/CompanionGameFiles.kt), [`CompanionBridge.kt`](../../app/src/main/java/com/droiddeck/launcher/companion/CompanionBridge.kt), [`ui/CompanionWebPage.kt`](../../app/src/main/java/com/droiddeck/launcher/ui/CompanionWebPage.kt), [`ui/CompanionLibraryPanel.kt`](../../app/src/main/java/com/droiddeck/launcher/ui/CompanionLibraryPanel.kt).
 
@@ -191,12 +193,25 @@ The page is served from `https://<id>.companion.droiddeck/`: `/page/…` is the 
 
 ### Players
 
-The bar of the Companion panel gets a Packages button. The panel lists the packages made for the running game with a switch each (its row says what turning it on changes), the files in `Download/DroidDeck/Companions` to import, and the installed packages to remove. A game with a package turned on opens the Companion panel when it takes focus, unless the player picked another panel for that game.
+The bar of the Companion panel gets a Packages button. The panel lists:
+
+- the installed packages made for the running game, with a switch each (its row says what turning it on changes);
+- the catalog's packages for the running game, where Install downloads, checks and turns one on in a tap, and Update replaces an older version; then the catalog's packages for other games;
+- the files in `Download/DroidDeck/Companions` to import;
+- the installed packages, marked Verified (installed from the catalog, unchanged) or Imported (from a file), to remove.
+
+Outside a session, each game's settings menu has a Bottom-screen companion choice between Off and the packages installed for it, and resetting the game's settings turns its package off. A game with a package turned on opens the Companion panel when it takes focus, unless the player picked another panel for that game.
+
+### The catalog
+
+[Droid-Deck/DroidDeck-Companions](https://github.com/Droid-Deck/DroidDeck-Companions) holds `companions.json`, which DroidDeck reads from the repository's `main` branch (and keeps a copy of for offline use). Each entry names a zip in a GitHub release, its `sha256` and size, the games, the permissions and a screenshot in the repository. The repository's CI downloads every listed zip and checks its hash, its size and its `companion.json` against the same rules as the app, and that the entry's id, version, games and permissions match the package. Authors keep their package in their own repository and send a pull request that adds one entry; reviewing that pull request is the curation. DroidDeck installs a catalog package only if the download matches the listed hash and size.
+
+[`companion/CompanionCatalog.kt`](../../app/src/main/java/com/droiddeck/launcher/companion/CompanionCatalog.kt).
 
 ### Authors
 
 - `tools/droiddeckctl companion push <folder or zip> [--app <appid>]` installs a package (replacing the same id) and turns it on; `list`, `enable`, `disable` and `remove` do the rest.
-- A package folder can be previewed in a desktop browser with a stand-in bridge that replays sample lines; see the companions repository's `tools/preview.py`.
+- [Droid-Deck/DroidDeck-Companion-Template](https://github.com/Droid-Deck/DroidDeck-Companion-Template) is the starting point: a package skeleton, a desktop-browser preview with a stand-in bridge that replays sample lines, a packer, and an `AGENTS.md` that walks a coding agent through making a package for a given game.
 
 ### Measured on the Thor (2026-12-11)
 
@@ -209,10 +224,9 @@ The Isaac page with isaacDuo's unchanged Lua mod protocol (played by a mock clie
 
 ### Not done yet
 
-- The catalog: a `companions.json` index (entries pointing at the author's tagged release and its `sha256`), browsable from the panel.
-- DroidDeck's own protocol with a per-launch token (phase 2); `link` now passes any loopback client's messages to the page.
-- Turning a package on from the game's page outside a session, and clearing it in the game profile reset.
+- DroidDeck's own structured protocol (phase 2). Packages carry their mod's own line protocol to the page today.
 - A listening WebSocket link.
+- Screenshots in the app's catalog rows; the catalog's README shows them for now.
 
 ## Open questions
 

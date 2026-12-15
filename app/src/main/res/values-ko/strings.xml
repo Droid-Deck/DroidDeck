@@ -2162,6 +2162,15 @@
     <string name="bottom_companion_rads">방사능</string>
     <string name="bottom_companion_favorites">즐겨찾기</string>
     <string name="companion_packages">패키지</string>
+    <string name="companion_catalog">카탈로그</string>
+    <string name="companion_catalog_other_games">다른 게임용</string>
+    <string name="companion_catalog_offline">카탈로그를 불러올 수 없습니다</string>
+    <string name="companion_install">설치</string>
+    <string name="companion_update">업데이트</string>
+    <string name="companion_verified">인증됨</string>
+    <string name="companion_unverified">가져옴</string>
+    <string name="companion_game_setting">아래 화면 컴패니언</string>
+    <string name="companion_off">끔</string>
     <string name="companion_for_game">이 게임용</string>
     <string name="companion_none_for_game">이 게임용 컴패니언 패키지가 아직 없습니다</string>
     <string name="companion_import">가져오기</string>
