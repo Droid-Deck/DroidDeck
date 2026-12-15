@@ -73,11 +73,45 @@ internal fun safeHttpUrl(raw: String?): String? {
 
 private fun specificStoreUrl(raw: String?): String? {
     val safe = safeHttpUrl(raw) ?: return null
-    return safe.takeUnless { it.trimEnd('/').lowercase() in GENERIC_STORE_URLS }
+    if (safe.trimEnd('/').lowercase() in GENERIC_STORE_URLS) return null
+    val uri = URI(safe)
+    val host = uri.host.lowercase()
+    val path = uri.path.orEmpty().trimEnd('/').lowercase()
+    if (host == "store.epicgames.com" && (path == "/browse" || path.endsWith("/browse"))) return null
+    if (host == "www.gog.com" || host == "gog.com") {
+        val segments = path.split('/').filter { it.isNotEmpty() }
+        val gameIdx = segments.indexOf("game")
+        if (gameIdx >= 0) {
+            val slug = segments.getOrNull(gameIdx + 1)
+            if (slug.isNullOrEmpty() || slug.all(Char::isDigit)) return null
+        }
+    }
+    return safe
 }
 
-private fun safePathSegment(raw: String): String? =
-    raw.trim().takeIf { it.isNotEmpty() && it.none { c -> c.isWhitespace() || c == '/' || c == '\\' || c == '?' || c == '#' } }
+private fun safePathSegment(raw: String): String? {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return null
+    val decoded = StringBuilder(trimmed.length)
+    var i = 0
+    while (i < trimmed.length) {
+        val c = trimmed[i]
+        val ch = if (c == '%') {
+            if (i + 2 >= trimmed.length) return null
+            val byte = trimmed.substring(i + 1, i + 3).toIntOrNull(16) ?: return null
+            i += 3
+            byte.toChar()
+        } else {
+            i++
+            c
+        }
+        if (ch.isISOControl() || ch.isWhitespace() || ch == '/' || ch == '\\' || ch == '?' || ch == '#' || ch == '%') return null
+        decoded.append(ch)
+    }
+    val plain = decoded.toString()
+    if (plain == "." || plain == "..") return null
+    return trimmed
+}
 
 private fun resolveStore(
     game: Library.SteamGame?,
@@ -116,7 +150,7 @@ internal fun storePageUrl(
                 ?: resolvedId.toIntOrNull()?.takeIf { it > 0 }
             appId?.let { "https://store.steampowered.com/app/$it/" }
         }
-        Store.GOG -> safePathSegment(resolvedId)?.let { "https://www.gog.com/en/game/$it" }
+        Store.GOG -> safePathSegment(resolvedId)?.takeUnless { it.all(Char::isDigit) }?.let { "https://www.gog.com/en/game/$it" }
         Store.XBOX -> safePathSegment(resolvedId)?.let { "https://www.xbox.com/games/store/$it" }
         Store.GAMEJOLT -> safePathSegment(resolvedId)?.let { GameJoltApi.pageUrl("game", it) }
         Store.BATTLENET -> resolvedId.takeIf { it.isNotEmpty() }

@@ -49,10 +49,13 @@ class GameResourcesTest {
             assertEquals(3, res.size)
             assertTrue(res.none { it.label == R.string.game_resource_protondb || it.label == R.string.game_resource_steam_cloud || it.label == R.string.stores_view_on })
         }
-        val gog = Library.SteamGame(292030, steam.name, null, Library.ADDED, source = "gog", storeId = "1207658924")
-        val gogLinks = gameResources(gog.name, gog)
-        assertTrue(gogLinks.none { it.label == R.string.game_resource_protondb || it.label == R.string.game_resource_steam_cloud })
-        assertEquals("https://www.gog.com/en/game/1207658924", gogLinks.single { it.label == R.string.stores_view_on }.url)
+        val gogNumeric = Library.SteamGame(292030, steam.name, null, Library.ADDED, source = "gog", storeId = "1207658924")
+        val gogNumericLinks = gameResources(gogNumeric.name, gogNumeric)
+        assertTrue(gogNumericLinks.none { it.label == R.string.game_resource_protondb || it.label == R.string.game_resource_steam_cloud || it.label == R.string.stores_view_on })
+        val gogSlug = Library.SteamGame(292030, steam.name, null, Library.ADDED, source = "gog", storeId = "the_witcher_3_wild_hunt")
+        val gogSlugLinks = gameResources(gogSlug.name, gogSlug)
+        assertTrue(gogSlugLinks.none { it.label == R.string.game_resource_protondb || it.label == R.string.game_resource_steam_cloud })
+        assertEquals("https://www.gog.com/en/game/the_witcher_3_wild_hunt", gogSlugLinks.single { it.label == R.string.stores_view_on }.url)
     }
 
     @Test fun uninstalledSteamLibraryGameGetsSteamStoreLink() {
@@ -68,12 +71,14 @@ class GameResourcesTest {
         val gogShelf = CatalogItem(Store.GOG, "1207658924", "The Witcher 3", null, storeUrl = "https://www.gog.com/en/game/the_witcher_3_wild_hunt")
         val gogLib = CatalogItem(Store.GOG, "1207658924", "The Witcher 3", null, storeUrl = "https://www.gog.com/en/game/1207658924")
         assertEquals("https://www.gog.com/en/game/the_witcher_3_wild_hunt", storePageLink(null, Store.GOG, "1207658924", item = gogLib, listed = gogShelf)?.url)
-        assertEquals("https://www.gog.com/en/game/1207658924", storePageLink(null, Store.GOG, "1207658924")?.url)
+        assertNull(storePageLink(null, Store.GOG, "1207658924", item = gogLib))
+        assertNull(storePageLink(null, Store.GOG, "1207658924"))
+        assertEquals("https://www.gog.com/en/game/the_witcher_3_wild_hunt", storePageLink(null, Store.GOG, "the_witcher_3_wild_hunt")?.url)
 
         val epicShelf = CatalogItem(Store.EPIC, "hades", "Hades", null, storeUrl = "https://store.epicgames.com/en-US/p/hades")
         val epicLib = CatalogItem(Store.EPIC, "hades", "Hades", null, storeUrl = "https://store.epicgames.com/en-US/browse?q=Hades")
         assertEquals("https://store.epicgames.com/en-US/p/hades", storePageLink(null, Store.EPIC, "hades", item = epicLib, listed = epicShelf)?.url)
-        assertEquals("https://store.epicgames.com/en-US/browse?q=Hades", storePageLink(null, Store.EPIC, "hades", item = epicLib)?.url)
+        assertNull(storePageLink(null, Store.EPIC, "hades", item = epicLib))
         assertNull(storePageLink(null, Store.EPIC, "hades"))
 
         val xboxCloud = Library.SteamGame(1, "Halo Infinite", null, Library.XBOX_CLOUD, source = Store.XBOX.id, storeId = "9NBLGGH5L9XT")
@@ -122,8 +127,20 @@ class GameResourcesTest {
             val badItem = CatalogItem(Store.ITCH, "x", "Bad", null, storeUrl = bad)
             assertNull("Expected rejection for: $bad", storePageLink(null, Store.ITCH, "x", item = badItem))
         }
-        assertNull(storePageLink(null, Store.GOG, "../escape"))
-        assertNull(storePageLink(null, Store.XBOX, "bad id"))
+        val epicBrowse = CatalogItem(Store.EPIC, "x", "X", null, storeUrl = "https://store.epicgames.com/browse?q=X")
+        assertNull(storePageLink(null, Store.EPIC, "x", item = epicBrowse))
+
+        val gogBareNumeric = CatalogItem(Store.GOG, "123", "X", null, storeUrl = "https://gog.com/game/123")
+        assertNull(storePageLink(null, Store.GOG, "123", item = gogBareNumeric))
+
+        val badSegments = listOf(".", "..", "%2e", "%2E", "%2e%2e", ".%2e", "foo%2fbar", "foo%5cbar", "foo%3fbar", "foo%23bar", "foo%252e", "bad%2", "../escape", "bad id")
+        for (seg in badSegments) {
+            assertNull("Expected GOG rejection for: $seg", storePageLink(null, Store.GOG, seg))
+            assertNull("Expected Xbox rejection for: $seg", storePageLink(null, Store.XBOX, seg))
+            assertNull("Expected Game Jolt rejection for: $seg", storePageLink(null, Store.GAMEJOLT, seg))
+            val humbleBad = InstalledStoreGame(StoreGameSidecar(Store.HUMBLE, "h", "H", "h.exe", extra = mapOf(HumbleLibrary.ITEM_ID to seg)), File("/tmp/h"))
+            assertNull("Expected Humble rejection for: $seg", storePageLink(null, Store.HUMBLE, "h", installed = humbleBad))
+        }
     }
 
     @Test fun loadingPagesHaveNoResourcesUntilTheyHaveATitle() {
