@@ -2283,6 +2283,15 @@
     <string name="bottom_companion_rads">Radiación</string>
     <string name="bottom_companion_favorites">Favoritos</string>
     <string name="companion_packages">Paquetes</string>
+    <string name="companion_catalog">Catálogo</string>
+    <string name="companion_catalog_other_games">Para otros juegos</string>
+    <string name="companion_catalog_offline">No se pudo cargar el catálogo</string>
+    <string name="companion_install">Instalar</string>
+    <string name="companion_update">Actualizar</string>
+    <string name="companion_verified">Verificado</string>
+    <string name="companion_unverified">Importado</string>
+    <string name="companion_game_setting">Compañero de la pantalla inferior</string>
+    <string name="companion_off">Desactivado</string>
     <string name="companion_for_game">Para este juego</string>
     <string name="companion_none_for_game">Aún no hay paquetes de compañero para este juego</string>
     <string name="companion_import">Importar</string>
