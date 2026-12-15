@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.gpu
 
 import com.droiddeck.launcher.core.SessionPart
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -203,4 +204,23 @@ class VkBridgeComponentTest {
     fun noSessionsServerKilledMeansNoReason() {
         assertEquals(null, VkBridgeComponent.killedDuringSession(waitMs = 0L))
     }
+
+    @Test
+    fun theServerSignalsAcquiresWithoutARoundTripByDefault() {
+        assertArrayEquals(arrayOf("HOME=/data/files", "VKBRIDGE_ASYNC_ACQUIRE=1"),
+            VkBridgeComponent.serverEnv("/data/files") { null })
+    }
+
+    @Test
+    fun aValueTheAppWasStartedWithIsKept() {
+        val env = mapOf("VKBRIDGE_ASYNC_ACQUIRE" to "0")
+        assertArrayEquals(arrayOf("HOME=/data/files", "VKBRIDGE_ASYNC_ACQUIRE=0"),
+            VkBridgeComponent.serverEnv("/data/files") { env[it] })
+    }
+
+    @Test
+    fun theServerGetsNoOtherSwitch() {
+        assertArrayEquals(arrayOf("VKBRIDGE_ASYNC_ACQUIRE"), VkBridgeComponent.SERVER_DEFAULTS.keys.toTypedArray())
+    }
+
 }
