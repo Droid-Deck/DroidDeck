@@ -569,8 +569,8 @@ moves the pointer also stamps `ulLastHiddenTouchMoveTime`. X cannot say who move
 `MouseCursor::UpdatePosition` leaves the cursor hidden for an X pointer move within `TouchPointerMoveWindow` (500 ms)
 of that stamp, which covers Xwayland's lag and coalesced warps without counting them, and forced relative mouse no
 longer re-shows a cursor a finger hid. Mouse motion, button presses and nested pointer warps clear both and show the
-cursor; controller cursors moved through XTest and the game's own warps show it once the window has passed, and right
-away after a tap that did not move the pointer. Passthrough, which Big Picture uses, never warps the pointer for a
+cursor; controller cursors moved through XTest and the game's own warps show it and clear both once the window has
+passed, and right away after a tap that did not move the pointer. Passthrough, which Big Picture uses, never warps the pointer for a
 finger and is unchanged.
 
 ## 0998 Wayland backend: verified producer acquire fences for forwarded frames

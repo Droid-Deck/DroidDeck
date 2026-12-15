@@ -45,8 +45,11 @@ struct Cursor {
     }
 
     void xPointerMoved() {
-        if (PointerMoveShowsCursor(now, lastHiddenTouchMove))
+        if (PointerMoveShowsCursor(now, lastHiddenTouchMove)) {
             hidden = !hasImage;
+            hiddenByTouch = false;
+            lastHiddenTouchMove = 0;
+        }
     }
 
     void forcedRelativeFrame() {
@@ -105,6 +108,15 @@ int main() {
     forced.forcedRelativeFrame();
     assert(!forced.hidden);
 
+    Cursor revealed;
+    revealed.warp(false, true, false);
+    revealed.wait(TouchPointerMoveWindow + 1);
+    revealed.xPointerMoved();
+    assert(!revealed.hidden);
+    revealed.hidden = true;
+    revealed.forcedRelativeFrame();
+    assert(!revealed.hidden);
+
     Cursor on;
     on.warp(false, true, true);
     assert(!on.hidden);
@@ -154,7 +166,15 @@ class GamescopeTouchCursorTest(unittest.TestCase):
         self.assertIn("gamescope::PointerWarpShowsCursor( bSynthetic, bFromTouch, cv_touch_cursor.Get() != 0 )", added)
         self.assertIn("gamescope::PointerMoveShowsCursor( get_time_in_nanos(), wlserver.ulLastHiddenTouchMoveTime )", added)
         self.assertIn("gamescope::ForcedRelativeShowsCursor( relative_mouse_forced(), wlserver.bCursorHidden, wlserver.bCursorHiddenByTouch )", added)
-        self.assertEqual(added.count("wlserver_end_touch_cursor_hide();"), 4)
+        self.assertEqual(added.count("\twlserver_end_touch_cursor_hide();"), 5)
+        self.assertIn("void wlserver_end_touch_cursor_hide();\n", added)
+        self.assertIn(
+            "if ( gamescope::PointerMoveShowsCursor( get_time_in_nanos(), wlserver.ulLastHiddenTouchMoveTime ) )\n"
+            "\t\t{\n"
+            "\t\t\twlserver.bCursorHidden = !wlserver.bCursorHasImage;\n"
+            "\t\t\twlserver_end_touch_cursor_hide();\n",
+            added,
+        )
         self.assertIn("TEST_CASE(\"mouse, nested pointer and synthetic warps keep their cursor behaviour\"", added)
 
     def test_the_app_sends_its_touch_cursor_switch_to_gamescope(self):

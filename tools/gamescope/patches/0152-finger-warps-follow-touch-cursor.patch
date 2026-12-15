@@ -38,20 +38,23 @@ index 7bae6cd..9ded455 100644
 +    }
  }
 diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
-index d80af9c..2097259 100644
+index d80af9c..5b3a19c 100644
 --- a/src/steamcompmgr.cpp
 +++ b/src/steamcompmgr.cpp
-@@ -2102,7 +2102,8 @@ void MouseCursor::UpdatePosition()
+@@ -2102,7 +2102,11 @@ void MouseCursor::UpdatePosition()
  		m_x = root_x;
  		m_y = root_y;
  		wlserver.ulLastMovedCursorTime = get_time_in_nanos();
 -		wlserver.bCursorHidden = !wlserver.bCursorHasImage;
 +		if ( gamescope::PointerMoveShowsCursor( get_time_in_nanos(), wlserver.ulLastHiddenTouchMoveTime ) )
++		{
 +			wlserver.bCursorHidden = !wlserver.bCursorHasImage;
++			wlserver_end_touch_cursor_hide();
++		}
  		hasRepaintNonBasePlane = true;
  	}
  }
-@@ -2127,7 +2128,7 @@ void MouseCursor::checkSuspension()
+@@ -2127,7 +2131,7 @@ void MouseCursor::checkSuspension()
  	if ( ShouldDrawCursor() )
  	{
  		const bool suspended = int64_t( get_time_in_nanos() ) - int64_t( wlserver.ulLastMovedCursorTime ) > int64_t( cursorHideTime );
@@ -61,7 +64,7 @@ index d80af9c..2097259 100644
  			wlserver.bCursorHidden = false;
  			hasRepaintNonBasePlane = true;
 diff --git a/src/wlserver.cpp b/src/wlserver.cpp
-index e07b5d9..409686e 100644
+index e07b5d9..d8a1b8b 100644
 --- a/src/wlserver.cpp
 +++ b/src/wlserver.cpp
 @@ -72,6 +72,7 @@
@@ -78,7 +81,7 @@ index e07b5d9..409686e 100644
  
 +static gamescope::ConVar<int> cv_touch_cursor( "touch_cursor", 1, "1 = Show the cursor where a finger moves the pointer in the touch click modes. 0 = A finger moves the pointer and keeps the cursor hidden." );
 +
-+static void wlserver_end_touch_cursor_hide()
++void wlserver_end_touch_cursor_hide()
 +{
 +	wlserver.bCursorHiddenByTouch = false;
 +	wlserver.ulLastHiddenTouchMoveTime = 0;
@@ -149,7 +152,7 @@ index e07b5d9..409686e 100644
  	wlserver_oncursorevent();
  
 diff --git a/src/wlserver.hpp b/src/wlserver.hpp
-index 2fb62d5..dcf595f 100644
+index 2fb62d5..d44b460 100644
 --- a/src/wlserver.hpp
 +++ b/src/wlserver.hpp
 @@ -176,6 +176,8 @@ struct wlserver_t {
@@ -161,6 +164,14 @@ index 2fb62d5..dcf595f 100644
  	
  	bool button_held[ WLSERVER_BUTTON_COUNT ];
  	std::set <uint32_t> touch_down_ids;
+@@ -281,6 +283,7 @@ void wlserver_mousemotion( double x, double y, uint32_t time );
+ void wlserver_mousehide();
+ void wlserver_mousewarp( double x, double y, uint32_t time, bool bSynthetic, bool bFromTouch = false );
+ void wlserver_mousebutton( int button, bool press, uint32_t time );
++void wlserver_end_touch_cursor_hide();
+ void wlserver_mousewheel( double x, double y, uint32_t time );
+ bool wlserver_input_held();
+ void wlserver_drag_anchor_move( struct wlr_surface *surface, int x, int y, int base_x, int base_y );
 diff --git a/tests/test_cursor_routing.cpp b/tests/test_cursor_routing.cpp
 index 0a4a905..6ed7f0b 100644
 --- a/tests/test_cursor_routing.cpp
