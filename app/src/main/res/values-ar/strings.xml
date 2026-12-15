@@ -2356,6 +2356,19 @@
     <string name="nexus_busy">انتظر حتى ينتهي التنزيل الحالي، ثم حاول مجددًا.</string>
     <string name="nexus_game_moved">تعديلات Nexus الخاصة بـ %1$s مسجلة في %2$s، وهو ليس مكان اللعبة الآن. أزلها قبل تثبيت المزيد.</string>
     <string name="nexus_link_waiting">تعذّر الوصول إلى Nexus Mods لإيجاد اللعبة الخاصة بهذا الرابط. سيُثبَّت بمجرد أن يستجيب Nexus Mods.</string>
+    <string name="nexus_fomod_choose">لدى %1$s خيارات. اخترها أدناه، ثم اضغط تثبيت.</string>
+    <string name="nexus_fomod_step">الخطوة %1$d من %2$d · %3$s</string>
+    <string name="nexus_fomod_next">التالي</string>
+    <string name="nexus_fomod_pick_one">اختر واحدًا</string>
+    <string name="nexus_fomod_pick_one_or_none">اختر واحدًا أو لا شيء</string>
+    <string name="nexus_fomod_pick_some">اختر واحدًا على الأقل</string>
+    <string name="nexus_fomod_pick_all">كلها مضمّنة</string>
+    <string name="nexus_fomod_pick_any">اختر ما تشاء</string>
+    <string name="nexus_fomod_required">مطلوب</string>
+    <string name="nexus_fomod_recommended">موصى به</string>
+    <string name="nexus_fomod_not_usable">غير قابل للاستخدام مع اللعبة بإعدادها الحالي</string>
+    <string name="nexus_fomod_unmet">يقول مثبّت %1$s إنه لا يعمل مع هذه اللعبة بإعدادها الحالي.</string>
+    <string name="nexus_fomod_broken">تعذّرت قراءة مثبّت %1$s: %2$s</string>
     <string name="nexus_endorsements">%1$s تأييد</string>
     <string name="nexus_downloads_count">%1$s تنزيل</string>
     <string name="nexus_sign_in_first">سجّل الدخول إلى Nexus Mods بمفتاح API للتنزيل.</string>
@@ -2381,7 +2394,6 @@
     <string name="nexus_installed">تم تثبيت %1$s في %2$s.</string>
     <string name="nexus_file_gone">لم يعد Nexus Mods يوفر هذا الملف.</string>
     <string name="nexus_free_download">اضغط \"Slow download\" في Nexus Mods. يثبّت DroidDeck الملف عندما يسلّمه الموقع.</string>
-    <string name="nexus_has_choices">لدى %1$s مثبّت بخيارات لا يستطيع DroidDeck اختيارها عنك بعد. اختر ملفًا بلا خيارات.</string>
     <string name="nexus_empty">لا يحتوي %1$s على ملفات.</string>
     <string name="nexus_needs">يتطلب</string>
     <string name="nexus_need_missing">مفقود</string>

@@ -32,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -247,13 +248,16 @@ private fun NexusBrowser(targets: List<NexusTarget>, current: NexusTarget, insta
             NexusView.installedOnly = true
         }
     }
-    NexusStatus(current.target.key)
+    // An installer's options can be long, so they scroll with the grid instead of squeezing it.
+    val picking = NexusInstaller.choosing?.target?.key == current.target.key && NexusInstaller.busy == null
+    if (!picking) NexusStatus(current.target.key)
     val level = LibraryDisplay.level
     LazyVerticalGrid(
         columns = remember(level) { LevelCells(NexusTileWidth, level) }, state = NexusView.grid,
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp), modifier = Modifier.fillMaxSize().testTag("nexus-list"),
     ) {
+        if (picking) item(key = "choices", span = { GridItemSpan(maxLineSpan) }) { NexusStatus(current.target.key) }
         if (NexusView.installedOnly) {
             if (mine.isEmpty()) item(key = "none", span = { GridItemSpan(maxLineSpan) }) { Note(stringResource(R.string.nexus_none_installed)) }
             else item(key = "installed", span = { GridItemSpan(maxLineSpan) }) { NexusInstalledGroup(mine, current) }
@@ -286,6 +290,13 @@ private fun sortLabel(sort: NexusMods.Sort) = stringResource(when (sort) {
 @Composable
 internal fun NexusStatus(game: Long) {
     val busy = NexusInstaller.busy
+    NexusInstaller.choosing?.takeIf { busy == null && it.target.key == game }?.let { choice ->
+        Column(Modifier.fillMaxWidth().padding(top = 4.dp).testTag("nexus-status")) {
+            NexusInstaller.note?.let { Note(it) }
+            key(choice) { NexusFomodChoices(choice) }
+        }
+        return
+    }
     val text = busy ?: NexusInstaller.note?.takeIf { NexusInstaller.noteFor == game } ?: NexusPageNotes.note ?: return
     Column(Modifier.fillMaxWidth().padding(top = 4.dp).testTag("nexus-status")) {
         Note(text)

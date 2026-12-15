@@ -145,7 +145,7 @@ object NexusInstaller {
     fun install(context: Context, target: Target, link: Link? = null, request: () -> Request): Boolean {
         val app = context.applicationContext
         synchronized(this) {
-            if (busy != null) return false
+            if (busy != null || choosing != null) return false
             busy = app.getString(R.string.nexus_working)
         }
         progress = -1f
@@ -183,7 +183,7 @@ object NexusInstaller {
     fun remove(context: Context, mod: Installed, dir: File? = null): Boolean {
         val app = context.applicationContext
         synchronized(this) {
-            if (busy != null) return false
+            if (busy != null || choosing != null) return false
             busy = app.getString(R.string.nexus_removing, mod.modName)
         }
         note = null
@@ -229,8 +229,10 @@ object NexusInstaller {
             val mod = Installed(target.key, game.domain, game.id, modId, fileId, detail.mod.name, file.name, file.version, emptyList(), 0, 0)
             installArchive(context, target, mod, archive, File(work, "files"))
             return context.getString(R.string.nexus_installed, detail.mod.name, target.name)
+        } catch (e: Choosing) {
+            return context.getString(R.string.nexus_fomod_choose, detail.mod.name)
         } finally {
-            work.deleteRecursively()
+            if (choosing?.staged?.startsWith(work) != true) work.deleteRecursively()
         }
     }
 
@@ -259,12 +261,99 @@ object NexusInstaller {
         archive.delete()
         val paths = staged.walkTopDown().filter { it.isFile }.map { it.relativeTo(staged).invariantSeparatorsPath }.toList()
         val plan = NexusLayout.plan(mod.domain, paths, archive.name)
-        if (plan !is NexusLayout.Plan.Files) throw IllegalStateException(context.getString(R.string.nexus_has_choices, mod.modName))
+        if (plan is NexusLayout.Plan.Choices) return offerChoices(context, target, mod, staged, paths)
+        plan as NexusLayout.Plan.Files
         check(plan.files.isNotEmpty()) { context.getString(R.string.nexus_empty, archive.name) }
-        place(context, target, mod, staged, plan.files, plan.plugins(NexusLayout.bethesda(mod.domain)?.data ?: "Data"))
+        place(context, target, mod, staged, plan.files.toList(), plan.plugins(NexusLayout.bethesda(mod.domain)?.data ?: "Data"))
     }
 
-    internal fun place(context: Context, target: Target, mod: Installed, staged: File, files: Map<String, String>, plugins: List<String>) {
+    /** A FOMOD installer that waits for the user's picks, with its unpacked files. */
+    class Choice internal constructor(
+        val target: Target, val mod: Installed, internal val staged: File, internal val root: String, internal val session: NexusFomod.Session,
+    ) {
+        /** An image the installer shows, as a file in its unpacked archive. */
+        fun image(path: String?): File? = path?.let { File(staged, root + it) }?.takeIf { it.isFile }
+    }
+
+    /** The installer options waiting for the user, shown by [NexusStatus][com.droiddeck.launcher.ui.NexusStatus]. */
+    var choosing by mutableStateOf<Choice?>(null)
+        private set
+
+    private class Choosing : Exception()
+
+    private fun offerChoices(context: Context, target: Target, mod: Installed, staged: File, paths: List<String>) {
+        val root = NexusFomod.root(paths) ?: throw IllegalStateException(context.getString(R.string.nexus_empty, mod.fileName))
+        val config = File(staged, root + paths.first { it.equals(root + "fomod/ModuleConfig.xml", true) }.substring(root.length))
+        val fomod = try {
+            NexusFomod.parse(config)
+        } catch (e: Exception) {
+            throw IllegalStateException(context.getString(R.string.nexus_fomod_broken, mod.modName, e.message ?: e.javaClass.simpleName))
+        }
+        val session = NexusFomod.Session(fomod, fileState(target, mod.domain))
+        check(fomod.condition.test(session.state())) { context.getString(R.string.nexus_fomod_unmet, mod.modName) }
+        val choice = Choice(target, mod, staged, root, session)
+        if (session.first() == null) return placeChoice(context, choice)
+        choosing = choice
+        throw Choosing()
+    }
+
+    /** Installs [choice] with the options picked in its session. Returns false while another job runs. */
+    fun choose(context: Context, choice: Choice): Boolean {
+        val app = context.applicationContext
+        synchronized(this) {
+            if (busy != null || choosing !== choice) return false
+            busy = app.getString(R.string.nexus_installing, choice.mod.modName, choice.target.name)
+            choosing = null
+        }
+        noteFor = choice.target.key
+        scope.launch {
+            note = try {
+                placeChoice(app, choice)
+                app.getString(R.string.nexus_installed, choice.mod.modName, choice.target.name)
+            } catch (e: Exception) {
+                Log.w(TAG, "install failed", e)
+                e.message ?: e.javaClass.simpleName
+            } finally {
+                choice.staged.deleteRecursively()
+                busy = null
+            }
+        }
+        return true
+    }
+
+    fun dismissChoice() {
+        val choice = choosing ?: return
+        choosing = null
+        scope.launch { choice.staged.deleteRecursively() }
+    }
+
+    internal fun placeChoice(context: Context, choice: Choice) {
+        val base = if (NexusLayout.bethesda(choice.mod.domain) != null) "Data/" else ""
+        val files = choice.staged.walkTopDown().filter { it.isFile }.map { it.relativeTo(choice.staged).invariantSeparatorsPath }
+            .filter { it.startsWith(choice.root) }.map { it.substring(choice.root.length) }.toList()
+        val placed = NexusFomod.place(choice.session.entries(), files, base).map { (from, to) -> choice.root + from to to }
+        check(placed.isNotEmpty()) { context.getString(R.string.nexus_empty, choice.mod.fileName) }
+        place(context, choice.target, choice.mod, choice.staged, placed, if (base.isEmpty()) emptyList() else NexusFomod.plugins(placed, base))
+    }
+
+    /** What a FOMOD condition sees of a file in the game: missing, or present and on or off in the plugin list. */
+    private fun fileState(target: Target, domain: String): (String) -> NexusFomod.FileState {
+        val bethesda = NexusLayout.bethesda(domain)
+        val base = if (bethesda != null) "Data/" else ""
+        val list = bethesda?.let { pluginList(target, domain, it) }?.takeIf { it.isFile }?.readText(Charsets.ISO_8859_1).orEmpty()
+        return { path ->
+            val cache = HashMap<String, String>()
+            val file = File(target.dir, matchCase(target.dir, base + path, cache))
+            when {
+                !file.exists() -> NexusFomod.FileState.MISSING
+                bethesda != null && '/' !in path && NexusLayout.pluginState(list, path, bethesda.starred) == NexusLedger.Before.INACTIVE ->
+                    NexusFomod.FileState.INACTIVE
+                else -> NexusFomod.FileState.ACTIVE
+            }
+        }
+    }
+
+    internal fun place(context: Context, target: Target, mod: Installed, staged: File, files: List<Pair<String, String>>, plugins: List<String>) {
         val bethesda = NexusLayout.bethesda(mod.domain)
         val list = bethesda?.let { pluginList(target, mod.domain, it) }
         if (plugins.isNotEmpty() && bethesda?.pluginsDir != null && list == null)
@@ -275,9 +364,9 @@ object NexusInstaller {
             val ledger = NexusLedger.open(games(context), target.key, target.dir)!!
             check(ledger.root == target.dir.canonicalFile) { context.getString(R.string.nexus_game_moved, target.name, ledger.root.path) }
             val cache = HashMap<String, String>()
-            val placed = files.mapValues { matchCase(target.dir, it.value, cache) }
+            val placed = files.map { (from, to) -> from to matchCase(target.dir, to, cache) }
             val companion = CompanionGameFiles.owners(context, target.key)
-            placed.values.firstOrNull { it.lowercase() in companion }?.let { path ->
+            placed.map { it.second }.firstOrNull { it.lowercase() in companion }?.let { path ->
                 throw IllegalStateException(context.getString(R.string.nexus_companion_conflict, mod.modName, companion.getValue(path.lowercase())))
             }
             // A newer file of the same name replaces the one installed before it, and a retry replaces an install cut short.
@@ -288,9 +377,13 @@ object NexusInstaller {
                 .put("modName", mod.modName).put("fileName", mod.fileName).put("version", mod.version).put("at", at)
                 .put("plugins", JSONArray(plugins)).put("list", list?.path ?: "")
             val layer = ledger.begin("${mod.modId}-${mod.fileId}-$at", json)
-            for ((from, to) in placed) {
-                val source = File(staged, from)
-                ledger.write(layer, to) { out -> if (!source.renameTo(out)) source.copyTo(out, overwrite = true) }
+            // An installer can put one archive file in several places; only its last use may move it.
+            val lastUse = placed.withIndex().associate { it.value.first to it.index }
+            for ((i, pair) in placed.withIndex()) {
+                val source = File(staged, pair.first)
+                ledger.write(layer, pair.second) { out ->
+                    if (lastUse[pair.first] != i || !source.renameTo(out)) source.copyTo(out, overwrite = true)
+                }
             }
             if (list != null && plugins.isNotEmpty()) {
                 val starred = bethesda.starred

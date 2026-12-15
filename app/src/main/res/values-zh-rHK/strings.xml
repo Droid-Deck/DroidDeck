@@ -2226,6 +2226,19 @@
     <string name="nexus_busy">請等待目前的下載完成後再試。</string>
     <string name="nexus_game_moved">%1$s 的 Nexus 模組記錄在 %2$s，但遊戲已不在那裡。請先移除它們再安裝更多模組。</string>
     <string name="nexus_link_waiting">無法連接 Nexus Mods 來尋找此連結對應的遊戲。Nexus Mods 一有回應就會安裝。</string>
+    <string name="nexus_fomod_choose">%1$s 有可選項目。請在下方選擇，然後按「安裝」。</string>
+    <string name="nexus_fomod_step">第 %1$d 步，共 %2$d 步 · %3$s</string>
+    <string name="nexus_fomod_next">下一步</string>
+    <string name="nexus_fomod_pick_one">選擇一項</string>
+    <string name="nexus_fomod_pick_one_or_none">選擇一項或不選</string>
+    <string name="nexus_fomod_pick_some">最少選擇一項</string>
+    <string name="nexus_fomod_pick_all">全部包含</string>
+    <string name="nexus_fomod_pick_any">任意選擇</string>
+    <string name="nexus_fomod_required">必需</string>
+    <string name="nexus_fomod_recommended">建議</string>
+    <string name="nexus_fomod_not_usable">以目前遊戲設定無法使用</string>
+    <string name="nexus_fomod_unmet">%1$s 的安裝程式表示，它無法在目前設定的此遊戲中使用。</string>
+    <string name="nexus_fomod_broken">無法讀取 %1$s 的安裝程式：%2$s</string>
     <string name="nexus_endorsements">%1$s 個推薦</string>
     <string name="nexus_downloads_count">%1$s 次下載</string>
     <string name="nexus_sign_in_first">請用 API 金鑰登入 Nexus Mods 以下載。</string>
@@ -2251,7 +2264,6 @@
     <string name="nexus_installed">%1$s 已安裝到 %2$s。</string>
     <string name="nexus_file_gone">Nexus Mods 已不再提供此檔案。</string>
     <string name="nexus_free_download">請在 Nexus Mods 上按 \"Slow download\"。網站交出檔案後 DroidDeck 會自動安裝。</string>
-    <string name="nexus_has_choices">%1$s 帶有含選項的安裝程式，DroidDeck 暫時未能代你選擇。請選擇不含選項的檔案。</string>
     <string name="nexus_empty">%1$s 不含任何檔案。</string>
     <string name="nexus_needs">需要</string>
     <string name="nexus_need_missing">缺少</string>
