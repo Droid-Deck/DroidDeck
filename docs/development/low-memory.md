@@ -70,6 +70,11 @@ is taken off what one pass may move (1 GiB in all, at most 256 MiB of it from th
 whose working set does not fit therefore stops being trimmed and is left to the kernel, until
 the forced level is reached.
 
+The preload indexes the 32,768 history slots by the high bits of a multiplicative hash of
+the page number. On a 4 KiB kernel, consecutive 1 MiB chunks are 256 pages apart. Using the
+low bits of the product gave them just 128 starting positions with 16 probes each. After
+2,048 such chunks the table could forget recently used memory even with most slots empty.
+
 A pass that gives back less than a quarter of what the floor is short by is followed by a wait:
 five seconds, doubling after each such pass up to a minute. The wait ends early when available
 memory drops another eighth of the floor or reaches the forced level, and is forgotten after a
