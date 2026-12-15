@@ -236,13 +236,14 @@ internal fun rememberResolvedStoreUrl(
         CatalogItem(resolvedStore, id, title, null)
     }
     val ctx = LocalContext.current.applicationContext
-    val resolved by produceState<String?>(null, resolvedStore, lookupItem.id, lookupItem.storeUrl) {
+    val key = resolvedStore to lookupItem.id
+    val resolved by produceState<Pair<Pair<Store, String>, String>?>(null, key, lookupItem.storeUrl) {
         value = withContext(Dispatchers.IO) {
             runCatching { StoresState.resolveStoreUrl(ctx, resolvedStore, lookupItem) }.getOrNull()
                 ?.let(::specificStoreUrl)
-        }
+        }?.let { key to it }
     }
-    return resolved
+    return resolved?.takeIf { it.first == key }?.second
 }
 
 @Composable

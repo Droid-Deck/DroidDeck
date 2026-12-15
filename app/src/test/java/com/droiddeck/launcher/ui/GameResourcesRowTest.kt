@@ -1,6 +1,10 @@
 package com.droiddeck.launcher.ui
 
+import android.content.Context
 import android.content.Intent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.input.key.Key
@@ -15,7 +19,10 @@ import androidx.compose.ui.test.requestFocus
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.frontend.Library
 import com.droiddeck.launcher.stores.CatalogItem
+import com.droiddeck.launcher.stores.InstalledStoreGame
 import com.droiddeck.launcher.stores.Store
+import com.droiddeck.launcher.stores.StoreBackend
+import com.droiddeck.launcher.stores.StoresState
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -24,6 +31,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -75,6 +85,50 @@ class GameResourcesRowTest {
         compose.setContent { DroidDeckTheme { GameResourcesRow(game.name, game) } }
         for (link in gameResources(game.name, game)) {
             compose.onNodeWithText(labelOf(link)).assertIsDisplayed()
+        }
+    }
+
+    @Test fun switchingGamesDoesNotCarryOverResolvedStoreUrlFromPreviousGame() {
+        val gateB = CountDownLatch(1)
+        val prev = StoresState.backend(Store.EA)
+        val fakeBackend = object : StoreBackend {
+            override val store = Store.EA
+            override fun signIn(context: Context) {}
+            override fun signOut(context: Context) {}
+            override fun syncLibrary(context: Context, force: Boolean) {}
+            override fun loadShelves(context: Context, force: Boolean) {}
+            override fun install(context: Context, item: CatalogItem, root: File) {}
+            override fun uninstall(context: Context, game: InstalledStoreGame) {}
+            override fun resolveStoreUrl(context: Context, item: CatalogItem): String? = when (item.id) {
+                "game-a" -> "https://www.ea.com/games/mass-effect/game-a"
+                else -> {
+                    gateB.await(5, TimeUnit.SECONDS)
+                    null
+                }
+            }
+        }
+        StoresState.register(fakeBackend)
+        try {
+            var currentId by mutableStateOf("game-a")
+            compose.setContent {
+                DroidDeckTheme {
+                    val item = CatalogItem(Store.EA, currentId, "Title $currentId", null)
+                    val resolved = rememberResolvedStoreUrl(null, Store.EA, currentId, item, null, null)
+                    GameResourcesRow(item.title, null, Store.EA, currentId, item, resolvedStoreUrl = resolved)
+                }
+            }
+            val viewOnEa = ctx.getString(R.string.stores_view_on, Store.EA.shortLabel)
+            compose.waitUntil(timeoutMillis = 5_000) {
+                compose.onAllNodes(androidx.compose.ui.test.hasText(viewOnEa)).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText(viewOnEa).assertIsDisplayed()
+
+            compose.runOnUiThread { currentId = "game-b" }
+            compose.waitForIdle()
+            compose.onNodeWithText(viewOnEa).assertDoesNotExist()
+        } finally {
+            gateB.countDown()
+            if (prev != null) StoresState.register(prev)
         }
     }
 }

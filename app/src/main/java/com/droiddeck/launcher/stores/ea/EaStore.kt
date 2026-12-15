@@ -38,9 +38,15 @@ object EaStore {
     }
 
     fun cachedStoreUrl(context: Context, item: CatalogItem): String? =
-        front(context).everything().firstOrNull { sameGame(it, item) }?.storeUrl?.takeIf { it.isNotBlank() }
+        cachedStoreUrl(front(context), item)
 
-    fun resolveStoreUrl(context: Context, item: CatalogItem): String? {
+    private fun cachedStoreUrl(catalog: StoreFront, item: CatalogItem): String? =
+        catalog.everything().firstOrNull { sameGame(it, item) }?.storeUrl?.takeIf { it.isNotBlank() }
+
+    fun resolveStoreUrl(context: Context, item: CatalogItem): String? =
+        resolveStoreUrl(context, item, front(context))
+
+    internal fun resolveStoreUrl(context: Context, item: CatalogItem, catalog: StoreFront): String? {
         val enriched = if (item.extra["slug"].isNullOrEmpty()) {
             EaLibrary.game(context, item.id)?.let { g ->
                 item.copy(
@@ -51,12 +57,9 @@ object EaStore {
         } else {
             item
         }
-        cachedStoreUrl(context, enriched)?.let { return it }
-        if (front(context).everything().isEmpty()) {
-            front(context).shelves(false)
-            cachedStoreUrl(context, enriched)?.let { return it }
-        }
-        return null
+        cachedStoreUrl(catalog, enriched)?.let { return it }
+        catalog.shelves(false)
+        return cachedStoreUrl(catalog, enriched)
     }
 
     /** Whether a store card and a library entry are the same game. */

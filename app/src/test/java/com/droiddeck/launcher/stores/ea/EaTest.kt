@@ -347,6 +347,65 @@ class EaTest {
         }
     }
 
+    @Test fun expiredCatalogRefreshesOnResolveStoreUrlMissWhileFreshCatalogDoesNot() {
+        val app = RuntimeEnvironment.getApplication()
+        val key = "test_ea_resolve_refresh"
+        val oldCatalogJson = JSONObject()
+            .put("new", JSONArray().put("ea-store:old-game"))
+            .put("deals", JSONArray())
+            .put("free", JSONArray())
+            .put("trending", JSONArray().put("ea-store:old-game"))
+            .put("art", JSONArray())
+            .put(
+                "items",
+                JSONArray().put(
+                    JSONObject()
+                        .put("id", "ea-store:old-game")
+                        .put("title", "Old Game")
+                        .put("url", "https://www.ea.com/games/old-game")
+                        .put("extra", JSONObject().put("slug", "old-game")),
+                ),
+            )
+            .toString()
+        val newItem = CatalogItem(
+            Store.EA, "ea-store:new-game", "New Game", null,
+            storeUrl = "https://www.ea.com/games/franchise/new-game",
+            extra = mapOf("slug" to "new-game"),
+        )
+        val missingOwned = CatalogItem(
+            Store.EA, "Origin.OFR.NEW", "New Game", null, owned = true,
+            storeUrl = EaLibrary.STORE_URL, extra = mapOf("slug" to "new-game"),
+        )
+        try {
+            var fetches = 0
+            EaPrefs.get(app).edit()
+                .putString(key, oldCatalogJson)
+                .putLong("${key}_at", System.currentTimeMillis())
+                .commit()
+            val freshFront = com.droiddeck.launcher.stores.StoreFront(
+                Store.EA, { EaPrefs.get(app) },
+                { fetches++; com.droiddeck.launcher.stores.StoreFront.Catalog(com.droiddeck.launcher.stores.StoreShelves(whatsNew = listOf(newItem)), listOf(newItem)) },
+                key = key,
+            )
+            assertNull(EaStore.resolveStoreUrl(app, missingOwned, freshFront))
+            assertEquals(0, fetches)
+
+            EaPrefs.get(app).edit()
+                .putString(key, oldCatalogJson)
+                .putLong("${key}_at", System.currentTimeMillis() - 4 * 60 * 60 * 1000L)
+                .commit()
+            val expiredFront = com.droiddeck.launcher.stores.StoreFront(
+                Store.EA, { EaPrefs.get(app) },
+                { fetches++; com.droiddeck.launcher.stores.StoreFront.Catalog(com.droiddeck.launcher.stores.StoreShelves(whatsNew = listOf(newItem)), listOf(newItem)) },
+                key = key,
+            )
+            assertEquals("https://www.ea.com/games/franchise/new-game", EaStore.resolveStoreUrl(app, missingOwned, expiredFront))
+            assertEquals(1, fetches)
+        } finally {
+            EaPrefs.get(app).edit().remove(key).remove("${key}_at").commit()
+        }
+    }
+
     @Test fun titlesMatchAcrossMarksAndAccentsButNeverWhenEmpty() {
         assertEquals("pokemon", com.droiddeck.launcher.stores.StoreFront.titleKey("Pokémon™"))
         assertEquals("ファイナル 7", com.droiddeck.launcher.stores.StoreFront.titleKey("ファイナル® 7"))
