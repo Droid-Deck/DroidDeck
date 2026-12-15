@@ -1,0 +1,120 @@
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index 7fd5516..d80af9c 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -2147,6 +2147,7 @@ void MouseCursor::checkSuspension()
+ 					wlserver_fake_mouse_pos( window->GetGeometry().nWidth - 1, window->GetGeometry().nHeight - 1 );
+ 					wlserver_mousehide();
+ 					wlserver_unlock();
++					WatchCornerPark();
+ 				}
+ 			}
+ 
+@@ -2165,6 +2166,71 @@ void MouseCursor::checkSuspension()
+ 	wlserver.bCursorHasImage = !m_imageEmpty;
+ 
+ 	updateCursorFeedback();
++
++	checkCornerPark();
++}
++
++void MouseCursor::WatchCornerPark()
++{
++	m_ulCornerParkUntil = get_time_in_nanos() + 5'000'000'000ul;
++	m_ulLastCornerParkQuery = 0;
++	m_cornerParkChild = None;
++	m_bCornerParkChildKnown = false;
++}
++
++// Steam's window is created at 1280x800 and Chromium resizes its own child windows only after gamescope resizes the
++// window to the screen. A pointer parked in the screen's corner is outside those children until then, and when they
++// grow back under it Chromium may keep (0,0) as the page's pointer position, hovering Big Picture's top-left header.
++// One real motion at the corner once a child is under the pointer again gives Chromium the true position.
++void MouseCursor::checkCornerPark()
++{
++	if ( !m_ulCornerParkUntil )
++		return;
++
++	steamcompmgr_win_t *window = m_ctx->focus.inputFocusWindow;
++	const uint64_t ulNow = get_time_in_nanos();
++	if ( ulNow > m_ulCornerParkUntil || !window ||
++	     !window_wants_no_focus_when_mouse_hidden( window ) || x11_win( window ) == None )
++	{
++		m_ulCornerParkUntil = 0;
++		return;
++	}
++	if ( ulNow - m_ulLastCornerParkQuery < 20'000'000ul )
++		return;
++	m_ulLastCornerParkQuery = ulNow;
++
++	Window root_ret, child_ret = None;
++	int root_x, root_y, win_x, win_y;
++	unsigned int mask;
++	if ( !XQueryPointer( m_ctx->dpy, x11_win( window ), &root_ret, &child_ret, &root_x, &root_y, &win_x, &win_y, &mask ) )
++		return;
++
++	const int nCornerX = window->GetGeometry().nWidth - 1;
++	const int nCornerY = window->GetGeometry().nHeight - 1;
++	if ( win_x != nCornerX || win_y != nCornerY )
++		return;
++
++	// Chromium draws into a window nested inside another child, so follow the pointer to the innermost one.
++	Window deepest = None;
++	for ( int nDepth = 0; child_ret != None && nDepth < 8; nDepth++ )
++	{
++		deepest = child_ret;
++		int child_x, child_y;
++		if ( !XQueryPointer( m_ctx->dpy, deepest, &root_ret, &child_ret, &root_x, &root_y, &child_x, &child_y, &mask ) )
++			break;
++	}
++
++	const bool bChanged = m_bCornerParkChildKnown && deepest != m_cornerParkChild && deepest != None;
++	m_cornerParkChild = deepest;
++	m_bCornerParkChildKnown = true;
++	if ( !bChanged )
++		return;
++
++	wlserver_lock();
++	wlserver_fake_mouse_pos( nCornerX - 1, nCornerY - 1 );
++	wlserver_fake_mouse_pos( nCornerX, nCornerY );
++	wlserver_unlock();
++	xwm_log.infof( "corner park: pointer now over 0x%lx in %s, motion resent at %d,%d", deepest, window->debug_name(), nCornerX, nCornerY );
+ }
+ 
+ void MouseCursor::setDirty()
+@@ -5850,6 +5916,8 @@ determine_and_apply_focus( global_focus_t *pFocus )
+ 				wlserver.mouse_surface_cursory = pFocus->inputFocusWindow->GetGeometry().nHeight / 2;
+ 				wlserver_fake_mouse_pos( pFocus->inputFocusWindow->GetGeometry().nWidth - 1, pFocus->inputFocusWindow->GetGeometry().nHeight - 1 );
+ 				wlserver_unlock();
++				if ( pFocus->cursor )
++					pFocus->cursor->WatchCornerPark();
+ 			}
+ 			else if ( pFocus->inputFocusWindow->GetFocus()->bResetToCenter )
+ 			{
+diff --git a/src/steamcompmgr.hpp b/src/steamcompmgr.hpp
+index 9e0bb79..ae8716c 100644
+--- a/src/steamcompmgr.hpp
++++ b/src/steamcompmgr.hpp
+@@ -101,6 +101,8 @@ public:
+ 
+ 	void checkSuspension();
+ 
++	void WatchCornerPark();
++
+ 	bool IsConstrained() const { return m_bConstrained; }
+ private:
+ 
+@@ -108,6 +110,13 @@ private:
+ 
+ 	void updateCursorFeedback( bool bForce = false );
+ 
++	void checkCornerPark();
++
++	uint64_t m_ulCornerParkUntil = 0;
++	uint64_t m_ulLastCornerParkQuery = 0;
++	Window m_cornerParkChild = None;
++	bool m_bCornerParkChildKnown = false;
++
+ 	int m_x = 0, m_y = 0;
+ 	bool m_bConstrained = false;
+ 	uint64_t m_ulLastPointerQuery = 0;
