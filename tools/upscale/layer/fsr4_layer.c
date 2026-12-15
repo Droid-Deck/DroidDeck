@@ -347,7 +347,7 @@ static volatile int g_rdr2_patched = 0; /* 0=not rdr2, 1=partial, 2=full */
 static volatile int g_rdr2_scan_done = 0;
 
 // DroidDeck decides whether this phone's NPU can run (UpscaleComponent.npu(): the vendor's own QNN runtime or
-// the bundled v79/v81 files) and passes DROIDDECK_UPSCALE_NPU=1; no SoC list here, so any HTP generation works.
+// the bundled v73/v75/v79/v81 files) and passes DROIDDECK_UPSCALE_NPU=1; no SoC list here, so any HTP generation works.
 static int detect_supported_npu(const char *gpu_name) {
     (void)gpu_name;
     const char *npu = dd_upscale_env("NPU");
