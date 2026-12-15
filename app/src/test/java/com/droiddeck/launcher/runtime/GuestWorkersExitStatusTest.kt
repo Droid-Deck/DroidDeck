@@ -20,4 +20,19 @@ class GuestWorkersExitStatusTest {
         assertEquals(9, GuestWorkers.waitStatus(ApplicationExitInfo.REASON_LOW_MEMORY, 9))
         assertEquals(6, GuestWorkers.waitStatus(ApplicationExitInfo.REASON_CRASH_NATIVE, 6))
     }
+
+    @Test
+    fun anEndNamesItsCodeOrSignal() {
+        assertEquals("exit 0", GuestWorkers.endCode(0, false))
+        assertEquals("exit 69", GuestWorkers.endCode(69 shl 8, false))
+        assertEquals("signal 9", GuestWorkers.endCode(9, false))
+        assertEquals("signal 11", GuestWorkers.endCode(11, false))
+        assertEquals("status unknown", GuestWorkers.endCode(-1, false))
+    }
+
+    @Test
+    fun anAssumedKillIsNotReportedAsARecordedSignal() {
+        assertEquals("killed, no signal recorded", GuestWorkers.endCode(9, true))
+        assertEquals("status unknown", GuestWorkers.endCode(-1, true))
+    }
 }

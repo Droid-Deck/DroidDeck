@@ -1247,9 +1247,7 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
     val npuOff = remember(host.open == key) { !npuHere && com.droiddeck.launcher.session.UpscaleComponent.npuSwitchedOff() }
     val npuOffLabel = stringResource(R.string.game_upscaler_npu_off)
     // An NPU engine needs DroidDeck-Bionic (offered with Run without proot): the default engine where both are there.
-    val npuDefault = remember(host.open == key) {
-        (npuHere || npuOff) && com.droiddeck.launcher.runtime.NativeGuest.enabled(appContext)
-    }
+    val npuDefault = remember(host.open == key) { npuDefaultHere(appContext, npuHere, npuOff) }
     val npuPrep = if (upscale != null && upscale.engine.npu && npuHere) rememberNpuPrep() else null
     val upFiles by com.droiddeck.launcher.session.UpscaleComponent.state.collectAsState()
     val modeLabels = mapOf(
@@ -1290,22 +1288,8 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
                 com.droiddeck.launcher.session.UpscaleComponent.groups(upscale.engine, npuHere)))
             stringResource(R.string.game_upscaler_files_ready) else stringResource(R.string.game_upscaler_files_missing)
     }
-    fun pickUpscale(choice: com.droiddeck.launcher.core.GameUpscaler.Choice?) {
-        val toNpu = choice != null && choice.engine.npu && (npuHere || npuOff) && upscale?.engine?.npu != true
-        // The move re-reads the saved choice: it starts after the save, from what was committed (a failed guest copy
-        // after the private commit still keeps the NPU choice).
-        save { ctx ->
-            try {
-                com.droiddeck.launcher.session.GameEnvironmentStore.setGameUpscaler(ctx, scope, choice)
-            } finally {
-                if (toNpu && com.droiddeck.launcher.session.UpscaleRunner.wantsNpu(ctx, scope)) moveToBionicForNpu(appContext, scope)
-            }
-        }
-        if (choice != null) com.droiddeck.launcher.session.UpscaleComponent.ensure(appContext,
-            com.droiddeck.launcher.session.UpscaleComponent.groups(choice.engine, npuHere)) { ok ->
-            if (ok) com.droiddeck.launcher.session.UpscaleNpuCache.afterFiles(appContext, prep = choice.engine.npu && npuHere)
-        }
-    }
+    fun pickUpscale(choice: com.droiddeck.launcher.core.GameUpscaler.Choice?) =
+        saveUpscaleChoice(appContext, scope, upscale, choice, npuHere, npuOff) { state.save(it) }
     AnchoredMenu(host.open == key, onDismiss = { if (host.open == key) host.open = null }, title = stringResource(R.string.game_settings_menu_title, game.name)) { first ->
         MenuItem(stringResource(R.string.game_no_steam_title), checked = noSteam, enabled = ready,
             detail = stringResource(R.string.game_no_steam_detail), focusRequester = first) {
@@ -1398,9 +1382,7 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
             MenuItem(modeLabels.getValue(mode), checked = upscale?.mode == mode, enabled = ready,
                 focusRequester = if (index == 0) first else null) {
                 host.open = key
-                pickUpscale((upscale ?: com.droiddeck.launcher.core.GameUpscaler.Choice(mode,
-                    engine = if (npuDefault) com.droiddeck.launcher.core.GameUpscaler.Engine.FSR4_LITE_NPU
-                    else com.droiddeck.launcher.core.GameUpscaler.DEFAULT_ENGINE)).copy(mode = mode))
+                pickUpscale((upscale ?: com.droiddeck.launcher.core.GameUpscaler.Choice(mode, engine = defaultUpscaleEngine(npuDefault))).copy(mode = mode))
             }
             if (mode == com.droiddeck.launcher.core.GameUpscaler.Mode.AUTO) MenuItem(upOff, checked = upscale == null, enabled = ready) {
                 host.open = key
