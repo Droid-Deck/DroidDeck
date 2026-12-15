@@ -30,22 +30,26 @@ names_home() {
 app=
 own_home=
 launch_home=
+selectors=()
+branch=()
 for arg in "$@"; do
   case $arg in
     --nofilesystem=host|--nofilesystem=host:*) own_home=1 ;;
     --filesystem=host:ro) launch_home=home:ro ;;
     --filesystem=host|--filesystem=host:*) launch_home=home ;;
     --filesystem=*|--nofilesystem=*) home_path "${arg#*=}" && own_home=1 ;;
+    --arch=*|--installation=*|--user|--system) selectors+=("$arg") ;;
+    --branch=*) branch=("${arg#*=}") ;;
     -*) ;;
     *) app=$arg; break ;;
   esac
 done
 gpu=("${BASH_SOURCE[0]%/*}/droiddeck-game-gpu")
 location=
-[ -n "$app" ] && location=$(flatpak info --show-location "$app" 2>/dev/null)
+[ -n "$app" ] && location=$(flatpak info "${selectors[@]}" --show-location "$app" "${branch[@]}" 2>/dev/null)
 [ -n "$location" ] && gpu+=(--for "$location/files")
 filesystems=
-[ -n "$location" ] && filesystems=$(flatpak info --show-permissions "$app" 2>/dev/null | sed -n 's/^filesystems=//p')
+[ -n "$location" ] && filesystems=$(flatpak info "${selectors[@]}" --show-permissions "$app" "${branch[@]}" 2>/dev/null | sed -n 's/^filesystems=//p')
 home=
 case ";$filesystems" in
   *";host:ro;"*) home=home:ro ;;

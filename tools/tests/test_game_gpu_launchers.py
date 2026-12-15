@@ -37,8 +37,15 @@ class GameGpuLaunchersTest(unittest.TestCase):
         flatpak.write_text("#!/bin/sh\n"
                            "if [ \"$1\" = override ]; then cat \"%s/${2#--}-${4:-global}\" 2>/dev/null; exit 0; fi\n"
                            "if [ \"$1\" = info ]; then\n"
-                           "  [ \"$3\" = org.example.App ] || exit 0\n"
-                           "  if [ \"$2\" = --show-permissions ]; then cat %s 2>/dev/null; else echo %s; fi\n"
+                           "  shift; app=; show=; deployment=\n"
+                           "  for a; do case $a in\n"
+                           "    --arch=*) deployment=$deployment-${a#*=} ;;\n"
+                           "    --show-permissions) show=1 ;;\n"
+                           "    -*) ;;\n"
+                           "    *) if [ -z \"$app\" ]; then app=$a; else deployment=$deployment-$a; fi ;;\n"
+                           "  esac; done\n"
+                           "  [ \"$app\" = org.example.App ] || exit 0\n"
+                           "  if [ -n \"$show\" ]; then cat %s$deployment 2>/dev/null; else echo %s; fi\n"
                            "  exit 0\n"
                            "fi\n"
                            "printf '%%s\\n' \"$@\" > %s\n"
@@ -111,8 +118,12 @@ class GameGpuLaunchersTest(unittest.TestCase):
     def test_a_flatpak_without_the_game_setting_is_unchanged(self):
         self.assertEqual("sysmem", self.flatpak({"TU_DEBUG": "sysmem"})["TU_DEBUG"])
 
+    def grant(self, filesystems, deployment=""):
+        Path("%s%s" % (self.permissions, deployment)).write_text(
+            "[Context]\nshared=network;ipc;\nfilesystems=%s\n" % filesystems)
+
     def flatpak_filesystems(self, granted, options=()):
-        self.permissions.write_text("[Context]\nshared=network;ipc;\nfilesystems=%s\n" % granted)
+        self.grant(granted)
         self.flatpak(dict(SESSION, HOME="/root"), options=options)
         return [a for a in self.args.read_text().splitlines() if a.startswith("--filesystem=")]
 
@@ -180,6 +191,18 @@ class GameGpuLaunchersTest(unittest.TestCase):
         for grant in ("--filesystem=home:ro", "--filesystem=/root:ro", "--filesystem=~"):
             self.assertEqual([grant], self.flatpak_filesystems("host;", options=(grant,)), grant)
         self.assertEqual(["--filesystem=host"], self.flatpak_filesystems("home:ro;host;", options=("--filesystem=host",)))
+
+    def test_the_home_grant_follows_the_launched_deployment(self):
+        self.grant("xdg-download;", "-x86_64")
+        self.assertEqual([], self.flatpak_filesystems("host:ro;", options=("--arch=x86_64",)))
+        self.grant("host:ro;", "-x86_64")
+        self.assertEqual(["--filesystem=home:ro"], self.flatpak_filesystems("xdg-download;", options=("--arch=x86_64",)))
+        self.grant("host;", "-beta")
+        self.assertEqual(["--filesystem=home"], self.flatpak_filesystems("", options=("--branch=beta",)))
+        self.grant("", "-x86_64-beta")
+        self.assertEqual([], self.flatpak_filesystems("host;", options=("--branch=beta", "--arch=x86_64")))
+        self.grant("host:ro;", "-stable")
+        self.assertEqual(["--filesystem=home:ro"], self.flatpak_filesystems("", options=("--user", "--branch=stable")))
 
     def test_a_snap_gets_the_game_setting_unless_it_is_chromium(self):
         try:
