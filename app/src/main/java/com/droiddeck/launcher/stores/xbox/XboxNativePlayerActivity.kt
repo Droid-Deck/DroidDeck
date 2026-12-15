@@ -545,7 +545,8 @@ class XboxNativePlayerActivity : ComponentActivity() {
             val handed = (submitted - lastSubmitted).toInt().also { lastSubmitted = submitted }
             val shownFps = when {
                 zeroCopy -> (zeroCopyFrames - lastZeroCopyFrames).toInt().also { lastZeroCopyFrames = zeroCopyFrames }
-                fgOn -> fg!![3].toInt()
+                // While an engine is armed, the compositor's output rate counts what was shown, drops included.
+                fg != null && generating && fg[3] > 1f -> fg[3].toInt()
                 else -> handed
             }
             val items = buildList {
