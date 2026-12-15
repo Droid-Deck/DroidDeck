@@ -27,6 +27,8 @@ You can also choose a package before you play: in the game's settings menu, **Bo
 
 Tap **Off** in **Packages**, or choose **Off** in the game's settings. DroidDeck deletes the files the package put in the game folder, restores any game file it replaced, and stops changing the game's launch. **Remove** on the **All companions** tab deletes the package itself. Resetting the game's settings also turns its package off.
 
+![The All companions tab, with Remove for each installed package and the import folder](images/companion-all.png)
+
 ## Verified and imported packages
 
 Packages from the catalog are reviewed in [Droid-Deck/DroidDeck-Companions](https://github.com/Droid-Deck/DroidDeck-Companions) and show as **Verified**. You can also import a `.ddcompanion` file someone shared: put it in `Download/DroidDeck/Companions` and tap **Import** on the **All companions** tab. Those show as **Imported**. Only import packages from people you trust: a package can put files in the game's folder and change how the game starts.
