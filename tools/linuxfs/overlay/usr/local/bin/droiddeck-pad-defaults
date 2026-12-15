@@ -91,20 +91,22 @@ def rpcs3_shader_mode():
 
 
 
-def ini_section(lines, name):
-    target = name.lower()
+def ini_section(lines, name, case_insensitive=False):
+    target = name.lower() if case_insensitive else name
     start = None
     for i, l in enumerate(lines):
         t = l.strip()
         if t.startswith("[") and t.endswith("]"):
             if start is not None:
                 return start, i
-            if t[1:-1].strip().lower() == target:
+            sec = t[1:-1].strip()
+            if (sec.lower() if case_insensitive else sec) == target:
                 start = i + 1
     return (start, len(lines)) if start is not None else None
 
 
-def patch_ini_section(path, section, body, what, needle="SDL-", require=None, done="Player 1 on the controller"):
+def patch_ini_section(path, section, body, what, needle="SDL-", require=None, done="Player 1 on the controller",
+                      case_insensitive=False):
     if not os.path.isfile(path):
         return
     with open(path, encoding="utf-8-sig", errors="replace") as f:
@@ -112,7 +114,7 @@ def patch_ini_section(path, section, body, what, needle="SDL-", require=None, do
     if require and require not in text:
         return
     lines = text.splitlines()
-    span = ini_section(lines, section)
+    span = ini_section(lines, section, case_insensitive=case_insensitive)
     if span and any(needle in l for l in lines[span[0]:span[1]]):
         return
     new = body.strip("\n").splitlines()
@@ -162,34 +164,38 @@ SmallMotor = SDL-0/SmallMotor
 """
 
 
-def ini_get(path, section, key):
+def ini_get(path, section, key, case_insensitive=False):
     try:
         with open(path, encoding="utf-8-sig", errors="replace") as f:
             lines = f.read().splitlines()
     except OSError:
         return None
-    span = ini_section(lines, section)
+    span = ini_section(lines, section, case_insensitive=case_insensitive)
     if not span:
         return None
-    target = key.lower()
+    target = key.lower() if case_insensitive else key
     for l in lines[span[0]:span[1]]:
-        if "=" in l and l.split("=", 1)[0].strip().lower() == target:
-            return l.split("=", 1)[1].strip()
+        if "=" in l:
+            k = l.split("=", 1)[0].strip()
+            if (k.lower() if case_insensitive else k) == target:
+                return l.split("=", 1)[1].strip()
     return None
 
 
-def ini_set(path, section, key, value):
+def ini_set(path, section, key, value, case_insensitive=False):
     with open(path, encoding="utf-8-sig", errors="replace") as f:
         lines = f.read().splitlines()
-    span = ini_section(lines, section)
+    span = ini_section(lines, section, case_insensitive=case_insensitive)
     if span is None:
         lines += ["", f"[{section}]", f"{key} = {value}"]
     else:
-        target = key.lower()
+        target = key.lower() if case_insensitive else key
         for i in range(span[0], span[1]):
-            if "=" in lines[i] and lines[i].split("=", 1)[0].strip().lower() == target:
-                lines[i] = f"{key} = {value}"
-                break
+            if "=" in lines[i]:
+                k = lines[i].split("=", 1)[0].strip()
+                if (k.lower() if case_insensitive else k) == target:
+                    lines[i] = f"{key} = {value}"
+                    break
         else:
             end = span[1]
             while end > span[0] and not lines[end - 1].strip():
@@ -311,7 +317,7 @@ SmallMotor = SDL-0/SmallMotor
 
 def pcsx2():
     patch_ini_section(os.path.join(CONFIG, "PCSX2/inis/PCSX2.ini"), "Pad1", PCSX2_PAD1, "PCSX2",
-                      require="SettingsVersion")
+                      require="SettingsVersion", case_insensitive=True)
 
 
 
@@ -385,26 +391,35 @@ def ps2_folder():
     return os.path.join(ROMS, "ps2")
 
 
-def _romdir_has_romver(f, offset):
+def _romdir_has_romver(f, offset, limit=8 << 20):
     f.seek(offset)
-    while True:
+    cur = offset
+    while cur + 16 <= limit:
         entry = f.read(16)
-        if len(entry) < 16 or entry[0] == 0:
-            return False
+        if len(entry) < 16:
+            return False, cur + len(entry)
+        cur += 16
+        if entry[0] == 0:
+            return False, cur
         name = entry[:10]
         if b"\x00" not in name:
-            return False
+            return False, cur
         if name.startswith(b"ROMVER\x00"):
-            return True
+            return True, cur
+    return False, cur
 
 
 def has_ps2_romdir(path):
+    limit = 8 << 20
     try:
         with open(path, "rb") as f:
             pos = 0
             carry = b""
-            while pos < 8 << 20:
-                data = f.read(65536)
+            while pos < limit:
+                to_read = min(65536, limit - (pos + len(carry)))
+                if to_read <= 0:
+                    break
+                data = f.read(to_read)
                 if not data:
                     break
                 buf = carry + data
@@ -412,14 +427,25 @@ def has_ps2_romdir(path):
                 chunk = buf[:usable]
                 carry = buf[usable:]
                 idx = chunk.find(b"RESET\x00")
+                advanced = False
                 while idx != -1:
                     if idx % 16 == 0:
                         saved = f.tell()
-                        if _romdir_has_romver(f, pos + idx):
+                        found, stop = _romdir_has_romver(f, pos + idx, limit)
+                        if found:
                             return True
+                        if stop >= pos + usable:
+                            pos = stop
+                            carry = b""
+                            f.seek(pos)
+                            advanced = True
+                            break
                         f.seek(saved)
+                        idx = chunk.find(b"RESET\x00", max(idx + 1, stop - pos))
+                        continue
                     idx = chunk.find(b"RESET\x00", idx + 1)
-                pos += usable
+                if not advanced:
+                    pos += usable
     except OSError:
         return False
     return False
@@ -549,7 +575,7 @@ def armsx2():
                   "[Pad1]\n" + ARMSX2_PAD1, "ARMSX2", "first-time setup, BIOS from " + bios)
         armsx2_bios(ini)
         return
-    patch_ini_section(ini, "Pad1", ARMSX2_PAD1, "ARMSX2", require="SettingsVersion")
+    patch_ini_section(ini, "Pad1", ARMSX2_PAD1, "ARMSX2", require="SettingsVersion", case_insensitive=True)
     with open(ini, encoding="utf-8", errors="replace") as f:
         lines = f.read().splitlines()
     kept = [l for l in lines if l.replace(" ", "") != "Analog=SDL-0/Guide"]
@@ -558,24 +584,24 @@ def armsx2():
             f.write("\n".join(kept) + "\n")
         os.replace(ini + ".tmp", ini)
     patch_ini_section(ini, "Hotkeys", "OpenPauseMenu = SDL-0/Guide\n", "ARMSX2", needle="SDL-0/Guide",
-                      require="SettingsVersion", done="the guide button opens the pause menu")
+                      require="SettingsVersion", done="the guide button opens the pause menu", case_insensitive=True)
     patch_ini_section(ini, "GameList", f"RecursivePaths = {ps2_folder()}\n", "ARMSX2", needle=ROMS,
-                      require="SettingsVersion", done="games listed from the ROMs folder")
-    if ini_get(ini, "UI", "SetupWizardIncomplete") == "true":
-        ini_set(ini, "UI", "SetupWizardIncomplete", "false")
+                      require="SettingsVersion", done="games listed from the ROMs folder", case_insensitive=True)
+    if ini_get(ini, "UI", "SetupWizardIncomplete", case_insensitive=True) == "true":
+        ini_set(ini, "UI", "SetupWizardIncomplete", "false", case_insensitive=True)
         print("droiddeck-pad-defaults: ARMSX2: first-time setup already done here")
     armsx2_bios(ini)
 
 
 def armsx2_bios(ini):
     root = os.path.dirname(os.path.dirname(ini))
-    raw_folder = ini_get(ini, "Folders", "Bios")
+    raw_folder = ini_get(ini, "Folders", "Bios", case_insensitive=True)
     if raw_folder:
         configured = raw_folder if os.path.isabs(raw_folder) else os.path.join(root, raw_folder)
     else:
         configured = os.path.join(root, "bios")
     configured = os.path.normpath(configured)
-    current = ini_get(ini, "Filenames", "BIOS")
+    current = ini_get(ini, "Filenames", "BIOS", case_insensitive=True)
     if current and not os.path.isabs(current) and is_ps2_bios_dump(os.path.join(configured, current)):
         return
     candidates = []
@@ -600,9 +626,9 @@ def armsx2_bios(ini):
         us = [f for f in dumps if any(t in f.lower() for t in ("usa", "(us)", "(us,", "ntsc-u"))]
         pick = (us or dumps)[0]
         if folder != configured:
-            ini_set(ini, "Folders", "Bios", folder)
+            ini_set(ini, "Folders", "Bios", folder, case_insensitive=True)
         if pick != current:
-            ini_set(ini, "Filenames", "BIOS", pick)
+            ini_set(ini, "Filenames", "BIOS", pick, case_insensitive=True)
         print(f"droiddeck-pad-defaults: ARMSX2: BIOS {pick} ({folder})")
         return
 

@@ -5,6 +5,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 REPO = Path(__file__).resolve().parents[2]
@@ -244,6 +245,50 @@ class Armsx2BiosDefaults(unittest.TestCase):
         values = self.run_script()
         self.assertEqual(values[("Folders", "Bios")], str(self.roms / "bios"))
         self.assertEqual(values[("Filenames", "BIOS")], "ps2-0230a-20080220.bin")
+
+    def test_repeated_reset_4mb_file_is_rejected_in_linear_time(self):
+        path = self.roms / "bios/repeated-reset.bin"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        record = b"RESET\x00" + b"\x00" * 10
+        with open(path, "wb") as f:
+            f.write(record * ((4 << 20) // 16))
+        start = time.monotonic()
+        values = self.run_script()
+        elapsed = time.monotonic() - start
+        self.assertLess(elapsed, 1.0)
+        self.assertNotIn(("Filenames", "BIOS"), values)
+
+    def test_rejected_reset_chain_across_chunk_boundary_before_valid_romdir(self):
+        bios = write_ps2_bios(self.roms / "bios/ps2-0230a-20080220.bin", offset=0x12010)
+        record = b"RESET\x00" + b"\x00" * 10
+        with open(bios, "r+b") as f:
+            f.seek(0xF000)
+            f.write(record * ((0x12000 - 0xF000) // 16))
+            f.write(b"\x00" * 16)
+        values = self.run_script()
+        self.assertEqual(values[("Folders", "Bios")], str(self.roms / "bios"))
+        self.assertEqual(values[("Filenames", "BIOS")], "ps2-0230a-20080220.bin")
+
+    def test_romdir_at_end_of_8mb_bios_is_detected(self):
+        write_ps2_bios(self.roms / "bios/ps2-8mb.bin", size=8 << 20, offset=(8 << 20) - 80)
+        values = self.run_script()
+        self.assertEqual(values[("Folders", "Bios")], str(self.roms / "bios"))
+        self.assertEqual(values[("Filenames", "BIOS")], "ps2-8mb.bin")
+
+    def test_duckstation_pad1_section_matching_remains_case_sensitive(self):
+        ds_ini = self.config_home / "duckstation/settings.ini"
+        ds_ini.parent.mkdir(parents=True, exist_ok=True)
+        for case, body in (
+            ("lowercase_with_sdl", "[pad1]\nUp = SDL-0/DPadUp\n\n[Pad1]\nType = AnalogController\n"),
+            ("lowercase_without_sdl", "[pad1]\nType = None\n\n[Pad1]\nType = AnalogController\n"),
+            ("canonical_only", "[Pad1]\nType = AnalogController\n"),
+        ):
+            with self.subTest(case=case):
+                ds_ini.write_text(body, encoding="utf-8")
+                self.run_script()
+                values = parse_ini(ds_ini)
+                self.assertEqual(values.get(("Pad1", "Up")), "SDL-0/DPadUp")
+                self.assertEqual(values.get(("Pad1", "Cross")), "SDL-0/A")
 
 
 if __name__ == "__main__":
