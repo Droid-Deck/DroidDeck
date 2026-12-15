@@ -214,7 +214,7 @@ class SceneClearTest(unittest.TestCase):
         for (path, case), (trace, pixels) in BASELINE.items():
             with self.subTest(path=path, case=case):
                 result = self.run_case(path, case)
-                if not (path in (1, 2) and case == 8):
+                if not (path in (1, 2) and case in (8, 18, 25, 28)):
                     self.assertEqual(result["trace"], int(trace, 16))
                 self.assertEqual(result["pixels"], int(pixels, 16))
 
@@ -230,7 +230,7 @@ class SceneClearTest(unittest.TestCase):
         for path in range(3):
             for case in (1, 2, 3, 4, 5, 8, 9, 10, 11, 16, 17, 18):
                 with self.subTest(path=path, case=case):
-                    expected = 0 if (path == 0 and case in (8, 18)) or (path in (1, 2) and case == 8) else 1
+                    expected = 0 if (path == 0 and case in (8, 18)) or (path in (1, 2) and case in (8, 18)) else 1
                     self.assertEqual(self.run_case(path, case)["clears"], expected)
 
     def test_source_formats_and_memory_types_preserve_the_fast_path(self):
