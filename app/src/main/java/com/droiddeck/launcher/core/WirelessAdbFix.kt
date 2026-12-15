@@ -28,6 +28,15 @@ object WirelessAdbFix {
 
     private data class SavedConnection(val host: String, val port: Int?)
 
+    private const val PRIVILEGED_FILE = "agent-adb-privileged.txt"
+    private const val PRIVILEGED_KEY = "agent-adb.pub"
+    private const val PRIVILEGED_SCRIPT = "agent-adb-open.sh"
+    private const val PRIVILEGED_WAIT_MS = 8_000L
+    private const val PRIVILEGED_CHECK_MS = 30_000L
+    @Volatile private var privilegedOpened = false
+    @Volatile private var privilegedCheckedAt = 0L
+    @Volatile private var privilegedTurnedOnAdb = false
+
     @Synchronized
     private fun loadOrCreateIdentity(context: Context) {
         val directory = context.noBackupFilesDir
@@ -74,6 +83,96 @@ object WirelessAdbFix {
         writeAtomically(app, File(app.noBackupFilesDir, HOST_FILE), LOOPBACK.toByteArray())
         writeAtomically(app, File(app.noBackupFilesDir, CONNECTION_FILE), ByteArray(0))
     }
+
+    /**
+     * This device lets DroidDeck run commands as root: the handheld's firmware service answers (AYN, some Retroid), or a
+     * root helper is installed. The helper is not run here, since that can raise a root prompt. Blocks: call it off the
+     * main thread.
+     */
+    fun privilegeAvailable(): Boolean =
+        com.droiddeck.launcher.power.ServiceWriter.open() != null || com.droiddeck.launcher.power.PowerWriters.rootCouldWork()
+
+    /**
+     * Stands in for pairing where DroidDeck can run commands as root: its own adb key goes into adbd's trusted keys and
+     * adbd listens on TCP 5555, where the agent's adb connects with that key. adbd cannot listen on loopback only, so
+     * the port is reachable from the network until [closePrivileged]; a computer there still needs a key adbd trusts.
+     * Root (not the firmware service) raises the root helper's prompt the first time. Blocks.
+     */
+    fun trustWithPrivilege(context: Context): Boolean {
+        val app = context.applicationContext
+        val writer = privilegedWriter() ?: return false
+        loadOrCreateIdentity(app)
+        if (!openPrivileged(app, writer)) return false
+        writeAtomically(app, File(app.noBackupFilesDir, PRIVILEGED_FILE), ByteArray(0))
+        return true
+    }
+
+    fun privilegedTrusted(context: Context): Boolean =
+        File(context.applicationContext.noBackupFilesDir, PRIVILEGED_FILE).isFile && File(context.applicationContext.noBackupFilesDir, KEY_FILE).isFile
+
+    /** Port 5555 takes the app's key, opened again when a restart or [closePrivileged] shut it. Blocks. */
+    fun ensurePrivilegedOpen(context: Context): Boolean {
+        val app = context.applicationContext
+        if (!privilegedTrusted(app)) return false
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (privilegedOpened && now - privilegedCheckedAt < PRIVILEGED_CHECK_MS) return true
+        if (answers(LOOPBACK, TCP_PORT, 300) && acceptsKey(app, LOOPBACK, TCP_PORT)) {
+            privilegedCheckedAt = now
+            return true
+        }
+        val writer = privilegedWriter() ?: return false
+        return openPrivileged(app, writer)
+    }
+
+    /** Shuts port 5555 again when this process opened it, and USB debugging when the open turned it on. Blocks. */
+    fun closePrivileged(context: Context) {
+        if (!privilegedOpened) return
+        privilegedOpened = false
+        val adbOff = if (privilegedTurnedOnAdb) "; settings put global adb_enabled 0" else ""
+        privilegedTurnedOnAdb = false
+        privilegedWriter()?.exec("setprop service.adb.tcp.port ''; setprop ctl.restart adbd$adbOff")
+    }
+
+    private fun privilegedWriter(): com.droiddeck.launcher.power.PowerWriter? =
+        com.droiddeck.launcher.power.ServiceWriter.open() ?: com.droiddeck.launcher.power.RootWriter.open()
+
+    private fun openPrivileged(app: Context, writer: com.droiddeck.launcher.power.PowerWriter): Boolean {
+        val dir = app.noBackupFilesDir
+        val key = File(dir, PRIVILEGED_KEY)
+        writeAtomically(app, key, (AdbPublicKey.line(File(dir, KEY_FILE).readBytes(), "DroidDeck") + "\n").toByteArray())
+        val script = File(dir, PRIVILEGED_SCRIPT)
+        writeAtomically(app, script, openScript(key.path, TCP_PORT).toByteArray())
+        val adbWasOff = runCatching {
+            android.provider.Settings.Global.getInt(app.contentResolver, android.provider.Settings.Global.ADB_ENABLED, 0) == 0
+        }.getOrDefault(false)
+        // The firmware service takes 240 characters per call, so the steps run from a file.
+        writer.exec("sh ${script.path}")
+        val deadline = android.os.SystemClock.elapsedRealtime() + PRIVILEGED_WAIT_MS
+        while (android.os.SystemClock.elapsedRealtime() < deadline) {
+            if (answers(LOOPBACK, TCP_PORT, 300) && acceptsKey(app, LOOPBACK, TCP_PORT)) {
+                if (adbWasOff) privilegedTurnedOnAdb = true
+                privilegedOpened = true
+                privilegedCheckedAt = android.os.SystemClock.elapsedRealtime()
+                return true
+            }
+            Thread.sleep(300)
+        }
+        return false
+    }
+
+    /** Trusts the key in [keyPath] (once) and restarts adbd on TCP [port]; [keys] may lack a final newline. */
+    internal fun openScript(keyPath: String, port: Int, keys: String = "/data/misc/adb/adb_keys"): String = """
+        k='$keys'
+        line=${'$'}(cat '$keyPath')
+        [ -f ${'$'}k ] || { touch ${'$'}k; chown system:shell ${'$'}k; chmod 640 ${'$'}k; }
+        if ! grep -qF "${'$'}{line%% *}" ${'$'}k; then
+          [ -s ${'$'}k ] && [ -n "${'$'}(tail -c 1 ${'$'}k)" ] && echo >> ${'$'}k
+          echo "${'$'}line" >> ${'$'}k
+        fi
+        settings put global adb_enabled 1
+        setprop service.adb.tcp.port $port
+        setprop ctl.restart adbd
+    """.trimIndent() + "\n"
 
     private fun savedConnection(context: Context): SavedConnection? {
         val directory = context.applicationContext.noBackupFilesDir

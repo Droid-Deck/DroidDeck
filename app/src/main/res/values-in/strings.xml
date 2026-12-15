@@ -1279,6 +1279,9 @@
     <string name="agent_prepare_progress">Mengompilasi · %1$d%% · sekitar %2$s tersisa</string>
     <string name="agent_action_prepare">Siapkan</string>
     <string name="agent_connection_off">Debug nirkabel tidak dapat dijangkau; Pasangkan menyalakannya</string>
+    <string name="agent_step_connection_root_hint">Agar agen dapat melihat dan mengendalikan DroidDeck</string>
+    <string name="agent_action_root">Root</string>
+    <string name="agent_connection_root_failed">Tidak dapat terhubung; gunakan Pasangkan sebagai gantinya</string>
     <string name="agent_action_pair">Pasangkan</string>
     <string name="agent_step_connection_quest_hint">Quest tidak memiliki layar penyambungan. Dari komputer, jalankan sekali: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS dan adb tcpip 5555. Lalu ketuk Izinkan dan terima permintaan di headset</string>
     <string name="agent_action_allow">Izinkan</string>

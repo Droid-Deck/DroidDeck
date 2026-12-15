@@ -149,7 +149,13 @@ internal fun AgentSetupView(modifier: Modifier, firstControl: Modifier = Modifie
                     } else if ((status == Status.TODO || status == Status.FAILED) && !blocked) {
                         val label = stringResource(if (status == Status.FAILED) R.string.agent_setup_retry else action(step))
                         val run = { if (step == Step.CONNECTION) pair(context) else AgentSetup.run(context, step) }
-                        if (step.required) PrimaryButton(label, compact = true, onClick = run) else SecondaryButton(label, compact = true, onClick = run)
+                        // With root or the handheld's firmware service, the user picks root or Wireless debugging pairing.
+                        if (step == Step.CONNECTION && AgentSetup.privileged == true && !QuestExperimental.isSupported()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                PrimaryButton(stringResource(R.string.agent_action_root), compact = true) { AgentSetup.connectWithPrivilege(context) }
+                                SecondaryButton(stringResource(R.string.agent_action_pair), compact = true, onClick = run)
+                            }
+                        } else if (step.required) PrimaryButton(label, compact = true, onClick = run) else SecondaryButton(label, compact = true, onClick = run)
                     }
                 }
                 if (showKey) {
@@ -289,9 +295,11 @@ internal fun agentStorageWarning(item: AgentStorage.Item) = when (item) {
 
 @Composable
 private fun labels(step: Step, harness: String, keyed: Boolean = false): Pair<String, String> = when (step) {
-    Step.CONNECTION -> stringResource(R.string.agent_step_connection) to
-        if (QuestExperimental.isSupported()) stringResource(R.string.agent_step_connection_quest_hint, LocalContext.current.packageName)
-        else stringResource(R.string.agent_step_connection_hint)
+    Step.CONNECTION -> stringResource(R.string.agent_step_connection) to when {
+        QuestExperimental.isSupported() -> stringResource(R.string.agent_step_connection_quest_hint, LocalContext.current.packageName)
+        AgentSetup.privileged == true -> stringResource(R.string.agent_step_connection_root_hint)
+        else -> stringResource(R.string.agent_step_connection_hint)
+    }
     Step.INSTALL -> stringResource(R.string.agent_step_install, harness) to stringResource(R.string.agent_step_install_hint)
     Step.SIGN_IN -> stringResource(R.string.agent_step_sign_in, harness) to stringResource(if (keyed) R.string.agent_step_sign_in_key_hint else R.string.agent_step_sign_in_hint)
     Step.GITHUB -> stringResource(R.string.agent_step_github) to stringResource(R.string.agent_step_github_hint)

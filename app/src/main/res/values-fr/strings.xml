@@ -1286,6 +1286,9 @@
     <string name="agent_prepare_progress">Compilation en cours · %1$d%% · il reste environ %2$s</string>
     <string name="agent_action_prepare">Préparer</string>
     <string name="agent_connection_off">Le débogage sans fil n\'est pas accessible ; « Associer » l\'active</string>
+    <string name="agent_step_connection_root_hint">Pour que l\'agent puisse voir et piloter DroidDeck</string>
+    <string name="agent_action_root">Root</string>
+    <string name="agent_connection_root_failed">Connexion impossible ; utilisez plutôt « Associer »</string>
     <string name="agent_action_pair">Associer</string>
     <string name="agent_step_connection_quest_hint">Le Quest n\'a pas d\'écran d\'association. Depuis un ordinateur, exécutez une fois : adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS et adb tcpip 5555. Touchez ensuite Autoriser et acceptez la demande dans le casque</string>
     <string name="agent_action_allow">Autoriser</string>

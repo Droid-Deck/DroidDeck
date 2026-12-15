@@ -1282,6 +1282,9 @@
     <string name="agent_prepare_progress">कंपाइल हो रहा है · %1$d%% · लगभग %2$s बाकी</string>
     <string name="agent_action_prepare">तैयार करें</string>
     <string name="agent_connection_off">वायरलेस डिबगिंग से कनेक्ट नहीं हो पा रहा; पेयर करने से यह चालू हो जाता है</string>
+    <string name="agent_step_connection_root_hint">ताकि एजेंट DroidDeck को देख और नियंत्रित कर सके</string>
+    <string name="agent_action_root">रूट</string>
+    <string name="agent_connection_root_failed">कनेक्ट नहीं हो सका; इसके बजाय पेयर करें पर टैप करें</string>
     <string name="agent_action_pair">पेयर करें</string>
     <string name="agent_step_connection_quest_hint">Quest में पेयरिंग स्क्रीन नहीं है। किसी कंप्यूटर से एक बार चलाएँ: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS और adb tcpip 5555। फिर अनुमति दें पर टैप करें और हेडसेट में संकेत स्वीकार करें</string>
     <string name="agent_action_allow">अनुमति दें</string>

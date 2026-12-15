@@ -1292,6 +1292,9 @@
     <string name="agent_prepare_progress">Kompilowanie · %1$d%% · pozostało około %2$s</string>
     <string name="agent_action_prepare">Przygotuj</string>
     <string name="agent_connection_off">Debugowanie bezprzewodowe jest niedostępne; Paruj, aby je włączyć</string>
+    <string name="agent_step_connection_root_hint">Aby agent mógł widzieć DroidDeck i sterować nim</string>
+    <string name="agent_action_root">Root</string>
+    <string name="agent_connection_root_failed">Nie udało się połączyć; użyj przycisku Paruj</string>
     <string name="agent_action_pair">Paruj</string>
     <string name="agent_step_connection_quest_hint">Quest nie ma ekranu parowania. Na komputerze uruchom raz: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS oraz adb tcpip 5555. Następnie dotknij Zezwól i zaakceptuj monit w goglach</string>
     <string name="agent_action_allow">Zezwól</string>

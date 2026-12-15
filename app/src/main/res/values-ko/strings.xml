@@ -1278,6 +1278,9 @@
     <string name="agent_prepare_progress">컴파일 중 · %1$d%% · 약 %2$s 남음</string>
     <string name="agent_action_prepare">준비</string>
     <string name="agent_connection_off">무선 디버깅에 연결할 수 없습니다. 페어링하면 켜집니다</string>
+    <string name="agent_step_connection_root_hint">에이전트가 DroidDeck을 확인하고 제어할 수 있습니다</string>
+    <string name="agent_action_root">Root</string>
+    <string name="agent_connection_root_failed">연결하지 못했습니다. 대신 페어링을 사용하세요</string>
     <string name="agent_action_pair">페어링</string>
     <string name="agent_step_connection_quest_hint">Quest에는 페어링 화면이 없습니다. 컴퓨터에서 한 번 실행하세요: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS 및 adb tcpip 5555. 그런 다음 허용을 탭하고 헤드셋에서 요청을 수락하세요</string>
     <string name="agent_action_allow">허용</string>

@@ -1374,6 +1374,9 @@
     <string name="agent_prepare_progress">编译中 · %1$d%% · 约还剩 %2$s</string>
     <string name="agent_action_prepare">准备</string>
     <string name="agent_connection_off">无线调试无法连接；配对即可开启</string>
+    <string name="agent_step_connection_root_hint">以便智能体查看并操控 DroidDeck</string>
+    <string name="agent_action_root">Root</string>
+    <string name="agent_connection_root_failed">无法连接；请改用配对</string>
     <string name="agent_action_pair">配对</string>
     <string name="agent_step_connection_quest_hint">Quest 没有配对界面。请在电脑上运行一次：adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS 和 adb tcpip 5555。然后点按“允许”，并在头显中接受提示</string>
     <string name="agent_action_allow">允许</string>

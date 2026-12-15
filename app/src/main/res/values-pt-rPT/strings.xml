@@ -1277,6 +1277,9 @@
     <string name="agent_prepare_progress">A compilar · %1$d%% · restam cerca de %2$s</string>
     <string name="agent_action_prepare">Preparar</string>
     <string name="agent_connection_off">A depuração sem fios não está acessível; Emparelhar ativa-a</string>
+    <string name="agent_step_connection_root_hint">Para o agente ver e controlar o DroidDeck</string>
+    <string name="agent_action_root">Root</string>
+    <string name="agent_connection_root_failed">Não foi possível ligar; use Emparelhar</string>
     <string name="agent_action_pair">Emparelhar</string>
     <string name="agent_step_connection_quest_hint">O Quest não tem ecrã de emparelhamento. Num computador, execute uma vez: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS e adb tcpip 5555. Depois toque em Permitir e aceite o pedido no headset</string>
     <string name="agent_action_allow">Permitir</string>
