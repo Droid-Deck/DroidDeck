@@ -1558,7 +1558,7 @@ static void init_black_image(void) {
 }
 
 static int record_bars_clear(VkCommandBuffer cmd, VkImage img, const VkImageBlit *covered) {
-    if (g_black_state != 1 || !covered) return 0;
+    if (!covered) return 0;
     const int W = (int)g_extent.width, H = (int)g_extent.height;
     int x0 = covered->dstOffsets[0].x, x1 = covered->dstOffsets[1].x;
     int y0 = covered->dstOffsets[0].y, y1 = covered->dstOffsets[1].y;
@@ -1575,6 +1575,7 @@ static int record_bars_clear(VkCommandBuffer cmd, VkImage img, const VkImageBlit
     if (x0 > 0) { rects[n][0] = 0;  rects[n][1] = y0; rects[n][2] = x0; rects[n][3] = y1; n++; }
     if (x1 < W) { rects[n][0] = x1; rects[n][1] = y0; rects[n][2] = W;  rects[n][3] = y1; n++; }
     if (!n) return 1;
+    if (g_black_state != 1) return 0;
     VkImageBlit blits[4];
     for (int i = 0; i < n; i++)
         blits[i] = (VkImageBlit){.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
@@ -2427,10 +2428,17 @@ static int find_opaque_cover(const struct vkp_draw *draws, int n, int scene_w, i
 }
 
 static int scene_fully_replaced(const struct vkp_draw *draws, int n, int w, int h) {
-    VkImageBlit blit;
-    return n == 1 && find_opaque_cover(draws, n, w, h, 1, &blit) &&
-           blit.dstOffsets[0].x == 0 && blit.dstOffsets[0].y == 0 &&
-           blit.dstOffsets[1].x == w && blit.dstOffsets[1].y == h;
+    for (int i = n - 1; i >= 0; i--) {
+        const struct vkp_draw *d = &draws[i];
+        if (!d->img || d->blend || d->dx > 0 || d->dy > 0 || d->dx + d->dw < w ||
+            d->dy + d->dh < h) continue;
+        VkImageBlit blit;
+        if (!draw_to_scene_blit(d, w, h, &blit)) continue;
+        if (blit.dstOffsets[0].x == 0 && blit.dstOffsets[0].y == 0 &&
+            blit.dstOffsets[1].x == w && blit.dstOffsets[1].y == h)
+            return 1;
+    }
+    return 0;
 }
 
 /* The NPU's work grows with the picture: in Auto mode a light filter runs on each image shown, a heavy one once
