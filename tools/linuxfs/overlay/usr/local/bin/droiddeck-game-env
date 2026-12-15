@@ -2185,10 +2185,16 @@ def wait_forwarding_signals(process):
 SECRET_NAME = re.compile(r"[\w.-]*(?:password|passwd|pwd|token|secret|ticket|authcode|api[_-]?key)[\w.-]*", re.IGNORECASE)
 REDACTED = "<redacted>"
 ARGUMENT_VALUE = re.compile(r"([^=:]*)([=:]?)(.*)", re.DOTALL)
+URL_USERINFO = re.compile(r"(\b[a-z][\w+.-]*://)[^/?#\s]*@", re.IGNORECASE)
+SECRET_QUERY = re.compile(r"([?&;]%s=)[^&#;\s]*" % SECRET_NAME.pattern, re.IGNORECASE)
+
+
+def scrubbed(text):
+    return SECRET_QUERY.sub(r"\1" + REDACTED, URL_USERINFO.sub(r"\1" + REDACTED + "@", text))
 
 
 def shown_value(name, value):
-    return REDACTED if SECRET_NAME.fullmatch(name) else shlex.quote(str(value))
+    return REDACTED if SECRET_NAME.fullmatch(name) else shlex.quote(scrubbed(str(value)))
 
 
 def shown_arguments(args):
@@ -2201,7 +2207,7 @@ def shown_arguments(args):
         elif assigned and SECRET_NAME.fullmatch(name):
             shown.append(shlex.quote(arg[:len(arg) - len(value)]) + REDACTED)
         else:
-            shown.append(shlex.quote(arg))
+            shown.append(shlex.quote(scrubbed(arg)))
             hide_next = arg.startswith(("-", "+", "/")) and SECRET_NAME.fullmatch(name) is not None
     return " ".join(shown)
 
