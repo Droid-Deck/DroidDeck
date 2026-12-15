@@ -143,25 +143,30 @@ fn prune_orphans(
     game_dir: &Path,
     previous: &[String],
     selected: &HashSet<&str>,
+    cancel: &AtomicBool,
     before_delete: &mut dyn FnMut() -> bool,
     log: &dyn Fn(&str),
 ) -> Result<usize, Stop> {
     let Ok(canonical_root) = fs::canonicalize(game_dir) else { return Ok(0) };
     let mut removed = 0usize;
     let mut gate_passed = false;
-    for rel in previous {
+    'outer: for rel in previous {
+        cancelled(cancel)?;
         if !safe_relative(rel) || selected.contains(rel.as_str()) {
             continue;
         }
-        let path = game_dir.join(rel);
-        let Some(parent) = path.parent() else { continue };
-        let Ok(canonical_parent) = fs::canonicalize(parent) else { continue };
-        if !canonical_parent.starts_with(&canonical_root) {
-            continue;
+        let mut cur = canonical_root.clone();
+        let mut segments = rel.split('/').peekable();
+        while let Some(seg) = segments.next() {
+            cur.push(seg);
+            if segments.peek().is_some() {
+                let Ok(meta) = fs::symlink_metadata(&cur) else { continue 'outer };
+                if meta.file_type().is_symlink() || !meta.is_dir() {
+                    continue 'outer;
+                }
+            }
         }
-        let Some(name) = path.file_name() else { continue };
-        let safe_path = canonical_parent.join(name);
-        if !fs::symlink_metadata(&safe_path).map(|m| m.is_file()).unwrap_or(false) {
+        if !fs::symlink_metadata(&cur).map(|m| m.is_file()).unwrap_or(false) {
             continue;
         }
         if !gate_passed {
@@ -172,11 +177,19 @@ fn prune_orphans(
             }
             gate_passed = true;
         }
-        if fs::remove_file(&safe_path).is_ok() {
-            log(&format!("removed {} (not in the installed build)", rel));
-            removed += 1;
+        cancelled(cancel)?;
+        match fs::remove_file(&cur) {
+            Ok(()) => {
+                log(&format!("removed {} (not in the installed build)", rel));
+                removed += 1;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(Stop::Failed(format!("Could not remove {rel}: {e}")));
+            }
         }
     }
+    cancelled(cancel)?;
     Ok(removed)
 }
 
@@ -320,7 +333,7 @@ pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finish
         ev.log("every selected file is already up to date");
         clean_caches();
         if !previous_files.is_empty() {
-            let removed = prune_orphans(&req.game_dir, &previous_files, &selected_paths, &mut || ev.before_replace(), &log)?;
+            let removed = prune_orphans(&req.game_dir, &previous_files, &selected_paths, cancel, &mut || ev.before_replace(), &log)?;
             if removed > 0 {
                 ev.log(&format!("pruned {removed} files that left the build"));
             }
@@ -454,7 +467,7 @@ cache_budget_mib={} overlap_mib={} free_game={free_game} workers={} process_work
     finished.files_written = stats.files_written;
     clean_caches();
     if !previous_files.is_empty() {
-        let removed = prune_orphans(&req.game_dir, &previous_files, &selected_paths, &mut || true, &log)?;
+        let removed = prune_orphans(&req.game_dir, &previous_files, &selected_paths, cancel, &mut || true, &log)?;
         if removed > 0 {
             ev.log(&format!("pruned {removed} files that left the build"));
         }

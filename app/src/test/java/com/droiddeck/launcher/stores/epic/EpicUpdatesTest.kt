@@ -20,6 +20,7 @@ import java.io.File
 class EpicUpdatesTest {
     @After fun reset() {
         EpicUpdates.clear()
+        EpicLibrary.forget(ApplicationProvider.getApplicationContext())
         Shadows.shadowOf(Looper.getMainLooper()).idle()
     }
 
@@ -170,5 +171,104 @@ class EpicUpdatesTest {
         assertTrue(fresh)
         assertEquals(2, calls)
         assertEquals("3.0.0", EpicUpdates.available[newGame.key]?.buildVersion)
+    }
+
+    @Test fun checkGamesSleepsOnlyBetweenActualManifestFetches() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val cached = InstalledStoreGame(
+            StoreGameSidecar(
+                Store.EPIC, "cached", "Cached", "app.exe",
+                installVersion = "1.0.0",
+                extra = mapOf("namespace" to "ns", "catalogItemId" to "cat1"),
+            ),
+            File("/tmp/epic-cached"),
+        )
+        val uncached1 = InstalledStoreGame(
+            StoreGameSidecar(
+                Store.EPIC, "uncached1", "Uncached1", "app.exe",
+                installVersion = "1.0.0",
+                extra = mapOf("namespace" to "ns", "catalogItemId" to "cat2"),
+            ),
+            File("/tmp/epic-uncached1"),
+        )
+        val uncached2 = InstalledStoreGame(
+            StoreGameSidecar(
+                Store.EPIC, "uncached2", "Uncached2", "app.exe",
+                installVersion = "1.0.0",
+                extra = mapOf("namespace" to "ns", "catalogItemId" to "cat3"),
+            ),
+            File("/tmp/epic-uncached2"),
+        )
+
+        var sleeps = 0
+        var fetches = 0
+        val found = EpicUpdates.checkGames(ctx, listOf(cached, uncached1, cached, uncached2), false, sleepGap = { sleeps++ }) { game, beforeFetch ->
+            if (game.sidecar.id == "cached") return@checkGames false
+            beforeFetch()
+            fetches++
+            true
+        }
+        assertEquals(2, found)
+        assertEquals(2, fetches)
+        assertEquals(1, sleeps)
+    }
+
+    @Test fun itemForStartFallsBackToSidecarWhenCachedIdentifiersAreIncomplete() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val sidecar = StoreGameSidecar(
+            Store.EPIC, "app5", "App5", "app.exe",
+            installVersion = "1.0.0",
+            extra = mapOf("namespace" to "side-ns", "catalogItemId" to "side-cat"),
+        )
+        EpicPrefs.get(ctx).edit().putString(
+            EpicLibrary.KEY_CACHE,
+            EpicLibrary.toCacheJson(listOf(EpicGame("app5", "", "cached-cat", "Cached Title"))),
+        ).commit()
+
+        val fallback = EpicUpdates.itemForStart(ctx, sidecar)
+        assertEquals("side-ns", fallback.extra["namespace"])
+        assertEquals("side-cat", fallback.extra["catalogItemId"])
+
+        EpicPrefs.get(ctx).edit().putString(
+            EpicLibrary.KEY_CACHE,
+            EpicLibrary.toCacheJson(listOf(EpicGame("app5", "cached-ns", "cached-cat", "Cached Title"))),
+        ).commit()
+
+        val fromCache = EpicUpdates.itemForStart(ctx, sidecar)
+        assertEquals("cached-ns", fromCache.extra["namespace"])
+        assertEquals("cached-cat", fromCache.extra["catalogItemId"])
+    }
+
+    @Test fun checkOneQueuesAndRunsPendingRecheckAfterInFlightFinishes() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val sidecar = StoreGameSidecar(
+            Store.EPIC, "app6", "App6", "app.exe",
+            installVersion = "1.0.0",
+            extra = mapOf("namespace" to "ns", "catalogItemId" to "cat"),
+        )
+        val game = InstalledStoreGame(sidecar, File("/tmp/epic-test-6"))
+        val enteredFirst = java.util.concurrent.CountDownLatch(1)
+        val releaseFirst = java.util.concurrent.CountDownLatch(1)
+        val seen = mutableListOf<Boolean>()
+
+        val first = Thread {
+            EpicUpdates.checkOne(ctx, game, false) { _, _, force ->
+                seen.add(force)
+                if (seen.size == 1) {
+                    enteredFirst.countDown()
+                    assertTrue(releaseFirst.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                }
+                true
+            }
+        }
+        first.start()
+        assertTrue(enteredFirst.await(5, java.util.concurrent.TimeUnit.SECONDS))
+
+        assertFalse(EpicUpdates.checkOne(ctx, game, false) { _, _, _ -> true })
+        assertFalse(EpicUpdates.checkOne(ctx, game, true) { _, _, _ -> true })
+        releaseFirst.countDown()
+        first.join(5_000)
+
+        assertEquals(listOf(false, true), seen)
     }
 }

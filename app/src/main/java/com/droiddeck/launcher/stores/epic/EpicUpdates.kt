@@ -24,7 +24,9 @@ internal object EpicUpdates {
     private var running = false
     private var pending = false
     private var pendingForce = false
-    private val inFlight = ConcurrentHashMap.newKeySet<String>()
+    private val inFlightLock = Any()
+    private val inFlight = HashSet<String>()
+    private val pendingGame = HashMap<String, Pair<InstalledStoreGame, Boolean>>()
     @Volatile private var generation = 0
 
     internal fun evaluate(buildVersion: String, installVersion: String): EpicUpdate? {
@@ -38,16 +40,33 @@ internal object EpicUpdates {
         Thread({
             runBulkLoop(force) { passForce ->
                 val games = StoresState.installed.filter { eligible(it.sidecar) }
-                var found = 0
-                games.forEachIndexed { i, game ->
-                    if (i > 0) {
-                        try { Thread.sleep(GAP_MS) } catch (_: InterruptedException) {}
-                    }
-                    if (checkOne(app, game, passForce)) found++
-                }
+                val found = checkGames(app, games, passForce)
                 StoresState.logLine("Epic: checked ${games.size} installed games, $found with updates")
             }
         }, "epic-updates").start()
+    }
+
+    internal fun checkGames(
+        app: Context,
+        games: List<InstalledStoreGame>,
+        force: Boolean,
+        sleepGap: () -> Unit = { try { Thread.sleep(GAP_MS) } catch (_: InterruptedException) {} },
+        runOne: (InstalledStoreGame, () -> Unit) -> Boolean = { game, beforeFetch ->
+            checkOne(app, game, force, beforeFetch = beforeFetch)
+        },
+    ): Int {
+        var needGap = false
+        var found = 0
+        for (game in games) {
+            if (runOne(game) {
+                    if (needGap) sleepGap()
+                    needGap = true
+                }
+            ) {
+                found++
+            }
+        }
+        return found
     }
 
     internal fun tryStartOrQueueBulk(force: Boolean): Boolean = synchronized(checkLock) {
@@ -99,14 +118,20 @@ internal object EpicUpdates {
         if (!eligible(sidecar) || StoresState.uninstalling.containsKey(game.key)) return
         val root = game.folder.parentFile?.parentFile ?: return
         val language = sidecar.extra[StoreLanguage.EXTRA]
-        val known = EpicLibrary.cached(app).firstOrNull { it.appName == sidecar.id }
-        val item = known?.let { EpicLibrary.toCatalogItem(app, it) } ?: CatalogItem(
-            Store.EPIC, sidecar.id, sidecar.title, sidecar.hero, tallImageUrl = sidecar.cover,
-            owned = true, extra = sidecar.extra, logoUrl = sidecar.logo,
-        )
+        val item = itemForStart(app, sidecar)
         available.remove(game.key)
         checked.remove(game.key)
         StoresState.install(app, item, root, language)
+    }
+
+    internal fun itemForStart(app: Context, sidecar: StoreGameSidecar): CatalogItem {
+        val known = EpicLibrary.cached(app).firstOrNull {
+            it.appName == sidecar.id && it.namespace.isNotBlank() && it.catalogItemId.isNotBlank()
+        }
+        return known?.let { EpicLibrary.toCatalogItem(app, it) } ?: CatalogItem(
+            Store.EPIC, sidecar.id, sidecar.title, sidecar.hero, tallImageUrl = sidecar.cover,
+            owned = true, extra = sidecar.extra, logoUrl = sidecar.logo,
+        )
     }
 
     fun applied(context: Context, key: String) {
@@ -115,12 +140,15 @@ internal object EpicUpdates {
     }
 
     fun clear() {
-        generation++
+        synchronized(inFlightLock) {
+            generation++
+            pendingGame.clear()
+            checked.clear()
+        }
         synchronized(checkLock) {
             pending = false
             pendingForce = false
         }
-        checked.clear()
         StoresState.post { available.clear() }
     }
 
@@ -134,16 +162,50 @@ internal object EpicUpdates {
         app: Context,
         game: InstalledStoreGame,
         force: Boolean,
-        runCheck: (Context, InstalledStoreGame, Boolean) -> Boolean = { a, g, f -> checkOneReserved(a, g, f) },
+        beforeFetch: () -> Unit = {},
+        runCheck: (Context, InstalledStoreGame, Boolean) -> Boolean = { a, g, f ->
+            checkOneReserved(a, g, f, beforeFetch = beforeFetch)
+        },
     ): Boolean {
-        if (!inFlight.add(game.key)) return game.key in available
-        return try {
-            runCheck(app, game, force)
-        } catch (e: Exception) {
-            StoresState.logLine("Epic: update check failed for ${game.sidecar.title}: ${e.message ?: e.javaClass.simpleName}")
-            false
+        synchronized(inFlightLock) {
+            if (!inFlight.add(game.key)) {
+                val prev = pendingGame[game.key]
+                pendingGame[game.key] = game to ((prev?.second ?: false) || force)
+                return game.key in available
+            }
+        }
+        var currentGame = game
+        var currentForce = force
+        var released = false
+        try {
+            while (true) {
+                val result = try {
+                    runCheck(app, currentGame, currentForce)
+                } catch (e: Exception) {
+                    StoresState.logLine("Epic: update check failed for ${currentGame.sidecar.title}: ${e.message ?: e.javaClass.simpleName}")
+                    false
+                }
+                val next = synchronized(inFlightLock) {
+                    val queued = pendingGame.remove(game.key)
+                    if (queued == null) {
+                        inFlight.remove(game.key)
+                        released = true
+                        null
+                    } else {
+                        queued
+                    }
+                }
+                if (next == null) return result
+                currentGame = next.first
+                currentForce = next.second
+            }
         } finally {
-            inFlight.remove(game.key)
+            if (!released) {
+                synchronized(inFlightLock) {
+                    inFlight.remove(game.key)
+                    pendingGame.remove(game.key)
+                }
+            }
         }
     }
 
@@ -155,6 +217,7 @@ internal object EpicUpdates {
         isLoggedIn: (Context) -> Boolean = EpicCredentialStore::isLoggedIn,
         accessToken: (Context) -> String? = EpicCredentialStore::getValidAccessToken,
         currentSidecar: (String) -> StoreGameSidecar? = { k -> StoresState.installed.firstOrNull { it.key == k }?.sidecar },
+        beforeFetch: () -> Unit = {},
         fetchManifest: (String, String, String, String) -> JSONObject? = { token, ns, itemId, appName ->
             EpicApiClient.getManifestApiJson(token, ns, itemId, appName)
                 ?.let { text -> runCatching { JSONObject(text) }.getOrNull() }
@@ -179,18 +242,27 @@ internal object EpicUpdates {
         }
         if (snapshot.isBlank()) return false
         val token = accessToken(app)
-        val info = token?.let {
-            fetchManifest(it, sidecar.extra["namespace"].orEmpty(), sidecar.extra["catalogItemId"].orEmpty(), sidecar.id)
+        val info = if (token != null && started == generation) {
+            beforeFetch()
+            fetchManifest(token, sidecar.extra["namespace"].orEmpty(), sidecar.extra["catalogItemId"].orEmpty(), sidecar.id)
+        } else {
+            null
         }
-        if (started != generation) return false
-        if (info == null) {
-            checked.remove(key)
+        val manifest = info ?: run {
+            synchronized(inFlightLock) {
+                if (started == generation) checked.remove(key)
+            }
             return false
         }
-        if (currentSidecar(key)?.installVersion == snapshot) {
-            checked[key] = snapshot to nowMs
+        val stale = synchronized(inFlightLock) {
+            if (started != generation) return@synchronized true
+            if (currentSidecar(key)?.installVersion == snapshot) {
+                checked[key] = snapshot to nowMs
+            }
+            false
         }
-        val update = evaluate(info.optString("buildVersion"), snapshot)
+        if (stale) return false
+        val update = evaluate(manifest.optString("buildVersion"), snapshot)
         StoresState.post {
             val current = currentSidecar(key)
             if (started == generation && current != null && current.installVersion == snapshot) {

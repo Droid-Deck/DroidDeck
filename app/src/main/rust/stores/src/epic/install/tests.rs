@@ -581,16 +581,31 @@ fn prune_orphans_skips_files_behind_a_symlinked_parent() {
     let root = temp_game("prune-symlink-parent");
     let game = root.join("game");
     let outside = root.join("outside");
-    fs::create_dir_all(&game).unwrap();
+    let nested = game.join("nested");
+    let real = game.join("real");
+    fs::create_dir_all(&nested).unwrap();
+    fs::create_dir_all(&real).unwrap();
     fs::create_dir_all(&outside).unwrap();
     fs::write(outside.join("keep.bin"), b"outside").unwrap();
+    fs::write(real.join("selected.bin"), b"keep").unwrap();
+    fs::write(nested.join("old.bin"), b"gone").unwrap();
     fs::write(game.join("local.bin"), b"inside").unwrap();
     std::os::unix::fs::symlink(&outside, game.join("data")).unwrap();
+    std::os::unix::fs::symlink(&real, game.join("alias")).unwrap();
 
-    let previous = vec!["data/keep.bin".to_string(), "local.bin".to_string()];
-    let removed = prune_orphans(&game, &previous, &HashSet::new(), &mut || true, &|_| {}).unwrap();
-    assert_eq!(removed, 1);
+    let previous = vec![
+        "data/keep.bin".to_string(),
+        "alias/selected.bin".to_string(),
+        "nested/old.bin".to_string(),
+        "local.bin".to_string(),
+    ];
+    let selected = HashSet::from(["real/selected.bin"]);
+    let cancel = AtomicBool::new(false);
+    let removed = prune_orphans(&game, &previous, &selected, &cancel, &mut || true, &|_| {}).unwrap();
+    assert_eq!(removed, 2);
     assert!(outside.join("keep.bin").exists());
+    assert!(real.join("selected.bin").exists());
+    assert!(!nested.join("old.bin").exists());
     assert!(!game.join("local.bin").exists());
     let _ = fs::remove_dir_all(&root);
 }
@@ -617,12 +632,69 @@ fn file_list_for_a_different_install_folder_is_ignored() {
 #[test]
 fn prune_orphans_aborts_before_deleting_when_replace_gate_refuses() {
     let root = temp_game("prune-refused");
+    fs::create_dir_all(&root).unwrap();
     fs::write(root.join("old.bin"), b"keep").unwrap();
     let ev = Recorder { refuse: true, ..Default::default() };
     let prev = vec!["old.bin".to_string()];
-    let err = prune_orphans(&root, &prev, &HashSet::new(), &mut || ev.before_replace(), &|_| {}).unwrap_err();
+    let cancel = AtomicBool::new(false);
+    let err = prune_orphans(&root, &prev, &HashSet::new(), &cancel, &mut || ev.before_replace(), &|_| {}).unwrap_err();
     assert!(matches!(err, Stop::Failed(ref m) if m.contains("updating")), "{err:?}");
     assert_eq!(ev.replaced.load(Ordering::SeqCst), 1);
     assert!(root.join("old.bin").exists());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn prune_orphans_stops_when_cancelled() {
+    let root = temp_game("prune-cancelled");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("a.bin"), b"a").unwrap();
+    fs::write(root.join("b.bin"), b"b").unwrap();
+    let cancel = AtomicBool::new(false);
+    let prev = vec!["a.bin".to_string(), "b.bin".to_string()];
+    let err = prune_orphans(
+        &root,
+        &prev,
+        &HashSet::new(),
+        &cancel,
+        &mut || {
+            cancel.store(true, Ordering::SeqCst);
+            true
+        },
+        &|_| {},
+    )
+    .unwrap_err();
+    assert_eq!(err, Stop::Cancelled);
+    assert!(root.join("a.bin").exists());
+    assert!(root.join("b.bin").exists());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn prune_orphans_propagates_deletion_errors_and_retries_idempotently() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = temp_game("prune-delete-error");
+    let locked = root.join("locked");
+    fs::create_dir_all(&locked).unwrap();
+    fs::write(root.join("first.bin"), b"1").unwrap();
+    fs::write(locked.join("stuck.bin"), b"2").unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+
+    let prev = vec!["first.bin".to_string(), "locked/stuck.bin".to_string()];
+    let cancel = AtomicBool::new(false);
+    let first = prune_orphans(&root, &prev, &HashSet::new(), &cancel, &mut || true, &|_| {});
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+
+    if let Err(err) = first {
+        assert!(matches!(err, Stop::Failed(ref m) if m.contains("locked/stuck.bin")), "{err:?}");
+        assert!(!root.join("first.bin").exists());
+        assert!(locked.join("stuck.bin").exists());
+
+        let retried = prune_orphans(&root, &prev, &HashSet::new(), &cancel, &mut || true, &|_| {}).unwrap();
+        assert_eq!(retried, 1);
+        assert!(!locked.join("stuck.bin").exists());
+    }
     let _ = fs::remove_dir_all(&root);
 }
