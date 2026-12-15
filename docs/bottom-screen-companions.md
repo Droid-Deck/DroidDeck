@@ -17,7 +17,7 @@ The catalog also has **Stardew Dual Screen** (the day, hotbar, backpack, crops, 
 3. Tap **Packages** in the bar. The first tab lists the packages for your game; tap one to install it. It is downloaded, checked and turned on.
 4. If the panel says to restart the game, restart it. It asks whenever a package changes how the game starts (launch options, a secret for its link) or puts files in the game folder, since the running game only sees those on its next start.
 
-![The catalog offering Source Console while Portal 2 runs](images/companion-catalog.png)
+![Packages for the running game, with Source Console turned on for Portal 2](images/companion-packages.png)
 
 Next time you start that game, the bottom screen opens the companion by itself, unless you picked another panel for the game.
 
