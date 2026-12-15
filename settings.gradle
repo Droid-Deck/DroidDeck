@@ -8,6 +8,18 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
+        def robolectricMirror = providers.gradleProperty('robolectricMavenMirror').orNull
+        if (robolectricMirror) {
+            exclusiveContent {
+                forRepository {
+                    maven {
+                        name = 'robolectricMirror'
+                        url = uri(robolectricMirror)
+                    }
+                }
+                filter { includeGroup 'org.robolectric' }
+            }
+        }
         google()
         mavenCentral()
         maven { url 'https://jitpack.io' }
@@ -15,4 +27,6 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "DroidDeck"
-include ':app', ':shortcuts'
+def xrCoreOnly = providers.gradleProperty('xrCoreOnly').getOrElse('false').toBoolean()
+include ':xr-core'
+if (!xrCoreOnly) include ':app', ':shortcuts'

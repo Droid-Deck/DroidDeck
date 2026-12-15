@@ -19,7 +19,7 @@ struct wire_handle {
     struct android_native_handle *handle;
     int received;
 };
-enum { MAX_HANDLE_FDS = 64, MAX_HANDLE_INTS = 256, MAX_BUFFER_SIDE = 8192 };
+enum { MAX_HANDLE_FDS = 64, MAX_HANDLE_INTS = 4096, MAX_BUFFER_SIDE = 8192 };
 /* VNDK ABI (not exposed by the NDK): frameworks/native/libs/nativewindow/include/
  * vndk/hardware_buffer.h, AHARDWAREBUFFER_CREATE_FROM_HANDLE_METHOD_CLONE = 3.
  * Method 1 is not accepted by AHardwareBuffer_createFromHandle. */
@@ -68,6 +68,10 @@ static void create_handle(struct wl_client *client, struct wl_resource *resource
         wl_resource_post_error(resource, ANDROID_WLEGL_ERROR_BAD_VALUE, "invalid native handle size");
         return;
     }
+    static bool logged_large_handle;
+    if (ints->size > 256 * sizeof(int32_t) &&
+        !__atomic_exchange_n(&logged_large_handle, true, __ATOMIC_RELAXED))
+        droiddeck_log("display", "android_wlegl large handle: fds=%d bytes=%zu", fds, ints->size);
     struct wire_handle *wire = calloc(1, sizeof(*wire));
     if (!wire) { wl_client_post_no_memory(client); return; }
     wire->handle = calloc(1, sizeof(*wire->handle) + (size_t)fds * sizeof(int32_t) + ints->size);
