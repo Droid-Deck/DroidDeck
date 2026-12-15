@@ -2183,6 +2183,8 @@
     <string name="companions_turn_on">開啟</string>
     <string name="companions_turn_off">關閉</string>
     <string name="companions_when_on">開啟時</string>
+    <string name="companions_browse">瀏覽</string>
+    <string name="companions_pick">從任何資料夾選擇 .ddcompanion 檔案</string>
     <string name="bottom_page_mirror">鏡像</string>
     <string name="bottom_mirror_pick">拖曳框選要在這裡顯示的遊戲區域，例如小地圖。</string>
     <string name="bottom_mirror_save">儲存區域</string>

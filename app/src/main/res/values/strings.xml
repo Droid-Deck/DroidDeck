@@ -2641,6 +2641,8 @@
     <string name="companions_turn_on">Turn on</string>
     <string name="companions_turn_off">Turn off</string>
     <string name="companions_when_on">When it is on</string>
+    <string name="companions_browse">Browse</string>
+    <string name="companions_pick">Choose a .ddcompanion file from any folder</string>
     <string name="bottom_page_mirror">Mirror</string>
     <string name="bottom_mirror_pick">Drag over the part of the game to show here, such as the minimap.</string>
     <string name="bottom_mirror_save">Save region</string>

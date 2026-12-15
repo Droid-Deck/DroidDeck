@@ -2209,6 +2209,8 @@
     <string name="companions_turn_on">Включи</string>
     <string name="companions_turn_off">Изключи</string>
     <string name="companions_when_on">Когато е включен</string>
+    <string name="companions_browse">Преглед</string>
+    <string name="companions_pick">Изберете файл .ddcompanion от всяка папка</string>
     <string name="bottom_page_mirror">Огледало</string>
     <string name="bottom_mirror_pick">Плъзнете върху частта от играта, която да се показва тук, например мини картата.</string>
     <string name="bottom_mirror_save">Запази областта</string>

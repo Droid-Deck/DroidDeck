@@ -25,7 +25,7 @@ You can also choose a package before you play: in the game's settings menu, **Bo
 
 ## The Companions tab
 
-On a dual-screen device, **More > Companions** holds every package in one place, without a game running. Filter by **Installed**, **Your games** or **Updates**, or search by package, author or game. Open a package to install, update or remove it and turn it on or off for each of its games. Installing turns it on for its installed games that have no package on yet. The import folder is at the end of the list. **Edit tabs** in More can move the tab to the bar.
+On a dual-screen device, **More > Companions** holds every package in one place, without a game running. Filter by **Installed**, **Your games** or **Updates**, or search by package, author or game. Open a package to install, update or remove it and turn it on or off for each of its games. Installing turns it on for its installed games that have no package on yet. Import, at the end of the list, has **Browse** to pick a `.ddcompanion` file from any folder, and lists the files in the import folder. **Edit tabs** in More can move the tab to the bar.
 
 ![The Companions tab and a package's page](images/companions-tab.png)
 
@@ -37,7 +37,7 @@ Tap **Off** in **Packages**, **Turn off** on the package's page in the Companion
 
 ## Verified and imported packages
 
-Packages from the catalog are reviewed in [Droid-Deck/DroidDeck-Companions](https://github.com/Droid-Deck/DroidDeck-Companions) and show as **Verified**. You can also import a `.ddcompanion` file someone shared: put it in `Download/DroidDeck/Companions` and tap **Import** on the **All companions** tab or at the end of the Companions tab. Those show as **Imported**. Only import packages from people you trust: a package can put files in the game's folder and change how the game starts.
+Packages from the catalog are reviewed in [Droid-Deck/DroidDeck-Companions](https://github.com/Droid-Deck/DroidDeck-Companions) and show as **Verified**. You can also import a `.ddcompanion` file someone shared: tap **Browse** at the end of the Companions tab and pick it from any folder, or put it in `Download/DroidDeck/Companions` and tap **Import** there or on the **All companions** tab. Those show as **Imported**. Only import packages from people you trust: a package can put files in the game's folder and change how the game starts.
 
 ## Make one
 

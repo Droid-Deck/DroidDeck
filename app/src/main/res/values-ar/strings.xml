@@ -2313,6 +2313,8 @@
     <string name="companions_turn_on">تشغيل</string>
     <string name="companions_turn_off">إيقاف</string>
     <string name="companions_when_on">عند تشغيله</string>
+    <string name="companions_browse">استعراض</string>
+    <string name="companions_pick">اختر ملف .ddcompanion من أي مجلد</string>
     <string name="bottom_page_mirror">المرآة</string>
     <string name="bottom_mirror_pick">اسحب فوق جزء اللعبة الذي تريد عرضه هنا، مثل الخريطة المصغّرة.</string>
     <string name="bottom_mirror_save">احفظ المنطقة</string>

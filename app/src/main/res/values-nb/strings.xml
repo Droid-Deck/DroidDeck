@@ -2209,6 +2209,8 @@
     <string name="companions_turn_on">Slå på</string>
     <string name="companions_turn_off">Slå av</string>
     <string name="companions_when_on">Når den er på</string>
+    <string name="companions_browse">Bla gjennom</string>
+    <string name="companions_pick">Velg en .ddcompanion-fil fra en hvilken som helst mappe</string>
     <string name="bottom_page_mirror">Speil</string>
     <string name="bottom_mirror_pick">Dra over den delen av spillet som skal vises her, for eksempel minikartet.</string>
     <string name="bottom_mirror_save">Lagre område</string>

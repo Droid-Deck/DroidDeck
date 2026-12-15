@@ -2209,6 +2209,8 @@
     <string name="companions_turn_on">Slå på</string>
     <string name="companions_turn_off">Stäng av</string>
     <string name="companions_when_on">När den är på</string>
+    <string name="companions_browse">Bläddra</string>
+    <string name="companions_pick">Välj en .ddcompanion-fil från valfri mapp</string>
     <string name="bottom_page_mirror">Spegel</string>
     <string name="bottom_mirror_pick">Dra över den del av spelet som ska visas här, till exempel minikartan.</string>
     <string name="bottom_mirror_save">Spara område</string>

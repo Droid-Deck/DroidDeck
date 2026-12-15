@@ -2226,6 +2226,8 @@
     <string name="companions_turn_on">Attiva</string>
     <string name="companions_turn_off">Disattiva</string>
     <string name="companions_when_on">Quando è attivo</string>
+    <string name="companions_browse">Sfoglia</string>
+    <string name="companions_pick">Scegli un file .ddcompanion da qualsiasi cartella</string>
     <string name="bottom_page_mirror">Specchio</string>
     <string name="bottom_mirror_pick">Trascina sulla parte del gioco da mostrare qui, come la minimappa.</string>
     <string name="bottom_mirror_save">Salva area</string>

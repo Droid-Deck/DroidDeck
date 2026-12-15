@@ -1,6 +1,9 @@
 package com.droiddeck.launcher.ui
 
+import android.app.Activity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -51,6 +54,7 @@ import coil.compose.AsyncImage
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.companion.CompanionCatalog
 import com.droiddeck.launcher.companion.CompanionStore
+import com.droiddeck.launcher.files.InAppFilePicker
 
 internal const val COMPANIONS_TAB = "companions"
 
@@ -297,17 +301,26 @@ private const val CATALOG_PAGES = "https://github.com/Droid-Deck/DroidDeck-Compa
 @Composable
 private fun CompanionImport(library: CompanionLibrary, jobs: CompanionJobs) {
     val context = LocalContext.current
+    fun import(file: java.io.File) = jobs.run(file.name) {
+        val pkg = file.inputStream().use { CompanionStore.import(context, it) }
+        context.getString(R.string.companion_imported, pkg.manifest.name, pkg.manifest.version)
+    }
+    val browse = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        if (r.resultCode == Activity.RESULT_OK) InAppFilePicker.pickedFile(r.data)?.let(::import)
+    }
+    val pickTitle = stringResource(R.string.companions_pick)
     Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
         SettingsGroup(stringResource(R.string.companion_import), detail = CompanionUi.IMPORT_DIR_LABEL) {
+            SettingsRow(pickTitle, null) {
+                SecondaryButton(stringResource(R.string.companions_browse), enabled = jobs.busy == null, compact = true,
+                    modifier = Modifier.testTag("companion-browse")) {
+                    browse.launch(InAppFilePicker.buildIntent(context, listOf("ddcompanion", "zip"), pickTitle, CompanionUi.importDir().path))
+                }
+            }
             if (library.files.isEmpty()) SettingsRow(stringResource(R.string.companion_import_empty), stringResource(R.string.companion_make_one)) {}
             for (file in library.files) SettingsRow(file.name, android.text.format.Formatter.formatShortFileSize(context, file.length())) {
                 SecondaryButton(stringResource(R.string.companion_import_action), enabled = jobs.busy == null, compact = true,
-                    modifier = Modifier.testTag("companion-import-${file.name}")) {
-                    jobs.run(file.name) {
-                        val pkg = file.inputStream().use { CompanionStore.import(context, it) }
-                        context.getString(R.string.companion_imported, pkg.manifest.name, pkg.manifest.version)
-                    }
-                }
+                    modifier = Modifier.testTag("companion-import-${file.name}")) { import(file) }
             }
         }
         jobs.status?.let { Box(Modifier.padding(top = 8.dp)) { Note(it) } }

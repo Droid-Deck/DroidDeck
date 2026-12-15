@@ -2201,6 +2201,8 @@
     <string name="companions_turn_on">Aç</string>
     <string name="companions_turn_off">Kapat</string>
     <string name="companions_when_on">Açıkken</string>
+    <string name="companions_browse">Göz at</string>
+    <string name="companions_pick">Herhangi bir klasörden .ddcompanion dosyası seç</string>
     <string name="bottom_page_mirror">Ayna</string>
     <string name="bottom_mirror_pick">Burada gösterilecek oyun bölümünün üzerinden sürükleyin, örneğin mini harita.</string>
     <string name="bottom_mirror_save">Bölgeyi kaydet</string>

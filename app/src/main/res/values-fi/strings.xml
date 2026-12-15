@@ -2209,6 +2209,8 @@
     <string name="companions_turn_on">Ota käyttöön</string>
     <string name="companions_turn_off">Poista käytöstä</string>
     <string name="companions_when_on">Kun se on päällä</string>
+    <string name="companions_browse">Selaa</string>
+    <string name="companions_pick">Valitse .ddcompanion-tiedosto mistä tahansa kansiosta</string>
     <string name="bottom_page_mirror">Peili</string>
     <string name="bottom_mirror_pick">Vedä sen pelin osan yli, joka näytetään täällä, kuten minikartan.</string>
     <string name="bottom_mirror_save">Tallenna alue</string>

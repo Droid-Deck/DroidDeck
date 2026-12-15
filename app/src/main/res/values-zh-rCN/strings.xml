@@ -2274,6 +2274,8 @@
     <string name="companions_turn_on">开启</string>
     <string name="companions_turn_off">关闭</string>
     <string name="companions_when_on">开启时</string>
+    <string name="companions_browse">浏览</string>
+    <string name="companions_pick">从任意文件夹选择 .ddcompanion 文件</string>
     <string name="bottom_page_mirror">镜像</string>
     <string name="bottom_mirror_pick">拖动框选要在这里显示的游戏区域，例如小地图。</string>
     <string name="bottom_mirror_save">保存区域</string>

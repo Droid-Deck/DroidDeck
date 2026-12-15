@@ -2184,6 +2184,8 @@
     <string name="companions_turn_on">เปิด</string>
     <string name="companions_turn_off">ปิด</string>
     <string name="companions_when_on">เมื่อเปิดอยู่</string>
+    <string name="companions_browse">เรียกดู</string>
+    <string name="companions_pick">เลือกไฟล์ .ddcompanion จากโฟลเดอร์ใดก็ได้</string>
     <string name="bottom_page_mirror">กระจก</string>
     <string name="bottom_mirror_pick">ลากครอบส่วนของเกมที่ต้องการแสดงที่นี่ เช่น มินิแมป</string>
     <string name="bottom_mirror_save">บันทึกพื้นที่</string>

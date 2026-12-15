@@ -2209,6 +2209,8 @@
     <string name="companions_turn_on">चालू करें</string>
     <string name="companions_turn_off">बंद करें</string>
     <string name="companions_when_on">जब यह चालू हो</string>
+    <string name="companions_browse">ब्राउज़ करें</string>
+    <string name="companions_pick">किसी भी फ़ोल्डर से .ddcompanion फ़ाइल चुनें</string>
     <string name="bottom_page_mirror">मिरर</string>
     <string name="bottom_mirror_pick">गेम का वह हिस्सा चुनने के लिए खींचें जो यहाँ दिखे, जैसे मिनीमैप।</string>
     <string name="bottom_mirror_save">क्षेत्र सहेजें</string>

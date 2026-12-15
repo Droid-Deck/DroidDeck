@@ -2184,6 +2184,8 @@
     <string name="companions_turn_on">켜기</string>
     <string name="companions_turn_off">끄기</string>
     <string name="companions_when_on">켜져 있을 때</string>
+    <string name="companions_browse">찾아보기</string>
+    <string name="companions_pick">아무 폴더에서나 .ddcompanion 파일 선택</string>
     <string name="bottom_page_mirror">미러</string>
     <string name="bottom_mirror_pick">미니맵처럼 여기에 표시할 게임 화면 부분을 드래그하세요.</string>
     <string name="bottom_mirror_save">영역 저장</string>

@@ -2209,6 +2209,8 @@
     <string name="companions_turn_on">Bekapcsolás</string>
     <string name="companions_turn_off">Kikapcsolás</string>
     <string name="companions_when_on">Ha be van kapcsolva</string>
+    <string name="companions_browse">Tallózás</string>
+    <string name="companions_pick">Válassz egy .ddcompanion fájlt bármelyik mappából</string>
     <string name="bottom_page_mirror">Tükör</string>
     <string name="bottom_mirror_pick">Húzd át a játék azon részét, amelyet itt szeretnél látni, például a minitérképet.</string>
     <string name="bottom_mirror_save">Terület mentése</string>

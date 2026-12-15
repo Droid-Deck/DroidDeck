@@ -2234,6 +2234,8 @@
     <string name="companions_turn_on">Activer</string>
     <string name="companions_turn_off">Désactiver</string>
     <string name="companions_when_on">Quand il est activé</string>
+    <string name="companions_browse">Parcourir</string>
+    <string name="companions_pick">Choisissez un fichier .ddcompanion dans n’importe quel dossier</string>
     <string name="bottom_page_mirror">Miroir</string>
     <string name="bottom_mirror_pick">Faites glisser sur la partie du jeu à afficher ici, comme la mini-carte.</string>
     <string name="bottom_mirror_save">Enregistrer la zone</string>

@@ -2184,6 +2184,8 @@
     <string name="companions_turn_on">Hidupkan</string>
     <string name="companions_turn_off">Matikan</string>
     <string name="companions_when_on">Apabila dihidupkan</string>
+    <string name="companions_browse">Layari</string>
+    <string name="companions_pick">Pilih fail .ddcompanion daripada mana-mana folder</string>
     <string name="bottom_page_mirror">Cermin</string>
     <string name="bottom_mirror_pick">Seret ke atas bahagian permainan yang mahu dipaparkan di sini, seperti peta mini.</string>
     <string name="bottom_mirror_save">Simpan kawasan</string>

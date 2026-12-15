@@ -2261,6 +2261,8 @@
     <string name="companions_turn_on">Włącz</string>
     <string name="companions_turn_off">Wyłącz</string>
     <string name="companions_when_on">Gdy jest włączony</string>
+    <string name="companions_browse">Przeglądaj</string>
+    <string name="companions_pick">Wybierz plik .ddcompanion z dowolnego folderu</string>
     <string name="bottom_page_mirror">Lustro</string>
     <string name="bottom_mirror_pick">Przeciągnij po fragmencie gry, który ma się tu wyświetlać, np. minimapie.</string>
     <string name="bottom_mirror_save">Zapisz obszar</string>

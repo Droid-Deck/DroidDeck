@@ -2209,6 +2209,8 @@
     <string name="companions_turn_on">Ενεργοποίηση</string>
     <string name="companions_turn_off">Απενεργοποίηση</string>
     <string name="companions_when_on">Όταν είναι ενεργός</string>
+    <string name="companions_browse">Περιήγηση</string>
+    <string name="companions_pick">Επίλεξε ένα αρχείο .ddcompanion από οποιονδήποτε φάκελο</string>
     <string name="bottom_page_mirror">Καθρέφτης</string>
     <string name="bottom_mirror_pick">Σύρετε πάνω από το μέρος του παιχνιδιού που θέλετε να εμφανίζεται εδώ, όπως ο μικρός χάρτης.</string>
     <string name="bottom_mirror_save">Αποθήκευση περιοχής</string>

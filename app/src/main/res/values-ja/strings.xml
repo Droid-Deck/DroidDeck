@@ -2184,6 +2184,8 @@
     <string name="companions_turn_on">オンにする</string>
     <string name="companions_turn_off">オフにする</string>
     <string name="companions_when_on">オンのとき</string>
+    <string name="companions_browse">参照</string>
+    <string name="companions_pick">任意のフォルダーから .ddcompanion ファイルを選択</string>
     <string name="bottom_page_mirror">ミラー</string>
     <string name="bottom_mirror_pick">ミニマップなど、ここに表示したいゲーム画面の部分をドラッグで選びます。</string>
     <string name="bottom_mirror_save">範囲を保存</string>

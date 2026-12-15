@@ -2209,6 +2209,8 @@
     <string name="companions_turn_on">Slå til</string>
     <string name="companions_turn_off">Slå fra</string>
     <string name="companions_when_on">Når den er slået til</string>
+    <string name="companions_browse">Gennemse</string>
+    <string name="companions_pick">Vælg en .ddcompanion-fil fra en hvilken som helst mappe</string>
     <string name="bottom_page_mirror">Spejl</string>
     <string name="bottom_mirror_pick">Træk hen over den del af spillet, der skal vises her, f.eks. minikortet.</string>
     <string name="bottom_mirror_save">Gem område</string>

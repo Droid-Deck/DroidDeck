@@ -2262,6 +2262,8 @@
     <string name="companions_turn_on">Включить</string>
     <string name="companions_turn_off">Выключить</string>
     <string name="companions_when_on">Когда включён</string>
+    <string name="companions_browse">Обзор</string>
+    <string name="companions_pick">Выберите файл .ddcompanion в любой папке</string>
     <string name="bottom_page_mirror">Зеркало</string>
     <string name="bottom_mirror_pick">Проведите по части игры, которую нужно показывать здесь, например по мини-карте.</string>
     <string name="bottom_mirror_save">Сохранить область</string>

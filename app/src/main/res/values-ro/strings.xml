@@ -2235,6 +2235,8 @@
     <string name="companions_turn_on">Activează</string>
     <string name="companions_turn_off">Dezactivează</string>
     <string name="companions_when_on">Când este activat</string>
+    <string name="companions_browse">Răsfoiește</string>
+    <string name="companions_pick">Alege un fișier .ddcompanion din orice dosar</string>
     <string name="bottom_page_mirror">Oglindă</string>
     <string name="bottom_mirror_pick">Trage peste partea din joc care să apară aici, de exemplu minimapa.</string>
     <string name="bottom_mirror_save">Salvează zona</string>

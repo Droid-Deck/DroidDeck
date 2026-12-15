@@ -2201,6 +2201,8 @@
     <string name="companions_turn_on">Einschalten</string>
     <string name="companions_turn_off">Ausschalten</string>
     <string name="companions_when_on">Wenn er an ist</string>
+    <string name="companions_browse">Durchsuchen</string>
+    <string name="companions_pick">Wähle eine .ddcompanion-Datei aus einem beliebigen Ordner</string>
     <string name="bottom_page_mirror">Spiegel</string>
     <string name="bottom_mirror_pick">Ziehe über den Teil des Spiels, der hier erscheinen soll, etwa die Minikarte.</string>
     <string name="bottom_mirror_save">Bereich speichern</string>

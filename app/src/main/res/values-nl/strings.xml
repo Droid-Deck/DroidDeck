@@ -2209,6 +2209,8 @@
     <string name="companions_turn_on">Inschakelen</string>
     <string name="companions_turn_off">Uitschakelen</string>
     <string name="companions_when_on">Als hij aan staat</string>
+    <string name="companions_browse">Bladeren</string>
+    <string name="companions_pick">Kies een .ddcompanion-bestand uit een willekeurige map</string>
     <string name="bottom_page_mirror">Spiegel</string>
     <string name="bottom_mirror_pick">Sleep over het deel van de game dat hier moet verschijnen, zoals de minikaart.</string>
     <string name="bottom_mirror_save">Gebied opslaan</string>

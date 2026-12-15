@@ -2305,6 +2305,8 @@
     <string name="companions_turn_on">Activar</string>
     <string name="companions_turn_off">Desactivar</string>
     <string name="companions_when_on">Cuando está activado</string>
+    <string name="companions_browse">Explorar</string>
+    <string name="companions_pick">Elige un archivo .ddcompanion de cualquier carpeta</string>
     <string name="bottom_page_mirror">Espejo</string>
     <string name="bottom_mirror_pick">Arrastra sobre la parte del juego que quieras ver aquí, como el minimapa.</string>
     <string name="bottom_mirror_save">Guardar región</string>
