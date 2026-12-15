@@ -452,7 +452,7 @@ ANTICHEAT_FILES = ("easyanticheat_x64.so", "beclient_x64.so", "beservice_x64.exe
 
 def anticheat_route(install, env):
     """The wrap's dd_anticheat may hand a game with these files to x86-64 Proton before its store step runs."""
-    if str(env.get("DROIDDECK_ANTICHEAT", "auto")).lower() in ("off", "0", "false"):
+    if (env.get("DROIDDECK_ANTICHEAT") or "auto") in ("off", "0", "false"):
         return False
     base = os.path.join(install, "")
     for folder, dirs, files in os.walk(install):
