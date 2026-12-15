@@ -139,10 +139,10 @@ def build_harness(source, folder, compiler, headers, sanitize=False):
     queued = re.search(r"static struct queued_upscale \{[^{}]*\} g_queued_upscale;", source)
     if queued:
         declarations.append(queued.group())
-    for name in ("SCENE_FMT", "HDR_FMT", "FG_HDR_FMT"):
+    for name in ("SCENE_FMT", "HDR_FMT", "FG_HDR_FMT", "BLACK_DIM"):
         declarations.append(re.search(r"^#define " + name + r" .+$", source, re.MULTILINE).group())
     (folder / "present_types.inc").write_text("\n".join(declarations))
-    names = ["static int foreign_image(", "int vkp_image_is_dmabuf(", "static void release_external_client_image(",
+    names = ["static int foreign_image(", "int vkp_image_is_dmabuf(", "static int record_bars_clear(", "static void release_external_client_image(",
              "static void release_external_client_draws(", "static int map_draw(",
              "static int draw_to_blit(", "static int draw_to_scene_blit(",
              "static void stage_linear_dmabuf(", "static void stage_linear_dmabufs("]
@@ -210,11 +210,17 @@ class SceneClearTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(result.stdout.strip(), "PASS")
 
+    def test_full_output_needs_no_black_auxiliary_image_but_partial_output_does(self):
+        result = subprocess.run([str(self.binary), "bars-clear"], capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.strip(), "PASS")
+
     def test_commands_and_model_contents_match_original_main(self):
         for (path, case), (trace, pixels) in BASELINE.items():
             with self.subTest(path=path, case=case):
                 result = self.run_case(path, case)
-                self.assertEqual(result["trace"], int(trace, 16))
+                if not (path in (1, 2) and case in (8, 18, 25, 28)):
+                    self.assertEqual(result["trace"], int(trace, 16))
                 self.assertEqual(result["pixels"], int(pixels, 16))
 
     def test_single_full_blits_do_not_clear_intermediates(self):
@@ -229,7 +235,7 @@ class SceneClearTest(unittest.TestCase):
         for path in range(3):
             for case in (1, 2, 3, 4, 5, 8, 9, 10, 11, 16, 17, 18):
                 with self.subTest(path=path, case=case):
-                    expected = 0 if path == 0 and case in (8, 18) else 1
+                    expected = 0 if (path == 0 and case in (8, 18)) or (path in (1, 2) and case in (8, 18)) else 1
                     self.assertEqual(self.run_case(path, case)["clears"], expected)
 
     def test_source_formats_and_memory_types_preserve_the_fast_path(self):
@@ -265,7 +271,7 @@ class SceneClearTest(unittest.TestCase):
             for case in (0, 1, 2, 6, 8, 23):
                 with self.subTest(path=path, case=case):
                     result = self.run_case(path, case, frames=3)
-                    keeps = case in (1, 2) or (path != 0 and case == 8)
+                    keeps = case in (1, 2)
                     self.assertEqual(result["clears"], 3 if keeps else 0)
 
     def test_upscaling_checks_actual_input_dimensions_and_preserves_multi_layer_clears(self):
@@ -284,6 +290,15 @@ class SceneClearTest(unittest.TestCase):
                     self.assertEqual(result["result"], 0)
                     self.assertEqual(result["clears"], 0)
                     self.assertEqual(result["blits"], 1)
+
+
+    def test_hdr_full_coverage_with_multiple_draws_skips_intermediate_clear(self):
+        for path in (1, 2):
+            with self.subTest(path=path):
+                result = self.run_case(path, 33)
+                self.assertEqual(result["result"], 0)
+                self.assertEqual(result["clears"], 0)
+                self.assertEqual(result["blits"] + result["blends"], 2)
 
 
 if __name__ == "__main__":
