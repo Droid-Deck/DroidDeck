@@ -120,6 +120,53 @@ class CompanionPackageTest {
         assertEquals(0, state.listFiles()!!.size)
     }
 
+    /** SMAPI's installer zip holds its files in a zip of their own, and a mod's zip holds them in its own folder. */
+    @Test
+    fun downloadsUnpackAZipInsideTheZipOrOneFolderAndCopiesUseGameFiles() {
+        val inner = zip("StardewModdingAPI.exe" to "smapi", "smapi-internal/config.json" to "{}").readBytes()
+        val installer = ByteArrayOutputStream().also { bytes ->
+            ZipOutputStream(bytes).use { z ->
+                z.putNextEntry(ZipEntry("SMAPI installer/README.txt")); z.write("read me".toByteArray())
+                z.putNextEntry(ZipEntry("SMAPI installer/internal/windows/install.dat")); z.write(inner)
+                z.putNextEntry(ZipEntry("SMAPI installer/internal/linux/install.dat")); z.write(inner)
+            }
+        }.toByteArray()
+        val mod = zip("Dual/manifest.json" to "{}", "Dual/Dual.dll" to "dll", "Other/x.txt" to "x").readBytes()
+        fun sha(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        val text = """{
+            "format": 1, "id": "stardew", "name": "Stardew", "version": "1", "games": [{ "steam": 413150 }], "page": "page/index.html",
+            "install": {
+                "downloads": [
+                    { "url": "https://example.invalid/smapi.zip", "sha256": "${sha(installer)}", "unzip": true,
+                      "from": "SMAPI installer/internal/windows/install.dat", "ifMissing": "StardewModdingAPI.exe" },
+                    { "url": "https://example.invalid/mod.zip", "sha256": "${sha(mod)}", "to": "Mods/Dual", "unzip": true, "from": "Dual" }
+                ],
+                "copies": [{ "from": "Stardew Valley.deps.json", "to": "StardewModdingAPI.deps.json" }],
+                "exe": { "replace": "Stardew Valley.exe", "with": "StardewModdingAPI.exe" }
+            }
+        }"""
+        assertThrows(Exception::class.java) { CompanionManifest.parse(text.replace("\"to\": \"Mods/Dual\"", "\"to\": \"../Dual\"")) }
+        assertThrows(Exception::class.java) { CompanionManifest.parse(text.replace("\"unzip\": true, \"from\": \"Dual\"", "\"from\": \"Dual\"")) }
+        assertThrows(Exception::class.java) { CompanionManifest.parse(text.replace("\"unzip\": true, \"from\": \"Dual\"", "\"unzip\": true, \"from\": \"../Dual\"")) }
+        val pkg = CompanionStore.Installed(CompanionManifest.parse(text), tmp.newFolder("package"))
+        assertTrue(pkg.manifest.needsRestart)
+        val game = tmp.newFolder("Stardew Valley")
+        File(game, "Stardew Valley.deps.json").writeText("deps")
+        val state = tmp.newFolder("state")
+        val blobs = mapOf("https://example.invalid/smapi.zip" to installer, "https://example.invalid/mod.zip" to mod)
+
+        CompanionGameFiles.apply(pkg, game, state, "413150", tmp.newFolder("downloads")) { url, out -> out.writeBytes(blobs.getValue(url)) }
+        assertEquals("smapi", File(game, "StardewModdingAPI.exe").readText())
+        assertEquals("{}", File(game, "smapi-internal/config.json").readText())
+        assertFalse(File(game, "README.txt").exists())
+        assertEquals("dll", File(game, "Mods/Dual/Dual.dll").readText())
+        assertFalse(File(game, "Mods/Dual/x.txt").exists())
+        assertEquals("deps", File(game, "StardewModdingAPI.deps.json").readText())
+
+        CompanionGameFiles.remove(game, state, "413150")
+        assertEquals(listOf("Stardew Valley.deps.json"), game.list()!!.toList())
+    }
+
     @Test
     fun aDownloadThatDoesNotMatchItsHashIsRefused() {
         val pkg = CompanionStore.Installed(CompanionManifest.parse(manifest {

@@ -25,6 +25,8 @@ static struct model_image models[IMAGES];
 static struct { VkImage img; VkDeviceMemory mem; int w, h; } g_scene;
 static struct vkp_img_slot g_mixed, g_hdrscene, g_fgscene;
 static VkExtent2D g_extent;
+static int g_black_state;
+static VkImage g_black_img;
 static VkCommandBuffer g_cmds[1];
 static uint32_t g_qfam;
 static int g_dev_state = 1;
@@ -331,9 +333,23 @@ static void setup_source(int id, int w, int h, int fmt, int dmabuf, int unsample
             models[id].written[y][x] = 1;
         }
 }
+static void check_bars_clear_without_black(void) {
+    g_cmds[0] = (VkCommandBuffer)(uintptr_t)1;
+    g_extent = (VkExtent2D){8, 6};
+    g_black_state = 0;
+    VkImageBlit full = {.dstOffsets = {{0, 0, 0}, {8, 6, 1}}};
+    VkImageBlit partial = {.dstOffsets = {{1, 1, 0}, {7, 5, 1}}};
+    assert(record_bars_clear(g_cmds[0], image(4), &full) == 1);
+    assert(record_bars_clear(g_cmds[0], image(4), &partial) == 0);
+    assert(blits == 0 && clears == 0);
+}
 int main(int argc, char **argv) {
     g_cmds[0] = (VkCommandBuffer)(uintptr_t)1;
     for (int i = 0; i < 3; i++) setup_source(i + 1, 8, 6, 0, 0, 0);
+    if (argc == 2 && !strcmp(argv[1], "bars-clear")) {
+        check_bars_clear_without_black();
+        puts("PASS"); return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "cover")) {
 #if HAS_COVER_HELPERS
         coverage_reference();
@@ -343,7 +359,7 @@ int main(int argc, char **argv) {
 #endif
     }
     if (argc != 9) { fputs("path case width height format dmabuf effects frames required\n", stderr); return 2; }
-    int path = arg(argv[1], 0, 2), scenario = arg(argv[2], 0, 32);
+    int path = arg(argv[1], 0, 2), scenario = arg(argv[2], 0, 33);
     int width = arg(argv[3], 3, 32), height = arg(argv[4], 3, 32), fmt = arg(argv[5], 0, 3);
     int dmabuf = arg(argv[6], 0, 1), fx = arg(argv[7], 0, 1), frames = arg(argv[8], 1, 3);
     trace = UINT64_C(1469598103934665603);
@@ -378,6 +394,7 @@ int main(int argc, char **argv) {
         if (scenario == 11) d[0].dx = w + 1;
         if (scenario == 12) n = 0;
         if (scenario == 18) n = 8;
+        if (scenario == 33) { n = 2; d[1].blend = 1; d[1].dw /= 2; }
         if (scenario >= 24 && scenario <= 30) {
             setup_source(1, w / 2, h / 2, fmt, dmabuf, 0);
             d[0].sw = (float)inputs[0].w; d[0].sh = (float)inputs[0].h;
