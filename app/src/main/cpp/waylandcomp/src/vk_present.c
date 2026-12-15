@@ -2423,10 +2423,17 @@ static int find_opaque_cover(const struct vkp_draw *draws, int n, int scene_w, i
 }
 
 static int scene_fully_replaced(const struct vkp_draw *draws, int n, int w, int h) {
-    VkImageBlit blit;
-    return find_opaque_cover(draws, n, w, h, 1, &blit) &&
-           blit.dstOffsets[0].x == 0 && blit.dstOffsets[0].y == 0 &&
-           blit.dstOffsets[1].x == w && blit.dstOffsets[1].y == h;
+    for (int i = n - 1; i >= 0; i--) {
+        const struct vkp_draw *d = &draws[i];
+        if (!d->img || d->blend || d->dx > 0 || d->dy > 0 || d->dx + d->dw < w ||
+            d->dy + d->dh < h) continue;
+        VkImageBlit blit;
+        if (!draw_to_scene_blit(d, w, h, &blit)) continue;
+        if (blit.dstOffsets[0].x == 0 && blit.dstOffsets[0].y == 0 &&
+            blit.dstOffsets[1].x == w && blit.dstOffsets[1].y == h)
+            return 1;
+    }
+    return 0;
 }
 
 /* The NPU's work grows with the picture: in Auto mode a light filter runs on each image shown, a heavy one once
