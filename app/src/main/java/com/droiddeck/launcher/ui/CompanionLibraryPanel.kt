@@ -120,10 +120,7 @@ internal fun CompanionLibraryPanel(appId: Long?) {
         companionOffers(installed, catalog.orEmpty(), enabled, names, verified, labels)
     }
 
-    // Shown on its own only while no package is on, so turning one on would swap it for the page and drop the restart notice.
-    fun keepOpen() {
-        CompanionUi.libraryOpen.value = true
-    }
+    // Turning a package on shows its page, unless the list must stay to say the game needs a restart.
     fun work(label: String, body: () -> String?) {
         if (busy != null) return
         busy = label
@@ -147,7 +144,7 @@ internal fun CompanionLibraryPanel(appId: Long?) {
                 val before = CompanionStore.enabledFor(context, game)?.manifest
                 val next = offer?.let { CompanionStore.get(context, it.id)?.manifest }
                 val restart = next?.needsRestart == true || before?.needsRestart == true
-                if (restart) keepOpen()
+                CompanionUi.libraryOpen.value = restart || offer == null
                 CompanionStore.setEnabled(context, game, offer?.id)
                 if (restart) restartNote else null
             }
@@ -162,7 +159,7 @@ internal fun CompanionLibraryPanel(appId: Long?) {
                 // A fresh install for the running game turns on; an update keeps whatever the player had chosen.
                 if (appId == null || appId !in pkg.manifest.steamApps || (offer.installed && !offer.on)) return@work imported
                 val restart = pkg.manifest.needsRestart || before?.needsRestart == true
-                if (restart) keepOpen()
+                CompanionUi.libraryOpen.value = restart
                 CompanionStore.setEnabled(context, appId, pkg.manifest.id)
                 if (restart) restartNote else imported
             }
