@@ -20,6 +20,7 @@ typedef uintptr_t VkPhysicalDevice;
 typedef uintptr_t VkDevice;
 #define VK_SUCCESS 0
 #define VK_ERROR_INITIALIZATION_FAILED -3
+#define VK_ERROR_OUT_OF_HOST_MEMORY -1
 #define VK_ERROR_NOT_PERMITTED_EXT -1000174001
 #define VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_EXT 1000174000
 #define VK_QUEUE_GLOBAL_PRIORITY_MEDIUM_EXT 256
@@ -79,8 +80,12 @@ int main(void) {
     assert(calls == 1 && high_seen[0] == VK_QUEUE_GLOBAL_PRIORITY_MEDIUM_EXT && logs == 0);
 
     high = 1;
-    assert(run(&high, VK_ERROR_INITIALIZATION_FAILED, VK_SUCCESS) == VK_SUCCESS);
-    assert(calls == 2 && high == 0 && high_seen[1] == VK_QUEUE_GLOBAL_PRIORITY_MEDIUM_EXT);
+    assert(run(&high, VK_ERROR_OUT_OF_HOST_MEMORY, VK_SUCCESS) == VK_ERROR_OUT_OF_HOST_MEMORY);
+    assert(calls == 1 && high == 1 && high_seen[0] == VK_QUEUE_GLOBAL_PRIORITY_HIGH_EXT && logs == 0 && g_dev == 0);
+
+    high = 1;
+    assert(run(&high, VK_ERROR_INITIALIZATION_FAILED, VK_SUCCESS) == VK_ERROR_INITIALIZATION_FAILED);
+    assert(calls == 1 && high == 1 && high_seen[0] == VK_QUEUE_GLOBAL_PRIORITY_HIGH_EXT && logs == 0 && g_dev == 0);
 
     high = 1;
     assert(run(&high, VK_ERROR_INITIALIZATION_FAILED, VK_ERROR_INITIALIZATION_FAILED) ==

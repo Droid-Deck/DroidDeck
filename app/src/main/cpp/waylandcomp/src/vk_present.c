@@ -834,7 +834,7 @@ static VkResult create_device(const VkDeviceCreateInfo *dci, VkDeviceQueueCreate
         .globalPriority = VK_QUEUE_GLOBAL_PRIORITY_HIGH_EXT};
     qci->pNext = *high_priority ? &gp : NULL;
     VkResult dr = g_vk.CreateDevice(g_pd, dci, NULL, &g_dev);
-    if (dr != VK_SUCCESS && *high_priority) {
+    if (dr == VK_ERROR_NOT_PERMITTED_EXT && *high_priority) {
         qci->pNext = NULL;
         const VkResult plain = g_vk.CreateDevice(g_pd, dci, NULL, &g_dev);
         if (plain == VK_SUCCESS) {
