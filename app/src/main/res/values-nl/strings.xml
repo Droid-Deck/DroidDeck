@@ -2188,6 +2188,15 @@
     <string name="bottom_companion_rads">Straling</string>
     <string name="bottom_companion_favorites">Favorieten</string>
     <string name="companion_packages">Pakketten</string>
+    <string name="companion_catalog">Catalogus</string>
+    <string name="companion_catalog_other_games">Voor andere games</string>
+    <string name="companion_catalog_offline">De catalogus kon niet worden geladen</string>
+    <string name="companion_install">Installeren</string>
+    <string name="companion_update">Updaten</string>
+    <string name="companion_verified">Geverifieerd</string>
+    <string name="companion_unverified">Geïmporteerd</string>
+    <string name="companion_game_setting">Metgezel op het onderste scherm</string>
+    <string name="companion_off">Uit</string>
     <string name="companion_for_game">Voor deze game</string>
     <string name="companion_none_for_game">Nog geen metgezelpakketten voor deze game</string>
     <string name="companion_import">Importeren</string>

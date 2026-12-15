@@ -2620,6 +2620,15 @@
     <string name="bottom_companion_rads">Rads</string>
     <string name="bottom_companion_favorites">Favorites</string>
     <string name="companion_packages">Packages</string>
+    <string name="companion_catalog">Catalog</string>
+    <string name="companion_catalog_other_games">For other games</string>
+    <string name="companion_catalog_offline">The catalog could not be loaded</string>
+    <string name="companion_install">Install</string>
+    <string name="companion_update">Update</string>
+    <string name="companion_verified">Verified</string>
+    <string name="companion_unverified">Imported</string>
+    <string name="companion_game_setting">Bottom-screen companion</string>
+    <string name="companion_off">Off</string>
     <string name="companion_for_game">For this game</string>
     <string name="companion_none_for_game">No companion packages for this game yet</string>
     <string name="companion_import">Import</string>

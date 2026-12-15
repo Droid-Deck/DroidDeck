@@ -85,7 +85,7 @@ private fun CompanionWebView(pkg: CompanionStore.Installed, appId: Long, onStopp
     val context = LocalContext.current
     val manifest = pkg.manifest
     val background = MaterialTheme.colorScheme.background.toArgb()
-    val bridge = remember { manifest.link?.let(::CompanionBridge) }
+    val bridge = remember { manifest.link?.let { CompanionBridge(it, CompanionStore.token(context, manifest)) } }
     var loaded by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf(CompanionBridge.Status.WAITING) }
     val gameDir = remember {

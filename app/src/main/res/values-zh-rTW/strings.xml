@@ -2162,6 +2162,15 @@
     <string name="bottom_companion_rads">輻射</string>
     <string name="bottom_companion_favorites">最愛</string>
     <string name="companion_packages">套件</string>
+    <string name="companion_catalog">目錄</string>
+    <string name="companion_catalog_other_games">適用於其他遊戲</string>
+    <string name="companion_catalog_offline">無法載入目錄</string>
+    <string name="companion_install">安裝</string>
+    <string name="companion_update">更新</string>
+    <string name="companion_verified">已驗證</string>
+    <string name="companion_unverified">已匯入</string>
+    <string name="companion_game_setting">下螢幕夥伴頁</string>
+    <string name="companion_off">關閉</string>
     <string name="companion_for_game">適用於此遊戲</string>
     <string name="companion_none_for_game">此遊戲尚無夥伴套件</string>
     <string name="companion_import">匯入</string>

@@ -588,7 +588,8 @@ def companion_launch(command, app_id, home=None):
     args = [arg for arg in entry.get("args", []) if isinstance(arg, str) and arg]
     env = {key: value for key, value in entry.get("env", {}).items() if isinstance(key, str) and isinstance(value, str)}
     if args:
-        print("droiddeck-game-env: %s adds %s" % (name, " ".join(args)), file=sys.stderr)
+        # The arguments can carry the package's link secret, and this log is shared.
+        print("droiddeck-game-env: %s adds %d argument(s)" % (name, len(args)), file=sys.stderr)
     return command + args, env
 
 
@@ -1833,16 +1834,12 @@ PE = runpy.run_path(str(Path(__file__).resolve().parent / "droiddeck-wine-pe"))
 pe_machine = PE["pe_machine"]
 
 
-def prefix_system_dlls(prefix, proton, env=None):
+def prefix_system_dlls(prefix, proton, env=None, *, backups_only=False):
     dist = Path(proton).parent / "files/lib/wine"
     windows = Path(prefix) / "pfx/drive_c/windows"
     machines_by_folder = PE["proton_pe_machines"](proton, env or {})
     for folder, (libdir, machines) in (machines_by_folder or {}).items():
         builtins = dist / libdir
-        try:
-            builtin_names = {name.lower(): name for name in os.listdir(builtins)}
-        except OSError:
-            continue
         try:
             names = sorted(os.listdir(windows / folder))
         except OSError:
@@ -1861,6 +1858,14 @@ def prefix_system_dlls(prefix, proton, env=None):
             else:
                 continue
             backups.setdefault(stem, []).append((serial, windows / folder / entry))
+        if backups_only:
+          names = [name for name in names if name in backups]
+          if not names:
+            continue
+        try:
+            builtin_names = {name.lower(): name for name in os.listdir(builtins)}
+        except OSError:
+            continue
         for copies in backups.values():
             copies.sort()
         for name in names:
@@ -1876,7 +1881,7 @@ def newest_foreign_backup(backups):
 
 def restore_compatible_system_dlls(prefix, proton, env=None):
     restored = []
-    for folder, name, path, source, machines, builtins, backups in prefix_system_dlls(prefix, proton, env):
+    for folder, name, path, source, machines, builtins, backups in prefix_system_dlls(prefix, proton, env, backups_only=True):
         if not path.is_symlink() or not path.is_file():
             continue
         try:

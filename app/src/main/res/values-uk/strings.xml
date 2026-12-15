@@ -2240,6 +2240,15 @@
     <string name="bottom_companion_rads">Радіація</string>
     <string name="bottom_companion_favorites">Вибране</string>
     <string name="companion_packages">Пакети</string>
+    <string name="companion_catalog">Каталог</string>
+    <string name="companion_catalog_other_games">Для інших ігор</string>
+    <string name="companion_catalog_offline">Не вдалося завантажити каталог</string>
+    <string name="companion_install">Установити</string>
+    <string name="companion_update">Оновити</string>
+    <string name="companion_verified">Перевірений</string>
+    <string name="companion_unverified">Імпортований</string>
+    <string name="companion_game_setting">Компаньйон нижнього екрана</string>
+    <string name="companion_off">Вимкнено</string>
     <string name="companion_for_game">Для цієї гри</string>
     <string name="companion_none_for_game">Для цієї гри ще немає пакетів-компаньйонів</string>
     <string name="companion_import">Імпорт</string>
