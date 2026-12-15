@@ -4,8 +4,8 @@ import os
 import sys
 import time
 
-HOME = os.environ.get("HOME", "/root")
-CONFIG = os.environ.get("XDG_CONFIG_HOME", os.path.join(HOME, ".config"))
+HOME = os.environ.get("HOME") or "/root"
+CONFIG = os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config")
 
 
 def seed(path, text, what, done="Player 1 on the controller"):
@@ -92,13 +92,14 @@ def rpcs3_shader_mode():
 
 
 def ini_section(lines, name):
+    target = name.lower()
     start = None
     for i, l in enumerate(lines):
         t = l.strip()
         if t.startswith("[") and t.endswith("]"):
             if start is not None:
                 return start, i
-            if t[1:-1].strip() == name:
+            if t[1:-1].strip().lower() == target:
                 start = i + 1
     return (start, len(lines)) if start is not None else None
 
@@ -106,7 +107,7 @@ def ini_section(lines, name):
 def patch_ini_section(path, section, body, what, needle="SDL-", require=None, done="Player 1 on the controller"):
     if not os.path.isfile(path):
         return
-    with open(path, encoding="utf-8", errors="replace") as f:
+    with open(path, encoding="utf-8-sig", errors="replace") as f:
         text = f.read()
     if require and require not in text:
         return
@@ -163,28 +164,30 @@ SmallMotor = SDL-0/SmallMotor
 
 def ini_get(path, section, key):
     try:
-        with open(path, encoding="utf-8", errors="replace") as f:
+        with open(path, encoding="utf-8-sig", errors="replace") as f:
             lines = f.read().splitlines()
     except OSError:
         return None
     span = ini_section(lines, section)
     if not span:
         return None
+    target = key.lower()
     for l in lines[span[0]:span[1]]:
-        if "=" in l and l.split("=", 1)[0].strip() == key:
+        if "=" in l and l.split("=", 1)[0].strip().lower() == target:
             return l.split("=", 1)[1].strip()
     return None
 
 
 def ini_set(path, section, key, value):
-    with open(path, encoding="utf-8", errors="replace") as f:
+    with open(path, encoding="utf-8-sig", errors="replace") as f:
         lines = f.read().splitlines()
     span = ini_section(lines, section)
     if span is None:
         lines += ["", f"[{section}]", f"{key} = {value}"]
     else:
+        target = key.lower()
         for i in range(span[0], span[1]):
-            if "=" in lines[i] and lines[i].split("=", 1)[0].strip() == key:
+            if "=" in lines[i] and lines[i].split("=", 1)[0].strip().lower() == target:
                 lines[i] = f"{key} = {value}"
                 break
         else:
@@ -382,29 +385,41 @@ def ps2_folder():
     return os.path.join(ROMS, "ps2")
 
 
+def _romdir_has_romver(f, offset):
+    f.seek(offset)
+    while True:
+        entry = f.read(16)
+        if len(entry) < 16 or entry[0] == 0:
+            return False
+        name = entry[:10]
+        if b"\x00" not in name:
+            return False
+        if name.startswith(b"ROMVER\x00"):
+            return True
+
+
 def has_ps2_romdir(path):
     try:
         with open(path, "rb") as f:
             pos = 0
+            carry = b""
             while pos < 8 << 20:
-                chunk = f.read(65536)
-                if not chunk:
-                    return False
+                data = f.read(65536)
+                if not data:
+                    break
+                buf = carry + data
+                usable = len(buf) - (len(buf) % 16)
+                chunk = buf[:usable]
+                carry = buf[usable:]
                 idx = chunk.find(b"RESET\x00")
                 while idx != -1:
-                    if (pos + idx) % 16 == 0:
-                        f.seek(pos + idx)
-                        while True:
-                            entry = f.read(16)
-                            if len(entry) < 16 or entry[0] == 0:
-                                return False
-                            name = entry[:10]
-                            if b"\x00" not in name:
-                                return False
-                            if name.startswith(b"ROMVER\x00"):
-                                return True
+                    if idx % 16 == 0:
+                        saved = f.tell()
+                        if _romdir_has_romver(f, pos + idx):
+                            return True
+                        f.seek(saved)
                     idx = chunk.find(b"RESET\x00", idx + 1)
-                pos += len(chunk)
+                pos += usable
     except OSError:
         return False
     return False
@@ -425,18 +440,52 @@ def ps2_bios_dumps(folder):
     return [f for f in entries if is_ps2_bios_dump(os.path.join(folder, f))]
 
 
+def _matching_subdirs(base, names):
+    found = []
+    for name in names:
+        d = os.path.join(base, name)
+        if os.path.isdir(d):
+            found.append(d)
+    lower = {n.lower() for n in names}
+    try:
+        for entry in sorted(os.listdir(base)):
+            if entry.lower() in lower:
+                d = os.path.join(base, entry)
+                if os.path.isdir(d):
+                    found.append(d)
+    except OSError:
+        pass
+    return found
+
+
+def _bios_tree(directory, max_depth=2):
+    out = [directory]
+    if not os.path.isdir(directory):
+        return out
+    for cur, dirs, _ in os.walk(directory):
+        rel = os.path.relpath(cur, directory)
+        depth = 0 if rel == "." else rel.count(os.sep) + 1
+        dirs.sort()
+        if depth >= max_depth:
+            dirs[:] = []
+            continue
+        for sub in dirs:
+            out.append(os.path.join(cur, sub))
+    return out
+
+
 def ps2_bios_candidates(root=None):
     raw = []
-    for ps2_dir in (os.path.join(ROMS, "ps2"), os.path.join(ROMS, "PS2")):
-        for name in ("bios", "BIOS", "firmware"):
-            raw.append(os.path.join(ps2_dir, name))
-    for ps2_dir in (os.path.join(ROMS, "ps2"), os.path.join(ROMS, "PS2")):
-        raw.append(ps2_dir)
-    for name in ("bios", "BIOS", "firmware"):
-        raw.append(os.path.join(ROMS, name))
+    ps2_dirs = _matching_subdirs(ROMS, ("ps2", "PS2"))
+    for ps2_dir in ps2_dirs:
+        for d in _matching_subdirs(ps2_dir, ("bios", "BIOS", "firmware")):
+            raw.extend(_bios_tree(d))
+    raw.extend(ps2_dirs)
+    for d in _matching_subdirs(ROMS, ("bios", "BIOS", "firmware")):
+        raw.extend(_bios_tree(d))
     raw.append(ROMS)
     if root:
-        raw.append(os.path.join(root, "bios"))
+        raw.extend(_bios_tree(os.path.join(root, "bios")))
     out = []
     seen = set()
     for d in raw:
@@ -527,7 +576,7 @@ def armsx2_bios(ini):
         configured = os.path.join(root, "bios")
     configured = os.path.normpath(configured)
     current = ini_get(ini, "Filenames", "BIOS")
-    if current and is_ps2_bios_dump(os.path.join(configured, current)):
+    if current and not os.path.isabs(current) and is_ps2_bios_dump(os.path.join(configured, current)):
         return
     candidates = []
     seen = set()

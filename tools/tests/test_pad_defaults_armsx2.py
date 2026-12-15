@@ -191,6 +191,60 @@ class Armsx2BiosDefaults(unittest.TestCase):
         self.assertEqual(values[("Folders", "Bios")], str(self.roms / "bios"))
         self.assertEqual(values[("Filenames", "BIOS")], "scph-39001-usa.bin")
 
+    def test_false_positive_reset_before_real_romdir_still_detects_bios(self):
+        bios = write_ps2_bios(self.roms / "bios/ps2-0230a-20080220.bin", offset=0x20000)
+        with open(bios, "r+b") as f:
+            f.seek(0x1000)
+            f.write(struct.pack("<10sHI", b"RESET", 0, 0x10))
+            f.write(b"\x00" * 16)
+            f.seek(0x20000 - 0x40)
+            f.write(struct.pack("<10sHI", b"RESET", 0, 0x10))
+            f.write(b"NOTNULLTER" + b"\x00" * 6)
+        values = self.run_script()
+        self.assertEqual(values[("Folders", "Bios")], str(self.roms / "bios"))
+        self.assertEqual(values[("Filenames", "BIOS")], "ps2-0230a-20080220.bin")
+
+    def test_romdir_across_chunk_boundary_is_detected(self):
+        write_ps2_bios(self.roms / "bios/ps2-0230a-20080220.bin", offset=65536 - 16)
+        values = self.run_script()
+        self.assertEqual(values[("Folders", "Bios")], str(self.roms / "bios"))
+        self.assertEqual(values[("Filenames", "BIOS")], "ps2-0230a-20080220.bin")
+
+    def test_nested_bios_subfolder_and_mixed_case_bios_dir_are_detected(self):
+        leaf = self.roms / "Bios/ps2"
+        write_ps2_bios(leaf / "ps2-0230a-20080220.bin")
+        values = self.run_script()
+        self.assertEqual(values[("Folders", "Bios")], str(leaf))
+        self.assertEqual(values[("Filenames", "BIOS")], "ps2-0230a-20080220.bin")
+
+    def test_existing_ini_with_bom_and_case_variant_keys_is_updated_in_place(self):
+        write_ps2_bios(self.roms / "bios/ps2-0230a-20080220.bin")
+        self.ini.parent.mkdir(parents=True)
+        self.ini.write_bytes(
+            "\ufeff[UI]\nSettingsVersion = 1\nSetupWizardIncomplete = true\n\n"
+            "[folders]\nbios = /stale/empty\n\n"
+            "[filenames]\nbios = missing.bin\n".encode("utf-8")
+        )
+        values = self.run_script()
+        self.assertEqual(values[("UI", "SetupWizardIncomplete")], "false")
+        self.assertEqual(values[("folders", "Bios")], str(self.roms / "bios"))
+        self.assertEqual(values[("filenames", "BIOS")], "ps2-0230a-20080220.bin")
+        lines = self.ini.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(sum(1 for l in lines if l.lower().startswith("bios =")), 2)
+
+    def test_existing_ini_with_absolute_filename_bios_recovers(self):
+        bios = write_ps2_bios(self.roms / "bios/ps2-0230a-20080220.bin")
+        self.ini.parent.mkdir(parents=True)
+        self.ini.write_text(
+            "[UI]\nSettingsVersion = 1\n\n"
+            "[Folders]\nBios = bios\n\n"
+            f"[Filenames]\nBIOS = {bios}\n",
+            encoding="utf-8",
+        )
+        values = self.run_script()
+        self.assertEqual(values[("Folders", "Bios")], str(self.roms / "bios"))
+        self.assertEqual(values[("Filenames", "BIOS")], "ps2-0230a-20080220.bin")
+
 
 if __name__ == "__main__":
     unittest.main()
