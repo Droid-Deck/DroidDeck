@@ -1,5 +1,8 @@
 package com.droiddeck.launcher.session
 
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import java.io.File
 import java.io.IOException
@@ -15,11 +18,30 @@ internal object PageCacheTrim {
     private const val TAG = "PageCacheTrim"
     internal const val MIN_FILE_BYTES = 8L shl 20
     private const val POLL_MS = 3000L
-    private const val RESCAN_MS = 120_000L
+    internal const val RESCAN_MS = 120_000L
     private val generation = AtomicLong()
+    private val library = RecentScan()
 
     data class Mem(val freeKb: Long, val fileKb: Long)
-    private class Scan(val at: Long, val files: List<ByteArray>)
+    private class Scan(val root: File, val at: Long, val files: List<ByteArray>)
+
+    internal class RecentScan {
+      private var last: Scan? = null
+
+      @Synchronized fun lookup(root: File, now: Long): List<ByteArray>? =
+        last?.takeIf { it.root == root && now - it.at in 0 until RESCAN_MS }?.files
+
+      @Synchronized fun publish(root: File, at: Long, files: List<ByteArray>, active: BooleanSupplier): Boolean {
+        // A cancelled native walk can return a partial list.
+        if (!active.asBoolean) return false
+        last = Scan(root, at, files)
+        return true
+      }
+
+      @Synchronized fun expire(now: Long) {
+        if (last?.let { now - it.at >= RESCAN_MS } == true) last = null
+      }
+    }
 
     fun parse(meminfo: String): Mem? {
         fun field(name: String) = Regex("""(?m)^$name:\s+(\d+) kB""").find(meminfo)?.groupValues?.get(1)?.toLongOrNull()
@@ -34,14 +56,14 @@ internal object PageCacheTrim {
             (mem.freeKb < 1024 * 1024 && built >= 128 * 1024)
     }
 
-    fun start(roots: () -> List<File>, alive: () -> Boolean) {
+    fun start(localRoot: File, libraryRoot: () -> File?, alive: () -> Boolean) {
         // A new service instance can start while the previous instance is still scanning.
-        val id = generation.incrementAndGet()
+        val id = synchronized(library) { generation.incrementAndGet() }
         val active = BooleanSupplier { generation.get() == id && alive() }
         Thread({
             var baseline = 0L
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
-            val scans = mutableMapOf<File, Scan>()
+            val local = RecentScan()
             var trims = 0
             var failureLogged = false
             while (active.asBoolean) {
@@ -52,16 +74,20 @@ internal object PageCacheTrim {
                         var count = 0
                         var after: Mem? = mem
                         // Reclaim local files before paying for a walk through Android's SD card provider.
-                        for (root in roots()) {
+                        for (root in listOfNotNull(localRoot, libraryRoot())) {
                             if (!active.asBoolean) return@Thread
                             if (!shouldTrim(after ?: mem, baseline)) break
-                            val now = android.os.SystemClock.elapsedRealtime()
-                            val cached = scans[root]
-                            val files = if (cached != null && now - cached.at < RESCAN_MS) cached.files else {
+                            if (!root.isDirectory) continue
+                            // Only the secondary library walk survives a session restart.
+                            val cache = if (root == localRoot) local else library
+                            val now = SystemClock.elapsedRealtime()
+                            val files = cache.lookup(root, now) ?: run {
                                 val found = scan(root, active)
-                                if (!active.asBoolean) return@Thread
-                                val end = android.os.SystemClock.elapsedRealtime()
-                                scans[root] = Scan(end, found)
+                                val end = SystemClock.elapsedRealtime()
+                                if (!cache.publish(root, end, found, active)) return@Thread
+                                if (cache === library) Handler(Looper.getMainLooper()).postDelayed({
+                                  library.expire(SystemClock.elapsedRealtime())
+                                }, RESCAN_MS)
                                 Log.i(TAG, "scan: ${found.size} files, ${end - now} ms")
                                 found
                             }
