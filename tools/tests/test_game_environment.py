@@ -2333,6 +2333,25 @@ class GameEnvironmentTest(unittest.TestCase):
                 (asylum / name).touch()
             self.assertEqual(MODULE["engine_fixes"](str(asylum / "BmLauncher.exe"), []), ({}, [], []))
 
+    def test_assassins_creed_gets_full_x87_precision_over_the_preset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp) / "Assassins Creed"
+            game.mkdir()
+            for name in ("AssassinsCreed_Game.exe", "AssassinsCreed_Dx9.exe", "AssassinsCreed_Dx10.exe"):
+                (game / name).touch()
+            for exe in ("AssassinsCreed_Game.exe", "AssassinsCreed_Dx9.exe", "AssassinsCreed_Dx10.exe"):
+                env, extra, notes = MODULE["engine_fixes"](str(game / exe), [])
+                self.assertEqual((env, extra), ({"FEX_X87REDUCEDPRECISION": "0"}, []))
+            config = {"version": 1, "shared": {"FEX_X87REDUCEDPRECISION": "1", "FEX_MULTIBLOCK": "1"}}
+            result = MODULE["apply_config"]({}, config, "15100", env)
+            self.assertEqual((result["FEX_X87REDUCEDPRECISION"], result["FEX_MULTIBLOCK"]), ("0", "1"))
+            config["games"] = {"15100": {"FEX_X87REDUCEDPRECISION": "1"}}
+            self.assertEqual(MODULE["apply_config"]({}, config, "15100", env)["FEX_X87REDUCEDPRECISION"], "1")
+            sequel = Path(tmp) / "Assassins Creed 2"
+            sequel.mkdir()
+            (sequel / "AssassinsCreedIIGame.exe").touch()
+            self.assertEqual(MODULE["engine_fixes"](str(sequel / "AssassinsCreedIIGame.exe"), []), ({}, [], []))
+
     def test_playstation_pc_sdk_games_get_full_x87_precision_over_the_preset(self):
         with tempfile.TemporaryDirectory() as tmp:
             unreal = Path(tmp) / "StellarBlade"
@@ -4562,6 +4581,35 @@ class ForeignSystemDllTest(unittest.TestCase):
             self.assertTrue((system32 / "ucrtbase.dll").is_symlink())
             self.assertEqual([], restore(str(compat), str(proton)))
             self.assertEqual([], self.run_repair(compat, proton))
+
+    def test_restore_does_not_stat_dlls_without_a_backup(self):
+      with tempfile.TemporaryDirectory() as root:
+        proton, compat, windows = self.prefix(root)
+        builtins = proton.parent / "files/lib/wine/aarch64-windows"
+        system = windows / "system32"
+        (system / "ucrtbase.dll").symlink_to(builtins / "ucrtbase.dll")
+        (system / "rpcrt4.dll").write_bytes(pe_image(0xAA64))
+        (system / "rpcrt4.dll.foreign-arch.invalid").write_bytes(pe_image(0xAA64))
+        (builtins / "saved.dll").write_bytes(pe_image(0xAA64))
+        (system / "saved.dll").symlink_to(builtins / "saved.dll")
+        (system / "saved.dll.foreign-arch.2").write_bytes(pe_image(0xAA64))
+
+        with patch("os.stat", wraps=os.stat) as metadata, patch("os.lstat", wraps=os.lstat) as links:
+          restored = MODULE["restore_compatible_system_dlls"](str(compat), str(proton))
+
+        self.assertEqual(["system32/saved.dll (machine 0xaa64)"], restored)
+        untouched = {"ucrtbase.dll", "rpcrt4.dll"}
+        probes = metadata.call_args_list + links.call_args_list
+        self.assertEqual([], [call.args[0] for call in probes if Path(call.args[0]).name in untouched])
+
+    def test_restore_skips_proton_directories_when_no_dll_has_a_backup(self):
+      with tempfile.TemporaryDirectory() as root:
+        proton, compat, windows = self.prefix(root)
+        (windows / "system32/ucrtbase.dll").write_bytes(pe_image(0xAA64))
+        with patch("os.listdir", wraps=os.listdir) as listings:
+          self.assertEqual([], MODULE["restore_compatible_system_dlls"](str(compat), str(proton)))
+        self.assertCountEqual([windows / "system32", windows / "syswow64"],
+                              [call.args[0] for call in listings.call_args_list])
 
     def test_prefix_backup_directory_is_listed_once_per_pass(self):
         with tempfile.TemporaryDirectory() as tmp:
