@@ -153,7 +153,8 @@ object CompanionGameFiles {
             while (true) {
                 val entry = zip.nextEntry ?: break
                 if (entry.isDirectory) continue
-                val name = CompanionManifest.relative(entry.name, "download entry")
+                // Zips made by some Windows tools separate folders with backslashes.
+                val name = CompanionManifest.relative(entry.name.replace('\\', '/'), "download entry")
                 if (name == from) {
                     found = true
                     // The inner zip is read straight from the outer one, which must stay open for the entries after it.

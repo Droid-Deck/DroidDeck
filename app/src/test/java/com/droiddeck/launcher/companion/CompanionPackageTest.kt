@@ -131,7 +131,8 @@ class CompanionPackageTest {
                 z.putNextEntry(ZipEntry("SMAPI installer/internal/linux/install.dat")); z.write(inner)
             }
         }.toByteArray()
-        val mod = zip("Dual/manifest.json" to "{}", "Dual/Dual.dll" to "dll", "Other/x.txt" to "x").readBytes()
+        // The real mod's zip was made on Windows, with backslashes between folders.
+        val mod = zip("Dual\\manifest.json" to "{}", "Dual\\Dual.dll" to "dll", "Other/x.txt" to "x").readBytes()
         fun sha(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
         val text = """{
             "format": 1, "id": "stardew", "name": "Stardew", "version": "1", "games": [{ "steam": 413150 }], "page": "page/index.html",
