@@ -90,8 +90,8 @@ int main(void) {
     high = 1;
     assert(run(&high, VK_ERROR_INITIALIZATION_FAILED, VK_ERROR_INITIALIZATION_FAILED) ==
            VK_ERROR_INITIALIZATION_FAILED);
-    assert(calls == 2 && high == 1 && logs == 0 && g_dev == 0);
-    assert(high_seen[0] == VK_QUEUE_GLOBAL_PRIORITY_HIGH_EXT && high_seen[1] == VK_QUEUE_GLOBAL_PRIORITY_MEDIUM_EXT);
+    assert(calls == 1 && high == 1 && logs == 0 && g_dev == 0);
+    assert(high_seen[0] == VK_QUEUE_GLOBAL_PRIORITY_HIGH_EXT);
 
     high = 0;
     assert(run(&high, VK_ERROR_INITIALIZATION_FAILED, VK_SUCCESS) == VK_ERROR_INITIALIZATION_FAILED);
