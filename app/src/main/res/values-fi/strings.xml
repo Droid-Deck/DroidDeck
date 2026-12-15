@@ -2252,6 +2252,19 @@
     <string name="nexus_busy">Odota, että nykyinen lataus valmistuu, ja yritä sitten uudelleen.</string>
     <string name="nexus_game_moved">Pelin %1$s Nexus-modit on kirjattu kansioon %2$s, jossa peli ei enää ole. Poista ne ennen kuin asennat lisää.</string>
     <string name="nexus_link_waiting">Nexus Modsiin ei saatu yhteyttä tämän linkin pelin löytämiseksi. Se asennetaan heti, kun Nexus Mods vastaa.</string>
+    <string name="nexus_fomod_choose">Kohteessa %1$s on valintoja. Valitse ne alta ja paina sitten Asenna.</string>
+    <string name="nexus_fomod_step">Vaihe %1$d/%2$d · %3$s</string>
+    <string name="nexus_fomod_next">Seuraava</string>
+    <string name="nexus_fomod_pick_one">Valitse yksi</string>
+    <string name="nexus_fomod_pick_one_or_none">Valitse yksi tai ei mitään</string>
+    <string name="nexus_fomod_pick_some">Valitse vähintään yksi</string>
+    <string name="nexus_fomod_pick_all">Kaikki mukana</string>
+    <string name="nexus_fomod_pick_any">Valitse haluamasi</string>
+    <string name="nexus_fomod_required">Pakollinen</string>
+    <string name="nexus_fomod_recommended">Suositeltu</string>
+    <string name="nexus_fomod_not_usable">Ei käytettävissä pelin nykyisillä asetuksilla</string>
+    <string name="nexus_fomod_unmet">Kohteen %1$s asennusohjelman mukaan se ei toimi tämän pelin nykyisillä asetuksilla.</string>
+    <string name="nexus_fomod_broken">Kohteen %1$s asennusohjelmaa ei voitu lukea: %2$s</string>
     <string name="nexus_endorsements">%1$s suositusta</string>
     <string name="nexus_downloads_count">%1$s latausta</string>
     <string name="nexus_sign_in_first">Kirjaudu Nexus Modsiin API-avaimellasi ladataksesi.</string>
@@ -2277,7 +2290,6 @@
     <string name="nexus_installed">%1$s on asennettu peliin %2$s.</string>
     <string name="nexus_file_gone">Nexus Mods ei enää tarjoa tätä tiedostoa.</string>
     <string name="nexus_free_download">Paina Nexus Modsissa \"Slow download\". DroidDeck asentaa tiedoston, kun sivusto luovuttaa sen.</string>
-    <string name="nexus_has_choices">Modissa %1$s on asennusohjelma, jonka valintoja DroidDeck ei vielä osaa tehdä puolestasi. Valitse tiedosto ilman valintoja.</string>
     <string name="nexus_empty">%1$s ei sisällä tiedostoja.</string>
     <string name="nexus_needs">Vaatii</string>
     <string name="nexus_need_missing">Puuttuu</string>

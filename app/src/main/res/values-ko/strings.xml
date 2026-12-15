@@ -2227,6 +2227,19 @@
     <string name="nexus_busy">현재 다운로드가 끝날 때까지 기다린 뒤 다시 시도하세요.</string>
     <string name="nexus_game_moved">%1$s의 Nexus 모드가 %2$s에 기록되어 있지만 게임은 이제 그곳에 없습니다. 더 설치하기 전에 제거하세요.</string>
     <string name="nexus_link_waiting">이 링크의 게임을 찾기 위해 Nexus Mods에 연결하지 못했습니다. Nexus Mods가 응답하면 바로 설치됩니다.</string>
+    <string name="nexus_fomod_choose">%1$s에는 선택 항목이 있습니다. 아래에서 고른 다음 설치를 누르세요.</string>
+    <string name="nexus_fomod_step">%1$d/%2$d단계 · %3$s</string>
+    <string name="nexus_fomod_next">다음</string>
+    <string name="nexus_fomod_pick_one">하나 선택</string>
+    <string name="nexus_fomod_pick_one_or_none">하나 선택 또는 선택 안 함</string>
+    <string name="nexus_fomod_pick_some">하나 이상 선택</string>
+    <string name="nexus_fomod_pick_all">모두 포함</string>
+    <string name="nexus_fomod_pick_any">원하는 대로 선택</string>
+    <string name="nexus_fomod_required">필수</string>
+    <string name="nexus_fomod_recommended">권장</string>
+    <string name="nexus_fomod_not_usable">현재 게임 설정에서는 사용할 수 없음</string>
+    <string name="nexus_fomod_unmet">%1$s 설치 프로그램에 따르면 현재 설정의 이 게임에서는 작동하지 않습니다.</string>
+    <string name="nexus_fomod_broken">%1$s 설치 프로그램을 읽을 수 없습니다: %2$s</string>
     <string name="nexus_endorsements">추천 %1$s</string>
     <string name="nexus_downloads_count">다운로드 %1$s</string>
     <string name="nexus_sign_in_first">다운로드하려면 API 키로 Nexus Mods에 로그인하세요.</string>
@@ -2252,7 +2265,6 @@
     <string name="nexus_installed">%1$s이(가) %2$s에 설치되었습니다.</string>
     <string name="nexus_file_gone">Nexus Mods에서 더 이상 이 파일을 제공하지 않습니다.</string>
     <string name="nexus_free_download">Nexus Mods에서 \"Slow download\"를 누르세요. 사이트가 파일을 넘겨주면 DroidDeck이 설치합니다.</string>
-    <string name="nexus_has_choices">%1$s에는 옵션이 있는 설치 프로그램이 있어 DroidDeck이 아직 대신 선택할 수 없습니다. 옵션이 없는 파일을 고르세요.</string>
     <string name="nexus_empty">%1$s에 파일이 없습니다.</string>
     <string name="nexus_needs">필요 항목</string>
     <string name="nexus_need_missing">없음</string>

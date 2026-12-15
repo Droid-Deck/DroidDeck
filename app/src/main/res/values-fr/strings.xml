@@ -2277,6 +2277,19 @@
     <string name="nexus_busy">Attendez la fin du téléchargement en cours, puis réessayez.</string>
     <string name="nexus_game_moved">Les mods Nexus de %1$s sont enregistrés dans %2$s, où le jeu ne se trouve plus. Retirez-les avant d\'en installer d\'autres.</string>
     <string name="nexus_link_waiting">Nexus Mods est injoignable pour trouver le jeu de ce lien. Il sera installé dès que Nexus Mods répondra.</string>
+    <string name="nexus_fomod_choose">%1$s propose des options. Choisissez-les ci-dessous, puis appuyez sur Installer.</string>
+    <string name="nexus_fomod_step">Étape %1$d sur %2$d · %3$s</string>
+    <string name="nexus_fomod_next">Suivant</string>
+    <string name="nexus_fomod_pick_one">Choisissez-en une</string>
+    <string name="nexus_fomod_pick_one_or_none">Choisissez-en une ou aucune</string>
+    <string name="nexus_fomod_pick_some">Choisissez-en au moins une</string>
+    <string name="nexus_fomod_pick_all">Toutes incluses</string>
+    <string name="nexus_fomod_pick_any">Choisissez librement</string>
+    <string name="nexus_fomod_required">Obligatoire</string>
+    <string name="nexus_fomod_recommended">Recommandé</string>
+    <string name="nexus_fomod_not_usable">Inutilisable avec le jeu tel qu\'il est configuré</string>
+    <string name="nexus_fomod_unmet">L\'installateur de %1$s indique qu\'il ne fonctionne pas avec ce jeu tel qu\'il est configuré.</string>
+    <string name="nexus_fomod_broken">Impossible de lire l\'installateur de %1$s : %2$s</string>
     <string name="nexus_endorsements">%1$s recommandations</string>
     <string name="nexus_downloads_count">%1$s téléchargements</string>
     <string name="nexus_sign_in_first">Connectez-vous à Nexus Mods avec votre clé API pour télécharger.</string>
@@ -2302,7 +2315,6 @@
     <string name="nexus_installed">%1$s est installé dans %2$s.</string>
     <string name="nexus_file_gone">Nexus Mods ne propose plus ce fichier.</string>
     <string name="nexus_free_download">Appuyez sur \"Slow download\" sur Nexus Mods. DroidDeck installe le fichier dès que le site le transmet.</string>
-    <string name="nexus_has_choices">%1$s a un installateur à options que DroidDeck ne peut pas encore choisir pour vous. Choisissez un fichier sans options.</string>
     <string name="nexus_empty">%1$s ne contient aucun fichier.</string>
     <string name="nexus_needs">Nécessite</string>
     <string name="nexus_need_missing">Manquant</string>

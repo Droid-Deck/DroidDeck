@@ -3,22 +3,45 @@ package com.droiddeck.launcher.nexus
 /** Where the files of a mod archive go in the game folder, by the conventions each family of games' mod managers follow. */
 object NexusLayout {
     /** Bethesda games load loose files and plugins from [data] (Morrowind calls it Data Files), and keep the active plugin list in Plugins.txt. */
-    class Bethesda(val pluginsDir: String?, val starred: Boolean, val data: String = "Data")
+    /**
+     * [masters] are the plugins the game loads without a Plugins.txt entry; [ccc] names the file in the game folder that
+     * lists the Creation Club plugins it loads the same way.
+     */
+    class Bethesda(
+        val pluginsDir: String?, val starred: Boolean, val data: String = "Data", val masters: List<String> = emptyList(), val ccc: String? = null,
+    )
+
+    private val SKYRIM = listOf("Skyrim.esm", "Update.esm")
+    private val SKYRIM_SE = SKYRIM + listOf("Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm")
 
     private val BETHESDA = mapOf(
-        "skyrimspecialedition" to Bethesda("Skyrim Special Edition", true),
-        "skyrim" to Bethesda("Skyrim", false),
-        "fallout4" to Bethesda("Fallout4", true),
-        "starfield" to Bethesda("Starfield", true),
-        "newvegas" to Bethesda("FalloutNV", false),
-        "fallout3" to Bethesda("Fallout3", false),
-        "oblivion" to Bethesda("Oblivion", false),
+        "skyrimspecialedition" to Bethesda("Skyrim Special Edition", true, masters = SKYRIM_SE, ccc = "Skyrim.ccc"),
+        "skyrim" to Bethesda("Skyrim", false, masters = SKYRIM),
+        "fallout4" to Bethesda("Fallout4", true, ccc = "Fallout4.ccc", masters = listOf(
+            "Fallout4.esm", "DLCRobot.esm", "DLCworkshop01.esm", "DLCCoast.esm", "DLCworkshop02.esm", "DLCworkshop03.esm", "DLCNukaWorld.esm",
+            "DLCUltraHighResolution.esm",
+        )),
+        "starfield" to Bethesda("Starfield", true, ccc = "Starfield.ccc", masters = listOf(
+            "Starfield.esm", "Constellation.esm", "OldMars.esm", "BlueprintShips-Starfield.esm", "SFBGS003.esm", "SFBGS004.esm", "SFBGS006.esm",
+            "SFBGS007.esm", "SFBGS008.esm", "ShatteredSpace.esm",
+        )),
+        "newvegas" to Bethesda("FalloutNV", false, masters = listOf("FalloutNV.esm")),
+        "fallout3" to Bethesda("Fallout3", false, masters = listOf("Fallout3.esm")),
+        "oblivion" to Bethesda("Oblivion", false, masters = listOf("Oblivion.esm")),
         "morrowind" to Bethesda(null, false, "Data Files"),
-        "enderal" to Bethesda("Enderal", false),
-        "enderalspecialedition" to Bethesda("Enderal Special Edition", true),
+        "enderal" to Bethesda("Enderal", false, masters = SKYRIM),
+        "enderalspecialedition" to Bethesda("Enderal Special Edition", true, masters = SKYRIM_SE),
     )
 
     fun bethesda(domain: String): Bethesda? = BETHESDA[domain]
+
+    fun isPlugin(name: String) = PLUGIN.matches(name)
+
+    /** The plugins [game] loads whether or not Plugins.txt lists them. */
+    internal fun implicitPlugins(dir: java.io.File, game: Bethesda): List<String> {
+        val ccc = game.ccc?.let { name -> dir.listFiles()?.firstOrNull { it.isFile && it.name.equals(name, true) } }
+        return game.masters + ccc?.let { runCatching { it.readLines(Charsets.ISO_8859_1) }.getOrNull() }.orEmpty().map { it.trim() }.filter { it.isNotEmpty() }
+    }
 
     // Folders and files that belong directly under Data, so an archive holding them is a Data folder's contents.
     private val DATA_ENTRIES = setOf(
