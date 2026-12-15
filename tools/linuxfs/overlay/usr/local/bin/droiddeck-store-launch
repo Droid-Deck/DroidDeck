@@ -1905,19 +1905,21 @@ def prepare_steam_ea(argv, compat_data, launch_dir):
 
 
 def steam_ea_fallback(compat_data):
-    """Without the Steam client nothing else takes the link: start the game bare so it shows its own EA error."""
+    """Without the Steam client nothing else takes the link: start the game bare so it shows its own EA error.
+    When even that cannot be set up, the launch fails (the session ends with an error) instead of passing the link on."""
     folder = Path(os.environ.get("STEAM_COMPAT_INSTALL_PATH") or os.getcwd())
     manifest = ea_manifest(folder)
     if manifest is None or manifest["exe"] is None:
-        return 0
+        log("steam ea: %s has no EA launcher to start, the launch fails" % folder)
+        return RAN_FAILED
     data = Path(compat_data)
     try:
         for stale in (STEAM_EA_ENV, STEAM_EA_STATE):
             (data / stale).unlink(missing_ok=True)
         (data / STEAM_EA_LAUNCHER).write_bytes(steam_ea_launcher(folder, manifest["exe"], manifest["parameters"], compat_data).encode())
     except OSError as error:
-        log("steam ea: fallback launcher not written (%s)" % type(error).__name__)
-        return 0
+        log("steam ea: fallback launcher not written (%s), the launch fails" % type(error).__name__)
+        return RAN_FAILED
     log("steam ea: no EA session, %s starts without one and shows its own EA message" % manifest["exe"].name)
     return REPLACED
 

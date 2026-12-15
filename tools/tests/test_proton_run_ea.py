@@ -161,6 +161,22 @@ class FallbackTest(unittest.TestCase):
                 with self.assertRaises(OSError):
                     prepare(["steam2ea://launchgame/1774580?platform=steam"], str(compatdata), str(Path(tmp) / "launch"))
 
+    def test_a_fallback_that_cannot_be_written_fails_the_launch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            install, compatdata = SteamEaLinkTest.game(None, tmp)
+            prepare = STORE["prepare_steam_ea"]
+            real = Path.write_bytes
+
+            def write_bytes(path, data):
+                if path.name == STORE["STEAM_EA_LAUNCHER"]:
+                    raise OSError("read-only")
+                return real(path, data)
+
+            env = {"STEAM_COMPAT_INSTALL_PATH": str(install), STORE["STEAM_EA_FALLBACK"]: "1"}
+            with mock.patch.dict(os.environ, env), mock.patch.object(Path, "write_bytes", write_bytes):
+                code = prepare(["steam2ea://launchgame/1774580?platform=steam"], str(compatdata), "")
+            self.assertEqual(code, STORE["RAN_FAILED"])
+
     def test_through_the_steam_client_a_failed_ea_step_leaves_the_link(self):
         with tempfile.TemporaryDirectory() as tmp:
             code, compatdata = self.prepare(tmp, False)
