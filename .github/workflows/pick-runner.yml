@@ -25,10 +25,12 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+          WORKSTATION_READY: ${{ vars.DROIDDECK_WORKSTATION_READY }}
         run: |
           set -euo pipefail
           labels='"ubuntu-24.04"'
-          if [ -n "$GH_TOKEN" ]; then
+          # An idle runner can still have a broken workspace after a canceled build.
+          if [ "$WORKSTATION_READY" = true ] && [ -n "$GH_TOKEN" ]; then
             idle=$(gh api "orgs/${GITHUB_REPOSITORY_OWNER}/actions/runners" --jq '[.runners[] | select(.status == "online" and .busy == false and any(.labels[]; .name == "droiddeck-ws"))] | length' 2>/dev/null || echo 0)
             if [ "${idle:-0}" -gt 0 ]; then
               labels='["self-hosted","droiddeck-ws"]'
