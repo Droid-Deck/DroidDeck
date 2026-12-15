@@ -76,6 +76,8 @@ jobs:
           set -euo pipefail
           git fetch --no-tags origin main
           echo "base-sha=$(git rev-parse origin/main)" >> "$GITHUB_OUTPUT"
+      - name: Verify checked-in binary provenance
+        run: python3 tools/provenance/check.py
       - name: Record pinned source tree
         id: source
         run: echo "tree-sha=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
@@ -111,6 +113,14 @@ jobs:
         env:
           SOURCE_TREE: ${{ needs.source.outputs.tree-sha }}
         run: test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+      - name: Test named semaphores on native ARM64
+        timeout-minutes: 6
+        run: |
+          python3 -c 'from tools.tests.test_usr2_preload import runner; assert runner() == ("gcc", []), "native ARM64 runner unavailable"'
+          python3 -m unittest -v tools.tests.test_native_hook_named_semaphores
+      - name: Test process handoff on native ARM64
+        timeout-minutes: 8
+        run: python3 -m unittest -v tools.tests.test_native_hook_handoff
       - name: Plan component identities
         id: plan
         run: python3 tools/components/prepare.py plan
@@ -199,6 +209,7 @@ jobs:
         with:
           path: |
             app/src/main/assets/linuxfs
+            app/src/main/jniLibs/arm64-v8a/libdroiddeck_tegra_*.so
             !app/src/main/assets/linuxfs/usr/local/lib/droiddeck-comet
             !app/src/main/assets/linuxfs/usr/local/lib/droiddeck-xbox
             !app/src/main/assets/linuxfs/i386/libddsession.so
@@ -329,8 +340,14 @@ jobs:
       - name: Build the DiRT 3 / DiRT Showdown ws2_32 stand-in
         run: python3 tools/components/prepare.py dirt-ws2
 
+      - name: Build the DLSS / FSR / XeSS upscale bridges
+        run: python3 tools/components/prepare.py upscale-bridges
+
       - name: Build the shader pipeline replayer
         run: python3 tools/components/prepare.py fossilize
+
+      - name: Build the LSFG engine's DSP library
+        run: python3 tools/components/prepare.py lsfg-npu
 
       - name: Cache graphics driver inputs
         uses: actions/cache@v4
@@ -922,6 +939,8 @@ jobs:
           curl -sSfL -o build/layer-deps/bcdec/bcdec.h "$bcdec"
 
       - name: Steam import and game environment tests
+        env:
+          PYTHON_TEST_NATIVE_HOOKS: "1"
         run: bash tools/ci/run-python-tests.sh
 
   checks:

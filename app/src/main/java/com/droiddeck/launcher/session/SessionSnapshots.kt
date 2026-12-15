@@ -313,16 +313,31 @@ object SessionSnapshots {
                 .onFailure { Log.w(TAG, "controller ${file.name} of slot $id could not be put back", it) }.isSuccess
         }
 
-    /** Why a save failed; [untouched]: it failed before ddsnap was started, and the session runs on as it was. */
-    class Failure(val why: String, val untouched: Boolean)
+    /**
+     * Why a save failed; [untouched]: it failed before ddsnap ended anything, and the session runs on as it was;
+     * [final]: trying again cannot help (the session cannot be saved, or the storage is short).
+     */
+    class Failure(val why: String, val untouched: Boolean, val final: Boolean = false)
 
     // ddsnap's exit status when it gave the save up before it saved or ended anything: the session runs on.
     private const val DDSNAP_UNTOUCHED = 75
 
+    // ... and when it will not save this session however often it is asked.
+    private const val DDSNAP_REFUSED = 76
+
+    // A slot is the memory of the session's programs: 1.7 to 2.8 GB for the games tried. A save that runs out
+    // of storage part way has already stopped the session.
+    private const val MIN_FREE_BYTES = 3L shl 30
+
+    internal fun roomToSave(usableBytes: Long): Boolean = usableBytes >= MIN_FREE_BYTES
+
+    internal fun noRoomFailure(usableBytes: Long): Failure =
+        Failure("not enough storage to freeze: ${usableBytes shr 20} MB free, ${MIN_FREE_BYTES shr 20} MB needed", untouched = true, final = true)
+
     /** Why a ddsnap dump that ended with [exit] (null: timed out) failed, from its [output]. */
     internal fun dumpFailure(exit: Int?, output: String): Failure {
         val why = output.lines().lastOrNull { it.startsWith("ddsnap:") } ?: "exit ${exit ?: "timeout"}"
-        return Failure(why, untouched = exit == DDSNAP_UNTOUCHED)
+        return Failure(why, untouched = exit == DDSNAP_UNTOUCHED || exit == DDSNAP_REFUSED, final = exit == DDSNAP_REFUSED)
     }
 
     /** How a second attempt after [first] ended: a session the first one partly ended is not left as it was. */
@@ -379,6 +394,8 @@ object SessionSnapshots {
         val rootfs = LinuxRuntime.rootDir(context)
         if (!NativeGuest.available(rootfs)) return Failure("the native userland is not available", untouched = true)
         val fresh = File(base, "$id.new").apply { deleteRecursively() }
+        // what the old attempt left counts as free: it was just deleted
+        if (!roomToSave(base.usableSpace)) return noRoomFailure(base.usableSpace)
         // Taken while the session still runs, to find out whether the pads can be saved at all: once ddsnap
         // has ended its processes, a save that fails loses it. Brought up to date after the dump.
         val input = File(base, "$id$INPUT_SUFFIX").apply { deleteRecursively() }
