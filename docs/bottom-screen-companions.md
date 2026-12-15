@@ -8,11 +8,13 @@ Some games need no mod at all. **Source Console** uses Portal 2's own console po
 
 ![Source Console on the Thor while Portal 2 saves](images/companion-source-console.png)
 
+The catalog also has **Stardew Dual Screen** (the day, hotbar, backpack, crops, friends and bundles; DroidDeck installs SMAPI and the mod), **Thor Pip-Boy** for Fallout 4 and **Skyrim Dual Screen** (hotkeys, items, spells, skills and quests). The last two need the game's script extender (F4SE or SKSE) and its Address Library in the game folder, which may not be redistributed; their pages list what is missing.
+
 ## Install one
 
 1. Start the game.
 2. On the bottom screen, open the panel picker and choose **Companion**.
-3. Tap **Packages** in the bar. Under **Catalog**, tap **Install** next to a package for your game. It is downloaded, checked and turned on.
+3. Tap **Packages** in the bar. The first tab lists the packages for your game; tap one to install it. It is downloaded, checked and turned on.
 4. If the panel says to restart the game, restart it. It asks whenever a package changes how the game starts (launch options, a secret for its link) or puts files in the game folder, since the running game only sees those on its next start.
 
 ![The catalog offering Source Console while Portal 2 runs](images/companion-catalog.png)
@@ -23,12 +25,12 @@ You can also choose a package before you play: in the game's settings menu, **Bo
 
 ## Turn one off or remove it
 
-Turn its switch off in **Packages**, or choose **Off** in the game's settings. DroidDeck deletes the files the package put in the game folder, restores any game file it replaced, and stops changing the game's launch. **Remove** under **Installed** deletes the package itself. Resetting the game's settings also turns its package off.
+Tap **Off** in **Packages**, or choose **Off** in the game's settings. DroidDeck deletes the files the package put in the game folder, restores any game file it replaced, and stops changing the game's launch. **Remove** on the **All companions** tab deletes the package itself. Resetting the game's settings also turns its package off.
 
 ## Verified and imported packages
 
-Packages from the catalog are reviewed in [Droid-Deck/DroidDeck-Companions](https://github.com/Droid-Deck/DroidDeck-Companions) and show as **Verified**. You can also import a `.ddcompanion` file someone shared: put it in `Download/DroidDeck/Companions` and tap **Import** in **Packages**. Those show as **Imported**. Only import packages from people you trust: a package can put files in the game's folder and change how the game starts.
+Packages from the catalog are reviewed in [Droid-Deck/DroidDeck-Companions](https://github.com/Droid-Deck/DroidDeck-Companions) and show as **Verified**. You can also import a `.ddcompanion` file someone shared: put it in `Download/DroidDeck/Companions` and tap **Import** on the **All companions** tab. Those show as **Imported**. Only import packages from people you trust: a package can put files in the game's folder and change how the game starts.
 
 ## Make one
 
-See [DroidDeck-Companion-Template](https://github.com/Droid-Deck/DroidDeck-Companion-Template) and the [format](development/bottom-screen-companion-api.md#companion-packages).
+See [DroidDeck-Companion-Template](https://github.com/Droid-Deck/DroidDeck-Companion-Template) and the [format](development/bottom-screen-companion-api.md#companion-packages). The packages in [DroidDeck-Companions](https://github.com/Droid-Deck/DroidDeck-Companions/tree/main/packages) are worked examples: a TCP mod DroidDeck listens for (Isaac Duo), the game's own console (Source Console), a WebSocket mod installed with its mod loader (Stardew Dual Screen), and script-extender plugins with a subscription protocol (Thor Pip-Boy, Skyrim Dual Screen). The last three have a mock of their mod in `preview/` for working on the page without the game.
