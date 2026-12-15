@@ -76,6 +76,8 @@ there, such as `/root/ROMs`. A `host` mode given at launch wins over the stored 
 when the app's permissions, a stored override or the launch arguments already grant or deny `home`
 or the session's home path (`/root`, `~`), or the launch arguments deny `host`. The permissions
 are read from the deployment being launched, with the same `--arch`, `--branch` and installation options.
+With `--sandbox`, Flatpak drops the stored permissions and overrides, so only the launch arguments count.
+`flatpak info` cannot read another commit's permissions, so a `--commit` launch gets no `home` grant.
 On the Linux desktop, the apps' exported
 menu entries appear in Plasma's launcher. Games are wrapped through `droiddeck-gpu` like the
 rootfs's own, since the desktop composites in software.

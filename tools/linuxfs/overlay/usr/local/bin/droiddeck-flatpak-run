@@ -30,6 +30,8 @@ names_home() {
 app=
 own_home=
 launch_home=
+stored=1
+commit=
 selectors=()
 branch=()
 for arg in "$@"; do
@@ -38,6 +40,8 @@ for arg in "$@"; do
     --filesystem=host:ro) launch_home=home:ro ;;
     --filesystem=host|--filesystem=host:*) launch_home=home ;;
     --filesystem=*|--nofilesystem=*) home_path "${arg#*=}" && own_home=1 ;;
+    --sandbox) stored= ;;
+    --commit=*) commit=${arg#*=} ;;
     --arch=*|--installation=*|--user|--system) selectors+=("$arg") ;;
     --branch=*) branch=("${arg#*=}") ;;
     -*) ;;
@@ -47,17 +51,20 @@ done
 gpu=("${BASH_SOURCE[0]%/*}/droiddeck-game-gpu")
 location=
 [ -n "$app" ] && location=$(flatpak info "${selectors[@]}" --show-location "$app" "${branch[@]}" 2>/dev/null)
+[ -n "$location" ] && [ -n "$commit" ] && location=${location%/*}/$commit
 [ -n "$location" ] && gpu+=(--for "$location/files")
 filesystems=
-[ -n "$location" ] && filesystems=$(flatpak info "${selectors[@]}" --show-permissions "$app" "${branch[@]}" 2>/dev/null | sed -n 's/^filesystems=//p')
+[ -n "$location" ] && [ -n "$stored" ] && filesystems=$(flatpak info "${selectors[@]}" --show-permissions "$app" "${branch[@]}" 2>/dev/null | sed -n 's/^filesystems=//p')
 home=
 case ";$filesystems" in
   *";host:ro;"*) home=home:ro ;;
   *";host;"*|*";host:"*) home=home ;;
 esac
 [ -n "$launch_home" ] && home=$launch_home
+[ -n "$commit" ] && home=
 if [ -n "$home" ] && [ -z "$own_home" ] && ! names_home "$filesystems"; then
-  overrides=$(for scope in --system --user; do
+  overrides=
+  [ -n "$stored" ] && overrides=$(for scope in --system --user; do
     flatpak override "$scope" --show
     flatpak override "$scope" --show "$app"
   done 2>/dev/null | sed -n 's/^filesystems=//p' | tr '\n' ';')

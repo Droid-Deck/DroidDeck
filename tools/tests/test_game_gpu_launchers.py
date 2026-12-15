@@ -204,6 +204,29 @@ class GameGpuLaunchersTest(unittest.TestCase):
         self.grant("host:ro;", "-stable")
         self.assertEqual(["--filesystem=home:ro"], self.flatpak_filesystems("", options=("--user", "--branch=stable")))
 
+    def test_a_sandboxed_launch_ignores_the_stored_host_access(self):
+        self.override("user-org.example.App", "!home;")
+        self.assertEqual([], self.flatpak_filesystems("host;", options=("--sandbox",)))
+        self.assertEqual(["--filesystem=home:ro", "--filesystem=host:ro"],
+                         self.flatpak_filesystems("host;", options=("--sandbox", "--filesystem=host:ro")))
+        self.assertEqual(["--filesystem=host"],
+                         self.flatpak_filesystems("", options=("--sandbox", "--nofilesystem=home", "--filesystem=host")))
+        self.assertEqual([], self.flatpak_filesystems("host;", options=("--nofilesystem=xdg-music",)))
+
+    def test_a_launch_of_another_commit_gets_no_inferred_home_grant(self):
+        self.assertEqual([], self.flatpak_filesystems("host;", options=("--commit=old",)))
+        self.assertEqual(["--filesystem=host:ro"],
+                         self.flatpak_filesystems("", options=("--commit=old", "--filesystem=host:ro")))
+        self.assertEqual(["--filesystem=home"], self.flatpak_filesystems("host;", options=("--runtime-commit=old",)))
+
+    def test_the_game_setting_follows_the_launched_commit(self):
+        old = self.tmp / "old/files/lib/browser"
+        old.mkdir(parents=True)
+        (old / "chrome_100_percent.pak").write_bytes(b"")
+        game = {"TU_DEBUG": "sysmem", "DROIDDECK_GAME_TU_DEBUG": "nolrz"}
+        self.assertEqual("nolrz", self.flatpak(game)["TU_DEBUG"])
+        self.assertEqual("sysmem", self.flatpak(game, options=("--commit=old",))["TU_DEBUG"])
+
     def test_a_snap_gets_the_game_setting_unless_it_is_chromium(self):
         try:
             snap_run = runpy.run_path(str(BIN / "droiddeck-snap-run"))
