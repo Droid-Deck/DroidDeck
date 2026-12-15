@@ -995,6 +995,9 @@ jobs:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      release: ${{ steps.publish.outputs.release }}
+      apk: ${{ steps.publish.outputs.apk }}
     permissions:
       contents: read
       pull-requests: read
@@ -1031,20 +1034,32 @@ jobs:
           GH_TOKEN: ${{ steps.ci-token.outputs.token }}
         run: bash tools/release/publish-ci.sh
 
-      - name: Post the Preview build to Discord
-        env:
-          WEBHOOK: ${{ secrets.DISCORD_BUILDS_WEBHOOK }}
-          GH_TOKEN: ${{ github.token }}
-          RELEASE: ${{ steps.publish.outputs.release }}
-          APK: ${{ steps.publish.outputs.apk }}
-        run: bash tools/release/announce-preview.sh
-
-
   catalog:
     needs: announce
     if: ${{ always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.announce.result != 'skipped' }}
     uses: ./.github/workflows/update-catalog.yml
     secrets: inherit
+
+  # The install link resolves through the catalog, so the build is announced once the catalog names it.
+  announce-discord:
+    needs: [announce, catalog]
+    if: ${{ always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.announce.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Post the Preview build to Discord
+        env:
+          WEBHOOK: ${{ secrets.DISCORD_BUILDS_WEBHOOK }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ needs.announce.outputs.release }}
+          APK: ${{ needs.announce.outputs.apk }}
+        run: bash tools/release/announce-preview.sh
 
   retire-tests:
     needs: catalog

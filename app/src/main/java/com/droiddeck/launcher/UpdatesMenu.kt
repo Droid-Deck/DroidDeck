@@ -27,12 +27,18 @@ internal class UpdatesMenu(private val activity: Activity, private val ui: Handl
     var follow by mutableStateOf(AppUpdates.Follow(AppUpdates.Channel.STABLE))
     var checking by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
-    var stage by mutableStateOf<String?>(null)
+    private val stageState = mutableStateOf<String?>(null)
+    var stage: String?
+        get() = stageState.value
+        set(value) { stageState.value = value; if (value == null) ui.post(::openWaitingLink) }
     var percent by mutableIntStateOf(-1)
     var askPermission by mutableStateOf(false)
     private var pending: AppUpdates.Release? = null
     private data class SaveStateWarning(val file: File, val commit: String, val slots: Set<String>)
-    private var saveStateWarning by mutableStateOf<SaveStateWarning?>(null)
+    private val saveStateWarningState = mutableStateOf<SaveStateWarning?>(null)
+    private var saveStateWarning: SaveStateWarning?
+        get() = saveStateWarningState.value
+        set(value) { saveStateWarningState.value = value; if (value == null) ui.post(::openWaitingLink) }
     private var lastCheck = 0L
     private var started = false
     private var linked: UpdateLink? = null
@@ -44,7 +50,7 @@ internal class UpdatesMenu(private val activity: Activity, private val ui: Handl
 
     fun actions() = UpdatesActions(
         onCheck = { check(force = true) },
-        onFollow = ::choose,
+        onFollow = ::pick,
         onInstall = ::install,
         onAllowInstalls = {
             askPermission = false
@@ -94,23 +100,27 @@ internal class UpdatesMenu(private val activity: Activity, private val ui: Handl
 
     /** Follows the linked build and installs it, after reading the newest catalog so a test link gets the PR's latest push. */
     fun open(link: UpdateLink) {
-        if (!started) { linked = link; return }
-        if (stage != null || saveStateWarning != null) return
+        // A link that arrives during an install waits for it, so an install the user started is never replaced.
+        if (!started || stage != null || saveStateWarning != null) { linked = link; return }
+        pending = null
+        askPermission = false
         val id = ++request
         checking = true
         error = null
         Thread({
             val result = runCatching { AppUpdates.refresh(activity) }
             ui.post {
-                if (id != request) return@post
+                if (id != request || activity.isFinishing || activity.isDestroyed) return@post
                 checking = false
-                result.onSuccess { catalog = it; lastCheck = System.currentTimeMillis() }
-                val target = catalog?.let(link::find)
+                val fresh = result.getOrElse {
+                    error = activity.getString(R.string.upd_couldnt_check, it.message ?: it.javaClass.simpleName)
+                    return@post
+                }
+                catalog = fresh
+                lastCheck = System.currentTimeMillis()
+                if (stage != null || saveStateWarning != null) { linked = link; return@post }
+                val target = link.find(fresh)
                 if (target == null) {
-                    result.exceptionOrNull()?.let {
-                        error = activity.getString(R.string.upd_couldnt_check, it.message ?: it.javaClass.simpleName)
-                        return@post
-                    }
                     // An ended test keeps its own page in the Updates tab.
                     if (link is UpdateLink.Test) choose(link.follow())
                     else error = activity.getString(R.string.upd_link_missing, link.build)
@@ -124,6 +134,17 @@ internal class UpdatesMenu(private val activity: Activity, private val ui: Handl
                 }
             }
         }, "app-update-link").start()
+    }
+
+    private fun openWaitingLink() {
+        if (stage == null && saveStateWarning == null) linked?.let { linked = null; open(it) }
+    }
+
+    /** A channel the user picks ends a link still being looked up, so the link cannot override it. */
+    private fun pick(f: AppUpdates.Follow) {
+        request++
+        checking = false
+        choose(f)
     }
 
     private fun choose(f: AppUpdates.Follow) {
@@ -220,6 +241,7 @@ internal class UpdatesMenu(private val activity: Activity, private val ui: Handl
     }
 
     fun unregister() {
+        request++
         runCatching { activity.unregisterReceiver(receiver) }
     }
 }

@@ -228,6 +228,9 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       keep: ${{ steps.publish.outputs.keep }}
+      release: ${{ steps.publish.outputs.release }}
+      apk: ${{ steps.publish.outputs.apk }}
+      trusted: ${{ steps.trusted-opener.outputs.trusted }}
     permissions:
       actions: read
       contents: read
@@ -359,14 +362,36 @@ jobs:
         run: |
           gh api --method DELETE "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels/publish-test"
 
+  catalog:
+    needs: publish
+    if: ${{ always() && needs.publish.result != 'skipped' }}
+    uses: ./.github/workflows/update-catalog.yml
+    secrets: inherit
+
+  # The install links resolve through the catalog, so the build is announced once the catalog names it.
+  report:
+    needs: [authorize, publish, catalog]
+    if: ${{ always() && needs.publish.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
       - name: Report the signed build on the PR
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ needs.authorize.outputs.pr_number }}
           HEAD_SHA: ${{ needs.authorize.outputs.head_sha }}
-          RELEASE: ${{ steps.publish.outputs.release }}
-          APK: ${{ steps.publish.outputs.apk }}
-          TRUSTED_OPENER: ${{ steps.trusted-opener.outputs.trusted }}
+          RELEASE: ${{ needs.publish.outputs.release }}
+          APK: ${{ needs.publish.outputs.apk }}
+          TRUSTED_OPENER: ${{ needs.publish.outputs.trusted }}
         run: |
           set -euo pipefail
           short=${HEAD_SHA:0:7}
@@ -401,21 +426,15 @@ jobs:
           fi
 
       - name: Update the Discord PR announcement
-        if: ${{ always() && steps.publish.outcome == 'success' }}
+        if: ${{ !cancelled() }}
         env:
           WEBHOOK: ${{ secrets.DISCORD_PR_BUILDS_WEBHOOK }}
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ needs.authorize.outputs.pr_number }}
           HEAD_SHA: ${{ needs.authorize.outputs.head_sha }}
-          RELEASE: ${{ steps.publish.outputs.release }}
-          APK: ${{ steps.publish.outputs.apk }}
+          RELEASE: ${{ needs.publish.outputs.release }}
+          APK: ${{ needs.publish.outputs.apk }}
         run: python3 tools/release/pr_discord.py publish
-
-  catalog:
-    needs: publish
-    if: ${{ always() && needs.publish.result != 'skipped' }}
-    uses: ./.github/workflows/update-catalog.yml
-    secrets: inherit
 
   prune:
     needs: [authorize, publish, catalog]
