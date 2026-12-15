@@ -570,6 +570,10 @@ object ComponentUpdater {
             return builds.firstOrNull { it.tag == installed }?.let { FexCatalog.Pick(it, null) }
         }
         val choice = SessionPrefs.fexChoice(context)
+        // An installed-only Mix choice has no download metadata. Leave the
+        // catalog pick empty so callers can use the installed tag directly.
+        if (choice.mode == FexCatalog.MIX && choice.linux.isNotEmpty() &&
+            builds.none { it.tag == choice.linux } && FexCatalog.installedLinuxTag(context) == choice.linux) return null
         if (choice.mode == FexCatalog.PAIR) {
             val build = builds.firstOrNull { it.tag == choice.pair }
             val windows = state.optJSONObject("lines")?.optJSONObject(FEX_WINDOWS)

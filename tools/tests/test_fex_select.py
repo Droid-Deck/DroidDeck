@@ -57,7 +57,7 @@ class FexSelectTest(unittest.TestCase):
                 installs, now = self.run_select(installed=installed, loads=True, catalog="fex-2610-r7",
                                                 previous="fex-2610-r6", installable=["fex-2610-r7"], offline=True)
                 self.assertEqual([], installs)
-                self.assertEqual("NOW %s|installed; source hidden" % (installed or "untagged"), now)
+                self.assertEqual("NOW %s|installed offline" % (installed or "untagged"), now)
 
     def test_hidden_source_never_downloads_a_preferred_previous_or_builtin_build(self):
         for installed, catalog in ((None, None), (None, "fex-2610-r7"), ("fex-2610-r7", "fex-2610-r7")):

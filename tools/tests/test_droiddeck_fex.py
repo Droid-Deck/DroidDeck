@@ -213,8 +213,8 @@ class LocateTest(FexTestCase):
         self.write(own / "bin/FEXServer", mode=0o755)
         self.write(own / "share/fex-emu/.droiddeck-tag", tag + "\n")
         listing = b"libc.so.6 => /usr/lib/libc.so.6\n" if loads else b"libxxhash.so.0 => not found\n"
-        patcher = mock.patch.object(G["subprocess"], "run", lambda args, **kw: subprocess.CompletedProcess(args, 0, listing))
-        patcher.start()
+        patcher = mock.patch.object(G["subprocess"], "run", side_effect=lambda args, **kw: subprocess.CompletedProcess(args, 0, listing))
+        self.loader = patcher.start()
         self.addCleanup(patcher.stop)
         return own
 
@@ -242,6 +242,10 @@ class LocateTest(FexTestCase):
             FEX["update_own_fex"]()
             updater.assert_not_called()
             self.assertEqual(str(own / "bin/FEX"), FEX["fex_install"]()["bin"])
+            self.assertEqual([call.args[0] for call in self.loader.call_args_list], [
+                ["/usr/lib/ld-linux-aarch64.so.1", "--list", str(own / "bin/FEX")],
+                ["/usr/lib/ld-linux-aarch64.so.1", "--list", str(own / "bin/FEXServer")],
+            ])
 
     def test_the_build_the_session_names_is_installed_once(self):
         self.own_fex("fex-2610-r6")

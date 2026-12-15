@@ -71,10 +71,10 @@ fex_ready() {
   fi
   if [ "${DD_FEX_OFFLINE:-}" = 1 ]; then
     if [ -z "$ok" ]; then
-      step "FEX source is hidden and no working Linux FEX is installed"
+      step "FEX downloads are disabled and no working Linux FEX is installed"
       return 1
     fi
-    FEX_NOW=${have:-untagged} FEX_FROM="installed; source hidden"
+    FEX_NOW=${have:-untagged} FEX_FROM="installed offline"
     return 0
   fi
   if [ -n "${DD_FEX_TAG:-}" ]; then

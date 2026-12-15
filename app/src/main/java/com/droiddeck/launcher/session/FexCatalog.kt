@@ -94,7 +94,11 @@ object FexCatalog {
 
     internal fun sessionEnvironment(context: Context): List<String> {
         if (!ComponentsManager.officialSourceVisible(context, "fex")) return listOf("DD_FEX_OFFLINE=1")
-        return ComponentUpdater.fexLinux(context)?.let { environment(it) }.orEmpty()
+        val pick = ComponentUpdater.fexLinux(context)
+        if (pick != null) return environment(pick)
+        val choice = SessionPrefs.fexChoice(context)
+        if (choice.mode == MIX && choice.linux == installedLinuxTag(context)) return listOf("DD_FEX_OFFLINE=1")
+        return emptyList()
     }
 
     fun cached(context: Context): Build? = runCatching { parse(file(context).readText()) }.getOrNull()
