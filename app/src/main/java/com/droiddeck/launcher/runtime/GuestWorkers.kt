@@ -756,11 +756,11 @@ object GuestWorkers {
     // Android's kill reports for a worker (am_kill "empty #1") come after the program is already gone:
     // what ended it is in its exit record (the low-memory killer, a signal, its own exit).
     private fun endCause(app: Context, pid: Int, status: Int): String {
-        val code = if (status < 0) "status unknown" else if (status and 0x7f == 0) "exit ${(status shr 8) and 0xff}" else "signal ${status and 0x7f}"
-        if (android.os.Build.VERSION.SDK_INT < 30) return code
+        if (android.os.Build.VERSION.SDK_INT < 30) return endCode(status, false)
         val info = runCatching {
             app.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(app.packageName, pid, 1).firstOrNull()
-        }.getOrNull() ?: return code
+        }.getOrNull() ?: return endCode(status, false)
+        val code = endCode(status, status == OsConstants.SIGKILL && waitStatus(info.reason, info.status) == null)
         val reason = when (info.reason) {
             android.app.ApplicationExitInfo.REASON_EXIT_SELF -> "exited"
             android.app.ApplicationExitInfo.REASON_SIGNALED -> "signaled"
@@ -770,6 +770,13 @@ object GuestWorkers {
             else -> "reason ${info.reason}"
         }
         return "$code, $reason" + (info.description?.let { " ($it)" } ?: "")
+    }
+
+    internal fun endCode(status: Int, assumedKill: Boolean): String = when {
+        status < 0 -> "status unknown"
+        assumedKill -> "killed, no signal recorded"
+        status and 0x7f == 0 -> "exit ${(status shr 8) and 0xff}"
+        else -> "signal ${status and 0x7f}"
     }
 
     /**
