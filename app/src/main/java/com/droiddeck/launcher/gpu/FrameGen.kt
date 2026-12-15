@@ -130,7 +130,9 @@ object FrameGen {
         val mode: Mode,
         internal val lsfgStatus: Int? = null,
         internal val lsfgCachePath: String? = null,
-    )
+    ) {
+        val lsfgMissing: Boolean get() = mode.engine == ENGINE_LSFG && lsfgStatus == LsfgNative.STATUS_NOT_INSTALLED
+    }
 
     fun prepareApply(context: Context, mode: Mode): PreparedApply {
         if (mode.engine != ENGINE_LSFG) return PreparedApply(mode)

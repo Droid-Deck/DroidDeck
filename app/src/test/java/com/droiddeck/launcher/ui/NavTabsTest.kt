@@ -139,10 +139,22 @@ class NavTabsTest : NavTabsFixture() {
     }
 
     @Test fun tabsMissingFromASavedOrderSlotInAfterTheirDefaultNeighbour() {
-        assertEquals(listOf("updates", "stores", "recomps", "soundtracks", "components", "storage", "sync", "decky", "boot-movies", "npu", "android-apps", "agent", "steam", "desktop", "games", "frozen", "downloads", "setup"),
+        assertEquals(listOf("updates", "stores", "recomps", "soundtracks", "components", "storage", "sync", "decky", "boot-movies", "npu", "companions", "android-apps", "agent", "steam", "desktop", "games", "frozen", "downloads", "setup"),
             NavTabs.arrange(listOf("updates", "steam")))
-        assertEquals(listOf("games", "frozen", "downloads", "steam", "setup", "stores", "recomps", "soundtracks", "desktop", "components", "storage", "sync", "decky", "boot-movies", "npu", "android-apps", "agent", "updates"),
+        assertEquals(listOf("games", "frozen", "downloads", "steam", "setup", "stores", "recomps", "soundtracks", "desktop", "components", "storage", "sync", "decky", "boot-movies", "npu", "companions", "android-apps", "agent", "updates"),
             NavTabs.arrange(listOf("games", "steam", "setup", "stores", "desktop", "components", "android-apps", "updates", "bogus")))
+    }
+
+    @Test fun companionsSitInMoreOnDualScreenDevicesOnly() {
+        assertFalse("companions" in NavTabs.listed(state()))
+        assertEquals(listOf("frozen", "stores", "recomps", "soundtracks", "components", "storage", "sync", "decky", "boot-movies", "npu", "companions"),
+            NavTabs.more(dualScreen()))
+        ctx.getSharedPreferences("session", Context.MODE_PRIVATE).edit()
+            .putInt("navTabLayout", 3)
+            .putString("navTabOrder", "steam,games,desktop,downloads,setup,updates,frozen,stores,recomps,soundtracks,components,storage,sync,decky,boot-movies,android-apps,agent")
+            .putString("navTabShelved", "frozen,stores").commit()
+        NavTabs.load(ctx)
+        assertEquals(TabPlace.MORE, NavTabs.place(dualScreen(), "companions"))
     }
 
     @Test fun storageAndSyncJoinMoreForUsersWithASavedLayout() {
@@ -192,6 +204,12 @@ abstract class NavTabsFixture {
         val split = rows.indexOf(rows.first { it !in keys })
         NavTabs.rearrange(ctx, s, rows.subList(0, split), rows.subList(split + 1, rows.size))
     }
+
+    protected fun dualScreen() = FrontEndState(
+        installed = "r9", ready = true, available = null, busy = false, stage = "", percent = -1,
+        desktopInstalled = true, offlineAccount = null, frameGenLabel = "", romsDir = null, logsEnabled = false,
+        steamGames = emptyList(), emulators = emptyList(), running = null, dualScreenDevice = true,
+    )
 
     protected fun state(downloads: Int = 0, setupReady: Boolean = true, snapshots: Boolean = true) = FrontEndState(
         installed = "r9", ready = setupReady, available = null, busy = false, stage = "", percent = -1,
