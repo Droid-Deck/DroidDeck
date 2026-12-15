@@ -18,7 +18,10 @@ class AddedGamesRemoveTest {
     private val app get() = RuntimeEnvironment.getApplication()
     @get:Rule val tmp = TemporaryFolder()
 
-    @org.junit.Before fun publishAtOnce() { AddedGamesPublisher.now = true }
+    @org.junit.Before fun publishAtOnce() {
+        AddedGamesPublisher.now = true
+        AddedGames.clearPendingLiveRestore()
+    }
 
     private fun gamesFolder(vararg names: String): File {
         val games = tmp.newFolder("PC")
@@ -110,6 +113,71 @@ class AddedGamesRemoveTest {
 
         val result = AddedGames.addFolder(app, downloads)
         assertEquals(listOf("Alpha", "Beta"), result.added.map { it.name })
+    }
+
+    @Test fun addFolderOnAContainerWithOneGameAndALooseExeAddsTheGameSubfolder() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        SessionPrefs.setAddedGamesDirs(app, emptyList())
+        val downloads = tmp.newFolder("DownloadsSingle")
+        File(downloads, "Tool.exe").writeText("tool")
+        File(downloads, "Alpha/Alpha.exe").apply { parentFile!!.mkdirs() }.writeText("game")
+
+        val result = AddedGames.addFolder(app, downloads)
+        assertEquals(listOf("Alpha"), result.added.map { it.name })
+        assertEquals(File(downloads, "Alpha").path, result.added.single().folder.path)
+    }
+
+    @Test fun restoreStorageWithAutoRestoresEffectiveFolderAndOffRestoresNothing() {
+        val storage = tmp.newFolder("AutoStorage")
+        val alpha = File(storage, "Alpha").apply { mkdirs() }
+        File(alpha, "Alpha.exe").writeText("game")
+        SessionPrefs.setGameStorage(app, storage.path, "AutoStorage")
+        SessionPrefs.setAddedGameRemoved(app, alpha.path, true)
+
+        assertEquals(emptyList<String>(), AddedGames.restoreStorage(app, SessionPrefs.GAME_STORAGE_OFF, storage.path))
+        assertEquals(listOf(alpha.path), SessionPrefs.removedAddedGames(app))
+
+        val restored = AddedGames.restoreStorage(app, "", storage.path)
+        assertEquals(listOf(alpha.path), restored)
+        assertEquals(emptyList<String>(), SessionPrefs.removedAddedGames(app))
+        assertEquals(listOf("Alpha"), AddedGames.scan(app).map { it.name })
+    }
+
+    @Test fun failedLiveShortcutRestoreStaysRetryableWithoutReExcludingTheGame() {
+        val storage = tmp.newFolder("RetryStorage")
+        val alpha = File(storage, "Alpha").apply { mkdirs() }
+        File(alpha, "Alpha.exe").writeText("game")
+        SessionPrefs.setGameStorage(app, storage.path, "RetryStorage")
+        SessionPrefs.setAddedGameRemoved(app, alpha.path, true)
+
+        val restored = AddedGames.restoreStorage(app, storage.path, storage.path)
+        assertEquals(listOf(alpha.path), restored)
+        assertEquals(emptyList<String>(), SessionPrefs.removedAddedGames(app))
+
+        val synced = ArrayList<List<String>>()
+        val firstOk = AddedGames.syncRestoredShortcuts(app, restored, running = true) { _, games ->
+            synced.add(games.map { it.name })
+            false
+        }
+        assertEquals(false, firstOk)
+        assertEquals(emptyList<String>(), SessionPrefs.removedAddedGames(app))
+        assertEquals(listOf("Alpha"), AddedGames.scan(app).map { it.name })
+
+        val retryRestored = AddedGames.restoreStorage(app, storage.path, storage.path)
+        assertEquals(emptyList<String>(), retryRestored)
+        val secondOk = AddedGames.syncRestoredShortcuts(app, retryRestored, running = true) { _, games ->
+            synced.add(games.map { it.name })
+            true
+        }
+        assertEquals(true, secondOk)
+        assertEquals(listOf(listOf("Alpha"), listOf("Alpha")), synced)
+
+        val thirdOk = AddedGames.syncRestoredShortcuts(app, emptyList(), running = true) { _, games ->
+            synced.add(games.map { it.name })
+            true
+        }
+        assertEquals(true, thirdOk)
+        assertEquals(2, synced.size)
     }
 
     @Test fun restoreFolderClearsOnlyRemovedGamesInsideTheSelectedFolder() {

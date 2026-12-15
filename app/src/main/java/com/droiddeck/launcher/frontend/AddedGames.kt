@@ -287,6 +287,7 @@ object AddedGames {
         val app = context.applicationContext
         val started = android.os.SystemClock.elapsedRealtime()
         val id = appId ?: SessionPrefs.addedGameStoredAppId(app, folder.path)
+        dropPendingLiveRestore(folder)
         SessionPrefs.setAddedGameRemoved(app, folder.path, true)
         LibraryCache.save(app, LibraryCache.load(app).filterNot { it.library == Library.ADDED && it.gameFiles?.path == folder.path })
         Log.i(TAG, "games: remove $name took ${android.os.SystemClock.elapsedRealtime() - started}ms")
@@ -379,6 +380,24 @@ object AddedGames {
         return if (owner == null) AddResult.Added(game) else AddResult.Switched(game)
     }
 
+    private val liveRestoreLock = Any()
+    private val pendingLiveRestore = LinkedHashSet<String>()
+
+    internal fun clearPendingLiveRestore() = synchronized(liveRestoreLock) { pendingLiveRestore.clear() }
+
+    private fun dropPendingLiveRestore(folder: File) {
+        val path = canonical(folder)
+        synchronized(liveRestoreLock) {
+            pendingLiveRestore.removeAll { it == folder.path || canonical(File(it)) == path }
+        }
+    }
+
+    fun restoreStorage(context: Context, path: String, effective: String? = GameStorage.effective(context)?.path): List<String> {
+        if (path == SessionPrefs.GAME_STORAGE_OFF) return emptyList()
+        val targets = listOfNotNull(path.takeIf { it.isNotEmpty() }, effective?.takeIf { it.isNotEmpty() }).distinct()
+        return targets.flatMap { restoreFolder(context, File(it)) }.distinct()
+    }
+
     fun restoreFolder(context: Context, dir: File): List<String> {
         val base = canonical(dir)
         val restored = SessionPrefs.removedAddedGames(context).filter { path ->
@@ -387,6 +406,35 @@ object AddedGames {
         }
         restored.forEach { SessionPrefs.setAddedGameRemoved(context, it, false) }
         return restored
+    }
+
+    fun syncRestoredShortcuts(
+        context: Context,
+        restored: List<String>,
+        running: Boolean = com.droiddeck.launcher.session.SessionState.running,
+        sync: (Context, List<Game>) -> Boolean = { ctx, games -> com.droiddeck.launcher.stores.SteamLiveShortcuts.sync(ctx, games) { true } },
+    ): Boolean {
+        val paths = synchronized(liveRestoreLock) {
+            if (!running) {
+                pendingLiveRestore.clear()
+                return true
+            }
+            pendingLiveRestore.addAll(restored)
+            pendingLiveRestore.toList()
+        }
+        if (paths.isEmpty()) return true
+        val resolved = paths.mapNotNull { p -> single(context, p)?.let { p to it } }
+        val resolvedPaths = resolved.map { it.first }.toSet()
+        if (resolved.isEmpty()) {
+            synchronized(liveRestoreLock) { pendingLiveRestore.removeAll(paths.toSet()) }
+            return true
+        }
+        val ok = sync(context, resolved.map { it.second })
+        synchronized(liveRestoreLock) {
+            if (ok) pendingLiveRestore.removeAll(paths.toSet())
+            else pendingLiveRestore.removeAll(paths.filter { it !in resolvedPaths }.toSet())
+        }
+        return ok
     }
 
     private fun clearRemoved(context: Context, folder: File, removed: Collection<String> = SessionPrefs.removedAddedGames(context)) {
@@ -406,8 +454,17 @@ object AddedGames {
         val hasGamePart = dirs.any { it.name.lowercase() in GAME_PARTS }
         if (!hasDirectExe && !hasDeclared && !hasGamePart) return false
         if (hasDeclared) return true
-        val gameSubdirs = dirs.count { it.name.lowercase() !in GAME_PARTS && !GameExePicker.auxiliaryDir(it) && rank(it).exes.isNotEmpty() }
-        return gameSubdirs < 2 && rank(dir).exes.isNotEmpty()
+        val hasEngine = dirs.any { it.name.equals("engine", ignoreCase = true) }
+        val gameSubdirs = dirs.filter { it.name.lowercase() !in GAME_PARTS && !GameExePicker.auxiliaryDir(it) && rank(it).exes.isNotEmpty() }
+        if (gameSubdirs.isEmpty()) return rank(dir).exes.isNotEmpty()
+        if (hasEngine && gameSubdirs.size == 1 && isUnrealProjectSubdir(gameSubdirs.single())) return rank(dir).exes.isNotEmpty()
+        return false
+    }
+
+    private fun isUnrealProjectSubdir(sub: File): Boolean {
+        val children = sub.listFiles() ?: return false
+        if (children.any { it.isFile && it.name.endsWith(".exe", ignoreCase = true) && !skipExe(it.name) }) return false
+        return children.any { it.isDirectory && it.name.equals("binaries", ignoreCase = true) }
     }
 
     class FolderResult(val added: List<Game>, val already: Int)

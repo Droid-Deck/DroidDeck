@@ -3530,18 +3530,11 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         val effective = GameStorage.effective(this)?.path
         storageFat32 = effective?.let(GameStorage::isFat32) == true
         if (storageFat32) android.widget.Toast.makeText(this, R.string.main_storage_fat32, android.widget.Toast.LENGTH_LONG).show()
-        if (path.isNotEmpty() && path != SessionPrefs.GAME_STORAGE_OFF) {
-            val restored = listOfNotNull(path, effective).distinct()
-                .flatMap { com.droiddeck.launcher.frontend.AddedGames.restoreFolder(this, java.io.File(it)) }
-                .distinct()
-            com.droiddeck.launcher.frontend.AddedGamesPublisher.later(this) {
-                if (restored.isNotEmpty()) {
-                    val games = restored.mapNotNull { com.droiddeck.launcher.frontend.AddedGames.single(this, it) }
-                    if (games.isNotEmpty()) com.droiddeck.launcher.stores.SteamLiveShortcuts.sync(this, games) { true }
-                }
+        val restored = com.droiddeck.launcher.frontend.AddedGames.restoreStorage(this, path, effective)
+        com.droiddeck.launcher.frontend.AddedGamesPublisher.later(this) {
+            if (path != SessionPrefs.GAME_STORAGE_OFF) {
+                com.droiddeck.launcher.frontend.AddedGames.syncRestoredShortcuts(this, restored)
             }
-        } else {
-            com.droiddeck.launcher.frontend.AddedGamesPublisher.later(this)
         }
         checkUsbLink()
         if (settingsMode == SessionService.MODE_STEAM) refreshFoundSteamLibraries()
