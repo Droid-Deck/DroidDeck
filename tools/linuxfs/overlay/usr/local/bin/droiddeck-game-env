@@ -884,7 +884,7 @@ def steam_libraries(exe, env):
         text = (root / "steamapps/libraryfolders.vdf").read_text(encoding="utf-8", errors="replace")
     except OSError:
         text = ""
-    libraries += [Path(path.replace("\\\\", "\\")) for path in LIBRARY_PATH.findall(text)]
+    libraries += [Path(re.sub(r'\\(["\\])', r'\1', path)) for path in LIBRARY_PATH.findall(text)]
     unique = []
     for library in libraries:
         if library not in unique:

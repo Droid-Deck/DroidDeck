@@ -698,6 +698,16 @@ class AppLocalUcrtbaseTest(unittest.TestCase):
         self.assertTrue(self.run_fix()[0])
         self.assertEqual([str(shared)], [call[2] for call in self.calls])
 
+    def test_escaped_quotes_and_backslashes_in_a_listed_library_path_are_decoded(self):
+        card = Path(self.tmp.name) / 'USB "Games" \\"x'
+        self.installer.unlink()
+        shared = self.shared_installer(card)
+        escaped = str(card).replace("\\", "\\\\").replace('"', '\\"')
+        (self.steam / "steamapps/libraryfolders.vdf").write_text(
+            '"libraryfolders"\n{\n\t"1"\n\t{\n\t\t"path"\t\t"%s"\n\t}\n}\n' % escaped)
+        self.assertTrue(self.run_fix()[0])
+        self.assertEqual([str(shared)], [call[2] for call in self.calls])
+
     def test_a_failed_copy_leaves_no_partial_file(self):
         with mock.patch("shutil.copyfile", side_effect=OSError("no space")):
             placed, message = self.run_fix()
