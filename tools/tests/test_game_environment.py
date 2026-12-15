@@ -4563,6 +4563,35 @@ class ForeignSystemDllTest(unittest.TestCase):
             self.assertEqual([], restore(str(compat), str(proton)))
             self.assertEqual([], self.run_repair(compat, proton))
 
+    def test_restore_does_not_stat_dlls_without_a_backup(self):
+      with tempfile.TemporaryDirectory() as root:
+        proton, compat, windows = self.prefix(root)
+        builtins = proton.parent / "files/lib/wine/aarch64-windows"
+        system = windows / "system32"
+        (system / "ucrtbase.dll").symlink_to(builtins / "ucrtbase.dll")
+        (system / "rpcrt4.dll").write_bytes(pe_image(0xAA64))
+        (system / "rpcrt4.dll.foreign-arch.invalid").write_bytes(pe_image(0xAA64))
+        (builtins / "saved.dll").write_bytes(pe_image(0xAA64))
+        (system / "saved.dll").symlink_to(builtins / "saved.dll")
+        (system / "saved.dll.foreign-arch.2").write_bytes(pe_image(0xAA64))
+
+        with patch("os.stat", wraps=os.stat) as metadata, patch("os.lstat", wraps=os.lstat) as links:
+          restored = MODULE["restore_compatible_system_dlls"](str(compat), str(proton))
+
+        self.assertEqual(["system32/saved.dll (machine 0xaa64)"], restored)
+        untouched = {"ucrtbase.dll", "rpcrt4.dll"}
+        probes = metadata.call_args_list + links.call_args_list
+        self.assertEqual([], [call.args[0] for call in probes if Path(call.args[0]).name in untouched])
+
+    def test_restore_skips_proton_directories_when_no_dll_has_a_backup(self):
+      with tempfile.TemporaryDirectory() as root:
+        proton, compat, windows = self.prefix(root)
+        (windows / "system32/ucrtbase.dll").write_bytes(pe_image(0xAA64))
+        with patch("os.listdir", wraps=os.listdir) as listings:
+          self.assertEqual([], MODULE["restore_compatible_system_dlls"](str(compat), str(proton)))
+        self.assertCountEqual([windows / "system32", windows / "syswow64"],
+                              [call.args[0] for call in listings.call_args_list])
+
     def test_prefix_backup_directory_is_listed_once_per_pass(self):
         with tempfile.TemporaryDirectory() as tmp:
             proton, compat, windows = self.prefix(tmp)
