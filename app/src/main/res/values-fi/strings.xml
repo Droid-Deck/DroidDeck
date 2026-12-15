@@ -2239,6 +2239,8 @@
     <string name="nexus_premium">Premium: modit latautuvat heti</string>
     <string name="nexus_free">Ilmainen tili: jokainen lataus avaa Nexus Modsin, jossa painat \"Slow download\"</string>
     <string name="nexus_sign_out">Kirjaudu ulos</string>
+    <string name="nexus_show_adult">Näytä aikuisille tarkoitetut modit</string>
+    <string name="nexus_show_adult_hint">Modit, jotka Nexus Mods merkitsee aikuisille tarkoitetuksi sisällöksi. Piilossa, ellet ota tätä käyttöön.</string>
     <string name="nexus_endorsements">%1$s suositusta</string>
     <string name="nexus_downloads_count">%1$s latausta</string>
     <string name="nexus_sign_in_first">Kirjaudu Nexus Modsiin API-avaimellasi ladataksesi.</string>

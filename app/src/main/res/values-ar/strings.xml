@@ -2343,6 +2343,8 @@
     <string name="nexus_premium">Premium: تُنزَّل التعديلات فورًا</string>
     <string name="nexus_free">حساب مجاني: كل تنزيل يفتح Nexus Mods حيث تضغط \"Slow download\"</string>
     <string name="nexus_sign_out">تسجيل الخروج</string>
+    <string name="nexus_show_adult">إظهار تعديلات البالغين</string>
+    <string name="nexus_show_adult_hint">التعديلات التي يصنّفها Nexus Mods كمحتوى للبالغين. تبقى مخفية ما لم تفعّل هذا الخيار.</string>
     <string name="nexus_endorsements">%1$s تأييد</string>
     <string name="nexus_downloads_count">%1$s تنزيل</string>
     <string name="nexus_sign_in_first">سجّل الدخول إلى Nexus Mods بمفتاح API للتنزيل.</string>

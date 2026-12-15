@@ -2214,6 +2214,8 @@
     <string name="nexus_premium">Premium: Mod がすぐにダウンロードされます</string>
     <string name="nexus_free">無料アカウント: ダウンロードのたびに Nexus Mods が開くので \"Slow download\" を押します</string>
     <string name="nexus_sign_out">サインアウト</string>
+    <string name="nexus_show_adult">成人向けMODを表示</string>
+    <string name="nexus_show_adult_hint">Nexus Modsが成人向けコンテンツとして指定しているMOD。オンにしない限り表示されません。</string>
     <string name="nexus_endorsements">推薦 %1$s</string>
     <string name="nexus_downloads_count">ダウンロード %1$s</string>
     <string name="nexus_sign_in_first">ダウンロードするには API キーで Nexus Mods にサインインしてください。</string>

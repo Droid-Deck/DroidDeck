@@ -2239,6 +2239,8 @@
     <string name="nexus_premium">Prémium: a modok azonnal letöltődnek</string>
     <string name="nexus_free">Ingyenes fiók: minden letöltés megnyitja a Nexus Modsot, ahol a \"Slow download\" gombot nyomod meg</string>
     <string name="nexus_sign_out">Kijelentkezés</string>
+    <string name="nexus_show_adult">Felnőtt modok megjelenítése</string>
+    <string name="nexus_show_adult_hint">A Nexus Mods által felnőtt tartalomként jelölt modok. Rejtve maradnak, amíg ezt be nem kapcsolod.</string>
     <string name="nexus_endorsements">%1$s ajánlás</string>
     <string name="nexus_downloads_count">%1$s letöltés</string>
     <string name="nexus_sign_in_first">A letöltéshez jelentkezz be a Nexus Modsba az API-kulcsoddal.</string>

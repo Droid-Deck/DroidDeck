@@ -2265,6 +2265,8 @@
     <string name="nexus_premium">Premium: modurile se descarcă imediat</string>
     <string name="nexus_free">Cont gratuit: fiecare descărcare deschide Nexus Mods, unde apeși \"Slow download\"</string>
     <string name="nexus_sign_out">Deconectare</string>
+    <string name="nexus_show_adult">Afișează modurile pentru adulți</string>
+    <string name="nexus_show_adult_hint">Moduri marcate de Nexus Mods drept conținut pentru adulți. Ascunse, dacă nu activezi această opțiune.</string>
     <string name="nexus_endorsements">%1$s aprecieri</string>
     <string name="nexus_downloads_count">%1$s descărcări</string>
     <string name="nexus_sign_in_first">Conectează-te la Nexus Mods cu cheia API pentru a descărca.</string>

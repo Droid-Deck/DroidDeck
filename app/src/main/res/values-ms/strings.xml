@@ -2214,6 +2214,8 @@
     <string name="nexus_premium">Premium: mod dimuat turun serta-merta</string>
     <string name="nexus_free">Akaun percuma: setiap muat turun membuka Nexus Mods, di mana anda menekan \"Slow download\"</string>
     <string name="nexus_sign_out">Log keluar</string>
+    <string name="nexus_show_adult">Tunjukkan mod dewasa</string>
+    <string name="nexus_show_adult_hint">Mod yang ditanda oleh Nexus Mods sebagai kandungan dewasa. Disembunyikan melainkan anda menghidupkan ini.</string>
     <string name="nexus_endorsements">%1$s sokongan</string>
     <string name="nexus_downloads_count">%1$s muat turun</string>
     <string name="nexus_sign_in_first">Log masuk ke Nexus Mods dengan kunci API anda untuk memuat turun.</string>

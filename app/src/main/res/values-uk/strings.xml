@@ -2291,6 +2291,8 @@
     <string name="nexus_premium">Premium: моди завантажуються одразу</string>
     <string name="nexus_free">Безкоштовний обліковий запис: кожне завантаження відкриває Nexus Mods, де потрібно натиснути \"Slow download\"</string>
     <string name="nexus_sign_out">Вийти</string>
+    <string name="nexus_show_adult">Показувати моди для дорослих</string>
+    <string name="nexus_show_adult_hint">Моди, які Nexus Mods позначає як вміст для дорослих. Приховані, доки ви не ввімкнете цей параметр.</string>
     <string name="nexus_endorsements">Схвалень: %1$s</string>
     <string name="nexus_downloads_count">Завантажень: %1$s</string>
     <string name="nexus_sign_in_first">Увійдіть у Nexus Mods з API-ключем, щоб завантажувати.</string>

@@ -2239,6 +2239,8 @@
     <string name="nexus_premium">Premium: मॉड तुरंत डाउनलोड होते हैं</string>
     <string name="nexus_free">मुफ़्त खाता: हर डाउनलोड Nexus Mods खोलता है, जहाँ आप \"Slow download\" दबाते हैं</string>
     <string name="nexus_sign_out">साइन आउट</string>
+    <string name="nexus_show_adult">वयस्क मॉड दिखाएँ</string>
+    <string name="nexus_show_adult_hint">वे मॉड जिन्हें Nexus Mods वयस्क सामग्री के रूप में चिह्नित करता है। जब तक आप इसे चालू नहीं करते, ये छिपे रहते हैं।</string>
     <string name="nexus_endorsements">%1$s समर्थन</string>
     <string name="nexus_downloads_count">%1$s डाउनलोड</string>
     <string name="nexus_sign_in_first">डाउनलोड करने के लिए अपनी API कुंजी से Nexus Mods में साइन इन करें।</string>

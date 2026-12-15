@@ -2239,6 +2239,8 @@
     <string name="nexus_premium">Premium: mods worden meteen gedownload</string>
     <string name="nexus_free">Gratis account: elke download opent Nexus Mods, waar je op \"Slow download\" drukt</string>
     <string name="nexus_sign_out">Uitloggen</string>
+    <string name="nexus_show_adult">Mods voor volwassenen tonen</string>
+    <string name="nexus_show_adult_hint">Mods die Nexus Mods als inhoud voor volwassenen markeert. Verborgen tenzij je dit inschakelt.</string>
     <string name="nexus_endorsements">%1$s aanbevelingen</string>
     <string name="nexus_downloads_count">%1$s downloads</string>
     <string name="nexus_sign_in_first">Log in bij Nexus Mods met je API-sleutel om te downloaden.</string>

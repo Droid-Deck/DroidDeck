@@ -2304,6 +2304,8 @@
     <string name="nexus_premium">Premium：模组可直接下载</string>
     <string name="nexus_free">免费账号：每次下载都会打开 Nexus Mods，在那里按 \"Slow download\"</string>
     <string name="nexus_sign_out">退出登录</string>
+    <string name="nexus_show_adult">显示成人模组</string>
+    <string name="nexus_show_adult_hint">Nexus Mods 标记为成人内容的模组。除非开启此项，否则不会显示。</string>
     <string name="nexus_endorsements">%1$s 个推荐</string>
     <string name="nexus_downloads_count">%1$s 次下载</string>
     <string name="nexus_sign_in_first">请用 API 密钥登录 Nexus Mods 以下载。</string>

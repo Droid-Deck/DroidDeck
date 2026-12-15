@@ -2214,6 +2214,8 @@
     <string name="nexus_premium">Premium: ดาวน์โหลดม็อดได้ทันที</string>
     <string name="nexus_free">บัญชีฟรี: การดาวน์โหลดแต่ละครั้งจะเปิด Nexus Mods ซึ่งคุณต้องกด \"Slow download\"</string>
     <string name="nexus_sign_out">ออกจากระบบ</string>
+    <string name="nexus_show_adult">แสดงม็อดสำหรับผู้ใหญ่</string>
+    <string name="nexus_show_adult_hint">ม็อดที่ Nexus Mods ระบุว่าเป็นเนื้อหาสำหรับผู้ใหญ่ จะถูกซ่อนไว้จนกว่าคุณจะเปิดตัวเลือกนี้</string>
     <string name="nexus_endorsements">%1$s การรับรอง</string>
     <string name="nexus_downloads_count">%1$s ดาวน์โหลด</string>
     <string name="nexus_sign_in_first">ลงชื่อเข้าใช้ Nexus Mods ด้วยคีย์ API เพื่อดาวน์โหลด</string>

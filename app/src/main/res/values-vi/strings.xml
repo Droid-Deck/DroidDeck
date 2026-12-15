@@ -2214,6 +2214,8 @@
     <string name="nexus_premium">Premium: mod tải về ngay</string>
     <string name="nexus_free">Tài khoản miễn phí: mỗi lần tải sẽ mở Nexus Mods, nơi bạn nhấn \"Slow download\"</string>
     <string name="nexus_sign_out">Đăng xuất</string>
+    <string name="nexus_show_adult">Hiện mod dành cho người lớn</string>
+    <string name="nexus_show_adult_hint">Các mod mà Nexus Mods đánh dấu là nội dung người lớn. Bị ẩn trừ khi bạn bật tùy chọn này.</string>
     <string name="nexus_endorsements">%1$s lượt ủng hộ</string>
     <string name="nexus_downloads_count">%1$s lượt tải</string>
     <string name="nexus_sign_in_first">Đăng nhập Nexus Mods bằng khóa API để tải xuống.</string>

@@ -2231,6 +2231,8 @@
     <string name="nexus_premium">Premium: modlar hemen iner</string>
     <string name="nexus_free">Ücretsiz hesap: her indirme Nexus Mods\'u açar, orada \"Slow download\" düğmesine basarsınız</string>
     <string name="nexus_sign_out">Oturumu kapat</string>
+    <string name="nexus_show_adult">Yetişkin modlarını göster</string>
+    <string name="nexus_show_adult_hint">Nexus Mods\'un yetişkin içerik olarak işaretlediği modlar. Bunu açmadığınız sürece gizli kalır.</string>
     <string name="nexus_endorsements">%1$s onay</string>
     <string name="nexus_downloads_count">%1$s indirme</string>
     <string name="nexus_sign_in_first">İndirmek için API anahtarınızla Nexus Mods\'ta oturum açın.</string>

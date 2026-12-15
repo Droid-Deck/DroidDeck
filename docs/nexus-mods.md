@@ -6,7 +6,7 @@
 
 ## Browse
 
-The chips at the top are your games that Nexus Mods has, the most recently played first. Pick one, then sort by **Popular**, **Most downloaded**, **Recently updated** or **New**, or search. A search also takes a Nexus link or a mod number. Adult mods are left out. **Installed** lists what you have installed in that game.
+The chips at the top are your games that Nexus Mods has, the most recently played first. Pick one, then sort by **Popular**, **Most downloaded**, **Recently updated** or **New**, or search. A search also takes a Nexus link or a mod number. Mods that Nexus Mods marks as adult content are hidden until you turn on **Show adult mods**, under the account at the end of the tab; a mod installed from the site keeps its picture and description hidden too. **Installed** lists what you have installed in that game.
 
 Open a mod to see its picture, description and files. Main, update, optional and miscellaneous files are listed; older versions are behind **Older files**.
 

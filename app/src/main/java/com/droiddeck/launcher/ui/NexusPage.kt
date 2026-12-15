@@ -60,6 +60,7 @@ import com.droiddeck.launcher.nexus.NexusApi
 import com.droiddeck.launcher.nexus.NexusGames
 import com.droiddeck.launcher.nexus.NexusInstaller
 import com.droiddeck.launcher.nexus.NexusMods
+import com.droiddeck.launcher.nexus.NexusPrefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -111,6 +112,7 @@ internal fun rememberNexusTargets(games: List<Library.SteamGame>): List<NexusTar
 @Composable
 internal fun NexusPage(s: FrontEndState, modifier: Modifier) {
     val context = LocalContext.current
+    remember { NexusPrefs.load(context) }
     val targets = rememberNexusTargets(s.steamGames)
     val revision = NexusInstaller.revision.intValue
     val installed = remember(revision) { NexusInstaller.installed(context) }
@@ -167,16 +169,17 @@ internal object NexusPageNotes {
 private fun NexusBrowser(targets: List<NexusTarget>, current: NexusTarget, installed: List<NexusInstaller.Installed>) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val mods = remember(current.game.domain, NexusView.query, NexusView.sort) { mutableStateListOf<NexusMods.Mod>() }
-    var total by remember(current.game.domain, NexusView.query, NexusView.sort) { mutableStateOf(-1) }
-    var failed by remember(current.game.domain, NexusView.query, NexusView.sort) { mutableStateOf<String?>(null) }
+    val adult = NexusPrefs.showAdult.value
+    val mods = remember(current.game.domain, NexusView.query, NexusView.sort, adult) { mutableStateListOf<NexusMods.Mod>() }
+    var total by remember(current.game.domain, NexusView.query, NexusView.sort, adult) { mutableStateOf(-1) }
+    var failed by remember(current.game.domain, NexusView.query, NexusView.sort, adult) { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(false) }
     fun load() {
         if (loading) return
         loading = true
         scope.launch {
             try {
-                val page = withContext(Dispatchers.IO) { NexusMods.search(current.game.domain, NexusView.query, NexusView.sort, offset = mods.size) }
+                val page = withContext(Dispatchers.IO) { NexusMods.search(current.game, NexusView.query, NexusView.sort, offset = mods.size, adult = adult) }
                 mods.addAll(page.mods.filter { m -> mods.none { it.modId == m.modId } })
                 total = page.total
                 failed = null
@@ -187,7 +190,7 @@ private fun NexusBrowser(targets: List<NexusTarget>, current: NexusTarget, insta
             }
         }
     }
-    LaunchedEffect(current.game.domain, NexusView.query, NexusView.sort) {
+    LaunchedEffect(current.game.domain, NexusView.query, NexusView.sort, adult) {
         // Typing settles before the search goes out.
         if (NexusView.query.isNotBlank()) delay(400)
         loading = false
@@ -234,7 +237,7 @@ private fun NexusBrowser(targets: List<NexusTarget>, current: NexusTarget, insta
                 }
             }
         }
-        item(key = "account", span = { GridItemSpan(maxLineSpan) }) { NexusAccountGroup() }
+        item(key = "account", span = { GridItemSpan(maxLineSpan) }) { NexusAccountGroup(browsing = true) }
     }
 }
 
@@ -310,7 +313,7 @@ private fun NexusInstalledGroup(mine: List<NexusInstaller.Installed>, current: N
 }
 
 @Composable
-internal fun NexusAccountGroup() {
+internal fun NexusAccountGroup(browsing: Boolean = false) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
@@ -350,6 +353,14 @@ internal fun NexusAccountGroup() {
                 }
             }
         }
+        if (browsing) {
+            val label = stringResource(R.string.nexus_show_adult)
+            SettingsRow(label, stringResource(R.string.nexus_show_adult_hint)) {
+                ToggleSwitch(NexusPrefs.showAdult.value, label = label, modifier = Modifier.testTag("nexus-show-adult")) {
+                    NexusPrefs.setShowAdult(context, it)
+                }
+            }
+        }
     }
     note?.let { Box(Modifier.padding(top = 8.dp)) { Note(it) } }
 }
@@ -370,6 +381,8 @@ private fun NexusModDetail(summary: NexusMods.Mod, current: NexusTarget, install
         }
     }
     val mod = detail?.mod ?: summary
+    // A mod installed from the site can be adult while browsing hides adult mods; its pictures and text stay hidden too.
+    val veiled = mod.adult && !NexusPrefs.showAdult.value
     val mine = installed.filter { it.key == current.target.key && it.modId == mod.modId }
     val busy = NexusInstaller.busy != null
     val site = "${NexusApi.SITE}/${current.game.domain}/mods/${mod.modId}"
@@ -379,12 +392,12 @@ private fun NexusModDetail(summary: NexusMods.Mod, current: NexusTarget, install
             Box(Modifier.testTag("nexus-back")) { BackLink(stringResource(R.string.rail_nexus)) { NexusView.open = null } }
             Row(horizontalArrangement = Arrangement.spacedBy(if (stacked) 14.dp else 22.dp), modifier = Modifier.padding(top = 8.dp)) {
                 Box(Modifier.width(if (stacked) 150.dp else 300.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)).background(artBrush(hueOf(mod.name)))) {
-                    (mod.picture ?: mod.thumbnail)?.let { AsyncImage(model = it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize()) }
+                    (mod.picture ?: mod.thumbnail)?.takeUnless { veiled }?.let { AsyncImage(model = it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize()) }
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(mod.name, fontSize = if (stacked) 22.sp else 26.sp, fontWeight = FontWeight.Bold, color = colors.onBackground)
                     Text(listOf(mod.author, mod.version).filter { it.isNotEmpty() }.joinToString(" · "), fontSize = 14.sp, color = colors.onSurfaceVariant)
-                    if (mod.summary.isNotBlank()) Text(mod.summary, fontSize = 14.sp, lineHeight = 20.sp, color = colors.onBackground)
+                    if (mod.summary.isNotBlank() && !veiled) Text(mod.summary, fontSize = 14.sp, lineHeight = 20.sp, color = colors.onBackground)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (mod.endorsements > 0) Chip(stringResource(R.string.nexus_endorsements, count(mod.endorsements)), ok = false)
                         if (mod.downloads > 0) Chip(stringResource(R.string.nexus_downloads_count, count(mod.downloads)), ok = false)
@@ -426,7 +439,7 @@ private fun NexusModDetail(summary: NexusMods.Mod, current: NexusTarget, install
                 SettingsRow(stringResource(R.string.nexus_open_site), site.removePrefix("https://")) {
                     SecondaryButton(stringResource(R.string.nexus_open), compact = true, modifier = Modifier.testTag("nexus-site")) { openUrl(context, site) }
                 }
-                val text = detail?.description.orEmpty()
+                val text = detail?.description.orEmpty().takeUnless { veiled }.orEmpty()
                 if (text.isNotBlank()) {
                     Text(if (fullText || text.length <= 1200) text else text.take(1200).substringBeforeLast(' ') + " …", fontSize = 13.sp, lineHeight = 19.sp,
                         color = colors.onBackground, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp))

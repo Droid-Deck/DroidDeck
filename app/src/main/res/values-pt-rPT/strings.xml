@@ -2270,6 +2270,8 @@
     <string name="nexus_premium">Premium: os mods são transferidos de imediato</string>
     <string name="nexus_free">Conta gratuita: cada transferência abre o Nexus Mods, onde prime \"Slow download\"</string>
     <string name="nexus_sign_out">Terminar sessão</string>
+    <string name="nexus_show_adult">Mostrar mods para adultos</string>
+    <string name="nexus_show_adult_hint">Mods que o Nexus Mods assinala como conteúdo para adultos. Ocultos, a menos que ative esta opção.</string>
     <string name="nexus_endorsements">%1$s recomendações</string>
     <string name="nexus_downloads_count">%1$s transferências</string>
     <string name="nexus_sign_in_first">Inicie sessão no Nexus Mods com a sua chave de API para transferir.</string>

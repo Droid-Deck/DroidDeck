@@ -2239,6 +2239,8 @@
     <string name="nexus_premium">Premium: moddar laddas ned direkt</string>
     <string name="nexus_free">Gratiskonto: varje nedladdning öppnar Nexus Mods, där du trycker på \"Slow download\"</string>
     <string name="nexus_sign_out">Logga ut</string>
+    <string name="nexus_show_adult">Visa moddar för vuxna</string>
+    <string name="nexus_show_adult_hint">Moddar som Nexus Mods markerar som vuxeninnehåll. Dolda om du inte slår på det här.</string>
     <string name="nexus_endorsements">%1$s rekommendationer</string>
     <string name="nexus_downloads_count">%1$s nedladdningar</string>
     <string name="nexus_sign_in_first">Logga in på Nexus Mods med din API-nyckel för att ladda ned.</string>

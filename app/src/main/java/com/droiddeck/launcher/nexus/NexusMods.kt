@@ -3,13 +3,13 @@ package com.droiddeck.launcher.nexus
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Browsing Nexus Mods through GraphQL v2, which needs no account. Adult mods are left out. */
+/** Browsing Nexus Mods through GraphQL v2, which needs no account. Adult mods are left out unless asked for. */
 object NexusMods {
     enum class Sort(val field: String) { POPULAR("endorsements"), DOWNLOADS("downloads"), UPDATED("updatedAt"), NEW("createdAt") }
 
     data class Mod(
         val gameId: Int, val modId: Int, val name: String, val author: String, val summary: String, val version: String,
-        val endorsements: Int, val downloads: Int, val thumbnail: String?, val picture: String?,
+        val endorsements: Int, val downloads: Int, val thumbnail: String?, val picture: String?, val adult: Boolean = false,
     )
 
     data class Page(val mods: List<Mod>, val total: Int)
@@ -21,14 +21,22 @@ object NexusMods {
         val current: Boolean get() = category == "MAIN" || category == "OPTIONAL" || category == "UPDATE" || category == "MISCELLANEOUS"
     }
 
-    private const val FIELDS = "modId gameId name author summary version endorsements downloads thumbnailUrl pictureUrl"
+    private const val FIELDS = "modId gameId name author summary version endorsements downloads thumbnailUrl pictureUrl adultContent"
 
-    fun search(domain: String, query: String, sort: Sort, offset: Int = 0, count: Int = 30): Page {
-        val filter = JSONObject()
-            .put("gameDomainName", JSONArray().put(JSONObject().put("value", domain)))
-            .put("adultContent", JSONArray().put(JSONObject().put("value", false)))
-        modLink(query)?.let { id -> filter.put("modId", JSONArray().put(JSONObject().put("value", id))) }
-            ?: if (query.isNotBlank()) filter.put("nameStemmed", JSONArray().put(JSONObject().put("value", query.trim()))) else Unit
+    private fun value(v: Any) = JSONArray().put(JSONObject().put("value", v))
+
+    internal fun filter(game: NexusGames.Game, query: String, adult: Boolean = false): JSONObject {
+        val filter = JSONObject().put("gameDomainName", value(game.domain))
+        if (!adult) filter.put("adultContent", value(false))
+        val id = modLink(query)
+        // Nexus takes ids here as strings, and refuses a mod id without a game id.
+        if (id != null) filter.put("gameId", value(game.id.toString())).put("modId", value(id.toString()))
+        else if (query.isNotBlank()) filter.put("nameStemmed", value(query.trim()))
+        return filter
+    }
+
+    fun search(game: NexusGames.Game, query: String, sort: Sort, offset: Int = 0, count: Int = 30, adult: Boolean = false): Page {
+        val filter = filter(game, query, adult)
         // Nexus ranks stemmed matches by relevance poorly ("skse" puts SKSE64 nowhere near the top); the chosen order serves better.
         val order = JSONArray().put(JSONObject().put(sort.field, JSONObject().put("direction", "DESC")))
         val data = NexusApi.graphql(
@@ -79,7 +87,7 @@ object NexusMods {
     private fun mod(o: JSONObject) = Mod(
         o.optInt("gameId"), o.getInt("modId"), o.optString("name"), o.optString("author"), plainText(o.optString("summary")),
         o.optString("version"), o.optInt("endorsements"), o.optInt("downloads"),
-        o.optString("thumbnailUrl").ifEmpty { null }, o.optString("pictureUrl").ifEmpty { null },
+        o.optString("thumbnailUrl").ifEmpty { null }, o.optString("pictureUrl").ifEmpty { null }, o.optBoolean("adultContent"),
     )
 
     /** Nexus text is BBCode mixed with HTML line breaks; this keeps the words and the paragraphs. */

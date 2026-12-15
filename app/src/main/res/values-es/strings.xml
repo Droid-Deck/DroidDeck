@@ -2265,6 +2265,8 @@
     <string name="nexus_premium">Premium: los mods se descargan al momento</string>
     <string name="nexus_free">Cuenta gratuita: cada descarga abre Nexus Mods, donde pulsas \"Slow download\"</string>
     <string name="nexus_sign_out">Cerrar sesión</string>
+    <string name="nexus_show_adult">Mostrar mods para adultos</string>
+    <string name="nexus_show_adult_hint">Mods que Nexus Mods marca como contenido para adultos. Ocultos salvo que actives esta opción.</string>
     <string name="nexus_endorsements">%1$s recomendaciones</string>
     <string name="nexus_downloads_count">%1$s descargas</string>
     <string name="nexus_sign_in_first">Inicia sesión en Nexus Mods con tu clave API para descargar.</string>

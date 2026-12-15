@@ -2291,6 +2291,8 @@
     <string name="nexus_premium">Premium: módy se stáhnou hned</string>
     <string name="nexus_free">Bezplatný účet: každé stažení otevře Nexus Mods, kde stisknete \"Slow download\"</string>
     <string name="nexus_sign_out">Odhlásit se</string>
+    <string name="nexus_show_adult">Zobrazit mody pro dospělé</string>
+    <string name="nexus_show_adult_hint">Mody, které Nexus Mods označuje jako obsah pro dospělé. Jsou skryté, dokud tuto volbu nezapnete.</string>
     <string name="nexus_endorsements">Doporučení: %1$s</string>
     <string name="nexus_downloads_count">Stažení: %1$s</string>
     <string name="nexus_sign_in_first">Ke stahování se přihlaste do Nexus Mods svým klíčem API.</string>

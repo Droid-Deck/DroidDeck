@@ -2239,6 +2239,8 @@
     <string name="nexus_premium">Premium: τα mods κατεβαίνουν αμέσως</string>
     <string name="nexus_free">Δωρεάν λογαριασμός: κάθε λήψη ανοίγει το Nexus Mods, όπου πατάτε \"Slow download\"</string>
     <string name="nexus_sign_out">Αποσύνδεση</string>
+    <string name="nexus_show_adult">Εμφάνιση mods για ενηλίκους</string>
+    <string name="nexus_show_adult_hint">Mods που το Nexus Mods χαρακτηρίζει ως περιεχόμενο για ενηλίκους. Κρυφά, εκτός αν το ενεργοποιήσετε.</string>
     <string name="nexus_endorsements">%1$s υποστηρίξεις</string>
     <string name="nexus_downloads_count">%1$s λήψεις</string>
     <string name="nexus_sign_in_first">Συνδεθείτε στο Nexus Mods με το κλειδί API σας για λήψη.</string>
