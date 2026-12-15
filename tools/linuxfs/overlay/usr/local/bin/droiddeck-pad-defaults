@@ -91,18 +91,27 @@ def rpcs3_shader_mode():
 
 
 
-def ini_section(lines, name, case_insensitive=False):
+def _ini_sections(lines, name, case_insensitive=False):
     target = name.lower() if case_insensitive else name
+    spans = []
     start = None
     for i, l in enumerate(lines):
         t = l.strip()
         if t.startswith("[") and t.endswith("]"):
             if start is not None:
-                return start, i
+                spans.append((start, i))
+                start = None
             sec = t[1:-1].strip()
             if (sec.lower() if case_insensitive else sec) == target:
                 start = i + 1
-    return (start, len(lines)) if start is not None else None
+    if start is not None:
+        spans.append((start, len(lines)))
+    return spans
+
+
+def ini_section(lines, name, case_insensitive=False):
+    spans = _ini_sections(lines, name, case_insensitive=case_insensitive)
+    return spans[0] if spans else None
 
 
 def patch_ini_section(path, section, body, what, needle="SDL-", require=None, done="Player 1 on the controller",
@@ -170,35 +179,45 @@ def ini_get(path, section, key, case_insensitive=False):
             lines = f.read().splitlines()
     except OSError:
         return None
-    span = ini_section(lines, section, case_insensitive=case_insensitive)
-    if not span:
+    spans = _ini_sections(lines, section, case_insensitive=True) if case_insensitive else (
+        [s] if (s := ini_section(lines, section)) else []
+    )
+    if not spans:
         return None
     target = key.lower() if case_insensitive else key
-    for l in lines[span[0]:span[1]]:
-        if "=" in l:
-            k = l.split("=", 1)[0].strip()
-            if (k.lower() if case_insensitive else k) == target:
-                return l.split("=", 1)[1].strip()
+    for start, end in spans:
+        for l in lines[start:end]:
+            if "=" in l:
+                k = l.split("=", 1)[0].strip()
+                if (k.lower() if case_insensitive else k) == target:
+                    return l.split("=", 1)[1].strip()
     return None
 
 
 def ini_set(path, section, key, value, case_insensitive=False):
     with open(path, encoding="utf-8-sig", errors="replace") as f:
         lines = f.read().splitlines()
-    span = ini_section(lines, section, case_insensitive=case_insensitive)
-    if span is None:
+    spans = _ini_sections(lines, section, case_insensitive=True) if case_insensitive else (
+        [s] if (s := ini_section(lines, section)) else []
+    )
+    if not spans:
         lines += ["", f"[{section}]", f"{key} = {value}"]
     else:
         target = key.lower() if case_insensitive else key
-        for i in range(span[0], span[1]):
-            if "=" in lines[i]:
-                k = lines[i].split("=", 1)[0].strip()
-                if (k.lower() if case_insensitive else k) == target:
-                    lines[i] = f"{key} = {value}"
-                    break
+        matches = [
+            i for start, end in spans for i in range(start, end)
+            if "=" in lines[i] and (
+                lines[i].split("=", 1)[0].strip().lower() if case_insensitive else lines[i].split("=", 1)[0].strip()
+            ) == target
+        ]
+        if matches:
+            lines[matches[0]] = f"{key} = {value}"
+            if case_insensitive:
+                for i in reversed(matches[1:]):
+                    del lines[i]
         else:
-            end = span[1]
-            while end > span[0] and not lines[end - 1].strip():
+            start, end = spans[0]
+            while end > start and not lines[end - 1].strip():
                 end -= 1
             lines.insert(end, f"{key} = {value}")
     with open(path + ".tmp", "w", encoding="utf-8") as f:

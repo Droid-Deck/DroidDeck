@@ -290,6 +290,39 @@ class Armsx2BiosDefaults(unittest.TestCase):
                 self.assertEqual(values.get(("Pad1", "Up")), "SDL-0/DPadUp")
                 self.assertEqual(values.get(("Pad1", "Cross")), "SDL-0/A")
 
+    def test_duplicate_case_variant_folders_preserves_valid_custom_bios(self):
+        custom = self.tmp / "custom-bios"
+        write_ps2_bios(custom / "custom.bin")
+        write_ps2_bios(self.roms / "bios/other.bin")
+        self.ini.parent.mkdir(parents=True)
+        self.ini.write_text(
+            "[UI]\nSettingsVersion = 1\n\n"
+            "[folders]\nSnapshots = snaps\n\n"
+            f"[Folders]\nBios = {custom}\n\n"
+            "[Filenames]\nBIOS = custom.bin\n",
+            encoding="utf-8",
+        )
+        values = self.run_script()
+        self.assertEqual(values[("Folders", "Bios")], str(custom))
+        self.assertNotIn(("folders", "Bios"), values)
+        self.assertEqual(values[("Filenames", "BIOS")], "custom.bin")
+
+    def test_duplicate_case_variant_folders_updates_stale_bios_in_place(self):
+        write_ps2_bios(self.roms / "bios/ps2-0230a-20080220.bin")
+        self.ini.parent.mkdir(parents=True)
+        self.ini.write_text(
+            "[UI]\nSettingsVersion = 1\n\n"
+            "[folders]\nSnapshots = snaps\n\n"
+            "[Folders]\nBios = /missing/bios\n",
+            encoding="utf-8",
+        )
+        values = self.run_script()
+        self.assertEqual(values[("Folders", "Bios")], str(self.roms / "bios"))
+        self.assertNotIn(("folders", "Bios"), values)
+        self.assertEqual(values[("Filenames", "BIOS")], "ps2-0230a-20080220.bin")
+        lines = self.ini.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(sum(1 for l in lines if l.lower().startswith("bios =")), 2)
+
 
 if __name__ == "__main__":
     unittest.main()
