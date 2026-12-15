@@ -149,9 +149,12 @@ class NoSteamLaunchTest(unittest.TestCase):
                 self.assertEqual(args, [str(exe), "-own"])
 
     def test_a_relative_install_path_from_the_launch_options_keeps_the_game_itself(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            args, exe = self.launch(tmp, ("files/bin-arm64",), "STEAM_COMPAT_INSTALL_PATH=Game %command%")
-            self.assertEqual(args, [str(exe), "-own"])
+        link = "steam2ea://launchgame/1774580?platform=steam"
+        for options, expected in (("STEAM_COMPAT_INSTALL_PATH=Game %command%", None), ("", link)):
+            with self.subTest(options=options), tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.dict(RUN, {"steam_ea_link": lambda appid, install, compatdata: link}):
+                args, exe = self.launch(tmp, ("files/bin-arm64",), options)
+                self.assertEqual(args, [expected] if expected else [str(exe), "-own"])
 
     def test_the_prefix_from_the_launch_options_decides(self):
         with tempfile.TemporaryDirectory() as tmp:
