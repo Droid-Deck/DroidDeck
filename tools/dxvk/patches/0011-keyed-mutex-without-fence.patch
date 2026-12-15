@@ -1,9 +1,8 @@
 diff --git a/src/dxvk/dxvk_image.cpp b/src/dxvk/dxvk_image.cpp
-index 3b5b739..0b0421e 100644
+index b3d92546..1c6b0b76 100644
 --- a/src/dxvk/dxvk_image.cpp
 +++ b/src/dxvk/dxvk_image.cpp
-@@ -43,83 +43,89 @@ namespace dxvk {
-   }
+@@ -44,95 +44,101 @@ namespace dxvk {
  
      
    DxvkKeyedMutex::~DxvkKeyedMutex() {
@@ -20,27 +19,28 @@ index 3b5b739..0b0421e 100644
        return DXGI_ERROR_INVALID_CALL;
  
      LARGE_INTEGER timeout = { };
+     timeout.QuadPart = int64_t(milliseconds) * -10000;
+ 
      D3DKMT_ACQUIREKEYEDMUTEX acquire = { };
      acquire.hKeyedMutex = m_kmtLocal;
      acquire.Key = key;
--    acquire.pTimeout = &timeout;
--    timeout.QuadPart = milliseconds * -10000;
-+    acquire.pTimeout = milliseconds == INFINITE ? nullptr : &timeout;
-+    timeout.QuadPart = int64_t(milliseconds) * -10000;
+     acquire.pTimeout = milliseconds == INFINITE ? nullptr : &timeout;
  
      NTSTATUS status = D3DKMTAcquireKeyedMutex(&acquire);
+ 
      if (status == STATUS_TIMEOUT)
        return WAIT_TIMEOUT;
      if (status)
        return DXGI_ERROR_INVALID_CALL;
  
 -    VkSemaphore semaphore = m_fence->handle();
++    if (m_fence) {
++      VkSemaphore semaphore = m_fence->handle();
+ 
 -    VkSemaphoreWaitInfo info = { VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO };
 -    info.semaphoreCount = 1;
 -    info.pSemaphores = &semaphore;
 -    info.pValues = &acquire.FenceValue;
-+    if (m_fence) {
-+      VkSemaphore semaphore = m_fence->handle();
 +      VkSemaphoreWaitInfo info = { VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO };
 +      info.semaphoreCount = 1;
 +      info.pSemaphores = &semaphore;
@@ -109,3 +109,13 @@ index 3b5b739..0b0421e 100644
      m_vkd           (device->vkd()),
      m_properties    (memFlags),
      m_shaderStages  (util::shaderStages(createInfo.stages)),
+     m_info          (createInfo) {
+     m_allocator->registerResource(this);
+ 
+     copyFormatList(createInfo.viewFormatCount, createInfo.viewFormats);
+     m_unifiedLayoutAvailable = device->features().khrUnifiedImageLayouts.unifiedImageLayouts;
+ 
+     // Assign debug name to image
+     if (device->debugFlags().test(DxvkDebugFlag::Capture)) {
+       m_debugName = createDebugName(createInfo.debugName);
+       m_info.debugName = m_debugName.c_str();

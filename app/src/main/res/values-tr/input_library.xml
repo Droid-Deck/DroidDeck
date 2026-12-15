@@ -113,6 +113,8 @@
     <string name="input_back_taps_hint">İlk eylem: tek dokunuş. İkinci eylem: çift dokunuş.</string>
     <string name="input_toggle_button">Aç/kapa düğmesi</string>
     <string name="input_toggle_button_hint">Basılı tutmak için dokunun, bırakmak için tekrar dokunun. Menü açmak veya profil değiştirmek düğmeyi bırakır.</string>
+    <string name="input_turbo_button">Turbo</string>
+    <string name="input_turbo_button_hint">Basılı tuttuğunuz sürece düğmeye saniyede yaklaşık on kez basar.</string>
     <string name="input_button_shape">Şekil</string>
     <string name="input_shape_rounded">Yuvarlatılmış</string>
     <string name="input_shape_pill">Kapsül</string>
@@ -126,4 +128,6 @@
     <string name="input_diagonal_neighbors">Komşu yönler</string>
     <string name="input_imported_keys_hint">Eski ekran tuşlarınız aşağıda içe aktarılmış profiller olarak kaydedildi. Kullanmak veya düzenlemek için birini seçin. Geçerli profil seçimleriniz korundu.</string>
     <string name="input_import_failed">Eski ekran tuşları otomatik olarak içe aktarılamadı. Özgün ayarlar korundu.</string>
+    <string name="input_adaptive_capture">Uyarlanabilir dokunma alanı</string>
+    <string name="input_library_recovery_saved">Önceki denetleyici ayarları bir kurtarma kopyasına kaydedildi. Mevcut profillerinizi düzenlemeye devam edebilirsiniz.</string>
 </resources>

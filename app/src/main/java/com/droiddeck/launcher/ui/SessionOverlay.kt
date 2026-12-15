@@ -264,6 +264,7 @@ class DrawerActions(
     val hudConfig: Map<String, String> = emptyMap(),
     val gpuClockPin: Boolean = false,
     val frameGen: FrameGen.Mode,
+    val liveFrameGen: FrameGen.Mode? = null,
     val frameGenTargetGameId: String? = null,
     val frameGenTargetGameName: String? = null,
     val hasGameOverride: Boolean = false,
@@ -271,6 +272,7 @@ class DrawerActions(
     val oscMode: String,
     val suspendPolicy: String,
     val steamDownloadsInBackground: Boolean = false,
+    val diskSpill: Boolean = false,
     val micAvailable: Boolean = false,
     val micEnabled: Boolean = false,
     val onMicEnabled: (Boolean) -> Unit = {},
@@ -290,6 +292,7 @@ class DrawerActions(
     val fexPreset: String,
     val upscaler: Int = 0,
     val upscaleSharpness: Int = 75,
+    val upscaleFrameGenOrder: Int = SessionPrefs.UPSCALE_ORDER_AUTO,
     val integerScaling: Boolean = false,
     val onIntegerScaling: (Boolean) -> Unit = {},
     val picturePosition: String = "center",
@@ -301,6 +304,7 @@ class DrawerActions(
     val screenEffectsTarget: String = "auto",
     val screenEffectsTargets: List<Pair<String, String>> = emptyList(),
     val screenEffectsCanDelete: Boolean = false,
+    val screenEffectsAppliesToLiveOutput: Boolean = true,
     val cardboard: Cardboard = Cardboard.OFF,
     val cardboardSensor: Boolean = false,
     val steamVr: SteamVr.Status? = null,
@@ -331,6 +335,7 @@ class DrawerActions(
     val onHudExport: () -> Unit = {},
     val onFrameGenPick: (FrameGen.Mode) -> Unit,
     val onFrameGenReset: () -> Unit = {},
+    val onLsfgFlowScale: () -> Unit = {},
     val fpsLimit: Int = 0,
     val onFpsLimit: (Int) -> Unit = {},
     val cornerTap: Boolean = false,
@@ -367,8 +372,9 @@ class DrawerActions(
     val onAirTriggerLed: (AirTriggerLed) -> Unit = {},
     val onSuspendPolicy: (String) -> Unit,
     val onSteamDownloadsInBackground: (Boolean) -> Unit = {},
+    val onDiskSpill: (Boolean) -> Unit = {},
     val onBackActionsInverted: (Boolean) -> Unit,
-    val lowLatency: Boolean = true,
+    val lowLatency: Boolean = SessionPrefs.LOW_LATENCY_DEFAULT,
     val onLowLatency: (Boolean) -> Unit = {},
     val evdevMouse: Boolean = false,
     val onEvdevMouse: (Boolean) -> Unit = {},
@@ -381,6 +387,9 @@ class DrawerActions(
     val onInputSelection: (com.droiddeck.launcher.input.InputRole?) -> Unit = {},
     /** The game in front, as its key and name, when its controls can differ from the profile's. */
     val inputGame: Pair<String, String>? = null,
+    /** The game in front's own stick dead zone; null follows the global one. */
+    val gameDeadZone: Int? = null,
+    val onGameDeadZone: (Int?) -> Unit = {},
     val gesturesForGame: Boolean = false,
     val onEditButtons: () -> Unit = {},
     val onEditLayout: (() -> Unit)? = null,
@@ -392,6 +401,7 @@ class DrawerActions(
     val onUpscaler: (Int) -> Unit = {},
     val onPresetUpscaler: (Int) -> Unit = onUpscaler,
     val onUpscaleSharpness: (Int) -> Unit = {},
+    val onUpscaleFrameGenOrder: (Int) -> Unit = {},
     val onEffects: (ScreenEffects) -> Unit = {},
     val onScreenEffectsTarget: (String) -> Unit = {},
     val onScreenEffectsReset: () -> Unit = {},
@@ -820,6 +830,14 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
         }
         c?.let {
             ToggleRow(host, "rumble", rumbleLabel, null, it.rumble, chipModifier = track("rumble"), onChange = a.onRumble)
+            if (a.inputGame != null) {
+                val following = stringResource(R.string.game_settings_default) + " (" + stringResource(R.string.ctrl_percent, it.deadZone) + ")"
+                ChoiceRow(host, "game-dead-zone", stringResource(R.string.ctrl_dead_zone), stringResource(R.string.flow_scope_this_game),
+                    listOf(GAME_DEAD_ZONE_DEFAULT to following) + ControllerPrefs.deadZones.map { zone -> zone to stringResource(R.string.ctrl_percent, zone) },
+                    a.gameDeadZone ?: GAME_DEAD_ZONE_DEFAULT, chipModifier = track("game-dead-zone")) { picked ->
+                    a.onGameDeadZone(picked.takeUnless { it == GAME_DEAD_ZONE_DEFAULT })
+                }
+            }
         }
         a.directController?.let {
             ToggleRow(host, "direct-controller", directControllerLabel, null, it, chipModifier = track("direct-controller"), onChange = a.onDirectController)
@@ -1012,6 +1030,7 @@ private fun DrawerFrameGenSettings(host: MenuHost, a: DrawerActions, track: (Str
             gameProfileId = a.frameGenTargetGameId,
             hasGameOverride = a.hasGameOverride,
             onResetGame = a.onFrameGenReset,
+            onLsfgFlowScale = a.onLsfgFlowScale,
             focusModifier = track("frame-generation"),
             sessionHost = host,
         )
@@ -1051,10 +1070,33 @@ private fun DrawerDisplayPage(host: MenuHost, a: DrawerActions, track: (String) 
         if (SessionPrefs.upscalerHasSharpness(a.upscaler)) SliderRow(
             stringResource(R.string.display_sharpness), null, a.upscaleSharpness, 0..100, step = 5,
             format = { "$it%" }, modifier = track("upscale-sharpness"), onChange = a.onUpscaleSharpness)
+        if (SessionPrefs.upscalerIsSpatial(a.upscaler) && a.frameGen.engine != FrameGen.ENGINE_OFF) {
+            val autoAfter = SessionPrefs.autoUpscaleOrderHint(
+                a.upscaler,
+                // What the compositor runs: a profile picked in the menu, or the game selected in Steam, need not be it.
+                a.liveFrameGen,
+                // SteamVR runs the Cardboard pass too, and so does every glasses picture but a flat one in 2D mode.
+                // Which of them is on is not read here, so "after" is not named while glasses are plugged in.
+                // "Before" still is where Auto picks it: that line is true with or without the pass.
+                afterMayBeUnavailable = a.effects.any || a.cardboard.enabled || a.glassesPresent ||
+                    a.steamVr == SteamVr.Status.RUNNING,
+                appliesToLiveOutput = a.screenEffectsAppliesToLiveOutput,
+            )
+            val orderHint = if (a.upscaleFrameGenOrder == SessionPrefs.UPSCALE_ORDER_AUTO) autoAfter?.let {
+                stringResource(if (it) R.string.display_upscale_order_auto_after else R.string.display_upscale_order_auto_before)
+            } else null
+            ChoiceRow(
+                host, "upscale-framegen-order", stringResource(R.string.display_upscale_order), orderHint,
+                SessionPrefs.upscaleOrderChoices(LocalContext.current), a.upscaleFrameGenOrder,
+                note = stringResource(R.string.display_upscale_order_note),
+                chipModifier = track("upscale-framegen-order"), onPick = a.onUpscaleFrameGenOrder,
+            )
+        }
     }
     SecondScreenGroup(host, a, track)
 }
 
+private const val GAME_DEAD_ZONE_DEFAULT = -1
 private const val GAME_ZOOM_MIN = 100
 private const val GAME_ZOOM_MAX = 300
 private const val GAME_ZOOM_STEP = 25
@@ -1203,6 +1245,11 @@ private fun DrawerSessionPage(host: MenuHost, a: DrawerActions, track: (String) 
             host, "background-downloads", stringResource(R.string.mode_background_downloads),
             stringResource(R.string.mode_background_downloads_hint), a.steamDownloadsInBackground,
             chipModifier = track("background-downloads"), onChange = a.onSteamDownloadsInBackground,
+        )
+        if (a.suspendPolicy != SessionPrefs.SUSPEND_NEVER || a.diskSpill) ToggleRow(
+            host, "disk-spill", stringResource(R.string.mode_disk_spill),
+            stringResource(R.string.mode_disk_spill_hint), a.diskSpill,
+            chipModifier = track("disk-spill"), onChange = a.onDiskSpill,
         )
         if (a.pipSupported) ToggleRow(host, "pip-auto", stringResource(R.string.pip_auto), null,
             a.pipAutoEnter, chipModifier = track("pip-auto"), onChange = a.onPipAutoEnter)
@@ -1752,7 +1799,7 @@ internal fun secondScreenModes(none: Boolean, deckPad: Boolean, sessionPanels: B
         (if (deckPad) listOf(SecondScreenMode.DECK_CONTROLS) else emptyList()) + listOf(SecondScreenMode.CUSTOM_CONTROLS) +
         (if (sessionPanels) SecondScreenMode.dashboardPanels else emptyList()) +
         (if (sessionPanels && steam) listOf(SecondScreenMode.STEAM_QAM, SecondScreenMode.ART) else emptyList()) +
-        (if (sessionPanels) listOf(SecondScreenMode.GUIDES, SecondScreenMode.MIRROR) else emptyList()) +
+        (if (sessionPanels) listOf(SecondScreenMode.GUIDES, SecondScreenMode.MIRROR, SecondScreenMode.COMPANION) else emptyList()) +
         (if (desktop) listOf(SecondScreenMode.DESKTOP) else emptyList())
 
 private val DRAWER_MIN_WIDTH = 300.dp
@@ -1986,10 +2033,17 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
     var choice by remember(scope) { mutableStateOf(com.droiddeck.launcher.core.GameUpscaler.choice(stored, scope)) }
     var saveFailed by remember(scope) { mutableStateOf<String?>(null) }
     val saveRequests = remember(scope) { java.util.concurrent.atomic.AtomicInteger() }
-    val npuHere = remember { com.droiddeck.launcher.session.UpscaleComponent.npuArch() != null }
+    // Checked every second with the status: the NPU can be switched on (or off) while the session runs (Odin 3 Portal).
+    var npuHere by remember { mutableStateOf(com.droiddeck.launcher.session.UpscaleComponent.npuArch() != null) }
+    var npuOff by remember { mutableStateOf(!npuHere && com.droiddeck.launcher.session.UpscaleComponent.npuSwitchedOff()) }
     var status by remember { mutableStateOf<com.droiddeck.launcher.core.GameUpscaler.Status?>(null) }
     var waiting by remember { mutableStateOf(false) }
     var hasFiles by remember(scope) { mutableStateOf(false) }
+    // Render size labels: the running game's live output only when it is the selected profile's game, else what was
+    // recorded for this game (refreshed every second), else the game resolution DroidDeck sets.
+    var liveOutput by remember(scope) { mutableStateOf<Pair<Int, Int>?>(null) }
+    var savedOutput by remember(scope) { mutableStateOf<Pair<Int, Int>?>(null) }
+    val outputGuess = remember(scope) { com.droiddeck.launcher.session.UpscaleComponent.gameOutputGuess(context, stored, scope) }
     LaunchedEffect(scope) {
         while (true) {
             val now = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -2000,8 +2054,22 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
                 )
             }
             status = now.first
+            val outputs = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.droiddeck.launcher.session.UpscaleComponent.noteOutput(context, now.first)
+                val running = com.droiddeck.launcher.session.UpscaleComponent.launchScan(context)?.appId == scope
+                val live = now.first?.takeIf { running && it.active }?.let { com.droiddeck.launcher.session.UpscaleComponent.parseSize(it.output) }
+                live to com.droiddeck.launcher.session.UpscaleComponent.lastOutput(context, scope)
+            }
+            liveOutput = outputs.first
+            savedOutput = outputs.second
             waiting = now.second
             hasFiles = now.third
+            val npu = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val usable = com.droiddeck.launcher.session.UpscaleComponent.npuArch() != null
+                usable to (!usable && com.droiddeck.launcher.session.UpscaleComponent.npuSwitchedOff())
+            }
+            npuHere = npu.first
+            npuOff = npu.second
             delay(1000)
         }
     }
@@ -2018,7 +2086,8 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
         com.droiddeck.launcher.core.GameUpscaler.Mode.DLSS to stringResource(R.string.game_upscaler_mode_dlss),
         com.droiddeck.launcher.core.GameUpscaler.Mode.NATIVE_FSR4 to stringResource(R.string.game_upscaler_mode_native),
     )
-    val engines = com.droiddeck.launcher.core.GameUpscaler.Engine.entries.filter { !it.npu || npuHere }.map { engine ->
+    val npuOffLabel = stringResource(R.string.game_upscaler_npu_off)
+    val engines = com.droiddeck.launcher.core.GameUpscaler.Engine.entries.filter { !it.npu || npuHere || npuOff }.map { engine ->
         engine to stringResource(when (engine) {
             com.droiddeck.launcher.core.GameUpscaler.Engine.FSR4_LITE_GPU -> R.string.game_upscaler_engine_fsr4_lite
             com.droiddeck.launcher.core.GameUpscaler.Engine.FSR4_FULL_GPU -> R.string.game_upscaler_engine_fsr4_full
@@ -2027,12 +2096,28 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
             com.droiddeck.launcher.core.GameUpscaler.Engine.SGSR2 -> R.string.game_upscaler_engine_sgsr2
             com.droiddeck.launcher.core.GameUpscaler.Engine.FSR4_NPU -> R.string.game_upscaler_engine_fsr4_npu
             com.droiddeck.launcher.core.GameUpscaler.Engine.FSR4_LITE_NPU -> R.string.game_upscaler_engine_fsr4_lite_npu
-        })
+        }).let { label -> if (engine.npu && npuOff) "$label · $npuOffLabel" else label }
     }
     val sharpness = com.droiddeck.launcher.core.GameUpscaler.sharpnessSteps.map { it to stringResource(R.string.game_upscaler_sharpness_value, it) }
+    // Render sizes labelled with the size the running game is upscaled to (else the one it last ran at); the choice
+    // reaches the game at its next launch, when it asks the upscaler how small to draw.
+    val renderOutput = liveOutput ?: savedOutput ?: outputGuess
+    val renderSizes: List<Pair<com.droiddeck.launcher.core.GameUpscaler.RenderSize?, String>> =
+        listOf<Pair<com.droiddeck.launcher.core.GameUpscaler.RenderSize?, String>>(null to stringResource(R.string.game_upscaler_render_game)) +
+            com.droiddeck.launcher.core.GameUpscaler.RenderSize.entries.map { render ->
+                val name = stringResource(when (render) {
+                    com.droiddeck.launcher.core.GameUpscaler.RenderSize.QUALITY -> R.string.game_upscaler_render_quality
+                    com.droiddeck.launcher.core.GameUpscaler.RenderSize.BALANCED -> R.string.game_upscaler_render_balanced
+                    com.droiddeck.launcher.core.GameUpscaler.RenderSize.PERFORMANCE -> R.string.game_upscaler_render_performance
+                    com.droiddeck.launcher.core.GameUpscaler.RenderSize.ULTRA -> R.string.game_upscaler_render_ultra
+                })
+                render to render.size(renderOutput).let { (w, h) -> "$w×$h · $name" }
+            }
     val waitingText = stringResource(R.string.game_upscaler_waiting)
     /** Saved for the game; when it is the game running, its layer follows engine and sharpness at once, and stays on in Auto. */
     fun applyChoice(next: com.droiddeck.launcher.core.GameUpscaler.Choice?) {
+        // An NPU engine switched on moves the game to DroidDeck-Bionic from its next start (the only Proton it runs in).
+        if (next != null && next.engine.npu && (npuHere || npuOff) && current?.engine?.npu != true) moveToBionicForNpu(context, scope)
         choice = next
         saveFailed = null
         val request = saveRequests.incrementAndGet()
@@ -2073,7 +2158,13 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
         ChoiceRow(host, "upscale-mode", stringResource(R.string.game_upscaler_mode),
             saveFailed?.let { stringResource(R.string.comp_game_save_failed, it) },
             modes, current?.mode, chipModifier = track("upscale-mode")) { mode ->
-            applyChoice(mode?.let { (current ?: com.droiddeck.launcher.core.GameUpscaler.Choice(it)).copy(mode = it) })
+            // A first choice takes the NPU engine where it can run (NPU there or switched off, DroidDeck-Bionic offered).
+            val first = (npuHere || npuOff) && com.droiddeck.launcher.runtime.NativeGuest.enabled(context)
+            applyChoice(mode?.let {
+                (current ?: com.droiddeck.launcher.core.GameUpscaler.Choice(it,
+                    engine = if (first) com.droiddeck.launcher.core.GameUpscaler.Engine.FSR4_LITE_NPU
+                    else com.droiddeck.launcher.core.GameUpscaler.DEFAULT_ENGINE)).copy(mode = it)
+            })
         }
         if (current == null) return@SettingsGroup
         ChoiceRow(host, "upscale-engine", stringResource(R.string.game_upscaler_engine),
@@ -2082,6 +2173,8 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
             engines, current.engine, chipModifier = track("upscale-engine")) { engine -> applyChoice(current.copy(engine = engine)) }
         ChoiceRow(host, "upscale-sharpness", stringResource(R.string.game_upscaler_sharpness), null,
             sharpness, current.sharpness, chipModifier = track("upscale-sharpness")) { value -> applyChoice(current.copy(sharpness = value)) }
+        ChoiceRow(host, "upscale-render", stringResource(R.string.game_upscaler_render), null,
+            renderSizes, current.render, chipModifier = track("upscale-render")) { render -> applyChoice(current.copy(render = render)) }
         if (current.engine.npu && npuHere) {
             val prep = rememberNpuPrep()
             ActionRow(npuPrepLabel(prep), null, npuPrepButton(prep), onClick = { com.droiddeck.launcher.session.UpscaleNpuCache.prepare(context) },

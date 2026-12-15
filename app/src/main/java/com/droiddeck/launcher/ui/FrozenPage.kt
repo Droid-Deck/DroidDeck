@@ -85,6 +85,10 @@ internal fun FrozenTabPage(s: FrontEndState, a: FrontEndActions, modifier: Modif
             Text(stringResource(R.string.frozen_empty), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             return@Column
         }
+        Text(
+            stringResource(R.string.frozen_build_warning), fontSize = 14.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 12.dp),
+        )
         val total = android.text.format.Formatter.formatShortFileSize(context, sessions.sumOf { it.bytes })
         SettingsGroup(stringResource(R.string.frozen_session), detail = total) {
             sessions.forEachIndexed { index, entry ->

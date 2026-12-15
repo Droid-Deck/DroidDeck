@@ -24,6 +24,21 @@ MODULE = runpy.run_path(str(BIN / "droiddeck-game-env"))
 COMPAT = runpy.run_path(str(BIN / "steam-compatibility"))
 STATE = tempfile.TemporaryDirectory()
 COMPAT["main"].__globals__["COMPAT_DIR"] = STATE.name
+MODULE["sha_ni_openssl"].__globals__["OPENSSL_SCAN_CACHE"] = Path(STATE.name) / "openssl-sha-ni.json"
+
+
+def loader(path, resources=b"", machine=0x14C, section=b".rsrc", legacy=False, tail=b"", pe=0x80, data=0x400):
+    dos = bytearray(pe)
+    dos[:2] = b"MZ"
+    dos[0x3C:0x40] = pe.to_bytes(4, "little")
+    if legacy:
+        dos[0x30:0x34] = b"Inno"
+    header = b"PE\0\0" + machine.to_bytes(2, "little") + (1).to_bytes(2, "little") + bytes(12) \
+        + (0xE0).to_bytes(2, "little") + bytes(2)
+    entry = section.ljust(8, b"\0") + bytes(8) + len(resources).to_bytes(4, "little") \
+        + data.to_bytes(4, "little") + bytes(16)
+    path.write_bytes((bytes(dos) + header + bytes(0xE0) + entry).ljust(data, b"\0") + resources + tail)
+    return str(path)
 
 
 class UpscalerSettingsTest(unittest.TestCase):
@@ -120,6 +135,14 @@ class UpscalerSettingsTest(unittest.TestCase):
         with patch.object(MODULE["upscale_settings"].__globals__["os"].path, "exists", return_value=False):
             result, _ = MODULE["upscale_settings"](env, None)
         self.assertEqual("fsr4_1_lite_gpu", result["DROIDDECK_UPSCALE_BACKEND"])
+
+    def test_render_size_reaches_the_bridges_and_npu_sync_is_ignored(self):
+        env, _ = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr", "DROIDDECK_UPSCALE_RENDER": "performance",
+                                             "DROIDDECK_UPSCALE_NPU_SYNC": "1"}, None)
+        self.assertEqual("2.0", env["DROIDDECK_UPSCALE_RENDER_SCALE"])
+        self.assertEqual("async", env["DROIDDECK_UPSCALE_NPU_SYNC"])
+        env, _ = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr", "DROIDDECK_UPSCALE_RENDER": "bogus"}, None)
+        self.assertNotIn("DROIDDECK_UPSCALE_RENDER_SCALE", env)
 
     def test_fsr_mode_overrides_the_upscaler_dlls_without_spoofing(self):
         env, _ = MODULE["upscale_settings"]({"DROIDDECK_UPSCALE_MODE": "fsr", "WINEDLLOVERRIDES": "dxgi=n"}, None)
@@ -329,6 +352,93 @@ class UpscalerSettingsTest(unittest.TestCase):
             self.assertNotIn("CurrentControlSet", text)
         finally:
             shutil.rmtree(prefix)
+
+
+class OpenSslShaNiTest(unittest.TestCase):
+    CRYPTO_OFF = {"FEX_HOSTFEATURES": "disablecrypto"}
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.cache = self.root / "cache/openssl-sha-ni.json"
+        self.patch = patch.dict(MODULE["sha_ni_openssl"].__globals__, {"OPENSSL_SCAN_CACHE": self.cache})
+        self.patch.start()
+
+    def tearDown(self):
+        self.patch.stop()
+        self.tmp.cleanup()
+
+    def binary(self, path, version=b"", machine=0x8664, header_at=0x80):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        dos = bytearray(header_at)
+        dos[:2] = b"MZ"
+        dos[0x3C:0x40] = header_at.to_bytes(4, "little")
+        header = b"PE\0\0" + machine.to_bytes(2, "little") + bytes(18)
+        path.write_bytes(bytes(dos) + header + bytes(0x3000) + version + bytes(64))
+        return str(path)
+
+    def fixes(self, exe):
+        return MODULE["engine_fixes"](exe, [])
+
+    def test_an_unreal_game_with_the_broken_openssl_runs_without_crypto_extensions_from_either_executable(self):
+        game = self.root / "Spyro Reignited Trilogy"
+        launcher = self.binary(game / "Spyro.exe")
+        shipping = self.binary(game / "Falcon/Binaries/Win64/Spyro-Win64-Shipping.exe", b"OpenSSL 1.0.2g  1 Mar 2016")
+        for exe in (launcher, shipping):
+            env, extra, notes = self.fixes(exe)
+            self.assertEqual((env, extra), (self.CRYPTO_OFF, []), exe)
+            self.assertTrue(any(note.startswith("OpenSSL 1.0.2 to 1.0.2h") for note in notes))
+        config = {"version": 1, "games": {"42": {"FEX_HOSTFEATURES": "off"}}}
+        self.assertEqual(MODULE["apply_config"]({}, {"version": 1}, "42", env)["FEX_HOSTFEATURES"], "disablecrypto")
+        self.assertEqual(MODULE["apply_config"]({}, config, "42", env)["FEX_HOSTFEATURES"], "off")
+
+    def test_only_the_releases_before_the_fix_count(self):
+        for version in (b"OpenSSL 1.0.2 22 Jan 2015", b"OpenSSL 1.0.2a 19 Mar 2015", b"OpenSSL 1.0.2h  3 May 2016"):
+            exe = self.binary(self.root / version.decode().replace(" ", "_") / "Game.exe", version)
+            self.assertEqual(self.fixes(exe)[0], self.CRYPTO_OFF, version)
+        for version in (b"OpenSSL 1.0.2i  22 Sep 2016", b"OpenSSL 1.0.2u  20 Dec 2019", b"OpenSSL 1.1.0  25 Aug 2016",
+                        b"OpenSSL 1.0.1u  22 Sep 2016", b""):
+            exe = self.binary(self.root / (version.decode().replace(" ", "_") or "none") / "Game.exe", version)
+            self.assertEqual(self.fixes(exe), ({}, [], []), version)
+
+    def test_a_32_bit_binary_or_a_text_file_does_not_count(self):
+        exe = self.binary(self.root / "x86/Game.exe", b"OpenSSL 1.0.2g  1 Mar 2016", machine=0x14C)
+        self.assertEqual(self.fixes(exe), ({}, [], []))
+        notes = self.root / "notes/Game.exe"
+        notes.parent.mkdir()
+        notes.write_bytes(b"OpenSSL 1.0.2g  1 Mar 2016")
+        self.assertEqual(self.fixes(str(notes)), ({}, [], []))
+        self.assertEqual(self.fixes(str(self.root / "missing/Game.exe")), ({}, [], []))
+
+    def test_an_openssl_dll_beside_the_game_counts(self):
+        exe = self.binary(self.root / "dll/Game.exe")
+        self.binary(self.root / "dll/LIBEAY32.dll", b"OpenSSL 1.0.2d 9 Jul 2015")
+        self.assertEqual(self.fixes(exe)[0], self.CRYPTO_OFF)
+        game = self.root / "unreal"
+        launcher = self.binary(game / "Game.exe")
+        self.binary(game / "Game/Binaries/Win64/Game-Win64-Shipping.exe")
+        self.binary(game / "Game/Binaries/Win64/libeay32.dll", b"OpenSSL 1.0.2h  3 May 2016")
+        self.assertEqual(self.fixes(launcher)[0], self.CRYPTO_OFF)
+
+    def test_a_pe_header_far_into_the_file_is_read(self):
+        exe = self.binary(self.root / "far/Game.exe", b"OpenSSL 1.0.2g  1 Mar 2016", header_at=0x2000)
+        self.assertEqual(self.fixes(exe)[0], self.CRYPTO_OFF)
+
+    def test_the_scan_is_kept_until_the_binary_changes(self):
+        exe = self.binary(self.root / "cached/Game.exe", b"OpenSSL 1.0.2g  1 Mar 2016")
+        self.assertTrue(MODULE["sha_ni_openssl"](exe))
+        cache = json.loads(self.cache.read_text())
+        self.assertEqual([entry["bug"] for entry in cache.values()], [True])
+        key = next(iter(cache))
+        cache[key]["bug"] = False
+        self.cache.write_text(json.dumps(cache))
+        self.assertFalse(MODULE["sha_ni_openssl"](exe))
+        self.binary(Path(exe), b"OpenSSL 1.0.2g  1 Mar 2016 ")
+        self.assertTrue(MODULE["sha_ni_openssl"](exe))
+        os.unlink(exe)
+        self.binary(self.root / "cached/Other.exe")
+        MODULE["sha_ni_openssl"](str(self.root / "cached/Other.exe"))
+        self.assertNotIn(key, json.loads(self.cache.read_text()))
 
 
 class ProducerAcquireGameEnvironmentTest(unittest.TestCase):
@@ -1268,6 +1378,46 @@ class GameEnvironmentTest(unittest.TestCase):
                                             env=env, text=True, capture_output=True, check=True)
                     self.assertEqual(result.stdout.strip().splitlines()[-1], expected)
 
+    def test_nvapi_is_off_unless_the_user_chose_an_nvapi_setting(self):
+        cases = (
+            ({}, {"PROTON_DISABLE_NVAPI": "1"}),
+            ({"WINEDLLOVERRIDES": "nvcuda=n,b"}, {"WINEDLLOVERRIDES": "nvcuda=n,b", "PROTON_DISABLE_NVAPI": "1"}),
+            ({"PROTON_DISABLE_NVAPI": "0"}, {"PROTON_DISABLE_NVAPI": "0"}),
+            ({"PROTON_DISABLE_NVAPI": ""}, {"PROTON_DISABLE_NVAPI": ""}),
+            ({"PROTON_FORCE_NVAPI": "1"}, {"PROTON_FORCE_NVAPI": "1"}),
+            ({"DXVK_ENABLE_NVAPI": "1"}, {"DXVK_ENABLE_NVAPI": "1"}),
+        )
+        for before, after in cases:
+            with self.subTest(env=before):
+                env = dict(before)
+                note = MODULE["nvapi_off"](env)
+                self.assertEqual(env, after)
+                self.assertEqual(note is not None, env != before)
+
+    def test_game_launch_turns_nvapi_off_and_keeps_user_choices(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            probe = home / "probe"
+            probe.write_text("#!" + sys.executable + "\nimport os\nprint(os.environ.get('PROTON_DISABLE_NVAPI', 'unset'), os.environ.get('PROTON_FORCE_NVAPI', 'unset'))\n")
+            probe.chmod(0o755)
+            config = home / ".config/droiddeck/game-environment.json"
+            config.parent.mkdir(parents=True)
+            cases = (
+                ("waitforexitandrun", {}, "1 unset"),
+                ("waitforexitandrun", {"PROTON_DISABLE_NVAPI": "0"}, "0 unset"),
+                ("waitforexitandrun", {"PROTON_FORCE_NVAPI": "1"}, "unset 1"),
+                ("run", {}, "unset unset"),
+            )
+            for verb, profile, expected in cases:
+                with self.subTest(verb=verb, profile=profile):
+                    config.write_text(json.dumps({"version": 1, "games": {"42": profile}}))
+                    env = {k: v for k, v in os.environ.items()
+                           if k not in ("PROTON_DISABLE_NVAPI", "PROTON_FORCE_NVAPI", "DXVK_ENABLE_NVAPI")}
+                    env.update(HOME=tmp, STEAM_COMPAT_DATA_PATH="/compatdata/42")
+                    result = subprocess.run([sys.executable, str(BIN / "droiddeck-game-env"), str(probe), verb],
+                                            env=env, text=True, capture_output=True, check=True)
+                    self.assertEqual(result.stdout.strip().splitlines()[-1], expected)
+
     def test_optional_xbox_loader_failure_keeps_stock_launch(self):
         from unittest.mock import patch
         for error in (FileNotFoundError('missing'), RuntimeError('module initialization failed')):
@@ -1938,6 +2088,40 @@ class GameEnvironmentTest(unittest.TestCase):
             (other / "Other.exe").touch()
             self.assertEqual(MODULE["engine_fixes"](str(other / "Other.exe"), []), ({}, [], []))
 
+    def test_godot_vulkan_only_for_executables_built_with_the_vulkan_driver(self):
+        vulkan = ["--rendering-driver", "vulkan"]
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp) / "Godot Game"
+            game.mkdir()
+            (game / "Game.pck").touch()
+            exe = game / "Game.exe"
+            for name, kwargs, expected in (
+                ("volk loader", {"resources": bytes(64) + b"vulkan-1.dll\0" + bytes(64)}, vulkan),
+                ("x86 volk loader", {"resources": b"vulkan-1.dll", "machine": 0x14C}, vulkan),
+                ("no Vulkan driver", {"resources": bytes(64) + b"opengl32.dll\0" + bytes(64)}, []),
+                ("name only in the appended pack", {"resources": bytes(256), "tail": b"vulkan-1.dll"}, []),
+                ("section table past the first page", {"resources": b"vulkan-1.dll", "pe": 0xF00, "data": 0x1200}, vulkan),
+                ("no Vulkan driver, section table past the first page",
+                 {"resources": b"opengl32.dll", "pe": 0xF00, "data": 0x1200}, []),
+            ):
+                with self.subTest(name):
+                    loader(exe, machine=kwargs.pop("machine", 0x8664), section=b".rdata", **kwargs)
+                    env, extra, notes = MODULE["engine_fixes"](str(exe), [])
+                    self.assertEqual(extra, expected)
+                    self.assertEqual("Godot: Vulkan renderer" in notes, bool(expected))
+                    self.assertEqual(MODULE["engine_fixes"](str(exe), ["--rendering-driver", "opengl3"])[1], [])
+            truncated = Path(loader(exe, b"opengl32.dll", machine=0x8664, section=b".rdata", pe=0xF00, data=0x1200)).read_bytes()
+            for name, content in (("empty", b""), ("not a PE image", b"MZ" + bytes(256)), ("truncated header", b"MZ"),
+                                  ("truncated section table", truncated[:0xF00 + 24 + 0xE0 + 20])):
+                with self.subTest(name):
+                    exe.write_bytes(content)
+                    self.assertEqual(MODULE["engine_fixes"](str(exe), [])[1], vulkan)
+            exe.unlink()
+            self.assertEqual(MODULE["engine_fixes"](str(exe), [])[1], vulkan)
+            other = Path(tmp) / "Other"
+            other.mkdir()
+            self.assertEqual(MODULE["engine_fixes"](loader(other / "Other.exe", bytes(256), machine=0x8664), []), ({}, [], []))
+
     def test_original_xbox_games_get_the_emulator_fixes_instead_of_the_dotnet_preset(self):
         expected = {"FEX_TSOENABLED": "1", "FEX_VECTORTSOENABLED": "0", "FEX_MEMCPYSETTSOENABLED": "0",
                     "FEX_HALFBARRIERTSOENABLED": "1", "FEX_X87REDUCEDPRECISION": "1", "WINE_SPECIAL_APC_INTERRUPT": "1",
@@ -2048,6 +2232,16 @@ class GameEnvironmentTest(unittest.TestCase):
             self.assertEqual(MODULE["engine_fixes"](game, [choice]), ({}, [], []))
         self.assertEqual(MODULE["engine_fixes"]("/game/FSD-Win64-Shipping.exe", []), ({}, [], []))
         self.assertEqual(MODULE["engine_fixes"]("/game/Other-WinGDK-Shipping.exe", []), ({}, [], []))
+
+    def test_bomb_rush_workers_only_default_for_the_game(self):
+        game = "/game/Bomb Rush Cyberfunk.exe"
+        fixes = MODULE["engine_fixes"]
+        self.assertEqual(fixes(game, [], "1353230")[1], ["-job-worker-count", "1"])
+        self.assertEqual(fixes(game, ["-job-worker-count", "4"], "1353230")[1], [])
+        self.assertEqual(fixes(game, ["-job-worker-count=3"], "1353230")[1], [])
+        self.assertEqual(fixes(game, ["-Job-Worker-Count", "2"], "1353230")[1], [])
+        self.assertEqual(fixes("/game/setup.exe", [], "1353230")[1], [])
+        self.assertEqual(fixes(game, [], "1234")[1], [])
 
     def test_dragons_dogma_2_turns_its_wine_detection_off_unless_the_user_sets_it(self):
         game = "/game/Dragons Dogma 2/DD2.exe"
@@ -2286,19 +2480,6 @@ class GameEnvironmentTest(unittest.TestCase):
         performance_tso = {"FEX_TSOENABLED": "1", "FEX_VECTORTSOENABLED": "0", "FEX_MEMCPYSETTSOENABLED": "0",
                            "FEX_HALFBARRIERTSOENABLED": "0", "FEX_X87REDUCEDPRECISION": "1", "FEX_MULTIBLOCK": "1"}
 
-        def loader(path, resources=b"", machine=0x14C, section=b".rsrc", legacy=False):
-            dos = bytearray(0x80)
-            dos[:2] = b"MZ"
-            dos[0x3C:0x40] = (0x80).to_bytes(4, "little")
-            if legacy:
-                dos[0x30:0x34] = b"Inno"
-            header = b"PE\0\0" + machine.to_bytes(2, "little") + (1).to_bytes(2, "little") + bytes(12) \
-                + (0xE0).to_bytes(2, "little") + bytes(2)
-            entry = section.ljust(8, b"\0") + bytes(8) + len(resources).to_bytes(4, "little") \
-                + (0x400).to_bytes(4, "little") + bytes(16)
-            path.write_bytes((bytes(dos) + header + bytes(0xE0) + entry).ljust(0x400, b"\0") + resources)
-            return str(path)
-
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
             table = bytes(64) + b"rDlPtS\xcd\xe6\xd7{\x0b*" + bytes(64)
@@ -2306,6 +2487,7 @@ class GameEnvironmentTest(unittest.TestCase):
                 loader(folder / "setup.exe", table),
                 loader(folder / "setup_game_1.0.exe", bytes(64) + b"nS5W7dT\x83\xaa\x1b\x0fj"),
                 loader(folder / "old_setup.exe", legacy=True),
+                loader(folder / "setup_far_header.exe", table, pe=0xF00, data=0x1200),
             ]
             for installer in installers:
                 env, extra, notes = MODULE["engine_fixes"](installer, [])
@@ -2321,8 +2503,14 @@ class GameEnvironmentTest(unittest.TestCase):
                 loader(folder / "Game.exe", bytes(256)),
                 loader(folder / "Game64.exe", table, machine=0x8664),
                 loader(folder / "Data.exe", table, section=b".data"),
+                loader(folder / "Late.exe", bytes(MODULE["INNO_RESOURCE_LIMIT"]) + table),
                 folder / "missing.exe",
             ]
+            (folder / "empty.exe").touch()
+            not_installers.append(folder / "empty.exe")
+            truncated = Path(installers[-1]).read_bytes()[:0xF00 + 24 + 0xE0 + 20]
+            (folder / "truncated.exe").write_bytes(truncated)
+            not_installers.append(folder / "truncated.exe")
             (folder / "notes.exe").write_bytes(b"rDlPtS\xcd\xe6\xd7{\x0b*")
             not_installers.append(folder / "notes.exe")
             for other in not_installers:
@@ -2424,6 +2612,42 @@ class GameEnvironmentTest(unittest.TestCase):
         self.assertTrue(notes)
         self.assertEqual(MODULE["engine_fixes"]("/game/Little Nightmares II/Moonlight/Binaries/Win64/LittleNightmaresII.exe", []), ({}, [], []))
 
+    def test_non_steam_redacted_spoofs_steaminput_vidpid(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "REDACTED"
+            shipping = root / "Redacted/Binaries/Win64/Redacted-Win64-Shipping.exe"
+            shipping.parent.mkdir(parents=True)
+            shipping.touch()
+            wrapper = root / "Redacted.exe"
+            wrapper.touch()
+            launcher = root / ".droiddeck-launch.bat"
+            launcher.touch()
+            (root / ".droiddeck-store.json").write_text(json.dumps({
+                "store": "epic", "id": "98614687b212444c9ff0d42095f56cb3", "title": "[REDACTED]",
+                "exe": "Redacted.exe", "launcher": ".droiddeck-launch.bat",
+            }))
+
+            for exe in (launcher, wrapper, shipping):
+                for app_id in ("", "2690122162"):
+                    env, extra, notes = MODULE["engine_fixes"](str(exe), [], app_id)
+                    self.assertEqual((env, extra), ({"PROTON_SPOOF_STEAMINPUT_VIDPID": "1"}, []), (exe, app_id))
+                    self.assertTrue(notes)
+
+            for exe in (wrapper, shipping):
+                self.assertEqual(MODULE["engine_fixes"](str(exe), [], "2229940"), ({}, [], []))
+
+            unrelated = Path(tmp) / "Other/Redacted.exe"
+            unrelated.parent.mkdir()
+            unrelated.touch()
+            self.assertEqual(MODULE["engine_fixes"](str(unrelated), [], "2690122162"), ({}, [], []))
+
+            config = {"version": 1, "shared": {"PROTON_SPOOF_STEAMINPUT_VIDPID": "0"}}
+            self.assertEqual(MODULE["apply_config"]({}, config, "2690122162", env)["PROTON_SPOOF_STEAMINPUT_VIDPID"], "1")
+            config["games"] = {"2690122162": {"PROTON_SPOOF_STEAMINPUT_VIDPID": "0"}}
+            self.assertEqual(MODULE["apply_config"]({}, config, "2690122162", env)["PROTON_SPOOF_STEAMINPUT_VIDPID"], "0")
+            config["games"] = {"2690122162": {"PROTON_SPOOF_STEAMINPUT_VIDPID": None}}
+            self.assertNotIn("PROTON_SPOOF_STEAMINPUT_VIDPID", MODULE["apply_config"]({}, config, "2690122162", env))
+
     def test_game_cores_are_parsed_from_lists_and_ranges(self):
         parse = MODULE["parse_cores"]
         self.assertEqual(parse("0-3,6"), {0, 1, 2, 3, 6})
@@ -2460,6 +2684,7 @@ class GameEnvironmentTest(unittest.TestCase):
         for env, affinity, expected, proton in cases:
             env["DROIDDECK_FASTEST_CORES"] = "0"
             with mock.patch.dict(MODULE["cpu_topology"].__globals__, online), \
+                    mock.patch.object(MODULE["allowed_cores"], "__defaults__", ("/missing/status",)), \
                     mock.patch.object(os_mod, "sched_getaffinity", return_value=affinity, create=True):
                 MODULE["cpu_topology"](env)
             self.assertEqual(env.get("WINE_CPU_TOPOLOGY"), expected, env)
@@ -2469,10 +2694,12 @@ class GameEnvironmentTest(unittest.TestCase):
         game = {"STEAM_COMPAT_DATA_PATH": "/steam/compatdata/945360"}
         self.assertTrue(MODULE["game_images"](game))
         self.assertEqual(game["GAMESCOPE_WSI_MIN_IMAGE_COUNT"], "8")
-        self.assertEqual(game["GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT"], "1")
-        own = {"STEAM_COMPAT_DATA_PATH": "/steam/compatdata/945360", "GAMESCOPE_WSI_MIN_IMAGE_COUNT": "3"}
+        self.assertEqual(game["GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT"], "0")
+        own = {"STEAM_COMPAT_DATA_PATH": "/steam/compatdata/945360", "GAMESCOPE_WSI_MIN_IMAGE_COUNT": "3",
+               "GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT": "1"}
         MODULE["game_images"](own)
         self.assertEqual(own["GAMESCOPE_WSI_MIN_IMAGE_COUNT"], "3")
+        self.assertEqual(own["GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT"], "1")
         for env in ({}, {"STEAM_COMPAT_DATA_PATH": "/steam/compatdata/0"}):
             self.assertFalse(MODULE["game_images"](env))
             self.assertNotIn("GAMESCOPE_WSI_MIN_IMAGE_COUNT", env)
@@ -2574,6 +2801,7 @@ class GameEnvironmentTest(unittest.TestCase):
                 env.setdefault("STEAM_COMPAT_DATA_PATH", "/steam/compatdata/3608888694")
                 with mock.patch.dict(MODULE["cpu_topology"].__globals__, {"online_cores": lambda: every}), \
                         mock.patch.dict(MODULE["fastest_first"].__globals__, {"core_speeds": lambda cores, speeds=speeds: speeds}), \
+                        mock.patch.object(MODULE["allowed_cores"], "__defaults__", ("/missing/status",)), \
                         mock.patch.object(os_mod, "sched_getaffinity", return_value=affinity, create=True):
                     MODULE["cpu_topology"](env, command)
                 self.assertEqual(env.get("WINE_CPU_TOPOLOGY"), expected, env)
@@ -2582,6 +2810,46 @@ class GameEnvironmentTest(unittest.TestCase):
             self.assertIsNone(MODULE["proton_cpu_limit"](command, {}))
             self.assertEqual(MODULE["proton_cpu_limit"](command, {"SteamGameId": "1038250"}), "P")
             self.assertEqual(MODULE["proton_cpu_limit"](command, {"SteamGameId": "618970"}), 4)
+
+    def test_windows_sees_the_same_cores_while_android_pauses_some(self):
+        os_mod = MODULE["os"]
+        kalama = {0: 411, 1: 411, 2: 411, 3: 869, 4: 869, 5: 869, 6: 869, 7: 1024}
+        every = set(range(8))
+        cases = [
+            ({}, "0-7", {3, 4, 5, 6}, "8:7,3,4,5,6,0,1,2"),
+            ({}, "0-7", {0, 1, 2, 3, 4, 5, 7}, "8:7,3,4,5,6,0,1,2"),
+            ({}, "0-7", every, "8:7,3,4,5,6,0,1,2"),
+            ({"DD_GAME_CPUS": "6,7"}, "6-7", {6}, "2:7,6"),
+            ({"DROIDDECK_GAME_CORES": "3-7"}, "3-7", {3, 4, 5}, "5:7,3,4,5,6"),
+            ({}, "0-9", {3, 4}, "8:7,3,4,5,6,0,1,2"),
+            ({"DROIDDECK_FASTEST_CORES": "0"}, "0-7", {3, 4, 5, 6}, None),
+            ({"STEAM_COMPAT_DATA_PATH": "/steam/compatdata/0"}, "0-7", {3, 4, 5, 6}, None),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            status = Path(tmp) / "status"
+            for env, allowed, active, expected in cases:
+                env.setdefault("STEAM_COMPAT_DATA_PATH", "/steam/compatdata/1687950")
+                status.write_text("Name:\tpython3\nCpus_allowed:\tff\nCpus_allowed_list:\t%s\n" % allowed)
+                with mock.patch.dict(MODULE["cpu_topology"].__globals__, {"online_cores": lambda: every}), \
+                        mock.patch.dict(MODULE["fastest_first"].__globals__, {"core_speeds": lambda cores: kalama}), \
+                        mock.patch.object(MODULE["allowed_cores"], "__defaults__", (str(status),)), \
+                        mock.patch.object(os_mod, "sched_getaffinity", return_value=active, create=True):
+                    MODULE["cpu_topology"](env, ["/missing/proton", "waitforexitandrun", "/game/P5R.exe"])
+                self.assertEqual(env.get("WINE_CPU_TOPOLOGY"), expected, (env, allowed, active))
+                self.assertEqual(env.get("PROTON_CPU_TOPOLOGY"), expected, (env, allowed, active))
+
+    def test_allowed_cores_read_the_tasks_mask_before_the_active_one(self):
+        os_mod = MODULE["os"]
+        allowed = MODULE["allowed_cores"]
+        with tempfile.TemporaryDirectory() as tmp:
+            status = Path(tmp) / "status"
+            with mock.patch.object(os_mod, "sched_getaffinity", return_value={3, 4}, create=True):
+                status.write_text("Cpus_allowed_list:\t0-2,4,6-7\n")
+                self.assertEqual(allowed(str(status)), {0, 1, 2, 4, 6, 7})
+                for text in ("Name:\tpython3\n", "Cpus_allowed_list:\t\n", "Cpus_allowed_list:\tjunk\n"):
+                    status.write_text(text)
+                    self.assertEqual(allowed(str(status)), {3, 4}, text)
+                self.assertEqual(allowed(str(Path(tmp) / "missing")), {3, 4})
 
     def test_core_speeds_read_capacity_then_top_clock(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -4412,6 +4680,35 @@ class ForeignSystemDllTest(unittest.TestCase):
             self.assertTrue((system32 / "ucrtbase.dll").is_symlink())
             self.assertEqual([], restore(str(compat), str(proton)))
             self.assertEqual([], self.run_repair(compat, proton))
+
+    def test_restore_does_not_stat_dlls_without_a_backup(self):
+      with tempfile.TemporaryDirectory() as root:
+        proton, compat, windows = self.prefix(root)
+        builtins = proton.parent / "files/lib/wine/aarch64-windows"
+        system = windows / "system32"
+        (system / "ucrtbase.dll").symlink_to(builtins / "ucrtbase.dll")
+        (system / "rpcrt4.dll").write_bytes(pe_image(0xAA64))
+        (system / "rpcrt4.dll.foreign-arch.invalid").write_bytes(pe_image(0xAA64))
+        (builtins / "saved.dll").write_bytes(pe_image(0xAA64))
+        (system / "saved.dll").symlink_to(builtins / "saved.dll")
+        (system / "saved.dll.foreign-arch.2").write_bytes(pe_image(0xAA64))
+
+        with patch("os.stat", wraps=os.stat) as metadata, patch("os.lstat", wraps=os.lstat) as links:
+          restored = MODULE["restore_compatible_system_dlls"](str(compat), str(proton))
+
+        self.assertEqual(["system32/saved.dll (machine 0xaa64)"], restored)
+        untouched = {"ucrtbase.dll", "rpcrt4.dll"}
+        probes = metadata.call_args_list + links.call_args_list
+        self.assertEqual([], [call.args[0] for call in probes if Path(call.args[0]).name in untouched])
+
+    def test_restore_skips_proton_directories_when_no_dll_has_a_backup(self):
+      with tempfile.TemporaryDirectory() as root:
+        proton, compat, windows = self.prefix(root)
+        (windows / "system32/ucrtbase.dll").write_bytes(pe_image(0xAA64))
+        with patch("os.listdir", wraps=os.listdir) as listings:
+          self.assertEqual([], MODULE["restore_compatible_system_dlls"](str(compat), str(proton)))
+        self.assertCountEqual([windows / "system32", windows / "syswow64"],
+                              [call.args[0] for call in listings.call_args_list])
 
     def test_prefix_backup_directory_is_listed_once_per_pass(self):
         with tempfile.TemporaryDirectory() as tmp:
