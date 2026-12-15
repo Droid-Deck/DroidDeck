@@ -148,6 +148,11 @@ class NoSteamLaunchTest(unittest.TestCase):
                     args, exe = self.launch(tmp, ("files/bin-arm64",))
                 self.assertEqual(args, [str(exe), "-own"])
 
+    def test_a_relative_install_path_from_the_launch_options_keeps_the_game_itself(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args, exe = self.launch(tmp, ("files/bin-arm64",), "STEAM_COMPAT_INSTALL_PATH=Game %command%")
+            self.assertEqual(args, [str(exe), "-own"])
+
     def test_the_prefix_from_the_launch_options_decides(self):
         with tempfile.TemporaryDirectory() as tmp:
             other = Path(tmp) / "other"
@@ -162,9 +167,7 @@ class FallbackTest(unittest.TestCase):
     def prepare(self, tmp, fallback):
         install, compatdata = SteamEaLinkTest.game(None, tmp)
         (compatdata / STORE["STEAM_EA_STATE"]).write_text('{"id": "Origin.OFR.50.0004640", "folder": "old"}')
-        env = {"STEAM_COMPAT_INSTALL_PATH": str(install)}
-        if fallback:
-            env[STORE["STEAM_EA_FALLBACK"]] = "1"
+        env = {"STEAM_COMPAT_INSTALL_PATH": str(install), STORE["STEAM_EA_FALLBACK"]: "1" if fallback else "0"}
         prepare = STORE["prepare_steam_ea"]
         with mock.patch.dict(os.environ, env):
             code = prepare(["steam2ea://launchgame/1774580?platform=steam"], str(compatdata), "")
@@ -200,7 +203,7 @@ class FallbackTest(unittest.TestCase):
             def broken(*args, **kwargs):
                 raise OSError("channel gone")
 
-            with mock.patch.dict(os.environ, {"STEAM_COMPAT_INSTALL_PATH": str(install)}), \
+            with mock.patch.dict(os.environ, {"STEAM_COMPAT_INSTALL_PATH": str(install), STORE["STEAM_EA_FALLBACK"]: "0"}), \
                     mock.patch.dict(prepare.__globals__, {"prepare_ea": broken}):
                 with self.assertRaises(OSError):
                     prepare(["steam2ea://launchgame/1774580?platform=steam"], str(compatdata), str(Path(tmp) / "launch"))

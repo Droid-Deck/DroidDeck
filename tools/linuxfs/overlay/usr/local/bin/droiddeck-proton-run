@@ -614,7 +614,8 @@ def main(argv):
     env.update(extra)
     if not argv:
         install = env["STEAM_COMPAT_INSTALL_PATH"]
-        handoff = verb == VERB and desktop is None and not x86_64_tool(folder) and not anticheat_route(install, env)
+        handoff = verb == VERB and desktop is None and os.path.isabs(install) and not x86_64_tool(folder) \
+            and not anticheat_route(install, env)
         link = steam_ea_link(app, install, env["STEAM_COMPAT_DATA_PATH"]) if handoff else None
         if link:
             say("%s is an EA game from Steam: DroidDeck's EA step starts it, as with the Steam client" % app)
