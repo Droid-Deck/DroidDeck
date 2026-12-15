@@ -127,6 +127,8 @@ jobs:
             echo
             echo "---"
             echo
+            echo "Already have DroidDeck? **[Install in DroidDeck](https://droid-deck.dev/install/?build=stable)** opens its Updates tab on your Android device and installs this release."
+            echo
             echo "Built by [Build APK run $BUILD_RUN]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN) from \`$GITHUB_SHA\`, signed and published by [Release APKs run $GITHUB_RUN_ID]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)."
           } > "$RUNNER_TEMP/body.md"
           ( cd out && cat SHA256SUMS-*.txt | sort -k2 > SHA256SUMS.txt && rm SHA256SUMS-*.txt && cat SHA256SUMS.txt )

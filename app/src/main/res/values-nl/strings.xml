@@ -1709,6 +1709,7 @@
     <string name="main_open_dev_options">Open Ontwikkelaarsopties in Instellingen</string>
     <string name="upd_unknown_apps_failed">Kan de Android-instelling “Onbekende apps installeren” niet openen</string>
     <string name="upd_couldnt_check">Kan niet controleren: %1$s</string>
+    <string name="upd_link_missing">Build %1$s is niet meer gepubliceerd</string>
     <string name="upd_no_download">Deze build heeft geen download voor deze versie van DroidDeck</string>
     <string name="upd_stop_first">Stop eerst de actieve sessie en update daarna</string>
     <string name="upd_stage_downloading">Downloaden</string>

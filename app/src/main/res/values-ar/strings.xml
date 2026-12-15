@@ -1765,6 +1765,7 @@
     <string name="main_open_dev_options">افتح خيارات المطوّرين في الإعدادات</string>
     <string name="upd_unknown_apps_failed">تعذّر فتح إعداد «تثبيت التطبيقات غير المعروفة» في Android</string>
     <string name="upd_couldnt_check">تعذّر التحقّق: %1$s</string>
+    <string name="upd_link_missing">لم يعد الإصدار %1$s منشورًا</string>
     <string name="upd_no_download">لا يتوفّر لهذا الإصدار ملف تنزيل لهذه النسخة من DroidDeck</string>
     <string name="upd_stop_first">أوقِف الجلسة الجارية أولاً، ثم حدِّث</string>
     <string name="upd_stage_downloading">جارٍ التنزيل</string>

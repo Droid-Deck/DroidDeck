@@ -1709,6 +1709,7 @@
     <string name="main_open_dev_options">Settings में डेवलपर विकल्प खोलें</string>
     <string name="upd_unknown_apps_failed">Android की “Install unknown apps” सेटिंग नहीं खुल सकी</string>
     <string name="upd_couldnt_check">जांच नहीं हो सकी: %1$s</string>
+    <string name="upd_link_missing">बिल्ड %1$s अब प्रकाशित नहीं है</string>
     <string name="upd_no_download">इस बिल्ड में DroidDeck की इस कॉपी के लिए कोई डाउनलोड नहीं है</string>
     <string name="upd_stop_first">पहले चल रहा सेशन बंद करें, फिर अपडेट करें</string>
     <string name="upd_stage_downloading">डाउनलोड हो रहा है</string>

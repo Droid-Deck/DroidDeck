@@ -306,6 +306,7 @@ jobs:
           notes="$(cat notes-head.md)
 
           Source: https://github.com/$GITHUB_REPOSITORY/pull/$PR_NUMBER
+          Install in DroidDeck: https://droid-deck.dev/install/?build=$tag
           Commit: $HEAD_SHA
           Base: $BASE_SHA
           VersionCode: $VERSION_CODE
@@ -381,9 +382,9 @@ jobs:
 
           A release-signed build of this PR at \`$short\` is ready. It installs over Stable or Preview and keeps app data.
 
-          [Download the standard APK]($APK) · [All variants and checksums]($RELEASE)
+          **[Install in DroidDeck](https://droid-deck.dev/install/?build=pr-$PR_NUMBER)**: on Android, this opens DroidDeck's Updates tab and installs this build. It is also in **Updates → Test builds → PR #$PR_NUMBER**.
 
-          It is also available in **DroidDeck → Updates → Test builds → PR #$PR_NUMBER**.
+          [Download the standard APK]($APK) · [All variants and checksums]($RELEASE)
 
           $NEXT
           EOF

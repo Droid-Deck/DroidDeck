@@ -1696,6 +1696,7 @@
     <string name="main_open_dev_options">เปิดตัวเลือกสำหรับนักพัฒนาในการตั้งค่า</string>
     <string name="upd_unknown_apps_failed">ไม่สามารถเปิดการตั้งค่า “Install unknown apps” ของ Android ได้</string>
     <string name="upd_couldnt_check">ไม่สามารถตรวจสอบได้: %1$s</string>
+    <string name="upd_link_missing">บิลด์ %1$s ไม่ได้เผยแพร่แล้ว</string>
     <string name="upd_no_download">บิลด์นี้ไม่มีให้ดาวน์โหลดสำหรับสำเนานี้ของ DroidDeck</string>
     <string name="upd_stop_first">หยุดเซสชันที่กำลังทำงานก่อน แล้วจึงอัปเดต</string>
     <string name="upd_stage_downloading">กำลังดาวน์โหลด</string>

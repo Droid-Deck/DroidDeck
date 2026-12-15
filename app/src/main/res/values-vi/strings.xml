@@ -1696,6 +1696,7 @@
     <string name="main_open_dev_options">Mở Developer options trong Settings</string>
     <string name="upd_unknown_apps_failed">Không thể mở thiết lập \"Install unknown apps\" của Android</string>
     <string name="upd_couldnt_check">Không thể kiểm tra: %1$s</string>
+    <string name="upd_link_missing">Bản build %1$s không còn được phát hành</string>
     <string name="upd_no_download">Bản build này không có tệp tải cho bản DroidDeck này</string>
     <string name="upd_stop_first">Dừng phiên đang chạy trước, rồi cập nhật</string>
     <string name="upd_stage_downloading">Đang tải</string>

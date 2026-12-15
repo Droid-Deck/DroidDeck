@@ -1701,6 +1701,7 @@
     <string name="main_open_dev_options">Entwickleroptionen in den Einstellungen öffnen</string>
     <string name="upd_unknown_apps_failed">Die Android-Einstellung „Unbekannte Apps installieren“ konnte nicht geöffnet werden</string>
     <string name="upd_couldnt_check">Prüfung nicht möglich: %1$s</string>
+    <string name="upd_link_missing">Build %1$s ist nicht mehr veröffentlicht</string>
     <string name="upd_no_download">Dieser Build hat keinen Download für diese DroidDeck-Installation</string>
     <string name="upd_stop_first">Beende zuerst die laufende Sitzung und aktualisiere dann</string>
     <string name="upd_stage_downloading">Herunterladen</string>

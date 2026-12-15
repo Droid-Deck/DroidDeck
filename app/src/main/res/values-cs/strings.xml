@@ -1737,6 +1737,7 @@
     <string name="main_open_dev_options">Otevřít Možnosti pro vývojáře v Nastavení</string>
     <string name="upd_unknown_apps_failed">Nepodařilo se otevřít nastavení Androidu „Instalace neznámých aplikací“</string>
     <string name="upd_couldnt_check">Nepodařilo se zkontrolovat: %1$s</string>
+    <string name="upd_link_missing">Sestavení %1$s už není zveřejněno</string>
     <string name="upd_no_download">Toto sestavení nemá stažení pro tuto kopii DroidDecku</string>
     <string name="upd_stop_first">Nejprve zastavte běžící relaci, pak aktualizujte</string>
     <string name="upd_stage_downloading">Stahování</string>

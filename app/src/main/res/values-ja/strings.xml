@@ -1696,6 +1696,7 @@
     <string name="main_open_dev_options">設定で開発者向けオプションを開いてください</string>
     <string name="upd_unknown_apps_failed">Androidの「不明なアプリのインストール」設定を開けませんでした</string>
     <string name="upd_couldnt_check">確認できませんでした：%1$s</string>
+    <string name="upd_link_missing">ビルド %1$s は公開終了しました</string>
     <string name="upd_no_download">このビルドには、このDroidDeckコピー用のダウンロードがありません</string>
     <string name="upd_stop_first">実行中のセッションを停止してから更新してください</string>
     <string name="upd_stage_downloading">ダウンロード中</string>

@@ -1697,6 +1697,7 @@
     <string name="main_open_dev_options">Buka Opsi Pengembang di Setelan</string>
     <string name="upd_unknown_apps_failed">Tidak dapat membuka setelan Android “Instal aplikasi tidak dikenal”</string>
     <string name="upd_couldnt_check">Tidak dapat memeriksa: %1$s</string>
+    <string name="upd_link_missing">Build %1$s tidak lagi dipublikasikan</string>
     <string name="upd_no_download">Build ini tidak memiliki unduhan untuk salinan DroidDeck ini</string>
     <string name="upd_stop_first">Hentikan sesi yang berjalan dulu, baru perbarui</string>
     <string name="upd_stage_downloading">Mengunduh</string>

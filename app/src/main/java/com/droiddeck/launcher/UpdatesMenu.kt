@@ -18,6 +18,7 @@ import com.droiddeck.launcher.ui.UpdatesActions
 import com.droiddeck.launcher.ui.UpdatesState
 import com.droiddeck.launcher.update.AppUpdates
 import com.droiddeck.launcher.update.SelfInstaller
+import com.droiddeck.launcher.update.UpdateLink
 import com.droiddeck.launcher.update.UpdateWatch
 import java.io.File
 
@@ -33,6 +34,8 @@ internal class UpdatesMenu(private val activity: Activity, private val ui: Handl
     private data class SaveStateWarning(val file: File, val commit: String, val slots: Set<String>)
     private var saveStateWarning by mutableStateOf<SaveStateWarning?>(null)
     private var lastCheck = 0L
+    private var started = false
+    private var linked: UpdateLink? = null
     private var request = 0
     @Volatile private var session = -1
 
@@ -87,6 +90,40 @@ internal class UpdatesMenu(private val activity: Activity, private val ui: Handl
                 }.onFailure { if (force) error = activity.getString(R.string.upd_couldnt_check, it.message ?: it.javaClass.simpleName) }
             }
         }, "app-updates").start()
+    }
+
+    /** Follows the linked build and installs it, after reading the newest catalog so a test link gets the PR's latest push. */
+    fun open(link: UpdateLink) {
+        if (!started) { linked = link; return }
+        if (stage != null || saveStateWarning != null) return
+        val id = ++request
+        checking = true
+        error = null
+        Thread({
+            val result = runCatching { AppUpdates.refresh(activity) }
+            ui.post {
+                if (id != request) return@post
+                checking = false
+                result.onSuccess { catalog = it; lastCheck = System.currentTimeMillis() }
+                val target = catalog?.let(link::find)
+                if (target == null) {
+                    result.exceptionOrNull()?.let {
+                        error = activity.getString(R.string.upd_couldnt_check, it.message ?: it.javaClass.simpleName)
+                        return@post
+                    }
+                    // An ended test keeps its own page in the Updates tab.
+                    if (link is UpdateLink.Test) choose(link.follow())
+                    else error = activity.getString(R.string.upd_link_missing, link.build)
+                    return@post
+                }
+                choose(link.follow())
+                when {
+                    AppUpdates.isRunning(target) -> Unit
+                    !AppUpdates.installed().updatable -> error = activity.getString(R.string.upd_signed_detail)
+                    else -> install(target)
+                }
+            }
+        }, "app-update-link").start()
     }
 
     private fun choose(f: AppUpdates.Follow) {
@@ -178,6 +215,8 @@ internal class UpdatesMenu(private val activity: Activity, private val ui: Handl
         val filter = IntentFilter(SelfInstaller.ACTION_STATUS)
         if (Build.VERSION.SDK_INT >= 33) activity.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
         else activity.registerReceiver(receiver, filter)
+        started = true
+        linked?.let { linked = null; open(it) }
     }
 
     fun unregister() {

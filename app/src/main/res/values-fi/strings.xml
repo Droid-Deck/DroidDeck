@@ -1709,6 +1709,7 @@
     <string name="main_open_dev_options">Avaa Kehittäjäasetukset Asetuksissa</string>
     <string name="upd_unknown_apps_failed">Androidin \"Tuntemattomien sovellusten asentaminen\" -asetusta ei voitu avata</string>
     <string name="upd_couldnt_check">Tarkistus epäonnistui: %1$s</string>
+    <string name="upd_link_missing">Koontiversiota %1$s ei ole enää julkaistu</string>
     <string name="upd_no_download">Tälle versiolle ei ole latausta tähän DroidDeck-kopioon</string>
     <string name="upd_stop_first">Pysäytä käynnissä oleva istunto ennen päivitystä</string>
     <string name="upd_stage_downloading">Latausta</string>
