@@ -2252,6 +2252,19 @@
     <string name="nexus_busy">Vänta tills den pågående nedladdningen är klar och försök sedan igen.</string>
     <string name="nexus_game_moved">Nexus-moddarna för %1$s är registrerade i %2$s, där spelet inte längre ligger. Ta bort dem innan du installerar fler.</string>
     <string name="nexus_link_waiting">Det gick inte att nå Nexus Mods för att hitta spelet till den här länken. Den installeras så snart Nexus Mods svarar.</string>
+    <string name="nexus_fomod_choose">%1$s har alternativ. Välj dem nedan och tryck sedan på Installera.</string>
+    <string name="nexus_fomod_step">Steg %1$d av %2$d · %3$s</string>
+    <string name="nexus_fomod_next">Nästa</string>
+    <string name="nexus_fomod_pick_one">Välj ett</string>
+    <string name="nexus_fomod_pick_one_or_none">Välj ett eller inget</string>
+    <string name="nexus_fomod_pick_some">Välj minst ett</string>
+    <string name="nexus_fomod_pick_all">Alla ingår</string>
+    <string name="nexus_fomod_pick_any">Välj fritt</string>
+    <string name="nexus_fomod_required">Krävs</string>
+    <string name="nexus_fomod_recommended">Rekommenderas</string>
+    <string name="nexus_fomod_not_usable">Kan inte användas med spelet som det är inställt</string>
+    <string name="nexus_fomod_unmet">Installationsprogrammet för %1$s säger att det inte fungerar med det här spelet som det är inställt.</string>
+    <string name="nexus_fomod_broken">Det gick inte att läsa installationsprogrammet för %1$s: %2$s</string>
     <string name="nexus_endorsements">%1$s rekommendationer</string>
     <string name="nexus_downloads_count">%1$s nedladdningar</string>
     <string name="nexus_sign_in_first">Logga in på Nexus Mods med din API-nyckel för att ladda ned.</string>
@@ -2277,7 +2290,6 @@
     <string name="nexus_installed">%1$s är installerad i %2$s.</string>
     <string name="nexus_file_gone">Nexus Mods erbjuder inte längre den här filen.</string>
     <string name="nexus_free_download">Tryck på \"Slow download\" på Nexus Mods. DroidDeck installerar filen när sidan lämnar över den.</string>
-    <string name="nexus_has_choices">%1$s har ett installationsprogram med val som DroidDeck ännu inte kan göra åt dig. Välj en fil utan val.</string>
     <string name="nexus_empty">%1$s innehåller inga filer.</string>
     <string name="nexus_needs">Kräver</string>
     <string name="nexus_need_missing">Saknas</string>
