@@ -1,6 +1,6 @@
 # Bottom screen: companion API for PC games
 
-Part of the [bottom screen research](bottom-screen.md). Researched 2026-11-26 against `main` at `d788afc12`. Phase 1 has started (Stardew, Skyrim and Fallout 4 adapters); see the status in the overview.
+Part of the [bottom screen research](bottom-screen.md). Researched 2026-11-26 against `main` at `d788afc12`. Stardew Valley, Skyrim and Fallout 4 are served by [companion packages](#companion-packages) in the catalog; see the status in the overview.
 
 Let games and mods running in the Linux and Proton session drive pages on DroidDeck's bottom screen: live state (health, money, map position, inventory, quests) and touch commands back into the game.
 
@@ -76,6 +76,8 @@ DroidDeck connects as a client to the servers mods already open and draws their 
 
 This gives working showcases without writing any mods, and a reason to define the shared state model first.
 
+Status: the first adapters were written in Kotlin and have been replaced by [companion packages](#companion-packages): Stardew Dual Screen (port 7786), Skyrim Dual Screen (8765) and Thor Pip-Boy (8767) are web pages in the catalog, which install the mod from its own release and swap the launch to the mod's loader.
+
 ### Phase 2: DroidDeck's own protocol
 
 For new mods, DroidDeck is the server and mods are clients:
@@ -134,7 +136,7 @@ How other dual-screen projects package companions, researched 2026-12-11:
 | Page | JSON widgets at fixed positions | Layout tree + CSS | HTML/JS WebView | HTML/JS WebView |
 | Logic | JSON expressions, native `.so` | Sandboxed Lua | JavaScript | JavaScript |
 | Game data | Memory, per build | Memory from Lua | Memory via patched emulators | A mod in the game, over loopback |
-| Sharing | One repo's releases, file import | `companions.json` index, file import | Repo zip, gallery | File import now; index planned |
+| Sharing | One repo's releases, file import | `companions.json` index, file import | Repo zip, gallery | `companions.json` index in the panel, file import |
 
 ### Layout
 
@@ -169,8 +171,12 @@ A zip whose only top folder holds `companion.json` (a GitHub source archive) is 
 
 - `link` names how DroidDeck reaches the mod, so mods that already exist work unchanged: `listen` (DroidDeck is the server, as isaacDuo's Lua mod expects) or `connect` (the mod is the server, as the Stardew and Skyrim mods are), over `tcp://` with one message per line or `ws://` (connect only for now). Only `127.0.0.1` and ports from 1024 are accepted.
 - `install.files` copy from the package's `game/` folder into the game's install folder. `downloads` are fetched over https and pinned by `sha256`, so packages need not redistribute third-party tools. Every written file is recorded before it is written and a game file it replaces is kept aside, so turning the package off deletes what it wrote and restores those files, even after DroidDeck was killed halfway through. If the game's storage is missing (an SD card taken out), turning it off fails and keeps the record until the storage is back.
+- A download with `"unzip": true` and no `to` is extracted into the game folder itself. `from` picks one folder inside the zip (its contents land in `to`), or one zip inside the zip, which is extracted whole: SMAPI's release keeps its files in `SMAPI 4.5.2 installer/internal/windows/install.dat`. `ifMissing` skips the download when that file is already there.
+- `install.copies` copy a file that is already in the game folder, after the files and downloads: `{ "from": "Stardew Valley.deps.json", "to": "StardewModdingAPI.deps.json", "ifMissing": "StardewModdingAPI.deps.json" }`, as SMAPI's installer does. The copy is recorded and removed like any other written file.
 - `exe`, `args` and `env` are written to `/root/.config/droiddeck/companions.json` in the guest, which `droiddeck-game-env` applies at launch: the exe is swapped only when the replacement exists inside the game folder, the arguments go after the game's own, and environment values are defaults that the game's explicit settings override. The player's Steam launch options are not touched.
 - `permissions`: `commands` lets the page send messages to the mod; `game-files:read` lets it read the game's folder (art, fonts, data) without Android's all-files access.
+- `link.token`: DroidDeck keeps a random secret per package and gives the game `DROIDDECK_COMPANION_TOKEN` and `DROIDDECK_COMPANION_PORT` in its environment, and replaces `{token}` in `install.args` with it. On a listening link the mod's first line must be the secret within 3 seconds, or DroidDeck closes the connection, so other apps on the device cannot feed the page or receive its commands. New mods should set it; mods that already exist (isaacDuo) cannot send it and leave it off.
+- `link.hello` (connect links only): a line DroidDeck sends right after it connects, before anything from the page, at most 256 characters. `{token}` in it is replaced with the secret, which needs `"token": true`. This lets a game's own server authenticate DroidDeck, as in the Source Console example: the game starts with `-netconpassword {token}` and the link sends `PASS {token}`.
 
 Code: [`companion/CompanionManifest.kt`](../../app/src/main/java/com/droiddeck/launcher/companion/CompanionManifest.kt), [`CompanionStore.kt`](../../app/src/main/java/com/droiddeck/launcher/companion/CompanionStore.kt), [`CompanionGameFiles.kt`](../../app/src/main/java/com/droiddeck/launcher/companion/CompanionGameFiles.kt), [`CompanionBridge.kt`](../../app/src/main/java/com/droiddeck/launcher/companion/CompanionBridge.kt), [`ui/CompanionWebPage.kt`](../../app/src/main/java/com/droiddeck/launcher/ui/CompanionWebPage.kt), [`ui/CompanionLibraryPanel.kt`](../../app/src/main/java/com/droiddeck/launcher/ui/CompanionLibraryPanel.kt).
 
@@ -191,12 +197,23 @@ The page is served from `https://<id>.companion.droiddeck/`: `/page/…` is the 
 
 ### Players
 
-The bar of the Companion panel gets a Packages button. The panel lists the packages made for the running game with a switch each (its row says what turning it on changes), the files in `Download/DroidDeck/Companions` to import, and the installed packages to remove. A game with a package turned on opens the Companion panel when it takes focus, unless the player picked another panel for that game.
+The bar of the Companion panel gets a Packages button. The panel has two tabs, each row with the package's screenshot (or the game's header art):
+
+- the running game's tab: Off and every package for that game, installed or in the catalog. Tapping one turns it on (its row says what that changes), or installs it from the catalog, checks it and turns it on. Update replaces an older version.
+- All companions: every installed and catalog package, marked Verified (installed from the catalog, unchanged) or Imported (from a file), with Install, Update and Remove, and the files in `Download/DroidDeck/Companions` to import.
+
+Outside a session, each game's settings menu has a Bottom-screen companion choice between Off and the packages installed for it, and resetting the game's settings turns its package off. A game with a package turned on opens the Companion panel when it takes focus, unless the player picked another panel for that game.
+
+### The catalog
+
+[Droid-Deck/DroidDeck-Companions](https://github.com/Droid-Deck/DroidDeck-Companions) holds `companions.json`, which DroidDeck reads from the repository's `main` branch (and keeps a copy of for offline use). Each entry names a zip in a GitHub release, its `sha256` and size, the games, the permissions and a screenshot in the repository. The repository's CI downloads every listed zip and checks its hash, its size and its `companion.json` against the same rules as the app, and that the entry's id, version, games and permissions match the package. Authors keep their package in their own repository and send a pull request that adds one entry; reviewing that pull request is the curation. DroidDeck installs a catalog package only if the download matches the listed hash and size.
+
+[`companion/CompanionCatalog.kt`](../../app/src/main/java/com/droiddeck/launcher/companion/CompanionCatalog.kt).
 
 ### Authors
 
 - `tools/droiddeckctl companion push <folder or zip> [--app <appid>]` installs a package (replacing the same id) and turns it on; `list`, `enable`, `disable` and `remove` do the rest.
-- A package folder can be previewed in a desktop browser with a stand-in bridge that replays sample lines; see the companions repository's `tools/preview.py`.
+- [Droid-Deck/DroidDeck-Companion-Template](https://github.com/Droid-Deck/DroidDeck-Companion-Template) is the starting point: a package skeleton, a desktop-browser preview with a stand-in bridge that replays sample lines, a packer, and an `AGENTS.md` that walks a coding agent through making a package for a given game.
 
 ### Measured on the Thor (2026-12-11)
 
@@ -209,10 +226,9 @@ The Isaac page with isaacDuo's unchanged Lua mod protocol (played by a mock clie
 
 ### Not done yet
 
-- The catalog: a `companions.json` index (entries pointing at the author's tagged release and its `sha256`), browsable from the panel.
-- DroidDeck's own protocol with a per-launch token (phase 2); `link` now passes any loopback client's messages to the page.
-- Turning a package on from the game's page outside a session, and clearing it in the game profile reset.
+- DroidDeck's own structured protocol (phase 2). Packages carry their mod's own line protocol to the page today.
 - A listening WebSocket link.
+- Screenshots in the app's catalog rows; the catalog's README shows them for now.
 
 ## Open questions
 
@@ -224,8 +240,8 @@ The Isaac page with isaacDuo's unchanged Lua mod protocol (played by a mock clie
 
 ## Milestones
 
-1. Stardew adapter (port 7786) with a native page, and the SMAPI mod offered through components.
-2. Skyrim and Fallout 4 adapters (SkyrimWebSocket protocol), GTA adapter.
+1. Stardew package (port 7786), installing SMAPI and the mod from their releases. Done.
+2. Skyrim and Fallout 4 packages (SkyrimWebSocket protocol), done; GTA.
 3. DroidDeck protocol server, C and C# clients, `.ddpage` renderer, normalized keys.
 4. Run on bottom.
 5. Memory profiles.

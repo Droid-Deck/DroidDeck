@@ -267,8 +267,16 @@ private fun Content(
         SyncTabPage(s, modifier.padding(horizontal = padH).padding(top = padV))
         return
     }
+    if (selected == "npu") {
+        NpuTabPage(s, a, modifier.padding(horizontal = padH).padding(top = padV))
+        return
+    }
     if (selected == "decky" || selected == "boot-movies") {
         SteamTabPage(selected, a, modifier.padding(horizontal = padH).padding(top = padV))
+        return
+    }
+    if (selected == COMPANIONS_TAB) {
+        CompanionsPage(modifier.padding(horizontal = padH).padding(top = padV))
         return
     }
     if (selected == "updates") {
