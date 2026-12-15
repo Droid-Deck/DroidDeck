@@ -1282,6 +1282,9 @@
     <string name="agent_prepare_progress">Fordítás · %1$d%% · kb. %2$s van hátra</string>
     <string name="agent_action_prepare">Előkészítés</string>
     <string name="agent_connection_off">A vezeték nélküli hibakeresés nem érhető el; a Párosítás bekapcsolja</string>
+    <string name="agent_step_connection_root_hint">Hogy az ágens lássa és vezérelje a DroidDeck alkalmazást</string>
+    <string name="agent_action_connect">Csatlakozás</string>
+    <string name="agent_connection_root_failed">Nem sikerült csatlakozni; használd inkább a Párosítás gombot</string>
     <string name="agent_action_pair">Párosítás</string>
     <string name="agent_step_connection_quest_hint">A Quest nem rendelkezik párosítási képernyővel. Egy számítógépről futtasd egyszer: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS és adb tcpip 5555. Ezután koppints az Engedélyezés gombra, és fogadd el a kérdést a headsetben</string>
     <string name="agent_action_allow">Engedélyezés</string>

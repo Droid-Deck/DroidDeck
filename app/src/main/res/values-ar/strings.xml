@@ -1302,6 +1302,9 @@
     <string name="agent_prepare_progress">جارٍ التجميع · %1$d%% · حوالي %2$s متبقٍ</string>
     <string name="agent_action_prepare">تحضير</string>
     <string name="agent_connection_off">تعذّر الوصول إلى تصحيح الأخطاء اللاسلكي؛ زر الاقتران يشغّله</string>
+    <string name="agent_step_connection_root_hint">ليتمكّن الوكيل من رؤية DroidDeck والتحكم به</string>
+    <string name="agent_action_connect">اتصال</string>
+    <string name="agent_connection_root_failed">تعذّر الاتصال؛ استخدم «اقتران» بدلًا من ذلك</string>
     <string name="agent_action_pair">اقتران</string>
     <string name="agent_step_connection_quest_hint">لا يحتوي Quest على شاشة اقتران. من حاسوب، شغّل مرة واحدة: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS و adb tcpip 5555. ثم اضغط «السماح» واقبل الطلب في النظارة</string>
     <string name="agent_action_allow">السماح</string>

@@ -1274,6 +1274,9 @@
     <string name="agent_prepare_progress">Kompilierung läuft · %1$d%% · noch etwa %2$s</string>
     <string name="agent_action_prepare">Vorbereiten</string>
     <string name="agent_connection_off">Wireless-Debugging ist nicht erreichbar; Koppeln schaltet es ein</string>
+    <string name="agent_step_connection_root_hint">Damit der Agent DroidDeck sehen und steuern kann</string>
+    <string name="agent_action_connect">Verbinden</string>
+    <string name="agent_connection_root_failed">Verbindung fehlgeschlagen; nutze stattdessen Koppeln</string>
     <string name="agent_action_pair">Koppeln</string>
     <string name="agent_step_connection_quest_hint">Quest hat keinen Kopplungsbildschirm. Führe einmal an einem Computer aus: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS und adb tcpip 5555. Tippe dann auf Zulassen und bestätige die Abfrage im Headset</string>
     <string name="agent_action_allow">Zulassen</string>

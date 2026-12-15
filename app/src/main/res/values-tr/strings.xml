@@ -1274,6 +1274,9 @@
     <string name="agent_prepare_progress">Derleniyor · %1$d%% · yaklaşık %2$s kaldı</string>
     <string name="agent_action_prepare">Hazırla</string>
     <string name="agent_connection_off">Kablosuz hata ayıklamaya ulaşılamıyor; Eşleştir ile açılır</string>
+    <string name="agent_step_connection_root_hint">Ajan DroidDeck\'i görüp yönetebilsin diye</string>
+    <string name="agent_action_connect">Bağlan</string>
+    <string name="agent_connection_root_failed">Bağlanılamadı; bunun yerine Eşleştir ile devam edin</string>
     <string name="agent_action_pair">Eşleştir</string>
     <string name="agent_step_connection_quest_hint">Quest\'te eşleme ekranı yok. Bir bilgisayardan bir kez çalıştırın: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS ve adb tcpip 5555. Ardından İzin ver\'e dokunun ve kulaklıktaki istemi kabul edin</string>
     <string name="agent_action_allow">İzin ver</string>

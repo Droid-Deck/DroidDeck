@@ -1278,6 +1278,9 @@
     <string name="agent_prepare_progress">Mengkompil · %1$d%% · kira-kira %2$s lagi</string>
     <string name="agent_action_prepare">Sediakan</string>
     <string name="agent_connection_off">Penyahpepijatan wayarles tidak dapat dicapai; Pasangkan menghidupkannya</string>
+    <string name="agent_step_connection_root_hint">Supaya agen boleh melihat dan mengawal DroidDeck</string>
+    <string name="agent_action_connect">Sambung</string>
+    <string name="agent_connection_root_failed">Tidak dapat bersambung; gunakan Pasangkan sebagai ganti</string>
     <string name="agent_action_pair">Pasangkan</string>
     <string name="agent_step_connection_quest_hint">Quest tiada skrin pasangan. Dari komputer, jalankan sekali: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS dan adb tcpip 5555. Kemudian ketik Benarkan dan terima gesaan dalam set kepala</string>
     <string name="agent_action_allow">Benarkan</string>

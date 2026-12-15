@@ -1282,6 +1282,9 @@
     <string name="agent_prepare_progress">Compileren · %1$d%% · nog ongeveer %2$s te gaan</string>
     <string name="agent_action_prepare">Voorbereiden</string>
     <string name="agent_connection_off">Draadloze foutopsporing is niet bereikbaar; Koppelen schakelt dit in</string>
+    <string name="agent_step_connection_root_hint">Zodat de agent DroidDeck kan zien en aansturen</string>
+    <string name="agent_action_connect">Verbinden</string>
+    <string name="agent_connection_root_failed">Verbinden mislukt; gebruik in plaats daarvan Koppelen</string>
     <string name="agent_action_pair">Koppelen</string>
     <string name="agent_step_connection_quest_hint">Quest heeft geen koppelscherm. Voer vanaf een computer één keer uit: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS en adb tcpip 5555. Tik daarna op Toestaan en accepteer de melding in de headset</string>
     <string name="agent_action_allow">Toestaan</string>

@@ -1282,6 +1282,9 @@
     <string name="agent_prepare_progress">Käännetään · %1$d%% · noin %2$s jäljellä</string>
     <string name="agent_action_prepare">Valmistele</string>
     <string name="agent_connection_off">Langaton virheenkorjaus ei ole tavoitettavissa; Parita ottaa sen käyttöön</string>
+    <string name="agent_step_connection_root_hint">Jotta agentti näkee DroidDeckin ja voi ohjata sitä</string>
+    <string name="agent_action_connect">Yhdistä</string>
+    <string name="agent_connection_root_failed">Yhteyttä ei saatu; Parita toimii sen sijaan</string>
     <string name="agent_action_pair">Parita</string>
     <string name="agent_step_connection_quest_hint">Questissa ei ole laiteparinäkymää. Suorita kerran tietokoneelta: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS ja adb tcpip 5555. Napauta sitten Salli ja hyväksy kehote laseissa</string>
     <string name="agent_action_allow">Salli</string>

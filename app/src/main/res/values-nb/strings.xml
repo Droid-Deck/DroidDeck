@@ -1282,6 +1282,9 @@
     <string name="agent_prepare_progress">Kompilerer · %1$d%% · ca. %2$s igjen</string>
     <string name="agent_action_prepare">Forbered</string>
     <string name="agent_connection_off">Trådløs feilsøking er ikke tilgjengelig; Par slår den på</string>
+    <string name="agent_step_connection_root_hint">Så agenten kan se og styre DroidDeck</string>
+    <string name="agent_action_connect">Koble til</string>
+    <string name="agent_connection_root_failed">Kunne ikke koble til; bruk Par i stedet</string>
     <string name="agent_action_pair">Par</string>
     <string name="agent_step_connection_quest_hint">Quest har ingen sammenkoblingsskjerm. Kjør én gang fra en datamaskin: adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS og adb tcpip 5555. Trykk deretter på Tillat og godta spørsmålet i hodesettet</string>
     <string name="agent_action_allow">Tillat</string>
