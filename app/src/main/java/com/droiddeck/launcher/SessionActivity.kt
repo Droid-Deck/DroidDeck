@@ -70,6 +70,7 @@ import com.droiddeck.launcher.gpu.SteamVr
 import com.droiddeck.launcher.gpu.ScreenEffectLooks
 import com.droiddeck.launcher.gpu.ScreenEffects
 import com.droiddeck.launcher.gpu.Lossless
+import com.droiddeck.launcher.gpu.LosslessInstall
 import com.droiddeck.launcher.gpu.TurnipDriver
 import com.droiddeck.launcher.input.HomeGuideInput
 import com.droiddeck.launcher.input.InputSpace
@@ -835,6 +836,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
     @Volatile private var frameGenActivityActive = true
     private val frameGenForcePending = java.util.concurrent.atomic.AtomicBoolean()
+    @Volatile private var lsfgAwaitsInstall = false
+    private val losslessCheck = java.util.concurrent.atomic.AtomicBoolean()
+    private var losslessTicks = 0
     @Volatile private var frameGenInventoryIds: Set<Long>? = null
     @Volatile private var frameGenInventoryRevision = -1L
     private val frameGenInventoryLock = Any()
@@ -3954,6 +3958,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 } else {
                     val ready = prepared ?: return@Thread
                     frameGenForcePending.set(false)
+                    lsfgAwaitsInstall = ready.lsfgMissing
                     FrameGen.applyPrepared(this, ready, hz).also { problem ->
                         if (problem == null) {
                             appliedFrameGenMode = mode
@@ -3984,6 +3989,26 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }, "lossless-sync").start()
     }
 
+    /** A game set to LSFG before Lossless Scaling was installed gets it installed, then LSFG turns on by itself. */
+    private fun watchLosslessInstall() {
+        if (!lsfgAwaitsInstall || !SessionState.running || !losslessCheck.compareAndSet(false, true)) return
+        Thread({
+            try {
+                LosslessInstall.request(this)
+                val state = Lossless.state(this)
+                runOnUiThread {
+                    lossless = state
+                    if (state.ready && lsfgAwaitsInstall) {
+                        lsfgAwaitsInstall = false
+                        applyFrameGen(force = true)
+                    }
+                }
+            } finally {
+                losslessCheck.set(false)
+            }
+        }, "lossless-install-request").start()
+    }
+
 
     private fun watchSession() {
         val handler = Handler(Looper.getMainLooper())
@@ -4012,6 +4037,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     if (!installingRuntime) loading.update(this@SessionActivity, SessionState.logFile)
                     if (ticks++ % 2 == 0) loading.tick()
                 }
+                if (++losslessTicks % LOSSLESS_CHECK_TICKS == 0) watchLosslessInstall()
                 handler.postDelayed(this, 500)
             }
         }
@@ -8117,6 +8143,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     companion object {
+        private const val LOSSLESS_CHECK_TICKS = 20
         private const val FOCUS_RECLAIM_DELAY_MS = 400L
         private const val FOCUS_RECLAIM_WINDOW_MS = 1500L
         const val EXTRA_RETURN_HOME = "returnHome"

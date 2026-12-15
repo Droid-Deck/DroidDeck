@@ -962,11 +962,29 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         finishAndRemoveTask()
     }
 
-    private fun readGameIntent(request: Intent) {
+    private fun readGameIntent(request: Intent, fresh: Boolean = true) {
         request.getStringExtra(com.droiddeck.launcher.stores.download.StoreDownloadService.EXTRA_NAV)?.let { navRequest = it; request.removeExtra(com.droiddeck.launcher.stores.download.StoreDownloadService.EXTRA_NAV) }
+        request.data?.let(com.droiddeck.launcher.nexus.NexusInstaller::parseLink)?.let { link ->
+            com.droiddeck.launcher.nexus.NexusInstaller.incoming = link
+            navRequest = com.droiddeck.launcher.ui.NEXUS_TAB
+            request.data = null
+            gameLinkReading = false
+            syncDualPanel()
+            return
+        }
+        com.droiddeck.launcher.update.UpdateLink.parse(request.data)?.let { link ->
+            request.data = null
+            gameLinkReading = false
+            if (fresh && request.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
+                navRequest = "updates"
+                updates.open(link)
+            }
+            syncDualPanel()
+            return
+        }
         request.data?.takeIf { it.scheme == "droiddeck" && it.host == "settings" }?.let { uri ->
             val section = uri.pathSegments.firstOrNull()
-            navRequest = if (section in setOf("storage", "sync", "downloads", "decky", "boot-movies", "npu")) section
+            navRequest = if (section in setOf("storage", "sync", "downloads", "decky", "boot-movies", "npu", "nexus")) section
                 else "settings:" + (com.droiddeck.launcher.ui.SettingsSection.of(section) ?: com.droiddeck.launcher.ui.SettingsSection.OVERVIEW).key
             request.data = null
             gameLinkReading = false
@@ -1373,7 +1391,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         if (GameLaunchIntent.accepts(intent.action) &&
             GameLaunchIntent.replayed(intent, savedInstanceState != null, savedInstanceState?.getString(STATE_PROCESS), PROCESS))
             clearGameLinkIntent(intent)
-        readGameIntent(intent)
+        readGameIntent(intent, fresh = savedInstanceState == null)
         // A Lab build is usually the agent's work, so the app comes back where the agent is.
         if (savedInstanceState == null && navRequest == null && com.droiddeck.launcher.lab.LabOverlay.promoted && com.droiddeck.launcher.agent.AgentTab.visible) navRequest = "agent"
         gameSyncFolder = GameFileSync.folder(this)

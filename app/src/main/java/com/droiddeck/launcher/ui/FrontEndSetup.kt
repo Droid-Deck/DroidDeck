@@ -931,7 +931,7 @@ internal fun ReadinessCard(
 
 @Composable
 private fun FrameGenMenu(s: FrontEndState, a: FrontEndActions, host: MenuHost) {
-    FrameGenMenu(s.frameGen, s.lossless, a.onFrameGenPick, legacyButtons = true)
+    FrameGenMenu(s.frameGen, s.lossless, a.onFrameGenPick, legacyButtons = true, installLossless = true)
 }
 
 @Composable
@@ -984,6 +984,7 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
         FrameGenMenu(
             mode = if (frameGenProfileKey != null) gameFrameGenMode else s.frameGen,
             lossless = s.lossless,
+            installLossless = true,
             onPick = { mode ->
                 val key = frameGenProfileKey
                 if (key == null) {

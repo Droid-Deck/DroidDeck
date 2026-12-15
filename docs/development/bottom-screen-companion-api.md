@@ -1,6 +1,6 @@
 # Bottom screen: companion API for PC games
 
-Part of the [bottom screen research](bottom-screen.md). Researched 2026-11-26 against `main` at `d788afc12`. Phase 1 has started (Stardew, Skyrim and Fallout 4 adapters); see the status in the overview.
+Part of the [bottom screen research](bottom-screen.md). Researched 2026-11-26 against `main` at `d788afc12`. Stardew Valley, Skyrim and Fallout 4 are served by [companion packages](#companion-packages) in the catalog; see the status in the overview.
 
 Let games and mods running in the Linux and Proton session drive pages on DroidDeck's bottom screen: live state (health, money, map position, inventory, quests) and touch commands back into the game.
 
@@ -75,6 +75,8 @@ DroidDeck connects as a client to the servers mods already open and draws their 
 - Offer the mod itself through the components catalog, so setup is one toggle in the game's settings. This needs two installer additions first: copying into the game's directory, and setting the game's launch option to the script extender's loader.
 
 This gives working showcases without writing any mods, and a reason to define the shared state model first.
+
+Status: the first adapters were written in Kotlin and have been replaced by [companion packages](#companion-packages): Stardew Dual Screen (port 7786), Skyrim Dual Screen (8765) and Thor Pip-Boy (8767) are web pages in the catalog, which install the mod from its own release and swap the launch to the mod's loader.
 
 ### Phase 2: DroidDeck's own protocol
 
@@ -169,9 +171,12 @@ A zip whose only top folder holds `companion.json` (a GitHub source archive) is 
 
 - `link` names how DroidDeck reaches the mod, so mods that already exist work unchanged: `listen` (DroidDeck is the server, as isaacDuo's Lua mod expects) or `connect` (the mod is the server, as the Stardew and Skyrim mods are), over `tcp://` with one message per line or `ws://` (connect only for now). Only `127.0.0.1` and ports from 1024 are accepted.
 - `install.files` copy from the package's `game/` folder into the game's install folder. `downloads` are fetched over https and pinned by `sha256`, so packages need not redistribute third-party tools. Every written file is recorded before it is written and a game file it replaces is kept aside, so turning the package off deletes what it wrote and restores those files, even after DroidDeck was killed halfway through. If the game's storage is missing (an SD card taken out), turning it off fails and keeps the record until the storage is back.
+- A download with `"unzip": true` and no `to` is extracted into the game folder itself. `from` picks one folder inside the zip (its contents land in `to`), or one zip inside the zip, which is extracted whole: SMAPI's release keeps its files in `SMAPI 4.5.2 installer/internal/windows/install.dat`. `ifMissing` skips the download when that file is already there.
+- `install.copies` copy a file that is already in the game folder, after the files and downloads: `{ "from": "Stardew Valley.deps.json", "to": "StardewModdingAPI.deps.json", "ifMissing": "StardewModdingAPI.deps.json" }`, as SMAPI's installer does. The copy is recorded and removed like any other written file.
 - `exe`, `args` and `env` are written to `/root/.config/droiddeck/companions.json` in the guest, which `droiddeck-game-env` applies at launch: the exe is swapped only when the replacement exists inside the game folder, the arguments go after the game's own, and environment values are defaults that the game's explicit settings override. The player's Steam launch options are not touched.
 - `permissions`: `commands` lets the page send messages to the mod; `game-files:read` lets it read the game's folder (art, fonts, data) without Android's all-files access.
 - `link.token`: DroidDeck keeps a random secret per package and gives the game `DROIDDECK_COMPANION_TOKEN` and `DROIDDECK_COMPANION_PORT` in its environment, and replaces `{token}` in `install.args` with it. On a listening link the mod's first line must be the secret within 3 seconds, or DroidDeck closes the connection, so other apps on the device cannot feed the page or receive its commands. New mods should set it; mods that already exist (isaacDuo) cannot send it and leave it off.
+- `requires` lists mods the package needs but may not ship, such as a script extender or the Address Library, found on Nexus Mods: `{ "name": "SKSE64", "nexus": "skyrimspecialedition/30379", "file": "Steam", "present": ["skse64_loader.exe"] }`. `nexus` is the game's Nexus domain and the mod's id, `file` picks the newest main, optional or miscellaneous file whose name contains it (any such file without it; update files are never picked), and any path in `present` existing in the game folder means it is installed. The package's page on the Companions tab lists each one as Installed or Missing, with Get, which installs it through the [Nexus Mods tab](../nexus-mods.md)'s installer, so it is recorded and can be removed there. Older DroidDeck versions ignore the field.
 - `link.hello` (connect links only): a line DroidDeck sends right after it connects, before anything from the page, at most 256 characters. `{token}` in it is replaced with the secret, which needs `"token": true`. This lets a game's own server authenticate DroidDeck, as in the Source Console example: the game starts with `-netconpassword {token}` and the link sends `PASS {token}`.
 
 Code: [`companion/CompanionManifest.kt`](../../app/src/main/java/com/droiddeck/launcher/companion/CompanionManifest.kt), [`CompanionStore.kt`](../../app/src/main/java/com/droiddeck/launcher/companion/CompanionStore.kt), [`CompanionGameFiles.kt`](../../app/src/main/java/com/droiddeck/launcher/companion/CompanionGameFiles.kt), [`CompanionBridge.kt`](../../app/src/main/java/com/droiddeck/launcher/companion/CompanionBridge.kt), [`ui/CompanionWebPage.kt`](../../app/src/main/java/com/droiddeck/launcher/ui/CompanionWebPage.kt), [`ui/CompanionLibraryPanel.kt`](../../app/src/main/java/com/droiddeck/launcher/ui/CompanionLibraryPanel.kt).
@@ -193,12 +198,10 @@ The page is served from `https://<id>.companion.droiddeck/`: `/page/…` is the 
 
 ### Players
 
-The bar of the Companion panel gets a Packages button. The panel lists:
+The bar of the Companion panel gets a Packages button. The panel has two tabs, each row with the package's screenshot (or the game's header art):
 
-- the installed packages made for the running game, with a switch each (its row says what turning it on changes);
-- the catalog's packages for the running game, where Install downloads, checks and turns one on in a tap, and Update replaces an older version; then the catalog's packages for other games;
-- the files in `Download/DroidDeck/Companions` to import;
-- the installed packages, marked Verified (installed from the catalog, unchanged) or Imported (from a file), to remove.
+- the running game's tab: Off and every package for that game, installed or in the catalog. Tapping one turns it on (its row says what that changes), or installs it from the catalog, checks it and turns it on. Update replaces an older version.
+- All companions: every installed and catalog package, marked Verified (installed from the catalog, unchanged) or Imported (from a file), with Install, Update and Remove, and the files in `Download/DroidDeck/Companions` to import.
 
 Outside a session, each game's settings menu has a Bottom-screen companion choice between Off and the packages installed for it, and resetting the game's settings turns its package off. A game with a package turned on opens the Companion panel when it takes focus, unless the player picked another panel for that game.
 
@@ -238,8 +241,8 @@ The Isaac page with isaacDuo's unchanged Lua mod protocol (played by a mock clie
 
 ## Milestones
 
-1. Stardew adapter (port 7786) with a native page, and the SMAPI mod offered through components.
-2. Skyrim and Fallout 4 adapters (SkyrimWebSocket protocol), GTA adapter.
+1. Stardew package (port 7786), installing SMAPI and the mod from their releases. Done.
+2. Skyrim and Fallout 4 packages (SkyrimWebSocket protocol), done; GTA.
 3. DroidDeck protocol server, C and C# clients, `.ddpage` renderer, normalized keys.
 4. Run on bottom.
 5. Memory profiles.

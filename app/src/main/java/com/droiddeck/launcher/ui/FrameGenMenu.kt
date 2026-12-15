@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.sp
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.gpu.FrameGen
 import com.droiddeck.launcher.gpu.Lossless
+import com.droiddeck.launcher.gpu.LosslessInstall
 import com.droiddeck.launcher.gpu.LsfgNpu
 import com.droiddeck.launcher.session.SessionState
 import kotlinx.coroutines.Dispatchers
@@ -67,15 +68,32 @@ internal fun FrameGenMenu(
     legacyButtons: Boolean = false,
     listLayout: Boolean = false,
     sessionHost: MenuHost? = null,
+    installLossless: Boolean = false,
 ) {
     val pickMode = onPick
     @Suppress("NAME_SHADOWING") val onPick: (FrameGen.Mode) -> Unit = {
         pickMode(it.copy(npu = mode.npu, npuHudHold = mode.npuHudHold))
     }
     val sessionEngineAnchor = remember { FocusRequester() }
-    val need = stringResource(R.string.lsfg_needs_steam)
     val selectedEngine = mode.engine.takeIf { it != FrameGen.ENGINE_OFF }
     val context = LocalContext.current
+    var installed by remember { mutableStateOf<Lossless.State?>(null) }
+    LaunchedEffect(lossless) {
+        installed = null
+        if (lossless.ready || !installLossless) return@LaunchedEffect
+        val app = context.applicationContext
+        while (true) {
+            val state = withContext(Dispatchers.IO) {
+                LosslessInstall.request(app)
+                Lossless.state(app)
+            }
+            installed = state
+            if (state.ready) break
+            delay(3_000)
+        }
+    }
+    @Suppress("NAME_SHADOWING") val lossless = installed ?: lossless
+    val need = stringResource(if (lossless.installing) R.string.lsfg_installing else R.string.lsfg_needs_steam)
     val offLabel = FrameGen.label(context, FrameGen.Mode.OFF)
     val colors = MaterialTheme.colorScheme
     var pacerEnabled by remember { mutableStateOf(FrameGen.pacerEnabled(context)) }
