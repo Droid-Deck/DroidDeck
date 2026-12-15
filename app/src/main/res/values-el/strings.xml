@@ -1710,6 +1710,7 @@
     <string name="main_open_dev_options">Άνοιγμα Επιλογών προγραμματιστή στις Ρυθμίσεις</string>
     <string name="upd_unknown_apps_failed">Δεν ήταν δυνατό το άνοιγμα της ρύθμισης του Android «Εγκατάσταση άγνωστων εφαρμογών»</string>
     <string name="upd_couldnt_check">Δεν ήταν δυνατός ο έλεγχος: %1$s</string>
+    <string name="upd_link_missing">Η έκδοση %1$s δεν είναι πλέον διαθέσιμη</string>
     <string name="upd_no_download">Αυτή η έκδοση δεν έχει λήψη για αυτό το αντίγραφο του DroidDeck</string>
     <string name="upd_stop_first">Διακόψτε πρώτα την τρέχουσα συνεδρία και μετά ενημερώστε</string>
     <string name="upd_stage_downloading">Λήψη</string>

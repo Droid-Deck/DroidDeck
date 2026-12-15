@@ -1739,6 +1739,7 @@
     <string name="main_open_dev_options">Откройте раздел «Для разработчиков» в настройках</string>
     <string name="upd_unknown_apps_failed">Не удалось открыть настройку Android «Установка неизвестных приложений»</string>
     <string name="upd_couldnt_check">Не удалось проверить: %1$s</string>
+    <string name="upd_link_missing">Сборка %1$s больше не опубликована</string>
     <string name="upd_no_download">В этой сборке нет файла для этой копии DroidDeck</string>
     <string name="upd_stop_first">Сначала остановите текущую сессию, затем обновите</string>
     <string name="upd_stage_downloading">Загрузка</string>

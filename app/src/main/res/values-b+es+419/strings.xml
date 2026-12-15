@@ -1794,6 +1794,7 @@
     <string name="main_open_dev_options">Abre Opciones de desarrollador en Ajustes</string>
     <string name="upd_unknown_apps_failed">No se pudo abrir el ajuste \\"Instalar apps desconocidas\\" de Android</string>
     <string name="upd_couldnt_check">No se pudo comprobar: %1$s</string>
+    <string name="upd_link_missing">La compilación %1$s ya no está publicada</string>
     <string name="upd_no_download">Esta versión no tiene descarga para esta copia de DroidDeck</string>
     <string name="upd_stop_first">Detén primero la sesión en ejecución y después actualiza</string>
     <string name="upd_stage_downloading">Descargando</string>

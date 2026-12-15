@@ -1702,6 +1702,7 @@
     <string name="main_open_dev_options">Ayarlar\'da Geliştirici seçeneklerini açın</string>
     <string name="upd_unknown_apps_failed">Android\'in “Bilinmeyen uygulamaları yükle” ayarı açılamadı</string>
     <string name="upd_couldnt_check">Kontrol edilemedi: %1$s</string>
+    <string name="upd_link_missing">%1$s derlemesi artık yayında değil</string>
     <string name="upd_no_download">Bu sürümde DroidDeck\'in bu kopyası için indirme yok</string>
     <string name="upd_stop_first">Önce çalışan oturumu durdurun, ardından güncelleyin</string>
     <string name="upd_stage_downloading">İndiriliyor</string>

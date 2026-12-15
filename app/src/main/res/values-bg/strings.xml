@@ -1710,6 +1710,7 @@
     <string name="main_open_dev_options">Отваряне на „Опции за програмисти“ в настройките</string>
     <string name="upd_unknown_apps_failed">Настройката на Android „Инсталиране на неизвестни приложения“ не можа да се отвори</string>
     <string name="upd_couldnt_check">Проверката не можа да се извърши: %1$s</string>
+    <string name="upd_link_missing">Компилацията %1$s вече не е публикувана</string>
     <string name="upd_no_download">Тази версия няма изтегляне за това копие на DroidDeck</string>
     <string name="upd_stop_first">Спри текущата сесия първо, после актуализирай</string>
     <string name="upd_stage_downloading">Изтегляне</string>
