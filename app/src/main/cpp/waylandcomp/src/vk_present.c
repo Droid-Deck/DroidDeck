@@ -1558,7 +1558,7 @@ static void init_black_image(void) {
 }
 
 static int record_bars_clear(VkCommandBuffer cmd, VkImage img, const VkImageBlit *covered) {
-    if (g_black_state != 1 || !covered) return 0;
+    if (!covered) return 0;
     const int W = (int)g_extent.width, H = (int)g_extent.height;
     int x0 = covered->dstOffsets[0].x, x1 = covered->dstOffsets[1].x;
     int y0 = covered->dstOffsets[0].y, y1 = covered->dstOffsets[1].y;
@@ -1575,6 +1575,7 @@ static int record_bars_clear(VkCommandBuffer cmd, VkImage img, const VkImageBlit
     if (x0 > 0) { rects[n][0] = 0;  rects[n][1] = y0; rects[n][2] = x0; rects[n][3] = y1; n++; }
     if (x1 < W) { rects[n][0] = x1; rects[n][1] = y0; rects[n][2] = W;  rects[n][3] = y1; n++; }
     if (!n) return 1;
+    if (g_black_state != 1) return 0;
     VkImageBlit blits[4];
     for (int i = 0; i < n; i++)
         blits[i] = (VkImageBlit){.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},

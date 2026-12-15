@@ -139,10 +139,10 @@ def build_harness(source, folder, compiler, headers, sanitize=False):
     queued = re.search(r"static struct queued_upscale \{[^{}]*\} g_queued_upscale;", source)
     if queued:
         declarations.append(queued.group())
-    for name in ("SCENE_FMT", "HDR_FMT", "FG_HDR_FMT"):
+    for name in ("SCENE_FMT", "HDR_FMT", "FG_HDR_FMT", "BLACK_DIM"):
         declarations.append(re.search(r"^#define " + name + r" .+$", source, re.MULTILINE).group())
     (folder / "present_types.inc").write_text("\n".join(declarations))
-    names = ["static int foreign_image(", "int vkp_image_is_dmabuf(", "static void release_external_client_image(",
+    names = ["static int foreign_image(", "int vkp_image_is_dmabuf(", "static int record_bars_clear(", "static void release_external_client_image(",
              "static void release_external_client_draws(", "static int map_draw(",
              "static int draw_to_blit(", "static int draw_to_scene_blit(",
              "static void stage_linear_dmabuf(", "static void stage_linear_dmabufs("]
@@ -207,6 +207,11 @@ class SceneClearTest(unittest.TestCase):
 
     def test_existing_main_coverage_search_is_preserved(self):
         result = subprocess.run([str(self.binary), "cover"], capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.strip(), "PASS")
+
+    def test_full_output_needs_no_black_auxiliary_image_but_partial_output_does(self):
+        result = subprocess.run([str(self.binary), "bars-clear"], capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(result.stdout.strip(), "PASS")
 
