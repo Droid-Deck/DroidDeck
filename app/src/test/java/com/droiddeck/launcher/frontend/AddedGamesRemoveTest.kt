@@ -180,6 +180,26 @@ class AddedGamesRemoveTest {
         assertEquals(2, synced.size)
     }
 
+    @Test fun restoreStorageOnExactRemovedGameFolderMakesItDiscoverable() {
+        val storage = tmp.newFolder("ExactRootStorage")
+        val alpha = File(storage, "Alpha").apply { mkdirs() }
+        File(alpha, "Alpha.exe").writeText("game")
+        SessionPrefs.setGameStorage(app, storage.path, "ExactRootStorage")
+        SessionPrefs.setAddedGamesDirs(app, emptyList())
+        assertEquals(listOf("Alpha"), AddedGames.scan(app).map { it.name })
+        assertEquals(emptyList<String>(), AddedExes.list(app).map { it.folder })
+
+        AddedGames.remove(app, alpha)
+        assertEquals(emptyList<String>(), AddedGames.scan(app).map { it.name })
+
+        SessionPrefs.setGameStorage(app, alpha.path, "Alpha")
+        val restored = AddedGames.restoreStorage(app, alpha.path, alpha.path)
+        assertEquals(listOf(alpha.path), restored)
+        assertEquals(emptyList<String>(), SessionPrefs.removedAddedGames(app))
+        assertEquals(listOf(alpha.path), AddedExes.list(app).map { it.folder })
+        assertEquals(listOf("Alpha"), AddedGames.scan(app).map { it.name })
+    }
+
     @Test fun restoreFolderClearsOnlyRemovedGamesInsideTheSelectedFolder() {
         val storage = tmp.newFolder("Storage")
         val sibling = tmp.newFolder("Storage2")
@@ -201,6 +221,7 @@ class AddedGamesRemoveTest {
         val restored = AddedGames.restoreFolder(app, storage)
         assertEquals(setOf(alpha.path, beta.path, delta.path), restored.toSet())
         assertEquals(listOf(other.path), SessionPrefs.removedAddedGames(app))
+        assertEquals(emptyList<String>(), AddedExes.list(app).map { it.folder })
         assertEquals(listOf("Alpha", "Beta", "Delta"), AddedGames.scan(app).map { it.name })
     }
 }

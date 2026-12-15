@@ -77,6 +77,7 @@ object AddedGames {
             if (path.startsWith("${lib.path}/")) return lib.guest + "/" + path.removePrefix("${lib.path}/")
         }
         GameStorage.effective(context)?.let { lib ->
+            if (path == lib.path) return LIBRARY
             if (path.startsWith("${lib.path}/")) return "$LIBRARY/" + path.removePrefix("${lib.path}/")
         }
         val runtime = LinuxRuntime.rootDir(context).absolutePath
@@ -405,6 +406,17 @@ object AddedGames {
             target == base || inside(target, base)
         }
         restored.forEach { SessionPrefs.setAddedGameRemoved(context, it, false) }
+        val entries = entryFolders(context).map { canonical(File(it)) }.toSet()
+        for (path in restored) {
+            val folder = File(path)
+            if (canonical(folder) != base || base in entries || !folder.isDirectory) continue
+            if (guestPath(context, folder) == null) bindFolder(context, folder)
+            val best = SessionPrefs.addedGameExe(context, folder.path).takeIf { it.isNotEmpty() }?.let(::File)?.takeIf { it.isFile }
+                ?: rank(folder).exes.firstOrNull()
+            if (best != null && guestPath(context, best) != null) {
+                AddedExes.put(context, AddedExes.Entry(folder.path, best.path, picked = false))
+            }
+        }
         return restored
     }
 
