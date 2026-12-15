@@ -101,10 +101,13 @@ internal class UpdatesMenu(private val activity: Activity, private val ui: Handl
     /** Follows the linked build and installs it, after reading the newest catalog so a test link gets the PR's latest push. */
     fun open(link: UpdateLink) {
         // A link that arrives during an install waits for it, so an install the user started is never replaced.
+        request++
+        checking = false
         if (!started || stage != null || saveStateWarning != null) { linked = link; return }
+        linked = null
         pending = null
         askPermission = false
-        val id = ++request
+        val id = request
         checking = true
         error = null
         Thread({
@@ -144,6 +147,7 @@ internal class UpdatesMenu(private val activity: Activity, private val ui: Handl
     private fun pick(f: AppUpdates.Follow) {
         request++
         checking = false
+        linked = null
         choose(f)
     }
 
