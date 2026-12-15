@@ -63,7 +63,7 @@ class SteamEaLinkTest(unittest.TestCase):
 
 
 class NoSteamLaunchTest(unittest.TestCase):
-    def launch(self, tmp, tool_files=(), options=""):
+    def launch(self, tmp, tool_files=(), options="", verb=None):
         install, compatdata = SteamEaLinkTest.game(None, tmp)
         exe = install / "Game/Binaries/Win64/Game.exe"
         tool = Path(tmp) / "compatibilitytools.d/Tool"
@@ -85,7 +85,7 @@ class NoSteamLaunchTest(unittest.TestCase):
             "choose_tool": lambda appid, current, available: ("Tool", "test"),
         }), mock.patch("os.execve", execve), mock.patch("os.chdir"):
             with self.assertRaises(SystemExit):
-                RUN["main"](["--app", "1774580"])
+                RUN["main"](["--app", "1774580"] + (["--verb", verb] if verb else []))
         return seen["argv"][2:], exe
 
     def test_an_arm64_tool_gets_the_ea_link(self):
@@ -96,6 +96,11 @@ class NoSteamLaunchTest(unittest.TestCase):
     def test_an_x86_64_tool_keeps_the_game_itself(self):
         with tempfile.TemporaryDirectory() as tmp:
             args, exe = self.launch(tmp, ("files/lib/wine/x86_64-unix",))
+            self.assertEqual(args, [str(exe), "-own"])
+
+    def test_the_run_verb_keeps_the_game_itself(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args, exe = self.launch(tmp, ("files/bin-arm64",), verb="run")
             self.assertEqual(args, [str(exe), "-own"])
 
     def test_the_prefix_from_the_launch_options_decides(self):
