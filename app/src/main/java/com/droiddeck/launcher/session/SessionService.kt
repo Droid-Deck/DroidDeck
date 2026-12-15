@@ -1363,6 +1363,7 @@ class SessionService : Service() {
         ComponentUpdater.fexLinux(this)?.let { guest.addAll(FexCatalog.environment(it)) }
         if (SessionState.mode == MODE_STEAM) {
             guest.add("DD_GAMESCOPE_STRETCH_16X9=" + (if (SessionPrefs.stretch16x9(this)) "1" else "0"))
+            guest.add("gamescope_touch_cursor=" + com.droiddeck.launcher.input.TouchGestureConfig.gamescopeTouchCursor(SessionPrefs.directCursor(this)))
         }
         if (SessionPrefs.noXalia(this)) guest.add("PROTON_USE_XALIA=0")
         guest.add("DD_SYNC=" + (if (SessionPrefs.fastSync(this)) "1" else "0"))

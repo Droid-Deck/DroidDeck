@@ -394,13 +394,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var steamImportAnswered: String? = null
     private var directHoldBehavior by mutableStateOf(com.droiddeck.launcher.input.TouchGestureConfig.MOUSE_BEHAVIOR_CLICK)
     private var relativeMouseMode by mutableIntStateOf(0)
-    @Volatile private var appliedRelativeMouseMode: Int? = null
     private val agentReadyListener: () -> Unit = {
-        relativeMouseRetries = 0
-        requestRelativeMouse()
-        appliedOverlayPlanes = null
-        overlayPlanesRetries = 0
-        requestOverlayPlanes()
+        relativeMouseConvar.update()
+        overlayPlanesConvar.update(forget = true)
+        touchCursorConvar.update()
     }
     private val appTextFocus get() = wowChat.request != null
     private val wowChat by lazy { com.droiddeck.launcher.ui.WowChat(this, ::sendWowChat, ::cancelWowChat, ::readGameField) }
@@ -536,7 +533,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             usbMenuHold.reset()
             heldButtons.release(8)
             updatePointerCapture()
-            requestRelativeMouse()
+            relativeMouseConvar.request()
         }
     })
     private var pointerCaptureRefused = false
@@ -939,7 +936,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             padBridge?.syncConnectedControllers()
             refreshControls()
             updatePointerCapture()
-            requestRelativeMouse()
+            relativeMouseConvar.request()
             updateHandCamera()
             refreshSecondScreenDisplays()
         }
@@ -956,14 +953,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             if (::padMouse.isInitialized) padMouse.reset()
             refreshControls()
             updatePointerCapture()
-            requestRelativeMouse()
+            relativeMouseConvar.request()
             updateHandCamera()
             refreshSecondScreenDisplays()
         }
         override fun onInputDeviceChanged(deviceId: Int) {
             joyConVr?.refresh()
             refreshControls()
-            requestRelativeMouse()
+            relativeMouseConvar.request()
             refreshSecondScreenDisplays()
         }
     }
@@ -1952,6 +1949,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val menuOnDirectCursor: (Boolean) -> Unit = { on ->
         SessionPrefs.setDirectCursor(this@SessionActivity, on)
         directCursorOn = on
+        touchCursorConvar.update()
         if (!on && directTouchCursorHidden()) cursorVisible = false
     }
     private val menuOnOsc: (String) -> Unit = { v ->
@@ -3154,7 +3152,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val nextRoutedTouchMode = effectiveTouchMode()
         if (routedTouchMode != nextRoutedTouchMode) gestureTouchStreamGate.reset()
         routedTouchMode = nextRoutedTouchMode
-        requestRelativeMouse()
+        relativeMouseConvar.request()
         loadFrameGenFor(frameGenTargetGameId())
         fexPreset = SessionPrefs.fexPreset(this)
         suspendPolicy = SessionPrefs.suspendPolicy(this, SessionState.mode)
@@ -3174,6 +3172,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         evdevMouseOn = SessionPrefs.evdevMouse(this)
         if (!evdevMouseOn) releaseEvdevMouse()
         directCursorOn = SessionPrefs.directCursor(this)
+        touchCursorConvar.request()
         padType = SessionPrefs.steamController(this)
     }
 
@@ -4659,22 +4658,30 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val gamescopeConvarRequests = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "gamescope-convar").apply { isDaemon = true }
     }
+    private inner class GamescopeConvar(private val name: String, @Volatile private var applied: Int?, private val value: () -> Int?) {
+        @Volatile private var retries = 0
+
+        fun update(forget: Boolean = false) {
+            if (forget) applied = null
+            retries = 0
+            request()
+        }
+
+        fun request() {
+            runCatching { gamescopeConvarRequests.execute { send() } }
+        }
+
+        private fun send() {
+            val wanted = value() ?: return
+            if (applied == wanted) return
+            if (AgentGuest.setGamescopeConvar(this@SessionActivity, name, wanted)) applied = wanted
+            else if (retries++ < GAMESCOPE_CONVAR_MAX_RETRIES) uiHandler.postDelayed({ request() }, 2_000)
+            if (value() != wanted) request()
+        }
+    }
+
     @Volatile private var desiredRelativeMouseMode = 0
-
-    @Volatile private var relativeMouseRetries = 0
-
-    private fun setRelativeMouse(mode: Int) {
-        desiredRelativeMouseMode = mode
-        relativeMouseRetries = 0
-        requestRelativeMouse()
-    }
-
-    private fun requestRelativeMouse() {
-        runCatching { gamescopeConvarRequests.execute { applyRelativeMouse() } }
-    }
-
-    private fun applyRelativeMouse() {
-        val wanted = desiredRelativeMouseMode
+    private val relativeMouseConvar = GamescopeConvar("relative_mouse", null) {
         val touchpadRoute = com.droiddeck.launcher.input.TouchRouter.decide(com.droiddeck.launcher.input.TouchRouter.Snapshot(
             uiBlocking = false,
             mode = routedTouchMode,
@@ -4682,16 +4689,19 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             steamSession = SessionState.mode == SessionService.MODE_STEAM,
             steamDesktopUi = SessionState.steamUi == "desktop",
         )) == com.droiddeck.launcher.input.TouchRouter.Route.TOUCHPAD
-        val mode = com.droiddeck.launcher.input.TouchGestureConfig.gamescopeRelativeMouse(wanted, pointerAttached(), touchpadRoute)
-        if (appliedRelativeMouseMode == mode) return
-        if (AgentGuest.setGamescopeConvar(this, "relative_mouse", mode)) appliedRelativeMouseMode = mode
-        else if (relativeMouseRetries++ < RELATIVE_MOUSE_MAX_RETRIES) uiHandler.postDelayed({ requestRelativeMouse() }, 2_000)
-        if (desiredRelativeMouseMode != wanted) requestRelativeMouse()
+        com.droiddeck.launcher.input.TouchGestureConfig.gamescopeRelativeMouse(desiredRelativeMouseMode, pointerAttached(), touchpadRoute)
+    }
+
+    private fun setRelativeMouse(mode: Int) {
+        desiredRelativeMouseMode = mode
+        relativeMouseConvar.update()
     }
 
     @Volatile private var desiredOverlayPlanes = -1
-    @Volatile private var appliedOverlayPlanes: Int? = -1
-    @Volatile private var overlayPlanesRetries = 0
+    private val overlayPlanesConvar = GamescopeConvar("wayland_overlay_planes", -1) { desiredOverlayPlanes }
+    private val touchCursorConvar = GamescopeConvar("touch_cursor", null) {
+        if (SessionState.mode == SessionService.MODE_STEAM) com.droiddeck.launcher.input.TouchGestureConfig.gamescopeTouchCursor(directCursorOn) else null
+    }
     @Volatile private var guestRefresh = 0
     @Volatile private var guestFrameRate = 0
     private var pacedFrameGenMode: FrameGen.Mode? = null
@@ -4720,20 +4730,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private val overlayPlanesListener = WaylandCompositor.OverlayPlanesListener { planes ->
         desiredOverlayPlanes = planes
-        overlayPlanesRetries = 0
-        requestOverlayPlanes()
-    }
-
-    private fun requestOverlayPlanes() {
-        runCatching { gamescopeConvarRequests.execute { applyOverlayPlanes() } }
-    }
-
-    private fun applyOverlayPlanes() {
-        val wanted = desiredOverlayPlanes
-        if (appliedOverlayPlanes == wanted) return
-        if (AgentGuest.setGamescopeConvar(this, "wayland_overlay_planes", wanted)) appliedOverlayPlanes = wanted
-        else if (overlayPlanesRetries++ < RELATIVE_MOUSE_MAX_RETRIES) uiHandler.postDelayed({ requestOverlayPlanes() }, 2_000)
-        if (desiredOverlayPlanes != wanted) requestOverlayPlanes()
+        overlayPlanesConvar.update()
     }
 
     private fun refreshGestureConfig() {
@@ -5937,7 +5934,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (next == SessionPrefs.TOUCH_OFF) cursorVisible = false
         gestureTouchStreamGate.reset()
         routedTouchMode = next
-        requestRelativeMouse()
+        relativeMouseConvar.request()
         if (directTouchCursorHidden()) cursorVisible = false
     }
 
@@ -8175,7 +8172,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         private const val DESKTOP_GRAB_MAX_TAPS = 8
         private const val DESKTOP_GRAB_RETRY_MS = 30_000L
         private const val DESKTOP_GRAB_KEY_HOLD_MS = 40L
-        private const val RELATIVE_MOUSE_MAX_RETRIES = 5
+        private const val GAMESCOPE_CONVAR_MAX_RETRIES = 5
         private const val DRAWER_HAT_THRESHOLD = 0.5f
         private const val DRAWER_STICK_ENTER_THRESHOLD = 0.55f
         private const val DRAWER_STICK_EXIT_THRESHOLD = 0.35f

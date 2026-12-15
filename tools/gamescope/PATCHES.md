@@ -557,6 +557,18 @@ in such a session moved the hover to the bottom bar. With the patch, 46 of 47 la
 bar. The one exception was in an early batch whose log was not kept, so it may not have run the patched binary. The
 last 40 starts in a row were clean.
 
+## 0152 wlserver: a finger shows the cursor only while the app's Touch cursor is on
+
+With `gamescope_cursor_composite=2` gamescope paints the pointer itself and the app only receives an empty cursor, so
+the app's "Touch cursor" switch (off by default) no longer hid anything: in the touch click modes every finger warp
+and the X pointer move that follows it cleared `bCursorHidden`, and a game's own cursor image appeared under the
+finger. The new int convar `touch_cursor` (default 1, upstream behaviour; an int because the environment override goes
+through Lua, where 0 is true) is set from that switch, at session start through `gamescope_touch_cursor` and live
+through `gamescopectl`. At 0 a finger warp keeps the cursor hidden and counts itself in `ulHiddenTouchWarps`, and
+`MouseCursor::UpdatePosition` leaves the cursor hidden for the X pointer move that answers such a warp. Mouse motion,
+button presses, nested pointer warps, controller cursors moved through XTest and the game's own warps still show the
+cursor. Passthrough, which Big Picture uses, never warps the pointer for a finger and is unchanged.
+
 ## 0998 Wayland backend: verified producer acquire fences for forwarded frames
 
 When the app opts in and the parent Wayland registry actually advertises

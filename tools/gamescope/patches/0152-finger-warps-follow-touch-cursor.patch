@@ -1,0 +1,144 @@
+diff --git a/src/Utils/CursorRouting.h b/src/Utils/CursorRouting.h
+index 7bae6cd..62667ce 100644
+--- a/src/Utils/CursorRouting.h
++++ b/src/Utils/CursorRouting.h
+@@ -1,5 +1,7 @@
+ #pragma once
+ 
++#include <cstdint>
++
+ namespace gamescope
+ {
+     constexpr bool CursorShouldBeComposited( int cursorCompositeMode, bool forceRelativeMouse,
+@@ -33,4 +35,19 @@ namespace gamescope
+     {
+         return !imageEmpty && !cursorHidden;
+     }
++
++    constexpr bool PointerWarpHidesCursor( bool synthetic, bool fromTouch, bool touchCursor )
++    {
++        return !synthetic && fromTouch && !touchCursor;
++    }
++
++    constexpr bool PointerWarpShowsCursor( bool synthetic, bool fromTouch, bool touchCursor )
++    {
++        return !synthetic && !PointerWarpHidesCursor( synthetic, fromTouch, touchCursor );
++    }
++
++    constexpr bool PointerMoveShowsCursor( uint64_t hiddenTouchWarps, uint64_t seenHiddenTouchWarps )
++    {
++        return hiddenTouchWarps == seenHiddenTouchWarps;
++    }
+ }
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index d80af9c..2c79e76 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -2102,7 +2102,10 @@ void MouseCursor::UpdatePosition()
+ 		m_x = root_x;
+ 		m_y = root_y;
+ 		wlserver.ulLastMovedCursorTime = get_time_in_nanos();
+-		wlserver.bCursorHidden = !wlserver.bCursorHasImage;
++		const uint64_t ulHiddenTouchWarps = wlserver.ulHiddenTouchWarps;
++		if ( gamescope::PointerMoveShowsCursor( ulHiddenTouchWarps, m_ulHiddenTouchWarps ) )
++			wlserver.bCursorHidden = !wlserver.bCursorHasImage;
++		m_ulHiddenTouchWarps = ulHiddenTouchWarps;
+ 		hasRepaintNonBasePlane = true;
+ 	}
+ }
+diff --git a/src/steamcompmgr.hpp b/src/steamcompmgr.hpp
+index ae8716c..7f05bb3 100644
+--- a/src/steamcompmgr.hpp
++++ b/src/steamcompmgr.hpp
+@@ -120,6 +120,7 @@ private:
+ 	int m_x = 0, m_y = 0;
+ 	bool m_bConstrained = false;
+ 	uint64_t m_ulLastPointerQuery = 0;
++	uint64_t m_ulHiddenTouchWarps = 0;
+ 	int m_hotspotX = 0, m_hotspotY = 0;
+ 
+ 	gamescope::OwningRc<CVulkanTexture> m_texture;
+diff --git a/src/wlserver.cpp b/src/wlserver.cpp
+index e07b5d9..c5a46df 100644
+--- a/src/wlserver.cpp
++++ b/src/wlserver.cpp
+@@ -72,6 +72,7 @@
+ #include "commit.h"
+ #include "Timeline.h"
+ #include "Utils/Process.h"
++#include "Utils/CursorRouting.h"
+ 
+ #if HAVE_PIPEWIRE
+ #include "pipewire.hpp"
+@@ -135,6 +136,8 @@ std::vector<ResListEntry_t>& gamescope_xwayland_server_t::retrieve_commits()
+ 	return commits;
+ }
+ 
++static gamescope::ConVar<int> cv_touch_cursor( "touch_cursor", 1, "1 = Show the cursor where a finger moves the pointer in the touch click modes. 0 = A finger moves the pointer and keeps the cursor hidden." );
++
+ gamescope::ConVar<bool> cv_drm_debug_syncobj_force_wait_on_commit( "drm_debug_syncobj_force_wait_on_commit", false, "Force a wait on DRM sync objects before committing buffers" );
+ 
+ ResListEntry_t PrepareCommit( struct wlr_surface *surf, struct wlr_buffer *buf,
+@@ -3292,7 +3295,16 @@ void wlserver_mousewarp( double x, double y, uint32_t time, bool bSynthetic, boo
+ 	wlserver_clampcursor();
+ 
+ 	wlserver.ulLastMovedCursorTime = get_time_in_nanos();
+-	if ( !bSynthetic )
++	if ( gamescope::PointerWarpHidesCursor( bSynthetic, bFromTouch, cv_touch_cursor.Get() != 0 ) )
++	{
++		wlserver.ulHiddenTouchWarps++;
++		if ( !wlserver.bCursorHidden )
++		{
++			wlserver.bCursorHidden = true;
++			hasRepaint = true;
++		}
++	}
++	else if ( gamescope::PointerWarpShowsCursor( bSynthetic, bFromTouch, cv_touch_cursor.Get() != 0 ) )
+ 		wlserver.bCursorHidden = !wlserver.bCursorHasImage;
+ 
+ 	wlserver_oncursorevent();
+diff --git a/src/wlserver.hpp b/src/wlserver.hpp
+index 2fb62d5..8df3e0a 100644
+--- a/src/wlserver.hpp
++++ b/src/wlserver.hpp
+@@ -176,6 +176,7 @@ struct wlserver_t {
+ 	double flSentDX = 0.0;
+ 	double flSentDY = 0.0;
+ 	uint64_t ulTouchDownWarps = 0;
++	std::atomic<uint64_t> ulHiddenTouchWarps = { 0 };
+ 	
+ 	bool button_held[ WLSERVER_BUTTON_COUNT ];
+ 	std::set <uint32_t> touch_down_ids;
+diff --git a/tests/test_cursor_routing.cpp b/tests/test_cursor_routing.cpp
+index 0a4a905..e4a3049 100644
+--- a/tests/test_cursor_routing.cpp
++++ b/tests/test_cursor_routing.cpp
+@@ -40,3 +40,28 @@ TEST_CASE("an empty or hidden client cursor stays hidden when composition is for
+     REQUIRE_FALSE( CursorImageShouldBePainted( false, true ) );
+     REQUIRE( CursorImageShouldBePainted( false, false ) );
+ }
++
++TEST_CASE("a finger warp hides the composited cursor only when the touch cursor is off", "[cursor_routing]")
++{
++    REQUIRE( PointerWarpHidesCursor( false, true, false ) );
++    REQUIRE_FALSE( PointerWarpShowsCursor( false, true, false ) );
++    REQUIRE_FALSE( PointerWarpHidesCursor( false, true, true ) );
++    REQUIRE( PointerWarpShowsCursor( false, true, true ) );
++}
++
++TEST_CASE("mouse, nested pointer and synthetic warps keep their cursor behaviour", "[cursor_routing]")
++{
++    REQUIRE_FALSE( PointerWarpHidesCursor( false, false, false ) );
++    REQUIRE( PointerWarpShowsCursor( false, false, false ) );
++    REQUIRE( PointerWarpShowsCursor( false, false, true ) );
++    REQUIRE_FALSE( PointerWarpHidesCursor( true, true, false ) );
++    REQUIRE_FALSE( PointerWarpShowsCursor( true, true, false ) );
++    REQUIRE_FALSE( PointerWarpShowsCursor( true, false, true ) );
++}
++
++TEST_CASE("only the X pointer move that follows a hidden finger warp keeps the cursor hidden", "[cursor_routing]")
++{
++    REQUIRE_FALSE( PointerMoveShowsCursor( 3, 2 ) );
++    REQUIRE( PointerMoveShowsCursor( 3, 3 ) );
++    REQUIRE( PointerMoveShowsCursor( 0, 0 ) );
++}
