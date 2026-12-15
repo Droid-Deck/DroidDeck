@@ -1793,6 +1793,7 @@
     <string name="main_open_dev_options">在设置中打开开发者选项</string>
     <string name="upd_unknown_apps_failed">无法打开 Android 的“安装未知应用”设置</string>
     <string name="upd_couldnt_check">无法检查：%1$s</string>
+    <string name="upd_link_missing">构建 %1$s 已不再发布</string>
     <string name="upd_no_download">此构建没有适用于此 DroidDeck 副本的下载</string>
     <string name="upd_stop_first">请先停止正在运行的会话，再进行更新</string>
     <string name="upd_stage_downloading">正在下载</string>

@@ -2088,6 +2088,7 @@
 
     <string name="upd_unknown_apps_failed">Couldn\'t open Android\'s \"Install unknown apps\" setting</string>
     <string name="upd_couldnt_check">Couldn\'t check: %1$s</string>
+    <string name="upd_link_missing">Build %1$s is no longer published</string>
     <string name="upd_no_download">This build has no download for this copy of DroidDeck</string>
     <string name="upd_stop_first">Stop the running session first, then update</string>
     <string name="upd_stage_downloading">Downloading</string>

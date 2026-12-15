@@ -1738,6 +1738,7 @@
     <string name="main_open_dev_options">Відкрийте «Параметри розробника» в налаштуваннях</string>
     <string name="upd_unknown_apps_failed">Не вдалося відкрити налаштування Android «Встановлення невідомих додатків»</string>
     <string name="upd_couldnt_check">Не вдалося перевірити: %1$s</string>
+    <string name="upd_link_missing">Збірка %1$s більше не опублікована</string>
     <string name="upd_no_download">У цій збірці немає завантаження для вашої копії DroidDeck</string>
     <string name="upd_stop_first">Спершу зупиніть поточний сеанс, потім оновлюйте</string>
     <string name="upd_stage_downloading">Завантаження</string>
