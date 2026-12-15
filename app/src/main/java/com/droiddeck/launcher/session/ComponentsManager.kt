@@ -1090,7 +1090,11 @@ object ComponentsManager {
 
     private fun storePackage(context: Context, part: File, dest: File, download: CatalogItem? = null) {
         try {
-            if (dest.isFile && runCatching { Hashes.sha256(dest) }.getOrNull()?.equals(Hashes.sha256(part), true) == true) return
+            if (dest.isFile && runCatching { Hashes.sha256(dest) }.getOrNull()?.equals(Hashes.sha256(part), true) == true) {
+              // A previous recovery may have replaced the archive before publication failed.
+              if (download != null && dest.name in selectedPackages(context)) republish(context)
+              return
+            }
             val recovering = download != null && dest.isFile && dest.zeroFilled()
             if (dest.exists() && !recovering) checkPackageUnused(context, loadState(context), dest.name)
             FileInputStream(part).use { it.fd.sync() }

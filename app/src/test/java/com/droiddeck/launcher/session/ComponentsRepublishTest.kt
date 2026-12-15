@@ -18,6 +18,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
+import java.io.IOException
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
@@ -158,6 +159,48 @@ class ComponentsRepublishTest {
       assertFalse(ComponentsManager.isStored(context, fex))
       ComponentsManager.finishDownload(context, download, good)
       assertEquals("d2rfix28 wow64", cachedDll("*").readText())
+    }
+
+    @Test fun anIdenticalDownloadRetriesPublicationAfterTheArchiveWasRestored() {
+      proton("DroidDeck-Proton-11-14", "build")
+      packageFile()
+      ComponentsManager.setGameComponent(context, scope, "fex", fex)
+      val stored = File(context.filesDir, "components/packages/$fex")
+      val part = stored.copyTo(File(context.cacheDir, fex), overwrite = true)
+      val download = fexDownload(part)
+      val selected = launchState().readText()
+      stored.writeBytes(ByteArray(stored.length().toInt()))
+      val cached = cachedDll(scope)
+      cached.writeBytes(ByteArray(cached.length().toInt()))
+      assertTrue(ComponentsManager.republish(context))
+      val blocked = File(launchState().parentFile, "desired.tsv.tmp")
+      assertTrue(blocked.mkdir())
+      assertTrue(File(blocked, "busy").createNewFile())
+
+      assertThrows(IOException::class.java) { ComponentsManager.finishDownload(context, download, part) }
+      assertTrue(ComponentsManager.isStored(context, fex))
+      assertTrue(scopedTools().isEmpty())
+      assertTrue(blocked.deleteRecursively())
+
+      ComponentsManager.finishDownload(context, download, stored.copyTo(part))
+      assertEquals(selected, launchState().readText())
+      assertEquals("d2rfix28 wow64", cachedDll(scope).readText())
+    }
+
+    @Test fun identicalImportsAndUnselectedDownloadsLeaveOtherSelectionsAlone() {
+      proton("DroidDeck-Proton-11-14", "build")
+      packageFile()
+      ComponentsManager.setGameComponent(context, scope, "fex", fex)
+      val published = launchState().readText()
+      proton("DroidDeck-Proton-11-15", "next-build")
+      val stored = File(context.filesDir, "components/packages/$fex")
+      ComponentsManager.importPackage(context, stored, fex)
+      val other = stored.copyTo(File(stored.parentFile, "other.wcp"))
+      val part = other.copyTo(File(context.cacheDir, "other.part"), overwrite = true)
+      ComponentsManager.finishDownload(context, fexDownload(part).copy(file = other.name), part)
+
+      assertEquals(published, launchState().readText())
+      assertFalse(part.exists())
     }
 
     @Test fun restoringTheArchiveKeepsAPublishedGameCacheAvailableInTheRunningSession() {
