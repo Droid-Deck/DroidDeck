@@ -43,6 +43,7 @@ int main(int argc, char **argv) {
 
 PARENT = r"""
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -52,8 +53,10 @@ PARENT = r"""
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/prctl.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 extern char **environ;
@@ -64,6 +67,8 @@ static void open_gate(int sig) {
   (void)sig;
   if (write(gate[1], "1", 1) != 1) _exit(125);
 }
+
+static void nop_handler(int sig) { (void)sig; }
 
 // nothread: a second thread forks the child; __WNOTHREAD waits see only their own thread's children
 static char *nothread_arg;
@@ -952,6 +957,11 @@ int main(int argc, char **argv) {
       execv("/bin/target", args);
       _exit(127);
     }
+    if (strcmp(argv[1], "wine") == 0) {
+      // as Wine starts a Windows program: its loader's path, then the program's command line
+      execl("/bin/wine", "wine", "/opt/wine/bin/wine", argv[3], argv[2], (char *)NULL);
+      _exit(127);
+    }
     execl(argc > 3 ? argv[3] : "/bin/target", "target", argv[2], (char *)NULL);
     _exit(127);
   }
@@ -1025,9 +1035,15 @@ int main(int argc, char **argv) {
     errno = 0;
     printf("intmin\t%d\n", (int)waitpid(-2147483647 - 1, &status, WNOHANG) == -1 && errno == ESRCH);
   }
-  if (strcmp(argv[1], "nowait") == 0) {
+  if (strcmp(argv[1], "nowait") == 0 || strcmp(argv[1], "nowaitsig") == 0) {
+    if (strcmp(argv[1], "nowaitsig") == 0) {
+      struct timespec t = {0, 300000000L};
+      while (nanosleep(&t, &t) != 0 && errno == EINTR) {}
+      kill(pid, SIGTERM);
+    }
     // no wait until the program has long exited, as Plasma's shell never waits for what it launches
-    usleep(2000000);
+    struct timespec t = {2, 0};
+    while (nanosleep(&t, &t) != 0 && errno == EINTR) {}
     char path[64], line[256] = "";
     snprintf(path, sizeof(path), "/proc/%d/stat", (int)pid);
     FILE *f = fopen(path, "r");
@@ -1037,6 +1053,88 @@ int main(int argc, char **argv) {
     }
     char *s = strrchr(line, ')');
     printf("zombie\t%d\n", s && s[1] == ' ' && s[2] == 'Z');
+  }
+  if (strcmp(argv[1], "procscan") == 0) {
+    // Like gamescope shutting down with a live handed-off child (gamescopereaper --respawn -- mangoapp):
+    // also adopt an orphan grandchild to confirm adopted zombies are still reaped while the live
+    // handed-off child stays visible in /proc/*/stat for KillAllChildren() + WaitForAllChildren().
+    int subreaper = 0;
+    int is_sub = prctl(PR_SET_CHILD_SUBREAPER, 1) == 0 &&
+                 prctl(PR_GET_CHILD_SUBREAPER, &subreaper) == 0 && subreaper;
+    printf("subreaper\t%d\n", is_sub);
+    pid_t grandchild = 0;
+    if (is_sub) {
+      int pfd[2];
+      if (pipe(pfd) != 0) return 1;
+      pid_t middle = fork();
+      if (middle == 0) {
+        pid_t gc = fork();
+        if (gc == 0) {
+          struct timespec t = {0, 150000000L};
+          while (nanosleep(&t, &t) != 0 && errno == EINTR) {}
+          _exit(5);
+        }
+        if (write(pfd[1], &gc, sizeof(gc)) != sizeof(gc)) _exit(1);
+        _exit(0);
+      }
+      if (read(pfd[0], &grandchild, sizeof(grandchild)) != sizeof(grandchild)) return 1;
+      close(pfd[0]);
+      close(pfd[1]);
+      waitpid(middle, &status, 0);
+    }
+    struct timespec t = {1, 0};
+    while (nanosleep(&t, &t) != 0 && errno == EINTR) {}
+    if (is_sub && grandchild > 0) {
+      char opath[64], oline[256] = "";
+      snprintf(opath, sizeof(opath), "/proc/%d/stat", (int)grandchild);
+      FILE *of = fopen(opath, "r");
+      if (of) {
+        if (!fgets(oline, sizeof(oline), of)) oline[0] = 0;
+        fclose(of);
+      }
+      char *os = strrchr(oline, ')');
+      printf("orphan\t%d\n", os && os[1] == ' ' && os[2] == 'Z');
+    }
+    int found = 0;
+    DIR *d = opendir("/proc");
+    if (d) {
+      pid_t me = getpid();
+      struct dirent *de;
+      while ((de = readdir(d))) {
+        char *end = NULL;
+        long p = strtol(de->d_name, &end, 10);
+        if (!end || *end || p <= 0 || p == me) continue;
+        char path[64], line[512] = "";
+        snprintf(path, sizeof(path), "/proc/%ld/stat", p);
+        FILE *f = fopen(path, "r");
+        if (!f) continue;
+        if (!fgets(line, sizeof(line), f)) line[0] = 0;
+        fclose(f);
+        char *s = strrchr(line, ')');
+        if (s && s[1] == ' ' && s[2] && s[3] == ' ' && atoi(s + 4) == (int)me) {
+          found++;
+          kill((pid_t)p, SIGTERM);
+        }
+      }
+      closedir(d);
+    }
+    printf("found\t%d\n", found);
+    fflush(stdout);
+    struct sigaction alrm;
+    memset(&alrm, 0, sizeof(alrm));
+    alrm.sa_handler = nop_handler;
+    sigaction(SIGALRM, &alrm, NULL);
+    alarm(5);
+    pid_t r = waitpid(-1, &status, 0);
+    alarm(0);
+    if (r < 0) {
+      kill(pid, SIGTERM);
+      return 1;
+    }
+    printf("same\t%d\n", r == pid);
+    if (WIFSIGNALED(status)) printf("signal\t%d\n", WTERMSIG(status));
+    printf("again\t%d\n", (int)waitpid(-1, &status, WNOHANG));
+    return 0;
   }
   int group = strcmp(argv[1], "group") == 0;
   if (group) {
@@ -1582,6 +1680,9 @@ class NativeHookHandoffTest(unittest.TestCase):
     def run_parent(self, *argv, handoff="target", hook=True, reports=True, pressure=None, as_shell=False, terminal=False,
                    delay=0, extra_env=None, parent_name=None):
         name = "dd-handoff-test-%d-%s-%s-%d" % (os.getpid(), self.id().rsplit(".", 1)[-1], handoff, hook)
+        self.runs = getattr(self, "runs", 0) + 1  # subtests run the fixture again under the same test id
+        if self.runs > 1:
+            name += "-%d" % self.runs
         spawner = FakeSpawner(name, self.prefix or [], self.root, reports, delay)
         spawner.start()
         self.addCleanup(spawner.sock.close)
@@ -1902,6 +2003,39 @@ class NativeHookHandoffTest(unittest.TestCase):
         self.assertEqual("1", result.get("same"), out.stdout)
         self.assertEqual(self.child_status, result.get("exit"), out.stdout)
 
+    def run_wine(self, command_line, argument="7", **kwargs):
+        wine = self.root / "bin/wine"
+        if not wine.exists():
+            shutil.copy(self.root / "bin/target", wine)
+        return self.run_parent("wine", argument, command_line, handoff="wine", **kwargs)
+
+    def test_wines_own_program_is_handed_off(self):
+        for command_line in ("C:\\windows\\system32\\services.exe", "c:\\windows\\system32\\steam.exe"):
+            with self.subTest(command_line):
+                result, requests, out = self.run_wine(command_line)
+                self.assertEqual(1, len(requests), out.stderr)
+                self.assertEqual(["wine", "/opt/wine/bin/wine", command_line, "7"], requests[0]["argv"])
+
+    def test_a_game_under_wine_is_not_handed_off(self):
+        # a game: Android would sample its memory as an app process's own
+        for command_line in ("LikeADragonPirates.exe", "S:\\steamapps\\common\\Game\\startup.exe",
+                             ".\\crashreport\\crashpad_handler.exe", "C:\\windowsapps\\game.exe"):
+            with self.subTest(command_line):
+                result, requests, out = self.run_wine(command_line)
+                self.assertEqual([], requests, out.stderr)
+                self.assertEqual("1", result.get("same"), out.stdout)
+
+    def test_a_game_named_by_its_unix_path_is_not_handed_off(self):
+        # "wine /games/Game.exe C:\\windows\\win.ini": the program is the Unix path, not its argument
+        result, requests, out = self.run_wine("/games/Game.exe", "C:\\windows\\win.ini")
+        self.assertEqual([], requests, out.stderr)
+        self.assertEqual("1", result.get("same"), out.stdout)
+
+    def test_near_the_limit_a_game_under_wine_is_not_handed_off(self):
+        result, requests, out = self.run_wine("LikeADragonPirates.exe", pressure=0, as_shell=True)
+        self.assertEqual([], requests, out.stderr)
+        self.assertEqual("1", result.get("same"), out.stdout)
+
     def test_a_wait_of_another_thread_with_wnothread_does_not_take_the_program(self):
         result, requests, out = self.run_parent("nothread", "7")
         self.assertEqual(1, len(requests), out.stderr)
@@ -2113,6 +2247,42 @@ class NativeHookHandoffTest(unittest.TestCase):
         runner = " ".join(self.prefix) + " " + settings + " " + worker if self.prefix else "env " + settings + " " + worker
         out = subprocess.run(["sh", "-c", "exec %s %s" % (runner, probe)], capture_output=True, text=True, timeout=60)
         return out.stdout.strip()
+
+    def worker_pid_after_cleared_exec(self, worker):
+        # a worker's program that execs another with an empty environment, as the session's env -i does
+        if self.child_status != "3":
+            self.skipTest("a child here cannot exec an aarch64 program (no binfmt_misc)")
+        tmp = Path(self.tmp.name)
+        cleared = self.root / "bin/cleared"
+        probe = self.root / "bin/workerpid"
+        if not cleared.exists():
+            (tmp / "cleared.c").write_text('#include <unistd.h>\nint main(int c, char **v) { char *e[] = {0}; '
+                                           'execve(v[1], v + 1, e); return 127; }\n')
+            subprocess.run([self.cc, "-O1", "-o", str(cleared), str(tmp / "cleared.c")], check=True)
+            (tmp / "workerpid.c").write_text('#include <stdio.h>\n#include <stdlib.h>\nint main(void) { '
+                                             'const char *w = getenv("DDH_WORKER_PID"); printf("%s", w ? w : "-"); return 0; }\n')
+            subprocess.run([self.cc, "-O1", "-o", str(probe), str(tmp / "workerpid.c")], check=True)
+        env = {"LD_PRELOAD": str(self.hook), "DDNATV_ROOT": str(self.root)}
+        settings = " ".join("-E %s=%s" % item for item in env.items()) if self.prefix else \
+            " ".join("%s=%s" % item for item in env.items())
+        if worker:
+            settings += " -E DDH_WORKER_PID=$$" if self.prefix else " DDH_WORKER_PID=$$"
+        runner = " ".join(self.prefix) + " " + settings if self.prefix else "env " + settings
+        inherited = {k: v for k, v in os.environ.items() if k != "DDH_WORKER_PID"}
+        out = subprocess.run(["sh", "-c", "echo $$; exec %s %s %s" % (runner, cleared, probe)],
+                             capture_output=True, text=True, timeout=60, env=inherited)
+        shell, _, seen = out.stdout.partition("\n")
+        return shell, seen.strip(), out
+
+    def test_a_program_started_with_a_cleared_environment_still_knows_the_worker(self):
+        # without it the program keeps the worker's binder fds, and one that outlives the worker's
+        # program keeps the system from seeing the worker end
+        shell, seen, out = self.worker_pid_after_cleared_exec(worker=True)
+        self.assertEqual(shell, seen, out.stdout + out.stderr)
+
+    def test_no_worker_is_named_to_programs_outside_one(self):
+        _, seen, out = self.worker_pid_after_cleared_exec(worker=False)
+        self.assertEqual("-", seen, out.stdout + out.stderr)
 
     def test_a_handed_off_programs_parent_is_the_process_that_forked_it(self):
         forker = subprocess.Popen(["sleep", "60"])
@@ -2452,6 +2622,32 @@ class NativeHookHandoffTest(unittest.TestCase):
         # its program's exit, still there for the wait that comes at last
         self.assertEqual("1", result.get("same"), out.stdout)
         self.assertEqual("6", result.get("exit"), out.stdout)
+
+    def test_an_unwaited_handoffs_child_is_reaped_after_signal_death(self):
+        # a handed-off program killed by a signal: the app reports its death via e->app and SIGCHLD
+        (self.root / "run").mkdir(exist_ok=True)
+        env = {"DD_PARENTS": "/run/parents-nowaitsig", "DD_REAP_ADOPTED": "parent"}
+        result, requests, out = self.run_parent("nowaitsig", "sleep", extra_env=env)
+        self.assertEqual(1, len(requests), out.stderr)
+        self.assertEqual("0", result.get("zombie"), out.stdout + out.stderr)
+        self.assertEqual("1", result.get("same"), out.stdout)
+        self.assertEqual(str(signal.SIGTERM), result.get("signal"), out.stdout)
+
+    def test_a_live_handoffs_child_stays_in_proc_for_shutdown_scan(self):
+        # gamescope scans /proc/*/stat for its children, sends SIGTERM, then calls waitpid(-1):
+        # reaping a still-running handed-off child's forked zombie hid it from the scan and hung
+        # waitpid(-1) forever (#3948). Adopted orphans must still be reaped meanwhile.
+        (self.root / "run").mkdir(exist_ok=True)
+        env = {"DD_PARENTS": "/run/parents-procscan", "DD_REAP_ADOPTED": "parent"}
+        result, requests, out = self.run_parent("procscan", "sleep", extra_env=env)
+        self.assertEqual(1, len(requests), out.stderr)
+        self.assertEqual(0, out.returncode, out.stdout + out.stderr)
+        if result.get("subreaper") == "1":
+            self.assertEqual("0", result.get("orphan"), out.stdout + out.stderr)
+        self.assertEqual("1", result.get("found"), out.stdout + out.stderr)
+        self.assertEqual("1", result.get("same"), out.stdout)
+        self.assertEqual(str(signal.SIGTERM), result.get("signal"), out.stdout)
+        self.assertEqual("-1", result.get("again"), out.stdout)
 
     def test_a_guest_sees_no_pidfd_support_so_its_waits_go_through_the_handoff(self):
         parent, result, out = self.run_worker_program("pidfd", PIDFD_PROBE)
