@@ -207,6 +207,53 @@ class NexusFomodTest {
     }
 
     @Test
+    fun aRevisitedStepFollowsPicksChangedBeforeIt() {
+        val file = tmp.newFile("revisit.xml")
+        file.writeText("""<config><moduleName>M</moduleName><installSteps order="Explicit">
+            <installStep name="Body"><optionalFileGroups><group name="Body" type="SelectExactlyOne"><plugins order="Explicit">
+              <plugin name="A"><description/><conditionFlags><flag name="body">a</flag></conditionFlags><typeDescriptor><type name="Optional"/></typeDescriptor></plugin>
+              <plugin name="B"><description/><conditionFlags><flag name="body">b</flag></conditionFlags><typeDescriptor><type name="Optional"/></typeDescriptor></plugin>
+            </plugins></group></optionalFileGroups></installStep>
+            <installStep name="Patches"><optionalFileGroups order="Explicit">
+              <group name="For A" type="SelectAny"><plugins><plugin name="A patch"><description/><files><file source="a.esp"/></files>
+                <typeDescriptor><dependencyType><defaultType name="NotUsable"/><patterns><pattern><dependencies><flagDependency flag="body" value="a"/></dependencies>
+                <type name="Required"/></pattern></patterns></dependencyType></typeDescriptor></plugin></plugins></group>
+              <group name="For B" type="SelectAll"><plugins><plugin name="B patch"><description/><files><file source="b.esp"/></files>
+                <typeDescriptor><dependencyType><defaultType name="NotUsable"/><patterns><pattern><dependencies><flagDependency flag="body" value="b"/></dependencies>
+                <type name="Optional"/></pattern></patterns></dependencyType></typeDescriptor></plugin></plugins></group>
+            </optionalFileGroups></installStep></installSteps></config>""")
+        val session = NexusFomod.Session(NexusFomod.parse(file), states())
+        session.first()
+        assertEquals(1, session.next(0))
+        assertTrue(session.isPicked(1, 0, 0))
+        assertFalse(session.isPicked(1, 1, 0))
+        assertEquals(listOf("a.esp"), session.entries().map { it.source })
+
+        // Back on the first step, B makes the A patch unusable and the B patch, in a take-all group, picked.
+        session.set(0, 0, 1, true)
+        assertEquals(1, session.next(0))
+        assertFalse(session.isPicked(1, 0, 0))
+        assertTrue(session.isPicked(1, 1, 0))
+        assertEquals(listOf("b.esp"), session.entries().map { it.source })
+    }
+
+    @Test
+    fun anEmptyFileDestinationIsTheModFolder() {
+        val entry = NexusFomod.Entry("alternatives/a.esp", "", folder = false, priority = 0, always = false, ifUsable = false)
+        assertEquals(listOf("alternatives/a.esp" to "Data/a.esp"), NexusFomod.place(listOf(entry), listOf("alternatives/a.esp"), "Data/"))
+    }
+
+    @Test
+    fun theGameLoadsItsOwnMastersAndCreationClubWithoutAList() {
+        val game = tmp.newFolder("Skyrim Special Edition")
+        File(game, "Skyrim.ccc").writeText("ccBGSSSE001-Fish.esm\r\n\r\nccQDRSSE001-SurvivalMode.esl\r\n")
+        val implicit = NexusLayout.implicitPlugins(game, NexusLayout.bethesda("skyrimspecialedition")!!)
+        assertTrue("Dragonborn.esm" in implicit)
+        assertTrue("ccQDRSSE001-SurvivalMode.esl" in implicit)
+        assertEquals(7, implicit.size)
+    }
+
+    @Test
     fun anInstallerArchiveWaitsForPicksAndInstallsThem() {
         val game = tmp.newFolder("Skyrim Special Edition")
         File(game, "Data").mkdirs()
@@ -225,6 +272,8 @@ class NexusFomodTest {
         val choice = NexusInstaller.choosing
         assertNotNull(choice)
         assertNotNull(choice!!.image("fomod/images/2k.png"))
+        tmp.newFile("outside.png")
+        assertNull(choice.image("../../outside.png"))
         assertTrue(NexusInstaller.installed(context).isEmpty())
 
         NexusInstaller.placeChoice(context, choice)

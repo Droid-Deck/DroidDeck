@@ -92,7 +92,10 @@ internal class NexusFomod(
         /** An option's type, which can depend on flags set by earlier steps and by the picks on its own step. */
         fun kind(step: Int, group: Int, option: Int): Kind = fomod.steps[step].groups[group].options[option].kind(state(step + 1))
 
-        /** Turns on options a pick made required and turns off ones it made unusable, until nothing changes. */
+        /**
+         * Turns on options that are now required (or usable, in a group that takes every option) and turns off ones that are
+         * now unusable, until nothing changes.
+         */
         private fun settle(step: Int) {
             repeat(fomod.steps[step].groups.sumOf { it.options.size } + 1) {
                 var changed = false
@@ -105,7 +108,7 @@ internal class NexusFomod(
                             set += o
                             changed = true
                         }
-                        else -> {}
+                        else -> if (group.rule == Rule.ALL && set.add(o)) changed = true
                     }
                 }
                 if (!changed) return
@@ -114,9 +117,12 @@ internal class NexusFomod(
 
         fun isPicked(step: Int, group: Int, option: Int) = option in picked[step][group]
 
-        /** Picks a step's defaults the first time it is shown: required and recommended options, within each group's rule. */
+        /**
+         * Picks a step's defaults the first time it is shown: required and recommended options, within each group's rule.
+         * Later visits keep the user's picks but follow what earlier steps now make required or unusable.
+         */
         private fun start(step: Int) {
-            if (started[step]) return
+            if (started[step]) return settle(step)
             started[step] = true
             fomod.steps[step].groups.forEachIndexed { g, group ->
                 val kinds = group.options.indices.map { kind(step, g, it) }
@@ -241,7 +247,7 @@ internal class NexusFomod(
                     }
                 } else {
                     val from = byLower[e.source.lowercase()] ?: continue
-                    val to = base + dest.ifEmpty { e.source }
+                    val to = base + dest.ifEmpty { e.source.substringAfterLast('/') }
                     out.remove(to.lowercase())
                     out[to.lowercase()] = from to to
                 }

@@ -217,8 +217,10 @@ object NexusInstaller {
             throw e
         }
         val name = URLDecoder.decode(Uri.parse(url).lastPathSegment ?: "mod-$fileId", "UTF-8").substringAfterLast('/')
-        val work = File(context.cacheDir, "nexus/$fileId")
-        work.deleteRecursively()
+        // No installer's options can be waiting when a job starts, so anything unpacked earlier (a picker the process
+        // died with) is left over.
+        File(context.cacheDir, "nexus").deleteRecursively()
+        val work = File(context.cacheDir, "nexus/$fileId-${System.currentTimeMillis()}")
         work.mkdirs()
         try {
             val archive = File(work, name)
@@ -272,7 +274,10 @@ object NexusInstaller {
         val target: Target, val mod: Installed, internal val staged: File, internal val root: String, internal val session: NexusFomod.Session,
     ) {
         /** An image the installer shows, as a file in its unpacked archive. */
-        fun image(path: String?): File? = path?.let { File(staged, root + it) }?.takeIf { it.isFile }
+        fun image(path: String?): File? {
+            val file = File(staged, root + (path ?: return null)).canonicalFile
+            return file.takeIf { it.path.startsWith(staged.canonicalPath + File.separator) && it.isFile }
+        }
     }
 
     /** The installer options waiting for the user, shown by [NexusStatus][com.droiddeck.launcher.ui.NexusStatus]. */
@@ -324,11 +329,13 @@ object NexusInstaller {
     fun dismissChoice() {
         val choice = choosing ?: return
         choosing = null
+        note = null
+        // Each download unpacks into a folder of its own, so a retry never shares this one.
         scope.launch { choice.staged.deleteRecursively() }
     }
 
     internal fun placeChoice(context: Context, choice: Choice) {
-        val base = if (NexusLayout.bethesda(choice.mod.domain) != null) "Data/" else ""
+        val base = NexusLayout.bethesda(choice.mod.domain)?.let { it.data + "/" } ?: ""
         val files = choice.staged.walkTopDown().filter { it.isFile }.map { it.relativeTo(choice.staged).invariantSeparatorsPath }
             .filter { it.startsWith(choice.root) }.map { it.substring(choice.root.length) }.toList()
         val placed = NexusFomod.place(choice.session.entries(), files, base).map { (from, to) -> choice.root + from to to }
@@ -339,16 +346,20 @@ object NexusInstaller {
     /** What a FOMOD condition sees of a file in the game: missing, or present and on or off in the plugin list. */
     private fun fileState(target: Target, domain: String): (String) -> NexusFomod.FileState {
         val bethesda = NexusLayout.bethesda(domain)
-        val base = if (bethesda != null) "Data/" else ""
+        val base = bethesda?.let { it.data + "/" } ?: ""
         val list = bethesda?.let { pluginList(target, domain, it) }?.takeIf { it.isFile }?.readText(Charsets.ISO_8859_1).orEmpty()
+        val implicit = bethesda?.let { NexusLayout.implicitPlugins(target.dir, it) }.orEmpty()
         return { path ->
             val cache = HashMap<String, String>()
             val file = File(target.dir, matchCase(target.dir, base + path, cache))
+            val plugin = bethesda?.pluginsDir != null && '/' !in path && NexusLayout.isPlugin(path)
             when {
                 !file.exists() -> NexusFomod.FileState.MISSING
-                bethesda != null && '/' !in path && NexusLayout.pluginState(list, path, bethesda.starred) == NexusLedger.Before.INACTIVE ->
-                    NexusFomod.FileState.INACTIVE
-                else -> NexusFomod.FileState.ACTIVE
+                !plugin -> NexusFomod.FileState.ACTIVE
+                // A plugin is on only when its list turns it on, or the game loads it without one.
+                NexusLayout.pluginState(list, path, bethesda!!.starred) == NexusLedger.Before.ACTIVE -> NexusFomod.FileState.ACTIVE
+                implicit.any { it.equals(path, true) } -> NexusFomod.FileState.ACTIVE
+                else -> NexusFomod.FileState.INACTIVE
             }
         }
     }

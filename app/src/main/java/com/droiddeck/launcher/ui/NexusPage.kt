@@ -248,8 +248,9 @@ private fun NexusBrowser(targets: List<NexusTarget>, current: NexusTarget, insta
             NexusView.installedOnly = true
         }
     }
-    // An installer's options can be long, so they scroll with the grid instead of squeezing it.
-    val picking = NexusInstaller.choosing?.target?.key == current.target.key && NexusInstaller.busy == null
+    // An installer's options can be long, so they scroll with the grid instead of squeezing it. Options waiting for another
+    // game show here too, since nothing else can start until they are installed or cancelled.
+    val picking = NexusInstaller.choosing != null && NexusInstaller.busy == null
     if (!picking) NexusStatus(current.target.key)
     val level = LibraryDisplay.level
     LazyVerticalGrid(
@@ -290,9 +291,10 @@ private fun sortLabel(sort: NexusMods.Sort) = stringResource(when (sort) {
 @Composable
 internal fun NexusStatus(game: Long) {
     val busy = NexusInstaller.busy
-    NexusInstaller.choosing?.takeIf { busy == null && it.target.key == game }?.let { choice ->
+    NexusInstaller.choosing?.takeIf { busy == null }?.let { choice ->
         Column(Modifier.fillMaxWidth().padding(top = 4.dp).testTag("nexus-status")) {
             NexusInstaller.note?.let { Note(it) }
+            if (choice.target.key != game) Note(stringResource(R.string.nexus_installs_in, choice.target.name))
             key(choice) { NexusFomodChoices(choice) }
         }
         return

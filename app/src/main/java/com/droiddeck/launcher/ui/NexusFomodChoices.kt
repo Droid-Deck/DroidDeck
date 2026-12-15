@@ -15,7 +15,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,14 +64,20 @@ internal fun NexusFomodChoices(choice: NexusInstaller.Choice) {
                 }
             }
         }
-        key(picks) { steps[step].groups.forEachIndexed { g, group ->
+        // Read once per pick, so the switches update in place and the focused one keeps focus.
+        val shown = remember(step, picks) {
+            steps[step].groups.mapIndexed { g, group ->
+                group.options.indices.map { o -> Shown(session.kind(step, g, o), session.isPicked(step, g, o), session.canChange(step, g, o)) }
+            }
+        }
+        steps[step].groups.forEachIndexed { g, group ->
             SettingsGroup(group.name.ifBlank { steps[step].name }, detail = stringResource(ruleText(group.rule)), tag = "nexus-fomod-group-$g") {
                 group.options.forEachIndexed { o, option ->
-                    val kind = session.kind(step, g, o)
-                    val label = kindText(kind)?.let { stringResource(it) }
+                    val now = shown[g][o]
+                    val label = kindText(now.kind)?.let { stringResource(it) }
                     val about = option.description.let { if (it.length > 280) it.take(280).substringBeforeLast(' ') + " …" else it }
                     SettingsRow(option.name, listOfNotNull(label, about.ifBlank { null }).joinToString("\n").ifEmpty { null }) {
-                        ToggleSwitch(session.isPicked(step, g, o), enabled = session.canChange(step, g, o), label = option.name,
+                        ToggleSwitch(now.picked, enabled = now.changeable, label = option.name,
                             modifier = Modifier.testTag("nexus-fomod-$g-$o")) { on ->
                             session.set(step, g, o, on)
                             picks++
@@ -81,7 +86,7 @@ internal fun NexusFomodChoices(choice: NexusInstaller.Choice) {
                     }
                 }
             }
-        } }
+        }
         Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
             SecondaryButton(stringResource(R.string.common_cancel), compact = true, modifier = Modifier.testTag("nexus-fomod-cancel")) {
                 NexusInstaller.dismissChoice()
@@ -97,6 +102,8 @@ internal fun NexusFomodChoices(choice: NexusInstaller.Choice) {
         }
     }
 }
+
+private class Shown(val kind: NexusFomod.Kind, val picked: Boolean, val changeable: Boolean)
 
 private fun ruleText(rule: NexusFomod.Rule) = when (rule) {
     NexusFomod.Rule.EXACTLY_ONE -> R.string.nexus_fomod_pick_one
