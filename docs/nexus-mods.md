@@ -2,11 +2,15 @@
 
 **More > Nexus Mods** browses [Nexus Mods](https://www.nexusmods.com) for the games you have installed, from Steam or a store, and installs mods into their folders. Every file a mod writes is recorded and a game file it replaces is kept aside, so **Remove** puts the game back as it was.
 
+![The Nexus Mods tab with Bomb Rush Cyberfunk's most endorsed mods](images/nexus-tab.png)
+
 ## Browse
 
 The chips at the top are your games that Nexus Mods has, the most recently played first. Pick one, then sort by **Popular**, **Most downloaded**, **Recently updated** or **New**, or search. A search also takes a Nexus link or a mod number. Adult mods are left out. **Installed** lists what you have installed in that game.
 
 Open a mod to see its picture, description and files. Main, update, optional and miscellaneous files are listed; older versions are behind **Older files**.
+
+![A mod's page](images/nexus-mod.png)
 
 ## Your account
 
@@ -35,6 +39,8 @@ Mods whose archive is an installer with choices (a FOMOD) are not installed, bec
 ## Companion packages
 
 A [bottom-screen companion](bottom-screen-companions.md) package can name mods it needs from Nexus Mods, such as SKSE and the Address Library for Skyrim Dual Screen. Its page on the Companions tab lists each one under **Needs**, with **Get** to install it. Those installs show under **Installed** here too.
+
+![Skyrim Dual Screen's needs](images/companion-needs.png)
 
 ## For developers
 
