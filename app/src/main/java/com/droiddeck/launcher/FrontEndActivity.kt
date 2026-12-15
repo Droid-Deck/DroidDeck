@@ -964,9 +964,17 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     private fun readGameIntent(request: Intent) {
         request.getStringExtra(com.droiddeck.launcher.stores.download.StoreDownloadService.EXTRA_NAV)?.let { navRequest = it; request.removeExtra(com.droiddeck.launcher.stores.download.StoreDownloadService.EXTRA_NAV) }
+        request.data?.let(com.droiddeck.launcher.nexus.NexusInstaller::parseLink)?.let { link ->
+            com.droiddeck.launcher.nexus.NexusInstaller.incoming = link
+            navRequest = com.droiddeck.launcher.ui.NEXUS_TAB
+            request.data = null
+            gameLinkReading = false
+            syncDualPanel()
+            return
+        }
         request.data?.takeIf { it.scheme == "droiddeck" && it.host == "settings" }?.let { uri ->
             val section = uri.pathSegments.firstOrNull()
-            navRequest = if (section in setOf("storage", "sync", "downloads", "decky", "boot-movies", "npu")) section
+            navRequest = if (section in setOf("storage", "sync", "downloads", "decky", "boot-movies", "npu", "nexus")) section
                 else "settings:" + (com.droiddeck.launcher.ui.SettingsSection.of(section) ?: com.droiddeck.launcher.ui.SettingsSection.OVERVIEW).key
             request.data = null
             gameLinkReading = false

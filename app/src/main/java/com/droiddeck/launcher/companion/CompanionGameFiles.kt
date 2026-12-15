@@ -172,7 +172,7 @@ object CompanionGameFiles {
     }
 
     /** Saves itself before each change to the game folder, so a process killed halfway can still be undone. */
-    private class Record(val id: String, val root: File, val backups: File, val journal: File) {
+    internal class Record(val id: String, val root: File, val backups: File, val journal: File) {
         val files = LinkedHashSet<String>()
 
         fun resolve(rel: String): File {
@@ -208,7 +208,8 @@ object CompanionGameFiles {
                 out.write(JSONObject().put("id", id).put("root", root.path).put("files", JSONArray(files.toList())).toString().toByteArray())
                 out.fd.sync()
             }
-            check(partial.renameTo(journal)) { "Could not save the companion record" }
+            // Android replaces the old record in one rename; a host that cannot replace a file on rename gets it removed first.
+            if (!partial.renameTo(journal)) { journal.delete(); check(partial.renameTo(journal)) { "Could not save the companion record" } }
         }
     }
 

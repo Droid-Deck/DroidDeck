@@ -16,7 +16,14 @@ data class CompanionManifest(
     val install: Install,
     val permissions: Set<String>,
     val minDroidDeck: String?,
+    val requires: List<Need> = emptyList(),
 ) {
+    /**
+     * A mod the package needs that it cannot ship, found on Nexus Mods as [domain]/mods/[modId]: the newest current file
+     * whose name contains [file]. Any path in [present] existing in the game folder means it is installed already.
+     */
+    data class Need(val name: String, val domain: String, val modId: Int, val file: String?, val present: List<String>)
+
     enum class Transport { TCP, WS }
     enum class Framing { LINES }
 
@@ -112,7 +119,19 @@ data class CompanionManifest(
                 install = json.optJSONObject("install")?.let(::install) ?: Install(),
                 permissions = permissions,
                 minDroidDeck = json.optString("minDroidDeck").takeIf { it.isNotBlank() },
+                requires = json.optJSONArray("requires").objects().map(::need),
             )
+        }
+
+        private val NEXUS = Regex("([a-z0-9]+)/(\\d+)")
+
+        private fun need(json: JSONObject): Need {
+            val name = json.getString("name").trim()
+            require(name.isNotEmpty() && name.length <= 80) { "requires.name must be 1 to 80 characters" }
+            val nexus = NEXUS.matchEntire(json.getString("nexus")) ?: throw IllegalArgumentException("requires.nexus must be <game>/<mod id>")
+            val present = json.optJSONArray("present")?.let { a -> (0 until a.length()).map { relative(a.getString(it), "requires.present") } }.orEmpty()
+            require(present.isNotEmpty()) { "requires.present needs a file that shows the mod is installed" }
+            return Need(name, nexus.groupValues[1], nexus.groupValues[2].toInt(), json.optString("file").trim().ifEmpty { null }, present)
         }
 
         private fun link(json: JSONObject): Link {

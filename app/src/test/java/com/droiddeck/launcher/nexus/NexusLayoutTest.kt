@@ -1,0 +1,97 @@
+package com.droiddeck.launcher.nexus
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Test
+
+class NexusLayoutTest {
+    private fun files(domain: String, vararg paths: String, archive: String = "mod.7z") =
+        (NexusLayout.plan(domain, paths.toList(), archive) as NexusLayout.Plan.Files).files
+
+    @Test
+    fun scriptExtenderGoesInTheGameFolderWithItsDataMerged() {
+        val placed = files(
+            "skyrimspecialedition",
+            "skse64_2_03_01/skse64_loader.exe", "skse64_2_03_01/skse64_1_7_104.dll", "skse64_2_03_01/readme.txt",
+            "skse64_2_03_01/Data/Scripts/SKSE.pex",
+        )
+        assertEquals("skse64_loader.exe", placed["skse64_2_03_01/skse64_loader.exe"])
+        assertEquals("Data/Scripts/SKSE.pex", placed["skse64_2_03_01/Data/Scripts/SKSE.pex"])
+    }
+
+    @Test
+    fun looseDataContentGoesUnderData() {
+        val placed = files("skyrimspecialedition", "SKSE/Plugins/versionlib-1-7-104-0.bin")
+        assertEquals("Data/SKSE/Plugins/versionlib-1-7-104-0.bin", placed.values.single())
+    }
+
+    @Test
+    fun aWrappingFolderComesOffBeforePluginsGoUnderData() {
+        val plan = NexusLayout.plan("fallout4", listOf("Cool Mod 1.2/CoolMod.esp", "Cool Mod 1.2/CoolMod - Main.ba2"), "x.zip") as NexusLayout.Plan.Files
+        assertEquals(setOf("Data/CoolMod.esp", "Data/CoolMod - Main.ba2"), plan.files.values.toSet())
+        assertEquals(listOf("CoolMod.esp"), plan.plugins())
+    }
+
+    @Test
+    fun aLowercaseDataFolderMapsToData() {
+        assertEquals("Data/meshes/a.nif", files("skyrimspecialedition", "data/meshes/a.nif").values.single())
+    }
+
+    @Test
+    fun smapiModsGoInModsUnderTheirOwnFolder() {
+        val placed = files("stardewvalley", "ContentPatcher/manifest.json", "ContentPatcher/ContentPatcher.dll",
+            "ContentPatcher/[CP] Pack/manifest.json")
+        assertEquals("Mods/ContentPatcher/manifest.json", placed["ContentPatcher/manifest.json"])
+        assertEquals("Mods/ContentPatcher/[CP] Pack/manifest.json", placed["ContentPatcher/[CP] Pack/manifest.json"])
+    }
+
+    @Test
+    fun aSmapiModWithoutAFolderIsNamedAfterItsArchive() {
+        assertEquals("Mods/Lookup Anything/manifest.json", files("stardewvalley", "manifest.json", archive = "Lookup Anything-541-1-40.zip")["manifest.json"])
+    }
+
+    @Test
+    fun otherGamesKeepTheArchiveLayoutBelowItsWrapper() {
+        val placed = files("cyberpunk2077", "MyMod/archive/pc/mod/x.archive", "MyMod/r6/scripts/y.reds")
+        assertEquals(setOf("archive/pc/mod/x.archive", "r6/scripts/y.reds"), placed.values.toSet())
+    }
+
+    @Test
+    fun anInstallerWithOptionsIsNotGuessed() {
+        assertSame(NexusLayout.Plan.Choices, NexusLayout.plan("skyrimspecialedition", listOf("fomod/ModuleConfig.xml", "00 Core/a.esp"), "a.7z"))
+    }
+
+    @Test
+    fun macArchiveJunkIsLeftOut() {
+        assertEquals(listOf("Data/a.esp"), files("skyrimspecialedition", "__MACOSX/._a.esp", "a.esp", ".DS_Store").values.toList())
+    }
+
+    @Test
+    fun pluginsTurnOnWithoutDuplicatesAndOffAgain() {
+        val on = NexusLayout.withPlugins("*Unofficial Skyrim Special Edition Patch.esp\r\ncoolmod.esp\r\n", listOf("CoolMod.esp"), starred = true)
+        assertEquals("*Unofficial Skyrim Special Edition Patch.esp\r\n*CoolMod.esp\r\n", on)
+        assertEquals("*Unofficial Skyrim Special Edition Patch.esp\r\n", NexusLayout.withoutPlugins(on, listOf("CoolMod.esp")))
+        assertEquals("Mod.esp\r\n", NexusLayout.withPlugins("", listOf("Mod.esp"), starred = false))
+    }
+
+    @Test
+    fun searchesReadNexusLinksAndModNumbers() {
+        assertEquals(30379, NexusMods.modLink("https://www.nexusmods.com/skyrimspecialedition/mods/30379?tab=files"))
+        assertEquals(32444, NexusMods.modLink(" 32444 "))
+        assertNull(NexusMods.modLink("address library"))
+    }
+
+    @Test
+    fun bbcodeBecomesPlainText() {
+        assertEquals("Description\n\nUse the all-in-one file & go.",
+            NexusMods.plainText("[color=#ff7700][size=4][b]Description[/b][/size][/color]<br />\n[url=https://x]Use[/url] the all-in-one file &amp; go."))
+    }
+
+    @Test
+    fun steamNamesAreTriedPlainAndWithoutTheirSeriesPrefix() {
+        assertEquals(listOf("The Elder Scrolls V: Skyrim Special Edition", "Skyrim Special Edition", "The Elder Scrolls V", "Elder Scrolls V: Skyrim Special Edition"),
+            NexusGames.candidates("The Elder Scrolls V: Skyrim Special Edition"))
+        assertEquals(listOf("Stardew Valley"), NexusGames.candidates("Stardew Valley™"))
+    }
+}
