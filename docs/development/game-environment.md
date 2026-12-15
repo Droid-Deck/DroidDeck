@@ -35,6 +35,12 @@ selection, and restores Default component choices for the next game. **Use
 Default** removes the game override. Component packages must first be downloaded
 or imported on the Default Components page.
 
+At session start, DroidDeck rebuilds a component cache if its completion record
+is invalid or a cached library contains only zeros. If the package also contains
+only zeros, the game inherits the default. For a damaged default, DroidDeck uses
+that Proton build's saved original. The selection stays in place for the next
+successful download. An import cannot replace a package that is in use.
+
 FEX, DXVK and VKD3D-Proton each have an **Auto** or **Manual** mode on the Default
 Components page. Auto is the default unless a component already uses a package the
 user picked, which keeps it on Manual. In Auto, DroidDeck checks the

@@ -617,6 +617,18 @@ object ComponentsManager {
 
     private data class PreparedLaunchState(val text: String, val keep: Set<String>)
 
+    // A full-length file can still contain only zeros after storage loss.
+    private fun File.zeroFilled(): Boolean = inputStream().use { input ->
+      if (input.read() > 0) return false
+      val block = ByteArray(DEFAULT_BUFFER_SIZE)
+      var count = input.read(block)
+      while (count > 0) {
+        if ((0 until count).any { block[it] != 0.toByte() }) return false
+        count = input.read(block)
+      }
+      true
+    }
+
     /**
      * The sha256 of an unpacked bundle's files, kept beside them. A bundle is unpacked once and never edited, so a
      * session start reads these instead of every file of every bundle; a file whose size or time changed is read again.
@@ -664,10 +676,17 @@ object ComponentsManager {
         val keep = HashSet<String>()
         val storeHashes = HashMap<String, StoreHashes>()
 
-        fun unpack(key: String, wcp: File, comp: String): File {
+        fun unpack(key: String, wcp: File, comp: String): File? {
             check(wcp.isFile) { context.getString(R.string.cmgr_not_stored) }
             val unpacked = File(store, key)
-            if (!File(unpacked, ".complete").isFile) {
+            if (key in keep) return unpacked
+            val marker = File(unpacked, ".complete")
+            if (FileUtils.readString(marker) != "1\n" ||
+              compFiles(unpacked, comp).any { File(unpacked, it).zeroFilled() }) {
+                if (wcp.zeroFilled()) {
+                  Log.w(TAG, "Cannot rebuild ${wcp.name}: zero-filled archive")
+                  return null
+                }
                 check(packageInfo(context, wcp).comp == comp) { "Wrong component in ${wcp.name}" }
                 unpacked.deleteRecursively()
                 check(unpacked.mkdirs()) { "Could not stage component bundle ${wcp.name}" }
@@ -678,10 +697,13 @@ object ComponentsManager {
                         if (e.isDirectory || !rel.startsWith("files/") || rel.split('/').any { it == ".." }) continue
                         val out = File(unpacked, rel)
                         out.parentFile?.mkdirs()
-                        FileOutputStream(out).use { tar.copyTo(it) }
+                        FileOutputStream(out).use { output ->
+                          tar.copyTo(output)
+                          output.fd.sync()
+                        }
                     }
                 }
-                File(unpacked, ".complete").writeText("1\n")
+                writeSynced(marker, "1\n")
             }
             keep += key
             return unpacked
@@ -691,8 +713,8 @@ object ComponentsManager {
             for (arch in PE_ARCHES) for (dll in COMP_DLLS.getValue(comp)) add("${COMP_DIR.getValue(comp)}/$arch/$dll")
         }
 
-        fun append(scope: String, p: Proton, comp: String, key: String, wcp: File) {
-            val unpacked = unpack(key, wcp, comp)
+        fun append(scope: String, p: Proton, comp: String, key: String, wcp: File): Boolean {
+            val unpacked = unpack(key, wcp, comp) ?: return false
             val hashes = storeHashes.getOrPut(key) { StoreHashes(unpacked) }
             val files = unpacked.let { base ->
                 File(base, "files").walkTopDown().filter { it.isFile }.map { it.relativeTo(base).invariantSeparatorsPath }
@@ -709,6 +731,7 @@ object ComponentsManager {
                 lines.append(scope).append('\t').append(p.dir.name).append('\t').append(p.version).append('\t').append(comp)
                     .append('\t').append(rel).append('\t').append(hashes.of(rel, src)).append('\t').append(guestSrc).append('\n')
             }
+            return true
         }
 
         fun choice(p: Proton, comp: String, entry: JSONObject): Pair<String, File>? {
@@ -738,12 +761,14 @@ object ComponentsManager {
         for (p in all) for (comp in COMPONENTS) {
             val entry = active.optJSONObject(p.id)?.optJSONObject(comp)
             val selected = entry?.takeIf { it.optString("protonVersion") == p.version }?.let { choice(p, comp, it) }
-            if (selected != null) append("*", p, comp, selected.first, selected.second)
-            else if (comp in profiledComponents) {
-                ensureOriginal(context, p, comp, state)
-                val original = originalFile(context, p, comp)
-                check(original.isFile) { context.getString(R.string.cmgr_original_missing) }
-                append("*", p, comp, "original-${p.id}-${safeName(p.version)}-$comp", original)
+            if (selected != null) {
+              if (append("*", p, comp, selected.first, selected.second)) continue
+              Log.w(TAG, "Falling back to ${p.name}'s original $comp")
+            } else if (comp !in profiledComponents) continue
+            ensureOriginal(context, p, comp, state)
+            val original = originalFile(context, p, comp)
+            check(original.isFile && append("*", p, comp, "original-${p.id}-${safeName(p.version)}-$comp", original)) {
+              context.getString(R.string.cmgr_original_missing)
             }
         }
         for (scope in profiles.keys()) {
@@ -1063,10 +1088,11 @@ object ComponentsManager {
         true
     }
 
-    private fun storePackage(context: Context, part: File, dest: File) {
+    private fun storePackage(context: Context, part: File, dest: File, download: CatalogItem? = null) {
         try {
             if (dest.isFile && runCatching { Hashes.sha256(dest) }.getOrNull()?.equals(Hashes.sha256(part), true) == true) return
-            if (dest.exists()) checkPackageUnused(context, loadState(context), dest.name)
+            if (dest.exists() && (download == null || !dest.zeroFilled())) checkPackageUnused(context, loadState(context), dest.name)
+            FileInputStream(part).use { it.fd.sync() }
             val store = File(launchDir(context), "store").canonicalFile
             val cacheKey = unpackedCacheKey(dest.name)
             val unpacked = File(store, cacheKey).canonicalFile
@@ -1141,7 +1167,7 @@ object ComponentsManager {
     fun importPackage(context: Context, source: File, name: String): Package = synchronized(lock) {
         val info = packageInfo(context, source)
         val dest = File(packagesDir(context), safeName(name).let { if (it.endsWith(".wcp")) it else "$it.wcp" })
-        storePackage(context, source.copyTo(File(dest.parentFile, dest.name + ".part"), overwrite = true), dest)
+        storePackage(context, source.copyTo(File(dest.parentFile, dest.name + ".import"), overwrite = true), dest)
         info.copy(file = dest.name)
     }
 
@@ -1358,7 +1384,8 @@ object ComponentsManager {
     fun storedFiles(context: Context): List<String> =
         packagesDir(context).listFiles()?.filter { it.isFile && it.name.endsWith(".wcp") }?.map { it.name } ?: emptyList()
 
-    fun isStored(context: Context, file: String): Boolean = File(packagesDir(context), safeName(file)).isFile
+    fun isStored(context: Context, file: String): Boolean =
+      File(packagesDir(context), safeName(file)).let { it.isFile && !it.zeroFilled() }
 
     internal fun forcedPackageWanted(activeFile: String?, protonVersionMatches: Boolean): Boolean =
         activeFile.isNullOrEmpty() || !protonVersionMatches
@@ -1531,9 +1558,16 @@ object ComponentsManager {
         check(Downloader.downloadFile(item.url, part, true, item.digest.substringAfter(':')) { f -> progress(if (f < 0) -1 else (f * 100).toInt().coerceIn(0, 100)) }) {
             context.getString(if (item.release == DD_NIGHTLY) R.string.cmgr_nightly_replaced else R.string.user_apps_download_failed)
         }
-        if (!Hashes.sha256(part).equals(item.digest.substringAfter(':'), true)) { part.delete(); error(context.getString(R.string.cmgr_checksum_mismatch)) }
-        val info = runCatching { packageInfo(context, part) }.getOrElse { part.delete(); throw it }
-        synchronized(lock) { storePackage(context, part, dest) }
-        return info.copy(file = dest.name)
+        return finishDownload(context, item, part)
+    }
+
+    internal fun finishDownload(context: Context, item: CatalogItem, part: File): Package = synchronized(lock) {
+      val dest = File(packagesDir(context), safeName(item.file))
+      val info = runCatching {
+        check(Hashes.sha256(part).equals(Hashes.githubSha256(item.digest), true)) { context.getString(R.string.cmgr_checksum_mismatch) }
+        packageInfo(context, part).also { check(it.comp == item.comp) { "Wrong component in ${item.file}" } }
+      }.getOrElse { part.delete(); throw it }
+      storePackage(context, part, dest, item)
+      info.copy(file = dest.name)
     }
 }
