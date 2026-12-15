@@ -746,7 +746,50 @@ object GuestWorkers {
 
     private fun reportEnd(app: Context, slot: Slot) {
         val onExit = slot.onExit ?: return
-        Thread({ onExit(exitStatus(app, slot.pid)) }, "guest-worker-exit").start()
+        Thread({
+            val status = exitStatus(app, slot.pid)
+            Log.i(TAG, "worker ${slot.index} (pid ${slot.pid}) ended: ${endCause(app, slot.pid, status)}")
+            onExit(status)
+        }, "guest-worker-exit").start()
+    }
+
+    // Android's kill reports for a worker (am_kill "empty #1") come after the program is already gone:
+    // what ended it is in its exit record (the low-memory killer, a signal, its own exit).
+    private fun endCause(app: Context, pid: Int, status: Int): String {
+        if (android.os.Build.VERSION.SDK_INT < 30) return endCode(status, false)
+        val info = runCatching {
+            app.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(app.packageName, pid, 1).firstOrNull()
+        }.getOrNull() ?: return endCode(status, false)
+        val code = endCode(status, status == OsConstants.SIGKILL && waitStatus(info.reason, info.status) == null)
+        val reason = when (info.reason) {
+            android.app.ApplicationExitInfo.REASON_EXIT_SELF -> "exited"
+            android.app.ApplicationExitInfo.REASON_SIGNALED -> "signaled"
+            android.app.ApplicationExitInfo.REASON_LOW_MEMORY -> "low-memory killer"
+            android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "native crash"
+            android.app.ApplicationExitInfo.REASON_OTHER -> "killed by Android"
+            else -> "reason ${info.reason}"
+        }
+        return "$code, $reason" + (info.description?.let { " ($it)" } ?: "")
+    }
+
+    internal fun endCode(status: Int, assumedKill: Boolean): String = when {
+        status < 0 -> "status unknown"
+        assumedKill -> "killed, no signal recorded"
+        status and 0x7f == 0 -> "exit ${(status shr 8) and 0xff}"
+        else -> "signal ${status and 0x7f}"
+    }
+
+    /**
+     * A wait status from an exit record, or null while Android may still complete it. Android records
+     * the death first and the zygote's status later: as UNKNOWN, 0, or, when the app unbound the worker
+     * before Android saw its program exit, as its own kill of an empty process (OTHER, "too many
+     * empty", 0), and then EXIT_SELF with the exit code or the signal.
+     */
+    internal fun waitStatus(reason: Int, status: Int): Int? = when {
+        // an exit code only when the process exited itself; a signal number otherwise (a native crash)
+        reason == android.app.ApplicationExitInfo.REASON_EXIT_SELF -> (status and 0xff) shl 8
+        status in 1..64 -> status and 0x7f
+        else -> null
     }
 
     /** The worker's exit as a wait status (exit code << 8, or the signal), -1 when unknown. */
@@ -757,12 +800,7 @@ object GuestWorkers {
         repeat(20) {
             am.getHistoricalProcessExitReasons(app.packageName, pid, 1).firstOrNull()?.let {
                 recorded = true
-                // an exit code only when the process exited itself; a signal number otherwise (a native crash)
-                if (it.reason == android.app.ApplicationExitInfo.REASON_EXIT_SELF) return (it.status and 0xff) shl 8
-                if (it.status in 1..64) return it.status and 0x7f
-                // Android records the death first and the zygote's status later (as UNKNOWN, 0, then
-                // EXIT_SELF): a reason without a status may still be completed
-                if (it.reason != android.app.ApplicationExitInfo.REASON_UNKNOWN) return OsConstants.SIGKILL
+                waitStatus(it.reason, it.status)?.let { status -> return status }
             }
             Thread.sleep(50)
         }
