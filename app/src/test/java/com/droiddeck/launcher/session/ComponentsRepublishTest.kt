@@ -140,7 +140,7 @@ class ComponentsRepublishTest {
       ComponentsManager.swap(context, tool, fex)
       val stored = File(context.filesDir, "components/packages/$fex")
       val good = stored.copyTo(File(context.cacheDir, fex), overwrite = true)
-      val download = ComponentsManager.CatalogItem(fex, "fex", "FexCore-Linux", "", good.length(), "sha256:" + Hashes.sha256(good))
+      val download = fexDownload(good)
       val cached = cachedDll("*")
       stored.writeBytes(ByteArray(stored.length().toInt()))
 
@@ -157,8 +157,24 @@ class ComponentsRepublishTest {
       assertThrows(IllegalStateException::class.java) { ComponentsManager.finishDownload(context, download, bad) }
       assertFalse(ComponentsManager.isStored(context, fex))
       ComponentsManager.finishDownload(context, download, good)
-      assertTrue(ComponentsManager.republish(context))
       assertEquals("d2rfix28 wow64", cachedDll("*").readText())
+    }
+
+    @Test fun restoringTheArchiveKeepsAPublishedGameCacheAvailableInTheRunningSession() {
+      proton("DroidDeck-Proton-11-14", "build")
+      packageFile()
+      ComponentsManager.setGameComponent(context, scope, "fex", fex)
+      val stored = File(context.filesDir, "components/packages/$fex")
+      val good = stored.copyTo(File(context.cacheDir, fex), overwrite = true)
+      val download = fexDownload(good)
+      val cached = cachedDll(scope)
+      val published = launchState().readText()
+      stored.writeBytes(ByteArray(stored.length().toInt()))
+
+      ComponentsManager.finishDownload(context, download, good)
+
+      assertEquals(published, launchState().readText())
+      assertEquals("d2rfix28 wow64", cached.readText())
     }
 
     @Test fun aZeroedGameOverrideInheritsTheDefaultWithoutClearingTheProfile() {
@@ -177,6 +193,9 @@ class ComponentsRepublishTest {
       assertEquals("d2rfix28 wow64", cachedDll("*").readText())
       assertEquals(custom, ComponentsManager.gameComponents(context, scope)["fex"])
     }
+
+    private fun fexDownload(file: File) =
+      ComponentsManager.CatalogItem(fex, "fex", "FexCore-Linux", "", file.length(), "sha256:" + Hashes.sha256(file))
 
     private fun cachedDll(game: String): File {
       val row = rows().single { it[0] == game && it[4] == dll }

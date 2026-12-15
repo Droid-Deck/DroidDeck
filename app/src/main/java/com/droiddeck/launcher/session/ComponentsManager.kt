@@ -1091,12 +1091,19 @@ object ComponentsManager {
     private fun storePackage(context: Context, part: File, dest: File, download: CatalogItem? = null) {
         try {
             if (dest.isFile && runCatching { Hashes.sha256(dest) }.getOrNull()?.equals(Hashes.sha256(part), true) == true) return
-            if (dest.exists() && (download == null || !dest.zeroFilled())) checkPackageUnused(context, loadState(context), dest.name)
+            val recovering = download != null && dest.isFile && dest.zeroFilled()
+            if (dest.exists() && !recovering) checkPackageUnused(context, loadState(context), dest.name)
             FileInputStream(part).use { it.fd.sync() }
             val store = File(launchDir(context), "store").canonicalFile
             val cacheKey = unpackedCacheKey(dest.name)
             val unpacked = File(store, cacheKey).canonicalFile
             check(unpacked.parentFile == store) { "Invalid unpacked component cache path for ${dest.name}" }
+            if (recovering && dest.name in selectedPackages(context)) {
+              // A running guest may still need the published copy while we restore its archive.
+              check(part.renameTo(dest)) { "Could not restore ${dest.name}" }
+              republish(context)
+              return
+            }
             val complete = File(unpacked, ".complete")
             if (complete.exists()) check(complete.delete()) { "Could not invalidate unpacked component ${dest.name}" }
             if (!part.renameTo(dest)) {
