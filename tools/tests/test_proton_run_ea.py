@@ -2,6 +2,7 @@ from pathlib import Path
 import runpy
 import tempfile
 import unittest
+from unittest import mock
 
 
 BIN = Path(__file__).resolve().parents[1] / "linuxfs/overlay/usr/local/bin"
@@ -59,6 +60,52 @@ class SteamEaLinkTest(unittest.TestCase):
             with self.subTest(missing=missing), tempfile.TemporaryDirectory() as tmp:
                 install, compatdata = self.game(tmp, **{missing: False})
                 self.assertIsNone(RUN["steam_ea_link"]("1774580", str(install), str(compatdata)))
+
+
+class NoSteamLaunchTest(unittest.TestCase):
+    def launch(self, tmp, tool_files=(), options=""):
+        install, compatdata = SteamEaLinkTest.game(None, tmp)
+        exe = install / "Game/Binaries/Win64/Game.exe"
+        tool = Path(tmp) / "compatibilitytools.d/Tool"
+        for part in tool_files:
+            (tool / part).mkdir(parents=True)
+        target = RUN["Target"]("1774580", str(compatdata), str(install), tmp, "steam", str(exe.parent))
+        seen = {}
+
+        def execve(entry, argv, env):
+            seen.update(argv=argv, env=env)
+            raise SystemExit(0)
+
+        with mock.patch.dict(RUN, {
+            "steam_options": lambda app, root: options,
+            "steam_launch": lambda app, root: (target, str(exe), ["-own"]),
+            "tools": lambda root: {},
+            "startable": lambda root, available: {"Tool": (str(tool), "droiddeck-proton-wrap")},
+            "mapping": lambda root: {},
+            "choose_tool": lambda appid, current, available: ("Tool", "test"),
+        }), mock.patch("os.execve", execve), mock.patch("os.chdir"):
+            with self.assertRaises(SystemExit):
+                RUN["main"](["--app", "1774580"])
+        return seen["argv"][2:], exe
+
+    def test_an_arm64_tool_gets_the_ea_link(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args, _ = self.launch(tmp, ("files/bin-arm64",))
+            self.assertEqual(args, ["steam2ea://launchgame/1774580?platform=steam"])
+
+    def test_an_x86_64_tool_keeps_the_game_itself(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args, exe = self.launch(tmp, ("files/lib/wine/x86_64-unix",))
+            self.assertEqual(args, [str(exe), "-own"])
+
+    def test_the_prefix_from_the_launch_options_decides(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            other = Path(tmp) / "other"
+            client = other / "pfx" / STORE["STEAM_EA_CLIENT"]
+            client.parent.mkdir(parents=True)
+            client.write_bytes(b"MZ")
+            args, exe = self.launch(tmp, ("files/bin-arm64",), "STEAM_COMPAT_DATA_PATH=%s %%command%%" % other)
+            self.assertEqual(args, [str(exe), "-own"])
 
 
 if __name__ == "__main__":

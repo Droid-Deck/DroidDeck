@@ -441,6 +441,12 @@ def steam_launch(appid, root):
     return None
 
 
+def x86_64_tool(folder):
+    """The wrap hands an x86-64 Proton straight to FEX, before its store step could take a steam2ea:// link."""
+    return os.path.isdir(os.path.join(folder, "files", "lib", "wine", "x86_64-unix")) and \
+        not os.path.isdir(os.path.join(folder, "files", "bin-arm64"))
+
+
 def steam_ea_link(appid, install, compatdata):
     """Steam hands its EA copies over as a steam2ea:// link, which droiddeck-store-launch turns into the game itself."""
     try:
@@ -567,12 +573,6 @@ def main(argv):
             say("Steam game %s is not installed, or has no Windows launch option" % app)
             return 2
         target, program, own = found
-        link = steam_ea_link(app, target.install, target.compatdata)
-        if link:
-            say("%s is an EA game from Steam: DroidDeck's EA step starts it, as with the Steam client" % app)
-            program = link
-        else:
-            args = own + args
     else:
         program = os.path.abspath(argv[0])
         if not os.path.isfile(program):
@@ -594,6 +594,13 @@ def main(argv):
     os.makedirs(target.compatdata, exist_ok=True)
     env = environment(os.environ, target, folder, root, window, game_id)
     env.update(extra)
+    if not argv:
+        link = None if x86_64_tool(folder) else steam_ea_link(app, target.install, env["STEAM_COMPAT_DATA_PATH"])
+        if link:
+            say("%s is an EA game from Steam: DroidDeck's EA step starts it, as with the Steam client" % app)
+            program = link
+        else:
+            args = own + args
     if app is None and verb == VERB:
         env["DROIDDECK_DESKTOP_PROGRAM"] = program
     say("%s with %s (%s), %s prefix %s%s" % (program, name, why, target.kind, target.compatdata,
@@ -601,7 +608,7 @@ def main(argv):
     try:
         os.chdir(target.start)
     except OSError:
-        os.chdir(os.path.dirname(program))
+        os.chdir(os.path.dirname(program) if os.path.isfile(program) else target.install)
     entry = os.path.join(folder, command)
     os.execve(entry, [entry, verb] + arguments(program, args, desktop, target.compatdata), env)
 
