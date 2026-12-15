@@ -154,6 +154,15 @@ object ControllerPrefs {
         prefs(context).edit().putBoolean("snap", on).apply()
     }
 
+    /** Layout editor grid cells across the width: 0 (no grid), or one of [editorGrids]. */
+    val editorGrids = listOf(0, 50, 25)
+
+    fun editorGrid(context: Context): Int = prefs(context).getInt("editorGrid", 0).takeIf { it in editorGrids } ?: 0
+
+    fun setEditorGrid(context: Context, cells: Int) {
+        prefs(context).edit().putInt("editorGrid", cells.takeIf { it in editorGrids } ?: 0).apply()
+    }
+
     fun layout(context: Context, width: Int, height: Int): Map<String, Pair<Float, Float>> {
         val raw = prefs(context).getString("layout.${width}x$height", null) ?: return emptyMap()
         return raw.split(';').mapNotNull { entry ->
