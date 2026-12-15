@@ -2293,6 +2293,14 @@
     <string name="nexus_sign_out">Вийти</string>
     <string name="nexus_show_adult">Показувати моди для дорослих</string>
     <string name="nexus_show_adult_hint">Моди, які Nexus Mods позначає як вміст для дорослих. Приховані, доки ви не ввімкнете цей параметр.</string>
+    <string name="nexus_cancelled">Завантаження скасовано.</string>
+    <string name="nexus_no_space">Недостатньо вільного місця для %1$s: потрібно близько %2$s.</string>
+    <string name="nexus_needs_prefix">Запустіть %1$s один раз перед установленням модів із плагінами, щоб гра мала список плагінів, де їх увімкнути.</string>
+    <string name="nexus_companion_conflict">%1$s замінить файли, які пакет-компаньйон %2$s поклав у гру. Спершу вимкніть цей пакет.</string>
+    <string name="nexus_storage_missing">Сховище, на якому розташовано %1$s, недоступне. Поверніть його та спробуйте ще раз.</string>
+    <string name="nexus_missing_masters">Потрібен %1$s, який не встановлено.</string>
+    <string name="nexus_incomplete">Не завершено: видаліть і встановіть знову.</string>
+    <string name="nexus_busy">Дочекайтеся завершення поточного завантаження й спробуйте ще раз.</string>
     <string name="nexus_endorsements">Схвалень: %1$s</string>
     <string name="nexus_downloads_count">Завантажень: %1$s</string>
     <string name="nexus_sign_in_first">Увійдіть у Nexus Mods з API-ключем, щоб завантажувати.</string>

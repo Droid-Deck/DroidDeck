@@ -2216,6 +2216,14 @@
     <string name="nexus_sign_out">ออกจากระบบ</string>
     <string name="nexus_show_adult">แสดงม็อดสำหรับผู้ใหญ่</string>
     <string name="nexus_show_adult_hint">ม็อดที่ Nexus Mods ระบุว่าเป็นเนื้อหาสำหรับผู้ใหญ่ จะถูกซ่อนไว้จนกว่าคุณจะเปิดตัวเลือกนี้</string>
+    <string name="nexus_cancelled">ยกเลิกการดาวน์โหลดแล้ว</string>
+    <string name="nexus_no_space">พื้นที่ว่างไม่พอสำหรับ %1$s ต้องใช้ประมาณ %2$s</string>
+    <string name="nexus_needs_prefix">เปิด %1$s หนึ่งครั้งก่อนติดตั้งม็อดที่มีปลั๊กอิน เพื่อให้มีรายการปลั๊กอินสำหรับเปิดใช้งาน</string>
+    <string name="nexus_companion_conflict">%1$s จะแทนที่ไฟล์ที่แพ็กเกจคู่หู %2$s วางไว้ในเกม ปิดแพ็กเกจนั้นก่อน</string>
+    <string name="nexus_storage_missing">พื้นที่จัดเก็บที่ %1$s อยู่ใช้งานไม่ได้ ใส่กลับเข้าไปแล้วลองอีกครั้ง</string>
+    <string name="nexus_missing_masters">ต้องใช้ %1$s ซึ่งยังไม่ได้ติดตั้ง</string>
+    <string name="nexus_incomplete">ยังไม่เสร็จ: นำออก แล้วติดตั้งใหม่</string>
+    <string name="nexus_busy">รอให้การดาวน์โหลดปัจจุบันเสร็จก่อน แล้วลองอีกครั้ง</string>
     <string name="nexus_endorsements">%1$s การรับรอง</string>
     <string name="nexus_downloads_count">%1$s ดาวน์โหลด</string>
     <string name="nexus_sign_in_first">ลงชื่อเข้าใช้ Nexus Mods ด้วยคีย์ API เพื่อดาวน์โหลด</string>

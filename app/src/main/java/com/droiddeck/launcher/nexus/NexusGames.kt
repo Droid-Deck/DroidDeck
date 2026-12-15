@@ -21,34 +21,40 @@ object NexusGames {
         2358720L to "blackmythwukong", 1903340L to "clairobscurexpedition33", 367520L to "hollowknight", 646570L to "slaythespire",
     )
 
-    private val cache = HashMap<Long, Game?>()
+    /** How a lookup ended: [game] is null when Nexus has no such game; [failed] when Nexus could not be asked, so it is worth asking again. */
+    data class Lookup(val game: Game?, val failed: Boolean = false)
+
+    private class Cached(val game: Game?, val at: Long)
+
+    private val cache = HashMap<Long, Cached>()
 
     private fun file(context: Context) = File(context.filesDir, "nexus/games.json")
 
-    private const val MISS_DAYS = 7L
+    private const val MISS_MS = 7L * 24 * 3600 * 1000
 
     /**
-     * The Nexus game for [appId] (a Steam app id, or a store game's id), named [steamName], or null when Nexus has none. A game Nexus lacks is asked
+     * The Nexus game for [appId] (a Steam app id, or a store game's id), named [steamName]. A game Nexus lacks is asked
      * about again after a week, as Nexus adds games; a lookup that fails on the network is not remembered at all.
      */
     @Synchronized
-    fun find(context: Context, appId: Long, steamName: String): Game? {
-        if (appId in cache) return cache[appId]
+    fun find(context: Context, appId: Long, steamName: String, now: Long = System.currentTimeMillis()): Lookup {
+        cache[appId]?.let { c -> if (c.game != null || now - c.at < MISS_MS) return Lookup(c.game) }
         val saved = runCatching { JSONObject(file(context).readText()) }.getOrDefault(JSONObject())
         saved.optJSONObject(appId.toString())?.let { g ->
-            if (g.has("id")) return Game(g.getInt("id"), g.getString("domain"), g.getString("name")).also { cache[appId] = it }
-            if (System.currentTimeMillis() - g.optLong("missed") < MISS_DAYS * 24 * 3600 * 1000) return null.also { cache[appId] = null }
+            if (g.has("id")) return Lookup(Game(g.getInt("id"), g.getString("domain"), g.getString("name")).also { cache[appId] = Cached(it, now) })
+            val missed = g.optLong("missed")
+            if (now - missed < MISS_MS) return Lookup(null).also { cache[appId] = Cached(null, missed) }
         }
         val found = try {
             KNOWN[appId]?.let(::lookupDomain) ?: candidates(steamName).firstNotNullOfOrNull(::byName)
         } catch (e: Exception) {
-            return null
+            return Lookup(null, failed = true)
         }
-        cache[appId] = found
-        saved.put(appId.toString(), if (found == null) JSONObject().put("missed", System.currentTimeMillis())
+        cache[appId] = Cached(found, now)
+        saved.put(appId.toString(), if (found == null) JSONObject().put("missed", now)
             else JSONObject().put("id", found.id).put("domain", found.domain).put("name", found.name))
         file(context).also { it.parentFile?.mkdirs() }.writeText(saved.toString())
-        return found
+        return Lookup(found)
     }
 
     /** Names to try for a Steam title: as it is, without trademark marks, and either side of a colon (series and subtitle). */

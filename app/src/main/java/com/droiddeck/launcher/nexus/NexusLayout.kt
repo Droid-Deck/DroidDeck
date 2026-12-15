@@ -27,6 +27,7 @@ object NexusLayout {
         "dialogueviews", "facegen", "tools", "distantlod", "lsdata", "vis", "terrain", "trees", "source", "shaders", "programs",
     )
     private val PLUGIN = Regex(".*\\.(esp|esm|esl)", RegexOption.IGNORE_CASE)
+    private val DATA_FILE = Regex(".*\\.(esp|esm|esl|bsa|ba2)", RegexOption.IGNORE_CASE)
     private val ROOT_FILE = Regex(".*\\.(exe|dll|asi)", RegexOption.IGNORE_CASE)
     private val ROOT_DIRS = setOf("data", "bepinex", "mods", "bin", "archive", "r6", "red4ext", "engine", "plugins", "reshade-shaders", "scripts")
 
@@ -51,7 +52,17 @@ object NexusLayout {
         val placed = if (bethesda == null) inner else {
             val tops = inner.map { it.substringBefore('/') }.toSet()
             val atRoot = tops.any { it.equals("data", true) } || inner.any { '/' !in it && ROOT_FILE.matches(it) }
-            if (atRoot) inner.map { p -> if (p.substringBefore('/').equals("data", true)) "Data/" + p.substringAfter('/') else p }
+            // An archive laid out from the game folder (a script extender's loader beside its Data files) can still carry
+            // loose plugins or data folders, which the game reads only from Data.
+            if (atRoot) inner.map { p ->
+                val top = p.substringBefore('/')
+                when {
+                    top.equals("data", true) -> "Data/" + p.substringAfter('/')
+                    '/' in p && top.lowercase() in DATA_ENTRIES -> "Data/$p"
+                    '/' !in p && DATA_FILE.matches(p) -> "Data/$p"
+                    else -> p
+                }
+            }
             else inner.map { "Data/$it" }
         }
         return Plan.Files(inner.indices.associate { prefix + inner[it] to placed[it] })
@@ -86,17 +97,32 @@ object NexusLayout {
         }.toMap()
     }
 
-    /** Plugins.txt with [plugins] active: an asterisk marks them on games that list inactive plugins too. */
-    fun withPlugins(text: String, plugins: List<String>, starred: Boolean): String {
-        val names = plugins.map { it.lowercase() }.toSet()
-        val kept = text.lines().map { it.trimEnd('\r') }.filter { line -> line.isNotBlank() && line.trimStart('*').lowercase() !in names }
-        val added = plugins.map { if (starred) "*$it" else it }
-        return (kept + added).joinToString("\r\n", postfix = "\r\n")
+    private fun lines(text: String) = text.lines().map { it.trimEnd('\r') }.filter { it.isNotBlank() }
+
+    /**
+     * Whether Plugins.txt lists [plugin] as active. Games with [starred] lists mark active plugins with an asterisk and
+     * keep inactive ones listed; the others list only active plugins.
+     */
+    internal fun pluginState(text: String, plugin: String, starred: Boolean): NexusLedger.Before {
+        val line = lines(text).firstOrNull { it.trimStart('*').equals(plugin, true) } ?: return NexusLedger.Before.ABSENT
+        return if (!starred || line.startsWith("*")) NexusLedger.Before.ACTIVE else NexusLedger.Before.INACTIVE
     }
 
-    fun withoutPlugins(text: String, plugins: List<String>): String {
-        val names = plugins.map { it.lowercase() }.toSet()
-        val kept = text.lines().map { it.trimEnd('\r') }.filter { line -> line.isNotBlank() && line.trimStart('*').lowercase() !in names }
-        return if (kept.isEmpty()) "" else kept.joinToString("\r\n", postfix = "\r\n")
+    /** Plugins.txt with [plugin] in [state]. A plugin already listed keeps its place in the load order. */
+    internal fun withPluginState(text: String, plugin: String, state: NexusLedger.Before, starred: Boolean): String {
+        val line = when (state) {
+            NexusLedger.Before.ACTIVE -> if (starred) "*$plugin" else plugin
+            NexusLedger.Before.INACTIVE -> if (starred) plugin else null
+            else -> null
+        }
+        val all = lines(text)
+        val at = all.indexOfFirst { it.trimStart('*').equals(plugin, true) }
+        val out = all.filterIndexed { i, l -> i == at || !l.trimStart('*').equals(plugin, true) }.toMutableList()
+        when {
+            at >= 0 && line != null -> out[out.indexOfFirst { it.trimStart('*').equals(plugin, true) }] = line
+            at >= 0 -> out.removeAt(out.indexOfFirst { it.trimStart('*').equals(plugin, true) })
+            line != null -> out += line
+        }
+        return if (out.isEmpty()) "" else out.joinToString("\r\n", postfix = "\r\n")
     }
 }

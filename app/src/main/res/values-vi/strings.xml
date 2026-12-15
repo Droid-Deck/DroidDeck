@@ -2216,6 +2216,14 @@
     <string name="nexus_sign_out">Đăng xuất</string>
     <string name="nexus_show_adult">Hiện mod dành cho người lớn</string>
     <string name="nexus_show_adult_hint">Các mod mà Nexus Mods đánh dấu là nội dung người lớn. Bị ẩn trừ khi bạn bật tùy chọn này.</string>
+    <string name="nexus_cancelled">Đã hủy tải xuống.</string>
+    <string name="nexus_no_space">Không đủ dung lượng trống cho %1$s: cần khoảng %2$s.</string>
+    <string name="nexus_needs_prefix">Hãy mở %1$s một lần trước khi cài mod có plugin, để game có danh sách plugin để bật chúng.</string>
+    <string name="nexus_companion_conflict">%1$s sẽ thay thế các tệp mà gói đồng hành %2$s đã đặt vào game. Hãy tắt gói đó trước.</string>
+    <string name="nexus_storage_missing">Bộ nhớ chứa %1$s hiện không khả dụng. Hãy gắn lại rồi thử lại.</string>
+    <string name="nexus_missing_masters">Cần %1$s, hiện chưa được cài.</string>
+    <string name="nexus_incomplete">Chưa xong: hãy gỡ rồi cài lại.</string>
+    <string name="nexus_busy">Hãy chờ lượt tải hiện tại xong rồi thử lại.</string>
     <string name="nexus_endorsements">%1$s lượt ủng hộ</string>
     <string name="nexus_downloads_count">%1$s lượt tải</string>
     <string name="nexus_sign_in_first">Đăng nhập Nexus Mods bằng khóa API để tải xuống.</string>

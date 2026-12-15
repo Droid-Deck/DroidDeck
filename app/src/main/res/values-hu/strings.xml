@@ -2241,6 +2241,14 @@
     <string name="nexus_sign_out">Kijelentkezés</string>
     <string name="nexus_show_adult">Felnőtt modok megjelenítése</string>
     <string name="nexus_show_adult_hint">A Nexus Mods által felnőtt tartalomként jelölt modok. Rejtve maradnak, amíg ezt be nem kapcsolod.</string>
+    <string name="nexus_cancelled">A letöltés megszakítva.</string>
+    <string name="nexus_no_space">Nincs elég szabad hely ehhez: %1$s. Körülbelül %2$s kell.</string>
+    <string name="nexus_needs_prefix">Indítsd el egyszer a(z) %1$s játékot, mielőtt bővítményes modokat telepítesz, hogy legyen bővítménylistája, ahol bekapcsolhatók.</string>
+    <string name="nexus_companion_conflict">A(z) %1$s lecserélné azokat a fájlokat, amelyeket a(z) %2$s kísérőcsomag tett a játékba. Előbb kapcsold ki azt a csomagot.</string>
+    <string name="nexus_storage_missing">A tároló, amelyen a(z) %1$s van, nem érhető el. Helyezd vissza, és próbáld újra.</string>
+    <string name="nexus_missing_masters">Szükséges hozzá: %1$s, ami nincs telepítve.</string>
+    <string name="nexus_incomplete">Nem fejeződött be: távolítsd el, majd telepítsd újra.</string>
+    <string name="nexus_busy">Várd meg, amíg a mostani letöltés befejeződik, majd próbáld újra.</string>
     <string name="nexus_endorsements">%1$s ajánlás</string>
     <string name="nexus_downloads_count">%1$s letöltés</string>
     <string name="nexus_sign_in_first">A letöltéshez jelentkezz be a Nexus Modsba az API-kulcsoddal.</string>

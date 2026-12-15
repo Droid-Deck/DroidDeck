@@ -2241,6 +2241,14 @@
     <string name="nexus_sign_out">Log ud</string>
     <string name="nexus_show_adult">Vis mods for voksne</string>
     <string name="nexus_show_adult_hint">Mods, som Nexus Mods markerer som voksenindhold. Skjult, medmindre du slår dette til.</string>
+    <string name="nexus_cancelled">Download annulleret.</string>
+    <string name="nexus_no_space">Ikke nok ledig plads til %1$s: det kræver omkring %2$s.</string>
+    <string name="nexus_needs_prefix">Start %1$s én gang, før du installerer mods med plugins, så spillet har en pluginliste at slå dem til i.</string>
+    <string name="nexus_companion_conflict">%1$s ville erstatte filer, som ledsagerpakken %2$s har lagt i spillet. Slå den pakke fra først.</string>
+    <string name="nexus_storage_missing">Lageret, som %1$s ligger på, er ikke tilgængeligt. Sæt det i igen, og prøv igen.</string>
+    <string name="nexus_missing_masters">Kræver %1$s, som ikke er installeret.</string>
+    <string name="nexus_incomplete">Ikke færdig: fjern den, og installer den igen.</string>
+    <string name="nexus_busy">Vent, til den aktuelle download er færdig, og prøv så igen.</string>
     <string name="nexus_endorsements">%1$s anbefalinger</string>
     <string name="nexus_downloads_count">%1$s overførsler</string>
     <string name="nexus_sign_in_first">Log ind på Nexus Mods med din API-nøgle for at hente.</string>

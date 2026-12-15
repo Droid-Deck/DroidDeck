@@ -2241,6 +2241,14 @@
     <string name="nexus_sign_out">Αποσύνδεση</string>
     <string name="nexus_show_adult">Εμφάνιση mods για ενηλίκους</string>
     <string name="nexus_show_adult_hint">Mods που το Nexus Mods χαρακτηρίζει ως περιεχόμενο για ενηλίκους. Κρυφά, εκτός αν το ενεργοποιήσετε.</string>
+    <string name="nexus_cancelled">Η λήψη ακυρώθηκε.</string>
+    <string name="nexus_no_space">Δεν υπάρχει αρκετός ελεύθερος χώρος για το %1$s: χρειάζεται περίπου %2$s.</string>
+    <string name="nexus_needs_prefix">Ξεκινήστε το %1$s μία φορά πριν εγκαταστήσετε mods με plugins, ώστε να έχει λίστα plugins για να ενεργοποιηθούν.</string>
+    <string name="nexus_companion_conflict">Το %1$s θα αντικαθιστούσε αρχεία που έβαλε στο παιχνίδι το πακέτο συνοδείας %2$s. Απενεργοποιήστε πρώτα εκείνο το πακέτο.</string>
+    <string name="nexus_storage_missing">Ο χώρος αποθήκευσης όπου βρίσκεται το %1$s δεν είναι διαθέσιμος. Επανατοποθετήστε τον και δοκιμάστε ξανά.</string>
+    <string name="nexus_missing_masters">Χρειάζεται το %1$s, που δεν είναι εγκατεστημένο.</string>
+    <string name="nexus_incomplete">Δεν ολοκληρώθηκε: αφαιρέστε το και εγκαταστήστε το ξανά.</string>
+    <string name="nexus_busy">Περιμένετε να ολοκληρωθεί η τρέχουσα λήψη και δοκιμάστε ξανά.</string>
     <string name="nexus_endorsements">%1$s υποστηρίξεις</string>
     <string name="nexus_downloads_count">%1$s λήψεις</string>
     <string name="nexus_sign_in_first">Συνδεθείτε στο Nexus Mods με το κλειδί API σας για λήψη.</string>

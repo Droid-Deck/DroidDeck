@@ -2233,6 +2233,14 @@
     <string name="nexus_sign_out">Oturumu kapat</string>
     <string name="nexus_show_adult">Yetişkin modlarını göster</string>
     <string name="nexus_show_adult_hint">Nexus Mods\'un yetişkin içerik olarak işaretlediği modlar. Bunu açmadığınız sürece gizli kalır.</string>
+    <string name="nexus_cancelled">İndirme iptal edildi.</string>
+    <string name="nexus_no_space">%1$s için yeterli boş alan yok: yaklaşık %2$s gerekiyor.</string>
+    <string name="nexus_needs_prefix">Eklenti içeren modları yüklemeden önce %1$s oyununu bir kez başlatın; böylece onları açacağı bir eklenti listesi olur.</string>
+    <string name="nexus_companion_conflict">%1$s, %2$s eşlikçi paketinin oyuna koyduğu dosyaların yerine geçer. Önce o paketi kapatın.</string>
+    <string name="nexus_storage_missing">%1$s öğesinin bulunduğu depolama kullanılamıyor. Yerine takıp yeniden deneyin.</string>
+    <string name="nexus_missing_masters">%1$s gerekiyor, ancak yüklü değil.</string>
+    <string name="nexus_incomplete">Tamamlanmadı: kaldırın, sonra yeniden yükleyin.</string>
+    <string name="nexus_busy">Mevcut indirmenin bitmesini bekleyin, sonra yeniden deneyin.</string>
     <string name="nexus_endorsements">%1$s onay</string>
     <string name="nexus_downloads_count">%1$s indirme</string>
     <string name="nexus_sign_in_first">İndirmek için API anahtarınızla Nexus Mods\'ta oturum açın.</string>

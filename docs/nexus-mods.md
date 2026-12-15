@@ -20,7 +20,7 @@ Browsing needs no account. Downloading needs your Nexus Mods personal API key:
 2. Copy your **Personal API Key**.
 3. Come back and press **Paste key**. DroidDeck checks it with Nexus Mods and keeps it encrypted on the device.
 
-**Sign out** forgets the key.
+**Sign out** forgets the key. A link from the site waits until the game it is for has been found and any running install has finished, and the request survives DroidDeck being closed while you are on the site.
 
 With a Premium account, **Install** downloads the file straight away. Nexus Mods does not give free accounts download links through its API, so with a free account **Install** opens the file on Nexus Mods: press **Slow download** there, and the site hands the file back to DroidDeck (choose DroidDeck if Android asks which app opens it), which installs it into the game you picked. The site's **Mod manager download** buttons work the same way from any page.
 
@@ -34,11 +34,17 @@ DroidDeck follows the conventions mod managers use:
 
 A folder that already exists keeps its spelling, so `data/scripts` in an archive lands in the game's `Data/Scripts`. Installing a newer version of the same file replaces the old one.
 
+Before downloading, DroidDeck checks there is room for the archive, its unpacked files and the copy in the game, and **Cancel** stops a download or unpacking. Plugins are turned on in the game's `Plugins.txt`, which exists once the game has started; until then a mod with plugins asks you to start the game once. The GOG release of Skyrim Special Edition keeps its own `Plugins.txt`, which DroidDeck finds.
+
+## Mods that touch the same files
+
+Several mods can write the same file. The newest install wins, as in a mod manager, and every mod keeps what was there before it, so mods can be removed in any order: removing an older mod leaves the newer one's file in place, and removing the newer one brings back the older one's. A plugin goes back to how it was before the mod: off, on or not listed. A file that a companion package put in the game cannot be replaced by a mod; turn the package off first. A mod's row under **Installed** names any master files its plugins need that the game lacks, and an install cut short (DroidDeck stopped mid-copy) shows as not finished and can be removed like any other.
+
 Mods whose archive is an installer with choices (a FOMOD) are not installed, because the choices are yours to make; many of these mods also offer a file without options.
 
 ## Companion packages
 
-A [bottom-screen companion](bottom-screen-companions.md) package can name mods it needs from Nexus Mods, such as SKSE and the Address Library for Skyrim Dual Screen. Its page on the Companions tab lists each one under **Needs**, with **Get** to install it. Those installs show under **Installed** here too.
+A [bottom-screen companion](bottom-screen-companions.md) package can name mods it needs from Nexus Mods, such as SKSE and the Address Library for Skyrim Dual Screen. Its page on the Companions tab lists each one under **Needs**, with **Get** to install its newest main, optional or miscellaneous file (update files only patch a main file, so they are not picked). Those installs show under **Installed** here too.
 
 ![Skyrim Dual Screen's needs](images/companion-needs.png)
 

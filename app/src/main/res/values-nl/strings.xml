@@ -2241,6 +2241,14 @@
     <string name="nexus_sign_out">Uitloggen</string>
     <string name="nexus_show_adult">Mods voor volwassenen tonen</string>
     <string name="nexus_show_adult_hint">Mods die Nexus Mods als inhoud voor volwassenen markeert. Verborgen tenzij je dit inschakelt.</string>
+    <string name="nexus_cancelled">Download geannuleerd.</string>
+    <string name="nexus_no_space">Niet genoeg vrije ruimte voor %1$s: er is ongeveer %2$s nodig.</string>
+    <string name="nexus_needs_prefix">Start %1$s één keer voordat je mods met plugins installeert, zodat er een pluginlijst is om ze in aan te zetten.</string>
+    <string name="nexus_companion_conflict">%1$s zou bestanden vervangen die het companionpakket %2$s in de game heeft gezet. Zet dat pakket eerst uit.</string>
+    <string name="nexus_storage_missing">De opslag waarop %1$s staat is niet beschikbaar. Plaats die terug en probeer het opnieuw.</string>
+    <string name="nexus_missing_masters">Heeft %1$s nodig, dat niet is geïnstalleerd.</string>
+    <string name="nexus_incomplete">Niet voltooid: verwijder het en installeer het opnieuw.</string>
+    <string name="nexus_busy">Wacht tot de huidige download klaar is en probeer het dan opnieuw.</string>
     <string name="nexus_endorsements">%1$s aanbevelingen</string>
     <string name="nexus_downloads_count">%1$s downloads</string>
     <string name="nexus_sign_in_first">Log in bij Nexus Mods met je API-sleutel om te downloaden.</string>

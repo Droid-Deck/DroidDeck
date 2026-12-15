@@ -2258,6 +2258,14 @@
     <string name="nexus_sign_out">Esci</string>
     <string name="nexus_show_adult">Mostra mod per adulti</string>
     <string name="nexus_show_adult_hint">Mod che Nexus Mods contrassegna come contenuti per adulti. Nascoste finché non attivi questa opzione.</string>
+    <string name="nexus_cancelled">Download annullato.</string>
+    <string name="nexus_no_space">Spazio libero insufficiente per %1$s: servono circa %2$s.</string>
+    <string name="nexus_needs_prefix">Avvia %1$s una volta prima di installare mod con plugin, così avrà un elenco dei plugin in cui attivarli.</string>
+    <string name="nexus_companion_conflict">%1$s sostituirebbe file che il pacchetto companion %2$s ha messo nel gioco. Disattiva prima quel pacchetto.</string>
+    <string name="nexus_storage_missing">La memoria su cui si trova %1$s non è disponibile. Reinseriscila e riprova.</string>
+    <string name="nexus_missing_masters">Richiede %1$s, che non è installato.</string>
+    <string name="nexus_incomplete">Non completato: rimuovilo e installalo di nuovo.</string>
+    <string name="nexus_busy">Attendi la fine del download in corso, poi riprova.</string>
     <string name="nexus_endorsements">%1$s apprezzamenti</string>
     <string name="nexus_downloads_count">%1$s download</string>
     <string name="nexus_sign_in_first">Accedi a Nexus Mods con la tua chiave API per scaricare.</string>

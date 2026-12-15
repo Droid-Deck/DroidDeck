@@ -2267,6 +2267,14 @@
     <string name="nexus_sign_out">Deconectare</string>
     <string name="nexus_show_adult">Afișează modurile pentru adulți</string>
     <string name="nexus_show_adult_hint">Moduri marcate de Nexus Mods drept conținut pentru adulți. Ascunse, dacă nu activezi această opțiune.</string>
+    <string name="nexus_cancelled">Descărcare anulată.</string>
+    <string name="nexus_no_space">Nu există destul spațiu liber pentru %1$s: are nevoie de aproximativ %2$s.</string>
+    <string name="nexus_needs_prefix">Pornește %1$s o dată înainte să instalezi moduri cu pluginuri, ca să aibă o listă de pluginuri în care să fie activate.</string>
+    <string name="nexus_companion_conflict">%1$s ar înlocui fișiere pe care pachetul însoțitor %2$s le-a pus în joc. Dezactivează mai întâi acel pachet.</string>
+    <string name="nexus_storage_missing">Stocarea pe care se află %1$s nu este disponibilă. Pune-o la loc și încearcă din nou.</string>
+    <string name="nexus_missing_masters">Are nevoie de %1$s, care nu este instalat.</string>
+    <string name="nexus_incomplete">Neterminat: elimină-l, apoi instalează-l din nou.</string>
+    <string name="nexus_busy">Așteaptă să se termine descărcarea curentă, apoi încearcă din nou.</string>
     <string name="nexus_endorsements">%1$s aprecieri</string>
     <string name="nexus_downloads_count">%1$s descărcări</string>
     <string name="nexus_sign_in_first">Conectează-te la Nexus Mods cu cheia API pentru a descărca.</string>

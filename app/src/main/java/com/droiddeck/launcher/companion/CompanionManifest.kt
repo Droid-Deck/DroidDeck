@@ -19,8 +19,8 @@ data class CompanionManifest(
     val requires: List<Need> = emptyList(),
 ) {
     /**
-     * A mod the package needs that it cannot ship, found on Nexus Mods as [domain]/mods/[modId]: the newest current file
-     * whose name contains [file]. Any path in [present] existing in the game folder means it is installed already.
+     * A mod the package needs that it cannot ship, found on Nexus Mods as [domain]/mods/[modId]: the newest main, optional
+     * or miscellaneous file (never an update file) whose name contains [file]. Any path in [present] existing in the game folder means it is installed already.
      */
     data class Need(val name: String, val domain: String, val modId: Int, val file: String?, val present: List<String>)
 

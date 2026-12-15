@@ -2345,6 +2345,14 @@
     <string name="nexus_sign_out">تسجيل الخروج</string>
     <string name="nexus_show_adult">إظهار تعديلات البالغين</string>
     <string name="nexus_show_adult_hint">التعديلات التي يصنّفها Nexus Mods كمحتوى للبالغين. تبقى مخفية ما لم تفعّل هذا الخيار.</string>
+    <string name="nexus_cancelled">أُلغي التنزيل.</string>
+    <string name="nexus_no_space">لا توجد مساحة كافية لـ %1$s: يحتاج إلى نحو %2$s.</string>
+    <string name="nexus_needs_prefix">شغّل %1$s مرة واحدة قبل تثبيت تعديلات فيها إضافات، لتصبح لديها قائمة إضافات تُفعَّل فيها.</string>
+    <string name="nexus_companion_conflict">سيستبدل %1$s ملفات وضعتها حزمة الرفيق %2$s في اللعبة. أوقف تلك الحزمة أولًا.</string>
+    <string name="nexus_storage_missing">وحدة التخزين التي يوجد عليها %1$s غير متاحة. أعدها وحاول مجددًا.</string>
+    <string name="nexus_missing_masters">يحتاج إلى %1$s، وهو غير مثبّت.</string>
+    <string name="nexus_incomplete">لم يكتمل: أزله ثم ثبّته من جديد.</string>
+    <string name="nexus_busy">انتظر حتى ينتهي التنزيل الحالي، ثم حاول مجددًا.</string>
     <string name="nexus_endorsements">%1$s تأييد</string>
     <string name="nexus_downloads_count">%1$s تنزيل</string>
     <string name="nexus_sign_in_first">سجّل الدخول إلى Nexus Mods بمفتاح API للتنزيل.</string>

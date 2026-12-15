@@ -2241,6 +2241,14 @@
     <string name="nexus_sign_out">Kirjaudu ulos</string>
     <string name="nexus_show_adult">Näytä aikuisille tarkoitetut modit</string>
     <string name="nexus_show_adult_hint">Modit, jotka Nexus Mods merkitsee aikuisille tarkoitetuksi sisällöksi. Piilossa, ellet ota tätä käyttöön.</string>
+    <string name="nexus_cancelled">Lataus peruttiin.</string>
+    <string name="nexus_no_space">Vapaata tilaa ei ole tarpeeksi kohteelle %1$s: se tarvitsee noin %2$s.</string>
+    <string name="nexus_needs_prefix">Käynnistä %1$s kerran ennen kuin asennat lisäosia sisältäviä modeja, jotta sillä on lisäosaluettelo, jossa ne otetaan käyttöön.</string>
+    <string name="nexus_companion_conflict">%1$s korvaisi tiedostoja, jotka seurantapaketti %2$s lisäsi peliin. Poista se paketti ensin käytöstä.</string>
+    <string name="nexus_storage_missing">Tallennustila, jolla %1$s on, ei ole käytettävissä. Palauta se ja yritä uudelleen.</string>
+    <string name="nexus_missing_masters">Tarvitsee kohteen %1$s, jota ei ole asennettu.</string>
+    <string name="nexus_incomplete">Kesken: poista se ja asenna uudelleen.</string>
+    <string name="nexus_busy">Odota, että nykyinen lataus valmistuu, ja yritä sitten uudelleen.</string>
     <string name="nexus_endorsements">%1$s suositusta</string>
     <string name="nexus_downloads_count">%1$s latausta</string>
     <string name="nexus_sign_in_first">Kirjaudu Nexus Modsiin API-avaimellasi ladataksesi.</string>

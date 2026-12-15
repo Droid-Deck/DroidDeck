@@ -6,6 +6,8 @@ import androidx.compose.runtime.mutableStateOf
 import com.droiddeck.launcher.stores.CredentialCipher
 import org.json.JSONObject
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /** The user's Nexus Mods API key, kept encrypted on the device, and the account it belongs to. */
 object NexusAccount {
@@ -18,6 +20,9 @@ object NexusAccount {
     /** The signed-in account, or null; read on the main thread, written after each check. */
     val user = mutableStateOf<NexusApi.User?>(null)
 
+    /** Bumped by every sign-in and sign-out, so a check that started before one cannot undo it. */
+    private var generation = 0
+
     private fun file(context: Context) = File(context.filesDir, "nexus/account.json")
 
     @Synchronized
@@ -26,12 +31,16 @@ object NexusAccount {
         if (!f.isFile) return null
         return try {
             val json = JSONObject(f.readText())
+            val key = CredentialCipher.open(json.getJSONObject("key"), keys)
             if (user.value == null) json.optJSONObject("user")?.let { u ->
                 user.value = NexusApi.User(u.getString("name"), u.optBoolean("premium"), u.optString("avatar").ifEmpty { null })
             }
-            CredentialCipher.open(json.getJSONObject("key"), keys)
+            key
         } catch (e: Exception) {
-            if (CredentialCipher.isPermanent(e)) f.delete()
+            if (CredentialCipher.isPermanent(e)) {
+                f.delete()
+                user.value = null
+            }
             Log.w(TAG, "the saved key cannot be read (${e.javaClass.simpleName})")
             null
         }
@@ -40,18 +49,20 @@ object NexusAccount {
     /** Checks [key] with Nexus Mods and keeps it; throws when Nexus refuses it. */
     fun signIn(context: Context, key: String): NexusApi.User {
         val value = key.trim()
+        val started = synchronized(this) { ++generation }
         val checked = NexusApi.validate(value)
-        save(context, value, checked)
+        synchronized(this) { if (generation == started) save(context, value, checked) }
         return checked
     }
 
     /** Rereads the account, so a lapsed premium or a revoked key shows. */
     fun refresh(context: Context) {
-        val key = key(context) ?: return
+        val (key, started) = synchronized(this) { (key(context) ?: return) to generation }
         try {
-            save(context, key, NexusApi.validate(key))
+            val checked = NexusApi.validate(key)
+            synchronized(this) { if (generation == started) save(context, key, checked) }
         } catch (e: NexusApi.HttpError) {
-            if (e.code == 401) signOut(context)
+            synchronized(this) { if (e.code == 401 && generation == started) signOut(context) }
         } catch (e: Exception) {
             Log.w(TAG, "could not check the account: ${e.message}")
         }
@@ -59,6 +70,7 @@ object NexusAccount {
 
     @Synchronized
     fun signOut(context: Context) {
+        generation++
         file(context).delete()
         user.value = null
     }
@@ -72,7 +84,7 @@ object NexusAccount {
         val tmp = File(f.path + ".tmp")
         tmp.writeText(account.toString())
         tmp.setReadable(false, false); tmp.setReadable(true, true)
-        if (!tmp.renameTo(f)) { f.delete(); check(tmp.renameTo(f)) { "Could not save the Nexus Mods key" } }
+        Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         user.value = checked
     }
 }

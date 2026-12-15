@@ -2215,6 +2215,14 @@
     <string name="nexus_sign_out">登出</string>
     <string name="nexus_show_adult">顯示成人模組</string>
     <string name="nexus_show_adult_hint">Nexus Mods 標記為成人內容的模組。除非開啟此項，否則不會顯示。</string>
+    <string name="nexus_cancelled">已取消下載。</string>
+    <string name="nexus_no_space">%1$s 的可用空間不足：大約需要 %2$s。</string>
+    <string name="nexus_needs_prefix">安裝含外掛程式的模組前，請先啟動一次 %1$s，讓它有可啟用外掛程式的外掛程式清單。</string>
+    <string name="nexus_companion_conflict">%1$s 會取代夥伴套件 %2$s 放入遊戲的檔案。請先關閉該套件。</string>
+    <string name="nexus_storage_missing">%1$s 所在的儲存空間無法使用。請重新插入後再試一次。</string>
+    <string name="nexus_missing_masters">需要 %1$s，但尚未安裝。</string>
+    <string name="nexus_incomplete">未完成：請移除後重新安裝。</string>
+    <string name="nexus_busy">請等目前的下載完成後再試一次。</string>
     <string name="nexus_endorsements">%1$s 個推薦</string>
     <string name="nexus_downloads_count">%1$s 次下載</string>
     <string name="nexus_sign_in_first">請用 API 金鑰登入 Nexus Mods 以下載。</string>

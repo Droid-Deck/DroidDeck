@@ -2293,6 +2293,14 @@
     <string name="nexus_sign_out">Odhlásit se</string>
     <string name="nexus_show_adult">Zobrazit mody pro dospělé</string>
     <string name="nexus_show_adult_hint">Mody, které Nexus Mods označuje jako obsah pro dospělé. Jsou skryté, dokud tuto volbu nezapnete.</string>
+    <string name="nexus_cancelled">Stahování zrušeno.</string>
+    <string name="nexus_no_space">Pro %1$s není dost volného místa: potřebuje asi %2$s.</string>
+    <string name="nexus_needs_prefix">Před instalací modů s pluginy jednou spusťte %1$s, aby měla seznam pluginů, kde je zapnout.</string>
+    <string name="nexus_companion_conflict">%1$s by nahradil soubory, které do hry vložil doprovodný balíček %2$s. Nejdřív ten balíček vypněte.</string>
+    <string name="nexus_storage_missing">Úložiště, na kterém je %1$s, není dostupné. Vraťte ho a zkuste to znovu.</string>
+    <string name="nexus_missing_masters">Potřebuje %1$s, který není nainstalovaný.</string>
+    <string name="nexus_incomplete">Nedokončeno: odeberte ho a nainstalujte znovu.</string>
+    <string name="nexus_busy">Počkejte na dokončení aktuálního stahování a zkuste to znovu.</string>
     <string name="nexus_endorsements">Doporučení: %1$s</string>
     <string name="nexus_downloads_count">Stažení: %1$s</string>
     <string name="nexus_sign_in_first">Ke stahování se přihlaste do Nexus Mods svým klíčem API.</string>

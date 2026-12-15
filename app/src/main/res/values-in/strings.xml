@@ -2217,6 +2217,14 @@
     <string name="nexus_sign_out">Keluar</string>
     <string name="nexus_show_adult">Tampilkan mod dewasa</string>
     <string name="nexus_show_adult_hint">Mod yang ditandai Nexus Mods sebagai konten dewasa. Disembunyikan kecuali Anda mengaktifkan ini.</string>
+    <string name="nexus_cancelled">Unduhan dibatalkan.</string>
+    <string name="nexus_no_space">Ruang kosong tidak cukup untuk %1$s: perlu sekitar %2$s.</string>
+    <string name="nexus_needs_prefix">Jalankan %1$s sekali sebelum memasang mod dengan plugin, agar ada daftar plugin untuk mengaktifkannya.</string>
+    <string name="nexus_companion_conflict">%1$s akan mengganti file yang ditaruh paket pendamping %2$s di game. Matikan paket itu dulu.</string>
+    <string name="nexus_storage_missing">Penyimpanan tempat %1$s berada tidak tersedia. Pasang kembali lalu coba lagi.</string>
+    <string name="nexus_missing_masters">Memerlukan %1$s, yang belum terpasang.</string>
+    <string name="nexus_incomplete">Belum selesai: hapus, lalu pasang lagi.</string>
+    <string name="nexus_busy">Tunggu unduhan saat ini selesai, lalu coba lagi.</string>
     <string name="nexus_endorsements">%1$s dukungan</string>
     <string name="nexus_downloads_count">%1$s unduhan</string>
     <string name="nexus_sign_in_first">Masuk ke Nexus Mods dengan kunci API Anda untuk mengunduh.</string>

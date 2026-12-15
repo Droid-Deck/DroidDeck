@@ -2241,6 +2241,14 @@
     <string name="nexus_sign_out">साइन आउट</string>
     <string name="nexus_show_adult">वयस्क मॉड दिखाएँ</string>
     <string name="nexus_show_adult_hint">वे मॉड जिन्हें Nexus Mods वयस्क सामग्री के रूप में चिह्नित करता है। जब तक आप इसे चालू नहीं करते, ये छिपे रहते हैं।</string>
+    <string name="nexus_cancelled">डाउनलोड रद्द किया गया।</string>
+    <string name="nexus_no_space">%1$s के लिए पर्याप्त खाली जगह नहीं है: इसे लगभग %2$s चाहिए।</string>
+    <string name="nexus_needs_prefix">प्लगइन वाले मॉड इंस्टॉल करने से पहले %1$s को एक बार चलाएँ, ताकि उसके पास उन्हें चालू करने के लिए प्लगइन सूची हो।</string>
+    <string name="nexus_companion_conflict">%1$s उन फ़ाइलों को बदल देगा जिन्हें साथी पैकेज %2$s ने गेम में रखा था। पहले उस पैकेज को बंद करें।</string>
+    <string name="nexus_storage_missing">जिस स्टोरेज पर %1$s है वह उपलब्ध नहीं है। उसे वापस लगाएँ और फिर से कोशिश करें।</string>
+    <string name="nexus_missing_masters">%1$s चाहिए, जो इंस्टॉल नहीं है।</string>
+    <string name="nexus_incomplete">पूरा नहीं हुआ: इसे हटाएँ, फिर दोबारा इंस्टॉल करें।</string>
+    <string name="nexus_busy">मौजूदा डाउनलोड पूरा होने तक रुकें, फिर दोबारा कोशिश करें।</string>
     <string name="nexus_endorsements">%1$s समर्थन</string>
     <string name="nexus_downloads_count">%1$s डाउनलोड</string>
     <string name="nexus_sign_in_first">डाउनलोड करने के लिए अपनी API कुंजी से Nexus Mods में साइन इन करें।</string>

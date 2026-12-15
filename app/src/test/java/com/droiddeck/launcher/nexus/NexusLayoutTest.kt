@@ -68,11 +68,27 @@ class NexusLayoutTest {
     }
 
     @Test
-    fun pluginsTurnOnWithoutDuplicatesAndOffAgain() {
-        val on = NexusLayout.withPlugins("*Unofficial Skyrim Special Edition Patch.esp\r\ncoolmod.esp\r\n", listOf("CoolMod.esp"), starred = true)
-        assertEquals("*Unofficial Skyrim Special Edition Patch.esp\r\n*CoolMod.esp\r\n", on)
-        assertEquals("*Unofficial Skyrim Special Edition Patch.esp\r\n", NexusLayout.withoutPlugins(on, listOf("CoolMod.esp")))
-        assertEquals("Mod.esp\r\n", NexusLayout.withPlugins("", listOf("Mod.esp"), starred = false))
+    fun pluginsKeepTheirPlaceAndGoBackToTheirEarlierState() {
+        val before = "*Unofficial Skyrim Special Edition Patch.esp\r\ncoolmod.esp\r\n*Last.esp\r\n"
+        assertEquals(NexusLedger.Before.INACTIVE, NexusLayout.pluginState(before, "CoolMod.esp", starred = true))
+        assertEquals(NexusLedger.Before.ABSENT, NexusLayout.pluginState(before, "Other.esp", starred = true))
+        val on = NexusLayout.withPluginState(before, "CoolMod.esp", NexusLedger.Before.ACTIVE, starred = true)
+        assertEquals("*Unofficial Skyrim Special Edition Patch.esp\r\n*CoolMod.esp\r\n*Last.esp\r\n", on)
+        assertEquals("*Unofficial Skyrim Special Edition Patch.esp\r\nCoolMod.esp\r\n*Last.esp\r\n",
+            NexusLayout.withPluginState(on, "CoolMod.esp", NexusLedger.Before.INACTIVE, starred = true))
+        assertEquals("*Unofficial Skyrim Special Edition Patch.esp\r\n*Last.esp\r\n",
+            NexusLayout.withPluginState(on, "CoolMod.esp", NexusLedger.Before.ABSENT, starred = true))
+        assertEquals("Mod.esp\r\n", NexusLayout.withPluginState("", "Mod.esp", NexusLedger.Before.ACTIVE, starred = false))
+    }
+
+    @Test
+    fun aScriptExtenderWithLooseDataFilesPutsThemInData() {
+        val placed = files("skyrimspecialedition", "skse64_loader.exe", "skse64_1_6.dll", "Scripts/SKSE.pex", "SKSE.esp", "skse64.ba2")
+        assertEquals("skse64_loader.exe", placed["skse64_loader.exe"])
+        assertEquals("skse64_1_6.dll", placed["skse64_1_6.dll"])
+        assertEquals("Data/Scripts/SKSE.pex", placed["Scripts/SKSE.pex"])
+        assertEquals("Data/SKSE.esp", placed["SKSE.esp"])
+        assertEquals("Data/skse64.ba2", placed["skse64.ba2"])
     }
 
     @Test

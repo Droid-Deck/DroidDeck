@@ -2267,6 +2267,14 @@
     <string name="nexus_sign_out">Cerrar sesión</string>
     <string name="nexus_show_adult">Mostrar mods para adultos</string>
     <string name="nexus_show_adult_hint">Mods que Nexus Mods marca como contenido para adultos. Ocultos salvo que actives esta opción.</string>
+    <string name="nexus_cancelled">Descarga cancelada.</string>
+    <string name="nexus_no_space">No hay espacio libre suficiente para %1$s: necesita unos %2$s.</string>
+    <string name="nexus_needs_prefix">Inicia %1$s una vez antes de instalar mods con plugins, para que tenga una lista de plugins donde activarlos.</string>
+    <string name="nexus_companion_conflict">%1$s sustituiría archivos que el paquete complementario %2$s puso en el juego. Desactiva antes ese paquete.</string>
+    <string name="nexus_storage_missing">El almacenamiento en el que está %1$s no está disponible. Vuelve a conectarlo e inténtalo de nuevo.</string>
+    <string name="nexus_missing_masters">Necesita %1$s, que no está instalado.</string>
+    <string name="nexus_incomplete">Sin terminar: quítalo y vuelve a instalarlo.</string>
+    <string name="nexus_busy">Espera a que termine la descarga actual y vuelve a intentarlo.</string>
     <string name="nexus_endorsements">%1$s recomendaciones</string>
     <string name="nexus_downloads_count">%1$s descargas</string>
     <string name="nexus_sign_in_first">Inicia sesión en Nexus Mods con tu clave API para descargar.</string>

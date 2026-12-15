@@ -77,11 +77,15 @@ internal object NexusView {
     var query by mutableStateOf("")
     var sort by mutableStateOf(NexusMods.Sort.POPULAR)
     var installedOnly by mutableStateOf(false)
-    var open by mutableStateOf<NexusMods.Mod?>(null)
+    /** The mod whose page is open, and the game it was opened for. */
+    var open by mutableStateOf<Pair<NexusMods.Mod, Long>?>(null)
     val grid = LazyGridState()
-    /** Steam app id to its Nexus game, filled as each is looked up; a game Nexus lacks maps to null. */
+    /** Steam app id to its Nexus game, filled as each is looked up; a game Nexus lacks maps to null, a failed lookup stays out. */
     val games = mutableStateMapOf<Long, NexusGames.Game?>()
 }
+
+/** The user's games on Nexus Mods found so far; [done] once every installed game has been looked up. */
+internal data class NexusTargets(val list: List<NexusTarget>, val done: Boolean)
 
 private val NexusTileWidth = 200.dp
 
@@ -92,21 +96,23 @@ internal fun Library.SteamGame.nexusTarget(game: NexusGames.Game): NexusTarget? 
 
 /** The user's installed games, from Steam or a store, that are on Nexus Mods, looked up in the background on first use. */
 @Composable
-internal fun rememberNexusTargets(games: List<Library.SteamGame>): List<NexusTarget>? {
+internal fun rememberNexusTargets(games: List<Library.SteamGame>): NexusTargets {
     val context = LocalContext.current
     val local = remember(games) { games.filter { it.gameFiles?.isDirectory == true }.distinctBy { it.gameId } }
+    var asked by remember(local) { mutableStateOf(false) }
     LaunchedEffect(local) {
         withContext(Dispatchers.IO) {
             for (g in local) if (g.gameId !in NexusView.games) {
                 val found = NexusGames.find(context, g.gameId, g.name)
-                withContext(Dispatchers.Main) { NexusView.games[g.gameId] = found }
+                // A lookup Nexus could not answer is asked again on the next visit.
+                if (!found.failed) withContext(Dispatchers.Main) { NexusView.games[g.gameId] = found.game }
             }
         }
+        asked = true
     }
     val found = local.sortedWith(compareByDescending<Library.SteamGame> { it.lastPlayed }.thenBy { it.name.lowercase() })
         .mapNotNull { g -> NexusView.games[g.gameId]?.let { g.nexusTarget(it) } }
-    // Until a first match comes in, the page waits rather than saying none of the games are on Nexus.
-    return found.takeIf { it.isNotEmpty() || local.all { g -> g.gameId in NexusView.games } }
+    return NexusTargets(found, asked || local.all { g -> g.gameId in NexusView.games })
 }
 
 @Composable
@@ -117,23 +123,36 @@ internal fun NexusPage(s: FrontEndState, modifier: Modifier) {
     val revision = NexusInstaller.revision.intValue
     val installed = remember(revision) { NexusInstaller.installed(context) }
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { NexusAccount.key(context); NexusAccount.refresh(context) } }
-    val current = targets?.firstOrNull { it.target.key == NexusView.game } ?: targets?.firstOrNull()
-    // A link from the site's download button installs into the game it is for.
+    val current = targets.list.firstOrNull { it.target.key == NexusView.game } ?: targets.list.firstOrNull()
+    // A link from the site's download button installs into the game it is for. It stays pending while another job runs
+    // and while games are still being looked up, and is cleared only once handled.
     val incoming = NexusInstaller.incoming
-    LaunchedEffect(incoming, targets) {
+    LaunchedEffect(incoming, targets, NexusInstaller.busy) {
         val link = incoming ?: return@LaunchedEffect
-        val list = targets ?: return@LaunchedEffect
-        NexusInstaller.incoming = null
-        val target = NexusInstaller.waitingFor(link) ?: list.firstOrNull { it.game.domain == link.domain }?.target
-        val game = list.firstOrNull { it.game.domain == link.domain }?.game
-            ?: withContext(Dispatchers.IO) { NexusGames.byDomain(link.domain) }
-        if (target == null || game == null) NexusPageNotes.note = context.getString(R.string.nexus_no_game_for, game?.name ?: link.domain)
-        else NexusInstaller.install(context, target, game, link.modId, link.fileId, link)
+        if (NexusInstaller.busy != null) return@LaunchedEffect
+        val match = targets.list.firstOrNull { it.game.domain == link.domain }
+        val target = withContext(Dispatchers.IO) { NexusInstaller.waitingFor(context, link) } ?: match?.target
+        if (target == null) {
+            if (!targets.done) return@LaunchedEffect
+            val name = match?.game?.name ?: withContext(Dispatchers.IO) { NexusGames.byDomain(link.domain)?.name } ?: link.domain
+            if (NexusInstaller.incoming == link) {
+                NexusInstaller.incoming = null
+                NexusPageNotes.note = context.getString(R.string.nexus_no_game_for, name)
+            }
+            return@LaunchedEffect
+        }
+        val accepted = NexusInstaller.install(context, target, link) {
+            val game = match?.game ?: NexusGames.byDomain(link.domain)
+                ?: throw IllegalStateException(context.getString(R.string.nexus_no_game_for, link.domain))
+            NexusInstaller.Request(game, link.modId, link.fileId)
+        }
+        if (accepted && NexusInstaller.incoming == link) NexusInstaller.incoming = null
     }
     val opened = NexusView.open
-    if (opened != null && current != null) {
+    val openFor = opened?.let { (_, key) -> targets.list.firstOrNull { it.target.key == key } }
+    if (opened != null && openFor != null) {
         BackHandler { NexusView.open = null }
-        NexusModDetail(opened, current, installed, modifier)
+        NexusModDetail(opened.first, openFor, installed, modifier)
         return
     }
     val colors = MaterialTheme.colorScheme
@@ -147,15 +166,17 @@ internal fun NexusPage(s: FrontEndState, modifier: Modifier) {
             },
         ) { DisplayButton() }
         when {
-            targets == null -> {
+            // Until a first match comes in, the page waits rather than saying none of the games are on Nexus.
+            current == null && !targets.done -> {
                 Note(stringResource(R.string.nexus_finding_games))
                 LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 12.dp).height(3.dp))
             }
             current == null -> Column(Modifier.verticalScroll(rememberScrollState())) {
+                NexusStatus(-1)
                 Box(Modifier.padding(top = 8.dp)) { Note(stringResource(R.string.nexus_no_games)) }
                 NexusAccountGroup()
             }
-            else -> NexusBrowser(targets, current, installed)
+            else -> NexusBrowser(targets.list, current, installed)
         }
     }
 }
@@ -228,7 +249,7 @@ private fun NexusBrowser(targets: List<NexusTarget>, current: NexusTarget, insta
             failed?.let { item(key = "failed", span = { GridItemSpan(maxLineSpan) }) { Note(stringResource(R.string.nexus_offline, it)) } }
             if (total == 0) item(key = "empty", span = { GridItemSpan(maxLineSpan) }) { Note(stringResource(R.string.nexus_no_mods)) }
             items(mods, key = { it.modId }) { mod ->
-                NexusTile(mod, installed = mine.any { it.modId == mod.modId }, first = mod === mods.first()) { NexusView.open = mod }
+                NexusTile(mod, installed = mine.any { it.modId == mod.modId }, first = mod === mods.first()) { NexusView.open = mod to current.target.key }
             }
             if (loading) item(key = "loading", span = { GridItemSpan(maxLineSpan) }) { LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp)) }
             else if (total > mods.size) item(key = "more", span = { GridItemSpan(maxLineSpan) }) {
@@ -260,6 +281,9 @@ internal fun NexusStatus(game: Long) {
             val p = NexusInstaller.progress
             if (p >= 0f) LinearProgressIndicator({ p }, Modifier.fillMaxWidth().padding(top = 6.dp).height(3.dp))
             else LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp).height(3.dp))
+            if (NexusInstaller.cancellable) Box(Modifier.fillMaxWidth().padding(top = 6.dp), contentAlignment = Alignment.CenterEnd) {
+                SecondaryButton(stringResource(R.string.common_cancel), compact = true, modifier = Modifier.testTag("nexus-cancel")) { NexusInstaller.cancel() }
+            }
         }
     }
 }
@@ -299,13 +323,16 @@ private fun NexusInstalledGroup(mine: List<NexusInstaller.Installed>, current: N
     val context = LocalContext.current
     SettingsGroup(stringResource(R.string.nexus_section_installed), detail = current.target.name) {
         for (m in mine.sortedByDescending { it.at }) {
-            SettingsRow(m.modName, listOf(m.fileName, m.version).filter { it.isNotEmpty() }.distinct().joinToString(" · ")) {
+            val hint = listOf(m.fileName, m.version).filter { it.isNotEmpty() }.distinct().joinToString(" · ") +
+                (if (!m.complete) "\n" + stringResource(R.string.nexus_incomplete) else "") +
+                (if (m.missing.isNotEmpty()) "\n" + stringResource(R.string.nexus_missing_masters, m.missing.joinToString(", ")) else "")
+            SettingsRow(m.modName, hint) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SecondaryButton(stringResource(R.string.nexus_open), compact = true) {
-                        NexusView.open = NexusMods.Mod(m.gameId, m.modId, m.modName, "", "", m.version, 0, 0, null, null)
+                        NexusView.open = NexusMods.Mod(m.gameId, m.modId, m.modName, "", "", m.version, 0, 0, null, null) to current.target.key
                     }
                     SecondaryButton(stringResource(R.string.nexus_remove), enabled = NexusInstaller.busy == null, compact = true,
-                        modifier = Modifier.testTag("nexus-remove-${m.modId}-${m.fileId}")) { NexusInstaller.remove(context, m, current.target) }
+                        modifier = Modifier.testTag("nexus-remove-${m.modId}-${m.fileId}")) { NexusInstaller.remove(context, m) }
                 }
             }
         }
@@ -421,10 +448,10 @@ private fun NexusModDetail(summary: NexusMods.Mod, current: NexusTarget, install
                         SettingsRow(f.name, hint, hintLines = 3) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (have != null) SecondaryButton(stringResource(R.string.nexus_remove), enabled = !busy, compact = true,
-                                    modifier = Modifier.testTag("nexus-remove-${f.fileId}")) { NexusInstaller.remove(context, have, current.target) }
+                                    modifier = Modifier.testTag("nexus-remove-${f.fileId}")) { NexusInstaller.remove(context, have) }
                                 else PrimaryButton(stringResource(R.string.nexus_install), enabled = !busy && NexusAccount.user.value != null, compact = true,
                                     modifier = Modifier.testTag("nexus-install-${f.fileId}")) {
-                                    NexusInstaller.install(context, current.target, current.game, mod.modId, f.fileId)
+                                    NexusInstaller.install(context, current.target) { NexusInstaller.Request(current.game, mod.modId, f.fileId) }
                                 }
                             }
                         }

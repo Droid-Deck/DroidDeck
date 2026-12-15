@@ -2272,6 +2272,14 @@
     <string name="nexus_sign_out">Terminar sessão</string>
     <string name="nexus_show_adult">Mostrar mods para adultos</string>
     <string name="nexus_show_adult_hint">Mods que o Nexus Mods assinala como conteúdo para adultos. Ocultos, a menos que ative esta opção.</string>
+    <string name="nexus_cancelled">Transferência cancelada.</string>
+    <string name="nexus_no_space">Não há espaço livre suficiente para %1$s: precisa de cerca de %2$s.</string>
+    <string name="nexus_needs_prefix">Inicie %1$s uma vez antes de instalar mods com plugins, para que tenha uma lista de plugins onde os ativar.</string>
+    <string name="nexus_companion_conflict">%1$s substituiria ficheiros que o pacote complementar %2$s colocou no jogo. Desative primeiro esse pacote.</string>
+    <string name="nexus_storage_missing">O armazenamento onde está %1$s não está disponível. Volte a colocá-lo e tente novamente.</string>
+    <string name="nexus_missing_masters">Precisa de %1$s, que não está instalado.</string>
+    <string name="nexus_incomplete">Não terminado: remova-o e instale-o novamente.</string>
+    <string name="nexus_busy">Aguarde que a transferência atual termine e tente novamente.</string>
     <string name="nexus_endorsements">%1$s recomendações</string>
     <string name="nexus_downloads_count">%1$s transferências</string>
     <string name="nexus_sign_in_first">Inicie sessão no Nexus Mods com a sua chave de API para transferir.</string>
