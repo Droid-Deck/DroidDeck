@@ -30,6 +30,9 @@ object CompanionGameFiles {
 
     private fun stateDir(context: Context) = File(CompanionStore.root(context), STATE)
 
+    /** Whether files a package put in [appId]'s folder are still recorded there. */
+    fun hasRecord(context: Context, appId: Long): Boolean = File(stateDir(context), "$appId.json").isFile
+
     fun apply(context: Context, pkg: CompanionStore.Installed, appId: Long) {
         val game = gameDir(context, appId) ?: throw IllegalStateException("${pkg.manifest.name}: the game is not installed")
         apply(pkg, game, stateDir(context), appId.toString(), File(context.cacheDir, "companion-downloads"))

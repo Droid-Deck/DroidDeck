@@ -2187,6 +2187,15 @@
     <string name="bottom_companion_rads">Радиация</string>
     <string name="bottom_companion_favorites">Любими</string>
     <string name="companion_packages">Пакети</string>
+    <string name="companion_catalog">Каталог</string>
+    <string name="companion_catalog_other_games">За други игри</string>
+    <string name="companion_catalog_offline">Каталогът не можа да се зареди</string>
+    <string name="companion_install">Инсталиране</string>
+    <string name="companion_update">Актуализиране</string>
+    <string name="companion_verified">Потвърден</string>
+    <string name="companion_unverified">Импортиран</string>
+    <string name="companion_game_setting">Придружител на долния екран</string>
+    <string name="companion_off">Изключено</string>
     <string name="companion_for_game">За тази игра</string>
     <string name="companion_none_for_game">Все още няма пакети-придружители за тази игра</string>
     <string name="companion_import">Импортиране</string>
