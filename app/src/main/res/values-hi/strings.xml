@@ -2249,6 +2249,8 @@
     <string name="nexus_missing_masters">%1$s चाहिए, जो इंस्टॉल नहीं है।</string>
     <string name="nexus_incomplete">पूरा नहीं हुआ: इसे हटाएँ, फिर दोबारा इंस्टॉल करें।</string>
     <string name="nexus_busy">मौजूदा डाउनलोड पूरा होने तक रुकें, फिर दोबारा कोशिश करें।</string>
+    <string name="nexus_game_moved">%1$s के Nexus मॉड %2$s में दर्ज हैं, जहाँ अब गेम नहीं है। और इंस्टॉल करने से पहले इन्हें हटाएँ।</string>
+    <string name="nexus_link_waiting">इस लिंक का गेम ढूँढने के लिए Nexus Mods से संपर्क नहीं हो सका। Nexus Mods के जवाब देते ही यह इंस्टॉल हो जाएगा।</string>
     <string name="nexus_endorsements">%1$s समर्थन</string>
     <string name="nexus_downloads_count">%1$s डाउनलोड</string>
     <string name="nexus_sign_in_first">डाउनलोड करने के लिए अपनी API कुंजी से Nexus Mods में साइन इन करें।</string>

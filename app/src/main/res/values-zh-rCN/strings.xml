@@ -2314,6 +2314,8 @@
     <string name="nexus_missing_masters">需要 %1$s，但尚未安装。</string>
     <string name="nexus_incomplete">未完成：请移除后重新安装。</string>
     <string name="nexus_busy">请等待当前下载完成后再试。</string>
+    <string name="nexus_game_moved">%1$s 的 Nexus 模组记录在 %2$s，但游戏已不在那里。请先移除它们再安装更多模组。</string>
+    <string name="nexus_link_waiting">无法连接 Nexus Mods 来查找此链接对应的游戏。Nexus Mods 一有响应就会安装。</string>
     <string name="nexus_endorsements">%1$s 个推荐</string>
     <string name="nexus_downloads_count">%1$s 次下载</string>
     <string name="nexus_sign_in_first">请用 API 密钥登录 Nexus Mods 以下载。</string>

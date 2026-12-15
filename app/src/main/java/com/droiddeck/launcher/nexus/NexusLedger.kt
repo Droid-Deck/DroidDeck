@@ -13,7 +13,11 @@ import java.nio.file.StandardCopyOption
  * other mod's files as they were. The record is saved before each change to the game folder, so an install or removal
  * cut short by a crash is still listed and can be removed.
  */
-internal class NexusLedger private constructor(private val file: File, private val keep: File, val root: File) {
+internal class NexusLedger private constructor(private val file: File, private val keep: File, root: File) {
+    /** The game folder; a game moved to another library with its files takes its record along. */
+    var root: File = root
+        private set
+
     /** A path's state before a layer wrote it: a copy kept aside, or no file. Plugins also record whether they were active. */
     enum class Before { KEPT, ABSENT, ACTIVE, INACTIVE }
 
@@ -35,6 +39,19 @@ internal class NexusLedger private constructor(private val file: File, private v
     private val created = LinkedHashSet<String>()
 
     private fun keptCopy(layer: Layer, path: String) = File(keep, "${layer.id}/$path")
+
+    /** Copies [from] to [to] through a file of its own in a scratch folder, so no kept copy is ever half written. */
+    private fun copyInto(from: File, to: File) {
+        val scratch = File(keep, SCRATCH).apply { mkdirs() }
+        val partial = File.createTempFile("copy", null, scratch)
+        try {
+            from.copyTo(partial, overwrite = true)
+            to.parentFile!!.mkdirs()
+            Files.move(partial.toPath(), to.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            partial.delete()
+        }
+    }
 
     fun save() {
         file.parentFile!!.mkdirs()
@@ -58,9 +75,7 @@ internal class NexusLedger private constructor(private val file: File, private v
             if (target.exists()) {
                 val kept = keptCopy(layer, path)
                 kept.parentFile!!.mkdirs()
-                val partial = File(kept.path + ".part")
-                target.copyTo(partial, overwrite = true)
-                Files.move(partial.toPath(), kept.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                copyInto(target, kept)
                 layer.before[path] = Before.KEPT
             } else {
                 layer.before[path] = Before.ABSENT
@@ -93,15 +108,12 @@ internal class NexusLedger private constructor(private val file: File, private v
             val above = layers.drop(at + 1).firstOrNull { l -> l.files.any { it == path } }
             val was = layer.before[path] ?: Before.ABSENT
             if (above != null) {
+                // The later layer's record changes before its copy goes, so a saved KEPT always has its copy.
                 val dest = keptCopy(above, path)
-                if (was == Before.KEPT) {
-                    dest.parentFile!!.mkdirs()
-                    keptCopy(layer, path).copyTo(dest, overwrite = true)
-                } else {
-                    dest.delete()
-                }
+                if (was == Before.KEPT) copyInto(keptCopy(layer, path), dest)
                 above.before[path] = was
                 save()
+                if (was != Before.KEPT) dest.delete()
             } else {
                 val target = resolve(path)
                 if (was == Before.KEPT) {
@@ -146,6 +158,9 @@ internal class NexusLedger private constructor(private val file: File, private v
     }
 
     companion object {
+        // Layer ids start with a mod id, so none is ever named this.
+        private const val SCRATCH = ".scratch"
+
         fun dir(base: File, key: Long) = File(base, key.toString())
 
         /** The ledger of game [key] under [base], or a new one for [root] when there is none. */
@@ -154,7 +169,8 @@ internal class NexusLedger private constructor(private val file: File, private v
             val keep = dir(base, key)
             if (!file.isFile) return root?.let { NexusLedger(file, keep, it.canonicalFile) }
             val json = JSONObject(file.readText())
-            val ledger = NexusLedger(file, keep, File(json.getString("root")))
+            val saved = File(json.getString("root"))
+            val ledger = NexusLedger(file, keep, saved)
             val array = json.getJSONArray("layers")
             for (i in 0 until array.length()) {
                 val o = array.getJSONObject(i)
@@ -164,6 +180,11 @@ internal class NexusLedger private constructor(private val file: File, private v
                     states(o.optJSONObject("plugins")))
             }
             json.optJSONArray("created")?.let { a -> for (i in 0 until a.length()) ledger.created += a.getString(i) }
+            val now = root?.canonicalFile
+            if (now != null && now != saved && (ledger.layers.isEmpty() || !saved.isDirectory)) {
+                ledger.root = now
+                if (ledger.layers.isEmpty()) ledger.created.clear()
+            }
             return ledger
         }
 

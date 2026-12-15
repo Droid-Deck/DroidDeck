@@ -2249,6 +2249,8 @@
     <string name="nexus_missing_masters">Tarvitsee kohteen %1$s, jota ei ole asennettu.</string>
     <string name="nexus_incomplete">Kesken: poista se ja asenna uudelleen.</string>
     <string name="nexus_busy">Odota, että nykyinen lataus valmistuu, ja yritä sitten uudelleen.</string>
+    <string name="nexus_game_moved">Pelin %1$s Nexus-modit on kirjattu kansioon %2$s, jossa peli ei enää ole. Poista ne ennen kuin asennat lisää.</string>
+    <string name="nexus_link_waiting">Nexus Modsiin ei saatu yhteyttä tämän linkin pelin löytämiseksi. Se asennetaan heti, kun Nexus Mods vastaa.</string>
     <string name="nexus_endorsements">%1$s suositusta</string>
     <string name="nexus_downloads_count">%1$s latausta</string>
     <string name="nexus_sign_in_first">Kirjaudu Nexus Modsiin API-avaimellasi ladataksesi.</string>

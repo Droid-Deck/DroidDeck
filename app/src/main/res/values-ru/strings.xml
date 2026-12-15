@@ -2302,6 +2302,8 @@
     <string name="nexus_missing_masters">Нужен %1$s, который не установлен.</string>
     <string name="nexus_incomplete">Не завершено: удалите его и установите заново.</string>
     <string name="nexus_busy">Дождитесь окончания текущей загрузки и повторите попытку.</string>
+    <string name="nexus_game_moved">Моды Nexus для %1$s записаны в %2$s, а игры там больше нет. Удалите их, прежде чем устанавливать новые.</string>
+    <string name="nexus_link_waiting">Не удалось связаться с Nexus Mods, чтобы найти игру для этой ссылки. Установка начнётся, как только Nexus Mods ответит.</string>
     <string name="nexus_endorsements">Одобрений: %1$s</string>
     <string name="nexus_downloads_count">Загрузок: %1$s</string>
     <string name="nexus_sign_in_first">Войдите в Nexus Mods с API-ключом, чтобы скачивать.</string>

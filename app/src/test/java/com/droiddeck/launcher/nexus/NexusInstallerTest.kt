@@ -221,6 +221,50 @@ class NexusInstallerTest {
     }
 
     @Test
+    fun aFileAndItsPartNamesakeBothComeBack() {
+        File(game, "Data/x.part").writeText("part original")
+        File(game, "Data/x").writeText("x original")
+        val ledger = NexusLedger.open(File(context.filesDir, "nexus/games"), target.key, game)!!
+        val json = JSONObject().put("domain", "skyrimspecialedition").put("gameId", 1704).put("modId", 9).put("fileId", 9)
+            .put("modName", "Pair").put("fileName", "Pair").put("version", "1").put("at", 1L).put("plugins", JSONArray()).put("list", "")
+        val layer = ledger.begin("9-9-1", json)
+        ledger.write(layer, "Data/x.part") { it.writeText("part new") }
+        ledger.write(layer, "Data/x") { it.writeText("x new") }
+        ledger.finish(layer)
+
+        NexusInstaller.uninstall(context, installed(9))
+        assertEquals("part original", File(game, "Data/x.part").readText())
+        assertEquals("x original", File(game, "Data/x").readText())
+    }
+
+    @Test
+    fun aGameMovedWithItsFilesTakesItsModsAlong() {
+        install(mod(4, 4, "Mod"), zip("m.zip", mapOf("textures/x.dds" to "x")))
+        val moved = File(tmp.newFolder("library"), game.name)
+        assertTrue(game.renameTo(moved))
+
+        NexusInstaller.uninstall(context, installed(4), moved)
+        assertFalse(File(moved, "Data/textures").exists())
+        assertTrue(NexusInstaller.installed(context).isEmpty())
+
+        // With no mods left, the record follows the game wherever it is now.
+        target = target.copy(dir = moved)
+        install(mod(5, 5, "Next"), zip("n.zip", mapOf("textures/y.dds" to "y")))
+        assertEquals("y", File(moved, "Data/textures/y.dds").readText())
+    }
+
+    @Test
+    fun modsRecordedInAnotherCopyOfTheGameStopNewInstalls() {
+        install(mod(4, 4, "Mod"), zip("m.zip", mapOf("textures/x.dds" to "x")))
+        val copy = tmp.newFolder("copy")
+        target = target.copy(dir = copy)
+        val error = runCatching { install(mod(5, 5, "Next"), zip("n.zip", mapOf("textures/y.dds" to "y"))) }.exceptionOrNull()
+        assertTrue(error is IllegalStateException)
+        assertFalse(File(copy, "Data/textures/y.dds").exists())
+        assertFalse(File(game, "Data/textures/y.dds").exists())
+    }
+
+    @Test
     fun aGameDeletedFromItsStorageIsForgotten() {
         install(mod(4, 4, "Mod"), zip("m.zip", mapOf("textures/x.dds" to "x")))
         game.deleteRecursively()

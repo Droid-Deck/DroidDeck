@@ -2224,6 +2224,8 @@
     <string name="nexus_missing_masters">%1$s が必要ですが、インストールされていません。</string>
     <string name="nexus_incomplete">未完了です。削除してから、もう一度インストールしてください。</string>
     <string name="nexus_busy">現在のダウンロードが終わるまで待ってから、もう一度お試しください。</string>
+    <string name="nexus_game_moved">%1$s の Nexus MOD は %2$s に記録されていますが、ゲームはもうそこにありません。追加でインストールする前に削除してください。</string>
+    <string name="nexus_link_waiting">このリンクのゲームを探すために Nexus Mods に接続できませんでした。Nexus Mods が応答し次第インストールされます。</string>
     <string name="nexus_endorsements">推薦 %1$s</string>
     <string name="nexus_downloads_count">ダウンロード %1$s</string>
     <string name="nexus_sign_in_first">ダウンロードするには API キーで Nexus Mods にサインインしてください。</string>

@@ -85,7 +85,8 @@ internal object NexusView {
 }
 
 /** The user's games on Nexus Mods found so far; [done] once every installed game has been looked up. */
-internal data class NexusTargets(val list: List<NexusTarget>, val done: Boolean)
+/** [failed] is set while some game could not be looked up, which is not the same as it having no Nexus page. */
+internal data class NexusTargets(val list: List<NexusTarget>, val done: Boolean, val failed: Boolean = false)
 
 private val NexusTileWidth = 200.dp
 
@@ -100,19 +101,26 @@ internal fun rememberNexusTargets(games: List<Library.SteamGame>): NexusTargets 
     val context = LocalContext.current
     val local = remember(games) { games.filter { it.gameFiles?.isDirectory == true }.distinctBy { it.gameId } }
     var asked by remember(local) { mutableStateOf(false) }
+    var failed by remember(local) { mutableStateOf(false) }
     LaunchedEffect(local) {
-        withContext(Dispatchers.IO) {
-            for (g in local) if (g.gameId !in NexusView.games) {
-                val found = NexusGames.find(context, g.gameId, g.name)
-                // A lookup Nexus could not answer is asked again on the next visit.
-                if (!found.failed) withContext(Dispatchers.Main) { NexusView.games[g.gameId] = found.game }
+        // A lookup Nexus could not answer is asked again until it is answered.
+        while (true) {
+            val missed = withContext(Dispatchers.IO) {
+                local.filter { it.gameId !in NexusView.games }.count { g ->
+                    val found = NexusGames.find(context, g.gameId, g.name)
+                    if (!found.failed) withContext(Dispatchers.Main) { NexusView.games[g.gameId] = found.game }
+                    found.failed
+                }
             }
+            failed = missed > 0
+            asked = true
+            if (!failed) break
+            delay(30_000)
         }
-        asked = true
     }
     val found = local.sortedWith(compareByDescending<Library.SteamGame> { it.lastPlayed }.thenBy { it.name.lowercase() })
         .mapNotNull { g -> NexusView.games[g.gameId]?.let { g.nexusTarget(it) } }
-    return NexusTargets(found, asked || local.all { g -> g.gameId in NexusView.games })
+    return NexusTargets(found, asked || local.all { g -> g.gameId in NexusView.games }, failed)
 }
 
 @Composable
@@ -134,6 +142,10 @@ internal fun NexusPage(s: FrontEndState, modifier: Modifier) {
         val target = withContext(Dispatchers.IO) { NexusInstaller.waitingFor(context, link) } ?: match?.target
         if (target == null) {
             if (!targets.done) return@LaunchedEffect
+            if (targets.failed) {
+                NexusPageNotes.note = context.getString(R.string.nexus_link_waiting)
+                return@LaunchedEffect
+            }
             val name = match?.game?.name ?: withContext(Dispatchers.IO) { NexusGames.byDomain(link.domain)?.name } ?: link.domain
             if (NexusInstaller.incoming == link) {
                 NexusInstaller.incoming = null
@@ -332,7 +344,7 @@ private fun NexusInstalledGroup(mine: List<NexusInstaller.Installed>, current: N
                         NexusView.open = NexusMods.Mod(m.gameId, m.modId, m.modName, "", "", m.version, 0, 0, null, null) to current.target.key
                     }
                     SecondaryButton(stringResource(R.string.nexus_remove), enabled = NexusInstaller.busy == null, compact = true,
-                        modifier = Modifier.testTag("nexus-remove-${m.modId}-${m.fileId}")) { NexusInstaller.remove(context, m) }
+                        modifier = Modifier.testTag("nexus-remove-${m.modId}-${m.fileId}")) { NexusInstaller.remove(context, m, current.target.dir) }
                 }
             }
         }
@@ -444,11 +456,11 @@ private fun NexusModDetail(summary: NexusMods.Mod, current: NexusTarget, install
                         val have = mine.firstOrNull { it.fileId == f.fileId }
                         val size = android.text.format.Formatter.formatShortFileSize(context, f.size)
                         val hint = listOf(f.version, fileCategory(f.category), size).filter { it.isNotEmpty() }.joinToString(" · ") +
-                            if (f.description.isNotBlank()) "\n" + f.description.lineSequence().first().take(160) else ""
+                            if (f.description.isNotBlank() && !veiled) "\n" + f.description.lineSequence().first().take(160) else ""
                         SettingsRow(f.name, hint, hintLines = 3) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (have != null) SecondaryButton(stringResource(R.string.nexus_remove), enabled = !busy, compact = true,
-                                    modifier = Modifier.testTag("nexus-remove-${f.fileId}")) { NexusInstaller.remove(context, have) }
+                                    modifier = Modifier.testTag("nexus-remove-${f.fileId}")) { NexusInstaller.remove(context, have, current.target.dir) }
                                 else PrimaryButton(stringResource(R.string.nexus_install), enabled = !busy && NexusAccount.user.value != null, compact = true,
                                     modifier = Modifier.testTag("nexus-install-${f.fileId}")) {
                                     NexusInstaller.install(context, current.target) { NexusInstaller.Request(current.game, mod.modId, f.fileId) }

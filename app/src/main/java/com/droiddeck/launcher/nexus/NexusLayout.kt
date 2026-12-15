@@ -2,8 +2,8 @@ package com.droiddeck.launcher.nexus
 
 /** Where the files of a mod archive go in the game folder, by the conventions each family of games' mod managers follow. */
 object NexusLayout {
-    /** Bethesda games load loose files and plugins from Data, and keep the active plugin list in Plugins.txt. */
-    class Bethesda(val pluginsDir: String?, val starred: Boolean)
+    /** Bethesda games load loose files and plugins from [data] (Morrowind calls it Data Files), and keep the active plugin list in Plugins.txt. */
+    class Bethesda(val pluginsDir: String?, val starred: Boolean, val data: String = "Data")
 
     private val BETHESDA = mapOf(
         "skyrimspecialedition" to Bethesda("Skyrim Special Edition", true),
@@ -13,7 +13,7 @@ object NexusLayout {
         "newvegas" to Bethesda("FalloutNV", false),
         "fallout3" to Bethesda("Fallout3", false),
         "oblivion" to Bethesda("Oblivion", false),
-        "morrowind" to Bethesda(null, false),
+        "morrowind" to Bethesda(null, false, "Data Files"),
         "enderal" to Bethesda("Enderal", false),
         "enderalspecialedition" to Bethesda("Enderal Special Edition", true),
     )
@@ -34,7 +34,7 @@ object NexusLayout {
     sealed class Plan {
         /** [files] maps each archive path to its path in the game folder. */
         data class Files(val files: Map<String, String>) : Plan() {
-            fun plugins(): List<String> = files.values.filter { it.count { c -> c == '/' } == 1 && it.startsWith("Data/", true) && PLUGIN.matches(it) }
+            fun plugins(data: String = "Data"): List<String> = files.values.filter { it.count { c -> c == '/' } == 1 && it.startsWith("$data/", true) && PLUGIN.matches(it) }
                 .map { it.substringAfter('/') }
         }
 
@@ -51,19 +51,20 @@ object NexusLayout {
         val bethesda = bethesda(domain)
         val placed = if (bethesda == null) inner else {
             val tops = inner.map { it.substringBefore('/') }.toSet()
-            val atRoot = tops.any { it.equals("data", true) } || inner.any { '/' !in it && ROOT_FILE.matches(it) }
+            val data = bethesda.data
+            val atRoot = tops.any { it.equals("data", true) || it.equals(data, true) } || inner.any { '/' !in it && ROOT_FILE.matches(it) }
             // An archive laid out from the game folder (a script extender's loader beside its Data files) can still carry
             // loose plugins or data folders, which the game reads only from Data.
             if (atRoot) inner.map { p ->
                 val top = p.substringBefore('/')
                 when {
-                    top.equals("data", true) -> "Data/" + p.substringAfter('/')
-                    '/' in p && top.lowercase() in DATA_ENTRIES -> "Data/$p"
-                    '/' !in p && DATA_FILE.matches(p) -> "Data/$p"
+                    top.equals("data", true) || top.equals(data, true) -> "$data/" + p.substringAfter('/')
+                    '/' in p && top.lowercase() in DATA_ENTRIES -> "$data/$p"
+                    '/' !in p && DATA_FILE.matches(p) -> "$data/$p"
                     else -> p
                 }
             }
-            else inner.map { "Data/$it" }
+            else inner.map { "$data/$it" }
         }
         return Plan.Files(inner.indices.associate { prefix + inner[it] to placed[it] })
     }

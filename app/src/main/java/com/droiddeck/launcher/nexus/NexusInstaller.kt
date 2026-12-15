@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.companion.CompanionGameFiles
+import com.droiddeck.launcher.companion.GameFolderLock
 import com.droiddeck.launcher.stores.StoreArchiveUnpacker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -78,7 +79,6 @@ object NexusInstaller {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val main = Handler(Looper.getMainLooper())
     private val stop = AtomicBoolean()
-    private val lock = Any()
 
     private fun root(context: Context) = File(context.filesDir, "nexus")
     private fun games(context: Context) = File(root(context), "games")
@@ -180,7 +180,7 @@ object NexusInstaller {
         if (cancellable) stop.set(true)
     }
 
-    fun remove(context: Context, mod: Installed): Boolean {
+    fun remove(context: Context, mod: Installed, dir: File? = null): Boolean {
         val app = context.applicationContext
         synchronized(this) {
             if (busy != null) return false
@@ -190,7 +190,7 @@ object NexusInstaller {
         noteFor = mod.key
         scope.launch {
             note = try {
-                uninstall(app, mod)
+                uninstall(app, mod, dir)
                 app.getString(R.string.nexus_removed, mod.modName)
             } catch (e: Exception) {
                 Log.w(TAG, "remove failed", e)
@@ -261,7 +261,7 @@ object NexusInstaller {
         val plan = NexusLayout.plan(mod.domain, paths, archive.name)
         if (plan !is NexusLayout.Plan.Files) throw IllegalStateException(context.getString(R.string.nexus_has_choices, mod.modName))
         check(plan.files.isNotEmpty()) { context.getString(R.string.nexus_empty, archive.name) }
-        place(context, target, mod, staged, plan.files, plan.plugins())
+        place(context, target, mod, staged, plan.files, plan.plugins(NexusLayout.bethesda(mod.domain)?.data ?: "Data"))
     }
 
     internal fun place(context: Context, target: Target, mod: Installed, staged: File, files: Map<String, String>, plugins: List<String>) {
@@ -269,15 +269,17 @@ object NexusInstaller {
         val list = bethesda?.let { pluginList(target, mod.domain, it) }
         if (plugins.isNotEmpty() && bethesda?.pluginsDir != null && list == null)
             throw IllegalStateException(context.getString(R.string.nexus_needs_prefix, target.name))
-        val cache = HashMap<String, String>()
-        val placed = files.mapValues { matchCase(target.dir, it.value, cache) }
-        val companion = CompanionGameFiles.owners(context, target.key)
-        placed.values.firstOrNull { it.lowercase() in companion }?.let { path ->
-            throw IllegalStateException(context.getString(R.string.nexus_companion_conflict, mod.modName, companion.getValue(path.lowercase())))
-        }
         busy = context.getString(R.string.nexus_installing, mod.modName, target.name)
-        synchronized(lock) {
+        // The page lists what the record holds, which changes even when an install stops partway.
+        try { synchronized(GameFolderLock.of(target.key)) {
             val ledger = NexusLedger.open(games(context), target.key, target.dir)!!
+            check(ledger.root == target.dir.canonicalFile) { context.getString(R.string.nexus_game_moved, target.name, ledger.root.path) }
+            val cache = HashMap<String, String>()
+            val placed = files.mapValues { matchCase(target.dir, it.value, cache) }
+            val companion = CompanionGameFiles.owners(context, target.key)
+            placed.values.firstOrNull { it.lowercase() in companion }?.let { path ->
+                throw IllegalStateException(context.getString(R.string.nexus_companion_conflict, mod.modName, companion.getValue(path.lowercase())))
+            }
             // A newer file of the same name replaces the one installed before it, and a retry replaces an install cut short.
             ledger.layers.filter { it.mod.optInt("modId") == mod.modId && (it.mod.optInt("fileId") == mod.fileId || it.mod.optString("fileName") == mod.fileName) }
                 .forEach { takeOut(ledger, it) }
@@ -301,25 +303,30 @@ object NexusInstaller {
             }
             checkMasters(ledger, mod.domain)
             ledger.finish(layer)
+        } } finally {
+            main.post { revision.intValue++ }
         }
-        main.post { revision.intValue++ }
     }
 
     /**
-     * Takes [mod] out of its game. When the game's folder is gone but the storage it was on is there, the game was
-     * deleted and the record is dropped; when the storage is missing too (an SD card taken out), nothing changes.
+     * Takes [mod] out of its game, whose folder is now [dir] when known (a game moved to another library takes its mods
+     * with it). When the game's folder is gone but the storage it was on is there, the game was deleted and the record is
+     * dropped; when the storage is missing too (an SD card taken out), nothing changes.
      */
-    internal fun uninstall(context: Context, mod: Installed): Unit = synchronized(lock) {
-        val ledger = NexusLedger.open(games(context), mod.key, null) ?: return
-        val layer = ledger.layers.firstOrNull { it.id == mod.layer } ?: return
-        if (!ledger.root.isDirectory) {
-            check(ledger.root.parentFile?.isDirectory == true) { context.getString(R.string.nexus_storage_missing, mod.modName) }
-            ledger.forget(layer)
-        } else {
-            takeOut(ledger, layer)
-            checkMasters(ledger, mod.domain)
-            ledger.save()
+    internal fun uninstall(context: Context, mod: Installed, dir: File? = null): Unit = try {
+        synchronized(GameFolderLock.of(mod.key)) {
+            val ledger = NexusLedger.open(games(context), mod.key, dir?.takeIf { it.isDirectory }) ?: return
+            val layer = ledger.layers.firstOrNull { it.id == mod.layer } ?: return
+            if (!ledger.root.isDirectory) {
+                check(ledger.root.parentFile?.isDirectory == true) { context.getString(R.string.nexus_storage_missing, mod.modName) }
+                ledger.forget(layer)
+            } else {
+                takeOut(ledger, layer)
+                checkMasters(ledger, mod.domain)
+                ledger.save()
+            }
         }
+    } finally {
         main.post { revision.intValue++ }
     }
 
@@ -338,8 +345,8 @@ object NexusInstaller {
 
     /** Notes, on every layer with plugins, which of their masters the game's Data folder lacks. */
     private fun checkMasters(ledger: NexusLedger, domain: String) {
-        if (NexusLayout.bethesda(domain) == null) return
-        val data = ledger.root.listFiles()?.firstOrNull { it.isDirectory && it.name.equals("Data", true) } ?: return
+        val name = NexusLayout.bethesda(domain)?.data ?: return
+        val data = ledger.root.listFiles()?.firstOrNull { it.isDirectory && it.name.equals(name, true) } ?: return
         for (layer in ledger.layers) {
             val plugins = layer.mod.optJSONArray("plugins")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty()
             if (plugins.isEmpty()) continue

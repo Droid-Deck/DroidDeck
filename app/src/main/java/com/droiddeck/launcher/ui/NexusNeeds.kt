@@ -40,12 +40,13 @@ internal fun CompanionNeedsGroup(manifest: CompanionManifest, names: Map<Long, S
     val revision = NexusInstaller.revision.intValue
     val games = manifest.steamApps.filter { it in names }
     if (games.isEmpty()) return
-    val dirs by produceState<Map<Long, File>>(emptyMap(), games) {
-        value = withContext(Dispatchers.IO) { games.mapNotNull { id -> CompanionGameFiles.gameDir(context, id)?.let { id to it } }.toMap() }
+    // Each game's folder arrives with its prefix, so Get never starts before the prefix is known.
+    val found by produceState<Map<Long, Pair<File, File?>>>(emptyMap(), games) {
+        value = withContext(Dispatchers.IO) {
+            games.mapNotNull { id -> CompanionGameFiles.gameDir(context, id)?.let { id to (it to Library.protonPrefix(context, id)) } }.toMap()
+        }
     }
-    val prefixes by produceState<Map<Long, File?>>(emptyMap(), games) {
-        value = withContext(Dispatchers.IO) { games.associateWith { Library.protonPrefix(context, it) } }
-    }
+    val dirs = remember(found) { found.mapValues { it.value.first } }
     // Keyed by each requirement's place in the list, as two requirements can name the same mod with different files.
     val present by produceState<Set<Pair<Long, Int>>>(emptySet(), dirs, revision, manifest.requires) {
         value = withContext(Dispatchers.IO) {
@@ -65,7 +66,7 @@ internal fun CompanionNeedsGroup(manifest: CompanionManifest, names: Map<Long, S
                 if (!have && dir != null) PrimaryButton(stringResource(R.string.nexus_need_get), enabled = NexusInstaller.busy == null && signedIn, compact = true,
                     modifier = Modifier.testTag("companion-need-${need.modId}-$id")) {
                     failed = null
-                    val target = NexusInstaller.Target(id, names[id] ?: need.name, dir, prefixes[id])
+                    val target = NexusInstaller.Target(id, names[id] ?: need.name, dir, found[id]?.second)
                     // The lookup runs inside the installer's job, so a second press cannot slip in before it starts.
                     val accepted = NexusInstaller.install(context, target) {
                         val game = NexusGames.byDomain(need.domain) ?: throw IllegalStateException(context.getString(R.string.nexus_offline, need.domain))

@@ -2241,6 +2241,8 @@
     <string name="nexus_missing_masters">%1$s gerekiyor, ancak yüklü değil.</string>
     <string name="nexus_incomplete">Tamamlanmadı: kaldırın, sonra yeniden yükleyin.</string>
     <string name="nexus_busy">Mevcut indirmenin bitmesini bekleyin, sonra yeniden deneyin.</string>
+    <string name="nexus_game_moved">%1$s için Nexus modları %2$s konumunda kayıtlı, ancak oyun artık orada değil. Daha fazlasını yüklemeden önce bunları kaldırın.</string>
+    <string name="nexus_link_waiting">Bu bağlantının oyununu bulmak için Nexus Mods\'a ulaşılamadı. Nexus Mods yanıt verir vermez yüklenecek.</string>
     <string name="nexus_endorsements">%1$s onay</string>
     <string name="nexus_downloads_count">%1$s indirme</string>
     <string name="nexus_sign_in_first">İndirmek için API anahtarınızla Nexus Mods\'ta oturum açın.</string>

@@ -2249,6 +2249,8 @@
     <string name="nexus_missing_masters">Trenger %1$s, som ikke er installert.</string>
     <string name="nexus_incomplete">Ikke ferdig: fjern den, og installer den på nytt.</string>
     <string name="nexus_busy">Vent til nedlastingen som pågår er ferdig, og prøv igjen.</string>
+    <string name="nexus_game_moved">Nexus-modsene for %1$s er registrert i %2$s, der spillet ikke lenger ligger. Fjern dem før du installerer flere.</string>
+    <string name="nexus_link_waiting">Fikk ikke kontakt med Nexus Mods for å finne spillet til denne lenken. Den installeres så snart Nexus Mods svarer.</string>
     <string name="nexus_endorsements">%1$s anbefalinger</string>
     <string name="nexus_downloads_count">%1$s nedlastinger</string>
     <string name="nexus_sign_in_first">Logg på Nexus Mods med API-nøkkelen din for å laste ned.</string>

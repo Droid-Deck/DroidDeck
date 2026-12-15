@@ -2275,6 +2275,8 @@
     <string name="nexus_missing_masters">Are nevoie de %1$s, care nu este instalat.</string>
     <string name="nexus_incomplete">Neterminat: elimină-l, apoi instalează-l din nou.</string>
     <string name="nexus_busy">Așteaptă să se termine descărcarea curentă, apoi încearcă din nou.</string>
+    <string name="nexus_game_moved">Modurile Nexus pentru %1$s sunt înregistrate în %2$s, unde jocul nu mai este. Elimină-le înainte de a instala altele.</string>
+    <string name="nexus_link_waiting">Nexus Mods nu a putut fi contactat pentru a găsi jocul acestui link. Se va instala imediat ce Nexus Mods răspunde.</string>
     <string name="nexus_endorsements">%1$s aprecieri</string>
     <string name="nexus_downloads_count">%1$s descărcări</string>
     <string name="nexus_sign_in_first">Conectează-te la Nexus Mods cu cheia API pentru a descărca.</string>

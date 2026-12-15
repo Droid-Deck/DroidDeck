@@ -2249,6 +2249,8 @@
     <string name="nexus_missing_masters">Χρειάζεται το %1$s, που δεν είναι εγκατεστημένο.</string>
     <string name="nexus_incomplete">Δεν ολοκληρώθηκε: αφαιρέστε το και εγκαταστήστε το ξανά.</string>
     <string name="nexus_busy">Περιμένετε να ολοκληρωθεί η τρέχουσα λήψη και δοκιμάστε ξανά.</string>
+    <string name="nexus_game_moved">Τα mods του Nexus για το %1$s είναι καταγεγραμμένα στο %2$s, όπου το παιχνίδι δεν βρίσκεται πια. Αφαιρέστε τα πριν εγκαταστήσετε άλλα.</string>
+    <string name="nexus_link_waiting">Δεν ήταν δυνατή η σύνδεση με το Nexus Mods για την εύρεση του παιχνιδιού αυτού του συνδέσμου. Θα εγκατασταθεί μόλις απαντήσει το Nexus Mods.</string>
     <string name="nexus_endorsements">%1$s υποστηρίξεις</string>
     <string name="nexus_downloads_count">%1$s λήψεις</string>
     <string name="nexus_sign_in_first">Συνδεθείτε στο Nexus Mods με το κλειδί API σας για λήψη.</string>

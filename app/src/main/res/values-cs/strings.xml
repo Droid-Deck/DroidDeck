@@ -2301,6 +2301,8 @@
     <string name="nexus_missing_masters">Potřebuje %1$s, který není nainstalovaný.</string>
     <string name="nexus_incomplete">Nedokončeno: odeberte ho a nainstalujte znovu.</string>
     <string name="nexus_busy">Počkejte na dokončení aktuálního stahování a zkuste to znovu.</string>
+    <string name="nexus_game_moved">Mody z Nexusu pro %1$s jsou zaznamenány v %2$s, kde už hra není. Než nainstalujete další, odeberte je.</string>
+    <string name="nexus_link_waiting">Nexus Mods se nepodařilo kontaktovat kvůli nalezení hry pro tento odkaz. Nainstaluje se, jakmile Nexus Mods odpoví.</string>
     <string name="nexus_endorsements">Doporučení: %1$s</string>
     <string name="nexus_downloads_count">Stažení: %1$s</string>
     <string name="nexus_sign_in_first">Ke stahování se přihlaste do Nexus Mods svým klíčem API.</string>

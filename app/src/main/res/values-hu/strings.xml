@@ -2249,6 +2249,8 @@
     <string name="nexus_missing_masters">Szükséges hozzá: %1$s, ami nincs telepítve.</string>
     <string name="nexus_incomplete">Nem fejeződött be: távolítsd el, majd telepítsd újra.</string>
     <string name="nexus_busy">Várd meg, amíg a mostani letöltés befejeződik, majd próbáld újra.</string>
+    <string name="nexus_game_moved">A(z) %1$s Nexus-modjai itt vannak nyilvántartva: %2$s, de a játék már nem ott van. Távolítsd el őket, mielőtt újakat telepítesz.</string>
+    <string name="nexus_link_waiting">A Nexus Mods nem volt elérhető a hivatkozáshoz tartozó játék megkereséséhez. Amint a Nexus Mods válaszol, települ.</string>
     <string name="nexus_endorsements">%1$s ajánlás</string>
     <string name="nexus_downloads_count">%1$s letöltés</string>
     <string name="nexus_sign_in_first">A letöltéshez jelentkezz be a Nexus Modsba az API-kulcsoddal.</string>

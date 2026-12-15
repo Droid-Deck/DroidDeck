@@ -34,6 +34,14 @@ class NexusLayoutTest {
     }
 
     @Test
+    fun morrowindLoadsFromDataFiles() {
+        val plan = NexusLayout.plan("morrowind", listOf("textures/a.dds", "Better.esp"), "x.zip") as NexusLayout.Plan.Files
+        assertEquals(setOf("Data Files/textures/a.dds", "Data Files/Better.esp"), plan.files.values.toSet())
+        assertEquals(listOf("Better.esp"), plan.plugins("Data Files"))
+        assertEquals("Data Files/meshes/b.nif", files("morrowind", "Data Files/meshes/b.nif", "MWSE.dll").getValue("Data Files/meshes/b.nif"))
+    }
+
+    @Test
     fun aLowercaseDataFolderMapsToData() {
         assertEquals("Data/meshes/a.nif", files("skyrimspecialedition", "data/meshes/a.nif").values.single())
     }

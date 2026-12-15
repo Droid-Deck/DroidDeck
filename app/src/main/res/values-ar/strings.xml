@@ -2353,6 +2353,8 @@
     <string name="nexus_missing_masters">يحتاج إلى %1$s، وهو غير مثبّت.</string>
     <string name="nexus_incomplete">لم يكتمل: أزله ثم ثبّته من جديد.</string>
     <string name="nexus_busy">انتظر حتى ينتهي التنزيل الحالي، ثم حاول مجددًا.</string>
+    <string name="nexus_game_moved">تعديلات Nexus الخاصة بـ %1$s مسجلة في %2$s، وهو ليس مكان اللعبة الآن. أزلها قبل تثبيت المزيد.</string>
+    <string name="nexus_link_waiting">تعذّر الوصول إلى Nexus Mods لإيجاد اللعبة الخاصة بهذا الرابط. سيُثبَّت بمجرد أن يستجيب Nexus Mods.</string>
     <string name="nexus_endorsements">%1$s تأييد</string>
     <string name="nexus_downloads_count">%1$s تنزيل</string>
     <string name="nexus_sign_in_first">سجّل الدخول إلى Nexus Mods بمفتاح API للتنزيل.</string>

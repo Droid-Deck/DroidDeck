@@ -2280,6 +2280,8 @@
     <string name="nexus_missing_masters">Precisa de %1$s, que não está instalado.</string>
     <string name="nexus_incomplete">Não terminado: remova-o e instale-o novamente.</string>
     <string name="nexus_busy">Aguarde que a transferência atual termine e tente novamente.</string>
+    <string name="nexus_game_moved">Os mods do Nexus de %1$s estão registados em %2$s, onde o jogo já não está. Remova-os antes de instalar mais.</string>
+    <string name="nexus_link_waiting">Não foi possível contactar o Nexus Mods para encontrar o jogo desta ligação. Será instalada assim que o Nexus Mods responder.</string>
     <string name="nexus_endorsements">%1$s recomendações</string>
     <string name="nexus_downloads_count">%1$s transferências</string>
     <string name="nexus_sign_in_first">Inicie sessão no Nexus Mods com a sua chave de API para transferir.</string>

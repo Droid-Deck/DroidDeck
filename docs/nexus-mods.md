@@ -28,7 +28,7 @@ With a Premium account, **Install** downloads the file straight away. Nexus Mods
 
 DroidDeck follows the conventions mod managers use:
 
-- Bethesda games (Skyrim, Fallout 3, 4 and New Vegas, Oblivion, Morrowind, Starfield): plugins and loose files go in `Data`, and a script extender's loader goes next to the game's exe. New plugins are turned on in the game's `Plugins.txt`, and turned off again on removal. Morrowind lists its plugins in `Morrowind.ini`, which DroidDeck leaves alone.
+- Bethesda games (Skyrim, Fallout 3, 4 and New Vegas, Oblivion, Morrowind, Starfield): plugins and loose files go in `Data` (`Data Files` for Morrowind), and a script extender's loader goes next to the game's exe. New plugins are turned on in the game's `Plugins.txt`, and turned off again on removal. Morrowind lists its plugins in `Morrowind.ini`, which DroidDeck leaves alone.
 - Stardew Valley: SMAPI mods go in `Mods`, each in its own folder.
 - Every other game: the archive's contents go in the game folder, without a folder that only wraps them.
 
@@ -38,7 +38,7 @@ Before downloading, DroidDeck checks there is room for the archive, its unpacked
 
 ## Mods that touch the same files
 
-Several mods can write the same file. The newest install wins, as in a mod manager, and every mod keeps what was there before it, so mods can be removed in any order: removing an older mod leaves the newer one's file in place, and removing the newer one brings back the older one's. A plugin goes back to how it was before the mod: off, on or not listed. A file that a companion package put in the game cannot be replaced by a mod; turn the package off first. A mod's row under **Installed** names any master files its plugins need that the game lacks, and an install cut short (DroidDeck stopped mid-copy) shows as not finished and can be removed like any other.
+Several mods can write the same file. The newest install wins, as in a mod manager, and every mod keeps what was there before it, so mods can be removed in any order: removing an older mod leaves the newer one's file in place, and removing the newer one brings back the older one's. A plugin goes back to how it was before the mod: off, on or not listed. A file that a companion package put in the game cannot be replaced by a mod; turn the package off first. A mod's row under **Installed** names any master files its plugins need that the game lacks, and an install cut short (DroidDeck stopped mid-copy) shows as not finished and can be removed like any other. A game moved to another library with its files keeps its mods; if its mods are recorded in a different copy of the game that is still there, remove them before installing more.
 
 Mods whose archive is an installer with choices (a FOMOD) are not installed, because the choices are yours to make; many of these mods also offer a file without options.
 

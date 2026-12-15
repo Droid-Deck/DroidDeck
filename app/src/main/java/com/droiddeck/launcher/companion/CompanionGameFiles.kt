@@ -51,7 +51,9 @@ object CompanionGameFiles {
 
     fun apply(context: Context, pkg: CompanionStore.Installed, appId: Long) {
         val game = gameDir(context, appId) ?: throw IllegalStateException("${pkg.manifest.name}: the game is not installed")
-        apply(pkg, game, stateDir(context), appId.toString(), File(context.cacheDir, "companion-downloads"), NexusInstaller.owners(context, appId))
+        synchronized(GameFolderLock.of(appId)) {
+            apply(pkg, game, stateDir(context), appId.toString(), File(context.cacheDir, "companion-downloads"), NexusInstaller.owners(context, appId))
+        }
     }
 
     /**
@@ -66,7 +68,7 @@ object CompanionGameFiles {
             check(library == null || library.isDirectory) { "The game's storage is not available" }
             root.takeIf { it.isDirectory }
         }
-        remove(game, state, key)
+        synchronized(GameFolderLock.of(appId)) { remove(game, state, key) }
     }
 
     internal fun apply(pkg: CompanionStore.Installed, game: File, state: File, key: String, downloads: File, blocked: Map<String, String> = emptyMap(), fetch: (String, File) -> Unit = ::download) {

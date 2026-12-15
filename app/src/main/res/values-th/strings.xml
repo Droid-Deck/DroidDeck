@@ -2224,6 +2224,8 @@
     <string name="nexus_missing_masters">ต้องใช้ %1$s ซึ่งยังไม่ได้ติดตั้ง</string>
     <string name="nexus_incomplete">ยังไม่เสร็จ: นำออก แล้วติดตั้งใหม่</string>
     <string name="nexus_busy">รอให้การดาวน์โหลดปัจจุบันเสร็จก่อน แล้วลองอีกครั้ง</string>
+    <string name="nexus_game_moved">ม็อด Nexus ของ %1$s ถูกบันทึกไว้ที่ %2$s ซึ่งไม่ใช่ที่อยู่ของเกมแล้ว ลบออกก่อนติดตั้งเพิ่ม</string>
+    <string name="nexus_link_waiting">ติดต่อ Nexus Mods เพื่อหาเกมของลิงก์นี้ไม่ได้ จะติดตั้งทันทีที่ Nexus Mods ตอบกลับ</string>
     <string name="nexus_endorsements">%1$s การรับรอง</string>
     <string name="nexus_downloads_count">%1$s ดาวน์โหลด</string>
     <string name="nexus_sign_in_first">ลงชื่อเข้าใช้ Nexus Mods ด้วยคีย์ API เพื่อดาวน์โหลด</string>

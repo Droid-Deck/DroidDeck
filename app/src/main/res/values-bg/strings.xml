@@ -2249,6 +2249,8 @@
     <string name="nexus_missing_masters">Нуждае се от %1$s, който не е инсталиран.</string>
     <string name="nexus_incomplete">Незавършено: премахнете го и го инсталирайте отново.</string>
     <string name="nexus_busy">Изчакайте текущото изтегляне да приключи и опитайте отново.</string>
+    <string name="nexus_game_moved">Модовете от Nexus за %1$s са записани в %2$s, а играта вече не е там. Премахнете ги, преди да инсталирате още.</string>
+    <string name="nexus_link_waiting">Nexus Mods не отговори, за да бъде намерена играта за тази връзка. Ще се инсталира, щом Nexus Mods отговори.</string>
     <string name="nexus_endorsements">Одобрения: %1$s</string>
     <string name="nexus_downloads_count">Изтегляния: %1$s</string>
     <string name="nexus_sign_in_first">Влезте в Nexus Mods с API ключа си, за да изтегляте.</string>

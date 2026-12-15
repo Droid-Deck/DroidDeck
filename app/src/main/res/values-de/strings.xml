@@ -2241,6 +2241,8 @@
     <string name="nexus_missing_masters">Braucht %1$s, das nicht installiert ist.</string>
     <string name="nexus_incomplete">Nicht abgeschlossen: Entferne es und installiere es erneut.</string>
     <string name="nexus_busy">Warte, bis der laufende Download fertig ist, und versuche es dann erneut.</string>
+    <string name="nexus_game_moved">Die Nexus-Mods von %1$s sind in %2$s erfasst, wo das Spiel nicht mehr liegt. Entferne sie, bevor du weitere installierst.</string>
+    <string name="nexus_link_waiting">Nexus Mods war nicht erreichbar, um das Spiel zu diesem Link zu finden. Er wird installiert, sobald Nexus Mods antwortet.</string>
     <string name="nexus_endorsements">%1$s Empfehlungen</string>
     <string name="nexus_downloads_count">%1$s Downloads</string>
     <string name="nexus_sign_in_first">Melde dich mit deinem API-Schlüssel bei Nexus Mods an, um herunterzuladen.</string>

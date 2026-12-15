@@ -2225,6 +2225,8 @@
     <string name="nexus_missing_masters">Memerlukan %1$s, yang belum terpasang.</string>
     <string name="nexus_incomplete">Belum selesai: hapus, lalu pasang lagi.</string>
     <string name="nexus_busy">Tunggu unduhan saat ini selesai, lalu coba lagi.</string>
+    <string name="nexus_game_moved">Mod Nexus untuk %1$s tercatat di %2$s, yang bukan lagi lokasi game. Hapus mod tersebut sebelum memasang yang lain.</string>
+    <string name="nexus_link_waiting">Nexus Mods tidak dapat dihubungi untuk menemukan game dari tautan ini. Tautan akan dipasang begitu Nexus Mods merespons.</string>
     <string name="nexus_endorsements">%1$s dukungan</string>
     <string name="nexus_downloads_count">%1$s unduhan</string>
     <string name="nexus_sign_in_first">Masuk ke Nexus Mods dengan kunci API Anda untuk mengunduh.</string>
