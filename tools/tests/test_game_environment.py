@@ -1031,6 +1031,38 @@ class LegacySteamLoaderTest(unittest.TestCase):
       self.assertTrue(staged)
     self.assertEqual(b"replacement", self.target.read_bytes())
 
+  def test_replacement_at_capture_is_restored_without_overwriting_a_newer_dll(self):
+    rename = os.rename
+    for recreate in ("absent", "file", "symlink"):
+      with self.subTest(recreate=recreate):
+        def replace_before_capture(source, destination):
+          replacement = self.target.with_suffix(".new")
+          replacement.write_bytes(b"replacement")
+          replacement.replace(self.target)
+          rename(source, destination)
+          if recreate == "file":
+            self.target.write_bytes(b"newer")
+          elif recreate == "symlink":
+            self.target.symlink_to("missing")
+
+        with patch("os.rename", side_effect=replace_before_capture), contextlib.redirect_stderr(io.StringIO()) as errors:
+          with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
+            self.assertTrue(staged)
+        if recreate == "file":
+          self.assertEqual(b"newer", self.target.read_bytes())
+        elif recreate == "symlink":
+          self.assertEqual(Path("missing"), self.target.readlink())
+        if recreate != "absent":
+          saved, = self.target.parent.glob(".droiddeck-steam-*/Steam.dll")
+          self.assertEqual(b"replacement", saved.read_bytes())
+          self.assertIn(str(saved), errors.getvalue())
+          saved.unlink()
+          saved.parent.rmdir()
+        else:
+          self.assertEqual(b"replacement", self.target.read_bytes())
+          self.assertEqual([self.target], list(self.target.parent.iterdir()))
+        self.target.unlink()
+
   def test_existing_dll_of_any_case_or_dangling_link_is_not_touched(self):
     custom = self.target.with_name("STEAM.DLL")
     custom.write_bytes(b"mod")
