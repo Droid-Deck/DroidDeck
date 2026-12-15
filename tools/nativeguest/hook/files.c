@@ -212,6 +212,9 @@ static long call_orig_syscall(long number, unsigned long a1, unsigned long a2, u
 #ifndef MFD_EXEC
 #define MFD_EXEC 0x0010U
 #endif
+#ifndef MFD_NOEXEC_SEAL
+#define MFD_NOEXEC_SEAL 0x0008U
+#endif
 
 static int own_fd_of_path(const char *path) {
     if (!path) return -1;
@@ -263,12 +266,13 @@ static int copy_memfd_contents(int from, int to, off_t size) {
 
 // Kernels that refuse an app the reopen of its memfd can refuse chmod on memfds too; the copy then keeps the mode
 // memfd_create gave it.
-static int give_copy_mode(int copy, mode_t mode) {
+static int give_copy_mode(int copy, mode_t mode, int exec_sealed) {
     struct stat made;
-    if (call_orig_syscall(SYS_fstat, (unsigned long)copy, (unsigned long)&made, 0, 0, 0, 0) == 0 && (made.st_mode & 07777) == mode)
-        return 0;
+    int known = call_orig_syscall(SYS_fstat, (unsigned long)copy, (unsigned long)&made, 0, 0, 0, 0) == 0;
+    if (known && (made.st_mode & 07777) == mode) return 0;
     if (call_orig_syscall(SYS_fchmod, (unsigned long)copy, mode, 0, 0, 0, 0) == 0) return 0;
-    return errno == EACCES || errno == EPERM ? 0 : -1;
+    if (errno != EACCES && errno != EPERM) return -1;
+    return exec_sealed && (!known || ((made.st_mode ^ mode) & 0111)) ? -1 : 0;
 }
 
 static int copy_of_memfd(int src, int flags) {
@@ -288,11 +292,12 @@ static int copy_of_memfd(int src, int flags) {
     unsigned long mfd_flags = MFD_ALLOW_SEALING | ((flags & O_CLOEXEC) ? MFD_CLOEXEC : 0);
     long copy = -1;
     if (st.st_mode & 0111) copy = call_orig_syscall(SYS_memfd_create, (unsigned long)name, mfd_flags | MFD_EXEC, 0, 0, 0, 0);
+    else if (seals & F_SEAL_EXEC) copy = call_orig_syscall(SYS_memfd_create, (unsigned long)name, mfd_flags | MFD_NOEXEC_SEAL, 0, 0, 0, 0);
     if (copy < 0) copy = call_orig_syscall(SYS_memfd_create, (unsigned long)name, mfd_flags, 0, 0, 0, 0);
     if (copy < 0) return -1;
     int ok = copy_memfd_contents(src, (int)copy, st.st_size) == 0 &&
         call_orig_syscall(SYS_lseek, (unsigned long)copy, 0, SEEK_SET, 0, 0, 0) == 0 &&
-        give_copy_mode((int)copy, st.st_mode & 07777) == 0 &&
+        give_copy_mode((int)copy, st.st_mode & 07777, (seals & F_SEAL_EXEC) != 0) == 0 &&
         call_orig_syscall(SYS_fcntl, (unsigned long)copy, F_ADD_SEALS, (unsigned long)(seals | F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK), 0, 0, 0) == 0;
     if (!ok) {
         call_orig_syscall(SYS_close, (unsigned long)copy, 0, 0, 0, 0, 0);
