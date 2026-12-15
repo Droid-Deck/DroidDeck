@@ -277,9 +277,17 @@ public final class PadBridge {
         return lower.startsWith("uinput-") || lower.startsWith("uinput_") || lower.equals("ui-input-xiaomi");
     }
 
+    private static boolean isVirtualInput(InputDevice device) {
+        // scrcpy's UHID pad is internal and reports the wired Xbox 360 USB identity.
+        return device.isVirtual() || isSystemVirtualInputName(device.getName())
+                || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !device.isExternal()
+                && device.getVendorId() == 0x045e && device.getProductId() == 0x028e
+                && "Microsoft X-Box 360 Pad".equals(device.getName()));
+    }
+
     public static boolean isFromController(InputDevice device) {
         if (device == null) return false;
-        if (device.isVirtual() || isSystemVirtualInputName(device.getName())) return false;
+        if (isVirtualInput(device)) return false;
         int sources = device.getSources();
         if ((sources & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD) return true;
         if ((sources & InputDevice.SOURCE_JOYSTICK) != InputDevice.SOURCE_JOYSTICK) return false;
@@ -299,7 +307,7 @@ public final class PadBridge {
     }
 
     static boolean isControllerKeyEvent(KeyEvent event, InputDevice device) {
-        if (device == null || device.isVirtual() || isSystemVirtualInputName(device.getName())) return false;
+        if (device == null || isVirtualInput(device)) return false;
         if (KeyEvent.isGamepadButton(event.getKeyCode())) {
             return device.supportsSource(InputDevice.SOURCE_GAMEPAD)
                     || device.supportsSource(InputDevice.SOURCE_JOYSTICK);
@@ -327,8 +335,7 @@ public final class PadBridge {
     }
 
     static boolean isControllerMotionEvent(MotionEvent event, InputDevice device) {
-        return event.isFromSource(InputDevice.SOURCE_JOYSTICK) && device != null && !device.isVirtual()
-                && !isSystemVirtualInputName(device.getName())
+        return event.isFromSource(InputDevice.SOURCE_JOYSTICK) && device != null && !isVirtualInput(device)
                 && (device.supportsSource(InputDevice.SOURCE_GAMEPAD)
                 || device.supportsSource(InputDevice.SOURCE_JOYSTICK));
     }
@@ -357,9 +364,13 @@ public final class PadBridge {
     }
 
     public synchronized void syncConnectedControllers() {
+        syncConnectedControllers(device -> true);
+    }
+
+    public synchronized void syncConnectedControllers(java.util.function.Predicate<InputDevice> accepts) {
         for (int deviceId : InputDevice.getDeviceIds()) {
             InputDevice device = InputDevice.getDevice(deviceId);
-            if (!isFromController(device) || excluded.test(deviceId)) continue;
+            if (!isFromController(device) || excluded.test(deviceId) || !accepts.test(device)) continue;
             int slot = slotFor(device);
             if (slot >= 0) publish(slot);
         }

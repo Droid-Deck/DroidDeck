@@ -54,7 +54,6 @@
     <string name="input_edit_layout">Ekranda düzenle</string>
     <string name="input_saved_layouts">Kaydedilen düzenler…</string>
     <string name="input_saved_layouts_hint">Bir düzen seçin veya kendinizinkini oluşturun</string>
-    <string name="input_second_screen_enable">İkincil ekran oturum menüsünde Profil kontrollerini seçin. Denetleyici menüsündeki Profil ve İkincil ekran seçicileri hangi kontrollerin gösterileceğini belirler.</string>
     <string name="input_assign_actions">Düğme eylemleri</string>
     <string name="input_shared_with">%1$s ile paylaşılıyor. Düzenlemeler o profillere de uygulanır.</string>
     <string name="input_reuse">Ayarları yeniden kullan</string>
@@ -83,7 +82,6 @@
     <string name="input_profile">Profil</string>
     <string name="input_mouse_gestures">Fare dokunmatik yüzey hareketleri</string>
     <string name="input_mouse_gestures_hint">Fare işaretçisine atandığında: tıklamak için dokunun, sürüklemek için basılı tutun ve iki parmakla kaydırın.</string>
-    <string name="input_quick_override_hint">%1$s için hızlı menü geçersiz kılması var. Varsayılan profilini ve üç kayıtlı bölümünü kullanmak için orada Otomatik seçin.</string>
     <string name="input_route_local">DroidDeck girişi</string>
     <string name="input_axis_action_hint" formatted="false">Çubuk herhangi bir yöne hareket ettirildiğinde basılı tutulur: %55 üzerinde basılır, %35 altında bırakılır. Her yönü ayrı atamak için Yön tuşlarını kullanın. DroidDeck komutları her sapma için bir kez çalışır. Çubuk tıklaması ayrıca yapılandırılır.</string>
     <string name="input_contact_action_hint">Dokunmatik yüzeye dokunulduğunda basılı tutulur; parmağınızı kaldırdığınızda bırakılır. DroidDeck komutları her dokunuş için bir kez çalışır. Dokunmatik yüzey tıklaması ayrıca yapılandırılır.</string>
@@ -115,6 +113,8 @@
     <string name="input_back_taps_hint">İlk eylem: tek dokunuş. İkinci eylem: çift dokunuş.</string>
     <string name="input_toggle_button">Aç/kapa düğmesi</string>
     <string name="input_toggle_button_hint">Basılı tutmak için dokunun, bırakmak için tekrar dokunun. Menü açmak veya profil değiştirmek düğmeyi bırakır.</string>
+    <string name="input_turbo_button">Turbo</string>
+    <string name="input_turbo_button_hint">Basılı tuttuğunuz sürece düğmeye saniyede yaklaşık on kez basar.</string>
     <string name="input_button_shape">Şekil</string>
     <string name="input_shape_rounded">Yuvarlatılmış</string>
     <string name="input_shape_pill">Kapsül</string>
@@ -128,4 +128,6 @@
     <string name="input_diagonal_neighbors">Komşu yönler</string>
     <string name="input_imported_keys_hint">Eski ekran tuşlarınız aşağıda içe aktarılmış profiller olarak kaydedildi. Kullanmak veya düzenlemek için birini seçin. Geçerli profil seçimleriniz korundu.</string>
     <string name="input_import_failed">Eski ekran tuşları otomatik olarak içe aktarılamadı. Özgün ayarlar korundu.</string>
+    <string name="input_adaptive_capture">Uyarlanabilir dokunma alanı</string>
+    <string name="input_library_recovery_saved">Önceki denetleyici ayarları bir kurtarma kopyasına kaydedildi. Mevcut profillerinizi düzenlemeye devam edebilirsiniz.</string>
 </resources>
