@@ -966,7 +966,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         request.getStringExtra(com.droiddeck.launcher.stores.download.StoreDownloadService.EXTRA_NAV)?.let { navRequest = it; request.removeExtra(com.droiddeck.launcher.stores.download.StoreDownloadService.EXTRA_NAV) }
         request.data?.takeIf { it.scheme == "droiddeck" && it.host == "settings" }?.let { uri ->
             val section = uri.pathSegments.firstOrNull()
-            navRequest = if (section in setOf("storage", "sync", "downloads", "decky", "boot-movies")) section
+            navRequest = if (section in setOf("storage", "sync", "downloads", "decky", "boot-movies", "npu")) section
                 else "settings:" + (com.droiddeck.launcher.ui.SettingsSection.of(section) ?: com.droiddeck.launcher.ui.SettingsSection.OVERVIEW).key
             request.data = null
             gameLinkReading = false
@@ -2836,6 +2836,11 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             onBack = { if (!com.droiddeck.launcher.ui.Hops.back { showComponents = false }) showComponents = false },
             games = steamGames,
             initialGameKey = componentsGameKey,
+            onUpscaler = { game ->
+                com.droiddeck.launcher.ui.NpuPageNav.openGame = game.profileKey
+                showComponents = false
+                navRequest = "npu"
+            },
             generalFexPreset = fexPreset,
             gpu = drivers.state(),
             gpuActions = com.droiddeck.launcher.ui.GpuDriversActions(

@@ -3,8 +3,11 @@ package com.droiddeck.launcher.ports
 import android.os.Environment
 import java.io.File
 import java.io.IOException
+import java.nio.file.FileAlreadyExistsException
+import java.nio.file.Files
 import java.util.zip.Deflater
 import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
 // Copies (or moves) a PC game's files from where a store installed them to where its Android port reads them.
@@ -26,6 +29,42 @@ object PortData {
         val zipFile: File get() = if (target.name.endsWith(".zip", ignoreCase = true)) target else File(target.parentFile, target.name + ".zip")
         val result: File get() = if (shape == Shape.ZIP) zipFile else onlyFile?.let { File(target, it.name) } ?: target
     }
+
+    internal fun openSa2UsesZip(apk: PortCatalog.Apk?): Boolean =
+        apk?.pkg == "com.sa2recomp.app" && apk.repo.equals("kittycache9/OpenSA2", ignoreCase = true)
+
+    internal data class OpenSa2Input(val file: File, val isZip: Boolean)
+
+    internal fun sameZipTransfer(staged: File, source: File?, target: File?, shape: Shape): Boolean =
+        shape == Shape.ZIP && source == staged && target == staged
+
+    private const val OPEN_SA2_EXE = "sonic2app.exe"
+    private const val OPEN_SA2_RESOURCES = "resource"
+    private fun openSa2Asset(path: String, size: Long): Boolean =
+        size > 0 && path.startsWith("$OPEN_SA2_RESOURCES/")
+
+    internal fun openSa2Input(files: List<File>): OpenSa2Input? {
+        val archive = files.firstOrNull { file ->
+            file.isFile && file.extension.equals("zip", ignoreCase = true) && runCatching {
+                ZipFile(file).use { zip ->
+                    (zip.getEntry(OPEN_SA2_EXE)?.size ?: 0) > 0 && zip.entries().asSequence().any {
+                        !it.isDirectory && openSa2Asset(it.name, it.size)
+                    }
+                }
+            }.getOrDefault(false)
+        }
+        if (archive != null) return OpenSa2Input(archive, isZip = true)
+        return files.firstOrNull { file ->
+            file.isDirectory && file.resolve(OPEN_SA2_EXE).let { it.isFile && it.length() > 0 } &&
+                openSa2ResourcesPresent(File(file, OPEN_SA2_RESOURCES))
+        }?.let { OpenSa2Input(it, isZip = false) }
+    }
+
+    private fun openSa2ResourcesPresent(dir: File): Boolean = runCatching {
+        Files.walk(dir.toPath()).use { files ->
+            files.anyMatch { Files.isRegularFile(it, java.nio.file.LinkOption.NOFOLLOW_LINKS) && Files.size(it) > 0 }
+        }
+    }.getOrDefault(false)
 
     fun storageRoot(): File = Environment.getExternalStorageDirectory()
 
@@ -171,24 +210,44 @@ object PortData {
         }
     }
 
-    // Each output is written to a temporary file of its own, created exclusively beside it, and only then moved over
-    // the old one, so a failed copy never truncates a file that was already there.
-    private inline fun <T> publish(dest: File, write: (File) -> T): T {
+    private fun reserveZipName(dest: File): File {
+        for (index in 1..1000) {
+            val candidate = if (index == 1) dest else File(dest.parentFile, "${dest.nameWithoutExtension} ($index).zip")
+            try {
+                Files.createFile(candidate.toPath())
+                return candidate
+            } catch (_: FileAlreadyExistsException) {
+                // Try the next name, including when a file appeared while the ZIP was being written.
+            }
+        }
+        throw IOException("no available ZIP name beside $dest")
+    }
+
+    // The complete file is renamed from a temporary sibling. A new ZIP replaces only its own exclusive reservation.
+    private inline fun publish(dest: File, keepExistingZip: Boolean = false, write: (File) -> Unit): File {
         val dir = dest.parentFile ?: throw IOException("no folder for $dest")
         if (!dir.isDirectory && !dir.mkdirs()) throw IOException("could not create $dir")
         val part = File.createTempFile(".dd-", ".part", dir)
         try {
-            val result = write(part)
-            // Only an atomic rename (always possible beside the file): a failed one leaves the old output as it was.
-            java.nio.file.Files.move(part.toPath(), dest.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                java.nio.file.StandardCopyOption.ATOMIC_MOVE)
-            return result
+            write(part)
+            val output = if (keepExistingZip) reserveZipName(dest) else dest
+            try {
+                Files.move(part.toPath(), output.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+            } catch (e: Exception) {
+                if (keepExistingZip) output.delete()
+                throw e
+            }
+            return output
         } finally {
             part.delete()
         }
     }
 
-    fun copy(plan: Plan, cancelled: () -> Boolean = { false }, starting: () -> Unit = {}, progress: (Progress) -> Unit = {}): File {
+    fun copy(plan: Plan, cancelled: () -> Boolean = { false }, starting: () -> Unit = {},
+             keepExistingZip: Boolean = false, progress: (Progress) -> Unit = {}): File {
+        // A move must be able to find the same published archive when cleanup resumes.
+        require(!keepExistingZip || (plan.shape == Shape.ZIP && !plan.move))
         val out = if (plan.shape == Shape.ZIP) plan.zipFile else plan.target
         if (overlaps(plan.source, out)) throw Overlap()
         val list = if (plan.move && plan.only.isEmpty() && !plan.source.exists()) emptyList() else files(plan)
@@ -196,6 +255,11 @@ object PortData {
         if (list.isEmpty()) {
             if (plan.move && plan.result.exists()) return plan.result
             throw IOException("no files in ${plan.source}")
+        }
+        // OpenSA2's non-destructive ZIP path: validate the exact planned entries, including selected-only copies.
+        if (keepExistingZip) {
+            if (list.none { it.rel == OPEN_SA2_EXE && it.size > 0 }) throw MissingFile(OPEN_SA2_EXE)
+            if (list.none { openSa2Asset(it.rel, it.size) }) throw MissingFile(OPEN_SA2_RESOURCES)
         }
         val total = list.sumOf { it.size }
         var done = 0L
@@ -216,7 +280,7 @@ object PortData {
                 list.forEach { if (it.rel !in plan.keep) remove(it.file) }; pruneEmpty(plan)
                 return zip
             }
-            publish(zip) { part ->
+            val published = publish(zip, keepExistingZip) { part ->
                 ZipOutputStream(part.outputStream().buffered(1 shl 20)).use { z ->
                     z.setLevel(Deflater.BEST_SPEED)
                     for (item in list) {
@@ -229,10 +293,11 @@ object PortData {
                         if (sourceKey(item) != before || item.file.length() != item.size) throw IOException("${item.rel} changed while it was copied; copy again")
                     }
                 }
+                if (cancelled()) throw InterruptedException()
             }
             // The archive is complete before anything is taken from the source.
             if (plan.move) { list.forEach { if (it.rel !in plan.keep) remove(it.file) }; pruneEmpty(plan) }
-            return zip
+            return published
         }
         if (cancelled()) throw InterruptedException()
         starting()
