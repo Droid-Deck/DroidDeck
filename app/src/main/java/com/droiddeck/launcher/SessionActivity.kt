@@ -3959,6 +3959,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 } else {
                     val ready = prepared ?: return@Thread
                     frameGenForcePending.set(false)
+                    lsfgAwaitsInstall = ready.lsfgMissing
                     FrameGen.applyPrepared(this, ready, hz).also { problem ->
                         if (problem == null) {
                             appliedFrameGenMode = mode
@@ -3970,7 +3971,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     }
                 }
             }
-            if (prepared != null) lsfgAwaitsInstall = prepared.lsfgMissing
             val state = Lossless.state(this)
             runOnUiThread {
                 if (frameGenActivityGeneration != frameGenGlobalGeneration.get()) return@runOnUiThread

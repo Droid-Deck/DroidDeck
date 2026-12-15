@@ -8,7 +8,7 @@ import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.stores.CatalogItem
 import com.droiddeck.launcher.stores.Store
-import com.droiddeck.launcher.stores.StoresState
+import com.droiddeck.launcher.stores.download.DownloadQueue
 import com.droiddeck.launcher.stores.download.DownloadState
 import com.droiddeck.launcher.stores.steam.SteamClient
 import com.droiddeck.launcher.stores.steam.SteamStore
@@ -26,14 +26,16 @@ object LosslessInstall {
 
     private const val BUSY_RETRY_MS = 30_000L
     private const val STARTED = -1L
+    private const val PREFS = "lossless_install"
+    private const val KEY_DECLINED = "declined"
 
     @Volatile private var askedAt = 0L
     @Volatile private var holdUntil = 0L
     @Volatile private var watcher: Thread? = null
 
     /**
-     * An install started here once per run of the app. One the user cancelled, or one that failed, is not started
-     * again by itself; the user can still install from Steam or retry it from Downloads.
+     * An install is started here once per run of the app, so one that failed (no room, no network) is not retried in
+     * a loop; the next run tries again. One the user cancelled stays cancelled, see [declined].
      */
     @Volatile private var attempted = false
 
@@ -47,9 +49,20 @@ object LosslessInstall {
         return SystemClock.elapsedRealtime() - askedAt < WIZARD_WAIT_MS || Lossless.steamInstallPending(context)
     }
 
-    private fun queued(): Boolean = StoresState.latestDownloads.any {
-        it.store == Store.STEAM && it.id == APP_ID.toString() && it.isActive
+    private fun download() = DownloadQueue.entry(SteamStore.key(APP_ID))
+
+    private fun queued(): Boolean = download()?.isActive == true
+
+    private fun cancelled(): Boolean = download()?.state == DownloadState.CANCELLED
+
+    /** The user cancelled an install of Lossless Scaling; nothing installs it by itself again until it is installed. */
+    private fun declined(context: Context) = prefs(context).getBoolean(KEY_DECLINED, false)
+
+    private fun setDeclined(context: Context, declined: Boolean) {
+        if (declined(context) != declined) prefs(context).edit().putBoolean(KEY_DECLINED, declined).apply()
     }
+
+    private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     /**
      * Starts an install when Lossless Scaling is missing: through the running Steam client, or with the Steam store
@@ -60,8 +73,12 @@ object LosslessInstall {
     fun request(context: Context): Boolean {
         val app = context.applicationContext
         if (installing(app)) return true
-        if (Lossless.sync(app) == LsfgNative.STATUS_OK) return false
-        if (attempted || SystemClock.elapsedRealtime() < holdUntil) return false
+        if (Lossless.sync(app) == LsfgNative.STATUS_OK) {
+            setDeclined(app, false)
+            return false
+        }
+        if (cancelled()) setDeclined(app, true)
+        if (attempted || declined(app) || SystemClock.elapsedRealtime() < holdUntil) return false
         val wait = when {
             clientRunning() -> askClient(app)
             !SteamClient.clientMayRun() && Lossless.owned(app) -> queueDownload(app)
@@ -172,15 +189,21 @@ object LosslessInstall {
     private fun watch(app: Context) {
         if (watcher?.isAlive == true) return
         watcher = Thread({
+            val throughClient = askedAt != 0L
+            var steamStarted = false
             while (true) {
                 try { Thread.sleep(POLL_MS) } catch (e: InterruptedException) { break }
                 val busy = installing(app)
+                steamStarted = steamStarted || Lossless.steamInstallPending(app)
                 if (Lossless.sync(app) == LsfgNative.STATUS_OK) {
                     Log.i(TAG, "$NAME installed; LSFG is ready")
                     break
                 }
                 if (!busy) {
-                    Log.i(TAG, "the install of $NAME ended without it")
+                    // Steam writes the app manifest once its install wizard is accepted, so none means it was closed.
+                    val userCancelled = cancelled() || (throughClient && !steamStarted)
+                    if (userCancelled) setDeclined(app, true)
+                    Log.i(TAG, "the install of $NAME ended without it" + if (userCancelled) " (cancelled)" else "")
                     break
                 }
             }

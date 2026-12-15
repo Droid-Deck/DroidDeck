@@ -144,4 +144,15 @@ class LosslessTest {
         assertFalse(LosslessInstall.request(context))
         assertFalse(Lossless.state(context).installing)
     }
+
+    @Test fun anInstallTheUserCancelledIsNotStartedAgainByItself() {
+        flag.parentFile!!.mkdirs()
+        flag.writeText("")
+        assertTrue(Lossless.owned(context))
+        context.getSharedPreferences("lossless_install", android.content.Context.MODE_PRIVATE).edit()
+            .putBoolean("declined", true).commit()
+
+        assertFalse(LosslessInstall.request(context))
+        assertNull(com.droiddeck.launcher.stores.download.DownloadQueue.entry(com.droiddeck.launcher.stores.steam.SteamStore.key(LosslessInstall.APP_ID)))
+    }
 }
