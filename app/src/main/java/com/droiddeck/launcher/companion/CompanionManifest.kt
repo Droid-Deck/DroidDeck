@@ -33,14 +33,21 @@ data class CompanionManifest(
 
     data class FileCopy(val from: String, val to: String)
 
-    /** A file fetched at install time and pinned by hash; [unzip] extracts it into [to]. */
-    data class Download(val url: String, val sha256: String, val to: String, val unzip: Boolean, val ifMissing: String?)
+    /**
+     * A file fetched at install time and pinned by hash; [unzip] extracts it into [to]. [from] picks a folder inside the
+     * zip, or a zip inside the zip (SMAPI ships its files as `internal/windows/install.dat`), and extracts only that.
+     */
+    data class Download(val url: String, val sha256: String, val to: String, val unzip: Boolean, val ifMissing: String?, val from: String? = null)
+
+    /** A copy of a file already in the game folder, made after the files and downloads (SMAPI's copy of the game's deps.json). */
+    data class GameCopy(val from: String, val to: String, val ifMissing: String?)
 
     data class ExeSwap(val replace: String, val with: String)
 
     data class Install(
         val files: List<FileCopy> = emptyList(),
         val downloads: List<Download> = emptyList(),
+        val copies: List<GameCopy> = emptyList(),
         val exe: ExeSwap? = null,
         val args: List<String> = emptyList(),
         val env: Map<String, String> = emptyMap(),
@@ -63,7 +70,9 @@ data class CompanionManifest(
     val changesLaunch: Boolean get() = install.changesLaunch || link?.token == true
 
     /** Whether a running game only sees the package after a restart: launch changes, or files put in its folder. */
-    val needsRestart: Boolean get() = changesLaunch || install.files.isNotEmpty() || install.downloads.isNotEmpty()
+    val needsRestart: Boolean get() = changesLaunch || writesGameFiles
+
+    val writesGameFiles: Boolean get() = install.files.isNotEmpty() || install.downloads.isNotEmpty() || install.copies.isNotEmpty()
 
     companion object {
         const val FILE = "companion.json"
@@ -137,8 +146,17 @@ data class CompanionManifest(
                 require(url.startsWith("https://")) { "downloads must use https" }
                 val sha = it.getString("sha256").lowercase()
                 require(SHA256.matches(sha)) { "downloads need a sha256" }
-                Download(url, sha, relative(it.getString("to"), "downloads.to"), it.optBoolean("unzip", false),
-                    it.optString("ifMissing").takeIf { s -> s.isNotEmpty() }?.let { s -> relative(s, "downloads.ifMissing") })
+                val unzip = it.optBoolean("unzip", false)
+                val from = it.optString("from").takeIf { s -> s.isNotEmpty() }?.let { s -> relative(s, "downloads.from") }
+                require(from == null || unzip) { "downloads.from needs \"unzip\": true" }
+                // An unzipped download without "to" goes in the game folder itself, as SMAPI and script extenders do.
+                val to = if (unzip && it.optString("to").isEmpty()) "" else relative(it.getString("to"), "downloads.to")
+                Download(url, sha, to, unzip,
+                    it.optString("ifMissing").takeIf { s -> s.isNotEmpty() }?.let { s -> relative(s, "downloads.ifMissing") }, from)
+            }
+            val copies = json.optJSONArray("copies").objects().map {
+                GameCopy(relative(it.getString("from"), "copies.from"), relative(it.getString("to"), "copies.to"),
+                    it.optString("ifMissing").takeIf { s -> s.isNotEmpty() }?.let { s -> relative(s, "copies.ifMissing") })
             }
             val exe = json.optJSONObject("exe")?.let {
                 val replace = it.getString("replace")
@@ -149,7 +167,7 @@ data class CompanionManifest(
             require(args.size <= 32 && args.all { it.isNotEmpty() && it.length <= 256 && it.none(Char::isISOControl) }) { "args must be at most 32 plain strings" }
             val env = json.optJSONObject("env")?.let { e -> e.keys().asSequence().associateWith { e.getString(it) } }.orEmpty()
             require(env.keys.all(ENV_NAME::matches) && env.values.all { it.length <= 1024 && it.none(Char::isISOControl) }) { "env has an invalid name or value" }
-            return Install(files, downloads, exe, args, env)
+            return Install(files, downloads, copies, exe, args, env)
         }
 
         private fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList() else (0 until length()).map { getJSONObject(it) }
