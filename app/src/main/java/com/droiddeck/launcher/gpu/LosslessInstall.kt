@@ -1,0 +1,178 @@
+package com.droiddeck.launcher.gpu
+
+import android.content.Context
+import android.os.SystemClock
+import android.util.Log
+import com.droiddeck.launcher.agent.AgentGuest
+import com.droiddeck.launcher.session.SessionService
+import com.droiddeck.launcher.session.SessionState
+import com.droiddeck.launcher.stores.CatalogItem
+import com.droiddeck.launcher.stores.Store
+import com.droiddeck.launcher.stores.StoresState
+import com.droiddeck.launcher.stores.download.DownloadState
+import com.droiddeck.launcher.stores.steam.SteamClient
+import com.droiddeck.launcher.stores.steam.SteamStore
+import org.json.JSONObject
+
+/** Installs the user's own Lossless Scaling from their Steam library, so LSFG can read its Lossless.dll. */
+object LosslessInstall {
+    const val APP_ID = 993090
+    private const val TAG = "LosslessInstall"
+    private const val NAME = "Lossless Scaling"
+    private const val CLIENT_WAIT_MS = 20 * 60_000L
+    private const val RETRY_MS = 5 * 60_000L
+    private const val POLL_MS = 4_000L
+    private const val EVAL_TIMEOUT_MS = 15_000L
+
+    private const val BUSY_RETRY_MS = 30_000L
+    private const val STARTED = -1L
+
+    @Volatile private var askedAt = 0L
+    @Volatile private var holdUntil = 0L
+    @Volatile private var watcher: Thread? = null
+
+    /** Counts installs that made LSFG ready, so a session can turn on the LSFG mode it was waiting for. */
+    @Volatile var finished = 0
+        private set
+
+    internal enum class Answer { ASKED, INSTALLED, NOT_OWNED, UNKNOWN }
+
+    fun installing(): Boolean = clientInstalling() || queued()
+
+    private fun clientInstalling(): Boolean =
+        askedAt != 0L && SystemClock.elapsedRealtime() - askedAt < CLIENT_WAIT_MS && SessionState.running
+
+    private fun queued(): Boolean = StoresState.latestDownloads.any {
+        it.store == Store.STEAM && it.id == APP_ID.toString() && (it.state == DownloadState.RUNNING || it.state == DownloadState.QUEUED)
+    }
+
+    /**
+     * Starts an install when Lossless Scaling is missing: through the running Steam client, or with the Steam store
+     * engine while no session can run the client. Reaches the client or the network; call off the main thread.
+     */
+    @Synchronized
+    fun request(context: Context): Boolean {
+        val app = context.applicationContext
+        if (installing()) return true
+        if (Lossless.sync(app) == LsfgNative.STATUS_OK) return false
+        if (SystemClock.elapsedRealtime() < holdUntil) return false
+        val wait = when {
+            clientRunning() -> askClient(app)
+            !SteamClient.clientMayRun() && Lossless.owned(app) -> queueDownload(app)
+            else -> 0L
+        }
+        holdUntil = if (wait > 0) SystemClock.elapsedRealtime() + wait else 0L
+        return wait == STARTED
+    }
+
+    private fun clientRunning(): Boolean =
+        SessionState.running && SessionState.mode == SessionService.MODE_STEAM && !SessionState.stopRequested && !SessionState.suspended
+
+    /** [STARTED], or how long to wait before asking again. */
+    private fun askClient(app: Context): Long {
+        val answer = try {
+            AgentGuest.steamEval(app, script(Lossless.owned(app)), EVAL_TIMEOUT_MS)
+        } catch (e: Exception) {
+            Log.w(TAG, "client: ${e.javaClass.simpleName}: ${e.message}")
+            return BUSY_RETRY_MS
+        }
+        return when (parse(answer)) {
+            Answer.ASKED -> {
+                Log.i(TAG, "asked the Steam client to install $NAME")
+                askedAt = SystemClock.elapsedRealtime()
+                watch(app)
+                STARTED
+            }
+            Answer.INSTALLED -> {
+                Log.i(TAG, "the Steam client lists $NAME as installed")
+                Lossless.sync(app)
+                RETRY_MS
+            }
+            Answer.NOT_OWNED -> { Log.i(TAG, "$NAME is not in this Steam library"); RETRY_MS }
+            Answer.UNKNOWN -> { Log.w(TAG, "client could not install $NAME yet: $answer"); BUSY_RETRY_MS }
+        }
+    }
+
+    internal fun parse(answer: JSONObject): Answer {
+        if (!answer.optBoolean("ok")) return Answer.UNKNOWN
+        return when (answer.opt("value")?.toString()) {
+            "asked" -> Answer.ASKED
+            "installed" -> Answer.INSTALLED
+            "not_owned" -> Answer.NOT_OWNED
+            else -> Answer.UNKNOWN
+        }
+    }
+
+    /** The install wizard's confirmation step (state 7) is answered only for an install asked here in the last two minutes. */
+    internal fun script(owned: Boolean): String = """
+        (() => {
+          const id = $APP_ID;
+          const store = globalThis.appStore, installs = SteamClient.Installs;
+          if (typeof store?.GetAppOverviewByAppID !== 'function' || !store.m_bIsInitialized ||
+              typeof installs?.OpenInstallWizard !== 'function' || typeof installs?.RegisterForShowInstallWizard !== 'function' ||
+              typeof installs?.ContinueInstall !== 'function') return 'unknown';
+          const app = store.GetAppOverviewByAppID(id);
+          if (!app && !$owned) return 'not_owned';
+          if (app?.installed === true || app?.local_per_client_data?.installed === true) return 'installed';
+          let self = window.__droiddeckLossless;
+          if (!self) {
+            self = window.__droiddeckLossless = { asked: 0 };
+            installs.RegisterForShowInstallWizard((state) => {
+              if (Number(state?.currentAppID) === id && state?.eInstallState === 7 && Date.now() - self.asked < 120000) {
+                self.asked = 0;
+                installs.ContinueInstall();
+              }
+            });
+          }
+          self.asked = Date.now();
+          installs.OpenInstallWizard([id], "0");
+          return 'asked';
+        })()
+    """.trimIndent()
+
+    /** [STARTED], or how long to wait before trying again. */
+    private fun queueDownload(app: Context): Long {
+        val targets = runCatching { SteamClient.destinations(app).targets }.getOrDefault(emptyList())
+        val target = targets.firstOrNull { it.library.main } ?: targets.firstOrNull() ?: run {
+            Log.w(TAG, "no Steam library to install $NAME into")
+            return RETRY_MS
+        }
+        val (plan, answer) = runCatching { SteamStore.plan(app, APP_ID) }.getOrElse {
+            Log.w(TAG, "could not plan $NAME: ${it.javaClass.simpleName}: ${it.message}")
+            return BUSY_RETRY_MS
+        }
+        if (plan == null) {
+            Log.w(TAG, "Steam would not plan $NAME: ${answer.optString("error")}")
+            return RETRY_MS
+        }
+        val item = CatalogItem(
+            Store.STEAM, APP_ID.toString(), NAME,
+            imageUrl = "https://cdn.cloudflare.steamstatic.com/steam/apps/$APP_ID/header.jpg",
+            storeUrl = "https://store.steampowered.com/app/$APP_ID/", owned = true,
+        )
+        SteamStore.install(app, item, target)
+        Log.i(TAG, "queued $NAME for ${target.label}")
+        watch(app)
+        return STARTED
+    }
+
+    /** Prepares LSFG as soon as the files land, whether or not a menu is open. */
+    private fun watch(app: Context) {
+        if (watcher?.isAlive == true) return
+        watcher = Thread({
+            val start = SystemClock.elapsedRealtime()
+            while (SystemClock.elapsedRealtime() - start < CLIENT_WAIT_MS) {
+                try { Thread.sleep(POLL_MS) } catch (e: InterruptedException) { break }
+                val busy = installing()
+                if (Lossless.sync(app) == LsfgNative.STATUS_OK) {
+                    Log.i(TAG, "$NAME installed; LSFG is ready")
+                    finished++
+                    break
+                }
+                // The queued download shows up a moment after it is enqueued.
+                if (!busy && SystemClock.elapsedRealtime() - start > 3 * POLL_MS) break
+            }
+            askedAt = 0L
+        }, "lossless-install").apply { isDaemon = true; start() }
+    }
+}

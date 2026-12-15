@@ -56,6 +56,7 @@
     <string name="frame_gen_lsfg_adaptive">LSFG 적응형 %1$d</string>
     <string name="frame_gen_adaptive">적응형</string>
     <string name="lsfg_needs_steam">Steam에서 Lossless Scaling이 필요합니다</string>
+    <string name="lsfg_installing">Steam에서 Lossless Scaling 설치 중</string>
     <string name="lsfg_problem_failed">LSFG가 이 Lossless.dll에서 셰이더를 준비할 수 없습니다</string>
     <string name="lsfg_npu_title">NPU 사용</string>
     <string name="lsfg_npu_hint">LSFG의 움직임 계산을 GPU에서 NPU로 옮깁니다. 한 프레임의 지연이 추가됩니다.</string>
