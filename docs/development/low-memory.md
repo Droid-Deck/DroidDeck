@@ -1,8 +1,8 @@
 # Automatic memory management
 
-The Steam session keeps enough memory free on its own. There are no memory settings: the
-session monitor in `droiddeck-session` measures how much memory is available and how fast it is
-being taken, and compresses just enough idle memory into zRAM to stay ahead of it.
+The Steam session monitor in `droiddeck-session` measures how much memory is available and how
+fast it is being taken. It asks processes to compress idle memory into zRAM. Android can still
+end the session if the game and its graphics allocations exceed what the device can hold.
 
 ## What the monitor measures
 
@@ -30,10 +30,15 @@ and memory is steady, and one second otherwise.
 | Target | floor + ten seconds of the fall rate | Where the monitor wants available memory to stay. |
 | Burst | two seconds of the fall rate, when that is at least 64 MiB and less than two fifths of RAM is available | Memory that will be taken before the next passes can react. |
 
-The amount to free is the distance to the target or the burst, whichever is larger. The hard
-part of it is what available memory is short of the floor, and nothing when it is above. With
-a memory stall of at least 1% the hard part is two seconds of the fall rate when that is
-larger, whatever the size of the fall and however much memory is available.
+The amount to free is the distance to the target or the burst, whichever is larger. Normally
+only the shortfall below the floor is urgent. When memory stalls take at least 1% of the sample
+interval, the monitor also looks two seconds ahead. Above the floor it counts only the part of
+that projected drop that would cross the floor as urgent. At or below the floor it keeps the
+larger of the current shortfall and the full projected drop.
+
+For example, with a floor of 896 MiB and a fall of 100 MiB/s during a stall, 1,000 MiB
+available leaves 104 MiB of headroom. The client can still be trimmed toward the target,
+but the game and its helpers only need to cover what remains of 96 MiB after the client trim.
 
 ## What gets compressed, in order
 
