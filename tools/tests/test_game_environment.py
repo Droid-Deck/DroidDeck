@@ -4513,6 +4513,23 @@ class ForeignSystemDllTest(unittest.TestCase):
           self.assertFalse(target.samefile(builtins / name))
         self.assertEqual([], self.run_repair(compat, proton))
 
+    def test_an_unreadable_or_unwritable_fex_copy_does_not_block_later_repairs(self):
+      for operation in ("zeroed_fex_copy", "upscale_link"):
+        with self.subTest(operation=operation), tempfile.TemporaryDirectory() as root:
+          proton, compat, windows = self.prefix(root)
+          name = "libarm64ecfex.dll"
+          (proton.parent / "files/lib/wine/aarch64-windows" / name).write_bytes(arm64ec_pe_image())
+          broken = windows / "system32" / name
+          broken.write_bytes(bytes(128))
+          later = windows / "system32/rpcrt4.dll"
+          later.write_bytes(pe_image(0x8664))
+          failure = mock.Mock(side_effect=PermissionError("access denied"))
+          with patch.dict(MODULE["repair_foreign_system_dlls"].__globals__, {operation: failure}):
+            self.assertEqual(["system32/rpcrt4.dll (machine 0x8664)"], self.run_repair(compat, proton))
+          failure.assert_called_once()
+          self.assertEqual(bytes(128), broken.read_bytes())
+          self.assertEqual(0xAA64, MODULE["pe_machine"](later))
+
     def test_fex_repair_requires_only_zeros_and_a_compatible_source(self):
       with tempfile.TemporaryDirectory() as root:
         proton, compat, windows = self.prefix(root)

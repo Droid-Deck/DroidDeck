@@ -1914,10 +1914,14 @@ def repair_foreign_system_dlls(prefix, proton, env=None):
             continue
         machine = pe_machine(path)
         if machine is None:
-          if zeroed_fex_copy(path, source, machines):
+          try:
+            if not zeroed_fex_copy(path, source, machines):
+              continue
             # Wine can write through a link into the shared Proton installation.
             upscale_link(str(source), str(path), hard_link=False)
             repaired.append(f"{folder}/{name} (zero-filled)")
+          except OSError as error:
+            print(f"droiddeck-game-env: could not repair {folder}/{name}: {error}", file=sys.stderr)
           continue
         if PE["machine_compatible"](path, machines, machine, builtins):
             continue
