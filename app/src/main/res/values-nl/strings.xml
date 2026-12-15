@@ -4691,7 +4691,7 @@
     <string name="stores_notification_downloaded">%1$s gedownload</string>
     <string name="session_end_bridge_low_memory">Android heeft de game gesloten omdat het apparaat te weinig geheugen had. Sluit andere apps, of verlaag de textuurkwaliteit of resolutie van de game, en probeer het opnieuw.</string>
     <string name="session_end_bridge_killed">Android heeft de grafische server van MaliBridge gestopt terwijl de game liep, waardoor de game is gesloten. Als dit blijft gebeuren, tik je op %1$s.</string>
-    <string name="session_end_bridge_crashed">De grafische server van MaliBridge is vastgelopen tijdens de sessie, waardoor de sessie is beëindigd (%1$s). Als dit blijft gebeuren, tik je op %2$s.</string>
+    <string name="session_end_bridge_crashed">De grafische server van MaliBridge is vastgelopen tijdens de sessie (%1$s). Als dit blijft gebeuren, tik je op %2$s.</string>
     <string name="session_end_bridge_exit_status">afsluitstatus %1$d</string>
     <string name="rail_ports">Recomps</string>
     <string name="ports_search">Android-ports zoeken</string>

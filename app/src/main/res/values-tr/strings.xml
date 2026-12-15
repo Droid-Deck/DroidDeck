@@ -4691,7 +4691,7 @@
     <string name="stores_notification_downloaded">%1$s indirildi</string>
     <string name="session_end_bridge_low_memory">Android, cihazın belleği azaldığı için oyunu kapattı. Diğer uygulamaları kapatın ya da oyunun doku kalitesini veya çözünürlüğünü düşürüp yeniden deneyin.</string>
     <string name="session_end_bridge_killed">Android, oyun çalışırken MaliBridge\'in grafik sunucusunu durdurdu, bu yüzden oyun kapandı. Sorun sürerse %1$s düğmesine dokunun.</string>
-    <string name="session_end_bridge_crashed">MaliBridge\'in grafik sunucusu oturum sırasında çöktü, bu yüzden oturum sona erdi (%1$s). Sorun sürerse %2$s düğmesine dokunun.</string>
+    <string name="session_end_bridge_crashed">MaliBridge\'in grafik sunucusu oturum sırasında çöktü (%1$s). Sorun sürerse %2$s düğmesine dokunun.</string>
     <string name="session_end_bridge_exit_status">çıkış durumu %1$d</string>
     <string name="rail_ports">Recomps</string>
     <string name="ports_search">Android portlarında ara</string>

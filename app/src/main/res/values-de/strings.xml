@@ -4691,7 +4691,7 @@
     <string name="stores_notification_downloaded">%1$s heruntergeladen</string>
     <string name="session_end_bridge_low_memory">Android hat das Spiel geschlossen, weil dem Gerät der Arbeitsspeicher ausging. Schließe andere Apps oder senke die Texturqualität bzw. Auflösung des Spiels und versuche es erneut.</string>
     <string name="session_end_bridge_killed">Android hat den Grafikserver von MaliBridge beendet, während das Spiel lief, daher wurde das Spiel geschlossen. Wenn das weiter passiert, tippe auf %1$s.</string>
-    <string name="session_end_bridge_crashed">Der Grafikserver von MaliBridge ist während der Sitzung abgestürzt, daher wurde die Sitzung beendet (%1$s). Wenn das weiter passiert, tippe auf %2$s.</string>
+    <string name="session_end_bridge_crashed">Der Grafikserver von MaliBridge ist während der Sitzung abgestürzt (%1$s). Wenn das weiter passiert, tippe auf %2$s.</string>
     <string name="session_end_bridge_exit_status">Exit-Status %1$d</string>
     <string name="rail_ports">Recomps</string>
     <string name="ports_search">Android-Ports durchsuchen</string>

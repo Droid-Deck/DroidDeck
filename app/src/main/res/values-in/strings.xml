@@ -4661,7 +4661,7 @@
     <string name="stores_notification_downloaded">%1$s terunduh</string>
     <string name="session_end_bridge_low_memory">Android menutup gim karena memori perangkat hampir habis. Tutup aplikasi lain, atau turunkan kualitas tekstur atau resolusi gim, lalu coba lagi.</string>
     <string name="session_end_bridge_killed">Android menghentikan server grafis MaliBridge saat gim berjalan, sehingga gim tertutup. Jika terus terjadi, ketuk %1$s.</string>
-    <string name="session_end_bridge_crashed">Server grafis MaliBridge mengalami crash selama sesi, sehingga sesi berakhir (%1$s). Jika terus terjadi, ketuk %2$s.</string>
+    <string name="session_end_bridge_crashed">Server grafis MaliBridge mengalami crash selama sesi (%1$s). Jika terus terjadi, ketuk %2$s.</string>
     <string name="session_end_bridge_exit_status">status keluar %1$d</string>
     <string name="rail_ports">Recomps</string>
     <string name="ports_search">Cari port Android</string>

@@ -4691,7 +4691,7 @@
     <string name="stores_notification_downloaded">%1$s nedladdat</string>
     <string name="session_end_bridge_low_memory">Android stängde spelet eftersom enheten fick slut på minne. Stäng andra appar, eller sänk spelets texturkvalitet eller upplösning, och försök igen.</string>
     <string name="session_end_bridge_killed">Android stoppade MaliBridges grafikserver medan spelet kördes, så spelet stängdes. Om det fortsätter att hända, tryck på %1$s.</string>
-    <string name="session_end_bridge_crashed">MaliBridges grafikserver kraschade under sessionen, så sessionen avslutades (%1$s). Om det fortsätter att hända, tryck på %2$s.</string>
+    <string name="session_end_bridge_crashed">MaliBridges grafikserver kraschade under sessionen (%1$s). Om det fortsätter att hända, tryck på %2$s.</string>
     <string name="session_end_bridge_exit_status">avslutningsstatus %1$d</string>
     <string name="rail_ports">Recomps</string>
     <string name="ports_search">Sök bland Android-portar</string>

@@ -4732,7 +4732,7 @@
     <string name="stores_notification_downloaded">%1$s descărcat</string>
     <string name="session_end_bridge_low_memory">Android a închis jocul pentru că dispozitivul a rămas fără memorie. Închide alte aplicații sau scade calitatea texturilor ori rezoluția jocului, apoi încearcă din nou.</string>
     <string name="session_end_bridge_killed">Android a oprit serverul grafic al MaliBridge cât timp jocul rula, așa că jocul s-a închis. Dacă se întâmplă în continuare, atinge %1$s.</string>
-    <string name="session_end_bridge_crashed">Serverul grafic al MaliBridge s-a blocat în timpul sesiunii, așa că sesiunea s-a încheiat (%1$s). Dacă se întâmplă în continuare, atinge %2$s.</string>
+    <string name="session_end_bridge_crashed">Serverul grafic al MaliBridge s-a blocat în timpul sesiunii (%1$s). Dacă se întâmplă în continuare, atinge %2$s.</string>
     <string name="session_end_bridge_exit_status">stare de ieșire %1$d</string>
     <string name="rail_ports">Recomps</string>
     <string name="ports_search">Caută portări Android</string>
