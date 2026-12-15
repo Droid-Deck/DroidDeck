@@ -167,7 +167,12 @@ jobs:
     steps:
       - name: Reclaim files a cancelled container build left owned by root
         if: runner.environment == 'self-hosted'
-        run: sudo -n chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE" || echo "::warning::could not reclaim $GITHUB_WORKSPACE"
+        # The runner user has no passwordless sudo, but it can run Docker as root.
+        run: |
+          owner="$(id -u):$(id -g)"
+          sudo -n chown -R "$owner" "$GITHUB_WORKSPACE" 2>/dev/null ||
+            docker run --rm -v "$GITHUB_WORKSPACE:/w" public.ecr.aws/docker/library/debian@sha256:6f519a81440354a85eb592c5f32109ab80605f6b892455983a6f618bf87fabe9 chown -R "$owner" /w ||
+            echo "::warning::could not reclaim $GITHUB_WORKSPACE"
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
@@ -385,7 +390,12 @@ jobs:
     steps:
       - name: Reclaim files a cancelled container build left owned by root
         if: runner.environment == 'self-hosted'
-        run: sudo -n chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE" || echo "::warning::could not reclaim $GITHUB_WORKSPACE"
+        # The runner user has no passwordless sudo, but it can run Docker as root.
+        run: |
+          owner="$(id -u):$(id -g)"
+          sudo -n chown -R "$owner" "$GITHUB_WORKSPACE" 2>/dev/null ||
+            docker run --rm -v "$GITHUB_WORKSPACE:/w" public.ecr.aws/docker/library/debian@sha256:6f519a81440354a85eb592c5f32109ab80605f6b892455983a6f618bf87fabe9 chown -R "$owner" /w ||
+            echo "::warning::could not reclaim $GITHUB_WORKSPACE"
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
