@@ -15,4 +15,19 @@ class WebCookiesTest {
         assertTrue(lines.none { it.startsWith("galaxy-login-al=c") })
         assertEquals(emptyList<String>(), WebCookies.expired(null, GogAuth.COOKIE_DOMAIN, listOf("/"), "login.gog.com"))
     }
+
+    @Test fun cookiesScopedUnderTheSignInPathAreExpiredAtThatPath() {
+        val paths = WebCookies.scopes("https://accounts.ea.com/connect/auth", listOf("/"))
+        assertEquals(listOf("/", "/connect", "/connect/auth"), paths)
+        val lines = WebCookies.expired("sid=a; remid=b", ".ea.com", paths, "accounts.ea.com")
+        assertTrue(lines.contains("sid=; Max-Age=0; Path=/connect; Secure"))
+        assertTrue(lines.contains("remid=; Max-Age=0; Path=/connect; Secure; Domain=accounts.ea.com"))
+        assertEquals(listOf("/p", "/", "/p/juno", "/p/juno/login"), WebCookies.scopes("https://signin.ea.com/p/juno/login", listOf("/p", "/")))
+    }
+
+    @Test fun rootSignInUrlsKeepOnlyTheGivenPaths() {
+        assertEquals(listOf("/"), WebCookies.scopes("https://login.gog.com/", listOf("/")))
+        assertEquals(listOf("/"), WebCookies.scopes("https://connect.ubisoft.com", listOf("/")))
+        assertEquals(listOf("/", "/id", "/id/login"), WebCookies.scopes("https://www.epicgames.com/id/login", listOf("/", "/id")))
+    }
 }

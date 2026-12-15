@@ -32,7 +32,7 @@ class LazyEffectPipelineSourceTest(unittest.TestCase):
         self.assertIn("effect pipelines are created when needed", body)
 
     def test_pipelines_are_prepared_before_effect_chain_resources_and_draws(self):
-        body = function_body(self.source, "VkImage vkp_effects_run(")
+        body = function_body(self.source, "static VkImage effects_run(")
         prepare = body.index("pipelines_ensure(spatial, s)")
         scene = body.index("scene_ensure(scene, scene_w, scene_h)")
         self.assertLess(prepare, scene)
