@@ -9,8 +9,8 @@ import java.io.File
  * Loopback adb for the agent, so droiddeckctl in the Linux userland reaches the app. It reuses
  * the Wireless debugging pairing DroidDeck already made (for the phantom process fix): the paired
  * key goes to the guest as an adb vendor key, and the serial is the paired TLS connect port.
- * Without a pairing it falls back to adbd on 127.0.0.1:5555, which some devices and `adb tcpip`
- * leave listening.
+ * Without a pairing it uses adbd on 127.0.0.1:5555: opened with root or the handheld's firmware service
+ * (WirelessAdbFix.trustWithPrivilege) with the same key, or left listening by some devices and `adb tcpip`.
  */
 object AgentAdb {
     data class Link(val serial: String, val vendorKeys: String, val paired: Boolean)
@@ -25,7 +25,23 @@ object AgentAdb {
     fun prepare(app: Context): Link {
         val key = File(app.noBackupFilesDir, "wireless-adb-key.pem")
         val address = WirelessAdbFix.liveConnectAddress(app) ?: WirelessAdbFix.savedConnectionAddress(app)
-        if (address == null || !key.isFile) return Link(LEGACY, VENDOR_KEY, false)
+        if (address == null || !key.isFile) {
+            if (key.isFile && WirelessAdbFix.ensurePrivilegedOpen(app)) {
+                giveKey(app, key)
+                return Link(LEGACY, VENDOR_KEY, true)
+            }
+            return Link(LEGACY, VENDOR_KEY, false)
+        }
+        giveKey(app, key)
+        val host = address.substringBeforeLast(':')
+        val port = address.substringAfterLast(':').toIntOrNull()
+            ?: WirelessAdbFix.findConnectPort(app, host.trim('[', ']'))
+            ?: return Link(LEGACY, VENDOR_KEY, false)
+        return Link("$host:$port", VENDOR_KEY, true)
+    }
+
+    /** The app's adb key, as the userland's adb vendor key. */
+    private fun giveKey(app: Context, key: File) {
         val guestKey = File(LinuxRuntime.rootDir(app), VENDOR_KEY.removePrefix("/"))
         runCatching {
             if (!guestKey.isFile || !guestKey.readBytes().contentEquals(key.readBytes())) {
@@ -35,10 +51,5 @@ object AgentAdb {
                 guestKey.setReadable(true, true)
             }
         }
-        val host = address.substringBeforeLast(':')
-        val port = address.substringAfterLast(':').toIntOrNull()
-            ?: WirelessAdbFix.findConnectPort(app, host.trim('[', ']'))
-            ?: return Link(LEGACY, VENDOR_KEY, false)
-        return Link("$host:$port", VENDOR_KEY, true)
     }
 }

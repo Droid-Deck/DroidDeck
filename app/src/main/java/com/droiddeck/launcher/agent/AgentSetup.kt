@@ -30,6 +30,13 @@ object AgentSetup {
     val detail = mutableStateMapOf<Step, String>()
     var runtimeInstalled by mutableStateOf(true)
         private set
+    /**
+     * DroidDeck can run commands as root here (the handheld's firmware service or a root helper), so Connect stands in
+     * for pairing ([WirelessAdbFix.trustWithPrivilege]); null until checked, false again after a failed Connect so the
+     * next try pairs.
+     */
+    var privileged by mutableStateOf<Boolean?>(null)
+        private set
     /** Ids of the harness's [AgentHarness.providers] with a key saved; signed in without one means its free models. */
     var keys by mutableStateOf(emptySet<String>())
         private set
@@ -155,6 +162,10 @@ object AgentSetup {
         AgentHost.refresh(app)
         val harness = AgentHost.harness
         keys = harness.keys(LinuxRuntime.rootDir(app))
+        if (privileged == null && !QuestExperimental.isSupported()) Thread({
+            val available = runCatching { WirelessAdbFix.privilegeAvailable() }.getOrDefault(false)
+            main.post { if (privileged == null) privileged = available }
+        }, "agent-privilege").start()
         val probes = mutableListOf<Pair<Step, List<String>>>()
         val generation = connectionGeneration
         val authGeneration = signInGeneration
@@ -167,7 +178,8 @@ object AgentSetup {
                 Step.CONNECTION -> if (!AgentHost.guestFileExists(app, "/usr/bin/adb")) {
                     detail.remove(step)
                     Thread({
-                        val live = com.droiddeck.launcher.core.WirelessAdbFix.liveConnectAddress(app) != null
+                        val live = com.droiddeck.launcher.core.WirelessAdbFix.liveConnectAddress(app) != null ||
+                            com.droiddeck.launcher.core.WirelessAdbFix.ensurePrivilegedOpen(app)
                         main.post {
                             if (generation == connectionGeneration && status[step] != Status.WORKING) status[step] = if (live) Status.DONE else Status.TODO
                         }
@@ -211,6 +223,25 @@ object AgentSetup {
                 if (ok) check(app)
             }
         }, "agent-quest-trust").start()
+    }
+
+    /** The [Step.CONNECTION] action where DroidDeck can run commands as root; see [WirelessAdbFix.trustWithPrivilege]. */
+    fun connectWithPrivilege(context: Context) {
+        val app = context.applicationContext
+        connectionGeneration++
+        status[Step.CONNECTION] = Status.WORKING
+        detail.remove(Step.CONNECTION)
+        Thread({
+            val ok = runCatching { WirelessAdbFix.trustWithPrivilege(app) }.getOrDefault(false)
+            main.post {
+                status[Step.CONNECTION] = if (ok) Status.DONE else Status.FAILED
+                if (ok) detail.remove(Step.CONNECTION) else {
+                    detail[Step.CONNECTION] = app.getString(R.string.agent_connection_root_failed)
+                    privileged = false
+                }
+                if (ok) check(app)
+            }
+        }, "agent-privileged-trust").start()
     }
 
     /** Opens the page where a provider's key is made, as the sign-in of a harness that takes pasted keys. */

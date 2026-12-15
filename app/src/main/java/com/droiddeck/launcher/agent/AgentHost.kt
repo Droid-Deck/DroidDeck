@@ -503,6 +503,8 @@ object AgentHost {
         session = null
         AgentProcesses.killTree(kept.pid)
         kept.process.destroy()
+        // A port 5555 opened for the agent (no pairing) closes with it; the next start opens it again.
+        appContext?.let { app -> Thread({ com.droiddeck.launcher.core.WirelessAdbFix.closePrivileged(app) }, "agent-adb-close").start() }
     }
 
     /** Ends the turn now: its process and everything it started, a build included. */
