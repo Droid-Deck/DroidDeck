@@ -1,0 +1,51 @@
+#!/bin/sh
+set -eu
+
+client=${DD_VKBRIDGE_FALLBACK_ICD:-}
+socket=${VKBRIDGE_SOCKET:-}
+bridge=/usr/local/share/vkbridge/droidbridge_icd.json
+[ "${VK_DRIVER_FILES:-}" = "$bridge" ] && [ -S "$socket" ] && [ -r "$client" ] && [ -n "${XDG_RUNTIME_DIR:-}" ] || exit 1
+export VK_DRIVER_FILES="$client" VK_ICD_FILENAMES="$client"
+
+driver_is() {
+  info=$(LC_ALL=C timeout 8 /usr/bin/vulkaninfo --summary 2>/dev/null) || return 1
+  ids=$(printf '%s\n' "$info" | sed -n 's/^[[:space:]]*driverID[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' | sort -u)
+  [ "$ids" = "$1" ]
+}
+driver_is DRIVER_ID_MESA_PANVK || exit 1
+
+config=$XDG_RUNTIME_DIR/droiddeck-kwin-vulkan
+relative=vulkan/loader_settings.d/vk_loader_settings.json
+mkdir -p "$config/${relative%/*}"
+exec 9>"$config/lock"
+flock -n 9 || exit 1
+probe=$(mktemp -d "$config/probe.XXXXXXXX")
+endpoint=$XDG_RUNTIME_DIR/vkbridge.sock
+linked=false
+cleanup() {
+  rm -rf -- "$probe"
+  if [ "$linked" = true ]; then rm -f -- "$endpoint"; fi
+}
+trap cleanup EXIT
+
+# KWin can launch clients itself. A loader profile selects the bridge only for
+# its executable, and the bridge finds its socket without passing it to clients.
+if ! [ "$endpoint" -ef "$socket" ]; then
+  ln -sT -- "$socket" "$endpoint" || exit 1
+  linked=true
+fi
+unset VKBRIDGE_SOCKET
+export XDG_CONFIG_DIRS="$probe:${XDG_CONFIG_DIRS:-/etc/xdg}"
+mkdir -p "$probe/${relative%/*}"
+write_profile() {
+  printf '{"file_format_version":"1.0.0","settings":{"app_keys":["%s"],"additional_drivers_use_exclusively":true,"additional_drivers":[{"path":"%s"}]}}\n' \
+    "$1" "$bridge" > "$probe/$relative"
+}
+write_profile /usr/bin/vulkaninfo
+if ! driver_is DRIVER_ID_ARM_PROPRIETARY; then
+  echo "== droiddeck-desktop: keeping the session driver because the per-executable bridge probe failed" >&2
+  exit 1
+fi
+write_profile /usr/bin/kwin_wayland
+mv -fT -- "$probe/$relative" "$config/$relative"
+linked=false

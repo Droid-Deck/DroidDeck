@@ -128,4 +128,6 @@
     <string name="input_diagonal_neighbors">Direcciones vecinas</string>
     <string name="input_imported_keys_hint">Tus antiguas teclas en pantalla se guardaron como perfiles importados abajo. Selecciona uno para usarlo o editarlo. Se mantuvieron tus selecciones de perfil actuales.</string>
     <string name="input_import_failed">Las antiguas teclas en pantalla no se pudieron importar automáticamente. Se conservó la configuración original.</string>
+    <string name="input_adaptive_capture">Área táctil adaptable</string>
+    <string name="input_library_recovery_saved">Los ajustes del control anteriores se guardaron en una copia de recuperación. Puedes seguir editando tus perfiles actuales.</string>
 </resources>
