@@ -1385,7 +1385,7 @@ object ComponentsManager {
     )
 
     private fun nightlyAsset(file: String, release: String, size: Long, digest: String) =
-        CatalogItem(file, RELEASES.getValue(release), release, "https://github.com/$NIGHTLIES/releases/download/$release/$file", size, digest)
+        CatalogItem(file, RELEASES.getValue(release), release, "https://github.com/$DD_COMPONENTS/releases/download/$release/$file", size, digest)
 
     private data class ForcedRule(
         val pkg: ForcedPackage,
