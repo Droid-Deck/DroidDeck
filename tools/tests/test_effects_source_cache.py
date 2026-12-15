@@ -60,8 +60,17 @@ class EffectsSourceCacheTest(unittest.TestCase):
     def test_generated_frames_keep_separate_descriptors_until_completion(self):
         self.check_cache('generated')
 
+    def test_queued_pictures_keep_their_views_and_wait_for_nothing(self):
+        self.check_cache('queued')
+
     def test_generated_settings_snapshot_and_source_layout_restoration(self):
         self.check_cache('generated-layout')
+
+    def test_every_recorded_frame_fills_the_smaa_tables(self):
+        self.check_cache('smaa-tables')
+
+    def test_failed_settle_during_target_resize_aborts_effects_pass(self):
+        self.check_cache('settle-quarantine')
 
 
 if __name__ == '__main__':

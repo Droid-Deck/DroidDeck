@@ -11,7 +11,7 @@
 #include "ahb_swapchain.h"
 #include "droiddeck_color.h"
 
-enum host_kind { HOST_CLIPBOARD = 1, HOST_TEXT_COMMIT, HOST_TEXT_PREEDIT, HOST_TEXT_DELETE, HOST_ZERO_COPY, HOST_HDR_OUTPUT, HOST_KEY, HOST_SELECT_GAME_FIELD };
+enum host_kind { HOST_CLIPBOARD = 1, HOST_TEXT_COMMIT, HOST_TEXT_PREEDIT, HOST_TEXT_DELETE, HOST_ZERO_COPY, HOST_HDR_OUTPUT, HOST_KEY, HOST_SELECT_GAME_FIELD, HOST_MIRROR_CAPTURE };
 
 struct host_msg {
     enum host_kind kind;
@@ -90,6 +90,9 @@ void droiddeck_host_text_delete(int before, int after) {
 }
 void droiddeck_host_zero_copy(int on, int live) {
     host_post(HOST_ZERO_COPY, NULL, 0, on, live);
+}
+void droiddeck_host_mirror_capture(int on) {
+    host_post(HOST_MIRROR_CAPTURE, NULL, 0, on, 0);
 }
 void droiddeck_host_hdr_output(int on) {
     host_post(HOST_HDR_OUTPUT, NULL, 0, on, 0);
@@ -270,6 +273,9 @@ static int on_wake(int fd, uint32_t mask, void *data) {
             break;
         case HOST_ZERO_COPY:
             ahb_swapchain_set_mode(m->a, m->b);
+            break;
+        case HOST_MIRROR_CAPTURE:
+            droiddeck_set_mirror_capture(m->a);
             break;
         case HOST_HDR_OUTPUT:
             droiddeck_color_set_output(m->a);

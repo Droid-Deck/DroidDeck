@@ -27,6 +27,18 @@ class MangoReadingsTest {
         assertArrayEquals(intArrayOf(((300 + 165 + 10 + 100) * 100f / (300 + 165 + 10 + 100 + 150)).toInt(), ((100 + 65) * 100f / (100 + 65 + 550)).toInt()), cpu.perCore)
     }
 
+    @Test fun resumedCpuSkipsTheGapAndUsesOnlyTheNewInterval() {
+        val stat = File(tmp.root, "stat")
+        val m = readings()
+        stat.writeText("cpu  100 0 0 100 0 0 0 0 0 0\n")
+        m.cpu(stat)
+        m.pauseCpu()
+        stat.writeText("cpu  900 0 0 100 0 0 0 0 0 0\n")
+        assertNull(m.cpu(stat))
+        stat.writeText("cpu  925 0 0 175 0 0 0 0 0 0\n")
+        assertEquals(25, m.cpu(stat)!!.percent)
+    }
+
     @Test fun anUnchangedCounterKeepsTheLastLoad() {
         val stat = File(tmp.root, "stat")
         val m = readings()
@@ -61,6 +73,15 @@ class MangoReadingsTest {
         assertTrue(charging.charging)
     }
 
+    @Test fun resumedBatteryDropsEstimatesFromBeforeTheGap() {
+        val m = readings()
+        battery("Discharging", 2_000_000, 3_000_000, 4_000_000, 1_000_000)
+        assertEquals("2 hrs", m.battery()!!.runtimeText)
+        m.pauseBattery()
+        battery("Discharging", 2_000_000, 3_000_000, 2_000_000, 500_000)
+        assertEquals("4 hrs", m.battery()!!.runtimeText)
+    }
+
     @Test fun dualBatteryRuntimeSumsBothPacksAndBothCurrents() {
         battery("Discharging", 2_000_000, 3_000_000, 2_000_000, 500_000)
         val second = File(tmp.root, "sys/power_supply/BAT2").apply { mkdirs() }
@@ -90,6 +111,20 @@ class MangoReadingsTest {
 
     @Test fun noBatteryFolderMeansNoReading() {
         assertNull(readings().battery())
+    }
+
+    @Test fun diagnosticsIgnoreAnUnexpiredGpuReadingUntilTheProducerUpdatesIt() {
+        val feed = File(tmp.newFolder("sys", "kgsl-3d0"), "perf_now")
+        feed.writeText("82")
+        val requested = System.currentTimeMillis() - 1000L
+        assertTrue(feed.setLastModified(requested - 1000L))
+        val diagnostics = MangoReadings(tmp.root, tmp.root, gpuSampleAfterMs = requested)
+        assertEquals(82, readings().gpuPercent())
+        assertNull(diagnostics.gpuPercent())
+        assertTrue(feed.setLastModified(requested))
+        assertNull(diagnostics.gpuPercent())
+        feed.writeText("0")
+        assertEquals(0, diagnostics.gpuPercent())
     }
 
     @Test fun gpuLoadIsTheLeadingNumber() {

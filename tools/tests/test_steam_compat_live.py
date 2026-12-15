@@ -270,6 +270,61 @@ class ReconcileTest(unittest.TestCase):
         self.assertTrue(state["live"])
         self.assertEqual(self.helper.installed, ["10", "11"])
 
+    def test_a_linux_store_shortcut_stays_on_the_linux_tool_live(self):
+        listing = Path(self.tmp.name) / "added.json"
+        listing.write_text(json.dumps([{"appid": 3723230429, "exe": "/root/Games/Stores/Humble/W/W.x86", "linux": True},
+                                       {"appid": 2147483650, "exe": "/root/Games/Stores/Humble/E/E.exe"}]))
+        page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL, "3723230429": "droiddeck-fex", "2147483650": TOOL}, [TOOL, TOOL_11])
+        (self.state / "state.json").write_text(json.dumps({"default": TOOL, "auto": {"10": TOOL, "11": TOOL, "3723230429": TOOL, "2147483650": TOOL}}))
+        with mock.patch.dict(os.environ, {"DD_ADDED_GAMES": str(listing)}):
+            self.reconcile(page)
+        self.assertEqual(page.mapping["3723230429"], "droiddeck-fex")
+        self.assertEqual(page.mapping["2147483650"], TOOL)
+        self.assertNotIn(("3723230429", TOOL), page.sets)
+
+    def test_a_linux_shortcut_set_to_proton_goes_back_to_the_linux_tool(self):
+        listing = Path(self.tmp.name) / "added.json"
+        listing.write_text(json.dumps([{"appid": 3723230429, "exe": "/x/W.x86", "linux": True}]))
+        page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL, "3723230429": TOOL}, [TOOL, TOOL_11])
+        (self.state / "state.json").write_text(json.dumps({"default": TOOL, "auto": {"10": TOOL, "11": TOOL, "3723230429": TOOL}}))
+        with mock.patch.dict(os.environ, {"DD_ADDED_GAMES": str(listing)}):
+            self.reconcile(page)
+        self.assertEqual(page.mapping["3723230429"], "droiddeck-fex")
+
+    def test_a_shortcut_switched_from_its_linux_build_goes_back_to_proton(self):
+        listing = Path(self.tmp.name) / "added.json"
+        listing.write_text(json.dumps([{"appid": 3723230429, "exe": "/x/W.exe"}]))
+        page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL, "3723230429": "droiddeck-fex", "4000": "droiddeck-fex"}, [TOOL, TOOL_11])
+        (self.state / "state.json").write_text(json.dumps({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "linux": ["3723230429"]}))
+        with mock.patch.dict(os.environ, {"DD_ADDED_GAMES": str(listing)}):
+            state = self.reconcile(page)
+        self.assertEqual(page.mapping["3723230429"], TOOL)
+        self.assertEqual(page.mapping["4000"], "droiddeck-fex")
+        self.assertEqual(state["linux"], [])
+        self.assertEqual(state["auto"].get("3723230429"), TOOL)
+
+    def test_a_refused_linux_shortcut_keeps_its_record_until_steam_answers(self):
+        listing = Path(self.tmp.name) / "added.json"
+        listing.write_text(json.dumps([{"appid": 3723230429, "exe": "/x/W.exe"}]))
+        (self.state / "state.json").write_text(json.dumps({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "linux": ["3723230429"]}))
+        with mock.patch.dict(os.environ, {"DD_ADDED_GAMES": str(listing)}):
+            refused = FakePage({"0": TOOL, "10": TOOL, "11": TOOL, "3723230429": "droiddeck-fex"}, [TOOL, TOOL_11], refused={"3723230429"})
+            state = self.reconcile(refused)
+            self.assertEqual(state["linux"], ["3723230429"])
+            page = FakePage(refused.mapping, [TOOL, TOOL_11])
+            state = self.reconcile(page)
+        self.assertEqual(page.mapping["3723230429"], TOOL)
+        self.assertEqual(state["linux"], [])
+
+    def test_without_a_listing_the_linux_record_is_kept(self):
+        page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL, "3723230429": "droiddeck-fex"}, [TOOL, TOOL_11])
+        (self.state / "state.json").write_text(json.dumps({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "linux": ["3723230429"]}))
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("DD_ADDED_GAMES", None)
+            state = self.reconcile(page)
+        self.assertEqual(page.mapping["3723230429"], "droiddeck-fex")
+        self.assertEqual(state["linux"], ["3723230429"])
+
     def test_an_app_the_client_refuses_is_dropped_instead_of_failing_the_sync(self):
         page = FakePage({"0": TOOL, "10": TOOL, "11": "proton_experimental"}, [TOOL, TOOL_11], refused={"1628350"})
         (self.state / "state.json").write_text(json.dumps({"default": TOOL, "auto": {"10": TOOL, "1628350": TOOL}}))
@@ -572,6 +627,38 @@ class ReconcileTest(unittest.TestCase):
         state = json.loads((self.state / "state.json").read_text())
         self.assertEqual(state["native_choices"], [app])
         self.assertNotIn(app, state["picked"])
+
+    def test_a_native_choice_with_an_x86_linux_build_is_sent_to_fex_once(self):
+        app, page = self.dual_platform_game({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "native_choices": ["892970"]})
+        fex = COMPAT["FEX_TOOL"]
+        with mock.patch.dict(COMPAT, {"linux_build_needs_fex": lambda _root, game: game == app}):
+            state = self.reconcile(page)
+            self.assertEqual(page.sets, [(app, fex)])
+            self.assertEqual(state["native_choices"], [app])
+            state = self.reconcile(page)
+            self.assertEqual(page.sets, [(app, fex)])
+            (self.steam / "config/config.vdf").write_text(
+                '"InstallConfigStore" { "Software" { "Valve" { "Steam" { '
+                '"CompatToolMapping" { "0" { "name" "%s" } "%s" { "name" "%s" } } } } } }' % (TOOL, app, fex))
+            state = self.reconcile(page)
+        self.assertEqual(page.sets, [(app, fex)])
+        self.assertNotIn(app, state["auto"])
+        self.assertEqual(state["native_choices"], [app])
+
+    def test_a_tool_picked_live_for_a_native_choice_needing_fex_is_kept(self):
+        app, page = self.dual_platform_game({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "native_choices": ["892970"]})
+        page.mapping[app] = TOOL_11
+        with mock.patch.dict(COMPAT, {"linux_build_needs_fex": lambda _root, game: game == app}):
+            self.reconcile(page)
+        self.assertEqual(page.sets, [])
+        self.assertEqual(page.mapping[app], TOOL_11)
+
+    def test_a_native_choice_with_an_arm64_linux_build_stays_native(self):
+        app, page = self.dual_platform_game({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "native_choices": ["892970"]})
+        with mock.patch.dict(COMPAT, {"linux_build_needs_fex": lambda _root, _game: False}):
+            state = self.reconcile(page)
+        self.assertEqual(page.sets, [])
+        self.assertEqual(state["native_choices"], [app])
 
     def test_unmapped_dual_platform_game_gets_the_default_without_a_readable_config(self):
         app, page = self.dual_platform_game({"default": TOOL, "auto": {"10": TOOL}, "native_choices": ["11"]})
