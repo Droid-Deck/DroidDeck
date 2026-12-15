@@ -72,12 +72,12 @@ internal fun CompanionPanel(runningGame: () -> String?) {
     val context = LocalContext.current
     val revision = com.droiddeck.launcher.companion.CompanionStore.revision.intValue
     val pkg = remember(appId, revision) { appId?.let { com.droiddeck.launcher.companion.CompanionStore.enabledFor(context, it) } }
-    when {
-        CompanionUi.libraryOpen.value -> CompanionLibraryPanel(appId)
+    // One call site for the list, whether the player opened it or nothing else fits, so it survives opening a package.
+    val library = CompanionUi.libraryOpen.value || (pkg == null && companionFor(appId) == null)
+    if (library) CompanionLibraryPanel(appId) else when {
         pkg != null -> androidx.compose.runtime.key(pkg.manifest.id, pkg.manifest.version, revision, appId) { CompanionWebPage(pkg, appId!!) }
         companionFor(appId) == StardewCompanion.APP_ID -> StardewLive()
-        companionFor(appId) != null -> RpgLive(appId!!)
-        else -> CompanionLibraryPanel(appId)
+        else -> RpgLive(appId!!)
     }
 }
 

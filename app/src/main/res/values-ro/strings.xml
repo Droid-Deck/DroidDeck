@@ -2214,6 +2214,15 @@
     <string name="bottom_companion_rads">Radiații</string>
     <string name="bottom_companion_favorites">Favorite</string>
     <string name="companion_packages">Pachete</string>
+    <string name="companion_catalog">Catalog</string>
+    <string name="companion_catalog_other_games">Pentru alte jocuri</string>
+    <string name="companion_catalog_offline">Catalogul nu a putut fi încărcat</string>
+    <string name="companion_install">Instalează</string>
+    <string name="companion_update">Actualizează</string>
+    <string name="companion_verified">Verificat</string>
+    <string name="companion_unverified">Importat</string>
+    <string name="companion_game_setting">Însoțitor pe ecranul de jos</string>
+    <string name="companion_off">Oprit</string>
     <string name="companion_for_game">Pentru acest joc</string>
     <string name="companion_none_for_game">Încă nu există pachete de însoțitor pentru acest joc</string>
     <string name="companion_import">Importă</string>

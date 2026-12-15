@@ -2188,6 +2188,15 @@
     <string name="bottom_companion_rads">रेडिएशन</string>
     <string name="bottom_companion_favorites">पसंदीदा</string>
     <string name="companion_packages">पैकेज</string>
+    <string name="companion_catalog">कैटलॉग</string>
+    <string name="companion_catalog_other_games">अन्य गेम के लिए</string>
+    <string name="companion_catalog_offline">कैटलॉग लोड नहीं हो सका</string>
+    <string name="companion_install">इंस्टॉल करें</string>
+    <string name="companion_update">अपडेट करें</string>
+    <string name="companion_verified">वेरिफ़ाइड</string>
+    <string name="companion_unverified">इंपोर्ट किया गया</string>
+    <string name="companion_game_setting">नीचे की स्क्रीन का साथी</string>
+    <string name="companion_off">बंद</string>
     <string name="companion_for_game">इस गेम के लिए</string>
     <string name="companion_none_for_game">इस गेम के लिए अभी कोई साथी पैकेज नहीं है</string>
     <string name="companion_import">इंपोर्ट करें</string>

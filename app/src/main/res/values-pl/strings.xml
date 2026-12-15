@@ -2240,6 +2240,15 @@
     <string name="bottom_companion_rads">Promieniowanie</string>
     <string name="bottom_companion_favorites">Ulubione</string>
     <string name="companion_packages">Pakiety</string>
+    <string name="companion_catalog">Katalog</string>
+    <string name="companion_catalog_other_games">Dla innych gier</string>
+    <string name="companion_catalog_offline">Nie udało się wczytać katalogu</string>
+    <string name="companion_install">Zainstaluj</string>
+    <string name="companion_update">Aktualizuj</string>
+    <string name="companion_verified">Zweryfikowany</string>
+    <string name="companion_unverified">Zaimportowany</string>
+    <string name="companion_game_setting">Towarzysz dolnego ekranu</string>
+    <string name="companion_off">Wył.</string>
     <string name="companion_for_game">Dla tej gry</string>
     <string name="companion_none_for_game">Brak jeszcze pakietów towarzysza dla tej gry</string>
     <string name="companion_import">Importuj</string>

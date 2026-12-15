@@ -2188,6 +2188,15 @@
     <string name="bottom_companion_rads">Stråling</string>
     <string name="bottom_companion_favorites">Favoritter</string>
     <string name="companion_packages">Pakker</string>
+    <string name="companion_catalog">Katalog</string>
+    <string name="companion_catalog_other_games">Til andre spil</string>
+    <string name="companion_catalog_offline">Kataloget kunne ikke indlæses</string>
+    <string name="companion_install">Installer</string>
+    <string name="companion_update">Opdater</string>
+    <string name="companion_verified">Verificeret</string>
+    <string name="companion_unverified">Importeret</string>
+    <string name="companion_game_setting">Ledsager på nederste skærm</string>
+    <string name="companion_off">Fra</string>
     <string name="companion_for_game">Til dette spil</string>
     <string name="companion_none_for_game">Der er endnu ingen ledsagerpakker til dette spil</string>
     <string name="companion_import">Importér</string>

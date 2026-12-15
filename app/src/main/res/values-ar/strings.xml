@@ -2292,6 +2292,15 @@
     <string name="bottom_companion_rads">الإشعاع</string>
     <string name="bottom_companion_favorites">المفضلة</string>
     <string name="companion_packages">الحزم</string>
+    <string name="companion_catalog">الكتالوج</string>
+    <string name="companion_catalog_other_games">لألعاب أخرى</string>
+    <string name="companion_catalog_offline">تعذّر تحميل الكتالوج</string>
+    <string name="companion_install">تثبيت</string>
+    <string name="companion_update">تحديث</string>
+    <string name="companion_verified">موثّق</string>
+    <string name="companion_unverified">مستورد</string>
+    <string name="companion_game_setting">المرافق على الشاشة السفلية</string>
+    <string name="companion_off">إيقاف</string>
     <string name="companion_for_game">لهذه اللعبة</string>
     <string name="companion_none_for_game">لا توجد حزم مرافقة لهذه اللعبة بعد</string>
     <string name="companion_import">استيراد</string>

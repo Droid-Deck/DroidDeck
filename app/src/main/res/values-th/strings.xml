@@ -2163,6 +2163,15 @@
     <string name="bottom_companion_rads">รังสี</string>
     <string name="bottom_companion_favorites">รายการโปรด</string>
     <string name="companion_packages">แพ็กเกจ</string>
+    <string name="companion_catalog">แคตตาล็อก</string>
+    <string name="companion_catalog_other_games">สำหรับเกมอื่น</string>
+    <string name="companion_catalog_offline">โหลดแคตตาล็อกไม่ได้</string>
+    <string name="companion_install">ติดตั้ง</string>
+    <string name="companion_update">อัปเดต</string>
+    <string name="companion_verified">ยืนยันแล้ว</string>
+    <string name="companion_unverified">นำเข้าแล้ว</string>
+    <string name="companion_game_setting">คู่หูหน้าจอล่าง</string>
+    <string name="companion_off">ปิด</string>
     <string name="companion_for_game">สำหรับเกมนี้</string>
     <string name="companion_none_for_game">ยังไม่มีแพ็กเกจคู่หูสำหรับเกมนี้</string>
     <string name="companion_import">นำเข้า</string>
