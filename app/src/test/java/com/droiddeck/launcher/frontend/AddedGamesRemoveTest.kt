@@ -68,4 +68,71 @@ class AddedGamesRemoveTest {
         assertEquals(emptyList<String>(), SessionPrefs.removedAddedGames(app))
         assertTrue(File(app.filesDir, "session/added-games.json").readText().contains("\"Beta\""))
     }
+
+    @Test fun addFolderOnASingleGameFolderRestoresARemovedGame() {
+        val games = gamesFolder("Alpha", "Beta")
+        val beta = File(games, "Beta")
+        File(beta, "Data").mkdirs()
+        AddedGames.remove(app, beta)
+        assertEquals(listOf("Alpha"), AddedGames.scan(app).map { it.name })
+
+        val result = AddedGames.addFolder(app, beta)
+        assertEquals(listOf("Beta"), result.added.map { it.name })
+        assertEquals(0, result.already)
+        assertEquals(emptyList<String>(), SessionPrefs.removedAddedGames(app))
+        assertEquals(listOf("Alpha", "Beta"), AddedGames.scan(app).map { it.name })
+        assertTrue(File(app.filesDir, "session/added-games.json").readText().contains("\"Beta\""))
+
+        val again = AddedGames.addFolder(app, beta)
+        assertEquals(emptyList<String>(), again.added.map { it.name })
+        assertEquals(1, again.already)
+    }
+
+    @Test fun addFolderOnAnUnrealStyleGameFolderAddsTheGameNotItsSubdir() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        SessionPrefs.setAddedGamesDirs(app, emptyList())
+        val game = tmp.newFolder("UnrealGame")
+        File(game, "Engine").mkdirs()
+        File(game, "UnrealGame/Binaries/Win64/UnrealGame-Win64-Shipping.exe").apply { parentFile!!.mkdirs() }.writeText("game")
+
+        val result = AddedGames.addFolder(app, game)
+        assertEquals(listOf("UnrealGame"), result.added.map { it.name })
+        assertEquals(game.path, result.added.single().folder.path)
+    }
+
+    @Test fun addFolderOnAContainerWithALooseExeStillAddsEachGameSubfolder() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        SessionPrefs.setAddedGamesDirs(app, emptyList())
+        val downloads = tmp.newFolder("Downloads")
+        File(downloads, "Tool.exe").writeText("tool")
+        File(downloads, "Alpha/Alpha.exe").apply { parentFile!!.mkdirs() }.writeText("game")
+        File(downloads, "Beta/Beta.exe").apply { parentFile!!.mkdirs() }.writeText("game")
+
+        val result = AddedGames.addFolder(app, downloads)
+        assertEquals(listOf("Alpha", "Beta"), result.added.map { it.name })
+    }
+
+    @Test fun restoreFolderClearsOnlyRemovedGamesInsideTheSelectedFolder() {
+        val storage = tmp.newFolder("Storage")
+        val sibling = tmp.newFolder("Storage2")
+        val alpha = File(storage, "Alpha").apply { mkdirs() }
+        val beta = File(storage, "Collection/Beta").apply { mkdirs() }
+        val delta = File(storage, "Collection/Delta").apply { mkdirs() }
+        val other = File(sibling, "Gamma").apply { mkdirs() }
+        File(alpha, "Alpha.exe").writeText("game")
+        File(beta, "Beta.exe").writeText("game")
+        File(delta, "Delta.exe").writeText("game")
+        File(other, "Gamma.exe").writeText("game")
+        SessionPrefs.setGameStorage(app, storage.path, "Storage")
+        SessionPrefs.setAddedGameRemoved(app, alpha.path, true)
+        SessionPrefs.setAddedGameRemoved(app, beta.path, true)
+        SessionPrefs.setAddedGameRemoved(app, delta.path, true)
+        SessionPrefs.setAddedGameRemoved(app, other.path, true)
+        assertEquals(emptyList<String>(), AddedGames.scan(app).map { it.name })
+
+        val restored = AddedGames.restoreFolder(app, storage)
+        assertEquals(setOf(alpha.path, beta.path, delta.path), restored.toSet())
+        assertEquals(listOf(other.path), SessionPrefs.removedAddedGames(app))
+        assertEquals(listOf("Alpha", "Beta", "Delta"), AddedGames.scan(app).map { it.name })
+    }
 }

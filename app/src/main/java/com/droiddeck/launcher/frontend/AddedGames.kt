@@ -370,13 +370,44 @@ object AddedGames {
             if (guestPath(app, exe) == null) return AddResult.Unreachable
         }
         val folder = owner ?: exe.parentFile ?: return AddResult.NotFound
-        SessionPrefs.setAddedGameRemoved(app, folder.path, false)
+        clearRemoved(app, folder)
         SessionPrefs.setAddedGameExe(app, folder.path, exe.path)
         AddedExes.put(app, AddedExes.Entry(folder.path, exe.path))
         val game = single(app, folder.path) ?: return AddResult.NotFound
         AddedGamesPublisher.later(app) { com.droiddeck.launcher.stores.SteamLiveShortcuts.sync(app, listOf(game)) { true } }
         Log.i(TAG, "added ${game.name} from its exe")
         return if (owner == null) AddResult.Added(game) else AddResult.Switched(game)
+    }
+
+    fun restoreFolder(context: Context, dir: File): List<String> {
+        val base = canonical(dir)
+        val restored = SessionPrefs.removedAddedGames(context).filter { path ->
+            val target = canonical(File(path))
+            target == base || inside(target, base)
+        }
+        restored.forEach { SessionPrefs.setAddedGameRemoved(context, it, false) }
+        return restored
+    }
+
+    private fun clearRemoved(context: Context, folder: File, removed: Collection<String> = SessionPrefs.removedAddedGames(context)) {
+        val path = canonical(folder)
+        removed.filter { it == folder.path || canonical(File(it)) == path }
+            .forEach { SessionPrefs.setAddedGameRemoved(context, it, false) }
+    }
+
+    private fun isSingleGameDir(dir: File, entries: Set<String>, removed: Set<String>): Boolean {
+        val path = canonical(dir)
+        if (entries.any { canonical(File(it)) == path } || removed.any { canonical(File(it)) == path }) return true
+        if (groupGames(dir) != null) return false
+        val files = dir.listFiles() ?: return false
+        val hasDirectExe = files.any { it.isFile && it.name.endsWith(".exe", ignoreCase = true) && !skipExe(it.name) }
+        val hasDeclared = declaredExes(dir).isNotEmpty()
+        val dirs = files.filter { it.isDirectory && !it.name.startsWith(".") && !isSteamLibraryFolder(it.name) }
+        val hasGamePart = dirs.any { it.name.lowercase() in GAME_PARTS }
+        if (!hasDirectExe && !hasDeclared && !hasGamePart) return false
+        if (hasDeclared) return true
+        val gameSubdirs = dirs.count { it.name.lowercase() !in GAME_PARTS && !GameExePicker.auxiliaryDir(it) && rank(it).exes.isNotEmpty() }
+        return gameSubdirs < 2 && rank(dir).exes.isNotEmpty()
     }
 
     class FolderResult(val added: List<Game>, val already: Int)
@@ -390,13 +421,16 @@ object AddedGames {
         var already = 0
         val fresh = ArrayList<String>()
         val added = ArrayList<Game>()
-        for (sub in dir.listFiles { f -> f.isDirectory && (showHidden || !f.name.startsWith(".")) }?.sortedBy { it.name.lowercase() }.orEmpty().flatMap { expand(it, entries) }) {
+        val targets = if (isSingleGameDir(dir, entries, removed)) listOf(dir)
+        else dir.listFiles { f -> f.isDirectory && (showHidden || !f.name.startsWith(".")) }
+            ?.sortedBy { it.name.lowercase() }.orEmpty().flatMap { expand(it, entries) }
+        for (sub in targets) {
             val path = canonical(sub)
             if (listed.any { it == path || inside(path, it) || inside(it, path) }) { already++; continue }
             onChecking(sub.name)
             val best = rank(sub).exes.firstOrNull() ?: continue
             if (guestPath(app, best) == null) continue
-            if (sub.path in removed) SessionPrefs.setAddedGameRemoved(app, sub.path, false)
+            clearRemoved(app, sub, removed)
             AddedExes.put(app, AddedExes.Entry(sub.path, best.path, picked = false))
             fresh.add(sub.path)
             single(app, sub.path)?.let { added.add(it); onGame(it) }
