@@ -619,6 +619,7 @@ private fun AppDetail(s: FrontEndState, a: FrontEndActions, id: String, onBack: 
         Actions {
             if (installed) {
                 PrimaryButton(if (busyHere) stringResource(R.string.common_working) else stringResource(R.string.store_open), enabled = !busyHere, main = true) { a.onFlatpakApp(id, name) }
+                LinuxAppShortcutButton("flatpak:$id", enabled = !busyHere)
                 if (id in StoreState.updates) SecondaryButton(stringResource(R.string.common_update), enabled = StoreState.busy == null) { StoreState.update(ctx, id, name) }
             } else {
                 var at by remember { mutableStateOf<Rect?>(null) }

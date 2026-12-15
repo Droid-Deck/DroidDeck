@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Environment
 import android.os.StatFs
 import android.system.Os
+import android.util.AtomicFile
 import android.util.Log
 import com.caverock.androidsvg.SVG
 import com.droiddeck.launcher.R
@@ -20,6 +21,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.RandomAccessFile
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.UUID
 
 object UserApps {
     private const val TAG = "UserApps"
@@ -115,6 +119,83 @@ object UserApps {
     }
 
     private fun readName(dir: File) = FileUtils.readString(File(dir, "name"))?.trim()?.takeIf { it.isNotEmpty() }
+
+    private fun shortcutFile(context: Context, key: String): AtomicFile? {
+        val id = key.substringAfter(':', "").takeIf { it.isNotEmpty() && '/' !in it && !it.startsWith('.') } ?: return null
+        val dir = when (key.substringBefore(':')) {
+            "script" -> File(root(context), id)
+            "appimage" -> AppImageManager.dir(context, id)
+            "flatpak" -> overrides(context, id)
+            else -> return null
+        }
+        return AtomicFile(File(dir, "shortcut-id"))
+    }
+
+    @Synchronized
+    internal fun discardFlatpakShortcut(context: Context, id: String) {
+        shortcutFile(context, "flatpak:$id")?.delete()
+    }
+
+    @Synchronized
+    internal fun shortcutToken(context: Context, key: String, create: Boolean = false): String? {
+        val file = shortcutFile(context, key) ?: return null
+        try {
+            return file.readFully().decodeToString()
+        } catch (_: java.io.FileNotFoundException) {
+            if (!create) return null
+        }
+        val token = UUID.randomUUID().toString().replace("-", "")
+        val out = file.startWrite()
+        try {
+            out.write(token.encodeToByteArray())
+            file.finishWrite(out)
+        } catch (e: Exception) {
+            file.failWrite(out)
+            throw e
+        }
+        return token
+    }
+
+    internal fun shortcutExecutableAvailable(context: Context, app: App): Boolean = when (app.kind) {
+        Kind.SCRIPT -> {
+            val dir = File(root(context), app.key.substringAfter(':'))
+            val entry = FileUtils.readString(File(dir, "entry"))
+            entry != null && File(File(dir, "files"), entry).isFile
+        }
+        Kind.APPIMAGE -> {
+            val root = LinuxRuntime.rootDir(context).toPath()
+            val run = AppImageManager.dir(context, app.key.substringAfter(':')).toPath().resolve("app/AppRun")
+            guestFileExists(root, root.relativize(run))
+        }
+        Kind.FLATPAK -> File(LinuxRuntime.rootDir(context), FlatpakManager.FLATPAK.drop(1)).isFile
+    }
+
+    private fun guestFileExists(root: Path, path: Path): Boolean {
+        val remaining = ArrayDeque(path.toList())
+        var directory = root
+        var links = 0
+        while (remaining.isNotEmpty()) {
+            if (!Files.isDirectory(directory)) return false
+            val part = remaining.removeFirst()
+            when (part.toString()) {
+                "." -> continue
+                ".." -> {
+                    if (directory != root) directory = directory.parent
+                    continue
+                }
+            }
+            val next = directory.resolve(part)
+            if (!Files.isSymbolicLink(next)) {
+                directory = next
+                continue
+            }
+            if (++links > 40) return false
+            val target = runCatching { Files.readSymbolicLink(next) }.getOrNull() ?: return false
+            if (target.isAbsolute) directory = root
+            for (segment in target.toList().asReversed()) remaining.addFirst(segment)
+        }
+        return Files.isRegularFile(directory)
+    }
 
     fun add(context: Context, request: Request, onProgress: (String, Int) -> Unit): String? {
         if (!LinuxRuntime.isInstalled(context)) return context.getString(R.string.user_apps_runtime_required)
