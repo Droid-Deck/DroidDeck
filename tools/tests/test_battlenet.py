@@ -106,6 +106,8 @@ class ProtonRunOptionsTest(Temp):
         self.write("Steam/compatibilitytools.d/droiddeck-proton-arm64/toolmanifest.vdf",
                    '"manifest"\n{\n  "commandline" "/droiddeck-proton %verb%"\n}\n')
         self.write("Steam/compatibilitytools.d/droiddeck-proton-arm64/droiddeck-proton", b"#!/bin/sh\n", 0o755)
+        self.write("Steam/steamapps/common/Proton Experimental (ARM64)/proton", b"#!/bin/sh\n", 0o755)
+        self.write("Steam/steamapps/common/Proton Experimental (ARM64)/files/bin-arm64/wine", b"#!/bin/sh\n", 0o755)
         self.entry = str(folder / "droiddeck-proton")
         patcher = mock.patch.dict(RUN, {"EXTRA_LIBRARIES": (), "SYSTEM_TOOLS": (), "STATE": str(self.tmp / "state.json"),
                                         "say": lambda message: None})
@@ -294,6 +296,37 @@ class DriveTest(Temp):
         self.assertEqual(BNET["install_path"](self.root, str(self.library / "World of Warcraft")), "D:\\Games\\Battle.net\\World of Warcraft")
         self.assertEqual(BNET["install_path"](self.root, str(self.card)), "D:\\")
         self.assertEqual(sorted(os.listdir(self.devices)), ["d:"])
+
+    def test_a_folder_chosen_in_battlenet_on_the_library_drive_is_kept(self):
+        path = Path(BNET["drive_c"](self.root)).joinpath(*BNET["CONFIG"])
+        BNET["write_config"](self.root)
+        self.assertEqual(BNET["write_config"](self.root, str(self.library)), "library")
+        (self.card / "Battle.net").mkdir()
+        config = json.loads(path.read_text())
+        config["Client"]["Install"]["DefaultInstallPath"] = "D:\\Battle.net"
+        path.write_text(json.dumps(config))
+        self.assertIsNone(BNET["write_config"](self.root, str(self.library)))
+        self.assertEqual(json.loads(path.read_text())["Client"]["Install"]["DefaultInstallPath"], "D:\\Battle.net")
+
+    def test_a_chosen_folder_inside_the_native_rootfs_is_not_kept_whatever_its_spacing(self):
+        BNET["write_config"](self.root, str(self.library))
+        rootfs = self.card / "files/linuxfs"
+        (rootfs / "Games").mkdir(parents=True)
+        with mock.patch.dict(os.environ, {"DDNATV_ROOT": str(rootfs)}):
+            for current in ("D:\\files\\linuxfs\\Games", "  D:\\files\\linuxfs\\Games"):
+                self.assertFalse(BNET["chosen_folder"](self.root, current, str(self.library)))
+
+    def test_a_folder_on_another_drive_or_missing_moves_to_the_library(self):
+        path = Path(BNET["drive_c"](self.root)).joinpath(*BNET["CONFIG"])
+        BNET["write_config"](self.root, str(self.library))
+        internal = self.tmp / "root/Games/Stores/Battle.net"
+        internal.mkdir(parents=True)
+        for current in ("Z:" + str(internal), "D:\\Gone"):
+            config = json.loads(path.read_text())
+            config["Client"]["Install"]["DefaultInstallPath"] = current
+            path.write_text(json.dumps(config))
+            self.assertEqual(BNET["write_config"](self.root, str(self.library)), "library")
+            self.assertEqual(json.loads(path.read_text())["Client"]["Install"]["DefaultInstallPath"], "D:\\Games\\Battle.net")
 
     def test_drives_in_use_and_the_ones_proton_owns_are_left_alone(self):
         self.devices.mkdir(parents=True)

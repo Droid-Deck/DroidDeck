@@ -5,6 +5,7 @@ import shlex
 import subprocess
 import os
 from pathlib import Path
+import shutil
 import tempfile
 import threading
 import time
@@ -247,6 +248,47 @@ class Browser(unittest.TestCase):
             self.assertEqual({'op': 'open-url', 'url': 'https://www.epicgames.com/activate'}, json.loads(reqs[0].read_text()))
             self.assertEqual('https://www.epicgames.com', xdg.where('https://www.epicgames.com/activate?code=SECRET'))
 
+    def run_open(self, xdg, url, path):
+        calls = []
+        saved_exec, saved_path = os.execv, os.environ.get('PATH')
+        os.execv = lambda prog, args: calls.append((prog, args))
+        os.environ['PATH'] = path
+        try:
+            result = xdg.main([url])
+        finally:
+            os.execv = saved_exec
+            if saved_path is None:
+                del os.environ['PATH']
+            else:
+                os.environ['PATH'] = saved_path
+        return result, calls
+
+    def test_a_steam_link_goes_to_the_steam_client(self):
+        xdg = load_path(BIN / 'droiddeck-open-url', 'open_url_steam')
+        with tempfile.TemporaryDirectory() as root:
+            steam = Path(root) / 'steam'
+            steam.write_text('#!/bin/sh\n')
+            steam.chmod(0o755)
+            xdg.STEAM = str(steam)
+            result, calls = self.run_open(xdg, 'steam://install/1161040', root)
+        self.assertEqual([(str(steam), [str(steam), 'steam://install/1161040'])], calls)
+
+    def test_another_path_to_this_helper_is_never_run_again(self):
+        xdg = load_path(BIN / 'droiddeck-open-url', 'open_url_alias')
+        with tempfile.TemporaryDirectory() as root:
+            own, alias, real = (Path(root) / d for d in ('own', 'alias', 'real'))
+            for d in (own, alias, real):
+                d.mkdir()
+            (own / 'xdg-open').write_text((BIN / 'droiddeck-open-url').read_text())
+            (own / 'xdg-open').chmod(0o755)
+            os.link(own / 'xdg-open', alias / 'xdg-open')
+            (real / 'xdg-open').write_text('#!/bin/sh\n')
+            (real / 'xdg-open').chmod(0o755)
+            xdg.__file__ = str(own / 'xdg-open')
+            xdg.STEAM = str(Path(root) / 'missing')
+            result, calls = self.run_open(xdg, 'mailto:someone', os.pathsep.join(map(str, (alias, own, real))))
+        self.assertEqual([(str(real / 'xdg-open'), [str(real / 'xdg-open'), 'mailto:someone'])], calls)
+
 
 class ExeTarget(unittest.TestCase):
     def test_a_game_started_by_its_exe_is_found_from_a_subfolder(self):
@@ -452,6 +494,112 @@ class Launchers(unittest.TestCase):
         self.assertEqual(-2, rc)
 
 
+    def test_a_steam_ea_link_is_swapped_for_droiddecks_launcher_and_reports_its_exit(self):
+        with tempfile.TemporaryDirectory() as root:
+            hook = Path(root) / 'hook'
+            record = Path(root) / 'ran'
+            hook.write_text('#!/bin/sh\necho "$@" >> "%s"\n' % record)
+            hook.chmod(0o755)
+            setup = compat.DD_STORE_SETUP.replace('/usr/local/bin/droiddeck-store-launch', str(hook)).replace(
+                '[ -x %s ] || return 0' % hook, '[ -x %s ] || return 0; verb=waitforexitandrun' % hook)
+            setup = setup.replace('  %s "$@"\n  rc=$?' % hook, '  %s "$@"\n  rc=13' % hook)
+            script = setup + '\nverb=waitforexitandrun\ndd_store_launch steam2ea://launchgame/1237970 -dev\nDD_STORE_ARGS=(steam2ea://launchgame/1237970 -dev)\ndd_run %s proton waitforexitandrun Steam2EA://launchgame/1237970 -dev\n' % hook
+            done = subprocess.run(['bash', '-c', script], env=dict(os.environ, STEAM_COMPAT_DATA_PATH=root + '/'), timeout=20)
+            self.assertEqual(0, done.returncode)
+            lines = record.read_text().splitlines()
+            self.assertEqual('proton waitforexitandrun %s/droiddeck-ea-steam.bat -dev' % root, lines[1])
+            self.assertEqual('--exited --code 0 steam2ea://launchgame/1237970 -dev', lines[2])
+
+
+MANIFEST = """<?xml version='1.0' encoding='utf-8'?>
+<DiPManifest version="4.0">
+  <buildMetaData><gameVersion version="1.0.1.3" /></buildMetaData>
+  <contentIDs><contentID>1039093</contentID></contentIDs>
+  <runtime>
+    <launcher uid="1-2"><filePath>[HKEY_LOCAL_MACHINE\\SOFTWARE\\Respawn\\Titanfall2\\Install Dir]Titanfall2.exe</filePath><parameters /><trial>0</trial></launcher>
+    <launcher uid="2-2"><filePath>[HKEY_LOCAL_MACHINE\\SOFTWARE\\Respawn\\Titanfall2\\Install Dir]Titanfall2_trial.exe</filePath><parameters /><trial>1</trial></launcher>
+  </runtime>
+  <gameTitles><gameTitle locale="en_US">Titanfall 2</gameTitle></gameTitles>
+</DiPManifest>
+"""
+
+
+class SteamEa(unittest.TestCase):
+    def steam_copy(self, root):
+        folder = Path(root) / 'steamapps/common/Titanfall2'
+        (folder / '__Installer/LOC').mkdir(parents=True)
+        (folder / '__Installer/installerdata.xml').write_bytes(b'\xff\xfe' + MANIFEST.encode('utf-16-le'))
+        (folder / '__Installer/LOC/Origin.OFR.50.0001456.dat').write_text('')
+        (folder / '__Installer/LOC/Origin.OFR.50.0001452.dat').write_text('')
+        (folder / 'Titanfall2.exe').write_text('')
+        (folder / 'Titanfall2_trial.exe').write_text('')
+        data = Path(root) / 'compatdata/1237970'
+        (data / 'pfx').mkdir(parents=True)
+        return folder, data
+
+    def test_the_manifest_names_the_full_game_its_content_and_version(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder, _ = self.steam_copy(root)
+            manifest = store.ea_manifest(folder)
+            self.assertEqual(folder / 'Titanfall2.exe', manifest['exe'])
+            self.assertEqual(['1039093'], manifest['contentIds'])
+            self.assertEqual('1.0.1.3', manifest['version'])
+            self.assertEqual('Titanfall 2', manifest['title'])
+            self.assertEqual(['Origin.OFR.50.0001452', 'Origin.OFR.50.0001456'], store.steam_ea_offers(folder))
+
+    def test_a_steam_ea_launch_gets_a_session_and_a_launcher_that_reads_it_once(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder, data = self.steam_copy(root)
+            asked = []
+            answer = {'ok': True, 'id': 'Origin.OFR.50.0001452', 'env': {'EALsxPort': '3216', 'ContentId': '1039093'}}
+            prepare = lambda *a: asked.append(a) or answer
+            env = {'STEAM_COMPAT_INSTALL_PATH': str(folder), 'STEAM_COMPAT_DATA_PATH': str(data), 'DD_LAUNCH_DIR': str(Path(root) / 'session')}
+            requests = []
+            down = lambda channel, request, timeout=5.0, claim=False: requests.append((request, claim)) or {'result': 'ok', 'files': 2}
+            with patch.dict(os.environ, env), patch.object(store, 'prepare_ea', side_effect=prepare), patch.object(store, 'ask', side_effect=down):
+                self.assertEqual(store.REPLACED, store.main(['steam2ea://launchgame/1237970?platform=steam&theme=tf2']))
+            cloud = {'appId': 1237970, 'folder': str(folder)}
+            self.assertEqual([({'op': 'cloud-down', 'store': 'ea', 'id': 'Origin.OFR.50.0001452', 'steam': cloud}, True)], requests)
+            steam = asked[0][4]
+            self.assertEqual(['Origin.OFR.50.0001452', 'Origin.OFR.50.0001456'], steam['offers'])
+            self.assertEqual(['1039093'], steam['contentIds'])
+            self.assertEqual('Titanfall2.exe', steam['exe'])
+            self.assertEqual(b'EALsxPort=3216\r\nContentId=1039093\r\n', (data / store.STEAM_EA_ENV).read_bytes())
+            bat = (data / store.STEAM_EA_LAUNCHER).read_text()
+            envfile = store.windows_path(str(data / store.STEAM_EA_ENV))
+            self.assertIn('cd /d "%s"' % store.windows_path(str(folder)), bat)
+            self.assertIn('for /f "usebackq tokens=1,* delims==" %%%%a in ("%s") do set "%%%%a=%%%%b"' % envfile, bat)
+            self.assertIn('del "%s"' % envfile, bat)
+            self.assertIn('"%s" %%*' % store.windows_path(str(folder / 'Titanfall2.exe')), bat)
+            self.assertEqual({'id': 'Origin.OFR.50.0001452', **cloud}, json.loads((data / store.STEAM_EA_STATE).read_text()))
+            asked.clear()
+            record = lambda channel, request, timeout=5.0, claim=False: asked.append(request)
+            with patch.dict(os.environ, env), patch.object(store, 'ask', side_effect=record):
+                self.assertEqual(0, store.main(['--exited', 'steam2ea://launchgame/1237970']))
+            self.assertEqual([{'op': 'ea-exited', 'store': 'ea', 'id': 'Origin.OFR.50.0001452'},
+                              {'op': 'cloud-up', 'store': 'ea', 'id': 'Origin.OFR.50.0001452', 'steam': cloud}], asked)
+
+    def test_the_manifests_launch_parameters_keep_their_quotes(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder, data = self.steam_copy(root)
+            bat = store.steam_ea_launcher(folder, folder / 'Titanfall2.exe', '-config "game profile.cfg" -rate 50%', str(data))
+            self.assertIn('Titanfall2.exe" -config "game profile.cfg" -rate 50%% %*', bat)
+
+    def test_steam_keeps_the_link_when_droiddeck_cannot_start_the_game(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder, data = self.steam_copy(root)
+            env = {'STEAM_COMPAT_INSTALL_PATH': str(folder), 'STEAM_COMPAT_DATA_PATH': str(data), 'DD_LAUNCH_DIR': str(Path(root) / 'session')}
+            link = ['steam2ea://launchgame/1237970']
+            with patch.dict(os.environ, env), patch.object(store, 'prepare_ea', return_value={'ok': False, 'reason': 'signed-out'}):
+                self.assertEqual(0, store.main(link))
+            client = data / 'pfx' / store.STEAM_EA_CLIENT
+            client.parent.mkdir(parents=True)
+            client.write_text('')
+            with patch.dict(os.environ, env), patch.object(store, 'prepare_ea', side_effect=AssertionError('the EA app is installed')):
+                self.assertEqual(0, store.main(link))
+            self.assertFalse((data / store.STEAM_EA_LAUNCHER).exists())
+
+
 if __name__ == '__main__':
     unittest.main()
 
@@ -523,6 +671,10 @@ def set_registry(**arguments):
 
 def support_data(**arguments):
     return {'install': {'action': 'supportData', 'arguments': arguments}, 'name': 'supportData'}
+
+
+def save_path(**arguments):
+    return {'install': {'action': 'savePath', 'arguments': arguments}, 'name': 'saveFolders'}
 
 
 class GogSupportData(unittest.TestCase):
@@ -705,6 +857,117 @@ class GogSupportData(unittest.TestCase):
                 return 'created'
             with patch.object(store, 'create_prefix', side_effect=made):
                 self.assertEqual('copied=0', store.gog_support_data(folder, root + '/compat', '/proton'))
+            self.assertTrue((Path(root) / 'compat/pfx/drive_c/users/steamuser/Documents/My Games/G').is_dir())
+
+
+class GogSavePaths(unittest.TestCase):
+    def prefix(self, root):
+        user = Path(root) / 'compat/pfx/drive_c/users/steamuser'
+        user.mkdir(parents=True)
+        return user
+
+    def test_the_london_script_creates_its_save_path_and_keeps_player_settings(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = game(root, store_id='gog', ident='1897848199')
+            user = self.prefix(root)
+            support = folder / 'support/1897848199'
+            (support / 'docs').mkdir(parents=True)
+            (folder / '__AppData').mkdir()
+            (folder / '__AppData/save.dat').write_text('save')
+            for name in ('Fallout4Prefs.ini', 'Fallout4.ini'):
+                (support / 'docs' / name).write_text('[Archive]\n')
+            for name in ('DLCList.txt', 'Plugins.txt', 'UserDownloadedContent.txt'):
+                (support / name).write_text('*LondonWorldSpace.esm\n')
+            gog_script(folder, '1897848199', [
+                save_path(savePath='{userdocs}/My Games/Fallout4', type='folder'),
+                set_registry(root='HKLM', subkey='Software\\Bethesda Softworks\\Fallout4',
+                             valueName='Installed Path', valueData='{app}\\', valueType='string'),
+                support_data(type='folder', target='{userdocs}/My Games/Fallout4'),
+                support_data(type='folder', target='{localappdata}/Fallout4'),
+                support_data(type='file', overwrite=True, source='{supportDir}/docs/Fallout4Prefs.ini',
+                             target='{userdocs}/My Games/Fallout4/Fallout4Prefs.ini'),
+                support_data(type='file', overwrite=True, source='{supportDir}/docs/Fallout4.ini',
+                             target='{userdocs}/My Games/Fallout4/Fallout4.ini'),
+                support_data(type='file', overwrite=True, source='{supportDir}/DLCList.txt',
+                             target='{localappdata}/Fallout4/DLCList.txt'),
+                support_data(type='file', overwrite=True, source='{supportDir}/Plugins.txt',
+                             target='{localappdata}/Fallout4/Plugins.txt'),
+                support_data(type='file', overwrite=True, source='{supportDir}/UserDownloadedContent.txt',
+                             target='{localappdata}/Fallout4/UserDownloadedContent.txt'),
+                support_data(type='folder', overwrite=True, source='{app}/__AppData', target='{localappdata}/Fallout4'),
+            ])
+            with patch.object(store, 'create_prefix') as create:
+                self.assertEqual('copied=6', store.gog_support_data(folder, root + '/compat', '/proton'))
+                self.assertEqual('paths=1', store.gog_save_paths(folder, root + '/compat', '/proton'))
+                create.assert_not_called()
+            saves = user / 'Documents/My Games/Fallout4'
+            self.assertTrue(saves.is_dir())
+            self.assertEqual('[Archive]\n', (saves / 'Fallout4.ini').read_text())
+            self.assertEqual('*LondonWorldSpace.esm\n', (user / 'AppData/Local/Fallout4/Plugins.txt').read_text())
+            self.assertTrue((Path(root) / 'compat/pfx' / store.GOG_SAVE_PATH_MARK).is_file())
+            (saves / 'my settings.ini').write_text('player')
+            self.assertEqual('ready', store.gog_save_paths(folder, root + '/compat', '/proton'))
+            self.assertEqual('player', (saves / 'my settings.ini').read_text())
+
+    def test_existing_prefix_base_names_keep_their_actual_case(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = game(root, store_id='gog', ident='9')
+            user = self.prefix(root)
+            (user / 'documents' / 'fixture').mkdir(parents=True)
+            (user / 'aPPdATA' / 'roaming').mkdir(parents=True)
+            gog_script(folder, '9', [
+                save_path(savePath='{UserDocs}/Fixture/Saves'),
+                save_path(savePath='{UserAppData}/Fixture/Settings'),
+            ])
+            self.assertEqual('paths=2', store.gog_save_paths(folder, root + '/compat', '/proton'))
+            self.assertTrue((user / 'documents/fixture/Saves').is_dir())
+            self.assertTrue((user / 'aPPdATA/roaming/Fixture/Settings').is_dir())
+            self.assertEqual({'documents', 'aPPdATA'}, {p.name for p in user.iterdir()})
+            self.assertEqual({'roaming'}, {p.name for p in (user / 'aPPdATA').iterdir()})
+
+    def test_only_save_path_actions_create_known_folders(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = game(root, store_id='gog', ident='9')
+            user = self.prefix(root)
+            saves = user / 'Documents/My Games/Fallout4'
+            saves.mkdir(parents=True)
+            (saves / 'Fallout4Prefs.ini').write_text('player')
+            gog_script(folder, '9', [
+                set_registry(root='HKLM', subkey='Software\\Game', valueName='a', valueData='b', valueType='string'),
+                {'install': {'action': 'createFolder', 'arguments': {'savePath': '{userdocs}/Other'}}},
+                save_path(savePath='{windir}/evil'),
+                save_path(savePath='{userdocs}/../../escape'),
+                save_path(savePath='{userappdata}/Ubisoft/Anno1404/Config'),
+            ])
+            self.assertEqual('paths=1 skipped=2', store.gog_save_paths(folder, root + '/compat', '/proton'))
+            self.assertTrue((user / 'AppData/Roaming/Ubisoft/Anno1404/Config').is_dir())
+            self.assertFalse((user / 'Documents/Other').exists())
+            self.assertFalse((Path(root) / 'escape').exists())
+            self.assertEqual('player', (saves / 'Fallout4Prefs.ini').read_text())
+            self.assertFalse((Path(root) / 'compat/pfx' / store.GOG_SAVE_PATH_MARK).exists())
+
+    def test_without_save_paths_no_prefix_is_made(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = game(root, store_id='gog', ident='9')
+            gog_script(folder, '9', [set_registry(root='HKLM', subkey='Software\\Game', valueName='a',
+                                                   valueData='b', valueType='string')])
+            with patch.object(store, 'create_prefix') as create:
+                self.assertEqual('none', store.gog_save_paths(folder, root + '/compat', '/proton'))
+                create.assert_not_called()
+
+    def test_a_missing_prefix_is_made_first(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = game(root, store_id='gog', ident='9')
+            gog_script(folder, '9', [save_path(savePath='{userdocs}/My Games/G')])
+            with patch.object(store, 'create_prefix', return_value='failed') as create:
+                self.assertEqual('no-prefix', store.gog_save_paths(folder, root + '/compat', '/proton'))
+                create.assert_called_once_with(root + '/compat', '/proton')
+
+            def made(compat_data, proton):
+                self.prefix(root)
+                return 'created'
+            with patch.object(store, 'create_prefix', side_effect=made):
+                self.assertEqual('paths=1', store.gog_save_paths(folder, root + '/compat', '/proton'))
             self.assertTrue((Path(root) / 'compat/pfx/drive_c/users/steamuser/Documents/My Games/G').is_dir())
 
 
@@ -1047,3 +1310,165 @@ class Ubisoft(unittest.TestCase):
         self.assertIn('"Language"="en-US"', reg)
         folder = store.windows_path(str(self.folder)).replace('\\', '\\\\')
         self.assertIn('"GamePath"="%s\\\\"' % folder, reg)
+
+
+class BattleNetLaunchOptions(unittest.TestCase):
+    TOKEN = '01' * 120
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.compat_data = self.root / 'compatdata/3000000001'
+        (self.compat_data / 'pfx/drive_c/users/steamuser').mkdir(parents=True)
+        (self.compat_data / 'pfx/drive_c/users/Public').mkdir(parents=True)
+        (self.compat_data / 'pfx/user.reg').write_text('WINE REGISTRY Version 2\n')
+        self.folder = self.root / 'Games/Battle.net/StarCraft'
+        (self.folder / 'x86_64').mkdir(parents=True)
+        self.sidecar = {'store': 'battlenet', 'id': 's1', 'exe': 'x86_64/StarCraft.exe', 'extra': {'locale': 'deDE'}}
+        patcher = patch.object(store, 'wait_for_server', return_value=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def prepare(self, answer):
+        asked = []
+
+        def ask_app(channel, request, timeout):
+            asked.append(request)
+            return answer
+        state = store.prepare_battlenet(self.folder, self.sidecar, str(self.compat_data), str(self.root / 'launch'), '/proton', ask_app=ask_app)
+        return state, asked
+
+    VALUES = [['ACCOUNT', 'hex', '02' * 40], ['ACCOUNT_TS', 'sz', '1797000000'], ['CONNECTION_STRING', 'sz', ''],
+              ['LOCALE', 'sz', 'deDE'], ['REGION', 'sz', 'EU'], ['WEB_TOKEN', 'hex', TOKEN]]
+
+    def test_the_launch_options_go_into_the_games_prefix(self):
+        state, asked = self.prepare({'ok': True, 'code': 'S1', 'values': self.VALUES,
+                                     'keys': [{'code': 'BNA', 'values': [['REGION', 'sz', 'EU']]}]})
+        self.assertEqual('launch options for S1 written (6 values, 2 keys)', state)
+        self.assertEqual({'op': 'battlenet-launch', 'store': 'battlenet', 'id': 's1', 'user': 'steamuser', 'locale': 'deDE'}, asked[0])
+        reg = (self.compat_data / 'pfx/user.reg').read_text()
+        self.assertIn(r'[Software\\Blizzard Entertainment\\Battle.net\\Launch Options\\S1]', reg)
+        self.assertIn('"REGION"="EU"', reg)
+        self.assertIn('"LOCALE"="deDE"', reg)
+        self.assertIn('"CONNECTION_STRING"=""', reg)
+        self.assertIn('"ACCOUNT"=hex:' + ','.join(['02'] * 40), reg)
+        self.assertIn('"WEB_TOKEN"=hex:' + ','.join(['01'] * 120), reg)
+        self.assertIn(r'[Software\\Blizzard Entertainment\\Battle.net\\Launch Options\\BNA]', reg)
+
+    def test_every_key_is_published_in_one_replacement_and_an_unchanged_launch_adds_nothing(self):
+        answer = {'ok': True, 'code': 'S1', 'values': self.VALUES, 'keys': [{'code': 'BNA', 'values': [['REGION', 'sz', 'EU']]}]}
+        reg = self.compat_data / 'pfx/user.reg'
+        real = os.replace
+        replaced = []
+
+        def spy(src, dst):
+            replaced.append(str(dst))
+            return real(src, dst)
+        with patch.object(store.os, 'replace', spy):
+            self.prepare(answer)
+            self.assertEqual([str(reg)], replaced)
+            first = reg.read_text()
+            self.prepare(answer)
+            self.assertEqual(1, len(replaced))
+        self.assertEqual(first, reg.read_text())
+
+    def test_a_failed_write_leaves_the_registry_as_it_was(self):
+        reg = self.compat_data / 'pfx/user.reg'
+        before = reg.read_text()
+        with patch.object(store.os, 'replace', side_effect=OSError('disk full')):
+            with self.assertRaises(OSError):
+                self.prepare({'ok': True, 'code': 'S1', 'values': self.VALUES})
+        self.assertEqual(before, reg.read_text())
+        self.assertEqual([], [p.name for p in reg.parent.iterdir() if p.name.endswith('.droiddeck-tmp')])
+
+    def test_a_signed_out_launch_does_not_keep_the_last_accounts_token(self):
+        self.prepare({'ok': True, 'code': 'S1', 'values': self.VALUES, 'keys': [{'code': 'BNA', 'values': [['REGION', 'sz', 'EU']]}]})
+        reg = self.compat_data / 'pfx/user.reg'
+        reg.write_text(reg.read_text() + '\n[Software\\\\Other] 1\n"Keep"="me"\n')
+        state, _ = self.prepare({'ok': False, 'reason': 'signed-out'})
+        self.assertEqual('sign-in signed-out (earlier launch options cleared)', state)
+        text = reg.read_text()
+        self.assertNotIn('Launch Options', text)
+        self.assertNotIn('WEB_TOKEN', text)
+        self.assertIn('"Keep"="me"', text)
+
+    def test_a_launch_whose_old_token_cannot_be_cleared_does_not_start(self):
+        self.prepare({'ok': True, 'code': 'S1', 'values': self.VALUES})
+        with patch.object(store, 'clear_launch_options', side_effect=OSError('read-only')):
+            state, _ = self.prepare({'ok': False, 'reason': 'signed-out'})
+        self.assertTrue(state.startswith(store.STALE_TOKEN))
+        with patch.object(store, 'find_store_game', return_value=(self.folder, {'store': 'battlenet', 'id': 'S1'})), \
+                patch.object(store, 'prepare_battlenet', return_value=state), \
+                patch.dict(os.environ, {'STEAM_COMPAT_DATA_PATH': str(self.compat_data)}):
+            self.assertEqual(store.RAN_FAILED, store.main([str(self.folder / 'x.bat')]))
+
+    def test_malformed_extra_keys_are_refused_whole(self):
+        for keys in ('BNA', ['BNA'], [{'code': 'BNA', 'values': [['REGION', 'sz', 'EU']]}, 'junk']):
+            state, _ = self.prepare({'ok': True, 'code': 'S1', 'values': self.VALUES, 'keys': keys})
+            self.assertTrue(state.startswith('answer-unusable'), state)
+        self.assertNotIn('Launch Options', (self.compat_data / 'pfx/user.reg').read_text())
+
+    def test_no_launch_channel_is_found_before_a_prefix_is_made(self):
+        shutil.rmtree(self.compat_data / 'pfx')
+        with patch.object(store, 'create_prefix') as create:
+            state = store.prepare_battlenet(self.folder, self.sidecar, str(self.compat_data), '', '/proton')
+        self.assertEqual('no-channel', state)
+        create.assert_not_called()
+
+    def test_a_refused_sign_in_leaves_the_prefix_alone(self):
+        state, _ = self.prepare({'ok': False, 'reason': 'signed-out'})
+        self.assertEqual('sign-in signed-out (earlier launch options cleared)', state)
+        self.assertNotIn('Launch Options', (self.compat_data / 'pfx/user.reg').read_text())
+
+    def test_an_unusable_answer_is_not_written(self):
+        for answer in ({'ok': True, 'code': 'S1"]', 'values': self.VALUES},
+                       {'ok': True, 'code': 'S1', 'values': [['WEB_TOKEN', 'hex', 'zz']]},
+                       {'ok': True, 'code': 'S1', 'values': [['LOCALE', 'sz', 'a"\nb']]},
+                       {'ok': True, 'code': 'S1', 'values': [['bad name', 'sz', 'x']]},
+                       {'ok': True, 'code': 'S1', 'values': []},
+                       {'ok': True, 'code': 'S1', 'values': self.VALUES, 'keys': [{'code': 'B"NA', 'values': self.VALUES}]}):
+            state, _ = self.prepare(answer)
+            self.assertTrue(state.startswith('answer-unusable'), state)
+        self.assertNotIn('Launch Options', (self.compat_data / 'pfx/user.reg').read_text())
+
+    def test_no_answer_or_an_unusable_one_never_leaves_the_last_accounts_options(self):
+        self.prepare({'ok': True, 'code': 'S1', 'values': self.VALUES})
+        reg = self.compat_data / 'pfx/user.reg'
+        self.assertIn('Launch Options', reg.read_text())
+        state, _ = self.prepare({'ok': True, 'code': 'S1', 'values': []})
+        self.assertTrue(state.startswith('answer-unusable'), state)
+        self.assertNotIn('Launch Options', reg.read_text())
+        self.prepare({'ok': True, 'code': 'S1', 'values': self.VALUES})
+        with patch.object(store, 'clear_launch_options', side_effect=OSError('read-only')):
+            for answer in ({'ok': True, 'code': 'S1', 'values': []}, {'ok': False, 'reason': 'refused'}):
+                state, _ = self.prepare(answer)
+                self.assertTrue(state.startswith(store.STALE_TOKEN), state)
+
+    def test_a_launch_with_no_channel_does_not_keep_the_last_accounts_options(self):
+        self.prepare({'ok': True, 'code': 'S1', 'values': self.VALUES})
+        reg = self.compat_data / 'pfx/user.reg'
+        self.assertIn('Launch Options', reg.read_text())
+        state = store.prepare_battlenet(self.folder, self.sidecar, str(self.compat_data), '', '/proton')
+        self.assertTrue(state.startswith('no-channel'), state)
+        self.assertNotIn('Launch Options', reg.read_text())
+        self.prepare({'ok': True, 'code': 'S1', 'values': self.VALUES})
+        with patch.object(store, 'clear_launch_options', side_effect=OSError('read-only')):
+            state = store.prepare_battlenet(self.folder, self.sidecar, str(self.compat_data), '', '/proton')
+        self.assertTrue(state.startswith(store.STALE_TOKEN), state)
+
+    def test_an_answer_that_is_not_an_object_clears_the_options_instead_of_raising(self):
+        self.prepare({'ok': True, 'code': 'S1', 'values': self.VALUES})
+        reg = self.compat_data / 'pfx/user.reg'
+        for answer in ([1, 2], 'yes', 7):
+            state, _ = self.prepare(answer)
+            self.assertTrue(state.startswith('sign-in unusable-answer'), state)
+            self.assertNotIn('Launch Options', reg.read_text())
+
+    def test_the_prefix_user_is_the_one_wine_reports(self):
+        self.assertEqual('steamuser', store.prefix_user(str(self.compat_data)))
+        other = self.root / 'other'
+        (other / 'pfx/drive_c/users/kurt').mkdir(parents=True)
+        self.assertEqual('kurt', store.prefix_user(str(other)))
