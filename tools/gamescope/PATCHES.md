@@ -568,7 +568,8 @@ through `gamescopectl`. At 0 a finger warp keeps the cursor hidden and marks it 
 moves the pointer also stamps `ulLastHiddenTouchMoveTime`. X cannot say who moved its pointer, so
 `MouseCursor::UpdatePosition` leaves the cursor hidden for an X pointer move within `TouchPointerMoveWindow` (500 ms)
 of that stamp, which covers Xwayland's lag and coalesced warps without counting them, and forced relative mouse no
-longer re-shows a cursor a finger hid. Mouse motion, button presses and nested pointer warps clear both and show the
+longer re-shows a cursor a finger hid. Both checks run under `wlserver_lock`, which finger warps hold, so a
+finger hide that lands while the compositor thread decides is never undone by that older decision. Mouse motion, button presses and nested pointer warps clear both and show the
 cursor; controller cursors moved through XTest and the game's own warps show it and clear both once the window has
 passed, and right away after a tap that did not move the pointer. Passthrough, which Big Picture uses, never warps the pointer for a
 finger and is unchanged.

@@ -38,12 +38,14 @@ index 7bae6cd..9ded455 100644
 +    }
  }
 diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
-index d80af9c..5b3a19c 100644
+index d80af9c..084286a 100644
 --- a/src/steamcompmgr.cpp
 +++ b/src/steamcompmgr.cpp
-@@ -2102,7 +2102,11 @@ void MouseCursor::UpdatePosition()
+@@ -2101,8 +2101,14 @@ void MouseCursor::UpdatePosition()
+ 	{
  		m_x = root_x;
  		m_y = root_y;
++		wlserver_lock();
  		wlserver.ulLastMovedCursorTime = get_time_in_nanos();
 -		wlserver.bCursorHidden = !wlserver.bCursorHasImage;
 +		if ( gamescope::PointerMoveShowsCursor( get_time_in_nanos(), wlserver.ulLastHiddenTouchMoveTime ) )
@@ -51,18 +53,25 @@ index d80af9c..5b3a19c 100644
 +			wlserver.bCursorHidden = !wlserver.bCursorHasImage;
 +			wlserver_end_touch_cursor_hide();
 +		}
++		wlserver_unlock();
  		hasRepaintNonBasePlane = true;
  	}
  }
-@@ -2127,7 +2131,7 @@ void MouseCursor::checkSuspension()
+@@ -2127,11 +2133,13 @@ void MouseCursor::checkSuspension()
  	if ( ShouldDrawCursor() )
  	{
  		const bool suspended = int64_t( get_time_in_nanos() ) - int64_t( wlserver.ulLastMovedCursorTime ) > int64_t( cursorHideTime );
 -		if ( relative_mouse_forced() && wlserver.bCursorHidden )
++		wlserver_lock();
 +		if ( gamescope::ForcedRelativeShowsCursor( relative_mouse_forced(), wlserver.bCursorHidden, wlserver.bCursorHiddenByTouch ) )
  		{
  			wlserver.bCursorHidden = false;
  			hasRepaintNonBasePlane = true;
+ 		}
++		wlserver_unlock();
+ 		if (!wlserver.bCursorHidden && suspended && !relative_mouse_forced()) {
+ 			wlserver.bCursorHidden = true;
+ 
 diff --git a/src/wlserver.cpp b/src/wlserver.cpp
 index e07b5d9..d8a1b8b 100644
 --- a/src/wlserver.cpp

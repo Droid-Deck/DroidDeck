@@ -175,6 +175,27 @@ class GamescopeTouchCursorTest(unittest.TestCase):
             "\t\t\twlserver_end_touch_cursor_hide();\n",
             added,
         )
+        self.assertIn(
+            "\t\twlserver_lock();\n"
+            "\t\twlserver.ulLastMovedCursorTime = get_time_in_nanos();\n"
+            "\t\tif ( gamescope::PointerMoveShowsCursor( get_time_in_nanos(), wlserver.ulLastHiddenTouchMoveTime ) )\n"
+            "\t\t{\n"
+            "\t\t\twlserver.bCursorHidden = !wlserver.bCursorHasImage;\n"
+            "\t\t\twlserver_end_touch_cursor_hide();\n"
+            "\t\t}\n"
+            "\t\twlserver_unlock();\n",
+            added,
+        )
+        self.assertIn(
+            "\t\twlserver_lock();\n"
+            "\t\tif ( gamescope::ForcedRelativeShowsCursor( relative_mouse_forced(), wlserver.bCursorHidden, wlserver.bCursorHiddenByTouch ) )\n"
+            "\t\t{\n"
+            "\t\t\twlserver.bCursorHidden = false;\n"
+            "\t\t\thasRepaintNonBasePlane = true;\n"
+            "\t\t}\n"
+            "\t\twlserver_unlock();\n",
+            added,
+        )
         self.assertIn("TEST_CASE(\"mouse, nested pointer and synthetic warps keep their cursor behaviour\"", added)
 
     def test_the_app_sends_its_touch_cursor_switch_to_gamescope(self):
