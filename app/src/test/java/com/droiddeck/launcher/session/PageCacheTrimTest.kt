@@ -32,6 +32,19 @@ class PageCacheTrimTest {
       assertNull(recent.lookup(card, deadline))
     }
 
+    @Test fun aCancelledCollectorCannotPublishItsPartialListWhenTheServiceRunsAgain() {
+      var running = true
+      val active = PageCacheTrim.untilCancelled { running }
+      assertTrue(active.asBoolean)
+      running = false
+      assertFalse(active.asBoolean)
+      running = true
+      val recent = PageCacheTrim.RecentScan()
+      val root = java.io.File("/storage/card")
+      assertFalse(recent.publish(root, 0, listOf("partial".toByteArray()), active))
+      assertNull(recent.lookup(root, 1))
+    }
+
     @Test fun aCancelledWalkAndAnOldExpiryCannotReplaceANewerScan() {
       val root = java.io.File("/storage/card")
       val recent = PageCacheTrim.RecentScan()

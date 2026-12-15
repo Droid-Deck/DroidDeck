@@ -56,10 +56,19 @@ internal object PageCacheTrim {
             (mem.freeKb < 1024 * 1024 && built >= 128 * 1024)
     }
 
+    internal fun untilCancelled(alive: () -> Boolean): BooleanSupplier {
+      // The collector and its caller run on the same worker. A stopped service can briefly run again.
+      var active = true
+      return BooleanSupplier {
+        active = active && alive()
+        active
+      }
+    }
+
     fun start(localRoot: File, libraryRoot: () -> File?, alive: () -> Boolean) {
         // A new service instance can start while the previous instance is still scanning.
         val id = synchronized(library) { generation.incrementAndGet() }
-        val active = BooleanSupplier { generation.get() == id && alive() }
+        val active = untilCancelled { generation.get() == id && alive() }
         Thread({
             var baseline = 0L
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
