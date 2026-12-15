@@ -1723,6 +1723,7 @@
     <string name="main_open_dev_options">Ouvrez les options pour les développeurs dans les paramètres</string>
     <string name="upd_unknown_apps_failed">Impossible d\'ouvrir le paramètre Android « Installer des applis inconnues »</string>
     <string name="upd_couldnt_check">Vérification impossible : %1$s</string>
+    <string name="upd_link_missing">La version %1$s n’est plus publiée</string>
     <string name="upd_no_download">Cette version ne propose aucun téléchargement pour cette copie de DroidDeck</string>
     <string name="upd_stop_first">Arrêtez d\'abord la session en cours, puis mettez à jour</string>
     <string name="upd_stage_downloading">Téléchargement</string>

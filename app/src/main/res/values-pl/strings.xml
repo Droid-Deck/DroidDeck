@@ -1738,6 +1738,7 @@
     <string name="main_open_dev_options">Otwórz Opcje programisty w Ustawieniach</string>
     <string name="upd_unknown_apps_failed">Nie udało się otworzyć ustawienia systemu Android „Instalowanie nieznanych aplikacji”</string>
     <string name="upd_couldnt_check">Nie udało się sprawdzić: %1$s</string>
+    <string name="upd_link_missing">Kompilacja %1$s nie jest już opublikowana</string>
     <string name="upd_no_download">Ta wersja nie ma pliku do pobrania dla tej kopii DroidDeck</string>
     <string name="upd_stop_first">Najpierw zatrzymaj działającą sesję, a potem zaktualizuj</string>
     <string name="upd_stage_downloading">Pobieranie</string>

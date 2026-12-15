@@ -1710,6 +1710,7 @@
     <string name="main_open_dev_options">Fejlesztői beállítások megnyitása a Beállításokban</string>
     <string name="upd_unknown_apps_failed">Nem sikerült megnyitni az Android „Ismeretlen alkalmazások telepítése” beállítását</string>
     <string name="upd_couldnt_check">Nem sikerült ellenőrizni: %1$s</string>
+    <string name="upd_link_missing">A(z) %1$s build már nem érhető el</string>
     <string name="upd_no_download">Ez a build nem rendelkezik letöltéssel a DroidDeck ezen másolatához</string>
     <string name="upd_stop_first">Előbb állítsa le a futó munkamenetet, majd frissítsen</string>
     <string name="upd_stage_downloading">Letöltés</string>

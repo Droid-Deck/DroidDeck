@@ -1697,6 +1697,7 @@
     <string name="main_open_dev_options">Buka Pilihan pembangun dalam Tetapan</string>
     <string name="upd_unknown_apps_failed">Tidak dapat membuka tetapan “Pasang apl tidak diketahui” Android</string>
     <string name="upd_couldnt_check">Tidak dapat menyemak: %1$s</string>
+    <string name="upd_link_missing">Binaan %1$s tidak lagi diterbitkan</string>
     <string name="upd_no_download">Binaan ini tidak mempunyai muat turun untuk salinan DroidDeck ini</string>
     <string name="upd_stop_first">Hentikan sesi yang berjalan dahulu, kemudian kemas kini</string>
     <string name="upd_stage_downloading">Memuat turun</string>

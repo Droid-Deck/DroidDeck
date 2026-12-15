@@ -1710,6 +1710,7 @@
     <string name="main_open_dev_options">Åpne Utvikleralternativer i Innstillinger</string>
     <string name="upd_unknown_apps_failed">Kunne ikke åpne Androids innstilling «Installer ukjente apper»</string>
     <string name="upd_couldnt_check">Kunne ikke sjekke: %1$s</string>
+    <string name="upd_link_missing">Bygg %1$s er ikke lenger publisert</string>
     <string name="upd_no_download">Denne builden har ingen nedlasting for denne kopien av DroidDeck</string>
     <string name="upd_stop_first">Avslutt den kjørende sesjonen først, og oppdater så</string>
     <string name="upd_stage_downloading">Laster ned</string>

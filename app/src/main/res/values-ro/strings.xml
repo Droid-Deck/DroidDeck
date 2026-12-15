@@ -1724,6 +1724,7 @@
     <string name="main_open_dev_options">Deschide Opțiunile pentru dezvoltatori din Setări</string>
     <string name="upd_unknown_apps_failed">Setarea Android „Instalează aplicații necunoscute” nu a putut fi deschisă</string>
     <string name="upd_couldnt_check">Nu s-a putut verifica: %1$s</string>
+    <string name="upd_link_missing">Versiunea %1$s nu mai este publicată</string>
     <string name="upd_no_download">Această versiune nu are o descărcare pentru această copie de DroidDeck</string>
     <string name="upd_stop_first">Oprește mai întâi sesiunea în curs, apoi actualizează</string>
     <string name="upd_stage_downloading">Se descarcă</string>

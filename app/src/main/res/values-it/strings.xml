@@ -1715,6 +1715,7 @@
     <string name="main_open_dev_options">Apri Opzioni sviluppatore in Impostazioni</string>
     <string name="upd_unknown_apps_failed">Impossibile aprire l\'impostazione Android “Installa app sconosciute”</string>
     <string name="upd_couldnt_check">Impossibile controllare: %1$s</string>
+    <string name="upd_link_missing">La build %1$s non è più pubblicata</string>
     <string name="upd_no_download">Questa build non ha un download per questa copia di DroidDeck</string>
     <string name="upd_stop_first">Interrompi prima la sessione in corso, poi aggiorna</string>
     <string name="upd_stage_downloading">Download</string>
