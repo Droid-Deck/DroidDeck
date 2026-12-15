@@ -18,7 +18,6 @@
 #include <unistd.h>
 
 namespace {
-// Shared with the hooks through HookImplParams (ADRENOTOOLS_DRIVER_CONTEXT_PRIORITY).
 std::atomic<uint32_t> contextPriority{0};
 std::atomic<uint32_t> contextsRaised{0};
 }

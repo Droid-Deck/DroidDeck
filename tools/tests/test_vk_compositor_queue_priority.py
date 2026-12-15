@@ -44,7 +44,6 @@ static VkResult fake_create(VkPhysicalDevice pd, const VkDeviceCreateInfo *dci, 
     const VkDeviceQueueGlobalPriorityCreateInfoEXT *gp = dci->pQueueCreateInfos[0].pNext;
     if (gp) assert(gp->sType == VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_EXT && !gp->pNext);
     high_seen[calls] = gp ? gp->globalPriority : VK_QUEUE_GLOBAL_PRIORITY_MEDIUM_EXT;
-    /* KGSL contexts are raised exactly when the Vulkan request is made. */
     assert(kgsl_priority == (gp ? VKP_KGSL_PRIORITY : 0u));
     const VkResult r = answers[calls++];
     if (r == VK_SUCCESS) *out = 42;
@@ -110,7 +109,6 @@ int main(void) {
 
 class CompositorQueuePriorityTest(unittest.TestCase):
     def test_high_priority_is_requested_and_dropped_when_the_driver_refuses_it(self):
-        # Also checks that the KGSL priority (Turnip) is set only together with the Vulkan request and reset after.
         compiler = shutil.which(os.environ.get("CC", "cc"))
         if not compiler:
             self.fail("A C compiler is required for the compositor queue priority test")

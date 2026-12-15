@@ -34,8 +34,7 @@
 #define LOGE(...) droiddeck_log("error", __VA_ARGS__)
 #define MOD_INVALID VKP_MOD_INVALID
 #include "../../adrenotools/include/adrenotools/driver.h"
-/* KGSL priority of the compositor's draw contexts when its queue asks for high global priority (1 highest .. 15
- * lowest, KGSL's default 8), as in ZeroFG's original Xendroid integration. */
+/* KGSL: 1 highest .. 15 lowest, default 8. */
 #define VKP_KGSL_PRIORITY 4
 
 enum vkp_image_source {
@@ -837,9 +836,7 @@ static VkResult create_device(const VkDeviceCreateInfo *dci, VkDeviceQueueCreate
         .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_EXT,
         .globalPriority = VK_QUEUE_GLOBAL_PRIORITY_HIGH_EXT};
     qci->pNext = *high_priority ? &gp : NULL;
-    /* Turnip on KGSL accepts the Vulkan request without acting on it. With a custom driver, the adrenotools hook
-     * (libkgsl_priority_hook.so) sets the KGSL priority of the draw contexts this vkCreateDevice creates. It is raised
-     * only together with the Vulkan request, so a driver that refuses the request gets neither. */
+    /* Turnip on KGSL accepts the request without acting on it. */
     adrenotools_set_context_priority(*high_priority ? VKP_KGSL_PRIORITY : 0);
     VkResult dr = g_vk.CreateDevice(g_pd, dci, NULL, &g_dev);
     if (dr == VK_ERROR_NOT_PERMITTED_EXT && *high_priority) {

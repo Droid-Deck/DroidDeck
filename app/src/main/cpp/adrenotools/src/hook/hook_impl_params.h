@@ -16,8 +16,8 @@ struct HookImplParams {
     std::string customDriverName;
     std::string fileRedirectDir;
     adrenotools_gpu_mapping *nextGpuMapping;
-    std::atomic<uint32_t> *contextPriority; //!< KGSL priority for draw contexts created now (0: the driver's own)
-    std::atomic<uint32_t> *contextsRaised; //!< Draw contexts created with such a priority
+    std::atomic<uint32_t> *contextPriority;
+    std::atomic<uint32_t> *contextsRaised;
 
     HookImplParams(int featureFlags, const char *tmpLibDir, const char *hookLibDir, const char *customDriverDir,
                   const char *customDriverName, const char *fileRedirectDir, adrenotools_gpu_mapping *nextGpuMapping,

@@ -83,7 +83,6 @@ __attribute__((visibility("default"))) void *hook_android_dlopen_ext(const char 
     }
 
     if (hook_params->featureFlags & ADRENOTOOLS_DRIVER_CONTEXT_PRIORITY) {
-        // Not fatal: without it the driver's contexts keep its own priority
         if (linkernsbypass_namespace_dlopen("libkgsl_priority_hook.so", RTLD_GLOBAL, driverNs))
             LOGI("hook_android_dlopen_ext: applied libkgsl_priority_hook");
         else
@@ -169,8 +168,7 @@ __attribute__((visibility("default"))) FILE *hook_fopen(const char *filename, co
     return fopen(replacement.c_str(), mode);
 }
 
-// Whether fd is a KGSL device node (/dev/kgsl-3d0): the ioctl number alone
-// could in principle belong to another driver.
+// The ioctl number alone could belong to another driver.
 static bool is_kgsl_fd(int fd) {
     char path[32];
     char target[64];
@@ -182,8 +180,6 @@ static bool is_kgsl_fd(int fd) {
     return strstr(target, "/dev/kgsl") != nullptr;
 }
 
-// Every ioctl the driver makes passes here; only a draw context's creation is
-// changed, and only while a priority is set: its KGSL priority field.
 __attribute__((visibility("default"))) int hook_ioctl(int fd, int request, void *arg) {
     if (static_cast<uint32_t>(request) == static_cast<uint32_t>(IOCTL_KGSL_DRAWCTXT_CREATE) && arg &&
         hook_params && hook_params->contextPriority) {
@@ -193,7 +189,7 @@ __attribute__((visibility("default"))) int hook_ioctl(int fd, int request, void 
             create->flags = (create->flags & ~KGSL_CONTEXT_PRIORITY_MASK) |
                             ((priority << KGSL_CONTEXT_PRIORITY_SHIFT) & KGSL_CONTEXT_PRIORITY_MASK);
             int ret{ioctl(fd, request, arg)};
-            // The log call may change errno (liblog's socket write): the driver must see the ioctl's own error.
+            // liblog can change errno.
             int saved_errno{errno};
             if (!ret && hook_params->contextsRaised)
                 hook_params->contextsRaised->fetch_add(1, std::memory_order_acq_rel);
