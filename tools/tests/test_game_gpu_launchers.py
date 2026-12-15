@@ -113,7 +113,7 @@ class GameGpuLaunchersTest(unittest.TestCase):
 
     def flatpak_filesystems(self, granted, options=()):
         self.permissions.write_text("[Context]\nshared=network;ipc;\nfilesystems=%s\n" % granted)
-        self.flatpak(options=options)
+        self.flatpak(dict(SESSION, HOME="/root"), options=options)
         return [a for a in self.args.read_text().splitlines() if a.startswith("--filesystem=")]
 
     def test_host_access_reaches_the_home_folder_and_its_mounts(self):
@@ -151,6 +151,35 @@ class GameGpuLaunchersTest(unittest.TestCase):
         for denial in ("--nofilesystem=host", "--nofilesystem=host:reset", "--nofilesystem=home", "--nofilesystem=home:ro"):
             self.assertEqual([], self.flatpak_filesystems("host;", options=(denial,)), denial)
         self.assertEqual(["--filesystem=home"], self.flatpak_filesystems("host;", options=("--nofilesystem=xdg-music",)))
+
+    def test_a_denial_of_the_session_home_path_keeps_the_home_folder_hidden(self):
+        for layer in ("system-global", "user-org.example.App"):
+            self.override(layer, "!/root;")
+            self.assertEqual([], self.flatpak_filesystems("host:ro;"), layer)
+            (self.overrides / layer).unlink()
+        for denial in ("--nofilesystem=/root", "--nofilesystem=/root/", "--nofilesystem=~", "--nofilesystem=~/"):
+            self.assertEqual([], self.flatpak_filesystems("host;", options=(denial,)), denial)
+
+    def test_unrelated_path_denials_keep_the_home_grant(self):
+        self.override("user-org.example.App", "!/root/Games;!/home;")
+        self.assertEqual(["--filesystem=home"], self.flatpak_filesystems("host;"))
+        self.assertEqual(["--filesystem=home:ro"],
+                         self.flatpak_filesystems("host:ro;", options=("--nofilesystem=/root/ROMs/private",)))
+
+    def test_the_home_grant_follows_the_launch_time_host_mode(self):
+        self.assertEqual(["--filesystem=home:ro", "--filesystem=host:ro"],
+                         self.flatpak_filesystems("host;", options=("--filesystem=host:ro",)))
+        self.assertEqual(["--filesystem=home", "--filesystem=host"],
+                         self.flatpak_filesystems("host:ro;", options=("--filesystem=host",)))
+        self.assertEqual(["--filesystem=home:ro", "--filesystem=host:ro"],
+                         self.flatpak_filesystems("xdg-download;", options=("--filesystem=host:ro",)))
+        self.assertEqual(["--filesystem=home", "--filesystem=xdg-music:ro"],
+                         self.flatpak_filesystems("host;", options=("--filesystem=xdg-music:ro",)))
+
+    def test_an_explicit_launch_time_home_grant_is_left_alone(self):
+        for grant in ("--filesystem=home:ro", "--filesystem=/root:ro", "--filesystem=~"):
+            self.assertEqual([grant], self.flatpak_filesystems("host;", options=(grant,)), grant)
+        self.assertEqual(["--filesystem=host"], self.flatpak_filesystems("home:ro;host;", options=("--filesystem=host",)))
 
     def test_a_snap_gets_the_game_setting_unless_it_is_chromium(self):
         try:

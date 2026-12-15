@@ -12,11 +12,30 @@ if [ -n "${DD_INSIDE:-}" ] || [ -n "${GAMESCOPE_WAYLAND_DISPLAY:-}" ]; then
   export XDG_SESSION_TYPE=x11
   options=(--nosocket=wayland --socket=x11)
 fi
+home_path() {
+  local path=${1#!}
+  case $path in *:ro|*:rw|*:create|*:reset) path=${path%:*} ;; esac
+  case $path in home|"~"|"~/"|"$HOME"|"$HOME/") return 0 ;; esac
+  return 1
+}
+names_home() {
+  local entry
+  local -a entries
+  IFS=';' read -ra entries <<< "$1"
+  for entry in "${entries[@]}"; do
+    home_path "$entry" && return 0
+  done
+  return 1
+}
 app=
-denied=
+own_home=
+launch_home=
 for arg in "$@"; do
   case $arg in
-    --nofilesystem=home|--nofilesystem=home:*|--nofilesystem=host|--nofilesystem=host:*) denied=1 ;;
+    --nofilesystem=host|--nofilesystem=host:*) own_home=1 ;;
+    --filesystem=host:ro) launch_home=home:ro ;;
+    --filesystem=host|--filesystem=host:*) launch_home=home ;;
+    --filesystem=*|--nofilesystem=*) home_path "${arg#*=}" && own_home=1 ;;
     -*) ;;
     *) app=$arg; break ;;
   esac
@@ -29,19 +48,16 @@ filesystems=
 [ -n "$location" ] && filesystems=$(flatpak info --show-permissions "$app" 2>/dev/null | sed -n 's/^filesystems=//p')
 home=
 case ";$filesystems" in
-  *";home;"*|*";home:"*) ;;
   *";host:ro;"*) home=home:ro ;;
   *";host;"*|*";host:"*) home=home ;;
 esac
-if [ -n "$home" ] && [ -z "$denied" ]; then
+[ -n "$launch_home" ] && home=$launch_home
+if [ -n "$home" ] && [ -z "$own_home" ] && ! names_home "$filesystems"; then
   overrides=$(for scope in --system --user; do
     flatpak override "$scope" --show
     flatpak override "$scope" --show "$app"
   done 2>/dev/null | sed -n 's/^filesystems=//p' | tr '\n' ';')
-  case ";$overrides" in
-    *";!home;"*) ;;
-    *) options+=(--filesystem=$home) ;;
-  esac
+  names_home "$overrides" || options+=(--filesystem=$home)
 fi
 echo "== flatpak run ${options[*]} $*"
 if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-run-session >/dev/null 2>&1; then
