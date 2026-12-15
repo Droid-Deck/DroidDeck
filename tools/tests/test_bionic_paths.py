@@ -66,6 +66,29 @@ class ToolArguments(unittest.TestCase):
     def test_wine_keeps_the_guest_root(self):
         self.assertIn('DROIDDECK_GUEST_ROOT) ;;', LAUNCH.read_text())
 
+    def test_only_upscaler_wine_on_npu_devices_searches_for_fastrpc(self):
+        text = LAUNCH.read_text()
+        block = text[text.index('LIBS=$PACK/egl:'):text.index('is_builtin()')]
+        base = '/pack/egl:/files/lib:/pack/lib:/system/lib64'
+        with tempfile.TemporaryDirectory() as tmp:
+            block = re.sub(r'(/system)?/vendor/lib64', tmp + r'\g<0>', block)
+            script = block + 'linker() { echo "$LD_LIBRARY_PATH"; }\nLINKER=linker\nwine_\nwineserver_\n'
+
+            def libs(layer=':/layer', npu='1'):
+                env = dict(PACK='/pack', F='/files', UPSCALE_LAYER=layer, DROIDDECK_UPSCALE_NPU=npu)
+                wine, server = subprocess.check_output(['sh', '-c', script], env=env, text=True).splitlines()
+                self.assertEqual(base, server)
+                return wine
+
+            self.assertEqual(base, libs())
+            for name in ('system/vendor/lib64', 'vendor/lib64'):
+                vendor = Path(tmp) / name
+                vendor.mkdir(parents=True)
+                (vendor / 'libcdsprpc.so').touch()
+                self.assertEqual(f'{base}:{vendor}', libs())
+            self.assertEqual(base, libs(layer=''))
+            self.assertEqual(base, libs(npu='0'))
+
     def test_directaudio_settings_reach_the_built_in_driver(self):
         text = LAUNCH.read_text()
         block = text[text.index('KEEP="'):text.index('export PATH=/system/bin')]

@@ -201,11 +201,21 @@ case "$KEEP" in *" mesa_glthread "*) ;; *) export mesa_glthread=false ;; esac
 
 # egl/ first: the layer's own lib/ carries a Wayland-only Mesa EGL of the same names, which winex11 cannot use
 LIBS=$PACK/egl:$F/lib:$PACK/lib:/system/lib64
+# A bundled QNN stub loaded outside sphal needs FastRPC in Wine's own namespace.
+# The upscaler can switch to an NPU engine while the game is running.
+WINE_LIBS=$LIBS
+if [ -n "$UPSCALE_LAYER" ] && [ "${DROIDDECK_UPSCALE_NPU:-}" = 1 ]; then
+  for dir in /vendor/lib64 /system/vendor/lib64; do
+    [ -r "$dir/libcdsprpc.so" ] || continue
+    WINE_LIBS=$LIBS:$dir
+    break
+  done
+fi
 SEMPOOL=
 case "${DD_SEMPOOL:-}" in ""|0) ;; *) SEMPOOL=$PACK/preload/libsempool.so: ;; esac
 PRELOAD=$PACK/preload/libexecshim.so:$PACK/preload/libnotag.so:$PACK/preload/libfakeinput.so:$PACK/preload/libsteamshm.so
 WINE_PRELOAD=$PACK/preload/libexecshim.so:$PACK/preload/libnotag.so:$SEMPOOL$PACK/preload/libfakeinput.so:$PACK/preload/libsteamshm.so
-wine_() { LD_LIBRARY_PATH=$LIBS LD_PRELOAD=$WINE_PRELOAD "$LINKER" "$F/lib/wine/aarch64-unix/wine" "$@"; }
+wine_() { LD_LIBRARY_PATH=$WINE_LIBS LD_PRELOAD=$WINE_PRELOAD "$LINKER" "$F/lib/wine/aarch64-unix/wine" "$@"; }
 wineserver_() { LD_LIBRARY_PATH=$LIBS LD_PRELOAD=$PRELOAD "$LINKER" "$F/bin/wineserver" "$@"; }
 
 is_builtin() { head -c 128 "$1" 2>/dev/null | grep -q "Wine builtin DLL"; }
