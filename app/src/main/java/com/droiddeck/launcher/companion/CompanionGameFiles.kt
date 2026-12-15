@@ -152,9 +152,10 @@ object CompanionGameFiles {
         fun extract(zip: ZipInputStream, pick: (String) -> String?) {
             while (true) {
                 val entry = zip.nextEntry ?: break
-                if (entry.isDirectory) continue
-                // Zips made by some Windows tools separate folders with backslashes.
-                val name = CompanionManifest.relative(entry.name.replace('\\', '/'), "download entry")
+                // Zips made by some Windows tools separate folders with backslashes, folder entries included.
+                val raw = entry.name.replace('\\', '/')
+                if (raw.endsWith('/')) continue
+                val name = CompanionManifest.relative(raw, "download entry")
                 if (name == from) {
                     found = true
                     // The inner zip is read straight from the outer one, which must stay open for the entries after it.
