@@ -343,7 +343,7 @@ int main(int argc, char **argv) {
 #endif
     }
     if (argc != 9) { fputs("path case width height format dmabuf effects frames required\n", stderr); return 2; }
-    int path = arg(argv[1], 0, 2), scenario = arg(argv[2], 0, 32);
+    int path = arg(argv[1], 0, 2), scenario = arg(argv[2], 0, 33);
     int width = arg(argv[3], 3, 32), height = arg(argv[4], 3, 32), fmt = arg(argv[5], 0, 3);
     int dmabuf = arg(argv[6], 0, 1), fx = arg(argv[7], 0, 1), frames = arg(argv[8], 1, 3);
     trace = UINT64_C(1469598103934665603);
@@ -378,6 +378,7 @@ int main(int argc, char **argv) {
         if (scenario == 11) d[0].dx = w + 1;
         if (scenario == 12) n = 0;
         if (scenario == 18) n = 8;
+        if (scenario == 33) { n = 2; d[1].blend = 1; d[1].dw /= 2; }
         if (scenario >= 24 && scenario <= 30) {
             setup_source(1, w / 2, h / 2, fmt, dmabuf, 0);
             d[0].sw = (float)inputs[0].w; d[0].sh = (float)inputs[0].h;
