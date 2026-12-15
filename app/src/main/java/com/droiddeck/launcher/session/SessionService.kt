@@ -4,6 +4,7 @@ import com.droiddeck.launcher.core.AddonPack
 import com.droiddeck.launcher.gpu.LinuxVulkanDriver
 import com.droiddeck.launcher.gpu.LinuxVulkanDriverManager
 import com.droiddeck.launcher.gpu.SystemVulkanDriver
+import com.droiddeck.launcher.hud.HudMetrics
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -114,6 +115,8 @@ class SessionService : Service() {
     private var suspendOperationPending = false
     private var pipTask = false
     private var suspendAttemptFailed = false
+    private val resumeRecovery = SuspendRecovery()
+    private val retryResume = Runnable { updateSuspendPolicy() }
     private var freezePending = false
     private var freezeCancelled = false
     private var pendingSteamGameId: String? = null
@@ -311,7 +314,7 @@ class SessionService : Service() {
             ACTION_XR_ACTIVITY_VISIBLE -> {
                 xrActivityVisible = true
                 updateBridgeNoFramePauseState()
-                resumeSession(panelVisible = false)
+                resumeSession(panelVisible = false, restartRecovery = false)
                 return START_NOT_STICKY
             }
             ACTION_XR_ACTIVITY_HIDDEN -> {
@@ -443,6 +446,8 @@ class SessionService : Service() {
         suspendOperationPending = false
         freezePending = false
         suspendAttemptFailed = false
+        resumeRecovery.reset()
+        mainHandler.removeCallbacks(retryResume)
         suspendController = null
         SessionState.micAvailable = false
         SessionState.micEnabled = false
@@ -751,6 +756,10 @@ class SessionService : Service() {
             guest.add("DD_VENC_SOCKET=" + encoder.socket.absolutePath)
         }
         com.droiddeck.launcher.gpu.ClockLogComponent(File(sessionDir, "clocks.log")).let {
+            it.attach(this)
+            components.add(it)
+        }
+        UpscaleLogComponent(File(sessionDir, "upscaler.log")).let {
             it.attach(this)
             components.add(it)
         }
@@ -1290,8 +1299,9 @@ class SessionService : Service() {
             linuxDriverId,
         )
         val bridge = com.droiddeck.launcher.core.DeviceSupport.vkBridge(this)
-        if (!bridge && !venus && SystemVulkanDriver.usesDefault(linuxDriverId)) {
+        if (SessionPrefs.systemDriverSteamPath(bridge, venus, linuxDriverId)) {
             SystemVulkanDriver.addEnvironment(this, guest)
+            if (SessionPrefs.steamGpuCompositingChosen(this, SessionState.mode)) guest.add("DD_STEAM_GPU_COMPOSITING=1")
         }
         com.droiddeck.launcher.wayland.WaylandCompositor.nativeSetDisplayBufferDriver(
             !bridge && !venus && LinuxVulkanDriverManager(this).rendersToDisplayBuffers(linuxDriverId),
@@ -1350,7 +1360,7 @@ class SessionService : Service() {
                 SessionArtifacts.markSteamLogs(it, File(SessionPrefs.steamRoot(this, arch), "logs"))
             }
         }
-        FexCatalog.cached(this)?.let { guest.addAll(FexCatalog.environment(it)) }
+        ComponentUpdater.fexLinux(this)?.let { guest.addAll(FexCatalog.environment(it)) }
         if (SessionState.mode == MODE_STEAM) {
             guest.add("DD_GAMESCOPE_STRETCH_16X9=" + (if (SessionPrefs.stretch16x9(this)) "1" else "0"))
         }
@@ -1604,7 +1614,7 @@ class SessionService : Service() {
             gpuMem.attach(this)
             components.add(gpuMem)
         }
-        val gpuStats = GpuStatsComponent(File(filesDir, "session/sys/kgsl-3d0"), LinuxRuntime.rootDir(this))
+        val gpuStats = GpuStatsComponent(File(filesDir, "session/sys/kgsl-3d0"), LinuxRuntime.rootDir(this), HudMetrics(this))
         if (gpuStats.prepare()) {
             gpuStats.attach(this)
             components.add(gpuStats)
@@ -2131,7 +2141,7 @@ class SessionService : Service() {
             return
         }
         if (SessionState.suspended) {
-            resumeSession()
+            resumeSession(restartRecovery = false)
             mainHandler.postDelayed(flushSteamGame, GAME_LAUNCH_RETRY_MS)
             return
         }
@@ -2190,7 +2200,7 @@ class SessionService : Service() {
                     }
                 }
                 gamePid = SteamGameProcess.runningPid(gameId, gamePid)
-                if (gamePid != null) {
+                if (gamePid != null || gameWindowOpen(gameId)) {
                     if (!seen) {
                         Log.i(TAG, "game $gameId started; tracking its exit")
                         mainHandler.post {
@@ -2298,10 +2308,17 @@ class SessionService : Service() {
     }
 
     private fun steamGameRunning(gameId: String): Boolean =
-        SteamGameProcess.running(gameId)
+        SteamGameProcess.running(gameId) || gameWindowOpen(gameId)
 
-    private fun resumeSession(panelVisible: Boolean = true) {
-        if (SessionState.suspended) SessionState.resumeRequested = true
+    private fun gameWindowOpen(gameId: String): Boolean =
+        SteamGameProcess.windowOpen(gameId, com.droiddeck.launcher.agent.AgentGuest.focus(this))
+
+    private fun resumeSession(panelVisible: Boolean = true, restartRecovery: Boolean = true) {
+        // An explicit resume restarts the pacing; an automatic one (XR visibility, a queued launch) only marks a
+        // request when an attempt is due, so an exhausted budget leaves the paused overlay idle.
+        if (resumeRecovery.request(restartRecovery, SystemClock.elapsedRealtime()) && SessionState.suspended) {
+            SessionState.resumeRequested = true
+        }
         if (panelVisible) activityVisible = true
         screenOn = readScreenOn()
         manualPauseRequested = false
@@ -2530,7 +2547,12 @@ class SessionService : Service() {
             controller.cancelFreeze()
         }
         if (shouldSuspend && SessionState.suspended && !suspendOperationPending) SessionState.resumeRequested = false
-        if (suspendOperationPending || suspendAttemptFailed || shouldSuspend == SessionState.suspended) return
+        // A session still held after a failed suspend or resume is released by paced resumes, whatever clears or
+        // sets the latch; only an explicit resume (resumeSession) restarts the pacing.
+        val held = SessionState.suspended && SessionState.resumeFailed && !shouldSuspend
+        if (!suspendOperationPending && resumeRecovery.holds(held, SystemClock.elapsedRealtime())) return
+        val recovering = suspendAttemptFailed && held
+        if (suspendOperationPending || (suspendAttemptFailed && !recovering) || shouldSuspend == SessionState.suspended) return
         val gen = sessionGen
         suspendOperationPending = true
         SessionEvents.record(if (shouldSuspend) "session.suspend_requested" else "session.resume_requested", mapOf(
@@ -2547,6 +2569,7 @@ class SessionService : Service() {
             val freezeNativeToken = nativeSleepToken
             val pageOut = steamSleepToken != null || nativeSleepToken != null || !activityVisible || !screenOn
             controller.freeze(pageOut = pageOut, spill = pageOut && SessionPrefs.diskSpill(this)) { success ->
+                val rollbackPending = !success && controller.rollbackPending
                 mainHandler.post {
                     if (gen != sessionGen || !SessionState.running) return@post
                     SessionState.suspending = false
@@ -2557,6 +2580,7 @@ class SessionService : Service() {
                         updateBridgeNoFramePauseState()
                         SessionState.resumeFailed = false
                         runCatching { com.droiddeck.launcher.power.PowerManager.onSuspendChanged(this, true) }
+                        resumeRecovery.reset()
                         SessionEvents.transition(SessionPhase.SUSPENDED, "session.suspended")
                         releaseLocks()
                         refreshNotification()
@@ -2571,6 +2595,14 @@ class SessionService : Service() {
                             SessionState.manualPause = false
                             Log.w(TAG, "could not confirm that the session stopped")
                         }
+                        // Some processes are still held: only a resume can release them.
+                        if (rollbackPending) {
+                            SessionState.suspended = true
+                            updateBridgeNoFramePauseState()
+                            SessionState.resumeFailed = true
+                            Log.w(TAG, "could not return the session to running after the suspend failed")
+                            refreshNotification()
+                        }
                     }
                     updateSuspendPolicy()
                 }
@@ -2579,6 +2611,8 @@ class SessionService : Service() {
             acquireLocks()
             SessionState.resuming = true
             controller.resume { success ->
+                // A loss with another spill still reading back is retried for that one; the loss is kept.
+                val lost = !success && controller.guestLost && !controller.restoreOutstanding
                 mainHandler.post {
                     if (gen != sessionGen || !SessionState.running) return@post
                     suspendOperationPending = false
@@ -2589,13 +2623,31 @@ class SessionService : Service() {
                         updateBridgeNoFramePauseState()
                         SessionState.resumeFailed = false
                         runCatching { com.droiddeck.launcher.power.PowerManager.onSuspendChanged(this, false) }
+                        suspendAttemptFailed = false
+                        resumeRecovery.reset()
+                        mainHandler.removeCallbacks(retryResume)
                         SessionEvents.transition(SessionEvents.resumePhase(), "session.resumed")
+                        refreshNotification()
+                    } else if (lost) {
+                        // Everything was continued, but a game ended without its memory back: no retry restores
+                        // it, and the failure stays reported.
+                        SessionState.suspended = false
+                        SessionState.resumeFailures++
+                        SessionState.resumeFailed = true
+                        suspendAttemptFailed = false
+                        resumeRecovery.reset()
+                        mainHandler.removeCallbacks(retryResume)
+                        updateBridgeNoFramePauseState()
+                        runCatching { com.droiddeck.launcher.power.PowerManager.onSuspendChanged(this, false) }
+                        SessionEvents.transition(SessionEvents.resumePhase(), "session.resume_lost_guest")
+                        Log.w(TAG, "a game ended before its memory was read back from storage")
                         refreshNotification()
                     } else {
                         suspendAttemptFailed = true
                         SessionState.resumeFailures++
                         SessionState.resumeFailed = true
                         Log.w(TAG, "could not confirm that the session resumed")
+                        resumeRecovery.failed(SystemClock.elapsedRealtime())?.let { mainHandler.postDelayed(retryResume, it) }
                     }
                     updateSuspendPolicy()
                 }
@@ -2720,6 +2772,7 @@ class SessionService : Service() {
                 com.droiddeck.launcher.glasses.Glasses.cancelSteamVrStart()
                 com.droiddeck.launcher.glasses.Glasses.setVrActive(false)
                 com.droiddeck.launcher.glasses.Glasses.set3dForVr(false)
+                com.droiddeck.launcher.gpu.AutoDriverTrial.sessionEnded()
                 SessionState.notifyEnded(status)
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()

@@ -40,7 +40,7 @@ stage() {
 seal() {
   for m in dev/pts dev proc sys; do sudo umount "$root/$m"; done
   sudo rm -f "$root/etc/resolv.conf"
-  printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' | sudo tee "$root/etc/resolv.conf" >/dev/null
+  printf '# DroidDeck configures DNS at launch.\nnameserver 127.0.0.1\n' | sudo tee "$root/etc/resolv.conf" >/dev/null
 }
 unseal() {
   sudo cp /etc/resolv.conf "$root/etc/resolv.conf"
@@ -64,6 +64,8 @@ stage desktop
 seal
 sudo rm -rf "$root/tmp/droiddeck"
 sudo chroot "$root" dpkg-query -W -f '${Package} ${Version}\n' > "$out/$desktop_id.packages.txt"
+sudo python3 "$here/desktop-pack.py" i18n "$root" "$work/runtime.manifest" "$out" "$desktop_id"
+sudo find "$out" -maxdepth 1 -name "$desktop_id*i18n*" -exec chown "$(id -u):$(id -g)" {} +
 sudo python3 "$here/desktop-pack.py" pack "$root" "$work/runtime.manifest" "$work/runtime.tar" "$work/desktop.tar" "$work/meta"
 sudo zstd -q -19 -T0 --rm "$work/desktop.tar" -o "$out/$desktop_id.tar.zst"
 sudo chown "$(id -u):$(id -g)" "$out/$desktop_id.tar.zst"

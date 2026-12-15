@@ -20,14 +20,30 @@ class PortraitResolutionTest {
         app.getSharedPreferences("session", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
-    @Test fun steamPortraitStartsWithA16By10PictureWithoutChangingLandscapeOrDesktop() {
-        assertEquals(SessionDisplay.DEFAULT_RESOLUTION, SessionPrefs.resolutionChoice(app, "steam", panel))
-        assertEquals(SessionDisplay.DEFAULT_STEAM_PORTRAIT_RESOLUTION, SessionPrefs.resolutionStored(app, "steam", panel, true))
+    @Test fun directGamesCanKeepThePreviousFallbackWithoutDiscardingUserChoices() {
+        assertEquals(SessionDisplay.DEFAULT_RESOLUTION, SessionPrefs.resolutionChoice(app, "steam", panel, nativeSteamDefault = false))
+        assertEquals(SessionDisplay.LEGACY_STEAM_PORTRAIT_RESOLUTION,
+            SessionPrefs.resolutionChoice(app, "steam", panel, portrait = true, nativeSteamDefault = false))
+        SessionPrefs.setResolutionChoice(app, "steam", "900p")
+        assertEquals("900p", SessionPrefs.resolutionChoice(app, "steam", panel, nativeSteamDefault = false))
+        assertEquals("900p", SessionPrefs.resolutionChoice(app, "steam", panel))
+    }
+
+    @Test fun steamUsesNativeResolutionInEitherOrientationWithoutChangingDesktop() {
+        assertEquals(SessionDisplay.MATCH_SCREEN, SessionPrefs.resolutionChoice(app, "steam", panel))
+        assertEquals(SessionDisplay.MATCH_SCREEN, SessionPrefs.resolutionStored(app, "steam", panel, true))
         val choice = SessionPrefs.resolutionChoice(app, "steam", panel, true)
-        assertEquals(1280 to 800, SessionDisplay.resolveChoice(panel, choice, portrait = true))
+        assertEquals(minOf(panel.first, panel.second) to maxOf(panel.first, panel.second),
+            SessionDisplay.resolveChoice(panel, choice, portrait = true))
         assertEquals(SessionDisplay.LINK_LANDSCAPE, SessionPrefs.resolutionStored(app, "lxqt", panel, true))
         SessionPrefs.setResolutionChoice(app, "steam", "900p")
         assertEquals(choice, SessionPrefs.resolutionChoice(app, "steam", panel, true))
+    }
+
+    @Test fun nativeDefaultDoesNotReplaceALegacyResolutionCap() {
+        app.getSharedPreferences("session", Context.MODE_PRIVATE).edit().putInt("resolutionCap.steam", 720).commit()
+        assertEquals("720p", SessionPrefs.resolutionChoice(app, "steam", panel))
+        assertEquals(SessionDisplay.MATCH_SCREEN, SessionPrefs.resolutionChoice(app, "steam", panel, portrait = true))
     }
 
     @Test fun explicitlyLinkedPortraitKeepsFollowingLandscape() {

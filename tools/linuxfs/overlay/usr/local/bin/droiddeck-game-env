@@ -2,6 +2,7 @@
 import fcntl
 import hashlib
 import json
+import mmap
 import os
 import platform
 import re
@@ -98,28 +99,136 @@ INNO_LOADER_IDS = (b"rDlPtS", b"nS5W7dT\x83\xaa\x1b\x0fj")
 INNO_RESOURCE_LIMIT = 4 << 20
 
 
+def pe_sections(head):
+    pe = int.from_bytes(head[0x3C:0x40], "little")
+    if head[:2] != b"MZ" or head[pe:pe + 4] != b"PE\0\0":
+        return None, []
+    count = int.from_bytes(head[pe + 6:pe + 8], "little")
+    table = pe + 24 + int.from_bytes(head[pe + 20:pe + 22], "little")
+    if len(head) < pe + 24 or len(head) < table + 40 * count:
+        return None, []
+    sections = [(head[entry:entry + 8].rstrip(b"\0"), int.from_bytes(head[entry + 20:entry + 24], "little"),
+                 int.from_bytes(head[entry + 16:entry + 20], "little")) for entry in range(table, table + 40 * count, 40)]
+    return int.from_bytes(head[pe + 4:pe + 6], "little"), sections
+
+
 def is_inno_setup(path):
     try:
-        with open(path, "rb") as exe:
-            head = exe.read(4096)
-            if head[:2] != b"MZ":
+        with open(path, "rb") as exe, mmap.mmap(exe.fileno(), 0, access=mmap.ACCESS_READ) as image:
+            if image[:2] != b"MZ":
                 return False
-            if head[0x30:0x34] == b"Inno":
+            if image[0x30:0x34] == b"Inno":
                 return True
-            pe = int.from_bytes(head[0x3C:0x40], "little")
-            if head[pe:pe + 4] != b"PE\0\0" or int.from_bytes(head[pe + 4:pe + 6], "little") != 0x14C:
+            machine, sections = pe_sections(image)
+            if machine != 0x14C:
                 return False
-            count = int.from_bytes(head[pe + 6:pe + 8], "little")
-            table = pe + 24 + int.from_bytes(head[pe + 20:pe + 22], "little")
-            for entry in range(table, table + 40 * count, 40):
-                if head[entry:entry + 8].rstrip(b"\0") == b".rsrc":
-                    exe.seek(int.from_bytes(head[entry + 20:entry + 24], "little"))
-                    size = int.from_bytes(head[entry + 16:entry + 20], "little")
-                    resources = exe.read(min(size, INNO_RESOURCE_LIMIT))
-                    return any(marker in resources for marker in INNO_LOADER_IDS)
-    except OSError:
+            for name, offset, size in sections:
+                if name == b".rsrc":
+                    end = offset + min(size, INNO_RESOURCE_LIMIT)
+                    return any(image.find(marker, offset, end) >= 0 for marker in INNO_LOADER_IDS)
+    except (OSError, ValueError):
         pass
     return False
+
+
+VULKAN_LOADER = b"vulkan-1.dll"
+
+
+def lacks_vulkan_loader(path):
+    try:
+        with open(path, "rb") as exe, mmap.mmap(exe.fileno(), 0, access=mmap.ACCESS_READ) as image:
+            machine, sections = pe_sections(image)
+            if machine is None or not sections:
+                return False
+            return not any(image.find(VULKAN_LOADER, offset, offset + size) >= 0 for _, offset, size in sections if size)
+    except (OSError, ValueError):
+        return False
+
+
+# OpenSSL 1.0.2 to 1.0.2h (fixed in 1.0.2i): the Win64 SHA-1 code for CPUs with SHA extensions restores the stack
+# pointer from a register its loop reuses, so the first SHA-1 hash returns to a garbage address. 1.0.2 reads those
+# features only on Intel vendor strings, which FEX reports along with SHA-NI.
+OPENSSL_SHA_NI_BUG = re.compile(rb"OpenSSL 1\.0\.2[a-h]? {1,2}[0-9]{1,2} [A-Z][a-z]{2} 20[0-9]{2}")
+OPENSSL_DLLS = {"libeay32.dll", "libeay64.dll"}
+OPENSSL_SCAN_CACHE = Path.home() / ".cache/droiddeck/openssl-sha-ni.json"
+
+
+def is_pe64(path):
+    try:
+        with open(path, "rb") as exe:
+            head = exe.read(64)
+            if head[:2] != b"MZ" or len(head) < 64:
+                return False
+            exe.seek(int.from_bytes(head[0x3C:0x40], "little"))
+            header = exe.read(6)
+    except OSError:
+        return False
+    return header[:4] == b"PE\0\0" and header[4:6] == (0x8664).to_bytes(2, "little")
+
+
+def openssl_candidates(exe):
+    """The 64-bit binaries that may carry the game's OpenSSL: the executable, an OpenSSL DLL beside it and, for an
+    Unreal root launcher, the shipping executables and OpenSSL DLLs in <project>/Binaries/Win64 (the project need not
+    share its name)."""
+    folder = os.path.dirname(exe)
+    found = [exe]
+    try:
+        with os.scandir(folder) as top:
+            for entry in top:
+                if entry.name.lower() in OPENSSL_DLLS:
+                    found.append(entry.path)
+                elif entry.is_dir(follow_symlinks=False):
+                    try:
+                        with os.scandir(os.path.join(entry.path, "Binaries", "Win64")) as binaries:
+                            found += [b.path for b in binaries
+                                      if b.name.lower().endswith("-shipping.exe") or b.name.lower() in OPENSSL_DLLS]
+                    except OSError:
+                        pass
+    except OSError:
+        pass
+    return [path for path in found if is_pe64(path)]
+
+
+def has_sha_ni_openssl(path, cache):
+    try:
+        info = os.stat(path)
+    except OSError:
+        return False
+    key = os.path.realpath(path)
+    stamp = [info.st_size, info.st_mtime_ns]
+    known = cache.get(key)
+    if isinstance(known, dict) and known.get("stamp") == stamp:
+        return known.get("bug") is True
+    try:
+        with open(path, "rb") as binary, mmap.mmap(binary.fileno(), 0, access=mmap.ACCESS_READ) as data:
+            bug = OPENSSL_SHA_NI_BUG.search(data) is not None
+    except (OSError, ValueError):
+        return False
+    cache[key] = {"stamp": stamp, "bug": bug}
+    return bug
+
+
+def sha_ni_openssl(exe):
+    try:
+        with open(OPENSSL_SCAN_CACHE) as source:
+            cache = json.load(source)
+        if not isinstance(cache, dict):
+            cache = {}
+    except (OSError, ValueError):
+        cache = {}
+    before = json.dumps(cache, sort_keys=True)
+    found = any([has_sha_ni_openssl(path, cache) for path in openssl_candidates(exe)])
+    if json.dumps(cache, sort_keys=True) != before:
+        cache = {key: value for key, value in cache.items() if os.path.exists(key)}
+        try:
+            OPENSSL_SCAN_CACHE.parent.mkdir(parents=True, exist_ok=True)
+            staged = "%s.%d" % (OPENSSL_SCAN_CACHE, os.getpid())
+            with open(staged, "w") as target:
+                json.dump(cache, target)
+            os.replace(staged, OPENSSL_SCAN_CACHE)
+        except OSError:
+            pass
+    return found
 
 
 STORE_LAUNCHER = ".droiddeck-launch.bat"
@@ -267,7 +376,7 @@ def bomb_rush_workers(game):
 
 @fix
 def godot_vulkan(game):
-    if is_godot(game) and not game.has_arg("--rendering-driver"):
+    if is_godot(game) and not game.has_arg("--rendering-driver") and not lacks_vulkan_loader(game.exe):
         return {}, ["--rendering-driver", "vulkan"], "Godot: Vulkan renderer"
 
 
@@ -343,6 +452,12 @@ def split_second_x87_fip(game):
 def inno_setup_stability(game):
     if is_inno_setup(game.exe):
         return STABILITY_FEX, [], "Inno Setup installer: FEX Stability settings (under Performance + TSO the 32-bit setup stub corrupts its own paths)"
+
+
+@fix
+def openssl_sha_ni(game):
+    if sha_ni_openssl(game.exe):
+        return {"FEX_HOSTFEATURES": "disablecrypto"}, [], "OpenSSL 1.0.2 to 1.0.2h: FEX hides the CPU crypto extensions (its SHA-NI SHA-1 code crashes at the first HTTPS request)"
 
 
 @fix
@@ -1416,6 +1531,9 @@ def upscale_xess(prefix, data):
     return None
 
 
+UPSCALE_RENDER_SCALES = {"quality": "1.5", "balanced": "1.7", "performance": "2.0", "ultra": "3.0"}
+
+
 def upscale_control(engine, sharpness, npu_sync, run=None):
     """The live switch file the layer polls, written from this game's settings at every launch: a file left by the
     previous game (or the in-game menu) would otherwise win over them."""
@@ -1589,8 +1707,13 @@ def upscale_settings(env, prefix, exe=None, app_id=None):
     result["DROIDDECK_UPSCALE_BACKEND"] = engine
     result["DROIDDECK_UPSCALE_ENGINE"] = engine
     result["DROIDDECK_UPSCALE_SHARPNESS"] = "%.2f" % (sharpness / 100.0)
-    result["DROIDDECK_UPSCALE_NPU_SYNC"] = "sync" if env.get("DROIDDECK_UPSCALE_NPU_SYNC") == "1" else "async"
+    # NPU sync is gone (only ever slower; Winlator-NeuralScale v6 dropped it too): a stored "1" is ignored.
+    result["DROIDDECK_UPSCALE_NPU_SYNC"] = "async"
     result["DROIDDECK_UPSCALE_PRESET"] = "auto"
+    # Render size (GameUpscaler.RenderSize): the ratio the bridges answer every quality query with.
+    render = UPSCALE_RENDER_SCALES.get((env.get("DROIDDECK_UPSCALE_RENDER") or "").strip().lower())
+    if render:
+        result["DROIDDECK_UPSCALE_RENDER_SCALE"] = render
     result["DROIDDECK_UPSCALE_POWER"] = env.get("DROIDDECK_UPSCALE_POWER") or "balanced"
     result["DROIDDECK_UPSCALE_CTRL_FILE"] = UPSCALE_RUN + "/ctrl"
     result["DROIDDECK_UPSCALE_STATUS_FILE"] = UPSCALE_RUN + "/status"
@@ -1654,7 +1777,7 @@ def upscale_settings(env, prefix, exe=None, app_id=None):
             notes.append("XeSS: %s; the layer falls back to FSR" % problem)
     upscale_scan_record(app_id, files, True, xess=xess_placed)
     try:
-        upscale_control(engine, sharpness, env.get("DROIDDECK_UPSCALE_NPU_SYNC") == "1")
+        upscale_control(engine, sharpness, False)
     except OSError as error:
         notes.append("upscaler control file not written (%s)" % error)
     notes.append("in-game upscaler: mode %s, engine %s, sharpness %d%%" % (mode, engine, sharpness))
