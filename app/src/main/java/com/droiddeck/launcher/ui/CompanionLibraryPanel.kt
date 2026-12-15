@@ -17,6 +17,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -25,6 +26,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -100,7 +104,8 @@ internal fun rememberCompanionLibrary(extraGame: Long? = null, rereadFiles: Any?
     val context = LocalContext.current
     val revision = CompanionStore.revision.intValue
     val installed = remember(revision) { CompanionStore.installed(context) }
-    val files = remember(revision, rereadFiles) {
+    var visits by remember { mutableIntStateOf(0) }
+    val files = remember(revision, rereadFiles, visits) {
         CompanionUi.importDir().also { it.mkdirs() }.listFiles()
             ?.filter { it.isFile && (it.name.endsWith(".ddcompanion", true) || it.name.endsWith(".zip", true)) }
             ?.sortedByDescending { it.lastModified() }.orEmpty()
@@ -108,10 +113,14 @@ internal fun rememberCompanionLibrary(extraGame: Long? = null, rereadFiles: Any?
     var catalog by remember { mutableStateOf<List<CompanionCatalog.Entry>?>(null) }
     var catalogFailed by remember { mutableStateOf(false) }
     var names by remember { mutableStateOf<Map<Long, String>>(emptyMap()) }
-    LaunchedEffect(Unit) {
-        val loaded = withContext(Dispatchers.IO) { CompanionCatalog.load(context) }
-        catalog = loaded
-        catalogFailed = loaded == null
+    // A page left open keeps what it loaded, so coming back to the app fetches the catalog and the folder again.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            visits++
+            catalog = withContext(Dispatchers.IO) { CompanionCatalog.load(context) } ?: catalog
+            catalogFailed = catalog == null
+        }
     }
     val games = remember(installed, catalog, extraGame) {
         (installed.flatMap { it.manifest.steamApps } + catalog.orEmpty().flatMap { it.games } + listOfNotNull(extraGame)).toSet()
