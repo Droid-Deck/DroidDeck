@@ -190,34 +190,36 @@ private fun LayoutEditorSelected() = PreviewHost {
 @DroidDeckPreviews @Composable private fun FrostGrowingPreview() = FrostMoment(1f, 0.5f)
 @DroidDeckPreviews @Composable private fun FrostFrozenPreview() = FrostMoment(1f, 1f)
 @DroidDeckPreviews @Composable private fun FrostBreakingPreview() = FrostMoment(0.5f, 0.62f, 0.45f)
-/** The Stardew Valley companion page, fed with the mod's messages. */
+private fun sampleOffer(id: String, name: String, hint: String, game: Long, installed: Boolean = true, on: Boolean = false, update: Boolean = false) =
+    CompanionOffer(id, name, hint, null, listOf(game), installed, update, on)
+
+private val sampleOffers = listOf(
+    sampleOffer("stardew-dual-screen", "Stardew Dual Screen", "Stardew Valley.exe → StardewModdingAPI.exe · game files", 413150, on = true),
+    sampleOffer("isaac-duo", "Isaac Duo", "Verified · The Binding of Isaac: Rebirth · Kyss007 · 1.0.0", 250900, update = true),
+    sampleOffer("stardew-almanac", "Stardew Almanac", "Imported · Stardew Valley · you · 0.1.0", 413150),
+    sampleOffer("thor-pipboy", "Thor Pip-Boy", "Stats, favourites, inventory, quests and radio from the Thor Pip-Boy F4SE plugin.", 377160, installed = false),
+    sampleOffer("source-console", "Source Console", "Quick save and load, the current map and the console. No mod needed.", 620, installed = false),
+)
+
+/** The bottom screen's companion list, as the Packages button opens it over a game, on the game's tab or the full list. */
 @Composable
-private fun BottomStardew() = PreviewHost {
-    val S = com.droiddeck.launcher.companion.StardewCompanion
-    val state = listOf(
-        """{"type":"game_info","saveName":"Sunny Farm"}""",
-        """{"type":"sdv_day","season":"spring","day":5,"year":1,"weekday":"Fri","timeOfDay":1330,"weatherToday":"Sunny","gold":12500,"energy":200,"maxEnergy":270,"health":90,"maxHealth":100,"location":"Farm"}""",
-        """{"type":"sdv_inventory","selected":2,"items":[{"slot":0,"id":"(T)Axe","name":"Axe"},{"slot":1,"id":"(T)Hoe","name":"Hoe"},{"slot":2,"id":"(O)24","name":"Parsnip","count":15},{"slot":4,"id":"(O)388","name":"Wood","count":99}]}""",
-        """{"type":"sdv_villagers","villagers":[{"name":"Haley","birthdayIn":0},{"name":"Abigail","birthdayIn":3}]}""",
-        """{"type":"sdv_quests","quests":[{"title":"Introductions","objective":"Meet 28 people (12 of 28)"},{"title":"How To Win Friends","objective":"Give a gift to someone"}]}""",
-    ).fold(com.droiddeck.launcher.companion.StardewCompanion.State()) { st, m -> S.reduce(st, m) }
-    androidx.compose.foundation.layout.Box(Modifier.size(640.dp, 420.dp).background(androidx.compose.material3.MaterialTheme.colorScheme.background)) { StardewPanel(state) {} }
+private fun BottomCompanionPackages(game: String?, allTab: Boolean = false) = PreviewHost {
+    val state = CompanionPackagesState(
+        game = game,
+        forGame = if (game == null) emptyList() else sampleOffers.filter { 413150L in it.games },
+        all = sampleOffers,
+        files = listOf("my-farm-hud.ddcompanion" to "41 kB"),
+        status = null, busy = false, catalogOffline = false,
+    )
+    val actions = CompanionPackagesActions({}, {}, {}, {})
+    androidx.compose.foundation.layout.Box(Modifier.size(620.dp, 470.dp).background(androidx.compose.material3.MaterialTheme.colorScheme.background)) {
+        androidx.compose.runtime.CompositionLocalProvider(LocalCompactSettings provides true) {
+            if (allTab) CompanionPackages(state.copy(game = null), actions) else CompanionPackages(state, actions)
+        }
+    }
 }
 
-@DroidDeckPreviews @Composable private fun BottomStardewPreview() = BottomStardew()
-
-/** The Fallout 4 companion page, fed with a Thor Pip-Boy data message. */
-@Composable
-private fun BottomPipBoy() = PreviewHost {
-    val rpg = com.droiddeck.launcher.companion.RpgCompanion
-    val state = rpg.reduce(rpg.FALLOUT_4, com.droiddeck.launcher.companion.RpgCompanion.State(), """{"type":"data","id":"droiddeck","data":{
-        "player.stats":{"level":23,"hp":245,"hpMax":310,"ap":88,"apMax":105,"rads":65,"caps":1834,"weight":187.4,"weightMax":260},
-        "player.inventory":[{"id":"0x102","name":"Service Pistol","count":1,"equipped":true,"fav":1},{"id":"0x236","name":"Med Kit","count":7,"fav":0},
-            {"id":"0x303","name":"Clean Water","count":4,"fav":2}],"radio":{"enabled":true}}}""")
-    androidx.compose.foundation.layout.Box(Modifier.size(640.dp, 420.dp).background(androidx.compose.material3.MaterialTheme.colorScheme.background)) { RpgPanel(state, {}, {}) }
-}
-
-@DroidDeckPreviews @Composable private fun BottomPipBoyPreview() = BottomPipBoy()
+@DroidDeckPreviews @Composable private fun BottomCompanionPackagesPreview() = BottomCompanionPackages("Stardew Valley")
 
 /** The Library and Stores tabs read store accounts, which load on a background thread. */
 private val storesLoaded = { com.droiddeck.launcher.stores.StoresState.accountsLoaded }
@@ -254,8 +256,8 @@ internal val previewCases: List<PreviewCase> = portsPreviewCases + componentsPre
     PreviewCase("frost-frozen") { FrostMoment(1f, 1f) },
     PreviewCase("frost-breaking") { FrostMoment(0.5f, 0.62f, 0.45f) },
     PreviewCase("performance") { Performance() },
-    PreviewCase("bottom-companion-stardew") { BottomStardew() },
-    PreviewCase("bottom-companion-pipboy") { BottomPipBoy() },
+    PreviewCase("bottom-companion-game") { BottomCompanionPackages("Stardew Valley") },
+    PreviewCase("bottom-companion-all") { BottomCompanionPackages(null, allTab = true) },
 ) + powerPreviewCases
 
 /** A stand-in for a game's picture: sky, hills and a sun. */
