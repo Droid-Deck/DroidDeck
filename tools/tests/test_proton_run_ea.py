@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 import runpy
 import tempfile
@@ -111,6 +112,57 @@ class NoSteamLaunchTest(unittest.TestCase):
             client.write_bytes(b"MZ")
             args, exe = self.launch(tmp, ("files/bin-arm64",), "STEAM_COMPAT_DATA_PATH=%s %%command%%" % other)
             self.assertEqual(args, [str(exe), "-own"])
+
+
+class FallbackTest(unittest.TestCase):
+    def prepare(self, tmp, fallback):
+        install, compatdata = SteamEaLinkTest.game(None, tmp)
+        (compatdata / STORE["STEAM_EA_STATE"]).write_text('{"id": "Origin.OFR.50.0004640", "folder": "old"}')
+        env = {"STEAM_COMPAT_INSTALL_PATH": str(install)}
+        if fallback:
+            env[STORE["STEAM_EA_FALLBACK"]] = "1"
+        prepare = STORE["prepare_steam_ea"]
+        with mock.patch.dict(os.environ, env):
+            code = prepare(["steam2ea://launchgame/1774580?platform=steam"], str(compatdata), "")
+        return code, compatdata
+
+    def test_without_the_steam_client_a_failed_ea_step_starts_the_game_bare(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, compatdata = self.prepare(tmp, True)
+            self.assertEqual(code, STORE["REPLACED"])
+            launcher = (compatdata / STORE["STEAM_EA_LAUNCHER"]).read_text()
+            self.assertIn("Game.exe", launcher)
+            self.assertFalse((compatdata / STORE["STEAM_EA_STATE"]).exists())
+
+    def test_through_the_steam_client_a_failed_ea_step_leaves_the_link(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, compatdata = self.prepare(tmp, False)
+            self.assertEqual(code, 0)
+            self.assertFalse((compatdata / STORE["STEAM_EA_LAUNCHER"]).exists())
+
+    def test_an_arm64_launch_asks_for_the_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            seen = {}
+            install, compatdata = SteamEaLinkTest.game(None, tmp)
+            tool = Path(tmp) / "Tool"
+            (tool / "files/bin-arm64").mkdir(parents=True)
+            target = RUN["Target"]("1774580", str(compatdata), str(install), tmp, "steam", str(install))
+
+            def execve(entry, argv, env):
+                seen.update(env=env)
+                raise SystemExit(0)
+
+            with mock.patch.dict(RUN, {
+                "steam_options": lambda app, root: "",
+                "steam_launch": lambda app, root: (target, str(install / "Game/Binaries/Win64/Game.exe"), []),
+                "tools": lambda root: {},
+                "startable": lambda root, available: {"Tool": (str(tool), "droiddeck-proton-wrap")},
+                "mapping": lambda root: {},
+                "choose_tool": lambda appid, current, available: ("Tool", "test"),
+            }), mock.patch("os.execve", execve), mock.patch("os.chdir"):
+                with self.assertRaises(SystemExit):
+                    RUN["main"](["--app", "1774580"])
+            self.assertEqual(seen["env"].get(STORE["STEAM_EA_FALLBACK"]), "1")
 
 
 if __name__ == "__main__":

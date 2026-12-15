@@ -599,6 +599,7 @@ def main(argv):
         if link:
             say("%s is an EA game from Steam: DroidDeck's EA step starts it, as with the Steam client" % app)
             program = link
+            env["DROIDDECK_STEAM_EA_FALLBACK"] = "1"
         else:
             args = own + args
     if app is None and verb == VERB:
