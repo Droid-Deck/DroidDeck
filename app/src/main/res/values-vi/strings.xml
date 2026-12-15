@@ -2162,6 +2162,15 @@
     <string name="bottom_companion_rads">Phóng xạ</string>
     <string name="bottom_companion_favorites">Yêu thích</string>
     <string name="companion_packages">Gói</string>
+    <string name="companion_catalog">Danh mục</string>
+    <string name="companion_catalog_other_games">Cho trò chơi khác</string>
+    <string name="companion_catalog_offline">Không tải được danh mục</string>
+    <string name="companion_install">Cài</string>
+    <string name="companion_update">Cập nhật</string>
+    <string name="companion_verified">Đã xác minh</string>
+    <string name="companion_unverified">Đã nhập</string>
+    <string name="companion_game_setting">Đồng hành màn hình dưới</string>
+    <string name="companion_off">Tắt</string>
     <string name="companion_for_game">Cho trò chơi này</string>
     <string name="companion_none_for_game">Chưa có gói đồng hành cho trò chơi này</string>
     <string name="companion_import">Nhập</string>

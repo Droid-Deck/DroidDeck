@@ -2187,6 +2187,15 @@
     <string name="bottom_companion_rads">Strålning</string>
     <string name="bottom_companion_favorites">Favoriter</string>
     <string name="companion_packages">Paket</string>
+    <string name="companion_catalog">Katalog</string>
+    <string name="companion_catalog_other_games">För andra spel</string>
+    <string name="companion_catalog_offline">Katalogen kunde inte läsas in</string>
+    <string name="companion_install">Installera</string>
+    <string name="companion_update">Uppdatera</string>
+    <string name="companion_verified">Verifierat</string>
+    <string name="companion_unverified">Importerat</string>
+    <string name="companion_game_setting">Följeslagare på den nedre skärmen</string>
+    <string name="companion_off">Av</string>
     <string name="companion_for_game">För det här spelet</string>
     <string name="companion_none_for_game">Inga följeslagarpaket för det här spelet ännu</string>
     <string name="companion_import">Importera</string>

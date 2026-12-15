@@ -2239,6 +2239,15 @@
     <string name="bottom_companion_rads">Radiace</string>
     <string name="bottom_companion_favorites">Oblíbené</string>
     <string name="companion_packages">Balíčky</string>
+    <string name="companion_catalog">Katalog</string>
+    <string name="companion_catalog_other_games">Pro jiné hry</string>
+    <string name="companion_catalog_offline">Katalog se nepodařilo načíst</string>
+    <string name="companion_install">Instalovat</string>
+    <string name="companion_update">Aktualizovat</string>
+    <string name="companion_verified">Ověřený</string>
+    <string name="companion_unverified">Importovaný</string>
+    <string name="companion_game_setting">Společník na spodní obrazovce</string>
+    <string name="companion_off">Vypnuto</string>
     <string name="companion_for_game">Pro tuto hru</string>
     <string name="companion_none_for_game">Pro tuto hru zatím nejsou žádné balíčky společníka</string>
     <string name="companion_import">Importovat</string>
