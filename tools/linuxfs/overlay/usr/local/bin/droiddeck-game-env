@@ -908,8 +908,12 @@ def app_local_ucrtbase(app_id, exe, proton, env):
         return False
     folder = Path(exe).parent
     target = folder / "ucrtbase.dll"
-    if os.path.lexists(target):
-        if pe_machine(target) != X64_MACHINE:
+    try:
+        existing = next((entry for entry in sorted(os.listdir(folder)) if entry.lower() == target.name), None)
+    except OSError:
+        existing = None
+    if existing is not None:
+        if pe_machine(folder / existing) != X64_MACHINE:
             print("droiddeck-game-env: %s keeps the builtin ucrtbase.dll (the one beside it is not an x64 image)" % name,
                   file=sys.stderr)
             return False
@@ -921,7 +925,7 @@ def app_local_ucrtbase(app_id, exe, proton, env):
         print("droiddeck-game-env: %s keeps the builtin ucrtbase.dll (no %s in %s)"
               % (name, wanted[2], ", ".join(str(path.parent) for path in candidates)), file=sys.stderr)
         return False
-    partial = folder / ".ucrtbase.dll.dd-new"
+    partial = folder / (".ucrtbase.dll.%d.dd-new" % os.getpid())
     try:
         with tempfile.TemporaryDirectory(prefix="droiddeck-ucrtbase-") as work:
             unpacked = Path(work) / "unpacked"

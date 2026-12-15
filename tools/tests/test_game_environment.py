@@ -632,6 +632,17 @@ class AppLocalUcrtbaseTest(unittest.TestCase):
         self.assertEqual(pe_image(0xAA64), self.target.read_bytes())
         self.assertEqual([], self.calls)
 
+    def test_an_existing_ucrtbase_is_found_in_any_case(self):
+        upper = self.exe.with_name("UCRTBASE.DLL")
+        upper.write_bytes(pe_image(0xAA64))
+        placed, message = self.run_fix()
+        self.assertFalse(placed)
+        self.assertIn("not an x64 image", message)
+        upper.write_bytes(pe_image(0x8664))
+        self.assertTrue(self.run_fix()[0])
+        self.assertEqual([], self.calls)
+        self.assertEqual(["FFXII_TZA.exe", "UCRTBASE.DLL"], sorted(os.listdir(self.exe.parent)))
+
     def test_an_installer_without_an_x64_ucrtbase_places_nothing(self):
         self.payload = {"container1/packages/Patch/x86/ucrtbase.dll": pe_image(0x14C)}
         placed, message = self.run_fix()
@@ -714,6 +725,24 @@ class AppLocalUcrtbaseTest(unittest.TestCase):
         self.assertFalse(placed)
         self.assertIn("not placed (no space)", message)
         self.assertEqual(["FFXII_TZA.exe"], os.listdir(self.exe.parent))
+
+    def test_overlapping_first_launches_publish_a_complete_file(self):
+        copy = shutil.copyfile
+
+        def truncating(source, dest):
+            Path(dest).write_bytes(b"")
+            raise OSError("no space")
+
+        def first(source, dest):
+            copy(source, dest)
+            with mock.patch("os.getpid", return_value=os.getpid() + 1), mock.patch("shutil.copyfile", side_effect=truncating):
+                self.assertFalse(self.run_fix()[0])
+            return dest
+
+        with mock.patch("shutil.copyfile", side_effect=first):
+            self.assertTrue(self.run_fix()[0])
+        self.assertEqual(pe_image(0x8664, b"microsoft x64"), self.target.read_bytes())
+        self.assertEqual(["FFXII_TZA.exe", "ucrtbase.dll"], sorted(os.listdir(self.exe.parent)))
 
     def test_other_games_and_executables_are_not_touched(self):
         other = self.exe.with_name("launcher.exe")
