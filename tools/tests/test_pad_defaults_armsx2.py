@@ -323,6 +323,33 @@ class Armsx2BiosDefaults(unittest.TestCase):
         lines = self.ini.read_text(encoding="utf-8").splitlines()
         self.assertEqual(sum(1 for l in lines if l.lower().startswith("bios =")), 2)
 
+    def test_duplicate_case_variant_pad1_preserves_existing_sdl_bindings(self):
+        self.ini.parent.mkdir(parents=True)
+        self.ini.write_text(
+            "[UI]\nSettingsVersion = 1\n\n"
+            "[pad1]\nType = DualShock2\n\n"
+            "[Pad1]\nUp = SDL-1/DPadUp\n",
+            encoding="utf-8",
+        )
+        values = self.run_script()
+        self.assertEqual(values[("Pad1", "Up")], "SDL-1/DPadUp")
+        self.assertNotIn(("pad1", "Up"), values)
+        self.assertNotIn(("pad1", "Cross"), values)
+
+    def test_duplicate_case_variant_pad1_does_not_duplicate_type(self):
+        self.ini.parent.mkdir(parents=True)
+        self.ini.write_text(
+            "[UI]\nSettingsVersion = 1\n\n"
+            "[pad1]\nVibration = true\n\n"
+            "[Pad1]\ntype = DualShock2\n",
+            encoding="utf-8",
+        )
+        values = self.run_script()
+        self.assertEqual(values[("pad1", "Up")], "SDL-0/DPadUp")
+        self.assertNotIn(("pad1", "Type"), values)
+        lines = self.ini.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(sum(1 for l in lines if l.lower().startswith("type =")), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -123,15 +123,27 @@ def patch_ini_section(path, section, body, what, needle="SDL-", require=None, do
     if require and require not in text:
         return
     lines = text.splitlines()
-    span = ini_section(lines, section, case_insensitive=case_insensitive)
-    if span and any(needle in l for l in lines[span[0]:span[1]]):
+    spans = _ini_sections(lines, section, case_insensitive=True) if case_insensitive else (
+        [s] if (s := ini_section(lines, section)) else []
+    )
+    if spans and any(needle in l for s0, s1 in spans for l in lines[s0:s1]):
         return
     new = body.strip("\n").splitlines()
-    if span:
-        have = {l.split("=", 1)[0].strip() for l in lines[span[0]:span[1]] if "=" in l}
-        new = [l for l in new if not (l.split("=", 1)[0].strip() == "Type" and "Type" in have)]
-        end = span[1]
-        while end > span[0] and not lines[end - 1].strip():
+    if spans:
+        have = {
+            (l.split("=", 1)[0].strip().lower() if case_insensitive else l.split("=", 1)[0].strip())
+            for s0, s1 in spans for l in lines[s0:s1] if "=" in l
+        }
+        type_key = "type" if case_insensitive else "Type"
+        new = [
+            l for l in new
+            if not (
+                (l.split("=", 1)[0].strip().lower() if case_insensitive else l.split("=", 1)[0].strip()) == type_key
+                and type_key in have
+            )
+        ]
+        start, end = spans[0]
+        while end > start and not lines[end - 1].strip():
             end -= 1
         lines[end:end] = new
     else:
