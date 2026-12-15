@@ -170,6 +170,14 @@ static pthread_mutex_t vd_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct vdec vd_all[VDEC_INSTANCES];
 static int vd_open_count;
 static int vd_state;
+
+static void vd_after_fork(void) {
+    pthread_mutex_init(&vd_lock, NULL);
+    for (int i = 0; i < VDEC_INSTANCES; i++) vd_all[i].used = 0;
+    __atomic_store_n(&vd_open_count, 0, __ATOMIC_RELEASE);
+}
+
+__attribute__((constructor)) static void vd_init(void) { pthread_atfork(NULL, NULL, vd_after_fork); }
 static int vd_ffmpeg;
 static int vd_heap = -1;
 static int vd_dumb_fd[VDEC_DUMB];
@@ -1110,10 +1118,14 @@ static const struct {
     { "drmIoctl", (void *)drm_ioctl },
 };
 
+void *dd_real_sym(const char *name, const char *const *libs);
+
+static const char *const sdl_libs[] = {"libSDL2-2.0.so.0", "libSDL3.so.0", NULL};
+
 void *SDL_LoadObject(const char *name) {
     static void *(*real)(const char *);
     if (name && strcmp(name, "libdrm.so.2") == 0 && vd_enabled()) return &vd_drm_handle;
-    if (!real) real = (void *(*)(const char *))dlsym(RTLD_NEXT, "SDL_LoadObject");
+    if (!real) real = (void *(*)(const char *))dd_real_sym("SDL_LoadObject", sdl_libs);
     return real ? real(name) : NULL;
 }
 
@@ -1124,14 +1136,14 @@ void *SDL_LoadFunction(void *handle, const char *name) {
             if (strcmp(drm_table[i].name, name) == 0) return drm_table[i].fn;
         return NULL;
     }
-    if (!real) real = (void *(*)(void *, const char *))dlsym(RTLD_NEXT, "SDL_LoadFunction");
+    if (!real) real = (void *(*)(void *, const char *))dd_real_sym("SDL_LoadFunction", sdl_libs);
     return real ? real(handle, name) : NULL;
 }
 
 void SDL_UnloadObject(void *handle) {
     static void (*real)(void *);
     if (handle == &vd_drm_handle) return;
-    if (!real) real = (void (*)(void *))dlsym(RTLD_NEXT, "SDL_UnloadObject");
+    if (!real) real = (void (*)(void *))dd_real_sym("SDL_UnloadObject", sdl_libs);
     if (real) real(handle);
 }
 

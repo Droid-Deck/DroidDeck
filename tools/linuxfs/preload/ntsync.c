@@ -277,7 +277,17 @@ static uintptr_t ns_handlers[_NSIG];
 static uint8_t ns_siginfo[_NSIG];
 
 int dd_from_ntdll(const void *caller) __attribute__((visibility("hidden")));
+int dd_pac_signal(int sig) __attribute__((visibility("hidden")));
+int dd_pac_sigaction(int sig, const struct sigaction *act, struct sigaction *old,
+                     int (*real)(int, const struct sigaction *, struct sigaction *)) __attribute__((visibility("hidden")));
 int dd_fault_sigaction(const struct sigaction *act, struct sigaction *old) __attribute__((visibility("hidden")));
+
+// SIGSEGV is installed through the fault guard whoever asks: the pointer-authentication fix-up sits between
+// the guard and the program's own handler.
+static int ns_guarded_segv(int sig, const struct sigaction *act, struct sigaction *old) {
+  (void)sig;
+  return dd_fault_sigaction(act, old);
+}
 
 static int ns_deferrable(int sig) {
   return sig > 0 && sig < _NSIG && sig != SIGKILL && sig != SIGSTOP && sig != SIGSEGV && sig != SIGBUS && sig != SIGILL
@@ -378,6 +388,7 @@ int sigaction(int sig, const struct sigaction *act, struct sigaction *old) {
     errno = ENOSYS;
     return -1;
   }
+  if (dd_pac_signal(sig)) return dd_pac_sigaction(sig, act, old, sig == SIGSEGV ? ns_guarded_segv : real);
   if (sig == SIGSEGV) return dd_fault_sigaction(act, old);
   if (!ns_deferrable(sig) || !ns_on()) return real(sig, act, old);
   uintptr_t prev = __atomic_load_n(&ns_handlers[sig], __ATOMIC_ACQUIRE);
@@ -403,6 +414,24 @@ int sigaction(int sig, const struct sigaction *act, struct sigaction *old) {
     if (!prev_info) old->sa_flags &= ~SA_SIGINFO;
   }
   return r;
+}
+
+// glibc's signal() installs through its own internal sigaction, so it gets its own entry.
+__sighandler_t signal(int sig, __sighandler_t handler) {
+  static __sighandler_t (*real)(int, __sighandler_t);
+  if (!dd_pac_signal(sig)) {
+    if (!real) real = (__sighandler_t (*)(int, __sighandler_t))dlsym(RTLD_NEXT, "signal");
+    if (real) return real(sig, handler);
+    errno = ENOSYS;
+    return SIG_ERR;
+  }
+  struct sigaction act, old;
+  memset(&act, 0, sizeof(act));
+  act.sa_handler = handler;
+  sigaddset(&act.sa_mask, sig);
+  act.sa_flags = SA_RESTART;
+  if (sigaction(sig, &act, &old) != 0) return SIG_ERR;
+  return old.sa_handler;
 }
 
 static inline struct ns_obj *ns_obj(struct ns_head *h, uint32_t s) {
