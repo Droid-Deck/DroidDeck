@@ -44,10 +44,9 @@ object NoSteamLaunch {
                 game.storeId?.let(com.droiddeck.launcher.runtime.BattleNet::title)?.code == code
         }?.let { settingsId(it).toString() }
 
-    fun resolution(config: GameEnvironment.Config, scope: String?, output: Pair<Int, Int>, outputScale: Float = 1f): Pair<Int, Int>? {
+    fun resolution(config: GameEnvironment.Config, scope: String?, output: Pair<Int, Int>): Pair<Int, Int>? {
         val choice = scope?.let { GameEnvironment.gameResolution(config, it) } ?: return null
-        val unscaled = Math.round(output.first * outputScale) to Math.round(output.second * outputScale)
-        return com.droiddeck.launcher.core.GameResolution.resolve(choice, unscaled)
+        return com.droiddeck.launcher.core.GameResolution.resolve(choice, output)
     }
 
     fun needsAddedGame(game: Library.SteamGame): Boolean = game.library == Library.ADDED && !viaBattleNet(game)

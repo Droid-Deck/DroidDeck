@@ -1753,18 +1753,18 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     override fun xrImmersiveChanged(active: Boolean) {
         if (active) {
-            if (immersiveFlatSize == null) immersiveFlatSize = SessionState.outputSize
+            if (immersiveFlatOutput == null) immersiveFlatOutput = SessionState.output
             resizeOutputForWindow(surfaceW, surfaceH)
             return
         }
-        val flat = immersiveFlatSize
-        immersiveFlatSize = null
-        if (windowOutputSize(surfaceW, surfaceH) == null && flat != null) applyOutputSize(flat)
+        val flat = immersiveFlatOutput
+        immersiveFlatOutput = null
+        if (windowOutput(surfaceW, surfaceH) == null && flat != null) applyOutput(flat)
         else resizeOutputForWindow(surfaceW, surfaceH)
     }
 
     /** The output's size when the immersive view opened; this window may have no surface while it is up. */
-    private var immersiveFlatSize: Pair<Int, Int>? = null
+    private var immersiveFlatOutput: SessionDisplay.Output? = null
 
     override fun xrTapKey(keyCode: Int) = xrKeys.tap(keyCode)
 
@@ -3397,10 +3397,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
         val driverId = if (CompositorHost.isStarted) null else turnip.install()
 
-        val previous = SessionState.outputSize
-        val live = windowOutputSize(holder.surfaceFrame.width(), holder.surfaceFrame.height())
-        val size = live ?: if (SessionState.running) previous else glassesOutputSize() ?: outputSize()
-        SessionState.outputSize = size
+        val previous = SessionState.output
+        val live = windowOutput(holder.surfaceFrame.width(), holder.surfaceFrame.height())
+        val output = live ?: if (SessionState.running) previous else glassesOutput() ?: resolvedOutput()
+        SessionState.output = output
+        val size = output.size
         if (!SessionState.running) SessionState.refreshHz = refreshHz(holder)
         val panel = panelBounds()
         SessionState.upscaleRatio = maxOf(panel.width(), panel.height()).toFloat() / maxOf(size.first, size.second).coerceAtLeast(1)
@@ -3465,8 +3466,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             applicationInfo.nativeLibraryDir, size.first, size.second, refreshHz(holder), compositorFpsLimit(), outputFpsLimit(),
         )
         onOutputAttached(holder)
-        if (SessionState.running && size != previous) {
-            Log.i(TAG, "output resized: ${previous.first}x${previous.second} -> ${size.first}x${size.second} on a new surface")
+        if (SessionState.running && size != previous.size) {
+            Log.i(TAG, "output resized: ${previous.size.first}x${previous.size.second} -> ${size.first}x${size.second} on a new surface")
             WaylandCompositor.nativeResizeOutput(size.first, size.second)
         }
         if (!SessionState.running) SessionEvents.record("compositor.started")
@@ -3525,22 +3526,21 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
     }
 
-    private fun windowOutputSize(width: Int, height: Int): Pair<Int, Int>? {
+    private fun windowOutput(width: Int, height: Int): SessionDisplay.Output? {
         if (com.droiddeck.launcher.session.xr.XrPanels.immersiveActive) {
-            val flat = immersiveFlatSize ?: SessionState.outputSize
-            return if (steamScreenShown()) vrOutputSize(flat) else flat
+            val flat = immersiveFlatOutput ?: SessionState.output
+            return if (steamScreenShown()) SessionDisplay.Output(vrOutputSize(flat.size)) else flat
         }
         if (width <= 0 || height <= 0 || isInPictureInPictureMode) return null
         if (bottomGame != null) return when {
-            SessionState.followScreen ->
-                com.droiddeck.launcher.session.SessionDisplay.followSize(width, height, false, SessionState.followScale)
-            steamMatchesPanel() -> bottomGame?.display?.let { SessionDisplay.panelSize(it, portrait = height > width) }
-            resolutionChoice() == SessionDisplay.MATCH_SCREEN -> (width and 1.inv()) to (height and 1.inv())
+            SessionState.followScreen -> SessionDisplay.followOutput(width, height, false, SessionState.followScale)
+            steamMatchesPanel() -> bottomGame?.display?.let { SessionDisplay.Output(SessionDisplay.panelSize(it, portrait = height > width)) }
+            resolutionChoice() == SessionDisplay.MATCH_SCREEN -> SessionDisplay.Output((width and 1.inv()) to (height and 1.inv()))
             else -> null
         }
         return if (SessionState.followScreen)
-            com.droiddeck.launcher.session.SessionDisplay.followSize(width, height, controlsBelowWanted(), SessionState.followScale)
-        else if (glassesScreen == null) outputSize() else null
+            SessionDisplay.followOutput(width, height, controlsBelowWanted(), SessionState.followScale)
+        else if (glassesScreen == null) resolvedOutput() else null
     }
 
     /** These editors draw in this window, which the immersive view hides, so they open after leaving it. */
@@ -3570,14 +3570,16 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun resizeOutputForWindow(width: Int, height: Int) {
-        applyOutputSize(windowOutputSize(width, height) ?: return)
+        applyOutput(windowOutput(width, height) ?: return)
     }
 
-    private fun applyOutputSize(size: Pair<Int, Int>) {
+    private fun applyOutput(output: SessionDisplay.Output) {
         if (!CompositorHost.isStarted) return
-        if (size == SessionState.outputSize) return
-        Log.i(TAG, "output resized: ${SessionState.outputSize.first}x${SessionState.outputSize.second} -> ${size.first}x${size.second}")
-        SessionState.outputSize = size
+        val previous = SessionState.output.size
+        SessionState.output = output
+        val size = output.size
+        if (size == previous) return
+        Log.i(TAG, "output resized: ${previous.first}x${previous.second} -> ${size.first}x${size.second}")
         val panel = panelBounds()
         SessionState.upscaleRatio = maxOf(panel.width(), panel.height()).toFloat() / maxOf(size.first, size.second).coerceAtLeast(1)
         WaylandCompositor.nativeResizeOutput(size.first, size.second)
@@ -3666,13 +3668,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun steamMatchesPanel(choice: String = resolutionChoice()): Boolean =
         steamSession() && choice == SessionDisplay.MATCH_SCREEN
 
-    private fun outputSize(): Pair<Int, Int> {
+    private fun resolvedOutput(): SessionDisplay.Output {
         val choice = resolutionChoice()
         if (steamMatchesPanel(choice)) {
-            bottomGame?.display?.let { return SessionDisplay.orientedPanelSize(it) }
-            if (controlsBelowWanted()) return SessionDisplay.steamControlsSize(rootContentWidth(), rootContentHeight())
+            bottomGame?.display?.let { return SessionDisplay.Output(SessionDisplay.orientedPanelSize(it)) }
+            if (controlsBelowWanted()) return SessionDisplay.Output(SessionDisplay.steamControlsSize(rootContentWidth(), rootContentHeight()))
         }
-        return SessionDisplay.resolveChoice(SessionDisplay.panelSize(this), choice, portraitOutput())
+        return SessionDisplay.resolveOutput(SessionDisplay.panelSize(this), choice, portraitOutput())
     }
 
     private fun resolutionChoice(portrait: Boolean = SessionPrefs.portrait(this, SessionState.mode)): String {
@@ -5667,7 +5669,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val outputAspect = when {
             !wanted || SessionState.followScreen -> 0f
             steamMatchesPanel() -> SessionDisplay.STEAM_CONTROLS_ASPECT
-            else -> outputSize().let { it.first.toFloat() / it.second.coerceAtLeast(1) }
+            else -> resolvedOutput().size.let { it.first.toFloat() / it.second.coerceAtLeast(1) }
         }
         val gameHeight = if (wanted) com.droiddeck.launcher.session.SessionDisplay.unfoldedGameHeight(width, height, aspect = outputAspect)
             else FrameLayout.LayoutParams.MATCH_PARENT
@@ -7788,15 +7790,16 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
     }
 
-    private fun glassesOutputSize(): Pair<Int, Int>? {
+    private fun glassesOutput(): SessionDisplay.Output? {
         if (glassesScreen == null || glasses.width <= 0 || glasses.height <= 0) return null
         val panel = (if (glasses.sbs) glasses.width / 2 else glasses.width) to glasses.height
         val mode = displayMode()
         val display = com.droiddeck.launcher.session.SessionDisplay
         val choice = SessionPrefs.resolutionChoice(this, mode, panel, nativeSteamDefault = steamSession())
-        val size = display.resolveChoice(panel, choice)
+        val output = display.resolveOutput(panel, choice)
+        val size = output.size
         val fixed = choice != display.MATCH_SCREEN && !display.isFollow(choice) && display.presetHeight(choice) == null
-        return if (fixed) display.resolve(panel, minOf(size.first, size.second), SessionPrefs.SHAPE_AUTO) else size
+        return if (fixed) SessionDisplay.Output(display.resolve(panel, minOf(size.first, size.second), SessionPrefs.SHAPE_AUTO)) else output
     }
 
     private fun onGlassesChanged() {

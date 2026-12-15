@@ -165,15 +165,17 @@ object SessionState {
     var mode = "steam"
 
     @Volatile
-    var outputSize: Pair<Int, Int> = Pair(1920, 1080)
+    var output = SessionDisplay.Output(Pair(1920, 1080))
+
+    var outputSize: Pair<Int, Int>
+        get() = output.size
+        set(value) { output = SessionDisplay.Output(value) }
 
     @Volatile
     var followScales: Pair<Float?, Float?> = null to null
 
     @Volatile
     var followScreen = false
-
-    @Volatile
     var followScale = 1f
 
     @Volatile

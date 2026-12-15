@@ -704,7 +704,8 @@ class SessionService : Service() {
         Log.i(TAG, SessionEvents.step("thread-hints") { GameThreadHints.start(this) })
         runCatching { com.droiddeck.launcher.power.PowerManager.onSessionStart(this) }.onFailure { Log.w(TAG, "power", it) }
 
-        val size = SessionState.outputSize
+        val output = SessionState.output
+        val size = output.size
         val guest = ArrayList<String>()
         val steamHere = SessionState.mode == MODE_STEAM || SessionState.mode == MODE_DESKTOP
         runCatching { SessionEvents.step("components-xbox") { XboxBackCompatComponents.ensure(this) } }
@@ -768,7 +769,7 @@ class SessionService : Service() {
         guest.add("DD_HEIGHT=" + size.second)
         if (noSteamGame()) runCatching {
             val scope = NoSteamLaunch.scopeOf(SessionState.program, SessionState.programArgs) { NoSteamLaunch.battleNetTitleScope(this, it) }
-            NoSteamLaunch.resolution(GameEnvironmentStore.read(this), scope, size, SessionState.followScale)
+            NoSteamLaunch.resolution(GameEnvironmentStore.read(this), scope, output.unscaled)
         }.onFailure { Log.w(TAG, "game resolution", it) }.getOrNull()?.let { (w, h) ->
             guest.add("DD_GAME_WIDTH=$w")
             guest.add("DD_GAME_HEIGHT=$h")
