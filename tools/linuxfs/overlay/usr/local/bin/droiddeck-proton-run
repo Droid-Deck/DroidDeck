@@ -441,6 +441,20 @@ def steam_launch(appid, root):
     return None
 
 
+def steam_ea_link(appid, install, compatdata):
+    """Steam hands its EA copies over as a steam2ea:// link, which droiddeck-store-launch turns into the game itself."""
+    try:
+        store = runpy.run_path(os.path.join(BIN_DIR, "droiddeck-store-launch"))
+    except (OSError, SyntaxError):
+        return None
+    if os.path.isfile(os.path.join(compatdata, "pfx", store["STEAM_EA_CLIENT"])):
+        return None
+    manifest = store["ea_manifest"](install)
+    if manifest is None or manifest["exe"] is None or not manifest["contentIds"] or not store["steam_ea_offers"](install):
+        return None
+    return "steam2ea://launchgame/%s?platform=steam" % appid
+
+
 def shortcut_target(appid, program, start, root):
     appid = int(appid) % 2 ** 32
     return Target(str(appid), prefix_folder(root, appid), os.path.dirname(program), root,
@@ -553,7 +567,12 @@ def main(argv):
             say("Steam game %s is not installed, or has no Windows launch option" % app)
             return 2
         target, program, own = found
-        args = own + args
+        link = steam_ea_link(app, target.install, target.compatdata)
+        if link:
+            say("%s is an EA game from Steam: DroidDeck's EA step starts it, as with the Steam client" % app)
+            program = link
+        else:
+            args = own + args
     else:
         program = os.path.abspath(argv[0])
         if not os.path.isfile(program):
