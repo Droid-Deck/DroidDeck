@@ -2228,6 +2228,19 @@
     <string name="nexus_busy">Tunggu unduhan saat ini selesai, lalu coba lagi.</string>
     <string name="nexus_game_moved">Mod Nexus untuk %1$s tercatat di %2$s, yang bukan lagi lokasi game. Hapus mod tersebut sebelum memasang yang lain.</string>
     <string name="nexus_link_waiting">Nexus Mods tidak dapat dihubungi untuk menemukan game dari tautan ini. Tautan akan dipasang begitu Nexus Mods merespons.</string>
+    <string name="nexus_fomod_choose">%1$s punya opsi. Pilih di bawah, lalu tekan Pasang.</string>
+    <string name="nexus_fomod_step">Langkah %1$d dari %2$d · %3$s</string>
+    <string name="nexus_fomod_next">Berikutnya</string>
+    <string name="nexus_fomod_pick_one">Pilih satu</string>
+    <string name="nexus_fomod_pick_one_or_none">Pilih satu atau tidak sama sekali</string>
+    <string name="nexus_fomod_pick_some">Pilih minimal satu</string>
+    <string name="nexus_fomod_pick_all">Semua disertakan</string>
+    <string name="nexus_fomod_pick_any">Pilih sesukanya</string>
+    <string name="nexus_fomod_required">Wajib</string>
+    <string name="nexus_fomod_recommended">Disarankan</string>
+    <string name="nexus_fomod_not_usable">Tidak bisa dipakai dengan pengaturan game saat ini</string>
+    <string name="nexus_fomod_unmet">Pemasang %1$s menyatakan tidak berfungsi dengan game ini dalam pengaturannya saat ini.</string>
+    <string name="nexus_fomod_broken">Tidak dapat membaca pemasang %1$s: %2$s</string>
     <string name="nexus_endorsements">%1$s dukungan</string>
     <string name="nexus_downloads_count">%1$s unduhan</string>
     <string name="nexus_sign_in_first">Masuk ke Nexus Mods dengan kunci API Anda untuk mengunduh.</string>
@@ -2253,7 +2266,6 @@
     <string name="nexus_installed">%1$s terpasang di %2$s.</string>
     <string name="nexus_file_gone">Nexus Mods tidak lagi menyediakan file ini.</string>
     <string name="nexus_free_download">Tekan \"Slow download\" di Nexus Mods. DroidDeck memasang file saat situs menyerahkannya.</string>
-    <string name="nexus_has_choices">%1$s punya penginstal dengan pilihan yang belum bisa dipilihkan DroidDeck. Pilih file tanpa pilihan.</string>
     <string name="nexus_empty">%1$s tidak berisi file.</string>
     <string name="nexus_needs">Membutuhkan</string>
     <string name="nexus_need_missing">Tidak ada</string>

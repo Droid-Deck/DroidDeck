@@ -2252,6 +2252,19 @@
     <string name="nexus_busy">Vent til nedlastingen som pågår er ferdig, og prøv igjen.</string>
     <string name="nexus_game_moved">Nexus-modsene for %1$s er registrert i %2$s, der spillet ikke lenger ligger. Fjern dem før du installerer flere.</string>
     <string name="nexus_link_waiting">Fikk ikke kontakt med Nexus Mods for å finne spillet til denne lenken. Den installeres så snart Nexus Mods svarer.</string>
+    <string name="nexus_fomod_choose">%1$s har valg. Velg dem nedenfor, og trykk deretter på Installer.</string>
+    <string name="nexus_fomod_step">Trinn %1$d av %2$d · %3$s</string>
+    <string name="nexus_fomod_next">Neste</string>
+    <string name="nexus_fomod_pick_one">Velg én</string>
+    <string name="nexus_fomod_pick_one_or_none">Velg én eller ingen</string>
+    <string name="nexus_fomod_pick_some">Velg minst én</string>
+    <string name="nexus_fomod_pick_all">Alle er med</string>
+    <string name="nexus_fomod_pick_any">Velg fritt</string>
+    <string name="nexus_fomod_required">Påkrevd</string>
+    <string name="nexus_fomod_recommended">Anbefalt</string>
+    <string name="nexus_fomod_not_usable">Kan ikke brukes med spillet slik det er satt opp</string>
+    <string name="nexus_fomod_unmet">Installasjonsprogrammet for %1$s sier at det ikke virker med dette spillet slik det er satt opp.</string>
+    <string name="nexus_fomod_broken">Kunne ikke lese installasjonsprogrammet for %1$s: %2$s</string>
     <string name="nexus_endorsements">%1$s anbefalinger</string>
     <string name="nexus_downloads_count">%1$s nedlastinger</string>
     <string name="nexus_sign_in_first">Logg på Nexus Mods med API-nøkkelen din for å laste ned.</string>
@@ -2277,7 +2290,6 @@
     <string name="nexus_installed">%1$s er installert i %2$s.</string>
     <string name="nexus_file_gone">Nexus Mods tilbyr ikke lenger denne filen.</string>
     <string name="nexus_free_download">Trykk på \"Slow download\" på Nexus Mods. DroidDeck installerer filen når siden leverer den.</string>
-    <string name="nexus_has_choices">%1$s har et installasjonsprogram med valg som DroidDeck ennå ikke kan ta for deg. Velg en fil uten valg.</string>
     <string name="nexus_empty">%1$s inneholder ingen filer.</string>
     <string name="nexus_needs">Krever</string>
     <string name="nexus_need_missing">Mangler</string>

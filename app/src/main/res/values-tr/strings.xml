@@ -2244,6 +2244,19 @@
     <string name="nexus_busy">Mevcut indirmenin bitmesini bekleyin, sonra yeniden deneyin.</string>
     <string name="nexus_game_moved">%1$s için Nexus modları %2$s konumunda kayıtlı, ancak oyun artık orada değil. Daha fazlasını yüklemeden önce bunları kaldırın.</string>
     <string name="nexus_link_waiting">Bu bağlantının oyununu bulmak için Nexus Mods\'a ulaşılamadı. Nexus Mods yanıt verir vermez yüklenecek.</string>
+    <string name="nexus_fomod_choose">%1$s seçenekler içeriyor. Aşağıdan seçin, sonra Yükle\'ye basın.</string>
+    <string name="nexus_fomod_step">Adım %1$d / %2$d · %3$s</string>
+    <string name="nexus_fomod_next">İleri</string>
+    <string name="nexus_fomod_pick_one">Birini seçin</string>
+    <string name="nexus_fomod_pick_one_or_none">Birini seçin ya da hiçbirini</string>
+    <string name="nexus_fomod_pick_some">En az birini seçin</string>
+    <string name="nexus_fomod_pick_all">Hepsi dahil</string>
+    <string name="nexus_fomod_pick_any">İstediklerinizi seçin</string>
+    <string name="nexus_fomod_required">Gerekli</string>
+    <string name="nexus_fomod_recommended">Önerilen</string>
+    <string name="nexus_fomod_not_usable">Oyunun mevcut kurulumuyla kullanılamaz</string>
+    <string name="nexus_fomod_unmet">%1$s yükleyicisi, bu oyunun mevcut kurulumuyla çalışmadığını bildiriyor.</string>
+    <string name="nexus_fomod_broken">%1$s yükleyicisi okunamadı: %2$s</string>
     <string name="nexus_endorsements">%1$s onay</string>
     <string name="nexus_downloads_count">%1$s indirme</string>
     <string name="nexus_sign_in_first">İndirmek için API anahtarınızla Nexus Mods\'ta oturum açın.</string>
@@ -2269,7 +2282,6 @@
     <string name="nexus_installed">%1$s, %2$s içine yüklendi.</string>
     <string name="nexus_file_gone">Nexus Mods artık bu dosyayı sunmuyor.</string>
     <string name="nexus_free_download">Nexus Mods\'ta \"Slow download\" düğmesine basın. Site dosyayı verdiğinde DroidDeck onu yükler.</string>
-    <string name="nexus_has_choices">%1$s seçenekli bir yükleyiciye sahip ve DroidDeck bu seçimleri henüz sizin yerinize yapamıyor. Seçeneksiz bir dosya seçin.</string>
     <string name="nexus_empty">%1$s dosya içermiyor.</string>
     <string name="nexus_needs">Gerekenler</string>
     <string name="nexus_need_missing">Eksik</string>
