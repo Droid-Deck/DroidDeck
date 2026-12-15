@@ -588,7 +588,8 @@ def companion_launch(command, app_id, home=None):
     args = [arg for arg in entry.get("args", []) if isinstance(arg, str) and arg]
     env = {key: value for key, value in entry.get("env", {}).items() if isinstance(key, str) and isinstance(value, str)}
     if args:
-        print("droiddeck-game-env: %s adds %s" % (name, " ".join(args)), file=sys.stderr)
+        # The arguments can carry the package's link secret, and this log is shared.
+        print("droiddeck-game-env: %s adds %d argument(s)" % (name, len(args)), file=sys.stderr)
     return command + args, env
 
 

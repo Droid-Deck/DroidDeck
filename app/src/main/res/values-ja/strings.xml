@@ -2162,6 +2162,15 @@
     <string name="bottom_companion_rads">放射線</string>
     <string name="bottom_companion_favorites">お気に入り</string>
     <string name="companion_packages">パッケージ</string>
+    <string name="companion_catalog">カタログ</string>
+    <string name="companion_catalog_other_games">ほかのゲーム用</string>
+    <string name="companion_catalog_offline">カタログを読み込めませんでした</string>
+    <string name="companion_install">インストール</string>
+    <string name="companion_update">アップデート</string>
+    <string name="companion_verified">認証済み</string>
+    <string name="companion_unverified">インポート済み</string>
+    <string name="companion_game_setting">下の画面のコンパニオン</string>
+    <string name="companion_off">オフ</string>
     <string name="companion_for_game">このゲーム用</string>
     <string name="companion_none_for_game">このゲーム用のコンパニオンパッケージはまだありません</string>
     <string name="companion_import">インポート</string>

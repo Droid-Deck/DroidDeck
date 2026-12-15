@@ -2187,6 +2187,15 @@
     <string name="bottom_companion_rads">Säteily</string>
     <string name="bottom_companion_favorites">Suosikit</string>
     <string name="companion_packages">Paketit</string>
+    <string name="companion_catalog">Luettelo</string>
+    <string name="companion_catalog_other_games">Muille peleille</string>
+    <string name="companion_catalog_offline">Luetteloa ei voitu ladata</string>
+    <string name="companion_install">Asenna</string>
+    <string name="companion_update">Päivitä</string>
+    <string name="companion_verified">Vahvistettu</string>
+    <string name="companion_unverified">Tuotu</string>
+    <string name="companion_game_setting">Alanäytön kumppani</string>
+    <string name="companion_off">Pois</string>
     <string name="companion_for_game">Tälle pelille</string>
     <string name="companion_none_for_game">Tälle pelille ei ole vielä kumppanipaketteja</string>
     <string name="companion_import">Tuo</string>
