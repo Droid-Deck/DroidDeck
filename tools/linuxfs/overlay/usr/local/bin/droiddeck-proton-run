@@ -447,6 +447,24 @@ def x86_64_tool(folder):
         not os.path.isdir(os.path.join(folder, "files", "bin-arm64"))
 
 
+ANTICHEAT_FILES = ("easyanticheat_x64.so", "beclient_x64.so", "beservice_x64.exe")
+
+
+def anticheat_route(install, env):
+    """The wrap's dd_anticheat may hand a game with these files to x86-64 Proton before its store step runs."""
+    if str(env.get("DROIDDECK_ANTICHEAT", "auto")).lower() in ("off", "0", "false"):
+        return False
+    base = os.path.join(install, "")
+    for folder, dirs, files in os.walk(install):
+        depth = folder[len(base):].count(os.sep) + 1 if folder != install else 0
+        names = {name.lower() for name in files}
+        if names & set(ANTICHEAT_FILES) or (os.path.basename(folder).lower() == "easyanticheat" and "settings.json" in names):
+            return True
+        if depth >= 4:
+            dirs[:] = []
+    return False
+
+
 def steam_ea_link(appid, install, compatdata):
     """Steam hands its EA copies over as a steam2ea:// link, which droiddeck-store-launch turns into the game itself."""
     try:
@@ -595,7 +613,7 @@ def main(argv):
     env = environment(os.environ, target, folder, root, window, game_id)
     env.update(extra)
     if not argv:
-        handoff = verb == VERB and desktop is None and not x86_64_tool(folder)
+        handoff = verb == VERB and desktop is None and not x86_64_tool(folder) and not anticheat_route(target.install, env)
         link = steam_ea_link(app, target.install, env["STEAM_COMPAT_DATA_PATH"]) if handoff else None
         if link:
             say("%s is an EA game from Steam: DroidDeck's EA step starts it, as with the Steam client" % app)

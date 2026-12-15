@@ -110,6 +110,24 @@ class NoSteamLaunchTest(unittest.TestCase):
             self.assertEqual(args[0], "explorer.exe")
             self.assertTrue(args[2].endswith("Game.exe"))
 
+    def test_an_anticheat_game_keeps_the_game_itself(self):
+        for marker in ("EasyAntiCheat/Settings.json", "Engine/Binaries/EasyAntiCheat_x64.so", "BattlEye/BEClient_x64.so"):
+            with self.subTest(marker=marker), tempfile.TemporaryDirectory() as tmp:
+                file = Path(tmp) / "steamapps/common/Test Game" / marker
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_bytes(b"")
+                args, exe = self.launch(tmp, ("files/bin-arm64",))
+                self.assertEqual(args, [str(exe), "-own"])
+
+    def test_anticheat_routing_switched_off_keeps_the_ea_link(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "steamapps/common/Test Game/EasyAntiCheat/Settings.json"
+            file.parent.mkdir(parents=True)
+            file.write_bytes(b"")
+            with mock.patch.dict(os.environ, {"DROIDDECK_ANTICHEAT": "off"}):
+                args, _ = self.launch(tmp, ("files/bin-arm64",))
+            self.assertEqual(args, ["steam2ea://launchgame/1774580?platform=steam"])
+
     def test_the_prefix_from_the_launch_options_decides(self):
         with tempfile.TemporaryDirectory() as tmp:
             other = Path(tmp) / "other"
