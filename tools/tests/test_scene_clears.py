@@ -286,5 +286,14 @@ class SceneClearTest(unittest.TestCase):
                     self.assertEqual(result["blits"], 1)
 
 
+    def test_hdr_full_coverage_with_multiple_draws_skips_intermediate_clear(self):
+        for path in range(3):
+            with self.subTest(path=path):
+                result = self.run_case(path, 33)
+                self.assertEqual(result["result"], 0)
+                self.assertEqual(result["clears"], 0)
+                self.assertEqual(result["blits"], 2)
+
+
 if __name__ == "__main__":
     unittest.main()
