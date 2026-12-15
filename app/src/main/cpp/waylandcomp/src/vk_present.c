@@ -372,7 +372,7 @@ static void reset_sync(void) {
 }
 
 static void destroy_present_semaphores(void) {
-    if (g_dev && g_vk.DestroySemaphore) {
+    if (g_dev && g_vk.DestroySemaphore && g_rnds) {
         for (uint32_t i = 0; i < g_rnd_count; i++)
             if (g_rnds[i]) g_vk.DestroySemaphore(g_dev, g_rnds[i], NULL);
     }
@@ -1167,9 +1167,9 @@ static void release_lost_device(void) {
 
     for (int i = 0; i < MAX_PRESENTS; i++) {
         if (g_acqs[i]) g_vk.DestroySemaphore(g_dev, g_acqs[i], NULL);
-        if (g_rnds[i]) g_vk.DestroySemaphore(g_dev, g_rnds[i], NULL);
-        g_acqs[i] = g_rnds[i] = VK_NULL_HANDLE;
+        g_acqs[i] = VK_NULL_HANDLE;
     }
+    destroy_present_semaphores();
     if (g_wait_sem) g_vk.DestroySemaphore(g_dev, g_wait_sem, NULL);
     g_wait_sem = VK_NULL_HANDLE;
     for (int i = 0; i < FLIGHTS; i++) {
@@ -2410,8 +2410,31 @@ static int draw_to_scene_blit(const struct vkp_draw *d, int scene_w, int scene_h
     return map_draw(d, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, (float)scene_w, (float)scene_h, blit);
 }
 
-/* The NPU's work grows with the picture: a light filter runs on each image shown, a heavy one once, on the game's. */
+static int find_opaque_cover(const struct vkp_draw *draws, int n, int scene_w, int scene_h,
+                             int to_scene, VkImageBlit *blit) {
+    for (int i = n - 1; i >= 0; i--) {
+        const struct vkp_draw *d = &draws[i];
+        if (!d->img || d->blend || d->dx > 0 || d->dy > 0 || d->dx + d->dw < scene_w ||
+            d->dy + d->dh < scene_h) continue;
+        if (to_scene ? draw_to_scene_blit(d, scene_w, scene_h, blit) : draw_to_blit(d, blit))
+            return 1;
+    }
+    return 0;
+}
+
+static int scene_fully_replaced(const struct vkp_draw *draws, int n, int w, int h) {
+    VkImageBlit blit;
+    return n == 1 && find_opaque_cover(draws, n, w, h, 1, &blit) &&
+           blit.dstOffsets[0].x == 0 && blit.dstOffsets[0].y == 0 &&
+           blit.dstOffsets[1].x == w && blit.dstOffsets[1].y == h;
+}
+
+/* The NPU's work grows with the picture: in Auto mode a light filter runs on each image shown, a heavy one once
+ * on the game's. The user can explicitly place the spatial upscaler before or after frame generation. */
 static int upscale_after_generation(void) {
+    const int order = vkp_effects_framegen_order();
+    if (order == VKP_FX_FG_ORDER_BEFORE) return 0;
+    if (order == VKP_FX_FG_ORDER_AFTER) return 1;
     return !vkp_framegen_lsfg_npu() || vkp_effects_light_upscaler();
 }
 
@@ -2598,8 +2621,10 @@ static int compose_hdr(VkCommandBuffer cmd, const struct vkp_draw *draws, int n,
                               .srcAccessMask = VK_ACCESS_SHADER_READ_BIT, .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT};
     g_vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                             0, 0, NULL, 0, NULL, 1, &b);
-    VkClearColorValue black = {.float32 = {0.0f, 0.0f, 0.0f, 1.0f}};
-    g_vk.CmdClearColorImage(cmd, g_mixed.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
+    if (!scene_fully_replaced(draws, n, scene_w, scene_h)) {
+        VkClearColorValue black = {.float32 = {0.0f, 0.0f, 0.0f, 1.0f}};
+        g_vk.CmdClearColorImage(cmd, g_mixed.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
+    }
     VkMemoryBarrier mb = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
                           .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT};
     g_vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
@@ -3025,17 +3050,10 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
     free(bars);
 
     VkImage target = pass ? scene_img : g_images[img];
-    int covered = 0;
     VkImageBlit cover_blit;
-    if (!(hf && pass)) {
-        for (int i = draw_n - 1; i >= 0 && !covered; i--) {
-            const struct vkp_draw *d = pass ? &pass_draws[i] : &draws[i];
-            const int target_w = pass ? input_w : scene_w, target_h = pass ? input_h : scene_h;
-            if (!d->img || d->blend || d->dx > 0 || d->dy > 0 || d->dx + d->dw < target_w ||
-                d->dy + d->dh < target_h) continue;
-            covered = pass ? draw_to_scene_blit(d, input_w, input_h, &cover_blit) : draw_to_blit(d, &cover_blit);
-        }
-    }
+    const int covered = !(hf && pass) &&
+        find_opaque_cover(pass ? pass_draws : draws, draw_n,
+                          pass ? input_w : scene_w, pass ? input_h : scene_h, pass, &cover_blit);
     const int cleared = covered && (pass || record_bars_clear(cmd, target, &cover_blit));
     if (!cleared) {
         VkClearColorValue black = {.float32 = {0.0f, 0.0f, 0.0f, 1.0f}};
@@ -3954,15 +3972,8 @@ int vkp_pass_begin_generate_t2(int scene_w, int scene_h, const struct vkp_draw *
                             VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, (uint32_t)nb, bars);
     free(bars);
 
-    int covered = 0;
-    for (int i = pass_n - 1; i >= 0 && !covered; i--) {
-        const struct vkp_draw *d = &pass_draws[i];
-        VkImageBlit cover_blit;
-        if (!d->img || d->blend || d->dx > 0 || d->dy > 0 || d->dx + d->dw < input_w ||
-            d->dy + d->dh < input_h) continue;
-        covered = draw_to_scene_blit(d, input_w, input_h, &cover_blit);
-    }
-    if (!covered) {
+    VkImageBlit cover_blit;
+    if (!find_opaque_cover(pass_draws, pass_n, input_w, input_h, 1, &cover_blit)) {
         VkClearColorValue black = {.float32 = {0.0f, 0.0f, 0.0f, 1.0f}};
         g_vk.CmdClearColorImage(cmd, compose_dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
         VkMemoryBarrier mb = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
@@ -4173,15 +4184,8 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
         }
         if (vkp_effects_active()) vkp_effects_set_formats(scene_fmt, scene_fmt, !hf->tonemap);
     } else {
-        int covered = 0;
-        for (int i = pass_n - 1; i >= 0 && !covered; i--) {
-            const struct vkp_draw *d = &pass_draws[i];
-            VkImageBlit cover_blit;
-            if (!d->img || d->blend || d->dx > 0 || d->dy > 0 || d->dx + d->dw < input_w ||
-                d->dy + d->dh < input_h) continue;
-            covered = draw_to_scene_blit(d, input_w, input_h, &cover_blit);
-        }
-        if (!covered) {
+        VkImageBlit cover_blit;
+        if (!find_opaque_cover(pass_draws, pass_n, input_w, input_h, 1, &cover_blit)) {
             VkClearColorValue black = {.float32 = {0.0f, 0.0f, 0.0f, 1.0f}};
             g_vk.CmdClearColorImage(cmd, scene_img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
             VkMemoryBarrier mb = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,

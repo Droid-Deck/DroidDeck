@@ -46,7 +46,28 @@ pipewire() {
 
     def test_steam_session_keeps_its_pipewire_startup(self):
         self.assertEqual(1, SESSION.count(HELPER + ' start'))
-        self.assertIn('if [ "$mode" = steam ]; then\n    if ' + HELPER + ' start', SESSION)
+        start = SESSION.index(HELPER + ' start &')
+        fonts = SESSION.index('  device_fonts=', start)
+        wait = SESSION.index('if wait "$pipewire_start"; then', fonts)
+        end = SESSION.index('    run_gamescope ', wait)
+        start_block = SESSION[SESSION.index('  unset DD_ARM_SETUP'):fonts]
+        wait_block = SESSION[wait:end]
+        for mode, tegra, status, expected in [('steam', 0, 0, 'ready'), ('steam', 0, 1, 'unset'),
+                                               ('run', 0, 0, 'unset'), ('steam', 1, 0, 'unset')]:
+            script = """
+set -u
+pipewire() {
+    if [ "$1" = start ]; then sleep 0.05; return "$status"; fi
+    echo 'export PW_ENV=ready'
+}
+""" + start_block + 'if [ -n "${pipewire_start:-}" ]; then\n' + wait_block + """
+fi
+echo "${PW_ENV:-unset}"
+"""
+            env = dict(os.environ, mode=mode, DD_TEGRA_XWAYLAND=str(tegra), status=str(status),
+                       XDG_DATA_HOME='/nonexistent')
+            out = subprocess.check_output(['bash', '-c', script.replace(HELPER, 'pipewire')], env=env, text=True)
+            self.assertEqual(expected, out.splitlines()[-1])
 
     def test_bottom_desktop_starts_and_stops_its_pipewire_service(self):
         self.assertIn('export DD_BOTTOM_DESKTOP=1', BOTTOM_DESKTOP)
