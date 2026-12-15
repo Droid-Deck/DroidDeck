@@ -80,8 +80,14 @@ object CompanionGameFiles {
                     partial.delete()
                 }
             }
-            if (item.unzip) unzipInto(file, item.to, record)
+            if (item.unzip) unzipInto(file, item.to, item.from, record)
             else record.write(item.to) { out -> file.inputStream().use { i -> out.outputStream().use(i::copyTo) } }
+        }
+        for (copy in pkg.manifest.install.copies) {
+            if (copy.ifMissing != null && record.resolve(copy.ifMissing).exists()) continue
+            val source = record.resolve(copy.from)
+            check(source.isFile) { "${pkg.manifest.name}: the game has no ${copy.from}" }
+            record.write(copy.to) { out -> source.inputStream().use { i -> out.outputStream().use(i::copyTo) } }
         }
     }
 
@@ -121,16 +127,25 @@ object CompanionGameFiles {
     private fun recordedRoot(state: File, key: String): File? =
         runCatching { JSONObject(File(state, "$key.json").readText()).optString("root").takeIf { it.isNotEmpty() }?.let(::File) }.getOrNull()
 
-    private fun unzipInto(zipFile: File, to: String, record: Record) {
+    private fun unzipInto(zipFile: File, to: String, from: String?, record: Record) {
         var total = 0L
         var count = 0
-        ZipInputStream(zipFile.inputStream().buffered()).use { zip ->
+        var found = from == null
+        fun extract(zip: ZipInputStream, pick: (String) -> String?) {
             while (true) {
                 val entry = zip.nextEntry ?: break
                 if (entry.isDirectory) continue
-                check(++count <= MAX_UNZIP_ENTRIES) { "$to has too many files" }
                 val name = CompanionManifest.relative(entry.name, "download entry")
-                record.write("$to/$name") { out ->
+                if (name == from) {
+                    found = true
+                    // The inner zip is read straight from the outer one, which must stay open for the entries after it.
+                    extract(ZipInputStream(object : java.io.FilterInputStream(zip) { override fun close() {} })) { it }
+                    continue
+                }
+                val rel = pick(name) ?: continue
+                found = true
+                check(++count <= MAX_UNZIP_ENTRIES) { "${zipFile.name} has too many files" }
+                record.write(if (to.isEmpty()) rel else "$to/$rel") { out ->
                     out.outputStream().use { sink ->
                         val buffer = ByteArray(64 * 1024)
                         while (true) {
@@ -144,6 +159,10 @@ object CompanionGameFiles {
                 }
             }
         }
+        ZipInputStream(zipFile.inputStream().buffered()).use { zip ->
+            extract(zip) { name -> if (from == null) name else name.removePrefix("$from/").takeIf { it != name } }
+        }
+        check(found) { "${zipFile.name} has no $from" }
     }
 
     /** Saves itself before each change to the game folder, so a process killed halfway can still be undone. */
