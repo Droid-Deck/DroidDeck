@@ -41,6 +41,11 @@ only zeros, the game inherits the default. For a damaged default, DroidDeck uses
 that Proton build's saved original. The selection stays in place for the next
 successful download. An import cannot replace a package that is in use.
 
+Wine can keep a separate copy of each FEX loader DLL in a game's Windows
+prefix. Before launch, DroidDeck replaces a copy that contains only zeros with
+a compatible DLL from the selected Proton. It leaves working copies and links
+alone.
+
 FEX, DXVK and VKD3D-Proton each have an **Auto** or **Manual** mode on the Default
 Components page. Auto is the default unless a component already uses a package the
 user picked, which keeps it on Manual. In Auto, DroidDeck checks the
