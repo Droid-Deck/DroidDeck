@@ -43,7 +43,7 @@ object GogLibrary {
                 val o = arr.optJSONObject(i) ?: return@mapNotNull null
                 GogGame(o.optString("gameId", ""), o.optString("title", ""), o.optString("imageUrl", ""), cleanStoreText(o.optString("description", "")),
                     o.optString("developer", ""), o.optString("category", ""), o.optInt("generation", 1), o.optString("verticalCover", "").ifEmpty { null },
-                    o.optString("releaseDate", ""), o.optString("publisher", ""))
+                    o.optString("releaseDate", ""), o.optString("publisher", ""), o.optString("slug", ""))
             }.filter { it.gameId.isNotEmpty() }.sortedBy { it.title.lowercase() }
         }.getOrDefault(emptyList())
     }
@@ -74,7 +74,11 @@ object GogLibrary {
             val idsToFetch = if (heavy) ownedSet.toList() else ownedSet.filter { it !in cachedIds && it !in skipped }
             val merged = LinkedHashMap<String, GogGame>()
             for (g in cachedList) if (g.gameId in ownedSet && g.gameId !in skipped) merged[g.gameId] = g
-            for (g in listed) if (g.gameId !in merged && g.gameId !in skipped) merged[g.gameId] = g
+            for (g in listed) if (g.gameId !in skipped) {
+                val existing = merged[g.gameId]
+                if (existing == null) merged[g.gameId] = g
+                else if (existing.slug.isEmpty() && g.slug.isNotEmpty()) merged[g.gameId] = existing.withSlug(g.slug)
+            }
             val detailed = HashSet(cachedIds)
             if (named) onList(sorted(merged))
             if (idsToFetch.isEmpty()) {
@@ -92,7 +96,8 @@ object GogLibrary {
             for ((idx, f) in futures.withIndex()) {
                 val g = runCatching { f.get() }.getOrNull()
                 if (g != null) {
-                    val filled = g.withCover(merged[g.gameId]?.verticalCover)
+                    val prev = merged[g.gameId]
+                    val filled = g.withCover(prev?.verticalCover).withSlug(prev?.slug)
                     merged[g.gameId] = filled; detailed.add(g.gameId); fetched++; skipped.remove(g.gameId); onItems(listOf(filled))
                 }
                 if ((idx + 1) % 5 == 0) onStatus(app.getString(R.string.stores_sync_progress, idx + 1, futures.size))
@@ -163,8 +168,9 @@ object GogLibrary {
             if (worksOn != null && !worksOn.optBoolean("Windows", true)) continue
             val released = o.optJSONObject("releaseDate")?.optString("date", "").orEmpty().substringBefore(' ')
             val image = o.optString("image", "").ifBlank { null }
+            val slug = cleanSlug(o.optString("slug", "")).ifEmpty { slugFromUrl(o.optString("url", "")) }
             games.add(GogGame(id, title, "", "", "", o.optString("category", ""), 1,
-                image?.let { GogStoreCatalog.absolutize(it + COVER_SUFFIX) }, released, ""))
+                image?.let { GogStoreCatalog.absolutize(it + COVER_SUFFIX) }, released, "", slug))
         }
         ListingPage(games, maxOf(1, root.optInt("totalPages", 1)))
     }.getOrNull()
@@ -238,7 +244,8 @@ object GogLibrary {
                 verticalCover = fetchVerticalCover(id).ifEmpty { StoreNet.sgdbPoster(title) }
             }
             if (!verticalCover.isNullOrEmpty()) prefs.edit().putString("vcover_$id", verticalCover).apply()
-            return GogGame(id, title, GogStoreCatalog.absolutize(imageUrl), desc, developer, category, generation, verticalCover?.ifEmpty { null }, releaseDate, publisher)
+            val slug = slugOf(prod, v2)
+            return GogGame(id, title, GogStoreCatalog.absolutize(imageUrl), desc, developer, category, generation, verticalCover?.ifEmpty { null }, releaseDate, publisher, slug)
         } catch (_: Exception) {
             return null
         }
@@ -260,7 +267,10 @@ object GogLibrary {
             for (g in games) {
                 arr.put(JSONObject().put("gameId", g.gameId).put("title", g.title).put("imageUrl", g.imageUrl).put("description", g.description)
                     .put("developer", g.developer).put("category", g.category).put("generation", g.generation).put("releaseDate", g.releaseDate).put("publisher", g.publisher)
-                    .apply { if (!g.verticalCover.isNullOrEmpty()) put("verticalCover", g.verticalCover) })
+                    .apply {
+                        if (!g.verticalCover.isNullOrEmpty()) put("verticalCover", g.verticalCover)
+                        if (g.slug.isNotEmpty()) put("slug", g.slug)
+                    })
             }
             prefs.edit().putString(CACHE_KEY, arr.toString()).apply()
         }
@@ -268,15 +278,65 @@ object GogLibrary {
 
     private fun GogGame.withCover(cover: String?): GogGame =
         if (cover.isNullOrBlank() || cover == verticalCover) this
-        else GogGame(gameId, title, imageUrl, description, developer, category, generation, cover, releaseDate, publisher)
+        else GogGame(gameId, title, imageUrl, description, developer, category, generation, cover, releaseDate, publisher, slug)
 
-    fun toCatalogItem(context: Context, g: GogGame): CatalogItem = CatalogItem(
-        store = Store.GOG, id = g.gameId, title = g.title,
-        imageUrl = GogStoreCatalog.absolutize(g.imageUrl).ifBlank { null },
-        tallImageUrl = GogStoreCatalog.absolutize(g.verticalCover ?: g.imageUrl).ifBlank { null },
-        tags = g.category, developer = g.developer, publisher = g.publisher, description = g.description, owned = true,
-        releaseDate = g.releaseDate.ifEmpty { GogPrefs.get(context).getString("release_${g.gameId}", "").orEmpty() },
-        sizeBytes = sizeOf(context, g.gameId),
-        storeUrl = "https://www.gog.com/en/game/${g.gameId}",
-    )
+    private fun GogGame.withSlug(fallback: String?): GogGame =
+        if (slug.isNotEmpty() || fallback.isNullOrBlank()) this
+        else GogGame(gameId, title, imageUrl, description, developer, category, generation, verticalCover, releaseDate, publisher, fallback)
+
+    internal fun cleanSlug(raw: String?): String {
+        val s = raw?.trim().orEmpty()
+        if (s.isEmpty() || s.all(Char::isDigit)) return ""
+        if (s.any { it.isISOControl() || it.isWhitespace() || it == '/' || it == '\\' || it == '?' || it == '#' }) return ""
+        return s
+    }
+
+    internal fun slugFromUrl(raw: String?): String {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return ""
+        val path = trimmed.substringBefore('?').substringBefore('#')
+        val segments = path.split('/').filter { it.isNotEmpty() }
+        val gameIdx = segments.indexOfFirst { it.equals("game", ignoreCase = true) }
+        if (gameIdx < 0) return ""
+        return cleanSlug(segments.getOrNull(gameIdx + 1))
+    }
+
+    internal fun slugOf(prod: JSONObject?, v2: JSONObject?): String {
+        val fromV2 = slugFromUrl(v2?.optJSONObject("_links")?.optJSONObject("store")?.optString("href"))
+        if (fromV2.isNotEmpty()) return fromV2
+        val fromProd = cleanSlug(prod?.optString("slug"))
+        if (fromProd.isNotEmpty()) return fromProd
+        return slugFromUrl(prod?.optJSONObject("links")?.optString("product_card"))
+    }
+
+    fun resolveStoreUrl(context: Context, gameId: String): String? {
+        val id = gameId.trim()
+        if (id.isEmpty()) return null
+        val prefs = GogPrefs.get(context)
+        cleanSlug(prefs.getString("slug_$id", null)).takeIf { it.isNotEmpty() }?.let { return "https://www.gog.com/en/game/$it" }
+        cached(context).firstOrNull { it.gameId == id }?.slug?.let(::cleanSlug)?.takeIf { it.isNotEmpty() }
+            ?.let { return "https://www.gog.com/en/game/$it" }
+        val v2 = runCatching { StoreNet.get("https://api.gog.com/v2/games/$id?locale=en-US")?.let(::JSONObject) }.getOrNull()
+        var slug = slugOf(null, v2)
+        if (slug.isEmpty()) {
+            val prod = runCatching { StoreNet.get("https://api.gog.com/products/$id")?.let(::JSONObject) }.getOrNull()
+            slug = slugOf(prod, null)
+        }
+        if (slug.isEmpty()) return null
+        prefs.edit().putString("slug_$id", slug).apply()
+        return "https://www.gog.com/en/game/$slug"
+    }
+
+    fun toCatalogItem(context: Context, g: GogGame): CatalogItem {
+        val slug = cleanSlug(g.slug).ifEmpty { cleanSlug(GogPrefs.get(context).getString("slug_${g.gameId}", null)) }
+        return CatalogItem(
+            store = Store.GOG, id = g.gameId, title = g.title,
+            imageUrl = GogStoreCatalog.absolutize(g.imageUrl).ifBlank { null },
+            tallImageUrl = GogStoreCatalog.absolutize(g.verticalCover ?: g.imageUrl).ifBlank { null },
+            tags = g.category, developer = g.developer, publisher = g.publisher, description = g.description, owned = true,
+            releaseDate = g.releaseDate.ifEmpty { GogPrefs.get(context).getString("release_${g.gameId}", "").orEmpty() },
+            sizeBytes = sizeOf(context, g.gameId),
+            storeUrl = if (slug.isNotEmpty()) "https://www.gog.com/en/game/$slug" else "",
+        )
+    }
 }

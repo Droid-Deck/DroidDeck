@@ -110,7 +110,7 @@ object EaLibrary {
     fun toCatalogItem(context: Context, g: EaGame): CatalogItem {
         val prefs = EaPrefs.get(context)
         val tall = g.tall.ifEmpty { prefs.getString("poster_${g.offerId}", null).orEmpty() }
-        return CatalogItem(
+        val base = CatalogItem(
             store = store,
             id = g.offerId,
             title = g.title.ifBlank { g.slug },
@@ -123,6 +123,8 @@ object EaLibrary {
             extra = mapOf("contentId" to g.contentId, "slug" to g.slug, "version" to g.version, "productName" to g.productName),
             logoUrl = g.logo.ifEmpty { null },
         )
+        val url = EaStore.cachedStoreUrl(context, base) ?: return base
+        return base.copy(storeUrl = url)
     }
 
     /** One entry per game: owned editions of the same base game collapse onto the base offer. */

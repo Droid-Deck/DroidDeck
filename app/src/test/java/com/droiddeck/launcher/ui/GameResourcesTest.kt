@@ -108,6 +108,16 @@ class GameResourcesTest {
         val eaLib = CatalogItem(Store.EA, "ea-1", "Mass Effect", null, storeUrl = EaLibrary.STORE_URL)
         assertEquals("https://www.ea.com/games/mass-effect/mass-effect-legendary-edition", storePageLink(null, Store.EA, "ea-1", item = eaLib, listed = eaShelf)?.url)
         assertNull(storePageLink(null, Store.EA, "ea-1", item = eaLib))
+        assertEquals(
+            "https://www.ea.com/games/mass-effect/mass-effect-legendary-edition",
+            storePageLink(null, Store.EA, "ea-1", item = eaLib, resolvedStoreUrl = "https://www.ea.com/games/mass-effect/mass-effect-legendary-edition")?.url,
+        )
+        assertNull(storePageLink(null, Store.EA, "ea-1", item = eaLib, resolvedStoreUrl = EaLibrary.STORE_URL))
+        assertNull(storePageLink(null, Store.EPIC, "hades", item = epicLib, resolvedStoreUrl = "https://store.epicgames.com/en-US/browse?q=Hades"))
+        assertEquals(
+            "https://store.epicgames.com/en-US/p/hades",
+            storePageLink(null, Store.EPIC, "hades", item = epicLib, resolvedStoreUrl = "https://store.epicgames.com/en-US/p/hades")?.url,
+        )
     }
 
     @Test fun negativeControlsRejectGenericUnsafeAndNonStoreEntries() {

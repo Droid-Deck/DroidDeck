@@ -21,6 +21,12 @@ object EpicApiClient {
     internal fun catalogDetails(token: String, namespace: String, catalogItemId: String): JSONObject? =
         EpicNative.call("catalog.details", request(token, namespace, catalogItemId))?.optJSONObject("details")
 
+    internal fun storeUrl(namespace: String, catalogItemId: String, country: String): String? =
+        EpicNative.call(
+            "shop.storeUrl",
+            JSONObject().put("namespace", namespace).put("catalogItemId", catalogItemId).put("country", country),
+        )?.optString("url", "")?.ifEmpty { null }
+
     internal fun exchangeCode(token: String): String? =
         EpicNative.call("auth.exchange", JSONObject().put("accessToken", token))?.optString("code", "")?.ifEmpty { null }
 }

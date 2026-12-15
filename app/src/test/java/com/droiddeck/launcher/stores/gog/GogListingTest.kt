@@ -1,10 +1,12 @@
 package com.droiddeck.launcher.stores.gog
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -22,6 +24,32 @@ class GogListingTest {
         assertEquals("Role-playing", shadowrun.category)
         assertEquals("2013-07-25", shadowrun.releaseDate)
         assertEquals("", shadowrun.description)
+        assertEquals("shadowrun_returns", shadowrun.slug)
+        assertEquals("", page.games[1].slug)
+    }
+
+    @Test
+    fun slugsExtractFromV1V2AndListingUrlsAndFeedCatalogItems() {
+        val v2 = JSONObject("""{"_links":{"store":{"href":"https://www.gog.com/en/game/the_witcher"}}}""")
+        val prod = JSONObject("""{"slug":"the_witcher_v1","links":{"product_card":"https://www.gog.com/game/the_witcher_card"}}""")
+        assertEquals("the_witcher", GogLibrary.slugOf(prod, v2))
+        assertEquals("the_witcher_v1", GogLibrary.slugOf(prod, null))
+        assertEquals("the_witcher_card", GogLibrary.slugOf(JSONObject("""{"links":{"product_card":"https://www.gog.com/game/the_witcher_card"}}"""), null))
+        assertEquals("", GogLibrary.slugFromUrl("https://www.gog.com/en/game/1207658924"))
+        assertEquals("cyberpunk_2077", GogLibrary.slugFromUrl("/game/cyberpunk_2077?ref=1"))
+
+        val app = RuntimeEnvironment.getApplication()
+        try {
+            val withSlug = GogGame("1207660413", "Shadowrun Returns", "", "", "", "", 2, null, "", "", "shadowrun_returns")
+            assertEquals("https://www.gog.com/en/game/shadowrun_returns", GogLibrary.toCatalogItem(app, withSlug).storeUrl)
+            val withoutSlug = GogGame("1207664663", "The Witcher 3", "", "", "", "", 2, null, "", "")
+            assertEquals("", GogLibrary.toCatalogItem(app, withoutSlug).storeUrl)
+            GogPrefs.get(app).edit().putString("slug_1207664663", "the_witcher_3_wild_hunt").commit()
+            assertEquals("https://www.gog.com/en/game/the_witcher_3_wild_hunt", GogLibrary.toCatalogItem(app, withoutSlug).storeUrl)
+            assertEquals("https://www.gog.com/en/game/the_witcher_3_wild_hunt", GogLibrary.resolveStoreUrl(app, "1207664663"))
+        } finally {
+            GogPrefs.get(app).edit().clear().commit()
+        }
     }
 
     @Test

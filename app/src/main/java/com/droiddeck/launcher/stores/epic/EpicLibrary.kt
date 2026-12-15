@@ -27,6 +27,7 @@ data class EpicGame(
     val isDlc: Boolean = false,
     val artLogo: String = "",
     val thirdPartyManagedApp: String = "",
+    val storeUrl: String = "",
 )
 
 object EpicLibrary {
@@ -56,6 +57,7 @@ object EpicLibrary {
                 .apply {
                     if (g.artLogo.isNotEmpty()) put("artLogo", g.artLogo)
                     if (g.thirdPartyManagedApp.isNotEmpty()) put("thirdPartyManagedApp", g.thirdPartyManagedApp)
+                    if (g.storeUrl.isNotEmpty()) put("storeUrl", g.storeUrl)
                 },
         )
     }.toString()
@@ -81,6 +83,7 @@ object EpicLibrary {
                 publisher = o.optString("publisher", ""),
                 artLogo = o.optString("artLogo", ""),
                 thirdPartyManagedApp = o.optString("thirdPartyManagedApp", ""),
+                storeUrl = o.optString("storeUrl", ""),
             )
         }
         return tidy(games)
@@ -100,6 +103,9 @@ object EpicLibrary {
         val wide = game.artSquare.ifEmpty { null }
         val tall = game.artCover.ifEmpty { null }
         val title = game.title.ifEmpty { game.appName }
+        val resolvedUrl = game.storeUrl
+            .ifEmpty { prefs.getString("url_${game.appName}", "").orEmpty() }
+            .ifEmpty { EpicShelves.cachedStoreUrl(context, game.catalogItemId).orEmpty() }
         return CatalogItem(
             store = Store.EPIC,
             id = game.appName,
@@ -112,7 +118,7 @@ object EpicLibrary {
             description = cleanStoreText(game.description),
             owned = true,
             sizeBytes = prefs.getLong("size_${game.appName}", 0L).takeIf { it > 0 } ?: game.installSize,
-            storeUrl = "https://store.epicgames.com/en-US/browse?q=" + URLEncoder.encode(title, "UTF-8"),
+            storeUrl = resolvedUrl.ifEmpty { "https://store.epicgames.com/en-US/browse?q=" + URLEncoder.encode(title, "UTF-8") },
             extra = mapOf(
                 "namespace" to game.namespace,
                 "catalogItemId" to game.catalogItemId,
@@ -121,6 +127,24 @@ object EpicLibrary {
             ),
             logoUrl = game.artLogo.ifEmpty { null },
         )
+    }
+
+    fun resolveStoreUrl(context: Context, item: CatalogItem): String? {
+        val prefs = EpicPrefs.get(context)
+        prefs.getString("url_${item.id}", null)?.takeIf { it.contains("/p/") }?.let { return it }
+        val cachedGame = cached(context).firstOrNull { it.appName == item.id }
+        cachedGame?.storeUrl?.takeIf { it.contains("/p/") }?.let { return it }
+        val namespace = item.extra["namespace"].orEmpty().ifEmpty { cachedGame?.namespace.orEmpty() }
+        val catalogItemId = item.extra["catalogItemId"].orEmpty().ifEmpty { cachedGame?.catalogItemId.orEmpty() }
+        EpicShelves.cachedStoreUrl(context, catalogItemId)?.let { url ->
+            prefs.edit().putString("url_${item.id}", url).apply()
+            return url
+        }
+        if (namespace.isBlank()) return null
+        val country = java.util.Locale.getDefault().country.takeIf { it.length == 2 && it.all(Char::isLetter) }?.uppercase() ?: "US"
+        val url = EpicApiClient.storeUrl(namespace, catalogItemId, country)?.takeIf { it.contains("/p/") } ?: return null
+        prefs.edit().putString("url_${item.id}", url).apply()
+        return url
     }
 
     internal fun gameFrom(record: JSONObject, details: JSONObject?, before: EpicGame?): EpicGame {
@@ -144,6 +168,7 @@ object EpicLibrary {
             isDlc = d.optBoolean("dlc", false),
             artLogo = pick("logo", before?.artLogo.orEmpty()),
             thirdPartyManagedApp = details?.optString("thirdPartyManagedApp", "") ?: before?.thirdPartyManagedApp.orEmpty(),
+            storeUrl = pick("storeUrl", before?.storeUrl.orEmpty()),
         )
     }
 

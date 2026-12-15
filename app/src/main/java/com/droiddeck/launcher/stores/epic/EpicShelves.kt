@@ -79,6 +79,15 @@ object EpicShelves {
     fun cached(context: Context): StoreShelves? =
         memory ?: fromJson(EpicPrefs.get(context).getString(KEY_FEATURED, null))?.also { memory = it }
 
+    fun cachedStoreUrl(context: Context, catalogItemId: String): String? {
+        if (catalogItemId.isBlank()) return null
+        val shelves = cached(context) ?: return null
+        return shelves.all.firstOrNull { shelf ->
+            shelf.storeUrl.contains("/p/") &&
+                shelf.extra["items"].orEmpty().split(',').any { it.trim() == catalogItemId }
+        }?.storeUrl
+    }
+
     fun featured(context: Context, force: Boolean): StoreShelves? {
         val prefs = EpicPrefs.get(context)
         if (!force) {
@@ -108,6 +117,7 @@ object EpicShelves {
             owned.copy(
                 imageUrl = shelf.imageUrl ?: owned.imageUrl,
                 tallImageUrl = shelf.tallImageUrl ?: owned.tallImageUrl,
+                storeUrl = if (owned.storeUrl.contains("/p/")) owned.storeUrl else shelf.storeUrl.ifBlank { owned.storeUrl },
                 developer = owned.developer.ifBlank { shelf.developer },
                 publisher = owned.publisher.ifBlank { shelf.publisher },
                 releaseDate = owned.releaseDate.ifBlank { shelf.releaseDate },

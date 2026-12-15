@@ -21,6 +21,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,11 +42,14 @@ import com.droiddeck.launcher.runtime.BattleNet
 import com.droiddeck.launcher.stores.CatalogItem
 import com.droiddeck.launcher.stores.InstalledStoreGame
 import com.droiddeck.launcher.stores.Store
+import com.droiddeck.launcher.stores.StoresState
 import com.droiddeck.launcher.stores.ea.EaLibrary
 import com.droiddeck.launcher.stores.gamejolt.GameJoltApi
 import com.droiddeck.launcher.stores.humble.HumbleApi
 import com.droiddeck.launcher.stores.humble.HumbleLibrary
 import com.droiddeck.launcher.stores.rockstar.RockstarTitles
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.net.URI
 import java.net.URLEncoder
 
@@ -138,12 +143,14 @@ internal fun storePageUrl(
     item: CatalogItem? = null,
     listed: CatalogItem? = null,
     installed: InstalledStoreGame? = null,
+    resolvedStoreUrl: String? = null,
 ): String? {
     val resolvedStore = resolveStore(game, store, item, listed, installed) ?: return null
     val resolvedId = (storeId ?: item?.id ?: listed?.id ?: installed?.sidecar?.id ?: game?.storeId)?.trim().orEmpty()
     // Shelf/search items carry canonical store page URLs merged by StoreFront.markOwned.
     specificStoreUrl(listed?.storeUrl)?.let { return it }
     specificStoreUrl(item?.storeUrl)?.let { return it }
+    specificStoreUrl(resolvedStoreUrl)?.let { return it }
     return when (resolvedStore) {
         Store.STEAM -> {
             val appId = game?.takeIf { Library.fromSteamClient(it) && it.appId > 0 }?.appId
@@ -174,9 +181,10 @@ internal fun storePageLink(
     item: CatalogItem? = null,
     listed: CatalogItem? = null,
     installed: InstalledStoreGame? = null,
+    resolvedStoreUrl: String? = null,
 ): GameResource? {
     val resolvedStore = resolveStore(game, store, item, listed, installed) ?: return null
-    val url = storePageUrl(game, store, storeId, item, listed, installed) ?: return null
+    val url = storePageUrl(game, store, storeId, item, listed, installed, resolvedStoreUrl) ?: return null
     return GameResource(R.string.stores_view_on, url, labelArg = resolvedStore.shortLabel)
 }
 
@@ -188,8 +196,9 @@ internal fun gameResources(
     item: CatalogItem? = null,
     listed: CatalogItem? = null,
     installed: InstalledStoreGame? = null,
+    resolvedStoreUrl: String? = null,
 ): List<GameResource> {
-    val storeLink = storePageLink(game, store, storeId, item, listed, installed)
+    val storeLink = storePageLink(game, store, storeId, item, listed, installed, resolvedStoreUrl)
     if (title.isBlank()) return listOfNotNull(storeLink)
     val query = URLEncoder.encode(title.trim(), "UTF-8").replace("+", "%20")
     val steamId = game?.takeIf { Library.fromSteamClient(it) && it.appId > 0 }?.appId
@@ -207,6 +216,36 @@ internal fun gameResources(
 }
 
 @Composable
+internal fun rememberResolvedStoreUrl(
+    game: Library.SteamGame?,
+    store: Store?,
+    storeId: String?,
+    item: CatalogItem?,
+    listed: CatalogItem?,
+    installed: InstalledStoreGame?,
+): String? {
+    val immediate = remember(game, store, storeId, item, listed, installed) {
+        storePageUrl(game, store, storeId, item, listed, installed)
+    }
+    if (immediate != null) return immediate
+    val resolvedStore = resolveStore(game, store, item, listed, installed) ?: return null
+    val lookupItem = item ?: listed ?: run {
+        val id = (storeId ?: installed?.sidecar?.id ?: game?.storeId)?.trim().orEmpty()
+        if (id.isEmpty()) return null
+        val title = game?.name ?: installed?.sidecar?.title ?: ""
+        CatalogItem(resolvedStore, id, title, null)
+    }
+    val ctx = LocalContext.current.applicationContext
+    val resolved by produceState<String?>(null, resolvedStore, lookupItem.id, lookupItem.storeUrl) {
+        value = withContext(Dispatchers.IO) {
+            runCatching { StoresState.resolveStoreUrl(ctx, resolvedStore, lookupItem) }.getOrNull()
+                ?.let(::specificStoreUrl)
+        }
+    }
+    return resolved
+}
+
+@Composable
 @OptIn(ExperimentalLayoutApi::class)
 internal fun GameResourcesRow(
     title: String,
@@ -216,10 +255,11 @@ internal fun GameResourcesRow(
     item: CatalogItem? = null,
     listed: CatalogItem? = null,
     installed: InstalledStoreGame? = null,
+    resolvedStoreUrl: String? = null,
     modifier: Modifier = Modifier,
 ) {
-    val links = remember(title, game, store, storeId, item, listed, installed) {
-        gameResources(title, game, store, storeId, item, listed, installed)
+    val links = remember(title, game, store, storeId, item, listed, installed, resolvedStoreUrl) {
+        gameResources(title, game, store, storeId, item, listed, installed, resolvedStoreUrl)
     }
     if (links.isEmpty()) return
     FlowRow(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

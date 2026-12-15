@@ -73,6 +73,8 @@ object EpicBackend : StoreBackend, EpicLaunchSupport {
         }, "epic-shelves").start()
     }
 
+    override fun resolveStoreUrl(context: Context, item: CatalogItem): String? = EpicLibrary.resolveStoreUrl(context, item)
+
     override fun install(context: Context, item: CatalogItem, root: java.io.File) {
         val app = context.applicationContext
         if (item.extra["namespace"].isNullOrEmpty() || item.extra["catalogItemId"].isNullOrEmpty()) {

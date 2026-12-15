@@ -5,6 +5,7 @@ import com.droiddeck.launcher.stores.CloudSaves
 import com.droiddeck.launcher.stores.Store
 import com.droiddeck.launcher.stores.StoreGameSidecar
 import com.droiddeck.launcher.stores.StoreLaunch
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -14,6 +15,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import java.io.File
 import java.nio.file.Files
 import java.time.LocalDate
@@ -309,9 +311,40 @@ class EaTest {
         val marked = com.droiddeck.launcher.stores.StoreFront.markOwned(shelves, listOf(owned), EaStore::sameGame)
         assertEquals("Origin.OFR.1", marked.deals.single().id)
         assertEquals("https://img/ultima-7-wide", marked.deals.single().imageUrl)
+        assertEquals("https://www.ea.com/games/f/ultima-7", marked.deals.single().storeUrl)
         val bf = CatalogItem(Store.EA, "Origin.OFR.50.0005511", "Battlefield™", null, owned = true, extra = mapOf("slug" to "glacier", "productName" to "Battlefield™ 6"))
         assertTrue(EaStore.sameGame(CatalogItem(Store.EA, "ea-store:battlefield-6", "Battlefield™ 6", null, extra = mapOf("slug" to "battlefield-6")), bf))
         assertFalse(EaStore.sameGame(CatalogItem(Store.EA, "ea-store:bf-2042", "Battlefield™ 2042", null), bf))
+    }
+
+    @Test fun cachedStoreCatalogEnrichesOwnedEaLibraryItems() {
+        val app = RuntimeEnvironment.getApplication()
+        val catalogJson = JSONObject()
+            .put("new", JSONArray().put("ea-store:jedi-fallen-order"))
+            .put("deals", JSONArray())
+            .put("free", JSONArray())
+            .put("trending", JSONArray().put("ea-store:jedi-fallen-order"))
+            .put("art", JSONArray())
+            .put(
+                "items",
+                JSONArray().put(
+                    JSONObject()
+                        .put("id", "ea-store:jedi-fallen-order")
+                        .put("title", "STAR WARS Jedi: Fallen Order™")
+                        .put("url", "https://www.ea.com/games/star-wars/jedi-fallen-order")
+                        .put("extra", JSONObject().put("slug", "star-wars-jedi-fallen-order")),
+                ),
+            )
+            .toString()
+        try {
+            EaPrefs.get(app).edit().putString("store_front_catalog", catalogJson).commit()
+            val game = EaGame("Origin.OFR.50.0002", "c2", "STAR WARS Jedi: Fallen Order", "star-wars-jedi-fallen-order")
+            val item = EaLibrary.toCatalogItem(app, game)
+            assertEquals("https://www.ea.com/games/star-wars/jedi-fallen-order", item.storeUrl)
+            assertEquals("https://www.ea.com/games/star-wars/jedi-fallen-order", EaStore.resolveStoreUrl(app, item.copy(storeUrl = EaLibrary.STORE_URL)))
+        } finally {
+            EaPrefs.get(app).edit().remove("store_front_catalog").commit()
+        }
     }
 
     @Test fun titlesMatchAcrossMarksAndAccentsButNeverWhenEmpty() {

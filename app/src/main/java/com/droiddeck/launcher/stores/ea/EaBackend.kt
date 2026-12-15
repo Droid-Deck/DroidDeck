@@ -80,6 +80,8 @@ object EaBackend : StoreBackend {
     override fun search(context: Context, query: String): List<CatalogItem> =
         StoreFront.markOwned(EaStore.search(context.applicationContext, query), StoresState.library[store], EaStore::sameGame)
 
+    override fun resolveStoreUrl(context: Context, item: CatalogItem): String? = EaStore.resolveStoreUrl(context, item)
+
     override fun install(context: Context, item: CatalogItem, root: java.io.File) {
         val app = context.applicationContext
         if (!EaNative.ready()) {
