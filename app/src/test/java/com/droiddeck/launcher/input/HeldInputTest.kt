@@ -1,22 +1,20 @@
 package com.droiddeck.launcher.input
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HeldInputTest {
     @Test
-    fun isHeldTracksActiveOwners() {
+    fun ownerMaskTracksActiveOwners() {
         val input = HeldInput { _, _ -> }
-        assertFalse(input.isHeld(33))
+        assertEquals(0, input.ownerMask(33))
         input.set(8, 33, true)
-        assertTrue(input.isHeld(33))
+        assertEquals(8, input.ownerMask(33))
         input.set(16, 33, true)
         input.set(8, 33, false)
-        assertTrue(input.isHeld(33))
+        assertEquals(16, input.ownerMask(33))
         input.set(16, 33, false)
-        assertFalse(input.isHeld(33))
+        assertEquals(0, input.ownerMask(33))
     }
 
     @Test

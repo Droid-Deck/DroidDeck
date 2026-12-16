@@ -310,7 +310,9 @@ private class SessionTextDelivery(private val appContext: Context) {
     fun fallbackAvailable(): Boolean {
         val now = SystemClock.uptimeMillis()
         synchronized(lock) {
-            if (!active || pendingToken != 0 || runningToken != 0 || failedToken != 0) return false
+            // A busy/failed fallback still serializes later text behind it in the native queue,
+            // so keep the text route to preserve input order instead of switching to raw keys.
+            if (!active) return false
             if (fallbackCheckedAt == 0L || now - fallbackCheckedAt >= FALLBACK_CHECK_MS) {
                 fallbackCheckedAt = now
                 fallbackPresent = endpoint().exists()

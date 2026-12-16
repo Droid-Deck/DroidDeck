@@ -956,7 +956,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
         override fun onInputDeviceRemoved(deviceId: Int) {
             physicalShortcuts.onDeviceRemoved(deviceId)
-            hardwarePresses.keys.removeAll { it.deviceId == deviceId }
+            forgetHardwareDevice(deviceId)
             penStream.deviceRemoved(deviceId)
             Log.i(TAG, "input device $deviceId disconnected")
             dropMouseCursor()
@@ -4485,7 +4485,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             if (physical && routeHardwareKey(event)) return true
             val down = event.action == KeyEvent.ACTION_DOWN
             if (down && event.repeatCount > 0) return true
-            val owner = if (event.deviceId <= 0) 16 else 8
+            val owner = if (physical) 8 else if (event.deviceId <= 0) 16 else 8
             if (com.droiddeck.launcher.input.GuestKeys.send(event) { code, pressed -> sendGuestKey(code, pressed, owner, orderedImeKey) }) return true
         }
         return super.dispatchKeyEvent(event)
@@ -4493,7 +4493,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private data class HardwarePressKey(val deviceId: Int, val keyCode: Int)
     private enum class HardwareRoute { GUEST, TEXT, SWALLOW }
-    private class HardwarePress(val route: HardwareRoute, val host: KeyboardHost? = null)
+    private class HardwarePress(val route: HardwareRoute, val host: KeyboardHost? = null, val evdev: Int = 0)
 
     private fun routeHardwareKey(event: KeyEvent): Boolean {
         val key = HardwarePressKey(event.deviceId, event.keyCode)
@@ -4503,18 +4503,21 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
         if (event.action != KeyEvent.ACTION_DOWN) return false
         if (event.repeatCount == 0) {
+            if (hardwarePresses.containsKey(key)) return true
             val evdev = com.droiddeck.launcher.input.GuestKeys.evdevKey(event)
-            if (evdev > 0 && heldKeys.isHeld(evdev)) {
-                hardwarePresses[key] = HardwarePress(HardwareRoute.SWALLOW)
-                return true
-            }
+            val held = if (evdev > 0) heldKeys.ownerMask(evdev) else 0
             val host = visibleAndroidKeyboard()
-            if (host != null && host.handlesHardwareKey(event) && textInputDeliveryReady()) {
-                host.typeHardwareKey(event)
-                hardwarePresses[key] = HardwarePress(HardwareRoute.TEXT, host)
+            if (held == 0 && host != null && host.handlesHardwareKey(event) && textInputDeliveryReady()) {
+                if (host.typeHardwareKey(event)) {
+                    hardwarePresses[key] = HardwarePress(HardwareRoute.TEXT, host, evdev)
+                    return true
+                }
+            }
+            if (held and 8 != 0) {
+                hardwarePresses[key] = HardwarePress(HardwareRoute.SWALLOW, null, evdev)
                 return true
             }
-            hardwarePresses[key] = HardwarePress(HardwareRoute.GUEST)
+            hardwarePresses[key] = HardwarePress(HardwareRoute.GUEST, null, evdev)
             return false
         }
         val press = hardwarePresses[key]
@@ -4533,10 +4536,22 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
     }
 
+    private fun forgetHardwareDevice(deviceId: Int) {
+        val removed = hardwarePresses.keys.filter { it.deviceId == deviceId }
+        for (key in removed) {
+            val press = hardwarePresses.remove(key) ?: continue
+            if (press.route == HardwareRoute.GUEST && press.evdev > 0) {
+                sendGuestKey(press.evdev, false, 8)
+            }
+        }
+    }
+
     fun forgetHardwareHost(host: KeyboardHost) {
         val forgotten = hardwarePresses.keys.filter { hardwarePresses[it]?.host === host }
         for (key in forgotten) hardwarePresses[key] = HardwarePress(HardwareRoute.SWALLOW)
     }
+
+    internal var windowFocusProvider: ((View?) -> Boolean)? = null
 
     private fun visibleAndroidKeyboard(): KeyboardHost? {
         val primary = keyboard
@@ -4548,7 +4563,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun windowFocused(view: View?): Boolean =
-        view != null && (!view.isAttachedToWindow || view.hasWindowFocus())
+        windowFocusProvider?.invoke(view) ?: (view != null && view.isAttachedToWindow && view.hasWindowFocus())
 
     private fun textInputDeliveryReady(): Boolean = guestTextInputActive || sessionTextInput.fallbackAvailable()
 
@@ -8119,14 +8134,15 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         backQamInput.cancel()
         steamVrRecovery.close()
         sessionTextInput.stop()
-        WaylandCompositor.clearTextInputListener(guestTextInputListener)
-        hardwarePresses.clear()
         uiHandler.removeCallbacks(steamTouchRetry)
         uiHandler.removeCallbacks(cursorResync)
         uiHandler.removeCallbacks(usbMouseFallback)
         usbMouse.close()
         releaseEvdevMouse()
         if (runtimeRemovalBlocked) { super.onDestroy(); return }
+        WaylandCompositor.clearTextInputListener(guestTextInputListener)
+        WaylandCompositor.resetTextInputState()
+        hardwarePresses.clear()
         watching = false
         releaseDrawerDirection()
         backTaps.cancel()

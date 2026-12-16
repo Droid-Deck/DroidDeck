@@ -5,7 +5,7 @@ class HeldInput(private val emit: (Int, Boolean) -> Unit) {
     private val ordered = arrayOfNulls<(Int, Boolean) -> Unit>(768)
 
     @Synchronized
-    fun isHeld(code: Int): Boolean = code in owners.indices && owners[code] != 0
+    fun ownerMask(code: Int): Int = if (code in owners.indices) owners[code] else 0
 
     @Synchronized
     fun set(source: Int, code: Int, down: Boolean, orderedEmit: ((Int, Boolean) -> Unit)? = null) {

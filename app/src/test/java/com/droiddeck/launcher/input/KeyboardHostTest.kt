@@ -19,6 +19,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.util.ReflectionHelpers
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
@@ -670,6 +671,21 @@ class KeyboardHostTest {
 
         assertEquals(listOf("中", "\r"), texts)
         assertTrue(keys.isEmpty())
+    }
+
+    @Config(sdk = [33])
+    @Test fun physicalDeleteRejectsCursorInsideSurrogatePair() {
+        host.show()
+        idle()
+        val connection = connection()
+        connection.setComposingText("a😀b", 1)
+        ReflectionHelpers.setField(host, "composingCursor", 2)
+
+        val backspace = hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL)
+        assertTrue(host.handlesHardwareKey(backspace))
+        assertFalse("a cursor inside a surrogate pair must be rejected", host.typeHardwareKey(backspace))
+        idle()
+        assertTrue(texts.isEmpty())
     }
 
     @Config(sdk = [33])

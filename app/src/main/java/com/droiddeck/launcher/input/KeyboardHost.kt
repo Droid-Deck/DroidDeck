@@ -117,26 +117,26 @@ class KeyboardHost(
         return ch > 0 && !Character.isISOControl(ch)
     }
 
-    /** Types a hardware key press through the Android keyboard; repeats of a chosen press keep this route. */
-    fun typeHardwareKey(event: KeyEvent) {
+    /** Types a hardware key press through the Android keyboard; false when a deletion cannot be applied. */
+    fun typeHardwareKey(event: KeyEvent): Boolean {
         val control = hardwareControl(event.keyCode)
         if (control != null) {
             deadAccent = 0
-            when (control) {
+            return when (control) {
                 BACKSPACE -> deleteSurroundingInCodePoints(1, 0)
                 FORWARD_DELETE -> deleteSurroundingInCodePoints(0, 1)
                 else -> {
                     finishComposing()
                     type(control.toString())
+                    true
                 }
             }
-            return
         }
         val ch = event.unicodeChar
         if ((ch and KeyCharacterMap.COMBINING_ACCENT) != 0) {
             finishComposing()
             deadAccent = ch and KeyCharacterMap.COMBINING_ACCENT_MASK
-            return
+            return true
         }
         val accent = deadAccent
         deadAccent = 0
@@ -145,11 +145,15 @@ class KeyboardHost(
             val composed = KeyEvent.getDeadChar(accent, ch)
             if (composed > 0) {
                 type(String(Character.toChars(composed)))
-                return
+                return true
             }
             type(String(Character.toChars(accent)))
         }
-        if (ch > 0 && !Character.isISOControl(ch)) type(String(Character.toChars(ch)))
+        if (ch > 0 && !Character.isISOControl(ch)) {
+            type(String(Character.toChars(ch)))
+            return true
+        }
+        return false
     }
 
     private fun hardwareControl(keyCode: Int): Char? =

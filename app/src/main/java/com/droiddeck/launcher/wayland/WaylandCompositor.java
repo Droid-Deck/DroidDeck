@@ -196,37 +196,52 @@ public final class WaylandCompositor {
         void onTextInput(boolean enabled, String program, int x, int y, int w, int h);
     }
 
-    private static volatile TextInputListener textInputListener;
-    private static volatile boolean textInputReported;
-    private static volatile boolean textInputEnabled;
-    private static volatile String textInputProgram;
-    private static volatile int textInputX;
-    private static volatile int textInputY;
-    private static volatile int textInputW;
-    private static volatile int textInputH;
+    private static TextInputListener textInputListener;
+    private static boolean textInputReported;
+    private static boolean textInputEnabled;
+    private static String textInputProgram;
+    private static int textInputX;
+    private static int textInputY;
+    private static int textInputW;
+    private static int textInputH;
 
     public static void setTextInputListener(TextInputListener l) {
-        textInputListener = l;
-        if (l != null && textInputReported) {
-            l.onTextInput(textInputEnabled, textInputProgram, textInputX, textInputY, textInputW, textInputH);
+        synchronized (WaylandCompositor.class) {
+            textInputListener = l;
+            if (l != null && textInputReported) {
+                l.onTextInput(textInputEnabled, textInputProgram, textInputX, textInputY, textInputW, textInputH);
+            }
         }
     }
 
     public static void clearTextInputListener(TextInputListener l) {
-        if (textInputListener == l) textInputListener = null;
+        synchronized (WaylandCompositor.class) {
+            if (textInputListener == l) textInputListener = null;
+        }
+    }
+
+    public static void resetTextInputState() {
+        synchronized (WaylandCompositor.class) {
+            textInputReported = false;
+            textInputEnabled = false;
+            textInputProgram = null;
+            textInputX = textInputY = textInputW = textInputH = 0;
+        }
     }
 
     @SuppressWarnings("unused")
     static void onTextInput(boolean enabled, String program, int x, int y, int w, int h) {
-        textInputEnabled = enabled;
-        textInputProgram = program;
-        textInputX = x;
-        textInputY = y;
-        textInputW = w;
-        textInputH = h;
-        textInputReported = true;
-        TextInputListener l = textInputListener;
-        if (l != null) l.onTextInput(enabled, program, x, y, w, h);
+        synchronized (WaylandCompositor.class) {
+            textInputEnabled = enabled;
+            textInputProgram = program;
+            textInputX = x;
+            textInputY = y;
+            textInputW = w;
+            textInputH = h;
+            textInputReported = true;
+            TextInputListener l = textInputListener;
+            if (l != null) l.onTextInput(enabled, program, x, y, w, h);
+        }
     }
 
     public interface TextInputFallbackListener {

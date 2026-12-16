@@ -23,7 +23,7 @@ import org.robolectric.shadows.InputDeviceBuilder
 import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], manifest = Config.NONE, shadows = [SessionHardwareKeyboardTest.CompositorShadow::class])
+@Config(sdk = [34], manifest = Config.NONE, shadows = [SessionHardwareKeyboardTest.CompositorShadow::class])
 class SessionHardwareKeyboardTest {
     private lateinit var activity: SessionActivity
     private lateinit var keyboard: KeyboardHost
@@ -40,6 +40,7 @@ class SessionHardwareKeyboardTest {
         keyboard = KeyboardHost(activity, { true }, WaylandCompositor::textInputCommit)
         ReflectionHelpers.setField(activity, "keyboard", keyboard)
         ReflectionHelpers.setField(activity, "guestTextInputActive", false)
+        ReflectionHelpers.setField(activity, "windowFocusProvider", { _: android.view.View? -> true })
     }
 
     @After fun tearDown() {
@@ -250,6 +251,15 @@ class SessionHardwareKeyboardTest {
         WaylandCompositor.setTextInputListener(listener)
         try {
             assertEquals(listOf(true), seen)
+            WaylandCompositor.resetTextInputState()
+            val afterReset = mutableListOf<Boolean>()
+            val resetListener = WaylandCompositor.TextInputListener { enabled, _, _, _, _, _ -> afterReset += enabled }
+            WaylandCompositor.setTextInputListener(resetListener)
+            try {
+                assertTrue("a reset cache must not replay an old session state", afterReset.isEmpty())
+            } finally {
+                WaylandCompositor.clearTextInputListener(resetListener)
+            }
         } finally {
             WaylandCompositor.clearTextInputListener(listener)
             val activityListener = ReflectionHelpers.getField<WaylandCompositor.TextInputListener>(
@@ -271,6 +281,71 @@ class SessionHardwareKeyboardTest {
         )
         method.isAccessible = true
         method.invoke(null, enabled, "guest", 1, 2, 3, 4)
+    }
+
+    @Test fun deviceRemovalReleasesItsRawGuestKey() {
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, deviceId = 42)))
+        assertEquals(listOf(30 to 1), CompositorShadow.keys)
+
+        val listener = ReflectionHelpers.getField<InputManager.InputDeviceListener>(activity, "deviceListener")
+        listener.onInputDeviceRemoved(42)
+        assertEquals(listOf(30 to 1, 30 to 0), CompositorShadow.keys)
+
+        showAndroidKeyboard()
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, deviceId = 42)))
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A, deviceId = 42)))
+        assertEquals(listOf("a"), CompositorShadow.texts)
+    }
+
+    @Test fun duplicateDownKeepsOriginalPressUntilRelease() {
+        showAndroidKeyboard()
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)))
+        assertEquals(listOf("a"), CompositorShadow.texts)
+
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)))
+        assertEquals(listOf("a"), CompositorShadow.texts)
+
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A)))
+        assertEquals(listOf("a"), CompositorShadow.texts)
+        assertTrue(CompositorShadow.keys.isEmpty())
+    }
+
+    @Test fun duplicateRawDownKeepsGuestHoldUntilRelease() {
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_W)))
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_W)))
+        assertEquals(listOf(17 to 1), CompositorShadow.keys)
+
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_W)))
+        assertEquals(listOf(17 to 1, 17 to 0), CompositorShadow.keys)
+    }
+
+    @Test fun otherOwnerHoldKeepsGuestKeyAndPhysicalOwnerAdds() {
+        showAndroidKeyboard()
+        val heldKeys = ReflectionHelpers.getField<HeldInput>(activity, "heldKeys")
+        heldKeys.set(4, 30, true)
+        assertEquals(listOf(30 to 1), CompositorShadow.keys)
+
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)))
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, repeat = 1)))
+        assertEquals(listOf(30 to 1), CompositorShadow.keys)
+
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A)))
+        assertEquals(listOf(30 to 1), CompositorShadow.keys)
+
+        heldKeys.set(4, 30, false)
+        assertEquals(listOf(30 to 1, 30 to 0), CompositorShadow.keys)
+        assertTrue(CompositorShadow.texts.isEmpty())
+    }
+
+    @Test fun detachedUnfocusedWindowKeepsGuestRoute() {
+        showAndroidKeyboard()
+        ReflectionHelpers.setField(activity, "windowFocusProvider", null)
+
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)))
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A)))
+
+        assertTrue(CompositorShadow.texts.isEmpty())
+        assertEquals(listOf(30 to 1, 30 to 0), CompositorShadow.keys)
     }
 
     private fun addKeyboardDevice(id: Int) {
