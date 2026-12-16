@@ -79,13 +79,13 @@ class CloudRequestTest(unittest.TestCase):
         (compat / "870780" / "machlator" / "home").mkdir(parents=True)
         (compat / "0-old" / "machlator" / "windows-cloud").mkdir(parents=True)
         (compat / "0-old" / "machlator" / "windows-cloud" / "account").write_text("x\n")
-        (compat / "1091500" / "machlator-second" / "windows-cloud").mkdir(parents=True)
-        (compat / "1091500" / "machlator-second" / "windows-cloud" / "account").write_text("76561198000000002")
+        (compat / "1091500" / "machlator-76561198000000002" / "windows-cloud").mkdir(parents=True)
+        (compat / "1091500" / "machlator-76561198000000002" / "windows-cloud" / "account").write_text("76561198000000002")
         (compat / "1091500" / "machlator.old" / "windows-cloud").mkdir(parents=True)
         (compat / "1091500" / "machlator.old" / "windows-cloud" / "account").write_text("76561198000000003")
         self.assertEqual(LIVE["machlator_cloud_dirs"](str(self.tmp)), {1091500: {
             "76561198000000001": str(compat / "1091500" / "machlator"),
-            "76561198000000002": str(compat / "1091500" / "machlator-second")}})
+            "76561198000000002": str(compat / "1091500" / "machlator-76561198000000002")}})
 
     @unittest.skipUnless(os.path.isdir("/proc/self"), "needs /proc")
     def test_the_saves_are_sent_once_a_games_launcher_is_gone_however_it_ended(self):

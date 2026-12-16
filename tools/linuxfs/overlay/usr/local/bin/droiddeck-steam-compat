@@ -768,7 +768,7 @@ CLOUD_JS = r"""
 
 def machlator_cloud_dirs(steam_root):
     """Machlator data folders whose Windows saves the helper has synced at a launch: app -> SteamID64 -> folder.
-    Each Steam account has its own folder for a game ("machlator", or "machlator-<account name>")."""
+    Only a verified legacy home or the matching SteamID64 directory can be synced."""
     found = {}
     for library in COMPAT["libraries"](steam_root):
         base = os.path.join(library, "steamapps", "compatdata")
@@ -777,7 +777,7 @@ def machlator_cloud_dirs(steam_root):
         except OSError:
             continue
         for name in names:
-            if not (name.isascii() and name.isdecimal()):
+            if name != "1091500":
                 continue
             try:
                 folders = sorted(os.listdir(os.path.join(base, name)))
@@ -792,7 +792,7 @@ def machlator_cloud_dirs(steam_root):
                         account = source.read().strip()
                 except OSError:
                     continue
-                if account:
+                if account.isascii() and account.isdigit() and len(account) == 17 and folder in ("machlator", "machlator-" + account):
                     found.setdefault(int(name), {}).setdefault(account, data)
     return found
 

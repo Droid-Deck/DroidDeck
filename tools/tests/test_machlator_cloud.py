@@ -67,6 +67,9 @@ class FakeCloud:
     kill_with = MC.Stopped
     batches = busy = 0
 
+    def enabled(self, appid):
+        return True
+
     def account(self):
         return self.steam_id
 
@@ -137,6 +140,8 @@ class SyncTest(unittest.TestCase):
         self.addCleanup(self.cloud.server.server_close)
         self.addCleanup(self.cloud.server.shutdown)
         self.data = self.tmp / "machlator"
+        (self.data / "windows-cloud").mkdir(parents=True)
+        (self.data / "windows-cloud/account").write_text(self.cloud.steam_id)
         self.saves = self.data / "home" / SAVES
         self.log = io.StringIO()
 
@@ -162,21 +167,18 @@ class SyncTest(unittest.TestCase):
         self.assertNotIn("Cloud.BeginAppUploadBatch#1", self.cloud.calls)
         self.assertNotIn(PREFIX + "machlator-home.mlrcloud", self.cloud.files)
 
-    def test_saves_in_step_here_are_tagged_for_windows_alone_without_being_sent(self):
+    def test_reading_saves_does_not_retag_saves_or_settings(self):
         everywhere = ("All",)
         self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"pc save", 1234, everywhere)
         self.cloud.put(PREFIX + "user.gls", b"pc user", 1234, everywhere)
         self.cloud.put("machlator-home.mlrcloud", b"home", 1234, everywhere)
         self.cloud.received = None
         self.sync()
-        self.assertEqual(self.cloud.platforms[PREFIX + "ManualSave-1/sav.dat"], ["Windows"])
-        self.assertEqual(self.cloud.platforms[PREFIX + "user.gls"], ["Windows"])
-        self.assertEqual(self.cloud.platforms["machlator-home.mlrcloud"], ["All"])
-        self.assertEqual(self.cloud.files[PREFIX + "ManualSave-1/sav.dat"][:2], (b"pc save", 1234))
-        self.assertIsNone(self.cloud.received)
-        self.assertEqual(self.cloud.completed, MC.EOK)
-        self.sync()
+        self.assertTrue(all(tags == ["All"] for tags in self.cloud.platforms.values()))
         self.assertNotIn("Cloud.BeginAppUploadBatch#1", self.cloud.calls)
+        (self.saves / "ManualSave-1/sav.dat").write_bytes(b"edited")
+        self.sync()
+        self.assertEqual(self.cloud.platforms[PREFIX + "ManualSave-1/sav.dat"], ["All"])
 
     def test_a_save_not_fetched_yet_keeps_its_tags_so_steam_still_shows_it_waiting(self):
         self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"pc save", 1234, ("All",))
@@ -324,11 +326,10 @@ class SyncTest(unittest.TestCase):
         save.write_bytes(b"handheld")
         os.utime(save, (2000, 2000))
         self.cloud.put(name, b"pc 2", ts=3000)
-        save.with_name("sav.dat.dd-part").mkdir()
-        self.sync()
+        with mock.patch.object(MC.os, "symlink", side_effect=OSError("links unavailable")):
+            self.sync()
         self.assertEqual(save.read_bytes(), b"handheld")
         self.assertEqual(list((self.data / "windows-cloud" / "conflicts").rglob("sav.dat.*")), [])
-        save.with_name("sav.dat.dd-part").rmdir()
         self.sync()
         self.assertEqual(save.read_bytes(), b"pc 2")
         kept = list((self.data / "windows-cloud" / "conflicts").rglob("sav.dat.*"))
@@ -420,23 +421,69 @@ class SyncTest(unittest.TestCase):
         self.assertEqual((self.cloud.open_batch, self.cloud.begun), (None, None))
         self.assertEqual(self.cloud.files[name][0], b"played")
 
-    def test_a_stop_while_a_file_changed_in_the_cloud_is_retagged_leaves_nothing_open(self):
+    def test_unowned_legacy_home_cannot_overwrite_the_first_account_to_launch(self):
+        (self.data / "windows-cloud/account").unlink()
         name = PREFIX + "ManualSave-1/sav.dat"
-        self.cloud.put(name, b"one", platforms=("Windows", "MacOS"))
-        real = self.cloud.call
+        self.cloud.put(name, b"account B")
+        save = self.saves / "ManualSave-1/sav.dat"
+        save.parent.mkdir(parents=True)
+        save.write_bytes(b"legacy A")
+        self.sync()
+        self.assertEqual(self.cloud.calls, [])
+        self.assertEqual(save.read_bytes(), b"legacy A")
+        self.assertEqual(self.cloud.files[name][0], b"account B")
+        self.assertFalse((self.data / "windows-cloud/account").exists())
 
-        def changed_meanwhile(method, body):
-            if method == "Cloud.ClientBeginFileUpload#1":
-                self.cloud.files[name] = (b"two",) + self.cloud.files[name][1:]
-            return real(method, body)
-
-        self.cloud.kill_at = name
-        with mock.patch.object(self.cloud, "call", changed_meanwhile):
+    def test_disabled_cloud_does_not_transfer_or_change_saves(self):
+        self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"cloud")
+        with mock.patch.object(self.cloud, "enabled", return_value=False):
             self.sync()
-        self.assertIn("stopped", self.log.getvalue())
-        self.assertEqual((self.cloud.open_batch, self.cloud.begun), (None, None))
-        self.assertNotEqual(self.cloud.completed, MC.EOK)
-        self.assertFalse((self.data / "windows-cloud" / "upload").exists())
+        self.assertFalse(self.saves.exists())
+        self.assertEqual(self.cloud.calls, [])
+
+    def test_newer_partial_cloud_slot_does_not_remove_local_files(self):
+        name = PREFIX + "QuickSave-1/"
+        for file in ("sav.dat", "metadata.9.json"):
+            self.cloud.put(name + file, b"original")
+        self.sync()
+        self.cloud.put(name + "sav.dat", b"remote", 5000)
+        del self.cloud.files[name + "metadata.9.json"]
+        sync = MC.Sync(self.data, APP, self.cloud)
+        sync.run()
+        self.assertTrue(sync.incomplete)
+        for file in ("sav.dat", "metadata.9.json"):
+            self.assertEqual(sync.home_path(name + file).read_bytes(), b"original")
+
+    def test_disabling_cloud_before_an_upload_prevents_the_batch(self):
+        name = self.new_save()
+        with mock.patch.object(self.cloud, "enabled", side_effect=[True, False]), self.assertRaises(MC.SteamError):
+            self.sync()
+        self.assertNotIn(name, self.cloud.files)
+        self.assertNotIn("Cloud.BeginAppUploadBatch#1", self.cloud.calls)
+
+    def test_new_account_home_cannot_be_claimed_after_an_account_switch(self):
+        data = self.tmp / ("machlator-" + self.cloud.steam_id)
+        self.cloud.steam_id = "76561198000000002"
+        sync = MC.Sync(data, APP, self.cloud)
+        sync.run()
+        self.assertTrue(sync.incomplete)
+        self.assertFalse(data.exists())
+
+    def test_a_slot_with_a_failed_transfer_is_retried_as_a_unit(self):
+        names = [PREFIX + "QuickSave-1/" + f for f in ("sav.dat", "metadata.9.json")]
+        for name in names:
+            self.cloud.put(name, b"old")
+        self.sync()
+        for name in names:
+            self.cloud.put(name, b"new", 2000)
+        self.cloud.paths[names[1]].unlink()
+        sync = MC.Sync(self.data, APP, self.cloud)
+        sync.run()
+        self.assertTrue(sync.incomplete)
+        self.assertEqual([sync.home_path(n).read_bytes() for n in names], [b"old", b"old"])
+        self.cloud.put(names[1], b"new", 2000)
+        self.sync()
+        self.assertEqual([sync.home_path(n).read_bytes() for n in names], [b"new", b"new"])
 
     def test_a_newer_cloud_copy_of_a_save_written_through_its_link_keeps_this_devices_copy(self):
         name = PREFIX + "ManualSave-1/sav.dat"
@@ -528,18 +575,16 @@ class SyncTest(unittest.TestCase):
         kept = list((self.data / "windows-cloud" / "conflicts").rglob("sav.dat.*"))
         self.assertEqual([k.read_bytes() for k in kept], [b"pc"])
 
-    def test_a_save_deleted_here_is_deleted_in_the_cloud_but_an_emptied_folder_deletes_nothing(self):
-        self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"one")
-        self.cloud.put(PREFIX + "ManualSave-2/sav.dat", b"two")
+    def test_local_removals_never_delete_cloud_saves(self):
+        for slot in ("ManualSave-1", "ManualSave-2"):
+            self.cloud.put(PREFIX + slot + "/sav.dat", b"saved")
         self.sync()
-        (self.saves / "ManualSave-1" / "sav.dat").unlink()
-        self.sync()
-        self.assertEqual(sorted(self.cloud.files), [PREFIX + "ManualSave-2/sav.dat"])
-        self.assertFalse((self.saves / "ManualSave-1" / "sav.dat").exists())
-        shutil.rmtree(self.data / "home")
-        self.sync()
-        self.assertEqual(sorted(self.cloud.files), [PREFIX + "ManualSave-2/sav.dat"])
-        self.assertEqual((self.saves / "ManualSave-2" / "sav.dat").read_bytes(), b"two")
+        for path in (self.saves / "ManualSave-1", self.data / "home"):
+            shutil.rmtree(path)
+            self.sync()
+            self.assertNotIn("Cloud.ClientDeleteFile#1", self.cloud.calls)
+            self.assertEqual(len(self.cloud.files), 2)
+            self.assertEqual((self.saves / "ManualSave-1/sav.dat").read_bytes(), b"saved")
 
     def test_a_save_copied_in_before_is_turned_into_a_link_without_an_upload(self):
         self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"pc save")
@@ -654,7 +699,7 @@ class SyncTest(unittest.TestCase):
         with contextlib.redirect_stdout(self.log):
             sync.run()
         self.assertEqual((self.saves / "ManualSave-1" / "sav.dat").read_bytes(), b"one")
-        self.assertEqual(self.cloud.platforms[PREFIX + "ManualSave-1/sav.dat"], ["Windows"])
+        self.assertEqual(self.cloud.platforms[PREFIX + "ManualSave-1/sav.dat"], ["All"])
 
     def test_a_sync_stopped_while_it_puts_the_clouds_newer_copy_back_deletes_nothing(self):
         self.cloud.put(PREFIX + "QuickSave-1/sav.dat", b"pc 2", ts=3000)
@@ -665,14 +710,7 @@ class SyncTest(unittest.TestCase):
         save.write_bytes(b"handheld 1")
         os.utime(save, (2000, 2000))
         sync = MC.Sync(self.data, APP, self.cloud)
-        real_replace = os.replace
-
-        def stopped(source, target):
-            real_replace(source, target)
-            if Path(target) == save:
-                raise KeyboardInterrupt
-
-        with mock.patch.object(MC.os, "replace", stopped), self.assertRaises(KeyboardInterrupt):
+        with mock.patch.object(sync, "save_state", side_effect=[None, KeyboardInterrupt]), self.assertRaises(KeyboardInterrupt):
             sync.run()
         self.assertEqual(save.read_bytes(), b"pc 2")
         self.sync()
@@ -714,7 +752,6 @@ class SyncTest(unittest.TestCase):
 
     def test_a_leftover_worker_record_does_not_stop_the_sync(self):
         cache = self.data / "windows-cloud"
-        cache.mkdir(parents=True)
         (cache / "fetch.pid").write_text("999999999\n")
         self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"pc")
         self.sync()
@@ -729,7 +766,6 @@ class SyncTest(unittest.TestCase):
         self.addCleanup(other.wait)
         self.addCleanup(other.kill)
         cache = self.data / "windows-cloud"
-        cache.mkdir(parents=True)
         (cache / "fetch.pid").write_text("%d 1\n" % other.pid)
         self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"pc")
         self.sync()
@@ -789,7 +825,7 @@ class SyncTest(unittest.TestCase):
 
     def test_other_games_are_left_alone(self):
         self.assertEqual(MC.main(["x", "sync", str(self.data), "1562430"]), 0)
-        self.assertFalse(self.data.exists())
+        self.assertFalse(self.saves.exists())
 
 
 if __name__ == "__main__":

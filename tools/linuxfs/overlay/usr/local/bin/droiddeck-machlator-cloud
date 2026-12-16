@@ -18,6 +18,8 @@ pid).
 """
 
 import base64
+import ctypes
+import tempfile
 import hashlib
 import json
 import os
@@ -40,13 +42,24 @@ LAYOUTS = {
     1091500: [("%WinSavedGames%CD Projekt Red/Cyberpunk 2077/",
                "Library/Application Support/CD Projekt Red/Cyberpunk 2077/saves/")],
 }
-# Steam here counts a Mac build's cloud files as its own to download, cannot place the Windows build's, and reports
-# the game "Out of sync" for as long as one is tagged for more than Windows. The saves this helper has in step carry
-# the Windows tag alone, so Steam's status follows what is really waiting. A real Mac skips files tagged this way.
-PLATFORM_WINDOWS = 1
+PLATFORMS = {"Windows": 1, "MacOS": 2, "Linux": 4, "All": 0xffffffff}
+
+
+def upload_mask(info):
+    if info is None:
+        return PLATFORMS["Windows"]
+    mask = 0
+    for platform in info["platforms"]:
+        if platform not in PLATFORMS:
+            raise SteamError("unknown Steam Cloud platform " + platform)
+        mask |= PLATFORMS[platform]
+    if not mask:
+        raise SteamError("missing Steam Cloud platforms")
+    return mask
+
+
 HTTP_METHODS = {1: "GET", 2: "HEAD", 3: "POST", 4: "PUT", 5: "DELETE"}
 EOK = 1
-EDUPLICATE = 29
 # Steam's answer while an upload for the app is open: its own, or one a stopped sync left behind.
 EPENDING = 108
 PENDING_WAIT = 4
@@ -307,10 +320,29 @@ class DevTools:
             raise error
         return unpb(base64.b64decode(reply["body"]))
 
+    def enabled(self, appid):
+        result = self.evaluate("""(async () => {
+          const id = %d, user = %s;
+          const details = await new Promise(resolve => {
+            let sub;
+            const done = d => { resolve(d); queueMicrotask(() => sub?.unregister()); };
+            sub = SteamClient.Apps.RegisterForAppDetails(id, d => {
+              if (typeof d?.bCloudEnabledForAccount === 'boolean' &&
+                  typeof d?.bCloudEnabledForApp === 'boolean') done(d);
+            });
+            setTimeout(() => done(null), 5000);
+          });
+          if (!details || String(App.m_CurrentUser?.strSteamID) !== user) return null;
+          return details.bCloudEnabledForAccount && details.bCloudEnabledForApp;
+        })()""" % (appid, json.dumps(self.expected)))
+        if not isinstance(result, bool):
+            raise SteamError("Steam Cloud preferences unavailable")
+        return result
+
     def account(self):
         """The signed-in account's SteamID64, as Steam's UI holds it."""
         steam_id = self.evaluate("String((App.m_CurrentUser || {}).strSteamID || '')")
-        if not steam_id or not steam_id.isdigit():
+        if not steam_id or len(steam_id) != 17 or not steam_id.isascii() or not steam_id.isdigit():
             raise SteamError("no Steam account is signed in")
         return steam_id
 
@@ -371,6 +403,7 @@ class Sync:
         self.yields = False
         # Set when something is left for a later sync: a save held back, or a batch Steam did not confirm closed.
         self.incomplete = False
+        self.enabled = False
         self.staged = self.cache / "staged"
         self.account = None
         self.state = {}
@@ -394,7 +427,7 @@ class Sync:
         for prefix, folder in self.layouts:
             if name.startswith(prefix):
                 parts = name[len(prefix):].split("/")
-                if len(parts) > 1 and all(p and p not in (".", "..") for p in parts):
+                if len(parts) == 2 and all(p and p not in (".", "..") for p in parts):
                     return self.home / folder / "/".join(parts)
         return None
 
@@ -411,11 +444,17 @@ class Sync:
     def cache_path(self, name):
         return self.cache / "files" / self.stored(name)
 
+    def alternate_path(self, name):
+        return self.cache / "alternate" / self.stored(name)
+
     def local_files(self):
         """Cloud name -> home path of every file under a mapped folder (links to the cache and files made here)."""
         out = {}
         for prefix, folder in self.layouts:
             root = self.home / folder
+            if any(p.is_symlink() for p in (root, *root.parents) if self.home.parent in p.parents):
+                self.scan_complete = False
+                continue
             if not root.is_dir():
                 continue
             for dirpath, _, names in os.walk(root, onerror=self.scan_failed):
@@ -423,6 +462,10 @@ class Sync:
                     p = Path(dirpath) / n
                     name = prefix + p.relative_to(root).as_posix()
                     if not n.endswith(".dd-part") and self.home_path(name):
+                        if p.is_symlink() and p.readlink() not in (self.cache_path(name), self.alternate_path(name)):
+                            say("%s: unexpected link, leaving saves alone" % name)
+                            self.scan_complete = False
+                            continue
                         out[name] = p
         return out
 
@@ -528,13 +571,15 @@ class Sync:
         say("an earlier sync was stopped while sending: closing what it left open at Steam")
         self.close_open(batch, name if digest else None, digest, 2)
 
-    def begin_batch(self, names, deleted):
+    def begin_batch(self, names):
         self.same_account()
+        if not self.steam.enabled(self.appid):
+            raise SteamError("Steam Cloud was disabled before upload")
         for attempt in range(PENDING_TRIES):
             STOP_HELD[:] = [True, False]
             try:
                 batch = first(self.steam.call("Cloud.BeginAppUploadBatch#1", pb(
-                    (1, self.appid), (2, "DroidDeck " + socket.gethostname()), (3, names), (4, deleted))), 1, 0)
+                    (1, self.appid), (2, "DroidDeck " + socket.gethostname()), (3, names))), 1, 0)
                 break
             except BaseException as e:
                 STOP_HELD[0] = False
@@ -554,9 +599,10 @@ class Sync:
             raise
         return batch
 
-    def upload(self, changed, deleted):
+    def upload(self, changed, cloud):
         names = sorted(changed)
-        batch = self.begin_batch(names, sorted(deleted))
+        masks = {n: upload_mask(cloud.get(n)) for n in names}
+        batch = self.begin_batch(names)
         result = 2
         sending = digest = None
         try:
@@ -569,7 +615,7 @@ class Sync:
                 sending = name
                 begin = self.steam.call("Cloud.ClientBeginFileUpload#1", pb(
                     (1, self.appid), (2, len(data)), (3, len(data)), (4, digest), (5, max(0, int(os.stat(path).st_mtime))),
-                    (6, name), (7, PLATFORM_WINDOWS), (10, False), (13, batch)))
+                    (6, name), (7, masks[name]), (10, False), (13, batch)))
                 if first(begin, 1, 0):
                     raise SteamError("Steam asked to encrypt %s" % name)
                 ok = True
@@ -595,55 +641,12 @@ class Sync:
                 if not ok or not first(commit, 1, 0):
                     raise SteamError("Steam did not keep %s" % name)
                 self.state[name] = {"sha": digest.hex()}
-            for name in deleted:
-                self.same_account()
-                self.steam.call("Cloud.ClientDeleteFile#1", pb((1, self.appid), (2, name), (3, True), (4, batch)))
-                self.state.pop(name, None)
-                try:
-                    self.cache_path(name).unlink()
-                except FileNotFoundError:
-                    pass
             result = EOK
         finally:
             try:
                 self.save_state()
             finally:
                 self.close_open(batch, sending, digest, result)
-
-    def tag_for_windows(self, cloud):
-        """Files of the Windows build that are in step here, or are that platform's own, lose their other platform
-        tags. Steam answers a file it already holds as a duplicate and keeps the new tags; nothing is sent."""
-        names = sorted(n for n, i in cloud.items() if i["platforms"] != ["Windows"]
-                       and any(n.startswith(prefix) for prefix, _ in self.layouts)
-                       and (not self.home_path(n) or self.state.get(n, {}).get("sha") == i["sha"]))
-        if not names:
-            return
-        batch = self.begin_batch(names, [])
-        sending = digest = None
-        result = 2
-        try:
-            for name in names:
-                info = cloud[name]
-                digest = bytes.fromhex(info["sha"])
-                # A file changed in the cloud since it was listed is not a duplicate: Steam begins it.
-                self.note_open(batch, name, digest)
-                sending = name
-                try:
-                    self.steam.call("Cloud.ClientBeginFileUpload#1", pb(
-                        (1, self.appid), (2, info["size"]), (3, info["size"]), (4, digest), (5, info["ts"]),
-                        (6, name), (7, PLATFORM_WINDOWS), (10, False), (13, batch)))
-                except SteamError as e:
-                    if e.eresult != EDUPLICATE:
-                        raise
-                    sending = None
-                    self.note_open(batch)
-                    continue
-                self.steam.call("Cloud.ClientCommitFileUpload#1", pb((1, False), (2, self.appid), (3, digest), (4, name)))
-                sending = None
-                self.note_open(batch)
-            result = EOK
-        finally:
-            self.close_open(batch, sending, digest, result)
 
     @staticmethod
     def process_start(pid):
@@ -680,128 +683,110 @@ class Sync:
         if not self.layouts:
             return
         deadline = time.monotonic() + budget if budget is not None else None
-        self.stop_background()
-        # The home and these records belong to the account that first synced them: another account's cloud never gets
-        # its saves, and never replaces them.
         account = self.steam.account()
         try:
             owner = self.owner_path.read_text().strip()
         except FileNotFoundError:
             owner = ""
-        if owner and owner != account:
-            say("these saves are synced with Steam account %s, not the signed-in %s: left alone" % (owner, account))
-            return
-        if not owner:
-            self.cache.mkdir(parents=True, exist_ok=True)
+        if owner != account:
+            if owner or self.cache.parent.name != "machlator-" + account or self.home.exists() or self.cache.exists():
+                say("unverified or different Steam account: saves left alone")
+                self.incomplete = True
+                return
+            self.cache.mkdir(parents=True)
             self.owner_path.write_text(account + "\n")
         self.account = self.steam.expected = account
-        self.load_state()
+        self.stop_background()
         self.close_stale()
-        cloud = enumerate_files(self.steam, self.appid)
-        mapped = {n: i for n, i in cloud.items() if self.home_path(n)}
+        if not self.steam.enabled(self.appid):
+            say("Steam Cloud disabled: saves left alone")
+            return
+        self.enabled = True
+        self.load_state()
+        cloud = {n: i for n, i in enumerate_files(self.steam, self.appid).items() if self.home_path(n)}
         local = self.local_files()
-
-        # Made or changed here: sent up unless the cloud changed since this device last synced the file.
-        changed, conflicts, held = {}, [], set()
-        for name, path in local.items():
-            synced = self.state.get(name, {}).get("sha")
-            remote = mapped.get(name, {}).get("sha")
-            sha = self.local_sha(path)
-            if sha is None or sha == remote:
-                if sha and not path.is_symlink():
-                    self.adopt(name, path)
-                if sha:
-                    self.state[name] = {"sha": sha}
+        if not self.scan_complete:
+            self.incomplete = True
+            return
+        slots = {}
+        for name in sorted(local.keys() | cloud.keys()):
+            slots.setdefault(name.rsplit("/", 1)[0], []).append(name)
+        changed, wanted = {}, {}
+        for slot, names in slots.items():
+            here = {n: self.local_sha(local[n]) for n in names if n in local}
+            there = {n: cloud[n]["sha"] for n in names if n in cloud}
+            if not all(here.values()) or not all(there.values()):
+                self.incomplete = True
                 continue
-            if sha == synced:
+            if here == there:
+                for n, sha in here.items():
+                    if not local[n].is_symlink():
+                        self.adopt(n, local[n])
+                    self.state[n] = {"sha": sha}
                 continue
-            # Older than the cloud's copy is never the game's own write: Machlator's home archive can carry a save made
-            # on another device and put it back over the link before the game starts.
-            if remote and mapped[name]["ts"] > os.stat(path).st_mtime:
-                conflicts.append(name)
-                continue
-            if remote and remote != synced:
-                keep = self.conflict_path(name)
-                if self.try_download(name, mapped[name], keep):
-                    say("%s changed on another device too: that copy kept as %s" % (name, keep))
-                else:
-                    held.add(name)  # neither copy replaces the other until the next sync can keep both
+            dirty = [n for n, sha in here.items() if self.state.get(n, {}).get("sha") != sha and there.get(n) != sha]
+            remote_changed = any(self.state.get(n, {}).get("sha") != sha for n, sha in there.items())
+            # A restored home archive can contain an older version of a slot. Decide once for the whole slot.
+            newer = there and (not dirty or max(cloud[n]["ts"] for n in there) >
+                               max(local[n].stat().st_mtime for n in dirty))
+            if newer:
+                if here.keys() - there.keys():
+                    say("%s: cloud slot is missing local files, keeping both versions" % slot)
+                    self.incomplete = True
                     continue
-            changed[name] = path
-        # Deleted here: only files this device had in step with the cloud, and only while the game's folder still
-        # holds something (an emptied or missing folder is not the player deleting every save) and could all be read.
-        deleted = [n for n, s in self.state.items() if n not in local and n in mapped
-                   and mapped[n]["sha"] == s.get("sha") and local and self.scan_complete]
-        for name in conflicts:
-            path = local[name]
-            # The save stays where the game finds it until the cloud's copy is here to take its place.
-            info, staged = mapped[name], self.staged_path(name)
-            if info["sha"] not in (self.local_sha(self.cache_path(name)), self.local_sha(staged)) \
-                    and not self.try_download(name, info, staged):
-                held.add(name)
-                continue
-            keep = self.conflict_path(name)
-            keep.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(path, keep)
-            cached = self.cache_path(name)
-            # A save written through its link is the cache's file: replacing that file is the whole change.
-            linked = os.path.islink(path) and os.path.realpath(path) == os.path.realpath(cached)
-            try:
-                if self.local_sha(cached) != info["sha"]:
-                    cached.parent.mkdir(parents=True, exist_ok=True)
-                    os.replace(staged, cached)
-                    self.shas.pop(str(cached), None)
-                # One step puts the link over the save, so the slot is never empty.
-                if not linked:
-                    self.link(name, cached)
-            except OSError as e:
-                say("%s: the cloud's newer copy could not be put in place (%s)" % (name, e))
-                keep.unlink()
-                held.add(name)
-                continue
-            self.shas.pop(str(path), None)
-            self.state[name] = {"sha": info["sha"]}
-            self.save_state()
-            say("%s: the cloud's copy is newer; this device's copy kept as %s" % (name, keep))
-        if changed or deleted:
-            self.upload(changed, deleted)
+                wanted[slot] = (there, here if dirty else {})
+            elif dirty:
+                if there.keys() - here.keys():
+                    say("%s: partial local slot, keeping both versions" % slot)
+                    self.incomplete = True
+                    continue
+                if remote_changed and not all(self.try_download(n, cloud[n], self.conflict_path(n)) for n in there):
+                    self.incomplete = True
+                    continue
+                changed.update((n, local[n]) for n in here if here[n] != there.get(n))
+        if changed:
+            self.upload(changed, cloud)
             for name, path in changed.items():
                 if not path.is_symlink():
                     self.adopt(name, path)
-            for name in [*changed, *deleted]:
-                mapped.pop(name, None)
-            say("sent %d save file(s) to the Windows build's cloud, removed %d" % (len(changed), len(deleted)))
-        self.incomplete = self.incomplete or bool(held)
-
-        # Changed elsewhere: fetched into the cache and linked into the home.
-        wanted = {}
-        for name, info in mapped.items():
-            synced = self.state.get(name, {}).get("sha")
-            if name in held or name in local and self.local_sha(local[name]) == info["sha"]:
-                continue
-            if name not in local and synced == info["sha"] and local:
-                continue  # deleted here, and the cloud's copy was this one: the deletion went up above
-            cached = self.cache_path(name)
-            staged = self.staged_path(name)
-            if self.local_sha(staged) == info["sha"]:
-                cached.parent.mkdir(parents=True, exist_ok=True)
-                os.replace(staged, cached)
-                self.shas.pop(str(cached), None)
-            if self.local_sha(cached) == info["sha"]:
-                self.link(name, cached)
-                self.state[name] = {"sha": info["sha"]}
-                continue
-            wanted[name] = info
-        shutil.rmtree(self.staged, ignore_errors=True)
+            say("sent %d save file(s) to the Windows build's cloud" % len(changed))
         self.save_state()
         if wanted:
-            self.fetch(wanted, deadline)
-        for name in [*changed, *deleted]:
-            cloud.pop(name, None)
-        try:
-            self.tag_for_windows(cloud)
-        except SteamError as e:
-            say("Steam may show these saves as out of sync: %s" % e)
+            self.fetch(wanted, cloud, deadline)
+
+    def publish(self, names, backup):
+        folder = self.home_path(next(iter(names))).parent
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        expected = {self.home_path(n).name for n in names}
+        if folder.is_symlink() or (folder.exists() and any(
+                p.is_dir() or p.name not in expected for p in folder.iterdir())):
+            raise OSError("unexpected files in save directory")
+        with tempfile.TemporaryDirectory(dir=self.cache) as tmp:
+            ready = Path(tmp) / "ready"
+            ready.mkdir()
+            for name in names:
+                path = self.home_path(name)
+                target = self.cache_path(name)
+                # Never replace the bytes a live link points to before the whole new slot is ready.
+                if path.is_symlink() and path.readlink() == target:
+                    target = self.alternate_path(name)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(self.staged_path(name), target)
+                os.symlink(target, ready / path.name)
+            for name in backup:
+                keep = self.conflict_path(name)
+                keep.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(self.home_path(name), keep)
+            if folder.exists():
+                # Linux RENAME_EXCHANGE swaps two nonempty directories without an empty or mixed slot.
+                libc = ctypes.CDLL(None, use_errno=True)
+                if not hasattr(libc, "renameat2") or libc.renameat2(-100, os.fsencode(ready), -100, os.fsencode(folder), 2):
+                    raise OSError(ctypes.get_errno(), "could not swap save directories")
+            else:
+                os.replace(ready, folder)
+        for name, sha in names.items():
+            self.state[name] = {"sha": sha}
+        self.save_state()
 
     def launch_waits(self):
         if not self.yields:
@@ -814,54 +799,43 @@ class Sync:
     def staged_path(self, name):
         return self.staged / self.stored(name)
 
-    def fetch(self, wanted, deadline):
-        """Save folders newest first, each linked into the home as it arrives. Past the deadline the rest goes on in the
-        background while the game runs, into staged/ only: the game owns the home and the files it links to until it
-        ends, and the next sync puts those downloads in place."""
-        say("fetching %d save file(s), %.1f MB" % (len(wanted), sum(i["size"] for i in wanted.values()) / 1e6))
-        folders = {}
-        for name in wanted:
-            folders.setdefault(name.rsplit("/", 1)[0], []).append(name)
-        order = sorted(folders, key=lambda f: -max(wanted[n]["ts"] for n in folders[f]))
-        pending = [n for f in order for n in folders[f]]
-        fetched = failed = 0
+    def fetch(self, wanted, cloud, deadline):
+        order = sorted(wanted, key=lambda f: -max(cloud[n]["ts"] for n in wanted[f][0]))
         background = False
         try:
-            while pending:
+            for slot in order:
                 if self.launch_waits():
-                    say("the game is starting: its own sync fetches the other %d" % len(pending))
-                    break
-                if deadline and time.monotonic() > deadline:
+                    self.incomplete = True
+                    return
+                names, backup = wanted[slot]
+                missing = [n for n in names if self.local_sha(self.staged_path(n)) != names[n]]
+                if missing and deadline is not None and time.monotonic() >= deadline:
                     deadline = None
-                    say("%d fetched; the other %d are fetched while the game runs and go in at the next sync"
-                        % (fetched, len(pending)))
-                    self.save_state()
                     ready, written = os.pipe()
                     if os.fork():
                         os.close(written)
                         os.read(ready, 1)
                         os.close(ready)
+                        self.incomplete = True
                         return
                     os.close(ready)
                     background = True
-                    self.cache.mkdir(parents=True, exist_ok=True)
-                    (self.cache / "fetch.pid").write_text("%d %s\n" % (os.getpid(), self.process_start(os.getpid())))
+                    (self.cache / "fetch.pid").write_text("%d %s" % (os.getpid(), self.process_start(os.getpid())))
                     os.close(written)
-                chunk, pending = pending[:4], pending[4:]
-                with ThreadPoolExecutor(4) as pool:
-                    targets = list(pool.map(lambda n: self.try_download(
-                        n, wanted[n], self.staged_path(n) if background else None), chunk))
-                for name, target in zip(chunk, targets):
-                    if not target:
-                        failed += 1
+                if missing:
+                    with ThreadPoolExecutor(4) as pool:
+                        results = list(pool.map(lambda n: self.try_download(n, cloud[n], self.staged_path(n)), missing))
+                    if not all(results):
+                        self.incomplete = True
                         continue
-                    fetched += 1
-                    if not background:
-                        self.link(name, target)
-                        self.state[name] = {"sha": wanted[name]["sha"]}
                 if not background:
-                    self.save_state()
-            say("%d fetched, %d failed" % (fetched, failed))
+                    try:
+                        self.publish(names, backup)
+                    except OSError as e:
+                        say("%s: could not publish save (%s)" % (slot, e))
+                        self.incomplete = True
+            if not background and not self.incomplete:
+                shutil.rmtree(self.staged, ignore_errors=True)
         except Exception as e:
             if not background:
                 raise
@@ -885,6 +859,15 @@ class Sync:
 
 def main(argv):
     args = argv[1:]
+    if args == ["account"]:
+        try:
+            port = devtools_port()
+            if port is not None:
+                print(DevTools(port, timeout=5).account())
+                return 0
+        except (OSError, ValueError, SteamError):
+            pass
+        return 1
     budget = None
     if_free = args[1:2] == ["--if-free"]
     if if_free:
@@ -905,7 +888,7 @@ def main(argv):
         lock = open(Path(data_dir) / "logs" / "windows-cloud.lock", "a")
     except OSError as e:
         say("saves not synced: %s" % e)
-        return 0
+        return 1
     with lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -930,7 +913,7 @@ def sync_once(data_dir, appid, budget, if_free):
             sync.run(budget)
         finally:
             # An upload of Steam's own that was refused while this one was open is sent again by Steam.
-            if if_free:
+            if if_free and sync.enabled:
                 try:
                     steam.evaluate(SETTLE_JS % appid)
                 except (OSError, SteamError) as e:

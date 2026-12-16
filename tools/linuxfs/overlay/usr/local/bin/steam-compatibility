@@ -703,21 +703,29 @@ dd_game_cpus
 # Fossilize follows the runtime's pipeline creation into an invalid jump; the runtime keeps its own pipeline cache.
 export DISABLE_VK_LAYER_VALVE_steam_fossilize_1=1
 data=${STEAM_COMPAT_DATA_PATH:-$HOME/.local/share/machlator/${SteamAppId:-0}}/machlator
-# Steam keeps one compatibility folder per game for every account on the device. The first account to play has this
-# folder; any other gets its own beside it, so no account's game ever writes in another's home or saves.
-user=$(printf %s "${SteamAppUser:-}" | tr -c 'A-Za-z0-9_.-' _)
-if [ -n "$user" ]; then
-  mkdir -p "$data"
-  [ -s "$data/steam-account" ] || printf %s "$user" > "$data/steam-account"
-  [ "$(cat "$data/steam-account")" = "$user" ] || data=$data-$user
+cloud=${DD_MACHLATOR_CLOUD:-/usr/local/bin/droiddeck-machlator-cloud}
+account=
+if [ "${SteamAppId:-}" = 1091500 ]; then
+  account=$(LD_PRELOAD= "$cloud" account)
+  if [[ $account =~ ^[0-9]{17}$ ]]; then
+    if [ "$(cat "$data/windows-cloud/account" 2>/dev/null)" != "$account" ]; then
+      data=$data-$account
+    fi
+  else
+    account=
+    offline=$(printf %s "${SteamAppUser:-}" | sha256sum | cut -d' ' -f1)
+    data=$data-offline-$offline
+  fi
 fi
 mkdir -p "$data/logs"
 if [ -z "${MACHLATOR_STEAM_LIBDIR:-}" ] && [ -f "${STEAM_COMPAT_CLIENT_INSTALL_PATH:-$HOME/.local/share/Steam}/linuxarm64/steamclient.so" ]; then
   export MACHLATOR_STEAM_LIBDIR=${STEAM_COMPAT_CLIENT_INSTALL_PATH:-$HOME/.local/share/Steam}/linuxarm64
 fi
-# Steam never gives a Mac build its Windows build's Auto-Cloud saves; the helper brings them in before the game and
-# sends the game's saves back after it.
-cloud=${DD_MACHLATOR_CLOUD:-/usr/local/bin/droiddeck-machlator-cloud}
+if [ -z "$account" ]; then
+  [ -z "${SteamAppId:-}" ] ||
+    echo "$SteamAppId $$ $(sed 's/.*) //' /proc/$$/stat | cut -d' ' -f20)" >> "${DD_MACHLATOR_APPS:-/tmp/droiddeck-machlator-apps}"
+  exec ${DD_TASKSET:-} @RUNTIME@ --data "$data" "$@" > "$data/logs/last-run.txt" 2>&1
+fi
 # A stop reaches whichever of the sync, the game or the sync after it is running.
 child=
 stopped=
