@@ -2214,7 +2214,7 @@ fi
         with tempfile.TemporaryDirectory() as tmp:
             steam = Path(tmp)
             tools = steam / "compatibilitytools.d"
-            for entry in ("A-Proton", "B-Proton"):
+            for entry in ("A-Proton", "B-Proton", "C-Proton"):
                 extra = tools / entry
                 extra.mkdir(parents=True)
                 (extra / "proton").write_text("")
@@ -2231,10 +2231,13 @@ fi
 
             with mock.patch.dict(COMPAT["adopt_extras"].__globals__, {"write_changed": fail_one}):
                 adopted = COMPAT["adopt_extras"](str(tools))
-            self.assertEqual(adopted, {"A-Proton": "A-Proton"})
+            self.assertEqual(adopted, {"A-Proton": "A-Proton", "C-Proton": "C-Proton"})
             names = [tool["name"] for tool in COMPAT["tool_catalog"](str(steam), adopted)]
-            self.assertIn("A-Proton", names)
-            self.assertNotIn("B-Proton", names)
+            on_disk = [tool["name"] for tool in COMPAT["tool_catalog"](str(steam))]
+            for catalog in (names, on_disk):
+                self.assertIn("A-Proton", catalog)
+                self.assertIn("C-Proton", catalog)
+                self.assertNotIn("B-Proton", catalog)
 
     def test_session_stops_when_the_wrapper_refresh_fails_or_leaves_an_old_wrapper(self):
         session = (BIN / "droiddeck-session").read_text()
