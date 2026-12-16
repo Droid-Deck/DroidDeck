@@ -60,6 +60,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -930,7 +931,7 @@ internal fun ReadinessCard(
 
 @Composable
 private fun FrameGenMenu(s: FrontEndState, a: FrontEndActions, host: MenuHost) {
-    FrameGenMenu(s.frameGen, s.lossless, a.onFrameGenPick, legacyButtons = true)
+    FrameGenMenu(s.frameGen, s.lossless, a.onFrameGenPick, legacyButtons = true, installLossless = true)
 }
 
 @Composable
@@ -983,6 +984,7 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
         FrameGenMenu(
             mode = if (frameGenProfileKey != null) gameFrameGenMode else s.frameGen,
             lossless = s.lossless,
+            installLossless = true,
             onPick = { mode ->
                 val key = frameGenProfileKey
                 if (key == null) {
@@ -1235,6 +1237,27 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
         save { com.droiddeck.launcher.session.GameEnvironmentStore.setGameResolution(it, scope, choice) }
     }
     var editResolution by remember(scope) { mutableStateOf(false) }
+    val companionKey = "game-settings-companion"
+    val companionRevision = com.droiddeck.launcher.companion.CompanionStore.revision.intValue
+    val companions = remember(companionRevision, game.appId) {
+        com.droiddeck.launcher.companion.CompanionStore.forGame(appContext, game.appId.toLong())
+    }
+    val companionOn = remember(companionRevision, game.appId) {
+        com.droiddeck.launcher.companion.CompanionStore.enabledId(appContext, game.appId.toLong())
+    }
+    var companionBusy by remember(scope) { mutableStateOf<String?>(null) }
+    val companionScope = androidx.compose.runtime.rememberCoroutineScope()
+    fun pickCompanion(id: String?) {
+        if (companionBusy != null) return
+        companionBusy = companions.firstOrNull { it.manifest.id == id }?.manifest?.name ?: appContext.getString(R.string.companion_off)
+        companionScope.launch {
+            val failure = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { com.droiddeck.launcher.companion.CompanionStore.setEnabled(appContext, game.appId.toLong(), id) }.exceptionOrNull()
+            }
+            companionBusy = null
+            failure?.let { android.widget.Toast.makeText(appContext, it.message ?: it.javaClass.simpleName, android.widget.Toast.LENGTH_SHORT).show() }
+        }
+    }
     val upKey = "game-settings-upscale"
     val upEngineKey = "game-settings-upscale-engine"
     val upSharpKey = "game-settings-upscale-sharp"
@@ -1362,6 +1385,11 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
                 }
             }
         }
+        if (companions.isNotEmpty()) MenuItem(
+            stringResource(R.string.companion_game_setting), checked = false, enabled = companionBusy == null,
+            detail = companionBusy ?: companions.firstOrNull { it.manifest.id == companionOn }?.manifest?.name ?: stringResource(R.string.companion_off),
+            trailing = { Text("›", fontSize = 16.sp, color = colors.onSurfaceVariant) },
+        ) { host.open = companionKey }
         MenuItem(stringResource(R.string.game_settings_default), checked = false, enabled = ready,
             detail = stringResource(R.string.game_settings_default_detail)) {
             save {
@@ -1374,6 +1402,16 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
                     ).show()
                 }
                 null
+            }
+        }
+    }
+    AnchoredMenu(host.open == companionKey, onDismiss = { if (host.open == companionKey) host.open = null },
+        title = stringResource(R.string.companion_game_setting)) { first ->
+        (listOf<com.droiddeck.launcher.companion.CompanionStore.Installed?>(null) + companions).forEachIndexed { index, pkg ->
+            MenuItem(pkg?.manifest?.name ?: stringResource(R.string.companion_off), checked = pkg?.manifest?.id == companionOn,
+                enabled = companionBusy == null, focusRequester = if (index == 0) first else null) {
+                host.open = key
+                pickCompanion(pkg?.manifest?.id)
             }
         }
     }

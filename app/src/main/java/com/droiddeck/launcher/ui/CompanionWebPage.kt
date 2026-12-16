@@ -85,7 +85,7 @@ private fun CompanionWebView(pkg: CompanionStore.Installed, appId: Long, onStopp
     val context = LocalContext.current
     val manifest = pkg.manifest
     val background = MaterialTheme.colorScheme.background.toArgb()
-    val bridge = remember { manifest.link?.let(::CompanionBridge) }
+    val bridge = remember { manifest.link?.let { CompanionBridge(it, CompanionStore.token(context, manifest)) } }
     var loaded by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf(CompanionBridge.Status.WAITING) }
     val gameDir = remember {
@@ -101,8 +101,10 @@ private fun CompanionWebView(pkg: CompanionStore.Installed, appId: Long, onStopp
             web.destroy()
         }
     }
-    LaunchedEffect(bridge, loaded) {
-        if (bridge == null || !loaded) return@LaunchedEffect
+    val dark = BottomScreenLight.current.value == BottomScreenLight.OFF
+    LaunchedEffect(bridge, loaded, dark) {
+        // Mods may change the game while a screen is attached (the Stardew mod hides the game's HUD), so a dark screen lets go.
+        if (bridge == null || !loaded || dark) return@LaunchedEffect
         withContext(Dispatchers.IO) {
             bridge.run(
                 onStatus = { s ->
