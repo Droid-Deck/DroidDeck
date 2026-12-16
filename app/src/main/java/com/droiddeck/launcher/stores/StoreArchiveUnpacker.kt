@@ -290,7 +290,7 @@ internal class StoreArchiveUnpacker(
         /** Moves everything in [from] into [to], merging folders and replacing files and links of the same name. */
         fun mergeInto(from: File, to: File) {
             to.mkdirs()
-            for (child in from.listFiles().orEmpty()) {
+            for (child in from.listFiles() ?: throw java.io.IOException("cannot list ${from.path}")) {
                 val target = File(to, child.name)
                 val folder = child.isDirectory && !Files.isSymbolicLink(child.toPath())
                 if (folder && target.isDirectory && !Files.isSymbolicLink(target.toPath())) mergeInto(child, target)

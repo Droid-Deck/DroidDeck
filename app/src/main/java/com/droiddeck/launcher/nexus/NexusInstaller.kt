@@ -386,6 +386,15 @@ object NexusInstaller {
             placed.map { it.second }.firstOrNull { it.lowercase() in companion }?.let { path ->
                 throw IllegalStateException(context.getString(R.string.nexus_companion_conflict, mod.modName, companion.getValue(path.lowercase())))
             }
+            // An installer can put one archive file in several places, also through an alias of its folder; only the last
+            // use of the file itself may move it, and a path through an alias is copied, so the game gets bytes, not a link.
+            // Resolved before the old layer goes, so a missing source leaves it in place.
+            val root = staged.toPath().toRealPath().toFile()
+            val real = placed.map { (from, _) ->
+                runCatching { File(staged, from).toPath().toRealPath().toFile() }.getOrNull()?.takeIf { it.isFile }
+                    ?: throw IllegalStateException(context.getString(R.string.nexus_empty, mod.fileName))
+            }
+            val lastUse = real.withIndex().associate { it.value to it.index }
             // A newer file of the same name replaces the one installed before it, and a retry replaces an install cut short.
             ledger.layers.filter { it.mod.optInt("modId") == mod.modId && (it.mod.optInt("fileId") == mod.fileId || it.mod.optString("fileName") == mod.fileName) }
                 .forEach { takeOut(ledger, it) }
@@ -394,12 +403,11 @@ object NexusInstaller {
                 .put("modName", mod.modName).put("fileName", mod.fileName).put("version", mod.version).put("at", at)
                 .put("plugins", JSONArray(plugins)).put("list", list?.path ?: "")
             val layer = ledger.begin("${mod.modId}-${mod.fileId}-$at", json)
-            // An installer can put one archive file in several places; only its last use may move it.
-            val lastUse = placed.withIndex().associate { it.value.first to it.index }
             for ((i, pair) in placed.withIndex()) {
-                val source = File(staged, pair.first)
+                val source = real[i]
+                val direct = File(root, pair.first) == source
                 ledger.write(layer, pair.second) { out ->
-                    if (lastUse[pair.first] != i || !source.renameTo(out)) source.copyTo(out, overwrite = true)
+                    if (!direct || lastUse[source] != i || !source.renameTo(out)) source.copyTo(out, overwrite = true)
                 }
             }
             if (list != null && plugins.isNotEmpty()) {

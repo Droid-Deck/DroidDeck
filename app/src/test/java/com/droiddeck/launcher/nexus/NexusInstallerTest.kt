@@ -271,4 +271,22 @@ class NexusInstallerTest {
         NexusInstaller.uninstall(context, installed(4))
         assertTrue(NexusInstaller.installed(context).isEmpty())
     }
+
+    @Test
+    fun aFileChosenThroughAnAliasIsInstalledAsItsBytes() {
+        val staged = tmp.newFolder("staged")
+        File(staged, "Real").mkdirs()
+        File(staged, "Real/Shared.esp").writeText("shared")
+        val made = runCatching { java.nio.file.Files.createSymbolicLink(File(staged, "Alias").toPath(), File("Real").toPath()) }
+        org.junit.Assume.assumeTrue("this host cannot make symbolic links", made.isSuccess)
+
+        NexusInstaller.place(context, target, mod(6, 6, "Aliased"), staged,
+            listOf("Real/Shared.esp" to "Data/One.esp", "Alias/Shared.esp" to "Data/Two.esp"), emptyList())
+
+        for (name in listOf("One.esp", "Two.esp")) {
+            val placed = File(game, "Data/$name")
+            assertFalse(name, java.nio.file.Files.isSymbolicLink(placed.toPath()))
+            assertEquals(name, "shared", placed.readText())
+        }
+    }
 }
