@@ -1477,7 +1477,7 @@ object ComponentsManager {
         val chooseDxvk = bridgeSession && !keepProtonDxvk
         val bridgeRule = if (chooseDxvk) bridgeDxvk(vulkan) else null
         val catalogItems = if (gpu.family == GpuInfo.Family.A6XX) runCatching { catalog(context, false).items }.getOrDefault(emptyList()) else emptyList()
-        val (plainNightly, arm64ecNightly) = adreno6xxNightlies(catalogItems)
+        val (plainNightly, arm64ecNightly) = adreno6xxNightlies(catalogItems, ComponentUpdater.rejectedDxvkNightlies(context))
         val family = FORCED_PACKAGES.filter { it.matches(gpu) }.map { base ->
             if (gpu.family == GpuInfo.Family.A6XX) base.copy(
                 file = plainNightly?.file ?: base.file,
