@@ -1939,6 +1939,18 @@ pe_machine = PE["pe_machine"]
 
 
 def prefix_system_dlls(prefix, proton, env=None, *, backups_only=False):
+  try:
+    lock = os.open(Path(prefix) / "pfx", os.O_RDONLY | os.O_DIRECTORY)
+  except FileNotFoundError:
+    return
+  try:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    yield from locked_system_dlls(prefix, proton, env, backups_only)
+  finally:
+    os.close(lock)
+
+
+def locked_system_dlls(prefix, proton, env, backups_only):
     dist = Path(proton).parent / "files/lib/wine"
     windows = Path(prefix) / "pfx/drive_c/windows"
     machines_by_folder = PE["proton_pe_machines"](proton, env or {})
@@ -1951,7 +1963,10 @@ def prefix_system_dlls(prefix, proton, env=None, *, backups_only=False):
         # Both restoration and repair may examine many DLLs. Index the backup
         # names from this directory listing instead of listing it for each DLL.
         backups = {}
+        staged = set()
         for entry in names:
+            if not backups_only and entry.endswith(".dd-new"):
+              staged.add(entry.removesuffix(".dd-new"))
             stem, marker, suffix = entry.partition(FOREIGN_SUFFIX)
             if not marker or not stem.lower().endswith(".dll"):
                 continue
@@ -1976,7 +1991,15 @@ def prefix_system_dlls(prefix, proton, env=None, *, backups_only=False):
             builtin_name = builtin_names.get(name.lower())
             source = builtins / builtin_name if builtin_name else builtins / name
             if name.lower().endswith(".dll") and source.is_file():
-                yield folder, name, windows / folder / name, source, machines, builtins, backups.get(name, ())
+                path = windows / folder / name
+                if name in staged:
+                  pending = path.with_name(name + ".dd-new")
+                  try:
+                    if os.readlink(pending) == system_dll_target(source, path.parent, env):
+                      pending.unlink()
+                  except OSError as error:
+                    print(f"droiddeck-game-env: could not recover {pending}: {error}", file=sys.stderr)
+                yield folder, name, path, source, machines, builtins, backups.get(name, ())
 
 
 def newest_foreign_backup(backups):

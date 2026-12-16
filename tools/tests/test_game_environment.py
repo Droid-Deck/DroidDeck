@@ -4871,6 +4871,31 @@ class ForeignSystemDllTest(unittest.TestCase):
           self.assertFalse(os.path.lexists(system / "rpcrt4.dll"))
           self.assertEqual(Path("other"), (system / "rpcrt4.dll.dd-new").readlink())
 
+    def test_abandoned_links_are_reclaimed_only_after_the_writer_unlocks_the_prefix(self):
+        with tempfile.TemporaryDirectory() as root:
+          proton, compat, windows = self.prefix(root)
+          dll = windows / "system32/ucrtbase.dll"
+          dll.write_bytes(pe_image(0x8664))
+          source = proton.parent / "files/lib/wine/aarch64-windows/ucrtbase.dll"
+          staged = dll.with_name(dll.name + ".dd-new")
+          staged.symlink_to(os.path.relpath(source, dll.parent))
+          lock = os.open(compat / "pfx", os.O_RDONLY | os.O_DIRECTORY)
+          worker = threading.Thread(target=self.run_repair, args=(compat, proton))
+          try:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            worker.start()
+            worker.join(0.1)
+            self.assertTrue(worker.is_alive())
+            self.assertTrue(staged.is_symlink())
+          finally:
+            os.close(lock)
+            worker.join(10)
+          self.assertTrue(dll.samefile(source))
+          self.assertFalse(staged.is_symlink())
+          staged.symlink_to(os.readlink(dll))
+          self.assertEqual([], self.run_repair(compat, proton))
+          self.assertFalse(staged.is_symlink())
+
     def test_repair_does_not_unlink_another_writers_staging_link(self):
         with tempfile.TemporaryDirectory() as root:
           proton, compat, windows = self.prefix(root)
