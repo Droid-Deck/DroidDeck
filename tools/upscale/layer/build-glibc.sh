@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds VK_LAYER_DROIDDECK_upscale for the arm64 glibc guest (PRoot mode): tools/upscale/layer/build-glibc.sh OUT
-# DD_UPSCALE_NO_ANDROID leaves out AHardwareBuffer, FastRPC, QNN and liblog, so NPU backends use their GPU fallbacks.
+# DD_UPSCALE_NO_ANDROID leaves out AHardwareBuffer, FastRPC, QNN and liblog: NPU engines run through DroidDeck's Android-side
+# NPU helper (fsr4_qnn_remote.c) when the session names one, else they use their GPU fallbacks.
 # OUT gets libVkLayer_droiddeck_upscale.so and VK_LAYER_DROIDDECK_upscale.json (absolute guest library_path).
 # -Bsymbolic: the layer exports vkGetInstanceProcAddr; without it a libvulkan already in the global scope
 # wins the lookup and the loader gets its own trampoline back ("Failed to find 'vkCreateInstance'").
@@ -40,7 +41,7 @@ if [ -d "$vkinc/vk_video" ]; then cp -R "$vkinc/vk_video" "$work/include/"; fi
     -fvisibility=hidden -pthread -Wl,-z,defs -Wl,-Bsymbolic -DDD_UPSCALE_NO_ANDROID -I"$work/include" -I"$here" \
     -o "$work/out/libVkLayer_droiddeck_upscale.so" \
     "$here/fsr4_layer.c" "$here/fsr4_pipeline.c" "$here/fsr4_retire.c" "$here/fsr4_builtin.c" "$here/fsr412_lite.c" \
-    "$here/fsr411_full_gpu.c" "$here/fsr3_gpu.c" "$here/sgsr2_gpu.c" "$here/fsr4_qnn.c" -lm -ldl
+    "$here/fsr411_full_gpu.c" "$here/fsr3_gpu.c" "$here/sgsr2_gpu.c" "$here/fsr4_qnn.c" "$here/fsr4_qnn_remote.c" -lm -ldl
 "$strip" --strip-unneeded "$work/out/libVkLayer_droiddeck_upscale.so"
 
 python3 -I -c '

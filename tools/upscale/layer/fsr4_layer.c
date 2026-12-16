@@ -1494,6 +1494,8 @@ static VkResult VKAPI_CALL hook_vkCreateDevice(VkPhysicalDevice pd,
     int can_dma    = avail && ext_in_list(avail, avail_n, "VK_EXT_external_memory_dma_buf");
     int can_qff    = avail && ext_in_list(avail, avail_n, "VK_EXT_queue_family_foreign");
     int can_extm   = avail && ext_in_list(avail, avail_n, "VK_KHR_external_memory");
+    // dma-buf import of the NPU helper's shared buffer (glibc games; Bionic games import the AHardwareBuffer).
+    int can_extfd  = avail && ext_in_list(avail, avail_n, "VK_KHR_external_memory_fd");
     int can_sync2  = avail && ext_in_list(avail, avail_n, "VK_KHR_synchronization2");
     int can_bda    = avail && ext_in_list(avail, avail_n, "VK_KHR_buffer_device_address");
     int can_f16i8  = avail && ext_in_list(avail, avail_n, "VK_KHR_shader_float16_int8");
@@ -1567,6 +1569,7 @@ static VkResult VKAPI_CALL hook_vkCreateDevice(VkPhysicalDevice pd,
         can_dma ? "VK_EXT_external_memory_dma_buf" : NULL,
         can_qff ? "VK_EXT_queue_family_foreign" : NULL,
         can_extm ? "VK_KHR_external_memory" : NULL,
+        (can_dma && can_extfd) ? "VK_KHR_external_memory_fd" : NULL,
         (can_sync2 && want_sync2) ? "VK_KHR_synchronization2" : NULL,
         (can_bda && want_bda) ? "VK_KHR_buffer_device_address" : NULL,
         (can_f16i8 && (want_f16 || want_i8)) ? "VK_KHR_shader_float16_int8" : NULL,
@@ -1813,6 +1816,7 @@ static VkResult VKAPI_CALL hook_vkCreateDevice(VkPhysicalDevice pd,
     v->app_desc_buf = app_db;
     v->has_mut_desc = want_mut;
     v->has_ext_ahb = can_ahb;
+    v->has_ext_dmabuf = can_dma && can_extfd;
     v->has_bda = want_bda;
     v->has_f16 = want_f16;
     v->has_i8 = want_i8;
@@ -1879,6 +1883,8 @@ static VkResult VKAPI_CALL hook_vkCreateDevice(VkPhysicalDevice pd,
     LOAD_V(GetDescriptorSetLayoutSizeEXT); LOAD_V(GetDescriptorSetLayoutBindingOffsetEXT); LOAD_V(GetDescriptorEXT);
     LOAD_V(CmdBindDescriptorBuffersEXT); LOAD_V(CmdSetDescriptorBufferOffsetsEXT); LOAD_V(CmdBindDescriptorBufferEmbeddedSamplersEXT);
     LOAD_V(GetAndroidHardwareBufferPropertiesANDROID);
+    LOAD_V(GetMemoryFdPropertiesKHR);
+    if (!v->GetMemoryFdPropertiesKHR) v->has_ext_dmabuf = 0;
     #undef LOAD_V
 
     WlRetireDispatch rd = {
@@ -1903,8 +1909,8 @@ static VkResult VKAPI_CALL hook_vkCreateDevice(VkPhysicalDevice pd,
         free(d);
         return refuse_device(next_gdpa, pDevice, pAllocator, VK_ERROR_INITIALIZATION_FAILED);
     }
-    F4_LOGI("vkCreateDevice attached (gpu=%s db=%d mut=%d ahb=%d bda=%d f16=%d i8=%d dot=%d deriv=%d s8=%d s16=%d sync2=%d ts=%d sg=%u..%u)",
-            g_real_gpu_name, v->has_desc_buf, v->has_mut_desc, v->has_ext_ahb, v->has_bda,
+    F4_LOGI("vkCreateDevice attached (gpu=%s db=%d mut=%d ahb=%d dmabuf=%d bda=%d f16=%d i8=%d dot=%d deriv=%d s8=%d s16=%d sync2=%d ts=%d sg=%u..%u)",
+            g_real_gpu_name, v->has_desc_buf, v->has_mut_desc, v->has_ext_ahb, v->has_ext_dmabuf, v->has_bda,
             v->has_f16, v->has_i8, v->has_int_dot, v->has_compute_derivs, v->has_8bit_storage,
             v->has_16bit_storage, v->has_sync2, v->has_timestamps, v->subgroup_min, v->subgroup_max);
     LiveCtrlState init_ctrl;

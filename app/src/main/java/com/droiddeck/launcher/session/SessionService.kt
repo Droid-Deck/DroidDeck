@@ -68,6 +68,8 @@ class SessionService : Service() {
     private var inputSysfs: InputSysfsComponent? = null
     private val stopLock = Any()
     private var npuBridge: NpuGuestBridge? = null
+    /** The in-game upscaler's NPU helper for DroidDeck-Proton games ([UpscaleNpuHostService]). */
+    private var npuHost: UpscaleNpuHost? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var sessionPid = -1
@@ -871,6 +873,10 @@ class SessionService : Service() {
         }
         val activeNpu = npu?.takeIf { it.awaitReady() }
         if (activeNpu == null) npu?.close() else activeNpu.configureEnvironment(guest)
+        UpscaleNpuHost.forSession(this)?.let { host ->
+            val keep = synchronized(stopLock) { stillStarting().also { if (it) npuHost = host } }
+            if (keep) guest.add(host.env) else host.close()
+        }
         val shellGuest = ArrayList(guest).apply {
             add("SHELL=/bin/bash")
             add("TERM=xterm-256color")
@@ -2837,6 +2843,8 @@ class SessionService : Service() {
             gameExitWatchToken++
             npuBridge?.close()
             npuBridge = null
+            npuHost?.close()
+            npuHost = null
             // also when startup stopped before the guest ran
             com.droiddeck.launcher.runtime.NativeGuest.sessionMode = null
             com.droiddeck.launcher.runtime.GuestWorkers.sessionRootUncounted = null

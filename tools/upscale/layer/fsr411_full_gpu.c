@@ -920,6 +920,56 @@ static int f411_bind_npu_vk_resources(WlFsr411FullGpu *p) {
         }
     }
 
+#ifdef DD_UPSCALE_NO_ANDROID
+    // 1b. DroidDeck-Proton (glibc): the NPU helper's shared buffer comes as a dma-buf fd. Same zero-copy layout.
+    const int dfd = wl_fsr4_qnn_dmabuf_fd(p->npu_qnn);
+    if (!zc_ok && dfd >= 0 && vk->has_ext_dmabuf && vk->GetBufferDeviceAddress) {
+        VkExternalMemoryBufferCreateInfo embci = {
+            .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO,
+            .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
+        };
+        VkBufferCreateInfo bci = {
+            .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+            .pNext = &embci,
+            .size = WL_FSR411_FULL_AHB_BYTES,
+            .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                     VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+            .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+        };
+        VkBuffer abuf = VK_NULL_HANDLE;
+        if (vk->CreateBuffer(vk->device, &bci, NULL, &abuf) == VK_SUCCESS) {
+            VkMemoryAllocateFlagsInfo afi = {
+                .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO,
+                .flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT,
+            };
+            VkMemoryDedicatedAllocateInfo dai = {
+                .sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO,
+                .pNext = &afi,
+                .buffer = abuf,
+            };
+            VkDeviceMemory amem = VK_NULL_HANDLE;
+            if (wl_vk_import_dmabuf(vk, dfd, WL_FSR411_FULL_AHB_BYTES, abuf, &dai, &amem) == VK_SUCCESS) {
+                if (vk->BindBufferMemory(vk->device, abuf, amem, 0) == VK_SUCCESS) {
+                    VkBufferDeviceAddressInfo bdi = { VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, NULL, abuf };
+                    p->npu_ahb_buf = abuf;
+                    p->npu_ahb_mem = amem;
+                    p->npu_ahb_addr = vk->GetBufferDeviceAddress(vk->device, &bdi);
+                    p->npu_ahb_staging = 0;
+                    zc_ok = 1;
+                    F411_LOGI("FSR 4.1.1 Full NPU bound ZERO-COPY dma-buf from DroidDeck's NPU helper (addr=0x%llx, %u B)",
+                              (unsigned long long)p->npu_ahb_addr, WL_FSR411_FULL_AHB_BYTES);
+                } else {
+                    vk->FreeMemory(vk->device, amem, NULL);
+                }
+            }
+            if (!zc_ok) {
+                vk->DestroyBuffer(vk->device, abuf, NULL);
+                F411_LOGW("FSR 4.1.1 Full NPU: the NPU helper's buffer did not import; copying through the CPU instead");
+            }
+        }
+    }
+#endif
+
     // 2. Fallback: HOST_VISIBLE | HOST_COHERENT Vulkan BDA staging buffer
     if (!zc_ok) {
         F411Buf tmp;
