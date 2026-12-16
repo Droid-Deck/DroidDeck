@@ -4,33 +4,110 @@
 from __future__ import annotations
 
 import argparse
+import base64
+import json
 import os
 import re
 import sys
 from functools import cache
 from http.client import HTTPException
 from itertools import chain
+from pathlib import Path
 from typing import Iterable
+from urllib.parse import unquote, urlsplit
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from update_catalog import (  # noqa: E402
-    OFFICIAL_CI_REPO, ApiError, GitHub, catalog_branch, current_file, in_preview, previous_catalog, q,
+    MAIN_TAG, OFFICIAL_CI_REPO, SHA256, ApiError, GitHub, catalog_branch, current_file, in_preview, parse_variants, q,
 )
 
 TEST_TAG = re.compile(r"^pr-([1-9][0-9]*)(\.0)?$")
+MAX_CATALOG_BYTES = 1024 * 1024
+
+
+@cache
+def preview_packages() -> frozenset[str]:
+    try:
+        variants = parse_variants(Path(__file__).with_name("variants.txt").read_text(encoding="utf-8"))
+    except RuntimeError as error:
+        raise ValueError("Cannot determine the required Preview variants") from error
+    return frozenset(package for package, _ in variants)
+
+
+def valid_asset_url(url: str, repos: set[str], tag: str, name: str) -> bool:
+    # Only the host and repository are case insensitive. GitHub may escape the
+    # tag or file name differently from the client, including slashes in tags.
+    if not isinstance(url, str) or re.search(r"[^a-zA-Z0-9_.!~*'();/:@&=+$,%-]|%(?![a-fA-F0-9]{2})", url):
+        return False
+    parsed = urlsplit(url)
+    prefix, _, suffix = parsed.path.partition("/releases/download/")
+    return (parsed.scheme == "https" and parsed.netloc.lower() == "github.com"
+            and prefix.removeprefix("/").lower() in repos
+            and unquote(suffix, errors="strict") == f"{tag}/{name}")
+
+
+def valid_release(release: dict, repos: set[str], *, preview: bool = False) -> bool:
+    """Match AppUpdates.readPublishedRelease for every supported Android package."""
+    if not isinstance(release, dict):
+        return False
+    commit, version, tag = (release.get(key) for key in ("commit", "versionCode", "tag"))
+    apks = release.get("apks", {})
+    if (not isinstance(commit, str) or not re.fullmatch(r"[0-9a-fA-F]{7,40}", commit)
+            or type(version) is not int or not 0 < version < 2**31
+            or not isinstance(tag, str) or len(tag.encode("utf-16-le")) > 2 * 256
+            or any(part in ("", ".", "..") for part in tag.split("/"))
+            or re.search(r"[\\\x00-\x1f\x7f-\x9f]", tag) or not isinstance(apks, dict)):
+        return False
+    if preview:
+        match = MAIN_TAG.fullmatch(tag)
+        if (not match or not commit.lower().startswith(match.group(1))
+                or release.get("pr", 0) != 0 or set(apks) != preview_packages()):
+            return False
+    for package, apk in apks.items():
+        if not isinstance(apk, dict):
+            return False
+        name, size = apk.get("name"), apk.get("size")
+        if (apk.get("packageName") != package or type(apk.get("versionCode")) is not int
+                or apk["versionCode"] != version or type(size) is not int or not 0 < size <= 2**31
+                or not isinstance(name, str) or name in ("", ".", "..") or len(name.encode("utf-16-le")) > 2 * 240
+                or re.search(r"[/\\\x00-\x1f\x7f-\x9f]", name)
+                or not all(isinstance(apk.get(key), str) and SHA256.fullmatch(apk[key].lower())
+                           for key in ("sha256", "signerSha256"))
+                or not valid_asset_url(apk.get("url"), repos, tag, name)):
+            return False
+    return True
 
 
 def preview_commit(ci: GitHub, ci_repo: str, source_repo: str, branch: str | None) -> str | None:
-    catalog = previous_catalog(current_file(ci, ci_repo, "catalog.json", branch))
-    if not isinstance(catalog, dict) or catalog.get("schema") != 1:
+    file = current_file(ci, ci_repo, "catalog.json", branch)
+    if (not isinstance(file, dict) or file.get("type") != "file" or file.get("path") != "catalog.json"
+            or file.get("encoding") != "base64" or type(file.get("size")) is not int
+            or not 0 < file["size"] <= MAX_CATALOG_BYTES or not isinstance(file.get("content"), str)
+            or len(file["content"]) > 2 * MAX_CATALOG_BYTES):
+        return None
+    data = base64.b64decode(file["content"].replace("\n", "").replace("\r", ""), validate=True)
+    if len(data) != file["size"]:
+        return None
+    catalog = json.loads(data.decode("utf-8"))
+    if not isinstance(catalog, dict) or type(catalog.get("schema")) is not int or catalog["schema"] != 1:
         return None
     if (str(catalog.get("ciRepo")).lower() != ci_repo.lower()
             or str(catalog.get("sourceRepo")).lower() != source_repo.lower()):
         return None
     preview = catalog.get("preview")
-    commit = preview.get("commit") if isinstance(preview, dict) else None
-    return commit if isinstance(commit, str) and re.fullmatch(r"[0-9a-fA-F]{7,40}", commit) else None
+    repos = {source_repo.lower(), ci_repo.lower()}
+    if not valid_release(preview, repos, preview=True):
+        return None
+    # Android parses these entries before returning the catalog. They may be
+    # missing variants while uploading, but present entries must be readable.
+    if catalog.get("stable") is not None and not valid_release(catalog["stable"], repos):
+        return None
+    for key in ("tests", "previews"):
+        releases = catalog.get(key, [])
+        if not isinstance(releases, list) or not all(valid_release(row, repos) for row in releases):
+            return None
+    return preview["commit"]
 
 
 def retired(pull: dict, source: GitHub, repo: str, *preview_commits: str | None,
@@ -73,7 +150,7 @@ def main() -> int:
     def lookup(branch: str | None) -> str | None:
         try:
             return preview_commit(ci, args.ci_repo, args.source_repo, branch)
-        except (ApiError, OSError, HTTPException, ValueError) as error:
+        except (ApiError, OSError, HTTPException, ValueError, RecursionError) as error:
             print(f"Cannot check catalog for {branch or 'default branch'}: {error}", file=sys.stderr)
             return None
 

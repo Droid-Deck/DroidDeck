@@ -64,7 +64,7 @@ class ProtonRegistrationPolicyTest {
     private val source get() = ProtonExtras.sources(context).single { it.id == ProtonExtras.ownSourceId }
     private val tool get() = ProtonExtras.tools.single { it.id == ProtonExtras.OWN }.copy(sourceId = source.id)
     private val asset get() = ProtonExtras.Asset(
-        "v1", "proton.tar.xz", "", null, 1, "b".repeat(64), source.id, source.repository,
+        "v1", "proton.tar.xz", "", null, 1, "b".repeat(64), source.id, source.repository, source.repositoryId ?: 0L,
     )
 
     private fun pendingTool(): File {
@@ -78,6 +78,7 @@ class ProtonRegistrationPolicyTest {
             """"compatibilitytools" { "compat_tools" { "Proton--dd-$identity" { "from_oslist" "windows" } } }""")
         dir.resolve(".droiddeck-source.json").writeText(org.json.JSONObject().put("schema", 1)
             .put("sourceId", source.id).put("repository", source.repository).put("sha256", asset.sha256)
+            .put("repositoryId", asset.repositoryId).put("tag", asset.tag).put("name", asset.name)
             .put("toolId", tool.id).put("baseId", tool.baseId).put("toolPrefix", tool.prefix).toString())
         return dir
     }
@@ -126,10 +127,90 @@ class ProtonRegistrationPolicyTest {
             assertFalse(placement.exists())
             assertEquals(prepared, published.resolve("compatibilitytool.vdf").readText())
             assertTrue(published.resolve(".droiddeck-source.json").isFile)
-            assertEquals(listOf(published.name), ProtonExtras.installedAll(context, tool))
+            assertTrue(ProtonExtras.registrationPending(published))
+            assertFalse(ProtonExtras.ownProtonInstalled(context))
             assertTrue(ProtonExtras.commitRegistration(context, tool, published, false, generation, expected, asset) { false })
+            assertTrue(ProtonExtras.publishAndRecord(context, tool, published.name, asset, generation, expected, null) { true })
+            assertEquals(listOf(published.name), ProtonExtras.installedAll(context, tool))
             assertTrue(published.deleteRecursively())
         }
+    }
+
+    @Test fun builtInStartupAndUpscalerToolsRegisterWithTheVerifiedSource() {
+        val generation = ProtonExtras.sourceGeneration(context)
+        for (id in listOf(ProtonExtras.OWN, ProtonExtras.BIONIC)) {
+            val bare = ProtonExtras.tools.single { it.id == id }
+            assertTrue(bare.sourceId.isEmpty())
+            val selected = ProtonExtras.selectedTool(bare, asset)
+            assertEquals(source.id, selected.sourceId)
+            assertTrue(RepositorySources.isCurrent(
+                context, ProtonExtras.SOURCE_SCOPE, ProtonExtras.sourceBuiltIns(), selected.sourceId, generation,
+            ))
+        }
+    }
+
+    @Test fun failedPublicationSurvivesRediscoveryAndTidyUntilTheReceiptIsRecorded() {
+        val generation = ProtonExtras.sourceGeneration(context)
+        RepositorySources.bind(context, ProtonExtras.SOURCE_SCOPE, ProtonExtras.sourceBuiltIns(), source, 42, generation)
+        val placement = pendingTool()
+        val backup = File(tools, ".droiddeck-repair/${placement.name}").apply { mkdirs() }
+        placement.resolve(".droiddeck-source.json").copyTo(backup.resolve(".droiddeck-source.json"))
+        val published = File(tools, placement.name)
+        val marker = published.resolve(ProtonExtras.PUBLICATION_PENDING)
+        assertFalse(ProtonExtras.commitRegistration(context, tool, placement, true, generation, null, asset) {
+            placement.resolve(ProtonExtras.PUBLICATION_PENDING).exists()
+        })
+        assertTrue(placement.resolve(ProtonExtras.PUBLICATION_PENDING).isFile)
+        assertFalse(published.exists())
+        assertTrue(ProtonExtras.commitRegistration(context, tool, placement, true, generation, null, asset) { false })
+        assertTrue(marker.isFile)
+        assertFalse(ProtonExtras.ownProtonInstalled(context))
+        val older = File(tools, "${tool.prefix}-v0").apply {
+            mkdirs()
+            resolve("proton").apply { writeText("#!/bin/sh"); check(setExecutable(true)) }
+            resolve("toolmanifest.vdf").writeText(""""manifest" { "commandline" "/proton %verb%" }""")
+            resolve("compatibilitytool.vdf").writeText(""""from_oslist" "windows"""")
+        }
+        var attempts = 0
+        assertFalse(ProtonExtras.publishAndRecord(context, tool, published.name, asset, generation, null, null) {
+            attempts++
+            false
+        })
+        assertEquals(2, attempts)
+        assertTrue(ProtonExtras.untidy(context).isEmpty())
+        ProtonExtras.tidy(context)
+        assertTrue(older.isDirectory)
+        assertEquals(listOf(older.name), ProtonExtras.installedAll(context, tool))
+
+        // Rediscover using only the on-disk receipt, as a new process would.
+        val retry = requireNotNull(ProtonExtras.pendingPlacement(context, tool.copy(sourceId = "")))
+        assertEquals(published.name, retry.directory)
+        assertEquals(source.id, retry.selected.sourceId)
+        assertTrue(ProtonExtras.commitRegistration(
+            context, retry.selected, published, false, retry.sourceGeneration, retry.source, retry.asset,
+        ) { false })
+        var stopped = false
+        assertFalse(ProtonExtras.publishAndRecord(
+            context, retry.selected, retry.directory, retry.asset, retry.sourceGeneration, retry.source, { stopped },
+        ) { stopped = true; true })
+        assertTrue(marker.isFile)
+        assertFalse(ProtonExtras.publishAndRecord(
+            context, retry.selected, retry.directory, retry.asset.copy(sha256 = "c".repeat(64)),
+            retry.sourceGeneration, retry.source, null,
+        ) { true })
+        assertTrue(marker.isFile)
+        assertTrue(backup.isDirectory)
+        assertEquals(listOf(older.name), ProtonExtras.installedAll(context, tool))
+        attempts = 0
+        assertTrue(ProtonExtras.publishAndRecord(
+            context, retry.selected, retry.directory, retry.asset, retry.sourceGeneration, retry.source, null,
+        ) { ++attempts == 2 })
+        assertFalse(marker.exists())
+        assertFalse(backup.exists())
+        assertTrue(org.json.JSONObject(published.resolve(".droiddeck-source.json").readText()).getBoolean("tagRecorded"))
+        assertEquals(null, ProtonExtras.pendingPlacement(context, tool))
+        assertEquals(listOf(older.name, published.name), ProtonExtras.installedAll(context, tool))
+        assertEquals(setOf(older.name), ProtonExtras.untidy(context))
     }
 
     @Test fun publicationAndFailedInstallCleanupNeverReplaceOrDeleteAnExistingPublicTool() {

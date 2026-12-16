@@ -3451,6 +3451,7 @@ class GameEnvironmentTest(unittest.TestCase):
 
     def test_bionic_tool_starts_droiddeck_proton_when_proot_is_on(self):
         script = COMPAT["extra_wrapper_sh"]("proton")
+        script = script.replace("/usr/local/bin/steam-compatibility", shlex.join([sys.executable, str(BIN / "steam-compatibility")]))
         with tempfile.TemporaryDirectory() as tmp:
             tools = Path(tmp) / "compatibilitytools.d"
 
@@ -3470,6 +3471,15 @@ class GameEnvironmentTest(unittest.TestCase):
             tool("DroidDeck-Proton-12.8-bionic-test", bionic=True)
             (tool("DroidDeck-Proton-13").parent / COMPAT["REGISTRATION_PENDING"]).touch()
             (tool("DroidDeck-Proton-14").parent / COMPAT["REGISTRATION_PENDING"]).symlink_to("missing")
+            (tool("DroidDeck-Proton-15").parent / COMPAT["PUBLICATION_PENDING"]).touch()
+            fork = "example/proton"
+            source = hashlib.sha256(fork.encode()).hexdigest()
+            digest = "b" * 64
+            directory = tool(f"DroidDeck-Proton-16--dd-{source}-{digest}").parent
+            (directory / ".droiddeck-source.json").write_text(json.dumps({
+                "sourceId": source, "repository": fork, "sha256": digest, "schema": 1,
+                "baseId": "droiddeck", "toolId": "droiddeck",
+            }))
             tool("GE-Proton10-25")
             base = {"PATH": os.defpath, "HOME": "/nonexistent"}
 

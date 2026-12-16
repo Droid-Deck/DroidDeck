@@ -10,7 +10,7 @@ from unittest.mock import Mock, call, patch
 
 from tools.release import retire_test_builds as retirement
 
-from tools.release.update_catalog import ApiError, in_preview, iso_millis, keeps_test_build
+from tools.release.update_catalog import ApiError, in_preview, iso_millis, keeps_test_build, parse_variants, release_entry
 from tools.release.retire_test_builds import retired
 
 MERGED = "2026-11-14T20:00:00Z"
@@ -33,6 +33,23 @@ def pull(state="closed", merged_at=MERGED, draft=False, base="main"):
     return {"state": state, "merged_at": merged_at, "merge_commit_sha": "a" * 40, "draft": draft, "base": {"ref": base}}
 
 
+def published_catalog(commit="b" * 40, ci_repo="example/ci"):
+    variants = parse_variants((Path(__file__).resolve().parents[1] / "release/variants.txt").read_text())
+    tag = f"main-{commit[:7]}"
+    assets = []
+    for _, suffix in variants:
+        name = f"DroidDeck-{tag}{suffix}.apk"
+        assets.append({"name": name, "size": 123, "digest": "sha256:" + "d" * 64,
+                       "browser_download_url": f"https://github.com/{ci_repo}/releases/download/{tag}/{name}"})
+    preview = release_entry({"tag_name": tag, "assets": assets}, commit, 0, None, 9, variants, "e" * 64, "Preview", "")
+    return {"schema": 1, "sourceRepo": "Example/App", "ciRepo": ci_repo, "preview": preview}
+
+
+def catalog_file(raw):
+    return {"type": "file", "path": "catalog.json", "encoding": "base64", "size": len(raw),
+            "content": base64.encodebytes(raw).decode()}
+
+
 class RetireTestBuildsTest(unittest.TestCase):
     def run_sweep(self, catalogs, *branches, ci_repo="example/ci", now=NOW, pr=None, configured="", pulls=None):
         source, ci = Mock(), Mock()
@@ -49,9 +66,9 @@ class RetireTestBuildsTest(unittest.TestCase):
             if row is None:
                 raise retirement.ApiError(404, "missing catalog")
             if isinstance(row, str):
-                row = {"schema": 1, "sourceRepo": "Example/App", "ciRepo": ci_repo, "preview": {"commit": row}}
+                row = published_catalog(row, ci_repo)
             raw = row if isinstance(row, bytes) else json.dumps(row).encode()
-            return {"content": base64.b64encode(raw).decode()}
+            return catalog_file(raw)
 
         def source_get(path):
             if path.startswith("/repos/example/app/pulls/"):
@@ -122,12 +139,64 @@ class RetireTestBuildsTest(unittest.TestCase):
         ], self.run_sweep(catalogs, "dev"))
 
     def test_missing_or_malformed_default_feed_cannot_authorize_early_deletion(self):
-        catalog = {"schema": 1, "sourceRepo": "example/app", "ciRepo": "example/ci", "preview": {"commit": "b" * 40}}
-        for invalid in (None, b"{", [], {}, dict(catalog, schema=2), dict(catalog, ciRepo="other/ci"),
+        catalog = published_catalog()
+        for invalid in (None, b"{", [], {}, dict(catalog, schema=2), dict(catalog, schema=True),
+                        dict(catalog, ciRepo="other/ci"),
                         dict(catalog, sourceRepo="other/app"), dict(catalog, preview=True),
-                        dict(catalog, preview={"commit": 17}), dict(catalog, preview={"commit": "main"})):
+                        dict(catalog, preview={"commit": "b" * 40})):
             with self.subTest(invalid=invalid):
                 self.assertEqual([], self.run_sweep({"?ref=main": "b" * 40, "": invalid}))
+
+    def test_file_metadata_and_decoded_size_must_match_the_android_reader(self):
+        ci = Mock()
+        file = catalog_file(json.dumps(published_catalog()).encode())
+        for change in ({"type": "symlink"}, {"path": "other.json"}, {"encoding": "raw"},
+                       {"size": file["size"] - 1}, {"size": retirement.MAX_CATALOG_BYTES + 1}):
+            with self.subTest(change=change):
+                ci.get.return_value = dict(file, **change)
+                self.assertIsNone(retirement.preview_commit(ci, "example/ci", "example/app", "dev"))
+        oversized = json.dumps(published_catalog()).encode() + b" " * retirement.MAX_CATALOG_BYTES
+        self.assertEqual([], self.run_sweep({"?ref=main": oversized}))
+
+    def test_incomplete_preview_on_last_feed_holds_the_shared_build(self):
+        catalog = published_catalog()
+        preview = catalog["preview"]
+        apks = preview["apks"]
+        package = next(iter(apks))
+        incomplete = {key: value for key, value in apks.items() if key != package}
+        for change in ({"commit": 17}, {"commit": "main"}, {"tag": "main-ccccccc"}, {"tag": None},
+                       {"pr": 17}, {"versionCode": 0}, {"versionCode": 2**31}, {"versionCode": True},
+                       {"apks": incomplete}, {"apks": None}, {"apks": {}}):
+            with self.subTest(change=change):
+                invalid = dict(catalog, preview=dict(preview, **change))
+                self.assertEqual([], self.run_sweep({"?ref=main": "b" * 40, "": "b" * 40, "?ref=dev": invalid}, "dev"))
+
+    def test_invalid_apk_on_one_variant_blocks_early_retirement(self):
+        catalog = published_catalog()
+        apk = list(catalog["preview"]["apks"].values())[-1]
+        url = apk["url"]
+        for key, value in (("packageName", "another.app"), ("versionCode", 10), ("signerSha256", None),
+                           ("sha256", "x" * 64), ("size", 0), ("size", 2**31 + 1), ("name", "bad/name"),
+                           ("url", url + "?"), ("url", url + "#"), ("url", url.replace("github.com", "github.com:443")),
+                           ("url", url.replace("example/ci", "other/ci")), ("url", url.replace("main-", "MAIN-")),
+                           ("url", url.replace(".apk", ".zip")), ("url", url.replace("https:", "http:"))):
+            with self.subTest(key=key, value=value), patch.dict(apk, {key: value}):
+                self.assertEqual([], self.run_sweep({"?ref=main": "b" * 40, "": catalog}))
+        apk.update(url=url.replace("example/ci", "EXAMPLE/app").replace(".apk", "%2Eapk"), signerSha256="E" * 64)
+        self.assertEqual(2, len(self.run_sweep({"?ref=main": "b" * 40, "": catalog})))
+
+    def test_invalid_siblings_block_retirement_but_valid_partial_uploads_do_not(self):
+        catalog = published_catalog()
+        partial = dict(catalog["preview"], apks={})
+        for key in ("stable", "tests", "previews"):
+            for entry in (None, {"commit": "a" * 40}, dict(partial, apks={"com.droiddeck.launcher": {}})):
+                if key == "stable" and entry is None:
+                    continue
+                with self.subTest(key=key, entry=entry):
+                    catalog[key] = entry if key == "stable" else [entry]
+                    self.assertEqual([], self.run_sweep({"?ref=main": "b" * 40, "": catalog}))
+            catalog[key] = partial if key == "stable" else [partial]
+        self.assertEqual(2, len(self.run_sweep({"?ref=main": "b" * 40, "": catalog})))
 
     def test_mixed_feeds_keep_existing_grace_and_unmerged_pr_rules(self):
         catalogs = {"?ref=main": None}

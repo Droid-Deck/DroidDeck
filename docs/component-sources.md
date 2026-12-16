@@ -96,9 +96,20 @@ The sidecar also declares a stable variant, display name, and installed tree pre
 DroidDeck keeps unfinished Proton installs under
 `compatibilitytools.d/.droiddeck-pending/` until Android approves the complete
 tool. Older guests that scan the top level cannot pick up those installs.
-If you used an earlier experimental build, start **Steam mode** once with the
-current build before downgrading so it can move interrupted installs into this
-private directory. Desktop mode skips this step.
+If you used an earlier experimental build, select the **ARM64 Steam client**
+and start **Steam mode** with the current build before downgrading. Desktop
+mode and x86-64 Steam skip the migration. Stop Steam and verify the ARM64
+tree from a guest terminal.
+
+```sh
+cd "$HOME/.local/share/Steam/compatibilitytools.d" &&
+  find . -mindepth 2 -maxdepth 2 -name .droiddeck-registration-pending -print
+```
+
+Proceed only if the command succeeds and prints no paths. If it lists a
+tool, finish or retry that install in the current build before downgrading.
+If you cannot verify the migration, restore your pre-upgrade Steam tree
+before running an older guest.
 
 ## Publishing an update catalog
 

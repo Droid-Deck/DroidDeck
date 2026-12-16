@@ -28,6 +28,7 @@ object ProtonExtras {
     private const val TAG = "ProtonExtras"
     internal const val REMOVED = ".droiddeck-proton-gone"
     internal const val PENDING_DIR = ".droiddeck-pending"
+    internal const val PUBLICATION_PENDING = ".droiddeck-publication-pending"
     private const val REGISTRATION_PENDING = ".droiddeck-registration-pending"
     private const val PENDING_COMPAT = ".droiddeck-compatibilitytool-pending"
     private const val NEED_BYTES = 4L * 1024 * 1024 * 1024
@@ -219,8 +220,11 @@ object ProtonExtras {
     internal fun x86_64Build(dir: File): Boolean =
         File(dir, "files/lib/wine/x86_64-unix").isDirectory && !File(dir, "files/bin-arm64").isDirectory
 
-    internal fun registrationPending(dir: File): Boolean =
+    private fun requiresPreparation(dir: File): Boolean =
         dir.parentFile?.name == PENDING_DIR || present(File(dir, REGISTRATION_PENDING))
+
+    internal fun registrationPending(dir: File): Boolean =
+        requiresPreparation(dir) || present(File(dir, PUBLICATION_PENDING))
 
     private fun realDirectory(dir: File) = Files.isDirectory(dir.toPath(), LinkOption.NOFOLLOW_LINKS)
 
@@ -254,6 +258,22 @@ object ProtonExtras {
     internal fun discardFreshPlacement(context: Context, name: String) {
         val staged = stagingPath(context, name) ?: return
         if (realDirectory(staged)) deleteTree(staged, null)
+    }
+
+    internal fun discardRepairBackup(context: Context, name: String) {
+        val published = existingPlacement(context, name) ?: return
+        if (registrationPending(published)) return
+        val repairs = File(toolsDir(context), ".droiddeck-repair")
+        if (!realDirectory(repairs)) return
+        val backup = File(repairs, name)
+        if (!realDirectory(backup)) return
+        val previous = File(backup, ".droiddeck-source.json")
+        if (!Files.isRegularFile(previous.toPath(), LinkOption.NOFOLLOW_LINKS)) return
+        val old = readJson(previous)
+        val current = readJson(File(published, ".droiddeck-source.json"))
+        if (listOf("sourceId", "sha256", "toolId").all {
+                old.optString(it).isNotEmpty() && old.optString(it) == current.optString(it)
+            }) deleteTree(backup, null)
     }
 
     private fun entryPoint(manifest: File): String? = runCatching {
@@ -473,19 +493,35 @@ object ProtonExtras {
         RepositorySources.atomicWrite(file, latest.toString().toByteArray(Charsets.UTF_8))
     }
 
-    internal fun record(context: Context, tool: Tool, dir: String, asset: Asset): Boolean {
+    internal fun record(
+        context: Context,
+        tool: Tool,
+        dir: String,
+        asset: Asset,
+        generation: Long? = null,
+        source: RepositorySources.Source? = null,
+        cancelled: BooleanSupplier? = null,
+    ): Boolean {
         val tag = asset.tag
         removeLock.lock()
         try {
             val published = existingPlacement(context, dir) ?: return false
-            if (registrationPending(published) || !adoptedPlacementMatches(context, dir, tool, asset)) return false
-            val file = File(published, ".droiddeck-source.json")
-            val receipt = JSONObject(file.readText())
-            // One atomic record is authoritative for both Android and the guest, including
-            // a directory adopted from a different release of the same archive.
-            receipt.put("tag", tag).put("tagRecorded", true)
-                .put("name", asset.name).put("releaseId", asset.releaseId).put("assetId", asset.assetId)
-            RepositorySources.atomicWrite(file, receipt.toString().toByteArray(Charsets.UTF_8))
+            if (requiresPreparation(published) || !adoptedPlacementMatches(context, dir, tool, asset)) return false
+            val marker = File(published, PUBLICATION_PENDING)
+            if (present(marker) && !Files.isRegularFile(marker.toPath(), LinkOption.NOFOLLOW_LINKS)) return false
+            val recorded = whileRegistrationCurrent(context, tool, published, false, generation, source, cancelled) {
+                val file = File(published, ".droiddeck-source.json")
+                val receipt = JSONObject(file.readText())
+                // One atomic record is authoritative for both Android and the guest, including
+                // a directory adopted from a different release of the same archive.
+                receipt.put("tag", tag).put("tagRecorded", true)
+                    .put("name", asset.name).put("releaseId", asset.releaseId).put("assetId", asset.assetId)
+                RepositorySources.atomicWrite(file, receipt.toString().toByteArray(Charsets.UTF_8))
+                // A crash before this unlink leaves the exact same receipt available for retry.
+                Files.deleteIfExists(marker.toPath())
+                true
+            }
+            if (!recorded) return false
         } catch (error: Exception) {
             Log.w(TAG, "record registered build $dir", error)
             return false
@@ -639,6 +675,10 @@ object ProtonExtras {
         val newest = all.lastOrNull() ?: return
         val older = all.dropLast(1)
         if (older.isEmpty()) return
+        // Steam's guest follows the newest official ARM64 build automatically.
+        // Fork builds, Bionic and x86-64 need their explicit directory pick moved.
+        val guestManaged = tool.id == OWN && tool.baseId == OWN &&
+            tool.sourceId.ifEmpty { RepositorySources.source(tool.repo).id } == ownSourceId
         replacing = true
         try {
             for (old in older.asReversed()) {
@@ -646,8 +686,8 @@ object ProtonExtras {
                 if (runCatching { ComponentsManager.carryOver(context, old, newest) }.onFailure { Log.w(TAG, "components of $old", it) }.isFailure) continue
                 if (runCatching { keepUserSettings(context, old, newest) }.onFailure { Log.w(TAG, "user settings of $old", it) }.isFailure) continue
                 if (runCatching { ProtonDefault.moveGames(context, setOf(old), newest) }.onFailure { Log.w(TAG, "per-game picks of $old", it) }.isFailure) continue
-                // Only an explicit default naming this exact directory moves with the build.
-                if (runCatching { ProtonDefault.moveDefault(context, setOf(old), newest) }.onFailure { Log.w(TAG, "default pick of $old", it) }.isFailure) continue
+                if (!guestManaged && runCatching { ProtonDefault.moveDefault(context, setOf(old), newest) }
+                        .onFailure { Log.w(TAG, "default pick of $old", it) }.isFailure) continue
                 if (!deleteTool(context, old)) Log.w(TAG, "could not remove $old")
             }
         } finally {
@@ -690,7 +730,7 @@ object ProtonExtras {
         var attempted = false
         return try {
             if (installInProgress || prefetching) return context.getString(R.string.pextra_busy)
-            if (startingSession && installed(context, tool) != null) return null
+            if (startingSession && installed(context, tool) != null && pendingPlacement(context, tool) == null) return null
             attempted = true
             installInProgress = true
             try {
@@ -855,7 +895,7 @@ object ProtonExtras {
             onProgress(context.getString(R.string.pextra_installing, pending.selected.name), -1)
             return finishPlacement(
                 context, tool, pending.selected, pending.directory, pending.asset, startingSession, onProgress,
-                pending.sourceGeneration, pending.source, cancelled = cancelled,
+                pending.sourceGeneration, pending.source, allowCommittedAdoption = true, cancelled = cancelled,
             )
         }
         if (!offered(context, tool)) return context.getString(R.string.pextra_no_release, tool.name, tool.arch)
@@ -958,7 +998,7 @@ object ProtonExtras {
         }
     }
 
-    private data class PendingPlacement(
+    internal data class PendingPlacement(
         val directory: String,
         val selected: Tool,
         val asset: Asset,
@@ -986,7 +1026,7 @@ object ProtonExtras {
     ): String? {
         val invalid = context.getString(R.string.pextra_could_not_install, selected.name)
         val initial = existingPlacement(context, directory) ?: return invalid
-        val pending = registrationPending(initial)
+        val pending = requiresPreparation(initial)
         if (!pending && !allowCommittedAdoption) return invalid
         // The guest moves legacy marker-based placements here before asking for approval.
         val placed = if (pending) stagingPath(context, directory) ?: return invalid else initial
@@ -994,19 +1034,60 @@ object ProtonExtras {
             return "Proton source changed while installing"
         }
         if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
+        if (pending) {
+            prepareRegistration(
+                context, selected, placed, expectedSourceGeneration, expectedSource, cancelled,
+            )?.let { return it }
+        }
+        val completed = commitRegistration(
+            context, selected, placed, pending, expectedSourceGeneration, expectedSource, asset, cancelled,
+        )
+        if (!completed) {
+            reconcilePendingRegistration(context)
+            if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
+            return if (placementSourceCurrent(context, selected, expectedSourceGeneration, expectedSource)) {
+                context.getString(R.string.pextra_could_not_install, selected.name)
+            } else "Proton source changed while installing"
+        }
+        val published = publishAndRecord(
+            context, selected, directory, asset, expectedSourceGeneration, expectedSource, cancelled,
+        ) { publishCommittedTool(context, directory) }
+        if (!published) {
+            if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
+            return if (placementSourceCurrent(context, selected, expectedSourceGeneration, expectedSource)) invalid
+                else "Proton source changed while installing"
+        }
+        unqueue(context, tool)
+        if (tool.baseId in REPLACED) replaceOlder(context, selected)
+        if (!startingSession && EsyncPacks.enabled(context)) {
+            onProgress(context.getString(R.string.esync_fetching), -1)
+            runCatching { EsyncPacks.fetchWanted(context, LinuxRuntime.rootDir(context), onProgress) }
+                .onFailure { Log.w(TAG, "sync pack for ${selected.name}", it) }
+        }
+        return null
+    }
+
+    private fun prepareRegistration(
+        context: Context,
+        selected: Tool,
+        placed: File,
+        expectedSourceGeneration: Long?,
+        expectedSource: RepositorySources.Source?,
+        cancelled: BooleanSupplier?,
+    ): String? {
+        val directory = placed.name
         val register = guestProcess(context, listOf(
             "/usr/local/bin/steam-compatibility", "/root/.local/share/Steam", "--require-extra", directory,
         )).start()
-        val expected = if (pending) "registration prepared" else "registration confirmed"
         var acknowledged = false
-        var authorized = !pending
+        var authorized = false
         register.outputStream.use { approval ->
             register.inputStream.bufferedReader().useLines { lines -> lines.forEach { line ->
                 Log.i(TAG, line)
                 if (line.startsWith("steam-compatibility: ready for ")) {
                     if (!authorized && line == "steam-compatibility: ready for $directory") {
                         authorized = whileRegistrationCurrent(
-                            context, selected, placed, pending, expectedSourceGeneration, expectedSource, cancelled,
+                            context, selected, placed, true, expectedSourceGeneration, expectedSource, cancelled,
                         ) {
                             approval.write("authorize $directory\n".toByteArray(Charsets.UTF_8))
                             approval.flush()
@@ -1016,7 +1097,7 @@ object ProtonExtras {
                     // A denied or mismatched prompt gets EOF. Never wait on the guest with a policy lock held.
                     approval.close()
                 }
-                if (line == "steam-compatibility: $expected for $directory") acknowledged = true
+                if (line == "steam-compatibility: registration prepared for $directory") acknowledged = true
             } }
         }
         val status = register.waitFor()
@@ -1038,29 +1119,28 @@ object ProtonExtras {
             reconcilePendingRegistration(context)
             return context.getString(R.string.pextra_could_not_install, selected.name)
         }
-        val completed = commitRegistration(
-            context, selected, placed, pending, expectedSourceGeneration, expectedSource, asset, cancelled,
-        )
-        if (!completed) {
-            reconcilePendingRegistration(context)
-            if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
-            return if (placementSourceCurrent(context, selected, expectedSourceGeneration, expectedSource)) {
-                context.getString(R.string.pextra_could_not_install, selected.name)
-            } else "Proton source changed while installing"
-        }
-        if (pending && !publishCommittedTool(context, directory)) return invalid
-        if (!record(context, selected, directory, asset)) return invalid
-        unqueue(context, tool)
-        if (tool.baseId in REPLACED) replaceOlder(context, selected)
-        if (!startingSession && EsyncPacks.enabled(context)) {
-            onProgress(context.getString(R.string.esync_fetching), -1)
-            runCatching { EsyncPacks.fetchWanted(context, LinuxRuntime.rootDir(context), onProgress) }
-                .onFailure { Log.w(TAG, "sync pack for ${selected.name}", it) }
-        }
         return null
     }
 
-    private fun publishCommittedTool(context: Context, directory: String): Boolean = retryPublication {
+    internal fun publishAndRecord(
+        context: Context,
+        selected: Tool,
+        directory: String,
+        asset: Asset,
+        generation: Long?,
+        source: RepositorySources.Source?,
+        cancelled: BooleanSupplier?,
+        publish: () -> Boolean,
+    ): Boolean {
+        val confirmed = retryPublication {
+            cancelled?.asBoolean != true && placementSourceCurrent(context, selected, generation, source) && publish()
+        }
+        if (!confirmed || !record(context, selected, directory, asset, generation, source, cancelled)) return false
+        discardRepairBackup(context, directory)
+        return true
+    }
+
+    private fun publishCommittedTool(context: Context, directory: String): Boolean {
         // The directory has passed the final Stop and policy checks. An interrupted
         // catalog write must not unqueue this install or retire its predecessor.
         val guest = guestProcess(context, listOf(
@@ -1072,7 +1152,7 @@ object ProtonExtras {
             Log.i(TAG, line)
             if (line == "steam-compatibility: registration confirmed for $directory") confirmed = true
         } }
-        guest.waitFor() == 0 && confirmed
+        return guest.waitFor() == 0 && confirmed
     }
 
     internal fun retryPublication(publish: () -> Boolean): Boolean {
@@ -1103,7 +1183,11 @@ object ProtonExtras {
         }
         if (!pending) return@whileRegistrationCurrent true
         val published = File(toolsDir(context), placed.name)
-        if (present(published) || cancelled?.asBoolean == true) return@whileRegistrationCurrent false
+        // The tree becomes visible atomically with its unfinished status, even on process loss.
+        val marker = File(placed, PUBLICATION_PENDING)
+        if (!present(marker)) Files.createFile(marker.toPath())
+        if (!Files.isRegularFile(marker.toPath(), LinkOption.NOFOLLOW_LINKS) ||
+            present(published) || cancelled?.asBoolean == true) return@whileRegistrationCurrent false
         Files.move(placed.toPath(), published.toPath(), StandardCopyOption.ATOMIC_MOVE)
         true
     }
@@ -1163,7 +1247,7 @@ object ProtonExtras {
         }.onFailure { Log.w(TAG, "hide pending Proton registration", it) }
     }
 
-    private fun pendingPlacement(context: Context, tool: Tool): PendingPlacement? {
+    internal fun pendingPlacement(context: Context, tool: Tool): PendingPlacement? {
         val (sourceGeneration, sourceRows) = RepositorySources.listedWithGeneration(
             context, SOURCE_SCOPE, sourceBuiltIns(),
         )
@@ -1209,6 +1293,7 @@ object ProtonExtras {
 
     internal fun selectedTool(tool: Tool, asset: Asset): Tool = tool.copy(
         name = asset.toolName.ifEmpty { tool.name }, prefix = asset.toolPrefix.ifEmpty { tool.prefix },
+        sourceId = asset.sourceId,
     )
 
     internal fun placementIdentity(tool: Tool, asset: Asset): String =

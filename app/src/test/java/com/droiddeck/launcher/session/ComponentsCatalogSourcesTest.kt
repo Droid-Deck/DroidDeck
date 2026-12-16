@@ -519,6 +519,7 @@ class ComponentsCatalogSourcesTest {
         val bodies = linkedMapOf(
             "unrelated" to JSONObject().put("schema", 1).put("component", "fex").toString(),
             "malformed" to "{broken",
+            "oversized" to "unused",
             "valid" to JSONObject().put("schema", 1).put("component", comp).put("artifact", JSONObject()
                 .put("name", "dxvk.wcp").put("size", 123).put("sha256", sha)).toString(),
         )
@@ -528,7 +529,9 @@ class ComponentsCatalogSourcesTest {
                 .put("browser_download_url", GitHubArtifacts.releaseAssetUrl(source.repository, tag, name))
         val releases = JSONArray()
         bodies.entries.forEachIndexed { index, (tag, body) ->
-            val assets = JSONArray().put(asset(index.toLong() + 1, tag, "droiddeck-component.json", body))
+            val sidecar = asset(index.toLong() + 1, tag, "droiddeck-component.json", body)
+            if (tag == "oversized") sidecar.put("size", 256 * 1024 + 1)
+            val assets = JSONArray().put(sidecar)
             if (tag == "valid") {
                 assets.put(JSONObject().put("id", 99).put("name", "dxvk.wcp").put("size", 123)
                     .put("digest", "sha256:$sha")
@@ -540,6 +543,7 @@ class ComponentsCatalogSourcesTest {
         var failValidSidecar = false
         try {
             GitHubArtifacts.openConnection = { url ->
+                check(!url.path.endsWith("/oversized/droiddeck-component.json")) { "Oversized sidecar was requested" }
                 if (failValidSidecar && url.path.endsWith("/valid/droiddeck-component.json")) {
                     throw IOException("offline")
                 }

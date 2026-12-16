@@ -126,6 +126,7 @@ object ComponentsManager {
     private const val MAX_WCP_FILE_BYTES = 512L * 1024 * 1024
     private const val MAX_WCP_EXPANDED_BYTES = 4L * 1024 * 1024 * 1024
     private const val MAX_PROFILE_BYTES = 256 * 1024
+    private const val MAX_MANIFEST_BYTES = 256 * 1024
 
     @JvmStatic fun sourceScope(comp: String): String {
         require(comp in COMPONENTS) { "Unknown component source scope" }
@@ -1205,8 +1206,16 @@ object ComponentsManager {
         true
     }
 
+    private fun checkTwinUnused(context: Context, state: JSONObject, name: String, owners: PackageOwners) {
+        val twinTool = twinUser(state, owners.toolDirectories, name, storedTwinLookup(context)) { storedReleaseName(context, it) }
+            ?: return
+        val toolName = owners.installed.firstOrNull { it.dir.name == twinTool }?.name ?: twinTool
+        error(context.getString(R.string.cmgr_package_in_use, name, toolName))
+    }
+
     private fun checkPackageUnused(context: Context, state: JSONObject, name: String) {
         val owners = packageOwners(context)
+        checkTwinUnused(context, state, name, owners)
         for (key in listOf("queued", "active")) {
             val byProton = state.sub(key)
             for (pid in byProton.keys()) {
@@ -1370,11 +1379,7 @@ object ComponentsManager {
         val name = safeName(file)
         val state = loadState(context)
         val owners = packageOwners(context)
-        val twinTool = twinUser(state, owners.toolDirectories, name, storedTwinLookup(context)) { storedReleaseName(context, it) }
-        if (twinTool != null) {
-            val toolName = owners.installed.firstOrNull { it.dir.name == twinTool }?.name ?: twinTool
-            error(context.getString(R.string.cmgr_package_in_use, name, toolName))
-        }
+        checkTwinUnused(context, state, name, owners)
         var changed = false
         for (key in listOf("queued", "active")) {
             val byProton = state.sub(key)
@@ -1714,12 +1719,13 @@ object ComponentsManager {
                 it.name == "droiddeck-component.json" || it.name == "droiddeck-component-$comp.json"
             }
             for (sidecar in sidecars) {
+                if (sidecar.size > MAX_MANIFEST_BYTES) continue
                 val scope = sourceScope(comp)
                 val builtIns = sourceBuiltIns(comp)
                 RepositorySources.whileCurrent(context, scope, builtIns, source, generation) {}
                 val key = SidecarKey(source.repository, release.id, sidecar.id)
                 val bytes = refreshCache.sidecars[key] ?: catalogSidecarReader(
-                    context, scope, builtIns, source, release.tag, sidecar, 256 * 1024,
+                    context, scope, builtIns, source, release.tag, sidecar, MAX_MANIFEST_BYTES,
                 ).also { refreshCache.sidecars[key] = it }
                 RepositorySources.whileCurrent(context, scope, builtIns, source, generation) {}
                 val start = items.size

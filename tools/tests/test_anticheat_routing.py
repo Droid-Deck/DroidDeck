@@ -1,8 +1,11 @@
+import hashlib
 import json
 import os
 from pathlib import Path
 import runpy
+import shlex
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -55,7 +58,9 @@ class AntiCheatRoutingTest(unittest.TestCase):
         path.write_text("{}")
 
     def launch(self, verb="waitforexitandrun", extra=None):
-        script = SETUP.replace("/usr/local/bin/droiddeck-fex", str(self.fex)).replace(
+        command = shlex.join([sys.executable, str(BIN / "steam-compatibility")])
+        setup = SETUP.replace("/usr/local/bin/steam-compatibility", command)
+        script = setup.replace("/usr/local/bin/droiddeck-fex", str(self.fex)).replace(
             "/usr/local/share/fex-emu/.droiddeck-patches", str(self.patches)) + (
             "dd_game_cpus() { :; }\n"
             "verb=$1; shift\n"
@@ -92,6 +97,27 @@ class AntiCheatRoutingTest(unittest.TestCase):
         committed = self.tool("DroidDeck-Proton-12-x86_64")
         _, routed = self.launch()
         self.assertEqual(routed["argv"][1], str(committed / "proton"))
+
+    def test_automatic_routing_uses_the_builtin_x86_build_even_when_a_fork_is_newer(self):
+        self.file("EasyAntiCheat/Settings.json")
+        self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+
+        def build(repo, version):
+            source = hashlib.sha256(repo.encode()).hexdigest()
+            digest = "b" * 64
+            directory = self.tool(f"DroidDeck-Proton-{version}--dd-{source}-{digest}")
+            (directory / ".droiddeck-source.json").write_text(json.dumps({
+                "sourceId": source, "repository": repo, "sha256": digest,
+                "baseId": "anticheat", "toolId": "anticheat", "schema": 1,
+            }))
+            return directory
+
+        build("example/proton", 14)
+        awaiting = build(COMPAT["OWN_PROTON_REPO"], 13)
+        (awaiting / COMPAT["PUBLICATION_PENDING"]).touch()
+        self.assertIsNone(self.launch()[1])
+        official = build(COMPAT["OWN_PROTON_REPO"], 12)
+        self.assertEqual(str(official / "proton"), self.launch()[1]["argv"][1])
 
     def test_battleye_sets_its_own_runtime(self):
         self.file("BattlEye/BEClient_x64.so")

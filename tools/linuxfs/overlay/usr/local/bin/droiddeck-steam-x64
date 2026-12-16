@@ -21,6 +21,11 @@ x64_arm64_ge_dirs() {
     LC_ALL=C sort -t $'\t' -k1,1Vr -k2,2 | cut -f2-
 }
 
+x64_proton_ready() {
+  [ -d "$1" ] && [ ! -e "$1/.droiddeck-registration-pending" ] && [ ! -L "$1/.droiddeck-registration-pending" ] &&
+    [ ! -e "$1/.droiddeck-publication-pending" ] && [ ! -L "$1/.droiddeck-publication-pending" ]
+}
+
 x64_default_dir() {
   local d src
   while IFS= read -r d; do
@@ -600,12 +605,12 @@ RUN
     [ -e "$w" ] || continue
     d=${w%/.droiddeck-arm64-proton}
     src=$arm_tools/${d##*/}
-    [ -d "$src" ] && [ ! -e "$src/.droiddeck-registration-pending" ] && [ "${d##*/}" != droiddeck-fex ] || rm -rf "$d"
+    x64_proton_ready "$src" && [ "${d##*/}" != droiddeck-fex ] || rm -rf "$d"
   done
   for src in "$arm_tools"/*/; do
     src=${src%/}; name=${src##*/}
     [ -f "$src/compatibilitytool.vdf" ] && [ -f "$src/toolmanifest.vdf" ] || continue
-    [ ! -e "$src/.droiddeck-registration-pending" ] || continue
+    x64_proton_ready "$src" || continue
     case $name in droiddeck-direct|droiddeck-fex|machlator) continue ;; esac
     dst=$STEAM_X64/compatibilitytools.d/$name
     mkdir -p "$dst"

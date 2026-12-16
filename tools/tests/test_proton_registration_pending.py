@@ -46,6 +46,9 @@ class ProtonRegistrationPendingTest(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
+        home = mock.patch.dict(os.environ, HOME=folder.name, XDG_DATA_HOME=str(Path(folder.name) / ".local/share"))
+        home.start()
+        self.addCleanup(home.stop)
         state = mock.patch.dict(COMPAT["adopt_extras"].__globals__, {"COMPAT_DIR": folder.name})
         state.start()
         self.addCleanup(state.stop)
@@ -285,6 +288,7 @@ class ProtonRegistrationPendingTest(unittest.TestCase):
             self.authorize(current)
             self.commit(current)
             wrapper = staged(current) / "droiddeck-proton-wrap"
+            (current / "user_settings.py").write_text("custom = True")
             (current / "bin/my proton").unlink()
 
             self.assertIn("installed " + current.name, install("2.0"))
@@ -292,6 +296,29 @@ class ProtonRegistrationPendingTest(unittest.TestCase):
             self.assertIn("registration is still pending", wrapper.read_text())
             self.assert_invisible_to_old_guest(current)
             self.assertEqual("2.0", json.loads((staged(current) / ".droiddeck-source.json").read_text())["tag"])
+            backup = current.parent / ".droiddeck-repair" / current.name
+            for directory in (backup, staged(current)):
+                self.assertEqual("custom = True", (directory / "user_settings.py").read_text())
+            with mock.patch.object(sys, "stdin", io.StringIO("")):
+                self.assertEqual({}, COMPAT["adopt_extras"](str(current.parent), current.name))
+            self.assertTrue(backup.is_dir())
+            self.assertIn("adopted " + current.name, install("2.0"))
+            self.assertTrue(backup.is_dir())
+
+    def test_repair_keeps_archive_settings_and_a_recoverable_previous_copy(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            tools = Path(temporary)
+            tree, current = tools / "new", tools / "build"
+            for root, value in ((tree, "archive"), (current, "user")):
+                root.mkdir()
+                (root / "user_settings.py").write_text(value)
+            staged(current).parent.mkdir()
+            EXTRA["replace_incomplete"](tree, current, tools, staged(current))
+            self.assertEqual("archive", (staged(current) / "user_settings.py").read_text())
+            staged(current).rename(tree)
+            restored = Path(EXTRA["placement"](str(tools), current.name))
+            self.assertEqual(staged(current), restored)
+            self.assertEqual("user", (restored / "user_settings.py").read_text())
 
     def test_failed_repair_restores_previous_tree(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -449,11 +476,18 @@ class ProtonRegistrationPendingTest(unittest.TestCase):
                 self.assertFalse(state.exists())
                 self.assert_invisible_to_old_guest(tool)
             self.commit(tool)
+            marker = tool / COMPAT["PUBLICATION_PENDING"]
+            marker.touch()
+            self.assertEqual({}, COMPAT["adopt_extras"](str(tool.parent)))
+            self.assertEqual([], EXTRA["installed"](str(tool.parent)))
+            self.assertFalse(any(not row["valve"] for row in COMPAT["tool_catalog"](str(steam))))
             status, output = self.register(steam, tool)
             self.assertIsNone(status)
             self.assertIn("registration confirmed for " + tool.name, output)
             self.assertTrue(config.is_file())
             self.assertIn(tool.name, [r["dir"] for r in json.loads(state.read_text())["tools"]])
+            marker.unlink()
+            self.assertEqual([tool.name], EXTRA["installed"](str(tool.parent)))
 
     def test_missing_steam_block_and_missing_live_catalog_cannot_confirm_registration(self):
         with tempfile.TemporaryDirectory() as temporary:

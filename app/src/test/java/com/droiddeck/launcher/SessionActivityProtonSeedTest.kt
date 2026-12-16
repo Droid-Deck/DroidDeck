@@ -90,9 +90,20 @@ class SessionActivityProtonSeedTest {
     @Test fun aCancelledPendingRegistrationStaysRetryable() {
         val placement = body("session/ProtonExtras.kt", "private fun finishPlacement(")
         assertTrue(placement.contains("cancelled: BooleanSupplier? = null"))
-        val waited = placement.indexOf("val status = register.waitFor()")
+        assertTrue(placement.indexOf("prepareRegistration(") in 0 until placement.indexOf("commitRegistration("))
+        val preparation = body("session/ProtonExtras.kt", "private fun prepareRegistration(")
+        val waited = preparation.indexOf("val status = register.waitFor()")
         assertTrue(waited >= 0)
-        assertTrue(placement.contains("reconcilePendingRegistration(context)"))
-        assertTrue(placement.indexOf("if (cancelled?.asBoolean == true)", waited) > waited)
+        assertTrue(preparation.contains("reconcilePendingRegistration(context)"))
+        assertTrue(preparation.indexOf("if (cancelled?.asBoolean == true)", waited) > waited)
+    }
+
+    @Test fun aPendingPublicationTakesPrecedenceOverTheStartupInstalledCheck() {
+        val file = "session/ProtonExtras.kt"
+        val entry = body(file, "fun install(context:")
+        assertTrue(entry.contains("installed(context, tool) != null && pendingPlacement(context, tool) == null"))
+        val install = body(file, "private fun installNow(")
+        assertTrue(install.indexOf("pendingPlacement(context, tool)") in 0 until install.indexOf("findLatestAsset("))
+        assertTrue(install.substringBefore("findLatestAsset(").contains("allowCommittedAdoption = true"))
     }
 }

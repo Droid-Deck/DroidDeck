@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.session
 
 import android.content.Context
+import com.droiddeck.launcher.artifact.RepositorySources
 import com.droiddeck.launcher.core.Hashes
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.github.luben.zstd.ZstdOutputStream
@@ -315,6 +316,37 @@ class ComponentsArchiveTest {
         assertEquals(setOf(bionic), ComponentsManager.selectedPackages(context))
         assertTrue(ComponentsManager.deleteUnused(context, linux))
         assertEquals(bionic, ComponentsManager.gameComponents(context, "42")["fex"])
+    }
+
+    @Test
+    fun aGameProfilesQualifiedFexTwinAllowsIdenticalImportsButRejectsReplacements() {
+        val tool = proton()
+        val bionic = "FEXCore-2611.1-bionic.wcp"
+        val linux = "FEXCore-2611.1-linux.wcp"
+        val source = RepositorySources.source(ComponentsManager.DD_COMPONENTS)
+        val packages = File(context.filesDir, "components/packages")
+        writeWcp(File(packages, bionic), type = "FEXCore-Bionic")
+        val archive = File(context.cacheDir, linux).also { writeWcp(it, type = "FEXCore-Linux") }
+        val stored = File(packages, "${Hashes.sha256(archive)}-${source.id}.wcp")
+        archive.copyTo(stored)
+        val receipt = File(packages, "${stored.name}.source.json")
+        receipt.writeText(JSONObject().put("schema", 1).put("scope", ComponentsManager.sourceScope("fex"))
+            .put("repository", source.repository).put("sourceId", source.id).put("tag", "FexCore-Linux")
+            .put("name", linux).put("size", stored.length()).toString())
+        File(packages.parentFile, "state.json").writeText(JSONObject()
+            .put("profiles", JSONObject().put("42", JSONObject().put("fex", bionic))).toString())
+
+        assertEquals(linux, ComponentsManager.importPackage(context, archive, stored.name).releaseName)
+        val replacement = File(context.cacheDir, "different.wcp").also {
+            writeWcp(it, repeatRoot = true, type = "FEXCore-Linux")
+        }
+        assertThrows(IllegalStateException::class.java) { ComponentsManager.importPackage(context, replacement, stored.name) }
+        assertEquals(Hashes.sha256(archive), Hashes.sha256(stored))
+        assertEquals(stored.name, ComponentsManager.launchStoredFex(context, tool.name, bionic))
+        assertTrue(tool.deleteRecursively())
+        ComponentsManager.importPackage(context, replacement, stored.name)
+        assertEquals(Hashes.sha256(replacement), Hashes.sha256(stored))
+        assertFalse(receipt.exists())
     }
 
     @Test

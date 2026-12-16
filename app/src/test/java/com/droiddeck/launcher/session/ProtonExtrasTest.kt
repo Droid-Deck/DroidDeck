@@ -717,6 +717,13 @@ class ProtonExtrasTest {
         assertTrue(ProtonExtras.commitRegistration(
             context, tool, staged, true, ProtonExtras.sourceGeneration(context), source, asset,
         ) { false })
+        assertTrue(ProtonExtras.installedAll(context, tool).isEmpty())
+        val retry = requireNotNull(ProtonExtras.pendingPlacement(context, tool))
+        assertTrue(retry.source.hidden)
+        assertEquals(name, retry.directory)
+        assertTrue(ProtonExtras.publishAndRecord(
+            context, retry.selected, retry.directory, retry.asset, retry.sourceGeneration, retry.source, null,
+        ) { true })
         assertEquals(listOf(name), ProtonExtras.installedAll(context, tool))
     }
 

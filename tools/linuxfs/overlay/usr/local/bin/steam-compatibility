@@ -338,6 +338,17 @@ dd_x86_64_proton() {
   [ -d "$1/files/lib/wine/x86_64-unix" ] && [ ! -d "$1/files/bin-arm64" ]
 }
 
+dd_auto_proton() {
+  local marker
+  for marker in .droiddeck-registration-pending .droiddeck-publication-pending; do
+    [ ! -e "$1/$marker" ] && [ ! -L "$1/$marker" ] || return 1
+  done
+  case "$1" in
+    *--dd-*) /usr/local/bin/steam-compatibility "$2" "$PWD/$1" ;;
+    *) return 0 ;;
+  esac
+}
+
 dd_anticheat() {
   case ${verb:-} in waitforexitandrun | run) ;; *) return 0 ;; esac
   case ${DROIDDECK_ANTICHEAT:-auto} in off | 0 | false) return 0 ;; esac
@@ -363,8 +374,8 @@ dd_anticheat() {
   fi
   DD_AC_ROOT=${STEAM_COMPAT_CLIENT_INSTALL_PATH:-${XDG_DATA_HOME:-$HOME/.local/share}/Steam}
   tool=$(cd "$DD_AC_ROOT/compatibilitytools.d" 2>/dev/null && for d in DroidDeck-Proton*; do
-    [ ! -e "$d/.droiddeck-registration-pending" ] && [ ! -L "$d/.droiddeck-registration-pending" ] || continue
-    [ -x "$d/proton" ] && dd_x86_64_proton "$d" && printf '%s/%s\\n' "$PWD" "$d"
+    [ -x "$d/proton" ] && dd_x86_64_proton "$d" && dd_auto_proton "$d" --is-builtin-anticheat &&
+      printf '%s/%s\\n' "$PWD" "$d"
   done | sort -V | tail -n 1)
   if [ -z "$tool" ]; then
     echo "droiddeck-proton: anti-cheat files in ${found#$game/}; no x86-64 DroidDeck-Proton is installed, so this launch stays on ARM64" >&2
@@ -395,8 +406,8 @@ dd_anticheat() {
 DD_BIONIC_PROOT_FALLBACK = """
 if [ -f "$here/bionic/launch.sh" ] && [ -z "${DDNATV_ROOT:-}" ]; then
   dd_fallback=$(cd "$here/.." 2>/dev/null && for d in DroidDeck-Proton*; do
-    [ ! -e "$d/.droiddeck-registration-pending" ] && [ ! -L "$d/.droiddeck-registration-pending" ] || continue
     [ -x "$d/droiddeck-proton-wrap" ] && [ ! -e "$d/bionic/launch.sh" ] && ! dd_x86_64_proton "$d" || continue
+    dd_auto_proton "$d" --is-builtin-own || continue
     v=${d#DroidDeck-Proton}; printf '%s\\t%s/%s\\n' "${v#[ -]}" "$PWD" "$d"
   done | sort -V | tail -n 1 | cut -f 2-)
   if [ -n "$dd_fallback" ]; then
@@ -565,6 +576,7 @@ LEGACY_EXTRA_WRAPPER = "bannerlator-proton-wrap"
 ORIGINAL_SUFFIX = ".droiddeck-orig"
 LEGACY_ORIGINAL_SUFFIX = ".bannerlator-orig"
 REGISTRATION_PENDING = ".droiddeck-registration-pending"
+PUBLICATION_PENDING = ".droiddeck-publication-pending"
 PENDING_COMPAT = ".droiddeck-compatibilitytool-pending"
 PENDING_DIR = ".droiddeck-pending"
 EXTRA_MANIFEST_VDF = """"manifest"
@@ -613,6 +625,7 @@ dd_run ${DD_TASKSET:-} /usr/local/bin/droiddeck-game-env "$DD_STORE_PROTON" "$ve
 
 PENDING_GUARD = """here=$(dirname "$0")
 if [ -e "$here/.droiddeck-registration-pending" ] || [ -L "$here/.droiddeck-registration-pending" ] ||
+    [ -e "$here/.droiddeck-publication-pending" ] || [ -L "$here/.droiddeck-publication-pending" ] ||
     [[ "$(cd "$here" && pwd -P)" == */.droiddeck-pending/* ]]; then
   echo "Proton registration is still pending" >&2
   exit 1
@@ -1026,7 +1039,8 @@ def prepare_pending(tree, fresh=False):
     marker = os.path.join(tree, REGISTRATION_PENDING)
     private = os.path.join(tree, PENDING_COMPAT)
     descriptor = os.path.join(tree, "compatibilitytool.vdf")
-    if fresh and (os.path.lexists(marker) or os.path.lexists(private)):
+    if fresh and (os.path.lexists(marker) or os.path.lexists(private)
+                  or os.path.lexists(os.path.join(tree, PUBLICATION_PENDING))):
         raise OSError("Archive contains reserved registration files")
     if not fresh and os.path.lexists(private):
         if os.path.islink(private) or not os.path.isfile(private):
@@ -1082,6 +1096,8 @@ def adopt_extras(tools, required=None):
         if entry in dict(OWN_TOOLS) or entry in (FEX_TOOL, MAC_TOOL) or entry.startswith("."):
             continue
         tool_dir = os.path.join(tools, entry)
+        if entry != required and os.path.lexists(os.path.join(tool_dir, PUBLICATION_PENDING)):
+            continue
         registration_pending = False
         try:
             if os.path.lexists(os.path.join(tool_dir, REGISTRATION_PENDING)):
@@ -1774,6 +1790,7 @@ def tool_catalog(steam_root, extras=None):
         for entry in entries:
             tool_dir = os.path.join(tools, entry)
             if (entry in dict(OWN_TOOLS) or os.path.lexists(os.path.join(tool_dir, REGISTRATION_PENDING))
+                    or os.path.lexists(os.path.join(tool_dir, PUBLICATION_PENDING))
                     or not any(os.path.isfile(os.path.join(tool_dir, w)) for w in (EXTRA_WRAPPER, LEGACY_EXTRA_WRAPPER))):
                 continue
             extras[first_key(os.path.join(tool_dir, "compatibilitytool.vdf"), ["compatibilitytools", "compat_tools"]) or entry] = entry
@@ -1936,19 +1953,19 @@ QUALIFIED_PROTON = re.compile(r"--dd-([0-9a-f]{64})-([0-9a-f]{64})(?:-[0-9a-f]{6
 ARCH_WORDS = re.compile(r"(?i)aarch64|arm64|x86_64|x86-64|amd64")
 
 
-def builtin_own_proton(path, bionic=False):
+def builtin_own_proton(path, bionic=False, anticheat=False):
     name = os.path.basename(path)
     if name.startswith(OWN_PROTON):
-        family = "droiddeck"
+        family = "anticheat" if anticheat else "droiddeck"
     elif bionic and name.startswith(BIONIC_PROTON):
         family = "bionic"
     else:
         return False
-    if x86_64_layout(path):
+    if x86_64_layout(path) != anticheat:
         return False
     qualified = QUALIFIED_PROTON.search(name)
     if not qualified:
-        return True
+        return "--dd-" not in name
     receipt = os.path.join(path, ".droiddeck-source.json")
     try:
         if os.path.islink(path) or os.path.islink(receipt) or not os.path.isfile(receipt):
@@ -1976,6 +1993,7 @@ def runnable_ge_builds(tools):
         path = os.path.join(tools, name)
         if (not os.path.isdir(path) or os.path.islink(path) or x86_64_layout(path)
                 or os.path.lexists(os.path.join(path, REGISTRATION_PENDING))
+                or os.path.lexists(os.path.join(path, PUBLICATION_PENDING))
                 or not os.path.isfile(os.path.join(path, "compatibilitytool.vdf"))):
             continue
         manifest = os.path.join(path, "toolmanifest.vdf")
@@ -2520,8 +2538,10 @@ def main():
         for version, path in runnable_ge_builds(sys.argv[2]):
             print(version, path, sep="\t")
         return
-    if len(sys.argv) == 3 and sys.argv[1] == "--is-builtin-own":
-        sys.exit(0 if builtin_own_proton(sys.argv[2]) else 1)
+    if len(sys.argv) == 3 and sys.argv[1] in ("--is-builtin-own", "--is-builtin-anticheat"):
+        if any(os.path.lexists(os.path.join(sys.argv[2], m)) for m in (REGISTRATION_PENDING, PUBLICATION_PENDING)):
+            sys.exit(1)
+        sys.exit(0 if builtin_own_proton(sys.argv[2], anticheat=sys.argv[1] == "--is-builtin-anticheat") else 1)
     steam_root = sys.argv[1]
     required_extra = None
     if "--require-extra" in sys.argv[2:]:
