@@ -84,6 +84,26 @@ object ComponentUpdater {
     private fun managed(context: Context, comp: String): Boolean =
         comp == "fex" || SessionPrefs.componentMode(context, comp) == ComponentUpdates.AUTO && !(comp == "dxvk" && ComponentsManager.hardwareDxvk(context))
 
+    internal fun rejectedDxvkNightlies(context: Context): Set<String> {
+        val lines = load(context).optJSONObject("lines") ?: return emptySet()
+        return lines.keys().asSequence().mapNotNull { lines.optJSONObject(it) }
+            .filter { it.optString("current").startsWith("DD-dxvk") }
+            .flatMap { it.strings("bad").asSequence() }.toSet()
+    }
+
+    internal fun recordForcedDxvkTrial(
+        context: Context, proton: ComponentsManager.Proton, previous: String, target: String,
+    ) = synchronized(lock) {
+        val state = load(context)
+        val line = lineOf(context, state, proton, "dxvk") ?: return@synchronized
+        val ls = state.obj("lines").obj(line.key)
+        if (ls.optString("current") == target) return@synchronized
+        ls.put("previous", previous.ifEmpty { ComponentUpdates.ORIGINAL })
+            .put("current", target).put("since", latestStamp(context)).put("failed", JSONObject())
+        ls.remove("note")
+        save(context, state)
+    }
+
     private fun fexWindowsChoice(context: Context, ls: JSONObject): String? {
         val choice = SessionPrefs.fexChoice(context)
         if (choice.mode == FexCatalog.AUTO) return null
@@ -364,7 +384,14 @@ object ComponentUpdater {
                 ), list)
                 ls.put("booted", JSONObject(verdict.booted.entries.toList().takeLast(BOOTED_KEPT).associate { it.key to it.value } as Map<*, *>))
                 ls.put("failed", JSONObject(verdict.failed as Map<*, *>))
-                if (verdict.rollBack && managed(context, comp) && !(key == FEX_WINDOWS && fexChosen(context, comp))) rollBack(context, state, protons, comp, key, notes)
+                val forcedNightlyManaged = comp == "dxvk" && GpuInfo.detect().family == GpuInfo.Family.A6XX &&
+                    onLine[key].orEmpty().any { p ->
+                        ComponentsManager.activeChoices(context)[p.id]?.get(comp)?.let {
+                            it.auto && it.file.startsWith("DD-dxvk")
+                        } == true
+                    }
+                if (verdict.rollBack && (managed(context, comp) || forcedNightlyManaged) &&
+                    !(key == FEX_WINDOWS && fexChosen(context, comp))) rollBack(context, state, protons, comp, key, notes)
             }
         }
     }
