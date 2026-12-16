@@ -116,6 +116,32 @@ s.connect(address.split("unix:path=", 1)[1])
 time.sleep(60)
 """
 
+REMAP = """
+import hashlib, os, socket, sys
+def remapped(path):
+    root = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(sys.argv[0]))), "tmp")
+    os.makedirs(root, exist_ok=True)
+    return os.path.join(root, ".ctx_sock_" + hashlib.sha256(path.encode()).hexdigest()[:16])
+"""
+
+REMAPPED_DAEMON = "#!/usr/bin/env python3" + REMAP + """
+import time
+address = next(a for a in sys.argv if a.startswith("--address="))
+s = socket.socket(socket.AF_UNIX)
+s.bind(remapped(address.split("unix:path=", 1)[1]))
+s.listen(8)
+time.sleep(30)
+"""
+
+REMAPPED_DBUS_SEND = "#!/usr/bin/env python3" + REMAP + """
+address = next(a for a in sys.argv if a.startswith("--bus="))
+s = socket.socket(socket.AF_UNIX)
+try:
+    s.connect(remapped(address.split("unix:path=", 1)[1]))
+except OSError:
+    sys.exit(1)
+"""
+
 CONNECT = """import os, socket
 s = socket.socket(socket.AF_UNIX)
 s.connect(os.environ["DBUS_SESSION_BUS_ADDRESS"].split("unix:path=", 1)[1])
@@ -229,6 +255,16 @@ class SessionBusHelperTest(unittest.TestCase):
         self.assertTrue(timeouts)
         self.assertTrue(all(0 < t <= 5000 for t in timeouts), timeouts)
         self.assertTrue(self.wait_for(daemon.with_name("dbus-daemon.stopped")))
+        self.assertEqual([], list(self.runtime.iterdir()))
+
+    def test_a_bus_reachable_only_through_a_remapped_socket_still_runs_the_command(self):
+        self.daemon(REMAPPED_DAEMON)
+        self.tool("dbus-send", REMAPPED_DBUS_SEND)
+        result = self.run_helper("sh", "-c", 'bus=${DBUS_SESSION_BUS_ADDRESS#unix:path=}; '
+                                 '[ -e "$bus" ] || echo NO_LITERAL_ENTRY; exit 5')
+        self.assertEqual(5, result.returncode, result.stderr)
+        self.assertIn("NO_LITERAL_ENTRY", result.stdout)
+        self.assertTrue(list((self.root / "tmp").iterdir()))
         self.assertEqual([], list(self.runtime.iterdir()))
 
     def test_without_dbus_send_a_listening_socket_is_enough(self):
