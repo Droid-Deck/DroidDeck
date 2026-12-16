@@ -56,7 +56,7 @@ internal fun CompanionNeedsGroup(manifest: CompanionManifest, names: Map<Long, S
         }
     }
     var failed by remember { mutableStateOf<String?>(null) }
-    val signedIn = NexusAccount.user.value != null || remember { NexusAccount.key(context) != null }
+    val signedIn = NexusAccount.user.value != null || remember { NexusAccount.signedIn(context) }
     SettingsGroup(stringResource(R.string.nexus_needs), detail = stringResource(R.string.rail_nexus), tag = "companion-needs") {
         for (id in games) for ((index, need) in manifest.requires.withIndex()) {
             val dir = dirs[id]

@@ -8,9 +8,9 @@ import java.io.IOException
 import java.net.ServerSocket
 import kotlin.concurrent.thread
 
-class WebSocketClientTest {
+class LoopbackWebSocketTest {
     @Test
-    fun talksToALoopbackServer() {
+    fun talksToALoopbackWebSocketServer() {
         val server = ServerSocket(0).apply { soTimeout = 5_000 }
         var received: String? = null
         val worker = thread {
@@ -35,7 +35,7 @@ class WebSocketClientTest {
             }
         }
         try {
-            WebSocketClient(server.localPort, readTimeoutMs = 5_000).use { ws ->
+            LoopbackWebSocket(server.localPort, readTimeoutMs = 5_000).use { ws ->
                 assertEquals("""{"id":1}""", ws.receive())
                 assertEquals(300, ws.receive()!!.length)
                 ws.send("""{"id":2}""")
@@ -62,14 +62,14 @@ class WebSocketClientTest {
                     Thread.sleep(200)
                 }
             }
-            assertThrows(IOException::class.java) { WebSocketClient(server.localPort).close() }
+            assertThrows(IOException::class.java) { LoopbackWebSocket(server.localPort).close() }
             worker.join(5_000)
             server.close()
         }
     }
 
     private fun upgrade(key: String) = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
-        "Sec-WebSocket-Accept: ${WebSocketClient.accept(key)}\r\n\r\n"
+        "Sec-WebSocket-Accept: ${LoopbackWebSocket.accept(key)}\r\n\r\n"
 
     private fun handshakeKey(input: DataInputStream): String =
         generateSequence { readLine(input) }.takeWhile { it.isNotEmpty() }.toList()

@@ -53,7 +53,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.frontend.Library
@@ -63,7 +62,7 @@ import com.droiddeck.launcher.nexus.NexusGames
 import com.droiddeck.launcher.nexus.NexusInstaller
 import com.droiddeck.launcher.nexus.NexusMods
 import com.droiddeck.launcher.nexus.NexusPrefs
-import com.droiddeck.launcher.nexus.NexusSso
+import com.droiddeck.launcher.nexus.NexusOAuth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -133,7 +132,7 @@ internal fun NexusPage(s: FrontEndState, modifier: Modifier) {
     val targets = rememberNexusTargets(s.steamGames)
     val revision = NexusInstaller.revision.intValue
     val installed = remember(revision) { NexusInstaller.installed(context) }
-    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { NexusAccount.key(context); NexusAccount.refresh(context) } }
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { NexusAccount.signedIn(context); NexusAccount.refresh(context) } }
     val current = targets.list.firstOrNull { it.target.key == NexusView.game } ?: targets.list.firstOrNull()
     // A link from the site's download button installs into the game it is for. It stays pending while another job runs
     // or an installer's options wait, and while games are still being looked up, and is cleared only once handled.
@@ -374,17 +373,21 @@ internal fun NexusAccountGroup(browsing: Boolean = false) {
     val user = NexusAccount.user.value
     var note by remember { mutableStateOf<String?>(null) }
     var checking by remember { mutableStateOf(false) }
-    var waiting by remember { mutableStateOf(false) }
+    val signing = NexusOAuth.status.value
+    val waiting = signing is NexusOAuth.Status.Waiting
     Column {
         SettingsGroup(stringResource(R.string.nexus_account), tag = "nexus-account") {
             if (user == null) {
-                fun signIn(key: suspend () -> String) {
+                val pasteKey = paste@{
+                    val key = clipboard.getText()?.text?.trim().orEmpty()
+                    if (key.isEmpty() || key.any(Char::isWhitespace)) {
+                        note = context.getString(R.string.nexus_clipboard_empty)
+                        return@paste
+                    }
                     checking = true
                     scope.launch {
                         note = try {
-                            withContext(Dispatchers.IO) { NexusAccount.signIn(context, key()) }
-                            null
-                        } catch (_: NexusSso.Cancelled) {
+                            withContext(Dispatchers.IO) { NexusAccount.signIn(context, key) }
                             null
                         } catch (e: NexusApi.HttpError) {
                             context.getString(if (e.code == 401) R.string.nexus_key_rejected else R.string.nexus_offline, e.message)
@@ -392,28 +395,21 @@ internal fun NexusAccountGroup(browsing: Boolean = false) {
                             context.getString(R.string.nexus_offline, e.message ?: e.javaClass.simpleName)
                         } finally {
                             checking = false
-                            waiting = false
                         }
                     }
                 }
-                val pasteKey = {
-                    val key = clipboard.getText()?.text?.trim().orEmpty()
-                    if (key.isEmpty() || key.any(Char::isWhitespace)) note = context.getString(R.string.nexus_clipboard_empty)
-                    else signIn { key }
-                }
-                val sso = NexusSso.available
-                SettingsRow(stringResource(R.string.nexus_signed_out), stringResource(if (sso) R.string.nexus_account_sso else R.string.nexus_account_none)) {
+                val browser = NexusOAuth.available
+                SettingsRow(stringResource(R.string.nexus_signed_out), stringResource(if (browser) R.string.nexus_account_browser else R.string.nexus_account_none)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (sso) {
+                        if (browser) {
                             if (waiting) {
                                 SecondaryButton(stringResource(R.string.common_cancel), compact = true, modifier = Modifier.testTag("nexus-sign-in-cancel")) {
-                                    NexusSso.cancel()
+                                    NexusOAuth.cancel(context)
                                 }
                             } else {
                                 PrimaryButton(stringResource(R.string.nexus_sign_in), enabled = !checking, compact = true, modifier = Modifier.testTag("nexus-sign-in")) {
-                                    waiting = true
-                                    note = context.getString(R.string.nexus_sso_waiting)
-                                    signIn { NexusSso.requestKey { url -> ContextCompat.getMainExecutor(context).execute { openUrl(context, url) } } }
+                                    note = null
+                                    openUrl(context, NexusOAuth.start(context))
                                 }
                             }
                             SecondaryButton(stringResource(R.string.nexus_paste_key), enabled = !checking, compact = true, modifier = Modifier.testTag("nexus-paste-key")) {
@@ -445,7 +441,12 @@ internal fun NexusAccountGroup(browsing: Boolean = false) {
                 }
             }
         }
-        note?.let { Box(Modifier.padding(top = 8.dp)) { Note(it) } }
+        val shown = note ?: when (signing) {
+            is NexusOAuth.Status.Waiting -> if (user == null) stringResource(R.string.nexus_sign_in_waiting) else null
+            is NexusOAuth.Status.Failed -> stringResource(R.string.nexus_sign_in_failed, signing.message)
+            NexusOAuth.Status.Idle -> null
+        }
+        shown?.let { Box(Modifier.padding(top = 8.dp)) { Note(it) } }
     }
 }
 

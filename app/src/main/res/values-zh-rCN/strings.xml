@@ -2303,8 +2303,9 @@
     <string name="nexus_clipboard_empty">请先从 Nexus Mods 复制你的 API 密钥。</string>
     <string name="nexus_key_rejected">Nexus Mods 未接受该密钥。</string>
     <string name="nexus_sign_in">登录</string>
-    <string name="nexus_account_sso">浏览无需账号。要下载，请在浏览器中登录你的 Nexus Mods 账号，或粘贴个人 API 密钥。</string>
-    <string name="nexus_sso_waiting">请在浏览器的 Nexus Mods 页面上批准 DroidDeck，然后回到这里。</string>
+    <string name="nexus_account_browser">浏览无需账号。要下载，请在浏览器中登录你的 Nexus Mods 账号，或粘贴个人 API 密钥。</string>
+    <string name="nexus_sign_in_waiting">请在浏览器的 Nexus Mods 页面上批准 DroidDeck，然后回到这里。</string>
+    <string name="nexus_sign_in_failed">Nexus Mods 登录未完成：%1$s</string>
     <string name="nexus_premium">Premium：模组可直接下载</string>
     <string name="nexus_free">免费账号：每次下载都会打开 Nexus Mods，在那里按 \"Slow download\"</string>
     <string name="nexus_sign_out">退出登录</string>

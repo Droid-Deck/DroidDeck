@@ -2213,8 +2213,9 @@
     <string name="nexus_clipboard_empty">先に Nexus Mods から API キーをコピーしてください。</string>
     <string name="nexus_key_rejected">Nexus Mods はこのキーを受け付けませんでした。</string>
     <string name="nexus_sign_in">サインイン</string>
-    <string name="nexus_account_sso">閲覧にアカウントは不要です。ダウンロードするには、ブラウザで Nexus Mods アカウントにサインインするか、個人用 API キーを貼り付けてください。</string>
-    <string name="nexus_sso_waiting">ブラウザの Nexus Mods のページで DroidDeck を許可してから、ここに戻ってください。</string>
+    <string name="nexus_account_browser">閲覧にアカウントは不要です。ダウンロードするには、ブラウザで Nexus Mods アカウントにサインインするか、個人用 API キーを貼り付けてください。</string>
+    <string name="nexus_sign_in_waiting">ブラウザの Nexus Mods のページで DroidDeck を許可してから、ここに戻ってください。</string>
+    <string name="nexus_sign_in_failed">Nexus Mods へのサインインが完了しませんでした: %1$s</string>
     <string name="nexus_premium">Premium: Mod がすぐにダウンロードされます</string>
     <string name="nexus_free">無料アカウント: ダウンロードのたびに Nexus Mods が開くので \"Slow download\" を押します</string>
     <string name="nexus_sign_out">サインアウト</string>

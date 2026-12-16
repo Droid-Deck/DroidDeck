@@ -2213,8 +2213,9 @@
     <string name="nexus_clipboard_empty">คัดลอกคีย์ API จาก Nexus Mods ก่อน</string>
     <string name="nexus_key_rejected">Nexus Mods ไม่ยอมรับคีย์นี้</string>
     <string name="nexus_sign_in">ลงชื่อเข้าใช้</string>
-    <string name="nexus_account_sso">การเรียกดูไม่ต้องใช้บัญชี หากต้องการดาวน์โหลด ให้ลงชื่อเข้าใช้ด้วยบัญชี Nexus Mods ในเบราว์เซอร์ หรือวางคีย์ API ส่วนตัว</string>
-    <string name="nexus_sso_waiting">อนุมัติ DroidDeck ในหน้า Nexus Mods บนเบราว์เซอร์ แล้วกลับมาที่นี่</string>
+    <string name="nexus_account_browser">การเรียกดูไม่ต้องใช้บัญชี หากต้องการดาวน์โหลด ให้ลงชื่อเข้าใช้ด้วยบัญชี Nexus Mods ในเบราว์เซอร์ หรือวางคีย์ API ส่วนตัว</string>
+    <string name="nexus_sign_in_waiting">อนุมัติ DroidDeck ในหน้า Nexus Mods บนเบราว์เซอร์ แล้วกลับมาที่นี่</string>
+    <string name="nexus_sign_in_failed">การลงชื่อเข้าใช้ Nexus Mods ไม่เสร็จสมบูรณ์: %1$s</string>
     <string name="nexus_premium">Premium: ดาวน์โหลดม็อดได้ทันที</string>
     <string name="nexus_free">บัญชีฟรี: การดาวน์โหลดแต่ละครั้งจะเปิด Nexus Mods ซึ่งคุณต้องกด \"Slow download\"</string>
     <string name="nexus_sign_out">ออกจากระบบ</string>

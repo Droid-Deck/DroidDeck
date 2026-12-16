@@ -188,6 +188,7 @@
                 <data android:scheme="droiddeck" android:host="soundtrack" />
                 <data android:scheme="droiddeck" android:host="settings" />
                 <data android:scheme="droiddeck" android:host="update" />
+                <data android:scheme="droiddeck" android:host="nexus" />
             </intent-filter>
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />

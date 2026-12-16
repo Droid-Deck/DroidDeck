@@ -2230,8 +2230,9 @@
     <string name="nexus_clipboard_empty">Önce API anahtarınızı Nexus Mods\'tan kopyalayın.</string>
     <string name="nexus_key_rejected">Nexus Mods bu anahtarı kabul etmedi.</string>
     <string name="nexus_sign_in">Oturum aç</string>
-    <string name="nexus_account_sso">Göz atmak için hesap gerekmez. İndirmek için tarayıcıda Nexus Mods hesabınızla oturum açın veya kişisel bir API anahtarı yapıştırın.</string>
-    <string name="nexus_sso_waiting">Tarayıcınızdaki Nexus Mods sayfasında DroidDeck uygulamasını onaylayın, sonra buraya dönün.</string>
+    <string name="nexus_account_browser">Göz atmak için hesap gerekmez. İndirmek için tarayıcıda Nexus Mods hesabınızla oturum açın veya kişisel bir API anahtarı yapıştırın.</string>
+    <string name="nexus_sign_in_waiting">Tarayıcınızdaki Nexus Mods sayfasında DroidDeck uygulamasını onaylayın, sonra buraya dönün.</string>
+    <string name="nexus_sign_in_failed">Nexus Mods oturum açma işlemi tamamlanmadı: %1$s</string>
     <string name="nexus_premium">Premium: modlar hemen iner</string>
     <string name="nexus_free">Ücretsiz hesap: her indirme Nexus Mods\'u açar, orada \"Slow download\" düğmesine basarsınız</string>
     <string name="nexus_sign_out">Oturumu kapat</string>

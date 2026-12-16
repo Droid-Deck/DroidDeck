@@ -2230,8 +2230,9 @@
     <string name="nexus_clipboard_empty">Kopiere zuerst deinen API-Schlüssel von Nexus Mods.</string>
     <string name="nexus_key_rejected">Nexus Mods hat diesen Schlüssel nicht angenommen.</string>
     <string name="nexus_sign_in">Anmelden</string>
-    <string name="nexus_account_sso">Zum Stöbern brauchst du kein Konto. Zum Herunterladen melde dich im Browser mit deinem Nexus-Mods-Konto an oder füge einen persönlichen API-Schlüssel ein.</string>
-    <string name="nexus_sso_waiting">Erlaube DroidDeck auf der Nexus-Mods-Seite in deinem Browser und komm dann hierher zurück.</string>
+    <string name="nexus_account_browser">Zum Stöbern brauchst du kein Konto. Zum Herunterladen melde dich im Browser mit deinem Nexus-Mods-Konto an oder füge einen persönlichen API-Schlüssel ein.</string>
+    <string name="nexus_sign_in_waiting">Erlaube DroidDeck auf der Nexus-Mods-Seite in deinem Browser und komm dann hierher zurück.</string>
+    <string name="nexus_sign_in_failed">Die Anmeldung bei Nexus Mods wurde nicht abgeschlossen: %1$s</string>
     <string name="nexus_premium">Premium: Mods laden sofort herunter</string>
     <string name="nexus_free">Kostenloses Konto: Jeder Download öffnet Nexus Mods, wo du \"Slow download\" drückst</string>
     <string name="nexus_sign_out">Abmelden</string>

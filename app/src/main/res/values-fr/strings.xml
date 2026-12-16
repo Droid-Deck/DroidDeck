@@ -2263,8 +2263,9 @@
     <string name="nexus_clipboard_empty">Copiez d\'abord votre clé API depuis Nexus Mods.</string>
     <string name="nexus_key_rejected">Nexus Mods n\'a pas accepté cette clé.</string>
     <string name="nexus_sign_in">Se connecter</string>
-    <string name="nexus_account_sso">Parcourir ne demande aucun compte. Pour télécharger, connectez-vous à votre compte Nexus Mods dans le navigateur, ou collez une clé API personnelle.</string>
-    <string name="nexus_sso_waiting">Autorisez DroidDeck sur la page Nexus Mods dans votre navigateur, puis revenez ici.</string>
+    <string name="nexus_account_browser">Parcourir ne demande aucun compte. Pour télécharger, connectez-vous à votre compte Nexus Mods dans le navigateur, ou collez une clé API personnelle.</string>
+    <string name="nexus_sign_in_waiting">Autorisez DroidDeck sur la page Nexus Mods dans votre navigateur, puis revenez ici.</string>
+    <string name="nexus_sign_in_failed">La connexion à Nexus Mods n’a pas abouti : %1$s</string>
     <string name="nexus_premium">Premium : les mods se téléchargent directement</string>
     <string name="nexus_free">Compte gratuit : chaque téléchargement ouvre Nexus Mods, où vous appuyez sur \"Slow download\"</string>
     <string name="nexus_sign_out">Se déconnecter</string>

@@ -1,6 +1,6 @@
 package com.droiddeck.launcher.companion
 
-import com.droiddeck.launcher.session.WebSocketClient
+import com.droiddeck.launcher.session.LoopbackWebSocket
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -15,7 +15,7 @@ import kotlin.concurrent.thread
 import kotlin.coroutines.resume
 
 class CompanionLink(private val port: Int, private val path: String = "/") {
-    private val socket = AtomicReference<WebSocketClient?>(null)
+    private val socket = AtomicReference<LoopbackWebSocket?>(null)
 
     val connected: Boolean get() = socket.get() != null
 
@@ -32,7 +32,7 @@ class CompanionLink(private val port: Int, private val path: String = "/") {
 
     suspend fun run(onConnected: (Boolean) -> Unit, onText: (String) -> Unit, hello: String? = null) {
         while (currentCoroutineContext().isActive) {
-            val ws = runCatching { WebSocketClient(port, path) }.getOrNull()
+            val ws = runCatching { LoopbackWebSocket(port, path) }.getOrNull()
             if (ws == null) {
                 delay(RETRY_MS)
                 continue
@@ -58,7 +58,7 @@ class CompanionLink(private val port: Int, private val path: String = "/") {
         }
     }
 
-    private suspend fun readUntilClosed(ws: WebSocketClient, onText: (String) -> Unit) = suspendCancellableCoroutine { cont ->
+    private suspend fun readUntilClosed(ws: LoopbackWebSocket, onText: (String) -> Unit) = suspendCancellableCoroutine { cont ->
         val reader = thread(name = "companion-$port", isDaemon = true) {
             try {
                 while (true) onText(ws.receive() ?: break)

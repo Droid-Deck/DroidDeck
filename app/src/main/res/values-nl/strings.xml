@@ -2238,8 +2238,9 @@
     <string name="nexus_clipboard_empty">Kopieer eerst je API-sleutel van Nexus Mods.</string>
     <string name="nexus_key_rejected">Nexus Mods heeft die sleutel niet geaccepteerd.</string>
     <string name="nexus_sign_in">Inloggen</string>
-    <string name="nexus_account_sso">Bladeren kan zonder account. Om te downloaden log je in de browser in met je Nexus Mods-account, of plak je een persoonlijke API-sleutel.</string>
-    <string name="nexus_sso_waiting">Keur DroidDeck goed op de pagina van Nexus Mods in je browser en kom dan hier terug.</string>
+    <string name="nexus_account_browser">Bladeren kan zonder account. Om te downloaden log je in de browser in met je Nexus Mods-account, of plak je een persoonlijke API-sleutel.</string>
+    <string name="nexus_sign_in_waiting">Keur DroidDeck goed op de pagina van Nexus Mods in je browser en kom dan hier terug.</string>
+    <string name="nexus_sign_in_failed">Inloggen bij Nexus Mods is niet voltooid: %1$s</string>
     <string name="nexus_premium">Premium: mods worden meteen gedownload</string>
     <string name="nexus_free">Gratis account: elke download opent Nexus Mods, waar je op \"Slow download\" drukt</string>
     <string name="nexus_sign_out">Uitloggen</string>

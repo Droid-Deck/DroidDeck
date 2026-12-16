@@ -87,8 +87,10 @@ def buildBranch = providers.environmentVariable('GITHUB_HEAD_REF').getOrNull()?.
     ?: gitValue(['branch', '--show-current']) ?: ''
 def escapeJava = { String value -> value.replace('\\', '\\\\').replace('"', '\\"').replace('\n', ' ').replace('\r', ' ') }
 def ciBuild = providers.environmentVariable('GITHUB_ACTIONS').getOrNull() == 'true'
-// Nexus Mods issues this slug when it registers an app; until then sign-in through the site stays off.
-def nexusSsoApplication = project.findProperty('nexusSsoApplication')?.toString()?.trim() ?: ''
+// Nexus Mods issues this OAuth client ID when it registers an app; until then sign-in through the site stays off.
+def nexusOAuthClient = project.findProperty('nexusOAuthClient')?.toString()?.trim() ?: ''
+// Nexus Mods only redirects to the addresses it registered with the client; the manifest must route this one to FrontEndActivity.
+def nexusOAuthRedirect = project.findProperty('nexusOAuthRedirect')?.toString()?.trim() ?: 'droiddeck://nexus/oauth'
 // The Unit tests workflow compiles no APK, so it has no add-on packs to pin.
 def unitTestsOnly = project.findProperty('unitTestsOnly')?.toString()?.toBoolean() ?: false
 def releaseSigner = rootProject.file('keystore/release-signer.sha256').text.trim()
@@ -151,7 +153,8 @@ android {
         buildConfigField "String", "PR_TITLE", "\"${escapeJava(prTitle)}\""
         buildConfigField "String", "BUILD_BRANCH", "\"${escapeJava(buildBranch)}\""
         buildConfigField "boolean", "CI_BUILD", "${ciBuild}"
-        buildConfigField "String", "NEXUS_SSO_APPLICATION", "\"${escapeJava(nexusSsoApplication)}\""
+        buildConfigField "String", "NEXUS_OAUTH_CLIENT", "\"${escapeJava(nexusOAuthClient)}\""
+        buildConfigField "String", "NEXUS_OAUTH_REDIRECT", "\"${escapeJava(nexusOAuthRedirect)}\""
         buildConfigField "boolean", "VELA_NPU_BRIDGE", "${!velaNpuDir.isEmpty()}"
         buildConfigField "String", "RELEASE_SIGNER", "\"${releaseSigner}\""
         buildConfigField "long", "COMMIT_TIME", "${commitTime}L * 1000L"

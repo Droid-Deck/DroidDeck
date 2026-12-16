@@ -2238,8 +2238,9 @@
     <string name="nexus_clipboard_empty">Kopier API-nøkkelen din fra Nexus Mods først.</string>
     <string name="nexus_key_rejected">Nexus Mods godtok ikke den nøkkelen.</string>
     <string name="nexus_sign_in">Logg på</string>
-    <string name="nexus_account_sso">Du kan bla uten konto. For å laste ned logger du på med Nexus Mods-kontoen din i nettleseren, eller limer inn en personlig API-nøkkel.</string>
-    <string name="nexus_sso_waiting">Godkjenn DroidDeck på Nexus Mods-siden i nettleseren, og kom så tilbake hit.</string>
+    <string name="nexus_account_browser">Du kan bla uten konto. For å laste ned logger du på med Nexus Mods-kontoen din i nettleseren, eller limer inn en personlig API-nøkkel.</string>
+    <string name="nexus_sign_in_waiting">Godkjenn DroidDeck på Nexus Mods-siden i nettleseren, og kom så tilbake hit.</string>
+    <string name="nexus_sign_in_failed">Påloggingen til Nexus Mods ble ikke fullført: %1$s</string>
     <string name="nexus_premium">Premium: mods lastes ned med en gang</string>
     <string name="nexus_free">Gratis konto: hver nedlasting åpner Nexus Mods, der du trykker på \"Slow download\"</string>
     <string name="nexus_sign_out">Logg av</string>

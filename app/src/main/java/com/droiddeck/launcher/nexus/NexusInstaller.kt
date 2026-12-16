@@ -204,13 +204,13 @@ object NexusInstaller {
 
     private fun run(context: Context, target: Target, request: Request, link: Link?): String {
         val (game, modId, fileId) = request
-        val key = NexusAccount.key(context) ?: throw IllegalStateException(context.getString(R.string.nexus_sign_in_first))
+        val credential = NexusAccount.credential(context) ?: throw IllegalStateException(context.getString(R.string.nexus_sign_in_first))
         val detail = NexusMods.detail(game.id, modId)
         val file = detail.files.firstOrNull { it.fileId == fileId } ?: throw IllegalStateException(context.getString(R.string.nexus_file_gone))
         roomFor(context, target, detail.mod.name, file.size)
         busy = context.getString(R.string.nexus_downloading, detail.mod.name)
         val url = try {
-            NexusApi.downloadLink(key, game.domain, modId, fileId, link?.key, link?.expires)
+            NexusApi.downloadLink(credential, game.domain, modId, fileId, link?.key, link?.expires)
         } catch (e: NexusApi.HttpError) {
             // Nexus gives free accounts no API download links; the site's download button hands one back as an nxm link.
             if (e.code == 403 && link == null) throw NeedsSite("${NexusApi.SITE}/${game.domain}/mods/$modId?tab=files&file_id=$fileId&nmm=1")

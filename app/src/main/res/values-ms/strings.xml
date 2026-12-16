@@ -2213,8 +2213,9 @@
     <string name="nexus_clipboard_empty">Salin kunci API anda daripada Nexus Mods dahulu.</string>
     <string name="nexus_key_rejected">Nexus Mods tidak menerima kunci itu.</string>
     <string name="nexus_sign_in">Log masuk</string>
-    <string name="nexus_account_sso">Melayari tidak memerlukan akaun. Untuk memuat turun, log masuk dengan akaun Nexus Mods anda dalam pelayar, atau tampal kunci API peribadi.</string>
-    <string name="nexus_sso_waiting">Luluskan DroidDeck pada halaman Nexus Mods dalam pelayar anda, kemudian kembali ke sini.</string>
+    <string name="nexus_account_browser">Melayari tidak memerlukan akaun. Untuk memuat turun, log masuk dengan akaun Nexus Mods anda dalam pelayar, atau tampal kunci API peribadi.</string>
+    <string name="nexus_sign_in_waiting">Luluskan DroidDeck pada halaman Nexus Mods dalam pelayar anda, kemudian kembali ke sini.</string>
+    <string name="nexus_sign_in_failed">Log masuk Nexus Mods tidak selesai: %1$s</string>
     <string name="nexus_premium">Premium: mod dimuat turun serta-merta</string>
     <string name="nexus_free">Akaun percuma: setiap muat turun membuka Nexus Mods, di mana anda menekan \"Slow download\"</string>
     <string name="nexus_sign_out">Log keluar</string>
