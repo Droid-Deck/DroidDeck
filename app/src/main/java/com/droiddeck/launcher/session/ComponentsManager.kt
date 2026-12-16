@@ -797,7 +797,7 @@ object ComponentsManager {
         val state = loadState(context)
         val active = state.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(comp)
         val queued = state.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(comp)
-        if (active?.optString("file") != expectedFile || active.optBoolean("auto").not() ||
+        if (active == null || active.optString("file") != expectedFile || !active.optBoolean("auto") ||
             active.optString("protonVersion") != p.version || (queued != null && !queued.optBoolean("auto"))) return@synchronized false
         if (targetFile == ComponentUpdates.ORIGINAL) restore(context, p.id, comp, safeName(p.version))
         else swap(context, p.id, targetFile, auto = true)
