@@ -33,7 +33,7 @@ object BattleNetInstall {
     internal const val DONE = "BNET_DONE "
     internal const val ERROR = "BNET_ERROR "
     private const val CN = "cn"
-    private const val BUILD_INFO = ".build.info"
+    internal const val BUILD_INFO = ".build.info"
     private const val CHECK_AGAIN_MS = 30 * 60_000L
     private const val START_WAIT_MS = 60_000L
 
@@ -94,8 +94,71 @@ object BattleNetInstall {
         DownloadQueue.enqueue(app, entry) { BattleNetInstaller(app, item, folder, update) }
     }
 
+    /** The folder holding `.build.info`: an Agent install lists a WoW flavor's own folder, one level down. */
+    fun gameRoot(folder: File): File =
+        generateSequence(folder) { it.parentFile }.take(2).firstOrNull { File(it, BUILD_INFO).isFile } ?: folder
+
+    /**
+     * Whether more than one product is installed in a root (WoW's retail and Classic share one). The
+     * store engine adopts a root as one game, with one sidecar, one listing and one uninstall, so a
+     * shared root stays with the Agent.
+     */
+    internal fun sharedRoot(root: File): Boolean {
+        val file = File(root, BUILD_INFO)
+        if (!file.exists()) return false
+        // A table that cannot be read or does not name its products is not proof of a single product.
+        val rows = runCatching { file.readLines() }.getOrNull()?.filter { it.isNotBlank() && !it.startsWith("#") } ?: return true
+        if (rows.isEmpty()) return true
+        val product = rows[0].split('|').map { it.substringBefore('!') }.indexOf("Product")
+        if (product < 0) return true
+        val named = rows.drop(1).map { it.split('|').getOrNull(product).orEmpty() }
+        // A row that names no product, or no row at all, is an unknown state, not a single product.
+        if (named.any(String::isEmpty)) return true
+        return named.distinct().size != 1
+    }
+
+    /** The language (`enUS`, `deDE`, …) a `.build.info` lists in its active row's tags; null when it names none. */
+    internal fun localeOf(text: String): String? {
+        val rows = text.lines().filter { it.isNotBlank() && !it.startsWith("#") }
+        if (rows.size < 2) return null
+        val head = rows[0].split('|').map { it.substringBefore('!') }
+        val tags = head.indexOf("Tags")
+        val active = head.indexOf("Active")
+        if (tags < 0) return null
+        val row = rows.drop(1).map { it.split('|') }.firstOrNull { active < 0 || it.getOrNull(active) == "1" } ?: return null
+        return Regex("(?<![A-Za-z])[a-z]{2}[A-Z]{2}(?![A-Za-z])").find(row.getOrNull(tags).orEmpty())?.value
+    }
+
+    /** The language a folder's game is installed in: its record's, else its `.build.info`'s (in the folder or the root above it). */
+    internal fun installedLocale(folder: File, recorded: String?): String? =
+        recorded?.takeIf { it.isNotEmpty() }
+            ?: listOf(folder, gameRoot(folder)).distinct().firstNotNullOfOrNull { dir ->
+                runCatching { localeOf(File(dir, BUILD_INFO).readText()) }.getOrNull()
+            }
+
+    /** The branch (`us`, `eu`, …) a `.build.info` lists, read on its own: it does not need a valid build key. */
+    internal fun branchOf(text: String): String? {
+        val rows = text.lines().filter { it.isNotBlank() && !it.startsWith("#") }
+        if (rows.size < 2) return null
+        val head = rows[0].split('|').map { it.substringBefore('!') }
+        val branch = head.indexOf("Branch")
+        val active = head.indexOf("Active")
+        if (branch < 0) return null
+        val row = rows.drop(1).map { it.split('|') }.firstOrNull { active < 0 || it.getOrNull(active) == "1" } ?: return null
+        return row.getOrNull(branch)?.takeIf { it.matches(Regex("[a-z]{2}")) }
+    }
+
     fun update(context: Context, game: InstalledStoreGame) {
         val app = context.applicationContext
+        if (BattleNetNative.ready() && !sharedRoot(gameRoot(game.folder)) &&
+            BattleNetDownload.installedBranchAndLanguageKnown(updateItem(game, game.sidecar.id), gameRoot(game.folder))) {
+            val item = updateItem(game, game.sidecar.id)
+            val root = gameRoot(game.folder)
+            game.folder.parentFile?.parentFile?.let { com.droiddeck.launcher.stores.download.SavedQueue.remember(app, item, it) }
+            val entry = DownloadEntry(Store.BATTLENET, item.id, item.title, cover = item.tallImageUrl ?: item.imageUrl, location = StoreInstallRoot.labelFor(app, root))
+            DownloadQueue.enqueue(app, entry) { BattleNetDownload(app, item, root) }
+            return
+        }
         Thread({
             val item = updateItem(game, installUid(app, game))
             game.folder.parentFile?.parentFile?.let { com.droiddeck.launcher.stores.download.SavedQueue.remember(app, item, it) }
@@ -105,11 +168,16 @@ object BattleNetInstall {
 
     internal fun updateItem(game: InstalledStoreGame, uid: String) = CatalogItem(
         Store.BATTLENET, game.sidecar.id, game.sidecar.title, game.sidecar.hero, tallImageUrl = game.sidecar.cover, owned = true,
-        extra = mapOf(INSTALL_UID to uid, UPDATE_FOLDER to game.folder.absolutePath),
+        // Taken from the entry the update was started from, not the disk: a record of ours that is later missing is then a failure, not an adoption.
+        extra = mapOf(INSTALL_UID to uid, UPDATE_FOLDER to game.folder.absolutePath) +
+            (if (!game.sidecar.extra[BattleNetDownload.PRODUCT].isNullOrEmpty()) mapOf(ENGINE_UPDATE to "1") else emptyMap()),
     )
 
     internal fun updateFolder(item: CatalogItem): File? = item.extra[UPDATE_FOLDER]?.let(::File)
 
+    internal fun isEngineUpdate(item: CatalogItem): Boolean = item.extra[ENGINE_UPDATE] == "1"
+
+    internal const val ENGINE_UPDATE = "engineUpdate"
     internal const val INSTALL_UID = "installUid"
     internal const val UPDATE_FOLDER = "updateFolder"
     internal const val STALLED = "stalled"
