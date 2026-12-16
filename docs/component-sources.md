@@ -16,9 +16,11 @@ whose catalog is followed. Hiding that selected repository stops its checks;
 DroidDeck does not switch to another fork. The selected channel stays associated
 with the selected repository.
 
-With **Catalog branch** blank, the official DroidDeck-CI source reads `main`.
-Added repositories follow their default branch. Official install links require
-the official source on `main` because build identifiers can overlap across forks.
+With **Catalog branch** blank, the built-in DroidDeck-CI source reads the branch
+configured in the APK (`DROIDDECK_UPDATE_CATALOG_BRANCH`, normally `main`).
+Added repositories follow their default branch. Published install links require
+the built-in source on the APK’s configured branch because build identifiers
+can overlap across forks.
 Set a branch such as `dev` or `wallentx/powervr` to use that branch's catalog instead.
 Branch names are case-sensitive. Branch edits take effect only after **Save**.
 Each branch selection has its own cached catalog, and changing branches preserves
@@ -106,6 +108,9 @@ python3 tools/release/update_catalog.py \
 ```
 
 Pass `--branch dev` to publish to a particular branch, and select that same branch
-in the app's Sources editor. `--dry-run` prints the generated catalog without
+in the app's Sources editor. Pass the same `--branch` to `retire_test_builds.py`
+so it checks that feed for a replacement Preview before retiring a test build.
+Retirement defaults to `main` for compatibility with existing clients.
+The publisher’s `--dry-run` prints the generated catalog without
 publishing it. The existing `main-<commit>` Preview release-tag convention is
 independent of the branch containing `catalog.json`.

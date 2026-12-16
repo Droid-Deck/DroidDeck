@@ -77,12 +77,65 @@ class ProtonRegistrationPendingTest(unittest.TestCase):
             return output.getvalue()
         return install, target, identity
 
+    def authorize(self, tool):
+        with mock.patch.object(sys, "stdin", io.StringIO("authorize " + tool.name + "\n")):
+            adopted = COMPAT["adopt_extras"](str(tool.parent), tool.name)
+        self.assertIn(tool.name, adopted.values())
+
+    def test_staged_tool_is_private_and_cannot_run_without_final_acknowledgment(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            install, tool, _ = self.make_archive(Path(temporary))
+            install("1.0")
+            config = tool / "compatibilitytool.vdf"
+            wrapper = tool / COMPAT["EXTRA_WRAPPER"]
+            self.assertFalse(config.exists())
+            self.assertTrue((tool / COMPAT["PENDING_COMPAT"]).is_file())
+            for response in ("", "authorize unrelated\n"):
+                with mock.patch.object(sys, "stdin", io.StringIO(response)):
+                    self.assertEqual({}, COMPAT["adopt_extras"](str(tool.parent), tool.name))
+                self.assertFalse(config.exists())
+            self.authorize(tool)
+            self.assertTrue(config.exists())
+            self.assertEqual([], EXTRA["installed"](str(tool.parent)))
+            # Android died after granting approval but before receiving confirmation.
+            result = subprocess.run(["bash", str(wrapper), "run"], capture_output=True, text=True)
+            self.assertEqual(1, result.returncode)
+            self.assertIn("registration is still pending", result.stderr)
+            (tool / PENDING).unlink()
+            self.assertIn(tool.name, EXTRA["installed"](str(tool.parent)))
+
+    def test_legacy_pending_tools_are_quarantined_before_a_scan_or_rejected_retry(self):
+        for wrapped in (False, True):
+            with self.subTest(wrapped=wrapped), tempfile.TemporaryDirectory() as temporary:
+                tools = Path(temporary) / "compatibilitytools.d"
+                tool = tools / "Legacy"
+                write_tool(tool)
+                wrapper = tool / COMPAT["EXTRA_WRAPPER"]
+                if wrapped:
+                    manifest = tool / "toolmanifest.vdf"
+                    manifest.rename(tool / "toolmanifest.vdf.droiddeck-orig")
+                    manifest.write_text(COMPAT["EXTRA_MANIFEST_VDF"])
+                    wrapper.write_text("#!/bin/bash\nexit 0\n")
+                    wrapper.chmod(0o755)
+                (tool / PENDING).touch()
+                self.assertEqual({}, COMPAT["adopt_extras"](str(tools)))
+                self.assertFalse((tool / "compatibilitytool.vdf").exists())
+                self.assertEqual(1, subprocess.run(["bash", str(wrapper), "run"], capture_output=True).returncode)
+                with mock.patch.object(sys, "stdin", io.StringIO("")):
+                    self.assertEqual({}, COMPAT["adopt_extras"](str(tools), tool.name))
+                self.assertFalse((tool / "compatibilitytool.vdf").exists())
+                self.authorize(tool)
+                self.assertTrue((tool / "compatibilitytool.vdf").is_file())
+                self.assertEqual({}, COMPAT["adopt_extras"](str(tools)))
+                self.assertTrue((tool / "compatibilitytool.vdf").is_file())
+
     def test_reinstall_preserves_committed_and_pending_legacy_placements(self):
         with tempfile.TemporaryDirectory() as temporary:
             install, current, identity = self.make_archive(Path(temporary))
             install("1.0")
             marker = current / PENDING
             self.assertTrue(marker.exists())
+            self.authorize(current)
             marker.unlink()
             self.assertIn("adopted " + current.name, install("2.0"))
             self.assertFalse(marker.exists())
@@ -102,25 +155,21 @@ class ProtonRegistrationPendingTest(unittest.TestCase):
             (legacy / "bin/my proton").unlink()
             self.assertIn("installed " + legacy.name, install("2.0"))
             self.assertTrue(os.access(legacy / "bin/my proton", os.X_OK))
-            self.assertIn("--dd-" + old_identity + '"', config.read_text())
+            self.assertIn("--dd-" + old_identity + '"', (legacy / COMPAT["PENDING_COMPAT"]).read_text())
             self.assertFalse(current.exists())
 
     def test_reinstall_repairs_wrapped_tool_with_missing_original_executable(self):
         with tempfile.TemporaryDirectory() as temporary:
             install, current, _ = self.make_archive(Path(temporary))
             install("1.0")
+            self.authorize(current)
             (current / PENDING).unlink()
-            manifest = current / "toolmanifest.vdf"
-            manifest.rename(current / "toolmanifest.vdf.droiddeck-orig")
-            manifest.write_text('"manifest" { "commandline" "/droiddeck-proton-wrap %verb%" }')
             wrapper = current / "droiddeck-proton-wrap"
-            wrapper.write_text("#!/bin/sh\n")
-            wrapper.chmod(0o755)
             (current / "bin/my proton").unlink()
 
             self.assertIn("installed " + current.name, install("2.0"))
             self.assertTrue(os.access(current / "bin/my proton", os.X_OK))
-            self.assertFalse(wrapper.exists())
+            self.assertIn("registration is still pending", wrapper.read_text())
             self.assertTrue((current / PENDING).is_file())
             self.assertEqual("2.0", json.loads((current / ".droiddeck-source.json").read_text())["tag"])
 
@@ -172,7 +221,8 @@ class ProtonRegistrationPendingTest(unittest.TestCase):
 
             self.assertEqual([], EXTRA["installed"](str(tools)))
             self.assertEqual({}, COMPAT["adopt_extras"](str(tools)))
-            adopted = COMPAT["adopt_extras"](str(tools), tool.name)
+            with mock.patch.object(sys, "stdin", io.StringIO("authorize " + tool.name + "\n")):
+                adopted = COMPAT["adopt_extras"](str(tools), tool.name)
             self.assertEqual({"Pending Proton": tool.name}, adopted)
             self.assertTrue((tool / PENDING).is_file())
             def catalog_extras(extras=None):
@@ -239,6 +289,7 @@ class ProtonRegistrationPendingTest(unittest.TestCase):
             }
             argv = ["steam-compatibility", str(steam), "--require-extra", tool.name]
             with mock.patch.dict(globals_, replacements), mock.patch.object(sys, "argv", argv), \
+                    mock.patch.object(sys, "stdin", io.StringIO("authorize " + tool.name + "\n")), \
                     contextlib.redirect_stdout(io.StringIO()) as output, contextlib.redirect_stderr(io.StringIO()):
                 self.assertIsNone(COMPAT["main"]())
             self.assertIn("registration confirmed for Pending Build", output.getvalue())
@@ -251,6 +302,7 @@ class ProtonRegistrationPendingTest(unittest.TestCase):
                 '{ "CompatToolMapping" {} } } } }\n'
             )
             with mock.patch.dict(globals_, replacements), mock.patch.object(sys, "argv", argv), \
+                    mock.patch.object(sys, "stdin", io.StringIO("authorize " + tool.name + "\n")), \
                     contextlib.redirect_stdout(io.StringIO()) as output:
                 self.assertIsNone(COMPAT["main"]())
             self.assertIn("registration confirmed for Pending Build", output.getvalue())

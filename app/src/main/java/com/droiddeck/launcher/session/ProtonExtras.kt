@@ -26,6 +26,7 @@ object ProtonExtras {
     private const val TAG = "ProtonExtras"
     internal const val REMOVED = ".droiddeck-proton-gone"
     private const val REGISTRATION_PENDING = ".droiddeck-registration-pending"
+    private const val PENDING_COMPAT = ".droiddeck-compatibilitytool-pending"
     private const val NEED_BYTES = 4L * 1024 * 1024 * 1024
     const val SOURCE_SCOPE = "proton"
     private const val RELEASE_PAGE_SIZE = 15
@@ -937,10 +938,26 @@ object ProtonExtras {
             "/usr/local/bin/steam-compatibility", "/root/.local/share/Steam", "--require-extra", directory,
         )).start()
         var confirmed = false
-        register.inputStream.bufferedReader().useLines { lines -> lines.forEach { line ->
-            Log.i(TAG, line)
-            if (line == "steam-compatibility: registration confirmed for $directory") confirmed = true
-        } }
+        var authorized = !pending
+        register.outputStream.use { approval ->
+            register.inputStream.bufferedReader().useLines { lines -> lines.forEach { line ->
+                Log.i(TAG, line)
+                if (line.startsWith("steam-compatibility: ready for ")) {
+                    if (!authorized && line == "steam-compatibility: ready for $directory") {
+                        authorized = whileRegistrationCurrent(
+                            context, selected, placed, pending, expectedSourceGeneration, expectedSource, cancelled,
+                        ) {
+                            approval.write("authorize $directory\n".toByteArray(Charsets.UTF_8))
+                            approval.flush()
+                            true
+                        }
+                    }
+                    // A denied or mismatched prompt gets EOF. Never wait on the guest with a policy lock held.
+                    approval.close()
+                }
+                if (line == "steam-compatibility: registration confirmed for $directory") confirmed = true
+            } }
+        }
         val status = register.waitFor()
         // Registration may finish while a startup stop request is in flight.  Do not
         // publish the tool from this attempt; leave its pending marker for a retry.
@@ -948,11 +965,15 @@ object ProtonExtras {
             reconcilePendingRegistration(context)
             return context.getString(R.string.pextra_interrupted)
         }
+        if (!authorized && !placementSourceCurrent(context, selected, expectedSourceGeneration, expectedSource)) {
+            reconcilePendingRegistration(context)
+            return "Proton source changed while installing"
+        }
         if (status != 0) {
             reconcilePendingRegistration(context)
             return context.getString(R.string.pextra_install_failed, selected.name, status)
         }
-        if (!confirmed || !usable(placed)) {
+        if (!authorized || !confirmed || !usable(placed)) {
             reconcilePendingRegistration(context)
             return context.getString(R.string.pextra_could_not_install, selected.name)
         }
@@ -985,21 +1006,36 @@ object ProtonExtras {
         expectedSourceGeneration: Long?,
         expectedSource: RepositorySources.Source?,
         cancelled: BooleanSupplier?,
+    ): Boolean = whileRegistrationCurrent(
+        context, selected, placed, pending, expectedSourceGeneration, expectedSource, cancelled,
+    ) { !pending || File(placed, REGISTRATION_PENDING).delete() }
+
+    internal fun whileRegistrationCurrent(
+        context: Context,
+        selected: Tool,
+        placed: File,
+        pending: Boolean,
+        generation: Long?,
+        source: RepositorySources.Source?,
+        cancelled: BooleanSupplier?,
+        action: () -> Boolean,
     ): Boolean = runCatching {
-        fun complete(): Boolean {
+        fun guarded(): Boolean {
             val marker = File(placed, REGISTRATION_PENDING)
+            if (!placed.isDirectory || Files.isSymbolicLink(placed.toPath())) return false
             if (pending && (!marker.isFile || Files.isSymbolicLink(marker.toPath()))) return false
+            if (!pending && registrationPending(placed)) return false
             if (cancelled?.asBoolean == true) return false
-            return if (pending) marker.delete() else placed.isDirectory && !registrationPending(placed)
+            return action()
         }
         when {
-            expectedSource != null && expectedSourceGeneration != null -> RepositorySources.whileListedCurrent(
-                context, SOURCE_SCOPE, sourceBuiltIns(), expectedSource, expectedSourceGeneration,
-            ) { complete() }
-            expectedSourceGeneration != null -> RepositorySources.whileCurrent(
-                context, SOURCE_SCOPE, sourceBuiltIns(), selected.sourceId, expectedSourceGeneration,
-            ) { complete() }
-            else -> complete()
+            source != null && generation != null -> RepositorySources.whileListedCurrent(
+                context, SOURCE_SCOPE, sourceBuiltIns(), source, generation,
+            ) { guarded() }
+            generation != null -> RepositorySources.whileCurrent(
+                context, SOURCE_SCOPE, sourceBuiltIns(), selected.sourceId, generation,
+            ) { guarded() }
+            else -> guarded()
         }
     }.getOrDefault(false)
 
@@ -1100,7 +1136,10 @@ object ProtonExtras {
                 val originalCommand = entryPoint(regular(backup)) ?: return@runCatching false
                 require(originalCommand !in wrappers && runnable(installed, originalCommand))
             } else require(command !in wrappers)
-            val config = FileUtils.readString(regular("compatibilitytool.vdf")) ?: return@runCatching false
+            val configName = if (registrationPending(installed) && present(File(installed, PENDING_COMPAT))) {
+                PENDING_COMPAT
+            } else "compatibilitytool.vdf"
+            val config = FileUtils.readString(regular(configName)) ?: return@runCatching false
             val selected = selectedTool(tool, asset)
             val identity = placementIdentity(selected, asset).takeIf { directory.endsWith("--dd-$it") }
                 ?: "${asset.sourceId}-${asset.sha256}"

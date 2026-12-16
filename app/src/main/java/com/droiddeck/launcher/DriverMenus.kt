@@ -550,12 +550,15 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                     (if (force) null else installedIdOf(asset))
                         ?: installAsset(asset) { pct -> ui.post { pairPercent = (i * 100 + pct) / zips.size } }.also { downloaded = true }
                 }
-                if (pair.bundle != null) DriverBundle.get(activity, ids[0])!!.let { listOf(it.androidId, it.linuxId) } else ids
+                if (pair.bundle != null) {
+                    val bundle = DriverBundle.get(activity, ids.single()) ?: throw IOException("Installed driver bundle disappeared")
+                    DriverBundle.InstalledPair(bundle)
+                } else DriverBundle.InstalledPair(ids[0], ids[1])
             }
             ui.post {
                 pairBusy = null
                 pairPercent = -1
-                result.onSuccess { (pairDisplayId, linuxId) ->
+                result.onSuccess { installed ->
                     if (!select) {
                         android.widget.Toast.makeText(activity, activity.getString(R.string.drivers_pair_updated, pair.name), android.widget.Toast.LENGTH_LONG).show()
                         return@onSuccess
@@ -572,12 +575,20 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                     // The same when the pair is picked by hand: a PanVK Android half on the display
                     // stalls Mali gralloc ("Waiting for Steam's first frame"); it stays a manual pick
                     // under "Runtime and display drivers separately".
-                    val displayId = if (gpu.family.mali && DriverPairs.isNonAdreno(pair.key)) TurnipDriver.AUTO else pairDisplayId
+                    val useSystemDisplay = gpu.family.mali && DriverPairs.isNonAdreno(pair.key)
+                    val displayId = if (useSystemDisplay) TurnipDriver.AUTO else installed.androidId
+                    val linuxId = installed.linuxId
                     val previousDisplay = SessionPrefs.androidDriver(activity)
                     val previousLinux = SessionPrefs.linuxDriver(activity)
                     val displayChanged = previousDisplay != displayId
-                    SessionPrefs.setAndroidDriver(activity, displayId)
-                    SessionPrefs.setLinuxDriver(activity, linuxId)
+                    if (!DriverBundle.selectInstalledPair(activity, installed, useSystemDisplay)) {
+                        val message = activity.getString(R.string.gpu_unavailable)
+                        if (auto) {
+                            lastAutoCheck = 0L
+                            autoStatus = message
+                        } else android.widget.Toast.makeText(activity, message, android.widget.Toast.LENGTH_LONG).show()
+                        return@onSuccess
+                    }
                     // A route Auto switched on in place of a missing pair goes off now that one is
                     // here. A Mali bridge or Venus switch the user set stays: it wins for the session
                     // (DeviceSupport.vkBridge, VenusComponent.wanted) and the pair waits.

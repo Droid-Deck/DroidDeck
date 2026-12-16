@@ -447,18 +447,22 @@ object AppUpdates {
             val cacheKey = catalogCacheKey(source)
             var raw = preferences.getString(cacheKey, null)
             if (raw == null) {
+                // The first source-aware reader pinned every repository to main.
+                // The older unscoped stock reader used the branch compiled into the APK.
                 val legacyScopedKey = "$KEY_CATALOG:$sourceId"
-                val legacyRaw = preferences.getString(legacyScopedKey, null)
-                    ?: if (sourceId == RepositorySources.source(CI_REPO).id) {
-                        preferences.getString(KEY_CATALOG, null)
-                    } else null
-                val editor = preferences.edit().remove(legacyScopedKey)
-                if (sourceId == RepositorySources.source(CI_REPO).id) editor.remove(KEY_CATALOG)
-                if (catalogRef(source) == "main" && legacyRaw != null) {
-                    editor.putString(cacheKey, legacyRaw)
-                    raw = legacyRaw
+                val official = sourceId == RepositorySources.source(CI_REPO).id
+                val ref = catalogRef(source)
+                val scoped = if (ref == "main") preferences.getString(legacyScopedKey, null) else null
+                val stock = if (official && ref == BuildConfig.UPDATE_CATALOG_BRANCH) {
+                    preferences.getString(KEY_CATALOG, null)
+                } else null
+                raw = scoped ?: stock
+                if (raw != null) {
+                    val editor = preferences.edit().putString(cacheKey, raw)
+                    if (scoped != null) editor.remove(legacyScopedKey)
+                    if (stock != null) editor.remove(KEY_CATALOG)
+                    editor.commit()
                 }
-                editor.commit()
             }
             val cachedRaw = raw ?: return@synchronized null
             Triple(source, generation, cachedRaw)
@@ -483,9 +487,10 @@ object AppUpdates {
         return refreshCatalog(context, source, generation)
     }
 
-    /** The official feed and its published links use main. A fork can follow its repository default. */
-    internal fun catalogRef(source: RepositorySources.Source): String? =
-        source.catalogBranch ?: "main".takeIf { source.repository.equals(CI_REPO, ignoreCase = true) }
+    /** Blank selects the APK's configured official feed or, for a fork, its repository default. */
+    internal fun catalogRef(
+        source: RepositorySources.Source, officialBranch: String = BuildConfig.UPDATE_CATALOG_BRANCH,
+    ): String? = source.catalogBranch ?: officialBranch.takeIf { source.repository.equals(CI_REPO, ignoreCase = true) }
 
     internal fun refreshCatalog(context: Context, source: RepositorySources.Source, generation: Long): Catalog {
         val checkedAt = System.currentTimeMillis()
@@ -515,8 +520,11 @@ object AppUpdates {
         RepositorySources.whileCurrent(context, SOURCE_SCOPE, sourceBuiltIns(), source, generation) {
             val preferences = prefs(context)
             val editor = preferences.edit().putString(catalogCacheKey(source), cached)
-                .remove("$KEY_CATALOG:${source.id}")
-            if (source.id == RepositorySources.source(CI_REPO).id) editor.remove(KEY_CATALOG)
+            val ref = catalogRef(source)
+            if (ref == "main") editor.remove("$KEY_CATALOG:${source.id}")
+            if (source.id == RepositorySources.source(CI_REPO).id && ref == BuildConfig.UPDATE_CATALOG_BRANCH) {
+                editor.remove(KEY_CATALOG)
+            }
             if (!editor.commit()) throw IOException("Could not cache the update catalog")
         }
     }

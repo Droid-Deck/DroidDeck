@@ -893,6 +893,10 @@ object SessionPrefs {
         prefs(context).edit().putString("linuxDriver", id).apply()
     }
 
+    internal fun setDriverPair(context: Context, androidId: String, linuxId: String) {
+        prefs(context).edit().putString("androidDriver", androidId).putString("linuxDriver", linuxId).apply()
+    }
+
     const val GPU_DRIVERS_AUTO = "auto"
     const val GPU_DRIVERS_MANUAL = "manual"
     const val GPU_DRIVERS_MIX = "mix"

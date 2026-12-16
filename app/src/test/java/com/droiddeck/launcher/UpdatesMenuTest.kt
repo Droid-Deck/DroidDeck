@@ -88,8 +88,19 @@ class UpdatesMenuTest {
     }
 
     @Test
+    fun officialLinksAcceptAnExplicitSelectionOfTheCompiledFeed() {
+        AppUpdates.saveSources(activity, menu.sources.map { it.copy(catalogBranch = BuildConfig.UPDATE_CATALOG_BRANCH) })
+        menu.open(UpdateLink.Test(1054))
+        lookups.single().run()
+        idle()
+        assertEquals(Follow(Channel.TEST, 1054, source), menu.follow)
+        assertEquals(BuildConfig.UPDATE_CATALOG_BRANCH, menu.catalog?.catalogBranch)
+    }
+
+    @Test
     fun officialInstallLinksLeaveAnAlternateCatalogBranchAlone() {
-        AppUpdates.saveSources(activity, menu.sources.map { it.copy(catalogBranch = "preview-builds") })
+        val alternate = if (BuildConfig.UPDATE_CATALOG_BRANCH == "preview-builds") "dev" else "preview-builds"
+        AppUpdates.saveSources(activity, menu.sources.map { it.copy(catalogBranch = alternate) })
         val before = menu.follow
         menu.open(UpdateLink.Preview(null))
 

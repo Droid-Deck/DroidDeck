@@ -243,7 +243,10 @@ def validate_adopted_tool(final, identity, required_prefix, expected_receipt=Non
     if os.path.islink(final) or not os.path.isdir(final):
         raise SystemExit("droiddeck-proton-extra: existing source-qualified tool is unsafe or incomplete")
     receipt_path = regular_path(final, os.path.join(final, ".droiddeck-source.json"))
-    config_path = regular_path(final, os.path.join(final, "compatibilitytool.vdf"))
+    staged = os.path.join(final, compat()["PENDING_COMPAT"])
+    config_path = regular_path(final, staged if os.path.exists(staged) and
+                               os.path.lexists(os.path.join(final, REGISTRATION_PENDING))
+                               else os.path.join(final, "compatibilitytool.vdf"))
     try:
         with open(receipt_path, "r", encoding="utf-8") as source:
             receipt = json.load(source)
@@ -442,6 +445,7 @@ def main():
             with open(marker, "xb") as pending:
                 pending.flush()
                 os.fsync(pending.fileno())
+            compat()["prepare_pending"](tree, fresh=True)
         if repair:
             replace_incomplete(tree, final, staging)
         else:

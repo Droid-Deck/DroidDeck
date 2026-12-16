@@ -47,8 +47,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.droiddeck.launcher.BuildConfig
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.artifact.RepositorySources
+import com.droiddeck.launcher.update.AppUpdates
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -202,7 +204,12 @@ internal fun RepositorySourcesButton(
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             Text(
-                                if (row.preserveInvalidBranch) invalidCatalogBranch else stringResource(R.string.sources_catalog_branch_default),
+                                when {
+                                    row.preserveInvalidBranch -> invalidCatalogBranch
+                                    scopeKey == AppUpdates.SOURCE_SCOPE && row.builtIn ->
+                                        "${stringResource(R.string.comp_default_pill)} · ${BuildConfig.UPDATE_CATALOG_BRANCH}"
+                                    else -> stringResource(R.string.sources_catalog_branch_default)
+                                },
                                 color = if (row.preserveInvalidBranch) palette.error else colors.onSurfaceVariant,
                                 fontSize = 12.sp,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),

@@ -59,6 +59,29 @@ class ProtonRegistrationPolicyTest {
         }
     }
 
+    @Test fun approvingAPendingToolRequiresCurrentPolicyAndDoesNotMakeItRunnable() {
+        val source = ProtonExtras.sources(context).single { it.id == ProtonExtras.ownSourceId }
+        val tool = ProtonExtras.tools.single { it.id == ProtonExtras.OWN }.copy(sourceId = source.id)
+        val generation = ProtonExtras.sourceGeneration(context)
+        val placement = File(context.filesDir, "approval").apply { mkdirs() }
+        val marker = File(placement, ".droiddeck-registration-pending").apply { createNewFile() }
+        var approvals = 0
+        fun approve(stopped: Boolean) = ProtonExtras.whileRegistrationCurrent(
+            context, tool, placement, true, generation, null, { stopped },
+        ) {
+            approvals++
+            true
+        }
+        assertFalse(approve(true))
+        assertTrue(approve(false))
+        assertTrue(marker.exists())
+        ProtonExtras.saveSources(context, ProtonExtras.sources(context).map { it.copy(hidden = true) })
+        assertFalse(approve(false))
+        assertFalse(ProtonExtras.commitRegistration(context, tool, placement, true, generation, null) { false })
+        assertEquals(1, approvals)
+        assertTrue(marker.exists())
+    }
+
     @Test fun cancellationAtThePolicyGuardPreservesBothFreshAndRetryMarkers() {
         val source = ProtonExtras.sources(context).single { it.id == ProtonExtras.ownSourceId }
         val tool = ProtonExtras.tools.single { it.id == ProtonExtras.OWN }.copy(sourceId = source.id)

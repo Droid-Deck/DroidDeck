@@ -123,6 +123,41 @@ class DriverBundleTest {
         assertEquals(replacement.id, DriverBundle.active(context)?.id)
     }
 
+    @Test fun aDelayedPairActivationCannotSelectDriversRetiredByAStandaloneDownload() {
+        val source = remoteAsset("source-a", "a".repeat(64), 1)
+        val first = DriverBundle.install(context, bundle(), source)
+        val pending = DriverBundle.InstalledPair(first)
+        val newer = DriverBundle.install(context, bundle(), source)
+        DriverBundle.finishRemoteReplacement(context, newer, first.id, deferSelection = true)
+        DriverBundle.retireReplacements(context, activeDisplay = null)
+        assertNull(DriverBundle.get(context, first.id))
+
+        assertFalse(DriverBundle.selectInstalledPair(context, pending, useSystemDisplay = false))
+        assertEquals("", SessionPrefs.androidDriver(context))
+        assertEquals("", SessionPrefs.linuxDriver(context))
+        val mixed = DriverBundle.InstalledPair(first.androidId, newer.linuxId, newer.id)
+        assertFalse(DriverBundle.selectInstalledPair(context, mixed, useSystemDisplay = true))
+        assertEquals("", SessionPrefs.androidDriver(context))
+        assertEquals("", SessionPrefs.linuxDriver(context))
+
+        assertTrue(DriverBundle.selectInstalledPair(context, DriverBundle.InstalledPair(newer), useSystemDisplay = true))
+        assertEquals(TurnipDriver.AUTO, SessionPrefs.androidDriver(context))
+        assertEquals(newer.linuxId, SessionPrefs.linuxDriver(context))
+    }
+
+    @Test fun aSeparateDriverPairRequiresBothHalvesBeforeChangingEitherSelection() {
+        val installed = DriverBundle.install(context, bundle())
+        val halves = DriverBundle.InstalledPair(installed.androidId, installed.linuxId)
+        assertTrue(DriverBundle.selectInstalledPair(context, halves, useSystemDisplay = false))
+        assertEquals(installed.androidId, SessionPrefs.androidDriver(context))
+        assertEquals(installed.linuxId, SessionPrefs.linuxDriver(context))
+
+        val incomplete = DriverBundle.InstalledPair(installed.androidId, "gone")
+        assertFalse(DriverBundle.selectInstalledPair(context, incomplete, useSystemDisplay = false))
+        assertEquals(installed.androidId, SessionPrefs.androidDriver(context))
+        assertEquals(installed.linuxId, SessionPrefs.linuxDriver(context))
+    }
+
     @Test fun aDisplayPickedAwayFromABundleTakesItsRuntimeHalfWithIt() {
         val b = DriverBundle.install(context, bundle())
         DriverBundle.select(context, b)

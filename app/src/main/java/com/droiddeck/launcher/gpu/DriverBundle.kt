@@ -51,6 +51,10 @@ object DriverBundle {
         )
     }
 
+    internal class InstalledPair(val androidId: String, val linuxId: String, val bundleId: String? = null) {
+        constructor(bundle: Bundle) : this(bundle.androidId, bundle.linuxId, bundle.id)
+    }
+
     private fun cleanPath(path: String): String? {
         val p = path.trim().trim('/')
         return p.takeIf { it.isNotEmpty() && it.split('/').none { part -> part.isEmpty() || part == "." || part == ".." } }
@@ -189,16 +193,24 @@ object DriverBundle {
     }
 
     fun select(context: Context, bundle: Bundle, explicitAndroidPick: Boolean = false) {
-        synchronized(replacementLock) {
-            val installed = get(context, bundle.id) ?: return
-            // Explicit Android-row picks retain their own driver; whole-bundle picks use AUTO on Mali.
-            val androidId = if (com.droiddeck.launcher.core.DeviceSupport.mali() && !explicitAndroidPick) {
-                TurnipDriver.AUTO
-            } else installed.androidId
-            SessionPrefs.setAndroidDriver(context, androidId)
-            SessionPrefs.setLinuxDriver(context, installed.linuxId)
-        }
+        // Explicit Android-row picks retain their own driver; whole-bundle picks use AUTO on Mali.
+        val useSystemDisplay = com.droiddeck.launcher.core.DeviceSupport.mali() && !explicitAndroidPick
+        selectInstalledPair(context, InstalledPair(bundle), useSystemDisplay)
     }
+
+    internal fun selectInstalledPair(context: Context, pair: InstalledPair, useSystemDisplay: Boolean): Boolean =
+        synchronized(replacementLock) {
+            // A queued menu callback can outlive either the bundle or one of its installed halves.
+            if (pair.bundleId != null) {
+                val installed = get(context, pair.bundleId) ?: return@synchronized false
+                if (installed.androidId != pair.androidId || installed.linuxId != pair.linuxId) return@synchronized false
+            } else if (!TurnipDriver(context).isInstalled(pair.androidId) ||
+                !LinuxVulkanDriverManager(context).isInstalled(pair.linuxId)) {
+                return@synchronized false
+            }
+            SessionPrefs.setDriverPair(context, if (useSystemDisplay) TurnipDriver.AUTO else pair.androidId, pair.linuxId)
+            true
+        }
 
     private fun replacesRemote(replacement: Bundle, previous: Bundle, legacy: Boolean): Boolean =
         replacement.id != previous.id && replacement.sourceId.isNotEmpty() && DriverPairs.isNonAdreno(replacement.pairKind) &&
@@ -297,11 +309,13 @@ object DriverBundle {
     }
 
     fun remove(context: Context, bundle: Bundle) {
-        TurnipDriver(context).remove(bundle.androidId)
-        LinuxVulkanDriverManager(context).removeDriver(bundle.linuxId)
-        if (SessionPrefs.linuxDriver(context) == bundle.linuxId) SessionPrefs.setLinuxDriver(context, "")
-        registry(context).edit().remove(bundle.id).apply()
-        Log.i(TAG, "removed bundle ${bundle.id}")
+        synchronized(replacementLock) {
+            TurnipDriver(context).remove(bundle.androidId)
+            LinuxVulkanDriverManager(context).removeDriver(bundle.linuxId)
+            if (SessionPrefs.linuxDriver(context) == bundle.linuxId) SessionPrefs.setLinuxDriver(context, "")
+            registry(context).edit().remove(bundle.id).apply()
+            Log.i(TAG, "removed bundle ${bundle.id}")
+        }
     }
 
     private fun registry(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

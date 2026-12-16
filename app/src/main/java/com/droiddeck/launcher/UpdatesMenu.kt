@@ -151,8 +151,8 @@ internal class UpdatesMenu(
         val (generation, rows) = RepositorySources.listedWithGeneration(activity, AppUpdates.SOURCE_SCOPE, builtIns)
         val source = rows.singleOrNull { it.id == sourceId }
         if (source == null || !source.builtIn || source.hidden || source.invalidBranchText != null ||
-            AppUpdates.catalogRef(source) != "main") {
-            error = activity.getString(R.string.upd_switch_to_button, builtIns.single(), " (main)")
+            AppUpdates.catalogRef(source) != BuildConfig.UPDATE_CATALOG_BRANCH) {
+            error = activity.getString(R.string.upd_switch_to_button, builtIns.single(), " (${BuildConfig.UPDATE_CATALOG_BRANCH})")
             return
         }
         checking = true

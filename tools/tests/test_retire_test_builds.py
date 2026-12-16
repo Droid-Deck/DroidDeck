@@ -1,4 +1,8 @@
+import os
 import unittest
+from unittest.mock import Mock, patch
+
+from tools.release import retire_test_builds as retirement
 
 from tools.release.update_catalog import ApiError, in_preview, iso_millis, keeps_test_build
 from tools.release.retire_test_builds import retired
@@ -24,6 +28,19 @@ def pull(state="closed", merged_at=MERGED, draft=False, base="main"):
 
 
 class RetireTestBuildsTest(unittest.TestCase):
+    def test_retirement_reads_the_supported_feed_even_on_a_fork(self):
+        for options, branch in (([], "main"), (["--branch", "release/mobile"], "release%2Fmobile")):
+            with self.subTest(branch=branch):
+                ci = Mock()
+                ci.get.return_value = None
+                ci.get_all.return_value = []
+                with patch.dict(os.environ, CI_GITHUB_TOKEN="test"), \
+                        patch("sys.argv", ["retire_test_builds.py", "--ci-repo", "example/ci", *options]), \
+                        patch.object(retirement, "GitHub", side_effect=[Mock(), ci]):
+                    self.assertEqual(0, retirement.main())
+                ci.get.assert_called_once_with(f"/repos/example/ci/contents/catalog.json?ref={branch}")
+                ci.request.assert_not_called()
+
     def test_an_open_pr_keeps_its_build(self):
         self.assertFalse(retired(pull(state="open", merged_at=None), FakeSource("ahead"), "o/r", "b" * 40))
 

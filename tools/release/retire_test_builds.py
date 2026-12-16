@@ -27,11 +27,15 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--source-repo", default=os.environ.get("GITHUB_REPOSITORY", "Droid-Deck/DroidDeck"))
     parser.add_argument("--ci-repo", default="Droid-Deck/DroidDeck-CI")
+    parser.add_argument("--branch", default="main", help="Catalog branch used by this feed's clients (default: main)")
     parser.add_argument("--pr", type=int, help="only this PR's test build")
     args = parser.parse_args()
+    args.branch = args.branch.strip()
+    if not args.branch:
+        parser.error("--branch must name a branch")
     source = GitHub(os.environ.get("SOURCE_GITHUB_TOKEN", ""))
     ci = GitHub(os.environ["CI_GITHUB_TOKEN"])
-    catalog = previous_catalog(current_file(ci, args.ci_repo, "catalog.json")) or {}
+    catalog = previous_catalog(current_file(ci, args.ci_repo, "catalog.json", args.branch)) or {}
     preview_commit = (catalog.get("preview") or {}).get("commit")
     failed = False
     for release in ci.get_all(f"/repos/{args.ci_repo}/releases"):

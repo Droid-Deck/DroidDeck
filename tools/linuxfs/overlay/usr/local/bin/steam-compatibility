@@ -563,6 +563,7 @@ LEGACY_EXTRA_WRAPPER = "bannerlator-proton-wrap"
 ORIGINAL_SUFFIX = ".droiddeck-orig"
 LEGACY_ORIGINAL_SUFFIX = ".bannerlator-orig"
 REGISTRATION_PENDING = ".droiddeck-registration-pending"
+PENDING_COMPAT = ".droiddeck-compatibilitytool-pending"
 EXTRA_MANIFEST_VDF = """"manifest"
 {
 	"version" "2"
@@ -607,11 +608,19 @@ dd_run ${DD_TASKSET:-} /usr/local/bin/droiddeck-game-env "$DD_STORE_PROTON" "$ve
 """
 
 
+PENDING_GUARD = """here=$(dirname "$0")
+if [ -e "$here/.droiddeck-registration-pending" ] || [ -L "$here/.droiddeck-registration-pending" ]; then
+  echo "Proton registration is still pending" >&2
+  exit 1
+fi
+"""
+
+
 def extra_wrapper_sh(entry_point):
     executable = shlex.quote(entry_point)
     return (EXTRA_WRAPPER_SH % (executable, executable)).replace(
         'here=$(dirname "$0")',
-        'here=$(dirname "$0")\n' + DD_ANTICHEAT_SETUP + DD_BIONIC_PROOT_FALLBACK + DD_DRIVER_QUERY_SKIP + DD_DESKTOP_GPU_SETUP + DD_DIRECTAUDIO_SETUP + DD_GAME_CPUS_SETUP
+        PENDING_GUARD + DD_ANTICHEAT_SETUP + DD_BIONIC_PROOT_FALLBACK + DD_DRIVER_QUERY_SKIP + DD_DESKTOP_GPU_SETUP + DD_DIRECTAUDIO_SETUP + DD_GAME_CPUS_SETUP
         + DD_IDTECH3_SETUP + DD_VACDIAG_SETUP + DD_COMPONENTS_SETUP + DD_LIBPATH_SETUP + DD_STORE_SETUP, 1)
 
 
@@ -891,6 +900,38 @@ def manifest_entry_point(path):
     return None
 
 
+def prepare_pending(tree, fresh=False):
+    """Keep Steam discovery private and block cached launches until Android commits."""
+    manifest = os.path.join(tree, "toolmanifest.vdf")
+    wrapper = os.path.join(tree, EXTRA_WRAPPER)
+    if not fresh and manifest_entry_point(manifest) == EXTRA_WRAPPER and os.path.isfile(wrapper):
+        # An authorized registration can already have a public descriptor while waiting for the ack.
+        with open(wrapper, encoding="utf-8", errors="replace") as launcher:
+            if PENDING_GUARD in launcher.read(512):
+                return
+    public = os.path.join(tree, "compatibilitytool.vdf")
+    private = os.path.join(tree, PENDING_COMPAT)
+    if os.path.lexists(public):
+        os.replace(public, private)
+    original = manifest + ORIGINAL_SUFFIX
+    legacy = manifest + LEGACY_ORIGINAL_SUFFIX
+    if not os.path.lexists(original):
+        if os.path.lexists(legacy):
+            os.replace(legacy, original)
+        else:
+            shutil.copyfile(manifest, original)
+    entry = manifest_entry_point(original)
+    if not entry or entry in (EXTRA_WRAPPER, LEGACY_EXTRA_WRAPPER):
+        raise OSError("Missing original Proton entry point")
+    for path, contents, mode in ((wrapper, extra_wrapper_sh(entry), 0o755), (manifest, EXTRA_MANIFEST_VDF, 0o644)):
+        with tempfile.NamedTemporaryFile(dir=tree, mode="w", encoding="utf-8", delete=False) as staged:
+            staged.write(contents)
+            staged.flush()
+            os.fsync(staged.fileno())
+        os.chmod(staged.name, mode)
+        os.replace(staged.name, path)
+
+
 def adopt_extras(tools, required=None):
     adopted = {}
     try:
@@ -905,8 +946,16 @@ def adopt_extras(tools, required=None):
         if not os.path.isdir(tool_dir) or not os.path.isfile(manifest):
             continue
         pending = os.path.join(tool_dir, REGISTRATION_PENDING)
-        if os.path.lexists(pending) and entry != required:
-            continue
+        if os.path.lexists(pending):
+            if os.path.islink(tool_dir) or os.path.islink(manifest) or os.path.islink(pending):
+                continue
+            try:
+                prepare_pending(tool_dir)
+            except OSError as error:
+                print("steam-compatibility: could not stage %s (%s)" % (entry, error))
+                continue
+            if entry != required:
+                continue
         original = manifest + ORIGINAL_SUFFIX
         legacy = manifest + LEGACY_ORIGINAL_SUFFIX
         if not os.path.isfile(original) and os.path.isfile(legacy):
@@ -936,12 +985,27 @@ def adopt_extras(tools, required=None):
             print("steam-compatibility: %s has no runnable %s; left alone" % (entry, entry_point))
             continue
         compat_vdf = os.path.join(tool_dir, "compatibilitytool.vdf")
-        name = first_key(compat_vdf, ["compatibilitytools", "compat_tools"]) or entry
+        staged_vdf = os.path.join(tool_dir, PENDING_COMPAT)
+        registration_pending = os.path.lexists(pending)
+        if registration_pending:
+            if entry != required:
+                continue
+            # Android owns the source policy and Stop signal. EOF leaves the tool private.
+            print("steam-compatibility: ready for " + entry, flush=True)
+            if sys.stdin.readline(512) != "authorize " + entry + "\n":
+                continue
+        identity = staged_vdf if registration_pending and os.path.isfile(staged_vdf) else compat_vdf
+        name = first_key(identity, ["compatibilitytools", "compat_tools"])
+        if not name and registration_pending:
+            continue
+        name = name or entry
         wrapper = os.path.join(tool_dir, EXTRA_WRAPPER)
         try:
             write_changed(wrapper, extra_wrapper_sh(entry_point), 0o755)
             write_changed(manifest, EXTRA_MANIFEST_VDF)
             write_changed(compat_vdf, EXTRA_COMPAT_TOOL_VDF % (name, display_name(entry)))
+            if identity == staged_vdf:
+                os.unlink(staged_vdf)
             legacy_wrapper = os.path.join(tool_dir, LEGACY_EXTRA_WRAPPER)
             if os.path.isfile(legacy_wrapper):
                 os.unlink(legacy_wrapper)

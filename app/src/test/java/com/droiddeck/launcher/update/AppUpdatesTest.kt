@@ -490,12 +490,40 @@ class AppUpdatesTest {
     }
 
     @Test
-    fun officialCatalogUsesMainForBlankBranchesAndForksUseTheirOwnDefault() {
+    fun checkingAnAlternateBranchDoesNotConsumeTheLegacyCompiledFeed() {
+        val context = RuntimeEnvironment.getApplication()
+        val official = AppUpdates.sources(context).single()
+        val prefs = context.getSharedPreferences("app_updates", 0)
+        val other = if (BuildConfig.UPDATE_CATALOG_BRANCH == "dev") "other" else "dev"
+        prefs.edit().putString("catalog", AppUpdates.writeCatalog(catalog).toString()).commit()
+        AppUpdates.saveSources(context, listOf(official.copy(catalogBranch = other)))
+        assertNull(AppUpdates.cached(context, official.id))
+        assertTrue(prefs.contains("catalog"))
+        AppUpdates.saveSources(context, listOf(official))
+        assertEquals(stable.tag, AppUpdates.cached(context, official.id)?.stable?.tag)
+        assertFalse(prefs.contains("catalog"))
+    }
+
+    @Test
+    fun compiledBranchAppliesOnlyWhenTheOfficialBranchIsBlank() {
+        val official = RepositorySources.source("Droid-Deck/DroidDeck-CI")
+        val fork = RepositorySources.source("example/droiddeck-ci")
+        assertEquals("main", AppUpdates.catalogRef(official, "main"))
+        assertEquals("vendor", AppUpdates.catalogRef(official, "vendor"))
+        assertEquals("main", AppUpdates.catalogRef(official.copy(catalogBranch = "main"), "vendor"))
+        assertEquals("dev", AppUpdates.catalogRef(official.copy(catalogBranch = "dev"), "vendor"))
+        assertNull(AppUpdates.catalogRef(fork, "vendor"))
+        assertEquals("fork-release", AppUpdates.catalogRef(fork.copy(catalogBranch = "fork-release"), "vendor"))
+    }
+
+    @Test
+    fun officialCatalogUsesItsCompiledFeedAndForksUseTheirOwnDefault() {
         val context = RuntimeEnvironment.getApplication()
         val official = AppUpdates.sources(context).single()
         val custom = RepositorySources.source("example/droiddeck-ci")
         AppUpdates.saveSources(context, listOf(official, custom))
-        assertEquals(AppUpdates.catalogCacheKey(official.copy(catalogBranch = "main")), AppUpdates.catalogCacheKey(official))
+        val compiled = BuildConfig.UPDATE_CATALOG_BRANCH
+        assertEquals(AppUpdates.catalogCacheKey(official.copy(catalogBranch = compiled)), AppUpdates.catalogCacheKey(official))
         assertTrue(AppUpdates.catalogCacheKey(custom).endsWith(":default"))
         val production = GitHubArtifacts.openConnection
         val queries = mutableListOf<String?>()
@@ -527,7 +555,7 @@ class AppUpdatesTest {
             AppUpdates.saveSources(context, rows)
             assertEquals("dev", AppUpdates.refresh(context, custom.id).catalogBranch)
             assertEquals("dev", AppUpdates.cached(context, custom.id)?.catalogBranch)
-            assertEquals(listOf("ref=main", null, "ref=dev"), queries)
+            assertEquals(listOf("ref=$compiled", null, "ref=dev"), queries)
         } finally {
             GitHubArtifacts.openConnection = production
             GitHubArtifacts.clearRateLimits()
@@ -616,7 +644,8 @@ class AppUpdatesTest {
         ).commit()
         AppUpdates.setFollow(context, Follow(Channel.TEST, 93, original.id))
 
-        val dev = AppUpdates.saveSources(context, listOf(original.copy(catalogBranch = "dev"))).single()
+        val alternate = if (BuildConfig.UPDATE_CATALOG_BRANCH == "dev") "other" else "dev"
+        val dev = AppUpdates.saveSources(context, listOf(original.copy(catalogBranch = alternate))).single()
         assertNull(AppUpdates.cached(context, dev.id))
         assertEquals(Follow(Channel.TEST, 93, original.id), AppUpdates.follow(context, null))
         preferences.edit().putString(
@@ -637,7 +666,8 @@ class AppUpdatesTest {
         val previous = AppUpdates.writeCatalog(AppUpdates.Catalog(stable, null, emptyList(), 17L)).toString()
         preferences.edit().putString(AppUpdates.catalogCacheKey(source), previous).commit()
         val generation = RepositorySources.generation(context, AppUpdates.SOURCE_SCOPE, AppUpdates.sourceBuiltIns())
-        val dev = AppUpdates.saveSources(context, listOf(source.copy(catalogBranch = "dev"))).single()
+        val alternate = if (BuildConfig.UPDATE_CATALOG_BRANCH == "dev") "other" else "dev"
+        val dev = AppUpdates.saveSources(context, listOf(source.copy(catalogBranch = alternate))).single()
 
         assertTrue(runCatching { AppUpdates.cacheCatalog(context, source, generation, catalog) }.isFailure)
         assertEquals(previous, preferences.getString(AppUpdates.catalogCacheKey(source), null))
