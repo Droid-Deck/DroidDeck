@@ -44,6 +44,10 @@ library list, before anything is published.
   iconify request is remembered and the window goes back to NormalState before input returns to it,
   then focus is handed over again. `GAMESCOPE_RESTORE_FOCUS_WINDOW` on the root window asks for the
   same restore from outside (the session script's resume watcher).
+- `0113-wlroots-unknown-libinput-switch.patch` - this app: gamescope's bundled wlroots builds with
+  `-Werror=switch`, and libinput 1.33 adds `LIBINPUT_SWITCH_CAMERA_LENS_COVER`, which its switch-type mapping
+  does not list, so the build stopped once Arch Linux ARM shipped libinput 1.33. A `default` case is added; a
+  switch type wlroots does not know was already dropped.
 - `0114-take-override-redirect-from-mapnotify.patch` - upstream (ValveSoftware/gamescope 3829340),
   verbatim; drop it once the runtime's gamescope includes it. Wine creates a game's window
   override-redirect and makes it managed before mapping it, which sends no X event. When gamescope
