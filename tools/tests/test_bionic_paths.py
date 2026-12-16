@@ -412,8 +412,17 @@ class LaunchLog(unittest.TestCase):
 
     def test_graphics_logs_follow_the_launch(self):
         text = LAUNCH.read_text()
-        self.assertIn('DXVK_LOG_PATH|VKD3D_LOG_FILE|MESA_LOG_FILE) ;;', text)
+        self.assertIn('DXVK_LOG_PATH|VKD3D_LOG_FILE|MESA_LOG_FILE|WINEDEBUG) ;;', text)
         self.assertIn('DXVK_LOG_PATH=${DXVK_LOG_PATH:-$COMPAT}', text)
+
+    def test_wine_debug_channels_follow_the_launch_and_default_to_errors(self):
+        text = LAUNCH.read_text()
+        line = next(l for l in text.splitlines() if l.startswith('export HODLL='))
+        run = lambda env: subprocess.run(['sh', '-c', line + '; printf %s "$WINEDEBUG"'],
+                                         capture_output=True, text=True, check=True, env=env).stdout
+        base = {k: v for k, v in os.environ.items() if k != 'WINEDEBUG'}
+        self.assertEqual('err+all,fixme-all', run(base))
+        self.assertEqual('+loaddll,+seh', run(dict(base, WINEDEBUG='+loaddll,+seh')))
 
 
 class PrefixFromProton(unittest.TestCase):
