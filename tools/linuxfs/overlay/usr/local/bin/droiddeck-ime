@@ -117,13 +117,13 @@ def commit(conn, context, serial, text):
     return True
 
 
-def accept_text(listener, readers):
+def accept_text(listener, readers, focus):
     try:
         client, _ = listener.accept()
     except OSError:
         return
     client.setblocking(False)
-    readers[client] = [b"", time.monotonic() + CLIENT_TIMEOUT]
+    readers[client] = [b"", time.monotonic() + CLIENT_TIMEOUT, focus]
 
 
 def read_text(client, entry, readable):
@@ -307,7 +307,13 @@ def serve(conn, report, listener, waiting, readers):
             if text is None:
                 continue
             del readers[client]
-            if not text or not commit(conn, current, contexts[current][2] if current in contexts else 0, text):
+            active = contexts.get(current)
+            if text and entry[2] is not active:
+                # The field changed while this request was being read. Do not
+                # commit into the successor or retry against a new X11 target.
+                reply(client, None)
+                continue
+            if not text or not commit(conn, current, active[2] if active is not None else 0, text):
                 reply(client, False)
                 continue
             if free:
@@ -318,7 +324,7 @@ def serve(conn, report, listener, waiting, readers):
             waiting[callback] = [client, current]
             conn.send(DISPLAY_ID, 0, struct.pack("<I", callback))
         if listener in ready:
-            accept_text(listener, readers)
+            accept_text(listener, readers, contexts.get(current))
         if pending is not None and time.monotonic() >= pending:
             pending = None
             if current is None:

@@ -173,7 +173,7 @@ class DesktopImeTest(unittest.TestCase):
         self.assertEqual(b'\x00', self.send_text('abc'))
         self.assert_compositor_quiet()
 
-    def test_text_goes_to_the_field_focused_when_the_frame_completes(self):
+    def test_focus_change_mid_frame_drops_text_without_fallback(self):
         self.focus(serial=3)
         data = 'abc'.encode('utf-8')
         client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -187,10 +187,8 @@ class DesktopImeTest(unittest.TestCase):
         self.assertEqual(message(100, 0), self.read(8))
         time.sleep(0.1)
         client.sendall(data)
-        expected = self.commit_message(101, 8, 'abc')
-        self.assertEqual(expected, self.read(len(expected)))
-        self.answer_sync(4)
-        self.assertEqual(b'\x01', client.recv(1))
+        self.assertEqual(b'\x02', client.recv(1))
+        self.assert_compositor_quiet()
 
     def test_text_is_refused_when_the_field_closes_before_the_frame_completes(self):
         self.focus()
@@ -205,7 +203,7 @@ class DesktopImeTest(unittest.TestCase):
         self.assertEqual(message(100, 0), self.read(8))
         time.sleep(0.1)
         client.sendall(data)
-        self.assertEqual(b'\x00', client.recv(1))
+        self.assertEqual(b'\x02', client.recv(1))
         self.assert_compositor_quiet()
 
     def test_focus_loss_after_submission_is_not_a_fallback_rejection(self):
