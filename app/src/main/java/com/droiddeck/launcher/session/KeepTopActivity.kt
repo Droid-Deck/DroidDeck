@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -67,6 +68,8 @@ class KeepTopActivity : Activity() {
         /** Returns whether the guard was started; only once [holdAudioFocus] has succeeded. */
         fun show(context: Context, displayId: Int): Boolean {
             if (stoodDown || (audioFocus == null && gameAssistant(context))) return false
+            // Without this feature Android ignores the launch display and would put the guard over the game.
+            if (!context.packageManager.hasSystemFeature(PackageManager.FEATURE_ACTIVITIES_ON_SECONDARY_DISPLAYS)) return false
             if (up) {
                 if (guardDisplay == displayId) return false
                 release()
