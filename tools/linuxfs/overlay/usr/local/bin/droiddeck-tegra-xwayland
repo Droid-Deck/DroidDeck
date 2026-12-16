@@ -194,7 +194,8 @@ def run(session, arguments):
                     env.update(GALLIUM_DRIVER='virpipe', LIBGL_DRI3_DISABLE='1', VTEST_SOCKET_NAME=socket_path)
                     env.setdefault('SDL_VIDEO_X11_FORCE_EGL', '1')
                 print(f'== Tegra: Xwayland display is ready ({env["GALLIUM_DRIVER"]})', flush=True)
-                client = subprocess.Popen(['dbus-run-session', '--', session, *arguments], env=env)
+                client = subprocess.Popen([str(Path(__file__).with_name('droiddeck-session-bus')), '--', session, *arguments],
+                                          env=env)
                 status = client.wait()
                 return status if status >= 0 else 128 - status
             finally:

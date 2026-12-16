@@ -150,7 +150,7 @@ class DesktopSteamosPanelTest(unittest.TestCase):
 
     def test_the_panel_is_prepared_before_plasma_starts(self):
         for marker in ('dd_layout=', 'dd_panel_rc='):
-            self.assertLess(DESKTOP.index(marker), DESKTOP.index('dbus-run-session -- startplasma-wayland'))
+            self.assertLess(DESKTOP.index(marker), DESKTOP.index('droiddeck-session-bus -- startplasma-wayland'))
 
 
 if __name__ == '__main__':

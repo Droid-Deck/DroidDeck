@@ -74,11 +74,7 @@ started=$(mktemp "${TMPDIR:-/tmp}/droiddeck-appimage.XXXXXX")
 case ${DBUS_SESSION_BUS_ADDRESS:-} in
   unix:*) "${run[@]}" "${flags[@]}" "$@" ;;
   *) unset DBUS_SESSION_BUS_ADDRESS
-     if command -v dbus-run-session >/dev/null 2>&1; then
-       dbus-run-session -- "${run[@]}" "${flags[@]}" "$@"
-     else
-       "${run[@]}" "${flags[@]}" "$@"
-     fi ;;
+     "${BASH_SOURCE[0]%/*}/droiddeck-session-bus" -- "${run[@]}" "${flags[@]}" "$@" ;;
 esac
 rc=$?
 if [ "$rc" -gt 128 ]; then
