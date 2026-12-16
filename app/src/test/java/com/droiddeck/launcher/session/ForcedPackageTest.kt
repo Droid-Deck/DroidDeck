@@ -82,6 +82,14 @@ class ForcedPackageTest {
         assertEquals(items[1] to null, ComponentsManager.adreno6xxNightlies(items.filter { it.file.startsWith("DD-dxvk-") && !it.file.startsWith("DD-dxvk-arm64ec-") }))
     }
 
+    @Test fun carriedAutoSelectionKeepsItsOwnershipMarker() {
+        val state = JSONObject().put("active", JSONObject().put("old-proton",
+            JSONObject().put("dxvk", JSONObject().put("file", "DD-dxvk-3.2.1+9-nightly.wcp")
+                .put("label", "nightly").put("auto", true))))
+        val carried = ComponentsManager.carried(state, "old-proton") { true }
+        assertTrue(carried.getValue("dxvk").optBoolean("auto"))
+    }
+
     @Test fun aStoredUserSelectedPlainNightlyIsNotReplaced() {
         proton("proton-exp")
         val selected = "DD-dxvk-3.2.1+9-nightly.wcp"
