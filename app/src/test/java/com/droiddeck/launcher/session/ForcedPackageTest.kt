@@ -64,6 +64,22 @@ class ForcedPackageTest {
         assertNull(ComponentsManager.autoDxvk(gpu(830, GpuInfo.Family.A8XX)))
     }
 
+    @Test fun adreno6xxDefaultTracksTheNewestPlainAndArm64ecNightlies() {
+        val items = listOf(
+            item("DD-dxvk-3.2.1+9-nightly.wcp", ComponentsManager.DD_NIGHTLY),
+            item("DD-dxvk-3.2.1+11-nightly.wcp", ComponentsManager.DD_NIGHTLY),
+            item("DD-dxvk-arm64ec-3.2.1+9-nightly.wcp", ComponentsManager.DD_NIGHTLY),
+            item("DD-dxvk-arm64ec-3.2.1+11-nightly.wcp", ComponentsManager.DD_NIGHTLY),
+        )
+
+        val (plain, arm64ec) = ComponentsManager.adreno6xxNightlies(items)
+
+        assertEquals("DD-dxvk-3.2.1+11-nightly.wcp", plain?.file)
+        assertEquals("DD-dxvk-arm64ec-3.2.1+11-nightly.wcp", arm64ec?.file)
+        assertEquals(ComponentsManager.DD_NIGHTLY, plain?.release)
+        assertEquals(ComponentsManager.DD_NIGHTLY, arm64ec?.release)
+    }
+
     @Test fun dxvkAutoGivesDroidDeckProtonGplasyncAndOtherProtonsKeepDxvk2() {
         proton("dd-proton")
         proton("valve")
