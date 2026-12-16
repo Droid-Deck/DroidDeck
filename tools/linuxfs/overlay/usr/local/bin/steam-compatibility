@@ -774,6 +774,9 @@ fi
 # This launcher's pid and start time (/proc/<pid>/stat field 22): while that process lives, the game is being played.
 playing=$(sed 's/.*) //' "/proc/$$/stat" 2>/dev/null | cut -d' ' -f20)
 [ -z "$playing" ] || [ -z "${SteamAppId:-}" ] || : > "$data/logs/windows-cloud.playing.$$.$playing"
+if [ -n "${DD_LAUNCH_DIR:-}" ] && [ -s "$data/windows-cloud/account" ]; then
+  printf %s "$data" > "$DD_LAUNCH_DIR/machlator-cloud-pending"
+fi
 ${DD_TASKSET:-} @RUNTIME@ --data "$data" "$@" > "$data/logs/last-run.txt" 2>&1 9>&- &
 started $!
 # droiddeck-session passes touches through to the games listed here while their process lives (Machlator makes a

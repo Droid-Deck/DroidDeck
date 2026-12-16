@@ -931,6 +931,14 @@ def sync_once(data_dir, appid, budget, if_free):
     except (OSError, ValueError, SteamError) as e:
         say("saves not synced: %s" % e)
         return 1
+    session = os.environ.get("DD_LAUNCH_DIR")
+    if session and budget is None and not sync.incomplete:
+        pending = Path(session) / "machlator-cloud-pending"
+        try:
+            if os.path.samefile(pending.read_text(), data_dir):
+                pending.unlink()
+        except OSError:
+            pass
     return 1 if sync.incomplete else 0
 
 

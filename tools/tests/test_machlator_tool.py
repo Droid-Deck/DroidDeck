@@ -189,6 +189,8 @@ class MachlatorToolTest(unittest.TestCase):
         env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(self.tmp / "compat"), SteamAppId="1091500",
                    HOME=str(self.tmp), DD_MACHLATOR_APPS=str(self.tmp / "apps"), DD_MACHLATOR_CLOUD=str(cloud))
 
+        env["DD_LAUNCH_DIR"] = str(self.tmp)
+
         def play(helper_runs):
             subprocess.run([str(launcher), "run", "/games/x.app"], env=dict(env, PATH=self.steam_helper(helper_runs)),
                            check=True)
@@ -205,6 +207,7 @@ class MachlatorToolTest(unittest.TestCase):
         (data / "windows-cloud").mkdir()
         (data / "windows-cloud" / "account").write_text("76561198000000001")
         self.assertEqual(play(True), (True, 5), "only the sync before the game; the file is the helper's to act on")
+        self.assertEqual((self.tmp / "machlator-cloud-pending").read_text(), str(data))
 
     def test_launcher_ends_with_the_games_exit_code(self):
         if shutil.which("bash") is None or os.name == "nt":

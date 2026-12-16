@@ -708,6 +708,26 @@ class SyncTest(unittest.TestCase):
         self.assertEqual((self.saves / "ManualSave-1" / "sav.dat").read_bytes(), b"one")
         self.assertEqual(self.cloud.evaluated, [MC.SETTLE_JS % APP])
 
+    def test_auto_return_waits_for_the_same_folders_successful_post_game_sync(self):
+        pending = self.tmp / "machlator-cloud-pending"
+        pending.write_text(str(self.data))
+        name = PREFIX + "ManualSave-1/sav.dat"
+        self.cloud.put(name, b"saved")
+        self.cloud.paths[name].unlink()
+        with mock.patch.dict(os.environ, DD_LAUNCH_DIR=str(self.tmp)), mock.patch.object(MC, "devtools_port", return_value=1), \
+                mock.patch.object(MC, "DevTools", return_value=self.cloud), contextlib.redirect_stdout(self.log):
+            self.assertEqual(MC.sync_once(self.data, APP, None, True), 1)
+            self.assertTrue(pending.exists())
+            self.cloud.put(name, b"saved")
+            self.assertEqual(MC.sync_once(self.data, APP, 60, False), 0)
+            self.assertTrue(pending.exists())
+            pending.write_text(str(self.tmp))
+            self.assertEqual(MC.sync_once(self.data, APP, None, True), 0)
+            self.assertTrue(pending.exists())
+            pending.write_text(str(self.data))
+            self.assertEqual(MC.sync_once(self.data, APP, None, True), 0)
+            self.assertFalse(pending.exists())
+
     def test_a_sync_asked_for_in_steam_stops_fetching_once_a_launch_waits(self):
         self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"one", 1000, ("All",))
         (self.data / "logs").mkdir(parents=True)
