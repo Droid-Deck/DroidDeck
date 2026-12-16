@@ -1543,7 +1543,10 @@ object ComponentsManager {
             val state = loadState(context)
             for (p in installed) {
                 val entry = state.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject("dxvk")
-                if (autoChoiceStale(entry, null)) lines.add(each(p) { undoAuto(p.id, "dxvk") })
+                val queued = state.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject("dxvk")
+                if (autoChoiceStale(entry, null) && (queued == null || queued.optBoolean("auto"))) {
+                    lines.add(each(p) { undoAuto(p.id, "dxvk") })
+                }
             }
         }
         for ((rule, auto, covers, replaces, label, bridgeOwned, requiresAutoMode) in rules) {
