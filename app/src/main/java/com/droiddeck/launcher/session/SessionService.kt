@@ -2948,7 +2948,10 @@ class SessionService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
+        // The agent's start trampoline finishes once it has started the session; Android removes its task a moment
+        // later, often after the service is already up.
         if (rootIntent?.component?.className in setOf(
+                com.droiddeck.launcher.agent.AgentStartActivity::class.java.name,
                 com.droiddeck.launcher.ui.DualScreenActivity::class.java.name,
                 com.droiddeck.launcher.ui.SessionTypingActivity::class.java.name,
                 KeepTopActivity::class.java.name)) return
