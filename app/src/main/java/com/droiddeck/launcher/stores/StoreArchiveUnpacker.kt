@@ -43,6 +43,13 @@ internal class StoreArchiveUnpacker(
             } catch (e: MemoryLimitException) {
                 log("$label: ${archive.name} needs more memory than the app has, unpacking it in the runtime")
                 unrar(archive, progress, log, kind)
+            } catch (e: TooLarge) {
+                throw e
+            } catch (e: java.io.IOException) {
+                // Commons Compress lacks some 7-Zip coders, such as the BCJ2 filter F4SE's archives use; libarchive has them.
+                if (!LinuxRuntime.isInstalled(app)) throw e
+                log("$label: ${archive.name} could not be read here (${e.message}), unpacking it in the runtime")
+                unrar(archive, progress, log, kind)
             }
             "rar" -> unrar(archive, progress, log, kind)
             "exe" -> copy(archive, File(work, filename.ifBlank { "game.exe" }))
