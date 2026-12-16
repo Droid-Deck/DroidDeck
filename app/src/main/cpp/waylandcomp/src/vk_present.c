@@ -2397,7 +2397,7 @@ int vkp_image_height(const struct vkp_image *img) { return img ? img->h : 0; }
 void vkp_image_destroy(struct vkp_image *img) {
     if (!img) return;
     vkp_queue_settle();
-    if (g_dev_state == -3) return; /* completion unknown: retain GPU ownership */
+    if (g_dev_state == -3) return;
     if (g_dev) {
         blendp_forget_image(img->image);
         if (img->map) g_vk.UnmapMemory(g_dev, img->mem);
@@ -2460,21 +2460,76 @@ static int find_opaque_cover(const struct vkp_draw *draws, int n, int scene_w, i
         if (to_scene ? draw_to_scene_blit(d, scene_w, scene_h, blit) : draw_to_blit(d, blit))
             return 1;
     }
-    return 0;
+
+    enum { COVER_MAX_DRAWS = 64 };
+    if (!to_scene || !draws || n < 2 || n > COVER_MAX_DRAWS || scene_w <= 0 || scene_h <= 0)
+        return 0;
+
+    int rects[COVER_MAX_DRAWS][4];
+    int y_edges[2 * COVER_MAX_DRAWS + 2];
+    int nr = 0, ny = 0;
+    y_edges[ny++] = 0;
+    y_edges[ny++] = scene_h;
+
+    for (int i = 0; i < n; i++) {
+        const struct vkp_draw *d = &draws[i];
+        VkImageBlit candidate;
+        if (!d->img || d->blend || !draw_to_scene_blit(d, scene_w, scene_h, &candidate))
+            continue;
+
+        int x0 = candidate.dstOffsets[0].x, y0 = candidate.dstOffsets[0].y;
+        int x1 = candidate.dstOffsets[1].x, y1 = candidate.dstOffsets[1].y;
+        if (x0 < 0) x0 = 0;
+        if (y0 < 0) y0 = 0;
+        if (x1 > scene_w) x1 = scene_w;
+        if (y1 > scene_h) y1 = scene_h;
+        if (x1 <= x0 || y1 <= y0) continue;
+
+        rects[nr][0] = x0; rects[nr][1] = y0;
+        rects[nr][2] = x1; rects[nr][3] = y1;
+        nr++;
+        y_edges[ny++] = y0;
+        y_edges[ny++] = y1;
+    }
+    if (nr < 2) return 0;
+
+    for (int i = 1; i < ny; i++) {
+        int edge = y_edges[i], j = i;
+        while (j > 0 && y_edges[j - 1] > edge) {
+            y_edges[j] = y_edges[j - 1];
+            j--;
+        }
+        y_edges[j] = edge;
+    }
+
+    for (int i = 0; i + 1 < ny; i++) {
+        int y0 = y_edges[i], y1 = y_edges[i + 1];
+        if (y0 == y1) continue;
+        int x = 0;
+        while (x < scene_w) {
+            int right = x;
+            for (int j = 0; j < nr; j++) {
+                if (rects[j][1] <= y0 && rects[j][3] >= y1 &&
+                    rects[j][0] <= x && rects[j][2] > right)
+                    right = rects[j][2];
+            }
+            if (right == x) return 0;
+            x = right;
+        }
+    }
+
+    *blit = (VkImageBlit){
+        .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+        .dstOffsets = {{0, 0, 0}, {scene_w, scene_h, 1}},
+    };
+    return 1;
 }
 
 static int scene_fully_replaced(const struct vkp_draw *draws, int n, int w, int h) {
-    for (int i = n - 1; i >= 0; i--) {
-        const struct vkp_draw *d = &draws[i];
-        if (!d->img || d->blend || d->dx > 0 || d->dy > 0 || d->dx + d->dw < w ||
-            d->dy + d->dh < h) continue;
-        VkImageBlit blit;
-        if (!draw_to_scene_blit(d, w, h, &blit)) continue;
-        if (blit.dstOffsets[0].x == 0 && blit.dstOffsets[0].y == 0 &&
-            blit.dstOffsets[1].x == w && blit.dstOffsets[1].y == h)
-            return 1;
-    }
-    return 0;
+    VkImageBlit blit;
+    return find_opaque_cover(draws, n, w, h, 1, &blit) &&
+           blit.dstOffsets[0].x == 0 && blit.dstOffsets[0].y == 0 &&
+           blit.dstOffsets[1].x == w && blit.dstOffsets[1].y == h;
 }
 
 /* The NPU's work grows with the picture: in Auto mode a light filter runs on each image shown, a heavy one once
@@ -3098,23 +3153,6 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
     free(bars);
 
     VkImage target = pass ? scene_img : g_images[img];
-    VkImageBlit cover_blit;
-    const int covered = !(hf && pass) &&
-        find_opaque_cover(pass ? pass_draws : draws, draw_n,
-                          pass ? input_w : scene_w, pass ? input_h : scene_h, pass, &cover_blit);
-    const int cleared = covered && (pass || record_bars_clear(cmd, target, &cover_blit));
-    if (!cleared) {
-        VkClearColorValue black = {.float32 = {0.0f, 0.0f, 0.0f, 1.0f}};
-        g_vk.CmdClearColorImage(cmd, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
-    }
-    {
-        VkMemoryBarrier mb = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-                              .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
-                              .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT};
-        g_vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                0, 1, &mb, 0, NULL, 0, NULL);
-    }
-
     int drawn = 0;
     int hdr_how = 0;
     const int hdr_compose_requested = hf && pass && n > 0;
@@ -3126,6 +3164,25 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
         drawn = n;
     } else if (hdr_compose_requested) {
         hdr_unconverted = 1;
+    }
+
+    if (!hdr_how) {
+        VkImageBlit cover_blit;
+        const int covered = !(hf && pass) &&
+            find_opaque_cover(pass ? pass_draws : draws, draw_n,
+                              pass ? input_w : scene_w, pass ? input_h : scene_h, pass, &cover_blit);
+        const int cleared = covered && (pass || record_bars_clear(cmd, target, &cover_blit));
+        if (!cleared) {
+            VkClearColorValue black = {.float32 = {0.0f, 0.0f, 0.0f, 1.0f}};
+            g_vk.CmdClearColorImage(cmd, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
+        }
+        {
+            VkMemoryBarrier mb = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                                  .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                                  .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT};
+            g_vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                    0, 1, &mb, 0, NULL, 0, NULL);
+        }
     }
     for (int i = 0; i < draw_n && !hdr_how; i++) {
         VkImageBlit blit;
