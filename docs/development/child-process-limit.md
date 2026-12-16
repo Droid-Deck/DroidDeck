@@ -44,7 +44,11 @@ is no longer trusted.
 
 When a saved pairing exists and a local check blocks Steam, the launcher retries
 a read-only shell check off the UI thread, at most once every 30 seconds and only
-while Wireless debugging is on. Turning it off does not trigger background port scans. On ROMs
+while Wireless debugging is on. Automatic checks use one-second connect and read
+timeouts per attempt, including the TLS handshake. Kadb can try five times per
+port. After a stale port, the check tries the system property and up to two seconds
+of mDNS discovery. Only an explicit repair can fall back to scanning loopback
+ports during this verification flow. On ROMs
 that hide DeviceConfig, a computer-only ADB change still needs Wireless debugging
 verification in DroidDeck. The gate exposes that action even on Android versions
 that normally have a Developer options switch. A background verification can

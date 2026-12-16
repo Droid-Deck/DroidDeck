@@ -71,9 +71,9 @@ object WirelessAdbFix {
         "$command: ${result.allOutput.trim().ifBlank { "exit ${result.exitCode}" }}"
 
     internal fun readLimit(shell: (String) -> ShellResult): LimitReadResult {
-        val global = runShell(shell, PhantomProcessLimit.GLOBAL_QUERY)
-        val override = runShell(shell, PhantomProcessLimit.OVERRIDE_QUERY)
-        val deviceConfig = runShell(shell, PhantomProcessLimit.DEVICE_CONFIG_QUERY)
+        val global = shell(PhantomProcessLimit.GLOBAL_QUERY)
+        val override = shell(PhantomProcessLimit.OVERRIDE_QUERY)
+        val deviceConfig = shell(PhantomProcessLimit.DEVICE_CONFIG_QUERY)
         val globalReadable = global.exitCode == 0 && global.output.isNotBlank()
         val deviceConfigReadable = deviceConfig.exitCode == 0 && deviceConfig.output.isNotBlank()
         return LimitReadResult(
@@ -105,7 +105,7 @@ object WirelessAdbFix {
             shell(command)
         }
         val changes = PhantomProcessLimit.shellCommands(enabled, sdk).map { it to runShell(guardedShell, it) }
-        val readings = readLimit(guardedShell)
+        val readings = readLimit { runShell(guardedShell, it) }
         val diagnostics = buildList {
             changes.filter { (_, result) -> result.exitCode != 0 }.forEach { (command, result) ->
                 add(commandDiagnostic(command, result))
@@ -301,14 +301,14 @@ object WirelessAdbFix {
     fun localConnectPort(context: Context): Int? =
         discoverConnectPort(context, LOOPBACK)
 
-    private fun discoverConnectPort(context: Context, host: String, exclude: Int? = null): Int? =
+    private fun discoverConnectPort(context: Context, host: String, exclude: Int? = null, automatic: Boolean = false): Int? =
         chooseConnectPort(host, exclude,
             property = ::tlsPortProperty,
-            advertised = { acceptable -> findConnectPort(context, host, accept = acceptable) },
+            advertised = { acceptable -> findConnectPort(context, host, timeoutSeconds = if (automatic) 2 else 12, accept = acceptable) },
             answers = { port -> answers(host, port) },
             // Some local devices never advertise their connect port. Try only
             // loopback and require the app's existing paired key to authenticate.
-            authenticatedLocal = { loopbackAdbPort(context.applicationContext, exclude) },
+            authenticatedLocal = { if (automatic) null else loopbackAdbPort(context.applicationContext, exclude) },
         )
 
     internal fun chooseConnectPort(
@@ -450,10 +450,11 @@ object WirelessAdbFix {
         if (!GlobalSettings.wirelessDebuggingOn(context)) return false
         PhantomProcessLimit.clearVerification()
         return runCatching {
-            val readings = usingSavedConnection(context) { host, port ->
+            val readings = usingSavedConnection(context, automatic = true) { host, port ->
                 usingLocalHost(host, { context.getString(R.string.adbfix_local_only) }) { localHost ->
                     loadOrCreateIdentity(context.applicationContext)
-                    val result = Kadb.create(localHost, port).use { adb ->
+                    // Kadb makes up to five connection attempts. Avoid repeating them for each query.
+                    val result = Kadb.create(localHost, port, connectTimeout = 1_000, socketTimeout = 1_000).use { adb ->
                         readLimit { command ->
                             val response = adb.shell(command)
                             ShellResult(response.exitCode, response.output, response.allOutput)
@@ -512,19 +513,25 @@ object WirelessAdbFix {
         }
     }
 
-    private fun <T> usingSavedConnection(context: Context, action: (String, Int) -> T): T {
+    private fun <T> usingSavedConnection(
+        context: Context,
+        automatic: Boolean = false,
+        action: (String, Int) -> T,
+    ): T {
         val appContext = context.applicationContext
         val saved = savedConnection(appContext)
             ?: error(appContext.getString(R.string.adbfix_no_pairing))
         return usingLocalHost(saved.host, { appContext.getString(R.string.adbfix_local_only) }) {
-            connectUsingSavedAddress(appContext, saved, action = action)
+            connectUsingSavedAddress(appContext, saved, discoverPort = { app, host, exclude ->
+                discoverConnectPort(app, host, exclude, automatic)
+            }, action = action)
         }
     }
 
     internal fun <T> connectUsingSavedAddress(
         context: Context,
         saved: SavedConnection,
-        discoverPort: (Context, String, Int?) -> Int? = ::discoverConnectPort,
+        discoverPort: (Context, String, Int?) -> Int?,
         action: (String, Int) -> T,
     ): T {
         val cachedPort = saved.port

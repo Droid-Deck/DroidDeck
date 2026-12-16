@@ -6,6 +6,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.InetAddress
+import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 
 class WirelessAdbFixTest {
@@ -453,6 +454,30 @@ class WirelessAdbFixTest {
         )
 
         assertFalse(WirelessAdbFix.changeLimit(false, 33, shell = shell::execute).confirmed)
+    }
+
+    @Test
+    fun probeDoesNotRepeatTheHandshakeForEachQueryAfterTimeout() {
+        val commands = mutableListOf<String>()
+        assertThrows(SocketTimeoutException::class.java) {
+            WirelessAdbFix.readLimit { command ->
+                commands += command
+                throw SocketTimeoutException()
+            }
+        }
+        assertEquals(listOf(PhantomProcessLimit.GLOBAL_QUERY), commands)
+    }
+
+    @Test
+    fun manualRepairStillChecksTheCountWhenTheGlobalReadThrows() {
+        val shell = Shell(
+            throwing = PhantomProcessLimit.GLOBAL_QUERY,
+            maxPhantom = WirelessAdbFix.ShellResult(0, "2147483647"),
+        )
+        val result = WirelessAdbFix.changeLimit(false, 33, shell = shell::execute)
+
+        assertFalse(result.readings.globalReadable)
+        assertTrue(result.confirmed)
     }
 
     @Test
