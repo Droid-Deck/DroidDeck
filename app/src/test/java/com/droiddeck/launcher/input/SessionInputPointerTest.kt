@@ -1,6 +1,8 @@
 package com.droiddeck.launcher.input
 
 import android.os.Looper
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.SurfaceView
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.snapshots.Snapshot
@@ -21,6 +23,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.util.ReflectionHelpers
+import java.time.Duration
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -217,6 +220,25 @@ class SessionInputPointerTest {
         }
     }
 
+    @Test fun holdingTheMiddleButtonOfACapturedMouseOpensTheMenu() {
+        assertTrue(captured(MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.BUTTON_TERTIARY))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(MouseMenuHold.HOLD_MS))
+        assertTrue(state<Boolean>("drawerOpenState").value)
+    }
+
+    @Test fun movingTheCapturedMouseWhileHoldingTheMiddleButtonKeepsTheMenuClosed() {
+        assertTrue(captured(MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.BUTTON_TERTIARY))
+        assertTrue(captured(MotionEvent.ACTION_MOVE, x = MouseMenuHold.SLOP + 1f))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(MouseMenuHold.HOLD_MS))
+        assertFalse(state<Boolean>("drawerOpenState").value)
+    }
+
+    @Test fun holdingTheMiddleButtonOfACapturedTouchpadKeepsTheMenuClosed() {
+        assertTrue(captured(MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.BUTTON_TERTIARY, source = InputDevice.SOURCE_TOUCHPAD))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(MouseMenuHold.HOLD_MS))
+        assertFalse(state<Boolean>("drawerOpenState").value)
+    }
+
     @Test fun openingTheSessionMenuReleasesHeldKeyboardKeys() {
         ReflectionHelpers.getField<HeldInput>(activity, "heldKeys").set(16, 17, true)
         CompositorShadow.keys.clear()
@@ -316,6 +338,21 @@ class SessionInputPointerTest {
             executor.shutdownNow()
             executor.awaitTermination(5, TimeUnit.SECONDS)
             WriterShadow.beforeWheel = null
+        }
+    }
+
+    private fun captured(action: Int, button: Int = 0, x: Float = 0f, source: Int = InputDevice.SOURCE_MOUSE_RELATIVE): Boolean {
+        val tool = if (source == InputDevice.SOURCE_TOUCHPAD) MotionEvent.TOOL_TYPE_FINGER else MotionEvent.TOOL_TYPE_MOUSE
+        val properties = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = tool })
+        val coords = arrayOf(MotionEvent.PointerCoords().apply { this.x = x })
+        val event = MotionEvent.obtain(0, 0, action, 1, properties, coords, 0, button, 1f, 1f, 6, 0,
+            source, 0)
+        ReflectionHelpers.callInstanceMethod<Unit>(event, "setActionButton",
+            ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, button))
+        return try {
+            ReflectionHelpers.callInstanceMethod(activity, "onCapturedPointer", ReflectionHelpers.ClassParameter.from(MotionEvent::class.java, event))
+        } finally {
+            event.recycle()
         }
     }
 
