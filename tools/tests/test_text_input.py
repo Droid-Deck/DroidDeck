@@ -760,6 +760,27 @@ class TextInputTest(unittest.TestCase):
         self.assertFalse(bridge._tap(None, 12),
                          "a tap suppressed for a held key was acknowledged as delivered")
 
+    def test_a_held_existing_mapping_refuses_before_allocating_new_rows(self):
+        helper = runpy.run_path(str(HELPER))
+        bridge_type = helper["XBridge"]
+
+        class FakeBridge:
+            type_text = bridge_type.type_text
+
+            def state(self, name):
+                return SimpleNamespace(handle=None, codes={ord("a"): 1})
+
+            def held_keys(self, handle):
+                return {1}
+
+            def empty_rows(self, display, reserved):
+                raise AssertionError("a held mapped symbol must refuse before reserving rows")
+
+            def _tap(self, handle, keycode):
+                raise AssertionError("a refused frame must not tap")
+
+        self.assertFalse(bridge_type.type_text(FakeBridge(), FakeBridge().state(None), "ab"))
+
     def test_a_held_later_character_refuses_the_frame_before_any_tap(self):
         helper = runpy.run_path(str(HELPER))
         bridge_type = helper["XBridge"]

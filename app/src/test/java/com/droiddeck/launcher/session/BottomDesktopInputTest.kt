@@ -72,7 +72,9 @@ class BottomDesktopInputTest {
 
     @Test
     fun keyboardHostOrderMatchesImeEditingSequence() {
-        val host = KeyboardHost(RuntimeEnvironment.getApplication(), { true }, { BottomDesktop.sendText(it) })
+        val host = KeyboardHost(RuntimeEnvironment.getApplication(), { true }, { text, _, _ ->
+            BottomDesktop.sendText(text)
+        })
         ReflectionHelpers.setField(host, "shown", true)
         val connection = host.onCreateInputConnection(EditorInfo())!!
         connection.commitText("中文", 1)

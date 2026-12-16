@@ -234,6 +234,10 @@ class XBridge:
             if keysym not in seen:
                 seen.add(keysym)
                 needed.append(keysym)
+        held = self.held_keys(handle)
+        if any(keysym in state.codes and state.codes[keysym] in held for keysym in needed):
+            # Refuse before reserving any mapping when a required key that is already mapped is held.
+            return False
         missing = [keysym for keysym in needed if keysym not in state.codes]
         if missing:
             available = self.empty_rows(handle, set(state.codes.values()))

@@ -105,8 +105,9 @@ void text_input_host_preedit(const char *u, size_t n, int a, int b)
 
 void text_input_host_delete(int a, int b) { (void)a; (void)b; }
 void clipboard_host_text(char *u, size_t n) { (void)n; free(u); }
-int droiddeck_on_text_input_fallback(const char *u, int n, int token)
+int droiddeck_on_text_input_fallback(const char *u, int n, int token, uint32_t generation)
 {
+    (void)generation;
     if (!g_fallback_accept) return 0;
     if (n == 3 && memcmp(u, "x11", 3) == 0) {
         g_fallback_token = token;

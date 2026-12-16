@@ -2429,6 +2429,7 @@ static void desktop_set_zorder(struct wl_client *c, struct wl_resource *r, struc
     g_zorder = copy;
     g_zorder_count = count;
     apply_zorder();
+    droiddeck_text_input_refocus();
     schedule_render();
 }
 static const struct droiddeck_desktop_v1_interface desktop_impl = {

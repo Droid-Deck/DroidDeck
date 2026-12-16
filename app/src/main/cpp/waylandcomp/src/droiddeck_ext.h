@@ -19,7 +19,7 @@ int droiddeck_key_is_down(uint32_t evdev);
 void droiddeck_dispatch_pending_input(void);
 
 void droiddeck_on_clipboard_text(const char *utf8, int len);
-int droiddeck_on_text_input_fallback(const char *utf8, int len, int token);
+int droiddeck_on_text_input_fallback(const char *utf8, int len, int token, uint32_t generation);
 void droiddeck_on_text_input(int enabled, const char *program, int x, int y, int w, int h);
 
 

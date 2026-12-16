@@ -245,7 +245,7 @@ public final class WaylandCompositor {
     }
 
     public interface TextInputFallbackListener {
-        boolean onTextInputFallback(String text, int token);
+        boolean onTextInputFallback(String text, int token, int generation);
     }
 
     private static volatile TextInputFallbackListener textInputFallbackListener;
@@ -259,10 +259,10 @@ public final class WaylandCompositor {
     }
 
     @SuppressWarnings("unused")
-    static boolean onTextInputFallback(byte[] utf8, int token) {
+    static boolean onTextInputFallback(byte[] utf8, int token, int generation) {
         TextInputFallbackListener l = textInputFallbackListener;
         if (l == null || utf8 == null) return false;
-        return l.onTextInputFallback(new String(utf8, java.nio.charset.StandardCharsets.UTF_8), token);
+        return l.onTextInputFallback(new String(utf8, java.nio.charset.StandardCharsets.UTF_8), token, generation);
     }
 
     private static byte[] utf8(String s) {

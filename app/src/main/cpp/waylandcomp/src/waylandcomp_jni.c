@@ -94,7 +94,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
             g_on_pointer_lock = (*env)->GetStaticMethodID(env, g_compositor_cls, "onPointerLock", "(ZII)V");
             g_on_clipboard = (*env)->GetStaticMethodID(env, g_compositor_cls, "onClipboardText", "([B)V");
             g_on_text_input_fallback = (*env)->GetStaticMethodID(env, g_compositor_cls, "onTextInputFallback",
-                                                                "([BI)Z");
+                                                                "([BII)Z");
             g_on_text_input = (*env)->GetStaticMethodID(env, g_compositor_cls, "onTextInput",
                                                         "(ZLjava/lang/String;IIII)V");
             g_on_overlay_planes = (*env)->GetStaticMethodID(env, g_compositor_cls, "onOverlayPlanes", "(I)V");
@@ -206,7 +206,7 @@ void droiddeck_on_clipboard_text(const char *utf8, int len) {
     (*env)->DeleteLocalRef(env, arr);
 }
 
-int droiddeck_on_text_input_fallback(const char *utf8, int len, int token) {
+int droiddeck_on_text_input_fallback(const char *utf8, int len, int token, uint32_t generation) {
     JNIEnv *env;
     if (len <= 0 || token <= 0 || !utf8 || !g_compositor_cls || !g_on_text_input_fallback || !(env = thread_env()))
         return 0;
@@ -214,7 +214,7 @@ int droiddeck_on_text_input_fallback(const char *utf8, int len, int token) {
     if (!arr) { (*env)->ExceptionClear(env); return 0; }
     (*env)->SetByteArrayRegion(env, arr, 0, len, (const jbyte *)utf8);
     jboolean accepted = (*env)->CallStaticBooleanMethod(env, g_compositor_cls, g_on_text_input_fallback, arr,
-                                                        (jint)token);
+                                                        (jint)token, (jint)generation);
     if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); accepted = JNI_FALSE; }
     (*env)->DeleteLocalRef(env, arr);
     return accepted == JNI_TRUE ? 1 : 0;

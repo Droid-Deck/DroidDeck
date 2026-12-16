@@ -304,7 +304,7 @@ static int on_wake(int fd, uint32_t mask, void *data) {
                 else g_next_token++;
                 token = g_next_token;
                 g_pending_token = 0;
-                if (droiddeck_on_text_input_fallback(m->text ? m->text : "", (int)m->len, token)) {
+                if (droiddeck_on_text_input_fallback(m->text ? m->text : "", (int)m->len, token, m->generation)) {
                     g_pending_token = token;
                     g_pending_submit = m->a;
                     g_pending_submit_generation = generation;

@@ -14,6 +14,7 @@ import java.io.IOException
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 private enum class TextDelivery(val result: Int) {
     NOT_DELIVERED(WaylandCompositor.TEXT_NOT_DELIVERED),
@@ -54,13 +55,14 @@ private class SessionTextDelivery(private val appContext: Context) {
     private var runningToken = 0
     private var failedToken = 0
     private val guestListener = object : WaylandCompositor.TextInputFallbackListener {
-        override fun onTextInputFallback(text: String, token: Int): Boolean {
+        override fun onTextInputFallback(text: String, token: Int, generation: Int): Boolean {
+            val recipient = generation
             synchronized(lock) {
                 if (!active || pendingToken != 0 || failedToken != 0 || token <= 0) return false
-                val received = generation
+                val received = this.generation
                 pendingToken = token
                 val posted = try {
-                    handler.post { enqueue(text, received, token) }
+                    handler.post { enqueue(text, received, token, recipient) }
                 } catch (e: RuntimeException) {
                     false
                 }
@@ -114,9 +116,10 @@ private class SessionTextDelivery(private val appContext: Context) {
         if (detached.third != 0) complete(detached.third)
     }
 
-    private fun enqueue(text: String, received: Long, token: Int) {
+    private fun enqueue(text: String, received: Long, token: Int, recipient: Int) {
         val currentFocus = synchronized(lock) { if (active && generation == received) focusCheck else null }
-        if (currentFocus == null || !currentFocus() || !WaylandCompositor.isTextInputFallbackListener(guestListener)) {
+        if (currentFocus == null || !currentFocus() || !WaylandCompositor.isTextInputFallbackListener(guestListener) ||
+            WaylandCompositor.textInputGeneration() != recipient) {
             Log.d(TAG, "guest text fallback skipped outside the active focused session")
             complete(token)
             return
@@ -136,7 +139,7 @@ private class SessionTextDelivery(private val appContext: Context) {
         try {
             queue.execute {
                 try {
-                    val delivery = send(bytes, received, token)
+                    val delivery = send(bytes, received, token, recipient)
                     if (delivery == TextDelivery.UNRESOLVED) recover(token)
                     else complete(token, delivery)
                 } finally {
@@ -240,7 +243,8 @@ private class SessionTextDelivery(private val appContext: Context) {
         }
     }
 
-    private fun send(bytes: ByteArray, received: Long, token: Int): TextDelivery {
+    private fun send(bytes: ByteArray, received: Long, token: Int, recipient: Int): TextDelivery {
+        if (WaylandCompositor.textInputGeneration() != recipient) return TextDelivery.NOT_DELIVERED
         val live = LocalSocket()
         if (!claim(live, received, token)) {
             close(live)
@@ -250,19 +254,27 @@ private class SessionTextDelivery(private val appContext: Context) {
         try {
             live.connect(LocalSocketAddress(endpoint().path, LocalSocketAddress.Namespace.FILESYSTEM))
             live.soTimeout = TIMEOUT_MS
-            if (!isCurrent(received)) return TextDelivery.NOT_DELIVERED
-            val out = live.outputStream
-            out.write(lengthPrefix(bytes.size))
-            requested = true
-            out.write(bytes)
-            out.flush()
-            val input = live.inputStream
+            if (!isCurrent(received) || WaylandCompositor.textInputGeneration() != recipient) {
+                return TextDelivery.NOT_DELIVERED
+            }
+            val watch = RecipientWatch(live, received, recipient)
+            watch.start()
             val ack = try {
-                input.read()
-            } catch (e: IOException) {
-                // Android may report a socket read timeout as a plain IOException.
-                requestCancel(live)
-                input.read()
+                val out = live.outputStream
+                out.write(lengthPrefix(bytes.size))
+                requested = true
+                out.write(bytes)
+                out.flush()
+                val input = live.inputStream
+                try {
+                    input.read()
+                } catch (e: IOException) {
+                    // Android may report a socket read timeout as a plain IOException.
+                    requestCancel(live)
+                    input.read()
+                }
+            } finally {
+                watch.stop()
             }
             if (ack == 0) Log.d(TAG, "guest did not complete text delivery")
             if (ack != 0 && ack != 1 && isCurrent(received)) Log.w(TAG, "guest did not acknowledge text delivery")
@@ -278,6 +290,40 @@ private class SessionTextDelivery(private val appContext: Context) {
         } finally {
             release(live)
             close(live)
+        }
+    }
+
+    /** Cancels the helper frame once native focus moves away from the recipient it was typed for. */
+    private inner class RecipientWatch(
+        private val live: LocalSocket,
+        private val received: Long,
+        private val recipient: Int,
+    ) {
+        private val done = AtomicBoolean(false)
+        private val thread = Thread({
+            while (!done.get()) {
+                if (!isCurrent(received) || WaylandCompositor.textInputGeneration() != recipient) {
+                    if (done.compareAndSet(false, true)) requestCancel(live)
+                    return@Thread
+                }
+                try {
+                    Thread.sleep(RECIPIENT_WATCH_MS)
+                } catch (e: InterruptedException) {
+                    return@Thread
+                }
+            }
+        }, "session-text-recipient").apply { isDaemon = true }
+
+        fun start() { thread.start() }
+
+        fun stop() {
+            done.set(true)
+            thread.interrupt()
+            try {
+                thread.join(100)
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
         }
     }
 
@@ -345,6 +391,7 @@ private class SessionTextDelivery(private val appContext: Context) {
         const val MAX_BYTES = 65536
         const val TIMEOUT_MS = 3000
         const val FALLBACK_CHECK_MS = 500L
+        const val RECIPIENT_WATCH_MS = 5L
         const val INITIAL_DELAY_MS = 500L
         const val MAX_DELAY_MS = 5000L
     }
