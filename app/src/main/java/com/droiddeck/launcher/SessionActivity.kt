@@ -4062,6 +4062,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun onSessionEnded(status: Int) {
         recordFexKernelRejection(SessionState.logFile)
         ended = true
+        runOnUiThread { com.droiddeck.launcher.session.KeepTopActivity.end() }
         runOnUiThread { refreshAirTriggers() }
         ++steamVrRequestGeneration
         if (isInPictureInPictureMode) {
@@ -5353,6 +5354,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             panelMode(mode)
             SessionState.secondScreenDisplay = selectedSecondScreenDisplay
             updateKeyboardRoute()
+            com.droiddeck.launcher.session.KeepTopActivity.rearm()
+            updateKeepTop()
         } catch (e: Exception) {
             Log.w(TAG, "could not show second-screen controls on ${target.name}", e)
             closeSecondScreen(reset = true)
@@ -5924,6 +5927,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun closeSecondScreen(reset: Boolean) {
+        com.droiddeck.launcher.session.KeepTopActivity.release()
         dropDockedDrawer()
         val focused = secondScreenPresentation?.window?.decorView?.hasWindowFocus() == true
         secondScreenPresentation?.closeControls()
@@ -7303,10 +7307,26 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         uiHandler.removeCallbacks(topBackRetry)
         takeTopBack()
         if (!isTopResumedActivity) focusLeftForOtherDisplay()
+        updateKeepTop()
+    }
+
+    /** Raised only while the session's activity holds the focus, since that is when it can take the audio focus for the first display. */
+    private fun updateKeepTop() {
+        val keepTop = com.droiddeck.launcher.session.KeepTopActivity
+        if (!started || !resumed || ended || pipUi || isInPictureInPictureMode || isFinishing || runtimeRemovalBlocked) {
+            keepTop.end()
+            return
+        }
+        val page = secondScreenPresentation
+        if (page?.isShowing != true) {
+            keepTop.release()
+            return
+        }
+        if (topResumed && keepTop.holdAudioFocus(applicationContext)) keepTop.show(applicationContext, page.display.displayId)
     }
 
     private fun takeTopBack() {
-        if (topResumed || !resumed || pipUi || !SessionState.running ||
+        if (topResumed || !resumed || pipUi || (!SessionState.running && !com.droiddeck.launcher.session.KeepTopActivity.up) ||
             com.droiddeck.launcher.ui.SessionTyping.focused) return
         val wait = topTakenBackAt + 250L - SystemClock.uptimeMillis()
         if (wait > 0) {
@@ -7334,6 +7354,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         uiHandler.removeCallbacks(topBackRetry)
         cancelFocusReclaim()
         departureCleanup()
+        com.droiddeck.launcher.session.KeepTopActivity.end()
         super.onPause()
     }
 
@@ -8036,6 +8057,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     override fun onDestroy() {
+        com.droiddeck.launcher.session.KeepTopActivity.end()
         com.droiddeck.launcher.agent.AgentDrawer.detach(agentDrawerHost)
         com.droiddeck.launcher.power.PowerManager.setTargetListener {}
         releaseFreezeHold()

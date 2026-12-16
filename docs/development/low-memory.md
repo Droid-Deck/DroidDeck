@@ -290,6 +290,21 @@ device:
   it back only when the page closed, which with a companion is the end of the game. It now takes it
   back 0.4 s after the touch, unless the touch put the cursor in a text field there or the page is
   the terminal.
+- Taking the focus back still leaves a gap: the workers stay at 50 for about 80 ms after it, and
+  lmkd killed them there. So while a page covers the second screen, a transparent DroidDeck activity
+  (`KeepTopActivity`) sits on that screen under it. A killed launcher then restarts below it, the
+  focus stays with DroidDeck, and a touch on the page that moves the focus moves it to DroidDeck,
+  so the app stays at 0 throughout. The activity takes no touches or focus of its own, and it goes
+  when the page closes, the session leaves the front or goes into picture-in-picture, so the
+  launcher there and apps opened over it are never covered. This guard was tried once before and
+  dropped for three side effects: it swallowed touches meant for the launcher, apps that track the
+  top activity of that screen saw it, and the Thor played the game at the bottom screen's volume.
+  The first two came from leaving it up without a page over it.
+- The Thor's Game Assistant plays every app with a task on the second screen at that screen's
+  volume, unless the app holds the audio focus it asked for while focused on the first screen. On
+  devices with the Game Assistant the session therefore asks for transient audio focus (game usage,
+  so music from other apps is ducked rather than stopped) when it comes to the front with a page
+  up, keeps it until it leaves the front, and only then raises the guard.
 
 What a game does to the zone, measured with a probe that takes GPU memory through the same ioctl:
 
