@@ -8,7 +8,11 @@ same service the client uses for Auto-Cloud) for the game's cloud files, keeps t
 Mac home in a cache beside it, links them into the home, and sends saves made or changed here back under their Windows
 names. Machlator's own cloud copy of the home skips links, so these saves stay out of it.
 
-    droiddeck-machlator-cloud sync [--budget <seconds>] <machlator data dir> <appid>
+The launcher holds logs/windows-cloud.lock from before its first sync until after its last. A sync asked for outside a
+launch (--if-free: Steam reported the game out of sync, or the player asked Steam to retry) runs only while that lock is
+free, and stops fetching once a launch waits for it (logs/windows-cloud.waiting holds the launcher's pid).
+
+    droiddeck-machlator-cloud sync [--budget <seconds> | --if-free] <machlator data dir> <appid>
 """
 
 import base64
@@ -314,6 +318,8 @@ class Sync:
         self.state_path = self.cache / "state.json"
         self.owner_path = self.cache / "account"
         self.shared_path = self.cache / "other-account"
+        self.waiting_path = Path(data_dir) / "logs" / "windows-cloud.waiting"
+        self.yields = False
         self.staged = self.cache / "staged"
         self.account = None
         self.state = {}
@@ -635,6 +641,14 @@ class Sync:
         except SteamError as e:
             say("Steam may show these saves as out of sync: %s" % e)
 
+    def launch_waits(self):
+        if not self.yields:
+            return False
+        try:
+            return os.path.exists("/proc/%d" % int(self.waiting_path.read_text()))
+        except (OSError, ValueError):
+            return False
+
     def staged_path(self, name):
         return self.staged / name.replace("%", "")
 
@@ -652,6 +666,9 @@ class Sync:
         background = False
         try:
             while pending:
+                if self.launch_waits():
+                    say("the game is starting: its own sync fetches the other %d" % len(pending))
+                    break
                 if deadline and time.monotonic() > deadline:
                     deadline = None
                     say("%d fetched; the other %d are fetched while the game runs and go in at the next sync"
@@ -707,7 +724,10 @@ class Sync:
 def main(argv):
     args = argv[1:]
     budget = None
-    if args[1:2] == ["--budget"] and len(args) > 2 and args[2].isdigit():
+    if_free = args[1:2] == ["--if-free"]
+    if if_free:
+        del args[1]
+    elif args[1:2] == ["--budget"] and len(args) > 2 and args[2].isdigit():
         budget = int(args[2])
         del args[1:3]
     if len(args) != 3 or args[0] != "sync" or not args[2].isdigit():
@@ -716,12 +736,32 @@ def main(argv):
     data_dir, appid = args[1], int(args[2])
     if appid not in LAYOUTS:
         return 0
+    if not if_free:
+        return sync_once(data_dir, appid, budget, False)
+    import fcntl
+    try:
+        lock = open(Path(data_dir) / "logs" / "windows-cloud.lock", "a")
+    except OSError as e:
+        say("saves not synced: %s" % e)
+        return 0
+    with lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            say("asked to sync while the game or another sync has these saves: left to that")
+            return 0
+        return sync_once(data_dir, appid, None, True)
+
+
+def sync_once(data_dir, appid, budget, if_free):
     port = devtools_port()
     if port is None:
         say("no Steam client to ask: saves not synced")
         return 0
     try:
-        Sync(data_dir, appid, DevTools(port)).run(budget)
+        sync = Sync(data_dir, appid, DevTools(port))
+        sync.yields = if_free
+        sync.run(budget)
     except (OSError, ValueError, SteamError) as e:
         say("saves not synced: %s" % e)
     return 0

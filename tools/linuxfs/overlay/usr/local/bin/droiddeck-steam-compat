@@ -715,6 +715,80 @@ def launch_steamvr():
         say("SteamVR library launch failed: %s" % e)
 
 
+# Steam cannot place a Mac build's Windows saves itself, so its own sync leaves such a game "Out of sync". The saves
+# helper does that sync when Steam reports the game out of sync and when the player asks Steam to retry.
+CLOUD_BINDING = "droiddeckCloudSync"
+CLOUD_HELPER = "/usr/local/bin/droiddeck-machlator-cloud"
+CLOUD_AUTO_GAP = 300
+CLOUD_JS = r"""
+(() => {
+  if (window.__droiddeckCloud) return "present";
+  const cloud = SteamClient.Cloud, apps = SteamClient.Apps;
+  if (typeof cloud?.RetryAppSync !== "function" || typeof apps?.RegisterForAppDetails !== "function") return "unavailable";
+  const OUT_OF_SYNC = 5;
+  const self = { watched: new Map(), status: new Map() };
+  const ask = (why, appid) => {
+    if (typeof window.__BINDING__ === "function") window.__BINDING__(why + ":" + appid);
+  };
+  const retry = cloud.RetryAppSync;
+  const wrapped = function (appid, ...args) {
+    if (self.watched.has(Number(appid))) ask("retry", Number(appid));
+    return retry.call(this, appid, ...args);
+  };
+  cloud.RetryAppSync = wrapped;
+  if (cloud.RetryAppSync !== wrapped) return "unavailable";
+  self.watch = appids => {
+    for (const appid of appids) {
+      if (self.watched.has(appid)) continue;
+      self.watched.set(appid, apps.RegisterForAppDetails(appid, details => {
+        const status = details?.eCloudStatus, was = self.status.get(appid);
+        self.status.set(appid, status);
+        if (status === OUT_OF_SYNC && was !== OUT_OF_SYNC) ask("status", appid);
+      }));
+    }
+    return self.watched.size;
+  };
+  window.__droiddeckCloud = self;
+  return "installed";
+})()
+""".replace("__BINDING__", CLOUD_BINDING)
+
+
+def machlator_cloud_dirs(steam_root):
+    """Machlator data folders whose Windows saves the helper has synced at a launch, by app."""
+    found = {}
+    for library in COMPAT["libraries"](steam_root):
+        base = os.path.join(library, "steamapps", "compatdata")
+        try:
+            names = os.listdir(base)
+        except OSError:
+            continue
+        for name in names:
+            data = os.path.join(base, name, "machlator")
+            if name.isascii() and name.isdecimal() and os.path.isfile(os.path.join(data, "windows-cloud", "account")):
+                found.setdefault(int(name), data)
+    return found
+
+
+def cloud_request(payload):
+    """(asked by the player, appid) of a sync request from Steam's UI, or None."""
+    why, _, appid = payload.partition(":") if isinstance(payload, str) else ("", "", "")
+    if why not in ("retry", "status") or not (appid.isascii() and appid.isdecimal() and len(appid) <= 10):
+        return None
+    return why == "retry", int(appid)
+
+
+def start_cloud_sync(data, appid):
+    try:
+        os.makedirs(os.path.join(data, "logs"), exist_ok=True)
+        with open(os.path.join(data, "logs", "windows-cloud.txt"), "a") as log:
+            return subprocess.Popen([CLOUD_HELPER, "sync", "--if-free", data, str(appid)], stdin=subprocess.DEVNULL,
+                                    stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+                                    env={**os.environ, "LD_PRELOAD": ""})
+    except OSError as e:
+        say("Windows saves of app %d not synced: %s" % (appid, e))
+
+
 def choose_file(options):
     import gi
     gi.require_version("Gdk", "3.0")
@@ -1145,6 +1219,40 @@ class Helper:
         self.download_pause_undone = False
         self.download_pause_state = None
         self.download_pause_next = 0
+        self.cloud_page = None
+        self.cloud_next = 0
+        self.cloud_dirs = {}
+        self.cloud_runs = {}
+        self.cloud_auto = {}
+
+    def sync_cloud(self):
+        if time.monotonic() < self.cloud_next:
+            return
+        self.cloud_next = time.monotonic() + 15
+        self.cloud_dirs = machlator_cloud_dirs(self.steam_root)
+        if not self.cloud_dirs:
+            return
+        try:
+            if self.cloud_page is not self.page:
+                self.page.call("Runtime.addBinding", {"name": CLOUD_BINDING})
+                if self.page.evaluate(CLOUD_JS) not in ("installed", "present"):
+                    return
+                self.cloud_page = self.page
+            self.page.evaluate("window.__droiddeckCloud.watch(%s)" % json.dumps(sorted(self.cloud_dirs)))
+        except RuntimeError as e:
+            say("Windows saves: Steam's sync requests are not followed (%s)" % e)
+
+    def cloud_sync(self, asked, appid):
+        data = self.cloud_dirs.get(appid)
+        run = self.cloud_runs.get(appid)
+        if data is None or run is not None and run.poll() is None:
+            return
+        # Steam reports the same state again whenever the cloud changes; only the player's own retry is always followed.
+        if not asked and time.monotonic() < self.cloud_auto.get(appid, 0):
+            return
+        self.cloud_auto[appid] = time.monotonic() + CLOUD_AUTO_GAP
+        say("syncing the Windows saves of app %d (%s)" % (appid, "retry in Steam" if asked else "Steam reports it out of sync"))
+        self.cloud_runs[appid] = start_cloud_sync(data, appid)
 
     def sync_controls(self):
         try:
@@ -1567,6 +1675,10 @@ class Helper:
                 hdr_request(e.get("params", {}).get("payload"))
             if called(e, FILE_BINDING) and isinstance(e.get("params", {}).get("payload"), str):
                 self.open_chooser(e["params"]["payload"])
+            if called(e, CLOUD_BINDING):
+                request = cloud_request(e.get("params", {}).get("payload"))
+                if request:
+                    self.cloud_sync(*request)
         return events
 
     def serve_files(self):
@@ -1576,6 +1688,7 @@ class Helper:
             self.sync_windows()
             self.sync_ui_lite()
             self.sync_download_pause()
+            self.sync_cloud()
             sources = [self.page.ws] + ([self.chooser[1].stdout] if self.chooser is not None else [])
             sources += [page.ws for page in self.windows.values()]
             queued = self.page.ws.pending() or bool(self.page.events)
@@ -1600,6 +1713,7 @@ class Helper:
             self.sync_windows()
             self.sync_ui_lite()
             self.sync_download_pause()
+            self.sync_cloud()
             sources = [self.page.ws] + ([watcher] if watcher.fileno() >= 0 else [])
             sources += [page.ws for page in self.windows.values()]
             if self.chooser is not None:

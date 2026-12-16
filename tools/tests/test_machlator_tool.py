@@ -184,6 +184,35 @@ class MachlatorToolTest(unittest.TestCase):
         else:
             self.fail("the sync helper outlived the stopped launcher")
 
+    def test_a_launch_waits_for_a_sync_steam_asked_for_and_tells_it_so(self):
+        if shutil.which("bash") is None or shutil.which("flock") is None or os.name == "nt":
+            self.skipTest("needs bash and flock")
+        import fcntl
+        ran = self.tmp / "ran"
+        self.make_runtime("#!/bin/sh\ntouch %s\n" % ran)
+        launcher = self.tmp / "machlator-tool"
+        launcher.write_text(COMPAT["MAC_LAUNCHER_SH"].replace(COMPAT["MAC_RUNTIME"], str(self.runtime)))
+        launcher.chmod(0o755)
+        logs = self.tmp / "compat" / "machlator" / "logs"
+        logs.mkdir(parents=True)
+        env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(self.tmp / "compat"), SteamAppId="1562430",
+                   HOME=str(self.tmp), DD_MACHLATOR_APPS=str(self.tmp / "apps"), DD_MACHLATOR_CLOUD="/nonexistent")
+        with open(logs / "windows-cloud.lock", "a") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            proc = subprocess.Popen([str(launcher), "run", "/games/x.app"], env=env)
+            self.addCleanup(lambda: proc.poll() is not None or proc.kill())
+            waiting = logs / "windows-cloud.waiting"
+            for _ in range(100):
+                if waiting.exists() and waiting.read_text().strip():
+                    break
+                time.sleep(0.05)
+            self.assertEqual(int(waiting.read_text()), proc.pid)
+            time.sleep(0.3)
+            self.assertFalse(ran.exists())
+        self.assertEqual(proc.wait(timeout=10), 0)
+        self.assertTrue(ran.exists())
+        self.assertFalse(waiting.exists())
+
     def test_the_session_passes_touches_only_to_running_mac_games(self):
         if shutil.which("bash") is None or os.name == "nt":
             self.skipTest("needs bash")

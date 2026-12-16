@@ -728,13 +728,23 @@ reap() {
 }
 windows_cloud() {
   [ -n "${SteamAppId:-}" ] && [ -x "$cloud" ] || return 0
-  LD_PRELOAD= "$cloud" sync "$@" "$data" "$SteamAppId" >> "$data/logs/windows-cloud.txt" 2>&1 &
+  LD_PRELOAD= "$cloud" sync "$@" "$data" "$SteamAppId" >> "$data/logs/windows-cloud.txt" 2>&1 9>&- &
   started $!
   reap
 }
+# A sync that Steam's UI asked for runs under this lock and gives way to a waiting launch. The launch holds the lock
+# until its last sync is done, so no such sync runs beside the game.
+if command -v flock > /dev/null 2>&1 && exec 9>> "$data/logs/windows-cloud.lock"; then
+  echo $$ > "$data/logs/windows-cloud.waiting"
+  flock 9 &
+  started $!
+  reap
+  rm -f "$data/logs/windows-cloud.waiting"
+  [ -z "$stopped" ] || exit 143
+fi
 windows_cloud --budget 60
 [ -z "$stopped" ] || exit 143
-${DD_TASKSET:-} @RUNTIME@ --data "$data" "$@" > "$data/logs/last-run.txt" 2>&1 &
+${DD_TASKSET:-} @RUNTIME@ --data "$data" "$@" > "$data/logs/last-run.txt" 2>&1 9>&- &
 started $!
 # droiddeck-session passes touches through to the games listed here while their process lives (Machlator makes a
 # finger the mouse). The game's pid and its start time (/proc/<pid>/stat field 22) tell it from a later process given

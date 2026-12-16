@@ -351,6 +351,42 @@ class SyncTest(unittest.TestCase):
         self.assertNotIn(PREFIX + "ManualSave-2/sav.dat", self.cloud.files)
         self.assertNotIn("Cloud.BeginAppUploadBatch#1", self.cloud.calls)
 
+    @unittest.skipUnless(hasattr(os, "fork"), "needs flock")
+    def test_a_sync_asked_for_in_steam_is_left_out_while_a_launch_holds_the_saves(self):
+        import fcntl
+        (self.data / "logs").mkdir(parents=True)
+        self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"one")
+        asked = ["x", "sync", "--if-free", str(self.data), str(APP)]
+        with mock.patch.object(MC, "devtools_port", lambda: 1), mock.patch.object(MC, "DevTools", lambda port: self.cloud):
+            with open(self.data / "logs" / "windows-cloud.lock", "a") as held:
+                fcntl.flock(held, fcntl.LOCK_EX)
+                with contextlib.redirect_stdout(self.log):
+                    self.assertEqual(MC.main(asked), 0)
+                self.assertEqual(self.cloud.calls, [])
+                self.assertIn("left to that", self.log.getvalue())
+            with contextlib.redirect_stdout(self.log):
+                self.assertEqual(MC.main(asked), 0)
+        self.assertEqual((self.saves / "ManualSave-1" / "sav.dat").read_bytes(), b"one")
+
+    def test_a_sync_asked_for_in_steam_stops_fetching_once_a_launch_waits(self):
+        self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"one", 1000, ("All",))
+        (self.data / "logs").mkdir(parents=True)
+        waiting = self.data / "logs" / "windows-cloud.waiting"
+        waiting.write_text("%d\n" % os.getpid())
+        sync = MC.Sync(self.data, APP, self.cloud)
+        sync.yields = True
+        with mock.patch.object(MC.os.path, "exists", lambda path: True), contextlib.redirect_stdout(self.log):
+            sync.run()
+        self.assertFalse((self.saves / "ManualSave-1" / "sav.dat").exists())
+        self.assertEqual(self.cloud.platforms[PREFIX + "ManualSave-1/sav.dat"], ["All"])
+        waiting.unlink()
+        sync = MC.Sync(self.data, APP, self.cloud)
+        sync.yields = True
+        with contextlib.redirect_stdout(self.log):
+            sync.run()
+        self.assertEqual((self.saves / "ManualSave-1" / "sav.dat").read_bytes(), b"one")
+        self.assertEqual(self.cloud.platforms[PREFIX + "ManualSave-1/sav.dat"], ["Windows"])
+
     def test_a_sync_stopped_while_it_puts_the_clouds_newer_copy_back_deletes_nothing(self):
         self.cloud.put(PREFIX + "QuickSave-1/sav.dat", b"pc 2", ts=3000)
         self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"other")
