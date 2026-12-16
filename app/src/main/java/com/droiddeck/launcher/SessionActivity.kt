@@ -628,11 +628,23 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun focusLeftForOtherDisplay() {
         val now = SystemClock.uptimeMillis()
         if (now - otherDisplayTouchedAt >= FOCUS_RECLAIM_WINDOW_MS) return
-        if (menuShownOnBottom() || secondScreenPresentation?.isShowing == true) menuTouchedElsewhere = true
+        if (menuShownOnBottom()) menuTouchedElsewhere = true
+        else if (secondScreenPresentation?.isShowing == true) pageTouched()
         else if (now - dockedMenuClosedAt < FOCUS_RECLAIM_WINDOW_MS) {
             menuTouchedElsewhere = true
             reclaimFocusAfterMenu()
         }
+    }
+
+    /**
+     * A page on the other display (a companion, the stats) stays up for the whole game, so its touches are answered
+     * right away instead of when it closes: until then the session would sit at adj 50, which lmkd's critical level
+     * kills, and run at about half its frame rate.
+     */
+    private fun pageTouched() {
+        if (menuShownOnBottom() || secondScreenPresentation?.isShowing != true) return
+        menuTouchedElsewhere = true
+        reclaimFocusAfterMenu()
     }
 
     /**
@@ -654,7 +666,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             com.droiddeck.launcher.ui.SessionTyping.focused || android.os.Build.VERSION.SDK_INT < 29) return@Runnable
         // The terminal on the other display is typed into there, so it keeps the focus the menu's touch gave it.
         if (secondScreenMode == SecondScreenMode.TERMINAL && secondScreenPresentation?.isShowing == true) return@Runnable
-        Log.i(TAG, "menu on the other display closed; taking focus back")
+        // A text field on a page there is being typed into.
+        if (secondScreenPresentation?.let { it.isShowing && it.currentFocus?.onCheckIsTextEditor() == true } == true) return@Runnable
+        Log.i(TAG, "focus left for the other display; taking it back")
         com.droiddeck.launcher.ui.DualScreenPanel.moveTaskToFront(this, taskId)
     }
 
@@ -5401,7 +5415,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         onMenu = { drawerOpen = true },
         picker = ::bottomScreenPicker,
         panel = ::bottomPanel,
-        onTouched = { otherDisplayTouchedAt = SystemClock.uptimeMillis() },
+        onTouched = {
+            otherDisplayTouchedAt = SystemClock.uptimeMillis()
+            pageTouched()
+        },
         onMenuTouched = {
             menuTouchedElsewhere = true
             if (drawerPinned) {
@@ -7296,10 +7313,20 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             uiHandler.postDelayed(topBackRetry, wait)
             return
         }
-        if (!com.droiddeck.launcher.core.MemoryStall.now()) return
+        if (!com.droiddeck.launcher.core.MemoryStall.now() && !bottomPageCovers()) return
+        Log.i(TAG, "the other display took the focus; taking it back")
         topTakenBackAt = SystemClock.uptimeMillis()
         com.droiddeck.launcher.ui.DualScreenPanel.moveTaskToFront(this, taskId)
     }
+
+    /**
+     * The page on the other display lies over every activity there, so only a touch on the page itself moves the
+     * focus there on purpose (answered by [pageTouched]). Any other move is Android restarting that display's
+     * launcher after lmkd killed it: on the Thor the focus goes 35 ms after the kill, with no PSI stall to show for
+     * it, and the session at 50 is killed 100 to 200 ms later.
+     */
+    private fun bottomPageCovers() = secondScreenPresentation?.isShowing == true && !menuShownOnBottom() &&
+        SystemClock.uptimeMillis() - otherDisplayTouchedAt >= FOCUS_RECLAIM_WINDOW_MS
 
     override fun onPause() {
         SessionState.freezeScreen = null

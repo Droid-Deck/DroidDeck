@@ -280,6 +280,16 @@ device:
   session's activity therefore moves its task back to the front whenever it loses the focus, at
   most once every 250 ms. It does not while the session is in picture-in-picture or the session's
   typing window holds the focus, and leaves the focus alone when memory does not stall.
+- That stall test misses it on the Thor: the focus goes about 35 ms after the launcher is killed,
+  before it restarts, and the session dies 100 to 200 ms later, while `full` avg10 reads under 0.5.
+  When one of DroidDeck's pages covers the second screen (a companion, the stats), nothing there can
+  take the focus on purpose except a touch on that page, since the page lies over every activity
+  on that screen. So while it covers the screen and has not been touched for 1.5 s, the session
+  takes the focus back at once whatever the pressure.
+- A touch on that page moves the focus too, to the launcher underneath, and the session used to get
+  it back only when the page closed, which with a companion is the end of the game. It now takes it
+  back 0.4 s after the touch, unless the touch put the cursor in a text field there or the page is
+  the terminal.
 
 What a game does to the zone, measured with a probe that takes GPU memory through the same ioctl:
 
