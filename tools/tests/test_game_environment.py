@@ -4838,6 +4838,17 @@ class ForeignSystemDllTest(unittest.TestCase):
             self.assertEqual(0x8664, MODULE["pe_machine"](windows / "system32/ucrtbase.dll"))
             self.assertEqual([], self.run_repair(Path(tmp) / "missing", proton))
 
+    def test_repair_does_not_unlink_another_writers_staging_link(self):
+        with tempfile.TemporaryDirectory() as root:
+          proton, compat, windows = self.prefix(root)
+          dll = windows / "system32/ucrtbase.dll"
+          dll.write_bytes(pe_image(0x8664))
+          pending = dll.with_name(dll.name + ".dd-new")
+          pending.symlink_to("another-writer")
+          self.assertEqual([], self.run_repair(compat, proton))
+          self.assertEqual(Path("another-writer"), pending.readlink())
+          self.assertEqual(0x8664, MODULE["pe_machine"](dll))
+
     def test_ddnatv_and_cross_library_system_dll_symlinks_stay_inside_guest(self):
         target_fn = MODULE["system_dll_target"]
         env = {"DDNATV_ROOT": "/data/user/0/com.droiddeck.launcher/files/linuxfs"}

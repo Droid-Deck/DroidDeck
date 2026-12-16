@@ -1983,30 +1983,6 @@ def newest_foreign_backup(backups):
     return backups[-1][1] if backups else None
 
 
-def restore_compatible_system_dlls(prefix, proton, env=None):
-    restored = []
-    for folder, name, path, source, machines, builtins, backups in prefix_system_dlls(prefix, proton, env, backups_only=True):
-        if not path.is_symlink() or not path.is_file():
-            continue
-        try:
-            if not os.path.samefile(path, source):
-                continue
-        except OSError:
-            continue
-        backup = newest_foreign_backup(backups)
-        if backup is None or backup.is_symlink() or not backup.is_file():
-            continue
-        machine = pe_machine(backup)
-        if machine is None or not PE["machine_compatible"](backup, machines, machine, builtins, name):
-            continue
-        try:
-            os.replace(backup, path)
-        except OSError:
-            continue
-        restored.append("%s/%s (machine 0x%x)" % (folder, name, machine))
-    return restored
-
-
 def guest_path(unix, env=None):
     root = (env["DDNATV_ROOT"] if env and "DDNATV_ROOT" in env else os.environ.get("DDNATV_ROOT", "")).rstrip("/")
     text = str(unix)
@@ -2036,41 +2012,70 @@ def system_dll_target(source, folder, env=None):
     return guest_source
 
 
+def install_system_link(path, target, backup=None):
+  link = path.with_name(path.name + ".dd-new")
+  try:
+    os.symlink(target, link)
+  except OSError:
+    return False
+  try:
+    if backup is not None:
+      os.replace(path, backup)
+    try:
+      os.replace(link, path)
+    except OSError:
+      if backup is not None and not os.path.lexists(path) and os.path.lexists(backup):
+        os.replace(backup, path)
+      raise
+  except OSError:
+    if link.is_symlink():
+      link.unlink()
+    return False
+  return True
+
+
+def restore_compatible_system_dlls(prefix, proton, env=None):
+    restored = []
+    for folder, name, path, source, machines, builtins, backups in prefix_system_dlls(prefix, proton, env, backups_only=True):
+        if not path.is_symlink() or not path.is_file():
+            continue
+        try:
+            if not os.path.samefile(path, source):
+                continue
+        except OSError:
+            continue
+        backup = newest_foreign_backup(backups)
+        if backup is None or backup.is_symlink() or not backup.is_file():
+            continue
+        machine = pe_machine(backup)
+        if machine is None or not PE["machine_compatible"](backup, machines, machine, builtins, name):
+            continue
+        try:
+            os.replace(backup, path)
+        except OSError:
+            continue
+        restored.append("%s/%s (machine 0x%x)" % (folder, name, machine))
+    return restored
+
+
 def repair_foreign_system_dlls(prefix, proton, env=None):
     repaired = []
     for folder, name, path, source, machines, builtins, backups in prefix_system_dlls(prefix, proton, env):
-        broken_link = path.is_symlink() and not path.is_file() and is_wine_dll_link(path)
-        if broken_link:
-            reason = "dangling builtin link"
-        elif path.is_symlink() or not path.is_file():
+        if path.is_symlink():
+            if not path.is_file() and is_wine_dll_link(path):
+              if install_system_link(path, system_dll_target(source, path.parent, env)):
+                repaired.append(f"{folder}/{name} (dangling builtin link)")
             continue
-        else:
-            machine = pe_machine(path)
-            if machine is None or PE["machine_compatible"](path, machines, machine, builtins):
-                continue
-            reason = "machine 0x%x" % machine
-        link = path.parent / (name + ".dd-new")
-        target = system_dll_target(source, path.parent, env)
+        if not path.is_file():
+            continue
+        machine = pe_machine(path)
+        if machine is None or PE["machine_compatible"](path, machines, machine, builtins):
+            continue
         backup = path.parent / (name + FOREIGN_SUFFIX)
         if backups:
             backup = path.parent / (name + FOREIGN_SUFFIX + ".%d" % (backups[-1][0] + 1))
-        try:
-            os.symlink(target, link)
-            if broken_link:
-                os.replace(link, path)
-            else:
-                os.replace(path, backup)
-                try:
-                    os.replace(link, path)
-                except OSError:
-                    if not os.path.lexists(path) and os.path.lexists(backup):
-                        os.replace(backup, path)
-                    raise
-        except OSError:
-            if link.is_symlink():
-                link.unlink()
-            continue
-        repaired.append("%s/%s (%s)" % (folder, name, reason))
+        if install_system_link(path, system_dll_target(source, path.parent, env), backup):
+          repaired.append("%s/%s (machine 0x%x)" % (folder, name, machine))
     return repaired
 
 
