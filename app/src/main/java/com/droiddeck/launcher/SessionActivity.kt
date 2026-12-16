@@ -620,6 +620,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var dockedMenuClosedAt = 0L
     /** The last touch on this activity's window on the other display (the docked menu or a panel). */
     private var otherDisplayTouchedAt = 0L
+    private var menuAppLaunchedAt = 0L
 
     /**
      * Focus left this window. A touch on the menu or a panel on the other display takes it there: while they are up,
@@ -628,7 +629,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
      */
     private fun focusLeftForOtherDisplay() {
         val now = SystemClock.uptimeMillis()
-        if (now - otherDisplayTouchedAt >= FOCUS_RECLAIM_WINDOW_MS) return
+        if (now - otherDisplayTouchedAt >= FOCUS_RECLAIM_WINDOW_MS || now - menuAppLaunchedAt < FOCUS_RECLAIM_WINDOW_MS) return
         if (menuShownOnBottom()) menuTouchedElsewhere = true
         else if (secondScreenPresentation?.isShowing == true) pageTouched()
         else if (now - dockedMenuClosedAt < FOCUS_RECLAIM_WINDOW_MS) {
@@ -1842,11 +1843,16 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun launchAndroidApp(app: HomeApp.LaunchableApp, displayId: Int?) {
         drawerOpen = false
         cancelFocusReclaim()
-        // Chosen from the menu: the focus it takes counts as a touch after a reclaim, kept until the session is next in front.
+        // Chosen from the menu: the focus it takes counts as a touch after a reclaim, kept until the session is next in
+        // front, and the menu touch that chose it is not read as a touch on a page there.
+        val reclaimedBefore = otherAppReclaimedAt
         otherAppReclaimedAt = SystemClock.uptimeMillis()
+        menuAppLaunchedAt = otherAppReclaimedAt
         try {
             HomeApp.launch(this, app, displayId)
         } catch (_: Exception) {
+            otherAppReclaimedAt = reclaimedBefore
+            menuAppLaunchedAt = 0L
             val label = secondScreenDisplays.firstOrNull { it.id == displayId }?.label
             val message = when {
                 displayId == null || displayId == Display.DEFAULT_DISPLAY -> getString(R.string.android_app_open_failed_primary, app.label)
