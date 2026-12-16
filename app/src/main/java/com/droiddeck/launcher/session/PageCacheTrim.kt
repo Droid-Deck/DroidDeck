@@ -14,7 +14,7 @@ import java.util.function.BooleanSupplier
 internal object PageCacheTrim {
     private const val TAG = "PageCacheTrim"
     internal const val MIN_FILE_BYTES = 8L shl 20
-    private const val POLL_MS = 3000L
+    private const val POLL_MS = 500L
     private const val RESCAN_MS = 120_000L
     private val generation = AtomicLong()
 
@@ -28,9 +28,12 @@ internal object PageCacheTrim {
         return Mem(free, file)
     }
 
+    // On some Qualcomm devices file pages live only in the Normal zone and lmkd judges free memory by
+    // that zone alone, so every MB of cache read after a trim uses up the headroom the trim made
+    // there, while MemFree still counts the Movable zone's gigabytes. A game's load reads 1 GB/s.
     fun shouldTrim(mem: Mem, baselineFileKb: Long): Boolean {
         val built = mem.fileKb - baselineFileKb
-        return (mem.freeKb < 2560 * 1024 && built >= 768 * 1024) ||
+        return (mem.freeKb < 2560 * 1024 && built >= 256 * 1024) ||
             (mem.freeKb < 1024 * 1024 && built >= 128 * 1024)
     }
 
