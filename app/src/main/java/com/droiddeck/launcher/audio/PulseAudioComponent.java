@@ -222,10 +222,12 @@ public class PulseAudioComponent extends SessionPart {
         config.add("load-module module-directaudio-native-sink sink_name=DirectAudio performance_mode="
                 + initialPerformanceMode + " adaptive=1 decay=0 limiter=1 watchdog=1 volume=1.0 control_dir=" + deviceControls);
         config.add("set-default-sink DirectAudio");
+        // Direct relay clients bypass PulseAudio. Otherwise its idle sink still renders silence to AAudio.
+        config.add("load-module module-suspend-on-idle timeout=5");
         config.add(".fail");
         if (micFifoPath != null && !micFifoPath.isEmpty()) {
             config.add("load-module module-pipe-source source_name=" + MIC_SOURCE + " file=\""
-                    + micFifoPath + "\" format=s16le rate=48000 channels=1");
+                    + micFifoPath + "\" format=s16le rate=48000 channels=1 source_properties=module-suspend-on-idle.timeout=-1");
             config.add("set-default-source " + MIC_SOURCE);
         }
         FileUtils.writeString(new File(workingDir, "default.pa"), String.join("\n", config));
