@@ -66,7 +66,7 @@ object AutoDriverTrial {
 
     fun current(context: Context): Trial? {
         val p = prefs(context)
-        val release = p.getString("release", null) ?: return null
+        val release = p.getString("release", null)?.takeUnless(::isDdTurnip) ?: return null
         return Trial(
             release, p.getString("name", "").orEmpty(),
             p.getString("display", "").orEmpty(), p.getString("linux", "").orEmpty(),
@@ -76,6 +76,7 @@ object AutoDriverTrial {
     }
 
     fun begin(context: Context, release: String, name: String, display: String, linux: String, previousDisplay: String, previousLinux: String) {
+        if (isDdTurnip(release)) return clear(context)
         prefs(context).edit()
             .putString("release", release).putString("name", name)
             .putString("display", display).putString("linux", linux)
@@ -94,7 +95,10 @@ object AutoDriverTrial {
         prefs(context).edit().clear().commit()
     }
 
-    fun bad(context: Context): Set<String> = prefs(context).getStringSet("bad", emptySet()).orEmpty()
+    /** DD-Turnip is Auto's only Adreno driver, so a trial or bad mark an earlier build left on it counts for nothing. */
+    fun bad(context: Context): Set<String> = prefs(context).getStringSet("bad", emptySet()).orEmpty().filterNot(::isDdTurnip).toSet()
+
+    private fun isDdTurnip(release: String) = release.startsWith("${DriverPairs.DD_TURNIP}:")
 
     @Synchronized
     fun displayStarting(context: Context, display: String) {

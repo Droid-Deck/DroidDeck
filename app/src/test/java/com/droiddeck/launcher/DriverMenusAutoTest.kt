@@ -172,6 +172,57 @@ class DriverMenusAutoTest {
         assertNull(menus.pairBusy)
     }
 
+    @Test fun switchingToManualDuringAutoCheckStillRefreshesChangedSources() {
+        editSourcesDuringAutoCheck(switchToManual = true)
+    }
+
+    @Test fun editingSourcesDuringAutoCheckClearsAutoProgressAndKeepsSelections() {
+        editSourcesDuringAutoCheck(switchToManual = false)
+    }
+
+    private fun editSourcesDuringAutoCheck(switchToManual: Boolean) {
+        XclipseDriver.enabled = true
+        ShadowBuild.setModel("Generic phone")
+        ShadowBuild.setDevice("generic")
+        ReflectionHelpers.setStaticField(VulkanInfo::class.java, "cached", mapOf("device" to "Xclipse 540"))
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        SessionPrefs.setGpuDriverMode(activity, SessionPrefs.GPU_DRIVERS_AUTO)
+        val menus = DriverMenus(activity, Handler(Looper.getMainLooper()))
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        var checks = 0
+        menus.releaseRefresher = {
+            if (++checks == 1) {
+                started.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+            }
+            TurnipReleases.Check(emptyList(), emptyList(), emptyList(), 123L)
+        }
+        try {
+            menus.ensureAuto(force = true)
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            if (switchToManual) menus.setMode(auto = false)
+            SessionPrefs.setAndroidDriver(activity, "chosen-display")
+            SessionPrefs.setLinuxDriver(activity, "chosen-linux")
+            menus.sourcesChanged()
+            release.countDown()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (menus.releaseChecking && System.nanoTime() < deadline) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(10)
+            }
+            assertFalse(menus.releaseChecking)
+            assertEquals(2, checks)
+            assertEquals("", menus.autoStatus)
+            assertEquals("chosen-display", SessionPrefs.androidDriver(activity))
+            assertEquals("chosen-linux", SessionPrefs.linuxDriver(activity))
+        } finally {
+            release.countDown()
+            ReflectionHelpers.setStaticField(VulkanInfo::class.java, "cached", null)
+            XclipseDriver.enabled = false
+        }
+    }
+
     @Test fun sameFilenameFromTwoSourcesResolvesBySourceQualifiedIdentity() {
         val first = TurnipReleases.Asset(
             "first", "v1", "driver.zip", "https://github.com/first/repo/releases/download/v1/driver.zip", 1, false, "first",

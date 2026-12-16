@@ -2255,7 +2255,12 @@ def local_tools(steam_root):
     return names
 
 
-def x64_repoint(steam_root, tool, live=False):
+def depotless_x64_tools(arm_root):
+    return {re.sub(r"arm64|aarch64", "a64", name) for name, sources in OWN_TOOLS
+            if find_source(arm_root, sources, runnable=True) is None}
+
+
+def x64_repoint(steam_root, tool, live=False, arm_root=None):
     config = os.path.join(steam_root, "config", "config.vdf")
     if not tool or not os.path.isfile(config):
         return []
@@ -2265,13 +2270,16 @@ def x64_repoint(steam_root, tool, live=False):
     mapping = mapping_block(tokens)
     if mapping is None:
         return []
+    if arm_root is None:
+        arm_root = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share"), "Steam")
     keep = local_tools(steam_root)
+    depotless = depotless_x64_tools(arm_root)
     moved = []
     current = read_mapping(tokens, mapping)
     changes = {} if "0" in current else {"0": tool}
     for app, name in current.items():
         named = name.lower()
-        legacy = named == "droiddeck-proton-arm64"
+        legacy = named == TOOL or named in depotless
         if (named.startswith("proton") or legacy) and named != tool.lower() \
                 and (legacy or named not in keep):
             changes[app] = tool

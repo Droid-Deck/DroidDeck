@@ -107,7 +107,7 @@ class TurnipSourcesTest {
             assertEquals(3, apiRequests.size)
             assertEquals(2, apiRequests.count { it.contains("/repos/") })
             assertEquals(1, apiRequests.count { it.contains("/repositories/1/releases") })
-            assertEquals(listOf(AutoPicks.URL), requested.filter { it.startsWith("https://raw.githubusercontent.com/") })
+            assertEquals(apiRequests, requested)
             val requestsAfterPartial = requested.toList()
             val warmFailure = TurnipReleases.refresh(context)
             assertTrue(warmFailure.rateLimited)
@@ -121,13 +121,14 @@ class TurnipSourcesTest {
     }
 
     @Test
-    fun autoPicksUseOnlyTheFixedOfficialUrlAndKeepTheLastValidManifest() {
+    fun refreshOnlyChecksVisibleSourcesAndIgnoresLegacyAutoPicks() {
         val context = RuntimeEnvironment.getApplication()
         val repo = TurnipReleases.sourceBuiltIns().first()
         TurnipReleases.saveSources(context, TurnipReleases.sources(context).map { it.copy(hidden = it.repository != repo) })
         val manifest = """{"schemaVersion":1,"rules":[{"families":["A7XX"],"prefer":["wn-p"]}]}"""
         val production = GitHubArtifacts.openConnection
-        var manifestFails = false
+        context.getSharedPreferences("turnip_releases", android.content.Context.MODE_PRIVATE).edit()
+            .putString("autoPicks", manifest).commit()
         val requested = ArrayList<String>()
         try {
             GitHubArtifacts.clearRateLimits()
@@ -136,25 +137,24 @@ class TurnipSourcesTest {
                 val body = when {
                     url.path == "/repos/$repo" -> JSONObject().put("id", 1).put("full_name", repo).toString()
                     url.path == "/repositories/1/releases" -> "[]"
-                    url.toString() == AutoPicks.URL -> manifest
                     else -> error("Unexpected URL $url")
                 }
                 object : HttpURLConnection(url) {
                     override fun connect() {}
                     override fun disconnect() {}
                     override fun usingProxy() = false
-                    override fun getResponseCode() = if (manifestFails && url.toString() == AutoPicks.URL) 500 else 200
+                    override fun getResponseCode() = 200
                     override fun getInputStream() = ByteArrayInputStream(body.toByteArray())
                 }
             }
 
-            TurnipReleases.refresh(context)
-            assertEquals(listOf(DriverPairs.WN_PERFORMANCE), TurnipReleases.autoPicks(context).single().prefer)
-            assertTrue(AutoPicks.URL in requested)
-
-            manifestFails = true
-            TurnipReleases.refresh(context)
-            assertEquals(listOf(DriverPairs.WN_PERFORMANCE), TurnipReleases.autoPicks(context).single().prefer)
+            val check = TurnipReleases.refresh(context)
+            assertEquals(listOf(
+                "https://api.github.com/repos/$repo",
+                "https://api.github.com/repositories/1/releases?per_page=30&page=1",
+            ), requested)
+            val adreno = GpuInfo("Adreno 740", 740, GpuInfo.familyOf(true, 740), "", false)
+            assertEquals(DriverPairs.DD_TURNIP, DriverPairs.recommendedKey(adreno, DriverPairs.from(check)))
         } finally {
             GitHubArtifacts.openConnection = production
             GitHubArtifacts.clearRateLimits()

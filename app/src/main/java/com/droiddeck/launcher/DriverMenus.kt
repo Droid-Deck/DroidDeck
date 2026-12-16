@@ -14,7 +14,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableIntStateOf
 import com.droiddeck.launcher.gpu.AutoDriverTrial
-import com.droiddeck.launcher.gpu.AutoPicks
 import com.droiddeck.launcher.gpu.DriverBundle
 import com.droiddeck.launcher.core.DeviceSupport
 import com.droiddeck.launcher.gpu.DriverPairs
@@ -241,18 +240,9 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                         (gpu.family.mali && DriverPairs.isNonAdreno(p.key) && SessionPrefs.androidDriver(activity) == TurnipDriver.AUTO)),
             )
         }
-        val recommended = if (QuestExperimental.isSupported()) null else recommendedKey(pairs, rows.firstOrNull { it.active }?.key)
+        val recommended = if (QuestExperimental.isSupported()) null else DriverPairs.recommendedKey(gpu, pairs)
         pairRows = rows.map { if (it.key == recommended) it.copy(recommended = true) else it }.sortedByDescending { it.recommended }
     }
-
-    private fun recommendedKey(
-        pairs: List<DriverPairs.DriverPair>,
-        active: String? = pairRows.firstOrNull { it.active }?.key,
-    ) = DriverPairs.recommendedKey(
-        gpu, pairs, TurnipReleases.autoPicks(activity), AutoDriverTrial.bad(activity),
-        blob = AutoPicks.blobVersion(com.droiddeck.launcher.gpu.VulkanInfo.cachedOrNull()?.get("driver_version")),
-        active = active,
-    )
 
     fun chooseMode(next: String) {
         pairModeOpen = next == GPU_MODE_PAIR
@@ -282,6 +272,8 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
 
     fun sourcesChanged() {
         refreshDrivers()
+        autoStatus = ""
+        lastAutoCheck = 0L
         sourceRefreshPending = true
         if (!releaseChecking) checkLatestTurnip()
     }
@@ -396,9 +388,14 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                 if (gpu.family == GpuInfo.Family.POWERVR) gpu = GpuInfo.detect()
                 refreshReleaseRows()
                 refreshPairs()
+                if (sourceRefreshPending) {
+                    checkLatestTurnip()
+                    return@post
+                }
                 if (force && rateLimited) android.widget.Toast.makeText(activity, problem, android.widget.Toast.LENGTH_LONG).show()
+                if (SessionPrefs.gpuDriverMode(activity) != SessionPrefs.GPU_DRIVERS_AUTO) return@post
                 val pairs = DriverPairs.from(TurnipReleases.cached(activity))
-                val key = recommendedKey(pairs)
+                val key = DriverPairs.recommendedKey(gpu, pairs)
                 val pair = pairs.firstOrNull { it.key == key }
                 val row = pairRows.firstOrNull { it.key == key }
                 when {
@@ -449,7 +446,6 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                     holdBack && row?.installed != true -> autoStatus = activity.getString(R.string.drivers_auto_waits_for_network, pair.name, pair.version)
                     else -> installPair(pair, auto = true)
                 }
-                if (sourceRefreshPending) checkLatestTurnip()
             }
         }, "gpu-driver-auto").start()
     }
@@ -564,6 +560,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                         android.widget.Toast.makeText(activity, activity.getString(R.string.drivers_pair_updated, pair.name), android.widget.Toast.LENGTH_LONG).show()
                         return@onSuccess
                     }
+                    if (auto && SessionPrefs.gpuDriverMode(activity) != SessionPrefs.GPU_DRIVERS_AUTO) return@onSuccess
                     if (auto && held()) {
                         lastAutoCheck = 0L
                         autoStatus = activity.getString(R.string.drivers_auto_waits_for_session)
@@ -598,7 +595,8 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                             activity, AutoDriverTrial.release(pair), "${pair.name} ${pair.version}", displayId, linuxId,
                             trial?.previousDisplay ?: previousDisplay, trial?.previousLinux ?: previousLinux,
                         )
-                        if (!held()) AutoDriverTrial.prune(activity, lastGood + setOf(displayId, linuxId))
+                        val live = setOfNotNull(CompositorHost.displayChoice.takeIf { CompositorHost.isStarted })
+                        if (!held()) AutoDriverTrial.prune(activity, lastGood + live + setOf(displayId, linuxId))
                         autoStatus = activity.getString(
                             if (downloaded) { if (restart) R.string.drivers_updated_to_restart else R.string.drivers_updated_to }
                             else { if (restart) R.string.drivers_switched_to_restart else R.string.drivers_switched_to },

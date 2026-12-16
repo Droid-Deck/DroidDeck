@@ -269,6 +269,8 @@ class DrawerActions(
     val frameGenTargetGameName: String? = null,
     val hasGameOverride: Boolean = false,
     val lossless: Lossless.State,
+    /** Opening frame generation installs Lossless Scaling when it is missing; previews leave it off. */
+    val installLossless: Boolean = true,
     val oscMode: String,
     val suspendPolicy: String,
     val steamDownloadsInBackground: Boolean = false,
@@ -1025,6 +1027,7 @@ private fun DrawerFrameGenSettings(host: MenuHost, a: DrawerActions, track: (Str
         FrameGenMenu(
             mode = a.frameGen,
             lossless = a.lossless,
+            installLossless = a.installLossless,
             onPick = a.onFrameGenPick,
 
             gameProfileId = a.frameGenTargetGameId,
@@ -1246,7 +1249,7 @@ private fun DrawerSessionPage(host: MenuHost, a: DrawerActions, track: (String) 
             stringResource(R.string.mode_background_downloads_hint), a.steamDownloadsInBackground,
             chipModifier = track("background-downloads"), onChange = a.onSteamDownloadsInBackground,
         )
-        if (a.suspendPolicy != SessionPrefs.SUSPEND_NEVER || a.diskSpill) ToggleRow(
+        if (SessionPrefs.DISK_SPILL_AVAILABLE && (a.suspendPolicy != SessionPrefs.SUSPEND_NEVER || a.diskSpill)) ToggleRow(
             host, "disk-spill", stringResource(R.string.mode_disk_spill),
             stringResource(R.string.mode_disk_spill_hint), a.diskSpill,
             chipModifier = track("disk-spill"), onChange = a.onDiskSpill,
