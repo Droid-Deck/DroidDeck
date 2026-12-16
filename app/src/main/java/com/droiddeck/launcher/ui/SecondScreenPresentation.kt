@@ -10,7 +10,6 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -27,6 +26,7 @@ import com.droiddeck.launcher.input.ControllerPrefs
 import com.droiddeck.launcher.input.DeckPanel
 import com.droiddeck.launcher.input.DualScreen
 import com.droiddeck.launcher.input.KeyboardHost
+import com.droiddeck.launcher.input.imeVisibleIn
 import com.droiddeck.launcher.input.PadBridge
 import com.droiddeck.launcher.wayland.WaylandCompositor
 import com.droiddeck.launcher.input.SecondScreenMode
@@ -111,12 +111,14 @@ class SecondScreenPresentation(
         frame.addView(sleepView, FrameLayout.LayoutParams(-1, -1))
         light(BottomScreenLight.ON)
         setContentView(frame)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            root.setOnApplyWindowInsetsListener { view, insets ->
-                if (insets.isVisible(WindowInsets.Type.ime())) imeSeen = true
+        root.setOnApplyWindowInsetsListener { view, insets ->
+            val imeVisible = imeVisibleIn(insets)
+            keyboardHost?.onImeVisibility(imeVisible)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                if (imeVisible) imeSeen = true
                 else if (imeSeen && chatView == null) keyboardClosed()
-                view.onApplyWindowInsets(insets)
             }
+            view.onApplyWindowInsets(insets)
         }
         applyImmersiveMode()
         renderMode()
@@ -140,6 +142,12 @@ class SecondScreenPresentation(
     }
 
     val fieldKeyboardOpen: Boolean get() = fieldKeyboard
+
+    fun visibleKeyboardHost(): KeyboardHost? = keyboardHost?.takeIf { it.visible }
+
+    fun cancelHardwareTyping() {
+        keyboardHost?.cancelHardwareTyping()
+    }
 
     fun closeFieldKeyboard() {
         if (!fieldKeyboard) return
@@ -501,6 +509,7 @@ class SecondScreenPresentation(
         )
         host.onImeChanged = { visible -> if (!visible && keyboardShown.value) keyboardClosed() }
         keyboardHost = host
+        root.rootWindowInsets?.let { host.onImeVisibility(imeVisibleIn(it)) }
         root.addView(host, ViewGroup.LayoutParams(1, 1))
     }
 

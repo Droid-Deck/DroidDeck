@@ -17,6 +17,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.InputDevice
+import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ViewConfiguration
@@ -358,6 +359,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var penDown = false
     private val penStream = PenStream(WaylandCompositor::nativeSendPen)
     private var keyboard: KeyboardHost? = null
+    private val hardwarePresses = HashMap<HardwarePressKey, HardwarePress>()
+    @Volatile private var guestTextInputActive = false
+    private var windowImeVisible = false
+    private val guestTextInputListener = WaylandCompositor.TextInputListener { enabled, _, _, _, _, _ ->
+        guestTextInputActive = enabled
+    }
     private var desktopKeyboardButton: com.droiddeck.launcher.input.DesktopKeyboardButton? = null
     private var lastUserPressMs = 0L
     private var topTakenBackAt = 0L
@@ -949,6 +956,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
         override fun onInputDeviceRemoved(deviceId: Int) {
             physicalShortcuts.onDeviceRemoved(deviceId)
+            hardwarePresses.keys.removeAll { it.deviceId == deviceId }
             penStream.deviceRemoved(deviceId)
             Log.i(TAG, "input device $deviceId disconnected")
             dropMouseCursor()
@@ -1086,12 +1094,16 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 if (platformPointerShown == false && PenStream.isPen(event, pointerIndex)) pointerIcon
                 else super.onResolvePointerIcon(event, pointerIndex)
         }
+        WaylandCompositor.setTextInputListener(guestTextInputListener)
         sessionRoot = root
         window.decorView.setOnApplyWindowInsetsListener { view, insets ->
             applyNotchInset(insets)
             @Suppress("DEPRECATION")
             val fitted = (view.systemUiVisibility and View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN) == 0
             if (Build.VERSION.SDK_INT >= 30) windowKeyboard = if (fitted) insets.getInsets(android.view.WindowInsets.Type.ime()).bottom else 0
+            val imeVisible = com.droiddeck.launcher.input.imeVisibleIn(insets)
+            windowImeVisible = imeVisible
+            keyboard?.onImeVisibility(imeVisible)
             view.onApplyWindowInsets(insets)
         }
         surfaceView = SurfaceView(this)
@@ -1144,6 +1156,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
         keyboard = KeyboardHost(this, sendKeyEvent = ::dispatchImeKeyEvent, sendText = WaylandCompositor::textInputCommit).also { host ->
             host.onImeChanged = ::onPrimaryImeChanged
+            host.onImeVisibility(windowImeVisible)
             root.addView(host)
         }
         desktopKeyboardButton = com.droiddeck.launcher.input.DesktopKeyboardButton(this) { showPrimaryKeyboard() }
@@ -4468,7 +4481,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val keyboardKey = event.keyCode != KeyEvent.KEYCODE_BACK ||
             com.droiddeck.launcher.input.GuestKeys.isKeyboardEscape(event.keyCode, event.scanCode)
         if (CompositorHost.isStarted && keyboardKey && !fromController) {
-            if (!orderedImeKey && event.deviceId > 0 && keyboard?.typeHardwareKey(event) == true) return true
+            val physical = !orderedImeKey && event.deviceId != KeyCharacterMap.VIRTUAL_KEYBOARD
+            if (physical && routeHardwareKey(event)) return true
             val down = event.action == KeyEvent.ACTION_DOWN
             if (down && event.repeatCount > 0) return true
             val owner = if (event.deviceId <= 0) 16 else 8
@@ -4476,6 +4490,47 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
         return super.dispatchKeyEvent(event)
     }
+
+    private data class HardwarePressKey(val deviceId: Int, val keyCode: Int)
+    private class HardwarePress(val host: KeyboardHost?)
+
+    private fun routeHardwareKey(event: KeyEvent): Boolean {
+        val key = HardwarePressKey(event.deviceId, event.keyCode)
+        if (event.action == KeyEvent.ACTION_UP) {
+            val press = hardwarePresses.remove(key) ?: return false
+            return press.host != null
+        }
+        if (event.action != KeyEvent.ACTION_DOWN) return false
+        if (event.repeatCount == 0) {
+            val host = visibleAndroidKeyboard()
+            if (host != null && textInputDeliveryReady() && host.handlesHardwareKey(event)) {
+                host.typeHardwareKey(event)
+                hardwarePresses[key] = HardwarePress(host)
+                return true
+            }
+            hardwarePresses[key] = HardwarePress(null)
+            return false
+        }
+        val press = hardwarePresses[key]
+        if (press == null) {
+            hardwarePresses[key] = HardwarePress(null)
+            return false
+        }
+        val host = press.host ?: return false
+        host.typeHardwareKey(event)
+        return true
+    }
+
+    private fun visibleAndroidKeyboard(): KeyboardHost? {
+        val primary = keyboard
+        if (primary?.visible == true && window.decorView.hasWindowFocus()) return primary
+        val presentation = secondScreenPresentation
+        val second = presentation?.visibleKeyboardHost()
+        if (second != null && presentation?.window?.decorView?.hasWindowFocus() == true) return second
+        return primary?.takeIf { it.visible } ?: second
+    }
+
+    private fun textInputDeliveryReady(): Boolean = guestTextInputActive || sessionTextInput.fallbackAvailable()
 
     private fun sendToTopDesktop(event: KeyEvent): Boolean {
         val key = event.deviceId to event.keyCode
@@ -6793,7 +6848,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun releaseHeldKeys() {
         guestKeysDown.toList().forEach { sendGuestKey(it, false) }
         heldKeys.release(8 or 16 or 32)
+        hardwarePresses.clear()
         keyboard?.cancelHardwareTyping()
+        secondScreenPresentation?.cancelHardwareTyping()
     }
 
     private fun releaseHeldGuestInput() {
@@ -8036,6 +8093,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         backQamInput.cancel()
         steamVrRecovery.close()
         sessionTextInput.stop()
+        WaylandCompositor.clearTextInputListener(guestTextInputListener)
+        hardwarePresses.clear()
         uiHandler.removeCallbacks(steamTouchRetry)
         uiHandler.removeCallbacks(cursorResync)
         uiHandler.removeCallbacks(usbMouseFallback)

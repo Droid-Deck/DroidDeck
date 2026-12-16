@@ -36,12 +36,10 @@ class SessionHardwareKeyboardTest {
         CompositorShadow.orderedKeys.clear()
         CompositorShadow.texts.clear()
         activity = Robolectric.buildActivity(SessionActivity::class.java).get()
-        val device = InputDeviceBuilder.newBuilder().setId(42).setName("Test keyboard")
-            .setDescriptor("test-keyboard").setExternal(true).setSources(InputDevice.SOURCE_KEYBOARD)
-            .setKeyboardType(InputDevice.KEYBOARD_TYPE_ALPHABETIC).build()
-        shadowOf(activity.getSystemService(InputManager::class.java)).addInputDevice(device)
+        addKeyboardDevice(42)
         keyboard = KeyboardHost(activity, { true }, WaylandCompositor::textInputCommit)
         ReflectionHelpers.setField(activity, "keyboard", keyboard)
+        ReflectionHelpers.setField(activity, "guestTextInputActive", false)
     }
 
     @After fun tearDown() {
@@ -60,7 +58,27 @@ class SessionHardwareKeyboardTest {
         assertTrue("physical typing must not take the IME key route", CompositorShadow.orderedKeys.isEmpty())
     }
 
+    @Test fun builtInZeroDeviceKeyboardRoutesThroughAndroidKeyboard() {
+        showAndroidKeyboard()
+
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, deviceId = 0)))
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A, deviceId = 0)))
+
+        assertEquals(listOf("a"), CompositorShadow.texts)
+        assertTrue(CompositorShadow.keys.isEmpty())
+    }
+
     @Test fun physicalKeyUsesGuestKeyEventsWhenTheAndroidKeyboardIsHidden() {
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)))
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A)))
+
+        assertTrue(CompositorShadow.texts.isEmpty())
+        assertEquals(listOf(30 to 1, 30 to 0), CompositorShadow.keys)
+    }
+
+    @Test fun physicalKeyKeepsTheGuestRouteWhileTextDeliveryIsUnavailable() {
+        showAndroidKeyboard(delivery = false)
+
         assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)))
         assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A)))
 
@@ -93,6 +111,59 @@ class SessionHardwareKeyboardTest {
         assertTrue(CompositorShadow.keys.isNotEmpty())
     }
 
+    @Test fun guestRoutedPressKeepsItsRouteWhenModifiersChangeDuringRepeat() {
+        showAndroidKeyboard()
+
+        assertTrue(activity.dispatchKeyEvent(
+            physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, KeyEvent.META_CTRL_ON)))
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, repeat = 1)))
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A)))
+
+        assertTrue(CompositorShadow.texts.isEmpty())
+        assertEquals(listOf(30 to 1, 30 to 0), CompositorShadow.keys)
+    }
+
+    @Test fun keyboardShownDuringHeldGuestPressKeepsGuestRoute() {
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_W)))
+        showAndroidKeyboard()
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_W, repeat = 1)))
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_W)))
+
+        assertTrue(CompositorShadow.texts.isEmpty())
+        assertEquals(listOf(17 to 1, 17 to 0), CompositorShadow.keys)
+    }
+
+    @Test fun keyboardHiddenDuringHeldTextPressKeepsTextRoute() {
+        showAndroidKeyboard()
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)))
+        keyboard.hide()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, repeat = 1)))
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A)))
+
+        assertEquals(listOf("a", "a"), CompositorShadow.texts)
+        assertTrue(CompositorShadow.keys.isEmpty())
+    }
+
+    @Test fun deviceRemovalForgetsOnlyItsOwnPresses() {
+        addKeyboardDevice(43)
+        showAndroidKeyboard()
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, deviceId = 42)))
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, deviceId = 43)))
+        assertEquals(listOf("a", "a"), CompositorShadow.texts)
+
+        val listener = ReflectionHelpers.getField<InputManager.InputDeviceListener>(activity, "deviceListener")
+        listener.onInputDeviceRemoved(42)
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A, deviceId = 43)))
+        keyboard.hide()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, deviceId = 42)))
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A, deviceId = 42)))
+
+        assertEquals(listOf("a", "a"), CompositorShadow.texts)
+        assertEquals(listOf(30 to 1, 30 to 0), CompositorShadow.keys)
+    }
+
     @Test fun imeTypedCharacterStillTakesTheOrderedGuestKeyRoute() {
         showAndroidKeyboard()
 
@@ -107,14 +178,22 @@ class SessionHardwareKeyboardTest {
         assertEquals(listOf("30:1", "30:0"), CompositorShadow.orderedKeys)
     }
 
-    private fun showAndroidKeyboard() {
+    private fun addKeyboardDevice(id: Int) {
+        val device = InputDeviceBuilder.newBuilder().setId(id).setName("Test keyboard $id")
+            .setDescriptor("test-keyboard-$id").setExternal(true).setSources(InputDevice.SOURCE_KEYBOARD)
+            .setKeyboardType(InputDevice.KEYBOARD_TYPE_ALPHABETIC).build()
+        shadowOf(activity.getSystemService(InputManager::class.java)).addInputDevice(device)
+    }
+
+    private fun showAndroidKeyboard(delivery: Boolean = true) {
         keyboard.show()
         shadowOf(Looper.getMainLooper()).idle()
         ReflectionHelpers.setField(keyboard, "imeShowing", true)
+        if (delivery) ReflectionHelpers.setField(activity, "guestTextInputActive", true)
     }
 
-    private fun physical(action: Int, keyCode: Int, metaState: Int = 0) =
-        KeyEvent(0L, 0L, action, keyCode, 0, metaState, 42, 0, 0, InputDevice.SOURCE_KEYBOARD)
+    private fun physical(action: Int, keyCode: Int, metaState: Int = 0, repeat: Int = 0, deviceId: Int = 42) =
+        KeyEvent(0L, 0L, action, keyCode, repeat, metaState, deviceId, 0, 0, InputDevice.SOURCE_KEYBOARD)
 
     @Implements(value = WaylandCompositor::class, isInAndroidSdk = false)
     class CompositorShadow {

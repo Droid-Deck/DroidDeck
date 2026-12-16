@@ -200,6 +200,10 @@ public final class WaylandCompositor {
 
     public static void setTextInputListener(TextInputListener l) { textInputListener = l; }
 
+    public static void clearTextInputListener(TextInputListener l) {
+        if (textInputListener == l) textInputListener = null;
+    }
+
     @SuppressWarnings("unused")
     static void onTextInput(boolean enabled, String program, int x, int y, int w, int h) {
         TextInputListener l = textInputListener;

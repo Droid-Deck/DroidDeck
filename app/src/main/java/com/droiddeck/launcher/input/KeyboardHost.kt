@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.os.Build
 import android.text.InputType
+import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowInsets
@@ -28,11 +29,13 @@ class KeyboardHost(
         private set
     /** Requested and on screen, so physical typing belongs to this Android keyboard. */
     val visible: Boolean
-        get() = shown && (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || imeShowing)
+        get() = shown && imeShowing
     var onImeChanged: ((Boolean) -> Unit)? = null
     val hideMeansDismissal: Boolean
         get() = Build.VERSION.SDK_INT < Build.VERSION_CODES.R || (shown && imeShowing)
-    private val hardwareKeysDown = HashSet<Int>()
+    private var composingText = ""
+    private var composingCursor = 0
+    private var deadAccent = 0
 
     init {
         isFocusable = false
@@ -52,14 +55,14 @@ class KeyboardHost(
     }
 
     override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val visible = insets.isVisible(WindowInsets.Type.ime())
-            if (visible != imeShowing) {
-                imeShowing = visible
-                onImeChanged?.invoke(visible)
-            }
-        }
+        onImeVisibility(imeVisibleIn(insets))
         return super.onApplyWindowInsets(insets)
+    }
+
+    fun onImeVisibility(visible: Boolean) {
+        if (visible == imeShowing) return
+        imeShowing = visible
+        onImeChanged?.invoke(visible)
     }
 
     override fun onKeyPreIme(keyCode: Int, event: KeyEvent): Boolean {
@@ -101,32 +104,149 @@ class KeyboardHost(
         sendText(text.toString())
     }
 
-    /**
-     * Types a physical keyboard event through this Android keyboard while it is on screen.
-     * Returns false for navigation, shortcuts and modifiers, which keep their guest key route.
-     */
-    fun typeHardwareKey(event: KeyEvent): Boolean {
-        if (event.action == KeyEvent.ACTION_UP) return hardwareKeysDown.remove(event.keyCode)
-        if (event.action != KeyEvent.ACTION_DOWN || !visible) return false
-        if (event.isCtrlPressed || event.isAltPressed || event.isMetaPressed ||
-            event.isSymPressed || event.isFunctionPressed) return false
-        val control = softControl(event.keyCode) ?: if (event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) ENTER else null
+    /** Whether [event] is text input for this Android keyboard: a character, dead key or plain editing key. */
+    fun handlesHardwareKey(event: KeyEvent): Boolean {
+        if (event.action != KeyEvent.ACTION_DOWN) return false
+        val control = hardwareControl(event.keyCode)
         if (control != null) {
-            if (event.isShiftPressed) return false
-            hardwareKeysDown.add(event.keyCode)
-            type(control.toString())
-            return true
+            return !event.isShiftPressed && !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed
+        }
+        if (!printableModifiers(event)) return false
+        val ch = event.unicodeChar
+        if ((ch and KeyCharacterMap.COMBINING_ACCENT) != 0) return true
+        return ch > 0 && !Character.isISOControl(ch)
+    }
+
+    /** Types a hardware key press through the Android keyboard; repeats of a chosen press keep this route. */
+    fun typeHardwareKey(event: KeyEvent) {
+        val control = hardwareControl(event.keyCode)
+        if (control != null) {
+            deadAccent = 0
+            when (control) {
+                BACKSPACE -> deleteSurrounding(1, 0)
+                FORWARD_DELETE -> deleteSurrounding(0, 1)
+                ENTER -> {
+                    finishComposing()
+                    type(ENTER.toString())
+                }
+                else -> type(control.toString())
+            }
+            return
         }
         val ch = event.unicodeChar
-        if (ch <= 0 || Character.isISOControl(ch)) return false
-        hardwareKeysDown.add(event.keyCode)
-        type(String(Character.toChars(ch)))
+        if ((ch and KeyCharacterMap.COMBINING_ACCENT) != 0) {
+            finishComposing()
+            deadAccent = ch and KeyCharacterMap.COMBINING_ACCENT_MASK
+            return
+        }
+        val accent = deadAccent
+        deadAccent = 0
+        finishComposing()
+        if (accent != 0) {
+            val composed = KeyEvent.getDeadChar(accent, ch)
+            if (composed > 0) {
+                type(String(Character.toChars(composed)))
+                return
+            }
+            type(String(Character.toChars(accent)))
+        }
+        if (ch > 0 && !Character.isISOControl(ch)) type(String(Character.toChars(ch)))
+    }
+
+    private fun hardwareControl(keyCode: Int): Char? =
+        softControl(keyCode) ?: if (keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) ENTER else null
+
+    private fun printableModifiers(event: KeyEvent): Boolean {
+        val meta = event.metaState
+        val altGr = (meta and KeyEvent.META_ALT_RIGHT_ON) != 0 && (meta and KeyEvent.META_ALT_LEFT_ON) == 0
+        if (event.isMetaPressed || event.isSymPressed || event.isFunctionPressed) return false
+        if (event.isCtrlPressed && !altGr) return false
+        if (event.isAltPressed && !altGr) return false
         return true
     }
 
-    /** Drops hardware keys taken while the keyboard was on screen; their releases must not reach the guest. */
+    /** Drops a dead key waiting for its base character. */
     fun cancelHardwareTyping() {
-        hardwareKeysDown.clear()
+        deadAccent = 0
+    }
+
+    private fun finishComposing() {
+        val text = composingText
+        composingText = ""
+        composingCursor = 0
+        type(text)
+    }
+
+    private fun deleteSurrounding(beforeLength: Int, afterLength: Int): Boolean {
+        val before = beforeLength.coerceAtLeast(0)
+        val after = afterLength.coerceAtLeast(0)
+        if (before == 0 && after == 0) return true
+        val consumedBefore = minOf(before, composingCursor)
+        val consumedAfter = minOf(after, composingText.length - composingCursor)
+        val guestBefore = before - consumedBefore
+        val guestAfter = after - consumedAfter
+        if (guestBefore > 1 || guestAfter > 1) return false
+        return applyDeletion(
+            composingCursor - consumedBefore,
+            composingCursor + consumedAfter,
+            guestBefore,
+            guestAfter,
+        )
+    }
+
+    private fun deleteSurroundingInCodePoints(beforeLength: Int, afterLength: Int): Boolean {
+        val before = beforeLength.coerceAtLeast(0)
+        val after = afterLength.coerceAtLeast(0)
+        if (before == 0 && after == 0) return true
+        if (splitsPair(composingCursor)) return false
+        val text = composingText
+        val beforePoints = Character.codePointCount(text, 0, composingCursor)
+        val afterPoints = Character.codePointCount(text, composingCursor, text.length)
+        val consumedBefore = minOf(before, beforePoints)
+        val consumedAfter = minOf(after, afterPoints)
+        val start = Character.offsetByCodePoints(text, composingCursor, -consumedBefore)
+        val end = Character.offsetByCodePoints(text, composingCursor, consumedAfter)
+        if (hasUnpairedSurrogate(text, start, end)) return false
+        return applyDeletion(
+            start,
+            end,
+            before - consumedBefore,
+            after - consumedAfter,
+        )
+    }
+
+    private fun applyDeletion(start: Int, end: Int, guestBefore: Int, guestAfter: Int): Boolean {
+        if (guestBefore > 64 || guestAfter > 64) return false
+        if (splitsPair(start) || splitsPair(end)) return false
+        if (start < end) {
+            composingText = composingText.removeRange(start, end)
+            composingCursor = start
+        }
+        val controls = StringBuilder()
+        repeat(guestBefore) { controls.append(BACKSPACE) }
+        repeat(guestAfter) { controls.append(FORWARD_DELETE) }
+        if (controls.isNotEmpty()) sendText(controls.toString())
+        return true
+    }
+
+    private fun splitsPair(index: Int): Boolean =
+        index > 0 && index < composingText.length &&
+            composingText[index - 1].isHighSurrogate() && composingText[index].isLowSurrogate()
+
+    private fun hasUnpairedSurrogate(text: CharSequence, start: Int, end: Int): Boolean {
+        var i = start
+        while (i < end) {
+            val c = text[i]
+            if (c.isHighSurrogate()) {
+                if (i + 1 >= end || !text[i + 1].isLowSurrogate()) return true
+                i += 2
+            } else if (c.isLowSurrogate()) {
+                return true
+            } else {
+                i++
+            }
+        }
+        return false
     }
 
     fun tap(keyCode: Int) {
@@ -144,17 +264,16 @@ class KeyboardHost(
         // A press keeps the route chosen on its first down across repeats and the matching up.
         private val controlRoutes = HashMap<Int, Boolean>()
 
-        private var composingText = ""
-        private var composingCursor = 0
-
         override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
             composingText = ""
             composingCursor = 0
+            deadAccent = 0
             type(text)
             return true
         }
 
         override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+            deadAccent = 0
             composingText = text?.toString().orEmpty()
             val rawCursor = if (newCursorPosition > 0) {
                 composingText.length.toLong() + newCursorPosition - 1L
@@ -166,84 +285,15 @@ class KeyboardHost(
         }
 
         override fun finishComposingText(): Boolean {
-            val text = composingText
-            composingText = ""
-            composingCursor = 0
-            type(text)
+            finishComposing()
             return true
         }
 
-        override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
-            val before = beforeLength.coerceAtLeast(0)
-            val after = afterLength.coerceAtLeast(0)
-            if (before == 0 && after == 0) return true
-            val consumedBefore = minOf(before, composingCursor)
-            val consumedAfter = minOf(after, composingText.length - composingCursor)
-            val guestBefore = before - consumedBefore
-            val guestAfter = after - consumedAfter
-            if (guestBefore > 1 || guestAfter > 1) return false
-            return applyDeletion(
-                composingCursor - consumedBefore,
-                composingCursor + consumedAfter,
-                guestBefore,
-                guestAfter,
-            )
-        }
+        override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean =
+            deleteSurrounding(beforeLength, afterLength)
 
-        override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean {
-            val before = beforeLength.coerceAtLeast(0)
-            val after = afterLength.coerceAtLeast(0)
-            if (before == 0 && after == 0) return true
-            if (splitsPair(composingCursor)) return false
-            val text = composingText
-            val beforePoints = Character.codePointCount(text, 0, composingCursor)
-            val afterPoints = Character.codePointCount(text, composingCursor, text.length)
-            val consumedBefore = minOf(before, beforePoints)
-            val consumedAfter = minOf(after, afterPoints)
-            val start = Character.offsetByCodePoints(text, composingCursor, -consumedBefore)
-            val end = Character.offsetByCodePoints(text, composingCursor, consumedAfter)
-            if (hasUnpairedSurrogate(text, start, end)) return false
-            return applyDeletion(
-                start,
-                end,
-                before - consumedBefore,
-                after - consumedAfter,
-            )
-        }
-
-        private fun applyDeletion(start: Int, end: Int, guestBefore: Int, guestAfter: Int): Boolean {
-            if (guestBefore > 64 || guestAfter > 64) return false
-            if (splitsPair(start) || splitsPair(end)) return false
-            if (start < end) {
-                composingText = composingText.removeRange(start, end)
-                composingCursor = start
-            }
-            val controls = StringBuilder()
-            repeat(guestBefore) { controls.append(BACKSPACE) }
-            repeat(guestAfter) { controls.append(FORWARD_DELETE) }
-            if (controls.isNotEmpty()) sendText(controls.toString())
-            return true
-        }
-
-        private fun splitsPair(index: Int): Boolean =
-            index > 0 && index < composingText.length &&
-                composingText[index - 1].isHighSurrogate() && composingText[index].isLowSurrogate()
-
-        private fun hasUnpairedSurrogate(text: CharSequence, start: Int, end: Int): Boolean {
-            var i = start
-            while (i < end) {
-                val c = text[i]
-                if (c.isHighSurrogate()) {
-                    if (i + 1 >= end || !text[i + 1].isLowSurrogate()) return true
-                    i += 2
-                } else if (c.isLowSurrogate()) {
-                    return true
-                } else {
-                    i++
-                }
-            }
-            return false
-        }
+        override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean =
+            deleteSurroundingInCodePoints(beforeLength, afterLength)
 
         override fun sendKeyEvent(event: KeyEvent): Boolean {
             val control = softControl(event.keyCode)
@@ -299,3 +349,11 @@ class KeyboardHost(
         const val TAB = '\t'
     }
 }
+
+@Suppress("DEPRECATION")
+internal fun imeVisibleIn(insets: WindowInsets): Boolean =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        insets.isVisible(WindowInsets.Type.ime())
+    } else {
+        insets.systemWindowInsetBottom > insets.stableInsetBottom
+    }

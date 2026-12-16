@@ -27,6 +27,9 @@ class SessionTextInput(context: Context, private val hasFocus: () -> Boolean) {
     fun start() = delivery.start(owner, hasFocus)
     fun stop() = delivery.stop(owner)
 
+    /** Whether committed text can reach the guest through the X11 fallback helper right now. */
+    fun fallbackAvailable(): Boolean = delivery.fallbackAvailable()
+
     private companion object {
         private var instance: SessionTextDelivery? = null
 
@@ -296,6 +299,11 @@ private class SessionTextDelivery(private val appContext: Context) {
         synchronized(lock) {
             if (socket === live) socket = null
         }
+    }
+
+    fun fallbackAvailable(): Boolean {
+        val running = synchronized(lock) { active }
+        return running && endpoint().exists()
     }
 
     private fun endpoint(): File = File(LinuxRuntime.sessionRoot(appContext), "text-input.sock")
