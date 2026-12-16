@@ -675,6 +675,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private var otherAppReclaimedAt = 0L
+    private var otherAppBackedOff = false
 
     /**
      * An app on the other display (Cocoon, a browser) took the focus with a touch there. Until the session has it back
@@ -690,6 +691,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (now - otherDisplayTouchedAt < FOCUS_RECLAIM_WINDOW_MS) return
         if (now - otherAppReclaimedAt < OTHER_APP_BACKOFF_MS) {
             Log.i(TAG, "the app on the other display was touched again; leaving it the focus")
+            otherAppBackedOff = true
             return
         }
         uiHandler.postDelayed(otherAppReclaim, OTHER_APP_RECLAIM_MS)
@@ -7348,7 +7350,15 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         uiHandler.removeCallbacks(topBackRetry)
         takeTopBack()
         if (!isTopResumedActivity) focusLeftForOtherDisplay()
-        if (isTopResumedActivity) uiHandler.removeCallbacks(otherAppReclaim) else otherAppTookFocus()
+        if (!isTopResumedActivity) otherAppTookFocus()
+        else {
+            uiHandler.removeCallbacks(otherAppReclaim)
+            // Back in front after leaving an app its focus: the next touch there starts a fresh wait.
+            if (otherAppBackedOff) {
+                otherAppBackedOff = false
+                otherAppReclaimedAt = 0L
+            }
+        }
         updateKeepTop()
     }
 
