@@ -25,6 +25,18 @@ class PageCacheTrimTest {
         assertTrue(PageCacheTrim.stale(10_000, 130_000))
     }
 
+    private fun paths(vararg names: String) = names.map { it.toByteArray() }
+    private fun List<ByteArray>.names() = map { String(it) }
+
+    @Test fun aRefreshedListOwesOnlyItsNewFiles() =
+        assertEquals(listOf("/c"), PageCacheTrim.unadvised(paths("/a", "/b"), paths("/a", "/b", "/c"), missed = false).names())
+
+    @Test fun aListATrimWaitedForOwesAllItsFiles() =
+        assertEquals(listOf("/a", "/b"), PageCacheTrim.unadvised(null, paths("/a", "/b"), missed = true).names())
+
+    @Test fun aFirstListNoTrimNeededOwesNothing() =
+        assertEquals(emptyList<String>(), PageCacheTrim.unadvised(null, paths("/a"), missed = false).names())
+
     @Test fun bigFilesSkipLinksButEnterALinkedRoot() {
         fun big(dir: Path, name: String): Path = Files.createFile(dir.resolve(name)).also {
             java.io.RandomAccessFile(it.toFile(), "rw").use { it.setLength(PageCacheTrim.MIN_FILE_BYTES + 1) }

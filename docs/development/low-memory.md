@@ -312,5 +312,7 @@ the cache has grown 256 MB since the last trim, polling every 0.5 s. Each trim g
 as many free pages as it drops. MemFree is no guide: it counts the Movable zone, and a session was
 killed in a load with 3.7 GB of it free. The files are listed when the session starts: the guest
 tree holds over half a million entries and takes 15 to 20 s to walk, so a list made on demand left
-the first trim 40 s late. With the list ready a trim takes 0.1 to 0.4 s. Trimming makes the critical
+the first trim 40 s late. The walks run on their own thread, so a trim never waits for one, and
+files a later walk finds are advised as soon as it ends. With the list ready a trim takes 0.1 to
+0.4 s. Trimming makes the critical
 event rarer; it cannot stop every one in a 1 GB/s read.
