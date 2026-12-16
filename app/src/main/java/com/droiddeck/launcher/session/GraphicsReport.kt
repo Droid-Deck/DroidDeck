@@ -34,8 +34,8 @@ object GraphicsReport {
 
     /** The guest keys the report repeats: everything that decides which Vulkan driver loads. */
     private val ENV_PREFIXES = listOf(
-        "VK_", "BL_VK", "BL_DRM", "BL_VKBRIDGE", "VKBRIDGE", "MESA_", "GALLIUM_", "ZINK", "TU_", "PANVK",
-        "DROIDDECK_POWERVR", "DROIDDECK_HYBRIS", "BL_GAME_LOGS", "LIBGL_", "GAMESCOPE_DISABLE", "XWAYLAND",
+        "VK_", "DD_VK", "DD_DRM", "DD_VKBRIDGE", "VKBRIDGE", "MESA_", "GALLIUM_", "ZINK", "TU_", "PANVK",
+        "DROIDDECK_POWERVR", "DROIDDECK_HYBRIS", "DD_GAME_LOGS", "LIBGL_", "GAMESCOPE_DISABLE", "XWAYLAND",
     )
 
     /** Per-game graphics logs and the guest's Vulkan summary: on for a non-Adreno GPU, or by Setup's switch. */
@@ -60,17 +60,23 @@ object GraphicsReport {
         appendLine("-- path")
         appendLine("path: " + path(context))
         appendLine("driver mode: " + SessionPrefs.gpuDriverMode(context))
-        appendLine("display driver (compositor): " + SessionPrefs.androidDriver(context).ifEmpty {
-            if (DeviceSupport.adreno()) "(auto: bundled Turnip)" else "(auto: the phone's own Vulkan driver, ${SystemVulkanDriver.hal() ?: "vendor HAL"})"
-        })
         val display = SessionPrefs.androidDriver(context)
+        val shown = com.droiddeck.launcher.gpu.TurnipDriver(context).effectiveId()
+        appendLine("display driver (compositor): " +
+            (if (shown == "system") "the phone's own Vulkan driver, ${SystemVulkanDriver.hal() ?: "vendor HAL"}" else shown) +
+            if (display.isEmpty()) " (auto)" else if (display != shown) " (picked $display, not used)" else "")
         appendLine("display driver chosen by: " + when {
             display.isEmpty() -> "auto (or a pair on a non-Adreno GPU: the phone's own driver)"
             DriverBundle.containing(context, display, false) != null -> "pair (its display half)"
             else -> "user (picked on its own)"
         })
         val linux = SessionPrefs.linuxDriver(context)
-        appendLine("runtime driver: " + linux.ifEmpty { "(runtime default)" })
+        if (SessionState.mode == SessionService.MODE_DESKTOP && "DD_VKBRIDGE=1" in guest && guest.any { it.startsWith("DD_VKBRIDGE_FALLBACK_ICD=") }) {
+            appendLine("runtime driver at session start: the Mali bridge")
+        } else {
+            appendLine("runtime driver: " + (com.droiddeck.launcher.gpu.DeviceInfo.hostRoute(context)
+                ?.let { "$it (picked ${linux.ifEmpty { "runtime default" }}, not used)" } ?: linux.ifEmpty { "(runtime default)" }))
+        }
         if (linux.isNotEmpty()) {
             val dir = com.droiddeck.launcher.gpu.LinuxVulkanDriverManager(context).getDriverDir(linux)
             appendLine("runtime driver dir: ${dir.path} (" + (dir.listFiles()?.filter { it.name.endsWith(".so") }?.joinToString { it.name } ?: "missing") + ")")
@@ -90,6 +96,7 @@ object GraphicsReport {
         }
         appendLine("frame generation: " + runCatching { com.droiddeck.launcher.gpu.FrameGen.mode(context).toString() }.getOrDefault("?") +
             " (engine=off means it is switched off in Play settings; a driver that fails LSFG's gates logs \"device gates\" below)")
+        appendLine("lsfg on the npu: " + runCatching { com.droiddeck.launcher.gpu.LsfgNpu.report(context) }.getOrDefault("?"))
         appendLine("mali bridge setting: " + SessionPrefs.vkBridge(context) + ", in use: " + DeviceSupport.vkBridge(context))
         val standIn = runCatching { com.droiddeck.launcher.runtime.LinuxRuntime.gpuStandIn(context) }.getOrNull()
         appendLine("render node for the guest: " + (standIn?.let { node ->
@@ -160,9 +167,16 @@ object GraphicsReport {
 
     private fun read(path: String): String? = FileUtils.readString(File(path))?.trim()?.takeIf { it.isNotEmpty() }
 
+    internal fun desktopDriverRoute(log: File): String? = runCatching {
+        val prefix = "== droiddeck-desktop: "
+        log.takeIf { it.isFile }?.useLines { lines ->
+            lines.firstOrNull { it.startsWith("${prefix}KWin uses MaliBridge") }?.removePrefix(prefix)
+        }
+    }.getOrNull()
+
     /** The compositor's driver lines from the app's own log. */
-    private val COMPOSITOR = Regex(
-        """vk_present|waylandcomp|vk_loader|compositor|vkCreateDevice|extension|adrenotools|TurnipDriver|""" +
+    internal val COMPOSITOR = Regex(
+        """vk_present|waylandcomp|vk_loader|compositor|vkCreateDevice|extension|adrenotools|hook_impl|TurnipDriver|""" +
             """graphics driver|display driver|DD_PRESENT_FAULT|SystemVulkan|vkbridge|VkBridge|mali_gralloc|panvk|PanVK|radv|MESA|native buffer|first frame|present|""" +
             """lsfg|FrameGen|device gates|AAudio|directaudio|pulse|gralloc|dma.?buf|modifier|import""",
         RegexOption.IGNORE_CASE,
@@ -192,6 +206,7 @@ object GraphicsReport {
             val audio = File(dir, "audio.log").takeIf { it.isFile }?.readText().orEmpty()
             report.appendText(buildString {
                 limits?.let { appendLine("open files limit: $it") }
+                desktopDriverRoute(File(dir, "desktop.log"))?.let { appendLine(it) }
                 fellBack?.let {
                     if (fallbackReason == "memory") appendLine("!! MALI BRIDGE FELL BACK: memory sharing = none (no method passed the server's self-test); the session ran on $it")
                     else appendLine("!! MALI BRIDGE FELL BACK: the self-test failed images or draws; the session ran on $it")

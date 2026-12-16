@@ -36,15 +36,166 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.frontend.Library
+import com.droiddeck.launcher.runtime.BattleNet
+import com.droiddeck.launcher.stores.CatalogItem
+import com.droiddeck.launcher.stores.InstalledStoreGame
+import com.droiddeck.launcher.stores.Store
+import com.droiddeck.launcher.stores.ea.EaLibrary
+import com.droiddeck.launcher.stores.gamejolt.GameJoltApi
+import com.droiddeck.launcher.stores.humble.HumbleApi
+import com.droiddeck.launcher.stores.humble.HumbleLibrary
+import com.droiddeck.launcher.stores.rockstar.RockstarTitles
+import java.net.URI
 import java.net.URLEncoder
 
-internal data class GameResource(@StringRes val label: Int, val url: String, @StringRes val detail: Int? = null)
+internal data class GameResource(
+    @StringRes val label: Int,
+    val url: String,
+    @StringRes val detail: Int? = null,
+    val labelArg: String? = null,
+)
 
-internal fun gameResources(title: String, game: Library.SteamGame?): List<GameResource> {
-    if (title.isBlank()) return emptyList()
+private val GENERIC_STORE_URLS = setOf(
+    EaLibrary.STORE_URL.trimEnd('/').lowercase(),
+    "https://gaming.amazon.com/home",
+    HumbleApi.LIBRARY.trimEnd('/').lowercase(),
+    "https://store.rockstargames.com",
+)
+
+internal fun safeHttpUrl(raw: String?): String? {
+    val trimmed = raw?.trim().orEmpty()
+    if (trimmed.isEmpty()) return null
+    val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
+    val scheme = uri.scheme?.lowercase()
+    if ((scheme != "https" && scheme != "http") || uri.host.isNullOrBlank()) return null
+    return trimmed
+}
+
+private fun specificStoreUrl(raw: String?): String? {
+    val safe = safeHttpUrl(raw) ?: return null
+    if (safe.trimEnd('/').lowercase() in GENERIC_STORE_URLS) return null
+    val uri = URI(safe)
+    val host = uri.host.lowercase()
+    val path = uri.path.orEmpty().trimEnd('/').lowercase()
+    if (host == "store.epicgames.com" && (path == "/browse" || path.endsWith("/browse"))) return null
+    if (host == "www.gog.com" || host == "gog.com") {
+        val segments = path.split('/').filter { it.isNotEmpty() }
+        val gameIdx = segments.indexOf("game")
+        if (gameIdx >= 0) {
+            val slug = segments.getOrNull(gameIdx + 1)
+            if (slug.isNullOrEmpty() || slug.all(Char::isDigit)) return null
+        }
+    }
+    return safe
+}
+
+private fun safePathSegment(raw: String): String? {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return null
+    val decoded = StringBuilder(trimmed.length)
+    var i = 0
+    while (i < trimmed.length) {
+        val c = trimmed[i]
+        val ch = if (c == '%') {
+            if (i + 2 >= trimmed.length) return null
+            val byte = trimmed.substring(i + 1, i + 3).toIntOrNull(16) ?: return null
+            i += 3
+            byte.toChar()
+        } else {
+            i++
+            c
+        }
+        if (ch.isISOControl() || ch.isWhitespace() || ch == '/' || ch == '\\' || ch == '?' || ch == '#' || ch == '%') return null
+        decoded.append(ch)
+    }
+    val plain = decoded.toString()
+    if (plain == "." || plain == "..") return null
+    return trimmed
+}
+
+private fun resolveStore(
+    game: Library.SteamGame?,
+    store: Store?,
+    item: CatalogItem?,
+    listed: CatalogItem?,
+    installed: InstalledStoreGame?,
+): Store? {
+    if (store != null) return store
+    if (item != null) return item.store
+    if (listed != null) return listed.store
+    if (installed != null) return installed.sidecar.store
+    if (game != null) {
+        if (Library.fromSteamClient(game)) return Store.STEAM
+        return Store.byId(game.source)
+    }
+    return null
+}
+
+internal fun storePageUrl(
+    game: Library.SteamGame?,
+    store: Store? = null,
+    storeId: String? = null,
+    item: CatalogItem? = null,
+    listed: CatalogItem? = null,
+    installed: InstalledStoreGame? = null,
+): String? {
+    val resolvedStore = resolveStore(game, store, item, listed, installed) ?: return null
+    val resolvedId = (storeId ?: item?.id ?: listed?.id ?: installed?.sidecar?.id ?: game?.storeId)?.trim().orEmpty()
+    // Shelf/search items carry canonical store page URLs merged by StoreFront.markOwned.
+    specificStoreUrl(listed?.storeUrl)?.let { return it }
+    specificStoreUrl(item?.storeUrl)?.let { return it }
+    return when (resolvedStore) {
+        Store.STEAM -> {
+            val appId = game?.takeIf { Library.fromSteamClient(it) && it.appId > 0 }?.appId
+                ?: resolvedId.toIntOrNull()?.takeIf { it > 0 }
+            appId?.let { "https://store.steampowered.com/app/$it/" }
+        }
+        Store.GOG -> safePathSegment(resolvedId)?.takeUnless { it.all(Char::isDigit) }?.let { "https://www.gog.com/en/game/$it" }
+        Store.XBOX -> safePathSegment(resolvedId)?.let { "https://www.xbox.com/games/store/$it" }
+        Store.GAMEJOLT -> safePathSegment(resolvedId)?.let { GameJoltApi.pageUrl("game", it) }
+        Store.BATTLENET -> resolvedId.takeIf { it.isNotEmpty() }
+            ?.let { BattleNet.title(it) ?: BattleNet.titleForProduct(it) }
+            ?.shop?.takeIf { it.isNotBlank() }
+            ?.let { "https://us.shop.battle.net/en-us/product/$it" }
+        Store.ROCKSTAR -> resolvedId.takeIf { it.isNotEmpty() }
+            ?.let { RockstarTitles.byId(it)?.page }
+            ?.let(::specificStoreUrl)
+        Store.HUMBLE -> installed?.sidecar?.extra?.get(HumbleLibrary.ITEM_ID)
+            ?.let(::safePathSegment)
+            ?.let { "${HumbleApi.LIBRARY}/content/$it" }
+        Store.EPIC, Store.ITCH, Store.UBISOFT, Store.EA, Store.AMAZON -> null
+    }?.let(::specificStoreUrl)
+}
+
+internal fun storePageLink(
+    game: Library.SteamGame?,
+    store: Store? = null,
+    storeId: String? = null,
+    item: CatalogItem? = null,
+    listed: CatalogItem? = null,
+    installed: InstalledStoreGame? = null,
+): GameResource? {
+    val resolvedStore = resolveStore(game, store, item, listed, installed) ?: return null
+    val url = storePageUrl(game, store, storeId, item, listed, installed) ?: return null
+    return GameResource(R.string.stores_view_on, url, labelArg = resolvedStore.shortLabel)
+}
+
+internal fun gameResources(
+    title: String,
+    game: Library.SteamGame?,
+    store: Store? = null,
+    storeId: String? = null,
+    item: CatalogItem? = null,
+    listed: CatalogItem? = null,
+    installed: InstalledStoreGame? = null,
+): List<GameResource> {
+    val storeLink = storePageLink(game, store, storeId, item, listed, installed)
+    if (title.isBlank()) return listOfNotNull(storeLink)
     val query = URLEncoder.encode(title.trim(), "UTF-8").replace("+", "%20")
     val steamId = game?.takeIf { Library.fromSteamClient(it) && it.appId > 0 }?.appId
+        ?: storeId?.takeIf { store == Store.STEAM }?.toIntOrNull()?.takeIf { it > 0 }
     return buildList {
+        if (storeLink != null) add(storeLink)
         add(GameResource(R.string.game_resource_pcgw, "https://www.pcgamingwiki.com/w/index.php?search=$query"))
         add(GameResource(R.string.game_resource_guides, "https://gamefaqs.gamespot.com/search?game=$query"))
         if (steamId != null) {
@@ -57,10 +208,21 @@ internal fun gameResources(title: String, game: Library.SteamGame?): List<GameRe
 
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
-internal fun GameResourcesRow(title: String, game: Library.SteamGame?, modifier: Modifier = Modifier) {
-    val links = remember(title, game) { gameResources(title, game) }
+internal fun GameResourcesRow(
+    title: String,
+    game: Library.SteamGame?,
+    store: Store? = null,
+    storeId: String? = null,
+    item: CatalogItem? = null,
+    listed: CatalogItem? = null,
+    installed: InstalledStoreGame? = null,
+    modifier: Modifier = Modifier,
+) {
+    val links = remember(title, game, store, storeId, item, listed, installed) {
+        gameResources(title, game, store, storeId, item, listed, installed)
+    }
     if (links.isEmpty()) return
-    FlowRow(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    FlowRow(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         links.forEach { ResourceLink(it) }
     }
 }
@@ -73,20 +235,20 @@ private fun ResourceLink(link: GameResource) {
     val hot = rememberHot(source)
     val glass = LocalGlass.current != null
     val shape = if (glass) RoundedCornerShape(99.dp) else RoundedCornerShape(8.dp)
-    val label = stringResource(link.label)
+    val label = if (link.labelArg != null) stringResource(link.label, link.labelArg) else stringResource(link.label)
     val description = listOfNotNull(label, link.detail?.let { stringResource(it) }, stringResource(R.string.game_resources_browser)).joinToString(". ")
     val open = { openUrl(ctx, link.url) }
     val tint = if (hot) pal.signal else pal.onSurfaceVariant
     Row(
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
-        modifier = Modifier.paneItem("resource:${link.label}").heightIn(min = 44.dp).clip(shape)
+        modifier = Modifier.paneItem("resource:${link.label}").heightIn(min = 34.dp).clip(shape)
             .background(if (hot) pal.signal.copy(alpha = 0.14f) else if (glass) Color.White.copy(alpha = 0.07f) else Color.Transparent)
             .glideBorder(hot, shape, pal.signal, restColor = if (glass) Color.White.copy(alpha = 0.12f) else Color.Transparent)
             .semantics { contentDescription = description }
             .hoverable(source).clickable(interactionSource = source, indication = LocalIndication.current, role = Role.Button, onClick = open)
-            .controllerConfirm(onClick = open).padding(horizontal = if (glass) 14.dp else 8.dp),
+            .controllerConfirm(onClick = open).padding(horizontal = if (glass) 11.dp else 8.dp),
     ) {
-        Text(label, fontSize = if (glass) 13.sp else 12.sp, fontWeight = FontWeight.Medium, color = if (glass && !hot) MaterialTheme.colorScheme.onBackground else tint, maxLines = 1)
+        Text(label, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = if (glass && !hot) MaterialTheme.colorScheme.onBackground else tint, maxLines = 1)
         Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, tint = tint.copy(alpha = 0.65f), modifier = Modifier.size(11.dp))
     }
 }

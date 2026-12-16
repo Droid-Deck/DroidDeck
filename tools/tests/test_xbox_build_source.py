@@ -11,8 +11,10 @@ class XboxBuildSourceTest(unittest.TestCase):
             import yaml
         except ImportError:
             self.fail('PyYAML is required to execute workflow steps')
-        workflow = yaml.safe_load((Path(__file__).resolve().parents[2] / '.github/workflows/build.yml').read_text())
-        jobs = workflow['jobs']
+        workflows = Path(__file__).resolve().parents[2] / '.github/workflows'
+        jobs = yaml.safe_load((workflows / 'build.yml').read_text())['jobs']
+        unit_jobs = yaml.safe_load((workflows / 'unit-tests.yml').read_text())['jobs']
+        jobs.update(unit_jobs)
         step = lambda job, name: next(s['run'] for s in jobs[job]['steps'] if s.get('name') == name)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -31,13 +33,17 @@ class XboxBuildSourceTest(unittest.TestCase):
             git('switch', '-q', 'main')
             (root / 'backend').write_text('merged backend')
             git('commit', '-qam', 'backend changed after branch')
-            for name in ('source', 'xbox', 'components', 'apk', 'tests', 'dispatch'):
+            event_base = git('rev-parse', 'HEAD')
+            for name in ('source', 'xbox', 'components', 'apk', 'tests', 'unit-tests', 'dispatch'):
                 git('clone', '-q', str(root), str(root / name))
                 git('checkout', '-q', head, cwd=root / name)
             output = root / 'output'
-            env['GITHUB_OUTPUT'] = str(output)
+            env.update(GITHUB_OUTPUT=str(output), PR_BASE_SHA=event_base)
+            (root / 'backend').write_text('newer main, after PR event')
+            git('commit', '-qam', 'main advanced before source pinning')
             subprocess.run(['bash', '-c', step('source', 'Pin and merge the APK source')], cwd=root / 'source', env=env, check=True, capture_output=True)
             base = output.read_text().strip().split('=', 1)[1]
+            self.assertEqual(base, event_base)
             tree = git('rev-parse', 'HEAD^{tree}', cwd=root / 'source')
             (root / 'backend').write_text('newer main, after backend build')
             git('commit', '-qam', 'main advanced again')
@@ -50,6 +56,10 @@ class XboxBuildSourceTest(unittest.TestCase):
             subprocess.run(['bash', '-c', step('python-tests', 'Merge the pinned APK base')], cwd=root / 'tests', env=env, check=True, capture_output=True)
             subprocess.run(['bash', '-c', step('python-tests', 'Verify backend and test source match')], cwd=root / 'tests', env=env, check=True, capture_output=True)
             self.assertEqual(git('rev-parse', 'HEAD^{tree}', cwd=root / 'tests'), tree)
+
+            subprocess.run(['bash', '-c', step('unit-tests', 'Merge the pinned APK base')], cwd=root / 'unit-tests', env=env, check=True, capture_output=True)
+            self.assertEqual((root / 'unit-tests/backend').read_text(), 'merged backend')
+            self.assertEqual(git('rev-parse', 'HEAD^{tree}', cwd=root / 'unit-tests'), tree)
 
             env['SOURCE_TREE'] = tree
             for job in ('xbox', 'components'):

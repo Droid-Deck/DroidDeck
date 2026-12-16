@@ -8,6 +8,7 @@ import android.os.Process
 import android.system.Os
 import android.system.OsConstants
 import android.util.Log
+import com.droiddeck.launcher.gpu.SocNames
 import com.droiddeck.launcher.wayland.WaylandCompositor
 import java.io.File
 import kotlin.math.abs
@@ -26,13 +27,16 @@ object GameThreadHints {
     private const val PACE_TOLERANCE = 0.08
 
     private val NOT_GAMES = setOf("steam", "steamwebhelper")
+    private const val MIN_PACED_FPS = 59.0
+
+    private val SOCS = setOf("CQ8725S", "SM8750", "SM8750P", "SM8550", "QCS8550")
 
     private var worker: Thread? = null
 
     @Synchronized
     fun start(context: Context): String {
         if (!SessionPrefs.gameThreadHints(context)) return "game thread hints: off"
-        if (Build.VERSION.SDK_INT < 31 || Build.SOC_MODEL != "CQ8725S") return "game thread hints: Odin 3 only"
+        if (Build.VERSION.SDK_INT < 31 || !supported(SocNames.model())) return "game thread hints: not on this chip"
         val hm = context.getSystemService(PerformanceHintManager::class.java)
             ?: return "game thread hints: no PerformanceHintManager"
         val pm = context.getSystemService(PowerManager::class.java)
@@ -61,7 +65,7 @@ object GameThreadHints {
                     frames.addLast(WaylandCompositor.gameFrameCount())
                     if (frames.size > PACE_WINDOW_S + 1) frames.removeFirst()
                     val fps = (frames.last() - frames.first()).toDouble() / (frames.size - 1).coerceAtLeast(1)
-                    val paced = frames.size > PACE_WINDOW_S && holdsPace(fps, SessionState.refreshHz.toDouble())
+                    val paced = frames.size > PACE_WINDOW_S && holdsPace(fps, SessionState.refreshHz.toDouble(), frameLimit())
                     pacedFor = if (paced) pacedFor + 1 else 0
                     val spare = pm.isPowerSaveMode || pm.currentThermalStatus >= PowerManager.THERMAL_STATUS_CRITICAL
                     val next = when {
@@ -99,8 +103,19 @@ object GameThreadHints {
         }
     }
 
-    internal fun holdsPace(fps: Double, refreshHz: Double): Boolean =
-        fps >= 10 && refreshHz > 0 && (1..4).any { k -> abs(fps - refreshHz / k) < PACE_TOLERANCE * refreshHz / k }
+    internal fun supported(soc: String): Boolean = SocNames.normalizedModel(soc) in SOCS
+
+    internal fun holdsPace(fps: Double, refreshHz: Double, limit: Int = 0): Boolean {
+        if (fps < 10 || refreshHz <= 0) return false
+        if (limit > 0 && limit <= refreshHz + 0.5) return near(fps, limit.toDouble())
+        if (fps < MIN_PACED_FPS) return false
+        return (1..4).any { k -> refreshHz / k >= MIN_PACED_FPS && near(fps, refreshHz / k) }
+    }
+
+    private fun frameLimit(): Int = SessionState.fpsLimit.takeIf { it > 0 && SessionState.noSteam }
+        ?: WaylandCompositor.refreshTargetFrameRate().coerceAtLeast(0)
+
+    private fun near(fps: Double, rate: Double) = abs(fps - rate) < PACE_TOLERANCE * rate
 
     internal fun pick(boosted: Set<Int>, busy: Map<Int, Double>): Set<Int> =
         busy.entries

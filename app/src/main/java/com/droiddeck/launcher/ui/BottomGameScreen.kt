@@ -19,6 +19,7 @@ class BottomGameScreen(
     display: Display,
     private val callback: SurfaceHolder.Callback,
     private val onTouch: (MotionEvent) -> Boolean,
+    private val onHover: (MotionEvent) -> Boolean,
 ) : Presentation(activity, display) {
     val surfaceView = SurfaceView(getContext())
     val holder: SurfaceHolder get() = surfaceView.holder
@@ -51,7 +52,7 @@ class BottomGameScreen(
         activity.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
 
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
-        activity.dispatchGenericMotionEvent(event) || super.dispatchGenericMotionEvent(event)
+        onHover(event) || activity.dispatchGenericMotionEvent(event) || super.dispatchGenericMotionEvent(event)
 }
 
 object GameScreenSwap {
@@ -63,4 +64,12 @@ object GameScreenSwap {
         glassesOutput: Boolean,
         bottomScreenFree: Boolean,
     ): Boolean = requested && activityStarted && !sessionEnded && !inPip && !glassesOutput && bottomScreenFree
+
+    /**
+     * Whether the panel left on the session's own screen takes the mouse and keyboard shortcuts from the game.
+     * A built-in second screen is held in the hands with the panel, so its pointer stays with Android; a monitor is
+     * driven only by the mouse, so the game captures it there, unless the panel is a desktop the mouse also works.
+     */
+    fun panelOwnsInput(gameOnOtherScreen: Boolean, otherScreenBuiltIn: Boolean, panelIsDesktop: Boolean = false): Boolean =
+        gameOnOtherScreen && (otherScreenBuiltIn || panelIsDesktop)
 }

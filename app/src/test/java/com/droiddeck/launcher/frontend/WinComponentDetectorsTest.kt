@@ -54,6 +54,16 @@ class WinComponentDetectorsTest {
         assertEquals(emptyList<String?>(), WinCompSources.steamList(context, game, 409710, "Other", auto = true).map { it.component })
     }
 
+    @Test fun eu4GetsTheNativeShaderCompilerItsMapEffectsNeed() {
+        val steamapps = tmp.newFolder("steamapps")
+        val game = File(steamapps, "common/Europa Universalis IV").apply { mkdirs() }
+        File(steamapps, "appmanifest_236850.acf").writeText("\"AppState\"\n{\n\t\"SharedDepots\"\n\t{\n\t\t\"228983\"\t\t\"228980\"\n\t\t\"228990\"\t\t\"228980\"\n\t}\n}\n")
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val found = WinCompSources.steamList(context, game, 236850, "Europa Universalis IV", auto = true)
+        assertEquals(listOf("vcredist2010_dll", "d3dx9", "d3dcompiler_43"), found.map { it.component })
+        assertTrue(found.all { it.auto && it.origin == WinCompSources.Origin.STEAM })
+    }
+
     @Test fun theGamesInstallScriptRedistsAreInstalledAsSteamWould() {
         val steamapps = tmp.newFolder("steamapps")
         val game = File(steamapps, "common/DiRT 3 Complete Edition").apply { mkdirs() }
@@ -85,6 +95,32 @@ class WinComponentDetectorsTest {
         assertEquals(listOf("vcredist2010_dll", "oalinst"), found.map { it.component })
         assertTrue(found.all { it.auto && it.origin == WinCompSources.Origin.STEAM })
         assertEquals(emptyList<Pair<String, String>>(), SteamRedists.installScript(File(steamapps, "missing")))
+    }
+
+    @Test fun aDesktopRuntimeTheInstallScriptRunsIsInstalledInsteadOfTheFramework() {
+        val steamapps = tmp.newFolder("steamapps")
+        val game = File(steamapps, "common/Launcher Game").apply { mkdirs() }
+        File(steamapps, "appmanifest_435150.acf").writeText("\"AppState\"\n{\n\t\"SharedDepots\"\n\t{\n\t\t\"228988\"\t\t\"228980\"\n\t\t\"228990\"\t\t\"228980\"\n\t}\n}\n")
+        File(game, "installscript.vdf").writeText(
+            """
+            "InstallScript"
+            {
+            	"Run Process"
+            	{
+            		"DotNetCore"
+            		{
+            			"HasRunKey"		"HKEY_LOCAL_MACHINE\\Software\\Valve\\Steam\\Apps\\435150"
+            			"process 1"		"%INSTALLDIR%\\DotNetCore\\windowsdesktop-runtime-3.1.8-win-x64.exe"
+            			"command 1"		"/install /quiet /norestart"
+            		}
+            	}
+            }
+            """.trimIndent(),
+        )
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val found = WinCompSources.steamList(context, game, 435150, "Launcher Game", auto = true)
+        assertEquals(listOf("vcredist2019_dll", "d3dx9", "dotnetcoredesktop3"), found.map { it.component })
+        assertTrue(found.all { it.auto && it.origin == WinCompSources.Origin.STEAM })
     }
 
     @Test fun thePrefixCountsOnlyWhatDroidDeckDidNotPutThere() {
