@@ -67,6 +67,10 @@ internal fun CompanionNeedsGroup(manifest: CompanionManifest, names: Map<Long, S
             }.toSet()
         }
     }
+    // What DroidDeck installed itself, which it can also take out again; a mod put there by hand has no record.
+    val ours by produceState<List<NexusInstaller.Installed>>(emptyList(), revision) {
+        value = withContext(Dispatchers.IO) { NexusInstaller.installed(context) }
+    }
     var failed by remember { mutableStateOf<String?>(null) }
     val signedIn = online && (NexusAccount.user.value != null || remember { NexusAccount.signedIn(context) })
     // Which row's file the picker is choosing, as "game:requirement"; saved, as the picker is an activity of its own.
@@ -86,6 +90,15 @@ internal fun CompanionNeedsGroup(manifest: CompanionManifest, names: Map<Long, S
             val dir = dirs[id]
             val have = (id to index) in present
             val label = if (games.size > 1) "${need.name} · ${names[id]}" else need.name
+            // Every install of the mod in this game: one from Nexus Mods and a later one from a file can both be on record.
+            val records = if (have) ours.filter { it.key == id && it.domain == need.domain && it.modId == need.modId } else emptyList()
+            val remove: @Composable () -> Unit = {
+                if (records.isNotEmpty()) SecondaryButton(stringResource(R.string.nexus_remove), enabled = NexusInstaller.busy == null && NexusInstaller.choosing == null,
+                    compact = true, modifier = Modifier.testTag("companion-need-remove-${need.modId}-$id")) {
+                    failed = null
+                    if (!NexusInstaller.remove(context, records, dir)) failed = context.getString(R.string.nexus_busy)
+                }
+            }
             val state = when {
                 have -> stringResource(R.string.nexus_section_installed)
                 online -> stringResource(R.string.nexus_need_missing)
@@ -103,7 +116,7 @@ internal fun CompanionNeedsGroup(manifest: CompanionManifest, names: Map<Long, S
                         val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).path
                         pick.launch(InAppFilePicker.buildIntent(context, listOf("zip", "7z", "rar"), context.getString(R.string.nexus_need_pick, need.name), downloads))
                     }
-                }
+                } else remove()
             } else SettingsRow(label, state) {
                 if (!have && dir != null) PrimaryButton(stringResource(R.string.nexus_need_get), enabled = NexusInstaller.busy == null && signedIn, compact = true,
                     modifier = Modifier.testTag("companion-need-${need.modId}-$id")) {
@@ -117,7 +130,7 @@ internal fun CompanionNeedsGroup(manifest: CompanionManifest, names: Map<Long, S
                         NexusInstaller.Request(game, need.modId, file.fileId)
                     }
                     if (!accepted) failed = context.getString(R.string.nexus_busy)
-                }
+                } else remove()
             }
         }
     }

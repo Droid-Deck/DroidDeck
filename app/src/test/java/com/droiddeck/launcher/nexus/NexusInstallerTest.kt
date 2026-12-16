@@ -287,4 +287,22 @@ class NexusInstallerTest {
         assertTrue(download.isFile)
         assertEquals("SkyUI_5_2_SE-12604-5-2SE.zip", installed(12604).fileName)
     }
+
+    @Test
+    fun removingAModInstalledTwiceTakesOutEveryCopy() {
+        val until = System.currentTimeMillis() + 30_000
+        install(mod(12604, 7, "SkyUI"), zip("a.zip", mapOf("SkyUI_SE.esp" to plugin("Skyrim.esm"))))
+        NexusInstaller.busy = null
+        assertTrue(NexusInstaller.installFile(context, target, "skyrimspecialedition", 12604, "SkyUI",
+            zip("SkyUI_5_2_SE.zip", mapOf("SkyUI_SE.esp" to plugin("Skyrim.esm")))))
+        while (NexusInstaller.busy != null && System.currentTimeMillis() < until) Thread.sleep(50)
+        val copies = NexusInstaller.installed(context).filter { it.modId == 12604 }
+        assertEquals(2, copies.size)
+
+        assertTrue(NexusInstaller.remove(context, copies, game))
+        while (NexusInstaller.busy != null && System.currentTimeMillis() < until) Thread.sleep(50)
+
+        assertFalse(File(game, "Data/SkyUI_SE.esp").exists())
+        assertTrue(NexusInstaller.installed(context).none { it.modId == 12604 })
+    }
 }

@@ -238,7 +238,11 @@ object NexusInstaller {
         if (cancellable) stop.set(true)
     }
 
-    fun remove(context: Context, mod: Installed, dir: File? = null): Boolean {
+    fun remove(context: Context, mod: Installed, dir: File? = null): Boolean = remove(context, listOf(mod), dir)
+
+    /** Takes [mods] out of one game, newest first, so files a newer install took over go with it. */
+    fun remove(context: Context, mods: List<Installed>, dir: File? = null): Boolean {
+        val mod = mods.firstOrNull() ?: return false
         val app = context.applicationContext
         synchronized(this) {
             if (busy != null || choosing != null) return false
@@ -248,7 +252,7 @@ object NexusInstaller {
         noteFor = mod.key
         scope.launch {
             note = try {
-                uninstall(app, mod, dir)
+                for (m in mods.sortedByDescending { it.at }) uninstall(app, m, dir)
                 app.getString(R.string.nexus_removed, mod.modName)
             } catch (e: Exception) {
                 Log.w(TAG, "remove failed", e)
