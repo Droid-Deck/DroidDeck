@@ -116,8 +116,11 @@ class MachlatorToolTest(unittest.TestCase):
         launcher.chmod(0o755)
         compat = self.tmp / "compatdata" / "1562430"
         listed = self.tmp / "machlator-apps"
+        cloud = self.tmp / "cloud"
+        cloud.write_text('#!/bin/sh\necho "$* $(test -f %s && echo after || echo before)" >> %s.log\n' % (out, cloud))
+        cloud.chmod(0o755)
         env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(compat), SteamAppId="1562430", HOME=str(self.tmp),
-                   DD_MACHLATOR_APPS=str(listed))
+                   DD_MACHLATOR_APPS=str(listed), DD_MACHLATOR_CLOUD=str(cloud))
         game = "/games/DREDGE/DREDGE.app"
         self.assertEqual(subprocess.run([str(launcher), "getcompatpath", game], env=env, capture_output=True,
                                         text=True).stdout, game + "\n")
@@ -125,11 +128,26 @@ class MachlatorToolTest(unittest.TestCase):
         self.assertEqual(out.read_text().split("\n")[:4], ["--data", str(compat / "machlator"), game, "-arg"])
         environment = (self.tmp / "args.env").read_text()
         self.assertNotIn("ENABLE_GAMESCOPE_WSI=0", environment)
-        # The game's own pid and start time (the launcher execs the runtime), not the launch's history.
+        # The Windows build's cloud saves come in before the game starts and go back after it ends.
+        sync = "%s 1562430" % (compat / "machlator")
+        self.assertEqual((self.tmp / "cloud.log").read_text().splitlines(),
+                         ["sync --budget 60 %s before" % sync, "sync %s after" % sync])
+        # The game's own pid and start time, not the launcher's or the launch's history.
         self.assertEqual(listed.read_text(), "1562430 %s %s\n" % ((self.tmp / "args.pid").read_text().strip(),
                                                                  (self.tmp / "args.start").read_text().strip()))
         self.assertIn("DISABLE_VK_LAYER_VALVE_steam_fossilize_1=1", environment)
         self.assertTrue((compat / "machlator" / "logs").is_dir())
+
+    def test_launcher_ends_with_the_games_exit_code(self):
+        if shutil.which("bash") is None or os.name == "nt":
+            self.skipTest("needs bash")
+        self.make_runtime("#!/bin/sh\nexit 3\n")
+        launcher = self.tmp / "machlator-tool"
+        launcher.write_text(COMPAT["MAC_LAUNCHER_SH"].replace(COMPAT["MAC_RUNTIME"], str(self.runtime)))
+        launcher.chmod(0o755)
+        env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(self.tmp / "compat"), SteamAppId="1562430",
+                   HOME=str(self.tmp), DD_MACHLATOR_APPS=str(self.tmp / "apps"), DD_MACHLATOR_CLOUD="/nonexistent")
+        self.assertEqual(subprocess.run([str(launcher), "run", "/games/x.app"], env=env).returncode, 3)
 
     def test_the_session_passes_touches_only_to_running_mac_games(self):
         if shutil.which("bash") is None or os.name == "nt":

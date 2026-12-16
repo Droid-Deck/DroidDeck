@@ -1,0 +1,260 @@
+import contextlib
+import hashlib
+import http.server
+import io
+import importlib.machinery
+import importlib.util
+import os
+import shutil
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest import mock
+
+BIN = Path(__file__).resolve().parents[1] / "linuxfs" / "overlay" / "usr" / "local" / "bin"
+loader = importlib.machinery.SourceFileLoader("machlator_cloud", str(BIN / "droiddeck-machlator-cloud"))
+spec = importlib.util.spec_from_loader("machlator_cloud", loader)
+MC = importlib.util.module_from_spec(spec)
+loader.exec_module(MC)
+
+APP = 1091500
+PREFIX = "%WinSavedGames%CD Projekt Red/Cyberpunk 2077/"
+SAVES = "Library/Application Support/CD Projekt Red/Cyberpunk 2077/saves"
+
+
+class FakeCloud:
+    """The Cloud service methods the helper calls, over files kept in memory; uploads arrive over HTTP like Steam's."""
+
+    def __init__(self, tmp):
+        self.files, self.calls, self.blobs = {}, [], tmp / "blobs"
+        self.paths, self.serial = {}, 0
+        self.blobs.mkdir()
+        cloud = self
+
+        class Put(http.server.BaseHTTPRequestHandler):
+            def do_PUT(self):
+                cloud.received = self.rfile.read(int(self.headers["Content-Length"]))
+                self.send_response(200)
+                self.end_headers()
+
+            def log_message(self, *a):
+                pass
+
+        self.server = http.server.HTTPServer(("127.0.0.1", 0), Put)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def put(self, name, data, ts=1000):
+        # Steam's download URLs stop working once the file is replaced.
+        if name in self.paths:
+            self.paths[name].unlink()
+        self.serial += 1
+        blob = self.paths[name] = self.blobs / str(self.serial)
+        blob.write_bytes(data)
+        self.files[name] = (data, ts, blob.as_uri())
+
+    def call(self, method, body):
+        req = MC.unpb(body)
+        self.calls.append(method)
+        if method == "Cloud.EnumerateUserFiles#1":
+            out = b""
+            for name, (data, ts, url) in sorted(self.files.items()):
+                out += MC.pb((1, MC.pb((3, name), (4, ts), (5, len(data)), (6, url), (9, "All"),
+                                       (10, hashlib.sha1(data).hexdigest()))))
+            return MC.unpb(out + MC.pb((2, len(self.files))))
+        if method == "Cloud.BeginAppUploadBatch#1":
+            self.batch = [MC.text({1: [n]}, 1) for n in req.get(3, [])]
+            return {1: [77]}
+        if method == "Cloud.ClientBeginFileUpload#1":
+            self.uploading = MC.text(req, 6)
+            self.ts = MC.first(req, 5)
+            block = MC.pb((1, "127.0.0.1:%d" % self.server.server_port), (2, "/blob"), (3, False), (4, 4),
+                          (6, 0), (7, MC.first(req, 2)))
+            return MC.unpb(MC.pb((2, block)))
+        if method == "Cloud.ClientCommitFileUpload#1":
+            self.put(self.uploading, self.received, self.ts)
+            return {1: [1]}
+        if method == "Cloud.ClientDeleteFile#1":
+            self.files.pop(MC.text(req, 2))
+            return {}
+        if method == "Cloud.CompleteAppUploadBatchBlocking#1":
+            self.completed = MC.first(req, 3)
+            return {}
+        raise AssertionError(method)
+
+
+class SyncTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.cloud = FakeCloud(self.tmp)
+        self.addCleanup(self.cloud.server.server_close)
+        self.addCleanup(self.cloud.server.shutdown)
+        self.data = self.tmp / "machlator"
+        self.saves = self.data / "home" / SAVES
+        self.log = io.StringIO()
+
+    def sync(self):
+        self.cloud.calls.clear()
+        self.log = io.StringIO()
+        with contextlib.redirect_stdout(self.log):
+            MC.Sync(self.data, APP, self.cloud).run()
+
+    def test_the_pcs_saves_are_linked_into_the_mac_home_and_left_out_of_its_cloud_copy(self):
+        self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"pc save")
+        self.cloud.put(PREFIX + "user.gls", b"pc user")
+        self.cloud.put("machlator-home.mlrcloud", b"home")
+        self.saves.mkdir(parents=True)
+        (self.saves / "user.gls").write_bytes(b"first run")
+        self.sync()
+        save = self.saves / "ManualSave-1" / "sav.dat"
+        self.assertTrue(save.is_symlink())
+        self.assertEqual(save.read_bytes(), b"pc save")
+        # Files beside the save folders are each platform's own settings: neither side's replaces the other's.
+        self.assertEqual((self.saves / "user.gls").read_bytes(), b"first run")
+        self.assertEqual(self.cloud.files[PREFIX + "user.gls"][0], b"pc user")
+        self.assertNotIn("Cloud.BeginAppUploadBatch#1", self.cloud.calls)
+        self.assertNotIn(PREFIX + "machlator-home.mlrcloud", self.cloud.files)
+
+    def test_a_save_made_here_goes_to_the_cloud_under_its_windows_name(self):
+        self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"pc save")
+        self.sync()
+        new = self.saves / "ManualSave-2" / "sav.dat"
+        new.parent.mkdir()
+        new.write_bytes(b"made on the handheld")
+        self.sync()
+        self.assertEqual(self.cloud.files[PREFIX + "ManualSave-2/sav.dat"][0], b"made on the handheld")
+        self.assertEqual(self.cloud.completed, MC.EOK)
+        self.assertTrue(new.is_symlink())
+        self.sync()
+        self.assertNotIn("Cloud.BeginAppUploadBatch#1", self.cloud.calls)
+
+    def test_a_save_overwritten_here_through_its_link_or_replaced_goes_up(self):
+        self.cloud.put(PREFIX + "AutoSave-0/sav.dat", b"pc 1")
+        self.cloud.put(PREFIX + "AutoSave-1/sav.dat", b"pc 2")
+        self.sync()
+        (self.saves / "AutoSave-0" / "sav.dat").write_bytes(b"written through")
+        replaced = self.saves / "AutoSave-1" / "sav.dat"
+        replaced.unlink()
+        replaced.write_bytes(b"replaced")
+        self.sync()
+        self.assertEqual(self.cloud.files[PREFIX + "AutoSave-0/sav.dat"][0], b"written through")
+        self.assertEqual(self.cloud.files[PREFIX + "AutoSave-1/sav.dat"][0], b"replaced")
+        self.assertEqual((self.saves / "AutoSave-0" / "sav.dat").read_bytes(), b"written through")
+        self.assertEqual(replaced.read_bytes(), b"replaced")
+        self.assertNotIn("fetching", self.log.getvalue())
+
+    def test_a_newer_pc_save_replaces_the_one_here(self):
+        self.cloud.put(PREFIX + "AutoSave-0/sav.dat", b"pc 1")
+        self.sync()
+        self.cloud.put(PREFIX + "AutoSave-0/sav.dat", b"pc 2", ts=2000)
+        self.sync()
+        self.assertEqual((self.saves / "AutoSave-0" / "sav.dat").read_bytes(), b"pc 2")
+        self.assertNotIn("Cloud.BeginAppUploadBatch#1", self.cloud.calls)
+
+    def test_changed_on_both_sides_the_newer_wins_and_the_other_is_kept(self):
+        self.cloud.put(PREFIX + "AutoSave-0/sav.dat", b"pc 1")
+        self.sync()
+        save = self.saves / "AutoSave-0" / "sav.dat"
+        save.write_bytes(b"handheld")
+        os.utime(save, (5000, 5000))
+        self.cloud.put(PREFIX + "AutoSave-0/sav.dat", b"pc 2", ts=2000)
+        self.sync()
+        self.assertEqual(self.cloud.files[PREFIX + "AutoSave-0/sav.dat"][0], b"handheld")
+        kept = list((self.data / "windows-cloud" / "conflicts").rglob("sav.dat.*"))
+        self.assertEqual([k.read_bytes() for k in kept], [b"pc 2"])
+
+    def test_an_older_copy_put_back_over_the_link_never_replaces_the_clouds(self):
+        self.cloud.put(PREFIX + "QuickSave-1/sav.dat", b"pc 2", ts=3000)
+        self.sync()
+        # Machlator's home archive from another device restores the save that device made before the PC's.
+        save = self.saves / "QuickSave-1" / "sav.dat"
+        save.unlink()
+        save.write_bytes(b"handheld 1")
+        os.utime(save, (2000, 2000))
+        self.sync()
+        self.assertEqual(self.cloud.files[PREFIX + "QuickSave-1/sav.dat"][0], b"pc 2")
+        self.assertEqual(save.read_bytes(), b"pc 2")
+        self.assertTrue(save.is_symlink())
+        kept = list((self.data / "windows-cloud" / "conflicts").rglob("sav.dat.*"))
+        self.assertEqual([k.read_bytes() for k in kept], [b"handheld 1"])
+        self.sync()
+        self.assertIn(PREFIX + "QuickSave-1/sav.dat", self.cloud.files)
+
+    def test_a_mac_save_newer_than_the_pcs_goes_up_on_the_first_sync(self):
+        self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"pc", ts=1000)
+        save = self.saves / "ManualSave-1" / "sav.dat"
+        save.parent.mkdir(parents=True)
+        save.write_bytes(b"played on the mac build")
+        self.sync()
+        self.assertEqual(self.cloud.files[PREFIX + "ManualSave-1/sav.dat"][0], b"played on the mac build")
+        kept = list((self.data / "windows-cloud" / "conflicts").rglob("sav.dat.*"))
+        self.assertEqual([k.read_bytes() for k in kept], [b"pc"])
+
+    def test_a_save_deleted_here_is_deleted_in_the_cloud_but_an_emptied_folder_deletes_nothing(self):
+        self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"one")
+        self.cloud.put(PREFIX + "ManualSave-2/sav.dat", b"two")
+        self.sync()
+        (self.saves / "ManualSave-1" / "sav.dat").unlink()
+        self.sync()
+        self.assertEqual(sorted(self.cloud.files), [PREFIX + "ManualSave-2/sav.dat"])
+        self.assertFalse((self.saves / "ManualSave-1" / "sav.dat").exists())
+        shutil.rmtree(self.data / "home")
+        self.sync()
+        self.assertEqual(sorted(self.cloud.files), [PREFIX + "ManualSave-2/sav.dat"])
+        self.assertEqual((self.saves / "ManualSave-2" / "sav.dat").read_bytes(), b"two")
+
+    def test_a_save_copied_in_before_is_turned_into_a_link_without_an_upload(self):
+        self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"pc save")
+        copy = self.saves / "ManualSave-1" / "sav.dat"
+        copy.parent.mkdir(parents=True)
+        copy.write_bytes(b"pc save")
+        self.sync()
+        self.assertTrue(copy.is_symlink())
+        self.assertNotIn("Cloud.BeginAppUploadBatch#1", self.cloud.calls)
+
+    @unittest.skipUnless(hasattr(os, "fork"), "needs fork")
+    def test_past_its_budget_the_fetch_goes_on_in_the_background_until_the_next_sync(self):
+        for i in range(20):
+            self.cloud.put(PREFIX + "ManualSave-%d/sav.dat" % i, b"save %d" % i, ts=1000 + i)
+        self.cloud.put(PREFIX + "user.gls", b"pc user")
+        self.cloud.calls.clear()
+        MC.Sync(self.data, APP, self.cloud).run(budget=0)
+        pid = int((self.data / "windows-cloud" / "fetch.pid").read_text())
+        os.waitpid(pid, 0)
+        for i in range(20):
+            self.assertEqual((self.saves / ("ManualSave-%d" % i) / "sav.dat").read_bytes(), b"save %d" % i)
+        self.assertFalse((self.saves / "user.gls").exists())
+
+    def test_the_fetch_starts_with_the_newest_save_folders(self):
+        self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"old", ts=1000)
+        self.cloud.put(PREFIX + "ManualSave-2/sav.dat", b"new", ts=3000)
+        order = []
+        sync = MC.Sync(self.data, APP, self.cloud)
+        real = sync.try_download
+        sync.try_download = lambda n, i, t=None: (order.append(n), real(n, i, t))[1]
+
+        class Serial:
+            def __init__(self, workers):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def map(self, fn, items):
+                return [fn(i) for i in items]
+
+        with mock.patch.object(MC, "ThreadPoolExecutor", Serial):
+            sync.run()
+        self.assertEqual(order, [PREFIX + "ManualSave-2/sav.dat", PREFIX + "ManualSave-1/sav.dat"])
+
+    def test_other_games_are_left_alone(self):
+        self.assertEqual(MC.main(["x", "sync", str(self.data), "1562430"]), 0)
+        self.assertFalse(self.data.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

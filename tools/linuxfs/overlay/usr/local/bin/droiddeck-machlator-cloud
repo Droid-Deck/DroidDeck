@@ -1,0 +1,616 @@
+#!/usr/bin/python3
+"""Keeps a Mac game's saves in step with its Windows build's Steam Cloud files.
+
+Steam never hands a Windows Auto-Cloud file (%WinSavedGames%... and the like) to a macOS build on Linux: it cannot resolve
+the root, and many games mark those files Windows-only. So a player's PC saves never reach the Mac build Machlator runs,
+and the Mac build's saves never reach the PC. This asks the running Steam client (through its own CM connection, the
+same service the client uses for Auto-Cloud) for the game's cloud files, keeps the ones a known game layout maps into the
+Mac home in a cache beside it, links them into the home, and sends saves made or changed here back under their Windows
+names. Machlator's own cloud copy of the home skips links, so these saves stay out of it.
+
+    droiddeck-machlator-cloud sync [--budget <seconds>] <machlator data dir> <appid>
+"""
+
+import base64
+import hashlib
+import json
+import os
+import shutil
+import signal
+import socket
+import struct
+import sys
+import time
+import urllib.parse
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+# Cloud prefix of the Windows build -> folder of the Mac home that holds the same save folders, per app. Only layouts
+# seen to load in the Mac build belong here: a wrong one would send unrelated files to the player's PC. Only the save
+# folders are synced: files beside them are each platform's own settings (Cyberpunk's user.gls carries the privacy
+# consent, and the PC's brings back a prompt the Mac build hangs on).
+LAYOUTS = {
+    1091500: [("%WinSavedGames%CD Projekt Red/Cyberpunk 2077/",
+               "Library/Application Support/CD Projekt Red/Cyberpunk 2077/saves/")],
+}
+PLATFORMS_ALL = 0xFFFFFFFF
+HTTP_METHODS = {1: "GET", 2: "HEAD", 3: "POST", 4: "PUT", 5: "DELETE"}
+EOK = 1
+
+
+def say(msg):
+    print("%s machlator windows cloud: %s" % (time.strftime("%H:%M:%S"), msg), flush=True)
+
+
+# --- protobuf, just what the Cloud service messages need -----------------------------------------------------------
+
+def varint(n):
+    out = bytearray()
+    while True:
+        b = n & 0x7F
+        n >>= 7
+        if n:
+            out.append(b | 0x80)
+        else:
+            out.append(b)
+            return bytes(out)
+
+
+def pb(*fields):
+    out = bytearray()
+    for num, value in fields:
+        if value is None:
+            continue
+        values = value if isinstance(value, list) else [value]
+        for v in values:
+            if isinstance(v, bool):
+                out += varint(num << 3) + varint(int(v))
+            elif isinstance(v, int):
+                out += varint(num << 3) + varint(v)
+            else:
+                data = v.encode() if isinstance(v, str) else bytes(v)
+                out += varint(num << 3 | 2) + varint(len(data)) + data
+    return bytes(out)
+
+
+def unpb(data):
+    fields, i = {}, 0
+
+    def read_varint():
+        nonlocal i
+        shift = result = 0
+        while True:
+            b = data[i]
+            i += 1
+            result |= (b & 0x7F) << shift
+            shift += 7
+            if not b & 0x80:
+                return result
+
+    while i < len(data):
+        key = read_varint()
+        num, wire = key >> 3, key & 7
+        if wire == 0:
+            value = read_varint()
+        elif wire == 1:
+            value = struct.unpack_from("<Q", data, i)[0]
+            i += 8
+        elif wire == 5:
+            value = struct.unpack_from("<I", data, i)[0]
+            i += 4
+        elif wire == 2:
+            n = read_varint()
+            value = data[i:i + n]
+            i += n
+        else:
+            raise ValueError("protobuf wire type %d" % wire)
+        fields.setdefault(num, []).append(value)
+    return fields
+
+
+def first(fields, num, default=None):
+    return fields.get(num, [default])[0]
+
+
+def text(fields, num):
+    v = first(fields, num, b"")
+    return v.decode("utf-8", "replace") if isinstance(v, bytes) else str(v)
+
+
+# --- the Steam client, through its UI's DevTools ------------------------------------------------------------------
+
+# Sends one service method over the client's CM connection: Steam's UI wraps a message body and a response type in its
+# protobuf envelope; both are stand-ins here that carry the raw bytes.
+CALL_JS = """(async () => {
+  const method = %s, body = Uint8Array.from(atob(%s), c => c.charCodeAt(0));
+  let req;
+  window.webpackChunksteamui.push([[Symbol("dd-cloud")], {}, r => { req = r; }]);
+  let wrap = null;
+  for (const id of Object.keys(req.m)) {
+    const src = String(req.m[id]);
+    if (!src.includes("InitFromObject") || !src.includes("SetBodyFields")) continue;
+    const mod = req(id);
+    for (const k of Object.keys(mod)) {
+      const f = mod[k], s = String(f);
+      if (typeof f === "function" && !s.startsWith("class") && s.includes("InitFromObject(")) wrap = f;
+    }
+    if (wrap) break;
+  }
+  if (!wrap) throw new Error("no protobuf envelope in Steam's UI");
+  const transport = window.g_FriendsUIApp?.m_CMInterface?.m_ServiceTransport;
+  if (!transport || !window.g_FriendsUIApp.m_CMInterface.m_bLoggedOn) throw new Error("Steam is not signed in online");
+  class Body { serializeBinary() { return body; } toObject() { return {}; } static fromObject(x) { return x; } }
+  class Raw {
+    static deserializeBinaryFromReader(msg, reader) {
+      const d = reader.decoder_ || reader.decoder, b = d.bytes_ || d.bytes;
+      msg.raw = b.slice(d.start_ ?? d.start ?? 0, d.end_ ?? d.end ?? b.length);
+      return msg;
+    }
+    toObject() { return {}; }
+  }
+  const msg = wrap(Body, new Body());
+  msg.m_body = new Body();
+  const res = await transport.SendMsg(method, msg, Raw, { ePrivilege: 1 });
+  const raw = res.Body()?.raw || new Uint8Array();
+  let s = "";
+  for (let i = 0; i < raw.length; i += 8192) s += String.fromCharCode.apply(null, raw.subarray(i, i + 8192));
+  return JSON.stringify({ eresult: res.GetEResult(), message: res.GetErrorMessage?.() || "", body: btoa(s) });
+})()"""
+
+
+class SteamError(Exception):
+    pass
+
+
+class DevTools:
+    def __init__(self, port, timeout=60):
+        self.port, self.timeout = port, timeout
+
+    def _ws_url(self):
+        with urllib.request.urlopen("http://127.0.0.1:%d/json" % self.port, timeout=10) as r:
+            targets = json.loads(r.read().decode())
+        for t in targets:
+            if "SharedJSContext" in (t.get("title") or "") and t.get("webSocketDebuggerUrl"):
+                return t["webSocketDebuggerUrl"]
+        raise SteamError("Steam's UI has no SharedJSContext")
+
+    def evaluate(self, expression):
+        url = urllib.parse.urlsplit(self._ws_url())
+        s = socket.create_connection((url.hostname, url.port), timeout=self.timeout)
+        try:
+            key = base64.b64encode(os.urandom(16)).decode()
+            s.sendall(("GET %s HTTP/1.1\r\nHost: %s:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                       "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n"
+                       % (url.path, url.hostname, url.port, key)).encode())
+            buf = b""
+            while b"\r\n\r\n" not in buf:
+                chunk = s.recv(4096)
+                if not chunk:
+                    raise SteamError("DevTools closed the connection")
+                buf += chunk
+            if b" 101 " not in buf.split(b"\r\n", 1)[0]:
+                raise SteamError("DevTools refused the connection")
+            buf = buf.split(b"\r\n\r\n", 1)[1]
+            payload = json.dumps({"id": 1, "method": "Runtime.evaluate", "params": {
+                "expression": expression, "returnByValue": True, "awaitPromise": True}}).encode()
+            head = bytearray([0x81])
+            if len(payload) < 126:
+                head.append(0x80 | len(payload))
+            elif len(payload) < 65536:
+                head += bytes([0x80 | 126]) + struct.pack(">H", len(payload))
+            else:
+                head += bytes([0x80 | 127]) + struct.pack(">Q", len(payload))
+            mask = os.urandom(4)
+            s.sendall(bytes(head) + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
+
+            def read(n):
+                nonlocal buf
+                while len(buf) < n:
+                    chunk = s.recv(65536)
+                    if not chunk:
+                        raise SteamError("DevTools closed the connection")
+                    buf += chunk
+                out, buf = buf[:n], buf[n:]
+                return out
+
+            while True:
+                message = b""
+                while True:
+                    b0, b1 = read(2)
+                    n = b1 & 0x7F
+                    if n == 126:
+                        n = struct.unpack(">H", read(2))[0]
+                    elif n == 127:
+                        n = struct.unpack(">Q", read(8))[0]
+                    data = read(n)
+                    if b0 & 0x0F == 8:
+                        raise SteamError("DevTools closed the connection")
+                    message += data
+                    if b0 & 0x80:
+                        break
+                reply = json.loads(message.decode("utf-8", "replace"))
+                if reply.get("id") != 1:
+                    continue
+                result = reply.get("result", {})
+                if "exceptionDetails" in result:
+                    details = result["exceptionDetails"]
+                    raise SteamError((details.get("exception") or {}).get("description") or details.get("text"))
+                return result.get("result", {}).get("value")
+        except socket.timeout:
+            raise SteamError("Steam's UI did not answer in %ds" % self.timeout)
+        finally:
+            s.close()
+
+    def call(self, method, body):
+        value = self.evaluate(CALL_JS % (json.dumps(method), json.dumps(base64.b64encode(body).decode())))
+        reply = json.loads(value)
+        if reply["eresult"] != EOK:
+            raise SteamError("%s answered %s %s" % (method, reply["eresult"], reply["message"]))
+        return unpb(base64.b64decode(reply["body"]))
+
+
+def devtools_port():
+    port = os.environ.get("DD_CDP_PORT", "")
+    if port.isdigit():
+        return int(port)
+    for entry in os.scandir("/proc"):
+        if not entry.name.isdigit():
+            continue
+        try:
+            args = Path(entry.path, "cmdline").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if b"-devtools-port" in args and args.index(b"-devtools-port") + 1 < len(args):
+            port = args[args.index(b"-devtools-port") + 1].decode(errors="replace")
+            if port.isdigit():
+                return int(port)
+    return None
+
+
+# --- the sync ------------------------------------------------------------------------------------------------------
+
+def sha1(path):
+    h = hashlib.sha1()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def enumerate_files(steam, appid):
+    files, start = {}, 0
+    while True:
+        reply = steam.call("Cloud.EnumerateUserFiles#1", pb((1, appid), (2, True), (3, 500), (4, start)))
+        batch = reply.get(1, [])
+        for raw in batch:
+            f = unpb(raw)
+            name = text(f, 3)
+            files[name] = {"sha": text(f, 10).lower(), "size": first(f, 5, 0), "ts": first(f, 4, 0), "url": text(f, 6)}
+        start += len(batch)
+        if not batch or start >= first(reply, 2, 0):
+            return files
+
+
+class Sync:
+    def __init__(self, data_dir, appid, steam):
+        self.appid, self.steam = appid, steam
+        self.home = Path(data_dir) / "home"
+        self.cache = Path(data_dir) / "windows-cloud"
+        self.state_path = self.cache / "state.json"
+        try:
+            self.state = json.loads(self.state_path.read_text())
+        except (OSError, ValueError):
+            self.state = {}
+        self.layouts = LAYOUTS.get(appid, [])
+        self.shas = {}
+
+    def save_state(self):
+        self.cache.mkdir(parents=True, exist_ok=True)
+        tmp = self.state_path.with_suffix(".%d.tmp" % os.getpid())
+        tmp.write_text(json.dumps(self.state, indent=1, sort_keys=True))
+        os.replace(tmp, self.state_path)
+
+    def home_path(self, name):
+        for prefix, folder in self.layouts:
+            if name.startswith(prefix):
+                parts = name[len(prefix):].split("/")
+                if len(parts) > 1 and all(p and p not in (".", "..") for p in parts):
+                    return self.home / folder / "/".join(parts)
+        return None
+
+    def conflict_path(self, name):
+        return self.cache / "conflicts" / ("%s.%d" % (name.replace("%", ""), int(time.time())))
+
+    def cache_path(self, name):
+        return self.cache / "files" / name.replace("%", "")
+
+    def local_files(self):
+        """Cloud name -> home path of every file under a mapped folder (links to the cache and files made here)."""
+        out = {}
+        for prefix, folder in self.layouts:
+            root = self.home / folder
+            if not root.is_dir():
+                continue
+            for dirpath, _, names in os.walk(root):
+                for n in names:
+                    p = Path(dirpath) / n
+                    name = prefix + p.relative_to(root).as_posix()
+                    if not n.endswith(".dd-part") and self.home_path(name):
+                        out[name] = p
+        return out
+
+    def link(self, name, target):
+        """The home's file becomes a link to the cache copy, so Machlator's home copy leaves it out."""
+        place = self.home_path(name)
+        place.parent.mkdir(parents=True, exist_ok=True)
+        tmp = place.with_name(place.name + ".dd-part")
+        try:
+            tmp.unlink()
+        except FileNotFoundError:
+            pass
+        os.symlink(target, tmp)
+        os.replace(tmp, place)
+
+    def adopt(self, name, path):
+        """A file the game wrote in the home moves into the cache, and the home links to it."""
+        target = self.cache_path(name)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(path, target)
+        self.link(name, target)
+
+    def local_sha(self, path):
+        key = str(path)
+        if key not in self.shas:
+            try:
+                self.shas[key] = sha1(path)
+            except OSError:
+                self.shas[key] = None
+        return self.shas[key]
+
+    def download(self, name, info, target=None):
+        target = target or self.cache_path(name)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        part = target.with_name(target.name + ".dd-part")
+        h = hashlib.sha1()
+        with urllib.request.urlopen(info["url"], timeout=60) as r, open(part, "wb") as f:
+            for block in iter(lambda: r.read(1 << 20), b""):
+                h.update(block)
+                f.write(block)
+        if info["sha"] and h.hexdigest() != info["sha"]:
+            part.unlink()
+            raise SteamError("%s arrived damaged" % name)
+        if info["ts"]:
+            os.utime(part, (info["ts"], info["ts"]))
+        os.replace(part, target)
+        return target
+
+    def upload(self, changed, deleted):
+        names = sorted(changed)
+        reply = self.steam.call("Cloud.BeginAppUploadBatch#1", pb(
+            (1, self.appid), (2, "DroidDeck " + socket.gethostname()), (3, names), (4, sorted(deleted))))
+        batch = first(reply, 1, 0)
+        result = 2
+        try:
+            for name in names:
+                path = changed[name]
+                data = Path(path).read_bytes()
+                digest = hashlib.sha1(data).digest()
+                begin = self.steam.call("Cloud.ClientBeginFileUpload#1", pb(
+                    (1, self.appid), (2, len(data)), (3, len(data)), (4, digest), (5, int(os.stat(path).st_mtime)),
+                    (6, name), (7, PLATFORMS_ALL), (10, False), (13, batch)))
+                if first(begin, 1, 0):
+                    raise SteamError("Steam asked to encrypt %s" % name)
+                ok = True
+                for raw in begin.get(2, []):
+                    block = unpb(raw)
+                    scheme = "https" if first(block, 3, 1) else "http"
+                    url = "%s://%s%s" % (scheme, text(block, 1), text(block, 2))
+                    offset, length = first(block, 6, 0), first(block, 7, len(data))
+                    body = first(block, 8) if 8 in block else data[offset:offset + length]
+                    request = urllib.request.Request(url, data=body, method=HTTP_METHODS.get(first(block, 4, 4), "PUT"))
+                    for h in block.get(5, []):
+                        header = unpb(h)
+                        request.add_header(text(header, 1), text(header, 2))
+                    try:
+                        with urllib.request.urlopen(request, timeout=120) as r:
+                            ok = ok and 200 <= r.status < 300
+                    except OSError as e:
+                        say("%s: upload failed (%s)" % (name, e))
+                        ok = False
+                commit = self.steam.call("Cloud.ClientCommitFileUpload#1", pb(
+                    (1, ok), (2, self.appid), (3, digest), (4, name)))
+                if not ok or not first(commit, 1, 0):
+                    raise SteamError("Steam did not keep %s" % name)
+                self.state[name] = {"sha": digest.hex()}
+            for name in deleted:
+                self.steam.call("Cloud.ClientDeleteFile#1", pb((1, self.appid), (2, name), (3, True), (4, batch)))
+                self.state.pop(name, None)
+                try:
+                    self.cache_path(name).unlink()
+                except FileNotFoundError:
+                    pass
+            result = EOK
+        finally:
+            self.steam.call("Cloud.CompleteAppUploadBatchBlocking#1", pb((1, self.appid), (2, batch), (3, result)))
+            self.save_state()
+
+    def stop_background(self):
+        try:
+            pid = int((self.cache / "fetch.pid").read_text())
+        except (OSError, ValueError):
+            return
+        try:
+            if b"droiddeck-machlator-cloud" not in Path("/proc/%d/cmdline" % pid).read_bytes():
+                raise ProcessLookupError
+            os.kill(pid, signal.SIGTERM)
+            for _ in range(50):
+                os.kill(pid, 0)
+                time.sleep(0.1)
+        except ProcessLookupError:
+            pass
+        try:
+            (self.cache / "fetch.pid").unlink()
+        except FileNotFoundError:
+            pass
+
+    def run(self, budget=None):
+        if not self.layouts:
+            return
+        self.stop_background()
+        cloud = enumerate_files(self.steam, self.appid)
+        mapped = {n: i for n, i in cloud.items() if self.home_path(n)}
+        local = self.local_files()
+
+        # Made or changed here: sent up unless the cloud changed since this device last synced the file.
+        changed, conflicts = {}, []
+        for name, path in local.items():
+            synced = self.state.get(name, {}).get("sha")
+            remote = mapped.get(name, {}).get("sha")
+            sha = self.local_sha(path)
+            if sha is None or sha == remote:
+                if sha and not path.is_symlink():
+                    self.adopt(name, path)
+                if sha:
+                    self.state[name] = {"sha": sha}
+                continue
+            if sha == synced:
+                continue
+            # Older than the cloud's copy is never the game's own write: Machlator's home archive can carry a save made
+            # on another device and put it back over the link before the game starts.
+            if remote and mapped[name]["ts"] > os.stat(path).st_mtime:
+                conflicts.append(name)
+                continue
+            if remote and remote != synced:
+                keep = self.conflict_path(name)
+                if self.try_download(name, mapped[name], keep):
+                    say("%s changed on another device too: that copy kept as %s" % (name, keep))
+                else:
+                    continue
+            changed[name] = path
+        # Deleted here: only files this device had in step with the cloud, and only while the game's folder still
+        # holds something (an emptied or missing folder is not the player deleting every save).
+        deleted = [n for n, s in self.state.items()
+                   if n not in local and n in mapped and mapped[n]["sha"] == s.get("sha") and local]
+        for name in conflicts:
+            path = local[name]
+            keep = self.conflict_path(name)
+            keep.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, keep)
+            path.unlink()
+            say("%s: the cloud's copy is newer; this device's copy kept as %s" % (name, keep))
+            local.pop(name)
+            self.state.pop(name, None)
+        if changed or deleted:
+            self.upload(changed, deleted)
+            for name, path in changed.items():
+                if not path.is_symlink():
+                    self.adopt(name, path)
+            for name in [*changed, *deleted]:
+                mapped.pop(name, None)
+            say("sent %d save file(s) to the Windows build's cloud, removed %d" % (len(changed), len(deleted)))
+
+        # Changed elsewhere: fetched into the cache and linked into the home.
+        wanted = {}
+        for name, info in mapped.items():
+            synced = self.state.get(name, {}).get("sha")
+            if name in local and self.local_sha(local[name]) == info["sha"]:
+                continue
+            if name not in local and synced == info["sha"] and local:
+                continue  # deleted here, and the cloud's copy was this one: the deletion went up above
+            cached = self.cache_path(name)
+            if self.local_sha(cached) == info["sha"]:
+                self.link(name, cached)
+                self.state[name] = {"sha": info["sha"]}
+                continue
+            wanted[name] = info
+        if wanted:
+            self.fetch(wanted, budget)
+        self.save_state()
+
+    def fetch(self, wanted, budget):
+        """Save folders newest first. Past the budget the rest is fetched in the background
+        while the game starts; the next sync stops that first."""
+        say("fetching %d save file(s), %.1f MB" % (len(wanted), sum(i["size"] for i in wanted.values()) / 1e6))
+        folders = {}
+        for name in wanted:
+            folders.setdefault(name.rsplit("/", 1)[0], []).append(name)
+        order = sorted(folders, key=lambda f: -max(wanted[n]["ts"] for n in folders[f]))
+        pending = [n for f in order for n in folders[f]]
+        deadline = time.monotonic() + budget if budget is not None else None
+        fetched = failed = 0
+        background = False
+        try:
+            while pending:
+                if deadline and time.monotonic() > deadline:
+                    deadline = None
+                    say("%d fetched; the other %d continue while the game starts" % (fetched, len(pending)))
+                    ready, written = os.pipe()
+                    if os.fork():
+                        os.close(written)
+                        os.read(ready, 1)
+                        os.close(ready)
+                        return
+                    os.close(ready)
+                    background = True
+                    self.cache.mkdir(parents=True, exist_ok=True)
+                    (self.cache / "fetch.pid").write_text("%d\n" % os.getpid())
+                    os.close(written)
+                chunk, pending = pending[:8], pending[8:]
+                with ThreadPoolExecutor(4) as pool:
+                    targets = list(pool.map(lambda n: self.try_download(n, wanted[n]), chunk))
+                for name, target in zip(chunk, targets):
+                    if target:
+                        self.link(name, target)
+                        self.state[name] = {"sha": wanted[name]["sha"]}
+                        fetched += 1
+                    else:
+                        failed += 1
+                self.save_state()
+            say("%d fetched, %d failed" % (fetched, failed))
+        except Exception as e:
+            if not background:
+                raise
+            say("background fetch stopped: %s" % e)
+        finally:
+            if background:
+                try:
+                    (self.cache / "fetch.pid").unlink()
+                except FileNotFoundError:
+                    pass
+                sys.stdout.flush()
+                os._exit(0)
+
+    def try_download(self, name, info, target=None):
+        try:
+            return self.download(name, info, target)
+        except (OSError, SteamError) as e:
+            say("%s: %s" % (name, e))
+            return None
+
+
+def main(argv):
+    args = argv[1:]
+    budget = None
+    if args[1:2] == ["--budget"] and len(args) > 2 and args[2].isdigit():
+        budget = int(args[2])
+        del args[1:3]
+    if len(args) != 3 or args[0] != "sync" or not args[2].isdigit():
+        print(__doc__.strip().splitlines()[-1].strip(), file=sys.stderr)
+        return 2
+    data_dir, appid = args[1], int(args[2])
+    if appid not in LAYOUTS:
+        return 0
+    port = devtools_port()
+    if port is None:
+        say("no Steam client to ask: saves not synced")
+        return 0
+    try:
+        Sync(data_dir, appid, DevTools(port)).run(budget)
+    except (OSError, ValueError, SteamError) as e:
+        say("saves not synced: %s" % e)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
