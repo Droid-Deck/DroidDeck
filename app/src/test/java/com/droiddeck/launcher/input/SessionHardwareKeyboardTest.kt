@@ -5,6 +5,8 @@ import android.os.Looper
 import android.view.InputDevice
 import android.view.KeyEvent
 import com.droiddeck.launcher.SessionActivity
+import com.droiddeck.launcher.session.SessionService
+import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.wayland.CompositorHost
 import com.droiddeck.launcher.wayland.WaylandCompositor
 import org.junit.After
@@ -158,8 +160,8 @@ class SessionHardwareKeyboardTest {
         assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A, deviceId = 43)))
         keyboard.hide()
         shadowOf(Looper.getMainLooper()).idle()
-        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, deviceId = 42)))
-        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A, deviceId = 42)))
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, deviceId = 42, downTime = 100L)))
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A, deviceId = 42, downTime = 100L)))
 
         assertEquals(listOf("a", "a"), CompositorShadow.texts)
         assertEquals(listOf(30 to 1, 30 to 0), CompositorShadow.keys)
@@ -292,8 +294,8 @@ class SessionHardwareKeyboardTest {
         assertEquals(listOf(30 to 1, 30 to 0), CompositorShadow.keys)
 
         showAndroidKeyboard()
-        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, deviceId = 42)))
-        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A, deviceId = 42)))
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, deviceId = 42, downTime = 100L)))
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A, deviceId = 42, downTime = 100L)))
         assertEquals(listOf("a"), CompositorShadow.texts)
     }
 
@@ -348,6 +350,55 @@ class SessionHardwareKeyboardTest {
         assertEquals(listOf(30 to 1, 30 to 0), CompositorShadow.keys)
     }
 
+    @Test fun freshDownAfterAMissedReleaseFreesTheEarlierHold() {
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_W, downTime = 100L)))
+        assertEquals(listOf(17 to 1), CompositorShadow.keys)
+
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_W, downTime = 200L)))
+        assertEquals(listOf(17 to 1, 17 to 0, 17 to 1), CompositorShadow.keys)
+
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_W, downTime = 100L)))
+        assertEquals("a late release must not end the newer hold", listOf(17 to 1, 17 to 0, 17 to 1), CompositorShadow.keys)
+
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_W, downTime = 200L)))
+        assertEquals(listOf(17 to 1, 17 to 0, 17 to 1, 17 to 0), CompositorShadow.keys)
+    }
+
+    @Test fun freshDownAfterAMissedReleaseStartsANewTextPress() {
+        showAndroidKeyboard()
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, downTime = 100L)))
+        assertEquals(listOf("a"), CompositorShadow.texts)
+
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, downTime = 200L)))
+        assertEquals(listOf("a", "a"), CompositorShadow.texts)
+
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A, downTime = 100L)))
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A, downTime = 200L)))
+        assertEquals(listOf("a", "a"), CompositorShadow.texts)
+        assertTrue(CompositorShadow.keys.isEmpty())
+    }
+
+    @Test fun rightCtrlSharesGuestOwnershipWithLeftCtrlInDesktopMode() {
+        val previousMode = SessionState.mode
+        SessionState.mode = SessionService.MODE_DESKTOP
+        try {
+            assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_CTRL_LEFT, deviceId = 42)))
+            assertEquals(listOf(29 to 1), CompositorShadow.keys)
+
+            assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_CTRL_RIGHT, deviceId = 43)))
+            assertEquals(listOf(29 to 1), CompositorShadow.keys)
+
+            val listener = ReflectionHelpers.getField<InputManager.InputDeviceListener>(activity, "deviceListener")
+            listener.onInputDeviceRemoved(43)
+            assertEquals("removing the second keyboard must not release the first hold", listOf(29 to 1), CompositorShadow.keys)
+
+            assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_CTRL_LEFT, deviceId = 42)))
+            assertEquals(listOf(29 to 1, 29 to 0), CompositorShadow.keys)
+        } finally {
+            SessionState.mode = previousMode
+        }
+    }
+
     private fun addKeyboardDevice(id: Int) {
         val device = InputDeviceBuilder.newBuilder().setId(id).setName("Test keyboard $id")
             .setDescriptor("test-keyboard-$id").setExternal(true).setSources(InputDevice.SOURCE_KEYBOARD)
@@ -362,8 +413,9 @@ class SessionHardwareKeyboardTest {
         if (delivery) ReflectionHelpers.setField(activity, "guestTextInputActive", true)
     }
 
-    private fun physical(action: Int, keyCode: Int, metaState: Int = 0, repeat: Int = 0, deviceId: Int = 42) =
-        KeyEvent(0L, 0L, action, keyCode, repeat, metaState, deviceId, 0, 0, InputDevice.SOURCE_KEYBOARD)
+    private fun physical(action: Int, keyCode: Int, metaState: Int = 0, repeat: Int = 0, deviceId: Int = 42,
+                          downTime: Long = 0L) =
+        KeyEvent(downTime, downTime, action, keyCode, repeat, metaState, deviceId, 0, 0, InputDevice.SOURCE_KEYBOARD)
 
     @Implements(value = WaylandCompositor::class, isInAndroidSdk = false)
     class CompositorShadow {

@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.os.Looper
 import android.text.InputType
+import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.InputDevice
 import android.view.inputmethod.EditorInfo
@@ -717,6 +718,70 @@ class KeyboardHostTest {
         assertEquals(listOf("中文", "\t"), texts)
         assertTrue(keys.isEmpty())
     }
+
+    @Config(sdk = [33])
+    @Test fun physicalDeadKeyComposesWithTheNextCharacter() {
+        val dead = deadKey(KeyCharacterMap.COMBINING_ACCENT or 0x0301)
+        assertTrue(host.handlesHardwareKey(dead))
+        assertTrue(host.typeHardwareKey(dead))
+        idle()
+        assertTrue("a dead key waits for its base character", texts.isEmpty())
+
+        assertTrue(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_E)))
+        idle()
+
+        assertEquals(listOf("\u00e9"), texts)
+        assertTrue(keys.isEmpty())
+    }
+
+    @Config(sdk = [33])
+    @Test fun physicalDeadAccentIsFlushedBeforeEnterAndTab() {
+        host.typeHardwareKey(deadKey(KeyCharacterMap.COMBINING_ACCENT or 0x0301))
+        host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+        idle()
+        assertEquals(listOf("\u0301", "\r"), texts)
+
+        texts.clear()
+        host.typeHardwareKey(deadKey(KeyCharacterMap.COMBINING_ACCENT or 0x0300))
+        host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB))
+        idle()
+        assertEquals(listOf("\u0300", "\t"), texts)
+        assertTrue(keys.isEmpty())
+    }
+
+    @Config(sdk = [33])
+    @Test fun physicalBackspaceOnlyCancelsAPendingDeadAccent() {
+        host.typeHardwareKey(deadKey(KeyCharacterMap.COMBINING_ACCENT or 0x0301))
+
+        assertTrue(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL)))
+        idle()
+        assertTrue("cancelling a dead accent must not edit the guest", texts.isEmpty())
+
+        assertTrue(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_E)))
+        idle()
+        assertEquals(listOf("e"), texts)
+    }
+
+    @Config(sdk = [33])
+    @Test fun physicalDeadKeyAfterDeadKeyResolvesThePendingAccent() {
+        host.typeHardwareKey(deadKey(KeyCharacterMap.COMBINING_ACCENT or 0x0301))
+        host.typeHardwareKey(deadKey(KeyCharacterMap.COMBINING_ACCENT or 0x0300))
+        idle()
+        val resolved = KeyEvent.getDeadChar(0x0301, 0x0300).let { if (it > 0) it else 0x0301 }
+        assertEquals(listOf(String(Character.toChars(resolved))), texts)
+
+        texts.clear()
+        host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_E))
+        idle()
+        assertEquals(listOf("\u00e8"), texts)
+    }
+
+    private class DeadKeyEvent(keyCode: Int, private val unicode: Int) :
+        KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, keyCode, 0, 0, 42, 0, 0, InputDevice.SOURCE_KEYBOARD) {
+        override fun getUnicodeChar(): Int = unicode
+    }
+
+    private fun deadKey(unicode: Int) = DeadKeyEvent(KeyEvent.KEYCODE_APOSTROPHE, unicode)
 
     private fun hardwareKey(action: Int, keyCode: Int, metaState: Int = 0, repeat: Int = 0) =
         KeyEvent(0L, 0L, action, keyCode, repeat, metaState, 42, 0, 0, InputDevice.SOURCE_KEYBOARD)

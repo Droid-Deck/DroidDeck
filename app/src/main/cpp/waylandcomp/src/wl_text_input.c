@@ -40,6 +40,10 @@ static struct wl_resource *g_target;
 static int g_told_enabled, g_told_rect[4];
 static struct text_input *g_told_ti;
 
+/* The guest recipient and keyboard focus that queued host text was typed for. */
+static struct text_input *g_recipient;
+static uint32_t g_generation;
+
 static const char *ti_program(struct text_input *ti) { return droiddeck_client_name(ti->client); }
 
 static struct text_input *active_input(void) {
@@ -50,9 +54,15 @@ static struct text_input *active_input(void) {
     return NULL;
 }
 
+uint32_t text_input_generation(void) { return g_generation; }
+
 static void tell_app(void) {
     struct text_input *ti = active_input();
     int enabled = ti != NULL, rect[4] = {0, 0, 0, 0};
+    if (ti != g_recipient) {
+        g_recipient = ti;
+        g_generation++;
+    }
     if (ti) {
         int ox = 0, oy = 0;
         droiddeck_surface_scene_origin(ti->entered, &ox, &oy);
@@ -89,6 +99,8 @@ void droiddeck_text_input_refocus(void) {
     wl_list_for_each(ti, &g_inputs, link)
         if (ti->entered && ti->entered != t) send_leave(ti);
     g_target = t;
+    /* The keyboard focus moved: text queued for the previous focus must not follow it. */
+    g_generation++;
     if (t) {
         struct wl_client *c = wl_resource_get_client(t);
         wl_list_for_each(ti, &g_inputs, link) {
@@ -105,7 +117,11 @@ void droiddeck_text_input_surface_gone(struct wl_resource *surface) {
     struct text_input *ti;
     wl_list_for_each(ti, &g_inputs, link)
         if (ti->entered == surface) { ti->entered = NULL; ti->enabled = 0; ti->has_preedit = 0; }
-    if (g_target == surface) g_target = NULL;
+    if (g_target == surface) { g_target = NULL; g_generation++; }
+    {
+        struct text_input *active = active_input();
+        if (active != g_recipient) { g_recipient = active; g_generation++; }
+    }
     if (g_told_ti && g_told_ti->entered == NULL && g_told_enabled) tell_app();
 }
 
@@ -114,6 +130,7 @@ static void ti_res_destroy(struct wl_resource *r) {
     struct text_input *ti = wl_resource_get_user_data(r);
     if (!ti) return;
     wl_list_remove(&ti->link);
+    if (g_recipient == ti) { g_recipient = NULL; g_generation++; }
     if (g_told_ti == ti) { g_told_ti = NULL; g_told_enabled = 0; memset(g_told_rect, 0, sizeof(g_told_rect));
                            droiddeck_on_text_input(0, "", 0, 0, 0, 0); }
     free(ti);
@@ -225,6 +242,13 @@ static int all_controls(const char *utf8, size_t len) {
     return 1;
 }
 
+/* Taps [code] unless raw input still holds it: a tap's release must not end another source's hold. */
+static void tap_unheld_control(uint32_t code) {
+    if (droiddeck_key_is_down(code)) return;
+    droiddeck_inject_key(code, 1);
+    droiddeck_inject_key(code, 0);
+}
+
 int text_input_host_commit(const char *utf8, size_t len) {
     struct text_input *ti = active_input();
     if (!ti) {
@@ -233,11 +257,8 @@ int text_input_host_commit(const char *utf8, size_t len) {
     }
     if (len > 0 && all_controls(utf8, len)) {
         /* Keep editing keys on the compositor queue so they cannot overtake text commits. */
-        for (size_t i = 0; i < len; i++) {
-            int code = control_evdev((unsigned char)utf8[i]);
-            droiddeck_inject_key(code, 1);
-            droiddeck_inject_key(code, 0);
-        }
+        for (size_t i = 0; i < len; i++)
+            tap_unheld_control((uint32_t)control_evdev((unsigned char)utf8[i]));
         droiddeck_log("text-input", "injected %zu soft control(s) to %s", len, ti_program(ti));
         return 1;
     }
@@ -268,8 +289,8 @@ void text_input_host_delete(int before, int after) {
         zwp_text_input_v3_send_done(ti->res, ti->serial);
         ti->has_preedit = 0;
     }
-    for (int i = 0; i < before; i++) { droiddeck_inject_key(KEY_BACKSPACE, 1); droiddeck_inject_key(KEY_BACKSPACE, 0); }
-    for (int i = 0; i < after; i++) { droiddeck_inject_key(KEY_DELETE, 1); droiddeck_inject_key(KEY_DELETE, 0); }
+    for (int i = 0; i < before; i++) tap_unheld_control(KEY_BACKSPACE);
+    for (int i = 0; i < after; i++) tap_unheld_control(KEY_DELETE);
     droiddeck_log("text-input", "deleted %d before / %d after the caret (as key presses)", before, after);
 }
 

@@ -83,6 +83,8 @@ object CompositorHost {
             return false
         }
         com.droiddeck.launcher.gpu.TpUbwcHint.applyToProcess(context)
+        // A new native compositor starts with no guest text input; its first report rebuilds the snapshot.
+        WaylandCompositor.resetTextInputState()
         WaylandCompositor.nativeStartWithSurface(
             surface, xdgRuntimeDir, driverPath, libraryName, nativeLibDir,
             SessionPrefs.displayDriverFromAuto(context),
@@ -185,6 +187,7 @@ object CompositorHost {
     @Synchronized
     fun newSession() {
         WaylandCompositor.nativeSetClockControl(null)
+        WaylandCompositor.resetTextInputState()
         if (started) WaylandCompositor.nativeResetFirstFrame()
     }
 

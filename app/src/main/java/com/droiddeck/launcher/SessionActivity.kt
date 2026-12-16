@@ -360,6 +360,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val penStream = PenStream(WaylandCompositor::nativeSendPen)
     private var keyboard: KeyboardHost? = null
     private val hardwarePresses = HashMap<HardwarePressKey, HardwarePress>()
+    private val cancelledPresses = HashMap<HardwarePressKey, MutableSet<Long>>()
     @Volatile private var guestTextInputActive = false
     private var windowImeVisible = false
     private val guestTextInputListener = WaylandCompositor.TextInputListener { enabled, _, _, _, _, _ ->
@@ -4493,62 +4494,80 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private data class HardwarePressKey(val deviceId: Int, val keyCode: Int)
     private enum class HardwareRoute { GUEST, TEXT, SWALLOW }
-    private class HardwarePress(val route: HardwareRoute, val host: KeyboardHost? = null, val evdev: Int = 0)
+    private class HardwarePress(val route: HardwareRoute, val downTime: Long, val host: KeyboardHost? = null, val evdev: Int = 0)
 
     private fun routeHardwareKey(event: KeyEvent): Boolean {
         val key = HardwarePressKey(event.deviceId, event.keyCode)
+        val cancelled = cancelledPresses[key]
+        if (cancelled?.contains(event.downTime) == true) {
+            // A late event of a press that already ended must not touch the press that replaced it.
+            if (event.action == KeyEvent.ACTION_UP) cancelled.remove(event.downTime)
+            return true
+        }
         if (event.action == KeyEvent.ACTION_UP) {
             val press = hardwarePresses.remove(key) ?: return false
             return press.route != HardwareRoute.GUEST
         }
         if (event.action != KeyEvent.ACTION_DOWN) return false
-        if (event.repeatCount == 0) {
-            if (hardwarePresses.containsKey(key)) return true
-            val evdev = com.droiddeck.launcher.input.GuestKeys.evdevKey(event)
-            val held = if (evdev > 0) heldKeys.ownerMask(evdev) else 0
-            val host = visibleAndroidKeyboard()
-            if (held == 0 && host != null && host.handlesHardwareKey(event) && textInputDeliveryReady()) {
-                if (host.typeHardwareKey(event)) {
-                    hardwarePresses[key] = HardwarePress(HardwareRoute.TEXT, host, evdev)
-                    return true
+        val press = hardwarePresses[key]
+        if (press != null && press.downTime != event.downTime) {
+            // The stored press never got its release; it is over once another press starts.
+            forgetHardwarePress(key, press)
+        } else if (press != null && event.repeatCount == 0) {
+            return true // the same press reported its first down again
+        }
+        if (event.repeatCount > 0) {
+            val current = hardwarePresses[key]
+            if (current == null) {
+                // A repeat without its first down keeps the guest route so its release still reaches the guest.
+                hardwarePresses[key] = HardwarePress(HardwareRoute.GUEST, event.downTime)
+                return false
+            }
+            return when (current.route) {
+                HardwareRoute.SWALLOW -> true
+                HardwareRoute.GUEST -> false
+                HardwareRoute.TEXT -> {
+                    val host = current.host ?: return false
+                    host.typeHardwareKey(event)
+                    true
                 }
             }
-            if (held and 8 != 0) {
-                hardwarePresses[key] = HardwarePress(HardwareRoute.SWALLOW, null, evdev)
-                return true
-            }
-            hardwarePresses[key] = HardwarePress(HardwareRoute.GUEST, null, evdev)
-            return false
         }
-        val press = hardwarePresses[key]
-        if (press == null) {
-            hardwarePresses[key] = HardwarePress(HardwareRoute.GUEST)
-            return false
-        }
-        when (press.route) {
-            HardwareRoute.SWALLOW -> return true
-            HardwareRoute.GUEST -> return false
-            HardwareRoute.TEXT -> {
-                val host = press.host ?: return false
-                host.typeHardwareKey(event)
+        val evdev = guestKeyCode(com.droiddeck.launcher.input.GuestKeys.evdevKey(event))
+        val held = if (evdev > 0) heldKeys.ownerMask(evdev) else 0
+        val host = visibleAndroidKeyboard()
+        if (held == 0 && host != null && host.handlesHardwareKey(event) && textInputDeliveryReady()) {
+            if (host.typeHardwareKey(event)) {
+                hardwarePresses[key] = HardwarePress(HardwareRoute.TEXT, event.downTime, host, evdev)
                 return true
             }
         }
+        if (held and 8 != 0) {
+            hardwarePresses[key] = HardwarePress(HardwareRoute.SWALLOW, event.downTime, null, evdev)
+            return true
+        }
+        hardwarePresses[key] = HardwarePress(HardwareRoute.GUEST, event.downTime, null, evdev)
+        return false
+    }
+
+    private fun forgetHardwarePress(key: HardwarePressKey, press: HardwarePress) {
+        hardwarePresses.remove(key)
+        if (press.route == HardwareRoute.GUEST && press.evdev > 0) sendGuestKey(press.evdev, false, 8)
+        cancelledPresses.getOrPut(key) { HashSet() }.add(press.downTime)
     }
 
     private fun forgetHardwareDevice(deviceId: Int) {
         val removed = hardwarePresses.keys.filter { it.deviceId == deviceId }
         for (key in removed) {
-            val press = hardwarePresses.remove(key) ?: continue
-            if (press.route == HardwareRoute.GUEST && press.evdev > 0) {
-                sendGuestKey(press.evdev, false, 8)
-            }
+            val press = hardwarePresses[key] ?: continue
+            forgetHardwarePress(key, press)
         }
     }
 
     fun forgetHardwareHost(host: KeyboardHost) {
-        val forgotten = hardwarePresses.keys.filter { hardwarePresses[it]?.host === host }
-        for (key in forgotten) hardwarePresses[key] = HardwarePress(HardwareRoute.SWALLOW)
+        for ((key, press) in hardwarePresses) {
+            if (press.host === host) hardwarePresses[key] = HardwarePress(HardwareRoute.SWALLOW, press.downTime)
+        }
     }
 
     internal var windowFocusProvider: ((View?) -> Boolean)? = null
@@ -6881,8 +6900,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun swallowHardwarePresses() {
-        for (key in hardwarePresses.keys) {
-            hardwarePresses[key] = HardwarePress(HardwareRoute.SWALLOW)
+        for ((key, press) in hardwarePresses) {
+            hardwarePresses[key] = HardwarePress(HardwareRoute.SWALLOW, press.downTime)
         }
     }
 
@@ -6899,9 +6918,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         releaseHeldKeys()
     }
 
+    private fun guestKeyCode(key: Int): Int =
+        if (key == KEY_RIGHTCTRL && SessionState.mode == SessionService.MODE_DESKTOP) KEY_LEFTCTRL else key
+
     private fun sendGuestKey(key: Int, down: Boolean, owner: Int = 1, orderedImeKey: Boolean = false) {
         if (down && pipUi) return
-        val code = if (key == KEY_RIGHTCTRL && SessionState.mode == SessionService.MODE_DESKTOP) KEY_LEFTCTRL else key
+        val code = guestKeyCode(key)
         if (owner == 1) { if (down) guestKeysDown.add(code) else guestKeysDown.remove(code) }
         val orderedSender = if (orderedImeKey) orderedImeKeySender else null
         heldKeys.set(owner, code, down, orderedSender)
@@ -8141,8 +8163,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         releaseEvdevMouse()
         if (runtimeRemovalBlocked) { super.onDestroy(); return }
         WaylandCompositor.clearTextInputListener(guestTextInputListener)
-        WaylandCompositor.resetTextInputState()
         hardwarePresses.clear()
+        cancelledPresses.clear()
         watching = false
         releaseDrawerDirection()
         backTaps.cancel()

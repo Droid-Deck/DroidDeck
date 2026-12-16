@@ -121,21 +121,27 @@ class KeyboardHost(
     fun typeHardwareKey(event: KeyEvent): Boolean {
         val control = hardwareControl(event.keyCode)
         if (control != null) {
-            deadAccent = 0
-            return when (control) {
-                BACKSPACE -> deleteSurroundingInCodePoints(1, 0)
-                FORWARD_DELETE -> deleteSurroundingInCodePoints(0, 1)
-                else -> {
-                    finishComposing()
-                    type(control.toString())
-                    true
+            if (control == BACKSPACE || control == FORWARD_DELETE) {
+                // A pending dead accent has nothing to delete yet, so the key only cancels it.
+                if (deadAccent != 0) {
+                    deadAccent = 0
+                    return true
                 }
+                return if (control == BACKSPACE) deleteSurroundingInCodePoints(1, 0) else deleteSurroundingInCodePoints(0, 1)
             }
+            flushDeadAccent()
+            finishComposing()
+            type(control.toString())
+            return true
         }
         val ch = event.unicodeChar
         if ((ch and KeyCharacterMap.COMBINING_ACCENT) != 0) {
+            val next = ch and KeyCharacterMap.COMBINING_ACCENT_MASK
+            val pending = deadAccent
+            val resolved = if (pending == 0) 0 else KeyEvent.getDeadChar(pending, next).let { if (it > 0) it else pending }
+            deadAccent = next
             finishComposing()
-            deadAccent = ch and KeyCharacterMap.COMBINING_ACCENT_MASK
+            if (resolved != 0) type(String(Character.toChars(resolved)))
             return true
         }
         val accent = deadAccent
@@ -171,6 +177,13 @@ class KeyboardHost(
     /** Drops a dead key waiting for its base character. */
     fun cancelHardwareTyping() {
         deadAccent = 0
+    }
+
+    /** Emits a dead key that is still waiting for its base character. */
+    private fun flushDeadAccent() {
+        val accent = deadAccent
+        deadAccent = 0
+        if (accent != 0) type(String(Character.toChars(accent)))
     }
 
     private fun finishComposing() {

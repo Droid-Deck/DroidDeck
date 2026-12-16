@@ -18,6 +18,8 @@ struct host_msg {
     char *text;
     size_t len;
     int a, b;
+    uint32_t generation;
+    int deferred;
     struct host_msg *next;
 };
 
@@ -174,6 +176,13 @@ static int release_held_key(const struct host_msg *m) {
     return 1;
 }
 
+/* Text queued behind a fallback belongs to the guest recipient and focus it was typed for. */
+static int stale_recipient(const struct host_msg *m) {
+    if (!m->deferred || m->generation == text_input_generation()) return 0;
+    droiddeck_log("text-input", "dropped queued text after the guest text recipient changed");
+    return 1;
+}
+
 static void discard_deferred_input(void) {
     struct host_msg *m = g_deferred_head;
     while (m) {
@@ -233,6 +242,10 @@ static int on_wake(int fd, uint32_t mask, void *data) {
                 free(m);
                 continue;
             }
+            if (m->kind == HOST_TEXT_COMMIT || m->kind == HOST_TEXT_PREEDIT || m->kind == HOST_TEXT_DELETE) {
+                m->deferred = 1;
+                m->generation = text_input_generation();
+            }
             if (g_deferred_tail) g_deferred_tail->next = m; else g_deferred_head = m;
             g_deferred_tail = m;
             g_deferred_count++;
@@ -246,6 +259,7 @@ static int on_wake(int fd, uint32_t mask, void *data) {
             m->text = NULL;
             break;
         case HOST_TEXT_COMMIT:
+            if (stale_recipient(m)) break;
             if (!text_input_host_commit(m->text ? m->text : "", m->len)) {
                 int token = 0;
                 if (g_next_token == INT_MAX) g_next_token = 1;
@@ -266,9 +280,11 @@ static int on_wake(int fd, uint32_t mask, void *data) {
             }
             break;
         case HOST_TEXT_PREEDIT:
+            if (stale_recipient(m)) break;
             text_input_host_preedit(m->text ? m->text : "", m->len, m->a, m->b);
             break;
         case HOST_TEXT_DELETE:
+            if (stale_recipient(m)) break;
             text_input_host_delete(m->a, m->b);
             break;
         case HOST_ZERO_COPY:
