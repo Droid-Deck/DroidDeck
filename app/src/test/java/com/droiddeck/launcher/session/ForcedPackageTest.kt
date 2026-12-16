@@ -64,7 +64,7 @@ class ForcedPackageTest {
         assertNull(ComponentsManager.autoDxvk(gpu(830, GpuInfo.Family.A8XX)))
     }
 
-    @Test fun adreno6xxDefaultTracksTheNewestPlainAndArm64ecNightlies() {
+    @Test fun adreno6xxDefaultTracksTheNewestPlainAndArm64ecNightliesIndependently() {
         val items = listOf(
             item("DD-dxvk-3.2.1+9-nightly.wcp", ComponentsManager.DD_NIGHTLY),
             item("DD-dxvk-3.2.1+11-nightly.wcp", ComponentsManager.DD_NIGHTLY),
@@ -78,6 +78,30 @@ class ForcedPackageTest {
         assertEquals("DD-dxvk-arm64ec-3.2.1+11-nightly.wcp", arm64ec?.file)
         assertEquals(ComponentsManager.DD_NIGHTLY, plain?.release)
         assertEquals(ComponentsManager.DD_NIGHTLY, arm64ec?.release)
+        assertEquals(null to items[3], ComponentsManager.adreno6xxNightlies(items.filter { it.file.startsWith("DD-dxvk-arm64ec-") }))
+        assertEquals(items[1] to null, ComponentsManager.adreno6xxNightlies(items.filter { it.file.startsWith("DD-dxvk-") && !it.file.startsWith("DD-dxvk-arm64ec-") }))
+    }
+
+    @Test fun aStoredUserSelectedPlainNightlyIsNotReplaced() {
+        proton("proton-exp")
+        val selected = "DD-dxvk-3.2.1+9-nightly.wcp"
+        val latest = item("DD-dxvk-3.2.1+11-nightly.wcp", ComponentsManager.DD_NIGHTLY)
+        val cache = File(context.filesDir, "components/catalog.json")
+        cache.parentFile!!.mkdirs()
+        cache.writeText(JSONObject().put("fetchedAt", System.currentTimeMillis())
+            .put("items", JSONArray().put(JSONObject().put("file", latest.file).put("comp", latest.comp)
+                .put("release", latest.release).put("url", latest.url).put("size", latest.size).put("digest", latest.digest)))
+            .toString())
+        File(context.filesDir, "components/packages/$selected").apply { parentFile!!.mkdirs(); writeText("selected") }
+        writeState("proton-exp", selected, "experimental-11")
+        val applied = mutableListOf<String>()
+        install(
+            gpu(650, GpuInfo.Family.A6XX),
+            lookup = { file, release -> item(file, release) },
+            fetch = {},
+            apply = { id, file -> applied += "$id $file"; "" },
+        )
+        assertTrue(applied.isEmpty())
     }
 
     @Test fun dxvkAutoGivesDroidDeckProtonGplasyncAndOtherProtonsKeepDxvk2() {
