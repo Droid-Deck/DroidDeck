@@ -94,6 +94,8 @@ object ComponentUpdater {
     internal fun recordForcedDxvkTrial(
         context: Context, proton: ComponentsManager.Proton, previous: String, target: String,
     ) = synchronized(lock) {
+        val active = ComponentsManager.activeChoices(context)[proton.id]?.get("dxvk")
+        if (active?.file != target || !active.auto) return@synchronized
         val state = load(context)
         val line = lineOf(context, state, proton, "dxvk") ?: return@synchronized
         val ls = state.obj("lines").obj(line.key)
@@ -432,7 +434,7 @@ object ComponentUpdater {
         val candidates = onLine.filter { choices.fileOf(it, comp) == bad }
         val targets = mutableListOf<ComponentsManager.Proton>()
         for (p in candidates) {
-            val applied = runCatching {
+            val attempt = runCatching {
                 if (onlyAutoOwned) {
                     ComponentsManager.rollbackAutoSelection(context, p.id, comp, bad, back)
                 } else {
@@ -440,8 +442,8 @@ object ComponentUpdater {
                     else ComponentsManager.swap(context, p.id, back)
                     true
                 }
-            }.onFailure { Log.w(TAG, "roll back ${p.name} $key", it) }.getOrDefault(false)
-            if (applied) targets += p
+            }.onFailure { Log.w(TAG, "roll back ${p.name} $key", it) }
+            if (attempt.isFailure || attempt.getOrDefault(false)) targets += p
         }
         val after = ComponentsManager.activeChoices(context)
         val unfinished = targets.filter { after.fileOf(it, comp) == bad }
