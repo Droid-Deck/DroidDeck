@@ -161,6 +161,28 @@ class X:
             return list(struct.unpack("<%dI" % n, data))
         return data
 
+    def client_pid(self, window):
+        if not hasattr(self, "_xres"):
+            name = b"X-Resource"
+            pad = (4 - len(name) % 4) % 4
+            r = self.request(struct.pack("<BxHHxx", 98, 2 + (len(name) + pad) // 4, len(name)) + name + b"\0" * pad)
+            self._xres = r[9] if r and r[8] else 0
+        if not self._xres:
+            return None
+        r = self.request(struct.pack("<BBHIII", self._xres, 4, 4, 1, window, 2))
+        if not r:
+            return None
+        off = 32
+        for _ in range(struct.unpack_from("<I", r, 8)[0]):
+            if off + 12 > len(r):
+                break
+            _, mask, length = struct.unpack_from("<III", r, off)
+            off += 12
+            if mask == 2 and length == 4 and off + 4 <= len(r):
+                return struct.unpack_from("<I", r, off)[0] or None
+            off += length
+        return None
+
     def cardinals(self, window, name, values):
         self.s.sendall(struct.pack("<BBHIIIB3xI", 18, 0, 6 + len(values), window,
                                   self.atom(name), self.atom("CARDINAL"), 32, len(values))
@@ -187,7 +209,7 @@ def windows(x):
             "geometry": [geo[0], geo[1], geo[2], geo[3]],
             "appId": props["STEAM_GAME"][0] if props["STEAM_GAME"] else None,
             "wmState": WM_STATES.get(state[0], state[0]) if state else None,
-            "pid": props["_NET_WM_PID"][0] if props["_NET_WM_PID"] else None,
+            "pid": props["_NET_WM_PID"][0] if props["_NET_WM_PID"] else x.client_pid(win) if attrs[0] == 2 else None,
             "class": cls.split(b"\0")[-2].decode(errors="replace") if cls and b"\0" in cls else None,
         }
         if props["_NET_WM_WINDOW_OPACITY"]:
@@ -405,7 +427,8 @@ class FocusWatcher(threading.Thread):
 
     def publish(self, snap):
         body = {k: v for k, v in snap.items() if k != "t"}
-        if body == self.last:
+        # A session restored from a snapshot starts with the directory cleared: the same focus is published again.
+        if body == self.last and self.path.exists():
             return
         try:
             write_json(self.path, dict(snap, seq=self.seq + 1))
@@ -1320,20 +1343,83 @@ def stop_adopting_orphans():
         pass
 
 
-def serve(agent_dir, focus=True, poll=0.1):
-    stop_adopting_orphans()
+def real_pid():
+    # In a session restored from a snapshot getpid() answers with the pid from before; the app checks the
+    # real one.
+    try:
+        return int(os.readlink("/proc/self"))
+    except (OSError, ValueError):
+        return os.getpid()
+
+
+def steam_cdp_port():
+    for entry in os.scandir("/proc"):
+        if not entry.name.isdigit():
+            continue
+        try:
+            args = Path(entry.path, "cmdline").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if b"-devtools-port" in args and args.index(b"-devtools-port") + 1 < len(args):
+            port = args[args.index(b"-devtools-port") + 1].decode(errors="replace")
+            if port.isdigit():
+                return port
+    return None
+
+
+def announce(agent_dir, can_focus):
     (agent_dir / "req").mkdir(parents=True, exist_ok=True)
     (agent_dir / "resp").mkdir(parents=True, exist_ok=True)
+    write_json(agent_dir / "hello.json", {"pid": real_pid(), "version": VERSION, "started": int(time.time() * 1000),
+                                          "displays": displays(), "focus": can_focus})
+
+
+def serve(agent_dir, focus=True, poll=0.1):
+    stop_adopting_orphans()
     can_focus = focus and bool(os.environ.get("DISPLAY"))
     if can_focus:
         FocusWatcher(agent_dir / "focus.json").start()
     if focus:
         KeyboardWatcher(agent_dir).start()
-    write_json(agent_dir / "hello.json", {"pid": os.getpid(), "version": VERSION, "started": int(time.time() * 1000),
-                                          "displays": displays(), "focus": can_focus})
+    announce(agent_dir, can_focus)
     log("serving %s (focus %s)" % (agent_dir, "on" if can_focus else "off"))
     taken = set()
+    # The client's DevTools port: the session script wrote it here at the start, and a restored session's
+    # client still listens on it. Its command line no longer names it.
+    known_port = os.environ.get("DD_CDP_PORT", "")
+    announce_failed = False
     while True:
+        try:
+            known_port = (agent_dir / "cdp-port").read_text().strip() or known_port
+        except OSError:
+            pass
+        if not (agent_dir / "hello.json").exists():
+            # A new session of the app adopted this one (restored from a snapshot) and cleared the
+            # directory: announce again, with what the session script wrote there at its start.
+            try:
+                port = steam_cdp_port() or (known_port if known_port.isdigit() else None)
+                try:
+                    written = (agent_dir / "cdp-port").read_text().strip()
+                except OSError:
+                    written = ""
+                # also when a write that failed left it empty
+                if port and not written.isdigit():
+                    agent_dir.mkdir(parents=True, exist_ok=True)
+                    tmp = agent_dir / "cdp-port.tmp"
+                    tmp.write_text(port + "\n")
+                    os.replace(tmp, agent_dir / "cdp-port")
+                # last: the app takes hello.json for the agent being ready
+                announce(agent_dir, can_focus)
+            except OSError as error:
+                # tried again on the next round, until it can be written
+                if not announce_failed:
+                    log("could not announce again: %s" % error)
+                announce_failed = True
+                time.sleep(poll)
+                continue
+            announce_failed = False
+            taken.clear()
+            log("announced again to a new session of the app")
         for path in sorted((agent_dir / "req").glob("*.json")):
             if path.name in taken:
                 continue

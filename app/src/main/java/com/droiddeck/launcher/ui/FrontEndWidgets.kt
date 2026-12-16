@@ -295,8 +295,10 @@ internal fun ProgressLabel(label: @Composable (Modifier) -> Unit, progress: Floa
 }
 
 @Composable
-internal fun SecondaryButton(text: String, enabled: Boolean = true, compact: Boolean = false, modifier: Modifier = Modifier, progress: Float? = null, main: Boolean = false, onClick: () -> Unit) {
+internal fun SecondaryButton(text: String, enabled: Boolean = true, compact: Boolean = false, modifier: Modifier = Modifier, progress: Float? = null, fillLevel: Float? = null, main: Boolean = false, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
+    // [fillLevel]: the button itself is the progress bar, filled from the left behind its text (0..1), gliding between values.
+    val filled by animateFloatAsState((fillLevel ?: 0f).coerceIn(0f, 1f), Motion.tw(400), label = "secFillLevel")
     val pill = LocalPillButtons.current
     val shape = if (pill) CircleShape else Shape12
     val src = remember { MutableInteractionSource() }
@@ -314,7 +316,11 @@ internal fun SecondaryButton(text: String, enabled: Boolean = true, compact: Boo
     else Modifier.focusRequester(frontFocus.primary).onFocusChanged { if (it.isFocused) frontFocus.last = FrontFocus.PRIMARY }
     Box(
         contentAlignment = Alignment.Center,
-        modifier = modifier.then(track).downToFirstTile().heightIn(min = if (pill) 40.dp else if (compact) 44.dp else 48.dp).graphicsLayer { scaleX = scale; scaleY = scale }.clip(shape).background(fill).glideBorder(hot, shape, pal.signal, if (pill) Color.White.copy(alpha = 0.14f) else pal.line2)
+        modifier = modifier.then(track).downToFirstTile().heightIn(min = if (pill) 40.dp else if (compact) 44.dp else 48.dp).graphicsLayer { scaleX = scale; scaleY = scale }.clip(shape).background(fill)
+            .then(if (fillLevel == null) Modifier else Modifier.drawBehind {
+                drawRect(pal.signal.copy(alpha = 0.42f), size = androidx.compose.ui.geometry.Size(size.width * filled, size.height))
+            })
+            .glideBorder(hot, shape, pal.signal, if (pill) Color.White.copy(alpha = 0.14f) else pal.line2)
             // The label always gets a layer of its own: sharing one with the fill and outline, they did not draw under the agent's latest reply.
             .graphicsLayer { alpha = if (enabled) 1f else 0.5f }
             .hoverable(src).clickable(role = androidx.compose.ui.semantics.Role.Button, interactionSource = src, indication = LocalIndication.current, enabled = enabled, onClick = onClick)
