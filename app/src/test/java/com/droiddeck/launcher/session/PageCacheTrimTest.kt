@@ -16,7 +16,9 @@ class PageCacheTrimTest {
     @Test fun trimsWhenCacheBuiltUpAndFreeIsLow() = assertTrue(PageCacheTrim.shouldTrim(PageCacheTrim.Mem(2000 * 1024, 2000 * 1024), 1000 * 1024))
     @Test fun skipsSmallBuildUp() = assertFalse(PageCacheTrim.shouldTrim(PageCacheTrim.Mem(2000 * 1024, 1200 * 1024), 1000 * 1024))
     @Test fun aQuarterGigabyteReadSinceTheLastTrimCounts() = assertTrue(PageCacheTrim.shouldTrim(PageCacheTrim.Mem(2200 * 1024, 1300 * 1024), 1000 * 1024))
-    @Test fun skipsWhenPlentyFree() = assertFalse(PageCacheTrim.shouldTrim(PageCacheTrim.Mem(6000 * 1024, 5000 * 1024), 1000 * 1024))
+    // MemFree counts the Movable zone, which page cache cannot use: a Thor was killed with 3.7 GB free.
+    @Test fun trimsWithPlentyFree() = assertTrue(PageCacheTrim.shouldTrim(PageCacheTrim.Mem(3700 * 1024, 1300 * 1024), 1000 * 1024))
+    @Test fun plentyFreeStillSkipsSmallBuildUp() = assertFalse(PageCacheTrim.shouldTrim(PageCacheTrim.Mem(6000 * 1024, 1200 * 1024), 1000 * 1024))
     @Test fun lowFreeAcceptsSmallerBuildUp() = assertTrue(PageCacheTrim.shouldTrim(PageCacheTrim.Mem(500 * 1024, 1200 * 1024), 1000 * 1024))
     @Test fun listIsReusedForTwoMinutes() {
         assertFalse(PageCacheTrim.stale(10_000, 129_999))

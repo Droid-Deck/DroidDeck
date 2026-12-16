@@ -298,18 +298,19 @@ Before an object larger than 12 MB it takes 192 MB (or the object's size) in 2 M
 320 MB/s, gives them back and waits 150 ms (the driver frees on a worker), so the object and those
 after it find the zone free. It does not do that with less than 1.5 GB available. It is on only in a
 session with snapshots on (`DD_SNAPSHOTS=1`); any other session allocates as it always did.
+`DD_KGSL_PACE=0` turns it off there too. The Steam client, its webhelper, Gamescope and Xwayland are
+not paced while they draw: they allocate on the thread that draws, so emptying ahead of one Big Picture
+hero image held the next frame for about 850 ms (AYN Thor, 1080p: 1-2 presses in 20, none with pacing
+off). A thaw's rebuild of their GPU memory runs on vkshim's control thread and is still paced.
 
 File reads fill the same zone: page cache comes only from the Normal zone, and kswapd keeps that
 zone's free pages near its high watermark. Skyrim's launch and save load on the Thor read about
 1 GB/s, which brought the critical event and killed the session at every launch until the cache was
 dropped by hand first. `PageCacheTrim` drops the page cache of the session's big files
 (`fadvise(DONTNEED)` on every file of 8 MB or more under the guest tree and the game storage) once
-the cache has grown 256 MB since the last trim and less than 2.5 GB is free, polling every 0.5 s.
-Each trim gives the zone back as many free pages as it drops. It lists those files when the session
-starts: the guest tree holds over half a million entries and takes 15 to 20 s to walk, so a list
-made on demand left the first trim 40 s late. With the list ready a trim takes 0.1 to 0.4 s, and
-two Skyrim launches and a save load lost nothing but the system's update service (adj 500).
-`DD_KGSL_PACE=0` turns it off there too. The Steam client, its webhelper, Gamescope and Xwayland are
-not paced while they draw: they allocate on the thread that draws, so emptying ahead of one Big Picture
-hero image held the next frame for about 850 ms (AYN Thor, 1080p: 1-2 presses in 20, none with pacing
-off). A thaw's rebuild of their GPU memory runs on vkshim's control thread and is still paced.
+the cache has grown 256 MB since the last trim, polling every 0.5 s. Each trim gives the zone back
+as many free pages as it drops. MemFree is no guide: it counts the Movable zone, and a session was
+killed in a load with 3.7 GB of it free. The files are listed when the session starts: the guest
+tree holds over half a million entries and takes 15 to 20 s to walk, so a list made on demand left
+the first trim 40 s late. With the list ready a trim takes 0.1 to 0.4 s. Trimming makes the critical
+event rarer; it cannot stop every one in a 1 GB/s read.

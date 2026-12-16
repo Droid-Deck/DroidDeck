@@ -33,8 +33,7 @@ internal object PageCacheTrim {
     // there, while MemFree still counts the Movable zone's gigabytes. A game's load reads 1 GB/s.
     fun shouldTrim(mem: Mem, baselineFileKb: Long): Boolean {
         val built = mem.fileKb - baselineFileKb
-        return (mem.freeKb < 2560 * 1024 && built >= 256 * 1024) ||
-            (mem.freeKb < 1024 * 1024 && built >= 128 * 1024)
+        return built >= 256 * 1024 || (mem.freeKb < 1024 * 1024 && built >= 128 * 1024)
     }
 
     internal fun stale(listedAt: Long, now: Long) = now - listedAt >= RESCAN_MS
