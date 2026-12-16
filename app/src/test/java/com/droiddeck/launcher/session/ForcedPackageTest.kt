@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.session
 
 import android.content.Context
+import com.droiddeck.launcher.gpu.AppVulkan
 import com.droiddeck.launcher.gpu.GpuInfo
 import com.droiddeck.launcher.core.Hashes
 import com.droiddeck.launcher.runtime.LinuxRuntime
@@ -600,6 +601,54 @@ class ForcedPackageTest {
             writeState("proton-exp", file, "experimental-11")
             assertNull(install(gpu(650, GpuInfo.Family.A6XX)))
         }
+    }
+
+    @Test fun bridgeFallbackIsStillInstalledWhenDxvkPreferenceIsManual() {
+        proton("valve")
+        SessionPrefs.setComponentMode(context, "dxvk", ComponentUpdates.MANUAL)
+        val ordinary = mutableListOf<String>()
+        val automatic = mutableListOf<String>()
+        val bridge = mutableListOf<String>()
+        try {
+            ComponentsManager.ensureForcedPackages(
+                context, gpu(740, GpuInfo.Family.A7XX),
+                lookup = { file, release -> item(file, release) },
+                fetch = {},
+                apply = { id, file -> ordinary += "$id $file"; "" },
+                vulkan = AppVulkan(1, 2, true, 256, "test"),
+                bridgeSession = true,
+                applyAuto = { id, file -> automatic += "$id $file"; "" },
+                applyBridge = { id, file -> bridge += "$id $file"; "" },
+                keepProtonDxvk = false,
+            )
+            assertTrue(ordinary.isEmpty())
+            assertTrue(automatic.isEmpty())
+            assertEquals(listOf("valve ${ComponentsManager.DXVK_FOR_VULKAN_1_1}"), bridge)
+        } finally {
+            SessionPrefs.setComponentMode(context, "dxvk", ComponentUpdates.AUTO)
+        }
+    }
+
+    @Test fun forcedNightlyRollbackDoesNotTakeOverManualSelectionsOrQueues() {
+        proton("manual")
+        proton("queued")
+        val nightly = "DD-dxvk-3.2.1+11-nightly.wcp"
+        writeState("manual", nightly, "experimental-11")
+        val stateFile = File(context.filesDir, "components/state.json")
+        val state = JSONObject(stateFile.readText())
+        state.getJSONObject("active").put("queued", JSONObject().put("dxvk",
+            JSONObject().put("file", nightly).put("protonVersion", "experimental-11").put("auto", true)))
+        state.getJSONObject("queued").put("queued", JSONObject().put("dxvk",
+            JSONObject().put("kind", "package").put("file", "manual-choice.wcp")))
+        stateFile.writeText(state.toString())
+
+        assertFalse(ComponentsManager.rollbackAutoSelection(context, "manual", "dxvk", nightly, "older.wcp"))
+        assertFalse(ComponentsManager.rollbackAutoSelection(context, "queued", "dxvk", nightly, "older.wcp"))
+
+        val after = JSONObject(stateFile.readText())
+        assertEquals(nightly, after.getJSONObject("active").getJSONObject("manual").getJSONObject("dxvk").getString("file"))
+        assertEquals(nightly, after.getJSONObject("active").getJSONObject("queued").getJSONObject("dxvk").getString("file"))
+        assertEquals("manual-choice.wcp", after.getJSONObject("queued").getJSONObject("queued").getJSONObject("dxvk").getString("file"))
     }
 
     @Test fun aReferencedNightlyArchiveIsNotDeletedWhenItsDigestDoesNotMatch() {
