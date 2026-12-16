@@ -76,9 +76,17 @@ internal class StoreArchiveUnpacker(
             }
         var entries = 0L
         var size = 0L
-        bsdtar(listOf("-tvf", archive.absolutePath)) { line ->
+        var unsized = 0
+        val listed = bsdtar(listOf("-tvf", archive.absolutePath)) { line ->
             entries++
-            size += LISTED_SIZE.find(line)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+            val bytes = LISTED_SIZE.find(line)?.groupValues?.get(1)?.toLongOrNull()
+            if (bytes == null) unsized++ else size += bytes
+        }
+        if (cancelled.get()) return
+        // A budget is only as good as the listing it is checked against.
+        if (limit != Long.MAX_VALUE && (listed != 0 || unsized > 0)) {
+            log("$label: could not size ${archive.name} (listing exited $listed, $unsized entries without a size)")
+            throw IllegalStateException(app.getString(extractFailed, listed))
         }
         if (size > limit) throw TooLarge()
         var done = 0L

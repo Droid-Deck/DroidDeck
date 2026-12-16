@@ -253,6 +253,11 @@ object NexusInstaller {
     }
 
     /** Unpacks a downloaded [archive] into [staged] and puts its files in the game, as [mod]. */
+    /** The regular files unpacked under [root]; links, and anything reached through them, stay out of the game. */
+    private fun stagedFiles(root: File): Sequence<File> = root.walkTopDown()
+        .onEnter { it == root || !java.nio.file.Files.isSymbolicLink(it.toPath()) }
+        .filter { it.isFile && !java.nio.file.Files.isSymbolicLink(it.toPath()) }
+
     internal fun installArchive(context: Context, target: Target, mod: Installed, archive: File, staged: File) {
         staged.mkdirs()
         StoreArchiveUnpacker(context, stop, "Nexus Mods", R.string.stores_itch_archive, R.string.stores_itch_extract_failed, "nexus-unpack")
@@ -261,7 +266,7 @@ object NexusInstaller {
         if (stop.get()) throw Cancelled()
         cancellable = false
         archive.delete()
-        val paths = staged.walkTopDown().filter { it.isFile }.map { it.relativeTo(staged).invariantSeparatorsPath }.toList()
+        val paths = stagedFiles(staged).map { it.relativeTo(staged).invariantSeparatorsPath }.toList()
         val plan = NexusLayout.plan(mod.domain, paths, archive.name)
         if (plan is NexusLayout.Plan.Choices) return offerChoices(context, target, mod, staged, paths)
         plan as NexusLayout.Plan.Files
@@ -336,7 +341,7 @@ object NexusInstaller {
 
     internal fun placeChoice(context: Context, choice: Choice) {
         val base = NexusLayout.bethesda(choice.mod.domain)?.let { it.data + "/" } ?: ""
-        val files = choice.staged.walkTopDown().filter { it.isFile }.map { it.relativeTo(choice.staged).invariantSeparatorsPath }
+        val files = stagedFiles(choice.staged).map { it.relativeTo(choice.staged).invariantSeparatorsPath }
             .filter { it.startsWith(choice.root) }.map { it.substring(choice.root.length) }.toList()
         val placed = NexusFomod.place(choice.session.entries(), files, base).map { (from, to) -> choice.root + from to to }
         check(placed.isNotEmpty()) { context.getString(R.string.nexus_empty, choice.mod.fileName) }
