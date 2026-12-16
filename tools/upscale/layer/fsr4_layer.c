@@ -1494,8 +1494,12 @@ static VkResult VKAPI_CALL hook_vkCreateDevice(VkPhysicalDevice pd,
     int can_dma    = avail && ext_in_list(avail, avail_n, "VK_EXT_external_memory_dma_buf");
     int can_qff    = avail && ext_in_list(avail, avail_n, "VK_EXT_queue_family_foreign");
     int can_extm   = avail && ext_in_list(avail, avail_n, "VK_KHR_external_memory");
-    // dma-buf import of the NPU helper's shared buffer (glibc games; Bionic games import the AHardwareBuffer).
+    // dma-buf import of the NPU helper's shared buffer: glibc games only (Bionic games import the AHardwareBuffer).
+#ifdef DD_UPSCALE_NO_ANDROID
     int can_extfd  = avail && ext_in_list(avail, avail_n, "VK_KHR_external_memory_fd");
+#else
+    int can_extfd  = 0;
+#endif
     int can_sync2  = avail && ext_in_list(avail, avail_n, "VK_KHR_synchronization2");
     int can_bda    = avail && ext_in_list(avail, avail_n, "VK_KHR_buffer_device_address");
     int can_f16i8  = avail && ext_in_list(avail, avail_n, "VK_KHR_shader_float16_int8");

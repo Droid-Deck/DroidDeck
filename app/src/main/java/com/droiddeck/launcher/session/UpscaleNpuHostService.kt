@@ -44,11 +44,8 @@ class UpscaleNpuHostService : Service() {
                 Log.i(TAG, "no NPU on this device: not started")
                 return
             }
+            // The arch folder's link to the current cache is set at session start (UpscaleNpuCache.afterFiles).
             val fsr4 = UpscaleNpuCache.fsr4Dir(ctx)
-            // The arch folder links to the cache of the current files, as UpscaleNpuCache.afterFiles and the prep set it.
-            if (npu != null) UpscaleNpuCache.currentKey(ctx, npu)?.let { key ->
-                UpscaleNpuCache.link(UpscaleNpuCache.root(ctx), fsr4, npu.arch, key)?.let { UpscaleNpuCache.seed(ctx, it, key) }
-            }
             // What droiddeck-game-env gives the layer in a Bionic game; the layer sets ADSP_LIBRARY_PATH itself.
             Os.setenv("DROIDDECK_UPSCALE_HTP_ARCH", arch, true)
             Os.setenv("DROIDDECK_UPSCALE_NATIVELIB_DIR", File(UpscaleComponent.dataDir(ctx), "jni").absolutePath, true)
