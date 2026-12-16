@@ -82,6 +82,35 @@ class ForcedPackageTest {
         assertEquals(items[1] to null, ComponentsManager.adreno6xxNightlies(items.filter { it.file.startsWith("DD-dxvk-") && !it.file.startsWith("DD-dxvk-arm64ec-") }))
     }
 
+    @Test fun forcedNightlyKeepsAnExistingManualQueuedSelection() {
+        proton("proton-exp")
+        val latest = item("DD-dxvk-3.2.1+11-nightly.wcp", ComponentsManager.DD_NIGHTLY)
+        val cache = File(context.filesDir, "components/catalog.json")
+        cache.parentFile!!.mkdirs()
+        cache.writeText(JSONObject().put("fetchedAt", System.currentTimeMillis())
+            .put("items", JSONArray().put(JSONObject().put("file", latest.file).put("comp", latest.comp)
+                .put("release", latest.release).put("url", latest.url).put("size", latest.size).put("digest", latest.digest)))
+            .toString())
+        writeState("proton-exp", dxvk2, "experimental-11")
+        val stateFile = File(context.filesDir, "components/state.json")
+        val state = JSONObject(stateFile.readText())
+        state.getJSONObject("queued").put("proton-exp", JSONObject().put("dxvk",
+            JSONObject().put("kind", "package").put("file", "dxvk-3.1-linux.wcp").put("label", "3.1")))
+        stateFile.writeText(state.toString())
+        val applied = mutableListOf<String>()
+
+        install(
+            gpu(650, GpuInfo.Family.A6XX),
+            lookup = { file, release -> if (file == latest.file) latest else item(file, release) },
+            fetch = {},
+            apply = { id, file -> applied += "$id $file"; "" },
+        )
+
+        assertTrue(applied.isEmpty())
+        assertEquals("dxvk-3.1-linux.wcp",
+            JSONObject(stateFile.readText()).getJSONObject("queued").getJSONObject("proton-exp").getJSONObject("dxvk").getString("file"))
+    }
+
     @Test fun carriedAutoSelectionKeepsItsOwnershipMarker() {
         val state = JSONObject().put("active", JSONObject().put("old-proton",
             JSONObject().put("dxvk", JSONObject().put("file", "DD-dxvk-3.2.1+9-nightly.wcp")
