@@ -1532,8 +1532,8 @@ object ComponentsManager {
                 continue
             }
             if (label != null) lines.add(label)
-            val followsAutoNightly = dxvkAuto && gpu.family == GpuInfo.Family.A6XX && !auto &&
-                rule.file == plainNightly?.file
+            val followsAutoNightly = dxvkAuto && gpu.family == GpuInfo.Family.A6XX &&
+                rule.release == DD_NIGHTLY && rule.file.startsWith("DD-dxvk-")
             val applied = targets.mapNotNull { p ->
                 synchronized(lock) {
                     val latest = loadState(context)
