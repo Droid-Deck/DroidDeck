@@ -42,3 +42,37 @@ Gradient in the list, and Setup shows a Speed slider (1 to 10, `SessionPrefs.rgb
 Compose applies Android's animator scale to it, and the colour holds still when animations are off in the app (`Motion.scale`) or in Android's own settings. The hue is written to `Themes.rgbHue` in 3° steps, which restyles the
 app only when the colour visibly moves; a slow cycle costs few recompositions.
 
+## Frosted background
+
+Setup › Launcher › Frosted (`SessionPrefs.launcherFrost`, off by default) is the master switch. Under it, while it is
+on, sit Frosted wallpaper and Frosted cards (`frostWallpaper`, `frostCards`, both on by default, so the first time
+Frosted is turned on both apply at their defaults), each with its own transparency from 0 to 100 % in steps of 10
+(`frostTransparency` from 80 %, `frostCardTransparency` from 50 %). Frosted cards is greyed out while Frosted wallpaper is
+off, since a card can only show the wallpaper the page behind it shows; each slider stays in place and is greyed out
+while it has nothing to set.
+
+Frosted wallpaper shows the device's wallpaper, blurred, behind the launcher. Android draws it: the launcher's window
+is see-through and carries `FLAG_SHOW_WALLPAPER` and `FLAG_BLUR_BEHIND`, so the app never reads the wallpaper and needs
+no permission (`ui/LauncherFrost.kt`). It works with any theme except True black, which keeps the page unlit.
+
+Over the wallpaper sits one veil of the theme's `background` (`frostLook`). 0 % is nearly solid and 100 % shows the most
+wallpaper. While the frost shows, the theme moves `onSurfaceVariant` toward `onBackground` (`Palette.frosted`): halfway
+up to 50 %, and further above it, all the way at 100 %. The veil grows past the chosen transparency only as far as that
+hint text needs to keep 4.5:1, on the page and on a card (the rail and the bottom bar are cards here), as far as the
+theme's own colours allow: a Custom theme whose hint text matches its background stays unreadable with or without the
+frost. Android reports only a wallpaper's main colours, and any part of it can sit behind text, so the check takes the
+worst wallpaper there is: white under a dark theme and black under the light one. The veil is then about 0.7 at 50 %,
+0.63 at 80 % and 0.6 at 100 % on a dark theme, and 0.7, 0.57 and 0.52 on the light one. The wallpaper slider starts at
+80 % so the wallpaper shows about as much as the game page's glass (0.58) does.
+
+`LocalFrost` carries the veil and the launcher's root steps aside. With Frosted cards on, the theme hands out `surface`
+and `surfaceVariant` see-through by the card transparency (0.6 on a dark theme and 0.74 on the light one at 50 %, solid at 0 %), and dialogs, popups, menus and
+settings steps take the solid palette back (`SolidSurfaces`), so no page text shows through them. The rail and the bottom bar draw
+`surface`, so they follow the cards: see-through with them and solid without.
+
+The rows show on Android 12 and later when the system can blur behind windows, and also while Battery Saver pauses the
+blur, when the page shows the plain background until the blur returns. A window is see-through or not from its first
+frame, so the launcher prepares its window whenever the wallpaper frost is on at start, whether or not the blur is
+available then. Turning the wallpaper frost on restarts the launcher once only if the window was not prepared at start;
+otherwise turning it off and on, and the blur pausing and coming back, switch between the frost and the plain
+background at once.

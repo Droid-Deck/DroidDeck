@@ -5,7 +5,6 @@ import com.droiddeck.launcher.core.AddonPack
 import com.droiddeck.launcher.runtime.LinuxNetworkLinkComponent
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.runtime.ProotFastPath
-import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.stores.StoreInstallRoot
 import org.json.JSONObject
 import java.io.Closeable
@@ -107,7 +106,6 @@ internal object Xodus {
                 remove("LD_PRELOAD"); remove("LD_AUDIT"); remove("LD_LIBRARY_PATH")
                 put("PROOT_LOADER", LinuxRuntime.prootLoader(app).path)
                 put("PROOT_TMP_DIR", LinuxRuntime.prootTempDir(app).path)
-                if (SessionPrefs.prootNoSeccomp(app)) put("PROOT_NO_SECCOMP", "1")
                 fastPathKey?.let { ProotFastPath.hostEnv(it).let { (key, value) -> put(key, value) } }
                 LinuxRuntime.prootLibraryPath(app).takeIf { it.isNotEmpty() }?.let { put("LD_LIBRARY_PATH", it) }
             }

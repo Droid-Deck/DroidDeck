@@ -43,6 +43,7 @@ data class Cardboard(
         const val SOURCE_SCREEN = 0
         const val SOURCE_SBS = 1
         const val SOURCE_FLAT = 2
+        const val SOURCE_VR = 3
 
         val OFF = Cardboard()
 
