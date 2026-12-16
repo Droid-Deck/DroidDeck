@@ -594,6 +594,38 @@ class ForcedPackageTest {
         assertEquals("$dxvk2 is not in the package listing; DXVK stays on the Proton's copy", result)
     }
 
+    @Test fun manualLegacySelectionsAreNotMigratedByFilenameAlone() {
+        proton("proton-exp")
+        for (file in listOf("dxvk-2.7.1-linux.wcp", dxvk2)) {
+            writeState("proton-exp", file, "experimental-11")
+            assertNull(install(gpu(650, GpuInfo.Family.A6XX)))
+        }
+    }
+
+    @Test fun aReferencedNightlyArchiveIsNotDeletedWhenItsDigestDoesNotMatch() {
+        proton("new-proton")
+        val nightly = item("DD-dxvk-3.2.1+11-nightly.wcp", ComponentsManager.DD_NIGHTLY)
+        val archive = File(context.filesDir, "components/packages/${nightly.file}")
+        archive.apply { parentFile!!.mkdirs(); writeText("locally imported bytes") }
+        writeGameProfile("42", "dxvk", nightly.file)
+        val cache = File(context.filesDir, "components/catalog.json")
+        cache.parentFile!!.mkdirs()
+        cache.writeText(JSONObject().put("fetchedAt", System.currentTimeMillis())
+            .put("items", JSONArray().put(JSONObject().put("file", nightly.file).put("comp", nightly.comp)
+                .put("release", nightly.release).put("url", nightly.url).put("size", nightly.size).put("digest", nightly.digest)))
+            .toString())
+
+        val result = install(
+            gpu(650, GpuInfo.Family.A6XX),
+            lookup = { file, release -> if (file == nightly.file && release == nightly.release) nightly else null },
+            fetch = { fail("Must not replace a referenced archive") },
+        )
+
+        assertEquals("${nightly.file} is referenced by an existing selection; refusing to replace it", result)
+        assertEquals("locally imported bytes", archive.readText())
+    }
+
+
     @Test fun aShippedCopyAndAProtonUpdateAreBothSwapped() {
         proton("kept")
         proton("proton-exp", "experimental-12")
