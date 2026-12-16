@@ -821,15 +821,42 @@ def project_zomboid_jvm(command):
         print("droiddeck-game-env: Project Zomboid JVM settings left as is (%s)" % error, file=sys.stderr)
 
 
+def eac_settings_file(folder):
+    direct = os.path.join(folder, "EasyAntiCheat", "settings.json")
+    if os.path.isfile(direct):
+        return direct
+    try:
+        search = folder or "."
+        eac_dir = next(
+            (entry for entry in sorted(os.listdir(search))
+             if entry.lower() == "easyanticheat" and os.path.isdir(os.path.join(search, entry))),
+            None,
+        )
+        if not eac_dir:
+            return None
+        eac_path = os.path.join(folder, eac_dir)
+        settings = next(
+            (entry for entry in sorted(os.listdir(eac_path))
+             if entry.lower() == "settings.json" and os.path.isfile(os.path.join(eac_path, entry))),
+            None,
+        )
+        return os.path.join(eac_path, settings) if settings else None
+    except OSError:
+        return None
+
+
 def offline_without_anticheat(command, env):
     if (env.get("DROIDDECK_ANTICHEAT_OFFLINE") != "1" or len(command) <= 2
             or command[1] != "waitforexitandrun"
-            or not re.fullmatch(r"start_protected_game(?:_?x64|_?64)?\.exe",
+            or not re.fullmatch(r"(?:start_protected_game.*|.*eac.*)\.exe",
                                 os.path.basename(command[2]), re.IGNORECASE)):
         return command
     folder = os.path.dirname(command[2])
+    settings = eac_settings_file(folder)
+    if not settings:
+        return command
     try:
-        with open(os.path.join(folder, "EasyAntiCheat", "settings.json"), encoding="utf-8-sig") as source:
+        with open(settings, encoding="utf-8-sig") as source:
             executable = json.load(source).get("executable")
     except (OSError, ValueError, AttributeError):
         return command
@@ -1912,6 +1939,18 @@ pe_machine = PE["pe_machine"]
 
 
 def prefix_system_dlls(prefix, proton, env=None, *, backups_only=False):
+  try:
+    lock = os.open(Path(prefix) / "pfx", os.O_RDONLY | os.O_DIRECTORY)
+  except FileNotFoundError:
+    return
+  try:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    yield from locked_system_dlls(prefix, proton, env, backups_only)
+  finally:
+    os.close(lock)
+
+
+def locked_system_dlls(prefix, proton, env, backups_only):
     dist = Path(proton).parent / "files/lib/wine"
     windows = Path(prefix) / "pfx/drive_c/windows"
     machines_by_folder = PE["proton_pe_machines"](proton, env or {})
@@ -1924,7 +1963,10 @@ def prefix_system_dlls(prefix, proton, env=None, *, backups_only=False):
         # Both restoration and repair may examine many DLLs. Index the backup
         # names from this directory listing instead of listing it for each DLL.
         backups = {}
+        staged = set()
         for entry in names:
+            if not backups_only and entry.endswith(".dd-new"):
+              staged.add(entry.removesuffix(".dd-new"))
             stem, marker, suffix = entry.partition(FOREIGN_SUFFIX)
             if not marker or not stem.lower().endswith(".dll"):
                 continue
@@ -1936,7 +1978,7 @@ def prefix_system_dlls(prefix, proton, env=None, *, backups_only=False):
                 continue
             backups.setdefault(stem, []).append((serial, windows / folder / entry))
         if backups_only:
-          names = [name for name in names if name in backups]
+          names = sorted(backups)
           if not names:
             continue
         try:
@@ -1949,25 +1991,92 @@ def prefix_system_dlls(prefix, proton, env=None, *, backups_only=False):
             builtin_name = builtin_names.get(name.lower())
             source = builtins / builtin_name if builtin_name else builtins / name
             if name.lower().endswith(".dll") and source.is_file():
-                yield folder, name, windows / folder / name, source, machines, builtins, backups.get(name, ())
+                path = windows / folder / name
+                if name in staged:
+                  pending = path.with_name(name + ".dd-new")
+                  try:
+                    if os.readlink(pending) == system_dll_target(source, path.parent, env):
+                      pending.unlink()
+                  except OSError as error:
+                    print(f"droiddeck-game-env: could not recover {pending}: {error}", file=sys.stderr)
+                yield folder, name, path, source, machines, builtins, backups.get(name, ())
 
 
 def newest_foreign_backup(backups):
     return backups[-1][1] if backups else None
 
 
+def guest_path(unix, env=None):
+    root = (env["DDNATV_ROOT"] if env and "DDNATV_ROOT" in env else os.environ.get("DDNATV_ROOT", "")).rstrip("/")
+    text = str(unix)
+    if not root:
+        return text
+    roots = [root]
+    # Android aliases /data/user/0 to /data/data, so native guest paths can carry either prefix.
+    if root.startswith("/data/user/0/"):
+        roots.append("/data/data/" + root[len("/data/user/0/"):])
+    elif root.startswith("/data/data/"):
+        roots.append("/data/user/0/" + root[len("/data/data/"):])
+    for prefix in roots:
+        if text == prefix or text.startswith(prefix + "/"):
+            return text[len(prefix):] or "/"
+    return text
+
+
+def system_dll_target(source, folder, env=None):
+    guest_source = guest_path(source, env)
+    guest_folder = guest_path(folder, env)
+    try:
+        common = os.path.commonpath((os.path.abspath(guest_source), os.path.abspath(guest_folder)))
+    except ValueError:
+        common = "/"
+    if common != "/":
+        return os.path.relpath(guest_source, guest_folder)
+    return guest_source
+
+
+def install_system_link(path, target, backup=None):
+  link = path.with_name(path.name + ".dd-new")
+  try:
+    os.symlink(target, link)
+  except OSError:
+    return False
+  try:
+    if backup is not None:
+      os.replace(path, backup)
+    try:
+      os.replace(link, path)
+    except OSError:
+      if backup is not None and not os.path.lexists(path) and os.path.lexists(backup):
+        os.replace(backup, path)
+      raise
+  except OSError:
+    if link.is_symlink():
+      link.unlink()
+    return False
+  return True
+
+
 def restore_compatible_system_dlls(prefix, proton, env=None):
     restored = []
     for folder, name, path, source, machines, builtins, backups in prefix_system_dlls(prefix, proton, env, backups_only=True):
-        if not path.is_symlink() or not path.is_file():
+        backup = newest_foreign_backup(backups)
+        if backup is None or backup.is_symlink() or not backup.is_file():
             continue
         try:
+            if not path.is_symlink():
+              if path.exists():
+                continue
+              # The launcher can stop after saving the original but before installing the link.
+              pending = path.with_name(name + ".dd-new")
+              target = system_dll_target(source, path.parent, env)
+              if os.readlink(pending) != target:
+                continue
+              os.symlink(target, path)
+              pending.unlink()
             if not os.path.samefile(path, source):
                 continue
         except OSError:
-            continue
-        backup = newest_foreign_backup(backups)
-        if backup is None or backup.is_symlink() or not backup.is_file():
             continue
         machine = pe_machine(backup)
         if machine is None or not PE["machine_compatible"](backup, machines, machine, builtins, name):
@@ -1983,29 +2092,21 @@ def restore_compatible_system_dlls(prefix, proton, env=None):
 def repair_foreign_system_dlls(prefix, proton, env=None):
     repaired = []
     for folder, name, path, source, machines, builtins, backups in prefix_system_dlls(prefix, proton, env):
-        if path.is_symlink() or not path.is_file():
+        if path.is_symlink():
+            if not path.is_file() and is_wine_dll_link(path):
+              if install_system_link(path, system_dll_target(source, path.parent, env)):
+                repaired.append(f"{folder}/{name} (dangling builtin link)")
+            continue
+        if not path.is_file():
             continue
         machine = pe_machine(path)
         if machine is None or PE["machine_compatible"](path, machines, machine, builtins):
             continue
-        link = path.parent / (name + ".dd-new")
         backup = path.parent / (name + FOREIGN_SUFFIX)
         if backups:
             backup = path.parent / (name + FOREIGN_SUFFIX + ".%d" % (backups[-1][0] + 1))
-        try:
-            os.symlink(os.path.relpath(source, path.parent), link)
-            os.replace(path, backup)
-            try:
-                os.replace(link, path)
-            except OSError:
-                if not os.path.lexists(path) and os.path.lexists(backup):
-                    os.replace(backup, path)
-                raise
-        except OSError:
-            if link.is_symlink():
-                link.unlink()
-            continue
-        repaired.append("%s/%s (machine 0x%x)" % (folder, name, machine))
+        if install_system_link(path, system_dll_target(source, path.parent, env), backup):
+          repaired.append("%s/%s (machine 0x%x)" % (folder, name, machine))
     return repaired
 
 
@@ -2045,38 +2146,68 @@ def is_stale_owner(owner, user):
         and subs != user
 
 
-def heal_wine_entry(path, is_dir, user):
-    try:
-        mode = stat.S_IMODE(os.lstat(path).st_mode)
-    except OSError:
-        return None, False
-    readable = mode
-    if not mode & stat.S_IRUSR:
-        readable = mode | stat.S_IRUSR
+WINE_MODE_PREFIX = "user.droiddeck.wine-mode."
+
+
+def wine_mode_key(name):
+  return WINE_MODE_PREFIX + hashlib.sha256(os.fsencode(name)).hexdigest()
+
+
+def heal_wine_entry(path, name, is_dir, user, journals, interrupted):
+  try:
+    entry = os.lstat(path)
+    if stat.S_ISLNK(entry.st_mode):
+      return None, False
+    mode = stat.S_IMODE(entry.st_mode)
+
+    def record(original, bit):
+      return f"{entry.st_dev}:{entry.st_ino}:{original}:{bit}".encode()
+
+    # The name can change before recovery. Only undo the recorded inode's exact grant.
+    for (journal, key), saved in tuple(interrupted.items()):
+      if not saved.startswith(f"{entry.st_dev}:{entry.st_ino}:".encode()):
+        continue
+      del interrupted[journal, key]
+      for bit in (stat.S_IRUSR, stat.S_IWUSR):
+        if mode & bit and saved == record(mode & ~bit, bit):
+          mode &= ~bit
+          os.chmod(path, mode, follow_symlinks=False)
+          break
+      os.removexattr(journal, key)
+
+    def with_permission(bit, operation):
+      if mode & bit:
+        return operation()
+      # A read-only entry cannot hold its own recovery marker before chmod.
+      key = wine_mode_key(name)
+      for journal in journals:
         try:
-            os.chmod(path, readable)
+          os.setxattr(journal, key, record(mode, bit), os.XATTR_CREATE)
+          break
         except OSError:
-            return None, False
-    final = mode
-    stale = is_stale_owner(wine_sd_owner(path), user)
-    cleared = False
-    if stale and (not mode & stat.S_IRUSR or is_dir and not mode & stat.S_IXUSR):
-        final = mode | (stat.S_IRWXU if is_dir else stat.S_IRUSR | stat.S_IWUSR)
+          if journal == journals[-1]:
+            raise
+      os.chmod(path, mode | bit, follow_symlinks=False)
+      try:
+        return operation()
+      finally:
+        os.chmod(path, mode, follow_symlinks=False)
+        os.removexattr(journal, key)
+
+    original = mode
+    owner = with_permission(stat.S_IRUSR, lambda: wine_sd_owner(path))
+    if not is_stale_owner(owner, user):
+      return (mode, mode), False
+    if not mode & stat.S_IRUSR or is_dir and not mode & stat.S_IXUSR:
+      mode |= stat.S_IRWXU if is_dir else stat.S_IRUSR | stat.S_IWUSR
+      os.chmod(path, mode, follow_symlinks=False)
     try:
-        if stale:
-            os.chmod(path, final | stat.S_IWUSR)
-            try:
-                os.removexattr(path, WINE_SD, follow_symlinks=False)
-                cleared = True
-            except OSError:
-                pass
-            if not final & stat.S_IWUSR:
-                os.chmod(path, final)
-        elif final != readable:
-            os.chmod(path, final)
+      with_permission(stat.S_IWUSR, lambda: os.removexattr(path, WINE_SD, follow_symlinks=False))
+      return (original, mode), True
     except OSError:
-        return None, cleared
-    return (mode, final), cleared
+      return (original, mode), False
+  except (OSError, NotImplementedError):
+    return None, False
 
 
 def heal_shared_data(prefix):
@@ -2089,20 +2220,39 @@ def heal_shared_data(prefix):
         return [], []
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        return heal_shared_data_locked(root)
+        try:
+          parent = os.open(prefix, os.O_RDONLY | os.O_DIRECTORY)
+        except OSError:
+          return heal_shared_data_locked(root, (lock,))
+        try:
+          return heal_shared_data_locked(root, (lock, parent))
+        finally:
+          os.close(parent)
     finally:
         os.close(lock)
 
 
-def heal_shared_data_locked(root):
+def heal_shared_data_locked(root, journals):
+    interrupted = {}
+    for journal in journals:
+      try:
+        for key in os.listxattr(journal):
+          if key.startswith(WINE_MODE_PREFIX):
+            interrupted[journal, key] = os.getxattr(journal, key)
+      except OSError:
+        continue
+    replaced = set()
     user = wine_user_sid()
     unlocked = []
     cleared = []
     pending = [(str(root), True)]
     while pending:
         path, is_dir = pending.pop()
-        modes, was_cleared = heal_wine_entry(path, is_dir, user)
         name = os.path.relpath(path, root)
+        if interrupted:
+          key = wine_mode_key(name)
+          replaced.update((journal, key) for journal in journals if (journal, key) in interrupted)
+        modes, was_cleared = heal_wine_entry(path, name, is_dir, user, journals, interrupted)
         if was_cleared:
             cleared.append(name)
         if modes is None:
@@ -2124,6 +2274,12 @@ def heal_shared_data_locked(root):
                         continue
         except OSError:
             continue
+    # A replacement at the old name can be visited before the renamed original.
+    for journal, key in replaced.intersection(interrupted):
+      try:
+        os.removexattr(journal, key)
+      except OSError as error:
+        print(f"droiddeck-game-env: could not retire Wine mode marker: {error}", file=sys.stderr)
     return sorted(unlocked), sorted(cleared)
 
 

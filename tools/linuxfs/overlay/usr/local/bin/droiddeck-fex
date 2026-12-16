@@ -811,6 +811,7 @@ def game_environment(env, command, proton=None):
         env = game_env["game_gpu"](env)
         app = game_env["game_id"](env) or env.get("SteamAppId") or env.get("SteamGameId")
         if not app:
+            repair_proton_prefix(game_env, proton, env)
             return env
         fixes = {}
         game = game_env["Game"](resolve(command[0], env), command[1:])
@@ -825,7 +826,12 @@ def game_environment(env, command, proton=None):
         except FileNotFoundError:
             config = {"version": 1}
         env = game_env["apply_config"](env, config, str(app), fixes)
+        repair_proton_prefix(game_env, proton, env)
         if proton and len(proton) > 2 and proton[1] == "waitforexitandrun":
+            for helper in ("keyboard_helper_off", "nvapi_off"):
+                note = game_env[helper](env)
+                if note:
+                    say(note)
             note = game_env["mono_code_tracking"](game.exe, env)
             if note:
                 say(note)
@@ -840,6 +846,31 @@ def game_environment(env, command, proton=None):
     except Exception as error:
         say("game settings were not applied (%s)" % error)
         return env
+
+
+def repair_proton_prefix(game_env, proton, env):
+    prefix_path = env.get("STEAM_COMPAT_DATA_PATH", "").rstrip("/")
+    if not proton or not prefix_path:
+        return
+    proton_bin = proton[0]
+    try:
+        restored = game_env["restore_compatible_system_dlls"](prefix_path, proton_bin, env)
+        fixed = game_env["repair_foreign_system_dlls"](prefix_path, proton_bin, env)
+    except OSError as error:
+        restored = fixed = []
+        say("prefix system DLL check skipped (%s)" % error)
+    try:
+        unlocked, cleared = game_env["heal_shared_data"](prefix_path)
+    except OSError as error:
+        unlocked = cleared = []
+        say("ProgramData owner check skipped (%s)" % error)
+    if cleared:
+        say("cleared %d stale Windows owners in ProgramData; unlocked: %s"
+            % (len(cleared), ", ".join(unlocked) or "none"))
+    if restored:
+        say("restored system DLLs this Proton's own programs do not load: %s" % ", ".join(restored))
+    if fixed:
+        say("replaced foreign-architecture system DLLs with this Proton's own: %s" % ", ".join(fixed))
 
 
 def appimage_offset(path):

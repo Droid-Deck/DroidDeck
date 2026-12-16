@@ -1794,6 +1794,157 @@ class AppInfoTest(unittest.TestCase):
                           '/usr/local/bin/droiddeck-fex steam "$verb" "$@"', self.COMPAT["FEX_LAUNCHER_SH"])
 
 
+class ProtonPrefixTest(FexTestCase):
+    def test_proton_waitforexitandrun_applies_nvapi_and_keyboard_helper_defaults(self):
+        config = self.write(self.tmp / "game-environment.json",
+                            json.dumps({"version": 1, "games": {"10": {"WINEDLLOVERRIDES": "version=n,b"},
+                                                                "11": {"PROTON_FORCE_NVAPI": "1",
+                                                                       "WINEDLLOVERRIDES": "tabtip.exe=b"},
+                                                                "12": {"DXVK_ENABLE_NVAPI": "1", "SteamDeck": "1"}}}))
+        proton = ["/tool/proton", "waitforexitandrun", "C:/game/game.exe"]
+        with mock.patch.dict(G, {"GAME_ENVIRONMENT": str(config)}), contextlib.redirect_stderr(io.StringIO()):
+            default = G["game_environment"]({"SteamAppId": "10"}, proton[2:], proton)
+            forced = G["game_environment"]({"SteamAppId": "11"}, proton[2:], proton)
+            deck = G["game_environment"]({"SteamAppId": "12"}, proton[2:], proton)
+            run_verb = G["game_environment"]({"SteamAppId": "10"}, proton[2:], proton[:1] + ["run"] + proton[2:])
+        self.assertEqual(default["PROTON_DISABLE_NVAPI"], "1")
+        self.assertEqual(default["WINEDLLOVERRIDES"], "version=n,b;tabtip.exe=d")
+        self.assertNotIn("PROTON_DISABLE_NVAPI", forced)
+        self.assertEqual(forced["WINEDLLOVERRIDES"], "tabtip.exe=b")
+        self.assertNotIn("PROTON_DISABLE_NVAPI", deck)
+        self.assertNotIn("PROTON_DISABLE_NVAPI", run_verb)
+        self.assertNotIn("tabtip.exe=d", run_verb.get("WINEDLLOVERRIDES", ""))
+
+    def test_proton_launch_repairs_foreign_system_dlls_and_heals_shared_data(self):
+        def pe_image(machine):
+            image = bytearray(128)
+            image[:2] = b"MZ"
+            image[60:64] = (64).to_bytes(4, "little")
+            image[64:68] = b"PE\0\0"
+            image[68:70] = machine.to_bytes(2, "little")
+            return bytes(image)
+
+        proton_dir = self.tmp / "Proton-x86_64"
+        dist = proton_dir / "files/lib/wine"
+        (dist / "x86_64-unix").mkdir(parents=True)
+        for libdir, machine in (("x86_64-windows", 0x8664), ("i386-windows", 0x14C)):
+            (dist / libdir).mkdir(parents=True)
+            (dist / libdir / "ucrtbase.dll").write_bytes(pe_image(machine))
+            (dist / libdir / "vulkan-1.dll").write_bytes(pe_image(machine))
+        proton = self.write(proton_dir / "proton", "#!/bin/sh\n", 0o755)
+        compat = self.tmp / "compatdata/581320"
+        windows = compat / "pfx/drive_c/windows"
+        (windows / "system32").mkdir(parents=True)
+        (windows / "syswow64").mkdir(parents=True)
+        foreign = windows / "system32/ucrtbase.dll"
+        foreign.write_bytes(pe_image(0xAA64))
+        restored = windows / "system32/vulkan-1.dll"
+        restored.symlink_to(os.path.relpath(dist / "x86_64-windows/vulkan-1.dll", restored.parent))
+        (windows / "system32/vulkan-1.dll.foreign-arch").write_bytes(pe_image(0x8664) + b"orig")
+        (compat / "pfx/drive_c/ProgramData").mkdir(parents=True)
+        config = self.write(self.tmp / "game-environment.json", json.dumps({"version": 1}))
+        stderr = io.StringIO()
+        calls = []
+
+        def fake_heal(prefix):
+            calls.append(prefix)
+            return ["cfg"], ["old.dat"]
+
+        original_run_path = FEX["runpy"].run_path
+
+        def wrapped_run_path(path, *args, **kwargs):
+            mod = original_run_path(path, *args, **kwargs)
+            if path.endswith("droiddeck-game-env"):
+                mod["heal_shared_data"] = fake_heal
+            return mod
+
+        with mock.patch.dict(G, {"GAME_ENVIRONMENT": str(config)}), \
+                mock.patch.object(FEX["runpy"], "run_path", side_effect=wrapped_run_path), \
+                contextlib.redirect_stderr(stderr):
+            env = G["game_environment"]({"STEAM_COMPAT_DATA_PATH": str(compat)}, ["C:/game/game.exe"],
+                                        [str(proton), "waitforexitandrun", "C:/game/game.exe"])
+        self.assertTrue(foreign.is_symlink())
+        self.assertEqual(foreign.resolve(), (dist / "x86_64-windows/ucrtbase.dll").resolve())
+        self.assertTrue((windows / "system32/ucrtbase.dll.foreign-arch").is_file())
+        self.assertFalse(restored.is_symlink())
+        self.assertTrue(restored.read_bytes().endswith(b"orig"))
+        self.assertEqual(calls, [str(compat)])
+        self.assertEqual(env["PROTON_DISABLE_NVAPI"], "1")
+        self.assertIn("tabtip.exe=d", env["WINEDLLOVERRIDES"])
+        self.assertIn("replaced foreign-architecture system DLLs", stderr.getvalue())
+        self.assertIn("restored system DLLs", stderr.getvalue())
+        self.assertIn("cleared 1 stale Windows owners in ProgramData", stderr.getvalue())
+
+    def test_proton_launch_handles_prefix_hygiene_oserror_and_missing_prefix(self):
+        config = self.write(self.tmp / "game-environment.json", json.dumps({"version": 1}))
+        missing = str(self.tmp / "compatdata/581320")
+        proton = [str(self.tmp / "missing-proton/proton"), "waitforexitandrun", "C:/game/game.exe"]
+        with mock.patch.dict(G, {"GAME_ENVIRONMENT": str(config)}), contextlib.redirect_stderr(io.StringIO()):
+            env = G["game_environment"]({"STEAM_COMPAT_DATA_PATH": missing}, proton[2:], proton)
+        self.assertEqual(env["PROTON_DISABLE_NVAPI"], "1")
+        self.assertIn("tabtip.exe=d", env["WINEDLLOVERRIDES"])
+
+        original_run_path = FEX["runpy"].run_path
+
+        def failing_run_path(path, *args, **kwargs):
+            mod = original_run_path(path, *args, **kwargs)
+            if path.endswith("droiddeck-game-env"):
+                mod["repair_foreign_system_dlls"] = mock.Mock(side_effect=OSError("boom-dll"))
+                mod["heal_shared_data"] = mock.Mock(side_effect=OSError("boom-sd"))
+            return mod
+
+        stderr = io.StringIO()
+        with mock.patch.dict(G, {"GAME_ENVIRONMENT": str(config)}), \
+                mock.patch.object(FEX["runpy"], "run_path", side_effect=failing_run_path), \
+                contextlib.redirect_stderr(stderr):
+            env = G["game_environment"]({"STEAM_COMPAT_DATA_PATH": missing}, proton[2:], proton)
+        self.assertEqual(env["PROTON_DISABLE_NVAPI"], "1")
+        self.assertIn("tabtip.exe=d", env["WINEDLLOVERRIDES"])
+        self.assertIn("prefix system DLL check skipped (boom-dll)", stderr.getvalue())
+        self.assertIn("ProgramData owner check skipped (boom-sd)", stderr.getvalue())
+
+    def test_proton_prefix_repair_uses_post_config_compat_data_path(self):
+        original = str(self.tmp / "compatdata/original")
+        override = str(self.tmp / "compatdata/override")
+        config = self.write(self.tmp / "game-environment.json",
+                            json.dumps({"version": 1, "games": {"581320": {"STEAM_COMPAT_DATA_PATH": override}}}))
+        proton = [str(self.tmp / "proton/proton"), "waitforexitandrun", "C:/game/game.exe"]
+        repaired = []
+
+        original_run_path = FEX["runpy"].run_path
+
+        def tracking_run_path(path, *args, **kwargs):
+            mod = original_run_path(path, *args, **kwargs)
+            if path.endswith("droiddeck-game-env"):
+                mod["restore_compatible_system_dlls"] = lambda p, *a: repaired.append(("restore", p)) or []
+                mod["repair_foreign_system_dlls"] = lambda p, *a: repaired.append(("repair", p)) or []
+                mod["heal_shared_data"] = lambda p: repaired.append(("heal", p)) or ([], [])
+            return mod
+
+        with mock.patch.dict(G, {"GAME_ENVIRONMENT": str(config)}), \
+                mock.patch.object(FEX["runpy"], "run_path", side_effect=tracking_run_path), \
+                contextlib.redirect_stderr(io.StringIO()):
+            env = G["game_environment"]({"SteamAppId": "581320", "STEAM_COMPAT_DATA_PATH": original},
+                                        proton[2:], proton)
+        self.assertEqual(env["STEAM_COMPAT_DATA_PATH"], override)
+        self.assertEqual(repaired, [("restore", override), ("repair", override), ("heal", override)])
+
+    def test_proton_repairs_an_unnumbered_prefix_without_a_steam_profile(self):
+        prefix = str(self.tmp / "compatdata/custom")
+        env = {"STEAM_COMPAT_DATA_PATH": prefix}
+        game_env = {
+          "game_gpu": lambda original: original,
+          "game_id": lambda _: None,
+          "restore_compatible_system_dlls": mock.Mock(return_value=[]),
+          "repair_foreign_system_dlls": mock.Mock(return_value=[]),
+          "heal_shared_data": mock.Mock(return_value=([], [])),
+        }
+        with mock.patch.object(FEX["runpy"], "run_path", return_value=game_env):
+          G["game_environment"](env, ["game.exe"], ["/tool/proton", "run", "game.exe"])
+        game_env["repair_foreign_system_dlls"].assert_called_once_with(prefix, "/tool/proton", env)
+        game_env["heal_shared_data"].assert_called_once_with(prefix)
+
+
 class GameEnvironmentTest(FexTestCase):
     def test_a_mono_game_under_an_x86_64_proton_keeps_code_tracking(self):
         game = self.write(self.tmp / "ULTRAKILL/ULTRAKILL.exe")

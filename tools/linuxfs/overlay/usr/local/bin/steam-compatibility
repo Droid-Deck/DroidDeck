@@ -142,10 +142,7 @@ dd_desktop_gpu() {
 dd_desktop_gpu "$@"
 """
 DD_COMPONENTS_SETUP = """
-dd_components() {
-  base=$1
-  cm_dir="${HOME:-/root}/.local/share/droiddeck-components"
-  cm_list="$cm_dir/desired.tsv"
+dd_component_rows() {
   [ "${verb:-}" = waitforexitandrun ] || return 0
   case "${STEAM_COMPAT_DATA_PATH:-}" in ''|*/compatdata/0|*/compatdata/0/|*/compatdata/0-*) return 0 ;; esac
   [ -f "$cm_list" ] || return 0
@@ -181,10 +178,7 @@ dd_components() {
     echo "droiddeck-proton: components: invalid game prefix, left as it is" >&2
     return 0
   fi
-  cm_tool=${base##*/}
   cm_build=$(awk 'NR == 1 { print $2 }' "$base/version" 2>/dev/null)
-  cm_fixed=0
-  cm_checked=0
   cm_selected=$(awk -F '\\t' -v app="$cm_app" -v tool="$cm_tool" -v build="$cm_build" '
     $2 == tool && $3 == build {
       rows[++count] = $0
@@ -196,9 +190,7 @@ dd_components() {
       for (i = 1; i <= count; i++)
         if (scopes[i] == app || (scopes[i] == "*" && !specific[comps[i]])) print rows[i]
     }
-  ' "$cm_list")
-  local cm_rows=() cm_files=() row h p
-  local -A cm_sums=()
+  ' "$cm_list") || return 1
   while IFS=$'\\t' read -r scope t want comp rel sum src; do
     [ -n "$scope" ] || continue
     # The selected system PowerVR runtime supplies DXVK at launch. Keep saved selections
@@ -208,8 +200,38 @@ dd_components() {
     # A row without such a source (a glibc package, or a removal) is skipped and the tool keeps its FEX files.
     if [ "$comp" = fex ] && [[ "$cm_tool" == DroidDeck-Bionic* ]] && [[ "${src,,}" != *bionic* ]]; then continue; fi
     cm_rows+=("$comp"$'\\t'"$rel"$'\\t'"$sum"$'\\t'"$src")
+    cm_targets["$rel"]=1
     [ "$src" != "-" ] && [ -f "$base/$rel" ] && cm_files+=("$base/$rel")
   done <<< "$cm_selected"
+  return 0
+}
+
+dd_components() {
+  local base=$1 cm_tool=${1##*/} cm_dir="${HOME:-/root}/.local/share/droiddeck-components"
+  local cm_list="$cm_dir/desired.tsv" cm_pending= cm_fixed=0 cm_checked=0
+  local cm_rows=() cm_files=() row h p
+  local -A cm_sums=() cm_targets=()
+  if declare -F dd_x86_64_proton >/dev/null && dd_x86_64_proton "$base"; then
+    # Take the final lock mode once; a lock conversion could let a writer in during handoff.
+    local cm_tool_id cm_lock_fd lock_mode=-s file_mode staged digest
+    dd_component_rows || exit 1
+    [ ${#cm_rows[@]} -gt 0 ] && lock_mode=-x
+    cm_tool_id=$(stat -Lc '%d-%i' -- "$base") || exit 1
+    mkdir -p "$cm_dir" || exit 1
+    cm_pending="$cm_dir/tool-$cm_tool_id.pending"
+    exec {cm_lock_fd}>>"$cm_dir/tool-$cm_tool_id.lock" || exit 1
+    flock -n "$lock_mode" "$cm_lock_fd" || { echo "droiddeck-proton: components: $cm_tool is busy or could not be locked" >&2; exit 1; }
+    # A failed or interrupted batch must be fully covered by the next selection before FEX can run.
+    if [ -e "$cm_pending" ]; then
+      while IFS= read -r rel; do
+        [ -n "${cm_targets[$rel]:-}" ] || { echo "droiddeck-proton: components: retry the incomplete selection for $cm_tool" >&2; exit 1; }
+      done < "$cm_pending" || exit 1
+    fi
+    [ ${#cm_rows[@]} -gt 0 ] || return 0
+    printf '%s\\n' "${!cm_targets[@]}" >"$cm_pending.tmp" && mv -fT "$cm_pending.tmp" "$cm_pending" || exit 1
+  else
+    dd_component_rows || return 0
+  fi
   if [ ${#cm_files[@]} -gt 0 ]; then
     while read -r h p; do cm_sums["$p"]=$h; done < <(sha256sum -- "${cm_files[@]}" 2>/dev/null)
   fi
@@ -218,19 +240,34 @@ dd_components() {
     cm_checked=$((cm_checked + 1))
     f="$base/$rel"
     if [ "$src" = "-" ]; then
-      if [ -e "$f" ]; then rm -f "$f" && cm_fixed=$((cm_fixed + 1)); fi
+      if [ -e "$f" ] || { [ -n "$cm_pending" ] && [ -L "$f" ]; }; then
+        rm -f -- "$f" && cm_fixed=$((cm_fixed + 1)) || { [ -z "$cm_pending" ] || exit 1; }
+      fi
       continue
     fi
     if [ -f "$f" ] && [ "${cm_sums[$f]:-}" = "$sum" ]; then continue; fi
     if [ ! -f "$src" ]; then
       echo "droiddeck-proton: components: $comp source missing ($src), left as it is" >&2
+      [ -z "$cm_pending" ] || exit 1
       continue
     fi
     mkdir -p "$(dirname "$f")"
-    cp -f "$src" "$f.dd-new" && mv -f "$f.dd-new" "$f" || continue
-    case "$rel" in *.so) chmod 755 "$f" ;; *) chmod 644 "$f" ;; esac
+    if [ -n "$cm_pending" ]; then
+      case "$rel" in *.so) file_mode=755 ;; *) file_mode=644 ;; esac
+      staged=$(mktemp "$f.dd-new.XXXXXXXX") || exit 1
+      if ! { cp "$src" "$staged" && digest=$(sha256sum <"$staged") && [ "${digest%% *}" = "$sum" ] &&
+             chmod "$file_mode" "$staged" && mv -fT "$staged" "$f"; }; then
+        echo "droiddeck-proton: components: could not install verified $rel in $cm_tool" >&2
+        rm -f -- "$staged"
+        exit 1
+      fi
+    else
+      cp -f "$src" "$f.dd-new" && mv -f "$f.dd-new" "$f" || continue
+      case "$rel" in *.so) chmod 755 "$f" ;; *) chmod 644 "$f" ;; esac
+    fi
     cm_fixed=$((cm_fixed + 1))
   done
+  if [ -n "$cm_pending" ]; then rm -- "$cm_pending" || exit 1; fi
   [ "$cm_checked" -gt 0 ] && echo "droiddeck-proton: components: checked $cm_checked file(s) in $cm_tool for app $cm_app" >&2
   if [ "$cm_fixed" -gt 0 ]; then
     echo "droiddeck-proton: components: re-applied $cm_fixed of $cm_checked file(s) in $cm_tool before this launch" >&2
@@ -381,6 +418,7 @@ dd_anticheat() {
   fi
   dd_game_cpus
   declare -F dd_components >/dev/null && dd_components "$tool"
+  if declare -F dd_libpath >/dev/null; then dd_libpath; else export PROTON_USE_PIPEWIRE=${PROTON_USE_PIPEWIRE:-0}; fi
   echo "droiddeck-proton: anti-cheat files in ${found#$game/}; running ${tool##*/} under FEX" >&2
   exec ${DD_TASKSET:-} /usr/local/bin/droiddeck-fex proton "$tool/proton" "$verb" "$@"
 }
@@ -586,7 +624,9 @@ if [ -n "${PROOT_FP_KEY:-}" ] && [ -f "$audit" ]; then
   esac
 fi
 if dd_x86_64_proton "$here"; then
+  dd_components "$here"
   dd_game_cpus
+  dd_libpath
   exec ${DD_TASKSET:-} /usr/local/bin/droiddeck-fex proton "$here/%s" "$verb" "$@"
 fi
 DD_AC_TOOL=$(basename "$(cd "$here" && pwd -P)") dd_anticheat "$@"

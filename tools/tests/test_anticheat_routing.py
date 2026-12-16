@@ -1,7 +1,11 @@
+from contextlib import contextmanager
+import hashlib
 import json
 import os
 from pathlib import Path
 import runpy
+import select
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -28,7 +32,8 @@ class AntiCheatRoutingTest(unittest.TestCase):
         self.fex.write_text("#!/bin/bash\nif [ \"$1\" = update ]; then echo \"$1\" >> \"$DD_RECORD.update\"; "
                             "[ -n \"${DD_UPDATED_PATCHES:-}\" ] && printf '%s\\n' \"$DD_UPDATED_PATCHES\" > \"$DD_PATCHES\"; exit 0; fi\n"
                             "python3 -c 'import json,os,sys; json.dump({\"argv\": sys.argv[2:], "
-                            "\"eac\": os.environ.get(\"PROTON_EAC_RUNTIME\"), \"be\": os.environ.get(\"PROTON_BATTLEYE_RUNTIME\")}, "
+                            "\"eac\": os.environ.get(\"PROTON_EAC_RUNTIME\"), \"be\": os.environ.get(\"PROTON_BATTLEYE_RUNTIME\"), "
+                            "\"pipewire\": os.environ.get(\"PROTON_USE_PIPEWIRE\"), \"ld\": os.environ.get(\"LD_LIBRARY_PATH\")}, "
                             "open(sys.argv[1], \"w\"))' \"$DD_RECORD\" \"$@\"\n")
         self.fex.chmod(0o755)
         self.patches = self.root / "fex-patches"
@@ -236,9 +241,167 @@ class AntiCheatRoutingTest(unittest.TestCase):
         launcher = COMPAT["LAUNCHER_SH"]
         self.assertLess(launcher.index('dd_anticheat "$@"'), launcher.index('dd_components "$depot"'))
         wrapper = COMPAT["extra_wrapper_sh"]("proton")
+        x86_exec = wrapper.index('droiddeck-fex proton "$here/proton"')
         self.assertLess(wrapper.index("dd_x86_64_proton() {"), wrapper.index("dd_fallback="))
-        self.assertLess(wrapper.index('droiddeck-fex proton "$here/proton"'), wrapper.index('dd_components "$here"'))
+        self.assertLess(wrapper.index('dd_x86_64_proton "$here"'), wrapper.index('dd_components "$here"'))
+        self.assertLess(wrapper.index('dd_components "$here"'), x86_exec)
+        self.assertLess(wrapper.index('dd_libpath'), x86_exec)
+        self.assertLess(x86_exec, wrapper.index('DD_AC_TOOL='))
+        self.assertLess(wrapper.index('DD_AC_TOOL='), wrapper.rindex('dd_components "$here"'))
         self.assertIn('! dd_x86_64_proton "$d"', wrapper)
+
+    def test_anticheat_routing_disables_pipewire_by_default_and_calls_libpath(self):
+        self.file("EasyAntiCheat/Settings.json")
+        self.tool("DroidDeck-Proton-11.0-1-x86_64")
+        self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+
+        _, routed = self.launch()
+        self.assertEqual(routed["pipewire"], "0")
+        _, routed = self.launch(extra={"PROTON_USE_PIPEWIRE": ""})
+        self.assertEqual(routed["pipewire"], "0")
+        _, routed = self.launch(extra={"PROTON_USE_PIPEWIRE": "1"})
+        self.assertEqual(routed["pipewire"], "1")
+
+        script = (COMPAT["DD_LIBPATH_SETUP"] + SETUP).replace("/usr/local/bin/droiddeck-fex", str(self.fex)).replace(
+            "/usr/local/share/fex-emu/.droiddeck-patches", str(self.patches)) + (
+            "dd_game_cpus() { :; }\nverb=$1; shift\ndd_anticheat \"$@\"\n")
+        env = {"PATH": os.environ["PATH"], "HOME": str(self.root), "DD_RECORD": str(self.record),
+               "DD_PATCHES": str(self.patches), "STEAM_COMPAT_INSTALL_PATH": str(self.game),
+               "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(self.steam),
+               "LD_LIBRARY_PATH": "/opt/steamrtarm64/lib:/usr/local/lib"}
+        subprocess.run(["bash", "-c", script, "launcher", "waitforexitandrun", str(self.game / "game.exe")],
+                       env=env, check=True, timeout=30)
+        routed = json.loads(self.record.read_text())
+        self.assertEqual((routed["pipewire"], routed["ld"]), ("0", "/usr/local/lib"))
+
+    def test_x86_64_component_selection_is_exclusive_until_fex_exits(self):
+      tool = self.tool("Proton x86_64")
+      (tool / "version").write_text("1 build\n")
+      wrapper = tool / "droiddeck-proton-wrap"
+      wrapper.write_text(COMPAT["extra_wrapper_sh"]("proton").replace("/usr/local/bin/droiddeck-fex", str(self.fex)))
+      wrapper.chmod(0o755)
+      self.fex.write_text("#!/bin/bash\necho ready\nread -r release\n")
+      component = "files/lib/wine/x86_64-windows/dxgi.dll"
+      state = self.root / ".local/share/droiddeck-components"
+      state.mkdir(parents=True)
+      with (state / "desired.tsv").open("w") as selections:
+        for app in ("101", "202"):
+          source = state / app
+          source.write_text(app)
+          digest = hashlib.sha256(app.encode()).hexdigest()
+          selections.write(f"{app}\t{tool.name}\tbuild\tdxvk\t{component}\t{digest}\t{source}\n")
+      twin = shutil.copytree(tool, self.root / "other" / tool.name)
+      alias = self.root / "alias" / tool.name
+      alias.parent.mkdir()
+      alias.symlink_to(tool)
+
+      def environment(app):
+        return {"PATH": os.environ["PATH"], "HOME": str(self.root), "STEAM_COMPAT_DATA_PATH": f"/compatdata/{app}"}
+
+      def launch(folder, app="202", verb="waitforexitandrun"):
+        return subprocess.run([folder / wrapper.name, verb, "game.exe"], env=environment(app),
+                              input="release\n", capture_output=True, text=True, timeout=10)
+
+      @contextmanager
+      def running(app, verb):
+        with subprocess.Popen([wrapper, verb, "game.exe"], env=environment(app),
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as first:
+          try:
+            self.assertTrue(select.select([first.stdout], [], [], 10)[0])
+            self.assertEqual("ready\n", first.stdout.readline())
+            yield
+          finally:
+            first.communicate("release\n", timeout=10)
+          self.assertEqual(0, first.returncode)
+
+      def assert_busy(result):
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("busy", result.stderr)
+        self.assertEqual("", result.stdout)
+
+      with running("101", "waitforexitandrun"):
+        assert_busy(launch(alias))
+        assert_busy(launch(tool, verb="run"))
+        assert_busy(launch(tool, app="303"))
+        self.assertEqual(0, launch(twin).returncode)
+        self.assertEqual("202", (twin / component).read_text())
+        self.assertEqual("101", (tool / component).read_text())
+      for app, verb in [("303", "waitforexitandrun"), ("101", "run")]:
+        with running(app, verb):
+          self.assertEqual(0, launch(tool, app="303").returncode)
+          assert_busy(launch(alias))
+          self.assertEqual("101", (tool / component).read_text())
+      self.assertEqual(0, launch(tool).returncode)
+      self.assertEqual("202", (tool / component).read_text())
+
+    def test_x86_64_failed_component_batch_cannot_reach_fex_until_repaired(self):
+      tool = self.tool("Proton x86_64")
+      (tool / "version").write_text("1 build\n")
+      wrapper = tool / "droiddeck-proton-wrap"
+      wrapper.write_text(COMPAT["extra_wrapper_sh"]("proton").replace("/usr/local/bin/droiddeck-fex", str(self.fex)))
+      wrapper.chmod(0o755)
+      state = self.root / ".local/share/droiddeck-components"
+      state.mkdir(parents=True)
+      digest = hashlib.sha256(b"new").hexdigest()
+      (state / "source").write_bytes(b"new")
+      (state / "desired.tsv").write_text("".join(
+        f"101\t{tool.name}\tbuild\tdxvk\tfiles/{name}\t{digest}\t{state}/source\n"
+        for name in ("first.dll", "second.dll")))
+      second = tool / "files/second.dll"
+      second.mkdir()
+
+      def launch(verb):
+        env = {"PATH": os.environ["PATH"], "HOME": str(self.root), "DD_RECORD": str(self.record),
+               "STEAM_COMPAT_DATA_PATH": "/compatdata/101"}
+        return subprocess.run([wrapper, verb, "game.exe"], env=env, capture_output=True, timeout=10)
+
+      self.assertNotEqual(0, launch("waitforexitandrun").returncode)
+      self.assertNotEqual(0, launch("run").returncode)
+      self.assertFalse(self.record.exists())
+      second.rmdir()
+      (state / "source").write_bytes(b"corrupt")
+      self.assertNotEqual(0, launch("waitforexitandrun").returncode)
+      self.assertFalse(second.exists())
+      self.assertFalse(self.record.exists())
+      (state / "source").write_bytes(b"new")
+      self.assertEqual(0, launch("waitforexitandrun").returncode)
+      self.assertEqual(b"new", second.read_bytes())
+      self.assertEqual(b"new", (tool / "files/first.dll").read_bytes())
+      self.assertEqual(0, launch("run").returncode)
+
+    def test_x86_64_wrapper_applies_components_cleans_libpath_and_disables_pipewire(self):
+        tool = self.tool("DroidDeck-Proton-11.0-1-x86_64", x86_64=True)
+        (tool / "version").write_text("1700000000 build-1\n")
+        target = tool / "files/lib/wine/x86_64-windows/dxgi.dll"
+        target.parent.mkdir(parents=True)
+        target.write_bytes(b"old")
+        src = self.root / "dxgi-replacement.dll"
+        src.write_bytes(b"new-dxvk")
+        digest = hashlib.sha256(b"new-dxvk").hexdigest()
+        cm_dir = self.root / ".local/share/droiddeck-components"
+        cm_dir.mkdir(parents=True)
+        (cm_dir / "desired.tsv").write_text(
+            "581320\tDroidDeck-Proton-11.0-1-x86_64\tbuild-1\tdxvk\tfiles/lib/wine/x86_64-windows/dxgi.dll\t%s\t%s\n"
+            % (digest, src)
+        )
+        wrapper = tool / "droiddeck-proton-wrap"
+        wrapper.write_text(COMPAT["extra_wrapper_sh"]("proton").replace("/usr/local/bin/droiddeck-fex", str(self.fex)))
+        wrapper.chmod(0o755)
+        compat = self.steam / "steamapps/compatdata/581320"
+        compat.mkdir(parents=True)
+        env = {"PATH": os.environ["PATH"], "HOME": str(self.root), "DD_RECORD": str(self.record),
+               "STEAM_COMPAT_DATA_PATH": str(compat), "STEAM_COMPAT_INSTALL_PATH": str(self.game),
+               "LD_LIBRARY_PATH": "/opt/steamrtarm64/lib:/usr/local/lib"}
+        subprocess.run([str(wrapper), "waitforexitandrun", str(self.game / "InsurgencyEAC.exe")],
+                       env=env, check=True, timeout=30)
+        routed = json.loads(self.record.read_text())
+        self.assertEqual(target.read_bytes(), b"new-dxvk")
+        self.assertEqual((routed["pipewire"], routed["ld"]), ("0", "/usr/local/lib"))
+        self.assertEqual(routed["argv"][:3], ["proton", str(tool / "proton"), "waitforexitandrun"])
+
+        subprocess.run([str(wrapper), "waitforexitandrun", str(self.game / "InsurgencyEAC.exe")],
+                       env=dict(env, PROTON_USE_PIPEWIRE="1"), check=True, timeout=30)
+        self.assertEqual(json.loads(self.record.read_text())["pipewire"], "1")
 
 
 if __name__ == "__main__":

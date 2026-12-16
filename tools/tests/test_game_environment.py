@@ -2222,6 +2222,49 @@ class GameEnvironmentTest(unittest.TestCase):
                     self.assertEqual(json.loads(result.stdout.strip()),
                                      ["waitforexitandrun", str(expected), "-arg"])
 
+    def test_easy_anti_cheat_mixed_case_settings_and_named_launchers(self):
+        offline = MODULE["offline_without_anticheat"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "Insurgency Sandstorm"
+            target = root / "Insurgency/Binaries/Win64/InsurgencyClient-Win64-Shipping.exe"
+            target.parent.mkdir(parents=True)
+            target.touch()
+            launcher = root / "InsurgencyEAC.exe"
+            launcher.touch()
+            (root / "EasyAntiCheat").mkdir()
+            settings = root / "EasyAntiCheat/Settings.json"
+            settings.write_text('{ "executable" : "Insurgency\\\\Binaries\\\\Win64\\\\InsurgencyClient-Win64-Shipping.exe" }')
+            command = ["proton", "waitforexitandrun", str(launcher), "-arg"]
+            self.assertEqual(offline(command, {"DROIDDECK_ANTICHEAT_OFFLINE": "1"}),
+                             ["proton", "waitforexitandrun", str(target), "-arg"])
+            self.assertEqual(offline(["proton", "waitforexitandrun", str(target)], {"DROIDDECK_ANTICHEAT_OFFLINE": "1"}),
+                             ["proton", "waitforexitandrun", str(target)])
+            self.assertEqual(offline(command, {}), command)
+            self.assertEqual(offline(["proton", "run", str(launcher)], {"DROIDDECK_ANTICHEAT_OFFLINE": "1"}),
+                             ["proton", "run", str(launcher)])
+
+            (root / "EasyAntiCheat").rename(root / "easyanticheat")
+            settings = root / "easyanticheat/Settings.json"
+            settings.rename(root / "easyanticheat/SETTINGS.JSON")
+            x64_launcher = root / "Start_Protected_Game_x64.exe"
+            x64_launcher.touch()
+            self.assertEqual(offline(["proton", "waitforexitandrun", str(x64_launcher)],
+                                     {"DROIDDECK_ANTICHEAT_OFFLINE": "1"}),
+                             ["proton", "waitforexitandrun", str(target)])
+
+            (root / "easyanticheat/SETTINGS.JSON").write_text('{ "executable" : "InsurgencyEAC.exe" }')
+            self.assertEqual(offline(command, {"DROIDDECK_ANTICHEAT_OFFLINE": "1"}), command)
+
+            outside = Path(tmp) / "outside"
+            outside.mkdir()
+            (outside / "escape.exe").touch()
+            (root / "escape.exe").touch()
+            (Path(tmp) / "escape.exe").touch()
+            (root / "link").symlink_to(outside, target_is_directory=True)
+            for bad in ("../../escape.exe", "link/escape.exe", str(root / "escape.exe")):
+                (root / "easyanticheat/SETTINGS.JSON").write_text(json.dumps({"executable": bad}))
+                self.assertEqual(offline(command, {"DROIDDECK_ANTICHEAT_OFFLINE": "1"}), command)
+
     def test_deep_rock_gdk_avoids_the_raytracing_pipeline_crash(self):
         game = "/game/FSD/Binaries/WinGDK/FSD-WinGDK-Shipping.exe"
         env, extra, notes = MODULE["engine_fixes"](game, [])
@@ -4795,6 +4838,124 @@ class ForeignSystemDllTest(unittest.TestCase):
             self.assertEqual(0x8664, MODULE["pe_machine"](windows / "system32/ucrtbase.dll"))
             self.assertEqual([], self.run_repair(Path(tmp) / "missing", proton))
 
+    def test_next_launch_completes_an_interrupted_foreign_dll_replacement(self):
+        with tempfile.TemporaryDirectory() as root:
+          proton, compat, windows = self.prefix(root)
+          dll = windows / "system32/ucrtbase.dll"
+          original = pe_image(0x8664)
+          dll.write_bytes(original)
+          replace = os.replace
+
+          def interrupt_after_backup(source, destination):
+            replace(source, destination)
+            if source == dll:
+              raise SystemExit
+
+          with patch("os.replace", side_effect=interrupt_after_backup), self.assertRaises(SystemExit):
+            self.run_repair(compat, proton)
+          self.assertFalse(dll.exists())
+          MODULE["restore_compatible_system_dlls"](str(compat), str(proton))
+          self.assertEqual(0xAA64, MODULE["pe_machine"](dll))
+          self.assertEqual(original, dll.with_suffix(".dll.foreign-arch").read_bytes())
+          self.assertFalse(dll.with_suffix(".dll.dd-new").is_symlink())
+
+    def test_a_backup_alone_or_an_unrelated_staging_link_does_not_recreate_a_deleted_dll(self):
+        with tempfile.TemporaryDirectory() as root:
+          proton, compat, windows = self.prefix(root)
+          system = windows / "system32"
+          for name in ("ucrtbase.dll", "rpcrt4.dll"):
+            (system / (name + ".foreign-arch")).write_bytes(pe_image(0x8664))
+          (system / "rpcrt4.dll.dd-new").symlink_to("other")
+          MODULE["restore_compatible_system_dlls"](str(compat), str(proton))
+          self.assertFalse(os.path.lexists(system / "ucrtbase.dll"))
+          self.assertFalse(os.path.lexists(system / "rpcrt4.dll"))
+          self.assertEqual(Path("other"), (system / "rpcrt4.dll.dd-new").readlink())
+
+    def test_abandoned_links_are_reclaimed_only_after_the_writer_unlocks_the_prefix(self):
+        with tempfile.TemporaryDirectory() as root:
+          proton, compat, windows = self.prefix(root)
+          dll = windows / "system32/ucrtbase.dll"
+          dll.write_bytes(pe_image(0x8664))
+          source = proton.parent / "files/lib/wine/aarch64-windows/ucrtbase.dll"
+          staged = dll.with_name(dll.name + ".dd-new")
+          staged.symlink_to(os.path.relpath(source, dll.parent))
+          lock = os.open(compat / "pfx", os.O_RDONLY | os.O_DIRECTORY)
+          worker = threading.Thread(target=self.run_repair, args=(compat, proton))
+          try:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            worker.start()
+            worker.join(0.1)
+            self.assertTrue(worker.is_alive())
+            self.assertTrue(staged.is_symlink())
+          finally:
+            os.close(lock)
+            worker.join(10)
+          self.assertTrue(dll.samefile(source))
+          self.assertFalse(staged.is_symlink())
+          staged.symlink_to(os.readlink(dll))
+          self.assertEqual([], self.run_repair(compat, proton))
+          self.assertFalse(staged.is_symlink())
+
+    def test_repair_does_not_unlink_another_writers_staging_link(self):
+        with tempfile.TemporaryDirectory() as root:
+          proton, compat, windows = self.prefix(root)
+          dll = windows / "system32/ucrtbase.dll"
+          dll.write_bytes(pe_image(0x8664))
+          pending = dll.with_name(dll.name + ".dd-new")
+          pending.symlink_to("another-writer")
+          self.assertEqual([], self.run_repair(compat, proton))
+          self.assertEqual(Path("another-writer"), pending.readlink())
+          self.assertEqual(0x8664, MODULE["pe_machine"](dll))
+
+    def test_ddnatv_and_cross_library_system_dll_symlinks_stay_inside_guest(self):
+        target_fn = MODULE["system_dll_target"]
+        env = {"DDNATV_ROOT": "/data/user/0/com.droiddeck.launcher/files/linuxfs"}
+        host_source = ("/data/data/com.droiddeck.launcher/files/linuxfs/root/.local/share/Steam/"
+                       "compatibilitytools.d/DroidDeck-Proton 11-14.8 x86-64/files/lib/wine/x86_64-windows/ucrtbase.dll")
+        guest_folder = "/root/.local/share/Steam/steamapps/compatdata/581320/pfx/drive_c/windows/system32"
+        self.assertEqual(
+            target_fn(host_source, guest_folder, env),
+            "../../../../../../../compatibilitytools.d/DroidDeck-Proton 11-14.8 x86-64/files/lib/wine/x86_64-windows/ucrtbase.dll",
+        )
+        sd_folder = "/mnt/droiddeck-sd/SteamLibrary/steamapps/compatdata/581320/pfx/drive_c/windows/system32"
+        expected_guest = ("/root/.local/share/Steam/compatibilitytools.d/"
+                          "DroidDeck-Proton 11-14.8 x86-64/files/lib/wine/x86_64-windows/ucrtbase.dll")
+        self.assertEqual(target_fn(host_source, sd_folder, env), expected_guest)
+        self.assertEqual(target_fn(expected_guest, sd_folder, {}), expected_guest)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "linuxfs"
+            proton_dir = root / "root/.local/share/Steam/compatibilitytools.d/DroidDeck-Proton-x86_64"
+            dist = proton_dir / "files/lib/wine"
+            (dist / "x86_64-unix").mkdir(parents=True)
+            for libdir, machine in (("x86_64-windows", 0x8664), ("i386-windows", 0x14C)):
+                (dist / libdir).mkdir(parents=True)
+                (dist / libdir / "ucrtbase.dll").write_bytes(pe_image(machine))
+                (dist / libdir / "rpcrt4.dll").write_bytes(pe_image(machine))
+            proton = proton_dir / "proton"
+            proton.touch()
+            compat = root / "root/.local/share/Steam/steamapps/compatdata/581320"
+            system32 = compat / "pfx/drive_c/windows/system32"
+            system32.mkdir(parents=True)
+            (system32 / "ucrtbase.dll").write_bytes(pe_image(0xAA64))
+            (system32 / "rpcrt4.dll").symlink_to(
+                "../../../../../../../../../../../data/data/com.droiddeck.launcher/files/linuxfs/"
+                "root/.local/share/Steam/compatibilitytools.d/DroidDeck-Proton-x86_64/files/lib/wine/x86_64-windows/rpcrt4.dll"
+            )
+            (system32 / "rpcrt4.dll.foreign-arch").write_bytes(pe_image(0xAA64))
+            fixed = MODULE["repair_foreign_system_dlls"](str(compat), str(proton), {"DDNATV_ROOT": str(root)})
+            self.assertEqual(sorted(fixed), [
+                "system32/rpcrt4.dll (dangling builtin link)",
+                "system32/ucrtbase.dll (machine 0xaa64)",
+            ])
+            self.assertEqual(
+                os.readlink(system32 / "ucrtbase.dll"),
+                "../../../../../../../compatibilitytools.d/DroidDeck-Proton-x86_64/files/lib/wine/x86_64-windows/ucrtbase.dll",
+            )
+            self.assertTrue((system32 / "ucrtbase.dll").is_file())
+            self.assertTrue((system32 / "rpcrt4.dll").is_file())
+            self.assertEqual(0xAA64, MODULE["pe_machine"](system32 / "rpcrt4.dll.foreign-arch"))
+
 
 class SharedDataHealTest(unittest.TestCase):
     CURRENT = (21, 0x1234abcd, 0x5678ef01, os.getuid(), 1000)
@@ -4898,6 +5059,122 @@ class SharedDataHealTest(unittest.TestCase):
         self.assertEqual(0o500, self.mode(outside))
         for path in (mine, mine / "settings.ini", admins, outside):
             self.assertIn("user.wine.sd", os.listxattr(path))
+
+    def interrupt_mode_restore(self, target, mode):
+      chmod = os.chmod
+
+      def stop_before_restore(path, permissions, **options):
+        if Path(path) == target and permissions == mode:
+          raise SystemExit("interrupted")
+        chmod(path, permissions, **options)
+
+      target.chmod(mode)
+      with patch("os.chmod", side_effect=stop_before_restore), self.assertRaisesRegex(SystemExit, "interrupted"):
+        self.heal()
+
+    def test_next_launch_recovers_temporary_permissions_even_after_removing_the_descriptor(self):
+      tool = self.root / "Tool.exe"
+      tool.touch()
+      self.own(tool, self.STALE)
+      self.interrupt_mode_restore(tool, 0o550)
+      self.assertNotIn("user.wine.sd", os.listxattr(tool))
+      self.assertEqual(0o750, self.mode(tool))
+      self.assertEqual(([], []), self.heal())
+      self.assertEqual(0o550, self.mode(tool))
+
+      locked = self.root / "Locked"
+      locked.touch()
+      self.own(locked, self.CURRENT)
+      self.interrupt_mode_restore(locked, 0)
+      self.assertEqual(0o400, self.mode(locked))
+      self.assertEqual(([], []), self.heal())
+      self.assertEqual(0, self.mode(locked))
+
+    def test_interrupted_repair_leaves_a_new_mode_or_replacement_file_alone(self):
+      tool = self.root / "Tool.exe"
+      tool.touch()
+      self.own(tool, self.STALE)
+      self.interrupt_mode_restore(tool, 0o550)
+      tool.chmod(0o600)
+      self.heal()
+      self.assertEqual(0o600, self.mode(tool))
+
+      self.own(tool, self.STALE)
+      self.interrupt_mode_restore(tool, 0o550)
+      replacement = self.root / "replacement"
+      replacement.touch()
+      replacement.chmod(0o750)
+      replacement.replace(tool)
+      self.heal()
+      self.assertEqual(0o750, self.mode(tool))
+      self.assertFalse(any(key.startswith(MODULE["WINE_MODE_PREFIX"]) for key in os.listxattr(self.compat / "pfx")))
+
+    def test_interrupted_grant_follows_the_inode_not_its_old_name(self):
+      tool = self.root / "Tool.exe"
+      tool.touch()
+      self.own(tool, self.STALE)
+      self.interrupt_mode_restore(tool, 0o550)
+      moved = tool.rename(self.root / "Moved.exe")
+      tool.touch(mode=0o750)
+      self.assertEqual(([], []), self.heal())
+      self.assertEqual(0o550, self.mode(moved))
+      self.assertEqual(0o750, self.mode(tool))
+      self.assertFalse(any(key.startswith(MODULE["WINE_MODE_PREFIX"]) for key in os.listxattr(self.compat / "pfx")))
+
+    def test_failed_restore_keeps_its_record_for_a_later_retry(self):
+      tool = self.root / "Tool.exe"
+      tool.touch()
+      self.own(tool, self.STALE)
+      self.interrupt_mode_restore(tool, 0o550)
+      with patch("os.chmod", side_effect=PermissionError):
+        self.heal()
+      self.assertEqual(0o750, self.mode(tool))
+      self.heal()
+      self.assertEqual(0o550, self.mode(tool))
+
+    def test_read_only_prefix_uses_the_compat_directory_before_a_temporary_grant(self):
+      vendor = self.root / "Vendor"
+      vendor.mkdir()
+      tool = vendor / "Tool.exe"
+      tool.touch()
+      self.own(tool, self.STALE)
+      self.own(vendor, self.STALE)
+      tool.chmod(0o444)
+      vendor.chmod(0)
+      prefix = self.compat / "pfx"
+      prefix.chmod(0o555)
+      save = os.setxattr
+
+      def refuse_prefix(handle, *args):
+        if os.path.samestat(os.fstat(handle), prefix.stat()):
+          raise PermissionError("read-only prefix")
+        return save(handle, *args)
+
+      with patch("os.setxattr", side_effect=refuse_prefix):
+        self.assertEqual((["Vendor"], ["Vendor", "Vendor/Tool.exe"]), self.heal())
+      self.assertEqual(0o444, self.mode(tool))
+      self.assertNotIn("user.wine.sd", os.listxattr(tool))
+      tool.chmod(0o644)
+      self.own(tool, self.STALE)
+      with patch("os.setxattr", side_effect=refuse_prefix):
+        self.interrupt_mode_restore(tool, 0o444)
+      self.assertTrue(any(key.startswith(MODULE["WINE_MODE_PREFIX"]) for key in os.listxattr(self.compat)))
+      tool = tool.rename(vendor / "Moved.exe")
+      self.assertEqual(([], []), self.heal())
+      self.assertFalse(any(key.startswith(MODULE["WINE_MODE_PREFIX"]) for key in os.listxattr(self.compat)))
+      self.assertEqual(0o555, self.mode(prefix))
+      self.assertEqual(0o444, self.mode(tool))
+      self.assertNotIn("user.wine.sd", os.listxattr(tool))
+
+    def test_unrecordable_permission_grant_leaves_the_read_only_entry_alone(self):
+      tool = self.root / "Tool.exe"
+      tool.touch()
+      self.own(tool, self.STALE)
+      tool.chmod(0o550)
+      with patch("os.setxattr", side_effect=PermissionError), patch("os.chmod") as change:
+        self.assertEqual(([], []), self.heal())
+        change.assert_not_called()
+      self.assertIn("user.wine.sd", os.listxattr(tool))
 
     def test_a_locked_program_data_folder_is_healed_before_its_entries(self):
         (self.root / "Vendor").mkdir()
