@@ -17,7 +17,7 @@ class QuestBackdropTest(unittest.TestCase):
             work = Path(folder)
             (work / 'vkp_render_under_test.inc').write_text(source[start:end])
             compositor = (ROOT / 'app/src/main/cpp/waylandcomp/src/compositor.c').read_text()
-            route_start = compositor.index('    if (hdr_route == 0 && vkp_quest_layer_presentation()')
+            route_start = compositor.index('    if (hdr_route == 0 && !g_mirror_capture && vkp_quest_layer_presentation()')
             route_end = compositor.index('    } else if (hdr_route == 0 || hdr_route == 3)', route_start)
             (work / 'quest_route_under_test.inc').write_text(
                 compositor[route_start:route_end] + '    }\n')
@@ -72,6 +72,8 @@ typedef void *VkQueue;
 typedef void *VkCommandBuffer;
 typedef void *VkImage;
 typedef void *VkImageView;
+typedef void *VkFence;
+#define VK_NULL_HANDLE ((void *)0)
 typedef int VkFormat;
 typedef void (*PFN_vkGetInstanceProcAddr)(void);
 ''')

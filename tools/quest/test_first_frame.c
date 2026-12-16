@@ -5,7 +5,7 @@
 struct vkp_draw { int unused; };
 struct vkp_hdr_frame;
 struct droiddeck_color;
-static int quest, framegen, cardboard, pass_result, gen_result, base_result, pass_shown, gen_shown;
+static int quest, framegen, g_mirror_capture, cardboard, pass_result, gen_result, base_result, pass_shown, gen_shown;
 static int first_frames, pass_calls, gen_calls, base_calls, fallback_calls;
 static int settled, g_framegen_layer;
 static void settle_unwaited(void) { settled++; }
