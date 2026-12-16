@@ -817,20 +817,20 @@ class ProtonRunTest(Temp):
             code = RUN["main"](argv)
         return code, calls, dirs
 
-    def test_only_cod4_single_player_pins_the_client_that_selected_proton(self):
-      options = "DD_X64_STEAM_ROOT=/alternate STEAM_COMPAT_CLIENT_INSTALL_PATH=/alternate DXVK_HUD=1 %command%"
+    def test_direct_cod4_loader_uses_the_original_client_even_when_options_redirect_the_prefix(self):
+      options = ("DD_X64_STEAM_ROOT=/alternate STEAM_COMPAT_CLIENT_INSTALL_PATH=/alternate "
+                 "DD_PROTON_RUN_STEAM_ROOT=/alternate STEAM_COMPAT_DATA_PATH=/library/7940 DXVK_HUD=1 %command%")
       for appid, executable in [("7940", "iw3sp.exe"), ("7940", "iw3mp.exe"), ("42", "iw3sp.exe")]:
         with self.subTest(appid=appid, executable=executable):
           program = self.game(appid, "Game " + appid, executable)
           _, calls, _ = self.run_main(["--prefix", appid, "--options", options, "--", str(program)])
           env = calls[0][2]
           self.assertEqual("1", env["DXVK_HUD"])
-          if appid == "7940" and executable == "iw3sp.exe":
-            self.assertEqual(str(self.root), env["STEAM_COMPAT_CLIENT_INSTALL_PATH"])
-            self.assertNotIn("DD_X64_STEAM_ROOT", env)
-          else:
-            self.assertEqual("/alternate", env["STEAM_COMPAT_CLIENT_INSTALL_PATH"])
-            self.assertEqual("/alternate", env["DD_X64_STEAM_ROOT"])
+          self.assertEqual("/library/7940", env["STEAM_COMPAT_DATA_PATH"])
+          self.assertEqual("/alternate", env["STEAM_COMPAT_CLIENT_INSTALL_PATH"])
+          self.assertEqual("/alternate", env["DD_X64_STEAM_ROOT"])
+          expected = str(self.root) if executable == "iw3sp.exe" else "/alternate"
+          self.assertEqual(expected, env["DD_PROTON_RUN_STEAM_ROOT"])
 
     def test_without_steam_a_steam_game_starts_its_default_windows_launch(self):
         info = {"common": {"type": "Game", "oslist": "windows,linux"}, "config": {"launch": {

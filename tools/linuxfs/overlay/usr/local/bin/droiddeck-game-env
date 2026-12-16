@@ -2377,8 +2377,9 @@ def legacy_steam_dll(launch, env):
       or Path(launch[2]).name.lower() != "iw3sp.exe"):
     yield False
     return
-  # The x64 bridge saves the original client here. Game profiles can override the child environment.
-  client = os.environ.get("DD_X64_STEAM_ROOT") or os.environ.get("STEAM_COMPAT_CLIENT_INSTALL_PATH")
+  # Direct launches and the x64 bridge pin their clients before the game profile runs.
+  client = (os.environ.get("DD_PROTON_RUN_STEAM_ROOT") or os.environ.get("DD_X64_STEAM_ROOT")
+            or os.environ.get("STEAM_COMPAT_CLIENT_INSTALL_PATH"))
   install = env.get("STEAM_COMPAT_INSTALL_PATH")
   program = Path(launch[2])
   if not registered_steam_game(program, app_id, client, install) or pe_machine(program) != 0x14C:
