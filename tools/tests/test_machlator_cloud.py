@@ -55,6 +55,11 @@ class FakeCloud:
         blob.write_bytes(data)
         self.files[name] = (data, ts, blob.as_uri())
 
+    steam_id = "76561198000000001"
+
+    def account(self):
+        return self.steam_id
+
     def call(self, method, body):
         req = MC.unpb(body)
         self.calls.append(method)
@@ -222,32 +227,77 @@ class SyncTest(unittest.TestCase):
         self.cloud.put(PREFIX + "user.gls", b"pc user")
         self.cloud.calls.clear()
         gate = self.tmp / "gate"
+        test = os.getpid()
         sync = MC.Sync(self.data, APP, self.cloud)
         real = sync.try_download
 
         def held_back(*a, **k):
-            for _ in range(400):
-                if gate.exists():
-                    break
-                time.sleep(0.025)
+            # The worker waits for the test, and ends with it.
+            while not gate.exists():
+                if os.getppid() != test:
+                    os._exit(1)
+                time.sleep(0.01)
             return real(*a, **k)
 
         sync.try_download = held_back
         sync.run(budget=0)
         pid = int((self.data / "windows-cloud" / "fetch.pid").read_text())
-        # The game starts and saves into a slot still waiting for its download.
+        # The game runs meanwhile and saves into a slot still waiting for its download.
         played = self.saves / "ManualSave-19" / "sav.dat"
         played.parent.mkdir(parents=True, exist_ok=True)
         played.write_bytes(b"written in game")
         gate.touch()
         os.waitpid(pid, 0)
+        self.assertFalse((self.data / "windows-cloud" / "fetch.pid").exists())
+        # While the game runs, nothing it can see changes.
+        self.assertFalse((self.saves / "ManualSave-0").exists())
+        self.assertEqual(played.read_bytes(), b"written in game")
+        # The sync after the game puts the downloads in place without fetching them again.
+        self.sync()
+        self.assertNotIn("fetching", self.log.getvalue())
         for i in range(19):
             self.assertEqual((self.saves / ("ManualSave-%d" % i) / "sav.dat").read_bytes(), b"save %d" % i)
         self.assertEqual(played.read_bytes(), b"written in game")
+        self.assertEqual(self.cloud.files[PREFIX + "ManualSave-19/sav.dat"][0], b"written in game")
         self.assertFalse((self.saves / "user.gls").exists())
-        state = json.loads((self.data / "windows-cloud" / "state.json").read_text())
-        self.assertEqual(len(state), 19)
-        self.assertFalse((self.data / "windows-cloud" / "fetch.pid").exists())
+        self.assertFalse((self.data / "windows-cloud" / "staged").exists())
+
+    def test_another_steam_accounts_saves_are_left_alone(self):
+        self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"first account")
+        self.sync()
+        mine = self.saves / "ManualSave-2" / "sav.dat"
+        mine.parent.mkdir()
+        mine.write_bytes(b"not synced yet")
+        self.cloud.steam_id = "76561198000000002"
+        self.cloud.files.clear()
+        self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"second account")
+        self.sync()
+        self.assertNotIn("Cloud.BeginAppUploadBatch#1", self.cloud.calls)
+        self.assertEqual((self.saves / "ManualSave-1" / "sav.dat").read_bytes(), b"first account")
+        self.assertIn("left alone", self.log.getvalue())
+
+    def test_a_sync_stopped_while_it_puts_the_clouds_newer_copy_back_deletes_nothing(self):
+        self.cloud.put(PREFIX + "QuickSave-1/sav.dat", b"pc 2", ts=3000)
+        self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"other")
+        self.sync()
+        save = self.saves / "QuickSave-1" / "sav.dat"
+        save.unlink()
+        save.write_bytes(b"handheld 1")
+        os.utime(save, (2000, 2000))
+        sync = MC.Sync(self.data, APP, self.cloud)
+        real_unlink = Path.unlink
+
+        def stopped(path, *a, **k):
+            if path == save:
+                real_unlink(path, *a, **k)
+                raise KeyboardInterrupt
+            return real_unlink(path, *a, **k)
+
+        with mock.patch.object(Path, "unlink", stopped), self.assertRaises(KeyboardInterrupt):
+            sync.run()
+        self.sync()
+        self.assertEqual(self.cloud.files[PREFIX + "QuickSave-1/sav.dat"][0], b"pc 2")
+        self.assertEqual(save.read_bytes(), b"pc 2")
 
     def test_a_folder_that_cannot_be_read_deletes_nothing(self):
         self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"one")
@@ -301,10 +351,10 @@ class SyncTest(unittest.TestCase):
         sync = MC.Sync(self.data, APP, self.cloud)
         real = sync.download
 
-        def no_conflict_copies(name, info, target=None, guard=None):
+        def no_conflict_copies(name, info, target=None):
             if target is not None:
                 raise OSError("disk full")
-            return real(name, info, target, guard)
+            return real(name, info, target)
 
         sync.download = no_conflict_copies
         sync.run()
@@ -319,7 +369,7 @@ class SyncTest(unittest.TestCase):
         order = []
         sync = MC.Sync(self.data, APP, self.cloud)
         real = sync.try_download
-        sync.try_download = lambda n, i, t=None, guard=None: (order.append(n), real(n, i, t, guard))[1]
+        sync.try_download = lambda n, i, t=None: (order.append(n), real(n, i, t))[1]
 
         class Serial:
             def __init__(self, workers):
