@@ -2009,6 +2009,29 @@ def repair_foreign_system_dlls(prefix, proton, env=None):
     return repaired
 
 
+def heal_prefix(prefix_path, proton, env):
+    try:
+        restored = restore_compatible_system_dlls(prefix_path, proton, env)
+        fixed = repair_foreign_system_dlls(prefix_path, proton, env)
+    except OSError as error:
+        restored = fixed = []
+        print("droiddeck-game-env: prefix system DLL check skipped (%s)" % error, file=sys.stderr)
+    try:
+        unlocked, cleared = heal_shared_data(prefix_path)
+    except OSError as error:
+        unlocked = cleared = []
+        print("droiddeck-game-env: ProgramData owner check skipped (%s)" % error, file=sys.stderr)
+    if cleared:
+        print("droiddeck-game-env: cleared %d stale Windows owners in ProgramData; unlocked: %s"
+              % (len(cleared), ", ".join(unlocked) or "none"), file=sys.stderr)
+    if restored:
+        print("droiddeck-game-env: restored system DLLs this Proton's own programs do not load: %s" % ", ".join(restored),
+              file=sys.stderr)
+    if fixed:
+        print("droiddeck-game-env: replaced foreign-architecture system DLLs with this Proton's own: %s" % ", ".join(fixed),
+              file=sys.stderr)
+
+
 def wine_user_sid():
     try:
         with open(MACHINE_ID, "rb") as handle:
@@ -2508,26 +2531,7 @@ def main():
     if waiting:
         components = win_components(prefix_path, app_id, command[0], effective_env)
     if prefix_path and command:
-        try:
-            restored = restore_compatible_system_dlls(prefix_path, command[0], effective_env)
-            fixed = repair_foreign_system_dlls(prefix_path, command[0], effective_env)
-        except OSError as error:
-            restored = fixed = []
-            print("droiddeck-game-env: prefix system DLL check skipped (%s)" % error, file=sys.stderr)
-        try:
-            unlocked, cleared = heal_shared_data(prefix_path)
-        except OSError as error:
-            unlocked = cleared = []
-            print("droiddeck-game-env: ProgramData owner check skipped (%s)" % error, file=sys.stderr)
-        if cleared:
-            print("droiddeck-game-env: cleared %d stale Windows owners in ProgramData; unlocked: %s"
-                  % (len(cleared), ", ".join(unlocked) or "none"), file=sys.stderr)
-        if restored:
-            print("droiddeck-game-env: restored system DLLs this Proton's own programs do not load: %s" % ", ".join(restored),
-                  file=sys.stderr)
-        if fixed:
-            print("droiddeck-game-env: replaced foreign-architecture system DLLs with this Proton's own: %s" % ", ".join(fixed),
-                  file=sys.stderr)
+        heal_prefix(prefix_path, command[0], effective_env)
     scripts = mark_install_scripts(command, effective_env)
     if scripts and install_scripts_done(scripts, env):
         print("droiddeck-game-env: install scripts already run in this prefix; evaluator skipped", file=sys.stderr)

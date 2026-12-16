@@ -809,6 +809,9 @@ def game_environment(env, command, proton=None):
     try:
         game_env = runpy.run_path(os.path.join(BIN_DIR, "droiddeck-game-env"))
         env = game_env["game_gpu"](env)
+        prefix = env.get("STEAM_COMPAT_DATA_PATH", "").rstrip("/")
+        if proton and prefix:
+            game_env["heal_prefix"](prefix, resolve(proton[0], env), env)
         app = game_env["game_id"](env) or env.get("SteamAppId") or env.get("SteamGameId")
         if not app:
             return env
