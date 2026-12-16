@@ -910,8 +910,10 @@ def app_local_ucrtbase(app_id, exe, proton, env):
     target = folder / "ucrtbase.dll"
     try:
         existing = next((entry for entry in sorted(os.listdir(folder)) if entry.lower() == target.name), None)
-    except OSError:
-        existing = None
+    except OSError as error:
+        print("droiddeck-game-env: %s keeps the builtin ucrtbase.dll (%s cannot be listed: %s)" % (name, folder, error),
+              file=sys.stderr)
+        return False
     if existing is not None:
         if pe_machine(folder / existing) != X64_MACHINE:
             print("droiddeck-game-env: %s keeps the builtin ucrtbase.dll (the one beside it is not an x64 image)" % name,

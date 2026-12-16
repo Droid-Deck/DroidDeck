@@ -643,6 +643,22 @@ class AppLocalUcrtbaseTest(unittest.TestCase):
         self.assertEqual([], self.calls)
         self.assertEqual(["FFXII_TZA.exe", "UCRTBASE.DLL"], sorted(os.listdir(self.exe.parent)))
 
+    def test_a_folder_that_cannot_be_listed_keeps_its_ucrtbase(self):
+        self.target.write_bytes(pe_image(0xAA64))
+        listdir = os.listdir
+
+        def unlistable(path):
+            if Path(path) == self.exe.parent:
+                raise PermissionError(13, "denied")
+            return listdir(path)
+
+        with mock.patch("os.listdir", side_effect=unlistable):
+            placed, message = self.run_fix()
+        self.assertFalse(placed)
+        self.assertIn("cannot be listed", message)
+        self.assertEqual(pe_image(0xAA64), self.target.read_bytes())
+        self.assertEqual([], self.calls)
+
     def test_an_installer_without_an_x64_ucrtbase_places_nothing(self):
         self.payload = {"container1/packages/Patch/x86/ucrtbase.dll": pe_image(0x14C)}
         placed, message = self.run_fix()
