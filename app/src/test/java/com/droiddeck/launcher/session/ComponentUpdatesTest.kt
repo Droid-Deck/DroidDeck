@@ -121,6 +121,28 @@ class ComponentUpdatesTest {
 
     private val trial = ComponentUpdates.Trial("new.wcp", ComponentUpdates.ORIGINAL, "2026-11-05 12:00:00", emptyMap(), emptyMap())
 
+    @Test fun aFallbackBootCannotClearTrialFailuresEvenAfterRepair() {
+      val context = ApplicationProvider.getApplicationContext<Context>()
+      val state = JSONObject()
+      val console = File(ComponentsManager.steamLogs(context), "console_log.txt")
+      console.parentFile.mkdirs()
+      val before = run("100", "2026-11-05 13:00:00", 4)
+      val fallback = run("100", "2026-11-05 13:03:00", 600)
+      val after = run("100", "2026-11-05 13:20:00", 4)
+      console.writeText("[2026-11-05 13:01:00] before fallback")
+      ComponentUpdater.recordFallbacks(context, state, setOf(before.tool to "fex"))
+      val active = state.getJSONObject("trialFallbacks")
+      assertTrue(ComponentUpdater.usedFallback(active, "fex", fallback))
+      assertFalse(ComponentUpdater.usedFallback(active, "dxvk", fallback))
+      assertFalse(ComponentUpdater.usedFallback(active, "fex", fallback.copy(tool = "other")))
+      console.writeText("[2026-11-05 13:14:00] after fallback")
+      ComponentUpdater.recordFallbacks(context, state, emptySet())
+      val history = state.getJSONObject("trialFallbacks")
+      val eligible = listOf(before, fallback, after).filterNot { ComponentUpdater.usedFallback(history, "fex", it) }
+      assertEquals(listOf(before, after), eligible)
+      assertTrue(ComponentUpdates.judge(trial.copy(booted = mapOf("100" to trial.previous)), eligible).rollBack)
+    }
+
     @Test fun aGameThatBootedOnThePreviousBuildAndTwiceFailsOnTheNewOneRollsTheLineBack() {
         val verdict = ComponentUpdates.judge(trial, listOf(
             run("100", "2026-11-05 10:00:00", 900),

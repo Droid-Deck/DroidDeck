@@ -1980,13 +1980,32 @@ def restore_compatible_system_dlls(prefix, proton, env=None):
     return restored
 
 
+def zeroed_fex_copy(path, source, machines):
+  if path.name.lower() not in ("libarm64ecfex.dll", "libwow64fex.dll") or source.parent.name != "aarch64-windows":
+    return False
+  if not PE["machine_compatible"](source, machines) or not path.stat().st_size:
+    return False
+  with path.open("rb") as binary:
+    return all(not chunk.strip(b"\0") for chunk in iter(lambda: binary.read(1 << 16), b""))
+
+
 def repair_foreign_system_dlls(prefix, proton, env=None):
     repaired = []
     for folder, name, path, source, machines, builtins, backups in prefix_system_dlls(prefix, proton, env):
         if path.is_symlink() or not path.is_file():
             continue
         machine = pe_machine(path)
-        if machine is None or PE["machine_compatible"](path, machines, machine, builtins):
+        if machine is None:
+          try:
+            if not zeroed_fex_copy(path, source, machines):
+              continue
+            # Wine can write through a link into the shared Proton installation.
+            upscale_link(str(source), str(path), hard_link=False)
+            repaired.append(f"{folder}/{name} (zero-filled)")
+          except OSError as error:
+            print(f"droiddeck-game-env: could not repair {folder}/{name}: {error}", file=sys.stderr)
+          continue
+        if PE["machine_compatible"](path, machines, machine, builtins):
             continue
         link = path.parent / (name + ".dd-new")
         backup = path.parent / (name + FOREIGN_SUFFIX)
@@ -2526,8 +2545,7 @@ def main():
             print("droiddeck-game-env: restored system DLLs this Proton's own programs do not load: %s" % ", ".join(restored),
                   file=sys.stderr)
         if fixed:
-            print("droiddeck-game-env: replaced foreign-architecture system DLLs with this Proton's own: %s" % ", ".join(fixed),
-                  file=sys.stderr)
+            print("droiddeck-game-env: repaired system DLLs from Proton:", ", ".join(fixed), file=sys.stderr)
     scripts = mark_install_scripts(command, effective_env)
     if scripts and install_scripts_done(scripts, env):
         print("droiddeck-game-env: install scripts already run in this prefix; evaluator skipped", file=sys.stderr)

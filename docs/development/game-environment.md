@@ -35,6 +35,26 @@ selection, and restores Default component choices for the next game. **Use
 Default** removes the game override. Component packages must first be downloaded
 or imported on the Default Components page.
 
+At session start, DroidDeck rebuilds a component cache if its completion record
+is invalid, a file in the saved hash list is missing, or a cached library
+contains only zeros. Files that the package never supplied are optional.
+If the package also contains only zeros, the game inherits the default.
+For a damaged default, DroidDeck uses that Proton build's saved original.
+The selection stays in place for the next successful download. An import cannot
+replace a package that is in use.
+
+If a guest can still read the published file list, DroidDeck keeps its
+sources. A repair can replace only the archive if the active cache is intact.
+Stop the session before a repair that must rebuild those files. If publication
+fails, the download stays available for retry. Auto excludes runs on the saved
+original from the selected build's trial, even if repair finishes before Auto
+reads Steam's log.
+
+Wine can keep a separate copy of each FEX loader DLL in a game's Windows
+prefix. Before launch, DroidDeck replaces a copy that contains only zeros with
+a compatible DLL from the selected Proton. It leaves working copies and links
+alone.
+
 FEX, DXVK and VKD3D-Proton each have an **Auto** or **Manual** mode on the Default
 Components page. Auto is the default unless a component already uses a package the
 user picked, which keeps it on Manual. In Auto, DroidDeck checks the

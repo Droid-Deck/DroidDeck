@@ -710,7 +710,7 @@ class SessionService : Service() {
         runCatching { SessionEvents.step("components-xbox") { XboxBackCompatComponents.ensure(this) } }
             .onSuccess { if (it != null) Log.i(TAG, it) }
             .onFailure { Log.w(TAG, "original Xbox components", it) }
-        runCatching { SessionEvents.step("components-republish") { ComponentsManager.republish(this) } }
+        runCatching { SessionEvents.step("components-republish") { ComponentsManager.republish(this, beforeGuest = true) } }
             .onSuccess { if (it) Log.i(TAG, "component selections published for the installed Proton builds") }
             .onFailure { Log.w(TAG, "component selections", it) }
         if (steamHere) {

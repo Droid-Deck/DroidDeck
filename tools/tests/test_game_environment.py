@@ -4516,6 +4516,54 @@ class ForeignSystemDllTest(unittest.TestCase):
     def run_repair(self, compat, proton):
         return MODULE["repair_foreign_system_dlls"](str(compat), str(proton))
 
+    def test_zeroed_fex_copies_recover_from_this_proton_without_linking_back_to_it(self):
+      with tempfile.TemporaryDirectory() as root:
+        proton, compat, windows = self.prefix(root)
+        builtins = proton.parent / "files/lib/wine/aarch64-windows"
+        images = {"libarm64ecfex.dll": arm64ec_pe_image(), "libwow64fex.dll": pe_image(0xAA64)}
+        for name, image in images.items():
+          (builtins / name).write_bytes(image)
+          (windows / "system32" / name).write_bytes(bytes(len(image) + 1))
+
+        self.assertEqual(2, len(self.run_repair(compat, proton)))
+        for name, image in images.items():
+          target = windows / "system32" / name
+          self.assertEqual(image, target.read_bytes())
+          self.assertFalse(target.samefile(builtins / name))
+        self.assertEqual([], self.run_repair(compat, proton))
+
+    def test_an_unreadable_or_unwritable_fex_copy_does_not_block_later_repairs(self):
+      for operation in ("zeroed_fex_copy", "upscale_link"):
+        with self.subTest(operation=operation), tempfile.TemporaryDirectory() as root:
+          proton, compat, windows = self.prefix(root)
+          name = "libarm64ecfex.dll"
+          (proton.parent / "files/lib/wine/aarch64-windows" / name).write_bytes(arm64ec_pe_image())
+          broken = windows / "system32" / name
+          broken.write_bytes(bytes(128))
+          later = windows / "system32/rpcrt4.dll"
+          later.write_bytes(pe_image(0x8664))
+          failure = mock.Mock(side_effect=PermissionError("access denied"))
+          with patch.dict(MODULE["repair_foreign_system_dlls"].__globals__, {operation: failure}):
+            self.assertEqual(["system32/rpcrt4.dll (machine 0x8664)"], self.run_repair(compat, proton))
+          failure.assert_called_once()
+          self.assertEqual(bytes(128), broken.read_bytes())
+          self.assertEqual(0xAA64, MODULE["pe_machine"](later))
+
+    def test_fex_repair_requires_only_zeros_and_a_compatible_source(self):
+      with tempfile.TemporaryDirectory() as root:
+        proton, compat, windows = self.prefix(root)
+        builtins = proton.parent / "files/lib/wine/aarch64-windows"
+        system = windows / "system32"
+        (builtins / "libarm64ecfex.dll").write_bytes(pe_image(0x8664))
+        (builtins / "libwow64fex.dll").write_bytes(pe_image(0xAA64))
+        files = {"libarm64ecfex.dll": bytes(128), "libwow64fex.dll": bytes(65536) + b"user", "ucrtbase.dll": bytes(128)}
+        for name, content in files.items():
+          (system / name).write_bytes(content)
+
+        self.assertEqual([], self.run_repair(compat, proton))
+        for name, content in files.items():
+          self.assertEqual(content, (system / name).read_bytes())
+
     def test_x64_dll_in_arm64_system32_is_replaced_by_the_builtin(self):
         with tempfile.TemporaryDirectory() as tmp:
             proton, compat, windows = self.prefix(tmp)

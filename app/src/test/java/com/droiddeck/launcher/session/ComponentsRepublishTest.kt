@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.session
 
 import android.content.Context
+import com.droiddeck.launcher.core.Hashes
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.github.luben.zstd.ZstdOutputStream
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
@@ -17,6 +18,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
+import java.io.IOException
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
@@ -117,6 +119,219 @@ class ComponentsRepublishTest {
         assertEquals(modified, launchState().lastModified())
     }
 
+    @Test fun aMissingPublishedDllIsRebuiltInsteadOfRemovingItFromProton() {
+      proton("DroidDeck-Proton-11-14", "build")
+      packageFile()
+      ComponentsManager.setGameComponent(context, scope, "fex", fex)
+      val published = launchState().readText()
+      val cached = cachedDll(scope)
+      assertTrue(cached.delete())
+
+      assertFalse(ComponentsManager.republish(context))
+      assertEquals(published, launchState().readText())
+      assertEquals("d2rfix28 wow64", cached.readText())
+    }
+
+    @Test fun aLostArchiveToleratesOptionalDllsAndEmptyMetadataButNotALostLibrary() {
+      proton("DroidDeck-Proton-11-14", "build")
+      packageFile(emptyFiles = listOf("files/metadata"))
+      ComponentsManager.setGameComponent(context, scope, "fex", fex)
+      val cached = cachedDll(scope)
+      val archive = File(context.filesDir, "components/packages/$fex")
+      archive.writeBytes(ByteArray(archive.length().toInt()))
+
+      assertFalse(ComponentsManager.republish(context))
+      assertEquals("d2rfix28 wow64", cached.readText())
+      assertTrue(cached.delete())
+      assertTrue(ComponentsManager.republish(context))
+      assertTrue(scopedTools().isEmpty())
+      assertEquals("bundled FEX build", cachedDll("*").readText())
+      assertEquals(fex, ComponentsManager.gameComponents(context, scope)["fex"])
+    }
+
+    @Test fun aZeroedCompletionMarkerRebuildsTheCacheFromTheStoredPackage() {
+      proton("DroidDeck-Proton-11-14", "build")
+      packageFile()
+      ComponentsManager.setGameComponent(context, scope, "fex", fex)
+      val published = launchState().readText()
+      val cached = cachedDll(scope)
+      cached.writeBytes(ByteArray(cached.length().toInt()))
+      File(launchState().parentFile, "store/${fex.removeSuffix(".wcp")}/.complete").writeBytes(ByteArray(2))
+
+      ComponentsManager.republish(context)
+
+      assertEquals("d2rfix28 wow64", cached.readText())
+      assertEquals(published, launchState().readText())
+    }
+
+    @Test fun aZeroedPackageFallsBackToThisBuildsOriginalUntilTheSameDownloadReturns() {
+      val tool = "DroidDeck-Proton-11-14"
+      proton(tool, "build")
+      packageFile()
+      ComponentsManager.swap(context, tool, fex)
+      val stored = File(context.filesDir, "components/packages/$fex")
+      val good = stored.copyTo(File(context.cacheDir, fex), overwrite = true)
+      val download = fexDownload(good)
+      val cached = cachedDll("*")
+      stored.writeBytes(ByteArray(stored.length().toInt()))
+
+      assertFalse(ComponentsManager.isStored(context, fex))
+      assertFalse(ComponentsManager.republish(context))
+      assertEquals("d2rfix28 wow64", cached.readText())
+      cached.writeBytes(ByteArray(cached.length().toInt()))
+      assertTrue(ComponentsManager.republish(context))
+      assertEquals("bundled FEX build", cachedDll("*").readText())
+      assertEquals(fex, ComponentsManager.activeChoices(context).getValue(tool).getValue("fex").file)
+
+      assertThrows(IllegalStateException::class.java) { ComponentsManager.importPackage(context, good, fex) }
+      val bad = stored.copyTo(File(context.cacheDir, "bad.wcp"), overwrite = true)
+      assertThrows(IllegalStateException::class.java) { ComponentsManager.finishDownload(context, download, bad) }
+      assertFalse(ComponentsManager.isStored(context, fex))
+      ComponentsManager.finishDownload(context, download, good)
+      assertEquals("d2rfix28 wow64", cachedDll("*").readText())
+    }
+
+    @Test fun failedPublicationLeavesTheArchiveAvailableForAutomaticAndManualRetry() {
+      proton("DroidDeck-Proton-11-14", "build")
+      packageFile()
+      ComponentsManager.setGameComponent(context, scope, "fex", fex)
+      val stored = File(context.filesDir, "components/packages/$fex")
+      val part = stored.copyTo(File(context.cacheDir, fex), overwrite = true)
+      val download = fexDownload(part)
+      val retry = part.copyTo(File(context.cacheDir, "retry.wcp"), overwrite = true)
+      val selected = launchState().readText()
+      stored.writeBytes(ByteArray(stored.length().toInt()))
+      val cached = cachedDll(scope)
+      cached.writeBytes(ByteArray(cached.length().toInt()))
+      assertTrue(ComponentsManager.republish(context))
+      val blocked = File(launchState().parentFile, "desired.tsv.tmp")
+      assertTrue(blocked.mkdir())
+      assertTrue(File(blocked, "busy").createNewFile())
+
+      assertThrows(IOException::class.java) { ComponentsManager.finishDownload(context, download, part) }
+      assertFalse(ComponentsManager.isStored(context, fex))
+      assertTrue(ComponentsManager.packages(context).none { it.file == fex })
+      assertTrue(scopedTools().isEmpty())
+      assertTrue(blocked.deleteRecursively())
+
+      ComponentsManager.finishDownload(context, download, retry)
+      assertTrue(ComponentsManager.isStored(context, fex))
+      assertEquals(selected, launchState().readText())
+      assertEquals("d2rfix28 wow64", cachedDll(scope).readText())
+    }
+
+    @Test fun identicalImportsAndUnselectedDownloadsLeaveOtherSelectionsAlone() {
+      proton("DroidDeck-Proton-11-14", "build")
+      packageFile()
+      ComponentsManager.setGameComponent(context, scope, "fex", fex)
+      val published = launchState().readText()
+      proton("DroidDeck-Proton-11-15", "next-build")
+      val stored = File(context.filesDir, "components/packages/$fex")
+      ComponentsManager.importPackage(context, stored, fex)
+      val other = stored.copyTo(File(stored.parentFile, "other.wcp"))
+      val part = other.copyTo(File(context.cacheDir, "other.part"), overwrite = true)
+      ComponentsManager.finishDownload(context, fexDownload(part).copy(file = other.name), part)
+
+      assertEquals(published, launchState().readText())
+      assertFalse(part.exists())
+    }
+
+    @Test fun restoringTheArchiveKeepsAPublishedGameCacheAvailableInTheRunningSession() {
+      proton("DroidDeck-Proton-11-14", "build")
+      packageFile()
+      ComponentsManager.setGameComponent(context, scope, "fex", fex)
+      val stored = File(context.filesDir, "components/packages/$fex")
+      val good = stored.copyTo(File(context.cacheDir, fex), overwrite = true)
+      val download = fexDownload(good)
+      val cached = cachedDll(scope)
+      val published = launchState().readText()
+      stored.writeBytes(ByteArray(stored.length().toInt()))
+
+      whileRunning { ComponentsManager.finishDownload(context, download, good) }
+
+      assertEquals(published, launchState().readText())
+      assertEquals("d2rfix28 wow64", cached.readText())
+    }
+
+    @Test fun recoveryWaitsForTheGuestReadingTheOriginalFallback() {
+      val tool = "DroidDeck-Proton-11-14"
+      proton(tool, "build")
+      packageFile()
+      ComponentsManager.swap(context, tool, fex)
+      val stored = File(context.filesDir, "components/packages/$fex")
+      val good = stored.copyTo(File(context.cacheDir, fex), overwrite = true)
+      val download = fexDownload(good)
+      stored.writeBytes(ByteArray(stored.length().toInt()))
+      cachedDll("*").writeBytes(ByteArray(10))
+      assertTrue(ComponentsManager.republish(context))
+      val fallback = cachedDll("*")
+      val published = launchState().readText()
+      val historyKey = "$tool/fex"
+      assertTrue(ComponentsManager.trialFallbacks(context)?.has(historyKey) == true)
+
+      whileRunning {
+        val part = good.copyTo(File(context.cacheDir, "running.part"), overwrite = true)
+        assertThrows(IllegalStateException::class.java) { ComponentsManager.finishDownload(context, download, part) }
+        assertFalse(ComponentsManager.isStored(context, fex))
+        assertEquals(published, launchState().readText())
+        assertEquals("bundled FEX build", fallback.readText())
+      }
+      ComponentsManager.finishDownload(context, download, good)
+      assertEquals("d2rfix28 wow64", cachedDll("*").readText())
+      assertFalse(fallback.exists())
+      assertTrue(ComponentsManager.trialFallbacks(context)?.getJSONArray(historyKey)?.getJSONObject(0)?.has("through") == true)
+    }
+
+    @Test fun aLiveRefreshDoesNotRebuildOrPruneFilesAlreadyHandedToTheGuest() {
+      proton("DroidDeck-Proton-11-14", "build")
+      packageFile()
+      ComponentsManager.setGameComponent(context, scope, "fex", fex)
+      val cached = cachedDll(scope)
+      cached.writeBytes(ByteArray(10))
+      whileRunning {
+        assertTrue(ComponentsManager.republish(context))
+        assertTrue(scopedTools().isEmpty())
+        assertTrue(cached.readBytes().contentEquals(ByteArray(10)))
+        assertTrue(ComponentsManager.republish(context, beforeGuest = true))
+        assertEquals("d2rfix28 wow64", cachedDll(scope).readText())
+      }
+    }
+
+    private fun whileRunning(action: () -> Unit) {
+      val previous = SessionState.running
+      try {
+        SessionState.running = true
+        action()
+      } finally {
+        SessionState.running = previous
+      }
+    }
+
+    @Test fun aZeroedGameOverrideInheritsTheDefaultWithoutClearingTheProfile() {
+      val tool = "DroidDeck-Proton-11-14"
+      val custom = "custom.wcp"
+      proton(tool, "build")
+      packageFile()
+      packageFile(custom, text = "custom")
+      ComponentsManager.swap(context, tool, fex)
+      ComponentsManager.setGameComponent(context, scope, "fex", custom)
+      cachedDll(scope).writeBytes(ByteArray(6))
+      File(context.filesDir, "components/packages/$custom").writeBytes(ByteArray(100))
+
+      assertTrue(ComponentsManager.republish(context))
+      assertTrue(scopedTools().isEmpty())
+      assertEquals("d2rfix28 wow64", cachedDll("*").readText())
+      assertEquals(custom, ComponentsManager.gameComponents(context, scope)["fex"])
+    }
+
+    private fun fexDownload(file: File) =
+      ComponentsManager.CatalogItem(fex, "fex", "FexCore-Linux", "", file.length(), "sha256:" + Hashes.sha256(file))
+
+    private fun cachedDll(game: String): File {
+      val row = rows().single { it[0] == game && it[4] == dll }
+      return File(LinuxRuntime.rootDir(context), row[6].removePrefix("/"))
+    }
+
     @Test fun anUnreadableStateLeavesThePublishedSelectionsAlone() {
         proton("DroidDeck-Proton 11-11.7", "DroidDeck-Proton-11-11.7")
         packageFile()
@@ -185,7 +400,10 @@ class ComponentsRepublishTest {
         File(dir, so).apply { parentFile!!.mkdirs(); writeText("bundled unix FEX $version") }
     }
 
-    private fun packageFile(name: String = fex, type: String = "FEXCore-Linux", text: String = "d2rfix28 wow64") {
+    private fun packageFile(
+      name: String = fex, type: String = "FEXCore-Linux", text: String = "d2rfix28 wow64",
+      emptyFiles: List<String> = emptyList(),
+    ) {
         val out = File(context.filesDir, "components/packages/$name").apply { parentFile!!.mkdirs() }
         val profile = JSONObject().put("type", type).put("versionName", name.removeSuffix(".wcp")).toString().toByteArray()
         val body = text.toByteArray()
@@ -196,6 +414,10 @@ class ComponentsRepublishTest {
             tar.putArchiveEntry(TarArchiveEntry(dll).apply { size = body.size.toLong() })
             tar.write(body)
             tar.closeArchiveEntry()
+            for (file in emptyFiles) {
+              tar.putArchiveEntry(TarArchiveEntry(file))
+              tar.closeArchiveEntry()
+            }
         }
     }
 }
