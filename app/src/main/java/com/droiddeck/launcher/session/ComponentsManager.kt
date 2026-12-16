@@ -864,6 +864,7 @@ object ComponentsManager {
     fun applyQueued(context: Context): List<String> = applyQueued(context) { runtimeManaged(context, it) }
 
     internal fun applyQueued(context: Context, managed: (String) -> Boolean): List<String> {
+        val rejectedNightlies = ComponentUpdater.rejectedDxvkNightlies(context)
         val trials = mutableListOf<ForcedDxvkTrial>()
         val result = synchronized(lock) {
             val state = loadState(context)
@@ -879,11 +880,17 @@ object ComponentsManager {
                     val q = comps.optJSONObject(comp) ?: continue
                     if (comp == "dxvk" && q.optBoolean("bridge") &&
                         (!com.droiddeck.launcher.core.DeviceSupport.vkBridge(context) ||
-                            SessionPrefs.bridgeProtonDxvk(context) || bridgeDxvk(AppVulkan.detect(context)) == null)) {
+                            SessionPrefs.bridgeProtonDxvk(context) ||
+                            bridgeDxvk(AppVulkan.detect(context))?.file != q.optString("file"))) {
                         comps.remove(comp)
                         continue
                     }
                     if (managed(comp)) continue
+                    if (comp == "dxvk" && q.optBoolean("auto") && q.optString("file").startsWith("DD-dxvk-") &&
+                        q.optString("file") in rejectedNightlies) {
+                        comps.remove(comp)
+                        continue
+                    }
                     if (comp == "dxvk" && q.optBoolean("auto") && !q.optBoolean("bridge") && !q.optBoolean("rollback") &&
                         hardwareDxvk(context) && SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO) {
                         comps.remove(comp)
@@ -895,7 +902,8 @@ object ComponentsManager {
                             applyOriginal(context, p, comp, v, File(originalsDir(context), "$pid/${safeName(v)}/$comp.wcp"), state)
                         } else {
                             val wcp = File(packagesDir(context), q.optString("file"))
-                            val previous = state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)?.optString("file").orEmpty()
+                            val active = state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)
+                            val previous = active?.takeIf { it.optString("protonVersion") == p.version }?.optString("file").orEmpty()
                             applyPackage(context, p, packageInfo(context, wcp), wcp, state, q.optBoolean("auto"), q.optBoolean("bridge"))
                             if (comp == "dxvk" && q.optBoolean("auto") && q.optBoolean("trial") &&
                                 GpuInfo.detect().family == GpuInfo.Family.A6XX && wcp.name.startsWith("DD-dxvk-")) {
@@ -1634,9 +1642,9 @@ object ComponentsManager {
                             }
                             if (automatic && followsAutoNightly &&
                                 activeChoices(context)[p.id]?.get(rule.comp)?.file == rule.file) {
-                                recordedTrials.add(ForcedDxvkTrial(p, expectedActive?.let {
-                                    runCatching { JSONObject(it).optString("file") }.getOrNull()
-                                }.orEmpty(), rule.file))
+                                val previous = expectedActive?.let { runCatching { JSONObject(it) }.getOrNull() }
+                                    ?.takeIf { it.optString("protonVersion") == p.version }?.optString("file").orEmpty()
+                                recordedTrials.add(ForcedDxvkTrial(p, previous, rule.file))
                             }
                             result
                         }
@@ -1668,7 +1676,6 @@ object ComponentsManager {
             wcp.name in packagesInUse(loadState(context), protons(context))) {
             return "${rule.file} is referenced by an existing selection; refusing to replace it"
         }
-        wcp.delete()
         val official = item ?: lookup(rule.file, rule.release)
             ?: return "${rule.file} is not in the package listing; ${LABEL.getValue(rule.comp)} stays on the Proton's copy"
         require(official.file == rule.file && official.release == rule.release && official.comp == rule.comp) {
