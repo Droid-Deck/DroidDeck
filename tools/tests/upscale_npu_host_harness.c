@@ -94,6 +94,16 @@ void wl_fsr4_qnn_free(wl_fsr4_qnn *q) {
 
 int main(int argc, char **argv) {
     if (argc < 2) return 2;
+    if (argc > 2 && !strcmp(argv[2], "restart")) {
+        // A session ends and the next one binds the same name at once (the name is per app process).
+        int bad = 0;
+        for (int i = 0; i < 50; i++) {
+            if (host_start(argv[1], "/fake/fsr4") != 0) bad++;
+            host_stop();
+        }
+        printf("restarts failed %d\n", bad);
+        return 0;
+    }
     int rc = host_start(argv[1], "/fake/fsr4");
     printf("listening %d\n", rc);
     fflush(stdout);

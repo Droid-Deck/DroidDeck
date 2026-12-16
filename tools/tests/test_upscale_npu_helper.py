@@ -99,6 +99,11 @@ class UpscaleNpuHelperTest(unittest.TestCase):
         out, _ = proc.communicate(timeout=5)
         return out.split('\n')
 
+    def test_a_stop_and_a_start_on_the_same_name_rebind(self):
+        name = 'droiddeck-upscale-npu-test-' + secrets.token_hex(6)
+        out = subprocess.run([str(self.host_bin), name, 'restart'], capture_output=True, text=True, timeout=60)
+        self.assertEqual('restarts failed 0', out.stdout.strip().split('\n')[-1])
+
     def test_without_a_helper_the_npu_init_fails_at_once(self):
         start = time.monotonic()
         out = self.client('basic').stdout.split('\n')

@@ -19,6 +19,7 @@
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 
 #define H_TAG "DroidDeckUpscaleNpuHost"
@@ -35,6 +36,8 @@ static int g_conn[H_MAX_CONN];
 static int g_nconn;
 static int g_served; // graphs set up since the start, for the service's log
 static unsigned g_gen; // changes at every start and stop; an accept from an older listener is refused
+static pthread_cond_t g_cv = PTHREAD_COND_INITIALIZER;
+static int g_accepting; // accept threads that still hold a listener descriptor (they keep its name bound)
 static char g_dir[512];
 static char g_name[108];
 
@@ -232,6 +235,10 @@ static void *accept_thread(void *arg) {
         pthread_attr_destroy(&at);
     }
     close(lfd);
+    pthread_mutex_lock(&g_mu);
+    g_accepting--;
+    pthread_cond_broadcast(&g_cv);
+    pthread_mutex_unlock(&g_mu);
     return NULL;
 }
 
@@ -249,6 +256,13 @@ static int host_start(const char *name, const char *fsr4_dir) {
         shutdown(g_listen, SHUT_RDWR);
         close(g_listen);
         g_listen = -1;
+    }
+    // A retired accept thread still holds its descriptor for a moment; the name stays bound until it closes it.
+    // The wait releases g_mu, so that thread can finish.
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_sec += 2;
+    while (g_accepting > 0 && pthread_cond_timedwait(&g_cv, &g_mu, &until) == 0) {
     }
     snprintf(g_dir, sizeof g_dir, "%s", fsr4_dir);
     struct sockaddr_un a;
@@ -294,6 +308,7 @@ static int host_start(const char *name, const char *fsr4_dir) {
         pthread_mutex_unlock(&g_mu);
         return -rc;
     }
+    g_accepting++;
     g_listen = fd;
     snprintf(g_name, sizeof g_name, "%s", name);
     pthread_mutex_unlock(&g_mu);
