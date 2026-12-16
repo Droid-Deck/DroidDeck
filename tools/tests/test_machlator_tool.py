@@ -4,6 +4,7 @@ import runpy
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -148,6 +149,40 @@ class MachlatorToolTest(unittest.TestCase):
         env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(self.tmp / "compat"), SteamAppId="1562430",
                    HOME=str(self.tmp), DD_MACHLATOR_APPS=str(self.tmp / "apps"), DD_MACHLATOR_CLOUD="/nonexistent")
         self.assertEqual(subprocess.run([str(launcher), "run", "/games/x.app"], env=env).returncode, 3)
+
+    def test_a_stop_during_the_first_sync_ends_it_and_never_starts_the_game(self):
+        if shutil.which("bash") is None or os.name == "nt":
+            self.skipTest("needs bash")
+        ran = self.tmp / "ran"
+        self.make_runtime("#!/bin/sh\ntouch %s\n" % ran)
+        launcher = self.tmp / "machlator-tool"
+        launcher.write_text(COMPAT["MAC_LAUNCHER_SH"].replace(COMPAT["MAC_RUNTIME"], str(self.runtime)))
+        launcher.chmod(0o755)
+        helper_pid = self.tmp / "cloud.pid"
+        cloud = self.tmp / "cloud"
+        cloud.write_text("#!/bin/sh\necho $$ > %s.part\nmv %s.part %s\nexec sleep 30\n" % ((helper_pid,) * 3))
+        cloud.chmod(0o755)
+        env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(self.tmp / "compat"), SteamAppId="1562430",
+                   HOME=str(self.tmp), DD_MACHLATOR_APPS=str(self.tmp / "apps"), DD_MACHLATOR_CLOUD=str(cloud))
+        proc = subprocess.Popen([str(launcher), "run", "/games/x.app"], env=env)
+        self.addCleanup(lambda: proc.poll() is not None or proc.kill())
+        for _ in range(100):
+            if helper_pid.exists():
+                break
+            time.sleep(0.05)
+        pid = int(helper_pid.read_text())
+        proc.terminate()
+        self.assertEqual(proc.wait(timeout=10), 143)
+        self.assertFalse(ran.exists())
+        for _ in range(100):
+            try:
+                if Path("/proc/%d/stat" % pid).read_text().split(") ")[1][0] == "Z":
+                    break
+            except FileNotFoundError:
+                break
+            time.sleep(0.05)
+        else:
+            self.fail("the sync helper outlived the stopped launcher")
 
     def test_the_session_passes_touches_only_to_running_mac_games(self):
         if shutil.which("bash") is None or os.name == "nt":

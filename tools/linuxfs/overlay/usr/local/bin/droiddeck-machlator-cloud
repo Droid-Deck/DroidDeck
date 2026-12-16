@@ -298,12 +298,16 @@ class Sync:
         self.home = Path(data_dir) / "home"
         self.cache = Path(data_dir) / "windows-cloud"
         self.state_path = self.cache / "state.json"
+        self.state = {}
+        self.layouts = LAYOUTS.get(appid, [])
+        self.shas = {}
+        self.scan_complete = True
+
+    def load_state(self):
         try:
             self.state = json.loads(self.state_path.read_text())
         except (OSError, ValueError):
             self.state = {}
-        self.layouts = LAYOUTS.get(appid, [])
-        self.shas = {}
 
     def save_state(self):
         self.cache.mkdir(parents=True, exist_ok=True)
@@ -332,13 +336,18 @@ class Sync:
             root = self.home / folder
             if not root.is_dir():
                 continue
-            for dirpath, _, names in os.walk(root):
+            for dirpath, _, names in os.walk(root, onerror=self.scan_failed):
                 for n in names:
                     p = Path(dirpath) / n
                     name = prefix + p.relative_to(root).as_posix()
                     if not n.endswith(".dd-part") and self.home_path(name):
                         out[name] = p
         return out
+
+    def scan_failed(self, error):
+        # A folder that could not be listed is not a folder of deleted saves.
+        self.scan_complete = False
+        say("%s could not be read: %s" % (error.filename, error.strerror))
 
     def link(self, name, target):
         """The home's file becomes a link to the cache copy, so Machlator's home copy leaves it out."""
@@ -353,10 +362,13 @@ class Sync:
         os.replace(tmp, place)
 
     def adopt(self, name, path):
-        """A file the game wrote in the home moves into the cache, and the home links to it."""
+        """A file the game wrote in the home is copied into the cache, then replaced by a link to the copy; the home's
+        file stays until the link takes its place."""
         target = self.cache_path(name)
         target.parent.mkdir(parents=True, exist_ok=True)
-        os.replace(path, target)
+        part = target.with_name(target.name + ".dd-part")
+        shutil.copy2(path, part)
+        os.replace(part, target)
         self.link(name, target)
 
     def local_sha(self, path):
@@ -368,7 +380,7 @@ class Sync:
                 self.shas[key] = None
         return self.shas[key]
 
-    def download(self, name, info, target=None):
+    def download(self, name, info, target=None, guard=None):
         target = target or self.cache_path(name)
         target.parent.mkdir(parents=True, exist_ok=True)
         part = target.with_name(target.name + ".dd-part")
@@ -382,6 +394,9 @@ class Sync:
             raise SteamError("%s arrived damaged" % name)
         if info["ts"]:
             os.utime(part, (info["ts"], info["ts"]))
+        if guard and not guard():
+            part.unlink()
+            return None
         os.replace(part, target)
         return target
 
@@ -438,16 +453,18 @@ class Sync:
     def stop_background(self):
         try:
             pid = int((self.cache / "fetch.pid").read_text())
-        except (OSError, ValueError):
+        except FileNotFoundError:
             return
+        except (OSError, ValueError):
+            pid = None
         try:
-            if b"droiddeck-machlator-cloud" not in Path("/proc/%d/cmdline" % pid).read_bytes():
+            if pid is None or b"droiddeck-machlator-cloud" not in Path("/proc/%d/cmdline" % pid).read_bytes():
                 raise ProcessLookupError
             os.kill(pid, signal.SIGTERM)
             for _ in range(50):
                 os.kill(pid, 0)
                 time.sleep(0.1)
-        except ProcessLookupError:
+        except (ProcessLookupError, FileNotFoundError):
             pass
         try:
             (self.cache / "fetch.pid").unlink()
@@ -457,13 +474,15 @@ class Sync:
     def run(self, budget=None):
         if not self.layouts:
             return
+        deadline = time.monotonic() + budget if budget is not None else None
         self.stop_background()
+        self.load_state()
         cloud = enumerate_files(self.steam, self.appid)
         mapped = {n: i for n, i in cloud.items() if self.home_path(n)}
         local = self.local_files()
 
         # Made or changed here: sent up unless the cloud changed since this device last synced the file.
-        changed, conflicts = {}, []
+        changed, conflicts, held = {}, [], set()
         for name, path in local.items():
             synced = self.state.get(name, {}).get("sha")
             remote = mapped.get(name, {}).get("sha")
@@ -486,12 +505,13 @@ class Sync:
                 if self.try_download(name, mapped[name], keep):
                     say("%s changed on another device too: that copy kept as %s" % (name, keep))
                 else:
+                    held.add(name)  # neither copy replaces the other until the next sync can keep both
                     continue
             changed[name] = path
         # Deleted here: only files this device had in step with the cloud, and only while the game's folder still
-        # holds something (an emptied or missing folder is not the player deleting every save).
-        deleted = [n for n, s in self.state.items()
-                   if n not in local and n in mapped and mapped[n]["sha"] == s.get("sha") and local]
+        # holds something (an emptied or missing folder is not the player deleting every save) and could all be read.
+        deleted = [n for n, s in self.state.items() if n not in local and n in mapped
+                   and mapped[n]["sha"] == s.get("sha") and local and self.scan_complete]
         for name in conflicts:
             path = local[name]
             keep = self.conflict_path(name)
@@ -511,10 +531,10 @@ class Sync:
             say("sent %d save file(s) to the Windows build's cloud, removed %d" % (len(changed), len(deleted)))
 
         # Changed elsewhere: fetched into the cache and linked into the home.
-        wanted = {}
+        wanted, expected = {}, {}
         for name, info in mapped.items():
             synced = self.state.get(name, {}).get("sha")
-            if name in local and self.local_sha(local[name]) == info["sha"]:
+            if name in held or name in local and self.local_sha(local[name]) == info["sha"]:
                 continue
             if name not in local and synced == info["sha"] and local:
                 continue  # deleted here, and the cloud's copy was this one: the deletion went up above
@@ -524,22 +544,43 @@ class Sync:
                 self.state[name] = {"sha": info["sha"]}
                 continue
             wanted[name] = info
-        if wanted:
-            self.fetch(wanted, budget)
+            expected[name] = self.local_sha(local[name]) if name in local else None
         self.save_state()
+        if wanted:
+            self.fetch(wanted, expected, deadline)
 
-    def fetch(self, wanted, budget):
-        """Save folders newest first. Past the budget the rest is fetched in the background
-        while the game starts; the next sync stops that first."""
+    def untouched(self, name, expected):
+        """The home's file is still what it was when its download was queued: the game has not saved over it since."""
+        try:
+            return sha1(self.home_path(name)) == expected
+        except FileNotFoundError:
+            return expected is None
+        except OSError:
+            return False
+
+    def fetch(self, wanted, expected, deadline):
+        """Save folders newest first. Past the deadline the rest is fetched in the background while the game starts;
+        from then on the background worker alone writes the state, and the next sync stops it first. A save the game
+        writes meanwhile is never replaced: the next sync weighs it against the cloud's copy."""
         say("fetching %d save file(s), %.1f MB" % (len(wanted), sum(i["size"] for i in wanted.values()) / 1e6))
         folders = {}
         for name in wanted:
             folders.setdefault(name.rsplit("/", 1)[0], []).append(name)
         order = sorted(folders, key=lambda f: -max(wanted[n]["ts"] for n in folders[f]))
         pending = [n for f in order for n in folders[f]]
-        deadline = time.monotonic() + budget if budget is not None else None
         fetched = failed = 0
         background = False
+
+        def one(name):
+            unchanged = lambda: self.untouched(name, expected[name])
+            target = self.try_download(name, wanted[name], guard=unchanged)
+            if target and unchanged():
+                self.link(name, target)
+                return True
+            if target is None and not unchanged():
+                say("%s was saved by the game while it was fetched: left for the next sync" % name)
+            return False
+
         try:
             while pending:
                 if deadline and time.monotonic() > deadline:
@@ -556,12 +597,11 @@ class Sync:
                     self.cache.mkdir(parents=True, exist_ok=True)
                     (self.cache / "fetch.pid").write_text("%d\n" % os.getpid())
                     os.close(written)
-                chunk, pending = pending[:8], pending[8:]
+                chunk, pending = pending[:4], pending[4:]
                 with ThreadPoolExecutor(4) as pool:
-                    targets = list(pool.map(lambda n: self.try_download(n, wanted[n]), chunk))
-                for name, target in zip(chunk, targets):
-                    if target:
-                        self.link(name, target)
+                    done = list(pool.map(one, chunk))
+                for name, ok in zip(chunk, done):
+                    if ok:
                         self.state[name] = {"sha": wanted[name]["sha"]}
                         fetched += 1
                     else:
@@ -581,9 +621,9 @@ class Sync:
                 sys.stdout.flush()
                 os._exit(0)
 
-    def try_download(self, name, info, target=None):
+    def try_download(self, name, info, target=None, guard=None):
         try:
-            return self.download(name, info, target)
+            return self.download(name, info, target, guard)
         except (OSError, SteamError) as e:
             say("%s: %s" % (name, e))
             return None

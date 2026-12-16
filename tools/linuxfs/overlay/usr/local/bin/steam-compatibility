@@ -710,27 +710,44 @@ fi
 # Steam never gives a Mac build its Windows build's Auto-Cloud saves; the helper brings them in before the game and
 # sends the game's saves back after it.
 cloud=${DD_MACHLATOR_CLOUD:-/usr/local/bin/droiddeck-machlator-cloud}
+# A stop reaches whichever of the sync, the game or the sync after it is running.
+child=
+stopped=
+trap 'stopped=1; [ -z "$child" ] || kill -TERM "$child" 2>/dev/null' TERM INT HUP
+started() {
+  child=$1
+  [ -z "$stopped" ] || kill -TERM "$child" 2>/dev/null
+}
+reap() {
+  while :; do
+    wait "$child"
+    rc=$?
+    kill -0 "$child" 2>/dev/null || break
+  done
+  child=
+}
 windows_cloud() {
   [ -n "${SteamAppId:-}" ] && [ -x "$cloud" ] || return 0
-  LD_PRELOAD= "$cloud" sync "$@" "$data" "$SteamAppId" >> "$data/logs/windows-cloud.txt" 2>&1
+  LD_PRELOAD= "$cloud" sync "$@" "$data" "$SteamAppId" >> "$data/logs/windows-cloud.txt" 2>&1 &
+  started $!
+  reap
 }
 windows_cloud --budget 60
+[ -z "$stopped" ] || exit 143
 ${DD_TASKSET:-} @RUNTIME@ --data "$data" "$@" > "$data/logs/last-run.txt" 2>&1 &
-game=$!
-trap 'kill -TERM "$game" 2>/dev/null' TERM INT HUP
+started $!
 # droiddeck-session passes touches through to the games listed here while their process lives (Machlator makes a
 # finger the mouse). The game's pid and its start time (/proc/<pid>/stat field 22) tell it from a later process given
 # the same pid.
-start=$(sed 's/.*) //' "/proc/$game/stat" 2>/dev/null | cut -d' ' -f20)
+start=$(sed 's/.*) //' "/proc/$child/stat" 2>/dev/null | cut -d' ' -f20)
 [ -z "${SteamAppId:-}" ] || [ -z "$start" ] ||
-  echo "$SteamAppId $game $start" >> "${DD_MACHLATOR_APPS:-/tmp/droiddeck-machlator-apps}"
-while :; do
-  wait "$game"
-  rc=$?
-  kill -0 "$game" 2>/dev/null || break
-done
+  echo "$SteamAppId $child $start" >> "${DD_MACHLATOR_APPS:-/tmp/droiddeck-machlator-apps}"
+reap
+game_rc=$rc
+# Saves still go up after a game that was stopped; another stop ends that sync.
+stopped=
 windows_cloud
-exit "$rc"
+exit "$game_rc"
 """.replace("@RUNTIME@", MAC_RUNTIME)
 
 
