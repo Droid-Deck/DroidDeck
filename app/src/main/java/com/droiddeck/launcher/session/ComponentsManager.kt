@@ -878,20 +878,21 @@ object ComponentsManager {
                 val comps = queued.optJSONObject(pid) ?: continue
                 for (comp in comps.keys().asSequence().toList()) {
                     val q = comps.optJSONObject(comp) ?: continue
+                    val file = q.optString("file")
+                    val auto = q.optBoolean("auto")
                     if (comp == "dxvk" && q.optBoolean("bridge") &&
                         (!com.droiddeck.launcher.core.DeviceSupport.vkBridge(context) ||
                             SessionPrefs.bridgeProtonDxvk(context) ||
-                            bridgeDxvk(AppVulkan.detect(context))?.file != q.optString("file"))) {
+                            bridgeDxvk(AppVulkan.detect(context))?.file != file)) {
                         comps.remove(comp)
                         continue
                     }
                     if (managed(comp)) continue
-                    if (comp == "dxvk" && q.optBoolean("auto") && q.optString("file").startsWith("DD-dxvk-") &&
-                        q.optString("file") in rejectedNightlies) {
+                    if (comp == "dxvk" && auto && file.startsWith("DD-dxvk-") && file in rejectedNightlies) {
                         comps.remove(comp)
                         continue
                     }
-                    if (comp == "dxvk" && q.optBoolean("auto") && !q.optBoolean("bridge") && !q.optBoolean("rollback") &&
+                    if (comp == "dxvk" && auto && !q.optBoolean("bridge") && !q.optBoolean("rollback") &&
                         hardwareDxvk(context) && SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO) {
                         comps.remove(comp)
                         continue
@@ -901,11 +902,11 @@ object ComponentsManager {
                             val v = q.optString("protonVersion")
                             applyOriginal(context, p, comp, v, File(originalsDir(context), "$pid/${safeName(v)}/$comp.wcp"), state)
                         } else {
-                            val wcp = File(packagesDir(context), q.optString("file"))
+                            val wcp = File(packagesDir(context), file)
                             val active = state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)
                             val previous = active?.takeIf { it.optString("protonVersion") == p.version }?.optString("file").orEmpty()
-                            applyPackage(context, p, packageInfo(context, wcp), wcp, state, q.optBoolean("auto"), q.optBoolean("bridge"))
-                            if (comp == "dxvk" && q.optBoolean("auto") && q.optBoolean("trial") &&
+                            applyPackage(context, p, packageInfo(context, wcp), wcp, state, auto, q.optBoolean("bridge"))
+                            if (comp == "dxvk" && auto && q.optBoolean("trial") &&
                                 GpuInfo.detect().family == GpuInfo.Family.A6XX && wcp.name.startsWith("DD-dxvk-")) {
                                 trials.add(ForcedDxvkTrial(p, previous, wcp.name))
                             }
