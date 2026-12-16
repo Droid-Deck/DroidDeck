@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.session
 
+import com.droiddeck.launcher.session.PageCacheTrim.Scan
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -47,8 +48,8 @@ class PageCacheTrimTest {
     @Test fun aRestartCanTrimTheCardBeforeTheGuestWalkFinishes() {
       val files = listOf(byteArrayOf(0xff.toByte()))
       val previous = session()
-      previous.publish(card, 0, files) { true }
-      previous.publish(local, 1, paths("/private")) { true }
+      previous.publish(Scan(card, 0, files)) { true }
+      previous.publish(Scan(local, 1, paths("/private"))) { true }
       val next = session()
       val deadline = PageCacheTrim.RESCAN_MS
 
@@ -58,17 +59,28 @@ class PageCacheTrimTest {
       assertFalse(next.needsScan(card, deadline - 1))
       assertTrue(next.needsScan(card, deadline))
       assertNull(session().forTrim(card, deadline))
+      assertNull(recent.lookup(card, deadline - 1))
+    }
+
+    @Test fun anIncompleteWalkCanServeAMissedTrimButNotTheNextSession() {
+      val first = session()
+      assertNull(first.forTrim(card, 0))
+      val partial = Scan(card, 1, paths("/readable"), PageCacheTrim.Coverage.PARTIAL)
+      assertTrue(first.publish(partial) { true })
+      assertSame(partial.files, first.forTrim(card, 2))
+      assertEquals(listOf("/readable"), first.takeLate().names())
+      assertTrue(session().needsScan(card, 3))
     }
 
     @Test fun aWarmScanKeepsLateAdviceLocalToTheCurrentSession() {
       val first = session()
       assertNull(first.forTrim(card, 0))
-      first.publish(card, 1, paths("/old")) { true }
+      first.publish(Scan(card, 1, paths("/old"))) { true }
       val next = session()
       assertFalse(next.needsScan(card, 2))
       assertTrue(next.takeLate().isEmpty())
       assertEquals(listOf("/old"), next.forTrim(card, 3)?.names())
-      next.publish(card, 1 + PageCacheTrim.RESCAN_MS, paths("/old", "/new")) { true }
+      next.publish(Scan(card, 1 + PageCacheTrim.RESCAN_MS, paths("/old", "/new"))) { true }
       assertEquals(listOf("/new"), next.takeLate().names())
       assertEquals(listOf("/old"), first.takeLate().names())
     }
@@ -81,7 +93,7 @@ class PageCacheTrimTest {
       assertFalse(active.asBoolean)
       running = true
       val first = session()
-      assertFalse(first.publish(card, 0, paths("/partial"), active))
+      assertFalse(first.publish(Scan(card, 0, paths("/partial")), active))
       assertNull(first.forTrim(card, 1))
       assertNull(session().forTrim(card, 1))
     }
@@ -89,9 +101,9 @@ class PageCacheTrimTest {
     @Test fun aCancelledWalkAndAnOldExpiryCannotReplaceANewerScan() {
       val current = paths("/current")
       val first = session()
-      assertTrue(first.publish(card, 0, emptyList()) { true })
-      assertTrue(session().publish(card, 1000, current) { true })
-      assertFalse(first.publish(card, 2000, paths("/partial")) { false })
+      assertTrue(first.publish(Scan(card, 0, emptyList())) { true })
+      assertTrue(session().publish(Scan(card, 1000, current)) { true })
+      assertFalse(first.publish(Scan(card, 2000, paths("/partial"))) { false })
       recent.expire(PageCacheTrim.RESCAN_MS)
       assertSame(current, session().forTrim(card, PageCacheTrim.RESCAN_MS))
       recent.expire(PageCacheTrim.RESCAN_MS + 1000)

@@ -530,6 +530,12 @@ library path, an expired entry or a new process needs a new scan. The trim
 worker can use the list while the scan worker walks private storage. Each
 session tracks missed trims and newly listed files separately.
 
+Only a complete native walk can supply the next session. If the walker
+skips an unreadable subtree, the current session can still trim the files
+it found. The same limit applies to the Java fallback. A delayed cleanup
+releases the shared list. Session start and lookup also discard expired
+entries if device sleep delayed the callback.
+
 A read-only Android test on the same library took 51.2 and 39.1 seconds for
 two native walks. Looking up the first result took 25 microseconds. Both walks
 returned identical path bytes. This measures the avoided background work, not

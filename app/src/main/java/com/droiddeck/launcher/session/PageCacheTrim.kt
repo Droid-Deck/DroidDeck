@@ -25,13 +25,16 @@ internal object PageCacheTrim {
     private val library = RecentScan()
 
     data class Mem(val freeKb: Long, val fileKb: Long)
-    internal class Scan(val root: File, val at: Long, val files: List<ByteArray>)
+    internal enum class Coverage { COMPLETE, PARTIAL }
+    internal class Scan(val root: File, val at: Long, val files: List<ByteArray>, val coverage: Coverage = Coverage.COMPLETE)
 
     internal class RecentScan {
       private var last: Scan? = null
 
-      @Synchronized fun lookup(root: File, now: Long) =
-        last?.takeIf { it.root == root && !stale(it.at, now) }
+      @Synchronized fun lookup(root: File, now: Long): Scan? {
+        expire(now)
+        return last?.takeIf { it.root == root }
+      }
 
       @Synchronized fun publish(scan: Scan, active: BooleanSupplier): Boolean {
         if (!active.asBoolean) return false
@@ -81,9 +84,9 @@ internal object PageCacheTrim {
 
         @Synchronized fun needsScan(root: File, now: Long) = current(root, now).let { it == null || stale(it.at, now) }
 
-        @Synchronized fun publish(root: File, at: Long, files: List<ByteArray>, active: BooleanSupplier): Boolean {
-            val scan = Scan(root, at, files)
-            if (root == localRoot) {
+        @Synchronized fun publish(scan: Scan, active: BooleanSupplier): Boolean {
+            val root = scan.root
+            if (root == localRoot || scan.coverage == Coverage.PARTIAL) {
               if (!active.asBoolean) return false
             } else if (!recent.publish(scan, active)) return false
             late += unadvised(scans.put(root, scan)?.files, scan.files, missed.remove(root))
@@ -107,7 +110,10 @@ internal object PageCacheTrim {
     fun start(localRoot: File, libraryRoot: () -> File?, alive: () -> Boolean) {
         fun roots() = listOfNotNull(localRoot, libraryRoot()).filter(File::isDirectory)
         // A new service instance can start while the previous instance is still scanning.
-        val id = synchronized(library) { generation.incrementAndGet() }
+        val id = synchronized(library) {
+          library.expire(SystemClock.elapsedRealtime())
+          generation.incrementAndGet()
+        }
         val active = BooleanSupplier { generation.get() == id && alive() }
         val lists = Lists(localRoot, library)
         val refresh = LinkedBlockingQueue<Unit>(1)
@@ -123,12 +129,11 @@ internal object PageCacheTrim {
                         if (!lists.needsScan(root, began)) continue
                         val collecting = untilCancelled { active.asBoolean }
                         val found = scan(root, collecting)
-                        val end = SystemClock.elapsedRealtime()
-                        if (!lists.publish(root, end, found, collecting)) return@Thread
-                        if (root != localRoot) Handler(Looper.getMainLooper()).postDelayed({
+                        if (!lists.publish(found, collecting)) return@Thread
+                        if (root != localRoot && found.coverage == Coverage.COMPLETE) Handler(Looper.getMainLooper()).postDelayed({
                           library.expire(SystemClock.elapsedRealtime())
                         }, RESCAN_MS)
-                        Log.i(TAG, "scan: ${found.size} files, ${end - began} ms")
+                        Log.i(TAG, "scan: ${found.files.size} files, ${found.at - began} ms")
                     }
                 }.onFailure { Log.w(TAG, "scan failed: $it") }
                 while (active.asBoolean && refresh.poll(1, TimeUnit.SECONDS) == null) Unit
@@ -210,18 +215,22 @@ internal object PageCacheTrim {
         return out
     }
 
-    private fun scan(root: File, active: BooleanSupplier): List<ByteArray> {
+    private fun scan(root: File, active: BooleanSupplier): Scan {
         val paths = ArrayList<ByteArray>()
-        if (PageCacheNative.collect(root.absolutePath.toByteArray(), MIN_FILE_BYTES, paths, active)) return paths
-        return bigFiles(root).map { it.path.toByteArray() }
+        val status = PageCacheNative.collect(root.absolutePath.toByteArray(), MIN_FILE_BYTES, paths, active)
+        val files = if (status == PageCacheNative.FALLBACK) bigFiles(root).map { it.path.toByteArray() } else paths
+        val coverage = if (status == PageCacheNative.COMPLETE) Coverage.COMPLETE else Coverage.PARTIAL
+        return Scan(root, SystemClock.elapsedRealtime(), files, coverage)
     }
 }
 
 internal object PageCacheNative {
+    const val FALLBACK = 0
+    const val COMPLETE = 1
     init {
         System.loadLibrary("sdnative")
     }
 
-    @JvmStatic external fun collect(root: ByteArray, minimum: Long, results: ArrayList<ByteArray>, active: BooleanSupplier): Boolean
+    @JvmStatic external fun collect(root: ByteArray, minimum: Long, results: ArrayList<ByteArray>, active: BooleanSupplier): Int
     @JvmStatic external fun fadviseDontNeed(path: ByteArray): Int
 }
