@@ -1939,6 +1939,132 @@ class GameEnvironmentTest(unittest.TestCase):
             self.assertEqual(target.read_text(), "stock")
             self.assertEqual(removed.read_text(), "stock d3d8")
 
+    def test_a_failed_journal_write_leaves_component_files_untouched(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            component_dir = home / ".local/share/droiddeck-components"
+            base = root / "proton"
+            target = base / "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
+            component_dir.mkdir(parents=True)
+            target.parent.mkdir(parents=True)
+            (base / "version").write_text("1 build-1\n")
+            target.write_text("stock")
+            game = root / "game.dll"
+            game.write_text("game")
+            (component_dir / "desired.tsv").write_text(
+                "42\tproton\tbuild-1\tdxvk\tfiles/lib/wine/dxvk/aarch64-windows/d3d11.dll\t%s\t%s\n"
+                % (hashlib.sha256(game.read_bytes()).hexdigest(), game))
+            script = COMPAT["DD_COMPONENTS_SETUP"] + '''
+mv() {
+  local last=
+  for last in "$@"; do :; done
+  if [ -n "${FAKE_FAIL_JOURNAL:-}" ] && [[ "$last" == */files.tsv ]]; then return 1; fi
+  command mv "$@"
+}
+verb=waitforexitandrun
+dd_components "$1"
+'''
+            env = dict(os.environ, HOME=str(home), STEAM_COMPAT_DATA_PATH="/steam/compatdata/42",
+                       FAKE_FAIL_JOURNAL="1")
+            subprocess.run(["bash", "-c", script, "test", str(base)], env=env, check=True)
+            self.assertEqual(target.read_text(), "stock")
+
+    def test_a_failed_restore_keeps_the_record_and_a_retry_succeeds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            component_dir = home / ".local/share/droiddeck-components"
+            base = root / "proton"
+            target = base / "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
+            component_dir.mkdir(parents=True)
+            target.parent.mkdir(parents=True)
+            (base / "version").write_text("1 build-1\n")
+            target.write_text("stock")
+            game = root / "game.dll"
+            game.write_text("game")
+            (component_dir / "desired.tsv").write_text(
+                "42\tproton\tbuild-1\tdxvk\tfiles/lib/wine/dxvk/aarch64-windows/d3d11.dll\t%s\t%s\n"
+                % (hashlib.sha256(game.read_bytes()).hexdigest(), game))
+            script = COMPAT["DD_COMPONENTS_SETUP"] + '''
+mv() {
+  local last=
+  for last in "$@"; do :; done
+  if [ -n "${FAKE_FAIL_TARGET:-}" ] && [ "$last" = "$FAKE_FAIL_TARGET" ]; then return 1; fi
+  command mv "$@"
+}
+verb=waitforexitandrun
+dd_components "$1"
+'''
+            env = dict(os.environ, HOME=str(home), STEAM_COMPAT_DATA_PATH="/steam/compatdata/42")
+            subprocess.run(["bash", "-c", script, "test", str(base)], env=env, check=True)
+            self.assertEqual(target.read_text(), "game")
+
+            env["STEAM_COMPAT_DATA_PATH"] = "/steam/compatdata/43"
+            env["FAKE_FAIL_TARGET"] = str(target)
+            subprocess.run(["bash", "-c", script, "test", str(base)], env=env, check=True)
+            self.assertEqual(target.read_text(), "game")
+            env.pop("FAKE_FAIL_TARGET")
+            subprocess.run(["bash", "-c", script, "test", str(base)], env=env, check=True)
+            self.assertEqual(target.read_text(), "stock")
+
+    def test_a_proton_build_change_does_not_restore_old_backups(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            component_dir = home / ".local/share/droiddeck-components"
+            base = root / "proton"
+            target = base / "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
+            component_dir.mkdir(parents=True)
+            target.parent.mkdir(parents=True)
+            (base / "version").write_text("1 build-1\n")
+            target.write_text("stock-1")
+            game = root / "game.dll"
+            game.write_text("game")
+            (component_dir / "desired.tsv").write_text(
+                "42\tproton\tbuild-1\tdxvk\tfiles/lib/wine/dxvk/aarch64-windows/d3d11.dll\t%s\t%s\n"
+                % (hashlib.sha256(game.read_bytes()).hexdigest(), game))
+            script = COMPAT["DD_COMPONENTS_SETUP"] + '\nverb=waitforexitandrun; dd_components "$1"\n'
+            env = dict(os.environ, HOME=str(home), STEAM_COMPAT_DATA_PATH="/steam/compatdata/42")
+            subprocess.run(["bash", "-c", script, "test", str(base)], env=env, check=True)
+            self.assertEqual(target.read_text(), "game")
+
+            (base / "version").write_text("1 build-2\n")
+            target.write_text("stock-2")
+            env["STEAM_COMPAT_DATA_PATH"] = "/steam/compatdata/43"
+            subprocess.run(["bash", "-c", script, "test", str(base)], env=env, check=True)
+            self.assertEqual(target.read_text(), "stock-2")
+
+    def test_a_powervr_launch_leaves_dxvk_files_and_records_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            component_dir = home / ".local/share/droiddeck-components"
+            base = root / "proton"
+            target = base / "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
+            removed = target.with_name("d3d8.dll")
+            component_dir.mkdir(parents=True)
+            target.parent.mkdir(parents=True)
+            (base / "version").write_text("1 build-1\n")
+            target.write_text("stock")
+            removed.write_text("stock d3d8")
+            game = root / "game.dll"
+            game.write_text("game")
+            (component_dir / "desired.tsv").write_text(
+                "42\tproton\tbuild-1\tdxvk\tfiles/lib/wine/dxvk/aarch64-windows/d3d11.dll\t%s\t%s\n"
+                "42\tproton\tbuild-1\tdxvk\tfiles/lib/wine/dxvk/aarch64-windows/d3d8.dll\t-\t-\n"
+                % (hashlib.sha256(game.read_bytes()).hexdigest(), game))
+            script = COMPAT["DD_COMPONENTS_SETUP"] + '\nverb=waitforexitandrun; dd_components "$1"\n'
+            env = dict(os.environ, HOME=str(home), STEAM_COMPAT_DATA_PATH="/steam/compatdata/42")
+            subprocess.run(["bash", "-c", script, "test", str(base)], env=env, check=True)
+            self.assertEqual(target.read_text(), "game")
+            self.assertFalse(removed.exists())
+
+            env["DROIDDECK_POWERVR_RUNTIME"] = "/system_vulkan/runtime"
+            subprocess.run(["bash", "-c", script, "test", str(base)], env=env, check=True)
+            self.assertEqual(target.read_text(), "game")
+            self.assertFalse(removed.exists())
+
     def test_system_powervr_preserves_dxvk_profiles_without_applying_them(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
