@@ -1842,6 +1842,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun launchAndroidApp(app: HomeApp.LaunchableApp, displayId: Int?) {
         drawerOpen = false
         cancelFocusReclaim()
+        // Chosen from the menu: the focus it takes counts as a touch after a reclaim, kept until the session is next in front.
+        otherAppReclaimedAt = SystemClock.uptimeMillis()
         try {
             HomeApp.launch(this, app, displayId)
         } catch (_: Exception) {
