@@ -411,7 +411,9 @@ internal fun NexusAccountGroup(browsing: Boolean = false) {
                                 PrimaryButton(stringResource(R.string.nexus_sign_in), enabled = !checking, compact = true, modifier = Modifier.testTag("nexus-sign-in")) {
                                     note = null
                                     try {
-                                        openUrl(context, NexusOAuth.start(context))
+                                        val page = android.net.Uri.parse(NexusOAuth.start(context))
+                                        context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, page)
+                                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
                                     } catch (e: Exception) {
                                         NexusOAuth.cancel(context)
                                         note = context.getString(R.string.nexus_sign_in_failed, e.message ?: e.javaClass.simpleName)

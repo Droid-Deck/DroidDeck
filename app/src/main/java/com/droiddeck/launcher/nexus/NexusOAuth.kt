@@ -120,7 +120,10 @@ object NexusOAuth {
         val json = runCatching { JSONObject(f.readText()) }.getOrNull() ?: return Pending.None
         if (json.optString("state") != state) return Pending.Other
         f.delete()
-        if (clock() - json.optLong("at") !in 0..PENDING_MS) return Pending.None
+        if (clock() - json.optLong("at") !in 0..PENDING_MS) {
+            if (current == state) current = null
+            return Pending.None
+        }
         current = state
         return Pending.Taken(json.getString("verifier"))
     }
@@ -156,7 +159,8 @@ object NexusOAuth {
     @Synchronized
     private fun fail(state: String?, message: String) {
         Log.w(TAG, "sign-in failed: $message")
-        if (state != null && current != state) return
+        // A repeated callback finds nothing waiting; the sign-in it repeats may still be finishing.
+        if (if (state == null) current != null else current != state) return
         current = null
         status.value = Status.Failed(message)
     }

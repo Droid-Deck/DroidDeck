@@ -63,7 +63,7 @@ class NexusOAuthTest {
         assertEquals("code", page.getQueryParameter("response_type"))
         assertEquals("S256", page.getQueryParameter("code_challenge_method"))
         assertEquals("openid profile email", page.getQueryParameter("scope"))
-        assertEquals("droiddeck://nexus/oauth", page.getQueryParameter("redirect_uri"))
+        assertEquals(NexusOAuth.REDIRECT, page.getQueryParameter("redirect_uri"))
         assertTrue(NexusOAuth.status.value is NexusOAuth.Status.Waiting)
     }
 
@@ -95,6 +95,17 @@ class NexusOAuthTest {
         assertNull(NexusAccount.credential(context))
         NexusOAuth.complete(context, callback("code=CODE&state=$state"))
         assertEquals("AT1", (NexusAccount.credential(context) as NexusApi.Credential.Bearer).token)
+    }
+
+    @Test fun aRepeatedCallbackDoesNotDropTheSignInStillFinishing() {
+        val state = started().getQueryParameter("state")
+        NexusOAuth.post = { _, _ ->
+            NexusOAuth.complete(context, callback("code=CODE&state=$state"))
+            """{"access_token":"AT1","refresh_token":"RT1","expires_in":3600}"""
+        }
+        NexusOAuth.complete(context, callback("code=CODE&state=$state"))
+        assertEquals("AT1", (NexusAccount.credential(context) as NexusApi.Credential.Bearer).token)
+        assertTrue(NexusOAuth.status.value is NexusOAuth.Status.Idle)
     }
 
     @Test fun aSignInCancelledWhileItsCodeIsTradedSavesNothing() {

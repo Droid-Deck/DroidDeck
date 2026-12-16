@@ -114,7 +114,12 @@ object NexusAccount {
         val value = key.trim()
         val started = synchronized(this) { ++generation }
         val checked = NexusApi.validate(value)
-        synchronized(this) { if (generation == started) save(context, JSONObject().put("key", CredentialCipher.seal(value, keys)), checked) }
+        synchronized(this) {
+            if (generation != started) return@synchronized
+            save(context, JSONObject().put("key", CredentialCipher.seal(value, keys)), checked)
+            // A renewal that began while the key was being checked must not write the old sign-in back over it.
+            generation++
+        }
         return checked
     }
 

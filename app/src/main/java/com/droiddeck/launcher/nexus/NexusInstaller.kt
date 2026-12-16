@@ -443,7 +443,9 @@ object NexusInstaller {
                 throw IllegalStateException(context.getString(R.string.nexus_companion_conflict, mod.modName, companion.getValue(path.lowercase())))
             }
             // A newer file of the same name replaces the one installed before it, and a retry replaces an install cut short.
-            ledger.layers.filter { it.mod.optInt("modId") == mod.modId && (it.mod.optInt("fileId") == mod.fileId || it.mod.optString("fileName") == mod.fileName) }
+            // A file the user picked has no Nexus file id (0), so only its name says which earlier install it replaces.
+            ledger.layers.filter { it.mod.optInt("modId") == mod.modId &&
+                ((mod.fileId != 0 && it.mod.optInt("fileId") == mod.fileId) || it.mod.optString("fileName") == mod.fileName) }
                 .forEach { takeOut(ledger, it) }
             val at = System.currentTimeMillis()
             val json = JSONObject().put("domain", mod.domain).put("gameId", mod.gameId).put("modId", mod.modId).put("fileId", mod.fileId)

@@ -280,12 +280,24 @@ class NexusInstallerTest {
 
         assertTrue(NexusInstaller.installFile(context, target, "skyrimspecialedition", 12604, "SkyUI", download))
         val until = System.currentTimeMillis() + 30_000
-        while (NexusInstaller.busy != null && System.currentTimeMillis() < until) Thread.sleep(50)
+        while ((NexusInstaller.busy != null || NexusInstaller.note == null) && System.currentTimeMillis() < until) Thread.sleep(50)
 
         assertEquals(context.getString(com.droiddeck.launcher.R.string.nexus_installed, "SkyUI", target.name), NexusInstaller.note)
         assertTrue(File(game, "Data/SkyUI_SE.esp").isFile)
         assertTrue(download.isFile)
         assertEquals("SkyUI_5_2_SE-12604-5-2SE.zip", installed(12604).fileName)
+    }
+
+    @Test
+    fun twoDifferentFilesPickedForOneModBothStay() {
+        val until = System.currentTimeMillis() + 30_000
+        for ((archive, esp) in listOf("Main.zip" to "Main.esp", "Patch.zip" to "Patch.esp")) {
+            assertTrue(NexusInstaller.installFile(context, target, "skyrimspecialedition", 12604, "SkyUI",
+                zip(archive, mapOf(esp to plugin("Skyrim.esm")))))
+            while ((NexusInstaller.busy != null || NexusInstaller.note == null) && System.currentTimeMillis() < until) Thread.sleep(50)
+        }
+        assertEquals(2, NexusInstaller.installed(context).count { it.modId == 12604 })
+        assertTrue(File(game, "Data/Main.esp").isFile && File(game, "Data/Patch.esp").isFile)
     }
 
     @Test
@@ -295,12 +307,12 @@ class NexusInstallerTest {
         NexusInstaller.busy = null
         assertTrue(NexusInstaller.installFile(context, target, "skyrimspecialedition", 12604, "SkyUI",
             zip("SkyUI_5_2_SE.zip", mapOf("SkyUI_SE.esp" to plugin("Skyrim.esm")))))
-        while (NexusInstaller.busy != null && System.currentTimeMillis() < until) Thread.sleep(50)
+        while ((NexusInstaller.busy != null || NexusInstaller.note == null) && System.currentTimeMillis() < until) Thread.sleep(50)
         val copies = NexusInstaller.installed(context).filter { it.modId == 12604 }
         assertEquals(2, copies.size)
 
         assertTrue(NexusInstaller.remove(context, copies, game))
-        while (NexusInstaller.busy != null && System.currentTimeMillis() < until) Thread.sleep(50)
+        while ((NexusInstaller.busy != null || NexusInstaller.note == null) && System.currentTimeMillis() < until) Thread.sleep(50)
 
         assertFalse(File(game, "Data/SkyUI_SE.esp").exists())
         assertTrue(NexusInstaller.installed(context).none { it.modId == 12604 })

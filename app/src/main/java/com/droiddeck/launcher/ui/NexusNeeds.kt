@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -32,6 +33,7 @@ import com.droiddeck.launcher.nexus.NexusInstaller
 import com.droiddeck.launcher.nexus.NexusMods
 import com.droiddeck.launcher.nexus.NexusOAuth
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -75,15 +77,21 @@ internal fun CompanionNeedsGroup(manifest: CompanionManifest, names: Map<Long, S
     val signedIn = online && (NexusAccount.user.value != null || remember { NexusAccount.signedIn(context) })
     // Which row's file the picker is choosing, as "game:requirement"; saved, as the picker is an activity of its own.
     var picking by rememberSaveable { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         val (id, index) = picking?.split(':')?.let { it[0].toLong() to it[1].toInt() } ?: return@rememberLauncherForActivityResult
         picking = null
         val file = InAppFilePicker.pickedFile(r.data)?.takeIf { r.resultCode == Activity.RESULT_OK } ?: return@rememberLauncherForActivityResult
         val need = manifest.requires.getOrNull(index) ?: return@rememberLauncherForActivityResult
-        val dir = dirs[id] ?: return@rememberLauncherForActivityResult
         failed = null
-        val target = NexusInstaller.Target(id, names[id] ?: need.name, dir, found[id]?.second)
-        if (!NexusInstaller.installFile(context, target, need.domain, need.modId, need.name, file)) failed = context.getString(R.string.nexus_busy)
+        // The page may have been rebuilt while the picker was open, before its game folders were found again.
+        scope.launch {
+            val (dir, prefix) = found[id] ?: withContext(Dispatchers.IO) {
+                CompanionGameFiles.gameDir(context, id)?.let { it to Library.protonPrefix(context, id) }
+            } ?: return@launch
+            val target = NexusInstaller.Target(id, names[id] ?: need.name, dir, prefix)
+            if (!NexusInstaller.installFile(context, target, need.domain, need.modId, need.name, file)) failed = context.getString(R.string.nexus_busy)
+        }
     }
     SettingsGroup(stringResource(R.string.nexus_needs), detail = stringResource(R.string.rail_nexus), tag = "companion-needs") {
         for (id in games) for ((index, need) in manifest.requires.withIndex()) {
