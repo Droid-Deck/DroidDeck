@@ -139,7 +139,7 @@ object DriverPairs {
         }
         val preferred = AutoPicks.preferences(gpu, rules, sdk, blob)
             .ifEmpty { AutoPicks.preferences(gpu, AutoPicks.BUILT_IN, sdk, blob) }
-        val keys = preferred.mapNotNull { if (it == AutoPicks.NEWEST_DD_TURNIP) newestDdTurnip(pairs) else it }
+        val keys = preferred.map { if (it == AutoPicks.NEWEST_DD_TURNIP) newestDdTurnip(pairs) ?: DD_TURNIP else it }
         val chosen = keys.firstOrNull { key -> pairs.any { it.key == key && it.complete && AutoDriverTrial.release(it) !in bad } }
             ?: keys.firstOrNull()
         val activeRank = active?.let { rank(preferred, it) } ?: -1

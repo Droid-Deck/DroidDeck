@@ -317,6 +317,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                 Log.i(TAG, "auto: Mali display back on the phone's own driver (was $display)")
             }
         }
+        AutoDriverTrial.forgetDdTurnip(activity)
         AutoDriverTrial.rollbackDue(activity)?.let { trial ->
             AutoDriverTrial.rollBack(activity, trial)
             autoStatus = activity.getString(R.string.drivers_rolled_back, trial.name)
@@ -569,7 +570,8 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                         val changed = previousDisplay != displayId || previousLinux != linuxId
                         // A Mali pair's display is the phone's own driver (AUTO): not a download to own or prune.
                         SessionPrefs.setGpuAutoInstalled(activity, SessionPrefs.gpuAutoInstalled(activity) + setOf(displayId, linuxId).filter { it.isNotEmpty() && it != TurnipDriver.AUTO })
-                        if (changed) AutoDriverTrial.begin(
+                        if (!AutoDriverTrial.onTrial(pair)) AutoDriverTrial.clear(activity)
+                        else if (changed) AutoDriverTrial.begin(
                             activity, AutoDriverTrial.release(pair), "${pair.name} ${pair.version}", displayId, linuxId,
                             trial?.previousDisplay ?: previousDisplay, trial?.previousLinux ?: previousLinux,
                         )

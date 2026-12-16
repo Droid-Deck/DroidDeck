@@ -94,6 +94,23 @@ object AutoDriverTrial {
 
     fun bad(context: Context): Set<String> = prefs(context).getStringSet("bad", emptySet()).orEmpty()
 
+    fun onTrial(pair: DriverPairs.DriverPair) = !isDdTurnip(release(pair))
+
+    private fun isDdTurnip(release: String) = release.startsWith("${DriverPairs.DD_TURNIP}:")
+
+    /** DD-Turnip is Auto's only Adreno driver: a trial or bad mark an earlier build left on it goes. */
+    fun forgetDdTurnip(context: Context) {
+        val bad = bad(context)
+        val keptBad = bad.filterNot(::isDdTurnip).toSet()
+        val ddTrial = prefs(context).getString("release", null)?.let(::isDdTurnip) == true
+        if (!ddTrial && keptBad.size == bad.size) return
+        Log.i(TAG, "dropping DD-Turnip trial and bad marks: ${bad - keptBad}")
+        if (ddTrial) synchronized(this) { watching = null; watch = GameWatch(); generation++ }
+        val edit = prefs(context).edit()
+        if (ddTrial) edit.clear()
+        edit.putStringSet("bad", keptBad).commit()
+    }
+
     @Synchronized
     fun displayStarting(context: Context, display: String) {
         val p = prefs(context)
