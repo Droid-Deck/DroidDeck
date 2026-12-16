@@ -1029,7 +1029,8 @@ object ComponentsManager {
                 val entry = active.optJSONObject(comp) ?: return@forEach
                 val file = entry.optString("file")
                 if (comp in COMPONENTS && file.endsWith(".wcp") && present(file)) {
-                    put(comp, JSONObject().put("kind", "package").put("file", file).put("label", entry.optString("label")))
+                    put(comp, JSONObject().put("kind", "package").put("file", file).put("label", entry.optString("label"))
+                        .apply { if (entry.optBoolean("auto")) put("auto", true) })
                 }
             }
         }
@@ -1508,13 +1509,15 @@ object ComponentsManager {
             val state = loadState(context)
             val targets = installed.filter { p ->
                 val active = state.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(rule.comp)
+                val queued = state.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(rule.comp)
                 val current = active?.optString("protonVersion") == p.version
                 val activeFile = active?.optString("file").orEmpty()
                 val legacyDefault = activeFile in setOf("dxvk-2.7.1-linux.wcp", "dxvk-gplasync-3.2.1-a6xx-1-linux.wcp")
-                covers(p) && (forcedPackageWanted(activeFile, current) ||
+                val mayAdvanceAuto = dxvkAuto && active?.optBoolean("auto") == true && activeFile in replaces
+                covers(p) && (queued == null || queued.optBoolean("auto")) &&
+                    (forcedPackageWanted(activeFile, current) ||
                     (auto && autoChoiceStale(active, rule.file)) ||
-                    (replaces.isNotEmpty() && current && activeFile in replaces &&
-                        (legacyDefault || active?.optBoolean("auto") == true)))
+                    (replaces.isNotEmpty() && current && activeFile in replaces && (legacyDefault || mayAdvanceAuto)))
             }
             if (targets.isEmpty()) continue
             val missing = missingPackage(context, rule, lookup, fetch)
@@ -1535,8 +1538,18 @@ object ComponentsManager {
                     if (expectedActive != actualActive || expectedQueued != actualQueued) {
                         Log.i(TAG, "${p.name}: keeping the newer ${LABEL[rule.comp]} selection")
                         null
-                    } else each(p) {
-                        if (auto || followsAutoNightly) applyAuto(p.id, rule.file) else apply(p.id, rule.file)
+                    } else {
+                        val queued = latest.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(rule.comp)
+                        val automatic = auto || followsAutoNightly
+                        if (queued != null && !queued.optBoolean("auto")) {
+                            Log.i(TAG, "${p.name}: keeping the queued ${LABEL[rule.comp]} selection")
+                            null
+                        } else if (automatic && SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO) {
+                            Log.i(TAG, "${p.name}: automatic DXVK update cancelled after switching to Manual")
+                            null
+                        } else each(p) {
+                            if (automatic) applyAuto(p.id, rule.file) else apply(p.id, rule.file)
+                        }
                     }
                 }
             }
@@ -1552,11 +1565,25 @@ object ComponentsManager {
         fetch: (CatalogItem) -> Unit,
     ): String? {
         val wcp = File(packagesDir(context), safeName(rule.file))
-        if (wcp.isFile && runCatching { packageInfo(context, wcp) }.isSuccess) return null
+        val item = if (rule.pkg.release == DD_NIGHTLY) lookup(rule.file, rule.release) else null
+        val stored = if (wcp.isFile) runCatching { packageInfo(context, wcp) }.getOrNull() else null
+        val verified = stored != null && stored.comp == rule.comp && (item == null && rule.pkg.release != DD_NIGHTLY ||
+            item != null && stored.file == item.file && Hashes.isGithubSha256(item.digest) &&
+                Hashes.sha256(wcp).equals(item.digest.substringAfter(':'), true))
+        if (verified) return null
         wcp.delete()
-        val item = lookup(rule.file, rule.release)
+        val official = item ?: lookup(rule.file, rule.release)
             ?: return "${rule.file} is not in the package listing; ${LABEL.getValue(rule.comp)} stays on the Proton's copy"
-        fetch(item)
+        require(official.file == rule.file && official.release == rule.release && official.comp == rule.comp) {
+            "Package listing does not match forced ${LABEL.getValue(rule.comp)} target"
+        }
+        fetch(official)
+        val fetched = File(packagesDir(context), safeName(rule.file))
+        val info = packageInfo(context, fetched)
+        require(info.comp == rule.comp && Hashes.isGithubSha256(official.digest) &&
+            Hashes.sha256(fetched).equals(official.digest.substringAfter(':'), true)) {
+            "Downloaded package does not match forced ${LABEL.getValue(rule.comp)} target"
+        }
         return null
     }
 
