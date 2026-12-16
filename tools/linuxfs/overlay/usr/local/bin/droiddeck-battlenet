@@ -370,7 +370,7 @@ def _heal_install_permissions(folder):
             try:
                 os.chmod(path, wanted, follow_symlinks=False)
             except OSError:
-                continue
+                pass
         if stat.S_ISDIR(st.st_mode):
             try:
                 with os.scandir(path) as entries:

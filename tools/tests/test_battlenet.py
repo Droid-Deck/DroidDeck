@@ -1579,6 +1579,36 @@ class InstallFolderHealTest(Temp):
             data.chmod(0o700)
             blocked.chmod(0o600)
 
+    def test_failed_chmod_still_repairs_the_payload_below(self):
+        folder = self.tmp / "install"
+        payload = self.write("install/Data/payload", "x", 0o400)
+        real = os.chmod
+        failing = {str(folder / "Data")}
+
+        def chmod(path, mode, **kwargs):
+            if str(path) in failing:
+                raise PermissionError(1, "denied")
+            return real(path, mode, **kwargs)
+
+        (folder / "Data").chmod(0o500)
+        try:
+            with mock.patch.object(BNET["os"], "chmod", side_effect=chmod):
+                BNET["_heal_install_permissions"](str(folder))
+            self.assertEqual(stat.S_IMODE(payload.stat().st_mode), 0o600)
+        finally:
+            (folder / "Data").chmod(0o700)
+            payload.chmod(0o600)
+
+    def test_permissions_are_repaired_before_windows_owners_are_cleared(self):
+        folder = self.tmp / "install"
+        self.write("install/Data/payload", "x", 0o400)
+        order = []
+        with mock.patch.dict(BNET, {"_heal_install_permissions": lambda f: order.append("permissions")}), \
+                mock.patch.object(BNET["runpy"], "run_path",
+                                  return_value={"heal_shared_data_locked": lambda f: (order.append("owners"), ([], []))[1]}):
+            BNET["heal_install_folder"](str(folder))
+        self.assertEqual(order, ["permissions", "owners"])
+
     def test_symlinked_roots_and_ancestors_are_not_repaired(self):
         target = self.tmp / "external"
         target.mkdir()
