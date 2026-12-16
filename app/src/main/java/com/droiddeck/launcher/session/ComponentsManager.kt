@@ -788,7 +788,7 @@ object ComponentsManager {
                 .apply {
                     if (auto) put("auto", true)
                     if (bridgeOwned) put("bridge", true)
-                    if (auto && info.comp == "dxvk" && wcp.name.startsWith("DD-dxvk-")) put("trial", true)
+                    if (auto && !rollbackOwned && info.comp == "dxvk" && wcp.name.startsWith("DD-dxvk-")) put("trial", true)
                     if (rollbackOwned) put("rollback", true)
                 })
             saveState(context, state)
