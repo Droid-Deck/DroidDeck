@@ -47,6 +47,8 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.LocalOffer
@@ -214,6 +216,8 @@ internal fun railLabelIcon(key: String): Pair<Int, ImageVector> = when (key) {
     "decky" -> R.string.rail_decky to DeckyIcon
     "boot-movies" -> R.string.rail_boot_movies to Icons.Filled.Movie
     "npu" -> R.string.rail_npu to Icons.Filled.Memory
+    COMPANIONS_TAB -> R.string.rail_companions to Icons.Filled.Extension
+    NEXUS_TAB -> R.string.rail_nexus to Icons.Filled.Build
     NavTabs.MORE -> R.string.rail_more to Icons.Filled.MoreHoriz
     else -> R.string.rail_updates to updatesIcon(RunningBuild.kind())
 }

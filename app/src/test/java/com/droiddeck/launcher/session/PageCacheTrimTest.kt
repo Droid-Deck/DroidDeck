@@ -6,6 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -16,20 +17,60 @@ class PageCacheTrimTest {
     @Test fun rejectsMissingFields() = assertNull(PageCacheTrim.parse("MemFree: 1 kB\n"))
     @Test fun trimsWhenCacheBuiltUpAndFreeIsLow() = assertTrue(PageCacheTrim.shouldTrim(PageCacheTrim.Mem(2000 * 1024, 2000 * 1024), 1000 * 1024))
     @Test fun skipsSmallBuildUp() = assertFalse(PageCacheTrim.shouldTrim(PageCacheTrim.Mem(2000 * 1024, 1200 * 1024), 1000 * 1024))
-    @Test fun skipsWhenPlentyFree() = assertFalse(PageCacheTrim.shouldTrim(PageCacheTrim.Mem(6000 * 1024, 5000 * 1024), 1000 * 1024))
+    @Test fun aQuarterGigabyteReadSinceTheLastTrimCounts() = assertTrue(PageCacheTrim.shouldTrim(PageCacheTrim.Mem(2200 * 1024, 1300 * 1024), 1000 * 1024))
+    // MemFree counts the Movable zone, which page cache cannot use: a Thor was killed with 3.7 GB free.
+    @Test fun trimsWithPlentyFree() = assertTrue(PageCacheTrim.shouldTrim(PageCacheTrim.Mem(3700 * 1024, 1300 * 1024), 1000 * 1024))
+    @Test fun plentyFreeStillSkipsSmallBuildUp() = assertFalse(PageCacheTrim.shouldTrim(PageCacheTrim.Mem(6000 * 1024, 1200 * 1024), 1000 * 1024))
     @Test fun lowFreeAcceptsSmallerBuildUp() = assertTrue(PageCacheTrim.shouldTrim(PageCacheTrim.Mem(500 * 1024, 1200 * 1024), 1000 * 1024))
+    @Test fun listIsReusedForTwoMinutes() {
+        assertFalse(PageCacheTrim.stale(10_000, 129_999))
+        assertTrue(PageCacheTrim.stale(10_000, 130_000))
+    }
 
-    @Test fun aQuickRestartReusesOnlyTheSameLibraryUntilTheOriginalDeadline() {
-      val card = java.io.File("/storage/card")
+    private fun paths(vararg names: String) = names.map { it.toByteArray() }
+    private fun List<ByteArray>.names() = map { String(it) }
+
+    @Test fun aRefreshedListOwesOnlyItsNewFiles() =
+        assertEquals(listOf("/c"), PageCacheTrim.unadvised(paths("/a", "/b"), paths("/a", "/b", "/c"), missed = false).names())
+
+    @Test fun aListATrimWaitedForOwesAllItsFiles() =
+        assertEquals(listOf("/a", "/b"), PageCacheTrim.unadvised(null, paths("/a", "/b"), missed = true).names())
+
+    @Test fun aFirstListNoTrimNeededOwesNothing() =
+        assertEquals(emptyList<String>(), PageCacheTrim.unadvised(null, paths("/a"), missed = false).names())
+
+    private val local = File("/guest")
+    private val card = File("/storage/card")
+    private val recent = PageCacheTrim.RecentScan()
+    private fun session() = PageCacheTrim.Lists(local, recent)
+
+    @Test fun aRestartCanTrimTheCardBeforeTheGuestWalkFinishes() {
       val files = listOf(byteArrayOf(0xff.toByte()))
-      val recent = PageCacheTrim.RecentScan()
-      val finished = 41_481L
-      val deadline = finished + PageCacheTrim.RESCAN_MS
+      val previous = session()
+      previous.publish(card, 0, files) { true }
+      previous.publish(local, 1, paths("/private")) { true }
+      val next = session()
+      val deadline = PageCacheTrim.RESCAN_MS
 
-      assertTrue(recent.publish(card, finished, files) { true })
-      assertSame(files, recent.lookup(card, deadline - 1))
-      assertNull(recent.lookup(java.io.File("/storage/other"), deadline - 1))
-      assertNull(recent.lookup(card, deadline))
+      assertSame(files, next.forTrim(card, deadline - 1))
+      assertNull(next.forTrim(local, deadline - 1))
+      assertNull(next.forTrim(File("/storage/other"), deadline - 1))
+      assertFalse(next.needsScan(card, deadline - 1))
+      assertTrue(next.needsScan(card, deadline))
+      assertNull(session().forTrim(card, deadline))
+    }
+
+    @Test fun aWarmScanKeepsLateAdviceLocalToTheCurrentSession() {
+      val first = session()
+      assertNull(first.forTrim(card, 0))
+      first.publish(card, 1, paths("/old")) { true }
+      val next = session()
+      assertFalse(next.needsScan(card, 2))
+      assertTrue(next.takeLate().isEmpty())
+      assertEquals(listOf("/old"), next.forTrim(card, 3)?.names())
+      next.publish(card, 1 + PageCacheTrim.RESCAN_MS, paths("/old", "/new")) { true }
+      assertEquals(listOf("/new"), next.takeLate().names())
+      assertEquals(listOf("/old"), first.takeLate().names())
     }
 
     @Test fun aCancelledCollectorCannotPublishItsPartialListWhenTheServiceRunsAgain() {
@@ -39,24 +80,22 @@ class PageCacheTrimTest {
       running = false
       assertFalse(active.asBoolean)
       running = true
-      val recent = PageCacheTrim.RecentScan()
-      val root = java.io.File("/storage/card")
-      assertFalse(recent.publish(root, 0, listOf("partial".toByteArray()), active))
-      assertNull(recent.lookup(root, 1))
+      val first = session()
+      assertFalse(first.publish(card, 0, paths("/partial"), active))
+      assertNull(first.forTrim(card, 1))
+      assertNull(session().forTrim(card, 1))
     }
 
     @Test fun aCancelledWalkAndAnOldExpiryCannotReplaceANewerScan() {
-      val root = java.io.File("/storage/card")
-      val recent = PageCacheTrim.RecentScan()
-      val current = listOf("current".toByteArray())
-
-      assertTrue(recent.publish(root, 0, emptyList()) { true })
-      assertTrue(recent.publish(root, 1000, current) { true })
-      assertFalse(recent.publish(root, 2000, listOf("partial".toByteArray())) { false })
+      val current = paths("/current")
+      val first = session()
+      assertTrue(first.publish(card, 0, emptyList()) { true })
+      assertTrue(session().publish(card, 1000, current) { true })
+      assertFalse(first.publish(card, 2000, paths("/partial")) { false })
       recent.expire(PageCacheTrim.RESCAN_MS)
-      assertSame(current, recent.lookup(root, PageCacheTrim.RESCAN_MS))
+      assertSame(current, session().forTrim(card, PageCacheTrim.RESCAN_MS))
       recent.expire(PageCacheTrim.RESCAN_MS + 1000)
-      assertNull(recent.lookup(root, PageCacheTrim.RESCAN_MS + 1000))
+      assertNull(session().forTrim(card, PageCacheTrim.RESCAN_MS + 1000))
     }
 
     @Test fun bigFilesSkipLinksButEnterALinkedRoot() {

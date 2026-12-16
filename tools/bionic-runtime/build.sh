@@ -39,14 +39,15 @@ GAMESCOPE_COMMIT=8f212644c46460549035971ab914421180f61a7c
 GAMESCOPE_PATCHES="0117-wsi-cache-present-bypass-check.patch 0119-wsi-default-images-under-limiter.patch"
 VULKAN_HEADERS_TAG=v1.4.341
 # The bionic DroidDeck-Proton layer the pack is made for: linked against (libwayland-client) and checked against, not packed.
-# Layer v18: DroidDeck-Proton 11-14.1 (Valve Wine a47c73f52fd7, as GE-Proton11-14), the build Bannerlator ships; it
-# carries the ARM64EC code-map and unwind fixes the 12.8 layer had (5ebfaa6f, 2515a989, e88fab40). This build adds the
-# original Xbox fixes on top of v18 (special APC delivery, boot video aperture, 0 timer resolution: each off unless
-# droiddeck-game-env sets its variable; FileAllocationInfo, MFCreateWaveFormatEx NULL size), and the fixed MAC for the
-# interfaces Android randomizes that Bannerlator's layers have (83b31019), so machine-bound activations stay valid.
-LAYER_URL=https://github.com/The412Banner/proton-wine/releases/download/build-bionic-layers-20261212-ogxbox-stablemac/DroidDeck-proton-11.0-14.1-arm64ec.wcp
-LAYER_SHA256=2d144a5fc2e02725faf44f22cce06992d24c9f6960d0719c1532643f52cd1ccb   # proton-wine 8e23ab05 (run 49030837953)
-LAYER_VERSION=14.1
+# Layer 19.1: DroidDeck-Proton 11.0-19.1 (Valve Wine 7f082c6b, as GE-Proton11-19). It is the 14.1 layer's Bionic branch
+# (ARM64EC code-map/unwind fixes, original Xbox fixes, fixed MAC 83b31019, EA/GOG/Epic launcher fixes, 16 KB layout)
+# merged onto that Valve base, plus CachyOS's wineserver memory-view tree, FSR fullscreen fixes and ARM spin-lock series.
+LAYER_URL=https://github.com/The412Banner/proton-wine/releases/download/build-bionic-layers-20261215-ge1119/DroidDeck-Proton-11.0-19.1-arm64ec.wcp
+LAYER_SHA256=8a65241ff3ebf08d3b82dda6bf02a0ae82da4acba9111470efcddd3d1f4ec44a   # proton-wine cab24cd7 (run 49541584989), GE-Proton11-19 Valve base
+LAYER_VERSION=19.1
+# Builds count r1, r2, ... per layer version: the pack run number before the first build of this LAYER_VERSION.
+# Set it again when LAYER_VERSION changes.
+LAYER_REV_BASE=423
 # Packed into the DroidDeck-Bionic tool next to the layer: FEX with Android-built unix libraries, and default
 # DXVK / VKD3D-Proton (DroidDeck components can swap these in files/lib/wine/{dxvk,vkd3d-proton} later).
 FEX_URL=https://github.com/Droid-Deck/DroidDeck-Components/releases/download/FEXCore-2611.1/FEXCore-2611.1-unix.wcp
@@ -224,7 +225,9 @@ tar --zstd -cf "$OUT/droiddeck-bionic-runtime-$REV.tar.zst" -C "$WORK" droiddeck
 du -sh "$PACK" "$OUT"/*.tar.zst
 
 echo "== DroidDeck-Bionic tool: layer + this pack + FEX + DXVK/VKD3D + tool scripts, in Proton's layout"
-NAME="DroidDeck-Bionic-$LAYER_VERSION-r${BUILD_NUMBER:-0}"
+REV_NUMBER=$(( ${BUILD_NUMBER:-0} - LAYER_REV_BASE ))
+[ "$REV_NUMBER" -ge 1 ] || REV_NUMBER=${BUILD_NUMBER:-0}
+NAME="DroidDeck-Bionic-$LAYER_VERSION-r$REV_NUMBER"
 T="$WORK/tool/$NAME"
 mkdir -p "$T/files" "$T/bionic"
 tar --zstd -xf "$WORK/layer.wcp" -C "$T/files" bin lib share prefixPack.txz
@@ -266,7 +269,7 @@ cp "$HERE/tool/toolmanifest.vdf" "$T/"
 # ...) into compatdata/<app>/pfx only for tools whose name contains "proton" (a case-insensitive search in
 # steamclient.so's compat manager); without it Steam Cloud skipped every such save rule. The folder, the version file and
 # the release keep $NAME, which is what DroidDeck matches on.
-sed -e "s/@NAME@/$NAME-Proton/" -e "s/@DISPLAY@/DroidDeck-Bionic $LAYER_VERSION r${BUILD_NUMBER:-0}/" "$HERE/tool/compatibilitytool.vdf.in" > "$T/compatibilitytool.vdf"
+sed -e "s/@NAME@/$NAME-Proton/" -e "s/@DISPLAY@/DroidDeck-Bionic $LAYER_VERSION r$REV_NUMBER/" "$HERE/tool/compatibilitytool.vdf.in" > "$T/compatibilitytool.vdf"
 echo "$(date -u +%s) $NAME" > "$T/version"
 {
   echo "$NAME: DroidDeck runtime pack $REV + layer + FEX/DXVK/VKD3D"
