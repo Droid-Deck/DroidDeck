@@ -2237,6 +2237,10 @@
     <string name="nexus_paste_key">Επικόλληση κλειδιού</string>
     <string name="nexus_clipboard_empty">Αντιγράψτε πρώτα το κλειδί API από το Nexus Mods.</string>
     <string name="nexus_key_rejected">Το Nexus Mods δεν δέχτηκε αυτό το κλειδί.</string>
+    <string name="nexus_sign_in">Σύνδεση</string>
+    <string name="nexus_account_browser">Για περιήγηση δεν χρειάζεται λογαριασμός. Για λήψη, συνδεθείτε με τον λογαριασμό σας Nexus Mods στο πρόγραμμα περιήγησης ή επικολλήστε ένα προσωπικό κλειδί API.</string>
+    <string name="nexus_sign_in_waiting">Εγκρίνετε το DroidDeck στη σελίδα του Nexus Mods στο πρόγραμμα περιήγησης και μετά επιστρέψτε εδώ.</string>
+    <string name="nexus_sign_in_failed">Η σύνδεση στο Nexus Mods δεν ολοκληρώθηκε: %1$s</string>
     <string name="nexus_premium">Premium: τα mods κατεβαίνουν αμέσως</string>
     <string name="nexus_free">Δωρεάν λογαριασμός: κάθε λήψη ανοίγει το Nexus Mods, όπου πατάτε \"Slow download\"</string>
     <string name="nexus_sign_out">Αποσύνδεση</string>
@@ -2294,6 +2298,11 @@
     <string name="nexus_needs">Απαιτεί</string>
     <string name="nexus_need_missing">Λείπει</string>
     <string name="nexus_need_get">Λήψη</string>
+    <string name="nexus_need_page">Σελίδα mod</string>
+    <string name="nexus_need_install_file">Εγκατάσταση αρχείου</string>
+    <string name="nexus_need_download">Δεν είναι εγκατεστημένο. Κατεβάστε το από τη σελίδα του mod και μετά εγκαταστήστε το αρχείο.</string>
+    <string name="nexus_need_download_named">Δεν είναι εγκατεστημένο. Κατεβάστε το αρχείο με όνομα «%1$s» από τη σελίδα του mod και μετά εγκαταστήστε το.</string>
+    <string name="nexus_need_pick">Επιλέξτε το αρχείο %1$s που κατεβάσατε</string>
     <string name="bottom_page_mirror">Καθρέφτης</string>
     <string name="bottom_mirror_pick">Σύρετε πάνω από το μέρος του παιχνιδιού που θέλετε να εμφανίζεται εδώ, όπως ο μικρός χάρτης.</string>
     <string name="bottom_mirror_save">Αποθήκευση περιοχής</string>

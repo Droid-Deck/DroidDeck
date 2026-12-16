@@ -2237,6 +2237,10 @@
     <string name="nexus_paste_key">Kulcs beillesztése</string>
     <string name="nexus_clipboard_empty">Előbb másold ki az API-kulcsodat a Nexus Modsról.</string>
     <string name="nexus_key_rejected">A Nexus Mods nem fogadta el a kulcsot.</string>
+    <string name="nexus_sign_in">Bejelentkezés</string>
+    <string name="nexus_account_browser">A böngészéshez nem kell fiók. A letöltéshez jelentkezz be a böngészőben a Nexus Mods-fiókoddal, vagy illessz be egy személyes API-kulcsot.</string>
+    <string name="nexus_sign_in_waiting">Engedélyezd a DroidDecket a Nexus Mods oldalán a böngésződben, majd gyere vissza ide.</string>
+    <string name="nexus_sign_in_failed">A Nexus Mods-bejelentkezés nem fejeződött be: %1$s</string>
     <string name="nexus_premium">Prémium: a modok azonnal letöltődnek</string>
     <string name="nexus_free">Ingyenes fiók: minden letöltés megnyitja a Nexus Modsot, ahol a \"Slow download\" gombot nyomod meg</string>
     <string name="nexus_sign_out">Kijelentkezés</string>
@@ -2294,6 +2298,11 @@
     <string name="nexus_needs">Szükséges</string>
     <string name="nexus_need_missing">Hiányzik</string>
     <string name="nexus_need_get">Beszerzés</string>
+    <string name="nexus_need_page">Mod oldala</string>
+    <string name="nexus_need_install_file">Fájl telepítése</string>
+    <string name="nexus_need_download">Nincs telepítve. Töltsd le a mod oldaláról, majd telepítsd a fájlt.</string>
+    <string name="nexus_need_download_named">Nincs telepítve. Töltsd le a mod oldaláról a(z) „%1$s” nevű fájlt, majd telepítsd.</string>
+    <string name="nexus_need_pick">Válaszd ki a letöltött %1$s fájlt</string>
     <string name="bottom_page_mirror">Tükör</string>
     <string name="bottom_mirror_pick">Húzd át a játék azon részét, amelyet itt szeretnél látni, például a minitérképet.</string>
     <string name="bottom_mirror_save">Terület mentése</string>
