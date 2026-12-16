@@ -119,7 +119,7 @@ static void check_smaa_tables(void) {
     for (int k = 0; k < 3; k++) {
         targets[k]->img = (VkImage)(uintptr_t)(30 + k); targets[k]->w = 1280; targets[k]->h = 720;
     }
-    vkp_effects_set_screen(0, 0, 1, 100, 2, 0, 0, 0);
+    vkp_effects_set_screen(0, 0, 1, 100, 2, 0, 0, 0, 0);
     for (unsigned frame = 1; frame <= 2; frame++) {
         int w, h;
         assert(vkp_effects_run(VK_NULL_HANDLE, (VkImage)(uintptr_t)10, 1280, 720, 1280, 720, &w, &h) == g_t[0].img);
@@ -140,7 +140,7 @@ static void check_settle_quarantine(void) {
     g_rp = (VkRenderPass)(uintptr_t)5;
     g_pipe[P_COLOR] = (VkPipeline)(uintptr_t)7;
     g_ready = 1;
-    vkp_effects_set_screen(0.1f, 0, 1, 100, 0, 0, 0, 0);
+    vkp_effects_set_screen(0.1f, 0, 1, 100, 0, 0, 0, 0, 0);
     VkImage input = (VkImage)(uintptr_t)10;
     int w = 0, h = 0;
 

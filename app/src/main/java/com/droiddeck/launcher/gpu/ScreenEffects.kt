@@ -124,7 +124,7 @@ object ScreenEffectLooks {
         val t = l.effects
         t.brightness == e.brightness && t.contrast == e.contrast && abs(t.gamma - e.gamma) < 0.005f &&
             t.saturation == e.saturation && t.effectiveCas == e.effectiveCas &&
-            t.aaMode == e.aaMode && t.crtMode == e.crtMode && t.crtCurvature == e.crtCurvature && t.toon == e.toon && t.ntsc == e.ntsc && t.deband == e.deband &&
+            t.aaMode == e.aaMode && t.crtMode == e.crtMode && (!t.crt || t.crtCurvature == e.crtCurvature) && t.toon == e.toon && t.ntsc == e.ntsc && t.deband == e.deband &&
             (l.scalingMode == null || l.scalingMode == upscaler)
     }
 }

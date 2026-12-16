@@ -1190,7 +1190,8 @@ static VkImage effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int 
                             (s->crt == 4) ? P_CRT_LOTTES :
                             (s->crt == 5) ? P_CRT_PVM :
                             (s->crt == 7) ? P_CRT_HYLLIAN : P_CRT_GEOM;
-                    pass_dual(cmd, g_pipe[p], dst, cur_ds, g_crt_glow_b.ds, &pc, sizeof(pc));
+                    VkDescriptorSet crt_sets[2] = {cur_ds, g_crt_glow_b.ds};
+                    pass_sets(cmd, g_rp, g_pipe[p], dst, crt_sets, 2, &pc, sizeof(pc));
                 } else if (s->crt == 6) {
                     pass(cmd, g_pipe[P_CRT_LCD], dst, cur_ds, &pc, sizeof(pc));
                 } else {

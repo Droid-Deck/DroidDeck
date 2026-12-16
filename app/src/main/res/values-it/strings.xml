@@ -804,6 +804,15 @@
     <string name="drawer_fxaa">FXAA (smussatura dei bordi)</string>
     <string name="drawer_toon">Contorni cartoon</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Classico</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">LCD portatile</string>
+    <string name="drawer_crt_curvature">Curvatura CRT</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Filtro delle texture</string>
     <string name="drawer_texture_hint">Giochi DirectX 9–11, dal prossimo avvio.</string>

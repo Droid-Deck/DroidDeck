@@ -800,6 +800,15 @@
     <string name="drawer_fxaa">FXAA(가장자리 보정)</string>
     <string name="drawer_toon">툰 윤곽선</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">클래식</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">휴대용 LCD</string>
+    <string name="drawer_crt_curvature">CRT 곡률</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">텍스처 필터링</string>
     <string name="drawer_texture_hint">DirectX 9–11 게임, 다음 실행부터 적용.</string>
