@@ -210,6 +210,13 @@ dd_components() {
     cm_rows+=("$comp"$'\\t'"$rel"$'\\t'"$sum"$'\\t'"$src")
     [ "$src" != "-" ] && [ -f "$base/$rel" ] && cm_files+=("$base/$rel")
   done <<< "$cm_selected"
+  if [ ${#cm_rows[@]} -gt 0 ] && declare -F dd_x86_64_proton >/dev/null && dd_x86_64_proton "$base"; then
+    # Keep the same tool locked through exec: FEX can load these files long after the wrapper hands off.
+    local cm_tool_id cm_lock_fd
+    cm_tool_id=$(stat -Lc '%d-%i' -- "$base") || exit 1
+    exec {cm_lock_fd}>>"$cm_dir/tool-$cm_tool_id.lock" || exit 1
+    flock -n "$cm_lock_fd" || { echo "droiddeck-proton: components: $cm_tool is busy or could not be locked" >&2; exit 1; }
+  fi
   if [ ${#cm_files[@]} -gt 0 ]; then
     while read -r h p; do cm_sums["$p"]=$h; done < <(sha256sum -- "${cm_files[@]}" 2>/dev/null)
   fi

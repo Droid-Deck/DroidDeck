@@ -3,6 +3,8 @@ import json
 import os
 from pathlib import Path
 import runpy
+import select
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -270,6 +272,54 @@ class AntiCheatRoutingTest(unittest.TestCase):
                        env=env, check=True, timeout=30)
         routed = json.loads(self.record.read_text())
         self.assertEqual((routed["pipewire"], routed["ld"]), ("0", "/usr/local/lib"))
+
+    def test_x86_64_component_selection_is_exclusive_until_fex_exits(self):
+      tool = self.tool("Proton x86_64")
+      (tool / "version").write_text("1 build\n")
+      wrapper = tool / "droiddeck-proton-wrap"
+      wrapper.write_text(COMPAT["extra_wrapper_sh"]("proton").replace("/usr/local/bin/droiddeck-fex", str(self.fex)))
+      wrapper.chmod(0o755)
+      self.fex.write_text("#!/bin/bash\necho ready\nread -r release\n")
+      component = "files/lib/wine/x86_64-windows/dxgi.dll"
+      state = self.root / ".local/share/droiddeck-components"
+      state.mkdir(parents=True)
+      with (state / "desired.tsv").open("w") as selections:
+        for app in ("101", "202"):
+          source = state / app
+          source.write_text(app)
+          digest = hashlib.sha256(app.encode()).hexdigest()
+          selections.write(f"{app}\t{tool.name}\tbuild\tdxvk\t{component}\t{digest}\t{source}\n")
+      twin = shutil.copytree(tool, self.root / "other" / tool.name)
+      alias = self.root / "alias" / tool.name
+      alias.parent.mkdir()
+      alias.symlink_to(tool)
+
+      def environment(app):
+        return {"PATH": os.environ["PATH"], "HOME": str(self.root), "STEAM_COMPAT_DATA_PATH": f"/compatdata/{app}"}
+
+      def launch(folder, app="202", verb="waitforexitandrun"):
+        return subprocess.run([folder / wrapper.name, verb, "game.exe"], env=environment(app),
+                              input="release\n", capture_output=True, text=True, timeout=10)
+
+      with subprocess.Popen([wrapper, "waitforexitandrun", "game.exe"], env=environment("101"),
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as first:
+        try:
+          self.assertTrue(select.select([first.stdout], [], [], 10)[0])
+          self.assertEqual("ready\n", first.stdout.readline())
+          blocked = launch(alias)
+          self.assertNotEqual(0, blocked.returncode)
+          self.assertIn("busy", blocked.stderr)
+          self.assertEqual("", blocked.stdout)
+          self.assertEqual(0, launch(tool, verb="run").returncode)
+          self.assertEqual(0, launch(tool, app="303").returncode)
+          self.assertEqual(0, launch(twin).returncode)
+          self.assertEqual("202", (twin / component).read_text())
+          self.assertEqual("101", (tool / component).read_text())
+        finally:
+          first.communicate("release\n", timeout=10)
+      self.assertEqual(0, first.returncode)
+      self.assertEqual(0, launch(tool).returncode)
+      self.assertEqual("202", (tool / component).read_text())
 
     def test_x86_64_wrapper_applies_components_cleans_libpath_and_disables_pipewire(self):
         tool = self.tool("DroidDeck-Proton-11.0-1-x86_64", x86_64=True)
