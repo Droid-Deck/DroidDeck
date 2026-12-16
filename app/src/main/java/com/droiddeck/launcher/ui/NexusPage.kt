@@ -140,6 +140,11 @@ internal fun NexusPage(s: FrontEndState, modifier: Modifier) {
     LaunchedEffect(incoming, targets, NexusInstaller.busy, NexusInstaller.choosing) {
         val link = incoming ?: return@LaunchedEffect
         if (NexusInstaller.busy != null || NexusInstaller.choosing != null) return@LaunchedEffect
+        // A file the user installed already answered the request this link comes from.
+        if (withContext(Dispatchers.IO) { NexusInstaller.takeSuperseded(context, link) }) {
+            if (NexusInstaller.incoming == link) NexusInstaller.incoming = null
+            return@LaunchedEffect
+        }
         val match = targets.list.firstOrNull { it.game.domain == link.domain }
         val target = withContext(Dispatchers.IO) { NexusInstaller.waitingFor(context, link) } ?: match?.target
         if (target == null) {

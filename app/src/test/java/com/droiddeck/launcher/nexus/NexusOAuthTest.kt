@@ -11,6 +11,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -74,10 +75,16 @@ class NexusOAuthTest {
         assertFalse(NexusOAuth.isCallback(Uri.parse("droiddeck://settings/nexus")))
     }
 
-    @Test fun theBuildUsesTheClientAndRedirectNexusRegistered() {
-        assertEquals("droiddeck", BuildConfig.NEXUS_OAUTH_CLIENT)
+    @Test fun theRedirectIsTheOneNexusRegisteredAndIsNotADownloadLink() {
         assertEquals("nxm://oauth/callback", NexusOAuth.REDIRECT)
-        assertNull(NexusInstaller.parseLink(Uri.parse(NexusOAuth.REDIRECT + "?code=x&state=y")))
+        assertTrue(NexusOAuth.isCallback(callback("code=x&state=y")))
+        assertNull(NexusInstaller.parseLink(callback("code=x&state=y")))
+    }
+
+    @Test fun aDefaultBuildUsesTheRegisteredClient() {
+        // A build given its own -PnexusOAuthClient, or none, is not the default one.
+        assumeTrue(BuildConfig.NEXUS_OAUTH_CLIENT.isNotEmpty() && BuildConfig.NEXUS_OAUTH_CLIENT == "droiddeck")
+        assertEquals("droiddeck", NexusOAuth.client)
     }
 
     @Test fun theCallbackSignsIn() {

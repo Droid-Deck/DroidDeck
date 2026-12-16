@@ -123,8 +123,31 @@ object NexusInstaller {
     @Synchronized
     fun waitingFor(context: Context, link: Link): Target? {
         val o = runCatching { JSONObject(pending(context).readText()) }.getOrNull()?.optJSONObject("${link.domain}/${link.modId}/${link.fileId}") ?: return null
-        if (System.currentTimeMillis() - o.optLong("at") > PENDING_MS) return null
+        if (System.currentTimeMillis() - o.optLong("at") > PENDING_MS || o.optBoolean("superseded")) return null
         return Target(o.getLong("key"), o.getString("name"), File(o.getString("dir")), o.optString("prefix").ifEmpty { null }?.let(::File))
+    }
+
+    /** Marks the site requests for [modId] in game [key] as answered by a file the user installed, so a link that returns for one installs nothing. */
+    @Synchronized
+    private fun supersedeWaiting(context: Context, domain: String, modId: Int, key: Long) {
+        val all = runCatching { JSONObject(pending(context).readText()) }.getOrNull() ?: return
+        var changed = false
+        all.keys().asSequence().toList().forEach { k ->
+            val o = all.optJSONObject(k) ?: return@forEach
+            if (k.startsWith("$domain/$modId/") && o.optLong("key") == key) { o.put("superseded", true); changed = true }
+        }
+        if (changed) write(pending(context), all.toString())
+    }
+
+    /** True, once, for a link whose request a file install answered; the link is then not installed. */
+    @Synchronized
+    fun takeSuperseded(context: Context, link: Link): Boolean {
+        val id = "${link.domain}/${link.modId}/${link.fileId}"
+        val all = runCatching { JSONObject(pending(context).readText()) }.getOrNull() ?: return false
+        if (all.optJSONObject(id)?.optBoolean("superseded") != true) return false
+        all.remove(id)
+        write(pending(context), all.toString())
+        return true
     }
 
     @Synchronized
@@ -180,6 +203,7 @@ object NexusInstaller {
                 progress = -1f
                 val mod = Installed(target.key, domain, 0, modId, 0, modName, name, "", emptyList(), 0, 0)
                 installArchive(app, target, mod, archive, File(work, "files"))
+                supersedeWaiting(app, domain, modId, target.key)
                 app.getString(R.string.nexus_installed, modName, target.name)
             } catch (e: Choosing) {
                 app.getString(R.string.nexus_fomod_choose, modName)

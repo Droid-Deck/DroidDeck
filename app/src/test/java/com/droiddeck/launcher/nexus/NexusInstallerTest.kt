@@ -7,6 +7,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -286,6 +288,27 @@ class NexusInstallerTest {
         assertTrue(File(game, "Data/SkyUI_SE.esp").isFile)
         assertTrue(download.isFile)
         assertEquals("SkyUI_5_2_SE-12604-5-2SE.zip", installed(12604).fileName)
+    }
+
+    @Test
+    fun aFileInstallAnswersTheSiteRequestForTheSameMod() {
+        val link = NexusInstaller.Link("skyrimspecialedition", 12604, 5, "k", System.currentTimeMillis() + 60_000)
+        val pending = File(context.filesDir, "nexus/pending.json")
+        pending.parentFile!!.mkdirs()
+        val other = "skyrimspecialedition/999/5"
+        pending.writeText(org.json.JSONObject()
+            .put("skyrimspecialedition/12604/5", org.json.JSONObject().put("key", target.key).put("name", target.name).put("dir", game.path).put("at", System.currentTimeMillis()))
+            .put(other, org.json.JSONObject().put("key", target.key).put("name", target.name).put("dir", game.path).put("at", System.currentTimeMillis())).toString())
+        assertNotNull(NexusInstaller.waitingFor(context, link))
+
+        assertTrue(NexusInstaller.installFile(context, target, "skyrimspecialedition", 12604, "SkyUI", zip("SkyUI.zip", mapOf("SkyUI_SE.esp" to plugin("Skyrim.esm")))))
+        val until = System.currentTimeMillis() + 30_000
+        while ((NexusInstaller.busy != null || NexusInstaller.note == null) && System.currentTimeMillis() < until) Thread.sleep(50)
+
+        assertNull(NexusInstaller.waitingFor(context, link))
+        assertTrue(NexusInstaller.takeSuperseded(context, link))
+        assertFalse(NexusInstaller.takeSuperseded(context, link))
+        assertNotNull(NexusInstaller.waitingFor(context, link.copy(modId = 999)))
     }
 
     @Test
