@@ -67,9 +67,7 @@ class KeepTopActivity : Activity() {
 
         /** Returns whether the guard was started; only once [holdAudioFocus] has succeeded. */
         fun show(context: Context, displayId: Int): Boolean {
-            if (stoodDown || (audioFocus == null && gameAssistant(context))) return false
-            // Without this feature Android ignores the launch display and would put the guard over the game.
-            if (!context.packageManager.hasSystemFeature(PackageManager.FEATURE_ACTIVITIES_ON_SECONDARY_DISPLAYS)) return false
+            if (stoodDown || (audioFocus == null && gameAssistant(context)) || !canStart(context)) return false
             if (up) {
                 if (guardDisplay == displayId) return false
                 release()
@@ -85,6 +83,10 @@ class KeepTopActivity : Activity() {
                 true
             }.onFailure { Log.w(TAG, "could not guard display $displayId", it) }.getOrDefault(false)
         }
+
+        // Without this feature Android ignores the launch display and would put the guard over the game.
+        private fun canStart(context: Context) =
+            context.packageManager.hasSystemFeature(PackageManager.FEATURE_ACTIVITIES_ON_SECONDARY_DISPLAYS)
 
         /** The page was shown again: a guard that stood down for a touch or a lost audio focus may return. */
         fun rearm() {
@@ -111,6 +113,7 @@ class KeepTopActivity : Activity() {
         fun holdAudioFocus(context: Context): Boolean {
             if (audioFocus != null) return true
             if (!gameAssistant(context)) return true
+            if (!canStart(context)) return false
             val manager = context.getSystemService(AudioManager::class.java) ?: return false
             val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                 .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).build())
