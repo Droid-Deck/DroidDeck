@@ -392,6 +392,69 @@ class SyncTest(unittest.TestCase):
         self.sync()
         self.assertEqual(self.cloud.files[name][0], b"played")
 
+    def test_a_batch_that_cannot_be_recorded_is_closed_at_once(self):
+        name = self.new_save()
+
+        def full(*a):
+            raise OSError("no space")
+
+        with mock.patch.object(MC.Sync, "note_open", full), self.assertRaises(OSError):
+            self.sync()
+        self.assertEqual((self.cloud.open_batch, self.cloud.begun), (None, None))
+        self.assertFalse(MC.UPLOAD_OPEN[0])
+        self.sync()
+        self.assertEqual(self.cloud.files[name][0], b"played")
+
+    def test_a_batch_is_closed_though_what_was_sent_cannot_be_written_down(self):
+        name = self.new_save()
+        real = MC.Sync.save_state
+
+        def full(sync):
+            if "Cloud.ClientCommitFileUpload#1" in self.cloud.calls:
+                raise OSError("no space")
+            real(sync)
+
+        with mock.patch.object(MC.Sync, "save_state", full), self.assertRaises(OSError):
+            self.sync()
+        self.assertEqual((self.cloud.open_batch, self.cloud.begun), (None, None))
+        self.assertEqual(self.cloud.files[name][0], b"played")
+
+    def test_a_stop_while_a_file_changed_in_the_cloud_is_retagged_leaves_nothing_open(self):
+        name = PREFIX + "ManualSave-1/sav.dat"
+        self.cloud.put(name, b"one", platforms=("Windows", "MacOS"))
+        real = self.cloud.call
+
+        def changed_meanwhile(method, body):
+            if method == "Cloud.ClientBeginFileUpload#1":
+                self.cloud.files[name] = (b"two",) + self.cloud.files[name][1:]
+            return real(method, body)
+
+        self.cloud.kill_at = name
+        with mock.patch.object(self.cloud, "call", changed_meanwhile):
+            self.sync()
+        self.assertIn("stopped", self.log.getvalue())
+        self.assertEqual((self.cloud.open_batch, self.cloud.begun), (None, None))
+        self.assertFalse((self.data / "windows-cloud" / "upload").exists())
+
+    def test_a_newer_cloud_copy_of_a_save_written_through_its_link_keeps_this_devices_copy(self):
+        name = PREFIX + "ManualSave-1/sav.dat"
+        self.cloud.put(name, b"one")
+        self.sync()
+        save = self.saves / "ManualSave-1" / "sav.dat"
+        save.write_bytes(b"written through")
+        os.utime(save, (2000, 2000), follow_symlinks=False)
+        os.utime(save, (2000, 2000))
+        self.cloud.put(name, b"pc again", ts=3000)
+
+        def no_links(*a):
+            raise OSError("no links here")
+
+        with mock.patch.object(MC.Sync, "link", no_links):
+            self.sync()
+        self.assertEqual(save.read_bytes(), b"pc again")
+        kept = [p.read_bytes() for p in (self.data / "windows-cloud" / "conflicts").rglob("*") if p.is_file()]
+        self.assertEqual(kept, [b"written through"])
+
     def test_a_stop_ends_the_process_at_once_unless_an_upload_is_open(self):
         with mock.patch.object(MC.os, "kill") as kill, mock.patch.object(MC.signal, "signal"):
             MC.stop(MC.signal.SIGTERM, None)

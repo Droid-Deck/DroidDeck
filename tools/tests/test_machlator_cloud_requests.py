@@ -113,8 +113,11 @@ class CloudRequestTest(unittest.TestCase):
             marker.write_text("%d 1\n" % os.getpid())
             helper.sync_after_game(1091500, str(self.tmp / "machlator"))
             self.assertEqual(len(started), 1, "waits for the sync that is running")
-            self.assertTrue(marker.exists())
-            marker.unlink()
+            self.assertFalse(marker.exists())
+            helper.cloud_runs[1091500].code = 0
+            helper.start_wanted(1091500)
+            self.assertEqual(len(started), 2, "and follows it")
+            del started[1]
             # Steam was not signed in online: the sync is run again, a minute apart, until one succeeds.
             helper.cloud_runs[1091500].returncode = helper.cloud_runs[1091500].code = 1
             helper.retry_after_game(1091500)
@@ -156,10 +159,20 @@ class CloudRequestTest(unittest.TestCase):
             helper.cloud_sync(True, 1091500)
             self.assertEqual(len(started), 1, "one sync at a time")
             helper.cloud_runs[1091500].code = 0
+            helper.start_wanted(1091500)
+            self.assertEqual(len(started), 2, "a retry asked for meanwhile follows the sync that ran")
+            helper.cloud_runs[1091500].code = 0
             helper.cloud_sync(False, 1091500)
-            self.assertEqual(len(started), 1, "Steam reporting it again soon after starts nothing")
+            helper.start_wanted(1091500)
+            self.assertEqual(len(started), 2, "Steam reporting it again soon after starts nothing yet")
+            helper.cloud_wanted[1091500] = (0, helper.cloud_wanted[1091500][1])
+            helper.start_wanted(1091500)
+            self.assertEqual(len(started), 3, "it is followed once the gap has passed")
+            helper.cloud_runs[1091500].code = 0
+            helper.cloud_sync(False, 1091500)
             helper.cloud_sync(True, 1091500)
-            self.assertEqual(len(started), 2, "the player's retry does")
+            self.assertEqual(len(started), 4, "the player's retry is followed at once")
+            self.assertEqual(helper.cloud_wanted, {})
 
 
 if __name__ == "__main__":

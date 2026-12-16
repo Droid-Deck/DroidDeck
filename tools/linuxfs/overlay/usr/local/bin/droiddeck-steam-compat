@@ -1257,6 +1257,7 @@ class Helper:
         self.cloud_dirs = {}
         self.cloud_runs = {}
         self.cloud_owed = {}
+        self.cloud_wanted = {}
         self.cloud_auto = {}
 
     def sync_cloud(self):
@@ -1275,6 +1276,7 @@ class Helper:
             for appid, data in self.cloud_dirs.items():
                 self.sync_after_game(appid, data)
                 self.retry_after_game(appid)
+                self.start_wanted(appid)
             if self.cloud_page is not self.page:
                 self.page.call("Runtime.addBinding", {"name": CLOUD_BINDING})
                 if self.page.evaluate(CLOUD_JS) not in ("installed", "present"):
@@ -1292,8 +1294,7 @@ class Helper:
                 pid, start = source.read().split()
         except (OSError, ValueError):
             return
-        run = self.cloud_runs.get(appid)
-        if process_start(pid) == start or run is not None and run.poll() is None:
+        if process_start(pid) == start:
             return
         try:
             os.unlink(marker)
@@ -1305,7 +1306,7 @@ class Helper:
     def retry_after_game(self, appid):
         """A sync after a game that failed (Steam was not signed in online, say) is run again until one succeeds."""
         run = self.cloud_runs.get(appid)
-        if appid not in self.cloud_owed or run is not None and run.poll() is None:
+        if appid not in self.cloud_owed or appid in self.cloud_wanted or run is not None and run.poll() is None:
             return
         if run is not None and run.returncode == 0:
             del self.cloud_owed[appid]
@@ -1314,16 +1315,23 @@ class Helper:
             self.cloud_owed[appid] = time.monotonic() + CLOUD_RETRY_GAP
 
     def cloud_sync(self, asked, appid, why=None):
-        data = self.cloud_dirs.get(appid)
-        run = self.cloud_runs.get(appid)
-        if data is None or run is not None and run.poll() is None:
+        """Asks for one sync of an app. It starts once no other runs for the app; one Steam's status asked for also
+        waits out the gap, as Steam reports the same state again whenever the cloud changes."""
+        if appid not in self.cloud_dirs:
             return
-        # Steam reports the same state again whenever the cloud changes; only the player's own retry is always followed.
-        if not asked and time.monotonic() < self.cloud_auto.get(appid, 0):
+        at = 0 if asked else self.cloud_auto.get(appid, 0)
+        wanted = self.cloud_wanted.get(appid)
+        if wanted is None or at < wanted[0]:
+            self.cloud_wanted[appid] = (at, why or ("retry in Steam" if asked else "Steam reports it out of sync"))
+        self.start_wanted(appid)
+
+    def start_wanted(self, appid):
+        data, run, wanted = self.cloud_dirs.get(appid), self.cloud_runs.get(appid), self.cloud_wanted.get(appid)
+        if data is None or wanted is None or run is not None and run.poll() is None or time.monotonic() < wanted[0]:
             return
+        del self.cloud_wanted[appid]
         self.cloud_auto[appid] = time.monotonic() + CLOUD_AUTO_GAP
-        say("syncing the Windows saves of app %d (%s)"
-            % (appid, why or ("retry in Steam" if asked else "Steam reports it out of sync")))
+        say("syncing the Windows saves of app %d (%s)" % (appid, wanted[1]))
         self.cloud_runs[appid] = start_cloud_sync(data, appid)
 
     def sync_controls(self):

@@ -513,18 +513,27 @@ class Sync:
 
     def begin_batch(self, names, deleted):
         self.same_account()
-        for attempt in range(PENDING_TRIES):
-            try:
-                reply = self.steam.call("Cloud.BeginAppUploadBatch#1", pb(
-                    (1, self.appid), (2, "DroidDeck " + socket.gethostname()), (3, names), (4, deleted)))
-                break
-            except SteamError as e:
-                if e.eresult != EPENDING or attempt == PENDING_TRIES - 1:
-                    raise
-                time.sleep(PENDING_WAIT)
-        batch = first(reply, 1, 0)
+        # From here a stop is answered by closing the batch, not by ending at once.
         UPLOAD_OPEN[0] = True
-        self.note_open(batch)
+        try:
+            for attempt in range(PENDING_TRIES):
+                try:
+                    reply = self.steam.call("Cloud.BeginAppUploadBatch#1", pb(
+                        (1, self.appid), (2, "DroidDeck " + socket.gethostname()), (3, names), (4, deleted)))
+                    break
+                except SteamError as e:
+                    if e.eresult != EPENDING or attempt == PENDING_TRIES - 1:
+                        raise
+                    time.sleep(PENDING_WAIT)
+        except BaseException:
+            UPLOAD_OPEN[0] = False
+            raise
+        batch = first(reply, 1, 0)
+        try:
+            self.note_open(batch)
+        except BaseException:
+            self.close_open(batch, None, None, 2)
+            raise
         return batch
 
     def upload(self, changed, deleted):
@@ -578,8 +587,10 @@ class Sync:
                     pass
             result = EOK
         finally:
-            self.save_state()
-            self.close_open(batch, sending, digest, result)
+            try:
+                self.save_state()
+            finally:
+                self.close_open(batch, sending, digest, result)
 
     def tag_for_windows(self, cloud):
         """Files of the Windows build that are in step here, or are that platform's own, lose their other platform
@@ -590,10 +601,14 @@ class Sync:
         if not names:
             return
         batch = self.begin_batch(names, [])
+        sending = digest = None
         try:
             for name in names:
                 info = cloud[name]
                 digest = bytes.fromhex(info["sha"])
+                # A file changed in the cloud since it was listed is not a duplicate: Steam begins it.
+                self.note_open(batch, name, digest)
+                sending = name
                 try:
                     self.steam.call("Cloud.ClientBeginFileUpload#1", pb(
                         (1, self.appid), (2, info["size"]), (3, info["size"]), (4, digest), (5, info["ts"]),
@@ -601,10 +616,12 @@ class Sync:
                 except SteamError as e:
                     if e.eresult != EDUPLICATE:
                         raise
+                    sending = None
                     continue
                 self.steam.call("Cloud.ClientCommitFileUpload#1", pb((1, False), (2, self.appid), (3, digest), (4, name)))
+                sending = None
         finally:
-            self.close_open(batch, None, None, EOK)
+            self.close_open(batch, sending, digest, EOK)
 
     @staticmethod
     def process_start(pid):
@@ -705,13 +722,16 @@ class Sync:
             keep.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, keep)
             cached = self.cache_path(name)
+            # A save written through its link is the cache's file: replacing that file is the whole change.
+            linked = os.path.islink(path) and os.path.realpath(path) == os.path.realpath(cached)
             try:
                 if self.local_sha(cached) != info["sha"]:
                     cached.parent.mkdir(parents=True, exist_ok=True)
                     os.replace(staged, cached)
                     self.shas.pop(str(cached), None)
                 # One step puts the link over the save, so the slot is never empty.
-                self.link(name, cached)
+                if not linked:
+                    self.link(name, cached)
             except OSError as e:
                 say("%s: the cloud's newer copy could not be put in place (%s)" % (name, e))
                 keep.unlink()
