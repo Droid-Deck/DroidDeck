@@ -123,13 +123,12 @@ class KeyboardHost(
         if (control != null) {
             deadAccent = 0
             when (control) {
-                BACKSPACE -> deleteSurrounding(1, 0)
-                FORWARD_DELETE -> deleteSurrounding(0, 1)
-                ENTER -> {
+                BACKSPACE -> deleteSurroundingInCodePoints(1, 0)
+                FORWARD_DELETE -> deleteSurroundingInCodePoints(0, 1)
+                else -> {
                     finishComposing()
-                    type(ENTER.toString())
+                    type(control.toString())
                 }
-                else -> type(control.toString())
             }
             return
         }
@@ -307,7 +306,7 @@ class KeyboardHost(
                     controlRoutes[event.keyCode] ?: !event.isModified()
                 }
                 if (!soft) return this@KeyboardHost.sendKeyEvent(event)
-                if (control == ENTER) finishComposingText()
+                if (control == ENTER || control == TAB) finishComposingText()
                 sendText(control.toString())
                 return true
             }

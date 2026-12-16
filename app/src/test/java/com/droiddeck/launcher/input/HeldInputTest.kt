@@ -1,9 +1,24 @@
 package com.droiddeck.launcher.input
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HeldInputTest {
+    @Test
+    fun isHeldTracksActiveOwners() {
+        val input = HeldInput { _, _ -> }
+        assertFalse(input.isHeld(33))
+        input.set(8, 33, true)
+        assertTrue(input.isHeld(33))
+        input.set(16, 33, true)
+        input.set(8, 33, false)
+        assertTrue(input.isHeld(33))
+        input.set(16, 33, false)
+        assertFalse(input.isHeld(33))
+    }
+
     @Test
     fun normalRoutingUsesDefaultEmitter() {
         val events = mutableListOf<Pair<Int, Boolean>>()

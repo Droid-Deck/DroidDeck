@@ -197,8 +197,20 @@ public final class WaylandCompositor {
     }
 
     private static volatile TextInputListener textInputListener;
+    private static volatile boolean textInputReported;
+    private static volatile boolean textInputEnabled;
+    private static volatile String textInputProgram;
+    private static volatile int textInputX;
+    private static volatile int textInputY;
+    private static volatile int textInputW;
+    private static volatile int textInputH;
 
-    public static void setTextInputListener(TextInputListener l) { textInputListener = l; }
+    public static void setTextInputListener(TextInputListener l) {
+        textInputListener = l;
+        if (l != null && textInputReported) {
+            l.onTextInput(textInputEnabled, textInputProgram, textInputX, textInputY, textInputW, textInputH);
+        }
+    }
 
     public static void clearTextInputListener(TextInputListener l) {
         if (textInputListener == l) textInputListener = null;
@@ -206,6 +218,13 @@ public final class WaylandCompositor {
 
     @SuppressWarnings("unused")
     static void onTextInput(boolean enabled, String program, int x, int y, int w, int h) {
+        textInputEnabled = enabled;
+        textInputProgram = program;
+        textInputX = x;
+        textInputY = y;
+        textInputW = w;
+        textInputH = h;
+        textInputReported = true;
         TextInputListener l = textInputListener;
         if (l != null) l.onTextInput(enabled, program, x, y, w, h);
     }

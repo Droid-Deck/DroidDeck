@@ -4492,43 +4492,63 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private data class HardwarePressKey(val deviceId: Int, val keyCode: Int)
-    private class HardwarePress(val host: KeyboardHost?)
+    private enum class HardwareRoute { GUEST, TEXT, SWALLOW }
+    private class HardwarePress(val route: HardwareRoute, val host: KeyboardHost? = null)
 
     private fun routeHardwareKey(event: KeyEvent): Boolean {
         val key = HardwarePressKey(event.deviceId, event.keyCode)
         if (event.action == KeyEvent.ACTION_UP) {
             val press = hardwarePresses.remove(key) ?: return false
-            return press.host != null
+            return press.route != HardwareRoute.GUEST
         }
         if (event.action != KeyEvent.ACTION_DOWN) return false
         if (event.repeatCount == 0) {
-            val host = visibleAndroidKeyboard()
-            if (host != null && textInputDeliveryReady() && host.handlesHardwareKey(event)) {
-                host.typeHardwareKey(event)
-                hardwarePresses[key] = HardwarePress(host)
+            val evdev = com.droiddeck.launcher.input.GuestKeys.evdevKey(event)
+            if (evdev > 0 && heldKeys.isHeld(evdev)) {
+                hardwarePresses[key] = HardwarePress(HardwareRoute.SWALLOW)
                 return true
             }
-            hardwarePresses[key] = HardwarePress(null)
+            val host = visibleAndroidKeyboard()
+            if (host != null && host.handlesHardwareKey(event) && textInputDeliveryReady()) {
+                host.typeHardwareKey(event)
+                hardwarePresses[key] = HardwarePress(HardwareRoute.TEXT, host)
+                return true
+            }
+            hardwarePresses[key] = HardwarePress(HardwareRoute.GUEST)
             return false
         }
         val press = hardwarePresses[key]
         if (press == null) {
-            hardwarePresses[key] = HardwarePress(null)
+            hardwarePresses[key] = HardwarePress(HardwareRoute.GUEST)
             return false
         }
-        val host = press.host ?: return false
-        host.typeHardwareKey(event)
-        return true
+        when (press.route) {
+            HardwareRoute.SWALLOW -> return true
+            HardwareRoute.GUEST -> return false
+            HardwareRoute.TEXT -> {
+                val host = press.host ?: return false
+                host.typeHardwareKey(event)
+                return true
+            }
+        }
+    }
+
+    fun forgetHardwareHost(host: KeyboardHost) {
+        val forgotten = hardwarePresses.keys.filter { hardwarePresses[it]?.host === host }
+        for (key in forgotten) hardwarePresses[key] = HardwarePress(HardwareRoute.SWALLOW)
     }
 
     private fun visibleAndroidKeyboard(): KeyboardHost? {
         val primary = keyboard
-        if (primary?.visible == true && window.decorView.hasWindowFocus()) return primary
+        if (primary != null && primary.visible && windowFocused(window.decorView)) return primary
         val presentation = secondScreenPresentation
         val second = presentation?.visibleKeyboardHost()
-        if (second != null && presentation?.window?.decorView?.hasWindowFocus() == true) return second
-        return primary?.takeIf { it.visible } ?: second
+        if (second != null && windowFocused(presentation?.window?.decorView)) return second
+        return null
     }
+
+    private fun windowFocused(view: View?): Boolean =
+        view != null && (!view.isAttachedToWindow || view.hasWindowFocus())
 
     private fun textInputDeliveryReady(): Boolean = guestTextInputActive || sessionTextInput.fallbackAvailable()
 
@@ -6845,10 +6865,16 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         heldButtons.release(1 or 2 or 8 or 16)
     }
 
+    private fun swallowHardwarePresses() {
+        for (key in hardwarePresses.keys) {
+            hardwarePresses[key] = HardwarePress(HardwareRoute.SWALLOW)
+        }
+    }
+
     private fun releaseHeldKeys() {
         guestKeysDown.toList().forEach { sendGuestKey(it, false) }
         heldKeys.release(8 or 16 or 32)
-        hardwarePresses.clear()
+        swallowHardwarePresses()
         keyboard?.cancelHardwareTyping()
         secondScreenPresentation?.cancelHardwareTyping()
     }

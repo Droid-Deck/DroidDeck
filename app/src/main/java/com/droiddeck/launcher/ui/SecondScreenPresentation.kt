@@ -261,7 +261,10 @@ class SecondScreenPresentation(
         closePanel()
         closeTerminal()
         dropChat()
-        keyboardHost?.hide()
+        val host = keyboardHost
+        host?.hide()
+        host?.cancelHardwareTyping()
+        if (host != null) sessionActivity.forgetHardwareHost(host)
         keyboardHost = null
         controlsView = null
         dismiss()
@@ -370,7 +373,10 @@ class SecondScreenPresentation(
         if (created) wake()
         dropChat()
         fieldKeyboard = false
-        keyboardHost?.hide()
+        val host = keyboardHost
+        host?.hide()
+        host?.cancelHardwareTyping()
+        if (host != null) sessionActivity.forgetHardwareHost(host)
         keyboardHost = null
         keyboardShown.value = false
         keyboardPending = false

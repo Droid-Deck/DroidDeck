@@ -178,6 +178,101 @@ class SessionHardwareKeyboardTest {
         assertEquals(listOf("30:1", "30:0"), CompositorShadow.orderedKeys)
     }
 
+    @Test fun secondPhysicalKeyWhileGuestHoldsItRawIsSuppressed() {
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER, deviceId = 42)))
+        assertEquals(listOf(28 to 1), CompositorShadow.keys)
+        showAndroidKeyboard()
+
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER, deviceId = 43)))
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER, deviceId = 43, repeat = 1)))
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER, deviceId = 43)))
+
+        assertTrue("a second text tap must not release the raw hold", CompositorShadow.texts.isEmpty())
+        assertEquals(listOf(28 to 1), CompositorShadow.keys)
+
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER, deviceId = 42)))
+        assertEquals(listOf(28 to 1, 28 to 0), CompositorShadow.keys)
+    }
+
+    @Test fun secondPrintableKeyWhileGuestHoldsItRawIsSuppressed() {
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, deviceId = 42)))
+        showAndroidKeyboard()
+
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, deviceId = 43)))
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A, deviceId = 43)))
+
+        assertTrue("a duplicate text tap must not release the raw hold", CompositorShadow.texts.isEmpty())
+        assertEquals(listOf(30 to 1), CompositorShadow.keys)
+
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A, deviceId = 42)))
+        assertEquals(listOf(30 to 1, 30 to 0), CompositorShadow.keys)
+    }
+
+    @Test fun forgettingSecondScreenHostStopsItsHeldPress() {
+        showAndroidKeyboard()
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)))
+        assertEquals(listOf("a"), CompositorShadow.texts)
+
+        activity.forgetHardwareHost(keyboard)
+
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, repeat = 1)))
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A)))
+        assertEquals(listOf("a"), CompositorShadow.texts)
+        assertTrue(CompositorShadow.keys.isEmpty())
+    }
+
+    @Test fun releaseHeldKeysSwallowsLateTextAndRawUps() {
+        showAndroidKeyboard()
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)))
+        assertEquals(listOf("a"), CompositorShadow.texts)
+
+        ReflectionHelpers.callInstanceMethod<Unit>(activity, "releaseHeldKeys")
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A)))
+        assertEquals(listOf("a"), CompositorShadow.texts)
+        assertTrue(CompositorShadow.keys.isEmpty())
+    }
+
+    @Test fun releaseHeldKeysSwallowsLateUpForRawHold() {
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_W)))
+        assertEquals(listOf(17 to 1), CompositorShadow.keys)
+
+        ReflectionHelpers.callInstanceMethod<Unit>(activity, "releaseHeldKeys")
+        assertEquals(listOf(17 to 1, 17 to 0), CompositorShadow.keys)
+
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_W)))
+        assertEquals(listOf(17 to 1, 17 to 0), CompositorShadow.keys)
+    }
+
+    @Test fun waylandTextInputStateReplaysWhenListenerRegisters() {
+        reportWaylandTextInput(true)
+        val seen = mutableListOf<Boolean>()
+        val listener = WaylandCompositor.TextInputListener { enabled, _, _, _, _, _ -> seen += enabled }
+        WaylandCompositor.setTextInputListener(listener)
+        try {
+            assertEquals(listOf(true), seen)
+        } finally {
+            WaylandCompositor.clearTextInputListener(listener)
+            val activityListener = ReflectionHelpers.getField<WaylandCompositor.TextInputListener>(
+                activity, "guestTextInputListener")
+            WaylandCompositor.setTextInputListener(activityListener)
+            reportWaylandTextInput(false)
+        }
+    }
+
+    private fun reportWaylandTextInput(enabled: Boolean) {
+        val method = WaylandCompositor::class.java.getDeclaredMethod(
+            "onTextInput",
+            Boolean::class.javaPrimitiveType!!,
+            String::class.java,
+            Int::class.javaPrimitiveType!!,
+            Int::class.javaPrimitiveType!!,
+            Int::class.javaPrimitiveType!!,
+            Int::class.javaPrimitiveType!!,
+        )
+        method.isAccessible = true
+        method.invoke(null, enabled, "guest", 1, 2, 3, 4)
+    }
+
     private fun addKeyboardDevice(id: Int) {
         val device = InputDeviceBuilder.newBuilder().setId(id).setName("Test keyboard $id")
             .setDescriptor("test-keyboard-$id").setExternal(true).setSources(InputDevice.SOURCE_KEYBOARD)

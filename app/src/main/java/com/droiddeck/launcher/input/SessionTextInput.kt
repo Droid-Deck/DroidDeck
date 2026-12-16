@@ -5,6 +5,7 @@ import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.wayland.WaylandCompositor
@@ -43,6 +44,8 @@ private class SessionTextDelivery(private val appContext: Context) {
     private val lock = Any()
     private var generation = 0L
     @Volatile private var active = false
+    private var fallbackCheckedAt = 0L
+    private var fallbackPresent = false
     private var owner: Any? = null
     private var focusCheck: (() -> Boolean)? = null
     private var executor: ScheduledThreadPoolExecutor? = null
@@ -82,6 +85,7 @@ private class SessionTextDelivery(private val appContext: Context) {
             focusCheck = hasFocus
             active = true
             executor = queue
+            fallbackCheckedAt = 0L
             if (failedToken != 0) scheduleRetryLocked(failedToken, INITIAL_DELAY_MS)
         }
         WaylandCompositor.setTextInputFallbackListener(guestListener)
@@ -93,6 +97,8 @@ private class SessionTextDelivery(private val appContext: Context) {
             owner = null
             focusCheck = null
             active = false
+            fallbackCheckedAt = 0L
+            fallbackPresent = false
             generation += 1
             val queue = executor
             val open = socket
@@ -302,8 +308,15 @@ private class SessionTextDelivery(private val appContext: Context) {
     }
 
     fun fallbackAvailable(): Boolean {
-        val running = synchronized(lock) { active }
-        return running && endpoint().exists()
+        val now = SystemClock.uptimeMillis()
+        synchronized(lock) {
+            if (!active || pendingToken != 0 || runningToken != 0 || failedToken != 0) return false
+            if (fallbackCheckedAt == 0L || now - fallbackCheckedAt >= FALLBACK_CHECK_MS) {
+                fallbackCheckedAt = now
+                fallbackPresent = endpoint().exists()
+            }
+            return fallbackPresent
+        }
     }
 
     private fun endpoint(): File = File(LinuxRuntime.sessionRoot(appContext), "text-input.sock")
@@ -329,6 +342,7 @@ private class SessionTextDelivery(private val appContext: Context) {
         const val TAG = "SessionTextInput"
         const val MAX_BYTES = 65536
         const val TIMEOUT_MS = 3000
+        const val FALLBACK_CHECK_MS = 500L
         const val INITIAL_DELAY_MS = 500L
         const val MAX_DELAY_MS = 5000L
     }

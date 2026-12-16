@@ -630,6 +630,78 @@ class KeyboardHostTest {
         assertTrue(keys.isEmpty())
     }
 
+    @Config(sdk = [33])
+    @Test fun physicalBackspaceRemovesWholeEmojiFromComposition() {
+        host.show()
+        idle()
+        val connection = connection()
+        connection.setComposingText("中😀", 1)
+
+        val backspace = hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL)
+        assertTrue(host.handlesHardwareKey(backspace))
+        host.typeHardwareKey(backspace)
+        idle()
+        assertTrue("backspace inside the composition must not edit the guest", texts.isEmpty())
+
+        val enter = hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)
+        host.typeHardwareKey(enter)
+        idle()
+
+        assertEquals(listOf("中", "\r"), texts)
+        assertTrue(keys.isEmpty())
+    }
+
+    @Config(sdk = [33])
+    @Test fun physicalForwardDeleteRemovesWholeEmojiBeforeTheCursor() {
+        host.show()
+        idle()
+        val connection = connection()
+        connection.setComposingText("😀中", 0)
+
+        val forwardDelete = hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_FORWARD_DEL)
+        assertTrue(host.handlesHardwareKey(forwardDelete))
+        host.typeHardwareKey(forwardDelete)
+        idle()
+        assertTrue("forward delete inside the composition must not edit the guest", texts.isEmpty())
+
+        val enter = hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)
+        host.typeHardwareKey(enter)
+        idle()
+
+        assertEquals(listOf("中", "\r"), texts)
+        assertTrue(keys.isEmpty())
+    }
+
+    @Config(sdk = [33])
+    @Test fun physicalTabFinishesCompositionFirst() {
+        host.show()
+        idle()
+        val connection = connection()
+        connection.setComposingText("中文", 1)
+
+        val tab = hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB)
+        assertTrue(host.handlesHardwareKey(tab))
+        host.typeHardwareKey(tab)
+        idle()
+
+        assertEquals(listOf("中文", "\t"), texts)
+        assertTrue(keys.isEmpty())
+    }
+
+    @Config(sdk = [33])
+    @Test fun softTabFinishesCompositionFirst() {
+        host.show()
+        idle()
+        val connection = connection()
+        connection.setComposingText("中文", 1)
+
+        assertTrue(connection.sendKeyEvent(keyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB)))
+        idle()
+
+        assertEquals(listOf("中文", "\t"), texts)
+        assertTrue(keys.isEmpty())
+    }
+
     private fun hardwareKey(action: Int, keyCode: Int, metaState: Int = 0, repeat: Int = 0) =
         KeyEvent(0L, 0L, action, keyCode, repeat, metaState, 42, 0, 0, InputDevice.SOURCE_KEYBOARD)
 
