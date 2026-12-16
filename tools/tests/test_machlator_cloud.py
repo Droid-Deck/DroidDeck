@@ -37,7 +37,7 @@ class FakeCloud:
         class Put(http.server.BaseHTTPRequestHandler):
             def do_PUT(self):
                 cloud.received = self.rfile.read(int(self.headers["Content-Length"]))
-                self.send_response(200)
+                self.send_response(500 if cloud.refuse_transfers else 200)
                 self.end_headers()
 
             def log_message(self, *a):
@@ -49,7 +49,7 @@ class FakeCloud:
     def put(self, name, data, ts=1000, platforms=("Windows",)):
         # Steam's download URLs stop working once the file is replaced.
         if name in self.paths:
-            self.paths[name].unlink()
+            self.paths[name].unlink(missing_ok=True)
         self.serial += 1
         blob = self.paths[name] = self.blobs / str(self.serial)
         blob.write_bytes(data)
@@ -61,6 +61,7 @@ class FakeCloud:
         return ["Windows"] if mask == 1 else ["All"]
 
     steam_id = "76561198000000001"
+    refuse_transfers = False
 
     def account(self):
         return self.steam_id
@@ -92,6 +93,8 @@ class FakeCloud:
                           (6, 0), (7, MC.first(req, 2)))
             return MC.unpb(MC.pb((2, block)))
         if method == "Cloud.ClientCommitFileUpload#1":
+            if not MC.first(req, 1):
+                return {1: [0]}
             self.put(self.uploading, self.received, self.ts, self.named(self.mask))
             return {1: [1]}
         if method == "Cloud.ClientDeleteFile#1":
@@ -231,6 +234,98 @@ class SyncTest(unittest.TestCase):
         self.assertEqual([k.read_bytes() for k in kept], [b"handheld 1"])
         self.sync()
         self.assertIn(PREFIX + "QuickSave-1/sav.dat", self.cloud.files)
+
+    def test_a_save_stays_in_its_slot_until_the_clouds_newer_copy_is_here(self):
+        name = PREFIX + "QuickSave-1/sav.dat"
+        self.cloud.put(name, b"pc 1", ts=1000)
+        self.sync()
+        save = self.saves / "QuickSave-1" / "sav.dat"
+        save.unlink()
+        save.write_bytes(b"handheld")
+        os.utime(save, (2000, 2000))
+        self.cloud.put(name, b"pc 2", ts=3000)
+        self.cloud.paths[name].unlink()
+        self.sync()
+        self.sync()
+        self.assertEqual(save.read_bytes(), b"handheld")
+        self.assertFalse((self.data / "windows-cloud" / "conflicts").exists())
+        self.cloud.put(name, b"pc 2", ts=3000)
+        self.sync()
+        self.assertEqual(save.read_bytes(), b"pc 2")
+        kept = list((self.data / "windows-cloud" / "conflicts").rglob("sav.dat.*"))
+        self.assertEqual([k.read_bytes() for k in kept], [b"handheld"])
+
+    def test_what_another_account_wrote_here_is_never_sent_as_the_owners(self):
+        self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"one", ts=1000)
+        self.sync()
+        owner, files = self.cloud.steam_id, dict(self.cloud.files)
+        self.cloud.steam_id = "76561198000000002"
+        self.cloud.files = {}
+        self.sync()
+        edited = self.saves / "ManualSave-1" / "sav.dat"
+        edited.unlink()
+        edited.write_bytes(b"theirs")
+        os.utime(edited, (5000, 5000))
+        made = self.saves / "ManualSave-9" / "sav.dat"
+        made.parent.mkdir()
+        made.write_bytes(b"theirs too")
+        self.cloud.steam_id, self.cloud.files = owner, files
+        for _ in range(2):
+            self.sync()
+            self.assertNotIn("Cloud.BeginAppUploadBatch#1", self.cloud.calls)
+            self.assertEqual(self.cloud.files[PREFIX + "ManualSave-1/sav.dat"][0], b"one")
+            self.assertEqual(edited.read_bytes(), b"theirs")
+            self.assertEqual(made.read_bytes(), b"theirs too")
+        # The owner's game writing the slot makes it theirs again.
+        made.write_bytes(b"the owner played")
+        self.sync()
+        self.assertEqual(self.cloud.files[PREFIX + "ManualSave-9/sav.dat"][0], b"the owner played")
+        # A newer copy from the PC comes in, and the other account's is kept aside.
+        self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"pc later", ts=9000)
+        self.sync()
+        self.assertEqual(edited.read_bytes(), b"pc later")
+        kept = list((self.data / "windows-cloud" / "conflicts").rglob("sav.dat.*"))
+        self.assertEqual([k.read_bytes() for k in kept], [b"theirs"])
+
+    def test_a_refused_transfer_leaves_the_clouds_copy_as_it_was(self):
+        self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"one")
+        self.sync()
+        save = self.saves / "ManualSave-1" / "sav.dat"
+        save.write_bytes(b"played")
+        self.cloud.refuse_transfers = True
+        with self.assertRaises(MC.SteamError):
+            self.sync()
+        self.assertEqual(self.cloud.files[PREFIX + "ManualSave-1/sav.dat"][0], b"one")
+        self.cloud.refuse_transfers = False
+        self.sync()
+        self.assertEqual(self.cloud.files[PREFIX + "ManualSave-1/sav.dat"][0], b"played")
+
+    def test_a_cloud_name_that_would_leave_the_cache_is_not_synced(self):
+        sync = MC.Sync(self.data, APP, self.cloud)
+        for bad in (".%./sav.dat", "ManualSave-1/%.%.%", "%/sav.dat", "ManualSave-1/.."):
+            self.assertIsNone(sync.home_path(PREFIX + bad), bad)
+        self.assertIsNotNone(sync.home_path(PREFIX + "ManualSave-1/100%.dat"))
+
+    def test_a_save_dated_before_1970_still_goes_up(self):
+        with self.assertRaises(ValueError):
+            MC.varint(-1)
+        self.assertEqual(MC.varint(0), bytes([0]))
+        save = self.saves / "ManualSave-1" / "sav.dat"
+        save.parent.mkdir(parents=True)
+        save.write_bytes(b"old clock")
+        os.utime(save, (-1, -1))
+        self.sync()
+        self.assertEqual(self.cloud.files[PREFIX + "ManualSave-1/sav.dat"][:2], (b"old clock", 0))
+
+    def test_links_work_when_the_data_folder_is_named_relatively(self):
+        self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"one")
+        here = os.getcwd()
+        self.addCleanup(os.chdir, here)
+        os.chdir(self.tmp)
+        with contextlib.redirect_stdout(self.log):
+            MC.Sync("machlator", APP, self.cloud).run()
+        os.chdir(here)
+        self.assertEqual((self.saves / "ManualSave-1" / "sav.dat").read_bytes(), b"one")
 
     def test_a_mac_save_newer_than_the_pcs_goes_up_on_the_first_sync(self):
         self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"pc", ts=1000)

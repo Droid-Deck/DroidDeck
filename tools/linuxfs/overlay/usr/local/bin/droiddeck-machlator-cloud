@@ -54,6 +54,8 @@ def say(msg):
 # --- protobuf, just what the Cloud service messages need -----------------------------------------------------------
 
 def varint(n):
+    if n < 0:
+        raise ValueError("no negative numbers in these messages")
     out = bytearray()
     while True:
         b = n & 0x7F
@@ -131,7 +133,7 @@ def text(fields, num):
 # Sends one service method over the client's CM connection: Steam's UI wraps a message body and a response type in its
 # protobuf envelope; both are stand-ins here that carry the raw bytes.
 CALL_JS = """(async () => {
-  const method = %s, body = Uint8Array.from(atob(%s), c => c.charCodeAt(0));
+  const method = %s, body = Uint8Array.from(atob(%s), c => c.charCodeAt(0)), account = %s;
   let req;
   window.webpackChunksteamui.push([[Symbol("dd-cloud")], {}, r => { req = r; }]);
   let wrap = null;
@@ -148,6 +150,9 @@ CALL_JS = """(async () => {
   if (!wrap) throw new Error("no protobuf envelope in Steam's UI");
   const transport = window.g_FriendsUIApp?.m_CMInterface?.m_ServiceTransport;
   if (!transport || !window.g_FriendsUIApp.m_CMInterface.m_bLoggedOn) throw new Error("Steam is not signed in online");
+  if (account && String((App.m_CurrentUser || {}).strSteamID || "") !== account) {
+    throw new Error("the signed-in Steam account changed during the sync");
+  }
   class Body { serializeBinary() { return body; } toObject() { return {}; } static fromObject(x) { return x; } }
   class Raw {
     static deserializeBinaryFromReader(msg, reader) {
@@ -174,6 +179,8 @@ class SteamError(Exception):
 class DevTools:
     def __init__(self, port, timeout=60):
         self.port, self.timeout = port, timeout
+        # Once set, every call is sent only while this account is the one signed in, checked in the same step.
+        self.expected = None
 
     def _ws_url(self):
         with urllib.request.urlopen("http://127.0.0.1:%d/json" % self.port, timeout=10) as r:
@@ -251,7 +258,8 @@ class DevTools:
             s.close()
 
     def call(self, method, body):
-        value = self.evaluate(CALL_JS % (json.dumps(method), json.dumps(base64.b64encode(body).decode())))
+        value = self.evaluate(CALL_JS % (json.dumps(method), json.dumps(base64.b64encode(body).decode()),
+                                         json.dumps(self.expected or "")))
         reply = json.loads(value)
         if reply["eresult"] != EOK:
             error = SteamError("%s answered %s %s" % (method, reply["eresult"], reply["message"]))
@@ -313,8 +321,9 @@ def enumerate_files(steam, appid):
 class Sync:
     def __init__(self, data_dir, appid, steam):
         self.appid, self.steam = appid, steam
-        self.home = Path(data_dir) / "home"
-        self.cache = Path(data_dir) / "windows-cloud"
+        data_dir = Path(os.path.abspath(data_dir))  # the home's links name the cache by its full path
+        self.home = data_dir / "home"
+        self.cache = data_dir / "windows-cloud"
         self.state_path = self.cache / "state.json"
         self.owner_path = self.cache / "account"
         self.shared_path = self.cache / "other-account"
@@ -343,7 +352,8 @@ class Sync:
         for prefix, folder in self.layouts:
             if name.startswith(prefix):
                 parts = name[len(prefix):].split("/")
-                if len(parts) > 1 and all(p and p not in (".", "..") for p in parts):
+                # The cache keeps a name without its "%", so what is left of each part must still be a plain name.
+                if len(parts) > 1 and all(p.replace("%", "") not in ("", ".", "..") for p in parts):
                     return self.home / folder / "/".join(parts)
         return None
 
@@ -440,7 +450,7 @@ class Sync:
                 digest = hashlib.sha1(data).digest()
                 self.same_account()
                 begin = self.steam.call("Cloud.ClientBeginFileUpload#1", pb(
-                    (1, self.appid), (2, len(data)), (3, len(data)), (4, digest), (5, int(os.stat(path).st_mtime)),
+                    (1, self.appid), (2, len(data)), (3, len(data)), (4, digest), (5, max(0, int(os.stat(path).st_mtime))),
                     (6, name), (7, PLATFORM_WINDOWS), (10, False), (13, batch)))
                 if first(begin, 1, 0):
                     raise SteamError("Steam asked to encrypt %s" % name)
@@ -557,7 +567,7 @@ class Sync:
         if not owner:
             self.cache.mkdir(parents=True, exist_ok=True)
             self.owner_path.write_text(account + "\n")
-        self.account = account
+        self.account = self.steam.expected = account
         self.load_state()
         cloud = enumerate_files(self.steam, self.appid)
         mapped = {n: i for n, i in cloud.items() if self.home_path(n)}
@@ -565,6 +575,10 @@ class Sync:
 
         # Made or changed here: sent up unless the cloud changed since this device last synced the file.
         changed, conflicts, held = {}, [], set()
+        # Another account's game ran in this home since the last sync. What it wrote is never sent as the owner's:
+        # it stays in the home, recorded as not the owner's, until the owner's game writes that save again or the
+        # cloud's copy changes (then it is kept aside and the cloud's copy comes in).
+        shared = self.shared_path.exists()
         for name, path in local.items():
             synced = self.state.get(name, {}).get("sha")
             remote = mapped.get(name, {}).get("sha")
@@ -576,6 +590,14 @@ class Sync:
                     self.state[name] = {"sha": sha}
                 continue
             if sha == synced:
+                continue
+            if shared:
+                self.state[name] = {**self.state.get(name, {}), "foreign": sha}
+            if sha == self.state.get(name, {}).get("foreign"):
+                if remote and remote != synced:
+                    conflicts.append(name)
+                else:
+                    held.add(name)
                 continue
             # Older than the cloud's copy is never the game's own write: Machlator's home archive can carry a save made
             # on another device and put it back over the link before the game starts.
@@ -590,11 +612,10 @@ class Sync:
                     held.add(name)  # neither copy replaces the other until the next sync can keep both
                     continue
             changed[name] = path
-        # Another account's game ran in this home since the last sync: a save it removed is not the owner's deletion,
-        # and comes back from the cloud.
-        if self.shared_path.exists():
-            for name in [n for n in self.state if n not in local]:
-                self.state.pop(name)
+        # A save that account removed is not the owner's deletion either, and comes back from the cloud.
+        for name in [n for n, s in self.state.items() if n not in local and (shared or "foreign" in s)]:
+            self.state.pop(name)
+        if shared:
             self.save_state()
             self.shared_path.unlink()
         # Deleted here: only files this device had in step with the cloud, and only while the game's folder still
@@ -603,6 +624,12 @@ class Sync:
                    and mapped[n]["sha"] == s.get("sha") and local and self.scan_complete]
         for name in conflicts:
             path = local[name]
+            # The save stays where the game finds it until the cloud's copy is here to take its place.
+            info, staged = mapped[name], self.staged_path(name)
+            if info["sha"] not in (self.local_sha(self.cache_path(name)), self.local_sha(staged)) \
+                    and not self.try_download(name, info, staged):
+                held.add(name)
+                continue
             keep = self.conflict_path(name)
             keep.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, keep)
