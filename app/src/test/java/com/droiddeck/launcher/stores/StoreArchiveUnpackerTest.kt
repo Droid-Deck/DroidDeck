@@ -56,27 +56,6 @@ class StoreArchiveUnpackerTest {
         assertFalse(out.resolve("Data/new.esp").exists())
     }
 
-    @Test fun linksThatOnlyLeadDownInsideTheFolderCanStay() {
-        val outside = tmp.newFolder("outside")
-        val staged = tmp.newFolder("staged")
-        staged.resolve("lib").mkdirs()
-        staged.resolve("lib/libfoo.so.1").writeText("so")
-        staged.resolve("textures").mkdirs()
-        assumeTrue("this host cannot make symbolic links", link(staged.resolve("lib/libfoo.so"), File("libfoo.so.1")))
-        link(staged.resolve("alias"), File("textures"))
-        link(staged.resolve("lib/up"), File("../textures"))
-        link(staged.resolve("lib/self"), File("."))
-        link(staged.resolve("away"), outside)
-
-        assertEquals(3, StoreArchiveUnpacker.dropLinks(staged, keepContained = true))
-
-        assertTrue(Files.isSymbolicLink(staged.resolve("lib/libfoo.so").toPath()))
-        assertTrue(Files.isSymbolicLink(staged.resolve("alias").toPath()))
-        for (gone in listOf("lib/up", "lib/self", "away")) {
-            assertFalse(gone, Files.exists(staged.resolve(gone).toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS))
-        }
-    }
-
     @Test fun readOnlyFoldersCanBeMergedAndDeleted() {
         val out = tmp.newFolder("out")
         out.resolve("Data/Scripts").mkdirs()

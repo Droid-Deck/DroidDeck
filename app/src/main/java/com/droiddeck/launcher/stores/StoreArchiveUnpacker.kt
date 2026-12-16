@@ -29,8 +29,6 @@ internal class StoreArchiveUnpacker(
 ) {
     var work: File = File("")
     var limit = Long.MAX_VALUE
-    /** Fail an archive that holds symbolic links instead of unpacking it without them. */
-    var refuseLinks = false
 
     class TooLarge : java.io.IOException()
 
@@ -108,14 +106,13 @@ internal class StoreArchiveUnpacker(
                     tail.addLast(line)
                 }
             }
-            val links = dropLinks(out, keepContained = !refuseLinks)
+            val links = dropLinks(out)
             if (links > 0) log("$label: removed $links symbolic links or special files ${archive.name} unpacked")
             if (cancelled.get()) return
             if (code != 0) {
                 log("$label: bsdtar exited $code: ${tail.joinToString(" | ")}")
                 throw IllegalStateException(app.getString(extractFailed, code))
             }
-            if (links > 0 && refuseLinks) throw IllegalStateException(app.getString(extractFailed, code))
             mergeInto(out, work)
         } finally {
             deleteTree(out)
@@ -300,11 +297,9 @@ internal class StoreArchiveUnpacker(
 
         /**
          * Deletes the symbolic links and special files under [root] without following any, and makes every folder in it
-         * writable so it can be emptied. With [keepContained], a link that can only lead further down from its own
-         * folder (relative, with no `.` or `..` step) stays, as games ship such aliases for their libraries.
-         * Returns how many were deleted.
+         * writable so it can be emptied. Returns how many were deleted.
          */
-        fun dropLinks(root: File, keepContained: Boolean = false): Int {
+        fun dropLinks(root: File): Int {
             if (!root.isDirectory) return 0
             var dropped = 0
             Files.walkFileTree(root.toPath(), object : java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
@@ -314,7 +309,7 @@ internal class StoreArchiveUnpacker(
                 }
 
                 override fun visitFile(file: java.nio.file.Path, attrs: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult {
-                    if (attrs.isOther || (attrs.isSymbolicLink && !(keepContained && contained(file)))) {
+                    if (attrs.isOther || attrs.isSymbolicLink) {
                         Files.deleteIfExists(file)
                         dropped++
                     }
@@ -330,12 +325,6 @@ internal class StoreArchiveUnpacker(
                 }
             })
             return dropped
-        }
-
-        private fun contained(link: java.nio.file.Path): Boolean {
-            val target = runCatching { Files.readSymbolicLink(link) }.getOrNull() ?: return false
-            if (target.isAbsolute || target.root != null || target.toString().isEmpty()) return false
-            return target.none { it.toString().let { name -> name.isEmpty() || name == "." || name == ".." } }
         }
 
         /** Deletes [root] and everything in it without following a link out of it. */
