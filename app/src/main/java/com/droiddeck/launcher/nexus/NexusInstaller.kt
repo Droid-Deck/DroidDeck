@@ -219,7 +219,7 @@ object NexusInstaller {
         val name = URLDecoder.decode(Uri.parse(url).lastPathSegment ?: "mod-$fileId", "UTF-8").substringAfterLast('/')
         // No installer's options can be waiting when a job starts, so anything unpacked earlier (a picker the process
         // died with) is left over.
-        File(context.cacheDir, "nexus").deleteRecursively()
+        StoreArchiveUnpacker.deleteTree(File(context.cacheDir, "nexus"))
         val work = File(context.cacheDir, "nexus/$fileId-${System.currentTimeMillis()}")
         work.mkdirs()
         try {
@@ -234,7 +234,7 @@ object NexusInstaller {
         } catch (e: Choosing) {
             return context.getString(R.string.nexus_fomod_choose, detail.mod.name)
         } finally {
-            if (choosing?.staged?.startsWith(work) != true) work.deleteRecursively()
+            if (choosing?.staged?.startsWith(work) != true) StoreArchiveUnpacker.deleteTree(work)
         }
     }
 
@@ -319,7 +319,7 @@ object NexusInstaller {
                 Log.w(TAG, "install failed", e)
                 e.message ?: e.javaClass.simpleName
             } finally {
-                choice.staged.deleteRecursively()
+                StoreArchiveUnpacker.deleteTree(choice.staged)
                 busy = null
             }
         }
@@ -331,7 +331,7 @@ object NexusInstaller {
         choosing = null
         note = null
         // Each download unpacks into a folder of its own, so a retry never shares this one.
-        scope.launch { choice.staged.deleteRecursively() }
+        scope.launch { StoreArchiveUnpacker.deleteTree(choice.staged) }
     }
 
     internal fun placeChoice(context: Context, choice: Choice) {
