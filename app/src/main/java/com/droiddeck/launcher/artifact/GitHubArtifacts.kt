@@ -68,6 +68,43 @@ object GitHubArtifacts {
         (if (proxy != null) url.openConnection(proxy) else url.openConnection()) as HttpURLConnection
     }
 
+    private class ReleasePage(val releases: List<Release>, val full: Boolean)
+
+    private fun releasePage(
+        source: RepositorySources.Source, number: Int, cancelled: BooleanSupplier?, includeUndigested: Boolean,
+    ): ReleasePage {
+        val repositoryId = requireNotNull(source.repositoryId)
+        val url = "https://api.github.com/repositories/$repositoryId/releases?per_page=$PAGE_SIZE&page=$number"
+        val bytes = fetch(url, MAX_JSON_BYTES, cancelled) { sameApiIdentity(it, repositoryId) }
+        val array = JSONArray(bytes.toString(Charsets.UTF_8))
+        if (array.length() > PAGE_SIZE) throw IOException("GitHub release page exceeds limit")
+        val releases = (0 until array.length()).mapNotNull { index ->
+            val item = array.getJSONObject(index)
+            if (item.optBoolean("draft", false)) null else parseRelease(source, item, includeUndigested)
+        }
+        return ReleasePage(releases, array.length() == PAGE_SIZE)
+    }
+
+    /** A partial lookup must never replace the complete release cache. */
+    internal fun <T : Any> firstBuiltInMatch(
+        context: Context, key: String, builtIns: List<String>, source: RepositorySources.Source,
+        maxPages: Int, cancelled: BooleanSupplier?, select: (RepositorySources.Source, List<Release>) -> T?,
+    ): T? {
+        require(maxPages in 1..5) { "Invalid release page limit" }
+        require(source.repository in builtIns && source.id == RepositorySources.source(source.repository).id)
+        val generation = RepositorySources.generation(context, key, builtIns)
+        val bound = resolve(context, key, builtIns, source, generation, cancelled)
+        for (page in 1..maxPages) {
+            requireCurrent(context, key, builtIns, bound, generation)
+            val result = releasePage(bound, page, cancelled, includeUndigested = true)
+            val match = select(bound, result.releases)
+            checkCancelled(cancelled)
+            requireCurrent(context, key, builtIns, bound, generation)
+            if (match != null || !result.full) return match
+        }
+        return null
+    }
+
     @JvmStatic @JvmOverloads fun refreshReleases(
         context: Context, key: String, builtIns: List<String>, source: RepositorySources.Source,
         maxPages: Int = 3, cancelled: BooleanSupplier? = null, includeUndigested: Boolean = false,
@@ -85,17 +122,12 @@ object GitHubArtifacts {
         val raw = JSONArray()
         for (page in 1..maxPages) {
             requireCurrent(context, key, builtIns, source, generation)
-            val url = "https://api.github.com/repositories/${bound.repositoryId}/releases?per_page=$PAGE_SIZE&page=$page"
-            val array = JSONArray(fetch(url, MAX_JSON_BYTES, cancelled) { sameApiIdentity(it, bound.repositoryId!!) }.toString(Charsets.UTF_8))
-            if (array.length() > PAGE_SIZE) throw IOException("GitHub release page exceeds limit")
-            for (index in 0 until array.length()) {
-                val item = array.getJSONObject(index)
-                if (item.optBoolean("draft", false)) continue
-                val release = parseRelease(bound, item, includeUndigested)
+            val result = releasePage(bound, page, cancelled, includeUndigested)
+            for (release in result.releases) {
                 releases.add(release)
                 raw.put(encodeRelease(release))
             }
-            if (array.length() < PAGE_SIZE) break
+            if (!result.full) break
             if (page == maxPages) {
                 // Long-lived package tags can be hundreds of releases behind recent runtime builds.
                 for (tag in requiredTags - releases.map { it.tag }.toSet()) {

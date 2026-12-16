@@ -227,12 +227,7 @@ def namespace_tool(tree, identity, staging_root=None):
     text, pattern, old = compatibility_identity(path)
     new = "%s--dd-%s" % (old, identity)
     text = pattern.sub(lambda match: match.group(1) + '"' + new + '"', text, count=1)
-    staged = path + ".tmp"
-    with open(staged, "w", encoding="utf-8") as output:
-        output.write(text)
-        output.flush()
-        os.fsync(output.fileno())
-    os.replace(staged, path)
+    compat()["write_tool_file"](path, text, os.stat(path).st_mode & 0o777)
 
 
 class IncompletePlacement(SystemExit):

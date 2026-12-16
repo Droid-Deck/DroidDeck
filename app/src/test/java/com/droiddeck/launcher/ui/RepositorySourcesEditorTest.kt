@@ -187,6 +187,32 @@ class RepositorySourcesEditorTest {
         compose.onNodeWithText(context.getString(R.string.sources_save)).assertDoesNotExist()
     }
 
+    @Test fun savingNotifiesTheOwnerOnceEvenWhenTheButtonLeavesComposition() {
+        val scope = "editor/leave-during-save"
+        val dispatcher = QueuedDispatcher()
+        var visible by mutableStateOf(true)
+        var saves = 0
+        show(scope, dispatcher, visible = { visible }, onSaved = { saves++ })
+        compose.onNodeWithContentDescription(context.getString(R.string.sources_component_title)).performClick()
+        compose.runOnIdle { dispatcher.runPending() }
+        compose.onNodeWithContentDescription(context.getString(R.string.sources_hide, repository)).performClick()
+        compose.onNodeWithText(context.getString(R.string.sources_save)).performClick()
+        compose.runOnIdle {
+            visible = false
+            Snapshot.sendApplyNotifications()
+        }
+        compose.mainClock.advanceTimeByFrame()
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertNull(Steps.step)
+            assertEquals(0, saves)
+            dispatcher.runPending()
+        }
+        compose.waitUntil(5_000) { saves == 1 }
+        assertTrue(RepositorySources.list(context, scope, builtIns).single().hidden)
+        compose.runOnIdle { assertEquals(1, saves) }
+    }
+
     @Test fun dismissIsBlockedUntilTheSaveFinishes() {
         val dispatcher = QueuedDispatcher()
         var saves = 0

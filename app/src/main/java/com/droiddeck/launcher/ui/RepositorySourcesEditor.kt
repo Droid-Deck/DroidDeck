@@ -30,7 +30,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -42,11 +41,13 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.lifecycleScope
 import com.droiddeck.launcher.BuildConfig
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.artifact.RepositorySources
@@ -82,7 +83,7 @@ internal fun RepositorySourcesButton(
 ) {
     val enabledState = rememberUpdatedState(enabled)
     val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
+    val owner = LocalLifecycleOwner.current
     val colors = MaterialTheme.colorScheme
     val palette = LocalPalette.current
     var menuOpen by remember(scopeKey) { mutableStateOf(false) }
@@ -264,7 +265,10 @@ internal fun RepositorySourcesButton(
                     }
                     saving = true
                     error = null
-                    coroutineScope.launch {
+                    // Leaving this tab can dispose the button while the policy write commits.
+                    // Deliver its invalidation on the owner's main thread while that owner is alive.
+                    val savingMenu = menu
+                    owner.lifecycleScope.launch {
                         try {
                             val saved = withContext(ioDispatcher) {
                                 if (!enabledState.value) false
@@ -275,7 +279,7 @@ internal fun RepositorySourcesButton(
                             }
                             if (!saved) return@launch
                             saving = false
-                            if (Steps.step === menu) Steps.fold()
+                            if (savingMenu != null && Steps.step === savingMenu) Steps.fold()
                             onSaved()
                         } catch (cancelled: CancellationException) {
                             throw cancelled

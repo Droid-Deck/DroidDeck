@@ -39,6 +39,48 @@ def write_tool(directory, executable=True):
 
 
 class ProtonRegistrationPendingTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        state = mock.patch.dict(COMPAT["adopt_extras"].__globals__, {"COMPAT_DIR": folder.name})
+        state.start()
+        self.addCleanup(state.stop)
+
+    def test_descriptor_rewrite_does_not_touch_archive_temp_entries(self):
+        for collision in ("file", "link", "self"):
+            with self.subTest(collision=collision), tempfile.TemporaryDirectory() as tmp:
+                tool = Path(tmp) / "tool"
+                entry = write_tool(tool)
+                public = tool / "compatibilitytool.vdf"
+                public.chmod(0o640)
+                decoy = tool / "compatibilitytool.vdf.tmp"
+                if collision == "file":
+                    decoy.write_text("untouched")
+                else:
+                    decoy.symlink_to(entry if collision == "link" else public)
+                original = entry.read_bytes()
+                EXTRA["namespace_tool"](str(tool), "identity")
+                self.assertIn("Pending Proton--dd-identity", public.read_text())
+                self.assertFalse(public.is_symlink())
+                self.assertEqual(0o640, public.stat().st_mode & 0o777)
+                self.assertEqual(original, entry.read_bytes())
+                if collision == "file":
+                    self.assertEqual("untouched", decoy.read_text())
+                else:
+                    self.assertTrue(decoy.is_symlink())
+
+    def test_failed_descriptor_rewrite_removes_only_its_temporary_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tool = Path(tmp) / "tool"
+            write_tool(tool)
+            public = tool / "compatibilitytool.vdf"
+            original = public.read_bytes()
+            names = set(tool.iterdir())
+            with mock.patch.object(os, "replace", side_effect=OSError("failed")), self.assertRaises(OSError):
+                EXTRA["namespace_tool"](str(tool), "identity")
+            self.assertEqual(names, set(tool.iterdir()))
+            self.assertEqual(original, public.read_bytes())
+
     def test_both_wrapper_paths_use_the_literal_manifest_executable(self):
         entry = "bin/John's $HOME proton"
         wrapper = COMPAT["extra_wrapper_sh"](entry)
@@ -82,6 +124,13 @@ class ProtonRegistrationPendingTest(unittest.TestCase):
             adopted = COMPAT["adopt_extras"](str(tool.parent), tool.name)
         self.assertIn(tool.name, adopted.values())
 
+    def commit(self, tool):
+        # Model the final atomic publication by Android after its policy check.
+        self.assertFalse((tool / "compatibilitytool.vdf").exists())
+        self.assertIn('"from_oslist"', (tool / PENDING).read_text())
+        (tool / PENDING).replace(tool / "compatibilitytool.vdf")
+        (tool / COMPAT["PENDING_COMPAT"]).unlink()
+
     def test_staged_tool_is_private_and_cannot_run_without_final_acknowledgment(self):
         with tempfile.TemporaryDirectory() as temporary:
             install, tool, _ = self.make_archive(Path(temporary))
@@ -95,27 +144,37 @@ class ProtonRegistrationPendingTest(unittest.TestCase):
                     self.assertEqual({}, COMPAT["adopt_extras"](str(tool.parent), tool.name))
                 self.assertFalse(config.exists())
             self.authorize(tool)
-            self.assertTrue(config.exists())
+            self.assertFalse(config.exists())
+            prepared = (tool / PENDING).read_bytes()
+            self.assertTrue(prepared)
+            self.assertEqual({}, COMPAT["adopt_extras"](str(tool.parent)))
+            self.assertFalse(config.exists())
+            self.assertEqual(prepared, (tool / PENDING).read_bytes())
             self.assertEqual([], EXTRA["installed"](str(tool.parent)))
             # Android died after granting approval but before receiving confirmation.
             result = subprocess.run(["bash", str(wrapper), "run"], capture_output=True, text=True)
             self.assertEqual(1, result.returncode)
             self.assertIn("registration is still pending", result.stderr)
-            (tool / PENDING).unlink()
+            self.assertIn("adopted " + tool.name, install("1.0"))
+            self.authorize(tool)
+            self.commit(tool)
+            COMPAT["prepare_pending"](str(tool))  # Stale observer after publication.
+            self.assertEqual(prepared, config.read_bytes())
             self.assertIn(tool.name, EXTRA["installed"](str(tool.parent)))
 
     def test_legacy_pending_tools_are_quarantined_before_a_scan_or_rejected_retry(self):
-        for wrapped in (False, True):
+        for wrapped in ("unwrapped", "legacy", "guarded"):
             with self.subTest(wrapped=wrapped), tempfile.TemporaryDirectory() as temporary:
                 tools = Path(temporary) / "compatibilitytools.d"
                 tool = tools / "Legacy"
                 write_tool(tool)
                 wrapper = tool / COMPAT["EXTRA_WRAPPER"]
-                if wrapped:
+                if wrapped != "unwrapped":
                     manifest = tool / "toolmanifest.vdf"
                     manifest.rename(tool / "toolmanifest.vdf.droiddeck-orig")
                     manifest.write_text(COMPAT["EXTRA_MANIFEST_VDF"])
-                    wrapper.write_text("#!/bin/bash\nexit 0\n")
+                    wrapper.write_text(COMPAT["extra_wrapper_sh"]("bin/my proton") if wrapped == "guarded"
+                                       else "#!/bin/bash\nexit 0\n")
                     wrapper.chmod(0o755)
                 (tool / PENDING).touch()
                 self.assertEqual({}, COMPAT["adopt_extras"](str(tools)))
@@ -125,8 +184,10 @@ class ProtonRegistrationPendingTest(unittest.TestCase):
                     self.assertEqual({}, COMPAT["adopt_extras"](str(tools), tool.name))
                 self.assertFalse((tool / "compatibilitytool.vdf").exists())
                 self.authorize(tool)
-                self.assertTrue((tool / "compatibilitytool.vdf").is_file())
+                self.assertFalse((tool / "compatibilitytool.vdf").exists())
                 self.assertEqual({}, COMPAT["adopt_extras"](str(tools)))
+                self.assertFalse((tool / "compatibilitytool.vdf").exists())
+                self.commit(tool)
                 self.assertTrue((tool / "compatibilitytool.vdf").is_file())
 
     def test_reinstall_preserves_committed_and_pending_legacy_placements(self):
@@ -136,7 +197,7 @@ class ProtonRegistrationPendingTest(unittest.TestCase):
             marker = current / PENDING
             self.assertTrue(marker.exists())
             self.authorize(current)
-            marker.unlink()
+            self.commit(current)
             self.assertIn("adopted " + current.name, install("2.0"))
             self.assertFalse(marker.exists())
             self.assertIn(current.name, EXTRA["installed"](str(current.parent)))
@@ -163,7 +224,7 @@ class ProtonRegistrationPendingTest(unittest.TestCase):
             install, current, _ = self.make_archive(Path(temporary))
             install("1.0")
             self.authorize(current)
-            (current / PENDING).unlink()
+            self.commit(current)
             wrapper = current / "droiddeck-proton-wrap"
             (current / "bin/my proton").unlink()
 
@@ -229,7 +290,7 @@ class ProtonRegistrationPendingTest(unittest.TestCase):
                 return [row["dir"] for row in COMPAT["tool_catalog"](str(tools.parent), extras) if not row["valve"]]
             self.assertEqual([], catalog_extras())
             self.assertEqual([tool.name], catalog_extras(adopted))
-            (tool / PENDING).unlink()
+            self.commit(tool)
             self.assertEqual([tool.name], catalog_extras())
 
     def test_direct_launcher_does_not_enumerate_pending_placement(self):
@@ -295,6 +356,7 @@ class ProtonRegistrationPendingTest(unittest.TestCase):
             self.assertIn("registration confirmed for Pending Build", output.getvalue())
             self.assertTrue((steam / "config/config.vdf").is_file())
             self.assertTrue((tool / PENDING).is_file())
+            self.assertFalse((tool / "compatibilitytool.vdf").exists())
 
             config = steam / "config/config.vdf"
             config.write_text(
@@ -306,6 +368,7 @@ class ProtonRegistrationPendingTest(unittest.TestCase):
                     contextlib.redirect_stdout(io.StringIO()) as output:
                 self.assertIsNone(COMPAT["main"]())
             self.assertIn("registration confirmed for Pending Build", output.getvalue())
+            self.commit(tool)
 
 
 if __name__ == "__main__":

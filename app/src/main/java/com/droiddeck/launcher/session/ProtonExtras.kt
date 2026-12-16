@@ -17,6 +17,7 @@ import com.droiddeck.launcher.stores.steam.SteamClient
 import java.io.File
 import java.net.URI
 import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.Locale
 import java.util.function.BooleanSupplier
 import org.json.JSONArray
@@ -265,9 +266,11 @@ object ProtonExtras {
             executable.isFile && executable.canExecute()
     }.getOrDefault(false)
 
-    private fun usable(dir: File): Boolean {
+    private fun usable(dir: File, descriptor: String = "compatibilitytool.vdf"): Boolean {
         val command = entryPoint(File(dir, "toolmanifest.vdf")) ?: return false
-        val compat = runCatching { File(dir, "compatibilitytool.vdf").readText() }.getOrNull() ?: return false
+        val config = File(dir, descriptor)
+        if (!config.isFile || Files.isSymbolicLink(config.toPath())) return false
+        val compat = runCatching { config.readText() }.getOrNull() ?: return false
         return Regex("\\\"from_oslist\\\"\\s+\\\"[^\\\"]*windows", RegexOption.IGNORE_CASE).containsMatchIn(compat) &&
             runnable(dir, command)
     }
@@ -973,7 +976,8 @@ object ProtonExtras {
             reconcilePendingRegistration(context)
             return context.getString(R.string.pextra_install_failed, selected.name, status)
         }
-        if (!authorized || !confirmed || !usable(placed)) {
+        val descriptor = if (pending) REGISTRATION_PENDING else "compatibilitytool.vdf"
+        if (!authorized || !confirmed || !usable(placed, descriptor)) {
             reconcilePendingRegistration(context)
             return context.getString(R.string.pextra_could_not_install, selected.name)
         }
@@ -1008,7 +1012,18 @@ object ProtonExtras {
         cancelled: BooleanSupplier?,
     ): Boolean = whileRegistrationCurrent(
         context, selected, placed, pending, expectedSourceGeneration, expectedSource, cancelled,
-    ) { !pending || File(placed, REGISTRATION_PENDING).delete() }
+    ) {
+        if (!pending) return@whileRegistrationCurrent true
+        val prepared = File(placed, REGISTRATION_PENDING)
+        val published = File(placed, "compatibilitytool.vdf")
+        if (prepared.length() == 0L || present(published)) return@whileRegistrationCurrent false
+        // The prepared descriptor is the launch guard. A single rename both exposes
+        // the tool to Steam and removes the guard, even if this process dies here.
+        Files.move(prepared.toPath(), published.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        // Only pending retries consult the original identity. Cleanup is best effort.
+        File(placed, PENDING_COMPAT).delete()
+        true
+    }
 
     internal fun whileRegistrationCurrent(
         context: Context,
@@ -1152,15 +1167,19 @@ object ProtonExtras {
         }.getOrDefault(false)
     }
 
-    private fun findLatestAsset(context: Context, tool: Tool, cancelled: BooleanSupplier? = null): Asset? {
+    internal fun findLatestAsset(context: Context, tool: Tool, cancelled: BooleanSupplier? = null): Asset? {
         if (!offered(context, tool)) return null
         val source = RepositorySources.visible(context, SOURCE_SCOPE, sourceBuiltIns()).firstOrNull {
             (tool.sourceId.isNotEmpty() && it.id == tool.sourceId) || (tool.sourceId.isEmpty() && it.repository == tool.repo)
         } ?: return null
         return try {
+            if (tool.baseId != "manifest" && allowsUndigested(source)) {
+                return GitHubArtifacts.firstBuiltInMatch(
+                    context, SOURCE_SCOPE, sourceBuiltIns(), source, RELEASE_PAGES, cancelled = cancelled,
+                ) { bound, page -> pickAsset(tool, bound, page) }
+            }
             val releases = GitHubArtifacts.refreshReleases(
-                context, SOURCE_SCOPE, sourceBuiltIns(), source, maxPages = 5, cancelled = cancelled,
-                includeUndigested = allowsUndigested(source),
+                context, SOURCE_SCOPE, sourceBuiltIns(), source, maxPages = RELEASE_PAGES, cancelled = cancelled,
             )
             val bound = RepositorySources.visible(context, SOURCE_SCOPE, sourceBuiltIns()).single { it.id == source.id }
             val selected = if (tool.baseId == "manifest") pickManifest(context, tool, bound, releases, cancelled)

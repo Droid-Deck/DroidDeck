@@ -74,8 +74,9 @@ component type. For example:
 }
 ```
 
-Proton's sidecar additionally declares a stable variant, display name, and
-installed tree prefix:
+Publish the Proton sidecar and its archive together on a GitHub release with
+**Set as a pre-release** cleared. Proton discovery skips sidecars on prereleases.
+The sidecar also declares a stable variant, display name, and installed tree prefix.
 
 ```json
 {
@@ -100,17 +101,30 @@ catalog signer text alone is not proof. Another signing key cannot silently
 replace an installed application.
 
 The publisher uses `main` for Droid-Deck/DroidDeck-CI and the destination
-repository’s default branch for forks.
+repository’s default branch for forks. Before publishing, set `CI_GITHUB_TOKEN`
+to a token with **Contents: write** access to the destination repository.
+Use `--dry-run` to print the generated catalog without publishing it.
 
 ```sh
 python3 tools/release/update_catalog.py \
   --source-repo owner/repository --ci-repo owner/repository
 ```
 
-Pass `--branch dev` to publish to a particular branch, and select that same branch
-in the app's Sources editor. Pass the same `--branch` to `retire_test_builds.py`
-so it checks that feed for a replacement Preview before retiring a test build.
-Retirement defaults to `main` for compatibility with existing clients.
-The publisher’s `--dry-run` prints the generated catalog without
-publishing it. The existing `main-<commit>` Preview release-tag convention is
-independent of the branch containing `catalog.json`.
+Pass `--branch dev` to publish to a particular branch, and select that same
+branch in the app’s Sources editor. Preview tags use `main-<commit>` regardless
+of the branch containing `catalog.json`.
+
+## Retiring shared test builds
+
+Deleting a test release and its tag affects every catalog in the repository.
+`tools/release/retire_test_builds.py` checks `main` and, for forks, the repository
+default branch even when the publisher omitted `--branch`. Pass `--branch` once
+for each additional branch your clients follow, for example
+`--branch dev --branch release/mobile`. Each option adds a feed to the check.
+
+For the first three days after a PR merges, every checked feed must offer a
+Preview containing the merge before the shared test build can be deleted.
+A missing or malformed catalog keeps the build during that period. Once more
+than three days have passed, the build can be retired even if a Preview still
+doesn't contain the merge. Open PRs keep their builds. Closing a PR without
+merging makes its test build eligible for immediate retirement.

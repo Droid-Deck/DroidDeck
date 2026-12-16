@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.gpu
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.net.Uri
 import com.droiddeck.launcher.BuildConfig
 import com.droiddeck.launcher.session.SessionPhase
@@ -119,8 +120,45 @@ class DriverBundleTest {
         DriverBundle.retireReplacements(context, activeDisplay = null)
 
         assertNull(DriverBundle.get(context, previous.id))
-        DriverBundle.select(context, previous)
+        assertFalse(DriverBundle.select(context, previous))
         assertEquals(replacement.id, DriverBundle.active(context)?.id)
+    }
+
+    @Test fun autoProtectsThePreviousPairBeforePublishingItsReplacement() {
+        val previous = DriverBundle.install(context, bundle(), remoteAsset("source-a", "a".repeat(64), 1))
+        val nextAsset = remoteAsset("source-a", "b".repeat(64), 2)
+        val next = DriverBundle.install(context, bundle(), nextAsset)
+        val pair = DriverPairs.from(TurnipReleases.Check(listOf(nextAsset), emptyList(), emptyList(), 0L)).single()
+        assertTrue(DriverBundle.select(context, previous))
+        DriverBundle.finishRemoteReplacement(context, next, deferSelection = true)
+        val session = context.getSharedPreferences("session", Context.MODE_PRIVATE)
+        val trials = context.getSharedPreferences("gpu_auto_trial", Context.MODE_PRIVATE)
+        val lock = requireNotNull(DriverBundle::class.java.getDeclaredField("replacementLock").apply { isAccessible = true }.get(null))
+        val locked = mutableSetOf<String>()
+        var rollbackAtSelection: String? = null
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key != null && Thread.holdsLock(lock)) locked.add(key)
+            if (key == "linuxDriver") rollbackAtSelection = AutoDriverTrial.current(context)?.previousLinux
+        }
+        session.registerOnSharedPreferenceChangeListener(listener)
+        trials.registerOnSharedPreferenceChangeListener(listener)
+        try {
+            val activation = requireNotNull(DriverBundle.activatePair(context,
+                DriverBundle.InstalledPair(next), useSystemDisplay = true, auto = pair))
+            assertTrue("release" in locked && "linuxDriver" in locked)
+            assertEquals(previous.linuxId, rollbackAtSelection)
+            assertTrue(previous.linuxId in activation.keep)
+            assertEquals(TurnipDriver.AUTO, SessionPrefs.androidDriver(context))
+            assertEquals(next.linuxId, SessionPrefs.linuxDriver(context))
+            DriverBundle.retireReplacements(context, activeDisplay = null)
+            assertNotNull(DriverBundle.get(context, previous.id))
+            AutoDriverTrial.rollBack(context, requireNotNull(AutoDriverTrial.current(context)))
+            assertEquals(previous.id, DriverBundle.active(context)?.id)
+        } finally {
+            session.unregisterOnSharedPreferenceChangeListener(listener)
+            trials.unregisterOnSharedPreferenceChangeListener(listener)
+            AutoDriverTrial.reset(context)
+        }
     }
 
     @Test fun aDelayedPairActivationCannotSelectDriversRetiredByAStandaloneDownload() {

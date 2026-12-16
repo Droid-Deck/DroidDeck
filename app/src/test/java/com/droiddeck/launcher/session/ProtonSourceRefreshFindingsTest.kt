@@ -3,9 +3,14 @@ package com.droiddeck.launcher.session
 import android.content.Context
 import com.droiddeck.launcher.artifact.GitHubArtifacts
 import com.droiddeck.launcher.artifact.RepositorySources
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
+import java.net.HttpURLConnection
 import java.net.URI
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -51,6 +56,68 @@ class ProtonSourceRefreshFindingsTest {
         assertFalse(validatorOnly.exists())
         assertTrue(otherSource.isFile)
         assertTrue(sibling.isFile)
+    }
+
+    @Test fun builtInLookupStopsAtTheFirstUsablePageWithoutPublishingAPartialCatalogOrPruningSiblings() {
+        val tool = ProtonExtras.tools.single { it.id == ProtonExtras.OWN }
+        val source = ProtonExtras.sources(context).single { it.repository == tool.repo }
+        val builtIns = ProtonExtras.sourceBuiltIns()
+        val sibling = File(context.filesDir, "proton-downloads/${"b".repeat(64)}-${source.id}.tar")
+        sibling.parentFile!!.mkdirs()
+        sibling.writeText("reusable sibling")
+        fun release(id: Int, tag: String, arch: String): JSONObject {
+            val name = "DroidDeck-Proton-$tag-$arch.tar.xz"
+            val asset = JSONObject().put("name", name).put("size", 42).put("id", id)
+                .put("digest", "sha256:${"a".repeat(64)}")
+                .put("browser_download_url", GitHubArtifacts.releaseAssetUrl(tool.repo, tag, name))
+            return JSONObject().put("id", id).put("tag_name", tag).put("assets", JSONArray().put(asset))
+        }
+        val probes = mutableListOf<Int>()
+        val first = JSONArray().apply { repeat(30) { put(release(it + 1, "v$it", "x86_64")) } }
+        val second = JSONArray().put(release(31, "later", "aarch64"))
+        var pageTwoAvailable = true
+        val production = GitHubArtifacts.openConnection
+        try {
+            GitHubArtifacts.clearRateLimits()
+            GitHubArtifacts.openConnection = { url ->
+                val bytes = when (url.path) {
+                    "/repos/${source.repository}" -> JSONObject().put("id", 42).put("full_name", source.repository).toString()
+                    "/repositories/42/releases" -> {
+                        val page = url.query.substringAfter("&page=").toInt()
+                        probes.add(page)
+                        if (page != 1 && !pageTwoAvailable) throw IOException("later page unavailable")
+                        if (page == 1) first.toString() else second.toString()
+                    }
+                    else -> error("Unexpected request: $url")
+                }.toByteArray()
+                object : HttpURLConnection(url) {
+                    override fun connect() {}
+                    override fun disconnect() {}
+                    override fun usingProxy() = false
+                    override fun getResponseCode() = 200
+                    override fun getInputStream() = ByteArrayInputStream(bytes)
+                }
+            }
+            val full = GitHubArtifacts.refreshReleases(context, ProtonExtras.SOURCE_SCOPE, builtIns, source)
+            assertEquals(31, full.size)
+            probes.clear()
+            assertEquals("later", ProtonExtras.findLatestAsset(context, tool)?.tag)
+            assertEquals(listOf(1, 2), probes)
+
+            first.put(0, release(32, "first", "aarch64"))
+            pageTwoAvailable = false
+            probes.clear()
+            val asset = requireNotNull(ProtonExtras.findLatestAsset(context, tool))
+            assertEquals("first", asset.tag)
+            assertEquals(42L, asset.repositoryId)
+            assertEquals("a".repeat(64), asset.sha256)
+            assertEquals(listOf(1), probes)
+            assertEquals(full, GitHubArtifacts.cachedReleases(context, ProtonExtras.SOURCE_SCOPE, builtIns, source))
+            assertTrue(sibling.isFile)
+        } finally {
+            GitHubArtifacts.openConnection = production
+            GitHubArtifacts.clearRateLimits()
+        }
     }
 
     @Test fun invalidManifestSidecarBlocksFilenameFallbackAndManifestRefresh() {

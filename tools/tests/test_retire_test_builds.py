@@ -1,6 +1,10 @@
+import base64
+import contextlib
+import io
+import json
 import os
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from tools.release import retire_test_builds as retirement
 
@@ -28,18 +32,71 @@ def pull(state="closed", merged_at=MERGED, draft=False, base="main"):
 
 
 class RetireTestBuildsTest(unittest.TestCase):
-    def test_retirement_reads_the_supported_feed_even_on_a_fork(self):
-        for options, branch in (([], "main"), (["--branch", "release/mobile"], "release%2Fmobile")):
-            with self.subTest(branch=branch):
-                ci = Mock()
-                ci.get.return_value = None
-                ci.get_all.return_value = []
-                with patch.dict(os.environ, CI_GITHUB_TOKEN="test"), \
-                        patch("sys.argv", ["retire_test_builds.py", "--ci-repo", "example/ci", *options]), \
-                        patch.object(retirement, "GitHub", side_effect=[Mock(), ci]):
-                    self.assertEqual(0, retirement.main())
-                ci.get.assert_called_once_with(f"/repos/example/ci/contents/catalog.json?ref={branch}")
-                ci.request.assert_not_called()
+    def run_sweep(self, catalogs, *branches, ci_repo="example/ci", now=NOW, pr=None):
+        source, ci = Mock(), Mock()
+        ci.get_all.return_value = [{"id": 43, "tag_name": "pr-17"}]
+        endpoint = f"/repos/{ci_repo}/contents/catalog.json"
+
+        def read_catalog(path):
+            branch = path.removeprefix(endpoint)
+            row = catalogs[branch]
+            if row is None:
+                raise retirement.ApiError(404, "missing catalog")
+            if isinstance(row, str):
+                row = {"schema": 1, "sourceRepo": "Example/App", "ciRepo": ci_repo, "preview": {"commit": row}}
+            raw = row if isinstance(row, bytes) else json.dumps(row).encode()
+            return {"content": base64.b64encode(raw).decode()}
+
+        def source_get(path):
+            if path == "/repos/example/app/pulls/17":
+                return pr or pull()
+            self.assertTrue(path.startswith("/repos/example/app/compare/" + "a" * 40 + "..."))
+            return {"status": "behind" if path.endswith("c" * 40) else "ahead"}
+
+        ci.get.side_effect = read_catalog
+        source.get.side_effect = source_get
+        args = ["retire_test_builds.py", "--source-repo", "example/app", "--ci-repo", ci_repo]
+        for branch in branches:
+            args.extend(["--branch", branch])
+        with patch.dict(os.environ, CI_GITHUB_TOKEN="test"), patch("sys.argv", args), \
+                patch.object(retirement, "GitHub", side_effect=[source, ci]), \
+                patch("time.time", return_value=now / 1000), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(0, retirement.main())
+        self.assertEqual([call(endpoint + branch) for branch in catalogs], ci.get.call_args_list)
+        return ci.request.call_args_list
+
+    def test_official_catalog_uses_main_once(self):
+        self.assertEqual([], self.run_sweep({"?ref=main": None}, "main", ci_repo="droid-deck/droiddeck-ci"))
+
+    def test_staggered_fork_feeds_each_block_early_deletion(self):
+        for lagging in ("?ref=main", "", "?ref=dev", "?ref=release%2Fmobile"):
+            with self.subTest(lagging=lagging):
+                catalogs = dict.fromkeys(("?ref=main", "", "?ref=dev", "?ref=release%2Fmobile"), "b" * 40)
+                catalogs[lagging] = "c" * 40
+                self.assertEqual([], self.run_sweep(catalogs, "dev", "release/mobile", "dev"))
+
+    def test_all_fork_feeds_carrying_the_merge_allow_one_release_and_tag_deletion(self):
+        catalogs = {"?ref=main": "b" * 40, "": "d" * 40, "?ref=dev": "e" * 40}
+        self.assertEqual([
+            call("DELETE", "/repos/example/ci/releases/43"),
+            call("DELETE", "/repos/example/ci/git/refs/tags/pr-17"),
+        ], self.run_sweep(catalogs, "dev"))
+
+    def test_missing_or_malformed_default_feed_cannot_authorize_early_deletion(self):
+        catalog = {"schema": 1, "sourceRepo": "example/app", "ciRepo": "example/ci", "preview": {"commit": "b" * 40}}
+        for invalid in (None, b"{", [], {}, dict(catalog, schema=2), dict(catalog, ciRepo="other/ci"),
+                        dict(catalog, sourceRepo="other/app"), dict(catalog, preview=True),
+                        dict(catalog, preview={"commit": 17}), dict(catalog, preview={"commit": "main"})):
+            with self.subTest(invalid=invalid):
+                self.assertEqual([], self.run_sweep({"?ref=main": "b" * 40, "": invalid}))
+
+    def test_mixed_feeds_keep_existing_grace_and_unmerged_pr_rules(self):
+        catalogs = {"?ref=main": None, "": "c" * 40, "?ref=dev": "b" * 40}
+        deadline = iso_millis(MERGED) + 3 * 86_400_000
+        self.assertEqual([], self.run_sweep(catalogs, "dev", now=deadline))
+        self.assertEqual(2, len(self.run_sweep(catalogs, "dev", now=deadline + 1)))
+        self.assertEqual([], self.run_sweep(catalogs, "dev", now=deadline + 1, pr=pull("open", None)))
+        self.assertEqual(2, len(self.run_sweep(catalogs, "dev", pr=pull(merged_at=None))))
 
     def test_an_open_pr_keeps_its_build(self):
         self.assertFalse(retired(pull(state="open", merged_at=None), FakeSource("ahead"), "o/r", "b" * 40))

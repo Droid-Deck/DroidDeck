@@ -75,11 +75,13 @@ class ProtonRegistrationPolicyTest {
         assertFalse(approve(true))
         assertTrue(approve(false))
         assertTrue(marker.exists())
+        marker.writeText("prepared")
         ProtonExtras.saveSources(context, ProtonExtras.sources(context).map { it.copy(hidden = true) })
         assertFalse(approve(false))
         assertFalse(ProtonExtras.commitRegistration(context, tool, placement, true, generation, null) { false })
         assertEquals(1, approvals)
-        assertTrue(marker.exists())
+        assertEquals("prepared", marker.readText())
+        assertFalse(placement.resolve("compatibilitytool.vdf").exists())
     }
 
     @Test fun cancellationAtThePolicyGuardPreservesBothFreshAndRetryMarkers() {
@@ -89,15 +91,22 @@ class ProtonRegistrationPolicyTest {
         val placement = File(context.filesDir, "placed").apply { mkdirs() }
         for (expected in listOf(null, source)) {
             val marker = File(placement, ".droiddeck-registration-pending").apply { createNewFile() }
+            val descriptor = File(placement, "compatibilitytool.vdf")
+            assertFalse(ProtonExtras.commitRegistration(context, tool, placement, true, generation, expected) { false })
+            val prepared = "\"compatibilitytools\" { \"compat_tools\" { \"Proton\" { \"from_oslist\" \"windows\" } } }"
+            marker.writeText(prepared)
             var checkedInGuard = false
             assertFalse(ProtonExtras.commitRegistration(context, tool, placement, true, generation, expected) {
                 checkedInGuard = Thread.holdsLock(RepositorySources.lock)
                 true
             })
             assertTrue(checkedInGuard)
-            assertTrue(marker.isFile)
+            assertEquals(prepared, marker.readText())
+            assertFalse(descriptor.exists())
             assertTrue(ProtonExtras.commitRegistration(context, tool, placement, true, generation, expected) { false })
             assertFalse(marker.exists())
+            assertEquals(prepared, descriptor.readText())
+            assertTrue(descriptor.delete())
         }
     }
 

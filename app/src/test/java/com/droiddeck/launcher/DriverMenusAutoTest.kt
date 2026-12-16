@@ -12,6 +12,7 @@ import com.droiddeck.launcher.gpu.TurnipDriver
 import com.droiddeck.launcher.gpu.TurnipReleases
 import com.droiddeck.launcher.gpu.VulkanInfo
 import com.droiddeck.launcher.gpu.SystemVulkanDriver
+import com.droiddeck.launcher.ui.DriverRow
 import com.droiddeck.launcher.wayland.CompositorHost
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -343,6 +344,22 @@ class DriverMenusAutoTest {
         DriverMenus(activity, Handler(Looper.getMainLooper())).also {
             it.onRouteChanged = { seen += SessionPrefs.linuxDriver(activity) + "|" + SessionPrefs.androidDriver(activity) }
         }
+
+    @Test fun aRetiredBundleRowCannotChangeTheModeOrSelectItsOrphanedHalf() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        SessionPrefs.setGpuDriverMode(activity, SessionPrefs.GPU_DRIVERS_AUTO)
+        SessionPrefs.setAndroidDriver(activity, "current-display")
+        SessionPrefs.setLinuxDriver(activity, "current-linux")
+        val menu = DriverMenus(activity, Handler(Looper.getMainLooper()))
+        for (linux in listOf(true, false)) {
+            val stale = DriverRow("retired", "Retired", "", true, DriverRow.BUNDLE)
+            if (linux) menu.linuxRows = listOf(stale) else menu.androidRows = listOf(stale)
+            menu.selectDriver(stale.id, linux)
+            assertEquals(SessionPrefs.GPU_DRIVERS_AUTO, SessionPrefs.gpuDriverMode(activity))
+            assertEquals("current-display", SessionPrefs.androidDriver(activity))
+            assertEquals("current-linux", SessionPrefs.linuxDriver(activity))
+        }
+    }
 
     @Test fun selectingALinuxDriverReportsTheRouteAfterItIsSaved() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()

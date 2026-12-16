@@ -61,8 +61,11 @@ class SessionActivityProtonSeedTest {
         val verification = body(file, "internal fun verifyArchive(")
         assertTrue(verification.contains("GitHubArtifacts.readBuiltInChecksum("))
         assertTrue(verification.contains("asset.tag, checksum, cancelled"))
-        val discovery = body(file, "private fun findLatestAsset(")
-        assertTrue(discovery.contains("GitHubArtifacts.refreshReleases(") && discovery.contains("cancelled = cancelled"))
+        val discovery = body(file, "internal fun findLatestAsset(")
+        for (lookup in listOf("firstBuiltInMatch", "refreshReleases")) {
+            val call = discovery.substringAfter("GitHubArtifacts.$lookup(", "").substringBefore(") {").substringBefore("\n            )")
+            assertTrue("$lookup must receive cancellation", call.contains("cancelled = cancelled"))
+        }
     }
 
     @Test fun optionalSyncPacksDoNotBlockTheStartupInstall() {

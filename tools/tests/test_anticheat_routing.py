@@ -81,6 +81,18 @@ class AntiCheatRoutingTest(unittest.TestCase):
         self.assertEqual(routed["eac"], str(runtime))
         self.assertIn("running DroidDeck-Proton-11.0-10-x86_64 under FEX", result.stderr)
 
+    def test_pending_builds_do_not_override_the_committed_tool_or_arm64_fallback(self):
+        self.file("EasyAntiCheat/Settings.json")
+        self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+        (self.tool("DroidDeck-Proton-13-x86_64") / COMPAT["REGISTRATION_PENDING"]).touch()
+        (self.tool("DroidDeck-Proton-14-x86_64") / COMPAT["REGISTRATION_PENDING"]).symlink_to("missing")
+        result, routed = self.launch()
+        self.assertIsNone(routed)
+        self.assertIn("stays on ARM64", result.stderr)
+        committed = self.tool("DroidDeck-Proton-12-x86_64")
+        _, routed = self.launch()
+        self.assertEqual(routed["argv"][1], str(committed / "proton"))
+
     def test_battleye_sets_its_own_runtime(self):
         self.file("BattlEye/BEClient_x64.so")
         tool = self.tool("DroidDeck-Proton-11.0-1-x86_64")

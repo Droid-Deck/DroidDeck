@@ -3468,6 +3468,8 @@ class GameEnvironmentTest(unittest.TestCase):
             tool("DroidDeck-Proton 11-12.8")
             tool("DroidDeck-Proton-11-12.10")
             tool("DroidDeck-Proton-12.8-bionic-test", bionic=True)
+            (tool("DroidDeck-Proton-13").parent / COMPAT["REGISTRATION_PENDING"]).touch()
+            (tool("DroidDeck-Proton-14").parent / COMPAT["REGISTRATION_PENDING"]).symlink_to("missing")
             tool("GE-Proton10-25")
             base = {"PATH": os.defpath, "HOME": "/nonexistent"}
 

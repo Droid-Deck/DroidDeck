@@ -363,6 +363,7 @@ dd_anticheat() {
   fi
   DD_AC_ROOT=${STEAM_COMPAT_CLIENT_INSTALL_PATH:-${XDG_DATA_HOME:-$HOME/.local/share}/Steam}
   tool=$(cd "$DD_AC_ROOT/compatibilitytools.d" 2>/dev/null && for d in DroidDeck-Proton*; do
+    [ ! -e "$d/.droiddeck-registration-pending" ] && [ ! -L "$d/.droiddeck-registration-pending" ] || continue
     [ -x "$d/proton" ] && dd_x86_64_proton "$d" && printf '%s/%s\\n' "$PWD" "$d"
   done | sort -V | tail -n 1)
   if [ -z "$tool" ]; then
@@ -394,6 +395,7 @@ dd_anticheat() {
 DD_BIONIC_PROOT_FALLBACK = """
 if [ -f "$here/bionic/launch.sh" ] && [ -z "${DDNATV_ROOT:-}" ]; then
   dd_fallback=$(cd "$here/.." 2>/dev/null && for d in DroidDeck-Proton*; do
+    [ ! -e "$d/.droiddeck-registration-pending" ] && [ ! -L "$d/.droiddeck-registration-pending" ] || continue
     [ -x "$d/droiddeck-proton-wrap" ] && [ ! -e "$d/bionic/launch.sh" ] && ! dd_x86_64_proton "$d" || continue
     v=${d#DroidDeck-Proton}; printf '%s\\t%s/%s\\n' "${v#[ -]}" "$PWD" "$d"
   done | sort -V | tail -n 1 | cut -f 2-)
@@ -900,19 +902,38 @@ def manifest_entry_point(path):
     return None
 
 
+def write_tool_file(path, text, mode):
+    """Archive entries, including predictable temporary filenames, are untrusted."""
+    fd, tmp = tempfile.mkstemp(prefix=".droiddeck-tool-", dir=os.path.dirname(path))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as output:
+            output.write(text)
+            output.flush()
+            os.fchmod(output.fileno(), mode)
+            os.fsync(output.fileno())
+        os.replace(tmp, path)
+    finally:
+        if os.path.lexists(tmp):
+            os.unlink(tmp)
+
+
 def prepare_pending(tree, fresh=False):
     """Keep Steam discovery private and block cached launches until Android commits."""
-    manifest = os.path.join(tree, "toolmanifest.vdf")
-    wrapper = os.path.join(tree, EXTRA_WRAPPER)
-    if not fresh and manifest_entry_point(manifest) == EXTRA_WRAPPER and os.path.isfile(wrapper):
-        # An authorized registration can already have a public descriptor while waiting for the ack.
-        with open(wrapper, encoding="utf-8", errors="replace") as launcher:
-            if PENDING_GUARD in launcher.read(512):
-                return
+    pending = os.path.join(tree, REGISTRATION_PENDING)
+    # A scanner can have observed the marker before Android's atomic commit.
+    # A prepared (nonempty) marker is already the final, private descriptor.
+    if not os.path.isfile(pending) or os.path.islink(pending) or os.path.getsize(pending):
+        return
     public = os.path.join(tree, "compatibilitytool.vdf")
     private = os.path.join(tree, PENDING_COMPAT)
     if os.path.lexists(public):
         os.replace(public, private)
+    manifest = os.path.join(tree, "toolmanifest.vdf")
+    wrapper = os.path.join(tree, EXTRA_WRAPPER)
+    if not fresh and manifest_entry_point(manifest) == EXTRA_WRAPPER and os.path.isfile(wrapper):
+        with open(wrapper, encoding="utf-8", errors="replace") as launcher:
+            if PENDING_GUARD in launcher.read(512):
+                return
     original = manifest + ORIGINAL_SUFFIX
     legacy = manifest + LEGACY_ORIGINAL_SUFFIX
     if not os.path.lexists(original):
@@ -923,13 +944,8 @@ def prepare_pending(tree, fresh=False):
     entry = manifest_entry_point(original)
     if not entry or entry in (EXTRA_WRAPPER, LEGACY_EXTRA_WRAPPER):
         raise OSError("Missing original Proton entry point")
-    for path, contents, mode in ((wrapper, extra_wrapper_sh(entry), 0o755), (manifest, EXTRA_MANIFEST_VDF, 0o644)):
-        with tempfile.NamedTemporaryFile(dir=tree, mode="w", encoding="utf-8", delete=False) as staged:
-            staged.write(contents)
-            staged.flush()
-            os.fsync(staged.fileno())
-        os.chmod(staged.name, mode)
-        os.replace(staged.name, path)
+    write_tool_file(wrapper, extra_wrapper_sh(entry), 0o755)
+    write_tool_file(manifest, EXTRA_MANIFEST_VDF, 0o644)
 
 
 def adopt_extras(tools, required=None):
@@ -950,7 +966,9 @@ def adopt_extras(tools, required=None):
             if os.path.islink(tool_dir) or os.path.islink(manifest) or os.path.islink(pending):
                 continue
             try:
-                prepare_pending(tool_dir)
+                # Serialize legacy migration with preparation, never with the stdin wait.
+                with locked():
+                    prepare_pending(tool_dir)
             except OSError as error:
                 print("steam-compatibility: could not stage %s (%s)" % (entry, error))
                 continue
@@ -994,18 +1012,27 @@ def adopt_extras(tools, required=None):
             print("steam-compatibility: ready for " + entry, flush=True)
             if sys.stdin.readline(512) != "authorize " + entry + "\n":
                 continue
-        identity = staged_vdf if registration_pending and os.path.isfile(staged_vdf) else compat_vdf
+        identity = staged_vdf if registration_pending else compat_vdf
+        if registration_pending and (not os.path.isfile(identity) or os.path.islink(identity)):
+            continue
         name = first_key(identity, ["compatibilitytools", "compat_tools"])
         if not name and registration_pending:
             continue
         name = name or entry
         wrapper = os.path.join(tool_dir, EXTRA_WRAPPER)
         try:
-            write_changed(wrapper, extra_wrapper_sh(entry_point), 0o755)
-            write_changed(manifest, EXTRA_MANIFEST_VDF)
-            write_changed(compat_vdf, EXTRA_COMPAT_TOOL_VDF % (name, display_name(entry)))
-            if identity == staged_vdf:
-                os.unlink(staged_vdf)
+            descriptor = EXTRA_COMPAT_TOOL_VDF % (name, display_name(entry))
+            if registration_pending:
+                # Keep the original identity private for retries. Android publishes the
+                # prepared marker with one rename after the final policy and Stop check.
+                with locked():
+                    if not os.path.isfile(pending) or os.path.islink(pending) or os.path.lexists(compat_vdf):
+                        continue
+                    write_tool_file(pending, descriptor, 0o644)
+            else:
+                write_changed(wrapper, extra_wrapper_sh(entry_point), 0o755)
+                write_changed(manifest, EXTRA_MANIFEST_VDF)
+                write_changed(compat_vdf, descriptor)
             legacy_wrapper = os.path.join(tool_dir, LEGACY_EXTRA_WRAPPER)
             if os.path.isfile(legacy_wrapper):
                 os.unlink(legacy_wrapper)

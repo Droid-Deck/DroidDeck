@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deletes test builds nobody can still need: a closed PR's at once, a merged PR's once a Preview build carries the merge."""
+"""Retire closed test builds after all supported feeds carry a merge or its grace expires."""
 
 from __future__ import annotations
 
@@ -10,33 +10,49 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from update_catalog import ApiError, GitHub, current_file, in_preview, previous_catalog, q  # noqa: E402
+from update_catalog import (  # noqa: E402
+    OFFICIAL_CI_REPO, ApiError, GitHub, catalog_branch, current_file, in_preview, previous_catalog, q,
+)
 
 TEST_TAG = re.compile(r"^pr-([1-9][0-9]*)(\.0)?$")
 
 
-def retired(pull: dict, source: GitHub, repo: str, preview_commit: str | None) -> bool:
+def preview_commit(ci: GitHub, ci_repo: str, source_repo: str, branch: str | None) -> str | None:
+    catalog = previous_catalog(current_file(ci, ci_repo, "catalog.json", branch))
+    if not isinstance(catalog, dict) or catalog.get("schema") != 1:
+        return None
+    if (str(catalog.get("ciRepo")).lower() != ci_repo.lower()
+            or str(catalog.get("sourceRepo")).lower() != source_repo.lower()):
+        return None
+    preview = catalog.get("preview")
+    commit = preview.get("commit") if isinstance(preview, dict) else None
+    return commit if isinstance(commit, str) and re.fullmatch(r"[0-9a-fA-F]{7,40}", commit) else None
+
+
+def retired(pull: dict, source: GitHub, repo: str, preview_commit: str | None, *other_previews: str | None) -> bool:
     if pull.get("state") == "open":
         return False
     if not pull.get("merged_at"):
         return True
-    return in_preview(source, repo, pull, preview_commit)
+    return all(in_preview(source, repo, pull, commit) for commit in (preview_commit, *other_previews))
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--source-repo", default=os.environ.get("GITHUB_REPOSITORY", "Droid-Deck/DroidDeck"))
-    parser.add_argument("--ci-repo", default="Droid-Deck/DroidDeck-CI")
-    parser.add_argument("--branch", default="main", help="Catalog branch used by this feed's clients (default: main)")
+    parser.add_argument("--ci-repo", default=OFFICIAL_CI_REPO)
+    parser.add_argument("--branch", action="append", default=[], type=str.strip,
+                        help="Additional client catalog branch to check alongside main and the fork default (repeatable)")
     parser.add_argument("--pr", type=int, help="only this PR's test build")
     args = parser.parse_args()
-    args.branch = args.branch.strip()
-    if not args.branch:
+    if "" in args.branch:
         parser.error("--branch must name a branch")
     source = GitHub(os.environ.get("SOURCE_GITHUB_TOKEN", ""))
     ci = GitHub(os.environ["CI_GITHUB_TOKEN"])
-    catalog = previous_catalog(current_file(ci, args.ci_repo, "catalog.json", args.branch)) or {}
-    preview_commit = (catalog.get("preview") or {}).get("commit")
+    # Releases and tags are shared by every feed. A missing Preview is evidence
+    # to keep the build during the grace period, even when another feed is ready.
+    branches = dict.fromkeys(("main", catalog_branch(args.ci_repo, None), *args.branch))
+    previews = dict.fromkeys(preview_commit(ci, args.ci_repo, args.source_repo, branch) for branch in branches)
     failed = False
     for release in ci.get_all(f"/repos/{args.ci_repo}/releases"):
         tag = release.get("tag_name") or ""
@@ -46,8 +62,8 @@ def main() -> int:
         number = int(match.group(1))
         try:
             pull = source.get(f"/repos/{args.source_repo}/pulls/{number}")
-            if not retired(pull, source, args.source_repo, preview_commit):
-                print(f"Keeping {tag}: PR #{number} is {'open' if pull.get('state') == 'open' else 'merged, not yet in a Preview build'}")
+            if not retired(pull, source, args.source_repo, *previews):
+                print(f"Keeping {tag}: PR #{number} is {'open' if pull.get('state') == 'open' else 'merged, waiting for a Preview on every feed'}")
                 continue
             ci.request("DELETE", f"/repos/{args.ci_repo}/releases/{release['id']}")
             try:

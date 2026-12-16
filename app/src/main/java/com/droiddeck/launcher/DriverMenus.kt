@@ -524,8 +524,6 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
     fun selectPair(key: String) {
         if (pairBusy != null) return
         val pair = DriverPairs.from(TurnipReleases.cached(activity)).firstOrNull { it.key == key && it.complete } ?: return
-        pairModeOpen = true
-        if (mode != SessionPrefs.GPU_DRIVERS_MANUAL) setMode(auto = false)
         installPair(pair, auto = false)
     }
 
@@ -539,6 +537,8 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
 
     private fun installPair(pair: DriverPairs.DriverPair, auto: Boolean, force: Boolean = false, select: Boolean = true) {
         if (!pair.complete) return
+        val initialMode = SessionPrefs.gpuDriverMode(activity)
+        if (auto && initialMode != SessionPrefs.GPU_DRIVERS_AUTO) return
         pairBusy = pair.key
         pairPercent = 0
         if (auto) autoStatus = activity.getString(R.string.drivers_downloading_pair, pair.name, pair.version)
@@ -563,7 +563,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                         android.widget.Toast.makeText(activity, activity.getString(R.string.drivers_pair_updated, pair.name), android.widget.Toast.LENGTH_LONG).show()
                         return@onSuccess
                     }
-                    if (auto && SessionPrefs.gpuDriverMode(activity) != SessionPrefs.GPU_DRIVERS_AUTO) return@onSuccess
+                    if (SessionPrefs.gpuDriverMode(activity) != initialMode) return@onSuccess
                     if (auto && held()) {
                         lastAutoCheck = 0L
                         autoStatus = activity.getString(R.string.drivers_auto_waits_for_session)
@@ -576,12 +576,8 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                     // stalls Mali gralloc ("Waiting for Steam's first frame"); it stays a manual pick
                     // under "Runtime and display drivers separately".
                     val useSystemDisplay = gpu.family.mali && DriverPairs.isNonAdreno(pair.key)
-                    val displayId = if (useSystemDisplay) TurnipDriver.AUTO else installed.androidId
-                    val linuxId = installed.linuxId
-                    val previousDisplay = SessionPrefs.androidDriver(activity)
-                    val previousLinux = SessionPrefs.linuxDriver(activity)
-                    val displayChanged = previousDisplay != displayId
-                    if (!DriverBundle.selectInstalledPair(activity, installed, useSystemDisplay)) {
+                    val activation = DriverBundle.activatePair(activity, installed, useSystemDisplay, pair.takeIf { auto })
+                    if (activation == null) {
                         val message = activity.getString(R.string.gpu_unavailable)
                         if (auto) {
                             lastAutoCheck = 0L
@@ -589,25 +585,20 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                         } else android.widget.Toast.makeText(activity, message, android.widget.Toast.LENGTH_LONG).show()
                         return@onSuccess
                     }
+                    if (!auto && !force) {
+                        pairModeOpen = true
+                        if (mode != SessionPrefs.GPU_DRIVERS_MANUAL) setMode(auto = false)
+                    }
                     // A route Auto switched on in place of a missing pair goes off now that one is
                     // here. A Mali bridge or Venus switch the user set stays: it wins for the session
                     // (DeviceSupport.vkBridge, VenusComponent.wanted) and the pair waits.
                     if (MaliAutoRoute.shouldEnd(
                             SessionPrefs.maliFallbackByAuto(activity), gpu.family.mali, DriverPairs.isNonAdreno(pair.key),
                         )) endMaliFallback()
-                    val restart = displayChanged && CompositorHost.isStarted
+                    val restart = activation.displayChanged && CompositorHost.isStarted
                     if (auto) {
-                        val trial = AutoDriverTrial.current(activity)
-                        val lastGood = trial?.let { setOf(it.previousDisplay, it.previousLinux) } ?: setOf(previousDisplay, previousLinux)
-                        val changed = previousDisplay != displayId || previousLinux != linuxId
-                        // A Mali pair's display is the phone's own driver (AUTO): not a download to own or prune.
-                        SessionPrefs.setGpuAutoInstalled(activity, SessionPrefs.gpuAutoInstalled(activity) + setOf(displayId, linuxId).filter { it.isNotEmpty() && it != TurnipDriver.AUTO })
-                        if (changed) AutoDriverTrial.begin(
-                            activity, AutoDriverTrial.release(pair), "${pair.name} ${pair.version}", displayId, linuxId,
-                            trial?.previousDisplay ?: previousDisplay, trial?.previousLinux ?: previousLinux,
-                        )
                         val live = setOfNotNull(CompositorHost.displayChoice.takeIf { CompositorHost.isStarted })
-                        if (!held()) AutoDriverTrial.prune(activity, lastGood + live + setOf(displayId, linuxId))
+                        if (!held()) AutoDriverTrial.prune(activity, activation.keep + live)
                         autoStatus = activity.getString(
                             if (downloaded) { if (restart) R.string.drivers_updated_to_restart else R.string.drivers_updated_to }
                             else { if (restart) R.string.drivers_switched_to_restart else R.string.drivers_switched_to },
@@ -710,10 +701,9 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                 activity.getString(R.string.drivers_import_failed, e.message)
             }
             ui.post {
-                val done = bundle?.let {
-                    val message = useBundle(it)
-                    DriverBundle.finishLocalReplacement(activity, it)
-                    message
+                val done = bundle?.let { imported ->
+                    useBundle(imported)?.also { DriverBundle.finishLocalReplacement(activity, imported) }
+                        ?: activity.getString(R.string.gpu_unavailable)
                 } ?: name?.let { activity.getString(R.string.comp_imported, it) } ?: activity.getString(R.string.drivers_imported_unnamed)
                 android.widget.Toast.makeText(
                     activity, problem ?: done,
@@ -734,19 +724,23 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
             return
         }
         val bundle = DriverBundle.containing(activity, id, linux)
-        when {
-            bundle != null -> useBundle(bundle, explicitAndroidPick = !linux)
-            linux -> SessionPrefs.setLinuxDriver(activity, id)
-            else -> DriverBundle.selectDisplay(activity, id)
-        }
+        val rows = if (linux) linuxRows else androidRows
+        if (bundle != null || rows.any { it.id == id && it.tag == DriverRow.BUNDLE }) {
+            if (bundle == null || useBundle(bundle, explicitAndroidPick = !linux) == null) {
+                android.widget.Toast.makeText(activity, R.string.gpu_unavailable, android.widget.Toast.LENGTH_LONG).show()
+                refreshDrivers()
+                return
+            }
+        } else if (linux) SessionPrefs.setLinuxDriver(activity, id)
+        else DriverBundle.selectDisplay(activity, id)
         pairModeOpen = false
         setMode(auto = false, mix = true)
         refreshDrivers()
     }
 
-    private fun useBundle(bundle: DriverBundle.Bundle, explicitAndroidPick: Boolean = false): String {
+    private fun useBundle(bundle: DriverBundle.Bundle, explicitAndroidPick: Boolean = false): String? {
         val displayBefore = SessionPrefs.androidDriver(activity)
-        DriverBundle.select(activity, bundle, explicitAndroidPick)
+        if (!DriverBundle.select(activity, bundle, explicitAndroidPick)) return null
         val displayChanged = displayBefore != SessionPrefs.androidDriver(activity)
         if (mode == SessionPrefs.GPU_DRIVERS_AUTO) setMode(auto = false, mix = true)
         return activity.getString(

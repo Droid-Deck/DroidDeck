@@ -192,25 +192,48 @@ object DriverBundle {
         }
     }
 
-    fun select(context: Context, bundle: Bundle, explicitAndroidPick: Boolean = false) {
+    fun select(context: Context, bundle: Bundle, explicitAndroidPick: Boolean = false): Boolean {
         // Explicit Android-row picks retain their own driver; whole-bundle picks use AUTO on Mali.
         val useSystemDisplay = com.droiddeck.launcher.core.DeviceSupport.mali() && !explicitAndroidPick
-        selectInstalledPair(context, InstalledPair(bundle), useSystemDisplay)
+        return selectInstalledPair(context, InstalledPair(bundle), useSystemDisplay)
     }
 
     internal fun selectInstalledPair(context: Context, pair: InstalledPair, useSystemDisplay: Boolean): Boolean =
-        synchronized(replacementLock) {
-            // A queued menu callback can outlive either the bundle or one of its installed halves.
-            if (pair.bundleId != null) {
-                val installed = get(context, pair.bundleId) ?: return@synchronized false
-                if (installed.androidId != pair.androidId || installed.linuxId != pair.linuxId) return@synchronized false
-            } else if (!TurnipDriver(context).isInstalled(pair.androidId) ||
-                !LinuxVulkanDriverManager(context).isInstalled(pair.linuxId)) {
-                return@synchronized false
-            }
-            SessionPrefs.setDriverPair(context, if (useSystemDisplay) TurnipDriver.AUTO else pair.androidId, pair.linuxId)
-            true
+        activatePair(context, pair, useSystemDisplay, null) != null
+
+    internal class Activation(val displayChanged: Boolean, val keep: Set<String>)
+
+    internal fun activatePair(
+        context: Context, pair: InstalledPair, useSystemDisplay: Boolean, auto: DriverPairs.DriverPair?,
+    ): Activation? = synchronized(replacementLock) {
+        // A queued menu callback can outlive either the bundle or one of its installed halves.
+        if (pair.bundleId != null) {
+            val installed = get(context, pair.bundleId) ?: return@synchronized null
+            if (installed.androidId != pair.androidId || installed.linuxId != pair.linuxId) return@synchronized null
+        } else if (!TurnipDriver(context).isInstalled(pair.androidId) ||
+            !LinuxVulkanDriverManager(context).isInstalled(pair.linuxId)) {
+            return@synchronized null
         }
+        val display = if (useSystemDisplay) TurnipDriver.AUTO else pair.androidId
+        val previousDisplay = SessionPrefs.androidDriver(context)
+        val previousLinux = SessionPrefs.linuxDriver(context)
+        val changed = previousDisplay != display
+        val trial = if (auto != null) AutoDriverTrial.current(context) else null
+        val rollbackDisplay = trial?.previousDisplay ?: previousDisplay
+        val rollbackLinux = trial?.previousLinux ?: previousLinux
+        if (auto != null) {
+            // Protect the displaced pair before publishing the new preferences. A later
+            // trial continues to use the last proven pair as its rollback target.
+            if (changed || previousLinux != pair.linuxId) AutoDriverTrial.begin(
+                context, AutoDriverTrial.release(auto), "${auto.name} ${auto.version}",
+                display, pair.linuxId, rollbackDisplay, rollbackLinux,
+            )
+            val owned = setOf(display, pair.linuxId).filter { it.isNotEmpty() && it != TurnipDriver.AUTO }
+            SessionPrefs.setGpuAutoInstalled(context, SessionPrefs.gpuAutoInstalled(context) + owned)
+        }
+        SessionPrefs.setDriverPair(context, display, pair.linuxId)
+        Activation(changed, setOf(rollbackDisplay, rollbackLinux, display, pair.linuxId))
+    }
 
     private fun replacesRemote(replacement: Bundle, previous: Bundle, legacy: Boolean): Boolean =
         replacement.id != previous.id && replacement.sourceId.isNotEmpty() && DriverPairs.isNonAdreno(replacement.pairKind) &&
