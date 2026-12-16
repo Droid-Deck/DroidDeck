@@ -2211,6 +2211,10 @@
     <string name="nexus_paste_key">貼上金鑰</string>
     <string name="nexus_clipboard_empty">請先從 Nexus Mods 複製你的 API 金鑰。</string>
     <string name="nexus_key_rejected">Nexus Mods 不接受此金鑰。</string>
+    <string name="nexus_sign_in">登入</string>
+    <string name="nexus_account_browser">瀏覽不需要帳戶。如要下載，請在瀏覽器中登入你的 Nexus Mods 帳戶，或貼上個人 API 金鑰。</string>
+    <string name="nexus_sign_in_waiting">請在瀏覽器的 Nexus Mods 頁面上批准 DroidDeck，然後返回這裡。</string>
+    <string name="nexus_sign_in_failed">Nexus Mods 登入未完成：%1$s</string>
     <string name="nexus_premium">Premium：模組可直接下載</string>
     <string name="nexus_free">免費帳戶：每次下載都會開啟 Nexus Mods，在那裡按 \"Slow download\"</string>
     <string name="nexus_sign_out">登出</string>
@@ -2268,6 +2272,11 @@
     <string name="nexus_needs">需要</string>
     <string name="nexus_need_missing">缺少</string>
     <string name="nexus_need_get">取得</string>
+    <string name="nexus_need_page">模組頁面</string>
+    <string name="nexus_need_install_file">安裝檔案</string>
+    <string name="nexus_need_download">未安裝。請從模組頁面下載，然後安裝該檔案。</string>
+    <string name="nexus_need_download_named">未安裝。請從模組頁面下載名為「%1$s」的檔案，然後安裝。</string>
+    <string name="nexus_need_pick">選擇你下載的 %1$s 檔案</string>
     <string name="bottom_page_mirror">鏡像</string>
     <string name="bottom_mirror_pick">拖曳框選要在這裡顯示的遊戲區域，例如小地圖。</string>
     <string name="bottom_mirror_save">儲存區域</string>

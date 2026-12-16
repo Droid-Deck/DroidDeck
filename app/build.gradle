@@ -87,6 +87,10 @@ def buildBranch = providers.environmentVariable('GITHUB_HEAD_REF').getOrNull()?.
     ?: gitValue(['branch', '--show-current']) ?: ''
 def escapeJava = { String value -> value.replace('\\', '\\\\').replace('"', '\\"').replace('\n', ' ').replace('\r', ' ') }
 def ciBuild = providers.environmentVariable('GITHUB_ACTIONS').getOrNull() == 'true'
+// The client ID Nexus Mods registered for DroidDeck; an empty -PnexusOAuthClient turns Nexus Mods off in a build.
+def nexusOAuthClient = project.hasProperty('nexusOAuthClient') ? project.property('nexusOAuthClient').toString().trim() : 'droiddeck'
+// Nexus Mods only redirects to the address it registered with the client; the manifest routes the nxm scheme to FrontEndActivity.
+def nexusOAuthRedirect = project.findProperty('nexusOAuthRedirect')?.toString()?.trim() ?: 'nxm://oauth/callback'
 // The Unit tests workflow compiles no APK, so it has no add-on packs to pin.
 def unitTestsOnly = project.findProperty('unitTestsOnly')?.toString()?.toBoolean() ?: false
 def releaseSigner = rootProject.file('keystore/release-signer.sha256').text.trim()
@@ -149,6 +153,9 @@ android {
         buildConfigField "String", "PR_TITLE", "\"${escapeJava(prTitle)}\""
         buildConfigField "String", "BUILD_BRANCH", "\"${escapeJava(buildBranch)}\""
         buildConfigField "boolean", "CI_BUILD", "${ciBuild}"
+        buildConfigField "String", "NEXUS_OAUTH_CLIENT", "\"${escapeJava(nexusOAuthClient)}\""
+        buildConfigField "String", "NEXUS_OAUTH_REDIRECT", "\"${escapeJava(nexusOAuthRedirect)}\""
+        resValue 'bool', 'nexus_enabled', nexusOAuthClient.isEmpty() ? 'false' : 'true'
         buildConfigField "boolean", "VELA_NPU_BRIDGE", "${!velaNpuDir.isEmpty()}"
         buildConfigField "String", "RELEASE_SIGNER", "\"${releaseSigner}\""
         buildConfigField "long", "COMMIT_TIME", "${commitTime}L * 1000L"

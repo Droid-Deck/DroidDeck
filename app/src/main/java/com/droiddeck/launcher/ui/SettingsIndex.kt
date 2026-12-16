@@ -47,7 +47,8 @@ internal class SettingsEntry(
     fun shown(frost: Boolean): Boolean =
         (!developer || DeveloperTools.on) && (!this.frost || frost) &&
             (!gameSpaceFan || com.droiddeck.launcher.power.GameSpaceFan.listed) &&
-            (!discordPresence || com.droiddeck.launcher.discord.DiscordPresence.available)
+            (!discordPresence || com.droiddeck.launcher.discord.DiscordPresence.available) &&
+            (tab != NEXUS_TAB || com.droiddeck.launcher.nexus.NexusOAuth.available)
 
     val within: Int? get() = section?.title ?: tab?.let { railLabelIcon(it).first } ?: group
 
