@@ -2456,21 +2456,81 @@ static int find_opaque_cover(const struct vkp_draw *draws, int n, int scene_w, i
         if (to_scene ? draw_to_scene_blit(d, scene_w, scene_h, blit) : draw_to_blit(d, blit))
             return 1;
     }
-    return 0;
+
+    /*
+     * A scene may be completely covered by several opaque draws. Keep the
+     * common single-draw path above allocation-free, and conservatively limit
+     * the union check so an unusually deep surface tree falls back to clearing.
+     */
+    enum { COVER_MAX_DRAWS = 64 };
+    if (!to_scene || !draws || n < 2 || n > COVER_MAX_DRAWS || scene_w <= 0 || scene_h <= 0)
+        return 0;
+
+    int rects[COVER_MAX_DRAWS][4];
+    int y_edges[2 * COVER_MAX_DRAWS + 2];
+    int nr = 0, ny = 0;
+    y_edges[ny++] = 0;
+    y_edges[ny++] = scene_h;
+
+    for (int i = 0; i < n; i++) {
+        const struct vkp_draw *d = &draws[i];
+        VkImageBlit candidate;
+        if (!d->img || d->blend || !draw_to_scene_blit(d, scene_w, scene_h, &candidate))
+            continue;
+
+        int x0 = candidate.dstOffsets[0].x, y0 = candidate.dstOffsets[0].y;
+        int x1 = candidate.dstOffsets[1].x, y1 = candidate.dstOffsets[1].y;
+        if (x0 < 0) x0 = 0;
+        if (y0 < 0) y0 = 0;
+        if (x1 > scene_w) x1 = scene_w;
+        if (y1 > scene_h) y1 = scene_h;
+        if (x1 <= x0 || y1 <= y0) continue;
+
+        rects[nr][0] = x0; rects[nr][1] = y0;
+        rects[nr][2] = x1; rects[nr][3] = y1;
+        nr++;
+        y_edges[ny++] = y0;
+        y_edges[ny++] = y1;
+    }
+    if (nr < 2) return 0;
+
+    for (int i = 1; i < ny; i++) {
+        int edge = y_edges[i], j = i;
+        while (j > 0 && y_edges[j - 1] > edge) {
+            y_edges[j] = y_edges[j - 1];
+            j--;
+        }
+        y_edges[j] = edge;
+    }
+
+    for (int i = 0; i + 1 < ny; i++) {
+        int y0 = y_edges[i], y1 = y_edges[i + 1];
+        if (y0 == y1) continue;
+        int x = 0;
+        while (x < scene_w) {
+            int right = x;
+            for (int j = 0; j < nr; j++) {
+                if (rects[j][1] <= y0 && rects[j][3] >= y1 &&
+                    rects[j][0] <= x && rects[j][2] > right)
+                    right = rects[j][2];
+            }
+            if (right == x) return 0;
+            x = right;
+        }
+    }
+
+    *blit = (VkImageBlit){
+        .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+        .dstOffsets = {{0, 0, 0}, {scene_w, scene_h, 1}},
+    };
+    return 1;
 }
 
 static int scene_fully_replaced(const struct vkp_draw *draws, int n, int w, int h) {
-    for (int i = n - 1; i >= 0; i--) {
-        const struct vkp_draw *d = &draws[i];
-        if (!d->img || d->blend || d->dx > 0 || d->dy > 0 || d->dx + d->dw < w ||
-            d->dy + d->dh < h) continue;
-        VkImageBlit blit;
-        if (!draw_to_scene_blit(d, w, h, &blit)) continue;
-        if (blit.dstOffsets[0].x == 0 && blit.dstOffsets[0].y == 0 &&
-            blit.dstOffsets[1].x == w && blit.dstOffsets[1].y == h)
-            return 1;
-    }
-    return 0;
+    VkImageBlit blit;
+    return find_opaque_cover(draws, n, w, h, 1, &blit) &&
+           blit.dstOffsets[0].x == 0 && blit.dstOffsets[0].y == 0 &&
+           blit.dstOffsets[1].x == w && blit.dstOffsets[1].y == h;
 }
 
 /* The NPU's work grows with the picture: in Auto mode a light filter runs on each image shown, a heavy one once
