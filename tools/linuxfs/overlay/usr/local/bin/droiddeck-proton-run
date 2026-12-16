@@ -26,6 +26,7 @@ import os
 import re
 import runpy
 import shlex
+import stat
 import struct
 import sys
 import zlib
@@ -691,14 +692,38 @@ def steam_interface(content, marker):
 STEAM_DLL_NAME = re.compile(r"[A-Za-z0-9_.'-]+")
 
 
-def implements_steam_client(entry, budget):
+def open_game_file(path, root=None):
+    """Open a regular file once and make the type and folder checks on that open handle, so a path
+    replaced during the scan cannot make a different file, outside the game, be read."""
     try:
-        if not entry.is_file():
-            return False, budget
-        limit = min(STEAM_CLIENT_SCAN, budget)
-        if limit <= 0 or entry.stat().st_size > limit:
-            return False, budget
-        with open(entry.path, "rb") as library:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return None, 0
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError("not a regular file")
+        if root is not None:
+            resolved = os.readlink("/proc/self/fd/%d" % descriptor)
+            if not resolved.startswith(root.rstrip(os.sep) + os.sep):
+                raise OSError("outside the game folder")
+        return os.fdopen(descriptor, "rb"), info.st_size
+    except OSError:
+        os.close(descriptor)
+        return None, 0
+
+
+def implements_steam_client(entry, budget, root=None):
+    limit = min(STEAM_CLIENT_SCAN, budget)
+    if limit <= 0:
+        return False, budget
+    library, size = open_game_file(entry.path, root)
+    if library is None:
+        return False, budget
+    try:
+        with library:
+            if size > limit:
+                return False, budget
             content = library.read(limit + 1)
     except OSError:
         return False, budget
@@ -726,7 +751,7 @@ def steam_libraries(target, folders=None, budget=None):
             if game_folder(boundary, entry.path) is None:
                 continue
             files += 1
-            matched, left = implements_steam_client(entry, left)
+            matched, left = implements_steam_client(entry, left, boundary)
             if matched:
                 found.add(entry.name[:-4])
     return found
@@ -793,7 +818,8 @@ def steam_emulator(target, folders=None, budget=None):
 
 def steam_family(target, folders=None, budget=None):
     """The Steam libraries beside a game, by name: the files an emulator replaces, which Wine must take from
-    the folder instead of answering with its own bridges."""
+    the folder instead of answering with its own bridges. Only regular files count: a directory or a
+    dangling link with a family DLL name is not a library."""
     found = set()
     for folder in steam_folders(target, budget) if folders is None else folders:
         boundary = game_boundary(target, folder)
@@ -801,18 +827,25 @@ def steam_family(target, folders=None, budget=None):
             if game_folder(boundary, entry.path) is None:
                 continue
             name = entry.name.lower()
-            if name.endswith(".dll") and name[:-4] in STEAM_FAMILY_DLLS:
-                found.add(entry.name[:-4])
+            if not name.endswith(".dll") or name[:-4] not in STEAM_FAMILY_DLLS:
+                continue
+            try:
+                if not entry.is_file():
+                    continue
+            except OSError:
+                continue
+            found.add(entry.name[:-4])
     return found
 
 
-def steam_app_id(path):
+def steam_app_id(path, root=None):
     """The app id in a game's own file, when it names a real Steam app rather than Spacewar or a placeholder."""
-    if not os.path.isfile(path):
+    source, _ = open_game_file(path, root)
+    if source is None:
         return None
     try:
-        with open(path, encoding="utf-8-sig", errors="replace") as source:
-            text = source.read(64).strip()
+        with source:
+            text = source.read(64).decode("utf-8-sig", errors="replace").strip()
     except OSError:
         return None
     value = text.split(maxsplit=1)[0] if text else ""
@@ -860,7 +893,7 @@ def own_steam_id(target):
     for folder in steam_id_folders(target):
         for name in STEAM_ID_FILES:
             path = game_folder(folder, os.path.join(folder, name))
-            if path and steam_app_id(path) is not None:
+            if path and steam_app_id(path, folder) is not None:
                 return True
     return False
 

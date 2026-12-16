@@ -660,7 +660,23 @@ prepare_arm_library() {
   step "registering the app's game library with Steam"
   droiddeck-steam-library "$steam_root" || true
   step "setting up the ARM64 Proton compatibility tool"
-  steam-compatibility "$steam_root" || true
+  if ! steam-compatibility "$steam_root"; then
+    echo "== steam: the ARM64 Proton wrapper could not be refreshed; setup stopped" >&2
+    return 1
+  fi
+  local _dd_wrapper _dd_wrappers=0
+  for _dd_wrapper in "$steam_root"/compatibilitytools.d/*/droiddeck-proton "$steam_root"/compatibilitytools.d/*/droiddeck-proton-wrap; do
+    [ -f "$_dd_wrapper" ] || continue
+    _dd_wrappers=$((_dd_wrappers + 1))
+    if ! grep -q 'droiddeck-selector-contract: title-v1' "$_dd_wrapper"; then
+      echo "== steam: $_dd_wrapper was not refreshed to the title selector contract; setup stopped" >&2
+      return 1
+    fi
+  done
+  if [ "$_dd_wrappers" -eq 0 ]; then
+    echo "== steam: no ARM64 Proton wrapper was refreshed; setup stopped" >&2
+    return 1
+  fi
   steam-compatibility "$steam_root" --seed-arm64-tools || true
   DROIDDECK_SEED_LATER=1 droiddeck-seed-redists "$steam_root" &
   seed_redists=$!
@@ -686,7 +702,7 @@ if [ -z "${DD_INSIDE:-}" ]; then
       (
         trap 'echo "$?" > "$DD_ARM_SETUP"' EXIT
         prepare_arm_client || exit $?
-        prepare_arm_library
+        prepare_arm_library || exit $?
         wait "$seed_redists" || true
       ) &
       export DD_ARM_WORKER=$! DD_ARM_SETUP
@@ -1535,7 +1551,7 @@ case $mode in
     fi
 
     if [ "$steam_x64" = 0 ]; then
-    [ -n "${DD_ARM_WORKER:-}" ] || prepare_arm_library
+    [ -n "${DD_ARM_WORKER:-}" ] || prepare_arm_library || steam_setup_failed $?
     else
     _dd_x64_tool=$(droiddeck-steam-x64 --default-tool)
     if [ -n "$_dd_x64_tool" ]; then

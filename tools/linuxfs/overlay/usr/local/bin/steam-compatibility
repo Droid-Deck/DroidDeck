@@ -141,7 +141,7 @@ dd_desktop_gpu() {
 }
 dd_desktop_gpu "$@"
 """
-DD_COMPONENTS_SETUP = """
+DD_COMPONENTS_SETUP = """# droiddeck-selector-contract: title-v1
 dd_components() {
   base=$1
   cm_dir="${HOME:-/root}/.local/share/droiddeck-components"
@@ -149,6 +149,13 @@ dd_components() {
   [ "${verb:-}" = waitforexitandrun ] || return 0
   case "${STEAM_COMPAT_DATA_PATH:-}" in ''|*/compatdata/0|*/compatdata/0/|*/compatdata/0-*) return 0 ;; esac
   [ -f "$cm_list" ] || return 0
+  # Hold the shared tool for selection and the whole launch: another launch with a different
+  # saved profile must not replace or remove files under this one.
+  cm_lock=$(printf '%s' "$base" | sha256sum | cut -d' ' -f1)
+  mkdir -p "$cm_dir/locks" 2>/dev/null
+  if command -v flock >/dev/null 2>&1; then
+    exec 9>>"$cm_dir/locks/$cm_lock.lock" && flock 9 || return 0
+  fi
   cm_app=${STEAM_COMPAT_DATA_PATH}
   while [[ "$cm_app" == */ ]]; do cm_app=${cm_app%/}; done
   cm_app=${cm_app##*/}
@@ -201,7 +208,7 @@ dd_components() {
         if (scopes[i] == app || (scopes[i] == "*" && !specific[comps[i]])) print rows[i]
     }
   ' "$cm_list")
-  local cm_rows=() cm_files=() row h p
+  local cm_rows=() cm_files=() row h p cm_tmp
   local -A cm_sums=()
   while IFS=$'\\t' read -r scope t want comp rel sum src; do
     [ -n "$scope" ] || continue
@@ -231,7 +238,8 @@ dd_components() {
       continue
     fi
     mkdir -p "$(dirname "$f")"
-    cp -f "$src" "$f.dd-new" && mv -f "$f.dd-new" "$f" || continue
+    cm_tmp=$(mktemp "$f.dd-new.XXXXXX") || continue
+    if ! { cp -f "$src" "$cm_tmp" && mv -f "$cm_tmp" "$f"; }; then rm -f "$cm_tmp"; continue; fi
     case "$rel" in *.so) chmod 755 "$f" ;; *) chmod 644 "$f" ;; esac
     cm_fixed=$((cm_fixed + 1))
   done
@@ -937,6 +945,7 @@ def manifest_entry_point(path):
 
 def adopt_extras(tools):
     adopted = {}
+    failed = []
     try:
         entries = sorted(os.listdir(tools))
     except OSError:
@@ -954,11 +963,13 @@ def adopt_extras(tools):
             try:
                 os.replace(legacy, original)
             except OSError:
+                failed.append(entry)
                 continue
         if not os.path.isfile(original):
             try:
                 shutil.copy2(manifest, original)
             except OSError:
+                failed.append(entry)
                 continue
         entry_point = manifest_entry_point(original)
         if not entry_point or entry_point in (EXTRA_WRAPPER, LEGACY_EXTRA_WRAPPER):
@@ -978,8 +989,11 @@ def adopt_extras(tools):
                 os.unlink(legacy_wrapper)
         except OSError as e:
             print("steam-compatibility: could not adopt %s (%s)" % (entry, e))
+            failed.append(entry)
             continue
         adopted[name] = entry
+    if failed:
+        raise OSError("could not refresh wrapper(s): %s" % ", ".join(failed))
     return adopted
 
 

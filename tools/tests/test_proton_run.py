@@ -231,6 +231,27 @@ class SteamLibraryTest(Temp):
         os.symlink(folder / "redist/steam_api64.dll", folder / "steam_api64.dll")
         self.assertEqual(RUN["steam_libraries"](self.target(folder)), {"steam_api64"})
 
+    def test_a_library_swapped_after_containment_is_not_read_from_outside(self):
+        folder = self.game()
+        (folder / "assets").mkdir()
+        self.write("Game/assets/client.payload", b"MZ" + b"ISteamClient" + b"ISteamApps")
+        link = folder / "steam_api64.dll"
+        os.symlink(folder / "assets/client.payload", link)
+        outside = self.write("Other/steam_api64.dll", b"MZ" + b"ISteamClient" + b"ISteamApps")
+        real_game_folder = RUN["game_folder"]
+        swapped = []
+
+        def swap(root, path):
+            found = real_game_folder(root, path)
+            if path == str(folder / "steam_api64.dll") and found and not swapped:
+                swapped.append(True)
+                os.unlink(path)
+                os.symlink(outside, path)
+            return found
+
+        with mock.patch.dict(RUN, {"game_folder": swap}):
+            self.assertEqual(RUN["steam_state"](self.target(folder)), (set(), False, False))
+
     def test_a_self_referential_symlink_does_not_stop_the_folder_walk(self):
         folder = self.game()
         os.symlink("loop", folder / "loop")
@@ -394,6 +415,24 @@ class OwnSteamIdTest(Temp):
         with mock.patch("builtins.open", side_effect=AssertionError("opened a non-regular file")):
             self.assertFalse(RUN["own_steam_id"](self.target(folder)))
 
+    def test_an_app_id_file_swapped_after_containment_is_not_read_from_outside(self):
+        folder = self.game()
+        outside = self.write("Other/steam_appid.txt", "456")
+        path = folder / "steam_appid.txt"
+        real_game_folder = RUN["game_folder"]
+        swapped = []
+
+        def swap(root, candidate):
+            found = real_game_folder(root, candidate)
+            if found == str(path) and not swapped:
+                swapped.append(True)
+                os.unlink(found)
+                os.symlink(outside, found)
+            return found
+
+        with mock.patch.dict(RUN, {"game_folder": swap}):
+            self.assertFalse(RUN["own_steam_id"](self.target(folder)))
+
 
 class SteamEmulatorTest(Temp):
     def game(self):
@@ -431,6 +470,21 @@ class SteamEmulatorTest(Temp):
         folder = self.game()
         (folder / "ColdClientLoader.exe").symlink_to(folder / "missing.exe")
         self.assertFalse(RUN["steam_emulator"](self.target(folder)))
+
+    def test_a_directory_or_dangling_link_with_a_family_dll_name_is_not_a_library(self):
+        for name in ("steam_api64.dll", "steamclient.dll"):
+            with self.subTest(name=name):
+                folder = self.tmp / ("Family-" + name)
+                folder.mkdir()
+                (folder / "Game.exe").write_bytes(b"MZ")
+                (folder / "steam_appid.txt").write_text("123")
+                if name == "steam_api64.dll":
+                    (folder / name).mkdir()
+                else:
+                    (folder / name).symlink_to(folder / "missing.dll")
+                target = self.target(folder)
+                self.assertEqual(RUN["steam_family"](target), set())
+                self.assertEqual(RUN["steam_state"](target), (set(), True, False))
 
     def test_a_settings_folder_link_inside_the_game_names_an_emulator(self):
         folder = self.game()

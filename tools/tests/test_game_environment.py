@@ -2152,6 +2152,125 @@ class GameEnvironmentTest(unittest.TestCase):
                 self.assertEqual(MODULE["game_id"](env), "42")
                 self.assertEqual(target.read_text(), "42")
 
+    def test_component_selection_and_use_are_serialized_for_one_tool(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            component_dir = root / ".local/share/droiddeck-components"
+            base = root / "proton"
+            target = base / "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
+            component_dir.mkdir(parents=True)
+            target.parent.mkdir(parents=True)
+            (base / "version").write_text("1 build-1\n")
+            rows = []
+            for scope in ("42", "43"):
+                source = root / scope
+                source.write_text(scope)
+                rows.append("%s\tproton\tbuild-1\tdxvk\t%s\t%s\t%s\n" % (
+                    scope, target.relative_to(base),
+                    hashlib.sha256(source.read_bytes()).hexdigest(), source,
+                ))
+            (component_dir / "desired.tsv").write_text("".join(rows))
+            hold = root / "hold"
+            hold.mkdir()
+            script = COMPAT["DD_COMPONENTS_SETUP"] + '''
+verb=waitforexitandrun
+dd_components "$1"
+if [ -n "${DD_HOLD:-}" ]; then
+  : > "$DD_HOLD/ready"
+  while [ ! -e "$DD_HOLD/release" ]; do sleep 0.05; done
+fi
+'''
+
+            def env(app, hold_dir=None):
+                values = dict(os.environ, HOME=str(root), STEAM_COMPAT_DATA_PATH="/steam/compatdata/" + app)
+                if hold_dir:
+                    values["DD_HOLD"] = str(hold_dir)
+                return values
+
+            first = subprocess.Popen(["bash", "-c", script, "test", str(base)], env=env("42", hold),
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            self.addCleanup(lambda: first.poll() is None and first.kill())
+            try:
+                deadline = time.time() + 10
+                while not (hold / "ready").exists():
+                    if time.time() > deadline or first.poll() is not None:
+                        self.fail("first launch did not apply its profile")
+                    time.sleep(0.02)
+                self.assertEqual(target.read_text(), "42")
+                second = subprocess.Popen(["bash", "-c", script, "test", str(base)], env=env("43"),
+                                          stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                self.addCleanup(lambda: second.poll() is None and second.kill())
+                time.sleep(0.4)
+                self.assertIsNone(second.poll(), "the second launch did not wait for the first")
+                self.assertEqual(target.read_text(), "42")
+                (hold / "release").touch()
+                self.assertEqual(first.wait(timeout=10), 0)
+                self.assertEqual(second.wait(timeout=10), 0)
+                self.assertEqual(target.read_text(), "43")
+            finally:
+                (hold / "release").touch()
+
+    def test_a_failed_extra_wrapper_refresh_is_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tools = Path(tmp) / "compatibilitytools.d"
+            extra = tools / "GE-Proton11-7"
+            extra.mkdir(parents=True)
+            (extra / "proton").write_text("")
+            (extra / "toolmanifest.vdf").write_text('"manifest" { "commandline" "/proton %verb%" }')
+            (extra / "compatibilitytool.vdf").write_text(
+                '"compatibilitytools" { "compat_tools" { "GE-Proton11-7" { "install_path" "." '
+                '"display_name" "GE-Proton 11-7" "from_oslist" "windows" "to_oslist" "linux" } } }')
+            with mock.patch.object(COMPAT["os"], "replace", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    COMPAT["adopt_extras"](str(tools))
+
+    def test_session_stops_when_the_wrapper_refresh_fails_or_leaves_an_old_wrapper(self):
+        session = (BIN / "droiddeck-session").read_text()
+        function = re.search(r"^prepare_arm_library\(\) \{\n.*?^\}\n", session, re.M | re.S).group()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            steam = root / "Steam"
+            tool = steam / "compatibilitytools.d/DroidDeck-Proton"
+            tool.mkdir(parents=True)
+            wrapper = tool / "droiddeck-proton"
+            old = "#!/bin/bash\n# old wrapper\n"
+            wrapper.write_text(old)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            compat = bin_dir / "steam-compatibility"
+            compat.write_text(
+                "#!/bin/bash\n"
+                "case \" $* \" in *\" --seed-arm64-tools \"*) exit 0 ;; esac\n"
+                "if [ -n \"${FAKE_REFRESH:-}\" ]; then printf '%s' \"$FAKE_REFRESH\" > \"$FAKE_WRAPPER\" || exit 1; fi\n"
+                "exit \"${FAKE_STATUS:-0}\"\n")
+            compat.chmod(0o755)
+            script = ("steam_root=$1\n"
+                      "step() { :; }\n"
+                      "droiddeck-steam-library() { :; }\n"
+                      "droiddeck-seed-redists() { :; }\n"
+                      "droiddeck-steam-ui-scale() { :; }\n"
+                      "droiddeck-steam-shortcuts() { :; }\n"
+                      + function +
+                      "prepare_arm_library || exit $?\n"
+                      "echo continued\n")
+
+            def run(status="0", refresh=""):
+                env = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ["PATH"],
+                           FAKE_STATUS=status, FAKE_REFRESH=refresh, FAKE_WRAPPER=str(wrapper))
+                return subprocess.run(["bash", "-c", script, "_", str(steam)], env=env,
+                                      capture_output=True, text=True, timeout=10)
+
+            failed = run(status="1")
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertNotIn("continued", failed.stdout)
+            stale = run(refresh=old)
+            self.assertNotEqual(stale.returncode, 0)
+            self.assertNotIn("continued", stale.stdout)
+            self.assertEqual(wrapper.read_text(), old)
+            refreshed = run(refresh="# droiddeck-selector-contract: title-v1\n")
+            self.assertEqual(refreshed.returncode, 0, refreshed.stderr)
+            self.assertIn("continued", refreshed.stdout)
+
     def test_engine_fixes_follow_the_games_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             game = Path(tmp) / "Godot Game"
