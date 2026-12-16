@@ -1877,6 +1877,13 @@ class GameEnvironmentTest(FexTestCase):
         self.assertEqual(["call()", "call.started()"], [str(c) for c in ready.mock_calls])
         execve.assert_called_once()
 
+    def test_a_path_query_through_proton_leaves_the_prefix_alone(self):
+        proton, env, config, builtin, dll = self.x86_64_proton_and_prefix()
+        with mock.patch.dict(G, {"launch": mock.Mock(return_value=0), "GAME_ENVIRONMENT": str(config)}), \
+                mock.patch.dict(os.environ, env, clear=True), contextlib.redirect_stderr(io.StringIO()):
+            FEX["main"](["proton", proton[0], "getcompatpath", "C:\\"])
+            self.assertIsNone(G["launch"].call_args[1]["ready"])
+
     def test_a_steam_launch_leaves_the_prefix_alone(self):
         proton, env, config, builtin, dll = self.x86_64_proton_and_prefix()
         with mock.patch.dict(G, {"launch": mock.Mock(return_value=0), "GAME_ENVIRONMENT": str(config)}), \

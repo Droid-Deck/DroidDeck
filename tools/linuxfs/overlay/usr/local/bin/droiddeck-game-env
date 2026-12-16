@@ -2034,13 +2034,29 @@ def repair_foreign_system_dlls(prefix, proton, env=None):
     return repaired
 
 
+def prefix_lock(prefix):
+    try:
+        lock = os.open(Path(prefix) / "pfx", os.O_RDONLY | os.O_DIRECTORY)
+    except OSError:
+        return None
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+    except OSError:
+        pass
+    return lock
+
+
 def heal_prefix(prefix_path, proton, env):
+    lock = prefix_lock(prefix_path)
     try:
         restored = restore_compatible_system_dlls(prefix_path, proton, env)
         fixed = repair_foreign_system_dlls(prefix_path, proton, env)
     except OSError as error:
         restored = fixed = []
         print("droiddeck-game-env: prefix system DLL check skipped (%s)" % error, file=sys.stderr)
+    finally:
+        if lock is not None:
+            os.close(lock)
     try:
         unlocked, cleared = heal_shared_data(prefix_path)
     except OSError as error:

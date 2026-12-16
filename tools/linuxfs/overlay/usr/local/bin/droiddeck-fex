@@ -1028,7 +1028,8 @@ def main(argv):
         if len(args) < 2:
             return 2
         env = game_environment(dict(os.environ), args[2:] or args, args)
-        return launch(args, env, "on", keep_compat=True, ready=lambda: heal_launch_prefix(env, args))
+        heal = (lambda: heal_launch_prefix(env, args)) if args[1] in STEAM_VERBS else None
+        return launch(args, env, "on", keep_compat=True, ready=heal)
     if action == "run":
         try:
             mode, decide, command = parse_run(args)

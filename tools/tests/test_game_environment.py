@@ -4600,6 +4600,22 @@ class ForeignSystemDllTest(unittest.TestCase):
             self.assertEqual(["ucrtbase.dll"], [p.name for p in system32.iterdir()])
             self.assertEqual(0x8664, MODULE["pe_machine"](system32 / "ucrtbase.dll"))
 
+    def test_prefix_repairs_wait_for_one_another(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton, compat, windows = self.prefix(tmp)
+            dll = windows / "system32/ucrtbase.dll"
+            dll.write_bytes(pe_image(0x8664))
+            held = os.open(compat / "pfx", os.O_RDONLY | os.O_DIRECTORY)
+            fcntl.flock(held, fcntl.LOCK_EX)
+            healer = threading.Thread(target=MODULE["heal_prefix"], args=(str(compat), str(proton), {}))
+            with contextlib.redirect_stderr(io.StringIO()):
+                healer.start()
+                healer.join(0.3)
+                self.assertFalse(dll.is_symlink())
+                os.close(held)
+                healer.join(5)
+            self.assertTrue(dll.is_symlink())
+
     def test_a_broken_link_is_left_alone(self):
         with tempfile.TemporaryDirectory() as tmp:
             proton, compat, windows = self.prefix(tmp)
