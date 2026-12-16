@@ -99,28 +99,50 @@ INNO_LOADER_IDS = (b"rDlPtS", b"nS5W7dT\x83\xaa\x1b\x0fj")
 INNO_RESOURCE_LIMIT = 4 << 20
 
 
+def pe_sections(head):
+    pe = int.from_bytes(head[0x3C:0x40], "little")
+    if head[:2] != b"MZ" or head[pe:pe + 4] != b"PE\0\0":
+        return None, []
+    count = int.from_bytes(head[pe + 6:pe + 8], "little")
+    table = pe + 24 + int.from_bytes(head[pe + 20:pe + 22], "little")
+    if len(head) < pe + 24 or len(head) < table + 40 * count:
+        return None, []
+    sections = [(head[entry:entry + 8].rstrip(b"\0"), int.from_bytes(head[entry + 20:entry + 24], "little"),
+                 int.from_bytes(head[entry + 16:entry + 20], "little")) for entry in range(table, table + 40 * count, 40)]
+    return int.from_bytes(head[pe + 4:pe + 6], "little"), sections
+
+
 def is_inno_setup(path):
     try:
-        with open(path, "rb") as exe:
-            head = exe.read(4096)
-            if head[:2] != b"MZ":
+        with open(path, "rb") as exe, mmap.mmap(exe.fileno(), 0, access=mmap.ACCESS_READ) as image:
+            if image[:2] != b"MZ":
                 return False
-            if head[0x30:0x34] == b"Inno":
+            if image[0x30:0x34] == b"Inno":
                 return True
-            pe = int.from_bytes(head[0x3C:0x40], "little")
-            if head[pe:pe + 4] != b"PE\0\0" or int.from_bytes(head[pe + 4:pe + 6], "little") != 0x14C:
+            machine, sections = pe_sections(image)
+            if machine != 0x14C:
                 return False
-            count = int.from_bytes(head[pe + 6:pe + 8], "little")
-            table = pe + 24 + int.from_bytes(head[pe + 20:pe + 22], "little")
-            for entry in range(table, table + 40 * count, 40):
-                if head[entry:entry + 8].rstrip(b"\0") == b".rsrc":
-                    exe.seek(int.from_bytes(head[entry + 20:entry + 24], "little"))
-                    size = int.from_bytes(head[entry + 16:entry + 20], "little")
-                    resources = exe.read(min(size, INNO_RESOURCE_LIMIT))
-                    return any(marker in resources for marker in INNO_LOADER_IDS)
-    except OSError:
+            for name, offset, size in sections:
+                if name == b".rsrc":
+                    end = offset + min(size, INNO_RESOURCE_LIMIT)
+                    return any(image.find(marker, offset, end) >= 0 for marker in INNO_LOADER_IDS)
+    except (OSError, ValueError):
         pass
     return False
+
+
+VULKAN_LOADER = b"vulkan-1.dll"
+
+
+def lacks_vulkan_loader(path):
+    try:
+        with open(path, "rb") as exe, mmap.mmap(exe.fileno(), 0, access=mmap.ACCESS_READ) as image:
+            machine, sections = pe_sections(image)
+            if machine is None or not sections:
+                return False
+            return not any(image.find(VULKAN_LOADER, offset, offset + size) >= 0 for _, offset, size in sections if size)
+    except (OSError, ValueError):
+        return False
 
 
 # OpenSSL 1.0.2 to 1.0.2h (fixed in 1.0.2i): the Win64 SHA-1 code for CPUs with SHA extensions restores the stack
@@ -354,7 +376,7 @@ def bomb_rush_workers(game):
 
 @fix
 def godot_vulkan(game):
-    if is_godot(game) and not game.has_arg("--rendering-driver"):
+    if is_godot(game) and not game.has_arg("--rendering-driver") and not lacks_vulkan_loader(game.exe):
         return {}, ["--rendering-driver", "vulkan"], "Godot: Vulkan renderer"
 
 
@@ -412,6 +434,12 @@ def kcd2_feature_level(game):
 def arkham_city_x87(game):
     if "batmanac.exe" in game.files:
         return {"FEX_X87REDUCEDPRECISION": "0"}, [], "Batman: Arkham City: FEX with full x87 precision"
+
+
+@fix
+def assassins_creed_x87(game):
+    if {"assassinscreed_dx9.exe", "assassinscreed_dx10.exe"} & game.files:
+        return {"FEX_X87REDUCEDPRECISION": "0"}, [], "Assassin's Creed: FEX with full x87 precision (reduced precision doubles stick input and breaks head and cloth animation)"
 
 
 @fix
@@ -566,7 +594,8 @@ def companion_launch(command, app_id, home=None):
     args = [arg for arg in entry.get("args", []) if isinstance(arg, str) and arg]
     env = {key: value for key, value in entry.get("env", {}).items() if isinstance(key, str) and isinstance(value, str)}
     if args:
-        print("droiddeck-game-env: %s adds %s" % (name, " ".join(args)), file=sys.stderr)
+        # The arguments can carry the package's link secret, and this log is shared.
+        print("droiddeck-game-env: %s adds %d argument(s)" % (name, len(args)), file=sys.stderr)
     return command + args, env
 
 
@@ -1509,6 +1538,9 @@ def upscale_xess(prefix, data):
     return None
 
 
+UPSCALE_RENDER_SCALES = {"quality": "1.5", "balanced": "1.7", "performance": "2.0", "ultra": "3.0"}
+
+
 def upscale_control(engine, sharpness, npu_sync, run=None):
     """The live switch file the layer polls, written from this game's settings at every launch: a file left by the
     previous game (or the in-game menu) would otherwise win over them."""
@@ -1682,8 +1714,13 @@ def upscale_settings(env, prefix, exe=None, app_id=None):
     result["DROIDDECK_UPSCALE_BACKEND"] = engine
     result["DROIDDECK_UPSCALE_ENGINE"] = engine
     result["DROIDDECK_UPSCALE_SHARPNESS"] = "%.2f" % (sharpness / 100.0)
-    result["DROIDDECK_UPSCALE_NPU_SYNC"] = "sync" if env.get("DROIDDECK_UPSCALE_NPU_SYNC") == "1" else "async"
+    # NPU sync is gone (only ever slower; Winlator-NeuralScale v6 dropped it too): a stored "1" is ignored.
+    result["DROIDDECK_UPSCALE_NPU_SYNC"] = "async"
     result["DROIDDECK_UPSCALE_PRESET"] = "auto"
+    # Render size (GameUpscaler.RenderSize): the ratio the bridges answer every quality query with.
+    render = UPSCALE_RENDER_SCALES.get((env.get("DROIDDECK_UPSCALE_RENDER") or "").strip().lower())
+    if render:
+        result["DROIDDECK_UPSCALE_RENDER_SCALE"] = render
     result["DROIDDECK_UPSCALE_POWER"] = env.get("DROIDDECK_UPSCALE_POWER") or "balanced"
     result["DROIDDECK_UPSCALE_CTRL_FILE"] = UPSCALE_RUN + "/ctrl"
     result["DROIDDECK_UPSCALE_STATUS_FILE"] = UPSCALE_RUN + "/status"
@@ -1747,7 +1784,7 @@ def upscale_settings(env, prefix, exe=None, app_id=None):
             notes.append("XeSS: %s; the layer falls back to FSR" % problem)
     upscale_scan_record(app_id, files, True, xess=xess_placed)
     try:
-        upscale_control(engine, sharpness, env.get("DROIDDECK_UPSCALE_NPU_SYNC") == "1")
+        upscale_control(engine, sharpness, False)
     except OSError as error:
         notes.append("upscaler control file not written (%s)" % error)
     notes.append("in-game upscaler: mode %s, engine %s, sharpness %d%%" % (mode, engine, sharpness))
@@ -1803,16 +1840,12 @@ PE = runpy.run_path(str(Path(__file__).resolve().parent / "droiddeck-wine-pe"))
 pe_machine = PE["pe_machine"]
 
 
-def prefix_system_dlls(prefix, proton, env=None):
+def prefix_system_dlls(prefix, proton, env=None, *, backups_only=False):
     dist = Path(proton).parent / "files/lib/wine"
     windows = Path(prefix) / "pfx/drive_c/windows"
     machines_by_folder = PE["proton_pe_machines"](proton, env or {})
     for folder, (libdir, machines) in (machines_by_folder or {}).items():
         builtins = dist / libdir
-        try:
-            builtin_names = {name.lower(): name for name in os.listdir(builtins)}
-        except OSError:
-            continue
         try:
             names = sorted(os.listdir(windows / folder))
         except OSError:
@@ -1831,6 +1864,14 @@ def prefix_system_dlls(prefix, proton, env=None):
             else:
                 continue
             backups.setdefault(stem, []).append((serial, windows / folder / entry))
+        if backups_only:
+          names = [name for name in names if name in backups]
+          if not names:
+            continue
+        try:
+            builtin_names = {name.lower(): name for name in os.listdir(builtins)}
+        except OSError:
+            continue
         for copies in backups.values():
             copies.sort()
         for name in names:
@@ -1846,7 +1887,7 @@ def newest_foreign_backup(backups):
 
 def restore_compatible_system_dlls(prefix, proton, env=None):
     restored = []
-    for folder, name, path, source, machines, builtins, backups in prefix_system_dlls(prefix, proton, env):
+    for folder, name, path, source, machines, builtins, backups in prefix_system_dlls(prefix, proton, env, backups_only=True):
         if not path.is_symlink() or not path.is_file():
             continue
         try:

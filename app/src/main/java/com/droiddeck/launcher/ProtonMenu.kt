@@ -74,6 +74,9 @@ internal class ProtonMenu(
             if (tool.id == ProtonExtras.OWN) {
                 if (problem == null) Onboarding.finish(Onboarding.Step.PROTON) else Onboarding.fail(Onboarding.Step.PROTON, problem)
                 Onboarding.recheck(activity)
+            } else if (tool.id == ProtonExtras.BIONIC && problem == null && ProtonExtras.ownProtonInstalled(activity)) {
+                Onboarding.finish(Onboarding.Step.PROTON)
+                Onboarding.recheck(activity)
             }
             ui.post {
                 protonProblem = problem

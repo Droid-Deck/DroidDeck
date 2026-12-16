@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.sp
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.gpu.FrameGen
 import com.droiddeck.launcher.gpu.Lossless
+import com.droiddeck.launcher.gpu.LosslessInstall
 import com.droiddeck.launcher.gpu.LsfgNpu
 import com.droiddeck.launcher.session.SessionState
 import kotlinx.coroutines.Dispatchers
@@ -67,13 +68,32 @@ internal fun FrameGenMenu(
     legacyButtons: Boolean = false,
     listLayout: Boolean = false,
     sessionHost: MenuHost? = null,
+    installLossless: Boolean = false,
 ) {
     val pickMode = onPick
-    @Suppress("NAME_SHADOWING") val onPick: (FrameGen.Mode) -> Unit = { pickMode(it.copy(npu = mode.npu)) }
+    @Suppress("NAME_SHADOWING") val onPick: (FrameGen.Mode) -> Unit = {
+        pickMode(it.copy(npu = mode.npu, npuHudHold = mode.npuHudHold))
+    }
     val sessionEngineAnchor = remember { FocusRequester() }
-    val need = stringResource(R.string.lsfg_needs_steam)
     val selectedEngine = mode.engine.takeIf { it != FrameGen.ENGINE_OFF }
     val context = LocalContext.current
+    var installed by remember { mutableStateOf<Lossless.State?>(null) }
+    LaunchedEffect(lossless) {
+        installed = null
+        if (lossless.ready || !installLossless) return@LaunchedEffect
+        val app = context.applicationContext
+        while (true) {
+            val state = withContext(Dispatchers.IO) {
+                LosslessInstall.request(app)
+                Lossless.state(app)
+            }
+            installed = state
+            if (state.ready) break
+            delay(3_000)
+        }
+    }
+    @Suppress("NAME_SHADOWING") val lossless = installed ?: lossless
+    val need = stringResource(if (lossless.installing) R.string.lsfg_installing else R.string.lsfg_needs_steam)
     val offLabel = FrameGen.label(context, FrameGen.Mode.OFF)
     val colors = MaterialTheme.colorScheme
     var pacerEnabled by remember { mutableStateOf(FrameGen.pacerEnabled(context)) }
@@ -96,7 +116,7 @@ internal fun FrameGenMenu(
         }
         Column(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = 8.dp)) {
             options.forEachIndexed { index, option ->
-                val selected = mode.copy(npu = false) == option ||
+                val selected = mode.copy(npu = false, npuHudHold = false) == option ||
                     (option.engine == FrameGen.ENGINE_OFF && selectedEngine == null)
                 val enabled = option.engine != FrameGen.ENGINE_LSFG || lossless.ready || selected
                 val pick = { onPick(option) }
@@ -405,6 +425,15 @@ private fun LsfgNpuRow(mode: FrameGen.Mode, onPick: (FrameGen.Mode) -> Unit, liv
             mode.npu, enabled = reason == null || mode.npu, label = title,
             modifier = Modifier.testTag("setting-lsfg-npu"),
         ) { on -> onPick(mode.copy(npu = on)) }
+    }
+    if (mode.npu) {
+        val hudTitle = stringResource(R.string.lsfg_npu_hud_hold_title)
+        SettingsRow(hudTitle, stringResource(R.string.lsfg_npu_hud_hold_hint)) {
+            ToggleSwitch(
+                mode.npuHudHold, enabled = reason == null || mode.npuHudHold, label = hudTitle,
+                modifier = Modifier.testTag("setting-lsfg-npu-hud-hold"),
+            ) { on -> onPick(mode.copy(npuHudHold = on)) }
+        }
     }
 }
 
