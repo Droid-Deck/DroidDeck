@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="drivers_mali_venus_auto">Мостът Mali не показа изображение на този телефон: вместо него се използва Mali (Venus).</string>
+</resources>
