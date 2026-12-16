@@ -67,14 +67,24 @@ def reserve_display(listener, state, lock):
     raise RuntimeError('no free X11 display')
 
 
-def stop(process):
+def stop(process, group=False):
     if process is not None and process.poll() is None:
-        process.terminate()
+        signal_process(process, signal.SIGTERM, group)
         try:
             process.wait(timeout=2)
         except subprocess.TimeoutExpired:
-            process.kill()
+            signal_process(process, signal.SIGKILL, group)
             process.wait()
+
+
+def signal_process(process, number, group):
+    try:
+        if group:
+            os.killpg(process.pid, number)
+        else:
+            process.send_signal(number)
+    except ProcessLookupError:
+        pass
 
 
 def wait_for_display(ready, display):
@@ -195,11 +205,11 @@ def run(session, arguments):
                     env.setdefault('SDL_VIDEO_X11_FORCE_EGL', '1')
                 print(f'== Tegra: Xwayland display is ready ({env["GALLIUM_DRIVER"]})', flush=True)
                 client = subprocess.Popen([str(Path(__file__).with_name('droiddeck-session-bus')), '--', session, *arguments],
-                                          env=env)
+                                          env=env, start_new_session=True)
                 status = client.wait()
                 return status if status >= 0 else 128 - status
             finally:
-                stop(client)
+                stop(client, group=True)
                 stop(server)
                 listener.close()
                 fcntl.flock(lock, fcntl.LOCK_EX)

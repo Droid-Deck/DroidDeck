@@ -15,12 +15,19 @@ trap stop EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
+connectable() {
+  [ -S "$bus" ] || return 1
+  command -v dbus-send >/dev/null 2>&1 || return 0
+  dbus-send --bus="unix:path=$bus" --print-reply --dest=org.freedesktop.DBus \
+    /org/freedesktop/DBus org.freedesktop.DBus.GetId >/dev/null 2>&1
+}
+up=0
 for ((i = 0; i < 250; i++)); do
-  [ -S "$bus" ] && break
+  connectable && { up=1; break; }
   kill -0 "$daemon" 2>/dev/null || break
   sleep 0.02
 done
-if [ ! -S "$bus" ]; then
+if [ "$up" != 1 ]; then
   echo "droiddeck-session-bus: the session bus did not start" >&2
   exit 127
 fi

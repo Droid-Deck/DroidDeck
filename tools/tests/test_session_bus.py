@@ -1,3 +1,5 @@
+import importlib.machinery
+import importlib.util
 import re
 import shutil
 import subprocess
@@ -9,6 +11,7 @@ from pathlib import Path
 LINUXFS = Path(__file__).resolve().parents[1] / "linuxfs"
 SESSION = LINUXFS / "overlay/usr/local/bin/droiddeck-session"
 HELPER = LINUXFS / "overlay/usr/local/bin/droiddeck-session-bus"
+TEGRA = LINUXFS / "overlay/usr/local/bin/droiddeck-tegra-xwayland"
 CALLERS = [LINUXFS / "desktop/droiddeck-desktop"] + [
     LINUXFS / "overlay/usr/local/bin" / name
     for name in ("droiddeck-script-run", "droiddeck-appimage-run", "droiddeck-flatpak-run", "droiddeck-tegra-xwayland")]
@@ -78,9 +81,44 @@ s.listen(1)
 time.sleep(30)
 """
 
+LATE_LISTENING_DAEMON = """#!/usr/bin/env python3
+import socket, sys, time
+address = next(a for a in sys.argv if a.startswith("--address="))
+path = address.split("unix:path=", 1)[1]
+s = socket.socket(socket.AF_UNIX)
+s.bind(path)
+time.sleep(0.5)
+s.listen(8)
+time.sleep(30)
+"""
+
 FAILING_DAEMON = """#!/bin/sh
 exit 1
 """
+
+FAKE_DBUS_SEND = """#!/usr/bin/env python3
+import socket, sys
+address = next(a for a in sys.argv if a.startswith("--bus="))
+s = socket.socket(socket.AF_UNIX)
+try:
+    s.connect(address.split("unix:path=", 1)[1])
+except OSError:
+    sys.exit(1)
+"""
+
+CONNECT = """import os, socket
+s = socket.socket(socket.AF_UNIX)
+s.connect(os.environ["DBUS_SESSION_BUS_ADDRESS"].split("unix:path=", 1)[1])
+print("CONNECTED")
+"""
+
+
+def load_tegra():
+    loader = importlib.machinery.SourceFileLoader("droiddeck_tegra_xwayland", str(TEGRA))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
 
 
 class SessionBusHelperTest(unittest.TestCase):
@@ -91,6 +129,13 @@ class SessionBusHelperTest(unittest.TestCase):
         self.bin.mkdir()
         self.runtime = self.root / "run"
         self.runtime.mkdir()
+        self.tool("dbus-send", FAKE_DBUS_SEND)
+
+    def tool(self, name, text):
+        tool = self.bin / name
+        tool.write_text(text)
+        tool.chmod(0o755)
+        return tool
 
     def daemon(self, text):
         daemon = self.bin / "dbus-daemon"
@@ -98,9 +143,17 @@ class SessionBusHelperTest(unittest.TestCase):
         daemon.chmod(0o755)
         return daemon
 
+    def env(self, path=None):
+        return {"PATH": path or "%s:/usr/bin:/bin" % self.bin, "XDG_RUNTIME_DIR": str(self.runtime)}
+
     def run_helper(self, *command, path=None):
-        env = {"PATH": path or "%s:/usr/bin:/bin" % self.bin, "XDG_RUNTIME_DIR": str(self.runtime)}
-        return subprocess.run([str(HELPER), "--", *command], env=env, capture_output=True, text=True, timeout=30)
+        return subprocess.run([str(HELPER), "--", *command], env=self.env(path), capture_output=True, text=True,
+                              timeout=30)
+
+    def only_bin(self, *tools):
+        for tool in tools:
+            (self.bin / tool).symlink_to(shutil.which(tool))
+        return str(self.bin)
 
     def wait_for(self, path):
         for _ in range(200):
@@ -124,6 +177,41 @@ class SessionBusHelperTest(unittest.TestCase):
         self.assertTrue(self.wait_for(daemon.with_name("dbus-daemon.stopped")))
         self.assertFalse(Path(address.group(1)).exists())
 
+    def test_command_waits_until_the_bus_accepts_connections(self):
+        self.daemon(LATE_LISTENING_DAEMON)
+        result = self.run_helper(shutil.which("python3"), "-c", CONNECT)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("CONNECTED", result.stdout)
+
+    def test_without_dbus_send_a_listening_socket_is_enough(self):
+        (self.bin / "dbus-send").unlink()
+        self.daemon(HANDED_OFF_DAEMON)
+        path = self.only_bin("sh", "env", "python3", "rm", "sleep")
+        result = self.run_helper("sh", "-c", 'echo "ADDRESS=$DBUS_SESSION_BUS_ADDRESS"; exit 4', path=path)
+        self.assertEqual(4, result.returncode, result.stderr)
+        self.assertIn("ADDRESS=unix:path=%s/bus." % self.runtime, result.stdout)
+
+    def test_stopping_the_tegra_session_lets_the_helper_remove_the_bus(self):
+        daemon = self.daemon(HANDED_OFF_DAEMON)
+        tegra = load_tegra()
+        client = subprocess.Popen([str(HELPER), "--", "sleep", "30"], env=self.env(), start_new_session=True)
+        self.addCleanup(tegra.stop, client, True)
+        bus = self.runtime / ("bus.%d" % client.pid)
+        self.assertTrue(self.wait_for(daemon.with_name("dbus-daemon.args")))
+        self.assertTrue(self.wait_for(bus))
+        started = time.monotonic()
+        tegra.stop(client, group=True)
+        self.assertLess(time.monotonic() - started, 2)
+        self.assertEqual(143, client.returncode)
+        self.assertTrue(self.wait_for(daemon.with_name("dbus-daemon.stopped")))
+        self.assertFalse(bus.exists())
+
+    def test_tegra_starts_the_helper_in_its_own_group_and_stops_that_group(self):
+        text = TEGRA.read_text()
+        self.assertRegex(text, r"droiddeck-session-bus'\)\), '--', session, \*arguments\],\s*env=env, start_new_session=True\)")
+        self.assertIn("stop(client, group=True)", text)
+        self.assertIn("stop(server)\n", text)
+
     def test_bus_that_does_not_start_stops_before_the_command(self):
         self.daemon(FAILING_DAEMON)
         marker = self.root / "ran"
@@ -134,9 +222,8 @@ class SessionBusHelperTest(unittest.TestCase):
         self.assertEqual([], list(self.runtime.iterdir()))
 
     def test_without_dbus_daemon_the_command_runs_without_a_bus(self):
-        for tool in ("sh", "env"):
-            (self.bin / tool).symlink_to(shutil.which(tool))
-        result = self.run_helper("sh", "-c", 'echo "ADDRESS=${DBUS_SESSION_BUS_ADDRESS-none}"; exit 3', path=str(self.bin))
+        path = self.only_bin("sh", "env")
+        result = self.run_helper("sh", "-c", 'echo "ADDRESS=${DBUS_SESSION_BUS_ADDRESS-none}"; exit 3', path=path)
         self.assertEqual(3, result.returncode, result.stderr)
         self.assertIn("ADDRESS=none", result.stdout)
 
