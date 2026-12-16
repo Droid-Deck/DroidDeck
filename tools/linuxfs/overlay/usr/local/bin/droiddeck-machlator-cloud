@@ -636,9 +636,11 @@ class Sync:
                     if e.eresult != EDUPLICATE:
                         raise
                     sending = None
+                    self.note_open(batch)
                     continue
                 self.steam.call("Cloud.ClientCommitFileUpload#1", pb((1, False), (2, self.appid), (3, digest), (4, name)))
                 sending = None
+                self.note_open(batch)
             result = EOK
         finally:
             self.close_open(batch, sending, digest, result)
@@ -917,7 +919,7 @@ def sync_once(data_dir, appid, budget, if_free):
     port = devtools_port()
     if port is None:
         say("no Steam client to ask: saves not synced")
-        return 0
+        return 1
     for each in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(each, stop)
     try:

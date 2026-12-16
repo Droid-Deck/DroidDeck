@@ -723,6 +723,7 @@ CLOUD_AUTO_GAP = 300
 CLOUD_RETRY_GAP = 60
 CLOUD_RETRY_MAX = 900
 CLOUD_PLAYING = "windows-cloud.playing."
+CLOUD_OWED = "windows-cloud.owed"
 CLOUD_JS = r"""
 (() => {
   if (window.__droiddeckCloud) return "present";
@@ -1259,6 +1260,7 @@ class Helper:
         self.cloud_dirs = {}
         self.cloud_runs = {}
         self.cloud_retry = {}
+        self.cloud_run_dirs = {}
         self.cloud_wanted = {}
         self.cloud_auto = {}
 
@@ -1289,7 +1291,8 @@ class Helper:
 
     def sync_after_game(self, appid, data):
         """Steam stops a game's launcher with the game, so the saves go up from here once that launcher is gone. Each
-        launch leaves a file of its own, named after its launcher's pid and start time."""
+        launch leaves a file of its own, named after its launcher's pid and start time. What is owed after it stays on
+        disk until a sync of the folder succeeds, so a restart of this helper does not forget it."""
         logs = os.path.join(data, "logs")
         try:
             names = os.listdir(logs)
@@ -1302,21 +1305,25 @@ class Helper:
             if process_start(pid) == start:
                 continue
             try:
-                os.unlink(os.path.join(logs, name))
+                os.replace(os.path.join(logs, name), os.path.join(logs, CLOUD_OWED))
             except OSError:
                 continue
-            self.cloud_sync(True, appid, "the game ended")
+        if CLOUD_OWED in names or os.path.exists(os.path.join(logs, CLOUD_OWED)):
+            if appid not in self.cloud_wanted and appid not in self.cloud_runs:
+                self.cloud_sync(True, appid, "the game ended")
 
     def cloud_sync(self, asked, appid, why=None, at=None):
         """Asks for one sync of an app. It starts once no other runs for the app; one Steam's status asked for also
         waits out the gap, as Steam reports the same state again whenever the cloud changes."""
-        if appid not in self.cloud_dirs:
+        data = self.cloud_dirs.get(appid)
+        if data is None:
             return
         if at is None:
             at = 0 if asked else self.cloud_auto.get(appid, 0)
         wanted = self.cloud_wanted.get(appid)
-        if wanted is None or at < wanted[0]:
-            self.cloud_wanted[appid] = (at, why or ("retry in Steam" if asked else "Steam reports it out of sync"))
+        # A request is for the folder of the account signed in when it was made, and for no other.
+        if wanted is None or at < wanted[0] or wanted[2] != data:
+            self.cloud_wanted[appid] = (at, why or ("retry in Steam" if asked else "Steam reports it out of sync"), data)
         self.start_wanted(appid)
 
     def start_wanted(self, appid):
@@ -1326,24 +1333,34 @@ class Helper:
             if code is None:
                 return
             del self.cloud_runs[appid]
+            synced = self.cloud_run_dirs.pop(appid, None)
             if code == 0:
                 self.cloud_retry.pop(appid, None)
-            else:
+                try:
+                    os.unlink(os.path.join(synced, "logs", CLOUD_OWED))
+                except (OSError, TypeError):
+                    pass
+            elif synced == self.cloud_dirs.get(appid):
                 # Steam not signed in online, the saves held by a launch, a save held back: again, less and less often.
                 gap = self.cloud_retry[appid] = min(2 * self.cloud_retry.get(appid, CLOUD_RETRY_GAP // 2), CLOUD_RETRY_MAX)
                 self.cloud_sync(True, appid, "the last sync did not finish", time.monotonic() + gap)
                 return
         data, wanted = self.cloud_dirs.get(appid), self.cloud_wanted.get(appid)
-        if data is None or wanted is None or time.monotonic() < wanted[0]:
+        if wanted is None or data is None or time.monotonic() < wanted[0]:
+            return
+        if wanted[2] != data:
+            # Another account signed in since: its folder was not what the request was for.
+            del self.cloud_wanted[appid]
             return
         run = start_cloud_sync(data, appid)
         if run is None:
-            self.cloud_wanted[appid] = (time.monotonic() + CLOUD_RETRY_GAP, wanted[1])
+            self.cloud_wanted[appid] = (time.monotonic() + CLOUD_RETRY_GAP, wanted[1], data)
             return
         del self.cloud_wanted[appid]
         self.cloud_auto[appid] = time.monotonic() + CLOUD_AUTO_GAP
         say("syncing the Windows saves of app %d (%s)" % (appid, wanted[1]))
         self.cloud_runs[appid] = run
+        self.cloud_run_dirs[appid] = data
 
     def sync_controls(self):
         try:

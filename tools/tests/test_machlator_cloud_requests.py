@@ -119,16 +119,24 @@ class CloudRequestTest(unittest.TestCase):
             self.assertEqual((alive.exists(), gone.exists()), (True, False), "another launch's file stays")
             self.assertEqual(started, [], "the helper could not be started")
             self.assertGreater(helper.cloud_wanted[1091500][0], time.monotonic(), "so it is tried again later")
-            helper.cloud_wanted[1091500] = (0, "the game ended")
+            restarted = LIVE["Helper"](str(self.tmp), 0)
+            restarted.cloud_dirs = {1091500: data}
+            restarted.sync_after_game(1091500, data)
+            self.assertIn(1091500, restarted.cloud_wanted, "what is owed outlives this helper")
+            helper.cloud_wanted[1091500] = (0, "the game ended", data)
             runs.extend(Run() for _ in range(4))
             helper.start_wanted(1091500)
             self.assertEqual(started, [(data, 1091500)])
-            gone.touch()
             helper.sync_after_game(1091500, data)
-            self.assertEqual(len(started), 1, "waits for the sync that is running")
+            self.assertEqual((len(started), helper.cloud_wanted), (1, {}), "one sync for what is owed")
+            self.assertTrue((logs / "windows-cloud.owed").exists())
             helper.cloud_runs[1091500].code = 0
             helper.start_wanted(1091500)
-            self.assertEqual(len(started), 2, "and follows it")
+            self.assertFalse((logs / "windows-cloud.owed").exists(), "owed until a sync succeeded")
+            helper.sync_after_game(1091500, data)
+            self.assertEqual(len(started), 1)
+            helper.cloud_sync(True, 1091500)
+            self.assertEqual(len(started), 2)
             # Steam not signed in online, the saves held by a launch (75), a save held back: asked again, less often.
             for code, gap in ((1, 60), (75, 120)):
                 helper.cloud_runs[1091500].code = code
@@ -137,12 +145,18 @@ class CloudRequestTest(unittest.TestCase):
                 self.assertTrue(gap - 5 < due <= gap, due)
                 helper.start_wanted(1091500)
                 self.assertEqual(len(started), 2 + (gap > 60), "not before its time")
-                helper.cloud_wanted[1091500] = (0, "again")
+                helper.cloud_wanted[1091500] = (0, "again", data)
                 helper.start_wanted(1091500)
             self.assertEqual(len(started), 4)
             helper.cloud_runs[1091500].code = 0
             helper.start_wanted(1091500)
             self.assertEqual((helper.cloud_wanted, helper.cloud_retry, helper.cloud_runs), ({}, {}, {}))
+            # A request waits its turn only for the folder of the account that was signed in when it was made.
+            helper.cloud_wanted[1091500] = (time.monotonic() + 60, "Steam reports it out of sync", data)
+            helper.cloud_dirs = {1091500: data + "-second"}
+            helper.cloud_wanted[1091500] = (0,) + helper.cloud_wanted[1091500][1:]
+            helper.start_wanted(1091500)
+            self.assertEqual((len(started), helper.cloud_wanted), (4, {}), "another account's folder is not synced for it")
 
     def test_a_request_names_who_asked_and_one_app(self):
         request = LIVE["cloud_request"]
@@ -176,7 +190,7 @@ class CloudRequestTest(unittest.TestCase):
             helper.cloud_sync(False, 1091500)
             helper.start_wanted(1091500)
             self.assertEqual(len(started), 2, "Steam reporting it again soon after starts nothing yet")
-            helper.cloud_wanted[1091500] = (0, helper.cloud_wanted[1091500][1])
+            helper.cloud_wanted[1091500] = (0,) + helper.cloud_wanted[1091500][1:]
             helper.start_wanted(1091500)
             self.assertEqual(len(started), 3, "it is followed once the gap has passed")
             helper.cloud_runs[1091500].code = 0
