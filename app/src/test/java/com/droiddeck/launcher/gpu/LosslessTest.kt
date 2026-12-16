@@ -138,6 +138,8 @@ class LosslessTest {
         assertTrue(owned.contains("const id = 993090;"))
         assertTrue(owned.contains("if (!app && !true) return 'not_owned';"))
         assertTrue(LosslessInstall.script(owned = false).contains("if (!app && !false) return 'not_owned';"))
+        assertFalse(owned.contains("app?.installed"))
+        assertTrue(owned.contains("if (app?.local_per_client_data?.installed === true) return 'installed';"))
     }
 
     @Test fun nothingInstallsWithoutASessionOrAKnownOwnership() {
@@ -154,5 +156,14 @@ class LosslessTest {
 
         assertFalse(LosslessInstall.request(context))
         assertNull(com.droiddeck.launcher.stores.download.DownloadQueue.entry(com.droiddeck.launcher.stores.steam.SteamStore.key(LosslessInstall.APP_ID)))
+    }
+
+    @Test fun pickingLsfgTriesAgainAfterTheUserCancelled() {
+        val prefs = context.getSharedPreferences("lossless_install", android.content.Context.MODE_PRIVATE)
+        prefs.edit().putBoolean("declined", true).commit()
+
+        LosslessInstall.request(context, userAsked = true)
+
+        assertFalse(prefs.getBoolean("declined", true))
     }
 }
