@@ -79,6 +79,7 @@ static int g_fallback_accept;
 static int g_fallback_token;
 static uint32_t g_text_generation;
 static int g_dispatch_bumps_generation;
+static int g_dispatch_count;
 static int g_hdr_count;
 static int g_mirror_count, g_mirror_capture;
 
@@ -140,6 +141,7 @@ void droiddeck_inject_key(uint32_t k, int s)
 
 void droiddeck_dispatch_pending_input(void)
 {
+    g_dispatch_count++;
     if (g_dispatch_bumps_generation) g_text_generation++;
     if (!g_pending_raw_release) return;
     droiddeck_inject_key(g_pending_raw_release, 0);
@@ -356,6 +358,15 @@ int main(void)
         CHECK(g_ev[g_n - 1].kind == 1 && strcmp(g_ev[g_n - 1].text, "body") == 0);
         CHECK(!droiddeck_key_is_down(key));
     }
+
+    droiddeck_inject_key(KEY_LEFTCTRL, 0);
+    droiddeck_inject_key(KEY_RIGHTCTRL, 0);
+    g_n = 0;
+    g_dispatch_count = 0;
+    droiddeck_host_select_game_field(0);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_dispatch_count == 1);
+    CHECK(g_n == 4);
 
     for (int held = 0; held <= 1; ++held) {
         g_n = 0;

@@ -260,7 +260,7 @@ class SessionInputPointerTest {
 
     @Test fun wowChatQueuesCaretKeysBeforeAtomicTextAndSubmit() {
         ReflectionHelpers.setField(activity, "keyboard",
-            KeyboardHost(activity, { false }, WaylandCompositor::textInputCommit))
+            KeyboardHost(activity, { false }, { text, _, _ -> WaylandCompositor.textInputCommit(text) }))
         fun send(replace: Boolean) = ReflectionHelpers.callInstanceMethod<Unit>(activity, "sendWowChat",
             ReflectionHelpers.ClassParameter.from(String::class.java, "中文"),
             ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType!!, replace))

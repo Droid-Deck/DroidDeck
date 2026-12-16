@@ -760,6 +760,27 @@ class TextInputTest(unittest.TestCase):
         self.assertFalse(bridge._tap(None, 12),
                          "a tap suppressed for a held key was acknowledged as delivered")
 
+    def test_a_held_later_character_refuses_the_frame_before_any_tap(self):
+        helper = runpy.run_path(str(HELPER))
+        bridge_type = helper["XBridge"]
+        taps = []
+
+        class FakeBridge:
+            type_text = bridge_type.type_text
+
+            def state(self, name):
+                return SimpleNamespace(handle=None, codes={ord("a"): 1, ord("b"): 2})
+
+            def held_keys(self, handle):
+                return {2}
+
+            def _tap(self, handle, keycode):
+                taps.append(keycode)
+                return True
+
+        self.assertFalse(bridge_type.type_text(FakeBridge(), FakeBridge().state(None), "ab"))
+        self.assertEqual([], taps, "a held later character must refuse the frame before any tap")
+
     def test_a_shutdown_client_during_a_blocked_tap_gets_no_ack(self):
         helper = runpy.run_path(str(HELPER))
         bridge_type = helper["XBridge"]
@@ -775,6 +796,9 @@ class TextInputTest(unittest.TestCase):
 
             def state(self, name):
                 return SimpleNamespace(handle=None, codes={ord("a"): 1, ord("b"): 2})
+
+            def held_keys(self, handle):
+                return set()
 
             def _tap(self, handle, keycode):
                 taps.append(keycode)

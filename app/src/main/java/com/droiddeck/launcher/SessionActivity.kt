@@ -1158,7 +1158,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         keyboard = KeyboardHost(
             this,
             sendKeyEvent = ::dispatchImeKeyEvent,
-            sendText = WaylandCompositor::textInputCommit,
+            sendText = { text, recipient, _ -> WaylandCompositor.textInputCommit(text, recipient) },
             recipientGeneration = { WaylandCompositor.textInputGeneration() },
         ).also { host ->
             host.onImeChanged = ::onPrimaryImeChanged
@@ -1799,7 +1799,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 CompositorHost.isStarted && (event.action != KeyEvent.ACTION_DOWN || event.repeatCount == 0) &&
                     com.droiddeck.launcher.input.GuestKeys.send(event) { code, pressed -> sendGuestKey(code, pressed, 16) }
             },
-            sendText = { text -> if (CompositorHost.isStarted) WaylandCompositor.textInputCommit(text) },
+            sendText = { text, recipient, _ ->
+                if (CompositorHost.isStarted) WaylandCompositor.textInputCommit(text, recipient)
+            },
+            recipientGeneration = { WaylandCompositor.textInputGeneration() },
         )
     }
 
@@ -4540,7 +4543,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 HardwareRoute.TEXT -> {
                     val host = current.host ?: return false
                     if (current.recipient != WaylandCompositor.textInputGeneration()) return true
-                    host.typeHardwareKey(event)
+                    host.typeHardwareKey(event, current.recipient)
                     true
                 }
             }
@@ -4550,7 +4553,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val host = visibleAndroidKeyboard()
         if (held == 0 && host != null && host.handlesHardwareKey(event) && textInputDeliveryReady()) {
             val recipient = WaylandCompositor.textInputGeneration()
-            if (host.typeHardwareKey(event)) {
+            if (host.typeHardwareKey(event, recipient)) {
                 hardwarePresses[key] = HardwarePress(HardwareRoute.TEXT, event.downTime, host, evdev, recipient)
                 return true
             }

@@ -846,34 +846,44 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetClipboardText(JNI
 }
 
 JNIEXPORT void JNICALL
-Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeTextInputCommit(JNIEnv *env, jclass clazz, jbyteArray utf8) {
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeTextInputCommit(
+        JNIEnv *env, jclass clazz, jbyteArray utf8, jint generation) {
     int len;
     char *buf = dup_bytes(env, utf8, &len);
-    if (buf && len) droiddeck_host_text_commit(buf, len);
+    if (buf && len) {
+        if (generation < 0) droiddeck_host_text_commit(buf, len);
+        else droiddeck_host_text_commit_from(buf, len, (uint32_t)generation);
+    }
     free(buf);
 }
 
 JNIEXPORT void JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeTextInputCommitAndSubmit(
-        JNIEnv *env, jclass clazz, jbyteArray utf8) {
+        JNIEnv *env, jclass clazz, jbyteArray utf8, jint generation) {
     int len;
     char *buf = dup_bytes(env, utf8, &len);
-    if (buf && len) droiddeck_host_text_commit_and_submit(buf, len);
+    if (buf && len) {
+        if (generation < 0) droiddeck_host_text_commit_and_submit(buf, len);
+        else droiddeck_host_text_commit_and_submit_from(buf, len, (uint32_t)generation);
+    }
     free(buf);
 }
 
 JNIEXPORT void JNICALL
-Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeTextInputPreedit(JNIEnv *env, jclass clazz, jbyteArray utf8,
-                                                                        jint cursorBegin, jint cursorEnd) {
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeTextInputPreedit(
+        JNIEnv *env, jclass clazz, jbyteArray utf8, jint cursorBegin, jint cursorEnd, jint generation) {
     int len;
     char *buf = dup_bytes(env, utf8, &len);
-    droiddeck_host_text_preedit(buf ? buf : "", len, cursorBegin, cursorEnd);
+    if (generation < 0) droiddeck_host_text_preedit(buf ? buf : "", len, cursorBegin, cursorEnd);
+    else droiddeck_host_text_preedit_from(buf ? buf : "", len, cursorBegin, cursorEnd, (uint32_t)generation);
     free(buf);
 }
 
 JNIEXPORT void JNICALL
-Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeTextInputDelete(JNIEnv *env, jclass clazz, jint before, jint after) {
-    droiddeck_host_text_delete(before, after);
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeTextInputDelete(
+        JNIEnv *env, jclass clazz, jint before, jint after, jint generation) {
+    if (generation < 0) droiddeck_host_text_delete(before, after);
+    else droiddeck_host_text_delete_from(before, after, (uint32_t)generation);
 }
 
 JNIEXPORT void JNICALL

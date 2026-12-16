@@ -247,6 +247,10 @@ class XBridge:
                 state.codes[keysym] = keycode
                 state.owned[keycode] = (width, original)
             self.lib.XSync(handle, 0)
+        held = self.held_keys(handle)
+        if any(state.codes[_character_keysym(character)] in held for character in text):
+            # Refuse the entire frame before any tap so a held key cannot leave a prefix applied.
+            return False
         for character in text:
             if _STOP:
                 return False

@@ -54,13 +54,14 @@ void droiddeck_host_text_input_fallback_complete(int token, int result) {
     }
 }
 
-static void host_post(enum host_kind kind, const char *text, size_t len, int a, int b) {
+static void host_post_from(enum host_kind kind, const char *text, size_t len, int a, int b,
+                           uint32_t generation) {
     struct host_msg *m = calloc(1, sizeof(*m));
     if (!m) return;
     m->kind = kind;
     m->a = a; m->b = b;
     if (kind == HOST_TEXT_COMMIT || kind == HOST_TEXT_PREEDIT || kind == HOST_TEXT_DELETE)
-        m->generation = text_input_generation();
+        m->generation = generation;
     if (text && len) {
         if (!(m->text = malloc(len + 1))) { free(m); return; }
         memcpy(m->text, text, len);
@@ -78,20 +79,40 @@ static void host_post(enum host_kind kind, const char *text, size_t len, int a, 
     }
 }
 
+static void host_post(enum host_kind kind, const char *text, size_t len, int a, int b) {
+    uint32_t generation = 0;
+    if (kind == HOST_TEXT_COMMIT || kind == HOST_TEXT_PREEDIT || kind == HOST_TEXT_DELETE)
+        generation = text_input_generation();
+    host_post_from(kind, text, len, a, b, generation);
+}
+
 void droiddeck_host_clipboard_text(const char *utf8, int len) {
     host_post(HOST_CLIPBOARD, utf8, len > 0 ? (size_t)len : 0, 0, 0);
 }
 void droiddeck_host_text_commit(const char *utf8, int len) {
     host_post(HOST_TEXT_COMMIT, utf8, len > 0 ? (size_t)len : 0, 0, 0);
 }
+void droiddeck_host_text_commit_from(const char *utf8, int len, uint32_t generation) {
+    host_post_from(HOST_TEXT_COMMIT, utf8, len > 0 ? (size_t)len : 0, 0, 0, generation);
+}
 void droiddeck_host_text_commit_and_submit(const char *utf8, int len) {
     if (len > 0) host_post(HOST_TEXT_COMMIT, utf8, (size_t)len, 1, 0);
+}
+void droiddeck_host_text_commit_and_submit_from(const char *utf8, int len, uint32_t generation) {
+    if (len > 0) host_post_from(HOST_TEXT_COMMIT, utf8, (size_t)len, 1, 0, generation);
 }
 void droiddeck_host_text_preedit(const char *utf8, int len, int cursor_begin, int cursor_end) {
     host_post(HOST_TEXT_PREEDIT, utf8, len > 0 ? (size_t)len : 0, cursor_begin, cursor_end);
 }
+void droiddeck_host_text_preedit_from(const char *utf8, int len, int cursor_begin, int cursor_end,
+                                      uint32_t generation) {
+    host_post_from(HOST_TEXT_PREEDIT, utf8, len > 0 ? (size_t)len : 0, cursor_begin, cursor_end, generation);
+}
 void droiddeck_host_text_delete(int before, int after) {
     host_post(HOST_TEXT_DELETE, NULL, 0, before, after);
+}
+void droiddeck_host_text_delete_from(int before, int after, uint32_t generation) {
+    host_post_from(HOST_TEXT_DELETE, NULL, 0, before, after, generation);
 }
 void droiddeck_host_zero_copy(int on, int live) {
     host_post(HOST_ZERO_COPY, NULL, 0, on, live);
@@ -110,9 +131,8 @@ void droiddeck_host_select_game_field(int copy) {
     host_post(HOST_SELECT_GAME_FIELD, NULL, 0, copy, 0);
 }
 
-/* Applies raw input for the held state, cancelling the tap if the text recipient moved on. */
-static int tap_unheld_key_from(uint32_t key, uint32_t generation) {
-    droiddeck_dispatch_pending_input();
+/* Taps [key] without draining again, cancelling if the text recipient moved on. */
+static int tap_unheld_key_checked(uint32_t key, uint32_t generation) {
     if (text_input_generation() != generation) return 0;
     if (droiddeck_key_is_down(key)) return 1;
     droiddeck_inject_key(key, 1);
@@ -120,16 +140,20 @@ static int tap_unheld_key_from(uint32_t key, uint32_t generation) {
     return 1;
 }
 
-static int tap_unheld_key(uint32_t key) {
-    return tap_unheld_key_from(key, text_input_generation());
+/* Applies raw input for the held state, then taps unless the text recipient moved on. */
+static int tap_unheld_key_from(uint32_t key, uint32_t generation) {
+    droiddeck_dispatch_pending_input();
+    return tap_unheld_key_checked(key, generation);
 }
 
 static void select_game_field(int copy) {
-    /* Apply pending raw releases before using the compositor's held-key state. */
+    /* Apply pending raw input before taking temporary Ctrl: draining while Ctrl is held can
+       swallow a physical Ctrl press that cleanup would then release. */
     droiddeck_dispatch_pending_input();
+    uint32_t generation = text_input_generation();
     int temporary_ctrl = !droiddeck_key_is_down(KEY_LEFTCTRL) && !droiddeck_key_is_down(KEY_RIGHTCTRL);
     if (temporary_ctrl) droiddeck_inject_key(KEY_LEFTCTRL, 1);
-    if (tap_unheld_key(KEY_A) && copy) tap_unheld_key(KEY_C);
+    if (tap_unheld_key_checked(KEY_A, generation) && copy) tap_unheld_key_checked(KEY_C, generation);
     if (temporary_ctrl) droiddeck_inject_key(KEY_LEFTCTRL, 0);
 }
 

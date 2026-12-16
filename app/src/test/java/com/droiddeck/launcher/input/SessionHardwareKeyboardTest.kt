@@ -37,10 +37,13 @@ class SessionHardwareKeyboardTest {
         CompositorShadow.keys.clear()
         CompositorShadow.orderedKeys.clear()
         CompositorShadow.texts.clear()
+        CompositorShadow.recipients.clear()
         CompositorShadow.recipientGeneration = 0
         activity = Robolectric.buildActivity(SessionActivity::class.java).get()
         addKeyboardDevice(42)
-        keyboard = KeyboardHost(activity, { true }, WaylandCompositor::textInputCommit)
+        keyboard = KeyboardHost(activity, { true }, { text, recipient, _ ->
+            WaylandCompositor.textInputCommit(text, recipient)
+        })
         ReflectionHelpers.setField(activity, "keyboard", keyboard)
         ReflectionHelpers.setField(activity, "guestTextInputActive", false)
         ReflectionHelpers.setField(activity, "windowFocusProvider", { _: android.view.View? -> true })
@@ -300,6 +303,15 @@ class SessionHardwareKeyboardTest {
         assertEquals(listOf("a"), CompositorShadow.texts)
     }
 
+    @Test fun physicalTypingCarriesThePressRecipientToTheCompositor() {
+        showAndroidKeyboard()
+        CompositorShadow.recipientGeneration = 5
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)))
+
+        assertEquals(listOf("a"), CompositorShadow.texts)
+        assertEquals(listOf(5), CompositorShadow.recipients)
+    }
+
     @Test fun physicalRepeatAfterTheGuestRecipientChangesIsDropped() {
         showAndroidKeyboard()
         assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)))
@@ -437,11 +449,16 @@ class SessionHardwareKeyboardTest {
             val keys = mutableListOf<Pair<Int, Int>>()
             val orderedKeys = mutableListOf<String>()
             val texts = mutableListOf<String>()
+            val recipients = mutableListOf<Int>()
             var recipientGeneration = 0
             @JvmStatic @Implementation fun __staticInitializer__() {}
             @JvmStatic @Implementation fun nativeSendKey(code: Int, value: Int) { keys += code to value }
             @JvmStatic @Implementation fun nativeSendKeyOrdered(code: Int, value: Int) { orderedKeys += "$code:$value" }
             @JvmStatic @Implementation fun textInputCommit(text: String) { texts += text }
+            @JvmStatic @Implementation fun textInputCommit(text: String, generation: Int) {
+                texts += text
+                recipients += generation
+            }
             @JvmStatic @Implementation fun textInputGeneration(): Int = recipientGeneration
         }
     }

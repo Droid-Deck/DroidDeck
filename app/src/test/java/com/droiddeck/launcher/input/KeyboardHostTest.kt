@@ -36,7 +36,7 @@ class KeyboardHostTest {
     @Before fun setUp() {
         activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-        host = KeyboardHost(activity, { keys += it; true }, { texts += it })
+        host = KeyboardHost(activity, { keys += it; true }, { text, _, _ -> texts += text })
         activity.setContentView(FrameLayout(activity).apply { addView(host) })
         idle()
     }
@@ -864,7 +864,7 @@ class KeyboardHostTest {
     @Config(sdk = [33])
     @Test fun pendingCompositionDoesNotFollowAGuestRecipientChange() {
         var generation = 1
-        val bound = KeyboardHost(activity, { keys += it; true }, { texts += it }) { generation }
+        val bound = KeyboardHost(activity, { keys += it; true }, { text, _, _ -> texts += text }) { generation }
         activity.setContentView(FrameLayout(activity).apply { addView(bound) })
         bound.show()
         idle()
@@ -882,7 +882,7 @@ class KeyboardHostTest {
     @Config(sdk = [33])
     @Test fun pendingDeadAccentDoesNotFollowAGuestRecipientChange() {
         var generation = 1
-        val bound = KeyboardHost(activity, { keys += it; true }, { texts += it }) { generation }
+        val bound = KeyboardHost(activity, { keys += it; true }, { text, _, _ -> texts += text }) { generation }
         activity.setContentView(FrameLayout(activity).apply { addView(bound) })
         bound.typeHardwareKey(deadKey(KeyCharacterMap.COMBINING_ACCENT or ACUTE))
 
@@ -896,7 +896,7 @@ class KeyboardHostTest {
     @Config(sdk = [33])
     @Test fun physicalBackspaceEditsTheNewRecipientInsteadOfOldComposition() {
         var generation = 1
-        val bound = KeyboardHost(activity, { keys += it; true }, { texts += it }) { generation }
+        val bound = KeyboardHost(activity, { keys += it; true }, { text, _, _ -> texts += text }) { generation }
         activity.setContentView(FrameLayout(activity).apply { addView(bound) })
         bound.show()
         idle()
