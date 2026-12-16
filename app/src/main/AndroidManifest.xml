@@ -104,6 +104,8 @@
         <!-- In-game upscaler: builds the NPU graph caches before a game needs them, in its own process (session.UpscaleNpuCache). -->
         <service android:name=".session.UpscaleNpuPrepService"
             android:exported="false" android:process=":upscale_prep" />
+        <service android:name=".session.UpscaleNpuHostService"
+            android:exported="false" android:process=":upscale_npu" />
         <service android:name=".glasses.LumaRgbCaptureService" android:exported="false"
             android:process=":rgb_diagnostic" />
         <service android:name=".wallpaper.SteamWallService"

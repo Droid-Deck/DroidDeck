@@ -936,6 +936,41 @@ static int l4_bind_npu_vk(WlFsr412Lite *c) {
             l4_free_npu_scratch(c);
         }
     }
+#ifdef DD_UPSCALE_NO_ANDROID
+    // DroidDeck-Proton (glibc): the NPU helper's shared buffer comes as a dma-buf fd. Same zero-copy layout as the AHB.
+    const int dfd = c->npu_qnn ? wl_fsr4_qnn_dmabuf_fd(c->npu_qnn) : -1;
+    if (!imported && dfd >= 0 && vk->has_ext_dmabuf) {
+        VkExternalMemoryBufferCreateInfo emci = {
+            .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO,
+            .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
+        };
+        VkBufferCreateInfo bci = {
+            .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+            .pNext = &emci, .size = slot_sz, .usage = busage,
+            .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+        };
+        if (vk->CreateBuffer(vk->device, &bci, NULL, &c->npu_scratch_buf[0]) == VK_SUCCESS &&
+            vk->CreateBuffer(vk->device, &bci, NULL, &c->npu_scratch_buf[1]) == VK_SUCCESS) {
+            VkMemoryRequirements mr;
+            vk->GetBufferMemoryRequirements(vk->device, c->npu_scratch_buf[0], &mr);
+            if (mr.alignment > 0 && (slot_sz % mr.alignment) == 0 && mr.size <= slot_sz &&
+                wl_vk_import_dmabuf(vk, dfd, ahb_sz, c->npu_scratch_buf[0], NULL, &c->npu_ahb_mem) == VK_SUCCESS &&
+                vk->BindBufferMemory(vk->device, c->npu_scratch_buf[0], c->npu_ahb_mem, 0u) == VK_SUCCESS &&
+                vk->BindBufferMemory(vk->device, c->npu_scratch_buf[1], c->npu_ahb_mem, slot_sz) == VK_SUCCESS) {
+                c->npu_ahb_staging = 0;
+                imported = 1;
+                L4_LOGI("FSR 4.1.2 Lite NPU: ZERO-COPY dma-buf scratch[0..1] from DroidDeck's NPU helper (%llu B, stride=%llu B)",
+                        (unsigned long long)ahb_sz, (unsigned long long)slot_sz);
+            }
+            if (!imported) {
+                L4_LOGW("FSR 4.1.2 Lite NPU: the NPU helper's buffer did not import; copying through the CPU instead");
+                l4_free_npu_scratch(c);
+            }
+        } else {
+            l4_free_npu_scratch(c);
+        }
+    }
+#endif
     if (!imported) {
         VkBufferCreateInfo bci = {
             .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,

@@ -100,6 +100,8 @@ int          wl_fsr4_qnn_cache_ready(const char *fsr4_dir, const char *cache_rel
 // Builds one graph's cache file without a session (UpscaleNpuPrepService). 2 = there already, 1 = built, 0 = failed.
 int          wl_fsr4_qnn_precompile(const char *fsr4_dir, const char *wpack_rel, const char *cache_rel,
                                     const char *graph_name, const char *power_mode);
+// glibc build only (fsr4_qnn_remote.c): 1 when the session names DroidDeck's NPU helper (DROIDDECK_UPSCALE_NPU_HOST).
+int          wl_fsr4_qnn_remote_configured(void);
 
 // ---- Clean-room QNN C ABI definitions (QAIRT 2.47+ / HTP v81) ----
 

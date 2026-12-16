@@ -15,10 +15,13 @@
 #include "sgsr2_gpu.h"
 
 #include "dd_upscale_compat.h"
+#include "fsr4_qnn.h"
+#include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #define F4_TAG "DroidDeckUpscalePipe"
 #define F4_LOGI(...) dd_upscale_log(DD_LOG_INFO, F4_TAG, __VA_ARGS__)
@@ -172,16 +175,54 @@ static VkImage blank_depth_get(WlFsr4Pipeline *p, VkCommandBuffer cb, uint32_t w
     return blank_depth_use(p, cb);
 }
 
+VkResult wl_vk_import_dmabuf(const WlVkDispatch *vk, int fd, VkDeviceSize size, VkBuffer buf, const void *alloc_next,
+                             VkDeviceMemory *out) {
+    if (!vk || fd < 0 || buf == VK_NULL_HANDLE || !out || !vk->has_ext_dmabuf || !vk->GetMemoryFdPropertiesKHR ||
+        !vk->GetPhysicalDeviceMemoryProperties)
+        return VK_ERROR_FEATURE_NOT_PRESENT;
+    VkMemoryFdPropertiesKHR fp = { .sType = VK_STRUCTURE_TYPE_MEMORY_FD_PROPERTIES_KHR };
+    VkResult r = vk->GetMemoryFdPropertiesKHR(vk->device, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, fd, &fp);
+    if (r != VK_SUCCESS) return r;
+    VkMemoryRequirements mr;
+    vk->GetBufferMemoryRequirements(vk->device, buf, &mr);
+    const uint32_t bits = fp.memoryTypeBits & mr.memoryTypeBits;
+    if (!bits || mr.size > size) return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+    VkPhysicalDeviceMemoryProperties mp;
+    vk->GetPhysicalDeviceMemoryProperties(vk->phys_dev, &mp);
+    uint32_t mt = UINT32_MAX;
+    for (uint32_t i = 0; i < mp.memoryTypeCount && mt == UINT32_MAX; i++)
+        if ((bits & (1u << i)) && (mp.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) mt = i;
+    for (uint32_t i = 0; i < mp.memoryTypeCount && mt == UINT32_MAX; i++)
+        if (bits & (1u << i)) mt = i;
+    if (mt == UINT32_MAX) return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+    // A successful import owns the fd it was given: hand it a copy, the engine keeps its own.
+    const int dfd = fcntl(fd, F_DUPFD_CLOEXEC, 0);
+    if (dfd < 0) return VK_ERROR_OUT_OF_HOST_MEMORY;
+    VkImportMemoryFdInfoKHR imp = {
+        .sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR,
+        .pNext = alloc_next,
+        .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
+        .fd = dfd,
+    };
+    VkMemoryAllocateInfo mai = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = &imp, .allocationSize = size, .memoryTypeIndex = mt,
+    };
+    r = vk->AllocateMemory(vk->device, &mai, NULL, out);
+    if (r != VK_SUCCESS) close(dfd);
+    return r;
+}
+
 /*
  * HUD string for a frame an NPU engine left to the GPU, from that frame's reason: the NPU still starting (graph
- * load, first job), busy, a failed job, a game image the NPU cannot be given, or no NPU at all (its start failed;
- * always so in the PRoot/glibc build, which has no QNN). Replaces the single "(NPU warmup)", which also showed when the NPU never ran.
+ * load, first job), busy, a failed job, a game image the NPU cannot be given, or no NPU at all (its start failed).
+ * The glibc build reaches the NPU only through DroidDeck's NPU helper; without one it says the NPU needs Bionic.
+ * Replaces the single "(NPU warmup)", which also showed when the NPU never ran.
  */
 static const char *npu_gpu_tag(int full, const char *reason) {
 #ifdef DD_UPSCALE_NO_ANDROID
-    (void)reason;
-    return full ? "FSR4.1-Full-GPU (NPU needs Bionic)" : "FSR4.1-Lite-GPU (NPU needs Bionic)";
-#else
+    if (!wl_fsr4_qnn_remote_configured())
+        return full ? "FSR4.1-Full-GPU (NPU needs Bionic)" : "FSR4.1-Lite-GPU (NPU needs Bionic)";
+#endif
     if (reason && strstr(reason, "npu_failed"))
         return full ? "FSR4.1-Full-GPU (no NPU)" : "FSR4.1-Lite-GPU (no NPU)";
     if (reason && strstr(reason, "job_failed"))
@@ -193,7 +234,6 @@ static const char *npu_gpu_tag(int full, const char *reason) {
     if (reason && strstr(reason, "color_no_transfer"))
         return full ? "FSR4.1-Full-GPU (NPU not usable)" : "FSR4.1-Lite-GPU (NPU not usable)";
     return full ? "FSR4.1-Full-GPU (NPU starting)" : "FSR4.1-Lite-GPU (NPU starting)";
-#endif
 }
 
 static const char *backend_display_name(int b) {
@@ -352,7 +392,7 @@ void wl_fsr4_pipe_diag(const WlFsr4Pipeline *p, const char **out_ahb, const char
                 npu = wl_fsr411_full_gpu_is_ready(p->fsr411_full) ? "fsr411_full_gpu" : "standby";
                 break;
             case WL_FSR_BACKEND_FSR4_1_FULL_NPU:
-                ahb = p->vk.has_ext_ahb ? "zc" : "staging";
+                ahb = (p->vk.has_ext_ahb || p->vk.has_ext_dmabuf) ? "zc" : "staging";
                 npu = p->fsr411_full ? wl_fsr411_full_gpu_npu_state(p->fsr411_full) : "standby";
                 break;
             case WL_FSR_BACKEND_FSR4_1_LITE_GPU:
@@ -361,7 +401,7 @@ void wl_fsr4_pipe_diag(const WlFsr4Pipeline *p, const char **out_ahb, const char
                 break;
             case WL_FSR_BACKEND_FSR4_1_LITE_NPU:
             default:
-                ahb = p->vk.has_ext_ahb ? "zc" : "staging";
+                ahb = (p->vk.has_ext_ahb || p->vk.has_ext_dmabuf) ? "zc" : "staging";
                 npu = p->fsr412_lite ? wl_fsr412_lite_npu_state(p->fsr412_lite) : "standby";
                 break;
         }
