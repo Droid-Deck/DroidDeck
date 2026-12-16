@@ -454,6 +454,32 @@ class SyncTest(unittest.TestCase):
         for file in ("sav.dat", "metadata.9.json"):
             self.assertEqual(sync.home_path(name + file).read_bytes(), b"original")
 
+        shutil.rmtree(self.saves)
+        sync = MC.Sync(self.data, APP, self.cloud)
+        sync.run()
+        self.assertTrue(sync.incomplete)
+        self.assertFalse(self.saves.exists())
+
+    def test_a_partial_batch_resumes_when_its_committed_member_is_newer(self):
+        name = self.new_save()
+        os.utime(self.saves / "ManualSave-2/sav.dat", (100, 100))
+        self.cloud.kill_at = name
+        with self.assertRaises(MC.Stopped):
+            self.sync()
+        self.assertIn(PREFIX + "ManualSave-2/metadata.9.json", self.cloud.files)
+        self.cloud.kill_at = None
+        self.sync()
+        self.assertEqual(self.cloud.files[name][0], b"played")
+
+    def test_a_failed_initial_bind_can_retry_in_the_same_id_directory(self):
+        data = self.tmp / ("machlator-" + self.cloud.steam_id)
+        (data / "windows-cloud").mkdir(parents=True)
+        (data / "home").mkdir()
+        sync = MC.Sync(data, APP, self.cloud)
+        sync.run()
+        self.assertFalse(sync.incomplete)
+        self.assertEqual(sync.owner_path.read_text().strip(), self.cloud.steam_id)
+
     def test_disabling_cloud_before_an_upload_prevents_the_batch(self):
         name = self.new_save()
         with mock.patch.object(self.cloud, "enabled", side_effect=[True, False]), self.assertRaises(MC.SteamError):

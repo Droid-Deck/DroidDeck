@@ -706,15 +706,22 @@ data=${STEAM_COMPAT_DATA_PATH:-$HOME/.local/share/machlator/${SteamAppId:-0}}/ma
 cloud=${DD_MACHLATOR_CLOUD:-/usr/local/bin/droiddeck-machlator-cloud}
 account=
 if [ "${SteamAppId:-}" = 1091500 ]; then
+  login=$(printf %s "${SteamAppUser:-}" | sha256sum | cut -d' ' -f1)
   account=$(LD_PRELOAD= "$cloud" account)
+  if [ -z "$account" ] && [ -n "${SteamAppUser:-}" ]; then
+    for home in "$data" "$data"-*; do
+      [ "$(cat "$home/windows-cloud/login" 2>/dev/null)" = "$login" ] || continue
+      account=$(cat "$home/windows-cloud/account" 2>/dev/null)
+      break
+    done
+  fi
   if [[ $account =~ ^[0-9]{17}$ ]]; then
     if [ "$(cat "$data/windows-cloud/account" 2>/dev/null)" != "$account" ]; then
       data=$data-$account
     fi
   else
     account=
-    offline=$(printf %s "${SteamAppUser:-}" | sha256sum | cut -d' ' -f1)
-    data=$data-offline-$offline
+    data=$data-offline-$login
   fi
 fi
 mkdir -p "$data/logs"
@@ -759,6 +766,9 @@ if command -v flock > /dev/null 2>&1 && exec 9>> "$data/logs/windows-cloud.lock"
   [ -z "$stopped" ] || exit 143
 fi
 windows_cloud --budget 60
+if [ -n "${SteamAppUser:-}" ] && [ "$(cat "$data/windows-cloud/account" 2>/dev/null)" = "$account" ]; then
+  printf %s "$login" > "$data/windows-cloud/login"
+fi
 [ -z "$stopped" ] || exit 143
 # This launcher's pid and start time (/proc/<pid>/stat field 22): while that process lives, the game is being played.
 playing=$(sed 's/.*) //' "/proc/$$/stat" 2>/dev/null | cut -d' ' -f20)
@@ -782,7 +792,7 @@ if [ -s "$data/windows-cloud/account" ] && pgrep -f droiddeck-steam-compat > /de
   exit "$game_rc"
 fi
 windows_cloud
-rm -f "$data/logs/windows-cloud.playing.$$.$playing"
+[ "$rc" != 0 ] || rm -f "$data/logs/windows-cloud.playing.$$.$playing"
 exit "$game_rc"
 """.replace("@RUNTIME@", MAC_RUNTIME)
 

@@ -170,7 +170,9 @@ class MachlatorToolTest(unittest.TestCase):
         owner = Path(base) / "windows-cloud/account"
         owner.parent.mkdir(parents=True)
         owner.write_text("76561198000000001")
-        self.assertEqual(self.launch(), base)
+        self.assertEqual(self.launch(SteamAppUser="one"), base)
+        self.assertEqual(self.launch(TEST_ID="", SteamAppUser="one"), base)
+        self.assertTrue(self.launch(TEST_ID="", SteamAppUser="two").startswith(base + "-offline-"))
 
     def test_the_launcher_names_itself_while_the_game_runs_and_leaves_the_last_sync_to_the_steam_helper(self):
         if shutil.which("bash") is None or os.name == "nt":

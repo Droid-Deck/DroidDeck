@@ -689,12 +689,14 @@ class Sync:
         except FileNotFoundError:
             owner = ""
         if owner != account:
-            if owner or self.cache.parent.name != "machlator-" + account or self.home.exists() or self.cache.exists():
+            if owner or self.cache.parent.name != "machlator-" + account:
                 say("unverified or different Steam account: saves left alone")
                 self.incomplete = True
                 return
-            self.cache.mkdir(parents=True)
-            self.owner_path.write_text(account + "\n")
+            self.cache.mkdir(parents=True, exist_ok=True)
+            tmp = self.owner_path.with_suffix(".part")
+            tmp.write_text(account + "\n")
+            os.replace(tmp, self.owner_path)
         self.account = self.steam.expected = account
         self.stop_background()
         self.close_stale()
@@ -709,12 +711,17 @@ class Sync:
             self.incomplete = True
             return
         slots = {}
-        for name in sorted(local.keys() | cloud.keys()):
+        for name in sorted(local.keys() | cloud.keys() | self.state.keys()):
             slots.setdefault(name.rsplit("/", 1)[0], []).append(name)
         changed, wanted = {}, {}
         for slot, names in slots.items():
             here = {n: self.local_sha(local[n]) for n in names if n in local}
             there = {n: cloud[n]["sha"] for n in names if n in cloud}
+            if any(n not in here and n not in there for n in names):
+                if here or there:
+                    say("%s: missing a previously synced file" % slot)
+                    self.incomplete = True
+                continue
             if not all(here.values()) or not all(there.values()):
                 self.incomplete = True
                 continue
@@ -727,8 +734,11 @@ class Sync:
             dirty = [n for n, sha in here.items() if self.state.get(n, {}).get("sha") != sha and there.get(n) != sha]
             remote_changed = any(self.state.get(n, {}).get("sha") != sha for n, sha in there.items())
             # A restored home archive can contain an older version of a slot. Decide once for the whole slot.
-            newer = there and (not dirty or max(cloud[n]["ts"] for n in there) >
-                               max(local[n].stat().st_mtime for n in dirty))
+            # A successful part of our own upload may have a later timestamp than its unsent siblings.
+            pending = here.keys() - there.keys()
+            resume = pending and not remote_changed and all(here.get(n) == sha for n, sha in there.items())
+            newer = there and not resume and (not dirty or max(cloud[n]["ts"] for n in there) >
+                                              max(local[n].stat().st_mtime for n in dirty))
             if newer:
                 if here.keys() - there.keys():
                     say("%s: cloud slot is missing local files, keeping both versions" % slot)
