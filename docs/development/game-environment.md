@@ -96,7 +96,11 @@ The Steam release of Call of Duty 4 (7940) searches for `Steam.dll` beside
 `iw3sp.exe` and in its parent folders. It does not find the copy in Proton's
 Windows Steam folder. This can stop startup with "Application load error (0x02)".
 
-For that launch, DroidDeck copies the Steam client's own 32-bit
+The launcher checks that the 32-bit executable is in the install directory
+listed in the game's manifest in a Steam library. Selecting prefix 7940 for
+another program does not enable this workaround.
+
+For a verified launch, DroidDeck copies the Steam client's own 32-bit
 `legacycompat/Steam.dll` to a private folder in the game directory. It moves
 the complete file next to the executable only if the name is free. A full disk
 cannot leave a partial DLL there. After Proton exits, DroidDeck reuses the private

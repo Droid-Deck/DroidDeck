@@ -2283,6 +2283,29 @@ def diagnostic_game_exit(app_id, raw_code, source=None, wrapper_status=None):
     diagnostic_game_event("game_exit", app_id, values)
 
 
+def registered_steam_game(program, app_id, client, install):
+  # An explicit --prefix launch sets the install path to the selected program's parent.
+  folder = program.parent
+  try:
+    if (not client or not install or not program.is_absolute() or ".." in program.parts
+        or program.is_symlink() or not program.is_file() or folder.is_symlink() or not folder.samefile(install)):
+      return False
+    steam = runpy.run_path(str(Path(__file__).with_name("steam-compatibility")))
+    for path in steam["manifest_paths"](client, app_id):
+      manifest = Path(path)
+      common = manifest.parent / "common"
+      if not common.is_dir() or not common.samefile(folder.parent):
+        continue
+      (name, fields), = read_vdf(manifest.read_text(encoding="utf-8"))
+      if name.lower() != "appstate" or not isinstance(fields, list):
+        return False
+      return ([value for key, value in fields if key.lower() == "appid"] == [app_id]
+              and [value for key, value in fields if key.lower() == "installdir"] == [folder.name])
+  except (OSError, ValueError, RecursionError) as error:
+    print(f"droiddeck-game-env: cannot verify Steam install: {error}", file=sys.stderr)
+  return False
+
+
 def move_steam_dll_if_absent(source, target):
   # Guest hard links can be emulated with a copy, so use an atomic no-clobber move.
   import ctypes
@@ -2320,20 +2343,25 @@ def remove_staged_steam_dll(target, captured, owned, expected):
 @contextmanager
 def legacy_steam_dll(launch, env):
   # COD4 SP searches the executable's ancestors, never Proton's Program Files (x86)/Steam.
-  if (len(launch) < 3 or launch[1] != "waitforexitandrun" or game_id(env) != "7940"
+  app_id = "7940"
+  if (len(launch) < 3 or launch[1] != "waitforexitandrun" or game_id(env) != app_id
       or Path(launch[2]).name.lower() != "iw3sp.exe"):
     yield False
     return
   client = env.get("DD_X64_STEAM_ROOT") or env.get("STEAM_COMPAT_CLIENT_INSTALL_PATH")
   install = env.get("STEAM_COMPAT_INSTALL_PATH")
-  folder = Path(launch[2]).parent
+  program = Path(launch[2])
+  if not registered_steam_game(program, app_id, client, install) or pe_machine(program) != 0x14C:
+    yield False
+    return
+  folder = program.parent
   target = folder / "Steam.dll"
   scratch = None
   owned = None
   ready = False
   try:
     try:
-      if client and install and folder.samefile(install) and not any(name.lower() == "steam.dll" for name in os.listdir(folder)):
+      if not any(name.lower() == "steam.dll" for name in os.listdir(folder)):
         source = Path(client) / "legacycompat/Steam.dll"
         if pe_machine(source) == 0x14C:
           data = source.read_bytes()

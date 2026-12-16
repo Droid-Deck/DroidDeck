@@ -972,15 +972,69 @@ class LegacySteamLoaderTest(unittest.TestCase):
     folder = tempfile.TemporaryDirectory()
     self.addCleanup(folder.cleanup)
     root = Path(folder.name)
-    game = root / "Call of Duty 4"
-    game.mkdir()
+    self.client = root / "Steam"
+    game = self.client / "steamapps/common/Call of Duty 4"
+    game.mkdir(parents=True)
+    self.manifest = self.client / "steamapps/appmanifest_7940.acf"
+    self.manifest.write_text(COMPAT["manifest_text"]("7940", "COD4", game.name))
+    self.program = game / "iw3sp.exe"
+    self.program.write_bytes(pe_image(0x14C))
     self.target = game / "Steam.dll"
     self.source = root / "Steam/legacycompat/Steam.dll"
     self.source.parent.mkdir(parents=True)
     self.source.write_bytes(pe_image(0x14C))
     self.env = dict(STEAM_COMPAT_CLIENT_INSTALL_PATH=str(root / "Steam"),
                     STEAM_COMPAT_INSTALL_PATH=str(game), STEAM_COMPAT_DATA_PATH=str(root / "7940"))
-    self.command = ["proton", "waitforexitandrun", str(game / "iw3sp.exe")]
+    self.command = ["proton", "waitforexitandrun", str(self.program)]
+
+  def test_secondary_library_must_be_registered_with_the_client(self):
+    client = self.client.parent / "Other Steam"
+    (client / "steamapps").mkdir(parents=True)
+    (client / "legacycompat").mkdir()
+    shutil.copyfile(self.source, client / "legacycompat/Steam.dll")
+    env = dict(self.env, STEAM_COMPAT_CLIENT_INSTALL_PATH=str(client))
+    with MODULE["legacy_steam_dll"](self.command, env) as staged:
+      self.assertFalse(staged)
+    (client / "steamapps/libraryfolders.vdf").write_text(f'"libraryfolders" {{ "0" {{ "path" "{self.client}" }} }}')
+    with MODULE["legacy_steam_dll"](self.command, env) as staged:
+      self.assertTrue(staged)
+      self.assertEqual(self.source.read_bytes(), self.target.read_bytes())
+
+  def test_explicit_program_with_the_game_prefix_cannot_authorize_staging(self):
+    runner = runpy.run_path(str(BIN / "droiddeck-proton-run"))
+    other = self.client.parent / "Other" / "iw3sp.exe"
+    other.parent.mkdir()
+    other.write_bytes(self.program.read_bytes())
+    target = runner["fixed"](str(other), str(self.client), "7940")
+    env = runner["environment"]({}, target, "proton", str(self.client))
+    with MODULE["legacy_steam_dll"]([*self.command[:2], str(other)], env) as staged:
+      self.assertFalse(staged)
+      self.assertEqual([other], list(other.parent.iterdir()))
+
+  def test_manifest_must_identify_only_this_install_and_executable(self):
+    original = self.manifest.read_text()
+    self.manifest.unlink()
+    with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
+      self.assertFalse(staged)
+    for contents in [
+      original.replace("7940", "42"), original.replace("Call of Duty 4", "Other"),
+      original.replace("Call of Duty 4", "../common/Call of Duty 4"),
+      original.replace("}", '"installdir" "Call of Duty 4" }'), '"AppState" { "appid" }',
+    ]:
+      with self.subTest(contents=contents):
+        self.manifest.write_text(contents)
+        with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
+          self.assertFalse(staged)
+    self.manifest.write_text(original)
+    self.program.write_bytes(pe_image(0x8664))
+    with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
+      self.assertFalse(staged)
+    self.program.unlink()
+    with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
+      self.assertFalse(staged)
+    self.program.symlink_to(self.source)
+    with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
+      self.assertFalse(staged)
 
   def test_single_player_sees_the_client_copy_only_until_proton_exits(self):
     def launch(*args, **kwargs):
@@ -1063,7 +1117,7 @@ class LegacySteamLoaderTest(unittest.TestCase):
           saved.parent.rmdir()
         else:
           self.assertEqual(b"replacement", self.target.read_bytes())
-          self.assertEqual([self.target], list(self.target.parent.iterdir()))
+          self.assertCountEqual([self.program, self.target], self.target.parent.iterdir())
         self.target.unlink()
 
   def test_existing_dll_of_any_case_or_dangling_link_is_not_touched(self):
@@ -1083,7 +1137,7 @@ class LegacySteamLoaderTest(unittest.TestCase):
     with patch("tempfile.mkdtemp", side_effect=OSError("disk full")):
       with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
         self.assertFalse(staged)
-        self.assertEqual([], list(self.target.parent.iterdir()))
+        self.assertEqual([self.program], list(self.target.parent.iterdir()))
 
   def test_a_dll_installed_during_staging_wins(self):
     original = Path.open
@@ -1097,7 +1151,7 @@ class LegacySteamLoaderTest(unittest.TestCase):
     with patch.object(Path, "open", competing_open):
       with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
         self.assertFalse(staged)
-        self.assertEqual([self.target], list(self.target.parent.iterdir()))
+        self.assertCountEqual([self.program, self.target], self.target.parent.iterdir())
     self.assertEqual(b"installed", self.target.read_bytes())
 
   def test_capture_does_not_overwrite_a_file_left_in_the_reserved_directory(self):
@@ -1125,7 +1179,7 @@ class LegacySteamLoaderTest(unittest.TestCase):
       with patch.object(Path, "open", partial_open), self.assertRaisesRegex(OSError, "disk full"):
         with MODULE["legacy_steam_dll"](self.command, self.env):
           self.fail("the partial DLL must not reach Proton")
-    self.assertEqual([], list(self.target.parent.iterdir()))
+    self.assertEqual([self.program], list(self.target.parent.iterdir()))
 
 
 class SystemGraphicsLaunchTest(unittest.TestCase):
