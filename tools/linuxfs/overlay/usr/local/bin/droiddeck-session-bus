@@ -11,7 +11,10 @@ bus=$dir/bus
 dbus-daemon --session --address="unix:path=$bus" --nofork --nopidfile &
 daemon=$!
 stop() {
-  kill "$daemon" 2>/dev/null
+  local job
+  for job in $(jobs -pr); do
+    [ "$job" = "$daemon" ] && kill "$daemon" 2>/dev/null
+  done
   rm -f "$bus"
   rmdir "$dir" 2>/dev/null
 }

@@ -93,6 +93,16 @@ s.listen(8)
 time.sleep(30)
 """
 
+EARLY_EXITING_DAEMON = """#!/usr/bin/env python3
+import os, socket, sys
+address = next(a for a in sys.argv if a.startswith("--address="))
+open(sys.argv[0] + ".pid", "w").write(str(os.getpid()))
+s = socket.socket(socket.AF_UNIX)
+s.bind(address.split("unix:path=", 1)[1])
+s.listen(8)
+s.accept()
+"""
+
 FAILING_DAEMON = """#!/bin/sh
 exit 1
 """
@@ -290,6 +300,18 @@ class SessionBusHelperTest(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 2)
         self.assertEqual(143, client.returncode)
         self.assertTrue(self.wait_for(daemon.with_name("dbus-daemon.stopped")))
+        self.assertEqual([], list(self.runtime.iterdir()))
+
+    def test_a_daemon_that_exits_first_is_not_signalled_after_the_command(self):
+        daemon = self.daemon(EARLY_EXITING_DAEMON)
+        result = subprocess.run(["bash", "-x", str(HELPER), "--", "sh", "-c",
+                                 'pid=$(cat "$0"); while kill -0 "$pid" 2>/dev/null; do sleep 0.02; done; exit 6',
+                                 str(daemon.with_name("dbus-daemon.pid"))],
+                                env=self.env(), capture_output=True, text=True, timeout=30)
+        self.assertEqual(6, result.returncode, result.stderr)
+        pid = daemon.with_name("dbus-daemon.pid").read_text()
+        self.assertIn("jobs -pr", result.stderr)
+        self.assertNotRegex(result.stderr, r"(?m)^\++ kill %s$" % pid)
         self.assertEqual([], list(self.runtime.iterdir()))
 
     def test_tegra_starts_the_helper_in_its_own_group_and_stops_that_group(self):
