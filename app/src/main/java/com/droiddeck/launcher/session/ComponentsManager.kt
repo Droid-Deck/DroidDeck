@@ -773,7 +773,10 @@ object ComponentsManager {
     }
 
 
-    fun swap(context: Context, protonId: String, file: String, auto: Boolean = false, bridgeOwned: Boolean = false): String = synchronized(lock) {
+    fun swap(
+        context: Context, protonId: String, file: String, auto: Boolean = false,
+        bridgeOwned: Boolean = false, trackTrial: Boolean = false,
+    ): String = synchronized(lock) {
         val p = proton(context, protonId)
         val wcp = File(packagesDir(context), safeName(file))
         val info = packageInfo(context, wcp)
@@ -782,7 +785,7 @@ object ComponentsManager {
         val state = loadState(context)
         if (inUse(context, p)) {
             state.sub("queued").sub(p.id).put(info.comp, JSONObject().put("kind", "package").put("file", wcp.name).put("label", info.version)
-                .apply { if (auto) put("auto", true); if (bridgeOwned) put("bridge", true) })
+                .apply { if (auto) put("auto", true); if (bridgeOwned) put("bridge", true); if (trackTrial) put("trial", true) })
             saveState(context, state)
             return context.getString(R.string.cmgr_swap_queued, LABEL[info.comp], info.version, p.name)
         }
@@ -883,8 +886,8 @@ object ComponentsManager {
                             val wcp = File(packagesDir(context), q.optString("file"))
                             val previous = state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)?.optString("file").orEmpty()
                             applyPackage(context, p, packageInfo(context, wcp), wcp, state, q.optBoolean("auto"), q.optBoolean("bridge"))
-                            if (comp == "dxvk" && q.optBoolean("auto") && GpuInfo.detect().family == GpuInfo.Family.A6XX &&
-                                wcp.name.startsWith("DD-dxvk-")) {
+                            if (comp == "dxvk" && q.optBoolean("auto") && q.optBoolean("trial") &&
+                                GpuInfo.detect().family == GpuInfo.Family.A6XX && wcp.name.startsWith("DD-dxvk-")) {
                                 trials.add(ForcedDxvkTrial(p, previous, wcp.name))
                             }
                         }
@@ -1461,7 +1464,7 @@ object ComponentsManager {
             { id, file -> swap(context, id, file) },
             vulkan = AppVulkan.detect(context),
             bridgeSession = com.droiddeck.launcher.core.DeviceSupport.vkBridge(context),
-            applyAuto = { id, file -> swap(context, id, file, auto = true) },
+            applyAuto = { id, file -> swap(context, id, file, auto = true, trackTrial = file.startsWith("DD-dxvk-")) },
             undoAuto = { id, comp -> undoAutoChoice(context, id, comp) },
             keepProtonDxvk = SessionPrefs.bridgeProtonDxvk(context),
             autoPossible = !com.droiddeck.launcher.core.DeviceSupport.adreno(),
