@@ -1257,11 +1257,12 @@ object ComponentsManager {
             autoFile = "dxvk-gplasync-arm64ec-3.2.1-a6xx-1-linux.wcp", autoRelease = "Dxvk-gplasync-Linux"),
     )
 
-    internal fun adreno6xxNightlies(items: List<CatalogItem>): Pair<CatalogItem?, CatalogItem?> =
-        ComponentUpdates.pick(items, ComponentUpdates.line("dxvk", false), emptySet()) to
-            ComponentUpdates.pick(items, ComponentUpdates.line("dxvk", true), emptySet())
+    internal fun adreno6xxNightlies(items: List<CatalogItem>, rejected: Set<String> = emptySet()): Pair<CatalogItem?, CatalogItem?> =
+        ComponentUpdates.pick(items, ComponentUpdates.line("dxvk", false), rejected) to
+            ComponentUpdates.pick(items, ComponentUpdates.line("dxvk", true), rejected)
 
-    private fun adreno6xxNightlies(context: Context) = adreno6xxNightlies(catalog(context, false).items)
+    private fun adreno6xxNightlies(context: Context) =
+        adreno6xxNightlies(catalog(context, false).items, ComponentUpdater.rejectedDxvkNightlies(context))
 
     internal fun autoDxvk(gpu: GpuInfo): ForcedPackage? = forcedDxvk(gpu)?.autoRule()
 
@@ -1565,7 +1566,14 @@ object ComponentsManager {
                             Log.w(TAG, "${p.name}: refusing an unverified forced ${LABEL[rule.comp]} package")
                             null
                         } else each(p) {
-                            if (automatic) applyAuto(p.id, rule.file) else apply(p.id, rule.file)
+                            val result = if (automatic) applyAuto(p.id, rule.file) else apply(p.id, rule.file)
+                            if (automatic && followsAutoNightly &&
+                                activeChoices(context)[p.id]?.get(rule.comp)?.file == rule.file) {
+                                ComponentUpdater.recordForcedDxvkTrial(context, p, expectedActive?.let {
+                                    runCatching { JSONObject(it).optString("file") }.getOrNull()
+                                }.orEmpty(), rule.file)
+                            }
+                            result
                         }
                     }
                 }
