@@ -775,7 +775,7 @@ object ComponentsManager {
 
     fun swap(
         context: Context, protonId: String, file: String, auto: Boolean = false,
-        bridgeOwned: Boolean = false, trackTrial: Boolean = false, rollbackOwned: Boolean = false,
+        bridgeOwned: Boolean = false, rollbackOwned: Boolean = false,
     ): String = synchronized(lock) {
         val p = proton(context, protonId)
         val wcp = File(packagesDir(context), safeName(file))
@@ -788,7 +788,7 @@ object ComponentsManager {
                 .apply {
                     if (auto) put("auto", true)
                     if (bridgeOwned) put("bridge", true)
-                    if (trackTrial) put("trial", true)
+                    if (auto && info.comp == "dxvk" && wcp.name.startsWith("DD-dxvk-")) put("trial", true)
                     if (rollbackOwned) put("rollback", true)
                 })
             saveState(context, state)
@@ -1483,7 +1483,7 @@ object ComponentsManager {
             { id, file -> swap(context, id, file) },
             vulkan = AppVulkan.detect(context),
             bridgeSession = com.droiddeck.launcher.core.DeviceSupport.vkBridge(context),
-            applyAuto = { id, file -> swap(context, id, file, auto = true, trackTrial = file.startsWith("DD-dxvk-")) },
+            applyAuto = { id, file -> swap(context, id, file, auto = true) },
             undoAuto = { id, comp -> undoAutoChoice(context, id, comp) },
             keepProtonDxvk = SessionPrefs.bridgeProtonDxvk(context),
             autoPossible = !com.droiddeck.launcher.core.DeviceSupport.adreno(),
@@ -1552,14 +1552,14 @@ object ComponentsManager {
             ) else base
         }
         val pinned = if (dxvkAuto) family.mapNotNull { base -> base.autoRule()?.let { base to it } } else emptyList()
+        val priorNightlies = (catalogItems.map { it.file } + storedFiles(context)).filter {
+            ComponentUpdates.belongs(it, ComponentUpdates.line("dxvk", false))
+        }.toMutableSet().apply {
+            addAll(listOf("dxvk-2.7.1-linux.wcp", "dxvk-gplasync-3.2.1-a6xx-1-linux.wcp"))
+        }
         val rules = family.map { base ->
-            val priorNightlies = (catalogItems.map { it.file } + storedFiles(context)).filter {
-                ComponentUpdates.belongs(it, ComponentUpdates.line("dxvk", false))
-            }.toCollection(LinkedHashSet())
-            priorNightlies += setOf("dxvk-2.7.1-linux.wcp", "dxvk-gplasync-3.2.1-a6xx-1-linux.wcp")
-            priorNightlies.remove(base.file)
             ForcedRule(base, false, if (pinned.any { it.first == base }) { p -> !follows(p) } else { _ -> true },
-                replaces = priorNightlies)
+                replaces = (priorNightlies - base.file))
         } +
             pinned.map { (base, rule) -> ForcedRule(rule, true, follows, replaces = setOf("dxvk-2.7.1-linux.wcp", base.file, "dxvk-gplasync-3.2.1-a6xx-1-linux.wcp")) } +
             listOfNotNull(bridgeRule?.let { ForcedRule(it, true, { true }, label = "${vulkan?.label}: DXVK ${it.file}", bridgeOwned = true, requiresAutoMode = false) })
