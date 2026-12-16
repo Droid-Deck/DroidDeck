@@ -2,7 +2,7 @@
 set -u
 [ "${1:-}" = -- ] && shift
 [ $# -gt 0 ] || { echo "usage: droiddeck-session-bus [--] COMMAND [ARG...]" >&2; exit 2; }
-command -v dbus-daemon >/dev/null 2>&1 || exec "$@"
+command -v dbus-daemon >/dev/null 2>&1 || { unset DBUS_SESSION_BUS_ADDRESS; exec "$@"; }
 dir=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/bus.XXXXXX") || {
   echo "droiddeck-session-bus: could not create the session bus directory" >&2
   exit 127

@@ -179,12 +179,12 @@ class SessionBusHelperTest(unittest.TestCase):
         daemon.chmod(0o755)
         return daemon
 
-    def env(self, path=None):
-        return {"PATH": path or "%s:/usr/bin:/bin" % self.bin, "XDG_RUNTIME_DIR": str(self.runtime)}
+    def env(self, path=None, extra=None):
+        return {"PATH": path or "%s:/usr/bin:/bin" % self.bin, "XDG_RUNTIME_DIR": str(self.runtime), **(extra or {})}
 
-    def run_helper(self, *command, path=None):
-        return subprocess.run([str(HELPER), "--", *command], env=self.env(path), capture_output=True, text=True,
-                              timeout=30)
+    def run_helper(self, *command, path=None, extra=None):
+        return subprocess.run([str(HELPER), "--", *command], env=self.env(path, extra), capture_output=True,
+                              text=True, timeout=30)
 
     def only_bin(self, *tools):
         for tool in tools:
@@ -309,9 +309,12 @@ class SessionBusHelperTest(unittest.TestCase):
 
     def test_without_dbus_daemon_the_command_runs_without_a_bus(self):
         path = self.only_bin("sh", "env")
-        result = self.run_helper("sh", "-c", 'echo "ADDRESS=${DBUS_SESSION_BUS_ADDRESS-none}"; exit 3', path=path)
+        stale = "unix:path=%s" % (self.runtime / "stale-bus")
+        result = self.run_helper("sh", "-c", 'echo "ADDRESS=${DBUS_SESSION_BUS_ADDRESS-none}"; exit 3', path=path,
+                                 extra={"DBUS_SESSION_BUS_ADDRESS": stale})
         self.assertEqual(3, result.returncode, result.stderr)
         self.assertIn("ADDRESS=none", result.stdout)
+        self.assertNotIn(stale, result.stdout)
 
     def test_session_bus_callers_do_not_use_the_print_address_pipe(self):
         for caller in CALLERS:
