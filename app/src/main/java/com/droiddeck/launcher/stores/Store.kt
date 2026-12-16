@@ -11,6 +11,7 @@ enum class Store(val id: String, val label: String, val shortLabel: String) {
     AMAZON("amazon", "Amazon Games", "Amazon"),
     BATTLENET("battlenet", "Battle.net", "Battle.net"),
     GAMEJOLT("gamejolt", "Game Jolt", "Game Jolt"),
+    HUMBLE("humble", "Humble Bundle", "Humble"),
     NEXON("nexon", "Nexon", "Nexon"),
     STEAM("steamstore", "Steam", "Steam");
 

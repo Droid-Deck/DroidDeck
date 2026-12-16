@@ -39,11 +39,11 @@ for v in $(env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p'); do
   case "$v" in
     SteamAppId|SteamGameId|SteamOverlayGameId|SteamClientLaunch|SteamEnv|SteamAppUser|SteamUser|STEAM_COMPAT_*) ;;
     ANDROID_*|BOOTCLASSPATH|DEX2OATBOOTCLASSPATH|SYSTEMSERVERCLASSPATH|EXTERNAL_STORAGE|ASEC_MOUNTPOINT) ;;
-    FAKE_*|SDL_*|DD_WIDTH|DD_HEIGHT|DD_VK_DRIVER|WINEDLLOVERRIDES) ;;
-    DISPLAY|GAMESCOPE_WAYLAND_DISPLAY|FEX_*) ;;
-    TU_DEBUG|MESA_NO_ERROR|DXVK_CONFIG|DXVK_HUD|DROIDDECK_FORCE_SSBS|BANNER_AUDIO_DIRECT_*) ;;
+    FAKE_*|SDL_*|DD_WIDTH|DD_HEIGHT|DD_VK_DRIVER|WINEDLLOVERRIDES|WINEPATH) ;;
+    DISPLAY|GAMESCOPE_WAYLAND_DISPLAY|GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT|FEX_*) ;;
+    TU_DEBUG|MESA_NO_ERROR|DXVK_CONFIG|DXVK_HUD|DROIDDECK_FORCE_SSBS|DROIDDECK_NO_STEAM|BANNER_AUDIO_DIRECT_*) ;;
     mesa_glthread|vblank_mode|ZINK_*|GALLIUM_HUD|GALLIUM_THREAD) ;;
-    DD_SYNC|DD_FSYNC_FIRST|DD_SYNC_FALLBACK|PROTON_NO_ESYNC|PROTON_NO_FSYNC|PROTON_NO_NTSYNC|WINEESYNC) ;;
+    DD_SYNC|DD_FSYNC_FIRST|DD_SYNC_FALLBACK|PROTON_NO_ESYNC|PROTON_NO_FSYNC|PROTON_NO_NTSYNC|WINEESYNC|DD_SEMPOOL) ;;
     PROTON_USE_D7VK) ;;
     XODUS_*|RUST_LOG) ;;
     WINE_OFFSCREEN_CHECK_MS|WINE_CPU_TOPOLOGY|WINE_LARGE_ADDRESS_AWARE|WINESTEAMNOEXEC|TZ) ;;
@@ -51,7 +51,11 @@ for v in $(env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p'); do
     DXVK_LOG_PATH|VKD3D_LOG_FILE|MESA_LOG_FILE) ;;
     DROIDDECK_GPU_LOAD|DROIDDECK_GPU_LOAD_DIR|DROIDDECK_VRAM_CAP|DROIDDECK_VRAM_CAP_MB|DROIDDECK_DISPLAY_DRIVER) ;;
     DROIDDECK_GUEST_ROOT) ;;
+    DROIDDECK_UPSCALE|DROIDDECK_UPSCALE_*|WINEDLLPATH|ADSP_LIBRARY_PATH|PROTON_ENABLE_NVAPI|DXVK_ENABLE_NVAPI|WINE_HIDE_NVIDIA_GPU) ;;
     VKD3D_FEATURE_LEVEL|VKD3D_SHADER_MODEL|vk_x11_strict_image_count) ;;
+    # droiddeck-game-env's original Xbox switches for this layer's Wine and the Xbox VKD3D-Proton build
+    WINE_SPECIAL_APC_INTERRUPT|WINE_MF_DISPLAY_APERTURE|WINE_PRECISE_SLEEP) ;;
+    VKD3D_INTEROP_PRESENT|VKD3D_PACKED_422|VKD3D_PACKED_422_SWIZZLE) ;;
     # The exec handoff (../handoff.c): the app's spawn socket and list (the app starts a handed-off program from the
     # glibc root's shell, so its path too), and what a worker hands the program it runs (this script, when it runs
     # in one): the first Wine process's hook knows the worker's binder fds are not its own.
@@ -89,7 +93,28 @@ echo "driver $DRVDIR"
 RTD=$APP/.wayland-rt
 export VK_ICD_FILENAMES=$PACK/adapter/icd.json ADRENOTOOLS_DRIVER_PATH=$DRVDIR/ ADRENOTOOLS_HOOKS_PATH=$PACK/lib
 export ADRENOTOOLS_DRIVER_NAME=$(drvlib "$DRVDIR")
-export VK_ADD_IMPLICIT_LAYER_PATH=$PACK/layer ENABLE_GAMESCOPE_WSI=1 GAMESCOPE_WAYLAND_DISPLAY=${GAMESCOPE_WAYLAND_DISPLAY:-gamescope-0}
+# The in-game upscaler's layer is in the APK; DroidDeck writes its manifest to DROIDDECK_UPSCALE_LAYER.
+UPSCALE_LAYER=""
+[ -n "${DROIDDECK_UPSCALE:-}" ] && [ -n "${DROIDDECK_UPSCALE_LAYER:-}" ] && [ -d "$DROIDDECK_UPSCALE_LAYER" ] && UPSCALE_LAYER=":$DROIDDECK_UPSCALE_LAYER"
+# droiddeck-game-env writes the upscaler's files as the glibc root sees them; a bionic game opens Android paths.
+if [ -n "${DROIDDECK_UPSCALE:-}" ]; then
+  for v in DROIDDECK_UPSCALE_DIR DROIDDECK_UPSCALE_NATIVELIB_DIR DROIDDECK_UPSCALE_STATUS_FILE DROIDDECK_UPSCALE_CTRL_FILE; do
+    eval "p=\${$v:-}"
+    case $p in /usr/local/lib/droiddeck-upscale/*|/run/droiddeck-hud/*) export "$v=$ROOTFS$p" ;; esac
+  done
+  rooted() { # $1 = list, $2 = separator: entries under the upscaler folder get the root in front
+    out=""; rest=$1$2
+    while [ -n "$rest" ]; do
+      e=${rest%%"$2"*}; rest=${rest#*"$2"}
+      case $e in /usr/local/lib/droiddeck-upscale/*) e=$ROOTFS$e ;; esac
+      out=${out:+$out$2}$e
+    done
+    printf '%s' "$out"
+  }
+  [ -n "${WINEDLLPATH:-}" ] && export WINEDLLPATH="$(rooted "$WINEDLLPATH" :)"
+  [ -n "${ADSP_LIBRARY_PATH:-}" ] && export ADSP_LIBRARY_PATH="$(rooted "$ADSP_LIBRARY_PATH" ';')"
+fi
+export VK_ADD_IMPLICIT_LAYER_PATH=$PACK/layer$UPSCALE_LAYER ENABLE_GAMESCOPE_WSI=1 GAMESCOPE_WAYLAND_DISPLAY=${GAMESCOPE_WAYLAND_DISPLAY:-gamescope-0}
 export XDG_RUNTIME_DIR=$RTD DROIDDECK_WSI_BYPASS_CHECK_MS=100 GAMESCOPE_WSI_FORCE_BYPASS=0
 echo "WSI forced XWayland bypass disabled (GAMESCOPE_WSI_FORCE_BYPASS=$GAMESCOPE_WSI_FORCE_BYPASS)"
 [ -e "$RTD/droiddeck-gamescope-limiter" ] && export GAMESCOPE_LIMITER_FILE=$RTD/droiddeck-gamescope-limiter
@@ -123,7 +148,7 @@ export XENVIRONMENT=$TOOL/bionic/Xdefaults
 # droiddeck-game-env's fix for a game that needs its own image count sets vk_x11_strict_image_count instead.
 case "${vk_x11_strict_image_count:-}" in
   true|1) ;;
-  *) export GAMESCOPE_WSI_MIN_IMAGE_COUNT=${GAMESCOPE_WSI_MIN_IMAGE_COUNT:-4} GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT=${GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT:-1} ;;
+  *) export GAMESCOPE_WSI_MIN_IMAGE_COUNT=${GAMESCOPE_WSI_MIN_IMAGE_COUNT:-4} GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT=${GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT:-0} ;;
 esac
 # FEX: DroidDeck-Proton's defaults (its share/fex-emu/Config.json: x87 in 64-bit precision, TSO without the vector
 # and memcpy parts); droiddeck-game-env's per-game choices (FEX_* in the environment, e.g. .NET, Unity) win.
@@ -135,6 +160,13 @@ echo "sync ntsync=$WINENTSYNC esync=$WINEESYNC ssbs=${WINE_FORCE_SSBS:-0} tu_deb
 export WINESTEAMCLIENTPATH64=$ROOTFS/root/.local/share/Steam/androidarm64/libsteamclient.so
 # The layer sends a game's steamclient(64).dll to lsteamclient (and so to DroidDeck's Steam through the library
 # above) only with WINE_LSTEAMCLIENT set; without it Valve's Windows steamclient runs alone and SteamAPI_Init fails.
+# A game set to start without Steam has no Steam client behind lsteamclient, and a steamclient64.dll it brings itself
+# (a Steam emulator such as gbe_fork's ColdClient loader) would be replaced by it, so the game quit after its splash
+# screen. Such a game keeps its own; a WINE_LSTEAMCLIENT the player set wins.
+if [ -z "${WINE_LSTEAMCLIENT:-}" ] && on "${DROIDDECK_NO_STEAM:-}"; then
+  echo "lsteamclient off: started without Steam"
+  export WINE_LSTEAMCLIENT=0
+fi
 export WINE_LSTEAMCLIENT=${WINE_LSTEAMCLIENT:-1}
 # Steam Input data (Valve's Steam Deck layouts with game actions) lives in DroidDeck's /dev/shm; libsteamshm.so
 # points the Android library's shared memory there (it keeps its own in-process otherwise) and gives it the
@@ -169,8 +201,11 @@ case "$KEEP" in *" mesa_glthread "*) ;; *) export mesa_glthread=false ;; esac
 
 # egl/ first: the layer's own lib/ carries a Wayland-only Mesa EGL of the same names, which winex11 cannot use
 LIBS=$PACK/egl:$F/lib:$PACK/lib:/system/lib64
+SEMPOOL=
+case "${DD_SEMPOOL:-}" in ""|0) ;; *) SEMPOOL=$PACK/preload/libsempool.so: ;; esac
 PRELOAD=$PACK/preload/libexecshim.so:$PACK/preload/libnotag.so:$PACK/preload/libfakeinput.so:$PACK/preload/libsteamshm.so
-wine_() { LD_LIBRARY_PATH=$LIBS LD_PRELOAD=$PRELOAD "$LINKER" "$F/lib/wine/aarch64-unix/wine" "$@"; }
+WINE_PRELOAD=$PACK/preload/libexecshim.so:$PACK/preload/libnotag.so:$SEMPOOL$PACK/preload/libfakeinput.so:$PACK/preload/libsteamshm.so
+wine_() { LD_LIBRARY_PATH=$LIBS LD_PRELOAD=$WINE_PRELOAD "$LINKER" "$F/lib/wine/aarch64-unix/wine" "$@"; }
 wineserver_() { LD_LIBRARY_PATH=$LIBS LD_PRELOAD=$PRELOAD "$LINKER" "$F/bin/wineserver" "$@"; }
 
 is_builtin() { head -c 128 "$1" 2>/dev/null | grep -q "Wine builtin DLL"; }
@@ -224,9 +259,117 @@ drive_z() {
   rm -f "$z" && ln -s / "$z" && echo "$(date +%H:%M:%S) drive z: -> / (was ${old:-missing})"
 }
 
+prefix_busy() { # a process of this prefix is running
+  for p in /proc/[0-9]*; do
+    [ "${p#/proc/}" = "$$" ] && continue
+    tr '\0' '\n' 2>/dev/null < "$p/environ" | grep -qxF "WINEPREFIX=$COMPAT/pfx" && return 0
+  done
+  return 1
+}
+
+chmod_dirs_writable() { # dir: makes real directories under dir writable without following symlinks
+  local dir e
+  dir=$1
+  chmod u+rwx "$dir" 2>/dev/null
+  for e in "$dir"/* "$dir"/.[!.]* "$dir"/..?*; do
+    [ -L "$e" ] && continue
+    [ -d "$e" ] && chmod_dirs_writable "$e"
+  done
+}
+
+merge_user_dir() { # src dst src_root: merges real dir src into dst without overwriting newer files or dereferencing links
+  local src dst src_root dst_real e name d target tmp
+  src=$1
+  dst=$2
+  src_root=$3
+  [ -r "$src" ] && [ -x "$src" ] || return 1
+  dst_real=$(cd "$dst" && pwd -P) || return 1
+  case "$dst_real" in
+    "$src_root"|"$src_root"/*) return 1 ;;
+  esac
+  for e in "$src"/* "$src"/.[!.]* "$src"/..?*; do
+    [ -e "$e" ] || [ -L "$e" ] || continue
+    name=${e##*/}
+    d=$dst/$name
+    if [ -L "$e" ]; then
+      if [ ! -e "$d" ] && [ ! -L "$d" ]; then
+        target=$(readlink "$e") || return 1
+        ln -s "$target" "$d" || return 1
+      fi
+    elif [ -d "$e" ]; then
+      if [ -L "$d" ] && [ ! -e "$d" ]; then
+        rm -f "$d" || return 1
+      fi
+      if [ ! -e "$d" ] && [ ! -L "$d" ]; then
+        mkdir -p "$d" || return 1
+      elif [ ! -d "$d" ]; then
+        return 1
+      fi
+      merge_user_dir "$e" "$d" "$src_root" || return 1
+    elif [ -f "$e" ]; then
+      if [ -L "$d" ] && [ -e "$d" ]; then
+        return 1
+      elif [ -d "$d" ]; then
+        return 1
+      elif [ -f "$d" ] && [ ! -L "$d" ]; then
+        cmp -s "$e" "$d" && continue
+        [ "$e" -nt "$d" ] || continue
+      fi
+      tmp=$d.dd-merge.$$
+      if cp -p "$e" "$tmp" && mv -f "$tmp" "$d"; then
+        :
+      else
+        rm -f "$tmp"
+        return 1
+      fi
+    fi
+  done
+  return 0
+}
+
+# This layer's Wine always uses the profile C:\users\xuser, Proton's is C:\users\steamuser: unify them so saves
+# and settings are the same whichever tool runs the game. When both exist as real directories, merge xuser into
+# steamuser without overwriting newer files, then replace xuser with a symlink to steamuser.
+unify_user_profiles() {
+  local u backup src_root
+  u=$1/drive_c/users
+  [ -d "$u" ] || return 0
+  [ -L "$u/xuser" ] && [ ! -e "$u/xuser" ] && rm -f "$u/xuser"
+  [ -L "$u/steamuser" ] && [ ! -e "$u/steamuser" ] && rm -f "$u/steamuser"
+  if [ -d "$u/steamuser" ] && [ ! -L "$u/steamuser" ] && [ -d "$u/xuser" ] && [ ! -L "$u/xuser" ]; then
+    if prefix_busy; then
+      echo "$(date +%H:%M:%S) Wine running in this prefix; deferring xuser -> steamuser merge"
+      return 0
+    fi
+    src_root=$(cd "$u/xuser" && pwd -P) || return 1
+    if ! merge_user_dir "$u/xuser" "$u/steamuser" "$src_root"; then
+      echo "$(date +%H:%M:%S) xuser -> steamuser merge failed; keeping xuser"
+      return 1
+    fi
+    backup=$u/.xuser.dd-merged.$$
+    mv "$u/xuser" "$backup" || return 1
+    if ln -s steamuser "$u/xuser"; then
+      if rm -rf "$backup" 2>/dev/null || { chmod_dirs_writable "$backup"; rm -rf "$backup"; }; then
+        echo "$(date +%H:%M:%S) merged xuser into steamuser and linked xuser -> steamuser"
+      else
+        echo "$(date +%H:%M:%S) merged xuser into steamuser and linked xuser -> steamuser (leftover backup $backup)"
+      fi
+    else
+      mv "$backup" "$u/xuser"
+      echo "$(date +%H:%M:%S) failed to link xuser -> steamuser; restored xuser"
+      return 1
+    fi
+  elif [ -d "$u/steamuser" ] && [ ! -e "$u/xuser" ] && [ ! -L "$u/xuser" ]; then
+    ln -s steamuser "$u/xuser"
+  elif [ -d "$u/xuser" ] && [ ! -L "$u/xuser" ] && [ ! -e "$u/steamuser" ] && [ ! -L "$u/steamuser" ]; then
+    ln -s xuser "$u/steamuser"
+  fi
+}
+
 prepare_prefix() {
   P=$COMPAT/pfx
   drive_z "$P"
+  unify_user_profiles "$P"
   if [ -f "$P/.droiddeck-bionic" ] && [ "$(cat "$P/.droiddeck-bionic")" = "$VERSION" ] && \
      [ "$(cat "$COMPAT/version" 2>/dev/null)" = "$VERSION" ]; then return 0; fi
   if [ ! -f "$P/system.reg" ]; then
@@ -242,11 +385,7 @@ prepare_prefix() {
     link_dir "$F/lib/wine/$c/aarch64-windows" "$W/system32"
     link_dir "$F/lib/wine/$c/i386-windows" "$W/syswow64"
   done
-  # This layer's Wine always uses the profile C:\users\xuser, Proton's is C:\users\steamuser: one links to the
-  # other so saves and settings are the same whichever tool runs the game.
-  U=$P/drive_c/users
-  if [ -d "$U/steamuser" ] && [ ! -e "$U/xuser" ]; then ln -s steamuser "$U/xuser"
-  elif [ -d "$U/xuser" ] && [ ! -L "$U/xuser" ] && [ ! -e "$U/steamuser" ]; then ln -s xuser "$U/steamuser"; fi
+  unify_user_profiles "$P"
   [ -e "$P/dosdevices/c:" ] || ln -s ../drive_c "$P/dosdevices/c:"
   [ -e "$P/dosdevices/z:" ] || ln -s / "$P/dosdevices/z:"
   wine_ regedit /S "$(winpath "$TOOL/bionic/desktop.reg")"
@@ -258,14 +397,6 @@ prepare_prefix() {
   # one from a newer Proton (which would delete its tracked files).
   [ -e "$COMPAT/tracked_files" ] || : > "$COMPAT/tracked_files"
   echo "$(date +%H:%M:%S) prefix ready"
-}
-
-prefix_busy() { # a process of this prefix is running
-  for p in /proc/[0-9]*; do
-    [ "${p#/proc/}" = "$$" ] && continue
-    tr '\0' '\n' 2>/dev/null < "$p/environ" | grep -qx "WINEPREFIX=$COMPAT/pfx" && return 0
-  done
-  return 1
 }
 
 programs_left() { # a program of this prefix is still running, apart from Wine's own services and this script's helpers
@@ -345,29 +476,23 @@ fi
 
 prepare_prefix
 
-# FEX keeps translated code per program in the prefix (AppData/Local/fex-emu/DiskCache) and reuses it with whatever FEX
-# runs the prefix next. Code cached by another FEX build (DroidDeck-Proton's, or a different FEX picked in the
-# Components tab) made this FEX crash in Steam's install-script step, and Wine then looped on the crash, so Steam never
-# started the game. The cache is cleared when the FEX that runs the prefix is not the one that filled it.
-# The stamp holds this FEX's ID and what the caches held when this tool last finished with the prefix, so a cache that
-# another FEX wrote to since (DroidDeck-Proton running the same game) is cleared too.
+# FEX keeps translated code per program in the prefix and reuses it with whatever FEX runs the prefix next: its cache
+# folders tell host CPUs and code settings apart, not FEX builds. Code cached by another FEX build (DroidDeck-Proton's,
+# or a different FEX picked in the Components tab) made this FEX crash in Steam's install-script step, and Wine then
+# looped on the crash, so Steam never started the game. Each FEX build therefore keeps its cache in a folder of its own,
+# and folders of other builds this tool used are removed. A stamp written when the game ended did not work: the session
+# kills this script, so the stamp was never current and every launch threw the cache away.
 fexid=$(cat "$F/lib/wine/aarch64-windows/libarm64ecfex.dll" "$F/lib/wine/aarch64-windows/libwow64fex.dll" \
   "$F/lib/wine/aarch64-unix/libarm64ecfex.so" "$F/lib/wine/aarch64-unix/libwow64fex.so" 2>/dev/null | md5sum | cut -c1-16)
-fex_cache_sum() { # names, sizes and times of the files in the prefix's FEX code caches
+rm -f "$COMPAT/pfx/.droiddeck-fex-cache"
+if [ -z "${FEX_DISKCACHEPATH:-}" ]; then
   for u in "$COMPAT/pfx/drive_c/users"/*; do
     [ -L "$u" ] && continue
-    c=$u/AppData/Local/fex-emu/DiskCache
-    [ -d "$c" ] && find "$c" -type f -exec stat -c '%n %s %Y' {} + 2>/dev/null
-  done | sort | md5sum | cut -c1-16
-}
-save_fex_stamp() { echo "$fexid $(fex_cache_sum)" > "$COMPAT/pfx/.droiddeck-fex-cache" 2>/dev/null; }
-if [ "$(cat "$COMPAT/pfx/.droiddeck-fex-cache" 2>/dev/null)" != "$fexid $(fex_cache_sum)" ]; then
-  for u in "$COMPAT/pfx/drive_c/users"/*; do
-    c=$u/AppData/Local/fex-emu/DiskCache
-    [ -L "$u" ] || [ ! -d "$c" ] && continue
-    rm -rf "$c" && echo "$(date +%H:%M:%S) FEX code cache of ${u##*/} cleared (another FEX build wrote to it, or it is unknown)"
+    for c in "$u/AppData/Local/fex-emu/DiskCache-"*; do
+      [ -d "$c" ] && [ "${c##*/}" != "DiskCache-$fexid" ] && rm -rf "$c" && echo "$(date +%H:%M:%S) FEX code cache ${c##*/} of ${u##*/} removed (another FEX build)"
+    done
   done
-  save_fex_stamp
+  export FEX_DISKCACHEPATH="C:\\users\\steamuser\\AppData\\Local\\fex-emu\\DiskCache-$fexid\\"
 fi
 
 # Steam's Windows client files in the prefix, the ones Proton copies from Steam's legacycompat folder: a game's
@@ -416,14 +541,112 @@ elif [ -L "$S/ddraw_.dll" ] || [ -e "$S/ddraw_.dll" ]; then
   ln -s "$F/lib/wine/i386-windows/ddraw.dll" "$S/ddraw.dll"
   echo "$(date +%H:%M:%S) D7VK off: Wine's ddraw again"
 fi
+
+# dd-directcontroller: games read the controller through dd-directcontroller's XInput DLLs (bionic/dd-directcontroller),
+# which answer from the pad state kept in each ring file instead of the queue of HID reports Wine's xinput reads (a
+# game that reads slower than the pad reports kept moving after the stick was let go). With or without Steam: in a
+# Steam session the DLLs read Steam's virtual pads, so the Steam Input layout stays. When the tool carries them, its
+# DirectInput DLLs (dinput, dinput8: controllers only, everything else is Wine's) go in too. They go into the prefix
+# as copies, never through the links to this tool's builtins, with renamed copies of Wine's own DLLs beside them
+# (dd-directcontroller-wine-*.dll) for rumble and pass-through. The mode file next to the controller folder
+# (DD_DIRECTCONTROLLER_CONTROL, '1' direct / '0' Wine's path) is read by the DLLs while the game runs, so DroidDeck can
+# switch it live; it starts as DD_DIRECTCONTROLLER says (0 = Wine's path). DD_DIRECTCONTROLLER=off puts Wine's links
+# back, DD_DIRECTCONTROLLER_DINPUT=0 only Wine's DirectInput. DD_DIRECTCONTROLLER_MEASURE=1 in a game's environment has
+# the DLLs log the input lag of both paths.
+DDC=$TOOL/bionic/dd-directcontroller
+ddc_names="xinput1_1 xinput1_2 xinput1_3 xinput1_4 xinput9_1_0 xinputuap"
+ddc_di_names="dinput dinput8"
+ddc_put() { # src dst: dst becomes a copy of src, swapped in only once the copy is complete; a link there is replaced
+  # by the rename, so the file it names stays as it was, and a failed copy leaves dst as it was
+  [ ! -L "$2" ] && cmp -s "$1" "$2" && return 0
+  rm -f "$2.ddc-new" && cp "$1" "$2.ddc-new" && mv -f "$2.ddc-new" "$2" && return 0
+  rm -f "$2.ddc-new"
+  return 1
+}
+ddc_ours() { [ -f "$1" ] && [ ! -L "$1" ] && grep -qF "dd-directcontroller" "$1"; }
+# ddc_install <names> <copy of Wine's: "wine-dll:copy-name ..."> - our DLLs for each name into system32 / syswow64;
+# fails if any copy failed (the caller then puts Wine's links back)
+ddc_install() {
+  ddc_failed=0
+  for a in arm64x:system32:aarch64-windows i386:syswow64:i386-windows; do
+    src=$DDC/${a%%:*}; rest=${a#*:}; dir=$DDCW/${rest%%:*}; wine=$F/lib/wine/${rest#*:}
+    [ -d "$dir" ] || continue
+    for n in $1; do
+      t=$dir/$n.dll
+      # a native DLL that is neither Wine's nor ours (a game's own or a tool's) stays, as link_dir keeps it
+      if [ -f "$t" ] && [ ! -L "$t" ] && ! is_builtin "$t" && ! ddc_ours "$t"; then
+        echo "$(date +%H:%M:%S) dd-directcontroller: kept ${dir##*/}/$n.dll (not Wine's)"
+        continue
+      fi
+      ddc_put "$src/$n.dll" "$t" || ddc_failed=1
+    done
+    for c in $2; do ddc_put "$wine/${c%%:*}" "$dir/${c#*:}" || ddc_failed=1; done
+  done
+  return $ddc_failed
+}
+# ddc_remove <names> <copy names> - Wine's links back where our DLLs are; prints how many
+ddc_remove() {
+  back=0
+  for a in system32:aarch64-windows syswow64:i386-windows; do
+    dir=$DDCW/${a%%:*}; wine=$F/lib/wine/${a#*:}
+    for n in $1; do
+      # ours, or gone
+      if ddc_ours "$dir/$n.dll" || { [ -d "$dir" ] && [ ! -e "$dir/$n.dll" ] && [ ! -L "$dir/$n.dll" ]; }; then
+        rm -f "$dir/$n.dll" && ln -s "$wine/$n.dll" "$dir/$n.dll" && back=$((back + 1))
+      fi
+    done
+    for c in $2; do rm -f "$dir/$c"; done
+  done
+  echo $back
+}
+DDCW=$COMPAT/pfx/drive_c/windows
+ddc_di=0
+ddc_wdi="dd-directcontroller-wine-dinput.dll dd-directcontroller-wine-dinput8.dll"
+ddc_on=0
+if [ "${DD_DIRECTCONTROLLER:-1}" != off ] && [ -d "$DDC/arm64x" ] && [ -d "$DDC/i386" ]; then
+  if ddc_install "$ddc_names" "xinput1_4.dll:dd-directcontroller-wine-xinput.dll"; then
+    ddc_on=1
+  else
+    ddc_remove "$ddc_names" dd-directcontroller-wine-xinput.dll >/dev/null
+    echo "$(date +%H:%M:%S) dd-directcontroller: a copy failed (storage full?): Wine's xinput kept"
+  fi
+fi
+if [ $ddc_on = 1 ]; then
+  export WINEDLLOVERRIDES="$WINEDLLOVERRIDES;xinput1_1,xinput1_2,xinput1_3,xinput1_4,xinput9_1_0,xinputuap=n,b"
+  if [ "${DD_DIRECTCONTROLLER_DINPUT:-1}" != 0 ] && [ -f "$DDC/arm64x/dinput8.dll" ] && [ -f "$DDC/i386/dinput8.dll" ]; then
+    if ddc_install "$ddc_di_names" "dinput.dll:dd-directcontroller-wine-dinput.dll dinput8.dll:dd-directcontroller-wine-dinput8.dll"; then
+      export WINEDLLOVERRIDES="$WINEDLLOVERRIDES;dinput,dinput8=n,b"
+      ddc_di=1
+    else
+      ddc_remove "$ddc_di_names" "$ddc_wdi" >/dev/null
+      echo "$(date +%H:%M:%S) dd-directcontroller: a DirectInput copy failed (storage full?): Wine's DirectInput kept"
+    fi
+  else
+    [ "$(ddc_remove "$ddc_di_names" "$ddc_wdi")" -gt 0 ] && echo "$(date +%H:%M:%S) dd-directcontroller: Wine's DirectInput again"
+  fi
+  ddc_mode=1 ddc_name=direct
+  [ "${DD_DIRECTCONTROLLER:-1}" = 0 ] && ddc_mode=0 ddc_name=pass-through
+  if [ -n "${FAKE_EVDEV_DIR:-}" ] && echo "$ddc_mode" > "${FAKE_EVDEV_DIR%/*}/dd-directcontroller.mode"; then
+    export DD_DIRECTCONTROLLER_CONTROL="${FAKE_EVDEV_DIR%/*}/dd-directcontroller.mode"
+  else
+    ddc_name="direct (no mode file)"
+  fi
+  ddc_what=XInput
+  [ $ddc_di = 1 ] && ddc_what="XInput + DirectInput"
+  ddc_measure=
+  [ "${DD_DIRECTCONTROLLER_MEASURE:-}" = 1 ] && ddc_measure=", measuring"
+  echo "$(date +%H:%M:%S) dd-directcontroller on: $ddc_what (starts $ddc_name$ddc_measure)"
+else
+  back=$(( $(ddc_remove "$ddc_names" dd-directcontroller-wine-xinput.dll) + $(ddc_remove "$ddc_di_names" "$ddc_wdi") ))
+  [ $back -gt 0 ] && echo "$(date +%H:%M:%S) dd-directcontroller off: Wine's xinput again"
+fi
+# dd-directcontroller end
 # A Windows path (an Xbox game on its own drive letter) starts in the folder Steam gave.
 case "$EXE" in [A-Za-z]:[\\/]*) ;; *) cd "$(dirname "$EXE")" || exit 1 ;; esac
 
 if [ "$verb" = runinprefix ]; then
   wine_ "$EXE" "$@"
-  rc=$?
-  save_fex_stamp
-  exit $rc
+  exit $?
 fi
 
 name=${EXE##*/}; name=${name##*\\}
@@ -447,7 +670,7 @@ if [ "${SteamAppId:-0}" != 0 ]; then
   "$LINKER" "$PACK/bin/gstag" "${XD:-0}" "$SteamAppId" .exe 86400 > "$COMPAT/gstag.log" 2>&1 &
   GT=$!
 fi
-trap 'echo "$(date +%H:%M:%S) stopped by Steam"; [ -n "$GT" ] && kill $GT 2>/dev/null; stop_wine; save_fex_stamp; exit 0' TERM INT HUP
+trap 'echo "$(date +%H:%M:%S) stopped by Steam"; [ -n "$GT" ] && kill $GT 2>/dev/null; stop_wine; exit 0' TERM INT HUP
 n=0
 while [ $n -lt 90 ] && [ -z "$(game_pids)" ]; do
   # A program that ended before it was seen (Steam's install-script step takes about a second) leaves nothing
@@ -466,6 +689,5 @@ echo "$(date +%H:%M:%S) game exited"
 stop_wine
 wait $WP
 rc=$?
-save_fex_stamp
 echo "$(date +%H:%M:%S) done (exit $rc)"
 exit $rc

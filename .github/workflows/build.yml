@@ -76,6 +76,8 @@ jobs:
           set -euo pipefail
           git fetch --no-tags origin main
           echo "base-sha=$(git rev-parse origin/main)" >> "$GITHUB_OUTPUT"
+      - name: Verify checked-in binary provenance
+        run: python3 tools/provenance/check.py
       - name: Record pinned source tree
         id: source
         run: echo "tree-sha=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
@@ -111,6 +113,14 @@ jobs:
         env:
           SOURCE_TREE: ${{ needs.source.outputs.tree-sha }}
         run: test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+      - name: Test named semaphores on native ARM64
+        timeout-minutes: 6
+        run: |
+          python3 -c 'from tools.tests.test_usr2_preload import runner; assert runner() == ("gcc", []), "native ARM64 runner unavailable"'
+          python3 -m unittest -v tools.tests.test_native_hook_named_semaphores
+      - name: Test process handoff on native ARM64
+        timeout-minutes: 8
+        run: python3 -m unittest -v tools.tests.test_native_hook_handoff
       - name: Plan component identities
         id: plan
         run: python3 tools/components/prepare.py plan
@@ -157,7 +167,12 @@ jobs:
     steps:
       - name: Reclaim files a cancelled container build left owned by root
         if: runner.environment == 'self-hosted'
-        run: sudo -n chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE" || echo "::warning::could not reclaim $GITHUB_WORKSPACE"
+        # The runner user has no passwordless sudo, but it can run Docker as root.
+        run: |
+          owner="$(id -u):$(id -g)"
+          sudo -n chown -R "$owner" "$GITHUB_WORKSPACE" 2>/dev/null ||
+            docker run --rm -v "$GITHUB_WORKSPACE:/w" public.ecr.aws/docker/library/debian@sha256:6f519a81440354a85eb592c5f32109ab80605f6b892455983a6f618bf87fabe9 chown -R "$owner" /w ||
+            echo "::warning::could not reclaim $GITHUB_WORKSPACE"
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
@@ -199,6 +214,7 @@ jobs:
         with:
           path: |
             app/src/main/assets/linuxfs
+            app/src/main/jniLibs/arm64-v8a/libdroiddeck_tegra_*.so
             !app/src/main/assets/linuxfs/usr/local/lib/droiddeck-comet
             !app/src/main/assets/linuxfs/usr/local/lib/droiddeck-xbox
             !app/src/main/assets/linuxfs/i386/libddsession.so
@@ -267,10 +283,8 @@ jobs:
       - name: Build the Mali bridge's Linux side
         run: python3 tools/components/prepare.py vkbridge
 
-      - name: Fetch the Debian image the preloads build in
+      - name: Pull the pinned Debian image the x86 preloads build in
         if: steps.component-preloads.outputs.x86 != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: python3 tools/components/prepare.py debian-image
 
       - name: Build the x86 preloads FEX guests load (glibc 2.31)
@@ -307,6 +321,12 @@ jobs:
           aarch64-linux-gnu-gcc -O2 -Wall -o "$D/usr/local/bin/droiddeck-glprobe" tools/venus/glprobe.c -ldl
           aarch64-linux-gnu-strip --strip-unneeded "$D/usr/local/bin/droiddeck-glprobe"
 
+      - name: Build the LSE atomics emulator for ARMv8.0 CPUs
+        run: bash tools/linuxfs/lse-emu/build.sh app/src/main/assets/linuxfs
+
+      - name: Build the session snapshot tools
+        run: bash tools/snapshot/build.sh app/src/main/assets/linuxfs
+
       - name: Check the preloads
         run: |
           set -euo pipefail
@@ -324,6 +344,15 @@ jobs:
 
       - name: Build the DiRT 3 / DiRT Showdown ws2_32 stand-in
         run: python3 tools/components/prepare.py dirt-ws2
+
+      - name: Build the DLSS / FSR / XeSS upscale bridges
+        run: python3 tools/components/prepare.py upscale-bridges
+
+      - name: Build the shader pipeline replayer
+        run: python3 tools/components/prepare.py fossilize
+
+      - name: Build the LSFG engine's DSP library
+        run: python3 tools/components/prepare.py lsfg-npu
 
       - name: Cache graphics driver inputs
         uses: actions/cache@v4
@@ -361,7 +390,12 @@ jobs:
     steps:
       - name: Reclaim files a cancelled container build left owned by root
         if: runner.environment == 'self-hosted'
-        run: sudo -n chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE" || echo "::warning::could not reclaim $GITHUB_WORKSPACE"
+        # The runner user has no passwordless sudo, but it can run Docker as root.
+        run: |
+          owner="$(id -u):$(id -g)"
+          sudo -n chown -R "$owner" "$GITHUB_WORKSPACE" 2>/dev/null ||
+            docker run --rm -v "$GITHUB_WORKSPACE:/w" public.ecr.aws/docker/library/debian@sha256:6f519a81440354a85eb592c5f32109ab80605f6b892455983a6f618bf87fabe9 chown -R "$owner" /w ||
+            echo "::warning::could not reclaim $GITHUB_WORKSPACE"
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
@@ -915,6 +949,8 @@ jobs:
           curl -sSfL -o build/layer-deps/bcdec/bcdec.h "$bcdec"
 
       - name: Steam import and game environment tests
+        env:
+          PYTHON_TEST_NATIVE_HOOKS: "1"
         run: bash tools/ci/run-python-tests.sh
 
   checks:
@@ -952,6 +988,7 @@ jobs:
     with:
       artifact: droiddeck-signed
       variant: standard
+      fail_on_detection: true
     secrets: inherit
 
   packs:
@@ -968,6 +1005,9 @@ jobs:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      release: ${{ steps.publish.outputs.release }}
+      apk: ${{ steps.publish.outputs.apk }}
     permissions:
       contents: read
       pull-requests: read
@@ -1004,20 +1044,32 @@ jobs:
           GH_TOKEN: ${{ steps.ci-token.outputs.token }}
         run: bash tools/release/publish-ci.sh
 
-      - name: Post the Preview build to Discord
-        env:
-          WEBHOOK: ${{ secrets.DISCORD_BUILDS_WEBHOOK }}
-          GH_TOKEN: ${{ github.token }}
-          RELEASE: ${{ steps.publish.outputs.release }}
-          APK: ${{ steps.publish.outputs.apk }}
-        run: bash tools/release/announce-preview.sh
-
-
   catalog:
     needs: announce
     if: ${{ always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.announce.result != 'skipped' }}
     uses: ./.github/workflows/update-catalog.yml
     secrets: inherit
+
+  # The install link resolves through the catalog, so the build is announced once the catalog names it.
+  announce-discord:
+    needs: [announce, catalog]
+    if: ${{ always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.announce.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Post the Preview build to Discord
+        env:
+          WEBHOOK: ${{ secrets.DISCORD_BUILDS_WEBHOOK }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ needs.announce.outputs.release }}
+          APK: ${{ needs.announce.outputs.apk }}
+        run: bash tools/release/announce-preview.sh
 
   retire-tests:
     needs: catalog

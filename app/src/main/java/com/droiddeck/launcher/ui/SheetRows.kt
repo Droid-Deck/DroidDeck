@@ -27,12 +27,9 @@ internal fun FrameGenGroup(s: FrontEndState, a: FrontEndActions) {
                     FrameGenMenu(
                         mode = s.frameGen,
                         lossless = s.lossless,
+                        installLossless = true,
                         onPick = { mode ->
                             a.onFrameGenPick(mode)
-                            host.open = null
-                        },
-                        onImportLossless = {
-                            a.onImportLossless()
                             host.open = null
                         },
                         focusModifier = Modifier.focusRequester(firstItemFocus),
