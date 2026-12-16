@@ -40,18 +40,23 @@ internal class StoreArchiveUnpacker(
     fun unpack(archive: File, filename: String, progress: (Long, Long) -> Unit, log: (String) -> Unit) {
         when (val kind = ItchArchives.kind(archive, filename)) {
             "zip" -> unzip(archive, progress, log)
-            "7z" -> try {
-                sevenZip(archive, progress, log)
-            } catch (e: MemoryLimitException) {
-                log("$label: ${archive.name} needs more memory than the app has, unpacking it in the runtime")
-                unrar(archive, progress, log, kind)
-            } catch (e: TooLarge) {
-                throw e
-            } catch (e: java.io.IOException) {
-                // Commons Compress lacks some 7-Zip coders, such as the BCJ2 filter F4SE's archives use; libarchive has them.
-                if (!LinuxRuntime.isInstalled(app)) throw e
-                log("$label: ${archive.name} could not be read here (${e.message}), unpacking it in the runtime")
-                unrar(archive, progress, log, kind)
+            "7z" -> {
+                val created = mutableListOf<File>()
+                try {
+                    sevenZip(archive, progress, log, created)
+                } catch (e: MemoryLimitException) {
+                    log("$label: ${archive.name} needs more memory than the app has, unpacking it in the runtime")
+                    discard(created, log)
+                    unrar(archive, progress, log, kind)
+                } catch (e: TooLarge) {
+                    throw e
+                } catch (e: java.io.IOException) {
+                    // Commons Compress lacks some 7-Zip coders, such as the BCJ2 filter F4SE's archives use; libarchive has them.
+                    if (!LinuxRuntime.isInstalled(app)) throw e
+                    log("$label: ${archive.name} could not be read here (${e.message}), unpacking it in the runtime")
+                    discard(created, log)
+                    unrar(archive, progress, log, kind)
+                }
             }
             "rar" -> unrar(archive, progress, log, kind)
             "exe" -> copy(archive, File(work, filename.ifBlank { "game.exe" }))
@@ -119,7 +124,13 @@ internal class StoreArchiveUnpacker(
         }
     }
 
-    private fun sevenZip(archive: File, progress: (Long, Long) -> Unit, log: (String) -> Unit) {
+    /** Deletes the files [created] lists, so a retry in the runtime does not sit beside a partial first pass. */
+    private fun discard(created: List<File>, log: (String) -> Unit) {
+        val gone = created.count { it.delete() }
+        if (gone > 0) log("$label: removed $gone files from the first attempt")
+    }
+
+    private fun sevenZip(archive: File, progress: (Long, Long) -> Unit, log: (String) -> Unit, created: MutableList<File>) {
         val total = archive.length()
         var written = 0L
         val buffer = ByteArray(64 * 1024)
@@ -139,6 +150,7 @@ internal class StoreArchiveUnpacker(
                         continue
                     }
                     file.parentFile?.mkdirs()
+                    if (!file.exists()) created += file
                     FileOutputStream(file).use { out ->
                         while (true) {
                             if (cancelled.get()) return
