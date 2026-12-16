@@ -6,11 +6,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GameThreadHintsTest {
-    @Test fun `hints run on the Snapdragon 8 Elite only`() {
+    @Test fun `hints run on the Snapdragon 8 Elite and 8 Gen 2`() {
         assertTrue(GameThreadHints.supported("CQ8725S"))
         assertTrue(GameThreadHints.supported("SM8750"))
         assertTrue(GameThreadHints.supported("QTI SM8750"))
         assertTrue(GameThreadHints.supported("QTI SM8750P"))
+        assertTrue(GameThreadHints.supported("SM8550"))
+        assertTrue(GameThreadHints.supported("QCS8550"))
         assertFalse(GameThreadHints.supported("SM8650"))
         assertFalse(GameThreadHints.supported("SM8850"))
         assertFalse(GameThreadHints.supported(""))
@@ -32,12 +34,25 @@ class GameThreadHintsTest {
         assertEquals(setOf(2), GameThreadHints.pick(setOf(1, 2), mapOf(2 to 0.7)))
     }
 
-    @Test fun `a game at the panel's rate or a fraction of it holds pace`() {
+    @Test fun `a game at the panel's rate or a fraction of at least 60 holds pace`() {
         assertTrue(GameThreadHints.holdsPace(119.0, 120.0))
         assertTrue(GameThreadHints.holdsPace(60.5, 120.0))
-        assertTrue(GameThreadHints.holdsPace(30.0, 120.0))
+        assertTrue(GameThreadHints.holdsPace(59.5, 60.0))
         assertFalse(GameThreadHints.holdsPace(92.0, 120.0))
         assertFalse(GameThreadHints.holdsPace(105.0, 120.0))
         assertFalse(GameThreadHints.holdsPace(3.0, 120.0))
+    }
+
+    @Test fun `a game held by vsync at 40 or 30 on a 120 Hz panel does not hold pace`() {
+        assertFalse(GameThreadHints.holdsPace(40.0, 120.0))
+        assertFalse(GameThreadHints.holdsPace(30.0, 120.0))
+        assertFalse(GameThreadHints.holdsPace(30.0, 60.0))
+    }
+
+    @Test fun `a game at its frame limit holds pace, and below it does not`() {
+        assertTrue(GameThreadHints.holdsPace(40.0, 120.0, limit = 40))
+        assertTrue(GameThreadHints.holdsPace(30.0, 60.0, limit = 30))
+        assertFalse(GameThreadHints.holdsPace(40.0, 120.0, limit = 60))
+        assertTrue(GameThreadHints.holdsPace(119.0, 120.0, limit = 120))
     }
 }

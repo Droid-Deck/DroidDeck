@@ -4816,6 +4816,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             if (guestRefresh != refresh || guestFrameRate != frameRate) {
                 guestRefresh = refresh
                 guestFrameRate = frameRate
+                SessionState.steamFrameLimit = if (frameRate in 1 until refresh) frameRate else 0
                 applyOutputPacing()
             }
         }

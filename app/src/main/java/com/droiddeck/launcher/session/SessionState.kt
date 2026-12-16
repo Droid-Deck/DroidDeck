@@ -184,6 +184,9 @@ object SessionState {
     var fpsLimit: Int = 0
 
     @Volatile
+    var steamFrameLimit: Int = 0
+
+    @Volatile
     var firstFrameSeen = false
 
     @Volatile
