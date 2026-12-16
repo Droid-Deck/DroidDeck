@@ -7390,6 +7390,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             keepTopShownAt = 0L
             return
         }
+        keepTop.releaseUnless(page.display.displayId)
         if (topResumed && keepTop.holdAudioFocus(applicationContext) && keepTop.show(applicationContext, page.display.displayId)) {
             keepTopShownAt = SystemClock.uptimeMillis()
         }
@@ -7407,8 +7408,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         // (the terminal) is answered by focusLeftForOtherDisplay instead, and a guard that has gone takes nothing.
         val now = SystemClock.uptimeMillis()
         val keepTop = com.droiddeck.launcher.session.KeepTopActivity
-        val startWindow = now - keepTopShownAt < KEEP_TOP_START_MS && now - otherDisplayTouchedAt >= FOCUS_RECLAIM_WINDOW_MS
-        val pressed = com.droiddeck.launcher.core.MemoryStall.now() || bottomPageCovers()
+        // In split screen the focus can go to the app beside the session, and an app just opened from the menu was
+        // chosen; only a memory stall answers those.
+        val chosen = isInMultiWindowMode || now - menuAppLaunchedAt < FOCUS_RECLAIM_WINDOW_MS
+        val startWindow = !chosen && now - keepTopShownAt < KEEP_TOP_START_MS && now - otherDisplayTouchedAt >= FOCUS_RECLAIM_WINDOW_MS
+        val pressed = com.droiddeck.launcher.core.MemoryStall.now() || (!chosen && bottomPageCovers())
         // Android takes the focus for the guard before its onCreate runs here; only a guard that exists counts.
         if (!pressed && startWindow && keepTop.up && !keepTop.created) {
             uiHandler.postDelayed(topBackRetry, 50L)

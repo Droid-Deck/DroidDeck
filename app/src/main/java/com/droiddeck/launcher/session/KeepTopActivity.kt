@@ -68,6 +68,11 @@ class KeepTopActivity : Activity() {
         /** Android has created the guard, not just been asked to. */
         val created get() = guard?.isFinishing == false
 
+        /** The page moved to another display: a guard left on the old one would take the first touch there. */
+        fun releaseUnless(displayId: Int) {
+            if (up && guardDisplay != displayId) release()
+        }
+
         /** Returns whether the guard was started; only once [holdAudioFocus] has succeeded. */
         fun show(context: Context, displayId: Int): Boolean {
             if (stoodDown || (audioFocus == null && gameAssistant(context)) || !canStart(context)) return false
