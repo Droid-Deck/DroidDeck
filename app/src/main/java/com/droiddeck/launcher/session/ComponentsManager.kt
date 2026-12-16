@@ -896,7 +896,7 @@ object ComponentsManager {
             }
             saveState(context, state)
             done
-            }
+        }
 
         trials.forEach { ComponentUpdater.recordForcedDxvkTrial(context, it.proton, it.previous, it.target) }
         return result
