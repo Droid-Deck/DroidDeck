@@ -1,8 +1,10 @@
 diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
-index 8b1c64c..cc72b1e 100644
+index 8b1c64c..c785f2a 100644
 --- a/src/steamcompmgr.cpp
 +++ b/src/steamcompmgr.cpp
-@@ -4383,6 +4383,12 @@ win_is_useless( steamcompmgr_win_t *w )
+@@ -4381,10 +4381,16 @@ win_is_useless( steamcompmgr_win_t *w )
+ 	// Just ignore them.
+ 	// Fixes the Xbox Login in Age of Empires 2: DE.
  	return w->GetGeometry().nWidth == 1 && w->GetGeometry().nHeight == 1;
  }
  
@@ -15,7 +17,11 @@ index 8b1c64c..cc72b1e 100644
  static bool
  win_is_override_redirect( steamcompmgr_win_t *w )
  {
-@@ -4508,6 +4514,10 @@ is_focus_priority_greater( steamcompmgr_win_t *a, steamcompmgr_win_t *b )
+ 	if (w->type != steamcompmgr_win_type_t::XWAYLAND)
+ 		return false;
+@@ -4506,10 +4512,14 @@ is_focus_priority_greater( steamcompmgr_win_t *a, steamcompmgr_win_t *b )
+ 
+ 	// If the window is 1x1 then prefer anything else we have.
  	if ( win_is_useless( a ) != win_is_useless( b ) )
  		return !win_is_useless( a );
  
@@ -26,13 +32,42 @@ index 8b1c64c..cc72b1e 100644
  	if ( win_maybe_a_dropdown( a ) != win_maybe_a_dropdown( b ) )
  		return !win_maybe_a_dropdown( a );
  
-@@ -4834,7 +4844,8 @@ found:;
+ 	if ( win_is_disabled( a ) != win_is_disabled( b ) )
+ 		return !win_is_disabled( a );
+@@ -4823,30 +4833,34 @@ found:;
+ 		// Don't follow transient links for focus window when in per-window mode, or we end up duplicating
+ 		// windows in weird ways.
+ 		if ( !focusControlWindow && !win_treat_as_per_window( focus, eStrategy ) )
+ 		{
+ 			// Do some searches through game windows to follow transient links if needed
++			steamcompmgr_win_t *transient = focus;
+ 			while ( true )
+ 			{
+ 				bool bFoundTransient = false;
+ 
+ 				for ( steamcompmgr_win_t *candidate : vecPossibleFocusWindows )
+ 				{
  					if ( candidate->type != steamcompmgr_win_type_t::XWAYLAND )
  						continue;
  
 -					if ( candidate != focus && candidate->xwayland().transientFor == focus->xwayland().id && !win_maybe_a_dropdown( candidate ) )
-+					if ( candidate != focus && candidate->xwayland().transientFor == focus->xwayland().id && !win_maybe_a_dropdown( candidate ) &&
-+						( !win_is_too_small_to_focus( candidate ) || win_is_too_small_to_focus( focus ) ) )
++					if ( candidate != transient && candidate->xwayland().transientFor == transient->xwayland().id && !win_maybe_a_dropdown( candidate ) )
  					{
  						bFoundTransient = true;
- 						focus = candidate;
+-						focus = candidate;
++						transient = candidate;
+ 						break;
+ 					}
+ 				}
+ 
+ 				// Hopefully we can't have transient cycles or we'll have to maintain a list of visited windows here
+ 				if ( bFoundTransient == false )
+ 					break;
++
++				if ( !win_is_too_small_to_focus( transient ) || win_is_too_small_to_focus( focus ) )
++					focus = transient;
+ 			}
+ 		}
+ 
+ 		if ( !override_focus )
+ 		{

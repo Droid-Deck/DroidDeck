@@ -568,11 +568,11 @@ as a separate 15x15 window, owned by a hidden error window, and a 640x21 progres
 them carry the game's app id, and gamescope ranks game windows by map order, so the close button, mapped last, became the
 focus window and was scaled to fill the screen: a large blurred X instead of the splash for the launcher's 25 seconds.
 A window narrower or shorter than 32 pixels now ranks below any window that is not, right after the existing rule for
-1x1 windows, and the transient walk from the focus window no longer moves to such a window; from the splash it would have
-moved to the progress bar. A focus window that is itself that small still follows its transients, and an app whose
-windows are all that small is focused as before. Every resize chooses focus again, so a window that grows past 32 pixels
-is ranked at its new size. `tools/tests/test_gamescope_tiny_focus.py` compiles the size rule from this patch and checks
-where the patch applies it.
+1x1 windows. The transient walk from the focus window passes through such a window to reach a larger one it owns, but
+never stops on it; from the splash it would have stopped on the progress bar. A focus window that is itself that small
+still follows its transients, and an app whose windows are all that small is focused as before. Every resize chooses
+focus again, so a window that grows past 32 pixels is ranked at its new size. `tools/tests/test_gamescope_tiny_focus.py`
+compiles the size rule and the transient walk from this patch and runs the launcher's windows through them.
 
 On the Odin3 with DroidDeck-Bionic 19.1, stock gamescope's `focus_info` named the close icon (`0x120000e`) as the focus
 window and the screen showed the blurred X. With the patch it named the splash (`0x1200006`), and the splash filled the
