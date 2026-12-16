@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -301,25 +302,72 @@ class AntiCheatRoutingTest(unittest.TestCase):
         return subprocess.run([folder / wrapper.name, verb, "game.exe"], env=environment(app),
                               input="release\n", capture_output=True, text=True, timeout=10)
 
-      with subprocess.Popen([wrapper, "waitforexitandrun", "game.exe"], env=environment("101"),
-                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as first:
-        try:
-          self.assertTrue(select.select([first.stdout], [], [], 10)[0])
-          self.assertEqual("ready\n", first.stdout.readline())
-          blocked = launch(alias)
-          self.assertNotEqual(0, blocked.returncode)
-          self.assertIn("busy", blocked.stderr)
-          self.assertEqual("", blocked.stdout)
-          self.assertEqual(0, launch(tool, verb="run").returncode)
+      @contextmanager
+      def running(app, verb):
+        with subprocess.Popen([wrapper, verb, "game.exe"], env=environment(app),
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as first:
+          try:
+            self.assertTrue(select.select([first.stdout], [], [], 10)[0])
+            self.assertEqual("ready\n", first.stdout.readline())
+            yield
+          finally:
+            first.communicate("release\n", timeout=10)
+          self.assertEqual(0, first.returncode)
+
+      def assert_busy(result):
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("busy", result.stderr)
+        self.assertEqual("", result.stdout)
+
+      with running("101", "waitforexitandrun"):
+        assert_busy(launch(alias))
+        assert_busy(launch(tool, verb="run"))
+        assert_busy(launch(tool, app="303"))
+        self.assertEqual(0, launch(twin).returncode)
+        self.assertEqual("202", (twin / component).read_text())
+        self.assertEqual("101", (tool / component).read_text())
+      for app, verb in [("303", "waitforexitandrun"), ("101", "run")]:
+        with running(app, verb):
           self.assertEqual(0, launch(tool, app="303").returncode)
-          self.assertEqual(0, launch(twin).returncode)
-          self.assertEqual("202", (twin / component).read_text())
+          assert_busy(launch(alias))
           self.assertEqual("101", (tool / component).read_text())
-        finally:
-          first.communicate("release\n", timeout=10)
-      self.assertEqual(0, first.returncode)
       self.assertEqual(0, launch(tool).returncode)
       self.assertEqual("202", (tool / component).read_text())
+
+    def test_x86_64_failed_component_batch_cannot_reach_fex_until_repaired(self):
+      tool = self.tool("Proton x86_64")
+      (tool / "version").write_text("1 build\n")
+      wrapper = tool / "droiddeck-proton-wrap"
+      wrapper.write_text(COMPAT["extra_wrapper_sh"]("proton").replace("/usr/local/bin/droiddeck-fex", str(self.fex)))
+      wrapper.chmod(0o755)
+      state = self.root / ".local/share/droiddeck-components"
+      state.mkdir(parents=True)
+      digest = hashlib.sha256(b"new").hexdigest()
+      (state / "source").write_bytes(b"new")
+      (state / "desired.tsv").write_text("".join(
+        f"101\t{tool.name}\tbuild\tdxvk\tfiles/{name}\t{digest}\t{state}/source\n"
+        for name in ("first.dll", "second.dll")))
+      second = tool / "files/second.dll"
+      second.mkdir()
+
+      def launch(verb):
+        env = {"PATH": os.environ["PATH"], "HOME": str(self.root), "DD_RECORD": str(self.record),
+               "STEAM_COMPAT_DATA_PATH": "/compatdata/101"}
+        return subprocess.run([wrapper, verb, "game.exe"], env=env, capture_output=True, timeout=10)
+
+      self.assertNotEqual(0, launch("waitforexitandrun").returncode)
+      self.assertNotEqual(0, launch("run").returncode)
+      self.assertFalse(self.record.exists())
+      second.rmdir()
+      (state / "source").write_bytes(b"corrupt")
+      self.assertNotEqual(0, launch("waitforexitandrun").returncode)
+      self.assertFalse(second.exists())
+      self.assertFalse(self.record.exists())
+      (state / "source").write_bytes(b"new")
+      self.assertEqual(0, launch("waitforexitandrun").returncode)
+      self.assertEqual(b"new", second.read_bytes())
+      self.assertEqual(b"new", (tool / "files/first.dll").read_bytes())
+      self.assertEqual(0, launch("run").returncode)
 
     def test_x86_64_wrapper_applies_components_cleans_libpath_and_disables_pipewire(self):
         tool = self.tool("DroidDeck-Proton-11.0-1-x86_64", x86_64=True)
