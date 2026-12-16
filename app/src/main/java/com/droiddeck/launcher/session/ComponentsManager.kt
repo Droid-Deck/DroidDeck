@@ -1640,9 +1640,8 @@ object ComponentsManager {
                                 automatic -> applyAuto(p.id, rule.file)
                                 else -> apply(p.id, rule.file)
                             }
-                            if (automatic && followsAutoNightly &&
-                                activeChoices(context)[p.id]?.get(rule.comp)?.file == rule.file) {
-                                val previous = expectedActive?.let { runCatching { JSONObject(it) }.getOrNull() }
+                            if (automatic && followsAutoNightly) {
+                                val previous = expectedActive?.let { JSONObject(it) }
                                     ?.takeIf { it.optString("protonVersion") == p.version }?.optString("file").orEmpty()
                                 recordedTrials.add(ForcedDxvkTrial(p, previous, rule.file))
                             }
