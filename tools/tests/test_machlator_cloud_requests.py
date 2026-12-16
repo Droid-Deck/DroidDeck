@@ -158,6 +158,26 @@ class CloudRequestTest(unittest.TestCase):
             helper.start_wanted(1091500)
             self.assertEqual((len(started), helper.cloud_wanted), (4, {}), "another account's folder is not synced for it")
 
+    def test_a_short_second_launch_finishing_before_the_first_sync_is_polled(self):
+        logs = self.tmp / "logs"
+        logs.mkdir()
+        data = str(self.tmp)
+        first, second = Run(), Run()
+        script = LIVE["Helper"].cloud_sync.__globals__
+        with mock.patch.dict(script, start_cloud_sync=mock.Mock(side_effect=[first, second]),
+                             process_start=lambda pid: None, say=lambda message: None):
+            helper = LIVE["Helper"](data, 0)
+            helper.cloud_dirs = {1091500: data}
+            (logs / "windows-cloud.playing.10.1").touch()
+            helper.sync_after_game(1091500, data)
+            first.code = 0
+            (logs / "windows-cloud.playing.11.2").touch()
+            helper.sync_after_game(1091500, data)
+            helper.start_wanted(1091500)
+            helper.sync_after_game(1091500, data)
+            self.assertIs(helper.cloud_runs.get(1091500), second)
+            self.assertTrue((logs / "windows-cloud.owed").exists())
+
     def test_a_request_names_who_asked_and_one_app(self):
         request = LIVE["cloud_request"]
         self.assertEqual(request("retry:1091500"), (True, 1091500))

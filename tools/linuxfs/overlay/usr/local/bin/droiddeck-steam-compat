@@ -1293,6 +1293,9 @@ class Helper:
         """Steam stops a game's launcher with the game, so the saves go up from here once that launcher is gone. Each
         launch leaves a file of its own, named after its launcher's pid and start time. What is owed after it stays on
         disk until a sync of the folder succeeds, so a restart of this helper does not forget it."""
+        # Keep later launches separate until the prior sync has cleared its own marker.
+        if appid in self.cloud_runs:
+            return
         logs = os.path.join(data, "logs")
         try:
             names = os.listdir(logs)
