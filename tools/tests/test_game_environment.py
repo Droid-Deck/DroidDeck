@@ -1131,7 +1131,7 @@ class LegacySteamLoaderTest(unittest.TestCase):
 
   def test_replacement_at_capture_is_restored_without_overwriting_a_newer_dll(self):
     move = MODULE["move_steam_dll_if_absent"]
-    for recreate in ("absent", "file", "symlink"):
+    for recreate in ("absent", "file", "symlink", "case"):
       with self.subTest(recreate=recreate):
         def replace_before_capture(source, destination):
           if source != self.target:
@@ -1144,6 +1144,8 @@ class LegacySteamLoaderTest(unittest.TestCase):
             self.target.write_bytes(b"newer")
           elif recreate == "symlink":
             self.target.symlink_to("missing")
+          elif recreate == "case":
+            self.target.with_name("STEAM.DLL").write_bytes(b"newer")
 
         race = patch.dict(move.__globals__, move_steam_dll_if_absent=replace_before_capture)
         with race, contextlib.redirect_stderr(io.StringIO()) as errors:
@@ -1153,6 +1155,11 @@ class LegacySteamLoaderTest(unittest.TestCase):
           self.assertEqual(b"newer", self.target.read_bytes())
         elif recreate == "symlink":
           self.assertEqual(Path("missing"), self.target.readlink())
+        elif recreate == "case":
+          alternate = self.target.with_name("STEAM.DLL")
+          self.assertEqual(b"newer", alternate.read_bytes())
+          self.assertFalse(self.target.exists())
+          alternate.unlink()
         if recreate != "absent":
           saved, = self.target.parent.glob(".droiddeck-steam-*/Steam.dll")
           self.assertEqual(b"replacement", saved.read_bytes())
@@ -1162,7 +1169,7 @@ class LegacySteamLoaderTest(unittest.TestCase):
         else:
           self.assertEqual(b"replacement", self.target.read_bytes())
           self.assertCountEqual([self.program, self.target], self.target.parent.iterdir())
-        self.target.unlink()
+        self.target.unlink(missing_ok=True)
 
   def test_existing_dll_of_any_case_or_dangling_link_is_not_touched(self):
     custom = self.target.with_name("STEAM.DLL")
@@ -1197,6 +1204,28 @@ class LegacySteamLoaderTest(unittest.TestCase):
         self.assertFalse(staged)
         self.assertCountEqual([self.program, self.target], self.target.parent.iterdir())
     self.assertEqual(b"installed", self.target.read_bytes())
+
+  def test_case_variant_racing_publication_cannot_compete_with_the_temporary_dll(self):
+    move = MODULE["move_steam_dll_if_absent"]
+    alternate = self.target.with_name("STEAM.DLL")
+    for arrival in ("before", "after"):
+      with self.subTest(arrival=arrival):
+        def compete(source, destination):
+          if destination == self.target and arrival == "before":
+            alternate.write_bytes(b"installed")
+          move(source, destination)
+          if destination == self.target and arrival == "after":
+            alternate.write_bytes(b"installed")
+
+        with patch.dict(move.__globals__, move_steam_dll_if_absent=compete):
+          if arrival == "before":
+            with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
+              self.assertFalse(staged)
+          else:
+            self.assert_launch_refused("Steam.dll")
+        self.assertEqual(b"installed", alternate.read_bytes())
+        self.assertCountEqual([self.program, alternate], self.target.parent.iterdir())
+        alternate.unlink()
 
   def test_capture_does_not_overwrite_a_file_left_in_the_reserved_directory(self):
     with contextlib.redirect_stderr(io.StringIO()) as errors:

@@ -117,6 +117,10 @@ path. Inspect that file manually. Recover a known installation or verify the
 game files in Steam. Do not install an unknown DLL. The launcher never replaces
 an existing copy. Multiplayer and other games do not use this workaround.
 
+The launcher checks for other spellings such as `STEAM.DLL` before it moves
+a file and again before it starts Proton. The no-replace rename is atomic
+only for the exact name. Do not update the game during launch.
+
 ## Saved compatibility mappings
 
 The file-backed `steam-compatibility` writer applies planned changes in a batch,

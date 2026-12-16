@@ -2306,9 +2306,15 @@ def registered_steam_game(program, app_id, client, install):
   return False
 
 
+def other_steam_dll_spelling(target):
+  return any(name != target.name and name.lower() == target.name.lower() for name in os.listdir(target.parent))
+
+
 def move_steam_dll_if_absent(source, target):
   # Guest hard links can be emulated with a copy, so use an atomic no-clobber move.
   import ctypes
+  if other_steam_dll_spelling(target):
+    raise FileExistsError(f"another spelling of {target} is installed")
   at_fdcwd, rename_noreplace = -100, 1
   libc = ctypes.CDLL(None, use_errno=True)
   if not hasattr(libc, "renameat2"):
@@ -2428,6 +2434,11 @@ def staged_steam_dll(target, client):
     yield False
     return
   try:
+    try:
+      if other_steam_dll_spelling(target):
+        raise SteamLoaderError("another Steam.dll appeared during launch; retry after the update")
+    except OSError as error:
+      raise SteamLoaderError(f"cannot verify {target}: {error}") from error
     yield True
   finally:
     try:
