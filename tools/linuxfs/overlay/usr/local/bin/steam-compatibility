@@ -210,6 +210,7 @@ dd_components() {
   ' "$cm_list")
   local cm_rows=() cm_files=() row h p cm_tmp
   local -A cm_sums=()
+  local -A cm_active=()
   while IFS=$'\\t' read -r scope t want comp rel sum src; do
     [ -n "$scope" ] || continue
     # The selected system PowerVR runtime supplies DXVK at launch. Keep saved selections
@@ -219,17 +220,73 @@ dd_components() {
     # A row without such a source (a glibc package, or a removal) is skipped and the tool keeps its FEX files.
     if [ "$comp" = fex ] && [[ "$cm_tool" == DroidDeck-Bionic* ]] && [[ "${src,,}" != *bionic* ]]; then continue; fi
     cm_rows+=("$comp"$'\\t'"$rel"$'\\t'"$sum"$'\\t'"$src")
+    cm_active["$comp"]=1
     [ "$src" != "-" ] && [ -f "$base/$rel" ] && cm_files+=("$base/$rel")
   done <<< "$cm_selected"
   if [ ${#cm_files[@]} -gt 0 ]; then
     while read -r h p; do cm_sums["$p"]=$h; done < <(sha256sum -- "${cm_files[@]}" 2>/dev/null)
   fi
+  # An absent component row means the tool's stock files: keep the first state seen before an
+  # override and put it back when a later title selects no row for that component.
+  local cm_state="$cm_dir/applied/$cm_lock"
+  local cm_orig="$cm_state/files.tsv"
+  local cm_backup="$cm_state/original"
+  local cm_key cm_hash cm_c cm_r cm_s cm_state_ok=1
+  local -A cm_saved=()
+  if [ -f "$cm_orig" ]; then
+    while IFS=$'\\t' read -r cm_c cm_r cm_s; do
+      [ -n "$cm_c" ] && cm_saved["$cm_c"$'\\t'"$cm_r"]=$cm_s
+    done < "$cm_orig"
+  fi
+  for row in "${!cm_saved[@]}"; do
+    cm_c=${row%%$'\\t'*}
+    [ -n "${cm_active[$cm_c]:-}" ] && continue
+    cm_r=${row#*$'\\t'}
+    cm_s=${cm_saved[$row]}
+    f="$base/$cm_r"
+    cm_hash=$(printf '%s' "$cm_r" | sha256sum | cut -d' ' -f1)
+    if [ "$cm_s" = "f" ] && [ -f "$cm_backup/$cm_hash" ]; then
+      mkdir -p "$(dirname "$f")"
+      cm_tmp=$(mktemp "$f.dd-orig.XXXXXX") || continue
+      if cp -p "$cm_backup/$cm_hash" "$cm_tmp" && mv -f "$cm_tmp" "$f"; then
+        cm_checked=$((cm_checked + 1))
+        cm_fixed=$((cm_fixed + 1))
+        rm -f "$cm_backup/$cm_hash"
+      else
+        rm -f "$cm_tmp"
+      fi
+    elif [ "$cm_s" = "-" ] && { [ -e "$f" ] || [ -L "$f" ]; }; then
+      if rm -f "$f"; then
+        cm_checked=$((cm_checked + 1))
+        cm_fixed=$((cm_fixed + 1))
+      fi
+    fi
+    unset "cm_saved[$row]"
+  done
   for row in "${cm_rows[@]}"; do
     IFS=$'\\t' read -r comp rel sum src <<< "$row"
     cm_checked=$((cm_checked + 1))
     f="$base/$rel"
+    cm_key="$comp"$'\\t'"$rel"
+    cm_hash=$(printf '%s' "$rel" | sha256sum | cut -d' ' -f1)
     if [ "$src" = "-" ]; then
-      if [ -e "$f" ]; then rm -f "$f" && cm_fixed=$((cm_fixed + 1)); fi
+      if [ -e "$f" ] || [ -L "$f" ]; then
+        if [ -z "${cm_saved[$cm_key]:-}" ]; then
+          if [ -f "$f" ]; then
+            mkdir -p "$cm_backup" || continue
+            cm_tmp=$(mktemp "$cm_backup/.new.XXXXXX") || continue
+            if cp -p "$f" "$cm_tmp" && mv -f "$cm_tmp" "$cm_backup/$cm_hash"; then
+              cm_saved["$cm_key"]="f"
+            else
+              rm -f "$cm_tmp"
+              continue
+            fi
+          else
+            cm_saved["$cm_key"]="-"
+          fi
+        fi
+        rm -f "$f" && cm_fixed=$((cm_fixed + 1))
+      fi
       continue
     fi
     if [ -f "$f" ] && [ "${cm_sums[$f]:-}" = "$sum" ]; then continue; fi
@@ -237,12 +294,47 @@ dd_components() {
       echo "droiddeck-proton: components: $comp source missing ($src), left as it is" >&2
       continue
     fi
+    if [ -z "${cm_saved[$cm_key]:-}" ]; then
+      if [ -f "$f" ]; then
+        mkdir -p "$cm_backup" || continue
+        cm_tmp=$(mktemp "$cm_backup/.new.XXXXXX") || continue
+        if cp -p "$f" "$cm_tmp" && mv -f "$cm_tmp" "$cm_backup/$cm_hash"; then
+          cm_saved["$cm_key"]="f"
+        else
+          rm -f "$cm_tmp"
+          continue
+        fi
+      else
+        cm_saved["$cm_key"]="-"
+      fi
+    fi
     mkdir -p "$(dirname "$f")"
     cm_tmp=$(mktemp "$f.dd-new.XXXXXX") || continue
     if ! { cp -f "$src" "$cm_tmp" && mv -f "$cm_tmp" "$f"; }; then rm -f "$cm_tmp"; continue; fi
     case "$rel" in *.so) chmod 755 "$f" ;; *) chmod 644 "$f" ;; esac
     cm_fixed=$((cm_fixed + 1))
   done
+  if [ ${#cm_saved[@]} -gt 0 ]; then
+    mkdir -p "$cm_state"
+    cm_tmp="$cm_orig.dd-new.$$"
+    if : > "$cm_tmp" 2>/dev/null; then
+      for row in "${!cm_saved[@]}"; do
+        cm_c=${row%%$'\\t'*}
+        cm_r=${row#*$'\\t'}
+        printf '%s\\t%s\\t%s\\n' "$cm_c" "$cm_r" "${cm_saved[$row]}" >> "$cm_tmp" || { cm_state_ok=0; break; }
+      done
+    else
+      cm_state_ok=0
+    fi
+    if [ "$cm_state_ok" = 1 ] && ! mv -f "$cm_tmp" "$cm_orig"; then cm_state_ok=0; fi
+    if [ "$cm_state_ok" = 0 ]; then
+      rm -f "$cm_tmp"
+      echo "droiddeck-proton: components: could not save the original component state" >&2
+    fi
+  else
+    rm -f "$cm_orig"
+    rmdir "$cm_backup" "$cm_state" 2>/dev/null || true
+  fi
   [ "$cm_checked" -gt 0 ] && echo "droiddeck-proton: components: checked $cm_checked file(s) in $cm_tool for app $cm_app" >&2
   if [ "$cm_fixed" -gt 0 ]; then
     echo "droiddeck-proton: components: re-applied $cm_fixed of $cm_checked file(s) in $cm_tool before this launch" >&2
