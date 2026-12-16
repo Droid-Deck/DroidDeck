@@ -320,11 +320,13 @@ object ComponentUpdater {
                 if (after.fileOf(t.p, t.comp) == current) t.ls.obj("applied").put(t.p.id, current) else unfinished += t.key
             }
         }
+        val activeDxvkFiles = ComponentsManager.activeChoices(context).values.mapNotNull { it["dxvk"]?.file }.toSet()
         for (key in lines.keys().asSequence().toList()) {
             val ls = lines.optJSONObject(key) ?: continue
             val pending = ls.optString("pendingNote")
             val rejectedStillActive = key.startsWith("dxvk") && ls.strings("bad").any { bad ->
-                ComponentsManager.activeChoices(context).values.any { comps -> comps[key.substringBefore('-')]?.file == bad }
+                val badLine = if (bad.startsWith("DD-dxvk-arm64ec-")) "dxvk-arm64ec" else "dxvk"
+                badLine == key && bad in activeDxvkFiles
             }
             if (pending.isEmpty() || key in unfinished || rejectedStillActive || (ls.optJSONObject("restore")?.length() ?: 0) > 0) continue
             ls.remove("pendingNote")
@@ -410,8 +412,9 @@ object ComponentUpdater {
                     ComponentUpdates.line("dxvk", choice.file.startsWith("DD-dxvk-arm64ec-")) else null
                 val line = forcedLine ?: lineOf(context, state, p, comp) ?: continue
                 val current = state.optJSONObject("lines")?.optJSONObject(line.key)?.optString("current").orEmpty()
-                if (comp == "dxvk" && GpuInfo.detect().family == GpuInfo.Family.A6XX && current.startsWith("DD-dxvk-") &&
-                    (choice?.auto != true || choice.file != current)) continue
+                if (comp == "dxvk" && GpuInfo.detect().family == GpuInfo.Family.A6XX &&
+                    ((choice?.auto == true && choice.file.startsWith("DD-dxvk-") && choice.file != current) ||
+                        (current.startsWith("DD-dxvk-") && (choice?.auto != true || choice.file != current)))) continue
                 onLine.getOrPut(line.key) { ArrayList() } += run
             }
             for ((key, list) in onLine) {
@@ -428,7 +431,10 @@ object ComponentUpdater {
                         val line = choice?.takeIf { it.auto && it.file.startsWith("DD-dxvk-") }
                             ?.let { ComponentUpdates.line("dxvk", it.file.startsWith("DD-dxvk-arm64ec-")) }
                             ?: lineOf(context, state, p, comp)
-                        line?.key == key && choice?.let { it.auto && it.file.startsWith("DD-dxvk-") } == true
+                        line?.key == key && choice?.let {
+                            it.auto && it.file.startsWith("DD-dxvk-") &&
+                                it.file == lines.optJSONObject(key)?.optString("current")
+                        } == true
                     }
                 if (verdict.rollBack && (managed(context, comp) || forcedNightlyManaged) &&
                     !(key == FEX_WINDOWS && fexChosen(context, comp))) {
