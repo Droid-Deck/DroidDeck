@@ -320,9 +320,83 @@ class SyncTest(unittest.TestCase):
 
     def test_a_cloud_name_that_would_leave_the_cache_is_not_synced(self):
         sync = MC.Sync(self.data, APP, self.cloud)
-        for bad in (".%./sav.dat", "ManualSave-1/%.%.%", "%/sav.dat", "ManualSave-1/.."):
+        for bad in ("../sav.dat", "ManualSave-1/..", "./sav.dat", "ManualSave-1//sav.dat", "sav.dat"):
             self.assertIsNone(sync.home_path(PREFIX + bad), bad)
-        self.assertIsNotNone(sync.home_path(PREFIX + "ManualSave-1/100%.dat"))
+        # A save's own "%" stays in its cache name, so no part can turn into "." or ".." there.
+        files = self.data / "windows-cloud" / "files"
+        for name in (".%./sav.dat", "ManualSave-1/%.%.%", "ManualSave-1/100%.dat"):
+            self.assertIsNotNone(sync.home_path(PREFIX + name), name)
+            self.assertEqual(os.path.normpath(sync.cache_path(PREFIX + name)), str(sync.cache_path(PREFIX + name)))
+            self.assertTrue(str(sync.cache_path(PREFIX + name)).endswith(name.replace("/", os.sep)))
+            self.assertIn(files, sync.cache_path(PREFIX + name).parents)
+
+    def test_saves_whose_names_differ_only_by_a_percent_sign_keep_their_own_copies(self):
+        for name, data in (("100%.dat", b"with"), ("100.dat", b"without")):
+            path = self.saves / "ManualSave-1" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        self.sync()
+        self.sync()
+        self.assertEqual(self.cloud.files[PREFIX + "ManualSave-1/100%.dat"][0], b"with")
+        self.assertEqual(self.cloud.files[PREFIX + "ManualSave-1/100.dat"][0], b"without")
+        self.assertEqual((self.saves / "ManualSave-1" / "100%.dat").read_bytes(), b"with")
+        self.assertEqual((self.saves / "ManualSave-1" / "100.dat").read_bytes(), b"without")
+
+    def test_the_owners_unsent_save_is_still_theirs_after_another_account_signed_in(self):
+        self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"one")
+        self.sync()
+        mine = self.saves / "ManualSave-2" / "sav.dat"
+        mine.parent.mkdir()
+        mine.write_bytes(b"made before the other account")
+        owner, files = self.cloud.steam_id, dict(self.cloud.files)
+        self.cloud.steam_id, self.cloud.files = "76561198000000002", {}
+        self.sync()
+        theirs = self.saves / "ManualSave-3" / "sav.dat"
+        theirs.parent.mkdir()
+        theirs.write_bytes(b"theirs")
+        self.sync()
+        self.cloud.steam_id, self.cloud.files = owner, files
+        self.sync()
+        self.assertEqual(self.cloud.files[PREFIX + "ManualSave-2/sav.dat"][0], b"made before the other account")
+        self.assertNotIn(PREFIX + "ManualSave-3/sav.dat", self.cloud.files)
+
+    def test_what_another_account_wrote_stays_out_while_a_save_cannot_be_read(self):
+        self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"one")
+        self.sync()
+        owner, files = self.cloud.steam_id, dict(self.cloud.files)
+        self.cloud.steam_id, self.cloud.files = "76561198000000002", {}
+        self.sync()
+        theirs = self.saves / "ManualSave-3" / "sav.dat"
+        theirs.parent.mkdir()
+        theirs.write_bytes(b"theirs")
+        self.cloud.steam_id, self.cloud.files = owner, files
+        read = MC.sha1
+        with mock.patch.object(MC, "sha1", lambda path: (_ for _ in ()).throw(OSError("unreadable"))
+                               if "ManualSave-3" in str(path) else read(path)):
+            self.sync()
+        self.assertTrue((self.data / "windows-cloud" / "other-account").exists())
+        self.sync()
+        self.assertNotIn(PREFIX + "ManualSave-3/sav.dat", self.cloud.files)
+        self.assertFalse((self.data / "windows-cloud" / "other-account").exists())
+
+    def test_a_newer_cloud_copy_that_cannot_be_linked_leaves_the_save_in_its_slot(self):
+        name = PREFIX + "QuickSave-1/sav.dat"
+        self.cloud.put(name, b"pc 1", ts=1000)
+        self.sync()
+        save = self.saves / "QuickSave-1" / "sav.dat"
+        save.unlink()
+        save.write_bytes(b"handheld")
+        os.utime(save, (2000, 2000))
+        self.cloud.put(name, b"pc 2", ts=3000)
+        save.with_name("sav.dat.dd-part").mkdir()
+        self.sync()
+        self.assertEqual(save.read_bytes(), b"handheld")
+        self.assertEqual(list((self.data / "windows-cloud" / "conflicts").rglob("sav.dat.*")), [])
+        save.with_name("sav.dat.dd-part").rmdir()
+        self.sync()
+        self.assertEqual(save.read_bytes(), b"pc 2")
+        kept = list((self.data / "windows-cloud" / "conflicts").rglob("sav.dat.*"))
+        self.assertEqual([k.read_bytes() for k in kept], [b"handheld"])
 
     def test_a_save_dated_before_1970_still_goes_up(self):
         with self.assertRaises(ValueError):
@@ -569,16 +643,16 @@ class SyncTest(unittest.TestCase):
         save.write_bytes(b"handheld 1")
         os.utime(save, (2000, 2000))
         sync = MC.Sync(self.data, APP, self.cloud)
-        real_unlink = Path.unlink
+        real_replace = os.replace
 
-        def stopped(path, *a, **k):
-            if path == save:
-                real_unlink(path, *a, **k)
+        def stopped(source, target):
+            real_replace(source, target)
+            if Path(target) == save:
                 raise KeyboardInterrupt
-            return real_unlink(path, *a, **k)
 
-        with mock.patch.object(Path, "unlink", stopped), self.assertRaises(KeyboardInterrupt):
+        with mock.patch.object(MC.os, "replace", stopped), self.assertRaises(KeyboardInterrupt):
             sync.run()
+        self.assertEqual(save.read_bytes(), b"pc 2")
         self.sync()
         self.assertEqual(self.cloud.files[PREFIX + "QuickSave-1/sav.dat"][0], b"pc 2")
         self.assertEqual(save.read_bytes(), b"pc 2")

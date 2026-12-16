@@ -375,16 +375,22 @@ class Sync:
         for prefix, folder in self.layouts:
             if name.startswith(prefix):
                 parts = name[len(prefix):].split("/")
-                # The cache keeps a name without its "%", so what is left of each part must still be a plain name.
-                if len(parts) > 1 and all(p.replace("%", "") not in ("", ".", "..") for p in parts):
+                if len(parts) > 1 and all(p and p not in (".", "..") for p in parts):
                     return self.home / folder / "/".join(parts)
         return None
 
+    def stored(self, name):
+        """A mapped name as the cache keeps it: the root's "%" marks go, the save's own path stays as it is."""
+        for prefix, _ in self.layouts:
+            if name.startswith(prefix):
+                return prefix.replace("%", "") + name[len(prefix):]
+        return name.replace("%", "")
+
     def conflict_path(self, name):
-        return self.cache / "conflicts" / ("%s.%d" % (name.replace("%", ""), int(time.time())))
+        return self.cache / "conflicts" / ("%s.%d" % (self.stored(name), int(time.time())))
 
     def cache_path(self, name):
-        return self.cache / "files" / name.replace("%", "")
+        return self.cache / "files" / self.stored(name)
 
     def local_files(self):
         """Cloud name -> home path of every file under a mapped folder (links to the cache and files made here)."""
@@ -452,6 +458,7 @@ class Sync:
         if info["ts"]:
             os.utime(part, (info["ts"], info["ts"]))
         os.replace(part, target)
+        self.shas.pop(str(target), None)
         return target
 
     def same_account(self):
@@ -639,7 +646,12 @@ class Sync:
             owner = ""
         if owner and owner != account:
             say("these saves are synced with Steam account %s, not the signed-in %s: left alone" % (owner, account))
-            self.shared_path.write_text(account + "\n")
+            # What the home held before this account's game could write to it: the owner's own unsent saves are in it.
+            if not self.shared_path.exists():
+                had = {name: self.local_sha(path) for name, path in self.local_files().items()}
+                tmp = self.shared_path.with_name("other-account.part")
+                tmp.write_text(json.dumps({"account": account, "had": {n: h for n, h in had.items() if h}}))
+                os.replace(tmp, self.shared_path)
             return
         if not owner:
             self.cache.mkdir(parents=True, exist_ok=True)
@@ -656,11 +668,18 @@ class Sync:
         # Another account's game ran in this home since the last sync. What it wrote is never sent as the owner's:
         # it stays in the home, recorded as not the owner's, until the owner's game writes that save again or the
         # cloud's copy changes (then it is kept aside and the cloud's copy comes in).
-        shared = self.shared_path.exists()
+        shared, had = self.shared_path.exists(), {}
+        if shared:
+            try:
+                had = json.loads(self.shared_path.read_text()).get("had", {})
+            except (OSError, ValueError, AttributeError):
+                pass
+        unread = False
         for name, path in local.items():
             synced = self.state.get(name, {}).get("sha")
             remote = mapped.get(name, {}).get("sha")
             sha = self.local_sha(path)
+            unread = unread or sha is None
             if sha is None or sha == remote:
                 if sha and not path.is_symlink():
                     self.adopt(name, path)
@@ -669,7 +688,7 @@ class Sync:
                 continue
             if sha == synced:
                 continue
-            if shared:
+            if shared and had.get(name) != sha:
                 self.state[name] = {**self.state.get(name, {}), "foreign": sha}
             if sha == self.state.get(name, {}).get("foreign"):
                 if remote and remote != synced:
@@ -690,12 +709,16 @@ class Sync:
                     held.add(name)  # neither copy replaces the other until the next sync can keep both
                     continue
             changed[name] = path
-        # A save that account removed is not the owner's deletion either, and comes back from the cloud.
-        for name in [n for n, s in self.state.items() if n not in local and (shared or "foreign" in s)]:
-            self.state.pop(name)
+        # A save that account removed is not the owner's deletion either, and comes back from the cloud. While a
+        # folder or a save could not be read, what that account did is not all known yet: the records stay.
+        complete = self.scan_complete and not unread
+        if complete:
+            for name in [n for n, s in self.state.items() if n not in local and (shared or "foreign" in s)]:
+                self.state.pop(name)
         if shared:
             self.save_state()
-            self.shared_path.unlink()
+            if complete:
+                self.shared_path.unlink()
         # Deleted here: only files this device had in step with the cloud, and only while the game's folder still
         # holds something (an emptied or missing folder is not the player deleting every save) and could all be read.
         deleted = [n for n, s in self.state.items() if n not in local and n in mapped
@@ -711,12 +734,23 @@ class Sync:
             keep = self.conflict_path(name)
             keep.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, keep)
-            # Recorded before the file goes, so an interrupted sync never reads its absence as a deletion.
-            self.state.pop(name, None)
+            cached = self.cache_path(name)
+            try:
+                if self.local_sha(cached) != info["sha"]:
+                    cached.parent.mkdir(parents=True, exist_ok=True)
+                    os.replace(staged, cached)
+                    self.shas.pop(str(cached), None)
+                # One step puts the link over the save, so the slot is never empty.
+                self.link(name, cached)
+            except OSError as e:
+                say("%s: the cloud's newer copy could not be put in place (%s)" % (name, e))
+                keep.unlink()
+                held.add(name)
+                continue
+            self.shas.pop(str(path), None)
+            self.state[name] = {"sha": info["sha"]}
             self.save_state()
-            path.unlink()
             say("%s: the cloud's copy is newer; this device's copy kept as %s" % (name, keep))
-            local.pop(name)
         if changed or deleted:
             self.upload(changed, deleted)
             for name, path in changed.items():
@@ -765,7 +799,7 @@ class Sync:
             return False
 
     def staged_path(self, name):
-        return self.staged / name.replace("%", "")
+        return self.staged / self.stored(name)
 
     def fetch(self, wanted, deadline):
         """Save folders newest first, each linked into the home as it arrives. Past the deadline the rest goes on in the
