@@ -45,6 +45,10 @@ PLATFORM_WINDOWS = 1
 HTTP_METHODS = {1: "GET", 2: "HEAD", 3: "POST", 4: "PUT", 5: "DELETE"}
 EOK = 1
 EDUPLICATE = 29
+# Steam's answer while an upload for the app is open: its own, or one a stopped sync left behind.
+EPENDING = 108
+PENDING_WAIT = 4
+PENDING_TRIES = 10
 
 
 def say(msg):
@@ -174,6 +178,24 @@ CALL_JS = """(async () => {
 
 class SteamError(Exception):
     eresult = None
+
+
+class Stopped(SteamError):
+    pass
+
+
+# True while this process has an upload open at Steam: a stop then closes it before the process ends.
+UPLOAD_OPEN = [False]
+
+
+def stop(signum, frame):
+    if not UPLOAD_OPEN[0]:
+        signal.signal(signum, signal.SIG_DFL)
+        os.kill(os.getpid(), signum)
+        return
+    for each in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(each, signal.SIG_IGN)
+    raise Stopped("stopped while sending")
 
 
 class DevTools:
@@ -327,6 +349,7 @@ class Sync:
         self.state_path = self.cache / "state.json"
         self.owner_path = self.cache / "account"
         self.shared_path = self.cache / "other-account"
+        self.open_path = self.cache / "upload"
         self.waiting_path = Path(data_dir) / "logs" / "windows-cloud.waiting"
         self.yields = False
         self.staged = self.cache / "staged"
@@ -436,19 +459,75 @@ class Sync:
         if self.account and self.steam.account() != self.account:
             raise SteamError("the signed-in Steam account changed during the sync")
 
+    def note_open(self, batch, name=None, digest=None):
+        """What a sync that is killed leaves open at Steam, for the next one to close."""
+        self.cache.mkdir(parents=True, exist_ok=True)
+        tmp = self.open_path.with_name("upload.part")
+        tmp.write_text(json.dumps({"batch": batch, "name": name, "sha": digest.hex() if digest else None}))
+        os.replace(tmp, self.open_path)
+
+    def close_open(self, batch, name, digest, result):
+        """Steam refuses every upload for the app, its own included, until a file that was begun is committed or
+        given up and its batch is completed."""
+        reached = True
+        if name:
+            try:
+                self.steam.call("Cloud.ClientCommitFileUpload#1", pb((1, False), (2, self.appid), (3, digest), (4, name)))
+            except SteamError as e:
+                reached = reached and e.eresult is not None
+        try:
+            self.steam.call("Cloud.CompleteAppUploadBatchBlocking#1", pb((1, self.appid), (2, batch), (3, result)))
+        except SteamError as e:
+            reached = reached and e.eresult is not None
+        UPLOAD_OPEN[0] = False
+        if reached:
+            try:
+                self.open_path.unlink()
+            except FileNotFoundError:
+                pass
+
+    def close_stale(self):
+        try:
+            left = json.loads(self.open_path.read_text())
+            batch, name, sha = int(left["batch"]), left.get("name"), left.get("sha")
+            digest = bytes.fromhex(sha) if name and sha else None
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError, TypeError, KeyError):
+            self.open_path.unlink()
+            return
+        say("an earlier sync was stopped while sending: closing what it left open at Steam")
+        self.close_open(batch, name if digest else None, digest, 2)
+
+    def begin_batch(self, names, deleted):
+        self.same_account()
+        for attempt in range(PENDING_TRIES):
+            try:
+                reply = self.steam.call("Cloud.BeginAppUploadBatch#1", pb(
+                    (1, self.appid), (2, "DroidDeck " + socket.gethostname()), (3, names), (4, deleted)))
+                break
+            except SteamError as e:
+                if e.eresult != EPENDING or attempt == PENDING_TRIES - 1:
+                    raise
+                time.sleep(PENDING_WAIT)
+        batch = first(reply, 1, 0)
+        UPLOAD_OPEN[0] = True
+        self.note_open(batch)
+        return batch
+
     def upload(self, changed, deleted):
         names = sorted(changed)
-        self.same_account()
-        reply = self.steam.call("Cloud.BeginAppUploadBatch#1", pb(
-            (1, self.appid), (2, "DroidDeck " + socket.gethostname()), (3, names), (4, sorted(deleted))))
-        batch = first(reply, 1, 0)
+        batch = self.begin_batch(names, sorted(deleted))
         result = 2
+        sending = digest = None
         try:
             for name in names:
                 path = changed[name]
                 data = Path(path).read_bytes()
                 digest = hashlib.sha1(data).digest()
                 self.same_account()
+                self.note_open(batch, name, digest)
+                sending = name
                 begin = self.steam.call("Cloud.ClientBeginFileUpload#1", pb(
                     (1, self.appid), (2, len(data)), (3, len(data)), (4, digest), (5, max(0, int(os.stat(path).st_mtime))),
                     (6, name), (7, PLATFORM_WINDOWS), (10, False), (13, batch)))
@@ -473,6 +552,7 @@ class Sync:
                         ok = False
                 commit = self.steam.call("Cloud.ClientCommitFileUpload#1", pb(
                     (1, ok), (2, self.appid), (3, digest), (4, name)))
+                sending = None
                 if not ok or not first(commit, 1, 0):
                     raise SteamError("Steam did not keep %s" % name)
                 self.state[name] = {"sha": digest.hex()}
@@ -486,8 +566,8 @@ class Sync:
                     pass
             result = EOK
         finally:
-            self.steam.call("Cloud.CompleteAppUploadBatchBlocking#1", pb((1, self.appid), (2, batch), (3, result)))
             self.save_state()
+            self.close_open(batch, sending, digest, result)
 
     def tag_for_windows(self, cloud):
         """Files of the Windows build that are in step here, or are that platform's own, lose their other platform
@@ -497,10 +577,7 @@ class Sync:
                        and (not self.home_path(n) or self.state.get(n, {}).get("sha") == i["sha"]))
         if not names:
             return
-        self.same_account()
-        reply = self.steam.call("Cloud.BeginAppUploadBatch#1", pb(
-            (1, self.appid), (2, "DroidDeck " + socket.gethostname()), (3, names), (4, [])))
-        batch = first(reply, 1, 0)
+        batch = self.begin_batch(names, [])
         try:
             for name in names:
                 info = cloud[name]
@@ -515,7 +592,7 @@ class Sync:
                     continue
                 self.steam.call("Cloud.ClientCommitFileUpload#1", pb((1, False), (2, self.appid), (3, digest), (4, name)))
         finally:
-            self.steam.call("Cloud.CompleteAppUploadBatchBlocking#1", pb((1, self.appid), (2, batch), (3, EOK)))
+            self.close_open(batch, None, None, EOK)
 
     @staticmethod
     def process_start(pid):
@@ -569,6 +646,7 @@ class Sync:
             self.owner_path.write_text(account + "\n")
         self.account = self.steam.expected = account
         self.load_state()
+        self.close_stale()
         cloud = enumerate_files(self.steam, self.appid)
         mapped = {n: i for n, i in cloud.items() if self.home_path(n)}
         local = self.local_files()
@@ -795,6 +873,8 @@ def sync_once(data_dir, appid, budget, if_free):
     if port is None:
         say("no Steam client to ask: saves not synced")
         return 0
+    for each in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(each, stop)
     try:
         sync = Sync(data_dir, appid, DevTools(port))
         sync.yields = if_free

@@ -62,6 +62,9 @@ class FakeCloud:
 
     steam_id = "76561198000000001"
     refuse_transfers = False
+    open_batch = begun = kill_at = None
+    kill_with = MC.Stopped
+    batches = busy = 0
 
     def account(self):
         return self.steam_id
@@ -76,8 +79,16 @@ class FakeCloud:
                                        (10, hashlib.sha1(data).hexdigest()))))
             return MC.unpb(out + MC.pb((2, len(self.files))))
         if method == "Cloud.BeginAppUploadBatch#1":
+            # One upload at a time: a batch left open, or a file begun and never committed, refuses the next.
+            if self.open_batch or self.begun or self.busy > 0:
+                self.busy -= 1
+                error = MC.SteamError("too many pending")
+                error.eresult = 108
+                raise error
             self.batch = [MC.text({1: [n]}, 1) for n in req.get(3, [])]
-            return {1: [77]}
+            self.batches += 1
+            self.open_batch = 76 + self.batches
+            return {1: [self.open_batch]}
         if method == "Cloud.ClientBeginFileUpload#1":
             self.uploading = MC.text(req, 6)
             self.ts = MC.first(req, 5)
@@ -91,8 +102,13 @@ class FakeCloud:
                 raise error
             block = MC.pb((1, "127.0.0.1:%d" % self.server.server_port), (2, "/blob"), (3, False), (4, 4),
                           (6, 0), (7, MC.first(req, 2)))
+            self.begun = self.uploading
+            if self.kill_at == self.uploading:
+                raise self.kill_with("stopped")
             return MC.unpb(MC.pb((2, block)))
         if method == "Cloud.ClientCommitFileUpload#1":
+            if self.begun == MC.text(req, 4):
+                self.begun = None
             if not MC.first(req, 1):
                 return {1: [0]}
             self.put(self.uploading, self.received, self.ts, self.named(self.mask))
@@ -102,6 +118,8 @@ class FakeCloud:
             return {}
         if method == "Cloud.CompleteAppUploadBatchBlocking#1":
             self.completed = MC.first(req, 3)
+            if MC.first(req, 2) == self.open_batch:
+                self.open_batch = None
             return {}
         raise AssertionError(method)
 
@@ -326,6 +344,66 @@ class SyncTest(unittest.TestCase):
             MC.Sync("machlator", APP, self.cloud).run()
         os.chdir(here)
         self.assertEqual((self.saves / "ManualSave-1" / "sav.dat").read_bytes(), b"one")
+
+    def new_save(self):
+        self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"one")
+        self.sync()
+        for name, data in (("metadata.9.json", b"{}"), ("sav.dat", b"played")):
+            path = self.saves / "ManualSave-2" / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(data)
+        return PREFIX + "ManualSave-2/sav.dat"
+
+    def test_a_sync_killed_while_sending_is_closed_at_steam_by_the_next_one(self):
+        name = self.new_save()
+
+        class Killed(BaseException):
+            pass
+
+        self.cloud.kill_at, self.cloud.kill_with = name, Killed
+        with mock.patch.object(MC.Sync, "close_open", lambda *a: None), self.assertRaises(Killed):
+            self.sync()
+        self.assertTrue(self.cloud.open_batch and self.cloud.begun)
+        self.cloud.kill_at = None
+        self.sync()
+        self.assertIn("an earlier sync was stopped while sending", self.log.getvalue())
+        self.assertEqual(self.cloud.files[name][0], b"played")
+        self.assertEqual((self.cloud.open_batch, self.cloud.begun), (None, None))
+        self.assertFalse((self.data / "windows-cloud" / "upload").exists())
+
+    def test_a_sync_stopped_while_sending_leaves_nothing_open_at_steam(self):
+        name = self.new_save()
+        self.cloud.kill_at = name
+        with self.assertRaises(MC.Stopped):
+            self.sync()
+        self.assertEqual((self.cloud.open_batch, self.cloud.begun), (None, None))
+        self.assertFalse((self.data / "windows-cloud" / "upload").exists())
+        self.assertNotIn(name, self.cloud.files)
+        self.cloud.kill_at = None
+        self.sync()
+        self.assertEqual(self.cloud.files[name][0], b"played")
+
+    def test_a_stop_ends_the_process_at_once_unless_an_upload_is_open(self):
+        with mock.patch.object(MC.os, "kill") as kill, mock.patch.object(MC.signal, "signal"):
+            MC.stop(MC.signal.SIGTERM, None)
+            kill.assert_called_once_with(os.getpid(), MC.signal.SIGTERM)
+            MC.UPLOAD_OPEN[0] = True
+            self.addCleanup(MC.UPLOAD_OPEN.__setitem__, 0, False)
+            with self.assertRaises(MC.Stopped):
+                MC.stop(MC.signal.SIGTERM, None)
+
+    def test_the_sync_waits_while_steam_has_an_upload_of_its_own_open(self):
+        name = self.new_save()
+        self.cloud.busy = 3
+        with mock.patch.object(MC, "PENDING_WAIT", 0):
+            self.sync()
+            self.assertEqual(self.cloud.files[name][0], b"played")
+            (self.saves / "ManualSave-2" / "sav.dat").unlink()
+            (self.saves / "ManualSave-2" / "sav.dat").write_bytes(b"played on")
+            self.cloud.busy = 99
+            with self.assertRaises(MC.SteamError):
+                self.sync()
+        self.assertEqual(self.cloud.files[name][0], b"played")
 
     def test_a_mac_save_newer_than_the_pcs_goes_up_on_the_first_sync(self):
         self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"pc", ts=1000)

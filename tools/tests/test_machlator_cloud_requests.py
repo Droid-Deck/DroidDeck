@@ -41,6 +41,12 @@ assert.deepStrictEqual(told.slice(2), ['retry:1091500']);
 assert.strictEqual(SteamClient.Cloud.RetryAppSync(570), 'native');
 assert.deepStrictEqual(told.length, 3, 'a retry for another game is left to Steam alone');
 assert.deepStrictEqual(retried, [1091500, 570], "Steam's own retry still runs");
+assert.strictEqual(bridge.settle(1091500), false, 'nothing of Steam failed: nothing to send again');
+report(8);
+assert.deepStrictEqual(told.slice(3), ['status:1091500'], "a failed upload of Steam's own asks for a sync");
+assert.strictEqual(bridge.settle(1091500), true);
+assert.deepStrictEqual(retried.slice(2), [1091500], 'after it, Steam sends what it could not');
+assert.strictEqual(told.length, 4, 'and that retry asks for no further sync');
 """
 
 

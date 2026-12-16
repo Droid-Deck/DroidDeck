@@ -725,7 +725,8 @@ CLOUD_JS = r"""
   if (window.__droiddeckCloud) return "present";
   const cloud = SteamClient.Cloud, apps = SteamClient.Apps;
   if (typeof cloud?.RetryAppSync !== "function" || typeof apps?.RegisterForAppDetails !== "function") return "unavailable";
-  const OUT_OF_SYNC = 5;
+  // 8 is what Steam shows after an upload of its own was refused, as while a stopped sync's upload was still open.
+  const OUT_OF_SYNC = 5, FAILED = 8;
   const self = { watched: new Map(), status: new Map() };
   const ask = (why, appid) => {
     if (typeof window.__BINDING__ === "function") window.__BINDING__(why + ":" + appid);
@@ -743,10 +744,16 @@ CLOUD_JS = r"""
       self.watched.set(appid, apps.RegisterForAppDetails(appid, details => {
         const status = details?.eCloudStatus, was = self.status.get(appid);
         self.status.set(appid, status);
-        if (status === OUT_OF_SYNC && was !== OUT_OF_SYNC) ask("status", appid);
+        if ((status === OUT_OF_SYNC || status === FAILED) && was !== status) ask("status", appid);
       }));
     }
     return self.watched.size;
+  };
+  // After the helper's sync, Steam sends what it could not: its own retry, which asks for no further sync here.
+  self.settle = appid => {
+    if (self.status.get(appid) !== FAILED) return false;
+    retry.call(cloud, appid);
+    return true;
   };
   window.__droiddeckCloud = self;
   return "installed";
@@ -1239,6 +1246,10 @@ class Helper:
                     return
                 self.cloud_page = self.page
             self.page.evaluate("window.__droiddeckCloud.watch(%s)" % json.dumps(sorted(self.cloud_dirs)))
+            for appid, run in list(self.cloud_runs.items()):
+                if run is None or run.poll() is not None:
+                    del self.cloud_runs[appid]
+                    self.page.evaluate("window.__droiddeckCloud.settle(%d)" % appid)
         except RuntimeError as e:
             say("Windows saves: Steam's sync requests are not followed (%s)" % e)
 
