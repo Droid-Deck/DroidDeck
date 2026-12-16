@@ -82,8 +82,9 @@ class NexusOAuthTest {
     }
 
     @Test fun aDefaultBuildUsesTheRegisteredClient() {
-        // A build given its own -PnexusOAuthClient, or none, is not the default one.
-        assumeTrue(BuildConfig.NEXUS_OAUTH_CLIENT.isNotEmpty() && BuildConfig.NEXUS_OAUTH_CLIENT == "droiddeck")
+        // A build given its own -PnexusOAuthClient, or a suffixed dev build, is not the default one.
+        assumeTrue(BuildConfig.NEXUS_OAUTH_CLIENT_IS_DEFAULT)
+        assertEquals("droiddeck", BuildConfig.NEXUS_OAUTH_CLIENT)
         assertEquals("droiddeck", NexusOAuth.client)
     }
 

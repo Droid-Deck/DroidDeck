@@ -88,9 +88,8 @@ def buildBranch = providers.environmentVariable('GITHUB_HEAD_REF').getOrNull()?.
 def escapeJava = { String value -> value.replace('\\', '\\\\').replace('"', '\\"').replace('\n', ' ').replace('\r', ' ') }
 def ciBuild = providers.environmentVariable('GITHUB_ACTIONS').getOrNull() == 'true'
 // The client ID Nexus Mods registered for DroidDeck; an empty -PnexusOAuthClient turns Nexus Mods off in a build.
-// A side-by-side dev build would compete with the release app for the nxm callback, so it needs a client asked for by name.
-def nexusOAuthClient = project.hasProperty('nexusOAuthClient') ? project.property('nexusOAuthClient').toString().trim()
-    : (localBuildOptions.getProperty('droiddeck.debugApplicationIdSuffix') ? '' : 'droiddeck')
+def nexusOAuthClientGiven = project.hasProperty('nexusOAuthClient')
+def nexusOAuthClient = nexusOAuthClientGiven ? project.property('nexusOAuthClient').toString().trim() : 'droiddeck'
 // Nexus Mods only redirects to the address it registered with the client, and the manifest routes only the nxm scheme to FrontEndActivity.
 def nexusOAuthRedirect = 'nxm://oauth/callback'
 // The Unit tests workflow compiles no APK, so it has no add-on packs to pin.
@@ -157,6 +156,7 @@ android {
         buildConfigField "boolean", "CI_BUILD", "${ciBuild}"
         buildConfigField "String", "NEXUS_OAUTH_CLIENT", "\"${escapeJava(nexusOAuthClient)}\""
         buildConfigField "String", "NEXUS_OAUTH_REDIRECT", "\"${escapeJava(nexusOAuthRedirect)}\""
+        buildConfigField "boolean", "NEXUS_OAUTH_CLIENT_IS_DEFAULT", "${!nexusOAuthClientGiven}"
         resValue 'bool', 'nexus_enabled', nexusOAuthClient.isEmpty() ? 'false' : 'true'
         buildConfigField "boolean", "VELA_NPU_BRIDGE", "${!velaNpuDir.isEmpty()}"
         buildConfigField "String", "RELEASE_SIGNER", "\"${releaseSigner}\""
@@ -214,6 +214,12 @@ android {
             if (localSuffix) {
                 applicationIdSuffix localSuffix
                 resValue 'string', 'app_name', 'DroidDeck XR Dev'
+                // A side-by-side dev build would compete with the release app for the nxm callback, so it needs a client asked for by name.
+                if (!nexusOAuthClientGiven) {
+                    buildConfigField "String", "NEXUS_OAUTH_CLIENT", '""'
+                    buildConfigField "boolean", "NEXUS_OAUTH_CLIENT_IS_DEFAULT", 'false'
+                    resValue 'bool', 'nexus_enabled', 'false'
+                }
             }
         }
         release {

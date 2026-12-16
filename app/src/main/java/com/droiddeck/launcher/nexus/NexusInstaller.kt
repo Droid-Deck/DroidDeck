@@ -427,6 +427,8 @@ object NexusInstaller {
         val placed = NexusFomod.place(choice.session.entries(), files, base).map { (from, to) -> choice.root + from to to }
         check(placed.isNotEmpty()) { context.getString(R.string.nexus_empty, choice.mod.fileName) }
         place(context, choice.target, choice.mod, choice.staged, placed, if (base.isEmpty()) emptyList() else NexusFomod.plugins(placed, base))
+        // A file the user picked has no Nexus file id, and answers any site request for that mod.
+        if (choice.mod.fileId == 0) supersedeWaiting(context, choice.mod.domain, choice.mod.modId, choice.target.key)
     }
 
     /** What a FOMOD condition sees of a file in the game: missing, or present and on or off in the plugin list. */

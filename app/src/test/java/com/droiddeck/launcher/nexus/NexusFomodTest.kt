@@ -288,4 +288,35 @@ class NexusFomodTest {
         NexusInstaller.uninstall(context, installed)
         assertEquals(emptyList<String>(), File(game, "Data").list()!!.toList())
     }
+
+    @Test
+    fun aPickedFileFinishedAfterItsChoicesAnswersTheSiteRequest() {
+        val game = tmp.newFolder("Skyrim Special Edition")
+        File(game, "Data").mkdirs()
+        val target = NexusInstaller.Target(489830, "Skyrim Special Edition", game, tmp.newFolder("pfx"))
+        val link = NexusInstaller.Link("skyrimspecialedition", 77, 78, "k", System.currentTimeMillis() + 60_000)
+        val pending = File(context.filesDir, "nexus/pending.json")
+        pending.parentFile!!.mkdirs()
+        pending.writeText(org.json.JSONObject().put("skyrimspecialedition/77/78", org.json.JSONObject()
+            .put("key", target.key).put("name", target.name).put("dir", game.path).put("at", System.currentTimeMillis())).toString())
+        val zip = File(tmp.newFolder(), "sky.zip")
+        ZipOutputStream(zip.outputStream()).use { z ->
+            for ((path, body) in archive) {
+                z.putNextEntry(ZipEntry(path))
+                z.write(body)
+                z.closeEntry()
+            }
+        }
+        // A file the user picked has no Nexus file id.
+        val mod = NexusInstaller.Installed(489830, "skyrimspecialedition", 1704, 77, 0, "Sky Mod", "sky.zip", "", emptyList(), 0, 0)
+        runCatching { NexusInstaller.installArchive(context, target, mod, zip, tmp.newFolder("staged")) }
+        val choice = NexusInstaller.choosing!!
+        assertNotNull(NexusInstaller.waitingFor(context, link))
+
+        NexusInstaller.placeChoice(context, choice)
+        NexusInstaller.dismissChoice()
+
+        assertNull(NexusInstaller.waitingFor(context, link))
+        assertTrue(NexusInstaller.takeSuperseded(context, link))
+    }
 }
