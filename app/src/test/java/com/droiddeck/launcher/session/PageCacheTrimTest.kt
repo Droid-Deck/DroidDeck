@@ -15,8 +15,27 @@ class PageCacheTrimTest {
     @Test fun rejectsMissingFields() = assertNull(PageCacheTrim.parse("MemFree: 1 kB\n"))
     @Test fun trimsWhenCacheBuiltUpAndFreeIsLow() = assertTrue(PageCacheTrim.shouldTrim(PageCacheTrim.Mem(2000 * 1024, 2000 * 1024), 1000 * 1024))
     @Test fun skipsSmallBuildUp() = assertFalse(PageCacheTrim.shouldTrim(PageCacheTrim.Mem(2000 * 1024, 1200 * 1024), 1000 * 1024))
-    @Test fun skipsWhenPlentyFree() = assertFalse(PageCacheTrim.shouldTrim(PageCacheTrim.Mem(6000 * 1024, 5000 * 1024), 1000 * 1024))
+    @Test fun aQuarterGigabyteReadSinceTheLastTrimCounts() = assertTrue(PageCacheTrim.shouldTrim(PageCacheTrim.Mem(2200 * 1024, 1300 * 1024), 1000 * 1024))
+    // MemFree counts the Movable zone, which page cache cannot use: a Thor was killed with 3.7 GB free.
+    @Test fun trimsWithPlentyFree() = assertTrue(PageCacheTrim.shouldTrim(PageCacheTrim.Mem(3700 * 1024, 1300 * 1024), 1000 * 1024))
+    @Test fun plentyFreeStillSkipsSmallBuildUp() = assertFalse(PageCacheTrim.shouldTrim(PageCacheTrim.Mem(6000 * 1024, 1200 * 1024), 1000 * 1024))
     @Test fun lowFreeAcceptsSmallerBuildUp() = assertTrue(PageCacheTrim.shouldTrim(PageCacheTrim.Mem(500 * 1024, 1200 * 1024), 1000 * 1024))
+    @Test fun listIsReusedForTwoMinutes() {
+        assertFalse(PageCacheTrim.stale(10_000, 129_999))
+        assertTrue(PageCacheTrim.stale(10_000, 130_000))
+    }
+
+    private fun paths(vararg names: String) = names.map { it.toByteArray() }
+    private fun List<ByteArray>.names() = map { String(it) }
+
+    @Test fun aRefreshedListOwesOnlyItsNewFiles() =
+        assertEquals(listOf("/c"), PageCacheTrim.unadvised(paths("/a", "/b"), paths("/a", "/b", "/c"), missed = false).names())
+
+    @Test fun aListATrimWaitedForOwesAllItsFiles() =
+        assertEquals(listOf("/a", "/b"), PageCacheTrim.unadvised(null, paths("/a", "/b"), missed = true).names())
+
+    @Test fun aFirstListNoTrimNeededOwesNothing() =
+        assertEquals(emptyList<String>(), PageCacheTrim.unadvised(null, paths("/a"), missed = false).names())
 
     @Test fun bigFilesSkipLinksButEnterALinkedRoot() {
         fun big(dir: Path, name: String): Path = Files.createFile(dir.resolve(name)).also {
