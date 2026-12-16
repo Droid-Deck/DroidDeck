@@ -872,6 +872,12 @@ object ComponentsManager {
                 val comps = queued.optJSONObject(pid) ?: continue
                 for (comp in comps.keys().asSequence().toList()) {
                     val q = comps.optJSONObject(comp) ?: continue
+                    if (comp == "dxvk" && q.optBoolean("bridge") &&
+                        (!com.droiddeck.launcher.core.DeviceSupport.vkBridge(context) ||
+                            SessionPrefs.bridgeProtonDxvk(context) || bridgeDxvk(AppVulkan.detect(context)) == null)) {
+                        comps.remove(comp)
+                        continue
+                    }
                     if (managed(comp)) continue
                     if (comp == "dxvk" && q.optBoolean("auto") && !q.optBoolean("bridge") && hardwareDxvk(context) &&
                         SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO) {
