@@ -12,6 +12,12 @@ splits the target into horizontal bands, and verifies every band is covered
 without gaps. It uses fixed-size scratch storage and falls back to clearing
 when there are more than 64 draws or coverage cannot be proven.
 
+When HDR composition succeeds, the output encoder draws a full-target quad
+with blending disabled and a `DONT_CARE` attachment load operation. The
+renderer therefore skips the earlier clear of that output image and its
+transfer-write barrier. If HDR composition fails, the original clear and
+fallback draw path remain in place.
+
 Partial, transparent-only, gapped and invalid scenes retain their clear.
 Multiple draws are eligible only when their non-blending rectangles together
 cover every pixel; blending can then read initialized pixels regardless of
