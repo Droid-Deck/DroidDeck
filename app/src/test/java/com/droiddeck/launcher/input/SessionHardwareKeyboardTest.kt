@@ -305,7 +305,7 @@ class SessionHardwareKeyboardTest {
         assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)))
         assertEquals(listOf("a"), CompositorShadow.texts)
 
-        ReflectionHelpers.setField(activity, "guestTextInputGeneration", 7)
+        CompositorShadow.recipientGeneration = 7
         assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, repeat = 1)))
         assertTrue("a repeat cannot follow the press to another guest recipient", CompositorShadow.texts == listOf("a"))
 

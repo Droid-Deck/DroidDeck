@@ -259,8 +259,9 @@ class XBridge:
 
     def _tap(self, handle, keycode):
         if keycode in self.held_keys(handle):
-            # Another source still holds this key; a tap's release would end that hold.
-            return True
+            # Another source still holds this key; a tap's release would end that hold,
+            # so nothing was delivered and the frame must not be acknowledged.
+            return False
         pressed = False
         try:
             if not self.xtst.XTestFakeKeyEvent(handle, keycode, 1, 0):

@@ -841,6 +841,8 @@ static void map_toplevel(struct surface *s) {
     raise_kept_on_top();
     if (!g_desktop) g_key_target = s;
     apply_zorder();
+    /* Mapping can resolve the keyboard target differently from the previous text focus. */
+    droiddeck_text_input_refocus();
     publish_query_state();
 }
 

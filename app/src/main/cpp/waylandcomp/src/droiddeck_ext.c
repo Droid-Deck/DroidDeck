@@ -59,6 +59,8 @@ static void host_post(enum host_kind kind, const char *text, size_t len, int a, 
     if (!m) return;
     m->kind = kind;
     m->a = a; m->b = b;
+    if (kind == HOST_TEXT_COMMIT || kind == HOST_TEXT_PREEDIT || kind == HOST_TEXT_DELETE)
+        m->generation = text_input_generation();
     if (text && len) {
         if (!(m->text = malloc(len + 1))) { free(m); return; }
         memcpy(m->text, text, len);
@@ -184,9 +186,9 @@ static int release_held_key(const struct host_msg *m) {
     return 1;
 }
 
-/* Text queued behind a fallback belongs to the guest recipient and focus it was typed for. */
+/* Text belongs to the guest recipient and keyboard focus current when it was posted. */
 static int stale_recipient(const struct host_msg *m) {
-    if (!m->deferred || m->generation == text_input_generation()) return 0;
+    if (m->generation == text_input_generation()) return 0;
     droiddeck_log("text-input", "dropped queued text after the guest text recipient changed");
     return 1;
 }
@@ -255,13 +257,8 @@ static int on_wake(int fd, uint32_t mask, void *data) {
                 free(m);
                 continue;
             }
-            if (m->kind == HOST_TEXT_COMMIT || m->kind == HOST_TEXT_PREEDIT || m->kind == HOST_TEXT_DELETE) {
-                /* Keep the recipient the text was first queued for across recovery retries. */
-                if (!m->deferred) {
-                    m->deferred = 1;
-                    m->generation = text_input_generation();
-                }
-            }
+            if (m->kind == HOST_TEXT_COMMIT || m->kind == HOST_TEXT_PREEDIT || m->kind == HOST_TEXT_DELETE)
+                m->deferred = 1;
             if (g_deferred_tail) g_deferred_tail->next = m; else g_deferred_head = m;
             g_deferred_tail = m;
             g_deferred_count++;

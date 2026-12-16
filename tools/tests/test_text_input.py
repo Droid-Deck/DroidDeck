@@ -753,6 +753,13 @@ class TextInputTest(unittest.TestCase):
         self.assertFalse(self.pid_alive(pid), "the bridge outlived the session that started it")
         self.assertFalse(socket_path.exists(), "the bridge left its socket behind")
 
+    def test_a_held_target_keycode_is_not_acknowledged_as_delivered(self):
+        helper = runpy.run_path(str(HELPER))
+        bridge = helper["XBridge"].__new__(helper["XBridge"])
+        bridge.held_keys = lambda handle: {12}
+        self.assertFalse(bridge._tap(None, 12),
+                         "a tap suppressed for a held key was acknowledged as delivered")
+
     def test_a_shutdown_client_during_a_blocked_tap_gets_no_ack(self):
         helper = runpy.run_path(str(HELPER))
         bridge_type = helper["XBridge"]

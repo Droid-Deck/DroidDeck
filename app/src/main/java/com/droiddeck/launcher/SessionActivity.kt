@@ -362,15 +362,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val hardwarePresses = HashMap<HardwarePressKey, HardwarePress>()
     private val cancelledPresses = HashMap<HardwarePressKey, MutableSet<Long>>()
     @Volatile private var guestTextInputActive = false
-    @Volatile private var guestTextInputGeneration = 0
     private var windowImeVisible = false
     private val guestTextInputListener = WaylandCompositor.TextInputListener { enabled, _, _, _, _, _ ->
         guestTextInputActive = enabled
-        guestTextInputGeneration = WaylandCompositor.textInputGeneration()
     }
-
-    /** The guest text recipient that physical text and Android composition currently belong to. */
-    internal fun guestTextRecipientGeneration(): Int = guestTextInputGeneration
     private var desktopKeyboardButton: com.droiddeck.launcher.input.DesktopKeyboardButton? = null
     private var lastUserPressMs = 0L
     private var topTakenBackAt = 0L
@@ -1164,7 +1159,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             this,
             sendKeyEvent = ::dispatchImeKeyEvent,
             sendText = WaylandCompositor::textInputCommit,
-            recipientGeneration = { guestTextInputGeneration },
+            recipientGeneration = { WaylandCompositor.textInputGeneration() },
         ).also { host ->
             host.onImeChanged = ::onPrimaryImeChanged
             host.onImeVisibility(windowImeVisible)
@@ -4544,7 +4539,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 HardwareRoute.GUEST -> false
                 HardwareRoute.TEXT -> {
                     val host = current.host ?: return false
-                    if (current.recipient != guestTextInputGeneration) return true
+                    if (current.recipient != WaylandCompositor.textInputGeneration()) return true
                     host.typeHardwareKey(event)
                     true
                 }
@@ -4554,7 +4549,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val held = if (evdev > 0) heldKeys.ownerMask(evdev) else 0
         val host = visibleAndroidKeyboard()
         if (held == 0 && host != null && host.handlesHardwareKey(event) && textInputDeliveryReady()) {
-            val recipient = guestTextInputGeneration
+            val recipient = WaylandCompositor.textInputGeneration()
             if (host.typeHardwareKey(event)) {
                 hardwarePresses[key] = HardwarePress(HardwareRoute.TEXT, event.downTime, host, evdev, recipient)
                 return true

@@ -894,6 +894,27 @@ class KeyboardHostTest {
     }
 
     @Config(sdk = [33])
+    @Test fun physicalBackspaceEditsTheNewRecipientInsteadOfOldComposition() {
+        var generation = 1
+        val bound = KeyboardHost(activity, { keys += it; true }, { texts += it }) { generation }
+        activity.setContentView(FrameLayout(activity).apply { addView(bound) })
+        bound.show()
+        idle()
+        val connection = bound.onCreateInputConnection(EditorInfo())!!
+        connection.setComposingText("abc", 1)
+
+        generation = 2
+        assertTrue(bound.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL)))
+        idle()
+
+        assertEquals(listOf("\b"), texts)
+        assertTrue(keys.isEmpty())
+        assertTrue(bound.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_E)))
+        idle()
+        assertEquals(listOf("\b", "e"), texts)
+    }
+
+    @Config(sdk = [33])
     @Test fun newInputConnectionStartsWithoutOldComposition() {
         host.show()
         idle()

@@ -498,6 +498,32 @@ int main(void)
     CHECK(g_n == 0);
     CHECK(g_head == NULL && g_tail == NULL);
 
+    /* A text posted for one recipient keeps that recipient even if focus moves before first deferral. */
+    g_n = 0;
+    g_fallback_accept = 1;
+    g_text_generation = 10;
+    droiddeck_host_text_commit("x11", 3);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_fallback_token > 0);
+    int queued_token = g_fallback_token;
+    droiddeck_host_text_commit("late", 4);
+    g_text_generation = 11;
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0);
+    droiddeck_host_text_input_fallback_complete(queued_token, DROIDDECK_TEXT_NOT_DELIVERED);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0);
+    CHECK(g_head == NULL && g_tail == NULL);
+
+    /* A non-deferred commit also drops when the recipient moves before it is delivered. */
+    g_n = 0;
+    g_fallback_accept = 0;
+    g_text_generation = 12;
+    droiddeck_host_text_commit("drift", 5);
+    g_text_generation = 13;
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0);
+
     close(g_wake[0]);
     close(g_wake[1]);
     return 0;

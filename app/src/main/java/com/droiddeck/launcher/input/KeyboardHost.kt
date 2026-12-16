@@ -230,10 +230,19 @@ class KeyboardHost(
         if (text.isNotEmpty() && composingRecipient == recipientGeneration()) type(text)
     }
 
+    /** Composition buffered for a previous guest recipient must not claim an edit. */
+    private fun dropStaleComposition() {
+        if (composingText.isNotEmpty() && composingRecipient != recipientGeneration()) {
+            composingText = ""
+            composingCursor = 0
+        }
+    }
+
     private fun deleteSurrounding(beforeLength: Int, afterLength: Int): Boolean {
         val before = beforeLength.coerceAtLeast(0)
         val after = afterLength.coerceAtLeast(0)
         if (before == 0 && after == 0) return true
+        dropStaleComposition()
         if (cancelDeadAccent()) return true
         val consumedBefore = minOf(before, composingCursor)
         val consumedAfter = minOf(after, composingText.length - composingCursor)
@@ -252,6 +261,7 @@ class KeyboardHost(
         val before = beforeLength.coerceAtLeast(0)
         val after = afterLength.coerceAtLeast(0)
         if (before == 0 && after == 0) return true
+        dropStaleComposition()
         if (cancelDeadAccent()) return true
         if (splitsPair(composingCursor)) return false
         val text = composingText
