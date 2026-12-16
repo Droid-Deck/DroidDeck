@@ -484,12 +484,17 @@ class AppInfoEquivalenceAndPlatformsTest(unittest.TestCase):
         self.assertEqual(platforms, {"42": ({"linux"}, "64", "game")})
         self.assertGreater(len(calls), 0)
         self.assertLessEqual(len(calls), 8)
-        # Missing / non-numeric / non-ASCII digit / leading-zero / >uint32 IDs return empty without decoding
+        # Missing / non-numeric / non-ASCII digit / leading-zero / >uint32 / oversized IDs return empty without decoding
         COMPAT["APPINFO_CACHE"].clear()
         with decoded_sections() as calls:
             self.assertEqual(
-                COMPAT["appinfo_platforms"](str(self.path), {"042", "abc", "\u00b2", "4294967296", "999"}), {})
+                COMPAT["appinfo_platforms"](str(self.path), {"042", "abc", "\u00b2", "4294967296", "9" * 5000, "999"}), {})
         self.assertEqual(calls, [])
+        # Oversized ID alongside a valid ID ignores the oversized string without raising ValueError
+        COMPAT["APPINFO_CACHE"].clear()
+        self.assertEqual(
+            COMPAT["appinfo_platforms"](str(self.path), {"42", "9" * 5000}),
+            {"42": ({"linux"}, "64", "game")})
         # Single-use iterator for wanted must not be consumed twice
         COMPAT["APPINFO_CACHE"].clear()
         self.assertEqual(COMPAT["appinfo_platforms"](str(self.path), iter(["42"])),
@@ -623,6 +628,8 @@ class AppInfoDiskCacheTest(unittest.TestCase):
         bad_key["entries"]["01"] = bad_key["entries"].pop("1")
         bad_nonnumeric = json.loads(json.dumps(valid_payload))
         bad_nonnumeric["entries"]["abc"] = bad_nonnumeric["entries"].pop("1")
+        bad_oversized_key = json.loads(json.dumps(valid_payload))
+        bad_oversized_key["entries"]["9" * 5000] = bad_oversized_key["entries"].pop("1")
         bad_launch_opt_null = json.loads(json.dumps(valid_payload))
         bad_launch_opt_null["entries"]["1"][7] = [None]
         bad_launch_opt_shape = json.loads(json.dumps(valid_payload))
@@ -637,6 +644,7 @@ class AppInfoDiskCacheTest(unittest.TestCase):
             deep_json,
             json.dumps(bad_key).encode("utf-8"),
             json.dumps(bad_nonnumeric).encode("utf-8"),
+            json.dumps(bad_oversized_key).encode("utf-8"),
             json.dumps(bad_launch_opt_null).encode("utf-8"),
             json.dumps(bad_launch_opt_shape).encode("utf-8"),
         ):

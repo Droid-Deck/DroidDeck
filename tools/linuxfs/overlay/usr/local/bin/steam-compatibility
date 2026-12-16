@@ -960,7 +960,7 @@ _LAUNCH_OPTION_KEYS = frozenset(("key", "executable", "arguments", "workingdir",
 
 
 def _canonical_uint32(value):
-    return (isinstance(value, str) and value.isascii() and value.isdigit()
+    return (isinstance(value, str) and len(value) <= 10 and value.isascii() and value.isdigit()
             and (value == "0" or not value.startswith("0")) and int(value) <= 0xFFFFFFFF)
 
 
