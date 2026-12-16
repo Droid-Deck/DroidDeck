@@ -1364,7 +1364,7 @@ object ComponentsManager {
     fun pinnedAutoDxvk(context: Context): String? =
         pinnedAutoDxvk(context, ComponentUpdater.rejectedDxvkNightlies(context))
 
-    private fun pinnedAutoDxvk(context: Context, rejected: Set<String>): String? =
+    internal fun pinnedAutoDxvk(context: Context, rejected: Set<String>): String? =
         if (SessionPrefs.componentMode(context, "dxvk") == ComponentUpdates.AUTO) {
             val latest = if (GpuInfo.detect().family == GpuInfo.Family.A6XX)
                 adreno6xxNightlies(catalog(context, false).items, rejected).second else null
@@ -1448,8 +1448,10 @@ object ComponentsManager {
 
     private val forcedLock = Any()
 
-    fun ensureForcedPackages(context: Context): String? {
-        val rejected = ComponentUpdater.rejectedDxvkNightlies(context)
+    fun ensureForcedPackages(context: Context): String? =
+        ensureForcedPackages(context, ComponentUpdater.rejectedDxvkNightlies(context))
+
+    internal fun ensureForcedPackages(context: Context, rejected: Set<String>): String? {
         val pinnedAuto = pinnedAutoDxvk(context, rejected) != null
         val trials = mutableListOf<ForcedDxvkTrial>()
         val result = synchronized(forcedLock) { ensureForcedPackages(
