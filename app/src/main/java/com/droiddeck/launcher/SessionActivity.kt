@@ -652,7 +652,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
      * Touching the menu on the other display gives that display system focus, and when the menu closes the activity
      * left on top there (the device's own launcher on the Thor) keeps it. The session then drops out of Android's
      * top-app group and the game runs at about half its frame rate at the same clocks. So once the menu closes, focus
-     * comes back here, but only when the menu's own touch moved it, never from an app the user opened over there.
+     * comes back here when the menu's own touch moved it. An app the user opened over there is answered by
+     * [otherAppTookFocus] instead.
      */
     private fun reclaimFocusAfterMenu() {
         if (!menuTouchedElsewhere) return
@@ -673,9 +674,40 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         com.droiddeck.launcher.ui.DualScreenPanel.moveTaskToFront(this, taskId)
     }
 
+    private var otherAppReclaimedAt = 0L
+
+    /**
+     * An app on the other display (Cocoon, a browser) took the focus with a touch there. Until the session has it back
+     * it sits at adj 50, which the Thor's lmkd kills on any critical event, and runs at about half its frame rate.
+     * So it takes the focus back after a few seconds; touches on that app keep working, as each one moves the focus
+     * there again. A touch within [OTHER_APP_BACKOFF_MS] of taking it back means the app is in use (a keyboard
+     * open there closes when the focus leaves), so then it keeps the focus until the session is next in front.
+     */
+    private fun otherAppTookFocus() {
+        uiHandler.removeCallbacks(otherAppReclaim)
+        if (!resumed || pipUi || menuTouchedElsewhere || drawerOpenState || !SessionState.running) return
+        val now = SystemClock.uptimeMillis()
+        if (now - otherDisplayTouchedAt < FOCUS_RECLAIM_WINDOW_MS) return
+        if (now - otherAppReclaimedAt < OTHER_APP_BACKOFF_MS) {
+            Log.i(TAG, "the app on the other display was touched again; leaving it the focus")
+            return
+        }
+        uiHandler.postDelayed(otherAppReclaim, OTHER_APP_RECLAIM_MS)
+    }
+
+    private val otherAppReclaim = Runnable {
+        if (topResumed || !resumed || !started || isFinishing || drawerOpenState || pipUi || isInPictureInPictureMode ||
+            !SessionState.running || com.droiddeck.launcher.ui.SessionTyping.focused ||
+            android.os.Build.VERSION.SDK_INT < 29) return@Runnable
+        Log.i(TAG, "an app on the other display has held the focus for ${OTHER_APP_RECLAIM_MS / 1000} s; taking it back")
+        otherAppReclaimedAt = SystemClock.uptimeMillis()
+        com.droiddeck.launcher.ui.DualScreenPanel.moveTaskToFront(this, taskId)
+    }
+
     /** The menu closed to open an app, or the session is leaving: nothing is taken back. */
     private fun cancelFocusReclaim() {
         uiHandler.removeCallbacks(focusReclaim)
+        uiHandler.removeCallbacks(otherAppReclaim)
         menuTouchedElsewhere = false
         dockedMenuClosedAt = 0L
     }
@@ -7315,6 +7347,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         uiHandler.removeCallbacks(topBackRetry)
         takeTopBack()
         if (!isTopResumedActivity) focusLeftForOtherDisplay()
+        if (isTopResumedActivity) uiHandler.removeCallbacks(otherAppReclaim) else otherAppTookFocus()
         updateKeepTop()
     }
 
@@ -8212,6 +8245,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         private const val FOCUS_RECLAIM_DELAY_MS = 400L
         private const val FOCUS_RECLAIM_WINDOW_MS = 1500L
         private const val KEEP_TOP_START_MS = 2_000L
+        private const val OTHER_APP_RECLAIM_MS = 5_000L
+        private const val OTHER_APP_BACKOFF_MS = 10_000L
         const val EXTRA_RETURN_HOME = "returnHome"
         private const val BLUETOOTH_CONNECT = "android.permission.BLUETOOTH_CONNECT"
         private const val REQUEST_BLUETOOTH = 31

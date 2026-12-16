@@ -305,6 +305,11 @@ device:
   devices with the Game Assistant the session therefore asks for transient audio focus (game usage,
   so music from other apps is ducked rather than stopped) when it comes to the front with a page
   up, keeps it until it leaves the front, and only then raises the guard.
+- With no page up, an app on the second screen (Cocoon, a browser) takes the focus when it is
+  touched, and the session drops to 50 for as long as it keeps it. On the Thor lmkd killed a session
+  there 2.5 minutes after a touch on Cocoon. The session now takes the focus back 5 s after such a
+  touch. A touch on that app within 10 s of that means it is being used (a keyboard open there
+  closes when the focus leaves), so it then keeps the focus until the session is next in front.
 
 What a game does to the zone, measured with a probe that takes GPU memory through the same ioctl:
 
