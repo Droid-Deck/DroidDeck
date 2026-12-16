@@ -2457,11 +2457,6 @@ static int find_opaque_cover(const struct vkp_draw *draws, int n, int scene_w, i
             return 1;
     }
 
-    /*
-     * A scene may be completely covered by several opaque draws. Keep the
-     * common single-draw path above allocation-free, and conservatively limit
-     * the union check so an unusually deep surface tree falls back to clearing.
-     */
     enum { COVER_MAX_DRAWS = 64 };
     if (!to_scene || !draws || n < 2 || n > COVER_MAX_DRAWS || scene_w <= 0 || scene_h <= 0)
         return 0;
