@@ -104,6 +104,32 @@ class ForcedPackageTest {
         assertTrue(applied.isEmpty())
     }
 
+    @Test fun arm64ecNightlyCanBeInstalledWithoutPlainNightly() {
+        proton("dd-proton")
+        proton("valve")
+        val arm64ec = item("DD-dxvk-arm64ec-3.2.1+11-nightly.wcp", ComponentsManager.DD_NIGHTLY)
+        val cache = File(context.filesDir, "components/catalog.json")
+        cache.parentFile!!.mkdirs()
+        cache.writeText(JSONObject().put("fetchedAt", System.currentTimeMillis())
+            .put("items", JSONArray().put(JSONObject().put("file", arm64ec.file).put("comp", arm64ec.comp)
+                .put("release", arm64ec.release).put("url", arm64ec.url).put("size", arm64ec.size).put("digest", arm64ec.digest)))
+            .toString())
+        val fetched = mutableListOf<String>()
+        val plain = mutableListOf<String>()
+        val auto = mutableListOf<String>()
+
+        installAuto(
+            gpu(644, GpuInfo.Family.A6XX),
+            fetch = { fetched += it.file },
+            apply = { id, file -> plain += "$id $file"; "" },
+            applyAuto = { id, file -> auto += "$id $file"; "" },
+        )
+
+        assertEquals(listOf("valve $dxvk2"), plain)
+        assertEquals(listOf("dd-proton ${arm64ec.file}"), auto)
+        assertEquals(listOf(dxvk2, arm64ec.file), fetched)
+    }
+
     @Test fun dxvkAutoGivesDroidDeckProtonGplasyncAndOtherProtonsKeepDxvk2() {
         proton("dd-proton")
         proton("valve")
