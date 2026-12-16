@@ -139,6 +139,63 @@ class MachlatorToolTest(unittest.TestCase):
         self.assertIn("DISABLE_VK_LAYER_VALVE_steam_fossilize_1=1", environment)
         self.assertTrue((compat / "machlator" / "logs").is_dir())
 
+    def launch(self, **extra):
+        self.make_runtime('#!/bin/sh\nprintf "%%s\\n" "$2" >> %s\n' % (self.tmp / "data-dirs"))
+        launcher = self.tmp / "machlator-tool"
+        launcher.write_text(COMPAT["MAC_LAUNCHER_SH"].replace(COMPAT["MAC_RUNTIME"], str(self.runtime)))
+        launcher.chmod(0o755)
+        cloud = self.tmp / "cloud"
+        cloud.write_text('#!/bin/sh\necho "$*" >> %s.log\n' % cloud)
+        cloud.chmod(0o755)
+        env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(self.tmp / "compat"), SteamAppId="1562430",
+                   HOME=str(self.tmp), DD_MACHLATOR_APPS=str(self.tmp / "apps"), DD_MACHLATOR_CLOUD=str(cloud), **extra)
+        subprocess.run([str(launcher), "run", "/games/x.app"], env=env, check=True)
+        return (self.tmp / "data-dirs").read_text().splitlines()[-1]
+
+    def test_each_steam_account_plays_in_a_folder_of_its_own(self):
+        if shutil.which("bash") is None or os.name == "nt":
+            self.skipTest("needs bash")
+        first = str(self.tmp / "compat" / "machlator")
+        self.assertEqual(self.launch(SteamAppUser="first"), first)
+        self.assertEqual(self.launch(SteamAppUser="second"), first + "-second")
+        self.assertEqual(self.launch(SteamAppUser="first"), first)
+        self.assertEqual(self.launch(SteamAppUser="../se cond"), first + "-.._se_cond")
+        self.assertEqual(self.launch(SteamAppUser=""), first)
+        self.assertEqual((self.tmp / "cloud.log").read_text().splitlines()[2:4],
+                         ["sync --budget 60 %s-second 1562430" % first, "sync %s-second 1562430" % first])
+
+    def test_the_launcher_names_itself_while_the_game_runs_and_leaves_the_last_sync_to_the_steam_helper(self):
+        if shutil.which("bash") is None or shutil.which("pgrep") is None or os.name == "nt":
+            self.skipTest("needs bash and pgrep")
+        playing = self.tmp / "compat" / "machlator" / "logs" / "windows-cloud.playing"
+        seen = self.tmp / "seen"
+        self.make_runtime('#!/bin/sh\ncat %s > %s\necho " $PPID" >> %s\n' % (playing, seen, seen))
+        launcher = self.tmp / "machlator-tool"
+        launcher.write_text(COMPAT["MAC_LAUNCHER_SH"].replace(COMPAT["MAC_RUNTIME"], str(self.runtime)))
+        launcher.chmod(0o755)
+        cloud = self.tmp / "cloud"
+        cloud.write_text('#!/bin/sh\necho "$1 $2" >> %s.log\n' % cloud)
+        cloud.chmod(0o755)
+        env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(self.tmp / "compat"), SteamAppId="1562430",
+                   HOME=str(self.tmp), DD_MACHLATOR_APPS=str(self.tmp / "apps"), DD_MACHLATOR_CLOUD=str(cloud))
+        # No Steam helper in this session: the launcher sends the saves itself and takes its name back.
+        subprocess.run([str(launcher), "run", "/games/x.app"], env=env, check=True)
+        named, parent = seen.read_text().split("\n")[0].split(), seen.read_text().split()[-1]
+        self.assertEqual(named[0], parent)
+        self.assertEqual(len(named), 2)
+        self.assertEqual((self.tmp / "cloud.log").read_text().splitlines(), ["sync --budget", "sync %s" % playing.parents[1]])
+        self.assertFalse(playing.exists())
+        helper = subprocess.Popen(["bash", "-c", "exec -a droiddeck-steam-compat sleep 30"])
+        self.addCleanup(helper.wait)
+        self.addCleanup(helper.kill)
+        for _ in range(100):
+            if subprocess.run(["pgrep", "-f", "droiddeck-steam-compat"], capture_output=True).returncode == 0:
+                break
+            time.sleep(0.05)
+        subprocess.run([str(launcher), "run", "/games/x.app"], env=env, check=True)
+        self.assertEqual(len((self.tmp / "cloud.log").read_text().splitlines()), 3, "only the sync before the game")
+        self.assertEqual(playing.read_text().split()[0], seen.read_text().split()[-1])
+
     def test_launcher_ends_with_the_games_exit_code(self):
         if shutil.which("bash") is None or os.name == "nt":
             self.skipTest("needs bash")

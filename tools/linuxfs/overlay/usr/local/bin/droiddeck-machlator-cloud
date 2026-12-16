@@ -8,9 +8,11 @@ same service the client uses for Auto-Cloud) for the game's cloud files, keeps t
 Mac home in a cache beside it, links them into the home, and sends saves made or changed here back under their Windows
 names. Machlator's own cloud copy of the home skips links, so these saves stay out of it.
 
-The launcher holds logs/windows-cloud.lock from before its first sync until after its last. A sync asked for outside a
-launch (--if-free: Steam reported the game out of sync, or the player asked Steam to retry) runs only while that lock is
-free, and stops fetching once a launch waits for it (logs/windows-cloud.waiting holds the launcher's pid).
+The launcher holds logs/windows-cloud.lock from before its first sync until it ends. Steam stops the launcher with the
+game, so the sync after a game is not the launcher's: the session's Steam helper starts it once the launcher is gone. That
+sync, and one asked for in Steam (the game reported out of sync, or the player's retry), run with --if-free: only while
+the lock is free, and they stop fetching once a launch waits for them (logs/windows-cloud.waiting holds the launcher's
+pid).
 
     droiddeck-machlator-cloud sync [--budget <seconds> | --if-free] <machlator data dir> <appid>
 """
@@ -48,7 +50,7 @@ EDUPLICATE = 29
 # Steam's answer while an upload for the app is open: its own, or one a stopped sync left behind.
 EPENDING = 108
 PENDING_WAIT = 4
-PENDING_TRIES = 10
+PENDING_TRIES = 30
 
 
 def say(msg):
@@ -176,6 +178,9 @@ CALL_JS = """(async () => {
 })()"""
 
 
+SETTLE_JS = "Boolean(window.__droiddeckCloud && window.__droiddeckCloud.settle(%d))"
+
+
 class SteamError(Exception):
     eresult = None
 
@@ -272,7 +277,8 @@ class DevTools:
                 result = reply.get("result", {})
                 if "exceptionDetails" in result:
                     details = result["exceptionDetails"]
-                    raise SteamError((details.get("exception") or {}).get("description") or details.get("text"))
+                    said = (details.get("exception") or {}).get("description") or details.get("text") or "error"
+                    raise SteamError(said.splitlines()[0])
                 return result.get("result", {}).get("value")
         except socket.timeout:
             raise SteamError("Steam's UI did not answer in %ds" % self.timeout)
@@ -348,7 +354,6 @@ class Sync:
         self.cache = data_dir / "windows-cloud"
         self.state_path = self.cache / "state.json"
         self.owner_path = self.cache / "account"
-        self.shared_path = self.cache / "other-account"
         self.open_path = self.cache / "upload"
         self.waiting_path = Path(data_dir) / "logs" / "windows-cloud.waiting"
         self.yields = False
@@ -646,12 +651,6 @@ class Sync:
             owner = ""
         if owner and owner != account:
             say("these saves are synced with Steam account %s, not the signed-in %s: left alone" % (owner, account))
-            # What the home held before this account's game could write to it: the owner's own unsent saves are in it.
-            if not self.shared_path.exists():
-                had = {name: self.local_sha(path) for name, path in self.local_files().items()}
-                tmp = self.shared_path.with_name("other-account.part")
-                tmp.write_text(json.dumps({"account": account, "had": {n: h for n, h in had.items() if h}}))
-                os.replace(tmp, self.shared_path)
             return
         if not owner:
             self.cache.mkdir(parents=True, exist_ok=True)
@@ -665,21 +664,10 @@ class Sync:
 
         # Made or changed here: sent up unless the cloud changed since this device last synced the file.
         changed, conflicts, held = {}, [], set()
-        # Another account's game ran in this home since the last sync. What it wrote is never sent as the owner's:
-        # it stays in the home, recorded as not the owner's, until the owner's game writes that save again or the
-        # cloud's copy changes (then it is kept aside and the cloud's copy comes in).
-        shared, had = self.shared_path.exists(), {}
-        if shared:
-            try:
-                had = json.loads(self.shared_path.read_text()).get("had", {})
-            except (OSError, ValueError, AttributeError):
-                pass
-        unread = False
         for name, path in local.items():
             synced = self.state.get(name, {}).get("sha")
             remote = mapped.get(name, {}).get("sha")
             sha = self.local_sha(path)
-            unread = unread or sha is None
             if sha is None or sha == remote:
                 if sha and not path.is_symlink():
                     self.adopt(name, path)
@@ -687,14 +675,6 @@ class Sync:
                     self.state[name] = {"sha": sha}
                 continue
             if sha == synced:
-                continue
-            if shared and had.get(name) != sha:
-                self.state[name] = {**self.state.get(name, {}), "foreign": sha}
-            if sha == self.state.get(name, {}).get("foreign"):
-                if remote and remote != synced:
-                    conflicts.append(name)
-                else:
-                    held.add(name)
                 continue
             # Older than the cloud's copy is never the game's own write: Machlator's home archive can carry a save made
             # on another device and put it back over the link before the game starts.
@@ -709,16 +689,6 @@ class Sync:
                     held.add(name)  # neither copy replaces the other until the next sync can keep both
                     continue
             changed[name] = path
-        # A save that account removed is not the owner's deletion either, and comes back from the cloud. While a
-        # folder or a save could not be read, what that account did is not all known yet: the records stay.
-        complete = self.scan_complete and not unread
-        if complete:
-            for name in [n for n, s in self.state.items() if n not in local and (shared or "foreign" in s)]:
-                self.state.pop(name)
-        if shared:
-            self.save_state()
-            if complete:
-                self.shared_path.unlink()
         # Deleted here: only files this device had in step with the cloud, and only while the game's folder still
         # holds something (an emptied or missing folder is not the player deleting every save) and could all be read.
         deleted = [n for n, s in self.state.items() if n not in local and n in mapped
@@ -910,11 +880,18 @@ def sync_once(data_dir, appid, budget, if_free):
     for each in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(each, stop)
     try:
-        sync = Sync(data_dir, appid, DevTools(port))
+        steam = DevTools(port)
+        sync = Sync(data_dir, appid, steam)
         sync.yields = if_free
-        sync.run(budget)
+        try:
+            sync.run(budget)
+        finally:
+            # An upload of Steam's own that was refused while this one was open is sent again by Steam.
+            if if_free:
+                steam.evaluate(SETTLE_JS % appid)
     except (OSError, ValueError, SteamError) as e:
         say("saves not synced: %s" % e)
+        return 1
     return 0
 
 

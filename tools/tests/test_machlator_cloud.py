@@ -69,6 +69,10 @@ class FakeCloud:
     def account(self):
         return self.steam_id
 
+    def evaluate(self, expression):
+        self.evaluated = getattr(self, "evaluated", []) + [expression]
+        return False
+
     def call(self, method, body):
         req = MC.unpb(body)
         self.calls.append(method)
@@ -273,38 +277,6 @@ class SyncTest(unittest.TestCase):
         kept = list((self.data / "windows-cloud" / "conflicts").rglob("sav.dat.*"))
         self.assertEqual([k.read_bytes() for k in kept], [b"handheld"])
 
-    def test_what_another_account_wrote_here_is_never_sent_as_the_owners(self):
-        self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"one", ts=1000)
-        self.sync()
-        owner, files = self.cloud.steam_id, dict(self.cloud.files)
-        self.cloud.steam_id = "76561198000000002"
-        self.cloud.files = {}
-        self.sync()
-        edited = self.saves / "ManualSave-1" / "sav.dat"
-        edited.unlink()
-        edited.write_bytes(b"theirs")
-        os.utime(edited, (5000, 5000))
-        made = self.saves / "ManualSave-9" / "sav.dat"
-        made.parent.mkdir()
-        made.write_bytes(b"theirs too")
-        self.cloud.steam_id, self.cloud.files = owner, files
-        for _ in range(2):
-            self.sync()
-            self.assertNotIn("Cloud.BeginAppUploadBatch#1", self.cloud.calls)
-            self.assertEqual(self.cloud.files[PREFIX + "ManualSave-1/sav.dat"][0], b"one")
-            self.assertEqual(edited.read_bytes(), b"theirs")
-            self.assertEqual(made.read_bytes(), b"theirs too")
-        # The owner's game writing the slot makes it theirs again.
-        made.write_bytes(b"the owner played")
-        self.sync()
-        self.assertEqual(self.cloud.files[PREFIX + "ManualSave-9/sav.dat"][0], b"the owner played")
-        # A newer copy from the PC comes in, and the other account's is kept aside.
-        self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"pc later", ts=9000)
-        self.sync()
-        self.assertEqual(edited.read_bytes(), b"pc later")
-        kept = list((self.data / "windows-cloud" / "conflicts").rglob("sav.dat.*"))
-        self.assertEqual([k.read_bytes() for k in kept], [b"theirs"])
-
     def test_a_refused_transfer_leaves_the_clouds_copy_as_it_was(self):
         self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"one")
         self.sync()
@@ -341,43 +313,6 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(self.cloud.files[PREFIX + "ManualSave-1/100.dat"][0], b"without")
         self.assertEqual((self.saves / "ManualSave-1" / "100%.dat").read_bytes(), b"with")
         self.assertEqual((self.saves / "ManualSave-1" / "100.dat").read_bytes(), b"without")
-
-    def test_the_owners_unsent_save_is_still_theirs_after_another_account_signed_in(self):
-        self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"one")
-        self.sync()
-        mine = self.saves / "ManualSave-2" / "sav.dat"
-        mine.parent.mkdir()
-        mine.write_bytes(b"made before the other account")
-        owner, files = self.cloud.steam_id, dict(self.cloud.files)
-        self.cloud.steam_id, self.cloud.files = "76561198000000002", {}
-        self.sync()
-        theirs = self.saves / "ManualSave-3" / "sav.dat"
-        theirs.parent.mkdir()
-        theirs.write_bytes(b"theirs")
-        self.sync()
-        self.cloud.steam_id, self.cloud.files = owner, files
-        self.sync()
-        self.assertEqual(self.cloud.files[PREFIX + "ManualSave-2/sav.dat"][0], b"made before the other account")
-        self.assertNotIn(PREFIX + "ManualSave-3/sav.dat", self.cloud.files)
-
-    def test_what_another_account_wrote_stays_out_while_a_save_cannot_be_read(self):
-        self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"one")
-        self.sync()
-        owner, files = self.cloud.steam_id, dict(self.cloud.files)
-        self.cloud.steam_id, self.cloud.files = "76561198000000002", {}
-        self.sync()
-        theirs = self.saves / "ManualSave-3" / "sav.dat"
-        theirs.parent.mkdir()
-        theirs.write_bytes(b"theirs")
-        self.cloud.steam_id, self.cloud.files = owner, files
-        read = MC.sha1
-        with mock.patch.object(MC, "sha1", lambda path: (_ for _ in ()).throw(OSError("unreadable"))
-                               if "ManualSave-3" in str(path) else read(path)):
-            self.sync()
-        self.assertTrue((self.data / "windows-cloud" / "other-account").exists())
-        self.sync()
-        self.assertNotIn(PREFIX + "ManualSave-3/sav.dat", self.cloud.files)
-        self.assertFalse((self.data / "windows-cloud" / "other-account").exists())
 
     def test_a_newer_cloud_copy_that_cannot_be_linked_leaves_the_save_in_its_slot(self):
         name = PREFIX + "QuickSave-1/sav.dat"
@@ -567,24 +502,6 @@ class SyncTest(unittest.TestCase):
         self.assertEqual((self.saves / "ManualSave-1" / "sav.dat").read_bytes(), b"first account")
         self.assertIn("left alone", self.log.getvalue())
 
-    def test_a_save_removed_while_another_account_played_is_not_the_owners_deletion(self):
-        self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"one")
-        self.cloud.put(PREFIX + "ManualSave-2/sav.dat", b"two")
-        self.sync()
-        owner, files = self.cloud.steam_id, dict(self.cloud.files)
-        self.cloud.steam_id = "76561198000000002"
-        self.cloud.files = {}
-        self.sync()
-        (self.saves / "ManualSave-1" / "sav.dat").unlink()
-        self.cloud.steam_id, self.cloud.files = owner, files
-        self.sync()
-        self.assertNotIn("Cloud.ClientDeleteFile#1", self.cloud.calls)
-        self.assertEqual((self.saves / "ManualSave-1" / "sav.dat").read_bytes(), b"one")
-        # The owner's own later deletion still goes up.
-        (self.saves / "ManualSave-1" / "sav.dat").unlink()
-        self.sync()
-        self.assertNotIn(PREFIX + "ManualSave-1/sav.dat", self.cloud.files)
-
     def test_nothing_is_sent_once_the_signed_in_account_changes_during_a_sync(self):
         self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"one")
         self.sync()
@@ -614,6 +531,7 @@ class SyncTest(unittest.TestCase):
             with contextlib.redirect_stdout(self.log):
                 self.assertEqual(MC.main(asked), 0)
         self.assertEqual((self.saves / "ManualSave-1" / "sav.dat").read_bytes(), b"one")
+        self.assertEqual(self.cloud.evaluated, [MC.SETTLE_JS % APP])
 
     def test_a_sync_asked_for_in_steam_stops_fetching_once_a_launch_waits(self):
         self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"one", 1000, ("All",))

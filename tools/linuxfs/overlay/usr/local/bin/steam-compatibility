@@ -703,6 +703,14 @@ dd_game_cpus
 # Fossilize follows the runtime's pipeline creation into an invalid jump; the runtime keeps its own pipeline cache.
 export DISABLE_VK_LAYER_VALVE_steam_fossilize_1=1
 data=${STEAM_COMPAT_DATA_PATH:-$HOME/.local/share/machlator/${SteamAppId:-0}}/machlator
+# Steam keeps one compatibility folder per game for every account on the device. The first account to play has this
+# folder; any other gets its own beside it, so no account's game ever writes in another's home or saves.
+user=$(printf %s "${SteamAppUser:-}" | tr -c 'A-Za-z0-9_.-' _)
+if [ -n "$user" ]; then
+  mkdir -p "$data"
+  [ -s "$data/steam-account" ] || printf %s "$user" > "$data/steam-account"
+  [ "$(cat "$data/steam-account")" = "$user" ] || data=$data-$user
+fi
 mkdir -p "$data/logs"
 if [ -z "${MACHLATOR_STEAM_LIBDIR:-}" ] && [ -f "${STEAM_COMPAT_CLIENT_INSTALL_PATH:-$HOME/.local/share/Steam}/linuxarm64/steamclient.so" ]; then
   export MACHLATOR_STEAM_LIBDIR=${STEAM_COMPAT_CLIENT_INSTALL_PATH:-$HOME/.local/share/Steam}/linuxarm64
@@ -744,6 +752,9 @@ if command -v flock > /dev/null 2>&1 && exec 9>> "$data/logs/windows-cloud.lock"
 fi
 windows_cloud --budget 60
 [ -z "$stopped" ] || exit 143
+# This launcher's pid and start time (/proc/<pid>/stat field 22): while that process lives, the game is being played.
+playing=$(sed 's/.*) //' "/proc/$$/stat" 2>/dev/null | cut -d' ' -f20)
+[ -z "$playing" ] || [ -z "${SteamAppId:-}" ] || echo "$$ $playing" > "$data/logs/windows-cloud.playing"
 ${DD_TASKSET:-} @RUNTIME@ --data "$data" "$@" > "$data/logs/last-run.txt" 2>&1 9>&- &
 started $!
 # droiddeck-session passes touches through to the games listed here while their process lives (Machlator makes a
@@ -754,9 +765,15 @@ start=$(sed 's/.*) //' "/proc/$child/stat" 2>/dev/null | cut -d' ' -f20)
   echo "$SteamAppId $child $start" >> "${DD_MACHLATOR_APPS:-/tmp/droiddeck-machlator-apps}"
 reap
 game_rc=$rc
-# Saves still go up after a game that was stopped; another stop ends that sync.
+# Steam stops this launcher together with the game, so the saves are not sent from here: the session's Steam helper
+# sees that the launcher named in windows-cloud.playing is gone, however it ended, and runs the sync. Without that
+# helper the sync runs here, and a stop can end it.
 stopped=
+if pgrep -f droiddeck-steam-compat > /dev/null 2>&1; then
+  exit "$game_rc"
+fi
 windows_cloud
+rm -f "$data/logs/windows-cloud.playing"
 exit "$game_rc"
 """.replace("@RUNTIME@", MAC_RUNTIME)
 
