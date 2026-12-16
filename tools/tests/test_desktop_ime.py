@@ -208,7 +208,7 @@ class DesktopImeTest(unittest.TestCase):
         self.assertEqual(b'\x00', client.recv(1))
         self.assert_compositor_quiet()
 
-    def test_a_field_closed_before_the_commit_is_processed_is_not_reported_as_delivered(self):
+    def test_focus_loss_after_submission_is_not_a_fallback_rejection(self):
         self.focus(serial=2)
         with self.open_text('abc') as client:
             expected = self.commit_message(100, 2, 'abc')
@@ -217,7 +217,7 @@ class DesktopImeTest(unittest.TestCase):
             self.server.sendall(message(3, 1, struct.pack('<I', 100)))
             self.assertEqual(message(100, 0), self.read(8))
             self.server.sendall(message(4, 0, struct.pack('<I', 0)) + message(1, 1, struct.pack('<I', 4)))
-            self.assertEqual(b'\x00', client.recv(1))
+            self.assertEqual(b'\x02', client.recv(1))
 
     def test_a_stalled_text_client_does_not_block_the_compositor_connection(self):
         client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -260,7 +260,8 @@ class DesktopImeTest(unittest.TestCase):
                 targets.append(True)
                 return None
 
-        path = str(self.session / 'ime-text.sock')
+        path = helper['InputMethodRelay'](str(self.session / 'ime-text.sock'))
+        self.addCleanup(path.close)
         self.assertFalse(helper['deliver'](Bridge(), 'abc', None, path))
         self.assertEqual([True], targets, 'without a focused field the text must fall back to X11')
         self.focus(serial=1)
@@ -273,7 +274,7 @@ class DesktopImeTest(unittest.TestCase):
         worker.join(5)
         self.assertEqual([True], result)
         self.assertEqual([True], targets, 'committed text must not also be typed through X11')
-        self.assertFalse(helper['deliver'](Bridge(), 'abc', None, str(self.session / 'missing.sock')))
+        self.assertFalse(helper['deliver'](Bridge(), 'abc', None, helper['InputMethodRelay'](str(self.session / 'missing.sock'))))
         self.assertEqual([True, True], targets)
 
     def fake_input_method(self, respond):
@@ -307,7 +308,7 @@ class DesktopImeTest(unittest.TestCase):
             time.sleep(1.5)
             client.sendall(b'\x01')
 
-        self.assertTrue(helper['deliver'](Bridge(), 'abc', None, self.fake_input_method(slow)))
+        self.assertTrue(helper['deliver'](Bridge(), 'abc', None, helper['InputMethodRelay'](self.fake_input_method(slow))))
         self.assertEqual([], targets, 'acknowledged text must not also be typed through X11')
 
     def test_x11_helper_leaves_an_unacknowledged_commit_unresolved(self):
@@ -319,7 +320,7 @@ class DesktopImeTest(unittest.TestCase):
                 targets.append(True)
                 return None
 
-        self.assertIsNone(helper['deliver'](Bridge(), 'abc', None, self.fake_input_method(lambda client: None)))
+        self.assertIsNone(helper['deliver'](Bridge(), 'abc', None, helper['InputMethodRelay'](self.fake_input_method(lambda client: None))))
         self.assertEqual([], targets, 'text that may already be committed must not be typed through X11')
         server, peer = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
         self.addCleanup(peer.close)
@@ -327,6 +328,30 @@ class DesktopImeTest(unittest.TestCase):
             helper['answer'](server, None)
         peer.settimeout(5)
         self.assertEqual(b'', peer.recv(1), 'an unresolved delivery must not be answered as accepted or rejected')
+
+    def test_recovery_probe_waits_for_the_ime_barrier_after_a_timeout(self):
+        helper = runpy.run_path(str(HELPER))
+        helper['InputMethodRelay'].commit.__globals__['INPUT_METHOD_COMMIT_TIMEOUT'] = 0.05
+        release = threading.Event()
+        self.addCleanup(release.set)
+        relay = helper['InputMethodRelay'](self.fake_input_method(
+            lambda client: (release.wait(5), client.sendall(b'\x01'))))
+        self.addCleanup(relay.close)
+        self.assertIsNone(relay.commit('abc', None))
+
+        def probe():
+            server, peer = socket.socketpair()
+            with server, peer:
+                peer.settimeout(1)
+                peer.sendall(b'\0' * 4)
+                peer.shutdown(socket.SHUT_WR)
+                helper['serve_connection'](server, None, relay)
+                return peer.recv(1)
+
+        self.assertEqual(b'', probe(), 'a helper probe is not a compositor barrier')
+        release.set()
+        self.assertTrue(select.select([relay.pending], [], [], 2)[0])
+        self.assertEqual(b'\x00', probe(), 'the drained IME no longer blocks recovery')
 
     def test_x11_helper_falls_back_when_the_input_method_rejects(self):
         helper = runpy.run_path(str(HELPER))
@@ -338,7 +363,7 @@ class DesktopImeTest(unittest.TestCase):
                 return None
 
         self.assertFalse(helper['deliver'](Bridge(), 'abc', None,
-                                           self.fake_input_method(lambda client: client.sendall(b'\x00'))))
+                                           helper['InputMethodRelay'](self.fake_input_method(lambda client: client.sendall(b'\x00')))))
         self.assertEqual([True], targets)
 
     def test_x11_helper_drops_text_cancelled_while_reaching_the_input_method(self):
@@ -352,7 +377,7 @@ class DesktopImeTest(unittest.TestCase):
 
         self.focus()
         answers = iter([False, True, True])
-        self.assertFalse(helper['deliver'](Bridge(), 'abc', lambda: next(answers), str(self.session / 'ime-text.sock')))
+        self.assertFalse(helper['deliver'](Bridge(), 'abc', lambda: next(answers), helper['InputMethodRelay'](str(self.session / 'ime-text.sock'))))
         self.assert_compositor_quiet()
         self.assertEqual([], targets, 'cancelled text must not fall back to X11')
 

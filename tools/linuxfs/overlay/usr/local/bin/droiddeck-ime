@@ -148,7 +148,7 @@ def read_text(client, entry, readable):
 def reply(client, committed):
     with client:
         try:
-            client.sendall(b"\x01" if committed else b"\x00")
+            client.sendall(b"\x02" if committed is None else b"\x01" if committed else b"\x00")
         except OSError:
             pass
 
@@ -271,7 +271,7 @@ def serve(conn, report, listener, waiting, readers):
                 free.extend(struct.unpack_from("<I", payload))
             elif obj in waiting and opcode == 0:
                 client, target = waiting.pop(obj)
-                reply(client, target is not None)
+                reply(client, True if target is not None else None)
             elif obj == REGISTRY_ID and opcode == 0:
                 (name,) = struct.unpack_from("<I", payload)
                 interface, offset = read_string(payload, 4)

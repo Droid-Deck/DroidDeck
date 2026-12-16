@@ -367,33 +367,60 @@ def _cancellation_probe(connection):
     return lambda: bool(poller.poll(0))
 
 
-def commit_to_input_method(path, text, cancelled=None):
-    data = text.encode('utf-8')
-    client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    try:
+class InputMethodRelay:
+    """Keep the outstanding reply across Android timeouts and recovery probes."""
+
+    def __init__(self, path):
+        self.path = path
+        self.pending = None
+
+    def close(self):
+        if self.pending is not None:
+            self.pending.close()
+            self.pending = None
+
+    def drained(self):
+        if self.pending is None:
+            return True
+        ready, _, _ = select.select([self.pending], [], [], 0)
+        if not ready:
+            return False
+        # The IME only answers after its compositor barrier, or rejects before
+        # submitting. EOF means this IME no longer owns any pending work.
+        self.close()
+        return True
+
+    def commit(self, text, cancelled):
+        if not self.drained():
+            return None
+        data = text.encode('utf-8')
+        client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         client.settimeout(INPUT_METHOD_TIMEOUT)
         try:
-            client.connect(path)
-            if cancelled is not None and cancelled():
-                return False
-            client.sendall(struct.pack('>I', len(data)) + data)
+            client.connect(self.path)
         except OSError:
+            client.close()
             return False
-        client.settimeout(INPUT_METHOD_COMMIT_TIMEOUT)
+        if cancelled is not None and cancelled():
+            client.close()
+            return False
+        self.pending = client
         try:
+            client.sendall(struct.pack('>I', len(data)) + data)
+            client.settimeout(INPUT_METHOD_COMMIT_TIMEOUT)
             ack = client.recv(1)
         except OSError:
+            # A failed or timed-out write/read is not proof of non-delivery.
             return None
+        self.close()
         return {b'\x01': True, b'\x00': False}.get(ack)
-    finally:
-        client.close()
 
 
 def deliver(bridge, text, cancelled=None, input_method=None):
     if cancelled is not None and cancelled():
         return False
     if input_method:
-        committed = commit_to_input_method(input_method, text, cancelled)
+        committed = input_method.commit(text, cancelled)
         if committed is not False:
             return committed
         if cancelled is not None and cancelled():
@@ -410,14 +437,16 @@ def deliver(bridge, text, cancelled=None, input_method=None):
 def serve_connection(connection, bridge, input_method=None):
     connection.settimeout(CLIENT_TIMEOUT)
     request = read_request(connection)
-    accepted = False
-    if request is not None:
+    # A zero-length frame is Android's recovery probe. Do not release its
+    # ordered queue while the separate IME still owns an outstanding request.
+    accepted = None if input_method and not input_method.drained() else False
+    if request is not None and accepted is not None:
         text, cancellable = request
         cancelled = _cancellation_probe(connection) if cancellable else None
         try:
             accepted = deliver(bridge, text, cancelled, input_method)
         except Exception:
-            accepted = False
+            accepted = None if input_method else False
     answer(connection, accepted)
 
 
@@ -525,7 +554,8 @@ def _adopt_parent_death():
 def main(argv):
     if len(argv) not in (2, 3) or not argv[1]:
         return 2
-    input_method = argv[2] if len(argv) == 3 else None
+    path = argv[2] if len(argv) == 3 else os.environ.get('DD_TEXT_INPUT_IME')
+    input_method = InputMethodRelay(path) if path else None
     if not _adopt_parent_death():
         return 0
     os.umask(0o077)
@@ -535,6 +565,8 @@ def main(argv):
     try:
         return serve(argv[1], bridge, input_method)
     finally:
+        if input_method is not None:
+            input_method.close()
         bridge.close()
 
 
