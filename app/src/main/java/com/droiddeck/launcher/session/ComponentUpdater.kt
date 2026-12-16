@@ -114,6 +114,36 @@ object ComponentUpdater {
     private fun latestStamp(context: Context): String =
         logLines(context).mapNotNull { STAMP.find(it)?.groupValues?.get(1) }.maxOrNull() ?: "0"
 
+    // Steam can report a completed game after the selected package has already been repaired.
+    internal fun recordFallbacks(context: Context, state: JSONObject, fallbacks: Set<Pair<String, String>>) {
+      if (fallbacks.isEmpty() && !state.has("trialFallbacks")) return
+      val history = state.obj("trialFallbacks")
+      val active = fallbacks.mapTo(HashSet()) { (tool, comp) -> "$tool/$comp" }
+      val judged = load(context).optString("logMark")
+      val boundary by lazy { latestStamp(context) }
+      for (key in history.keys().asSequence().toSet() + active) {
+        val periods = history.optJSONArray(key) ?: JSONArray()
+        val open = periods.optJSONObject(periods.length() - 1)?.takeUnless { it.has("through") }
+        if (key in active && open == null) periods.put(JSONObject().put("after", boundary))
+        if (key !in active && open != null) open.put("through", boundary)
+        while (periods.length() > 0) {
+          val first = periods.getJSONObject(0)
+          if (!first.has("through") || first.getString("through") > judged) break
+          periods.remove(0)
+        }
+        if (periods.length() == 0) history.remove(key) else history.put(key, periods)
+      }
+      if (history.length() == 0) state.remove("trialFallbacks")
+    }
+
+    internal fun usedFallback(history: JSONObject?, comp: String, run: ComponentUpdates.Launch): Boolean {
+      val periods = history?.optJSONArray("${run.tool}/$comp") ?: return false
+      return (0 until periods.length()).any { index ->
+        val period = periods.getJSONObject(index)
+        run.start >= period.getString("after") && (!period.has("through") || run.start <= period.getString("through"))
+      }
+    }
+
     private fun lineOf(context: Context, state: JSONObject, p: ComponentsManager.Proton, comp: String): ComponentUpdates.Line? {
         if (!ComponentUpdates.autoFollows(p, comp) || !ComponentsManager.supports(p, comp)) return null
         if (comp == "fex") return ComponentUpdates.fexLine(p)
@@ -347,11 +377,13 @@ object ComponentUpdater {
         if (runs.isEmpty()) return
         state.put("logMark", runs.maxOf { it.start })
         val byTool = protons.associateBy { it.dir.name }
+        val fallbacks = ComponentsManager.trialFallbacks(context)
         val lines = state.obj("lines")
         for (comp in ComponentsManager.COMPONENTS) {
             val onLine = HashMap<String, MutableList<ComponentUpdates.Launch>>()
             for (run in runs) {
                 val p = byTool[run.tool] ?: continue
+                if (usedFallback(fallbacks, comp, run)) continue
                 if (ComponentsManager.gameComponents(context, run.app).containsKey(comp)) continue
                 val line = lineOf(context, state, p, comp) ?: continue
                 onLine.getOrPut(line.key) { ArrayList() } += run

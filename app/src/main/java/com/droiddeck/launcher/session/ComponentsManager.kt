@@ -177,6 +177,10 @@ object ComponentsManager {
         prepared.prune(dir)
     }
 
+    internal fun trialFallbacks(context: Context): JSONObject? = synchronized(lock) {
+      loadState(context).optJSONObject("trialFallbacks")
+    }
+
     fun republish(context: Context, beforeGuest: Boolean = false): Boolean = synchronized(lock) {
       publishSelections(context, beforeGuest)
     }
@@ -186,9 +190,11 @@ object ComponentsManager {
         val saved = stateFile(context)
         if (saved.exists() && runCatching { JSONObject(saved.readText()) }.isFailure) return false
         val state = loadState(context)
+        val history = state.optJSONObject("trialFallbacks")?.toString()
         val prepared = prepareLaunchState(context, state, beforeGuest, recovery)
         val dir = launchDir(context)
         if ((FileUtils.readString(File(dir, "desired.tsv")) ?: "") == prepared.text) {
+          if (history != state.optJSONObject("trialFallbacks")?.toString()) writeStateFile(saved, state.toString(2))
           prepared.prune(dir)
           return false
         }
@@ -719,6 +725,7 @@ object ComponentsManager {
         val bundles = HashMap<String, LaunchBundle>()
         val readers = hasLaunchReaders(context, beforeGuest)
         check(recovery == null || !readers) { context.getString(R.string.pextra_stop_session) }
+        val fallbacks = mutableSetOf<Pair<String, String>>()
 
         fun unpack(key: String, archive: File, comp: String): LaunchBundle? {
             val wcp = recovery?.takeIf { it.destination == archive }?.verified ?: archive
@@ -807,6 +814,7 @@ object ComponentsManager {
             val selected = entry?.takeIf { it.optString("protonVersion") == p.version }?.let { choice(p, comp, it) }
             if (selected != null) {
               if (append("*", p, comp, selected.first, selected.second)) continue
+              fallbacks += p.dir.name to comp
               Log.w(TAG, "Falling back to ${p.name}'s original $comp")
             } else if (comp !in profiledComponents) continue
             ensureOriginal(context, p, comp, state)
@@ -829,6 +837,7 @@ object ComponentsManager {
             }
         }
         bundles.values.forEach { it.hashes.save() }
+        ComponentUpdater.recordFallbacks(context, state, fallbacks)
         return PreparedLaunchState(lines.toString(), bundles.keys, readers)
     }
 

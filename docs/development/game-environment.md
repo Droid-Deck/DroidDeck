@@ -43,6 +43,13 @@ For a damaged default, DroidDeck uses that Proton build's saved original.
 The selection stays in place for the next successful download. An import cannot
 replace a package that is in use.
 
+If a guest can still read the published file list, DroidDeck keeps its
+sources. A repair can replace only the archive if the active cache is intact.
+Stop the session before a repair that must rebuild those files. If publication
+fails, the download stays available for retry. Auto excludes runs on the saved
+original from the selected build's trial, even if repair finishes before Auto
+reads Steam's log.
+
 Wine can keep a separate copy of each FEX loader DLL in a game's Windows
 prefix. Before launch, DroidDeck replaces a copy that contains only zeros with
 a compatible DLL from the selected Proton. It leaves working copies and links
