@@ -759,11 +759,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var hdrWanted by mutableStateOf(false)
     private var hdrAvailable by mutableStateOf(false)
 
-    private fun noSteamSession(): Boolean = (SessionState.mode == SessionService.MODE_RUN &&
-        SessionState.program in setOf(
-            com.droiddeck.launcher.session.NoSteamLaunch.PROTON_RUN, com.droiddeck.launcher.session.NoSteamLaunch.EPIC,
-            com.droiddeck.launcher.session.NoSteamLaunch.BATTLENET,
-        )) || SessionState.mode == SessionService.MODE_DESKTOP
+    private fun noSteamSession(): Boolean = SessionState.noSteam
     private val drawerGameInventory = GameProfileInventoryCache<Library.SteamGame>()
     @Volatile private var drawerGameInventoryRevision = 0L
     private var drawerGameFexPresetSaving by mutableStateOf(false)
