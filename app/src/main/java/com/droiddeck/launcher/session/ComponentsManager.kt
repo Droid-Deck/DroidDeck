@@ -1446,7 +1446,6 @@ object ComponentsManager {
         val replaces: Set<String> = emptySet(),
         val label: String? = null,
         val bridgeOwned: Boolean = false,
-        val requiresAutoMode: Boolean = auto,
     )
 
     internal fun autoDxvkUndoWanted(bridgeSession: Boolean, keepProtonDxvk: Boolean, vulkan: AppVulkan?, bridgeRule: ForcedPackage?): Boolean =
@@ -1562,7 +1561,7 @@ object ComponentsManager {
                 replaces = (priorNightlies - base.file))
         } +
             pinned.map { (base, rule) -> ForcedRule(rule, true, follows, replaces = setOf("dxvk-2.7.1-linux.wcp", base.file, "dxvk-gplasync-3.2.1-a6xx-1-linux.wcp")) } +
-            listOfNotNull(bridgeRule?.let { ForcedRule(it, true, { true }, label = "${vulkan?.label}: DXVK ${it.file}", bridgeOwned = true, requiresAutoMode = false) })
+            listOfNotNull(bridgeRule?.let { ForcedRule(it, true, { true }, label = "${vulkan?.label}: DXVK ${it.file}", bridgeOwned = true) })
         if (rules.isEmpty() && !autoPossible) return null
         val installed = protons(context)
         val lines = mutableListOf<String>()
@@ -1579,7 +1578,7 @@ object ComponentsManager {
                 }
             }
         }
-        for ((rule, auto, covers, replaces, label, bridgeOwned, requiresAutoMode) in rules) {
+        for ((rule, auto, covers, replaces, label, bridgeOwned) in rules) {
             val state = loadState(context)
             val targets = installed.filter { p ->
                 val active = state.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(rule.comp)
@@ -1627,7 +1626,7 @@ object ComponentsManager {
                         if (queued != null && !queued.optBoolean("auto")) {
                             Log.i(TAG, "${p.name}: keeping the queued ${LABEL[rule.comp]} selection")
                             null
-                        } else if (automatic && (requiresAutoMode || followsAutoNightly) &&
+                        } else if (automatic && !bridgeOwned &&
                             SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO) {
                             Log.i(TAG, "${p.name}: automatic DXVK update cancelled after switching to Manual")
                             null
