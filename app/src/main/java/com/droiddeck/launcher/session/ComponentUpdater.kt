@@ -84,8 +84,10 @@ object ComponentUpdater {
     private fun managed(context: Context, comp: String): Boolean =
         comp == "fex" || SessionPrefs.componentMode(context, comp) == ComponentUpdates.AUTO && !(comp == "dxvk" && ComponentsManager.hardwareDxvk(context))
 
-    internal fun rejectedDxvkNightlies(context: Context): Set<String> {
-        val lines = load(context).optJSONObject("lines") ?: return emptySet()
+    internal fun rejectedDxvkNightlies(context: Context): Set<String> = rejectedDxvkNightlies(load(context))
+
+    internal fun rejectedDxvkNightlies(state: JSONObject): Set<String> {
+        val lines = state.optJSONObject("lines") ?: return emptySet()
         return lines.keys().asSequence().filter { it.startsWith("dxvk") }
             .mapNotNull { lines.optJSONObject(it) }
             .flatMap { it.strings("bad").asSequence() }.toSet()
@@ -106,13 +108,14 @@ object ComponentUpdater {
         save(context, state)
     }
 
-    private fun mergeForcedDxvkTrials(context: Context, state: JSONObject) {
+    private fun mergeForcedDxvkTrials(context: Context, state: JSONObject, before: JSONObject) {
         val persisted = load(context).optJSONObject("lines") ?: return
+        val beforeLines = before.optJSONObject("lines")
         val lines = state.obj("lines")
         for (key in persisted.keys()) {
             val incoming = persisted.optJSONObject(key) ?: continue
             val target = incoming.optString("current")
-            if (!target.startsWith("DD-dxvk-")) continue
+            if (!target.startsWith("DD-dxvk-") || beforeLines?.optJSONObject(key)?.optString("current") == target) continue
             val existing = lines.optJSONObject(key)
             if (existing?.optString("current") == target) continue
             val merged = existing ?: JSONObject().also { lines.put(key, it) }
@@ -174,10 +177,12 @@ object ComponentUpdater {
         judge(context, state, protons, notes)
         trialFexLinux(context, state, notes)
         pinFexWindows(context, state)
-        ComponentsManager.pinnedAutoDxvk(context)?.let { pinned ->
-            runCatching { ComponentsManager.ensureForcedPackages(context) }
+        val rejectedNightlies = rejectedDxvkNightlies(state)
+        ComponentsManager.pinnedAutoDxvk(context, rejectedNightlies)?.let { pinned ->
+            val beforeForced = load(context)
+            runCatching { ComponentsManager.ensureForcedPackages(context, rejectedNightlies) }
                 .onSuccess { if (it != null) Log.i(TAG, it) }.onFailure { Log.w(TAG, "pinned DXVK", it) }
-            mergeForcedDxvkTrials(context, state)
+            mergeForcedDxvkTrials(context, state, beforeForced)
             val followers = protons.filter { ComponentUpdates.follows(it) && ComponentsManager.supports(it, "dxvk") }.map { it.id to it.version }
             if (pinnedHeld(pinned, followers, ComponentsManager.activeChoices(context), pinnedBase())) state.remove(PINNED_NOTE)
             else state.put(PINNED_NOTE, context.getString(R.string.comp_auto_install_failed, pinned.removeSuffix(".wcp")))
