@@ -507,15 +507,25 @@ class Sync:
         finally:
             self.steam.call("Cloud.CompleteAppUploadBatchBlocking#1", pb((1, self.appid), (2, batch), (3, EOK)))
 
+    @staticmethod
+    def process_start(pid):
+        """The kernel's start time of a process (/proc/<pid>/stat field 22): with the pid, it names one process."""
+        try:
+            return Path("/proc/%d/stat" % pid).read_text().rsplit(") ", 1)[1].split()[19]
+        except (OSError, IndexError):
+            return None
+
     def stop_background(self):
         try:
-            pid = int((self.cache / "fetch.pid").read_text())
+            pid, start = (self.cache / "fetch.pid").read_text().split()
+            pid = int(pid)
         except FileNotFoundError:
             return
         except (OSError, ValueError):
             pid = None
         try:
-            if pid is None or b"droiddeck-machlator-cloud" not in Path("/proc/%d/cmdline" % pid).read_bytes():
+            # Only this folder's own worker: after a crash the pid can belong to another process, even another sync.
+            if pid is None or self.process_start(pid) != start:
                 raise ProcessLookupError
             os.kill(pid, signal.SIGTERM)
             for _ in range(50):
@@ -683,7 +693,7 @@ class Sync:
                     os.close(ready)
                     background = True
                     self.cache.mkdir(parents=True, exist_ok=True)
-                    (self.cache / "fetch.pid").write_text("%d\n" % os.getpid())
+                    (self.cache / "fetch.pid").write_text("%d %s\n" % (os.getpid(), self.process_start(os.getpid())))
                     os.close(written)
                 chunk, pending = pending[:4], pending[4:]
                 with ThreadPoolExecutor(4) as pool:

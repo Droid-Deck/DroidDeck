@@ -285,7 +285,7 @@ class SyncTest(unittest.TestCase):
 
         sync.try_download = held_back
         sync.run(budget=0)
-        pid = int((self.data / "windows-cloud" / "fetch.pid").read_text())
+        pid = int((self.data / "windows-cloud" / "fetch.pid").read_text().split()[0])
         # The game runs meanwhile and saves into a slot still waiting for its download.
         played = self.saves / "ManualSave-19" / "sav.dat"
         played.parent.mkdir(parents=True, exist_ok=True)
@@ -451,6 +451,25 @@ class SyncTest(unittest.TestCase):
         self.sync()
         self.assertEqual((self.saves / "ManualSave-1" / "sav.dat").read_bytes(), b"pc")
         self.assertFalse((cache / "fetch.pid").exists())
+
+    @unittest.skipUnless(hasattr(os, "fork"), "needs /proc")
+    def test_a_leftover_record_whose_pid_is_now_another_process_stops_nothing(self):
+        import subprocess
+        import sys
+        other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "droiddeck-machlator-cloud"])
+        self.addCleanup(other.wait)
+        self.addCleanup(other.kill)
+        cache = self.data / "windows-cloud"
+        cache.mkdir(parents=True)
+        (cache / "fetch.pid").write_text("%d 1\n" % other.pid)
+        self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"pc")
+        self.sync()
+        self.assertIsNone(other.poll())
+        self.assertFalse((cache / "fetch.pid").exists())
+        # Its own worker is still stopped.
+        (cache / "fetch.pid").write_text("%d %s\n" % (other.pid, MC.Sync.process_start(other.pid)))
+        self.sync()
+        self.assertIsNotNone(other.wait(timeout=10))
 
     def test_a_newer_save_here_stays_when_the_other_copy_cannot_be_kept(self):
         self.cloud.put(PREFIX + "AutoSave-0/sav.dat", b"pc 1")
