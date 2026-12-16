@@ -2,6 +2,7 @@ import importlib.machinery
 import importlib.util
 import re
 import shutil
+import socket
 import subprocess
 import tempfile
 import time
@@ -164,18 +165,40 @@ class SessionBusHelperTest(unittest.TestCase):
 
     def test_command_gets_a_bus_at_a_socket_path_not_an_inherited_fd(self):
         daemon = self.daemon(HANDED_OFF_DAEMON)
-        result = self.run_helper("sh", "-c", 'echo "ADDRESS=$DBUS_SESSION_BUS_ADDRESS"; '
-                                 '[ -S "${DBUS_SESSION_BUS_ADDRESS#unix:path=}" ] && echo LISTENING; exit 7')
+        result = self.run_helper("sh", "-c", 'bus=${DBUS_SESSION_BUS_ADDRESS#unix:path=}; '
+                                 'echo "ADDRESS=$DBUS_SESSION_BUS_ADDRESS"; echo "MODE=$(stat -c %a "${bus%/*}")"; '
+                                 '[ -S "$bus" ] && echo LISTENING; exit 7')
         self.assertEqual(7, result.returncode, result.stderr)
         address = re.search(r"^ADDRESS=unix:path=(.*)$", result.stdout, re.M)
         self.assertIsNotNone(address, result.stdout)
-        self.assertEqual(self.runtime, Path(address.group(1)).parent)
+        bus = Path(address.group(1))
+        self.assertEqual("bus", bus.name)
+        self.assertEqual(self.runtime, bus.parent.parent)
+        self.assertIn("MODE=700", result.stdout)
         self.assertIn("LISTENING", result.stdout)
         args = (self.bin / "dbus-daemon.args").read_text().split()
         self.assertIn("--session", args)
         self.assertIn("--nofork", args)
         self.assertTrue(self.wait_for(daemon.with_name("dbus-daemon.stopped")))
-        self.assertFalse(Path(address.group(1)).exists())
+        self.assertFalse(bus.parent.exists())
+        self.assertEqual([], list(self.runtime.iterdir()))
+
+    def test_a_foreign_socket_at_a_predictable_path_is_not_used(self):
+        self.daemon(FAILING_DAEMON)
+        marker = self.root / "ran"
+        helper = subprocess.Popen(["sh", "-c", 'read go; exec "$0" -- "$@"', str(HELPER), "touch", str(marker)],
+                                  env=self.env(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, text=True)
+        foreign = self.runtime / ("bus.%d" % helper.pid)
+        listener = socket.socket(socket.AF_UNIX)
+        self.addCleanup(listener.close)
+        listener.bind(str(foreign))
+        listener.listen(8)
+        _, stderr = helper.communicate("go\n", timeout=30)
+        self.assertEqual(127, helper.returncode, stderr)
+        self.assertIn("session bus did not start", stderr)
+        self.assertFalse(marker.exists())
+        self.assertEqual([foreign], list(self.runtime.iterdir()))
 
     def test_command_waits_until_the_bus_accepts_connections(self):
         self.daemon(LATE_LISTENING_DAEMON)
@@ -186,7 +209,7 @@ class SessionBusHelperTest(unittest.TestCase):
     def test_without_dbus_send_a_listening_socket_is_enough(self):
         (self.bin / "dbus-send").unlink()
         self.daemon(HANDED_OFF_DAEMON)
-        path = self.only_bin("sh", "env", "python3", "rm", "sleep")
+        path = self.only_bin("sh", "env", "python3", "mktemp", "rm", "rmdir", "sleep")
         result = self.run_helper("sh", "-c", 'echo "ADDRESS=$DBUS_SESSION_BUS_ADDRESS"; exit 4', path=path)
         self.assertEqual(4, result.returncode, result.stderr)
         self.assertIn("ADDRESS=unix:path=%s/bus." % self.runtime, result.stdout)
@@ -196,15 +219,15 @@ class SessionBusHelperTest(unittest.TestCase):
         tegra = load_tegra()
         client = subprocess.Popen([str(HELPER), "--", "sleep", "30"], env=self.env(), start_new_session=True)
         self.addCleanup(tegra.stop, client, True)
-        bus = self.runtime / ("bus.%d" % client.pid)
         self.assertTrue(self.wait_for(daemon.with_name("dbus-daemon.args")))
+        bus = next(self.runtime.iterdir()) / "bus"
         self.assertTrue(self.wait_for(bus))
         started = time.monotonic()
         tegra.stop(client, group=True)
         self.assertLess(time.monotonic() - started, 2)
         self.assertEqual(143, client.returncode)
         self.assertTrue(self.wait_for(daemon.with_name("dbus-daemon.stopped")))
-        self.assertFalse(bus.exists())
+        self.assertEqual([], list(self.runtime.iterdir()))
 
     def test_tegra_starts_the_helper_in_its_own_group_and_stops_that_group(self):
         text = TEGRA.read_text()
