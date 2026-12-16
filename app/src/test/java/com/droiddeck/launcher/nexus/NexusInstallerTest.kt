@@ -289,4 +289,39 @@ class NexusInstallerTest {
             assertEquals(name, "shared", placed.readText())
         }
     }
+
+    @Test
+    fun nestedAliasesListEachFileOnce() {
+        val staged = tmp.newFolder("nested")
+        var dir = staged
+        // Each level holds a and b leading to x, the next level: followed, that is 3^9 paths to one file.
+        val made = runCatching {
+            repeat(9) {
+                val next = File(dir, "x").apply { mkdirs() }
+                java.nio.file.Files.createSymbolicLink(File(dir, "a").toPath(), File("x").toPath())
+                java.nio.file.Files.createSymbolicLink(File(dir, "b").toPath(), File("x").toPath())
+                dir = next
+            }
+        }
+        org.junit.Assume.assumeTrue("this host cannot make symbolic links", made.isSuccess)
+        File(dir, "leaf.txt").writeText("x")
+
+        val listed = NexusInstaller.staged(staged)
+        assertEquals(listOf("x/".repeat(9) + "leaf.txt"), listed.files)
+        assertEquals(18, listed.aliases.size)
+    }
+
+    @Test
+    fun aFomodFolderNamedThroughAnAliasFindsItsFiles() {
+        val staged = tmp.newFolder("fomod-alias")
+        File(staged, "opt/Real").mkdirs()
+        File(staged, "opt/Real/Mod.esp").writeText("mod")
+        val made = runCatching { java.nio.file.Files.createSymbolicLink(File(staged, "opt/Alias").toPath(), File("Real").toPath()) }
+        org.junit.Assume.assumeTrue("this host cannot make symbolic links", made.isSuccess)
+
+        val listed = NexusInstaller.staged(staged)
+        assertEquals(listOf("opt/Real/Mod.esp"), listed.files)
+        val entries = listOf(NexusFomod.Entry("opt/alias", "", folder = true, priority = 0))
+        assertEquals(listOf("opt/Real/Mod.esp", "opt/alias/Mod.esp"), listed.named(entries, ""))
+    }
 }

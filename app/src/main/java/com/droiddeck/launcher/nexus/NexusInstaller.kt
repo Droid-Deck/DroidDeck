@@ -26,7 +26,11 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLDecoder
+import java.nio.file.FileVisitResult
 import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.StandardCopyOption
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -253,10 +257,68 @@ object NexusInstaller {
     }
 
     /**
-     * The files unpacked under [root], including those an archive's own aliases lead to: the unpacker keeps only links
-     * that lead further down inside the archive's folder, so a FOMOD that names files through one still finds them.
+     * What was unpacked under a folder: its [files], without descending into folder aliases, and those [aliases] as the
+     * folder each one leads to, all relative to the folder. The unpacker keeps only aliases that lead further down inside
+     * the archive's folder. Following them while listing would repeat a subtree once per alias, which nests exponentially.
      */
-    private fun stagedFiles(root: File): Sequence<File> = root.walkTopDown().filter { it.isFile }
+    internal class Staged(val files: List<String>, val aliases: Map<String, String>) {
+        /**
+         * [files] plus the paths a FOMOD [entries] names through an alias, so it finds them; [root] is the installer's
+         * folder, and all paths are relative to it. Only named entries are expanded, so the list stays bounded.
+         */
+        fun named(entries: List<NexusFomod.Entry>, root: String): List<String> {
+            val inRoot = files.filter { it.startsWith(root) }.map { it.substring(root.length) }
+            val lower = aliases.entries.associate { (from, to) -> from.lowercase() to to }
+            val known = inRoot.mapTo(HashSet()) { it.lowercase() }
+            val extra = LinkedHashSet<String>()
+            for (e in entries) {
+                if (e.source.isEmpty()) continue
+                val named = root + e.source
+                val real = real(named, lower) ?: continue
+                if (e.folder) {
+                    val prefix = "$real/".lowercase()
+                    for (f in files) if (f.lowercase().startsWith(prefix)) extra += e.source + "/" + f.substring(prefix.length)
+                } else if (files.any { it.equals(real, true) }) extra += e.source
+            }
+            return inRoot + extra.filter { it.lowercase() !in known }
+        }
+
+        /** [path] with every alias on it replaced by where it leads, or null when it passes through none. */
+        private fun real(path: String, lower: Map<String, String>): String? {
+            var p = path
+            // Each step swaps one alias, and the last finds none left; more steps than that means a loop.
+            repeat(lower.size + 1) {
+                val parts = p.split('/')
+                val at = (parts.size downTo 1).firstOrNull { parts.subList(0, it).joinToString("/").lowercase() in lower } ?: return p.takeIf { it != path }
+                p = (listOf(lower.getValue(parts.subList(0, at).joinToString("/").lowercase())) + parts.drop(at)).joinToString("/")
+            }
+            return null
+        }
+    }
+
+    internal fun staged(root: File): Staged {
+        val base = root.toPath()
+        val real = runCatching { base.toRealPath() }.getOrNull() ?: return Staged(emptyList(), emptyMap())
+        val files = ArrayList<String>()
+        val aliases = HashMap<String, String>()
+        Files.walkFileTree(base, object : SimpleFileVisitor<Path>() {
+            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                if (stop.get()) return FileVisitResult.TERMINATE
+                val rel = base.relativize(file).joinToString("/")
+                if (attrs.isSymbolicLink) {
+                    val target = runCatching { file.toRealPath() }.getOrNull()
+                    when {
+                        target == null || !target.startsWith(real) -> Unit
+                        Files.isDirectory(target) -> aliases[rel] = real.relativize(target).joinToString("/")
+                        Files.isRegularFile(target) -> files += rel
+                    }
+                } else if (attrs.isRegularFile) files += rel
+                return FileVisitResult.CONTINUE
+            }
+        })
+        if (stop.get()) throw Cancelled()
+        return Staged(files, aliases)
+    }
 
     /** Unpacks a downloaded [archive] into [staged] and puts its files in the game, as [mod]. */
     internal fun installArchive(context: Context, target: Target, mod: Installed, archive: File, staged: File) {
@@ -265,9 +327,9 @@ object NexusInstaller {
             .apply { this.work = staged }
             .unpack(archive, archive.name, { done, total -> if (total > 0) progress = done.toFloat() / total }, { Log.i(TAG, it) })
         if (stop.get()) throw Cancelled()
+        val paths = staged(staged).files
         cancellable = false
         archive.delete()
-        val paths = stagedFiles(staged).map { it.relativeTo(staged).invariantSeparatorsPath }.toList()
         val plan = NexusLayout.plan(mod.domain, paths, archive.name)
         if (plan is NexusLayout.Plan.Choices) return offerChoices(context, target, mod, staged, paths)
         plan as NexusLayout.Plan.Files
@@ -342,9 +404,9 @@ object NexusInstaller {
 
     internal fun placeChoice(context: Context, choice: Choice) {
         val base = NexusLayout.bethesda(choice.mod.domain)?.let { it.data + "/" } ?: ""
-        val files = stagedFiles(choice.staged).map { it.relativeTo(choice.staged).invariantSeparatorsPath }
-            .filter { it.startsWith(choice.root) }.map { it.substring(choice.root.length) }.toList()
-        val placed = NexusFomod.place(choice.session.entries(), files, base).map { (from, to) -> choice.root + from to to }
+        val entries = choice.session.entries()
+        val files = staged(choice.staged).named(entries, choice.root)
+        val placed = NexusFomod.place(entries, files, base).map { (from, to) -> choice.root + from to to }
         check(placed.isNotEmpty()) { context.getString(R.string.nexus_empty, choice.mod.fileName) }
         place(context, choice.target, choice.mod, choice.staged, placed, if (base.isEmpty()) emptyList() else NexusFomod.plugins(placed, base))
     }
