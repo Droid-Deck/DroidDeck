@@ -671,6 +671,9 @@ def steam_interface(content, marker):
     return False
 
 
+STEAM_DLL_NAME = re.compile(r"[A-Za-z0-9_.'-]+")
+
+
 def implements_steam_client(entry, budget):
     try:
         if not entry.is_file():
@@ -696,12 +699,15 @@ def steam_libraries(target, folders=None, budget=None):
     left = STEAM_SCAN_BYTES
     files = 0
     for folder in steam_folders(target, budget) if folders is None else folders:
+        root = os.path.realpath(folder)
         for entry in scan_entries(folder, budget):
             name = entry.name.lower()
             if not name.endswith(".dll") or len(name) == 4:
                 continue
             if files >= STEAM_SCAN_FILES or left <= 0:
                 return found
+            if game_folder(root, entry.path) is None:
+                continue
             files += 1
             matched, left = implements_steam_client(entry, left)
             if matched:
@@ -745,7 +751,10 @@ def steam_emulator(target, folders=None, budget=None):
     install = os.path.realpath(target.install) if target.install else None
     start = os.path.realpath(target.start) if target.start else None
     for folder in steam_folders(target, budget) if folders is None else folders:
+        root = os.path.realpath(folder)
         for entry in scan_entries(folder, budget):
+            if game_folder(root, entry.path) is None:
+                continue
             name = entry.name.lower()
             if name in STEAM_EMULATOR_FILES:
                 return True
@@ -768,7 +777,10 @@ def steam_family(target, folders=None, budget=None):
     the folder instead of answering with its own bridges."""
     found = set()
     for folder in steam_folders(target, budget) if folders is None else folders:
+        root = os.path.realpath(folder)
         for entry in scan_entries(folder, budget):
+            if game_folder(root, entry.path) is None:
+                continue
             name = entry.name.lower()
             if name.endswith(".dll") and name[:-4] in STEAM_FAMILY_DLLS:
                 found.add(entry.name[:-4])
@@ -863,7 +875,7 @@ def merge_overrides(*values):
     for value in values:
         for entry in (value or "").split(";"):
             entry = entry.strip()
-            if '"' in entry or "'" in entry:
+            if '"' in entry:
                 continue
             name, equals, mode = entry.partition("=")
             if not equals or not name:
@@ -891,7 +903,8 @@ def prefer_game_steam_client(env, state):
     # exactly when it carries a mode; a bare name keeps no load order and must not hold the
     # launcher's own entry back.
     named = {entry.partition("=")[0] for entry in entries.split(";") if "=" in entry}
-    added = [name.lower() + "=n,b" for name in sorted(steam) if name.lower() not in named]
+    added = [name.lower() + "=n,b" for name in sorted(steam)
+             if STEAM_DLL_NAME.fullmatch(name) and name.lower() not in named]
     if "lsteamclient" not in named:
         added.append("lsteamclient=d")
     if added:
@@ -911,6 +924,8 @@ def environment(env, target, tool_folder, root, window=False, game_id=None, stat
     })
     steam, own_id, emulator = steam_state(target) if state is None else state
     number = int(target.appid)
+    env["DROIDDECK_TITLE_ID"] = str(number)
+    env["DROIDDECK_APPID"] = str(number)
     if number < STEAM_APP_LIMIT:
         env.update(SteamAppId=target.appid, SteamGameId=target.appid, SteamOverlayGameId=target.appid,
                    STEAM_COMPAT_APP_ID=target.appid)

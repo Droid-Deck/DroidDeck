@@ -176,6 +176,29 @@ class SteamLibraryTest(Temp):
         os.symlink(folder / "redist", folder / "vendor")
         self.assertEqual(RUN["steam_libraries"](self.target(folder)), {"steam_api64"})
 
+    def test_a_library_file_link_into_another_game_is_not_counted(self):
+        folder = self.game()
+        other = self.tmp / "Other"
+        other.mkdir()
+        self.dll("Other/steam_api64.dll")
+        os.symlink(other / "steam_api64.dll", folder / "steam_api64.dll")
+        target = self.target(folder)
+        self.assertEqual(RUN["steam_state"](target), (set(), False, False))
+        inherited = {"SteamAppId": "999", "SteamGameId": "999", "SteamOverlayGameId": "999"}
+        env = RUN["environment"](inherited, target, "/tool", str(self.root))
+        RUN["prefer_game_steam_client"](env, RUN["steam_state"](target))
+        self.assertEqual(env["SteamAppId"], "0")
+        for name in ("SteamGameId", "SteamOverlayGameId"):
+            self.assertIn(name, env)
+        self.assertNotIn("WINEDLLOVERRIDES", env)
+
+    def test_a_library_file_link_inside_the_game_is_still_found(self):
+        folder = self.game()
+        (folder / "redist").mkdir()
+        self.dll("Game/redist/steam_api64.dll")
+        os.symlink(folder / "redist/steam_api64.dll", folder / "steam_api64.dll")
+        self.assertEqual(RUN["steam_libraries"](self.target(folder)), {"steam_api64"})
+
     def test_a_self_referential_symlink_does_not_stop_the_folder_walk(self):
         folder = self.game()
         os.symlink("loop", folder / "loop")
@@ -526,6 +549,17 @@ class EnvironmentTest(Temp):
         self.assertEqual(env["SteamAppId"], "0")
         self.assertIn("SteamGameId", env)
 
+    def test_own_library_keeps_the_title_identity_for_a_shared_prefix(self):
+        folder = self.game()
+        self.dll("Game/steam_api64.dll")
+        target = RUN["Target"]("2150000000", str(self.tmp / "compatdata/2929927072"), str(folder),
+                               str(self.root), "shortcut", None)
+        env = RUN["environment"](self.inherited(), target, "/tool", str(self.root))
+        for name in ("SteamAppId", "SteamGameId", "SteamOverlayGameId"):
+            self.assertNotIn(name, env)
+        self.assertEqual(env["STEAM_COMPAT_APP_ID"], "0")
+        self.assertEqual(GAME_ENV["game_id"](env), "2150000000")
+
     def test_an_explicit_game_id_still_wins(self):
         folder = self.game()
         self.dll("Game/steam_api64.dll")
@@ -591,6 +625,25 @@ class OverrideTest(Temp):
         env = {"WINEDLLOVERRIDES": "d3d11.dll=b;d3d11=n;d3d11.dll=b"}
         RUN["prefer_game_steam_client"](env, self.state())
         self.assertEqual(env["WINEDLLOVERRIDES"], "d3d11=b;steam_api64=n,b;lsteamclient=d")
+
+    def test_an_apostrophe_in_an_inherited_override_is_preserved(self):
+        env = {"WINEDLLOVERRIDES": r"C:\Bob'sGame\dinput8=n"}
+        RUN["prefer_game_steam_client"](env, self.state())
+        self.assertEqual(env["WINEDLLOVERRIDES"],
+                         r"c:\bob'sgame\dinput8=n;steam_api64=n,b;lsteamclient=d")
+
+    def test_a_discovered_name_with_override_syntax_cannot_replace_a_rule(self):
+        folder = self.game()
+        self.dll("Game/evil;dinput8=b.dll")
+        state = RUN["steam_state"](self.target(folder))
+        self.assertIn("evil;dinput8=b", state[0])
+        env = {"WINEDLLOVERRIDES": "dinput8=n"}
+        RUN["prefer_game_steam_client"](env, state)
+        self.assertEqual(env["WINEDLLOVERRIDES"], "dinput8=n;lsteamclient=d")
+
+    def test_the_two_override_parsers_agree(self):
+        for value in ("o'clock.dll=n", "a;b=n", "dxgi=n;o'clock=n"):
+            self.assertEqual(RUN["merge_overrides"](value), GAME_ENV["merge_overrides"](value))
 
     def test_a_stored_override_is_appended_once(self):
         result = GAME_ENV["apply_config"](

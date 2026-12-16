@@ -48,7 +48,10 @@ def game_id(env):
         return None
     found = app_number(prefix.rsplit("/", 1)[-1])
     if found in SHARED_PREFIXES:
-        return app_number(env.get("SteamAppId", "")) or shortcut_number(env.get("SteamGameId", "")) or found
+        return (app_number(env.get("DROIDDECK_TITLE_ID", ""))
+                or app_number(env.get("DROIDDECK_APPID", ""))
+                or app_number(env.get("SteamAppId", ""))
+                or shortcut_number(env.get("SteamGameId", "")) or found)
     return found
 
 
@@ -383,7 +386,8 @@ def godot_vulkan(game):
 
 @fix
 def godot_sentry(game):
-    sentry = sorted(n[:-4] for n in game.files if n.startswith("libsentry.windows.") and n.endswith(".dll"))
+    sentry = sorted(n[:-4] for n in game.files if n.startswith("libsentry.windows.") and n.endswith(".dll")
+                    and re.fullmatch(r"[A-Za-z0-9_.'-]+", n[:-4]))
     # Sentry.Godot.dll's module initializer P/Invokes the native DLL; without it GodotPlugins fails to start.
     if is_godot(game) and sentry and ("coreclr.dll" in game.files or "godotsharp.dll" in game.files) and "sentry.godot.dll" not in game.files:
         return {"WINEDLLOVERRIDES": ";".join(n + "=d" for n in sentry)}, [], "Godot: Sentry crash handler off"
@@ -858,7 +862,7 @@ def merge_overrides(*values):
     for value in values:
         for entry in (value or "").split(";"):
             entry = entry.strip()
-            if '"' in entry or "'" in entry:
+            if '"' in entry:
                 continue
             name, equals, mode = entry.partition("=")
             if not equals or not name:
@@ -871,7 +875,7 @@ def merge_overrides(*values):
                     part = part[:-4]
                 if part:
                     modes[part] = mode.strip()
-    return ";".join([name + "=" + mode for name, mode in modes.items()] + kept)
+    return ";".join(kept + [name + "=" + mode for name, mode in modes.items()])
 
 
 def first_fitting(candidates):
