@@ -861,6 +861,17 @@ def offline_without_anticheat(command, env):
 
 # Both launch helpers are staged by name (SessionFiles), so a shared parser would need another
 # staged file; this copy is kept here and in droiddeck-proton-run, and the two must change together.
+def dll_key(name):
+    """The canonical key of an override name: lowercase with one .dll suffix removed."""
+    name = name.strip().lower()
+    return name[:-4] if name.endswith(".dll") else name
+
+
+def dll_name(key):
+    """A canonical key written so that an override parses back to the same key."""
+    return key + ".dll" if key.endswith(".dll") else key
+
+
 def merge_overrides(*values):
     """One entry per DLL, the last setting winning; a comma-separated name list is split, and an
     entry that is not NAME=mode stays as it was written."""
@@ -876,13 +887,10 @@ def merge_overrides(*values):
                     kept.append(entry)
                 continue
             for part in re.split(r"[, \t]+", name):
-                part = part.strip().lower()
-                if part.endswith(".dll"):
-                    part = part[:-4]
+                part = dll_key(part)
                 if part:
                     modes[part] = mode.strip()
-    return ";".join(kept + [name + (".dll" if name.endswith(".dll") else "") + "=" + mode
-                            for name, mode in modes.items()])
+    return ";".join(kept + [dll_name(name) + "=" + mode for name, mode in modes.items()])
 
 
 def first_fitting(candidates):

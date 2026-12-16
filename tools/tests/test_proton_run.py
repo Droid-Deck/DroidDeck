@@ -80,12 +80,12 @@ class SteamLibraryTest(Temp):
         self.dll("Game/bin/x64/steam_api64.dll")
         self.assertEqual(RUN["steam_libraries"](self.target(folder)), {"steam_api64"})
 
-    def test_a_library_in_a_known_folder_above_the_exe_is_found(self):
+    def test_a_library_in_another_container_under_the_start_is_not_counted(self):
         folder = self.tmp / "Game"
         (folder / "bin").mkdir(parents=True)
         (folder / "bin/Game.exe").write_bytes(b"MZ")
         self.dll("Game/x64/steam_api64.dll")
-        self.assertEqual(RUN["steam_libraries"](self.target(folder / "bin", folder)), {"steam_api64"})
+        self.assertEqual(RUN["steam_libraries"](self.target(folder / "bin", folder)), set())
 
     def test_a_library_beside_a_sibling_game_is_not_counted(self):
         start = self.tmp / "Shelf"
@@ -245,6 +245,20 @@ class SteamLibraryTest(Temp):
         (start / "bin" / "B").mkdir()
         self.dll("Shelf/bin/B/steam_api64.dll")
         self.assertEqual(RUN["steam_libraries"](self.target(folder, start)), set())
+
+    def test_a_neighboring_games_container_under_a_shared_start_is_not_searched(self):
+        start = self.tmp / "Shelf"
+        folder = start / "bin" / "A"
+        folder.mkdir(parents=True)
+        (folder / "A.exe").write_bytes(b"MZ")
+        self.dll("Shelf/x64/B/steam_api64.dll")
+        self.write("Shelf/x64/B/steam_emu.ini", "AppId=456")
+        target = self.target(folder, start)
+        self.assertEqual(RUN["steam_state"](target), (set(), False, False))
+        env = RUN["environment"]({"SteamAppId": "999", "SteamGameId": "999", "SteamOverlayGameId": "999"},
+                                 target, "/tool", str(self.root))
+        self.assertIn("SteamGameId", env)
+        self.assertEqual(env["STEAM_COMPAT_APP_ID"], "0")
 
     def test_a_folder_below_the_container_the_exe_sits_in_is_searched(self):
         start = self.tmp / "Shelf"
@@ -677,9 +691,28 @@ class OverrideTest(Temp):
         RUN["prefer_game_steam_client"](env, state)
         self.assertEqual(env["WINEDLLOVERRIDES"], "dinput8=n;lsteamclient=d")
 
+    def test_a_double_dll_library_already_named_keeps_the_callers_setting(self):
+        folder = self.game()
+        self.dll("Game/foo.dll.dll")
+        state = RUN["steam_state"](self.target(folder))
+        self.assertEqual(state[0], {"foo.dll"})
+        env = {"WINEDLLOVERRIDES": "foo=b;foo.dll.dll=b;lsteamclient=n,b"}
+        RUN["prefer_game_steam_client"](env, state)
+        self.assertEqual(env["WINEDLLOVERRIDES"], "foo=b;foo.dll.dll=b;lsteamclient=n,b")
+
+    def test_a_double_dll_library_is_added_under_the_key_that_parses_back(self):
+        folder = self.game()
+        self.dll("Game/foo.dll.dll")
+        state = RUN["steam_state"](self.target(folder))
+        env = {"WINEDLLOVERRIDES": "foo=b"}
+        RUN["prefer_game_steam_client"](env, state)
+        self.assertEqual(env["WINEDLLOVERRIDES"], "foo=b;foo.dll.dll=n,b;lsteamclient=d")
+
     def test_the_two_override_parsers_agree(self):
         for value in ("o'clock.dll=n", "a;b=n", "dxgi=n;o'clock=n", "foo.dll.dll=n"):
             self.assertEqual(RUN["merge_overrides"](value), GAME_ENV["merge_overrides"](value))
+        for values in (("foo=b", "foo.dll.dll=n,b"), ("foo=b;foo.dll.dll=b", "lsteamclient=n,b")):
+            self.assertEqual(RUN["merge_overrides"](*values), GAME_ENV["merge_overrides"](*values))
 
     def test_a_stored_override_is_appended_once(self):
         result = GAME_ENV["apply_config"](

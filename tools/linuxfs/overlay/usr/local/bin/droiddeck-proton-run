@@ -581,10 +581,10 @@ def game_boundary(target, folder):
 def steam_folders(target, budget=None):
     """Where a game's Steam libraries can sit: beside the exe, at the folder it starts in, one level
     inside either, and inside the usual bin/x64 folders, since games keep them there. A start folder
-    outside the exe's folder is searched itself; its known containers are searched only when the
-    exe's folder is under one of them, so a shelf's sibling bin is not adopted, and a container that
-    leads down to the exe's folder is searched along that branch only. A symlinked start folder is
-    resolved first, and a folder link that leaves the game root is not searched."""
+    outside the exe's folder is searched itself; its known containers are searched only along the
+    branch that leads down to the exe's folder, so a shelf's sibling container is not adopted. A
+    symlinked start folder is resolved first, and a folder link that leaves the game root is not
+    searched."""
     folders = []
     seen = set()
     install = os.path.realpath(target.install) if target.install else None
@@ -614,6 +614,10 @@ def steam_folders(target, budget=None):
                 continue
             folder = game_folder(root, entry.path)
             if folder is None or folder in seen:
+                continue
+            # Only the branch that leads to the exe's folder is this game's; another container on
+            # a shared start folder holds a neighbor.
+            if restricted and folder != install and not install.startswith(folder + os.sep):
                 continue
             seen.add(folder)
             folders.append(folder)
@@ -881,6 +885,17 @@ def steam_state(target):
 
 # Both launch helpers are staged by name (SessionFiles), so a shared parser would need another
 # staged file; this copy is kept here and in droiddeck-game-env, and the two must change together.
+def dll_key(name):
+    """The canonical key of an override name: lowercase with one .dll suffix removed."""
+    name = name.strip().lower()
+    return name[:-4] if name.endswith(".dll") else name
+
+
+def dll_name(key):
+    """A canonical key written so that an override parses back to the same key."""
+    return key + ".dll" if key.endswith(".dll") else key
+
+
 def merge_overrides(*values):
     """One entry per DLL, the last setting winning; a comma-separated name list is split, and an
     entry that is not NAME=mode stays as it was written."""
@@ -896,13 +911,10 @@ def merge_overrides(*values):
                     kept.append(entry)
                 continue
             for part in re.split(r"[, \t]+", name):
-                part = part.strip().lower()
-                if part.endswith(".dll"):
-                    part = part[:-4]
+                part = dll_key(part)
                 if part:
                     modes[part] = mode.strip()
-    return ";".join(kept + [name + (".dll" if name.endswith(".dll") else "") + "=" + mode
-                            for name, mode in modes.items()])
+    return ";".join(kept + [dll_name(name) + "=" + mode for name, mode in modes.items()])
 
 
 def prefer_game_steam_client(env, state):
@@ -913,11 +925,11 @@ def prefer_game_steam_client(env, state):
     if not steam and not emulator:
         return
     entries = merge_overrides(env.get("WINEDLLOVERRIDES", ""))
-    # merge_overrides answers with one canonical name per entry, so an entry names a DLL to Wine
-    # exactly when it carries a mode; a bare name keeps no load order and must not hold the
+    # merge_overrides answers with one serialized name per entry; its canonical key names a DLL to
+    # Wine exactly when it carries a mode, so a bare name keeps no load order and must not hold the
     # launcher's own entry back.
-    named = {entry.partition("=")[0] for entry in entries.split(";") if "=" in entry}
-    added = [name.lower() + "=n,b" for name in sorted(steam)
+    named = {dll_key(entry.partition("=")[0]) for entry in entries.split(";") if "=" in entry}
+    added = [dll_name(name.lower()) + "=n,b" for name in sorted(steam)
              if STEAM_DLL_NAME.fullmatch(name) and name.lower() not in named]
     if "lsteamclient" not in named:
         added.append("lsteamclient=d")

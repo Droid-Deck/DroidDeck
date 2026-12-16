@@ -3109,6 +3109,10 @@ class GameEnvironmentTest(unittest.TestCase):
         result = MODULE["apply_config"]({"WINEDLLOVERRIDES": "dxgi=n"}, config, "42")
         self.assertEqual(result["WINEDLLOVERRIDES"], "dxgi=n;foo.dll.dll=n")
 
+    def test_a_double_dll_override_keeps_its_key_beside_the_short_name(self):
+        self.assertEqual(MODULE["merge_overrides"]("foo=b", "foo.dll.dll=n,b"), "foo=b;foo.dll.dll=n,b")
+        self.assertEqual(MODULE["merge_overrides"]("foo=b;foo.dll.dll=b"), "foo=b;foo.dll.dll=b")
+
     def test_empty_stored_overrides_clear_the_launcher_ones(self):
         env = {"WINEDLLOVERRIDES": "steam_api64=n,b;lsteamclient=d"}
         result = MODULE["apply_config"](env, {"version": 1, "shared": {"WINEDLLOVERRIDES": ""}}, "42")
