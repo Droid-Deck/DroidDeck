@@ -54,5 +54,11 @@ class GameThreadHintsTest {
         assertTrue(GameThreadHints.holdsPace(30.0, 60.0, limit = 30))
         assertFalse(GameThreadHints.holdsPace(40.0, 120.0, limit = 60))
         assertTrue(GameThreadHints.holdsPace(119.0, 120.0, limit = 120))
+        assertTrue(GameThreadHints.holdsPace(30.0, 30.0, limit = 30))
+    }
+
+    @Test fun `a game below 59 fps without a limit does not hold pace`() {
+        assertFalse(GameThreadHints.holdsPace(56.0, 60.0))
+        assertFalse(GameThreadHints.holdsPace(56.0, 120.0))
     }
 }

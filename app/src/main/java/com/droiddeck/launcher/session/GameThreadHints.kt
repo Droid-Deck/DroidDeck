@@ -107,7 +107,8 @@ object GameThreadHints {
 
     internal fun holdsPace(fps: Double, refreshHz: Double, limit: Int = 0): Boolean {
         if (fps < 10 || refreshHz <= 0) return false
-        if (limit > 0 && limit < refreshHz - 0.5) return near(fps, limit.toDouble())
+        if (limit > 0 && limit <= refreshHz + 0.5) return near(fps, limit.toDouble())
+        if (fps < MIN_PACED_FPS) return false
         return (1..4).any { k -> refreshHz / k >= MIN_PACED_FPS && near(fps, refreshHz / k) }
     }
 
