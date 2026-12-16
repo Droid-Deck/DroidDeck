@@ -1479,10 +1479,11 @@ object ComponentsManager {
         }
         val pinned = if (dxvkAuto) family.mapNotNull { base -> base.autoRule()?.let { base to it } } else emptyList()
         val rules = family.map { base ->
-            val priorNightlies = catalogItems.filter { it.release == DD_NIGHTLY && it.comp == "dxvk" &&
-                it.file != base.file && it.file.startsWith("DD-dxvk-") }
-                .mapTo(LinkedHashSet()) { it.file }
-            if (gpu.family == GpuInfo.Family.A6XX && plainNightly != null) priorNightlies += "dxvk-gplasync-3.2.1-a6xx-1-linux.wcp"
+            val priorNightlies = catalogItems.filter {
+                it.release == DD_NIGHTLY && it.comp == "dxvk" && it.file != base.file &&
+                    ComponentUpdates.belongs(it.file, ComponentUpdates.line("dxvk", false))
+            }.mapTo(LinkedHashSet()) { it.file }
+            priorNightlies += setOf("dxvk-2.7.1-linux.wcp", "dxvk-gplasync-3.2.1-a6xx-1-linux.wcp")
             ForcedRule(base, false, if (pinned.any { it.first == base }) { p -> !follows(p) } else { _ -> true },
                 replaces = priorNightlies)
         } +
