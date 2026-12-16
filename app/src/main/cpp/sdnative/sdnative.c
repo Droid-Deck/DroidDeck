@@ -39,45 +39,65 @@ static int copy_path(JNIEnv *env, jbyteArray bytes, char *path) {
     return !(*env)->ExceptionCheck(env);
 }
 
+// Keep these values in sync with PageCacheNative.
+enum { SCAN_FALLBACK = 0, SCAN_COMPLETE = 1, SCAN_PARTIAL = 2 };
+
 // Linux filenames need not be UTF-8. Only matching paths cross JNI, as raw bytes.
-JNIEXPORT jboolean JNICALL
+JNIEXPORT jint JNICALL
 Java_com_droiddeck_launcher_session_PageCacheNative_collect(JNIEnv *env, jclass clazz, jbyteArray root,
                                                            jlong minimum, jobject results, jobject active) {
     (void)clazz;
     char path[PATH_MAX];
-    if (!copy_path(env, root, path)) return JNI_FALSE;
+    if (!copy_path(env, root, path)) return SCAN_FALLBACK;
     jclass list = (*env)->GetObjectClass(env, results);
-    if (!list) return JNI_FALSE;
+    if (!list) return SCAN_FALLBACK;
     jmethodID add = (*env)->GetMethodID(env, list, "add", "(Ljava/lang/Object;)Z");
-    if (!add) return JNI_FALSE;
+    if (!add) return SCAN_FALLBACK;
     jclass supplier = (*env)->GetObjectClass(env, active);
-    if (!supplier) return JNI_FALSE;
+    if (!supplier) return SCAN_FALLBACK;
     jmethodID check = (*env)->GetMethodID(env, supplier, "getAsBoolean", "()Z");
-    if (!check) return JNI_FALSE;
+    if (!check) return SCAN_FALLBACK;
     char *paths[] = { path, NULL };
     FTS *tree = fts_open(paths, FTS_PHYSICAL | FTS_COMFOLLOW | FTS_NOCHDIR, NULL);
-    if (!tree) return JNI_FALSE;
-    FTSENT *entry;
+    if (!tree) return SCAN_FALLBACK;
+    jint status = SCAN_COMPLETE;
     unsigned visited = 0;
-    while ((entry = fts_read(tree))) {
+    for (;;) {
+        errno = 0;
+        FTSENT *entry = fts_read(tree);
+        if (!entry) {
+            if (errno) status = SCAN_FALLBACK;
+            break;
+        }
         if (visited++ % 1024 == 0) {
             jboolean running = (*env)->CallBooleanMethod(env, active, check);
             if ((*env)->ExceptionCheck(env) || !running) {
-                fts_close(tree);
-                return JNI_TRUE;
+                status = SCAN_PARTIAL;
+                break;
             }
         }
-        if (entry->fts_info != FTS_F || entry->fts_statp->st_size < minimum || entry->fts_pathlen >= PATH_MAX) continue;
+        // fts_read can report an unreadable subtree and still reach normal EOF.
+        if (entry->fts_info == FTS_DNR || entry->fts_info == FTS_ERR || entry->fts_info == FTS_NS ||
+            entry->fts_info == FTS_DC || entry->fts_info == FTS_SLNONE || entry->fts_pathlen >= PATH_MAX) {
+            status = SCAN_PARTIAL;
+            continue;
+        }
+        if (entry->fts_info != FTS_F || entry->fts_statp->st_size < minimum) continue;
         jbyteArray bytes = (*env)->NewByteArray(env, (jsize)entry->fts_pathlen);
-        if (!bytes) break;
+        if (!bytes) {
+            status = SCAN_PARTIAL;
+            break;
+        }
         (*env)->SetByteArrayRegion(env, bytes, 0, (jsize)entry->fts_pathlen, (const jbyte *)entry->fts_path);
         if (!(*env)->ExceptionCheck(env)) (*env)->CallBooleanMethod(env, results, add, bytes);
         (*env)->DeleteLocalRef(env, bytes);
-        if ((*env)->ExceptionCheck(env)) break;
+        if ((*env)->ExceptionCheck(env)) {
+            status = SCAN_PARTIAL;
+            break;
+        }
     }
-    int complete = !entry && errno == 0;
     fts_close(tree);
-    return complete;
+    return status;
 }
 
 JNIEXPORT jint JNICALL
