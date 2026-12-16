@@ -964,7 +964,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     private fun readGameIntent(request: Intent, fresh: Boolean = true) {
         request.getStringExtra(com.droiddeck.launcher.stores.download.StoreDownloadService.EXTRA_NAV)?.let { navRequest = it; request.removeExtra(com.droiddeck.launcher.stores.download.StoreDownloadService.EXTRA_NAV) }
-        request.data?.takeIf(com.droiddeck.launcher.nexus.NexusOAuth::isCallback)?.let { uri ->
+        request.data?.takeIf { com.droiddeck.launcher.nexus.NexusOAuth.available && com.droiddeck.launcher.nexus.NexusOAuth.isCallback(it) }?.let { uri ->
             if (fresh && request.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) com.droiddeck.launcher.nexus.NexusOAuth.receive(this, uri)
             navRequest = com.droiddeck.launcher.ui.NEXUS_TAB
             request.data = null
@@ -972,7 +972,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             syncDualPanel()
             return
         }
-        request.data?.let(com.droiddeck.launcher.nexus.NexusInstaller::parseLink)?.let { link ->
+        request.data?.takeIf { com.droiddeck.launcher.nexus.NexusOAuth.available }?.let(com.droiddeck.launcher.nexus.NexusInstaller::parseLink)?.let { link ->
             com.droiddeck.launcher.nexus.NexusInstaller.incoming = link
             navRequest = com.droiddeck.launcher.ui.NEXUS_TAB
             request.data = null
@@ -992,7 +992,9 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         }
         request.data?.takeIf { it.scheme == "droiddeck" && it.host == "settings" }?.let { uri ->
             val section = uri.pathSegments.firstOrNull()
-            navRequest = if (section in setOf("storage", "sync", "downloads", "decky", "boot-movies", "npu", "nexus")) section
+            val tabs = setOf("storage", "sync", "downloads", "decky", "boot-movies", "npu") +
+                if (com.droiddeck.launcher.nexus.NexusOAuth.available) setOf("nexus") else emptySet()
+            navRequest = if (section in tabs) section
                 else "settings:" + (com.droiddeck.launcher.ui.SettingsSection.of(section) ?: com.droiddeck.launcher.ui.SettingsSection.OVERVIEW).key
             request.data = null
             gameLinkReading = false

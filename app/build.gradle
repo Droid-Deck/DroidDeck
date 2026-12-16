@@ -155,6 +155,7 @@ android {
         buildConfigField "boolean", "CI_BUILD", "${ciBuild}"
         buildConfigField "String", "NEXUS_OAUTH_CLIENT", "\"${escapeJava(nexusOAuthClient)}\""
         buildConfigField "String", "NEXUS_OAUTH_REDIRECT", "\"${escapeJava(nexusOAuthRedirect)}\""
+        resValue 'bool', 'nexus_enabled', nexusOAuthClient.isEmpty() ? 'false' : 'true'
         buildConfigField "boolean", "VELA_NPU_BRIDGE", "${!velaNpuDir.isEmpty()}"
         buildConfigField "String", "RELEASE_SIGNER", "\"${releaseSigner}\""
         buildConfigField "long", "COMMIT_TIME", "${commitTime}L * 1000L"

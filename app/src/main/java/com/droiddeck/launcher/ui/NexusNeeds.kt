@@ -21,6 +21,7 @@ import com.droiddeck.launcher.nexus.NexusAccount
 import com.droiddeck.launcher.nexus.NexusGames
 import com.droiddeck.launcher.nexus.NexusInstaller
 import com.droiddeck.launcher.nexus.NexusMods
+import com.droiddeck.launcher.nexus.NexusOAuth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -35,7 +36,7 @@ internal fun pickNeedFile(files: List<NexusMods.File>, pattern: String?): NexusM
  */
 @Composable
 internal fun CompanionNeedsGroup(manifest: CompanionManifest, names: Map<Long, String>) {
-    if (manifest.requires.isEmpty()) return
+    if (manifest.requires.isEmpty() || !NexusOAuth.available) return
     val context = LocalContext.current
     val revision = NexusInstaller.revision.intValue
     val games = manifest.steamApps.filter { it in names }

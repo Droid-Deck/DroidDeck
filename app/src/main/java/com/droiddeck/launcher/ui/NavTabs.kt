@@ -96,6 +96,8 @@ internal object NavTabs {
     fun available(s: FrontEndState, key: String): Boolean = when (key) {
         "agent" -> AgentHost.available
         COMPANIONS_TAB -> s.dualScreenDevice
+        // Nexus Mods allows a public app only with an OAuth client it registered.
+        NEXUS_TAB -> com.droiddeck.launcher.nexus.NexusOAuth.available
         else -> true
     }
 
