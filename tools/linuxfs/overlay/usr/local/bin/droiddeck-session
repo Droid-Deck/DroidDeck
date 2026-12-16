@@ -299,8 +299,11 @@ run_gamescope() (
       printf 'DROIDDECK_DIAGNOSTICS event=session_exit compositor_status=%s steam_status=%s\n' "$compositor_status" "$child_status"
     fi
     [ "$child_status" -eq 0 ] || exit "$child_status"
-  elif [ "${DROIDDECK_ENHANCED_DIAGNOSTICS:-0}" = 1 ]; then
-    printf 'DROIDDECK_DIAGNOSTICS event=session_exit compositor_status=%s steam_status=unavailable\n' "$compositor_status"
+  else
+    echo "== gamescope ended (status $compositor_status) before the Steam session reported an exit"
+    if [ "${DROIDDECK_ENHANCED_DIAGNOSTICS:-0}" = 1 ]; then
+      printf 'DROIDDECK_DIAGNOSTICS event=session_exit compositor_status=%s steam_status=unavailable\n' "$compositor_status"
+    fi
   fi
   exit "$compositor_status"
 )
@@ -337,6 +340,14 @@ if [ -n "${DD_VK_DRIVER:-}" ]; then
   fi
   unset dd_icd_lib
 fi
+# The Mali architecture of the phone's GPU (14 for a Mali-G1, 9 for a G77/G78), read from the bridge self-test's
+# adapter line ("real ... vendor=0x13b5 device=0xe8800010": the first hex digit of a Mali's device id). Prints
+# nothing for any other GPU or when the line is missing.
+dd_vkbridge_mali_arch() {
+  local digit
+  digit=$(sed -n 's/.*| real name="[^"]*" vendor=0x13b5 device=0x\([0-9a-fA-F]\)[0-9a-fA-F]\{7\}.*/\1/p' | head -n1)
+  if [ -n "$digit" ]; then echo $((16#$digit)); fi
+}
 dd_webhelper_layout() {
   local layout
   if [ -n "${DD_VKBRIDGE_WEBHELPER_ARGS:-}" ]; then
@@ -435,6 +446,8 @@ if [ "${DD_VKBRIDGE:-0}" = 1 ]; then
         echo "== vkbridge: self-test failed ($dd_vkb_why) and no PanVK pair is installed to fall back on; expect a black screen or a lost device - set a Mali driver pair in Setup"
       fi
       unset dd_vkb_why
+      DD_VKBRIDGE_MALI_ARCH=$(printf '%s\n' "$dd_vkb_smoke" | dd_vkbridge_mali_arch)
+      if [ -n "$DD_VKBRIDGE_MALI_ARCH" ]; then export DD_VKBRIDGE_MALI_ARCH; else unset DD_VKBRIDGE_MALI_ARCH; fi
       unset dd_vkb_smoke
       if command -v vulkaninfo >/dev/null 2>&1; then
         timeout 30 vulkaninfo --summary 2>&1 | sed -n '/^Devices:/,$p' | head -40 | sed 's/^/== vulkaninfo: /'
@@ -1284,7 +1297,9 @@ case $mode in
             _dd_need=$_burst
           fi
           if [ "$_dd_psi" -ge 100 ] && [ "$_burst" -gt "$_dd_hard" ]; then
-            _dd_hard=$_burst
+            # PSI includes unrelated processes. Only the part of the burst below the floor is urgent.
+            local _headroom=$((_dd_available - _dd_floor))
+            _dd_hard=$((_burst - (_headroom > 0 ? _headroom : 0)))
           fi
           [ "$_dd_hard" -gt 0 ] || _dd_hard=0
           [ "$_dd_need" -ge "$_dd_hard" ] || _dd_need=$_dd_hard
@@ -1629,9 +1644,21 @@ case $mode in
           && echo "== scaling: applied the client's saved scaling filter $filter"
         return 0
       }
+      # Touch passthrough for Android apps and for running Mac games, whose Machlator launcher lists "app pid start":
+      # Machlator turns a finger into the mouse itself, and Steam's own mode for those games (5) drops touches. The start
+      # time (/proc/<pid>/stat field 22) must match too, so a later process given the same pid does not count.
+      machlator_apps() {
+        local list=${DD_MACHLATOR_APPS:-/tmp/droiddeck-machlator-apps} id pid start now
+        [ -f "$list" ] || return 0
+        while read -r id pid start; do
+          [ -n "$start" ] || continue
+          now=$(sed 's/.*) //' "/proc/$pid/stat" 2>/dev/null | cut -d' ' -f20)
+          [ "$now" = "$start" ] && printf '%s ' "$id"
+        done < "$list"
+      }
       android_touch_mode() {
         [ -n "$app" ] || return 0
-        case " ${DD_ANDROID_APP_IDS:-} " in
+        case " ${DD_ANDROID_APP_IDS:-} $(machlator_apps) " in
           *" $app "*) xprop -root -f STEAM_TOUCH_CLICK_MODE 32c -set STEAM_TOUCH_CLICK_MODE 4 ;;
         esac
       }
@@ -1816,8 +1843,12 @@ case $mode in
     if [ "${DD_STEAM_GL_PRESENT:-}" = 1 ]; then
       export DISABLE_GAMESCOPE_WSI=1 LIBGL_KOPPER_DISABLE=true
       dd_steam_angle=gl
-      dd_steam_presentation=(-cef-disable-gpu-compositing)
-      echo "== steam: system PowerVR uses OpenGL/DRI3 through Zink with software CEF compositing"
+      if [ "${DD_STEAM_GPU_COMPOSITING:-0}" = 1 ]; then
+        echo "== steam: system PowerVR uses OpenGL/DRI3 through Zink with GPU CEF compositing"
+      else
+        dd_steam_presentation=(-cef-disable-gpu-compositing)
+        echo "== steam: system PowerVR uses OpenGL/DRI3 through Zink with software CEF compositing"
+      fi
     elif [ "${DD_STEAM_SOFT_COMPOSITING:-}" = 1 ]; then
       dd_steam_presentation=(-cef-disable-gpu-compositing)
       echo "== steam: open driver pair - software CEF compositing, GPU raster"
@@ -1901,6 +1932,11 @@ case $mode in
       elif [ "${_dd_cef[0]}" = -cef-force-gpu ]; then
         # With Steam's own web helper layout the Deck UI's footer and overlays flicker on the bridge
         # (Mali-G78 MP14). ANGLE on Vulkan without Chromium's Vulkan compositing draws them steadily.
+        # That route gets no EGL window surface (Chrome logs EGL_BAD_CONFIG), so Chrome composites every frame on
+        # the CPU: one thread at ~100% and 82-102 ms between frames on Steam Home with the effects on (Mali-G1-Ultra).
+        # ANGLE on GL composites on the GPU: 33 ms there, footer and overlays steady; on a Mali-G77 it flickered
+        # (#1782). So GL from the first Mali architecture seen steady with it (14), ANGLE on Vulkan below.
+        if [ "${DD_VKBRIDGE_MALI_ARCH:-0}" -ge 14 ] 2>/dev/null; then : "${DD_VKBRIDGE_CEF_ANGLE=gl}"; fi
         : "${DD_VKBRIDGE_CEF_ANGLE=vulkan}" "${DD_VKBRIDGE_CEF_VULKAN=0}"
         _dd_cef=(-cef-force-gpu -cef-use-gl=angle -cef-use-angle="${DD_VKBRIDGE_CEF_ANGLE:-vulkan}")
       fi

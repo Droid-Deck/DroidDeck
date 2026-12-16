@@ -109,6 +109,8 @@ internal object SettingsIndex {
         SettingsEntry(SettingsPlace.TAB, R.string.storage_shared_mount, tab = "storage", words = listOf("sdcard", "mount", "privacy", "files")),
         SettingsEntry(SettingsPlace.TAB, R.string.rail_sync, tab = "sync", words = listOf("syncthing", "saves")),
         SettingsEntry(SettingsPlace.TAB, R.string.rail_decky, tab = "decky", words = listOf("plugins", "plugin store", "homebrew", "loader")),
+        SettingsEntry(SettingsPlace.TAB, R.string.rail_companions, tab = COMPANIONS_TAB, words = listOf("dual screen", "bottom screen", "companion", "ddcompanion", "mods")),
+        SettingsEntry(SettingsPlace.TAB, R.string.rail_nexus, tab = NEXUS_TAB, words = listOf("nexus", "nexusmods", "mods", "mod manager", "skse", "smapi", "plugins")),
         SettingsEntry(SettingsPlace.TAB, R.string.rail_boot_movies, tab = "boot-movies", words = listOf("startup movie", "boot video", "animation", "steamdeckrepo")),
         s(SettingsSection.GLASSES, R.string.setup_tab_glasses, "xreal", "viture", "vr", "ar"),
 
@@ -175,6 +177,7 @@ internal object SettingsIndex {
         d(R.string.drawer_page_controller, R.string.drawer_pc_keyboard, "keyboard", "typing"),
         d(R.string.mode_session, R.string.report_problem, "logs", "log", "bug", "crash", "share", "zip"),
         d(R.string.mode_session, R.string.mode_suspend, "sleep", "background", "native", "resume"),
+        d(R.string.mode_session, R.string.mode_disk_spill, "sleep", "memory", "ram", "zram", "storage", "disk"),
 
         SettingsEntry(SettingsPlace.STEAM_QAM, R.string.drawer_frame_limit, R.string.perf_title, words = listOf("fps", "cap", "limit", "steam games")),
         SettingsEntry(SettingsPlace.STEAM_QAM, R.string.perf_title, words = listOf("performance overlay", "fps", "counter", "tdp")),
@@ -184,6 +187,7 @@ internal object SettingsIndex {
         sh(R.string.mode_tab_steam, R.string.setup_offline, "offline", "steam"),
         sh(R.string.mode_audio, R.string.mode_mic, "microphone", "voice"),
         sh(R.string.mode_session, R.string.mode_suspend, "sleep", "background"),
+        sh(R.string.mode_session, R.string.mode_disk_spill, "sleep", "memory", "ram", "zram", "storage", "disk"),
         sh(R.string.stores_tab_library, R.string.stores_tab_library, "second library", "sd card", "steam library"),
     )
 

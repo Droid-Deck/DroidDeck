@@ -1,4 +1,4 @@
-// Clean-room Qualcomm QNN HTP runtime management (bundled v79/v81 files, or any arch on the device's own QNN runtime) and zero-copy AHardwareBuffer/dmabuf
+// Clean-room Qualcomm QNN HTP runtime management (bundled v73/v75/v79/v81 files, or any arch on the device's own QNN runtime) and zero-copy AHardwareBuffer/dmabuf
 // shared tensor binding for the DroidDeck upscaler layer (ported from Winlator-NeuralScale).
 // Adapted from BananaNative's verified SM8850 (Adreno 840 / Hexagon HTP v81) runtime.
 // DD_UPSCALE_NO_ANDROID builds (glibc) compile only the stubs at the end: every NPU init fails
@@ -25,6 +25,7 @@
 #include <errno.h>
 #include <pthread.h>
 #include <sched.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -56,7 +57,7 @@ typedef struct {
     int refs;
     char power_mode[32];
     void *lib_cdsp, *lib_sys, *lib_htp, *lib_prep;
-    void *lib_stub[2];
+    void *lib_stub[4]; // per k_bundled_arch
     const QnnSystemInterface_ImplV1_11_t *S;
     const QnnInterface_ImplV2_36_t *Q;
     Qnn_LogHandle_t logger;
@@ -180,11 +181,19 @@ static int htp_arch_valid(const char *a) {
 }
 
 static const char *htp_arch_from_soc(void) {
-    // SoCs whose HTP skel ships with the layer's data files (adsp/libQnnHtpV79Skel.so, V81Skel.so).
+    // SoCs whose HTP skel the app downloads (adsp/libQnnHtpV<NN>Skel.so). The app passes the arch it picked as
+    // HTP_ARCH, so this table only matters without it.
     static const struct { const char *model_prefix, *platform, *arch; } k_socs[] = {
-        {"SM8750", "sun", "v79"},   // Snapdragon 8 Elite
-        {"CQ8725", "sun", "v79"},   // Dragonwing Q-8750 (AYN Odin 3 / Odin 3 Portal): an 8 Elite part
-        {"SM8850", "canoe", "v81"}, // Snapdragon 8 Elite Gen 5
+        {"SM8550", "kalama", "v73"},    // Snapdragon 8 Gen 2
+        {"QCS8550", "kalama", "v73"},   // its QCS part (AYN Odin 2 / Odin 2 Portal)
+        {"SM8635", "cliffs", "v73"},    // Snapdragon 8s Gen 3
+        {"SM8650", "pineapple", "v75"}, // Snapdragon 8 Gen 3
+        {"SM8735", NULL, "v75"},        // Snapdragon 8s Gen 4
+        {"SG8350", NULL, "v75"},        // Snapdragon G3 Gen 3 (AYANEO Pocket FIT)
+        {"SM8750", "sun", "v79"},       // Snapdragon 8 Elite
+        {"CQ8725", NULL, "v79"},        // Dragonwing Q-8750 (AYN Odin 3 / Odin 3 Portal): an 8 Elite part
+        {"SM8850", "canoe", "v81"},     // Snapdragon 8 Elite Gen 5
+        {"SM8845", NULL, "v81"},        // Snapdragon 8 Gen 5
     };
     char v[PROP_VALUE_MAX];
     static const char *const model_props[] = {"ro.soc.model", "ro.vendor.qti.soc_model"};
@@ -197,7 +206,7 @@ static const char *htp_arch_from_soc(void) {
     for (size_t p = 0; p < sizeof platform_props / sizeof platform_props[0]; p++) {
         if (__system_property_get(platform_props[p], v) <= 0) continue;
         for (size_t i = 0; i < sizeof k_socs / sizeof k_socs[0]; i++)
-            if (!strcasecmp(v, k_socs[i].platform)) return k_socs[i].arch;
+            if (k_socs[i].platform && !strcasecmp(v, k_socs[i].platform)) return k_socs[i].arch;
     }
     return NULL;
 }
@@ -250,14 +259,21 @@ static int htp_arch_from_maps(char *out, size_t out_sz) {
     return found;
 }
 
+// The HTP generations whose stub and skel the app may download.
+static const char *const k_bundled_arch[] = {"v73", "v75", "v79", "v81"};
+#define BUNDLED_ARCHES (sizeof k_bundled_arch / sizeof k_bundled_arch[0])
+
 static const char *htp_arch_from_skels(const char *fsr4_dir) {
     if (!fsr4_dir) return NULL;
-    char p79[640], p81[640];
-    snprintf(p79, sizeof p79, "%s/adsp/libQnnHtpV79Skel.so", fsr4_dir);
-    snprintf(p81, sizeof p81, "%s/adsp/libQnnHtpV81Skel.so", fsr4_dir);
-    int has79 = access(p79, R_OK) == 0, has81 = access(p81, R_OK) == 0;
-    if (has79 != has81) return has79 ? "v79" : "v81";
-    return NULL;
+    const char *only = NULL;
+    for (size_t i = 0; i < BUNDLED_ARCHES; i++) {
+        char p[640];
+        snprintf(p, sizeof p, "%s/adsp/libQnnHtpV%sSkel.so", fsr4_dir, k_bundled_arch[i] + 1);
+        if (access(p, R_OK) != 0) continue;
+        if (only) return NULL;
+        only = k_bundled_arch[i];
+    }
+    return only;
 }
 
 // Order: HTP_ARCH env, SoC properties, the vendor's own stub, mapped stub (once a QNN device exists), the only skel in
@@ -408,18 +424,20 @@ static void *dlopen_cdsprpc(void) {
 // without LD_LIBRARY_PATH. Unknown arch: every stub that is present gets loaded.
 static void preload_htp_stubs(qnn_rt *rt, const char *fsr4_dir) {
     if (!use_bundled_qnn(fsr4_dir)) return; // the phone's libQnnHtp.so finds its own stub
-    static const char *const k_arch[2] = {"v79", "v81"};
-    static const char *const k_stubs[2] = {"libQnnHtpV79Stub.so", "libQnnHtpV81Stub.so"};
     const char *arch = htp_arch_for_dir(fsr4_dir);
-    int known = !strcmp(arch, k_arch[0]) || !strcmp(arch, k_arch[1]);
-    for (int i = 0; i < 2; i++) {
-        if (known && strcmp(arch, k_arch[i]) != 0) continue;
-        char full[640];
-        if (!resolve_qnn_lib_path(fsr4_dir, k_stubs[i], full, sizeof full)) continue;
-        rt->lib_stub[i] = dlopen_qnn_lib_flags(fsr4_dir, k_stubs[i], RTLD_NOW | RTLD_GLOBAL);
-        if (!rt->lib_stub[i]) F4_LOGW("preload %s failed: %s", full, dlerror());
+    int known = 0;
+    for (size_t i = 0; i < BUNDLED_ARCHES; i++) if (!strcmp(arch, k_bundled_arch[i])) known = 1;
+    int loaded = 0;
+    for (size_t i = 0; i < BUNDLED_ARCHES; i++) {
+        if (known && strcmp(arch, k_bundled_arch[i]) != 0) continue;
+        char stub[48], full[640];
+        snprintf(stub, sizeof stub, "libQnnHtpV%sStub.so", k_bundled_arch[i] + 1);
+        if (!resolve_qnn_lib_path(fsr4_dir, stub, full, sizeof full)) continue;
+        rt->lib_stub[i] = dlopen_qnn_lib_flags(fsr4_dir, stub, RTLD_NOW | RTLD_GLOBAL);
+        if (rt->lib_stub[i]) loaded++;
+        else F4_LOGW("preload %s failed: %s", full, dlerror());
     }
-    if (!known && rt->lib_stub[0] && rt->lib_stub[1]) {
+    if (!known && loaded > 1) {
         pthread_mutex_lock(&g_htp_arch_mu);
         g_htp_stubs_preloaded_all = 1;
         pthread_mutex_unlock(&g_htp_arch_mu);
@@ -897,13 +915,62 @@ static void rt_teardown_locked(void) {
     if (rt->lib_prep) dlclose(rt->lib_prep);
     if (rt->lib_htp) dlclose(rt->lib_htp);
     if (rt->lib_sys) dlclose(rt->lib_sys);
-    for (int i = 0; i < 2; i++) if (rt->lib_stub[i]) dlclose(rt->lib_stub[i]);
+    for (int i = 0; i < 4; i++) if (rt->lib_stub[i]) dlclose(rt->lib_stub[i]);
     if (rt->lib_cdsp) dlclose(rt->lib_cdsp);
     memset(rt, 0, sizeof *rt);
     pthread_mutex_lock(&g_htp_arch_mu);
     g_htp_rt_up = 0;
     g_htp_stubs_preloaded_all = 0;
     pthread_mutex_unlock(&g_htp_arch_mu);
+}
+
+/* From Winlator-NeuralScale a7f33821 (michaelisomer-cyber, GPL-3.0). libcdsprpc's FastRPC listener installs its own
+ * SIGUSR1 handler (sigaction(SIGUSR1), flags 0) and only uses it to interrupt its own threads via pthread_kill. Under
+ * Wine, SIGUSR1 is how wineserver delivers system APCs (async I/O completion: sockets, HID reads) to a thread. With
+ * FastRPC's handler in place those APCs never run, so async I/O in the game freezes: controller input stops after the
+ * first press, online logins hang. Fix: chain. pthread_kill from inside this process (SI_TKILL, si_pid == getpid())
+ * goes to FastRPC's handler, everything else (tgkill from wineserver) goes to Wine's original handler. */
+static struct sigaction g_wine_usr1, g_frpc_usr1;
+static int g_wine_usr1_saved, g_usr1_checks;
+
+static void usr1_chain(int sig, siginfo_t *si, void *uc) {
+    if (si && si->si_code == SI_TKILL && si->si_pid == getpid()) {
+        struct sigaction *f = &g_frpc_usr1;
+        if (f->sa_flags & SA_SIGINFO) { if (f->sa_sigaction) f->sa_sigaction(sig, si, uc); }
+        else if (f->sa_handler != SIG_DFL && f->sa_handler != SIG_IGN && f->sa_handler) f->sa_handler(sig);
+        return;
+    }
+    struct sigaction *w = &g_wine_usr1;
+    if (w->sa_flags & SA_SIGINFO) { if (w->sa_sigaction) w->sa_sigaction(sig, si, uc); }
+    else if (w->sa_handler != SIG_DFL && w->sa_handler != SIG_IGN && w->sa_handler) w->sa_handler(sig);
+}
+
+static void usr1_save_wine(void) {
+    if (g_wine_usr1_saved) return;
+    if (sigaction(SIGUSR1, NULL, &g_wine_usr1) == 0) g_wine_usr1_saved = 1;
+}
+
+/* Cheap (one rt_sigaction); called after init and after the first executes, since FastRPC may set its handler lazily
+ * when its listener starts. */
+static void usr1_guard(void) {
+    if (!g_wine_usr1_saved) return;
+    struct sigaction cur;
+    if (sigaction(SIGUSR1, NULL, &cur) != 0) return;
+    if ((cur.sa_flags & SA_SIGINFO) && cur.sa_sigaction == usr1_chain) return;
+    if ((cur.sa_flags & SA_SIGINFO) == (g_wine_usr1.sa_flags & SA_SIGINFO) &&
+        (void *)cur.sa_handler == (void *)g_wine_usr1.sa_handler) return;
+    g_frpc_usr1 = cur;
+    struct sigaction ch = g_wine_usr1;
+    ch.sa_flags |= SA_SIGINFO;
+    ch.sa_sigaction = usr1_chain;
+    sigaction(SIGUSR1, &ch, NULL);
+    F4_LOGI("SIGUSR1: chained FastRPC handler %p behind Wine handler %p",
+            (void *)cur.sa_handler, (void *)g_wine_usr1.sa_handler);
+}
+
+static void usr1_guard_exec(void) {
+    if (g_usr1_checks < 600 || (g_usr1_checks % 600) == 0) usr1_guard();
+    g_usr1_checks++;
 }
 
 static int rt_acquire_locked(const char *fsr4_dir, const char *power_mode) {
@@ -916,6 +983,7 @@ static int rt_acquire_locked(const char *fsr4_dir, const char *power_mode) {
     snprintf(g_rt.power_mode, sizeof g_rt.power_mode, "%s", (power_mode && *power_mode) ? power_mode : "balanced");
 
     ensure_adsp_path(fsr4_dir);
+    usr1_save_wine();
     F4_LOGI("HTP %s: %s QNN libraries", htp_arch_for_dir(fsr4_dir), use_bundled_qnn(fsr4_dir) ? "bundled" : "this device's own");
     request_unsigned_pd(&g_rt);
     preload_htp_stubs(&g_rt, fsr4_dir);
@@ -1303,7 +1371,9 @@ wl_fsr4_qnn *wl_fsr4_qnn_init(const char *fsr4_dir, int preset, const char *powe
     }
 
     pthread_mutex_lock(&g_rt_mu);
-    if (!rt_acquire_locked(fsr4_dir, power_mode)) {
+    int acq_ok = rt_acquire_locked(fsr4_dir, power_mode);
+    usr1_guard();
+    if (!acq_ok) {
         pthread_mutex_unlock(&g_rt_mu);
         wl_fsr4_qnn_free(q);
         return NULL;
@@ -1347,6 +1417,7 @@ int wl_fsr4_qnn_exec(wl_fsr4_qnn *q, int preset, int slot, double *out_ms) {
     double t0 = mono_ms();
     g_rt.last_exec_ms = t0;
     Qnn_ErrorHandle_t qe = g_rt.Q->graphExecute(p->graph, &p->in_t[slot], 1, &p->out_t[slot], 1, NULL, NULL);
+    usr1_guard_exec();
     double t1 = mono_ms();
     g_rt.last_exec_ms = t1;
     double dt = t1 - t0;
@@ -1957,7 +2028,9 @@ static wl_fsr4_qnn *qnn_init_layout(const char *fsr4_dir, const char *wpack_rel,
     }
 
     pthread_mutex_lock(&g_rt_mu);
-    if (!rt_acquire_locked(fsr4_dir, power_mode)) {
+    int acq_ok = rt_acquire_locked(fsr4_dir, power_mode);
+    usr1_guard();
+    if (!acq_ok) {
         pthread_mutex_unlock(&g_rt_mu);
         free(wpk);
         wl_fsr4_qnn_free(q);
@@ -2042,6 +2115,7 @@ int wl_fsr4_qnn_exec_offsets_zc(wl_fsr4_qnn *q, int slot,
     double t0 = mono_ms();
     g_rt.last_exec_ms = t0;
     Qnn_ErrorHandle_t qe = g_rt.Q->graphExecute(p->graph, &p->in_t[slot], 1, &p->out_t[slot], 1, NULL, NULL);
+    usr1_guard_exec();
     double t1 = mono_ms();
     g_rt.last_exec_ms = t1;
     double dt = t1 - t0;
@@ -2132,7 +2206,9 @@ wl_fsr4_qnn *wl_fsr4_qnn_init_builtin(const char *fsr4_dir, const char *power_mo
                              2u * (uint64_t)WL_FSR4_BUILTIN_IN_BYTES + (uint64_t)WL_FSR4_BUILTIN_OUT_BYTES };
 
     pthread_mutex_lock(&g_rt_mu);
-    if (!rt_acquire_locked(fsr4_dir, power_mode)) {
+    int acq_ok = rt_acquire_locked(fsr4_dir, power_mode);
+    usr1_guard();
+    if (!acq_ok) {
         pthread_mutex_unlock(&g_rt_mu);
         free(wpk);
         wl_fsr4_qnn_free(q);
@@ -2176,6 +2252,7 @@ int wl_fsr4_qnn_exec_builtin(wl_fsr4_qnn *q, int slot, double *out_ms) {
     double t0 = mono_ms();
     g_rt.last_exec_ms = t0;
     Qnn_ErrorHandle_t qe = g_rt.Q->graphExecute(p->graph, &p->in_t[slot], 1, &p->out_t[slot], 1, NULL, NULL);
+    usr1_guard_exec();
     double t1 = mono_ms();
     g_rt.last_exec_ms = t1;
     double dt = t1 - t0;
