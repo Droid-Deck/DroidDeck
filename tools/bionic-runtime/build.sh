@@ -47,7 +47,7 @@ LAYER_SHA256=8a65241ff3ebf08d3b82dda6bf02a0ae82da4acba9111470efcddd3d1f4ec44a   
 LAYER_VERSION=19.1
 # Builds count r1, r2, ... per layer version: the pack run number before the first build of this LAYER_VERSION.
 # Set it again when LAYER_VERSION changes.
-LAYER_REV_BASE=421
+LAYER_REV_BASE=423
 # Packed into the DroidDeck-Bionic tool next to the layer: FEX with Android-built unix libraries, and default
 # DXVK / VKD3D-Proton (DroidDeck components can swap these in files/lib/wine/{dxvk,vkd3d-proton} later).
 FEX_URL=https://github.com/Droid-Deck/DroidDeck-Components/releases/download/FEXCore-2611.1/FEXCore-2611.1-unix.wcp
