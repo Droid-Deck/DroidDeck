@@ -361,6 +361,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var desktopKeyboardButton: com.droiddeck.launcher.input.DesktopKeyboardButton? = null
     private var lastUserPressMs = 0L
     private var topTakenBackAt = 0L
+    private var keepTopShownAt = 0L
     private var topResumed = true
     private val topBackRetry = Runnable { takeTopBack() }
     private var pressDownX = 0f
@@ -7329,7 +7330,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             keepTop.release()
             return
         }
-        if (topResumed && keepTop.holdAudioFocus(applicationContext)) keepTop.show(applicationContext, page.display.displayId)
+        if (topResumed && keepTop.holdAudioFocus(applicationContext) && keepTop.show(applicationContext, page.display.displayId)) {
+            keepTopShownAt = SystemClock.uptimeMillis()
+        }
     }
 
     private fun takeTopBack() {
@@ -7340,7 +7343,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             uiHandler.postDelayed(topBackRetry, wait)
             return
         }
-        if (!com.droiddeck.launcher.core.MemoryStall.now() && !bottomPageCovers()) return
+        // The guard's own start takes the focus without a touch, even under the docked menu.
+        val guardStarting = SystemClock.uptimeMillis() - keepTopShownAt < KEEP_TOP_START_MS
+        if (!guardStarting && !com.droiddeck.launcher.core.MemoryStall.now() && !bottomPageCovers()) return
+        keepTopShownAt = 0L
         Log.i(TAG, "the other display took the focus; taking it back")
         topTakenBackAt = SystemClock.uptimeMillis()
         com.droiddeck.launcher.ui.DualScreenPanel.moveTaskToFront(this, taskId)
@@ -8205,6 +8211,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         private const val LOSSLESS_CHECK_TICKS = 20
         private const val FOCUS_RECLAIM_DELAY_MS = 400L
         private const val FOCUS_RECLAIM_WINDOW_MS = 1500L
+        private const val KEEP_TOP_START_MS = 2_000L
         const val EXTRA_RETURN_HOME = "returnHome"
         private const val BLUETOOTH_CONNECT = "android.permission.BLUETOOTH_CONNECT"
         private const val REQUEST_BLUETOOTH = 31
