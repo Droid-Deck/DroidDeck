@@ -21,8 +21,10 @@ black borders and resource lifetimes are unchanged. This does not bypass HDR
 encoding or the effect chain.
 
 The command/coverage/content-model regressions compile the renderer's actual C
-functions. Coverage tests include complete two-rectangle unions, transparent overlays and one-pixel gaps. They compare non-clear commands and modeled image contents with the
-baseline, including failure and resize cases. The model does not execute Vulkan
+functions. Coverage tests include complete two-rectangle unions, randomized
+pixel-oracle comparisons, transparent overlays and one-pixel gaps. They compare
+non-clear commands and modeled image contents with the baseline, including
+failure and resize cases. The model does not execute Vulkan
 shaders or a real GPU's filtering, color conversion or compression.
 The checked-in suite also locks 99 representative command/content hashes to the
 upstream `de9c8eded` renderer, in addition to checking clear/blit budgets. The
