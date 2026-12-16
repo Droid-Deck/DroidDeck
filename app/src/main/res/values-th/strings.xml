@@ -4750,6 +4750,8 @@
     <string name="stores_notification_downloaded">ดาวน์โหลด %1$s แล้ว</string>
     <string name="session_end_bridge_low_memory">Android ปิดเกมเพราะอุปกรณ์เหลือหน่วยความจำน้อย ปิดแอปอื่น หรือลดคุณภาพพื้นผิวหรือความละเอียดของเกม แล้วลองอีกครั้ง</string>
     <string name="session_end_bridge_killed">Android หยุดเซิร์ฟเวอร์กราฟิกของ MaliBridge ขณะเกมทำงาน เกมจึงปิดลง หากยังเกิดขึ้นอีก ให้แตะ %1$s</string>
+    <string name="session_end_bridge_crashed">เซิร์ฟเวอร์กราฟิกของ MaliBridge ขัดข้องระหว่างเซสชัน (%1$s) หากยังเกิดขึ้นอีก ให้แตะ %2$s</string>
+    <string name="session_end_bridge_exit_status">สถานะการออก %1$d</string>
     <string name="rail_ports">Recomps</string>
     <string name="ports_search">ค้นหาพอร์ต Android</string>
     <string name="ports_sort_suggested">แนะนำ</string>
