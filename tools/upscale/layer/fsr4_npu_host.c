@@ -10,6 +10,7 @@
 #include "fsr4_qnn.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -169,7 +170,7 @@ static void *conn_thread(void *arg) {
             if (!send_reply(fd, &rep, sizeof rep, rep.ok ? pass : -1)) break;
         } else if (op == WL_NPU_OP_POWER && n == (ssize_t)sizeof m.power && wl_npu_hdr_ok(&m.h, op, sizeof m.power)) {
             cstr(m.power.mode, sizeof m.power.mode);
-            if (m.power.mode[0]) wl_fsr4_qnn_set_power_mode(m.power.mode);
+            if (q && m.power.mode[0]) wl_fsr4_qnn_set_power_mode(m.power.mode); // only a connection with a graph
         } else if (op == WL_NPU_OP_CACHE_READY && n == (ssize_t)sizeof m.cache &&
                    wl_npu_hdr_ok(&m.h, op, sizeof m.cache)) {
             cstr(m.cache.cache_rel, sizeof m.cache.cache_rel);
@@ -198,7 +199,7 @@ typedef struct {
 static void *accept_thread(void *arg) {
     const HostListener l = *(HostListener *)arg;
     free(arg);
-    const int lfd = l.fd;
+    const int lfd = l.fd; // this thread's own reference to the listening socket; closed when it exits
     const uid_t me = getuid();
     for (;;) {
         int fd = accept4(lfd, NULL, NULL, SOCK_CLOEXEC);
@@ -230,6 +231,7 @@ static void *accept_thread(void *arg) {
         }
         pthread_attr_destroy(&at);
     }
+    close(lfd);
     return NULL;
 }
 
@@ -241,6 +243,8 @@ static int host_start(const char *name, const char *fsr4_dir) {
         pthread_mutex_unlock(&g_mu);
         return 0;
     }
+    // Retire the old generation first: whatever the old listener still accepts is refused, even if this start fails.
+    const unsigned gen = ++g_gen;
     if (g_listen >= 0) {
         shutdown(g_listen, SHUT_RDWR);
         close(g_listen);
@@ -265,13 +269,18 @@ static int host_start(const char *name, const char *fsr4_dir) {
         return -err;
     }
     HostListener *l = (HostListener *)malloc(sizeof *l);
-    if (!l) {
+    // The accept thread gets its own descriptor, so its number cannot be reused by a later listener while it runs;
+    // shutdown() of g_listen still ends its accept (same socket).
+    const int tfd = l ? fcntl(fd, F_DUPFD_CLOEXEC, 0) : -1;
+    if (tfd < 0) {
+        const int err = l ? errno : ENOMEM;
+        free(l);
         close(fd);
         pthread_mutex_unlock(&g_mu);
-        return -ENOMEM;
+        return -err;
     }
-    l->fd = fd;
-    l->gen = ++g_gen;
+    l->fd = tfd;
+    l->gen = gen;
     pthread_t t;
     pthread_attr_t at;
     pthread_attr_init(&at);
@@ -280,6 +289,7 @@ static int host_start(const char *name, const char *fsr4_dir) {
     pthread_attr_destroy(&at);
     if (rc != 0) {
         free(l);
+        close(tfd);
         close(fd);
         pthread_mutex_unlock(&g_mu);
         return -rc;
