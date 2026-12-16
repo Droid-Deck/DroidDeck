@@ -108,6 +108,8 @@ void droiddeck_host_select_game_field(int copy) {
 }
 
 static void tap_unheld_key(uint32_t key) {
+    /* Apply raw releases still in the input pipe before trusting the held state. */
+    droiddeck_dispatch_pending_input();
     if (droiddeck_key_is_down(key)) return;
     droiddeck_inject_key(key, 1);
     droiddeck_inject_key(key, 0);
@@ -243,8 +245,11 @@ static int on_wake(int fd, uint32_t mask, void *data) {
                 continue;
             }
             if (m->kind == HOST_TEXT_COMMIT || m->kind == HOST_TEXT_PREEDIT || m->kind == HOST_TEXT_DELETE) {
-                m->deferred = 1;
-                m->generation = text_input_generation();
+                /* Keep the recipient the text was first queued for across recovery retries. */
+                if (!m->deferred) {
+                    m->deferred = 1;
+                    m->generation = text_input_generation();
+                }
             }
             if (g_deferred_tail) g_deferred_tail->next = m; else g_deferred_head = m;
             g_deferred_tail = m;

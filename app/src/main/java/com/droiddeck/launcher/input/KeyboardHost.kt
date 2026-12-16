@@ -123,14 +123,10 @@ class KeyboardHost(
         if (control != null) {
             if (control == BACKSPACE || control == FORWARD_DELETE) {
                 // A pending dead accent has nothing to delete yet, so the key only cancels it.
-                if (deadAccent != 0) {
-                    deadAccent = 0
-                    return true
-                }
+                if (cancelDeadAccent()) return true
                 return if (control == BACKSPACE) deleteSurroundingInCodePoints(1, 0) else deleteSurroundingInCodePoints(0, 1)
             }
-            flushDeadAccent()
-            finishComposing()
+            emitPendingText()
             type(control.toString())
             return true
         }
@@ -138,10 +134,14 @@ class KeyboardHost(
         if ((ch and KeyCharacterMap.COMBINING_ACCENT) != 0) {
             val next = ch and KeyCharacterMap.COMBINING_ACCENT_MASK
             val pending = deadAccent
-            val resolved = if (pending == 0) 0 else KeyEvent.getDeadChar(pending, next).let { if (it > 0) it else pending }
-            deadAccent = next
+            val composed = if (pending == 0) 0 else KeyEvent.getDeadChar(pending, next)
+            // A successful composition consumes both dead keys; keep the second one only when it cannot compose.
+            deadAccent = if (composed > 0) 0 else next
             finishComposing()
-            if (resolved != 0) type(String(Character.toChars(resolved)))
+            if (pending != 0) {
+                val emitted = if (composed > 0) composed else pending
+                type(String(Character.toChars(emitted)))
+            }
             return true
         }
         val accent = deadAccent
@@ -186,6 +186,19 @@ class KeyboardHost(
         if (accent != 0) type(String(Character.toChars(accent)))
     }
 
+    /** Emits pending physical text before a control that submits or completes the field. */
+    private fun emitPendingText() {
+        flushDeadAccent()
+        finishComposing()
+    }
+
+    /** A deletion only consumes a pending hardware accent; it never edits the guest. */
+    private fun cancelDeadAccent(): Boolean {
+        if (deadAccent == 0) return false
+        deadAccent = 0
+        return true
+    }
+
     private fun finishComposing() {
         val text = composingText
         composingText = ""
@@ -194,6 +207,7 @@ class KeyboardHost(
     }
 
     private fun deleteSurrounding(beforeLength: Int, afterLength: Int): Boolean {
+        if (cancelDeadAccent()) return true
         val before = beforeLength.coerceAtLeast(0)
         val after = afterLength.coerceAtLeast(0)
         if (before == 0 && after == 0) return true
@@ -211,6 +225,7 @@ class KeyboardHost(
     }
 
     private fun deleteSurroundingInCodePoints(beforeLength: Int, afterLength: Int): Boolean {
+        if (cancelDeadAccent()) return true
         val before = beforeLength.coerceAtLeast(0)
         val after = afterLength.coerceAtLeast(0)
         if (before == 0 && after == 0) return true
@@ -323,7 +338,11 @@ class KeyboardHost(
                     controlRoutes[event.keyCode] ?: !event.isModified()
                 }
                 if (!soft) return this@KeyboardHost.sendKeyEvent(event)
-                if (control == ENTER || control == TAB) finishComposingText()
+                if (control == BACKSPACE || control == FORWARD_DELETE) {
+                    if (cancelDeadAccent()) return true
+                } else {
+                    emitPendingText()
+                }
                 sendText(control.toString())
                 return true
             }
@@ -336,7 +355,7 @@ class KeyboardHost(
         }
 
         override fun performEditorAction(actionCode: Int): Boolean {
-            finishComposingText()
+            emitPendingText()
             sendText(ENTER.toString())
             return true
         }

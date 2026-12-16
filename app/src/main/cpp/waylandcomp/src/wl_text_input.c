@@ -244,6 +244,8 @@ static int all_controls(const char *utf8, size_t len) {
 
 /* Taps [code] unless raw input still holds it: a tap's release must not end another source's hold. */
 static void tap_unheld_control(uint32_t code) {
+    /* Raw releases may still be queued in the input pipe; apply them before reading the hold. */
+    droiddeck_dispatch_pending_input();
     if (droiddeck_key_is_down(code)) return;
     droiddeck_inject_key(code, 1);
     droiddeck_inject_key(code, 0);

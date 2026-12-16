@@ -77,6 +77,7 @@ static int g_display_stub;
 static int g_loop_stub;
 static int g_fallback_accept;
 static int g_fallback_token;
+static uint32_t g_text_generation;
 static int g_hdr_count;
 static int g_mirror_count, g_mirror_capture;
 
@@ -116,6 +117,11 @@ int droiddeck_on_text_input_fallback(const char *u, int n, int token)
 int droiddeck_key_is_down(uint32_t k)
 {
     return k < KEY_CNT && g_native_key_down[k];
+}
+
+uint32_t text_input_generation(void)
+{
+    return g_text_generation;
 }
 
 void droiddeck_inject_key(uint32_t k, int s)
@@ -464,6 +470,23 @@ int main(void)
     CHECK(g_ev[0].kind == 1 && strcmp(g_ev[0].text, "next") == 0);
     CHECK(g_ev[1].a == KEY_ENTER && g_ev[1].b == 1);
     CHECK(g_ev[2].a == KEY_ENTER && g_ev[2].b == 0);
+
+    g_n = 0;
+    g_fallback_accept = 1;
+    g_text_generation = 1;
+    droiddeck_host_text_commit("x11", 3);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_fallback_token > 0);
+    int stale_token = g_fallback_token;
+    droiddeck_host_text_commit("stale", 5);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    g_text_generation = 2;
+    droiddeck_host_text_input_fallback_complete(stale_token, DROIDDECK_TEXT_UNRESOLVED);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    droiddeck_host_text_input_fallback_complete(stale_token, DROIDDECK_TEXT_NOT_DELIVERED);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0);
+    CHECK(g_head == NULL && g_tail == NULL);
 
     close(g_wake[0]);
     close(g_wake[1]);
