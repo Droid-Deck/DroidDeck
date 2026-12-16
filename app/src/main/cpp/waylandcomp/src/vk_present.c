@@ -3149,23 +3149,6 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
     free(bars);
 
     VkImage target = pass ? scene_img : g_images[img];
-    VkImageBlit cover_blit;
-    const int covered = !(hf && pass) &&
-        find_opaque_cover(pass ? pass_draws : draws, draw_n,
-                          pass ? input_w : scene_w, pass ? input_h : scene_h, pass, &cover_blit);
-    const int cleared = covered && (pass || record_bars_clear(cmd, target, &cover_blit));
-    if (!cleared) {
-        VkClearColorValue black = {.float32 = {0.0f, 0.0f, 0.0f, 1.0f}};
-        g_vk.CmdClearColorImage(cmd, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
-    }
-    {
-        VkMemoryBarrier mb = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-                              .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
-                              .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT};
-        g_vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                0, 1, &mb, 0, NULL, 0, NULL);
-    }
-
     int drawn = 0;
     int hdr_how = 0;
     const int hdr_compose_requested = hf && pass && n > 0;
@@ -3177,6 +3160,25 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
         drawn = n;
     } else if (hdr_compose_requested) {
         hdr_unconverted = 1;
+    }
+
+    if (!hdr_how) {
+        VkImageBlit cover_blit;
+        const int covered = !(hf && pass) &&
+            find_opaque_cover(pass ? pass_draws : draws, draw_n,
+                              pass ? input_w : scene_w, pass ? input_h : scene_h, pass, &cover_blit);
+        const int cleared = covered && (pass || record_bars_clear(cmd, target, &cover_blit));
+        if (!cleared) {
+            VkClearColorValue black = {.float32 = {0.0f, 0.0f, 0.0f, 1.0f}};
+            g_vk.CmdClearColorImage(cmd, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
+        }
+        {
+            VkMemoryBarrier mb = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                                  .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                                  .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT};
+            g_vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                    0, 1, &mb, 0, NULL, 0, NULL);
+        }
     }
     for (int i = 0; i < draw_n && !hdr_how; i++) {
         VkImageBlit blit;
