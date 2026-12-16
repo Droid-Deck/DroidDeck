@@ -33,6 +33,9 @@
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
 #define LOGE(...) droiddeck_log("error", __VA_ARGS__)
 #define MOD_INVALID VKP_MOD_INVALID
+#include "../../adrenotools/include/adrenotools/driver.h"
+/* KGSL: 1 highest .. 15 lowest, default 8. */
+#define VKP_KGSL_PRIORITY 4
 
 enum vkp_image_source {
     VKP_IMAGE_SOURCE_NONE = 0,
@@ -833,9 +836,12 @@ static VkResult create_device(const VkDeviceCreateInfo *dci, VkDeviceQueueCreate
         .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_EXT,
         .globalPriority = VK_QUEUE_GLOBAL_PRIORITY_HIGH_EXT};
     qci->pNext = *high_priority ? &gp : NULL;
+    /* Turnip on KGSL accepts the request without acting on it. */
+    adrenotools_set_context_priority(*high_priority ? VKP_KGSL_PRIORITY : 0);
     VkResult dr = g_vk.CreateDevice(g_pd, dci, NULL, &g_dev);
     if (dr == VK_ERROR_NOT_PERMITTED_EXT && *high_priority) {
         qci->pNext = NULL;
+        adrenotools_set_context_priority(0);
         const VkResult plain = g_vk.CreateDevice(g_pd, dci, NULL, &g_dev);
         if (plain == VK_SUCCESS) {
             droiddeck_log("gpu", "the driver refused a high-priority compositor queue (%s); using the default priority",
@@ -844,6 +850,7 @@ static VkResult create_device(const VkDeviceCreateInfo *dci, VkDeviceQueueCreate
         }
         dr = plain;
     }
+    adrenotools_set_context_priority(0);
     qci->pNext = NULL;
     return dr;
 }
@@ -1024,6 +1031,7 @@ static int dev_init_once(void) {
     VkDeviceCreateInfo dci = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = fg_features,
                               .queueCreateInfoCount = 1, .pQueueCreateInfos = &qci,
                               .enabledExtensionCount = n_dev_exts, .ppEnabledExtensionNames = dev_exts};
+    const uint32_t kgsl_raised_before = adrenotools_context_priority_raised();
     VkResult dr = create_device(&dci, &qci, &high_priority);
     if (dr != VK_SUCCESS && fg_features) {
         droiddeck_log("framegen", "the driver refused the LSFG feature set (%s); device created without it",
@@ -1039,6 +1047,8 @@ static int dev_init_once(void) {
     }
     vk_loader_load_device(g_dev);
     if (high_priority) droiddeck_log("gpu", "compositor queue runs at high GPU priority");
+    const uint32_t kgsl_raised = adrenotools_context_priority_raised() - kgsl_raised_before;
+    if (kgsl_raised) droiddeck_log("gpu", "compositor KGSL contexts at priority %d: %u", VKP_KGSL_PRIORITY, kgsl_raised);
     log_display_driver();
     g_vk.GetDeviceQueue(g_dev, g_qfam, 0, &g_queue);
     vkp_gpu_busy_device(g_pd, g_dev, g_qfam);

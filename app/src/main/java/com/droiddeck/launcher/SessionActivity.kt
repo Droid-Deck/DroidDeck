@@ -70,6 +70,7 @@ import com.droiddeck.launcher.gpu.SteamVr
 import com.droiddeck.launcher.gpu.ScreenEffectLooks
 import com.droiddeck.launcher.gpu.ScreenEffects
 import com.droiddeck.launcher.gpu.Lossless
+import com.droiddeck.launcher.gpu.LosslessInstall
 import com.droiddeck.launcher.gpu.TurnipDriver
 import com.droiddeck.launcher.input.HomeGuideInput
 import com.droiddeck.launcher.input.InputSpace
@@ -838,6 +839,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
     @Volatile private var frameGenActivityActive = true
     private val frameGenForcePending = java.util.concurrent.atomic.AtomicBoolean()
+    @Volatile private var lsfgAwaitsInstall = false
+    private val losslessCheck = java.util.concurrent.atomic.AtomicBoolean()
+    private var losslessTicks = 0
     @Volatile private var frameGenInventoryIds: Set<Long>? = null
     @Volatile private var frameGenInventoryRevision = -1L
     private val frameGenInventoryLock = Any()
@@ -3955,6 +3959,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 } else {
                     val ready = prepared ?: return@Thread
                     frameGenForcePending.set(false)
+                    lsfgAwaitsInstall = ready.lsfgMissing
                     FrameGen.applyPrepared(this, ready, hz).also { problem ->
                         if (problem == null) {
                             appliedFrameGenMode = mode
@@ -3985,6 +3990,26 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }, "lossless-sync").start()
     }
 
+    /** A game set to LSFG before Lossless Scaling was installed gets it installed, then LSFG turns on by itself. */
+    private fun watchLosslessInstall() {
+        if (!lsfgAwaitsInstall || !SessionState.running || !losslessCheck.compareAndSet(false, true)) return
+        Thread({
+            try {
+                LosslessInstall.request(this)
+                val state = Lossless.state(this)
+                runOnUiThread {
+                    lossless = state
+                    if (state.ready && lsfgAwaitsInstall) {
+                        lsfgAwaitsInstall = false
+                        applyFrameGen(force = true)
+                    }
+                }
+            } finally {
+                losslessCheck.set(false)
+            }
+        }, "lossless-install-request").start()
+    }
+
 
     private fun watchSession() {
         val handler = Handler(Looper.getMainLooper())
@@ -4013,6 +4038,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     if (!installingRuntime) loading.update(this@SessionActivity, SessionState.logFile)
                     if (ticks++ % 2 == 0) loading.tick()
                 }
+                if (++losslessTicks % LOSSLESS_CHECK_TICKS == 0) watchLosslessInstall()
                 handler.postDelayed(this, 500)
             }
         }
@@ -4151,15 +4177,22 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun sessionExitHint(status: Int): EndHint? {
-        val hint = if (status == 0) bridgeKilledHint() ?: sessionEndHint(SessionState.logFile)
-            else runtimeDamageHint() ?: bridgeKilledHint() ?: sessionEndHint(SessionState.logFile) ?: startFailureHint()
+        val (crashed, killed) = com.droiddeck.launcher.gpu.VkBridgeComponent.endedDuringSession()
+        val hint = if (status == 0) bridgeCrashedHint(crashed) ?: bridgeKilledHint(killed) ?: sessionEndHint(SessionState.logFile)
+            else runtimeDamageHint() ?: bridgeCrashedHint(crashed) ?: bridgeKilledHint(killed) ?: sessionEndHint(SessionState.logFile) ?: startFailureHint()
         return hint?.takeIf { status != 0 || it.evenOnSuccess }
+    }
+
+    private fun bridgeCrashedHint(crashed: com.droiddeck.launcher.gpu.VkBridgeComponent.Crashed?): EndHint? {
+        if (crashed == null) return null
+        val why = crashed.reason.ifEmpty { getString(R.string.session_end_bridge_exit_status, crashed.status) }
+        return EndHint(getString(R.string.session_end_bridge_crashed, why, getString(R.string.report_problem)), evenOnSuccess = true)
     }
 
     /** The bridge server killed by the system while the session ran (MaliBridge#18): the game ended with it,
      *  so say why instead of closing as if it had ended by itself. */
-    private fun bridgeKilledHint(): EndHint? {
-        val killed = com.droiddeck.launcher.gpu.VkBridgeComponent.killedDuringSession() ?: return null
+    private fun bridgeKilledHint(killed: com.droiddeck.launcher.gpu.VkBridgeComponent.Killed?): EndHint? {
+        if (killed == null) return null
         return EndHint(if (killed.lowMemory) getString(R.string.session_end_bridge_low_memory)
             else getString(R.string.session_end_bridge_killed, getString(R.string.report_problem)), evenOnSuccess = true)
     }
@@ -8120,6 +8153,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     companion object {
+        private const val LOSSLESS_CHECK_TICKS = 20
         private const val FOCUS_RECLAIM_DELAY_MS = 400L
         private const val FOCUS_RECLAIM_WINDOW_MS = 1500L
         const val EXTRA_RETURN_HOME = "returnHome"
