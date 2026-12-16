@@ -121,6 +121,11 @@ The launcher checks for other spellings such as `STEAM.DLL` before it moves
 a file and again before it starts Proton. The no-replace rename is atomic
 only for the exact name. Do not update the game during launch.
 
+The temporary copy must be read-only before publication. If the volume ignores
+mode changes (possible on NTFS or FUSE mounts), the launch stops. The launcher
+keeps a file if its permissions change. This does not prevent a privileged
+writer from changing and then restoring the permissions.
+
 ## Saved compatibility mappings
 
 The file-backed `steam-compatibility` writer applies planned changes in a batch,

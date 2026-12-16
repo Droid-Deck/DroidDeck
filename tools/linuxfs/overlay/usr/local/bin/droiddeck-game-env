@@ -2327,7 +2327,7 @@ def move_steam_dll_if_absent(source, target):
 def remove_staged_steam_dll(target, captured, owned, expected):
   def unchanged(path):
     current = path.lstat()
-    return (os.path.samestat(owned, current) and current.st_size == len(expected)
+    return (os.path.samestat(owned, current) and current.st_mode == owned.st_mode and current.st_size == len(expected)
             and path.read_bytes() == expected)
 
   # The public name can change between the check and removal. Only unlink a private name.
@@ -2419,6 +2419,12 @@ def staged_steam_dll(target, client):
     with scratch.open("xb") as output:
       owned = os.fstat(output.fileno())
       output.write(data)
+      output.flush()
+      # The guest can report chmod success even if the backing volume ignored it.
+      os.fchmod(output.fileno(), 0o444)
+      owned = os.fstat(output.fileno())
+      if owned.st_mode & 0o222:
+        raise PermissionError("cannot make Steam.dll read-only on this volume")
     move_steam_dll_if_absent(scratch, target)
   except OSError as error:
     if scratch is not None:
@@ -2437,6 +2443,9 @@ def staged_steam_dll(target, client):
     try:
       if other_steam_dll_spelling(target):
         raise SteamLoaderError("another Steam.dll appeared during launch; retry after the update")
+      current = target.lstat()
+      if not os.path.samestat(owned, current) or current.st_mode != owned.st_mode:
+        raise SteamLoaderError("Steam.dll changed during launch; retry after the update")
     except OSError as error:
       raise SteamLoaderError(f"cannot verify {target}: {error}") from error
     yield True

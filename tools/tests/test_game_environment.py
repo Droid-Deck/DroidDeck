@@ -1096,8 +1096,34 @@ class LegacySteamLoaderTest(unittest.TestCase):
     self.assertFalse(self.target.exists())
     with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
       self.assertTrue(staged)
+      self.target.chmod(0o644)
       self.target.write_bytes(b"custom")
     self.assertEqual(b"custom", self.target.read_bytes())
+
+  def test_read_only_before_publication_and_permission_change_preserves_an_open_writer(self):
+    move = MODULE["move_steam_dll_if_absent"]
+
+    def check_before_publish(source, destination):
+      self.assertEqual(0, source.stat().st_mode & 0o222)
+      move(source, destination)
+
+    with patch.dict(move.__globals__, move_steam_dll_if_absent=check_before_publish):
+      with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
+        self.assertTrue(staged)
+        self.assertEqual(0, self.target.stat().st_mode & 0o222)
+        self.target.chmod(0o644)
+        update = self.target.open("r+b")
+        self.addCleanup(update.close)
+    update.write(b"updated")
+    update.close()
+    self.assertTrue(self.target.read_bytes().startswith(b"updated"))
+
+  def test_filesystem_that_ignores_mode_changes_never_gets_a_public_copy(self):
+    move = MODULE["move_steam_dll_if_absent"]
+    unsafe = mock.Mock(side_effect=AssertionError("unsafe publication"))
+    with patch("os.fchmod"), patch.dict(move.__globals__, move_steam_dll_if_absent=unsafe):
+      self.assert_launch_refused("read-only")
+    self.assertEqual([self.program], list(self.program.parent.iterdir()))
 
   def test_other_games_verbs_install_folders_and_incompatible_sources_get_no_copy(self):
     for command, env in [
