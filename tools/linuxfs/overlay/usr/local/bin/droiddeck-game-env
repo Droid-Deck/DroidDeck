@@ -1983,7 +1983,13 @@ def restore_compatible_system_dlls(prefix, proton, env=None):
 
 def relative_link_to(path, source):
     try:
-        return not os.readlink(path).startswith("/") and os.path.samefile(path, source)
+        target = os.readlink(path)
+        if target.startswith("/"):
+            return False
+        # The kernel follows a relative link from a mounted library's real folder, so one that dangles here
+        # is judged by its target as written.
+        written = path if path.exists() else os.path.normpath(os.path.join(path.parent, target))
+        return os.path.samefile(written, source)
     except OSError:
         return False
 
@@ -2006,20 +2012,22 @@ def repair_foreign_system_dlls(prefix, proton, env=None):
         backup = path.parent / (name + FOREIGN_SUFFIX)
         if backups:
             backup = path.parent / (name + FOREIGN_SUFFIX + ".%d" % (backups[-1][0] + 1))
-        copied = False
+        backing_up = False
         try:
+            if os.path.lexists(link):
+                link.unlink()
             # Wine under FEX opens files through raw syscalls, which resolve a relative link from a mounted
             # library's real folder at another depth; the native guest hook stores an absolute target as its real path.
             os.symlink(os.path.abspath(source), link)
             if not path.is_symlink():
                 # A copy, so the DLL's name never goes missing if the launch stops before the swap.
+                backing_up = True
                 shutil.copyfile(path, backup)
-                copied = True
             os.replace(link, path)
         except OSError:
             if link.is_symlink():
                 link.unlink()
-            if copied:
+            if backing_up and os.path.lexists(backup):
                 backup.unlink()
             continue
         repaired.append("%s/%s (%s)" % (folder, name, reason))

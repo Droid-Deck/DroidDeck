@@ -4562,6 +4562,44 @@ class ForeignSystemDllTest(unittest.TestCase):
             self.assertEqual(["ucrtbase.dll", "ucrtbase.dll.foreign-arch"], sorted(p.name for p in system32.iterdir()))
             self.assertEqual([], self.run_repair(compat, proton))
 
+    def test_a_relative_link_that_dangles_from_the_real_folder_is_rewritten(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton, compat, windows = self.prefix(tmp)
+            card = Path(tmp) / "card/games/library"
+            card.mkdir(parents=True)
+            os.replace(compat, card / "compat")
+            (Path(tmp) / "mounted").symlink_to(card)
+            system32 = Path(tmp) / "mounted/compat/pfx/drive_c/windows/system32"
+            builtin = proton.parent / "files/lib/wine/aarch64-windows/ucrtbase.dll"
+            (system32 / "ucrtbase.dll").symlink_to(os.path.relpath(builtin, system32))
+            self.assertFalse((system32 / "ucrtbase.dll").exists())
+            self.assertEqual(["system32/ucrtbase.dll (relative link)"], self.run_repair(Path(tmp) / "mounted/compat", proton))
+            self.assertEqual(str(builtin), os.readlink(system32 / "ucrtbase.dll"))
+
+    def test_a_stage_link_left_by_an_interrupted_launch_does_not_block_the_repair(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton, compat, windows = self.prefix(tmp)
+            system32 = windows / "system32"
+            (system32 / "ucrtbase.dll").write_bytes(pe_image(0x8664))
+            (system32 / "ucrtbase.dll.dd-new").symlink_to("stale")
+            self.assertEqual(["system32/ucrtbase.dll (machine 0x8664)"], self.run_repair(compat, proton))
+            self.assertFalse(os.path.lexists(system32 / "ucrtbase.dll.dd-new"))
+
+    def test_a_backup_cut_short_is_removed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton, compat, windows = self.prefix(tmp)
+            system32 = windows / "system32"
+            (system32 / "ucrtbase.dll").write_bytes(pe_image(0x8664))
+
+            def disk_full(source, target):
+                Path(target).write_bytes(b"MZ")
+                raise OSError(28, "No space left on device")
+
+            with mock.patch("shutil.copyfile", side_effect=disk_full):
+                self.assertEqual([], self.run_repair(compat, proton))
+            self.assertEqual(["ucrtbase.dll"], [p.name for p in system32.iterdir()])
+            self.assertEqual(0x8664, MODULE["pe_machine"](system32 / "ucrtbase.dll"))
+
     def test_a_broken_link_is_left_alone(self):
         with tempfile.TemporaryDirectory() as tmp:
             proton, compat, windows = self.prefix(tmp)
