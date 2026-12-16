@@ -453,6 +453,23 @@ public final class PadBridge {
         return true;
     }
 
+    public synchronized boolean onTouchpadButton(MotionEvent event) {
+        InputDevice pad = event.getDevice();
+        if (pad == null || isFromController(pad)) return false;
+        int action = event.getActionMasked();
+        if (action != MotionEvent.ACTION_BUTTON_PRESS && action != MotionEvent.ACTION_BUTTON_RELEASE) return false;
+        String descriptor = pad.getDescriptor();
+        for (int slot = 0; slot < SLOTS; slot++) {
+            InputDevice owner = owners[slot] == NO_CONTROLLER ? null : InputDevice.getDevice(owners[slot]);
+            if (owner == null || !descriptor.equals(owner.getDescriptor())) continue;
+            stateFor(slot).press(6, action == MotionEvent.ACTION_BUTTON_PRESS);
+            if (action == MotionEvent.ACTION_BUTTON_PRESS) notePlayerInput();
+            publish(slot);
+            return true;
+        }
+        return false;
+    }
+
     public synchronized void setStickDeadZone(int percent) {
         float value = Math.max(0, Math.min(25, percent)) / 100f;
         if (stickDeadZone == value) return;
