@@ -4536,6 +4536,54 @@ class ForeignSystemDllTest(unittest.TestCase):
             self.assertEqual(["syswow64/ucrtbase.dll (machine 0xaa64)"], self.run_repair(compat, proton))
             self.assertEqual(0x14C, MODULE["pe_machine"](windows / "syswow64/ucrtbase.dll"))
 
+    def test_the_new_link_is_absolute_so_it_resolves_from_the_real_folder_of_a_mounted_library(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton, compat, windows = self.prefix(tmp)
+            card = Path(tmp) / "card/games/library"
+            card.mkdir(parents=True)
+            os.replace(compat, card / "compat")
+            (Path(tmp) / "mounted").symlink_to(card)
+            system32 = Path(tmp) / "mounted/compat/pfx/drive_c/windows/system32"
+            (system32 / "ucrtbase.dll").write_bytes(pe_image(0x8664))
+            self.assertEqual(["system32/ucrtbase.dll (machine 0x8664)"], self.run_repair(Path(tmp) / "mounted/compat", proton))
+            builtin = proton.parent / "files/lib/wine/aarch64-windows/ucrtbase.dll"
+            self.assertEqual(str(builtin), os.readlink(system32 / "ucrtbase.dll"))
+            self.assertTrue(os.path.samefile(card / "compat/pfx/drive_c/windows/system32/ucrtbase.dll", builtin))
+
+    def test_a_relative_link_to_this_protons_dll_becomes_absolute(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton, compat, windows = self.prefix(tmp)
+            builtin = proton.parent / "files/lib/wine/aarch64-windows/ucrtbase.dll"
+            system32 = windows / "system32"
+            (system32 / "ucrtbase.dll").symlink_to(os.path.relpath(builtin, system32))
+            (system32 / "ucrtbase.dll.foreign-arch").write_bytes(pe_image(0x8664))
+            self.assertEqual(["system32/ucrtbase.dll (relative link)"], self.run_repair(compat, proton))
+            self.assertEqual(str(builtin), os.readlink(system32 / "ucrtbase.dll"))
+            self.assertEqual(["ucrtbase.dll", "ucrtbase.dll.foreign-arch"], sorted(p.name for p in system32.iterdir()))
+            self.assertEqual([], self.run_repair(compat, proton))
+
+    def test_a_broken_link_gets_this_protons_dll_without_a_new_backup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton, compat, windows = self.prefix(tmp)
+            system32 = windows / "system32"
+            (system32 / "ucrtbase.dll").symlink_to("../../missing/ucrtbase.dll")
+            (system32 / "ucrtbase.dll.foreign-arch").write_bytes(pe_image(0x8664))
+            self.assertEqual(["system32/ucrtbase.dll (broken link)"], self.run_repair(compat, proton))
+            self.assertTrue(os.path.samefile(system32 / "ucrtbase.dll",
+                                             proton.parent / "files/lib/wine/aarch64-windows/ucrtbase.dll"))
+            self.assertEqual(["ucrtbase.dll", "ucrtbase.dll.foreign-arch"], sorted(p.name for p in system32.iterdir()))
+
+    def test_a_relative_link_to_another_file_is_left_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton, compat, windows = self.prefix(tmp)
+            other = Path(tmp) / "other/ucrtbase.dll"
+            other.parent.mkdir()
+            other.write_bytes(pe_image(0xAA64))
+            system32 = windows / "system32"
+            (system32 / "ucrtbase.dll").symlink_to(os.path.relpath(other, system32))
+            self.assertEqual([], self.run_repair(compat, proton))
+            self.assertEqual(os.path.relpath(other, system32), os.readlink(system32 / "ucrtbase.dll"))
+
     def test_matching_ec_symlinked_unknown_and_non_pe_files_are_left_alone(self):
         with tempfile.TemporaryDirectory() as tmp:
             proton, compat, windows = self.prefix(tmp)
@@ -4570,7 +4618,7 @@ class ForeignSystemDllTest(unittest.TestCase):
             (builtins / "vulkan-1.dll").write_bytes(pe_image(0xAA64))
             system32 = windows / "system32"
             for name in ("vulkan-1.dll", "ucrtbase.dll"):
-                (system32 / name).symlink_to(os.path.relpath(builtins / name, system32))
+                (system32 / name).symlink_to(builtins / name)
                 (system32 / (name + ".foreign-arch")).write_bytes(pe_image(0x8664))
             (system32 / "vulkan-1.dll.foreign-arch.1").write_bytes(pe_image(0x8664) + b"newest")
             restore = MODULE["restore_compatible_system_dlls"]
@@ -4661,7 +4709,7 @@ class ForeignSystemDllTest(unittest.TestCase):
             system32 = windows / "system32"
             (system32 / "concrt140.dll").write_bytes(pe_image(0x8664))
             (builtins / "concrt140.dll").write_bytes(pe_image(0xAA64))
-            (system32 / "vulkan-1.dll").symlink_to(os.path.relpath(builtins / "vulkan-1.dll", system32))
+            (system32 / "vulkan-1.dll").symlink_to(builtins / "vulkan-1.dll")
             (system32 / "vulkan-1.dll.foreign-arch").write_bytes(pe_image(0x8664))
             self.assertEqual([], MODULE["restore_compatible_system_dlls"](str(compat), str(proton)))
             self.assertTrue((system32 / "vulkan-1.dll").is_symlink())

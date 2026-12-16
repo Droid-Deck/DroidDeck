@@ -1980,32 +1980,54 @@ def restore_compatible_system_dlls(prefix, proton, env=None):
     return restored
 
 
+def system_dll_link_problem(path, source):
+    try:
+        if not path.exists():
+            return "broken link"
+        if not os.readlink(path).startswith("/") and os.path.samefile(path, source):
+            return "relative link"
+    except OSError:
+        pass
+    return None
+
+
 def repair_foreign_system_dlls(prefix, proton, env=None):
     repaired = []
     for folder, name, path, source, machines, builtins, backups in prefix_system_dlls(prefix, proton, env):
-        if path.is_symlink() or not path.is_file():
-            continue
-        machine = pe_machine(path)
-        if machine is None or PE["machine_compatible"](path, machines, machine, builtins):
+        if path.is_symlink():
+            reason = system_dll_link_problem(path, source)
+            if reason is None:
+                continue
+        elif path.is_file():
+            machine = pe_machine(path)
+            if machine is None or PE["machine_compatible"](path, machines, machine, builtins):
+                continue
+            reason = "machine 0x%x" % machine
+        else:
             continue
         link = path.parent / (name + ".dd-new")
         backup = path.parent / (name + FOREIGN_SUFFIX)
         if backups:
             backup = path.parent / (name + FOREIGN_SUFFIX + ".%d" % (backups[-1][0] + 1))
         try:
-            os.symlink(os.path.relpath(source, path.parent), link)
-            os.replace(path, backup)
-            try:
+            # Wine under FEX opens files through raw syscalls, which resolve a relative link from a mounted
+            # library's real folder at another depth; the native guest hook stores an absolute target as its real path.
+            os.symlink(os.path.abspath(source), link)
+            if path.is_symlink():
                 os.replace(link, path)
-            except OSError:
-                if not os.path.lexists(path) and os.path.lexists(backup):
-                    os.replace(backup, path)
-                raise
+            else:
+                os.replace(path, backup)
+                try:
+                    os.replace(link, path)
+                except OSError:
+                    if not os.path.lexists(path) and os.path.lexists(backup):
+                        os.replace(backup, path)
+                    raise
         except OSError:
             if link.is_symlink():
                 link.unlink()
             continue
-        repaired.append("%s/%s (machine 0x%x)" % (folder, name, machine))
+        repaired.append("%s/%s (%s)" % (folder, name, reason))
     return repaired
 
 
