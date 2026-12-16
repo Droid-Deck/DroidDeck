@@ -856,6 +856,11 @@ object ComponentsManager {
             for (comp in comps.keys().asSequence().toList()) {
                 val q = comps.optJSONObject(comp) ?: continue
                 if (managed(comp)) continue
+                if (comp == "dxvk" && q.optBoolean("auto") && hardwareDxvk(context) &&
+                    SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO) {
+                    comps.remove(comp)
+                    continue
+                }
                 runCatching {
                     if (q.optString("kind") == "original") {
                         val v = q.optString("protonVersion")
@@ -1541,11 +1546,23 @@ object ComponentsManager {
                     } else {
                         val queued = latest.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(rule.comp)
                         val automatic = auto || followsAutoNightly
+                        val wcp = File(packagesDir(context), safeName(rule.file))
+                        val official = if (rule.pkg.release == DD_NIGHTLY) lookup(rule.file, rule.release) else null
+                        val verified = runCatching {
+                            val info = packageInfo(context, wcp)
+                            info.comp == rule.comp && (rule.pkg.release != DD_NIGHTLY ||
+                                official != null && official.file == rule.file && official.release == rule.release &&
+                                official.comp == rule.comp && Hashes.isGithubSha256(official.digest) &&
+                                Hashes.sha256(wcp).equals(official.digest.substringAfter(':'), true))
+                        }.getOrDefault(false)
                         if (queued != null && !queued.optBoolean("auto")) {
                             Log.i(TAG, "${p.name}: keeping the queued ${LABEL[rule.comp]} selection")
                             null
                         } else if (automatic && SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO) {
                             Log.i(TAG, "${p.name}: automatic DXVK update cancelled after switching to Manual")
+                            null
+                        } else if (!verified) {
+                            Log.w(TAG, "${p.name}: refusing an unverified forced ${LABEL[rule.comp]} package")
                             null
                         } else each(p) {
                             if (automatic) applyAuto(p.id, rule.file) else apply(p.id, rule.file)
@@ -1566,8 +1583,11 @@ object ComponentsManager {
     ): String? {
         val wcp = File(packagesDir(context), safeName(rule.file))
         val item = if (rule.pkg.release == DD_NIGHTLY) lookup(rule.file, rule.release) else null
+        if (rule.pkg.release == DD_NIGHTLY && item == null) {
+            return "${rule.file} is not in the package listing; ${LABEL.getValue(rule.comp)} stays on the Proton's copy"
+        }
         val stored = if (wcp.isFile) runCatching { packageInfo(context, wcp) }.getOrNull() else null
-        val verified = stored != null && stored.comp == rule.comp && (item == null && rule.pkg.release != DD_NIGHTLY ||
+        val verified = stored != null && stored.comp == rule.comp && (rule.pkg.release != DD_NIGHTLY ||
             item != null && stored.file == item.file && Hashes.isGithubSha256(item.digest) &&
                 Hashes.sha256(wcp).equals(item.digest.substringAfter(':'), true))
         if (verified) return null
