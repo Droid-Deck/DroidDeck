@@ -6,7 +6,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 source "$here/kwin.env"
 source "$here/mesa.env"
 version=$DESKTOP_KWIN_VERSION
-source_sha=ea5e68d957c7d70abed97222a592d4445fda29129e20942658badd224ee138b4
+source_sha=f5aab060c861f0961b747585da631d7bd781052d5096335af2afbec535daad2b
 mirror=https://fl.us.mirror.archlinuxarm.org/aarch64
 builder=68B3537F39A313B3E574D06777193F152BDBE6A6
 work=$(mktemp -d)
