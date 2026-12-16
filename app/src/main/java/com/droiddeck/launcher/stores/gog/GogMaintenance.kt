@@ -355,7 +355,12 @@ internal object GogMaintenance {
                     success = ok; expired = linkExpiry; failure = error; latch.countDown()
                 }
             }
-            val native = GogNative.start(2, arrayOf(plan.toString()), emptyArray(), proposal.folder.path, emptyArray(), "", 1, 1, false, "gog maintenance", listener)
+            val tier = StoreDownloadTier.current(context)
+            val workers = tier.networkWindow.coerceIn(1, 128)
+            val process = tier.processWorkers.coerceIn(2, 32)
+            handle?.log("gog: maintenance tier=${tier.id} window=$workers process_workers=$process")
+            callback?.onLog("gog: maintenance tier=${tier.id} window=$workers process_workers=$process")
+            val native = GogNative.start(2, arrayOf(plan.toString()), emptyArray(), proposal.folder.path, emptyArray(), "", workers, process, false, "gog maintenance", listener)
             check(native != 0L) { "GOG native engine could not start" }
             try { while (!latch.await(200, TimeUnit.MILLISECONDS)) if (stop.get()) GogNative.cancel(native) }
             finally { GogNative.release(native) }

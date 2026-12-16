@@ -2,11 +2,16 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::FileExt;
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use serde_json::Value;
-use super::engine::{GogEvents, GogRequest, GogRunResult, http_status_in, is_link_expiry_status};
+use crate::fetch_core::{run_fetch, FetchItem, FetchOptions, FetchSink, SinkError};
+use super::engine::{
+    GogEvents, GogRequest, GogRunResult, http_status_in, is_link_expiry_status, per_host_cap_for,
+};
+use super::plan::host_key;
 use super::{md5_hex, md5_hex_file};
 
 static DELTA_LOCK: Mutex<()> = Mutex::new(());
@@ -62,6 +67,19 @@ fn matches(path: &Path, file: &Value) -> bool {
         let size = num(chunk, "size");
         valid_md5(text(chunk, "md5")) && hash_range(&mut input, size).as_deref() == Some(text(chunk, "md5"))
     })
+}
+
+fn matches_file_hash(path: &Path, size: u64, md5: &str, sha256: &str) -> bool {
+    if !fs::metadata(path).map(|m| m.is_file() && m.len() == size).unwrap_or(false) { return false; }
+    if valid_md5(md5) { return md5_hex_file(path).map(|h| h.eq_ignore_ascii_case(md5)).unwrap_or(false); }
+    if sha256.len() == 64 {
+        use sha2::{Digest, Sha256};
+        let Ok(mut input) = File::open(path) else { return false; };
+        let mut digest = Sha256::new(); let mut buffer = [0u8; 64 * 1024];
+        loop { let Ok(n) = input.read(&mut buffer) else { return false; }; if n == 0 { break; } digest.update(&buffer[..n]); }
+        return super::to_hex(&digest.finalize()).eq_ignore_ascii_case(sha256);
+    }
+    true
 }
 
 fn hash_range(input: &mut File, size: u64) -> Option<String> {
@@ -138,7 +156,7 @@ impl Transfer<'_> {
                         output.write_all(&bytes).map_err(|e| e.to_string())?;
                     }
                     if limit > 0 && size != limit { return Err("GOG download is incomplete".into()); }
-                    output.sync_all().map_err(|e| e.to_string())
+                    Ok(())
                 });
                 match result { Ok(()) => return Ok(()), Err(e) => failure = e }
                 if http_status_in(&failure).map(is_link_expiry_status).unwrap_or(false) { return Err(failure); }
@@ -203,6 +221,257 @@ fn apply_delta(root: &Path, file: &Value, patch: &Value, plan: &Value, stage: &P
     Ok(())
 }
 
+struct PendingFileState {
+    remaining: usize,
+    handle: Option<Arc<File>>,
+}
+
+struct PendingFile {
+    rel_path: String,
+    final_path: PathBuf,
+    stage_path: PathBuf,
+    size: u64,
+    md5: String,
+    sha256: String,
+    has_chunks: bool,
+    state: Mutex<PendingFileState>,
+}
+
+struct PendingChunk {
+    file_idx: usize,
+    offset: u64,
+    size: u64,
+    compressed_size: u64,
+    md5: String,
+    compressed_md5: String,
+}
+
+struct PendingRange {
+    file_idx: usize,
+    size: u64,
+    remote: String,
+}
+
+
+fn format_fetch_error(err: &str, file_path: Option<&str>, remote: Option<&str>) -> String {
+    let base = match http_status_in(err) {
+        Some(code) => format!("HTTP {code}"),
+        None => err.to_string(),
+    };
+    match (file_path, remote) {
+        (Some(f), Some(r)) => format!("{base} file={f} remote={r}"),
+        (Some(f), None) => format!("{base} file={f}"),
+        _ => base,
+    }
+}
+
+fn failing_item_id(err: &str) -> Option<usize> {
+    let marker = "item ";
+    let pos = err.find(marker)?;
+    let digits: String = err[pos + marker.len()..].chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse().ok()
+}
+
+fn align_urls_to_hosts(items: &mut [FetchItem]) -> Vec<String> {
+    let mut hosts: Vec<String> = Vec::new();
+    for item in items.iter() {
+        for u in &item.urls {
+            let key = host_key(u);
+            if !hosts.iter().any(|h| h == &key) {
+                hosts.push(key);
+            }
+        }
+    }
+    if hosts.len() > 1 {
+        for item in items.iter_mut() {
+            if item.urls.is_empty() { continue; }
+            let fallback = item.urls[0].clone();
+            let mut aligned = Vec::with_capacity(hosts.len());
+            for h in &hosts {
+                if let Some(u) = item.urls.iter().find(|u| host_key(u) == *h) {
+                    aligned.push(u.clone());
+                } else {
+                    aligned.push(fallback.clone());
+                }
+            }
+            item.urls = aligned;
+        }
+    }
+    hosts
+}
+
+fn finalize_staged_file(
+    file: &PendingFile,
+    cancel: &AtomicBool,
+    done: &AtomicU32,
+    applied: &AtomicU64,
+    wire: &AtomicU64,
+    reused: &AtomicU64,
+    files_total: u32,
+    total_wire: u64,
+    events: &dyn GogEvents,
+) -> Result<(), String> {
+    if cancel.load(Ordering::Relaxed) { return Err("cancelled".into()); }
+    let unhashed_range = !file.has_chunks && !valid_md5(&file.md5) && file.sha256.is_empty();
+    let ok = if unhashed_range {
+        fs::metadata(&file.stage_path).map(|m| m.len() == file.size).unwrap_or(false)
+    } else {
+        matches_file_hash(&file.stage_path, file.size, &file.md5, &file.sha256)
+    };
+    if !ok {
+        return Err(format!("GOG target verification failed: {}", file.rel_path));
+    }
+    if cancel.load(Ordering::Relaxed) { return Err("cancelled".into()); }
+    let parent = file.final_path.parent().ok_or("GOG file has no parent")?;
+    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    fs::rename(&file.stage_path, &file.final_path).map_err(|e| e.to_string())?;
+    let a = applied.fetch_add(file.size, Ordering::Relaxed) + file.size;
+    let d = done.fetch_add(1, Ordering::Relaxed) + 1;
+    let w = wire.load(Ordering::Relaxed);
+    let r = reused.load(Ordering::Relaxed);
+    events.on_file_done(&file.rel_path, file.size, false, d, files_total, w, total_wire.max(w));
+    events.on_maintenance(w, r, a);
+    Ok(())
+}
+
+struct ChunkSink<'a> {
+    files: &'a [PendingFile],
+    chunks: Vec<PendingChunk>,
+    cancel: &'a AtomicBool,
+    done: &'a AtomicU32,
+    applied: &'a AtomicU64,
+    wire: &'a AtomicU64,
+    reused: &'a AtomicU64,
+    files_total: u32,
+    total_wire: u64,
+    events: &'a dyn GogEvents,
+}
+
+impl FetchSink for ChunkSink<'_> {
+    fn process(&self, item: &FetchItem, body: Vec<u8>) -> Result<u64, SinkError> {
+        let meta = self.chunks.get(item.id as usize).ok_or_else(|| SinkError::Fatal("invalid chunk id".into()))?;
+        let raw_len = body.len() as u64;
+        if meta.compressed_size > 0 && raw_len != meta.compressed_size {
+            return Err(SinkError::Retry("GOG download is incomplete".into()));
+        }
+        if !md5_hex(&body).eq_ignore_ascii_case(&meta.compressed_md5) {
+            return Err(SinkError::Retry("GOG compressed chunk checksum mismatch".into()));
+        }
+        let stored = meta.size == meta.compressed_size && meta.md5.eq_ignore_ascii_case(&meta.compressed_md5);
+        let decompressed = if !stored && body.first().copied() == Some(0x78) {
+            let mut decoder = flate2::read::ZlibDecoder::new(&body[..]);
+            let mut out = Vec::with_capacity(meta.size.min(16 * 1024 * 1024) as usize);
+            let mut limited = (&mut decoder).take(meta.size + 1);
+            limited.read_to_end(&mut out).map_err(|_| SinkError::Retry("GOG chunk decompression failed".into()))?;
+            out
+        } else {
+            body
+        };
+        if decompressed.len() as u64 != meta.size || !md5_hex(&decompressed).eq_ignore_ascii_case(&meta.md5) {
+            return Err(SinkError::Retry("GOG chunk checksum mismatch".into()));
+        }
+        let file = &self.files[meta.file_idx];
+        let handle = {
+            let mut state = file.state.lock().map_err(|_| SinkError::Fatal("file state poisoned".into()))?;
+            if let Some(h) = &state.handle {
+                Arc::clone(h)
+            } else {
+                let f = OpenOptions::new().create(true).truncate(false).write(true).open(&file.stage_path)
+                    .map_err(|e| SinkError::Fatal(e.to_string()))?;
+                let arc = Arc::new(f);
+                state.handle = Some(Arc::clone(&arc));
+                arc
+            }
+        };
+        handle.write_all_at(&decompressed, meta.offset).map_err(|e| SinkError::Fatal(e.to_string()))?;
+        drop(handle);
+
+        let w = self.wire.fetch_add(raw_len, Ordering::Relaxed) + raw_len;
+        self.events.on_bytes(w, self.total_wire.max(w));
+
+        let finished = {
+            let mut state = file.state.lock().map_err(|_| SinkError::Fatal("file state poisoned".into()))?;
+            state.remaining = state.remaining.saturating_sub(1);
+            if state.remaining == 0 {
+                if let Some(h) = state.handle.take() {
+                    h.set_len(file.size).map_err(|e| SinkError::Fatal(e.to_string()))?;
+                }
+                true
+            } else {
+                false
+            }
+        };
+        if finished {
+            finalize_staged_file(
+                file, self.cancel, self.done, self.applied, self.wire, self.reused,
+                self.files_total, self.total_wire, self.events,
+            ).map_err(SinkError::Fatal)?;
+        }
+        Ok(raw_len)
+    }
+}
+
+struct RangeSink<'a> {
+    files: &'a [PendingFile],
+    ranges: Vec<PendingRange>,
+    cancel: &'a AtomicBool,
+    done: &'a AtomicU32,
+    applied: &'a AtomicU64,
+    wire: &'a AtomicU64,
+    reused: &'a AtomicU64,
+    files_total: u32,
+    total_wire: u64,
+    events: &'a dyn GogEvents,
+}
+
+impl FetchSink for RangeSink<'_> {
+    fn process(&self, _item: &FetchItem, _body: Vec<u8>) -> Result<u64, SinkError> {
+        Err(SinkError::Fatal("range sink requires streaming".into()))
+    }
+
+    fn on_chunk(&self, item: &FetchItem, offset: u64, data: &[u8]) -> Result<(), SinkError> {
+        let meta = self.ranges.get(item.id as usize).ok_or_else(|| SinkError::Fatal("invalid range id".into()))?;
+        if meta.size > 0 && offset.saturating_add(data.len() as u64) > meta.size {
+            return Err(SinkError::Retry("GOG response exceeds expected size".into()));
+        }
+        let file = &self.files[meta.file_idx];
+        let handle = {
+            let mut state = file.state.lock().map_err(|_| SinkError::Fatal("file state poisoned".into()))?;
+            if offset == 0 || state.handle.is_none() {
+                let f = File::create(&file.stage_path).map_err(|e| SinkError::Fatal(e.to_string()))?;
+                let arc = Arc::new(f);
+                state.handle = Some(Arc::clone(&arc));
+                arc
+            } else {
+                Arc::clone(state.handle.as_ref().unwrap())
+            }
+        };
+        handle.write_all_at(data, offset).map_err(|e| SinkError::Fatal(e.to_string()))?;
+        let w = self.wire.fetch_add(data.len() as u64, Ordering::Relaxed) + data.len() as u64;
+        self.events.on_bytes(w, self.total_wire.max(w));
+        Ok(())
+    }
+
+    fn on_finish(&self, item: &FetchItem, total_len: u64) -> Result<u64, SinkError> {
+        let meta = self.ranges.get(item.id as usize).ok_or_else(|| SinkError::Fatal("invalid range id".into()))?;
+        if meta.size > 0 && total_len != meta.size {
+            return Err(SinkError::Retry("GOG download is incomplete".into()));
+        }
+        let file = &self.files[meta.file_idx];
+        {
+            let mut state = file.state.lock().map_err(|_| SinkError::Fatal("file state poisoned".into()))?;
+            if let Some(h) = state.handle.take() {
+                h.set_len(file.size).map_err(|e| SinkError::Fatal(e.to_string()))?;
+            }
+        }
+        finalize_staged_file(
+            file, self.cancel, self.done, self.applied, self.wire, self.reused,
+            self.files_total, self.total_wire, self.events,
+        ).map_err(SinkError::Fatal)?;
+        Ok(total_len)
+    }
+}
+
 pub fn run(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> GogRunResult {
     let mut result = GogRunResult::default();
     let work = || -> Result<(u64, u32), String> {
@@ -234,21 +503,56 @@ pub fn run(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> Gog
         let map = reuse_map(&root, array(&plan, "oldFiles"))?;
         let stages = inside(&root, ".droiddeck-gog/stage")?;
         fs::create_dir_all(&stages).map_err(|e| e.to_string())?;
-        let mut transfer = Transfer {
-            runtime: tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?,
-            client: http_client(std::time::Duration::from_secs(60))?,
-            cancel, events, wire: 0, total: num(&plan, "downloadBytes"),
-        };
-        let mut done = 0u32; let mut reused = 0u64; let mut applied = 0u64;
+
+        let files_total = files.len() as u32;
+        let total_wire = num(&plan, "downloadBytes");
+        let done = AtomicU32::new(0);
+        let reused = AtomicU64::new(0);
+        let applied = AtomicU64::new(0);
+        let wire = AtomicU64::new(0);
+
+        let mut delta_transfer: Option<Transfer> = None;
+        let mut pending_files: Vec<PendingFile> = Vec::new();
+        let mut chunk_fetch_items: Vec<FetchItem> = Vec::new();
+        let mut chunk_metas: Vec<PendingChunk> = Vec::new();
+        let mut range_fetch_items: Vec<FetchItem> = Vec::new();
+        let mut range_metas: Vec<PendingRange> = Vec::new();
+
         for file in files {
             if cancel.load(Ordering::Relaxed) { return Err("cancelled".into()); }
-            let path = inside(&root, text(file, "path"))?;
+            let rel_path = text(file, "path");
+            let path = inside(&root, rel_path)?;
             if file.get("directory").and_then(Value::as_bool).unwrap_or(false) {
-                fs::create_dir_all(&path).map_err(|e| e.to_string())?; done += 1; continue;
+                fs::create_dir_all(&path).map_err(|e| e.to_string())?;
+                done.fetch_add(1, Ordering::Relaxed);
+                continue;
             }
-            if matches(&path, file) { done += 1; events.on_file_done(text(file, "path"), num(file, "size"), true, done, files.len() as u32, transfer.wire, transfer.total); continue; }
-            let stage = stages.join(md5_hex(text(file, "path").as_bytes()));
-            if !matches(&stage, file) {
+            let file_size = num(file, "size");
+            if matches(&path, file) {
+                let d = done.fetch_add(1, Ordering::Relaxed) + 1;
+                let w = wire.load(Ordering::Relaxed);
+                events.on_file_done(rel_path, file_size, true, d, files_total, w, total_wire.max(w));
+                continue;
+            }
+            let stage = stages.join(md5_hex(rel_path.as_bytes()));
+            if matches(&stage, file) {
+                let pending = PendingFile {
+                    rel_path: rel_path.to_string(),
+                    final_path: path,
+                    stage_path: stage,
+                    size: file_size,
+                    md5: text(file, "md5").to_string(),
+                    sha256: text(file, "sha256").to_string(),
+                    has_chunks: !array(file, "chunks").is_empty(),
+                    state: Mutex::new(PendingFileState { remaining: 0, handle: None }),
+                };
+                finalize_staged_file(&pending, cancel, &done, &applied, &wire, &reused, files_total, total_wire, events)?;
+                continue;
+            }
+
+            let patches = array(&plan, "patches");
+            let mut delta_ok = false;
+            if !patches.is_empty() {
                 let mut start = 0;
                 let missing_bytes: u64 = array(file, "chunks").iter().map(|chunk| {
                     let valid = File::open(&stage).ok().map(|mut input| input.seek(SeekFrom::Start(start)).is_ok() &&
@@ -256,59 +560,276 @@ pub fn run(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> Gog
                     start += num(chunk, "size");
                     if valid || reusable(chunk, &map).is_some() { 0 } else { num(chunk, "compressedSize") }
                 }).sum();
-                let patch = array(&plan, "patches").iter().find(|p| text(p, "path_target").replace('\\', "/") == text(file, "path") &&
-                    array(p, "chunks").iter().map(|c| num(c, "compressedSize")).sum::<u64>() < missing_bytes);
-                let delta_ok = if let Some(patch) = patch {
-                    match apply_delta(&root, file, patch, &plan, &stage, &mut transfer) {
-                        Ok(()) => true,
-                        Err(e) => { if cancel.load(Ordering::Relaxed) || http_status_in(&e).map(is_link_expiry_status).unwrap_or(false) { return Err(e); } events.on_log(&format!("gog: delta fallback file={} reason={e}", text(file, "path"))); false }
+                if let Some(patch) = patches.iter().find(|p| text(p, "path_target").replace('\\', "/") == rel_path &&
+                    array(p, "chunks").iter().map(|c| num(c, "compressedSize")).sum::<u64>() < missing_bytes)
+                {
+                    if delta_transfer.is_none() {
+                        delta_transfer = Some(Transfer {
+                            runtime: tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?,
+                            client: http_client(std::time::Duration::from_secs(60))?,
+                            cancel, events, wire: wire.load(Ordering::Relaxed), total: total_wire,
+                        });
                     }
-                } else { false };
-                if !delta_ok {
-                    let chunks = array(file, "chunks");
-                    if chunks.is_empty() && num(file, "size") > 0 {
-                        let offset = num(file, "offset");
-                        let remote = text(file, "remotePath");
-                        let endpoints = if remote.starts_with("https://") { vec![remote.to_string()] } else { urls(&plan["links"], text(file, "product"), remote.trim_start_matches('/')) };
-                        transfer.fetch(&endpoints, Some((offset, offset + num(file, "size") - 1)), &stage, num(file, "size"))
-                            .map_err(|e| format!("{e} file={} remote={remote}", text(file, "path")))?;
-                    } else {
-                        let mut output = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(&stage).map_err(|e| e.to_string())?;
-                        let mut offset = 0u64;
-                        for chunk in chunks {
-                            if cancel.load(Ordering::Relaxed) { return Err("cancelled".into()); }
-                            output.seek(SeekFrom::Start(offset)).map_err(|e| e.to_string())?;
-                            let valid_stage = hash_range(&mut output, num(chunk, "size")).map(|h| h.eq_ignore_ascii_case(text(chunk, "md5"))).unwrap_or(false);
-                            output.seek(SeekFrom::Start(offset)).map_err(|e| e.to_string())?;
-                            if valid_stage { reused += num(chunk, "size"); }
-                            else if let Some(old) = reusable(chunk, &map) {
-                                let mut source = File::open(old.path).map_err(|e| e.to_string())?;
-                                source.seek(SeekFrom::Start(old.offset)).map_err(|e| e.to_string())?;
-                                std::io::copy(&mut source.take(old.size), &mut output).map_err(|e| e.to_string())?;
-                                reused += old.size;
-                            } else {
-                                download_chunk(&mut transfer, &plan["links"], text(file, "product"), chunk, &stage.with_extension("packed"), &mut output)
-                                    .map_err(|e| format!("{e} file={}", text(file, "path")))?;
-                            }
-                            offset += num(chunk, "size");
+                    let tr = delta_transfer.as_mut().unwrap();
+                    let before = tr.wire;
+                    match apply_delta(&root, file, patch, &plan, &stage, tr) {
+                        Ok(()) => {
+                            wire.fetch_add(tr.wire.saturating_sub(before), Ordering::Relaxed);
+                            delta_ok = true;
                         }
-                        output.set_len(num(file, "size")).map_err(|e| e.to_string())?;
-                        output.sync_all().map_err(|e| e.to_string())?;
+                        Err(e) => {
+                            wire.fetch_add(tr.wire.saturating_sub(before), Ordering::Relaxed);
+                            if cancel.load(Ordering::Relaxed) || http_status_in(&e).map(is_link_expiry_status).unwrap_or(false) {
+                                return Err(e);
+                            }
+                            events.on_log(&format!("gog: delta fallback file={rel_path} reason={e}"));
+                        }
                     }
                 }
             }
-            let unhashed_range = array(file, "chunks").is_empty() && !valid_md5(text(file, "md5")) && text(file, "sha256").is_empty();
-            if !matches(&stage, file) && !(unhashed_range && fs::metadata(&stage).map(|m| m.len() == num(file, "size")).unwrap_or(false)) { return Err(format!("GOG target verification failed: {}", text(file, "path"))); }
-            if cancel.load(Ordering::Relaxed) { return Err("cancelled".into()); }
-            inside(&root, text(file, "path"))?;
-            fs::create_dir_all(path.parent().ok_or("GOG file has no parent")?).map_err(|e| e.to_string())?;
-            File::open(&stage).and_then(|f| f.sync_all()).map_err(|e| e.to_string())?;
-            fs::rename(&stage, &path).map_err(|e| e.to_string())?;
-            applied += num(file, "size"); done += 1;
-            events.on_file_done(text(file, "path"), num(file, "size"), false, done, files.len() as u32, transfer.wire, transfer.total);
-            events.on_maintenance(transfer.wire, reused, applied);
-            events.on_log(&format!("gog: maintenance wire={} reused={reused} applied={applied} files={done}", transfer.wire));
+            if delta_ok {
+                let pending = PendingFile {
+                    rel_path: rel_path.to_string(),
+                    final_path: path,
+                    stage_path: stage,
+                    size: file_size,
+                    md5: text(file, "md5").to_string(),
+                    sha256: text(file, "sha256").to_string(),
+                    has_chunks: !array(file, "chunks").is_empty(),
+                    state: Mutex::new(PendingFileState { remaining: 0, handle: None }),
+                };
+                finalize_staged_file(&pending, cancel, &done, &applied, &wire, &reused, files_total, total_wire, events)?;
+                continue;
+            }
+
+            let chunks = array(file, "chunks");
+            if chunks.is_empty() && file_size == 0 {
+                File::create(&stage).map_err(|e| e.to_string())?;
+                let pending = PendingFile {
+                    rel_path: rel_path.to_string(),
+                    final_path: path,
+                    stage_path: stage,
+                    size: 0,
+                    md5: text(file, "md5").to_string(),
+                    sha256: text(file, "sha256").to_string(),
+                    has_chunks: false,
+                    state: Mutex::new(PendingFileState { remaining: 0, handle: None }),
+                };
+                finalize_staged_file(&pending, cancel, &done, &applied, &wire, &reused, files_total, total_wire, events)?;
+                continue;
+            }
+
+            if chunks.is_empty() && file_size > 0 {
+                let offset = num(file, "offset");
+                let remote = text(file, "remotePath");
+                let endpoints = if remote.starts_with("https://") {
+                    vec![remote.to_string()]
+                } else {
+                    urls(&plan["links"], text(file, "product"), remote.trim_start_matches('/'))
+                };
+                if endpoints.is_empty() { return Err("GOG download has no URLs".into()); }
+                let file_idx = pending_files.len();
+                pending_files.push(PendingFile {
+                    rel_path: rel_path.to_string(),
+                    final_path: path,
+                    stage_path: stage,
+                    size: file_size,
+                    md5: text(file, "md5").to_string(),
+                    sha256: text(file, "sha256").to_string(),
+                    has_chunks: false,
+                    state: Mutex::new(PendingFileState { remaining: 1, handle: None }),
+                });
+                let id = range_metas.len() as u64;
+                range_fetch_items.push(FetchItem {
+                    id,
+                    urls: endpoints,
+                    reserve: file_size,
+                    range: Some((offset, offset + file_size - 1)),
+                });
+                range_metas.push(PendingRange { file_idx, size: file_size, remote: remote.to_string() });
+                continue;
+            }
+
+            // Gen2 chunked file: check existing stage / reusable chunks, queue missing chunks
+            let stage_exists = stage.exists();
+            let mut stage_io: Option<File> = if stage_exists {
+                OpenOptions::new().read(true).write(true).open(&stage).ok()
+            } else {
+                None
+            };
+            let mut missing_for_file: Vec<(u64, &Value)> = Vec::new();
+            let mut offset = 0u64;
+            for chunk in chunks {
+                if cancel.load(Ordering::Relaxed) { return Err("cancelled".into()); }
+                let csize = num(chunk, "size");
+                let valid_stage = if let Some(ref mut f) = stage_io {
+                    f.seek(SeekFrom::Start(offset)).is_ok()
+                        && hash_range(f, csize).map(|h| h.eq_ignore_ascii_case(text(chunk, "md5"))).unwrap_or(false)
+                } else {
+                    false
+                };
+                if valid_stage {
+                    reused.fetch_add(csize, Ordering::Relaxed);
+                } else if let Some(old) = reusable(chunk, &map) {
+                    if stage_io.is_none() {
+                        stage_io = Some(OpenOptions::new().create(true).truncate(false).read(true).write(true).open(&stage).map_err(|e| e.to_string())?);
+                    }
+                    let out = stage_io.as_mut().unwrap();
+                    out.seek(SeekFrom::Start(offset)).map_err(|e| e.to_string())?;
+                    let mut source = File::open(old.path).map_err(|e| e.to_string())?;
+                    source.seek(SeekFrom::Start(old.offset)).map_err(|e| e.to_string())?;
+                    std::io::copy(&mut source.take(old.size), out).map_err(|e| e.to_string())?;
+                    reused.fetch_add(old.size, Ordering::Relaxed);
+                } else {
+                    missing_for_file.push((offset, chunk));
+                }
+                offset += csize;
+            }
+            if missing_for_file.is_empty() {
+                if let Some(f) = stage_io.take() {
+                    f.set_len(file_size).map_err(|e| e.to_string())?;
+                }
+                let pending = PendingFile {
+                    rel_path: rel_path.to_string(),
+                    final_path: path,
+                    stage_path: stage,
+                    size: file_size,
+                    md5: text(file, "md5").to_string(),
+                    sha256: text(file, "sha256").to_string(),
+                    has_chunks: true,
+                    state: Mutex::new(PendingFileState { remaining: 0, handle: None }),
+                };
+                finalize_staged_file(&pending, cancel, &done, &applied, &wire, &reused, files_total, total_wire, events)?;
+                continue;
+            }
+            // Close stage_io so we don't hold thousands of FDs open across pending files
+            drop(stage_io);
+
+            let file_idx = pending_files.len();
+            let product = text(file, "product");
+            let mut file_items = Vec::with_capacity(missing_for_file.len());
+            for (chunk_offset, chunk) in missing_for_file {
+                let cpath = chunk_path(chunk)?;
+                let endpoints = urls(&plan["links"], product, &cpath);
+                if endpoints.is_empty() { return Err("GOG download has no URLs".into()); }
+                file_items.push((chunk_offset, chunk, endpoints));
+            }
+            let remaining = file_items.len();
+            pending_files.push(PendingFile {
+                rel_path: rel_path.to_string(),
+                final_path: path,
+                stage_path: stage,
+                size: file_size,
+                md5: text(file, "md5").to_string(),
+                sha256: text(file, "sha256").to_string(),
+                has_chunks: true,
+                state: Mutex::new(PendingFileState { remaining, handle: None }),
+            });
+            for (chunk_offset, chunk, endpoints) in file_items {
+                let id = chunk_metas.len() as u64;
+                let csize = num(chunk, "size");
+                let compressed_size = num(chunk, "compressedSize");
+                chunk_fetch_items.push(FetchItem {
+                    id,
+                    urls: endpoints,
+                    reserve: if compressed_size > 0 { compressed_size } else { csize },
+                    range: None,
+                });
+                chunk_metas.push(PendingChunk {
+                    file_idx,
+                    offset: chunk_offset,
+                    size: csize,
+                    compressed_size,
+                    md5: text(chunk, "md5").to_string(),
+                    compressed_md5: text(chunk, "compressedMd5").to_string(),
+                });
+            }
         }
+
+        let max_workers = req.max_workers.max(1);
+        let process_workers = req.process_workers.max(1);
+        let log_cb = |line: &str| events.on_log(line);
+        let prog_cb = |_bytes: u64, _items_ok: u64| {};
+
+        if !chunk_fetch_items.is_empty() {
+            let hosts = align_urls_to_hosts(&mut chunk_fetch_items);
+            let per_host_cap = per_host_cap_for(max_workers, hosts.len());
+            let opts = FetchOptions {
+                max_workers,
+                per_host_cap,
+                timeout: std::time::Duration::from_secs(60),
+                headers: vec![("User-Agent".to_string(), "GOG Galaxy".to_string())],
+                ca_bundle_path: req.ca_bundle_path.clone(),
+                process_workers,
+                label: if req.label.is_empty() { "gog-maintenance".to_string() } else { req.label.clone() },
+                stream: false,
+                body_limit: Some(|item| (item.reserve > 0).then_some(item.reserve)),
+            };
+            let sink = ChunkSink {
+                files: &pending_files,
+                chunks: chunk_metas,
+                cancel,
+                done: &done,
+                applied: &applied,
+                wire: &wire,
+                reused: &reused,
+                files_total,
+                total_wire,
+                events,
+            };
+            let outcome = run_fetch(chunk_fetch_items, &hosts, &opts, &sink, cancel, &prog_cb, &log_cb);
+            if outcome.cancelled || cancel.load(Ordering::Relaxed) {
+                return Err("cancelled".into());
+            }
+            if let Some(err) = outcome.error {
+                let path = failing_item_id(&err)
+                    .and_then(|id| sink.chunks.get(id))
+                    .or_else(|| sink.chunks.first())
+                    .map(|c| pending_files[c.file_idx].rel_path.as_str());
+                return Err(format_fetch_error(&err, path, None));
+            }
+        }
+
+        if !range_fetch_items.is_empty() {
+            let hosts = align_urls_to_hosts(&mut range_fetch_items);
+            let per_host_cap = per_host_cap_for(max_workers, hosts.len());
+            let opts = FetchOptions {
+                max_workers,
+                per_host_cap,
+                timeout: std::time::Duration::from_secs(60),
+                headers: vec![("User-Agent".to_string(), "GOG Galaxy".to_string())],
+                ca_bundle_path: req.ca_bundle_path.clone(),
+                process_workers,
+                label: if req.label.is_empty() { "gog-maintenance-gen1".to_string() } else { req.label.clone() },
+                stream: true,
+                body_limit: None,
+            };
+            let sink = RangeSink {
+                files: &pending_files,
+                ranges: range_metas,
+                cancel,
+                done: &done,
+                applied: &applied,
+                wire: &wire,
+                reused: &reused,
+                files_total,
+                total_wire,
+                events,
+            };
+            let outcome = run_fetch(range_fetch_items, &hosts, &opts, &sink, cancel, &prog_cb, &log_cb);
+            if outcome.cancelled || cancel.load(Ordering::Relaxed) {
+                return Err("cancelled".into());
+            }
+            if let Some(err) = outcome.error {
+                let meta = failing_item_id(&err)
+                    .and_then(|id| sink.ranges.get(id))
+                    .or_else(|| sink.ranges.first());
+                let path = meta.map(|m| pending_files[m.file_idx].rel_path.as_str());
+                let remote = meta.map(|m| m.remote.as_str());
+                return Err(format_fetch_error(&err, path, remote));
+            }
+        }
+
         for old in array(&plan, "oldFiles") {
             if cancel.load(Ordering::Relaxed) { return Err("cancelled".into()); }
             if !seen.contains(&text(old, "path").to_lowercase()) {
@@ -316,8 +837,12 @@ pub fn run(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> Gog
                 if matches(&path, old) { fs::remove_file(path).map_err(|e| e.to_string())?; }
             }
         }
-        events.on_log(&format!("gog: maintenance complete wire={} reused={reused} applied={applied}", transfer.wire));
-        Ok((transfer.wire, done))
+        let final_wire = wire.load(Ordering::Relaxed);
+        let final_reused = reused.load(Ordering::Relaxed);
+        let final_applied = applied.load(Ordering::Relaxed);
+        let final_done = done.load(Ordering::Relaxed);
+        events.on_log(&format!("gog: maintenance complete wire={final_wire} reused={final_reused} applied={final_applied}"));
+        Ok((final_wire, final_done))
     };
     match work() {
         Ok((bytes, files)) => { result.success = true; result.bytes_written = bytes; result.files_done = files; }
