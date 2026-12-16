@@ -119,6 +119,36 @@ class ComponentsRepublishTest {
         assertEquals(modified, launchState().lastModified())
     }
 
+    @Test fun aMissingPublishedDllIsRebuiltInsteadOfRemovingItFromProton() {
+      proton("DroidDeck-Proton-11-14", "build")
+      packageFile()
+      ComponentsManager.setGameComponent(context, scope, "fex", fex)
+      val published = launchState().readText()
+      val cached = cachedDll(scope)
+      assertTrue(cached.delete())
+
+      assertFalse(ComponentsManager.republish(context))
+      assertEquals(published, launchState().readText())
+      assertEquals("d2rfix28 wow64", cached.readText())
+    }
+
+    @Test fun aLostArchiveToleratesOptionalDllsAndEmptyMetadataButNotALostLibrary() {
+      proton("DroidDeck-Proton-11-14", "build")
+      packageFile(emptyFiles = listOf("files/metadata"))
+      ComponentsManager.setGameComponent(context, scope, "fex", fex)
+      val cached = cachedDll(scope)
+      val archive = File(context.filesDir, "components/packages/$fex")
+      archive.writeBytes(ByteArray(archive.length().toInt()))
+
+      assertFalse(ComponentsManager.republish(context))
+      assertEquals("d2rfix28 wow64", cached.readText())
+      assertTrue(cached.delete())
+      assertTrue(ComponentsManager.republish(context))
+      assertTrue(scopedTools().isEmpty())
+      assertEquals("bundled FEX build", cachedDll("*").readText())
+      assertEquals(fex, ComponentsManager.gameComponents(context, scope)["fex"])
+    }
+
     @Test fun aZeroedCompletionMarkerRebuildsTheCacheFromTheStoredPackage() {
       proton("DroidDeck-Proton-11-14", "build")
       packageFile()
@@ -313,7 +343,10 @@ class ComponentsRepublishTest {
         File(dir, so).apply { parentFile!!.mkdirs(); writeText("bundled unix FEX $version") }
     }
 
-    private fun packageFile(name: String = fex, type: String = "FEXCore-Linux", text: String = "d2rfix28 wow64") {
+    private fun packageFile(
+      name: String = fex, type: String = "FEXCore-Linux", text: String = "d2rfix28 wow64",
+      emptyFiles: List<String> = emptyList(),
+    ) {
         val out = File(context.filesDir, "components/packages/$name").apply { parentFile!!.mkdirs() }
         val profile = JSONObject().put("type", type).put("versionName", name.removeSuffix(".wcp")).toString().toByteArray()
         val body = text.toByteArray()
@@ -324,6 +357,10 @@ class ComponentsRepublishTest {
             tar.putArchiveEntry(TarArchiveEntry(dll).apply { size = body.size.toLong() })
             tar.write(body)
             tar.closeArchiveEntry()
+            for (file in emptyFiles) {
+              tar.putArchiveEntry(TarArchiveEntry(file))
+              tar.closeArchiveEntry()
+            }
         }
     }
 }

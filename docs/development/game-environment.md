@@ -36,10 +36,12 @@ Default** removes the game override. Component packages must first be downloaded
 or imported on the Default Components page.
 
 At session start, DroidDeck rebuilds a component cache if its completion record
-is invalid or a cached library contains only zeros. If the package also contains
-only zeros, the game inherits the default. For a damaged default, DroidDeck uses
-that Proton build's saved original. The selection stays in place for the next
-successful download. An import cannot replace a package that is in use.
+is invalid, a file in the saved hash list is missing, or a cached library
+contains only zeros. Files that the package never supplied are optional.
+If the package also contains only zeros, the game inherits the default.
+For a damaged default, DroidDeck uses that Proton build's saved original.
+The selection stays in place for the next successful download. An import cannot
+replace a package that is in use.
 
 Wine can keep a separate copy of each FEX loader DLL in a game's Windows
 prefix. Before launch, DroidDeck replaces a copy that contains only zeros with

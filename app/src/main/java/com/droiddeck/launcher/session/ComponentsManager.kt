@@ -649,6 +649,8 @@ object ComponentsManager {
             }
         }
 
+        fun allPresentIn(paths: Set<String>) = paths.containsAll(known.keys)
+
         fun of(rel: String, src: File): String {
             val length = src.length()
             val modified = src.lastModified()
@@ -668,21 +670,35 @@ object ComponentsManager {
         }
     }
 
+    private class LaunchBundle(base: File, private val comp: String) {
+      val hashes = StoreHashes(base)
+      private val contents = File(base, "files").walkTopDown().filter { it.isFile }
+        .associateBy { it.relativeTo(base).invariantSeparatorsPath }
+      val files = contents.filterKeys { owned(comp, it) }
+
+      // A missing published file is damage, not a request to remove an optional DLL from Proton.
+      fun intact() = hashes.allPresentIn(files.keys) && contents.none { (path, file) ->
+        val payload = if (comp == "fex") path in FEX_FILES else path.startsWith("${COMP_DIR.getValue(comp)}/")
+        payload && file.zeroFilled()
+      }
+    }
+
     private fun prepareLaunchState(context: Context, state: JSONObject): PreparedLaunchState {
         val dir = launchDir(context)
         val store = File(dir, "store").apply { mkdirs() }
         val all = protons(context)
         val lines = StringBuilder()
-        val keep = HashSet<String>()
-        val storeHashes = HashMap<String, StoreHashes>()
+        val bundles = HashMap<String, LaunchBundle>()
 
-        fun unpack(key: String, wcp: File, comp: String): File? {
+        fun unpack(key: String, wcp: File, comp: String): LaunchBundle? {
             check(wcp.isFile) { context.getString(R.string.cmgr_not_stored) }
+            bundles[key]?.let { return it }
             val unpacked = File(store, key)
-            if (key in keep) return unpacked
             val marker = File(unpacked, ".complete")
-            if (FileUtils.readString(marker) != "1\n" ||
-              compFiles(unpacked, comp).any { File(unpacked, it).zeroFilled() }) {
+            val cached = if (FileUtils.readString(marker) == "1\n") {
+              LaunchBundle(unpacked, comp).takeIf { it.intact() }
+            } else null
+            if (cached == null) {
                 if (wcp.zeroFilled()) {
                   Log.w(TAG, "Cannot rebuild ${wcp.name}: zero-filled archive")
                   return null
@@ -705,8 +721,7 @@ object ComponentsManager {
                 }
                 writeSynced(marker, "1\n")
             }
-            keep += key
-            return unpacked
+            return (cached ?: LaunchBundle(unpacked, comp)).also { bundles[key] = it }
         }
 
         fun managed(comp: String): Set<String> = if (comp == "fex") FEX_FILES.toSet() else buildSet {
@@ -714,12 +729,8 @@ object ComponentsManager {
         }
 
         fun append(scope: String, p: Proton, comp: String, key: String, wcp: File): Boolean {
-            val unpacked = unpack(key, wcp, comp) ?: return false
-            val hashes = storeHashes.getOrPut(key) { StoreHashes(unpacked) }
-            val files = unpacked.let { base ->
-                File(base, "files").walkTopDown().filter { it.isFile }.map { it.relativeTo(base).invariantSeparatorsPath }
-                    .filter { owned(comp, it) }.associateWith { File(base, it) }
-            }
+            val bundle = unpack(key, wcp, comp) ?: return false
+            val files = bundle.files
             // A bionic tool never loses a FEX file: its launch.sh would put the whole bundled FEX back.
             val removed = if (comp == "fex" && bionicTool(p.dir.name)) emptySet() else managed(comp) - files.keys
             for (rel in removed) {
@@ -729,7 +740,7 @@ object ComponentsManager {
             for ((rel, src) in files) {
                 val guestSrc = "/" + src.relativeTo(root(context)).invariantSeparatorsPath
                 lines.append(scope).append('\t').append(p.dir.name).append('\t').append(p.version).append('\t').append(comp)
-                    .append('\t').append(rel).append('\t').append(hashes.of(rel, src)).append('\t').append(guestSrc).append('\n')
+                    .append('\t').append(rel).append('\t').append(bundle.hashes.of(rel, src)).append('\t').append(guestSrc).append('\n')
             }
             return true
         }
@@ -784,8 +795,8 @@ object ComponentsManager {
                 }
             }
         }
-        storeHashes.values.forEach { it.save() }
-        return PreparedLaunchState(lines.toString(), keep)
+        bundles.values.forEach { it.hashes.save() }
+        return PreparedLaunchState(lines.toString(), bundles.keys)
     }
 
     internal fun runtimeManaged(comp: String, systemPowerVr: Boolean): Boolean = comp == "dxvk" && systemPowerVr
