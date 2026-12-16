@@ -115,6 +115,10 @@
             </intent-filter>
             <meta-data android:name="android.service.wallpaper" android:resource="@xml/steam_wall_wallpaper" />
         </service>
+        <activity android:name=".ui.ReservationActivity" android:exported="false" />
+        <receiver android:name=".ui.ReservationRefresh" android:exported="true"
+            android:permission="android.permission.DUMP" />
+        <receiver android:name=".ui.ReservationTakeover" android:exported="false" />
         <activity android:name=".wallpaper.WallpaperSettingsActivity"
             android:label="@string/steam_wall_label"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
@@ -183,6 +187,20 @@
                 <data android:scheme="droiddeck" android:host="game" />
                 <data android:scheme="droiddeck" android:host="soundtrack" />
                 <data android:scheme="droiddeck" android:host="settings" />
+                <data android:scheme="droiddeck" android:host="update" />
+            </intent-filter>
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="droid-deck.dev" android:path="/install" />
+                <data android:scheme="https" android:host="droid-deck.dev" android:path="/install/" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="nxm" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.CREATE_SHORTCUT" />

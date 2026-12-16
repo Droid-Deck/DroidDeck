@@ -70,6 +70,7 @@ import com.droiddeck.launcher.gpu.SteamVr
 import com.droiddeck.launcher.gpu.ScreenEffectLooks
 import com.droiddeck.launcher.gpu.ScreenEffects
 import com.droiddeck.launcher.gpu.Lossless
+import com.droiddeck.launcher.gpu.LosslessInstall
 import com.droiddeck.launcher.gpu.TurnipDriver
 import com.droiddeck.launcher.input.HomeGuideInput
 import com.droiddeck.launcher.input.InputSpace
@@ -130,6 +131,7 @@ import com.droiddeck.launcher.session.GameProfileFollowState
 import com.droiddeck.launcher.session.GameProfileInventoryCache
 import com.droiddeck.launcher.session.GameProfileRefreshState
 import com.droiddeck.launcher.session.FullscreenMode
+import com.droiddeck.launcher.session.SessionDisplay
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.SessionEvents
 import com.droiddeck.launcher.session.SessionArtifacts
@@ -589,12 +591,15 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 if (!value && drawerPinned) {
                     drawerPinned = false
                     if (drawerDocked) closeDockedMenu()
+                    reclaimFocusAfterMenu()
                 }
                 return
             }
             drawerLayerOpen = false
             drawerPinned = false
             if (value) {
+                // Reopened before a pending reclaim ran: it waits for this close instead.
+                uiHandler.removeCallbacks(focusReclaim)
                 directController = com.droiddeck.launcher.session.DirectControllerSwitch.state(this)
                 releaseHeldKeys()
                 drawerXr = com.droiddeck.launcher.session.xr.XrPanels.showMenu()
@@ -606,7 +611,60 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 com.droiddeck.launcher.session.xr.XrPanels.hideMenu()
             }
             if (!value && drawerDocked) closeDockedMenu()
+            if (!value) reclaimFocusAfterMenu()
         }
+
+    /** The menu or a panel on the other display was touched, which moves system focus to that display. */
+    private var menuTouchedElsewhere = false
+    private var dockedMenuClosedAt = 0L
+    /** The last touch on this activity's window on the other display (the docked menu or a panel). */
+    private var otherDisplayTouchedAt = 0L
+
+    /**
+     * Focus left this window. A touch on the menu or a panel on the other display takes it there: while they are up,
+     * that is answered when they close. The touch on a close button is reported only after they have gone, so a loss
+     * right after a close that a touch there caused is answered at once.
+     */
+    private fun focusLeftForOtherDisplay() {
+        val now = SystemClock.uptimeMillis()
+        if (now - otherDisplayTouchedAt >= FOCUS_RECLAIM_WINDOW_MS) return
+        if (menuShownOnBottom() || secondScreenPresentation?.isShowing == true) menuTouchedElsewhere = true
+        else if (now - dockedMenuClosedAt < FOCUS_RECLAIM_WINDOW_MS) {
+            menuTouchedElsewhere = true
+            reclaimFocusAfterMenu()
+        }
+    }
+
+    /**
+     * Touching the menu on the other display gives that display system focus, and when the menu closes the activity
+     * left on top there (the device's own launcher on the Thor) keeps it. The session then drops out of Android's
+     * top-app group and the game runs at about half its frame rate at the same clocks. So once the menu closes, focus
+     * comes back here, but only when the menu's own touch moved it, never from an app the user opened over there.
+     */
+    private fun reclaimFocusAfterMenu() {
+        if (!menuTouchedElsewhere) return
+        // A short wait lets the focus change from the same touch land before it is checked.
+        uiHandler.removeCallbacks(focusReclaim)
+        uiHandler.postDelayed(focusReclaim, FOCUS_RECLAIM_DELAY_MS)
+    }
+
+    private val focusReclaim = Runnable {
+        menuTouchedElsewhere = false
+        if (topResumed || !resumed || !started || isFinishing || drawerOpenState || pipUi ||
+            com.droiddeck.launcher.ui.SessionTyping.focused || android.os.Build.VERSION.SDK_INT < 29) return@Runnable
+        // The terminal on the other display is typed into there, so it keeps the focus the menu's touch gave it.
+        if (secondScreenMode == SecondScreenMode.TERMINAL && secondScreenPresentation?.isShowing == true) return@Runnable
+        Log.i(TAG, "menu on the other display closed; taking focus back")
+        com.droiddeck.launcher.ui.DualScreenPanel.moveTaskToFront(this, taskId)
+    }
+
+    /** The menu closed to open an app, or the session is leaving: nothing is taken back. */
+    private fun cancelFocusReclaim() {
+        uiHandler.removeCallbacks(focusReclaim)
+        menuTouchedElsewhere = false
+        dockedMenuClosedAt = 0L
+    }
+
     private val agentDrawerHost = object : com.droiddeck.launcher.agent.AgentDrawer.Host {
         override fun drawer(open: Boolean?, page: String?): org.json.JSONObject {
             val offered = com.droiddeck.launcher.ui.offeredDrawerPages(achievementsInFront != null)
@@ -673,7 +731,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var dualScreenSessionMode by mutableStateOf(com.droiddeck.launcher.input.DualScreen.MODE_AUTO)
     private var backActionsInverted by mutableStateOf(false)
     private var backDoubleTapMs by mutableStateOf(500)
-    private var lowLatency by mutableStateOf(true)
+    private var lowLatency by mutableStateOf(SessionPrefs.LOW_LATENCY_DEFAULT)
     private var evdevMouseOn by mutableStateOf(false)
     private var directCursorOn by mutableStateOf(false)
     private var mouseWriter: com.droiddeck.launcher.input.FakeInputWriter? = null
@@ -781,6 +839,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
     @Volatile private var frameGenActivityActive = true
     private val frameGenForcePending = java.util.concurrent.atomic.AtomicBoolean()
+    @Volatile private var lsfgAwaitsInstall = false
+    private val losslessCheck = java.util.concurrent.atomic.AtomicBoolean()
+    private var losslessTicks = 0
     @Volatile private var frameGenInventoryIds: Set<Long>? = null
     @Volatile private var frameGenInventoryRevision = -1L
     private val frameGenInventoryLock = Any()
@@ -795,6 +856,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var fexPreset by mutableStateOf("")
     private var suspendPolicy by mutableStateOf(SessionPrefs.SUSPEND_MANUAL)
     private var steamDownloadsInBackground by mutableStateOf(false)
+    private var diskSpill by mutableStateOf(false)
     private var oscMode by mutableStateOf(SessionPrefs.OSC_AUTO)
     private var oscRearButtons by mutableStateOf(false)
     private var oscTrackpads by mutableStateOf(false)
@@ -913,6 +975,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var runtimeRemovalBlocked = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        setTheme(R.style.SessionTheme)
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) SessionState.inputForAllGames = false
         com.droiddeck.launcher.session.xr.XrPanels.setMenuHost(this)
@@ -991,7 +1054,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         applyOutputPacing()
         if (!SessionState.running) {
             SessionState.followScales = SessionPrefs.followScales(this, displayMode(),
-                com.droiddeck.launcher.session.SessionDisplay.panelSize(this))
+                SessionDisplay.panelSize(this), nativeSteamDefault = steamSession())
         }
         applyFollowChoice()
         applyFollowOrientation(resources.configuration)
@@ -1134,7 +1197,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             android.view.ViewConfiguration.get(this).scaledMinimumFlingVelocity.toFloat(), scrollListener)
         applyPlatformPointer(appUiOwnsPointer())
 
-        loading = LoadingState(this, steam = loadingMode() == SessionService.MODE_STEAM)
+        loading = LoadingState(this, steam = activeSessionMode() == SessionService.MODE_STEAM)
         if (!SessionState.running) {
             val repair = intent.getBooleanExtra(EXTRA_REPAIR_RUNTIME, false)
             intent.removeExtra(EXTRA_REPAIR_RUNTIME)
@@ -1389,7 +1452,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 if (loading.visible && !(thawing && !loading.ended)) LoadingOverlay(
                     loading.step, loading.percent, loading.elapsed, loading.hint, loading.ended,
                     topic = loading.topic, readable = loading.readable,
-                    title = loadingTitle(), steam = loadingMode() == SessionService.MODE_STEAM,
+                    title = loadingTitle(), steam = activeSessionMode() == SessionService.MODE_STEAM,
                     onCancel = { SessionService.cancelThaw(this@SessionActivity); finish() },
                     endedDetail = loading.endedDetail,
                     onRetry = { retrySession() },
@@ -1724,6 +1787,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     // The session menu's larger callbacks live outside it: the composable is close to the JVM's size limit for one method.
     private fun launchAndroidApp(app: HomeApp.LaunchableApp, displayId: Int?) {
         drawerOpen = false
+        cancelFocusReclaim()
         try {
             HomeApp.launch(this, app, displayId)
         } catch (_: Exception) {
@@ -1825,6 +1889,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         readPrefs()
         applyFrameGen(force = true)
     }
+    private val menuOnLsfgFlowScale: () -> Unit = { applyFrameGen(force = true) }
     private val menuOnAirTriggers: (Boolean) -> Unit = { on -> AirTriggerPrefs.setEnabled(this@SessionActivity, on); refreshAirTriggers() }
     private val menuOnAirTriggerButton: (AirTrigger, String) -> Unit = { trigger, id ->
         AirTriggerPrefs.setButton(this@SessionActivity, primaryInputLayout?.id.orEmpty(), trigger, id)
@@ -1976,7 +2041,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             hasGameOverride = frameGenHasGameOverride,
             lossless = lossless,
             oscMode = oscMode, suspendPolicy = suspendPolicy,
-            steamDownloadsInBackground = steamDownloadsInBackground, touchMode = touchMode,
+            steamDownloadsInBackground = steamDownloadsInBackground, diskSpill = diskSpill, touchMode = touchMode,
             micAvailable = SessionState.micAvailable && !SessionState.suspended,
             micEnabled = SessionState.micEnabled,
             onMicEnabled = { SessionService.setMicEnabled(this@SessionActivity, it) },
@@ -2052,6 +2117,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onHdr = { on -> com.droiddeck.launcher.session.SessionHdr.set(this@SessionActivity, hdrPrefMode(), on); hdrWanted = on },
             onFrameGenPick = menuOnFrameGenPick,
             onFrameGenReset = menuOnFrameGenReset,
+            onLsfgFlowScale = menuOnLsfgFlowScale,
             onKeyboard = { drawerOpen = false; pcKeyboardOpen = false; togglePrimaryKeyboard() },
             onHardwareKeyboard = ::togglePcKeyboard,
             wowChatShown = com.droiddeck.launcher.ui.WowChat.isWow(AgentGuest.gameProgram),
@@ -2094,6 +2160,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onOsc = menuOnOsc,
             onSuspendPolicy = menuOnSuspendPolicy,
             onSteamDownloadsInBackground = menuOnSteamDownloadsInBackground,
+            onDiskSpill = { on -> SessionPrefs.setDiskSpill(this@SessionActivity, on); diskSpill = on },
             onTouch = { v -> SessionPrefs.setTouchMode(this@SessionActivity, v); readPrefs() },
             onInputSettings = { leaveImmersiveForDialog(); releasePads(); drawerOpen = false; inputEditor = null; inputSettingsOpen = true },
             onInputSelection = { releasePads(); refreshInputProfile() },
@@ -2946,7 +3013,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         )
     }
 
-    private fun loadingMode(): String =
+    private fun activeSessionMode(): String =
         if (SessionState.running) SessionState.mode
         else intent.getStringExtra(SessionService.EXTRA_MODE) ?: SessionService.MODE_STEAM
 
@@ -2957,7 +3024,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         else -> getString(R.string.load_steam_paused)
     }
 
-    private fun loadingTitle(): String = when (loadingMode()) {
+    private fun loadingTitle(): String = when (activeSessionMode()) {
         SessionService.MODE_DESKTOP -> getString(R.string.session_starting_desktop)
         SessionService.MODE_RUN -> {
             val program = if (SessionState.running) SessionState.program else intent.getStringExtra(SessionService.EXTRA_PROGRAM)
@@ -3096,6 +3163,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         fexPreset = SessionPrefs.fexPreset(this)
         suspendPolicy = SessionPrefs.suspendPolicy(this, SessionState.mode)
         steamDownloadsInBackground = SessionPrefs.steamDownloadsInBackground(this)
+        diskSpill = SessionPrefs.diskSpill(this)
         oscMode = SessionPrefs.oscMode(this, SessionState.mode == SessionService.MODE_STEAM)
         oscRearButtons = SessionPrefs.oscRearButtons(this)
         oscTrackpads = SessionPrefs.oscTrackpads(this)
@@ -3470,8 +3538,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (bottomGame != null) return when {
             SessionState.followScreen ->
                 com.droiddeck.launcher.session.SessionDisplay.followSize(width, height, false, SessionState.followScale)
-            resolutionChoice() == com.droiddeck.launcher.session.SessionDisplay.MATCH_SCREEN ->
-                (width and 1.inv()) to (height and 1.inv())
+            steamMatchesPanel() -> bottomGame?.display?.let { SessionDisplay.panelSize(it, portrait = height > width) }
+            resolutionChoice() == SessionDisplay.MATCH_SCREEN -> (width and 1.inv()) to (height and 1.inv())
             else -> null
         }
         return if (SessionState.followScreen)
@@ -3590,22 +3658,33 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         android.graphics.Rect(0, 0, metrics.widthPixels, metrics.heightPixels)
     }
 
-    private fun displayMode(): String = SessionPrefs.displayMode(this,
-        intent.getStringExtra(SessionService.EXTRA_MODE) ?: SessionService.MODE_STEAM, intent.getStringExtra(SessionService.EXTRA_PROGRAM))
+    private fun activeSessionProgram(): String? =
+        if (SessionState.running) SessionState.program else intent.getStringExtra(SessionService.EXTRA_PROGRAM)
+
+    private fun displayMode(): String = SessionPrefs.displayMode(this, activeSessionMode(), activeSessionProgram())
 
     private fun portraitOutput(): Boolean = SessionPrefs.portrait(this, SessionState.mode) && !controlsBelowWanted()
 
-    private fun outputSize(): Pair<Int, Int> =
-        com.droiddeck.launcher.session.SessionDisplay.resolveChoice(com.droiddeck.launcher.session.SessionDisplay.panelSize(this),
-            resolutionChoice(), portraitOutput())
+    private fun steamSession(): Boolean = activeSessionMode() == SessionService.MODE_STEAM
+
+    private fun steamMatchesPanel(choice: String = resolutionChoice()): Boolean =
+        steamSession() && choice == SessionDisplay.MATCH_SCREEN
+
+    private fun outputSize(): Pair<Int, Int> {
+        val choice = resolutionChoice()
+        if (steamMatchesPanel(choice)) {
+            bottomGame?.display?.let { return SessionDisplay.orientedPanelSize(it) }
+            if (controlsBelowWanted()) return SessionDisplay.steamControlsSize(rootContentWidth(), rootContentHeight())
+        }
+        return SessionDisplay.resolveChoice(SessionDisplay.panelSize(this), choice, portraitOutput())
+    }
 
     private fun resolutionChoice(portrait: Boolean = SessionPrefs.portrait(this, SessionState.mode)): String {
         val mode = displayMode()
-        val program = intent.getStringExtra(SessionService.EXTRA_PROGRAM)
-        return if (intent.getStringExtra(SessionService.EXTRA_MODE) == SessionService.MODE_RUN &&
-            Library.drawsAtPanel(program) && !SessionPrefs.resolutionChosen(this, mode, portrait))
-            com.droiddeck.launcher.session.SessionDisplay.MATCH_SCREEN
-        else SessionPrefs.resolutionChoice(this, mode, com.droiddeck.launcher.session.SessionDisplay.panelSize(this), portrait)
+        return if (activeSessionMode() == SessionService.MODE_RUN &&
+            Library.drawsAtPanel(activeSessionProgram()) && !SessionPrefs.resolutionChosen(this, mode, portrait))
+            SessionDisplay.MATCH_SCREEN
+        else SessionPrefs.resolutionChoice(this, mode, SessionDisplay.panelSize(this), portrait, nativeSteamDefault = steamSession())
     }
 
     private fun refreshHz(): Float = refreshHz(null)
@@ -3880,6 +3959,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 } else {
                     val ready = prepared ?: return@Thread
                     frameGenForcePending.set(false)
+                    lsfgAwaitsInstall = ready.lsfgMissing
                     FrameGen.applyPrepared(this, ready, hz).also { problem ->
                         if (problem == null) {
                             appliedFrameGenMode = mode
@@ -3910,6 +3990,26 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }, "lossless-sync").start()
     }
 
+    /** A game set to LSFG before Lossless Scaling was installed gets it installed, then LSFG turns on by itself. */
+    private fun watchLosslessInstall() {
+        if (!lsfgAwaitsInstall || !SessionState.running || !losslessCheck.compareAndSet(false, true)) return
+        Thread({
+            try {
+                LosslessInstall.request(this)
+                val state = Lossless.state(this)
+                runOnUiThread {
+                    lossless = state
+                    if (state.ready && lsfgAwaitsInstall) {
+                        lsfgAwaitsInstall = false
+                        applyFrameGen(force = true)
+                    }
+                }
+            } finally {
+                losslessCheck.set(false)
+            }
+        }, "lossless-install-request").start()
+    }
+
 
     private fun watchSession() {
         val handler = Handler(Looper.getMainLooper())
@@ -3938,6 +4038,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     if (!installingRuntime) loading.update(this@SessionActivity, SessionState.logFile)
                     if (ticks++ % 2 == 0) loading.tick()
                 }
+                if (++losslessTicks % LOSSLESS_CHECK_TICKS == 0) watchLosslessInstall()
                 handler.postDelayed(this, 500)
             }
         }
@@ -4076,15 +4177,22 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun sessionExitHint(status: Int): EndHint? {
-        val hint = if (status == 0) bridgeKilledHint() ?: sessionEndHint(SessionState.logFile)
-            else runtimeDamageHint() ?: bridgeKilledHint() ?: sessionEndHint(SessionState.logFile) ?: startFailureHint()
+        val (crashed, killed) = com.droiddeck.launcher.gpu.VkBridgeComponent.endedDuringSession()
+        val hint = if (status == 0) bridgeCrashedHint(crashed) ?: bridgeKilledHint(killed) ?: sessionEndHint(SessionState.logFile)
+            else runtimeDamageHint() ?: bridgeCrashedHint(crashed) ?: bridgeKilledHint(killed) ?: sessionEndHint(SessionState.logFile) ?: startFailureHint()
         return hint?.takeIf { status != 0 || it.evenOnSuccess }
+    }
+
+    private fun bridgeCrashedHint(crashed: com.droiddeck.launcher.gpu.VkBridgeComponent.Crashed?): EndHint? {
+        if (crashed == null) return null
+        val why = crashed.reason.ifEmpty { getString(R.string.session_end_bridge_exit_status, crashed.status) }
+        return EndHint(getString(R.string.session_end_bridge_crashed, why, getString(R.string.report_problem)), evenOnSuccess = true)
     }
 
     /** The bridge server killed by the system while the session ran (MaliBridge#18): the game ended with it,
      *  so say why instead of closing as if it had ended by itself. */
-    private fun bridgeKilledHint(): EndHint? {
-        val killed = com.droiddeck.launcher.gpu.VkBridgeComponent.killedDuringSession() ?: return null
+    private fun bridgeKilledHint(killed: com.droiddeck.launcher.gpu.VkBridgeComponent.Killed?): EndHint? {
+        if (killed == null) return null
         return EndHint(if (killed.lowMemory) getString(R.string.session_end_bridge_low_memory)
             else getString(R.string.session_end_bridge_killed, getString(R.string.report_problem)), evenOnSuccess = true)
     }
@@ -4571,6 +4679,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun closeDockedMenu() {
+        dockedMenuClosedAt = SystemClock.uptimeMillis()
         SessionState.bottomMenu = false
         drawerDocked = false
         val presentation = secondScreenPresentation ?: return
@@ -5031,7 +5140,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         dualControlsProvisional = ::loading.isInitialized && loading.visible
     }
 
-    private val desktopSession get() = loadingMode() == SessionService.MODE_DESKTOP
+    private val desktopSession get() = activeSessionMode() == SessionService.MODE_DESKTOP
 
     private fun leaveDeckPanel() {
         if (secondScreenMode == SecondScreenMode.DECK_CONTROLS && !SessionState.deckPad) selectSecondScreenMode(secondScreenMode)
@@ -5082,9 +5191,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun inputGameKey(): String? = bottomGameKey()?.let(::boundedInputGameKey)
 
-    /** Opens the effective controls. Fork a per-game part only when the editor saves an actual change. */
+    /**
+     * Opens the effective controls. Button changes for a game are stored as overrides on top of them; an on-screen part is
+     * copied for the game only when the editor saves an actual change.
+     */
     private fun openInputEditor(role: InputRole) {
-        val desktop = loadingMode() == SessionService.MODE_DESKTOP
+        val desktop = activeSessionMode() == SessionService.MODE_DESKTOP
         val game = inputGameKey()?.takeUnless { SessionState.inputForAllGames }
         val name = inputGameName()
         val opened = runCatching {
@@ -5264,7 +5376,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
         gamePanelPending = false
         val remembered = game?.let { bottomGameKey() }?.let {
-            SessionPrefs.gameSecondScreenPanel(this, it, SessionPrefs.secondScreenPanel(this, desktopSession))
+            val saved = SessionPrefs.gameSecondScreenPanel(this, it, SessionPrefs.secondScreenPanel(this, desktopSession))
+            val companion = game.toLongOrNull()?.let { app -> com.droiddeck.launcher.companion.CompanionStore.enabledId(this, app) } != null
+            // A game with a companion package opens it, unless the player picked another panel for that game.
+            if (companion && (!SessionPrefs.hasGameSecondScreenPanel(this, it) || saved == SecondScreenMode.MENU.id)) SecondScreenMode.COMPANION.id
+            else saved
         }
         val wanted = when {
             remembered != null -> SecondScreenMode.opening(remembered, SessionState.deckPad, true,
@@ -5292,7 +5408,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         onMenu = { drawerOpen = true },
         picker = ::bottomScreenPicker,
         panel = ::bottomPanel,
+        onTouched = { otherDisplayTouchedAt = SystemClock.uptimeMillis() },
         onMenuTouched = {
+            menuTouchedElsewhere = true
             if (drawerPinned) {
                 drawerPinned = false
                 drawerOpenState = true
@@ -5481,7 +5599,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun refreshInputProfile() {
         val library = com.droiddeck.launcher.input.InputLibraries.read(this)
-        val desktop = loadingMode() == SessionService.MODE_DESKTOP
+        val desktop = activeSessionMode() == SessionService.MODE_DESKTOP
         val game = inputGameKey()
         SessionState.inputGame = game
         gameDeadZone = game?.let { library.games[it]?.deadZone }
@@ -5579,8 +5697,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val width = rootContentWidth()
         val height = rootContentHeight()
         val wanted = controlsBelowWanted()
-        val outputAspect = if (!wanted || SessionState.followScreen) 0f
-            else outputSize().let { it.first.toFloat() / it.second.coerceAtLeast(1) }
+        val outputAspect = when {
+            !wanted || SessionState.followScreen -> 0f
+            steamMatchesPanel() -> SessionDisplay.STEAM_CONTROLS_ASPECT
+            else -> outputSize().let { it.first.toFloat() / it.second.coerceAtLeast(1) }
+        }
         val gameHeight = if (wanted) com.droiddeck.launcher.session.SessionDisplay.unfoldedGameHeight(width, height, aspect = outputAspect)
             else FrameLayout.LayoutParams.MATCH_PARENT
         val params = surfaceView.layoutParams as FrameLayout.LayoutParams
@@ -5799,6 +5920,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         secondScreenPresentation = null
         if (focused && started) com.droiddeck.launcher.ui.SessionTyping.returnFocus(this, taskId)
         else com.droiddeck.launcher.ui.SessionTyping.close()
+        // Focus leaves the other display only after the panel is gone, too late for the call above to bring it back.
+        dockedMenuClosedAt = SystemClock.uptimeMillis()
+        if (focused) menuTouchedElsewhere = true
+        if (started) reclaimFocusAfterMenu()
         updateKeyboardRoute()
         if (reset) {
             panelMode(SecondScreenMode.NONE)
@@ -7167,6 +7292,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         topResumed = isTopResumedActivity
         uiHandler.removeCallbacks(topBackRetry)
         takeTopBack()
+        if (!isTopResumedActivity) focusLeftForOtherDisplay()
     }
 
     private fun takeTopBack() {
@@ -7186,6 +7312,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         SessionState.freezeScreen = null
         uiHandler.removeCallbacks(questSteamVrRequest)
         uiHandler.removeCallbacks(topBackRetry)
+        cancelFocusReclaim()
         departureCleanup()
         super.onPause()
     }
@@ -7423,7 +7550,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun pushCardboard(c: Cardboard) {
         val fov = when {
             c.viewer != Cardboard.Viewer.VITURE.id -> 0f
-            c.source == Cardboard.SOURCE_SBS -> glassesSettings.vrFovDeg.toFloat()
+            c.source == Cardboard.SOURCE_SBS || c.source == Cardboard.SOURCE_VR -> glassesSettings.vrFovDeg.toFloat()
             else -> glasses.verticalFovDeg
         }
         panelSizeMm().let { (w, h) -> c.push(w, h, fov, refreshHz()) }
@@ -7699,7 +7826,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val panel = (if (glasses.sbs) glasses.width / 2 else glasses.width) to glasses.height
         val mode = displayMode()
         val display = com.droiddeck.launcher.session.SessionDisplay
-        val choice = SessionPrefs.resolutionChoice(this, mode, panel)
+        val choice = SessionPrefs.resolutionChoice(this, mode, panel, nativeSteamDefault = steamSession())
         val size = display.resolveChoice(panel, choice)
         val fixed = choice != display.MATCH_SCREEN && !display.isFollow(choice) && display.presetHeight(choice) == null
         return if (fixed) display.resolve(panel, minOf(size.first, size.second), SessionPrefs.SHAPE_AUTO) else size
@@ -8026,6 +8153,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     companion object {
+        private const val LOSSLESS_CHECK_TICKS = 20
+        private const val FOCUS_RECLAIM_DELAY_MS = 400L
+        private const val FOCUS_RECLAIM_WINDOW_MS = 1500L
         const val EXTRA_RETURN_HOME = "returnHome"
         private const val BLUETOOTH_CONNECT = "android.permission.BLUETOOTH_CONNECT"
         private const val REQUEST_BLUETOOTH = 31

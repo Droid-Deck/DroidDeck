@@ -240,6 +240,8 @@ static NVSDK_NGX_Result __cdecl dlss_optimal_settings_cb(WlNgxParam *p) {
     else if (pq == 3) scale = 3.0f; /* UltraPerformance */
     else if (pq == 4) scale = 1.3f; /* UltraQuality */
     else if (pq == 5) scale = 1.0f; /* DLAA */
+    float forced = dd_render_scale(); /* DroidDeck Render size */
+    if (forced > 0.0f) scale = forced;
 
     uint32_t rw = ((uint32_t)((float)ow / scale)) & ~1u;
     uint32_t rh = ((uint32_t)((float)oh / scale)) & ~1u;

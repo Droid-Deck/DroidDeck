@@ -15,14 +15,21 @@ object FrameGen {
     private const val DDFG_PERF_PRESET = 3
     private const val DDFG_MODEL = 4
     private const val FLOW_SCALE_DDFG = 0.60f
-    private const val FLOW_SCALE_LSFG = 0.80f
+    private const val DEFAULT_LSFG_FLOW_PERCENT = 80
     private const val FLOW_SCALE_ZEROFG = 1.0f
 
     val ADAPTIVE_TARGETS = listOf(120, 90, 60)
+    val LSFG_FLOW_PERCENTS = listOf(100, 80, 60)
 
     private const val PREFS = "frame_gen"
 
-    data class Mode(val engine: String, val multiplier: Int = 2, val target: Int = 0, val npu: Boolean = false) {
+    data class Mode(
+        val engine: String,
+        val multiplier: Int = 2,
+        val target: Int = 0,
+        val npu: Boolean = false,
+        val npuHudHold: Boolean = false,
+    ) {
         val outputFactor: Int get() = if (engine == ENGINE_OFF) 1 else multiplier
 
         companion object {
@@ -42,8 +49,16 @@ object FrameGen {
             .let { if (it == LEGACY_ENGINE_WINFG) ENGINE_DDFG else it ?: ENGINE_OFF }
         val target = prefs.getInt(gamePrefix + "target", 0)
         val npu = prefs.getBoolean(gamePrefix + "npu", false)
-        if (engine == ENGINE_LSFG && target in ADAPTIVE_TARGETS) return Mode(engine, target = target, npu = npu)
-        return Mode(engine, prefs.getInt(gamePrefix + "multiplier", 2).coerceIn(2, 4), npu = npu)
+        val npuHudHold = prefs.getBoolean(gamePrefix + "npu_hud_hold", false)
+        if (engine == ENGINE_LSFG && target in ADAPTIVE_TARGETS) {
+            return Mode(engine, target = target, npu = npu, npuHudHold = npuHudHold)
+        }
+        return Mode(
+            engine,
+            prefs.getInt(gamePrefix + "multiplier", 2).coerceIn(2, 4),
+            npu = npu,
+            npuHudHold = npuHudHold,
+        )
     }
 
     fun hasGameOverride(context: Context, appId: String): Boolean =
@@ -56,6 +71,7 @@ object FrameGen {
             .putInt(prefix + "multiplier", mode.multiplier)
             .putInt(prefix + "target", mode.target)
             .putBoolean(prefix + "npu", mode.npu)
+            .putBoolean(prefix + "npu_hud_hold", mode.npuHudHold)
             .apply()
     }
 
@@ -66,13 +82,14 @@ object FrameGen {
             .remove(prefix + "multiplier")
             .remove(prefix + "target")
             .remove(prefix + "npu")
+            .remove(prefix + "npu_hud_hold")
             .apply()
     }
 
     fun set(context: Context, mode: Mode) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString("engine", mode.engine).putInt("multiplier", mode.multiplier).putInt("target", mode.target)
-            .putBoolean("npu", mode.npu).apply()
+            .putBoolean("npu", mode.npu).putBoolean("npu_hud_hold", mode.npuHudHold).apply()
     }
 
     fun pacerEnabled(context: Context): Boolean =
@@ -85,7 +102,15 @@ object FrameGen {
 
     fun clearGlobal(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .remove("engine").remove("multiplier").remove("target").remove("npu").apply()
+            .remove("engine").remove("multiplier").remove("target").remove("npu").remove("npu_hud_hold").apply()
+    }
+
+    fun lsfgFlowPercent(context: Context): Int =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt("lsfg_flow", DEFAULT_LSFG_FLOW_PERCENT)
+            .takeIf { it in LSFG_FLOW_PERCENTS } ?: DEFAULT_LSFG_FLOW_PERCENT
+
+    fun setLsfgFlowPercent(context: Context, percent: Int) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt("lsfg_flow", percent).apply()
     }
 
     fun label(context: Context): String = label(context, mode(context))
@@ -105,7 +130,9 @@ object FrameGen {
         val mode: Mode,
         internal val lsfgStatus: Int? = null,
         internal val lsfgCachePath: String? = null,
-    )
+    ) {
+        val lsfgMissing: Boolean get() = mode.engine == ENGINE_LSFG && lsfgStatus == LsfgNative.STATUS_NOT_INSTALLED
+    }
 
     fun prepareApply(context: Context, mode: Mode): PreparedApply {
         if (mode.engine != ENGINE_LSFG) return PreparedApply(mode)
@@ -139,7 +166,8 @@ object FrameGen {
                 WaylandCompositor.nativeSetFrameGenEngine(WaylandCompositor.FG_ENGINE_LSFG)
                 WaylandCompositor.nativeSetLsfgCachePath(cachePath)
                 WaylandCompositor.nativeSetLsfgNpu(mode.npu, LsfgNpu.dspDir(context).path, LsfgNpu.paramsDir(context).path)
-                WaylandCompositor.nativeSetFrameGenTuning(FLOW_SCALE_LSFG, refreshHz)
+                WaylandCompositor.nativeSetLsfgNpuHudHold(mode.npu && mode.npuHudHold)
+                WaylandCompositor.nativeSetFrameGenTuning(lsfgFlowPercent(context) / 100f, refreshHz)
                 WaylandCompositor.nativeSetFrameGenArmed(true, mode.multiplier, mode.target)
             }
             ENGINE_DDFG -> {

@@ -72,6 +72,11 @@ settings file is updated, the next component read recovers the matching settings
 An interruption before publication leaves the previous selections in place.
 Unused staged packages are removed only after both files have been saved.
 
+Before Proton starts, DroidDeck checks for DLL backups in the game's Windows
+prefix. The restore pass checks file metadata only for DLLs with a matching
+`.foreign-arch` or numbered backup. The separate repair pass still checks for
+incompatible DLLs, including those without a backup.
+
 **Reset game profile** removes all overrides owned by the selected game: Proton,
 FEX preset, component packages, environment variables, texture filtering and
 Windows components. The game then inherits the Default profile again.
@@ -229,8 +234,11 @@ gamescope's WSI layer presents every swapchain in FIFO at the limit. A
 **Remove** in the editor leaves Mesa's own default.
 
 A game launch (`waitforexitandrun`) also gets
-`GAMESCOPE_WSI_MIN_IMAGE_COUNT=8` and `GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT=1`,
-so an uncapped game keeps drawing while gamescope turns buffers around. The
+`GAMESCOPE_WSI_MIN_IMAGE_COUNT=8`, so a game that sizes its swapchain from the
+surface's minimum image count keeps drawing while gamescope turns buffers around.
+`GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT=0` keeps the count a game asks for when it
+asks for fewer: some games size their own per-image arrays from the count they
+request and write past them when the swapchain has more images. The
 session itself no longer sets them: the Steam client's UI renders through the
 same WSI layer, and with eight images and no frame limit it drew flat out
 (about 240 frames a second at 120 Hz) and heated the device. Values set in the

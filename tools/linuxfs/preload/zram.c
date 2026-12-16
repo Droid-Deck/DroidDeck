@@ -42,12 +42,13 @@
 #define ZR_INLINE_KB (32UL << 10)
 #define ZR_INLINE_CHUNKS 512UL
 #define ZR_FAILED (~0UL)
+#define ZR_CANCELLED (-2L)
 #define ZR_FUTEX_WAIT 0
 #define ZR_PTRACE_DETACH 17
-#define ZR_PTRACE_SETOPTIONS 0x4200
 #define ZR_PTRACE_SEIZE 0x4206
 #define ZR_PTRACE_INTERRUPT 0x4207
-#define ZR_PTRACE_O_EXITKILL 0x100000
+#define ZR_PTRACE_SETOPTIONS 0x4200
+#define ZR_PTRACE_O_EXITKILL (1 << 20)
 #define ZR_SPILL_CHUNK (8UL << 20)
 #define ZR_SPILL_RUNS ((16UL << 20) / sizeof(struct zr_run))
 #define ZR_SPILL_TIDS 8192
@@ -228,10 +229,13 @@ static long zr_reaper;
 static int zr_seized;
 static int zr_tids[ZR_SPILL_TIDS];
 static signed char zr_stopped[ZR_SPILL_TIDS];
+static unsigned char zr_signals[ZR_SPILL_TIDS];
 static char *zr_helper_stack;
 static int zr_helper_done;
-static char zr_baseline[24];
-static int zr_base_len;
+static int zr_helper_discarded;
+static int zr_helper_released;
+static unsigned long zr_helper_spilled;
+static unsigned long zr_baseline;  // the resume count the spill was asked under
 
 static int zr_prefix(const char *text, const char *prefix) {
   while (*prefix)
@@ -258,6 +262,9 @@ static int zr_open(const char *path) {
   return (int)zr_sys(SYS_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC, 0);
 }
 
+// The number after a request's mode: kB to trim, or for a spill the resume count it was asked under.
+static unsigned long zr_request_arg;
+
 static int zr_mode(unsigned long *want) {
   char text[24];
   long n = 0;
@@ -276,6 +283,7 @@ static int zr_mode(unsigned long *want) {
   unsigned long kb = 0;
   for (long i = 2; i < n && text[i] >= '0' && text[i] <= '9'; i++)
     kb = kb * 10 + (unsigned long)(text[i] - '0');
+  zr_request_arg = kb;
   *want = kb / (zr_page / 1024);
   if ((text[0] == '2' || text[0] == '3') && *want == 0) return -1;
   return text[0] - '0';
@@ -465,8 +473,13 @@ static void zr_ack(long value, const char *suffix) {
   path[n] = 0;
   int fd = (int)zr_sys(SYS_openat, AT_FDCWD, path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
   if (fd < 0) return;
+  n = 0;
+  if (value < -1) {
+    path[n++] = '-';
+    value = -value;
+  }
   for (d = 0; value >= 0 && (d == 0 || value > 0); value /= 10) digits[d++] = (char)('0' + value % 10);
-  for (n = 0; d > 0;) path[n++] = digits[--d];
+  while (d > 0) path[n++] = digits[--d];
   if (n > 0) zr_sys(SYS_write, fd, path, n);
   zr_sys(SYS_close, fd);
 }
@@ -534,6 +547,7 @@ static long zr_seize_new(void) {
         break;
       }
       zr_tids[zr_seized] = (int)tid;
+      zr_signals[zr_seized] = 0;
       zr_stopped[zr_seized++] = 0;
       zr_sys(SYS_ptrace, ZR_PTRACE_INTERRUPT, tid, 0, 0);
       added++;
@@ -546,7 +560,7 @@ static long zr_seize_new(void) {
 
 static void zr_detach_all(void) {
   for (int i = 0; i < zr_seized; i++)
-    if (zr_stopped[i] >= 0) zr_sys(SYS_ptrace, ZR_PTRACE_DETACH, zr_tids[i], 0, 0);
+    if (zr_stopped[i] >= 0) zr_sys(SYS_ptrace, ZR_PTRACE_DETACH, zr_tids[i], 0, zr_signals[i]);
   zr_seized = 0;
 }
 
@@ -564,7 +578,11 @@ static int zr_seize_all(void) {
       long tid;
       while ((tid = zr_sys(SYS_wait4, -1, &status, __WALL | WNOHANG, NULL)) > 0) {
         int i = zr_seized_index(tid);
-        if (i >= 0) zr_stopped[i] = WIFSTOPPED(status) ? 1 : -1;
+        if (i < 0) continue;
+        zr_stopped[i] = WIFSTOPPED(status) ? 1 : -1;
+        // A signal that reached the thread before the interrupt stops it in that signal's delivery, which a
+        // detach without the signal would drop.
+        if (WIFSTOPPED(status) && (status >> 16) == 0) zr_signals[i] = (unsigned char)WSTOPSIG(status);
       }
       for (int i = 0; i < zr_seized; i++) waiting += zr_stopped[i] == 0;
       if (waiting == 0) break;
@@ -572,10 +590,6 @@ static int zr_seize_all(void) {
       zr_nap(&idle, 0, 2);
     }
   } while (added > 0);
-  // a helper that ends before it detaches takes the owner with it (discarded pages may have no copy); only
-  // once all are parked, since a thread that never stopped cannot be detached after a timed-out seize
-  for (int i = 0; i < zr_seized; i++)
-    if (zr_stopped[i] > 0 && zr_sys(SYS_ptrace, ZR_PTRACE_SETOPTIONS, zr_tids[i], 0, ZR_PTRACE_O_EXITKILL) < 0) return 0;
   return 1;
 }
 
@@ -676,10 +690,12 @@ static unsigned long zr_spill_range(int pagemap, int fd, unsigned long start, un
         *full = 1;
         break;
       }
-      zr_sys(SYS_madvise, from, len, MADV_DONTNEED);
-      zr_runs[zr_run_count++] = (struct zr_run){from, len, *off, (unsigned long)writable};
-      *off += len;
-      spilled += len;
+      zr_helper_discarded = 1;
+      if (zr_sys(SYS_madvise, from, len, MADV_DONTNEED) == 0) {
+        zr_runs[zr_run_count++] = (struct zr_run){from, len, *off, (unsigned long)writable};
+        *off += len;
+        spilled += len;
+      }
       i = j;
     }
     addr += pages * zr_page;
@@ -706,8 +722,9 @@ static unsigned long zr_spill_all(int fd, int *direct) {
         take = zr_spillable(line, &s, &e, &writable) && e > s && !zr_own(s, e);
       } else if (take && zr_prefix(line, "VmFlags:")) {
         const char *flags = line + 8;
+        // Tagged memory (mt) stays: dropping its pages drops the tags, which reading the bytes back cannot restore.
         if (!zr_flag(flags, 'u', 'm') && !zr_flag(flags, 'u', 'w') && !zr_flag(flags, 'l', 'o') &&
-            !zr_flag(flags, 'i', 'o') && !zr_flag(flags, 'p', 'f'))
+            !zr_flag(flags, 'i', 'o') && !zr_flag(flags, 'p', 'f') && !zr_flag(flags, 'm', 't'))
           spilled += zr_spill_range(pagemap, fd, s, e, writable, &off, direct, &full);
         take = 0;
       }
@@ -733,52 +750,38 @@ static int zr_spill_file(void) {
   while (d > 0) path[n++] = digits[--d];
   path[n] = 0;
   int fd = (int)zr_sys(SYS_openat, AT_FDCWD, path, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC | O_DIRECT, 0600);
-  if (fd >= 0) zr_sys(SYS_unlinkat, AT_FDCWD, path, 0);
+  if (fd >= 0 && zr_sys(SYS_unlinkat, AT_FDCWD, path, 0) < 0) {
+    zr_sys(SYS_close, fd);
+    return -1;
+  }
   return fd;
 }
 
+// A count other than the request's; a marker that cannot be read is no resume.
 static int zr_resumed(void) {
-  char now[sizeof(zr_baseline)];
+  char now[24];
   int got = zr_read_small(zr_resume, now, sizeof(now));
-  if (got != zr_base_len) return 1;
-  for (int i = 0; i < got; i++)
-    if (now[i] != zr_baseline[i]) return 1;
-  return 0;
+  unsigned long count = 0;
+  int digits = 0;
+  for (int i = 0; i < got && now[i] >= '0' && now[i] <= '9'; i++, digits++) count = count * 10 + (unsigned long)(now[i] - '0');
+  return digits > 0 && count != zr_baseline;
 }
 
-// Whether every thread this helper holds has died. Not the leader alone: a program whose main thread
-// returned early has a zombie leader while its other threads run on.
-// A thread or file that cannot be read counts as alive: leaving wrongly would drop memory the owner needs.
-static int zr_owner_gone(void) {
-  if (zr_seized == 0) return 0;
-  char dir[40] = "/proc/";
-  size_t d = 6 + zr_digits(dir + 6, zr_owner);
-  dir[d] = 0;
-  int at = zr_open(dir);
-  if (at == -ENOENT) return 1;  // reaped: nothing of the owner is left
-  if (at >= 0) zr_sys(SYS_close, at);
+// Runs in a process that shares the owner's memory, so it keeps running while every owner thread is stopped.
+// Once pages are dropped, the owner must not outlive a helper that ends without detaching: the kernel kills
+// every thread still traced when its tracer exits. Only a stopped tracee takes options, which all are here.
+static int zr_exit_kill(void) {
   for (int i = 0; i < zr_seized; i++) {
-    char path[64] = "/proc/", text[160];
-    size_t n = 6 + zr_digits(path + 6, zr_owner);
-    for (const char *p = "/task/"; *p; p++) path[n++] = *p;
-    n += zr_digits(path + n, zr_tids[i]);
-    for (const char *p = "/stat"; *p; p++) path[n++] = *p;
-    path[n] = 0;
-    int got = zr_read_small(path, text, sizeof(text) - 1);
-    if (got <= 0) return 0;
-    text[got] = 0;
-    char *close = NULL;
-    for (char *p = text; *p; p++)
-      if (*p == ')') close = p;
-    if (!close || close[1] != ' ' || (close[2] != 'Z' && close[2] != 'X')) return 0;
+    if (zr_stopped[i] <= 0) continue;
+    long r = zr_sys(SYS_ptrace, ZR_PTRACE_SETOPTIONS, zr_tids[i], 0, ZR_PTRACE_O_EXITKILL);
+    if (r < 0 && r != -ESRCH) return 0;
   }
   return 1;
 }
 
-// Runs in a process that shares the owner's memory, so it keeps running while every owner thread is stopped.
 static void zr_helper(void) {
   zr_sys(SYS_prctl, PR_SET_NAME, "zr-spill");
-  if (!zr_seize_all()) {
+  if (!zr_seize_all() || zr_resumed() || !zr_exit_kill()) {
     zr_detach_all();
     return;
   }
@@ -790,39 +793,41 @@ static void zr_helper(void) {
   int direct = 1, idle = 0;
   zr_run_count = 0;
   unsigned long spilled = zr_spill_all(fd, &direct);
-  if (spilled == 0) {
-    // nothing discarded: the worker pages out to zram instead and says so
+  zr_helper_spilled = spilled;
+  zr_helper_done = 1;
+  // nothing written (a full volume): the owner pages out to zram instead and acknowledges that
+  if (spilled > 0) {
+    zr_ack((long)(spilled / 1024), ".ack.");
+    while (!zr_resumed()) {
+      // reparented: the owner is gone and there is nothing to read back into
+      if (zr_sys(SYS_getppid) != zr_owner) {
+        zr_sys(SYS_close, fd);
+        return;
+      }
+      zr_nap(&idle, 0, ZR_RESUME_POLL_MS);
+    }
+    char path[48] = "/proc/";
+    size_t n = 6 + zr_digits(path + 6, zr_owner);
+    for (const char *p = "/mem"; *p; p++) path[n++] = *p;
+    path[n] = 0;
+    int mem = (int)zr_sys(SYS_openat, AT_FDCWD, path, O_RDWR | O_CLOEXEC, 0);
+    int restored = 1;
+    for (unsigned long i = 0; i < zr_run_count; i++) {
+      if (zr_restore_run(fd, mem, &zr_runs[i], &direct) < 0) {
+        zr_sys(SYS_kill, zr_owner, SIGKILL);
+        restored = 0;
+      }
+    }
+    if (mem >= 0) zr_sys(SYS_close, mem);
     zr_sys(SYS_close, fd);
+    zr_helper_released = restored;
     zr_detach_all();
+    // After the detach, so a controller that sees the marker finds the process out of its tracing stop. It names
+    // the count the spill was asked under: a marker that lands late cannot complete a later spill.
+    if (restored) zr_ack((long)zr_baseline, ".restored.");
     return;
   }
-  zr_helper_done = 1;
-  zr_ack((long)(spilled / 1024), ".ack.");
-  while (!zr_resumed()) {
-    // killed while asleep: the spill file and the memory this helper shares go with it
-    if (zr_owner_gone()) {
-      zr_sys(SYS_close, fd);
-      zr_detach_all();
-      return;
-    }
-    zr_nap(&idle, 0, ZR_RESUME_POLL_MS);
-  }
-  long start = zr_now_ms();
-  char path[48] = "/proc/";
-  size_t n = 6 + zr_digits(path + 6, zr_owner);
-  for (const char *p = "/mem"; *p; p++) path[n++] = *p;
-  path[n] = 0;
-  int mem = (int)zr_sys(SYS_openat, AT_FDCWD, path, O_RDWR | O_CLOEXEC, 0);
-  int failed = 0;
-  for (unsigned long i = 0; i < zr_run_count && !failed; i++) failed = zr_restore_run(fd, mem, &zr_runs[i], &direct) < 0;
-  if (mem >= 0) zr_sys(SYS_close, mem);
-  if (failed) {
-    // no acknowledgement: the controller sees the owner gone
-    zr_sys(SYS_kill, zr_owner, SIGKILL);
-  } else {
-    zr_run_count = 0;
-    zr_ack(zr_now_ms() - start, ".restored.");
-  }
+  zr_helper_released = 1;
   zr_sys(SYS_close, fd);
   zr_detach_all();
 }
@@ -839,7 +844,11 @@ static int zr_spill(void) {
   if (zr_helper_stack == NULL) zr_helper_stack = zr_area(ZR_STACK);
   if (zr_bounce == NULL) zr_bounce = zr_area(ZR_SPILL_CHUNK);
   if (zr_runs == NULL || zr_helper_stack == NULL || zr_bounce == NULL) return 0;
+  zr_baseline = zr_request_arg;
   zr_helper_done = 0;
+  zr_helper_spilled = 0;
+  zr_helper_discarded = 0;
+  zr_helper_released = 0;
   zr_reaper = zr_sys(SYS_gettid);
   __atomic_store_n(&zr_owner, zr_sys(SYS_getpid), __ATOMIC_RELEASE);
   long child = zr_clone(CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SYSVSEM, zr_helper_stack + ZR_STACK, NULL, NULL, NULL);
@@ -847,31 +856,33 @@ static int zr_spill(void) {
     int status;
     while (zr_sys(SYS_wait4, child, &status, __WALL, NULL) == -EINTR) {
     }
-    // the helper ended with runs discarded and never put back
-    if (zr_run_count > 0) zr_sys(SYS_kill, zr_sys(SYS_getpid), SIGKILL);
+    // A helper that ended between dropping pages and reading them back took them with it.
+    if (zr_helper_discarded && !zr_helper_released) zr_sys(SYS_kill, zr_sys(SYS_getpid), SIGKILL);
   }
   __atomic_store_n(&zr_owner, 0, __ATOMIC_RELEASE);
-  return child > 0 && zr_helper_done;
+  return child > 0 && zr_helper_done && zr_helper_spilled > 0;
 }
 #endif
 
 static void zr_request(int worker) {
   unsigned long want = 0;
-#if defined(__aarch64__)
-  // Before the request: the controller removes the request before a rolled-back freeze moves the counter,
-  // so a spill request read late still sees that move.
-  if (worker) zr_base_len = zr_read_small(zr_resume, zr_baseline, sizeof(zr_baseline));
-#endif
   int mode = zr_mode(&want);
   if (mode < 0) return;
   if (mode == 4) {
+    // A request that reaches this after the resume it was asked before has nothing left to do: the
+    // controller no longer waits for it, and holding the process now would stop it after the resume.
+#if defined(__aarch64__)
+    zr_baseline = zr_request_arg;
+    if (zr_resumed()) return;
+#endif
     zr_ack(-1, ".ack.");
 #if defined(__aarch64__)
-    if (worker && zr_resumed()) {
-      zr_ack(0, ".ack.");
+    if (worker && zr_spill()) return;
+    // it acknowledged the start, so the controller waits for a final answer
+    if (zr_resumed()) {
+      zr_ack(ZR_CANCELLED, ".ack.");
       return;
     }
-    if (worker && zr_spill()) return;
 #endif
     zr_visits = worker ? ZR_FAILED : ZR_INLINE_CHUNKS;
     zr_walk(1, 1, 0, 0);
