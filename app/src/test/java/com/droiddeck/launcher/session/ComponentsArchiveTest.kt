@@ -160,6 +160,36 @@ class ComponentsArchiveTest {
     }
 
     @Test
+    fun ownerSurvivesMovesInEitherDirectionWhileDirectoriesAreBeingListed() {
+        val tool = proton("root/.local/share/Steam/compatibilitytools.d/Repairing Extra")
+        val staging = File(tool.parentFile, ProtonExtras.PENDING_DIR).apply { mkdirs() }
+        val staged = File(staging, tool.name)
+        val marker = ".droiddeck-registration-pending"
+        assertTrue(File(tool, marker).createNewFile())
+
+        val pending = mutableSetOf<String>()
+        val migrating = ComponentsManager.discoverProtons(context, pending) { dir ->
+            val entries = dir.listFiles()
+            if (dir == staging) {
+                assertTrue(tool.renameTo(staged))
+                assertTrue(File(staged, marker).delete())
+            }
+            entries
+        }
+        assertTrue(migrating.isEmpty())
+        assertEquals(setOf(tool.name), pending)
+
+        pending.clear()
+        val publishing = ComponentsManager.discoverProtons(context, pending) { dir ->
+            val entries = dir.listFiles()
+            if (dir == staging) assertTrue(staged.renameTo(tool))
+            entries
+        }
+        assertTrue(pending.isEmpty())
+        assertEquals(tool, publishing.single().dir)
+    }
+
+    @Test
     fun symlinkedStagingRootOrChildCannotClaimPackageOwnership() {
         val external = proton("external/Private Extra")
         val id = ComponentsManager.safeName(external.name)

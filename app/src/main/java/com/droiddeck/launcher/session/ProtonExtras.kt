@@ -208,7 +208,10 @@ object ProtonExtras {
                 directory.name.startsWith(tool.prefix) && tool.repo in sourceBuiltIns() && x86_64Build(directory) == tool.x86_64
             }
             if (!matches) return@mapNotNull null
-            val release = releases.optString(directory.name).ifEmpty { receipt.optString("tag") }.ifEmpty { directory.name }
+            // Older registrations could update only the Android index when a release reused an archive.
+            val saved = releases.optString(directory.name)
+            val tag = receipt.optString("tag")
+            val release = if (saved.isNotEmpty() && !receipt.optBoolean("tagRecorded")) saved else tag.ifEmpty { directory.name }
             InstalledBuild(directory.name, release)
         }.sortedWith { a, b -> compareVersions(a.version, b.version).takeIf { it != 0 } ?: a.directory.compareTo(b.directory) }
     }
@@ -296,10 +299,10 @@ object ProtonExtras {
     }
 
     private fun runnable(dir: File, entry: String): Boolean = runCatching {
-        val root = dir.canonicalFile.toPath()
-        val executable = File(dir, entry)
-        executable.canonicalFile.toPath().startsWith(root) && !Files.isSymbolicLink(executable.toPath()) &&
-            executable.isFile && executable.canExecute()
+        val root = dir.toPath().toRealPath()
+        val executable = File(dir, entry).toPath().toRealPath()
+        executable.startsWith(root) && Files.isRegularFile(executable, LinkOption.NOFOLLOW_LINKS) &&
+            Files.isExecutable(executable)
     }.getOrDefault(false)
 
     private fun usable(dir: File): Boolean {
@@ -470,7 +473,25 @@ object ProtonExtras {
         RepositorySources.atomicWrite(file, latest.toString().toByteArray(Charsets.UTF_8))
     }
 
-    private fun record(context: Context, tool: Tool, dir: String?, tag: String) {
+    internal fun record(context: Context, tool: Tool, dir: String, asset: Asset): Boolean {
+        val tag = asset.tag
+        removeLock.lock()
+        try {
+            val published = existingPlacement(context, dir) ?: return false
+            if (registrationPending(published) || !adoptedPlacementMatches(context, dir, tool, asset)) return false
+            val file = File(published, ".droiddeck-source.json")
+            val receipt = JSONObject(file.readText())
+            // One atomic record is authoritative for both Android and the guest, including
+            // a directory adopted from a different release of the same archive.
+            receipt.put("tag", tag).put("tagRecorded", true)
+                .put("name", asset.name).put("releaseId", asset.releaseId).put("assetId", asset.assetId)
+            RepositorySources.atomicWrite(file, receipt.toString().toByteArray(Charsets.UTF_8))
+        } catch (error: Exception) {
+            Log.w(TAG, "record registered build $dir", error)
+            return false
+        } finally {
+            removeLock.unlock()
+        }
         runCatching {
             mutateLatest(latestFile(context)) { latest ->
                 val known = latest.optJSONObject(tool.id)?.optString("tag")
@@ -480,13 +501,8 @@ object ProtonExtras {
                         .put("prefix", tool.prefix))
                 }
             }
-            if (dir != null) {
-                val releases = readJson(releasesFile(context))
-                val present = toolsDir(context).list()?.toSet() ?: emptySet()
-                releases.keys().asSequence().toList().filter { it !in present }.forEach { releases.remove(it) }
-                releasesFile(context).writeText(releases.put(dir, tag).toString())
-            }
         }.onFailure { Log.w(TAG, "record ${tool.id} $tag", it) }
+        return true
     }
 
     private fun readJson(file: File): JSONObject =
@@ -630,8 +646,8 @@ object ProtonExtras {
                 if (runCatching { ComponentsManager.carryOver(context, old, newest) }.onFailure { Log.w(TAG, "components of $old", it) }.isFailure) continue
                 if (runCatching { keepUserSettings(context, old, newest) }.onFailure { Log.w(TAG, "user settings of $old", it) }.isFailure) continue
                 if (runCatching { ProtonDefault.moveGames(context, setOf(old), newest) }.onFailure { Log.w(TAG, "per-game picks of $old", it) }.isFailure) continue
-                // DroidDeck-Bionic and the x86-64 build: the guest finds no default for a deleted build and falls back to DroidDeck-Proton
-                if ((tool.baseId == BIONIC || tool.baseId == ANTICHEAT) && runCatching { ProtonDefault.moveDefault(context, setOf(old), newest) }.onFailure { Log.w(TAG, "default pick of $old", it) }.isFailure) continue
+                // Only an explicit default naming this exact directory moves with the build.
+                if (runCatching { ProtonDefault.moveDefault(context, setOf(old), newest) }.onFailure { Log.w(TAG, "default pick of $old", it) }.isFailure) continue
                 if (!deleteTool(context, old)) Log.w(TAG, "could not remove $old")
             }
         } finally {
@@ -981,7 +997,8 @@ object ProtonExtras {
         val register = guestProcess(context, listOf(
             "/usr/local/bin/steam-compatibility", "/root/.local/share/Steam", "--require-extra", directory,
         )).start()
-        var confirmed = false
+        val expected = if (pending) "registration prepared" else "registration confirmed"
+        var acknowledged = false
         var authorized = !pending
         register.outputStream.use { approval ->
             register.inputStream.bufferedReader().useLines { lines -> lines.forEach { line ->
@@ -999,7 +1016,7 @@ object ProtonExtras {
                     // A denied or mismatched prompt gets EOF. Never wait on the guest with a policy lock held.
                     approval.close()
                 }
-                if (line == "steam-compatibility: registration confirmed for $directory") confirmed = true
+                if (line == "steam-compatibility: $expected for $directory") acknowledged = true
             } }
         }
         val status = register.waitFor()
@@ -1017,7 +1034,7 @@ object ProtonExtras {
             reconcilePendingRegistration(context)
             return context.getString(R.string.pextra_install_failed, selected.name, status)
         }
-        if (!authorized || !confirmed) {
+        if (!authorized || !acknowledged) {
             reconcilePendingRegistration(context)
             return context.getString(R.string.pextra_could_not_install, selected.name)
         }
@@ -1031,7 +1048,8 @@ object ProtonExtras {
                 context.getString(R.string.pextra_could_not_install, selected.name)
             } else "Proton source changed while installing"
         }
-        record(context, selected, directory, asset.tag)
+        if (pending && !publishCommittedTool(context, directory)) return invalid
+        if (!record(context, selected, directory, asset)) return invalid
         unqueue(context, tool)
         if (tool.baseId in REPLACED) replaceOlder(context, selected)
         if (!startingSession && EsyncPacks.enabled(context)) {
@@ -1040,6 +1058,32 @@ object ProtonExtras {
                 .onFailure { Log.w(TAG, "sync pack for ${selected.name}", it) }
         }
         return null
+    }
+
+    private fun publishCommittedTool(context: Context, directory: String): Boolean = retryPublication {
+        // The directory has passed the final Stop and policy checks. An interrupted
+        // catalog write must not unqueue this install or retire its predecessor.
+        val guest = guestProcess(context, listOf(
+            "/usr/local/bin/steam-compatibility", "/root/.local/share/Steam", "--require-extra", directory,
+        )).start()
+        guest.outputStream.close()
+        var confirmed = false
+        guest.inputStream.bufferedReader().useLines { lines -> lines.forEach { line ->
+            Log.i(TAG, line)
+            if (line == "steam-compatibility: registration confirmed for $directory") confirmed = true
+        } }
+        guest.waitFor() == 0 && confirmed
+    }
+
+    internal fun retryPublication(publish: () -> Boolean): Boolean {
+        repeat(2) {
+            try {
+                if (publish()) return true
+            } catch (e: java.io.IOException) {
+                Log.w(TAG, "publish committed Proton tool", e)
+            }
+        }
+        return false
     }
 
     internal fun commitRegistration(

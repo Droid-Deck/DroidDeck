@@ -415,22 +415,31 @@ object ComponentsManager {
 
     fun protons(context: Context): List<Proton> = discoverProtons(context)
 
-    private fun discoverProtons(context: Context, pendingDirectories: MutableSet<String>? = null): List<Proton> {
+    internal fun discoverProtons(
+        context: Context,
+        pendingDirectories: MutableSet<String>? = null,
+        listEntries: (File) -> Array<File>? = { it.listFiles() },
+    ): List<Proton> {
         val found = LinkedHashMap<String, Proton>()
         val tools = File(steam(context), "compatibilitytools.d")
         val staging = File(tools, ProtonExtras.PENDING_DIR)
-        // Scan staging first so a concurrent publication cannot make an owner
-        // disappear from both snapshots. Its location alone makes it pending.
-        if (pendingDirectories != null && Files.isDirectory(staging.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-            for (pending in staging.listFiles().orEmpty()) {
-                if (Files.isDirectory(pending.toPath(), LinkOption.NOFOLLOW_LINKS)) pendingDirectories.add(pending.name)
+        // Follow the order of the atomic moves: legacy marker, private staging,
+        // published tool. A move between listings leaves its owner in at least one.
+        if (pendingDirectories != null) {
+            for (legacy in listEntries(tools).orEmpty()) {
+                if (legacy != staging && ProtonExtras.registrationPending(legacy)) pendingDirectories.add(legacy.name)
+            }
+            if (Files.isDirectory(staging.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                for (pending in listEntries(staging).orEmpty()) {
+                    if (Files.isDirectory(pending.toPath(), LinkOption.NOFOLLOW_LINKS)) pendingDirectories.add(pending.name)
+                }
             }
         }
         val stagingPath = File(runCatching { tools.canonicalFile }.getOrDefault(tools), ProtonExtras.PENDING_DIR).toPath()
         val bases = listOf(tools to false) + libraryRoots(context).map { File(it, "steamapps/common") to true }
         val rootPath = root(context).absolutePath.trimEnd('/')
         for ((base, valve) in bases) {
-            val entries = base.listFiles()?.sortedBy { it.name } ?: continue
+            val entries = listEntries(base)?.sortedBy { it.name } ?: continue
             for (dir in entries) {
                 if (dir == staging) continue
                 if (ProtonExtras.registrationPending(dir)) {

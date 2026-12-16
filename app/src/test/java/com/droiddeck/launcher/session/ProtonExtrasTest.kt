@@ -278,6 +278,44 @@ class ProtonExtrasTest {
     }
 
     @Test
+    fun adoptionPublishesTheReleaseTagToAndroidAndTheGuestOnlyForTheRegisteredTree() {
+        val context = RuntimeEnvironment.getApplication()
+        val tools = File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/compatibilitytools.d")
+        val source = RepositorySources.source(tool("ge").repo)
+        val selected = tool("ge").copy(sourceId = source.id)
+        val update = ProtonExtras.Asset("v3", "GE-Proton-v3-aarch64.tar.gz", "", null, 42,
+            "a".repeat(64), source.id, source.repository, 5L, 6L, 7L)
+        val identity = ProtonExtras.placementIdentity(selected, update)
+        val directory = installTool(tools, "GE-Proton11-aarch64--dd-$identity")
+        File(directory, "compatibilitytool.vdf").writeText(
+            """"compatibilitytools" { "compat_tools" { "GE--dd-$identity" { "from_oslist" "windows" } } }""")
+        val receipt = File(directory, ".droiddeck-source.json")
+        receipt.writeText(JSONObject().put("schema", 1).put("sourceId", source.id)
+            .put("repository", source.repository).put("repositoryId", 5L).put("sha256", update.sha256)
+            .put("toolId", selected.id).put("baseId", selected.baseId).put("toolPrefix", selected.prefix)
+            .put("tag", "v1").toString())
+        // Earlier versions recorded the newer tag only in Android's separate index.
+        File(context.filesDir, "proton-extras.json").writeText(JSONObject().put(directory.name, "v2").toString())
+        assertEquals(listOf("v2"), ProtonExtras.installedTags(context, selected))
+        val before = receipt.readText()
+        assertFalse(ProtonExtras.record(context, selected, directory.name, update.copy(sha256 = "b".repeat(64))))
+        assertEquals(before, receipt.readText())
+        val marker = File(directory, ".droiddeck-registration-pending").apply { createNewFile() }
+        assertFalse(ProtonExtras.record(context, selected, directory.name, update))
+        assertEquals(before, receipt.readText())
+        assertTrue(marker.delete())
+
+        assertTrue(ProtonExtras.record(context, selected, directory.name, update))
+        val recorded = JSONObject(receipt.readText())
+        assertEquals("v3", recorded.getString("tag"))
+        assertEquals(update.releaseId, recorded.getLong("releaseId"))
+        assertEquals(update.assetId, recorded.getLong("assetId"))
+        assertEquals(update.sha256, recorded.getString("sha256"))
+        assertEquals(listOf("v3"), ProtonExtras.installedTags(context, selected))
+        assertEquals(directory.name, ProtonExtras.installed(context, selected))
+    }
+
+    @Test
     fun installedBuildsAreFoundByPrefixNewestLast() {
         val tools = temp.newFolder("compatibilitytools.d")
         for (name in listOf("GE-Proton11-10", "GE-Proton11-9", "DroidDeck-Proton 11-7.10", "DroidDeck-Proton 11-7.5",
@@ -721,7 +759,7 @@ class ProtonExtrasTest {
         assertTrue(ProtonExtras.installedIn(directory, sibling).isEmpty())
     }
 
-    @Test fun tidyMovesTheSavedDefaultForForkAntiCheatAndBionicBuilds() {
+    @Test fun tidyMovesTheSavedDefaultForEveryReplaceableForkFamily() {
         val context = RuntimeEnvironment.getApplication()
         val root = LinuxRuntime.rootDir(context)
         val dirs = File(root, "root/.local/share/Steam/compatibilitytools.d")
@@ -729,7 +767,7 @@ class ProtonExtrasTest {
         request.parentFile!!.mkdirs()
         File(root, "root/.local/share/droiddeck-components").mkdirs()
         val source = RepositorySources.source("example/proton")
-        for (family in listOf(ProtonExtras.ANTICHEAT, ProtonExtras.BIONIC)) {
+        for (family in listOf(ProtonExtras.OWN, ProtonExtras.ANTICHEAT, ProtonExtras.BIONIC)) {
             fun build(version: Int): File {
                 val name = "Fork-$family-v$version"
                 return installTool(dirs, name).also { path ->

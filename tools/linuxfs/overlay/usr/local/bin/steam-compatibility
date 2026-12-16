@@ -721,16 +721,105 @@ dd_game_cpus
 # Fossilize follows the runtime's pipeline creation into an invalid jump; the runtime keeps its own pipeline cache.
 export DISABLE_VK_LAYER_VALVE_steam_fossilize_1=1
 data=${STEAM_COMPAT_DATA_PATH:-$HOME/.local/share/machlator/${SteamAppId:-0}}/machlator
+cloud=${DD_MACHLATOR_CLOUD:-/usr/local/bin/droiddeck-machlator-cloud}
+account=
+if [ "${SteamAppId:-}" = 1091500 ]; then
+  login=$(printf %s "${SteamAppUser:-}" | sha256sum | cut -d' ' -f1)
+  # Let the guest resolve env before clearing the preload that translates guest paths.
+  account=$(env LD_PRELOAD= "$cloud" account)
+  if [ -z "$account" ] && [ -n "${SteamAppUser:-}" ]; then
+    for home in "$data" "$data"-*; do
+      [ "$(cat "$home/windows-cloud/login" 2>/dev/null)" = "$login" ] || continue
+      account=$(cat "$home/windows-cloud/account" 2>/dev/null)
+      break
+    done
+  fi
+  if [[ $account =~ ^[0-9]{17}$ ]]; then
+    if [ "$(cat "$data/windows-cloud/account" 2>/dev/null)" != "$account" ]; then
+      data=$data-$account
+    fi
+  else
+    account=
+    data=$data-offline-$login
+  fi
+fi
 mkdir -p "$data/logs"
 if [ -z "${MACHLATOR_STEAM_LIBDIR:-}" ] && [ -f "${STEAM_COMPAT_CLIENT_INSTALL_PATH:-$HOME/.local/share/Steam}/linuxarm64/steamclient.so" ]; then
   export MACHLATOR_STEAM_LIBDIR=${STEAM_COMPAT_CLIENT_INSTALL_PATH:-$HOME/.local/share/Steam}/linuxarm64
 fi
+if [ -z "$account" ]; then
+  [ -z "${SteamAppId:-}" ] ||
+    echo "$SteamAppId $$ $(sed 's/.*) //' /proc/$$/stat | cut -d' ' -f20)" >> "${DD_MACHLATOR_APPS:-/tmp/droiddeck-machlator-apps}"
+  exec ${DD_TASKSET:-} @RUNTIME@ --data "$data" "$@" > "$data/logs/last-run.txt" 2>&1
+fi
+# A stop reaches whichever of the sync, the game or the sync after it is running.
+child=
+stopped=
+trap 'stopped=1; [ -z "$child" ] || kill -TERM "$child" 2>/dev/null' TERM INT HUP
+started() {
+  child=$1
+  [ -z "$stopped" ] || kill -TERM "$child" 2>/dev/null
+}
+reap() {
+  while :; do
+    wait "$child"
+    rc=$?
+    kill -0 "$child" 2>/dev/null || break
+  done
+  child=
+}
+windows_cloud() {
+  [ -n "${SteamAppId:-}" ] && [ -x "$cloud" ] || return 0
+  env LD_PRELOAD= "$cloud" sync "$@" "$data" "$SteamAppId" >> "$data/logs/windows-cloud.txt" 2>&1 9>&- &
+  started $!
+  reap
+}
+# A sync that Steam's UI asked for runs under this lock and gives way to a waiting launch. The launch holds the lock
+# until its last sync is done, so no such sync runs beside the game.
+if command -v flock > /dev/null 2>&1 && exec 9>> "$data/logs/windows-cloud.lock"; then
+  echo $$ > "$data/logs/windows-cloud.waiting"
+  flock 9 &
+  started $!
+  reap
+  rm -f "$data/logs/windows-cloud.waiting"
+  [ -z "$stopped" ] || exit 143
+  [ "$rc" = 0 ] || exit "$rc"
+else
+  echo "Could not lock Machlator saves" >&2
+  exit 1
+fi
+windows_cloud --budget 60
+if [ -n "${SteamAppUser:-}" ] && [ "$(cat "$data/windows-cloud/account" 2>/dev/null)" = "$account" ]; then
+  printf %s "$login" > "$data/windows-cloud/login"
+fi
+[ -z "$stopped" ] || exit 143
+# This launcher's pid and start time (/proc/<pid>/stat field 22): while that process lives, the game is being played.
+playing=$(sed 's/.*) //' "/proc/$$/stat" 2>/dev/null | cut -d' ' -f20)
+[ -z "$playing" ] || [ -z "${SteamAppId:-}" ] || : > "$data/logs/windows-cloud.playing.$$.$playing"
+if [ -n "${DD_LAUNCH_DIR:-}" ] && [ -s "$data/windows-cloud/account" ]; then
+  printf %s "$data" > "$DD_LAUNCH_DIR/machlator-cloud-pending"
+fi
+${DD_TASKSET:-} @RUNTIME@ --data "$data" "$@" > "$data/logs/last-run.txt" 2>&1 9>&- &
+started $!
 # droiddeck-session passes touches through to the games listed here while their process lives (Machlator makes a
-# finger the mouse). The exec below keeps this pid and its start time (/proc/<pid>/stat field 22), which tells the game
-# from a later process given the same pid.
-[ -z "${SteamAppId:-}" ] ||
-  echo "$SteamAppId $$ $(sed 's/.*) //' /proc/$$/stat | cut -d' ' -f20)" >> "${DD_MACHLATOR_APPS:-/tmp/droiddeck-machlator-apps}"
-exec ${DD_TASKSET:-} @RUNTIME@ --data "$data" "$@" > "$data/logs/last-run.txt" 2>&1
+# finger the mouse). The game's pid and its start time (/proc/<pid>/stat field 22) tell it from a later process given
+# the same pid.
+start=$(sed 's/.*) //' "/proc/$child/stat" 2>/dev/null | cut -d' ' -f20)
+[ -z "${SteamAppId:-}" ] || [ -z "$start" ] ||
+  echo "$SteamAppId $child $start" >> "${DD_MACHLATOR_APPS:-/tmp/droiddeck-machlator-apps}"
+reap
+game_rc=$rc
+# Steam stops this launcher together with the game, so the saves are not sent from here: the session's Steam helper
+# sees that the launcher a windows-cloud.playing file names is gone, however it ended, and runs the sync. That helper
+# follows only folders whose account a sync has written down; without it, or for another folder, the sync runs here,
+# and a stop can end it.
+stopped=
+if [ -s "$data/windows-cloud/account" ] && pgrep -f droiddeck-steam-compat > /dev/null 2>&1; then
+  exit "$game_rc"
+fi
+windows_cloud
+[ "$rc" != 0 ] || rm -f "$data/logs/windows-cloud.playing.$$.$playing"
+exit "$game_rc"
 """.replace("@RUNTIME@", MAC_RUNTIME)
 
 
@@ -1039,7 +1128,7 @@ def adopt_extras(tools, required=None):
             in_tree = os.path.commonpath((os.path.realpath(tool_dir), os.path.realpath(executable))) == os.path.realpath(tool_dir)
         except ValueError:
             in_tree = False
-        exact_invalid = (entry == required and (not in_tree or os.path.islink(executable)
+        exact_invalid = (entry == required and (not in_tree
                          or not os.path.isfile(executable) or not os.access(executable, os.X_OK)))
         if exact_invalid or (entry != required and not os.path.exists(executable)):
             print("steam-compatibility: %s has no runnable %s; left alone" % (entry, entry_point))
@@ -1690,8 +1779,9 @@ def tool_catalog(steam_root, extras=None):
             extras[first_key(os.path.join(tool_dir, "compatibilitytool.vdf"), ["compatibilitytools", "compat_tools"]) or entry] = entry
     for name, entry in sorted(extras.items()):
         path = os.path.join(tools, entry)
-        if not os.path.lexists(path):
-            path = pending_path(tools, entry)
+        # A prepared tool is never a default candidate until Android publishes its tree.
+        if not os.path.lexists(path) and os.path.lexists(os.path.join(tools, PENDING_DIR, entry)):
+            continue
         tool = tool_entry(name, display_name(entry), path, False)
         if x86_64_layout(path):
             tool["x86_64"] = True
@@ -2201,7 +2291,7 @@ def released_linux(state, linux, current):
 
 
 def register_default(config_path, apps=(), protect=(), default=None, catalog=None, directory=None, settle=False, picks=(),
-                     linux_tool=FEX_TOOL, owned=None, linux=None):
+                     linux_tool=FEX_TOOL, owned=None, linux=None, require_catalog=False):
     with locked(directory):
         state = read_json(state_path("state.json", directory))
         with open(config_path, encoding="utf-8", errors="replace") as f:
@@ -2209,7 +2299,7 @@ def register_default(config_path, apps=(), protect=(), default=None, catalog=Non
         tokens = tokenize(original)
         mapping = mapping_block(tokens)
         if mapping is None:
-            return state.get("default") or TOOL
+            return None if require_catalog else state.get("default") or TOOL
         current = read_mapping(tokens, mapping)
         if catalog is None:
             catalog = tool_catalog(os.path.dirname(os.path.dirname(os.path.abspath(config_path))),
@@ -2475,6 +2565,11 @@ def main():
     if required_extra is not None and required_extra not in extras.values():
         print("steam-compatibility: could not register required extra %s" % required_extra, file=sys.stderr)
         return 1
+    if required_extra is not None and not os.path.isdir(os.path.join(tools, required_extra)):
+        # Only the private descriptor was prepared. An exact second pass after
+        # Android's atomic move publishes the catalog and may choose a new default.
+        print("steam-compatibility: registration prepared for " + required_extra)
+        return
     for name, directory in sorted(extras.items()):
         print("steam-compatibility: adopted %s as %s" % (directory, name))
     catalog = tool_catalog(steam_root, extras)
@@ -2493,11 +2588,16 @@ def main():
     elif os.path.isfile(config) and (required_extra is None or config_can_publish_tools(config)):
         apps = installed_apps(steam_root)
         picks = valve_picks(steam_root)
-        default = register_default(config, apps, protect=extras, catalog=catalog, settle=not steam_running(), picks=picks)
-        published = True
-        print("steam-compatibility: default, %d installed title(s) and %d title(s) with a Valve pick set to %s" % (len(apps), len(picks), default))
+        default = register_default(config, apps, protect=extras, catalog=catalog, settle=not steam_running(), picks=picks,
+                                   require_catalog=required_extra is not None)
+        published = default is not None
+        if published:
+            print("steam-compatibility: default, %d installed title(s) and %d title(s) with a Valve pick set to %s" % (len(apps), len(picks), default))
     if required_extra is not None:
-        if not published:
+        saved = read_json(state_path("state.json")).get("tools")
+        if not published or not isinstance(saved, list) or not any(
+                isinstance(row, dict) and not row.get("valve") and row.get("dir") == required_extra
+                and extras.get(row.get("name")) == required_extra for row in saved):
             print("steam-compatibility: could not publish required extra %s" % required_extra, file=sys.stderr)
             return 1
         print("steam-compatibility: registration confirmed for %s" % required_extra)

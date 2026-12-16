@@ -96,8 +96,9 @@ The sidecar also declares a stable variant, display name, and installed tree pre
 DroidDeck keeps unfinished Proton installs under
 `compatibilitytools.d/.droiddeck-pending/` until Android approves the complete
 tool. Older guests that scan the top level cannot pick up those installs.
-If you used an earlier experimental build, run the current guest once before
-downgrading so it can move interrupted installs into this private directory.
+If you used an earlier experimental build, start **Steam mode** once with the
+current build before downgrading so it can move interrupted installs into this
+private directory. Desktop mode skips this step.
 
 ## Publishing an update catalog
 

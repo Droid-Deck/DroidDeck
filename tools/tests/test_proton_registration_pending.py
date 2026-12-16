@@ -243,11 +243,12 @@ class ProtonRegistrationPendingTest(unittest.TestCase):
             with mock.patch.object(sys, "stdin", io.StringIO("authorize " + tool.name + "\n")):
                 adopted = COMPAT["adopt_extras"](str(tool.parent), tool.name)
             self.assertEqual({"Pending Proton": tool.name}, adopted)
+            self.assertFalse(any(not r["valve"] for r in COMPAT["tool_catalog"](tmp, adopted)))
+            self.assert_invisible_to_old_guest(tool)
+            self.commit(tool)
             row, = [r for r in COMPAT["tool_catalog"](tmp, adopted) if not r["valve"]]
             self.assertEqual(tool.name, row["dir"])
             self.assertTrue(row["x86_64"])
-            self.assert_invisible_to_old_guest(tool)
-            self.commit(tool)
 
     def test_reinstall_preserves_committed_and_pending_legacy_placements(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -347,7 +348,7 @@ class ProtonRegistrationPendingTest(unittest.TestCase):
             def catalog_extras(extras=None):
                 return [row["dir"] for row in COMPAT["tool_catalog"](str(tools.parent), extras) if not row["valve"]]
             self.assertEqual([], catalog_extras())
-            self.assertEqual([tool.name], catalog_extras(adopted))
+            self.assertEqual([], catalog_extras(adopted))
             self.commit(tool)
             self.assertEqual([tool.name], catalog_extras())
 
@@ -390,43 +391,91 @@ class ProtonRegistrationPendingTest(unittest.TestCase):
                 self.assertTrue(COMPAT["initialize_config"](str(config)))
             self.assertEqual(existing, config.read_text())
 
+    def test_executable_symlinks_must_resolve_to_runnable_files_inside_the_tool(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tool = root / "tools/Linked"
+            entry = write_tool(tool)
+            entry.rename(tool / "proton")
+            entry.symlink_to("../proton")
+            EXTRA["validate_runnable_tool"](str(tool))
+            (tool / PENDING).touch()
+            self.authorize(tool)
+            self.commit(tool)
+            outside = root / "elsewhere"
+            outside.write_text("#!/bin/sh\nexit 0\n")
+            outside.chmod(0o755)
+            for target in (outside, tool, tool / "missing", tool / "compatibilitytool.vdf"):
+                with self.subTest(target=target):
+                    entry.unlink()
+                    entry.symlink_to(target)
+                    with self.assertRaises(SystemExit):
+                        EXTRA["validate_runnable_tool"](str(tool))
+                    self.assertEqual({}, COMPAT["adopt_extras"](str(tool.parent), tool.name))
+
+    def register(self, steam, tool, **overrides):
+        args = ["steam-compatibility", str(steam), "--require-extra", tool.name]
+        replacements = {
+            "build_tool": lambda *args: None,
+            "build_fex_tool": lambda *args: None,
+            "place_mac_tool": lambda *args: False,
+            "find_source": lambda *args, **kwargs: None,
+            "live_helper_running": lambda *args: False,
+            "steam_running": lambda: False,
+            "installed_apps": lambda *args: set(),
+            "valve_picks": lambda *args: set(),
+            **overrides,
+        }
+        with mock.patch.dict(COMPAT["main"].__globals__, replacements), mock.patch.object(sys, "argv", args), \
+                mock.patch.object(sys, "stdin", io.StringIO("authorize " + tool.name + "\n")), \
+                contextlib.redirect_stdout(io.StringIO()) as output, contextlib.redirect_stderr(io.StringIO()):
+            status = COMPAT["main"]()
+        return status, output.getvalue()
+
     def test_exact_registration_confirms_only_after_catalog_publication(self):
         with tempfile.TemporaryDirectory() as temporary:
             steam = Path(temporary) / "Steam"
-            tool = steam / "compatibilitytools.d/Pending Build"
+            tool = steam / "compatibilitytools.d/DroidDeck-Proton-12"
             write_tool(tool)
             (tool / PENDING).touch()
-            globals_ = COMPAT["main"].__globals__
-            replacements = {
-                "build_tool": lambda *args: None,
-                "build_fex_tool": lambda *args: None,
-                "find_source": lambda *args: None,
-                "live_helper_running": lambda *args: False,
-                "register_default": lambda *args, **kwargs: "Pending Proton",
-                "installed_apps": lambda *args: set(),
-                "valve_picks": lambda *args: set(),
-            }
-            argv = ["steam-compatibility", str(steam), "--require-extra", tool.name]
-            with mock.patch.dict(globals_, replacements), mock.patch.object(sys, "argv", argv), \
-                    mock.patch.object(sys, "stdin", io.StringIO("authorize " + tool.name + "\n")), \
-                    contextlib.redirect_stdout(io.StringIO()) as output, contextlib.redirect_stderr(io.StringIO()):
-                self.assertIsNone(COMPAT["main"]())
-            self.assertIn("registration confirmed for Pending Build", output.getvalue())
-            self.assertTrue((steam / "config/config.vdf").is_file())
-            self.assert_invisible_to_old_guest(tool)
-            self.assertFalse((tool / "compatibilitytool.vdf").exists())
-
             config = steam / "config/config.vdf"
-            config.write_text(
-                '"InstallConfigStore" { "Software" { "Valve" { "Steam" '
-                '{ "CompatToolMapping" {} } } } }\n'
-            )
-            with mock.patch.dict(globals_, replacements), mock.patch.object(sys, "argv", argv), \
-                    mock.patch.object(sys, "stdin", io.StringIO("authorize " + tool.name + "\n")), \
-                    contextlib.redirect_stdout(io.StringIO()) as output:
-                self.assertIsNone(COMPAT["main"]())
-            self.assertIn("registration confirmed for Pending Build", output.getvalue())
+            state = Path(COMPAT["state_path"]("state.json"))
+            for live in (False, True):
+                status, output = self.register(steam, tool, live_helper_running=lambda: live)
+                self.assertIsNone(status)
+                self.assertIn("registration prepared for " + tool.name, output)
+                self.assertNotIn("registration confirmed", output)
+                self.assertFalse(config.exists())
+                self.assertFalse(state.exists())
+                self.assert_invisible_to_old_guest(tool)
             self.commit(tool)
+            status, output = self.register(steam, tool)
+            self.assertIsNone(status)
+            self.assertIn("registration confirmed for " + tool.name, output)
+            self.assertTrue(config.is_file())
+            self.assertIn(tool.name, [r["dir"] for r in json.loads(state.read_text())["tools"]])
+
+    def test_missing_steam_block_and_missing_live_catalog_cannot_confirm_registration(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            steam = Path(temporary) / "Steam"
+            tool = steam / "compatibilitytools.d/Committed"
+            write_tool(tool)
+            config = steam / "config/config.vdf"
+            self.assertTrue(COMPAT["initialize_config"](str(config)))
+
+            def replace_config(path):
+                config.write_text('"InstallConfigStore" {}')
+                return True
+
+            status, output = self.register(steam, tool, config_can_publish_tools=replace_config)
+            self.assertEqual(1, status)
+            self.assertNotIn("registration confirmed", output)
+            status, output = self.register(steam, tool, live_helper_running=lambda: True, write_json=lambda *_: False)
+            self.assertEqual(1, status)
+            self.assertNotIn("registration confirmed", output)
+            status, output = self.register(steam, tool, live_helper_running=lambda: True)
+            self.assertIsNone(status)
+            self.assertIn("registration confirmed for " + tool.name, output)
 
 
 if __name__ == "__main__":

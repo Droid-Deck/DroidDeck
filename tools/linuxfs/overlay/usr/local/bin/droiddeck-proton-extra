@@ -187,8 +187,8 @@ def runnable_manifest_entry(tree, manifest):
     entry = manifest_entry_point(regular_path(tree, manifest))
     if not entry:
         raise SystemExit("droiddeck-proton-extra: tool manifest has no runnable command")
-    executable = regular_path(tree, os.path.join(tree, entry))
-    if not os.access(executable, os.X_OK):
+    executable = contained_path(tree, os.path.join(tree, entry))
+    if not os.path.isfile(executable) or not os.access(executable, os.X_OK):
         raise SystemExit("droiddeck-proton-extra: tool entry point is not executable")
     return entry
 

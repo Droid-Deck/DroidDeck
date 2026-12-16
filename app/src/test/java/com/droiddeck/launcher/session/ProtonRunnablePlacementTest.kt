@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.session
 
+import java.nio.file.Files
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -27,6 +29,32 @@ class ProtonRunnablePlacementTest {
             writeText("#!/bin/sh\nexit 0\n")
             setExecutable(executable)
         }
+    }
+
+    @Test fun executableLinksMustResolveToRegularExecutableFilesInsideTheTool() {
+        val tools = temporary.newFolder("tools")
+        val toolDir = placement(tools, "GE-Proton11-1")
+        val entry = toolDir.resolve("bin/my proton")
+        val target = toolDir.resolve("bin/real-proton")
+        assertTrue(entry.renameTo(target))
+        Files.createSymbolicLink(entry.toPath(), target.toPath().fileName)
+        assertEquals(listOf(toolDir.name), ProtonExtras.installedIn(tools, tool))
+
+        assertTrue(target.setExecutable(false, false))
+        assertEquals(emptyList<String>(), ProtonExtras.installedIn(tools, tool))
+        assertTrue(target.setExecutable(true))
+        val outside = temporary.newFile("outside").apply { setExecutable(true) }
+        Files.delete(entry.toPath())
+        Files.createSymbolicLink(entry.toPath(), outside.toPath())
+        assertEquals(emptyList<String>(), ProtonExtras.installedIn(tools, tool))
+
+        Files.delete(entry.toPath())
+        Files.createSymbolicLink(entry.toPath(), target.toPath().fileName)
+        val config = toolDir.resolve("compatibilitytool.vdf")
+        val movedConfig = toolDir.resolve("original.vdf")
+        assertTrue(config.renameTo(movedConfig))
+        Files.createSymbolicLink(config.toPath(), movedConfig.toPath().fileName)
+        assertEquals(emptyList<String>(), ProtonExtras.installedIn(tools, tool))
     }
 
     @Test fun onlyRunnableAndFullyRegisteredPlacementsAreInstalled() {

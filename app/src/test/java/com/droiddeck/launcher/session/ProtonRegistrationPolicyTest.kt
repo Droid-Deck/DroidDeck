@@ -165,6 +165,18 @@ class ProtonRegistrationPolicyTest {
         }
     }
 
+    @Test fun publishedDirectoryRetriesTheCatalogWriteOnceAndRequiresConfirmation() {
+        var attempts = 0
+        assertTrue(ProtonExtras.retryPublication {
+            if (++attempts == 1) throw IOException("config temporarily unavailable")
+            true
+        })
+        assertEquals(2, attempts)
+        attempts = 0
+        assertFalse(ProtonExtras.retryPublication { attempts++; false })
+        assertEquals(2, attempts)
+    }
+
     @Test fun aFailedPostRegistrationQueueRewriteKeepsBothRequestsForRetry() {
         val queue = File(context.filesDir, ".dd-proton-extra")
         val original = "ge --tag v2\ncachyos\n"

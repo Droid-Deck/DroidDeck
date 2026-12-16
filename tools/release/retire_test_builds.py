@@ -7,6 +7,10 @@ import argparse
 import os
 import re
 import sys
+from functools import cache
+from http.client import HTTPException
+from itertools import chain
+from typing import Iterable
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -29,12 +33,23 @@ def preview_commit(ci: GitHub, ci_repo: str, source_repo: str, branch: str | Non
     return commit if isinstance(commit, str) and re.fullmatch(r"[0-9a-fA-F]{7,40}", commit) else None
 
 
-def retired(pull: dict, source: GitHub, repo: str, preview_commit: str | None, *other_previews: str | None) -> bool:
+def retired(pull: dict, source: GitHub, repo: str, *preview_commits: str | None,
+            feeds: Iterable[str | None] = ()) -> bool:
     if pull.get("state") == "open":
         return False
     if not pull.get("merged_at"):
         return True
-    return all(in_preview(source, repo, pull, commit) for commit in (preview_commit, *other_previews))
+    # With no Preview supplied, in_preview only accepts a merge past its grace period.
+    if in_preview(source, repo, pull, None):
+        return True
+    if not pull.get("merge_commit_sha"):
+        return False
+    checked = set()
+    for commit in chain(preview_commits, feeds):
+        if commit not in checked and not in_preview(source, repo, pull, commit):
+            return False
+        checked.add(commit)
+    return bool(checked)
 
 
 def main() -> int:
@@ -53,7 +68,15 @@ def main() -> int:
     # to keep the build during the grace period, even when another feed is ready.
     configured = os.environ.get("DROIDDECK_EXTRA_CATALOG_BRANCHES", "").split()
     branches = dict.fromkeys(("main", catalog_branch(args.ci_repo, None), *configured, *args.branch))
-    previews = dict.fromkeys(preview_commit(ci, args.ci_repo, args.source_repo, branch) for branch in branches)
+
+    @cache
+    def lookup(branch: str | None) -> str | None:
+        try:
+            return preview_commit(ci, args.ci_repo, args.source_repo, branch)
+        except (ApiError, OSError, HTTPException, ValueError) as error:
+            print(f"Cannot check catalog for {branch or 'default branch'}: {error}", file=sys.stderr)
+            return None
+
     failed = False
     for release in ci.get_all(f"/repos/{args.ci_repo}/releases"):
         tag = release.get("tag_name") or ""
@@ -63,7 +86,7 @@ def main() -> int:
         number = int(match.group(1))
         try:
             pull = source.get(f"/repos/{args.source_repo}/pulls/{number}")
-            if not retired(pull, source, args.source_repo, *previews):
+            if not retired(pull, source, args.source_repo, feeds=map(lookup, branches)):
                 print(f"Keeping {tag}: PR #{number} is {'open' if pull.get('state') == 'open' else 'merged, waiting for a Preview on every feed'}")
                 continue
             ci.request("DELETE", f"/repos/{args.ci_repo}/releases/{release['id']}")

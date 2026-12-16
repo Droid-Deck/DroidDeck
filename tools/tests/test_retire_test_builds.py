@@ -4,6 +4,7 @@ import io
 import json
 import os
 import unittest
+from http.client import IncompleteRead
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 
@@ -33,14 +34,18 @@ def pull(state="closed", merged_at=MERGED, draft=False, base="main"):
 
 
 class RetireTestBuildsTest(unittest.TestCase):
-    def run_sweep(self, catalogs, *branches, ci_repo="example/ci", now=NOW, pr=None, configured=""):
+    def run_sweep(self, catalogs, *branches, ci_repo="example/ci", now=NOW, pr=None, configured="", pulls=None):
         source, ci = Mock(), Mock()
-        ci.get_all.return_value = [{"id": 43, "tag_name": "pr-17"}]
+        if pulls is None:
+            pulls = {17: pr or pull()}
+        ci.get_all.return_value = [{"id": number + 26, "tag_name": f"pr-{number}"} for number in pulls]
         endpoint = f"/repos/{ci_repo}/contents/catalog.json"
 
         def read_catalog(path):
             branch = path.removeprefix(endpoint)
             row = catalogs[branch]
+            if isinstance(row, Exception):
+                raise row
             if row is None:
                 raise retirement.ApiError(404, "missing catalog")
             if isinstance(row, str):
@@ -49,8 +54,8 @@ class RetireTestBuildsTest(unittest.TestCase):
             return {"content": base64.b64encode(raw).decode()}
 
         def source_get(path):
-            if path == "/repos/example/app/pulls/17":
-                return pr or pull()
+            if path.startswith("/repos/example/app/pulls/"):
+                return pulls[int(path.rsplit("/", 1)[-1])]
             self.assertTrue(path.startswith("/repos/example/app/compare/" + "a" * 40 + "..."))
             return {"status": "behind" if path.endswith("c" * 40) else "ahead"}
 
@@ -62,7 +67,8 @@ class RetireTestBuildsTest(unittest.TestCase):
         with patch.dict(os.environ, CI_GITHUB_TOKEN="test", DROIDDECK_EXTRA_CATALOG_BRANCHES=configured), \
                 patch("sys.argv", args), \
                 patch.object(retirement, "GitHub", side_effect=[source, ci]), \
-                patch("time.time", return_value=now / 1000), contextlib.redirect_stdout(io.StringIO()):
+                patch("time.time", return_value=now / 1000), contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(0, retirement.main())
         self.assertEqual([call(endpoint + branch) for branch in catalogs], ci.get.call_args_list)
         return ci.request.call_args_list
@@ -87,9 +93,9 @@ class RetireTestBuildsTest(unittest.TestCase):
     def test_repository_feeds_are_additive_to_cli_and_implicit_feeds(self):
         configured = " main  dev\nrelease/mobile\n\ndev "
         feeds = ("?ref=main", "", "?ref=dev", "?ref=release%2Fmobile", "?ref=beta")
-        for lagging in feeds:
+        for index, lagging in enumerate(feeds):
             with self.subTest(lagging=lagging):
-                catalogs = dict.fromkeys(feeds, "b" * 40)
+                catalogs = dict.fromkeys(feeds[:index + 1], "b" * 40)
                 catalogs[lagging] = "c" * 40
                 self.assertEqual([], self.run_sweep(catalogs, "dev", "beta", configured=configured))
 
@@ -101,9 +107,10 @@ class RetireTestBuildsTest(unittest.TestCase):
         self.assertEqual(2, len(self.run_sweep(catalogs, **options)))
 
     def test_staggered_fork_feeds_each_block_early_deletion(self):
-        for lagging in ("?ref=main", "", "?ref=dev", "?ref=release%2Fmobile"):
+        feeds = ("?ref=main", "", "?ref=dev", "?ref=release%2Fmobile")
+        for index, lagging in enumerate(feeds):
             with self.subTest(lagging=lagging):
-                catalogs = dict.fromkeys(("?ref=main", "", "?ref=dev", "?ref=release%2Fmobile"), "b" * 40)
+                catalogs = dict.fromkeys(feeds[:index + 1], "b" * 40)
                 catalogs[lagging] = "c" * 40
                 self.assertEqual([], self.run_sweep(catalogs, "dev", "release/mobile", "dev"))
 
@@ -123,12 +130,33 @@ class RetireTestBuildsTest(unittest.TestCase):
                 self.assertEqual([], self.run_sweep({"?ref=main": "b" * 40, "": invalid}))
 
     def test_mixed_feeds_keep_existing_grace_and_unmerged_pr_rules(self):
-        catalogs = {"?ref=main": None, "": "c" * 40, "?ref=dev": "b" * 40}
+        catalogs = {"?ref=main": None}
         deadline = iso_millis(MERGED) + 3 * 86_400_000
         self.assertEqual([], self.run_sweep(catalogs, "dev", now=deadline))
-        self.assertEqual(2, len(self.run_sweep(catalogs, "dev", now=deadline + 1)))
-        self.assertEqual([], self.run_sweep(catalogs, "dev", now=deadline + 1, pr=pull("open", None)))
-        self.assertEqual(2, len(self.run_sweep(catalogs, "dev", pr=pull(merged_at=None))))
+        self.assertEqual(2, len(self.run_sweep({}, "dev", now=deadline + 1)))
+        self.assertEqual([], self.run_sweep({}, "dev", now=deadline + 1, pr=pull("open", None)))
+        self.assertEqual(2, len(self.run_sweep({}, "dev", pr=pull(merged_at=None))))
+        self.assertEqual([], self.run_sweep({}, "dev", pulls={}))
+        self.assertEqual([], self.run_sweep({}, "dev", pr=dict(pull(), merge_commit_sha=None)))
+
+    def test_unavailable_feed_is_cached_and_only_holds_recent_merges(self):
+        pulls = {
+            17: pull(),
+            18: pull(merged_at=None),
+            19: pull("open", None),
+            20: pull(merged_at="2026-11-01T00:00:00Z"),
+            21: pull(),
+        }
+        for error in (retirement.ApiError(503, "unavailable"), retirement.ApiError(403, "forbidden"),
+                      TimeoutError("timeout"), IncompleteRead(b"partial"), ValueError("invalid JSON")):
+            with self.subTest(error=error):
+                catalogs = {"?ref=main": "b" * 40, "": "e" * 40, "?ref=dev": error}
+                self.assertEqual([
+                    call("DELETE", "/repos/example/ci/releases/44"),
+                    call("DELETE", "/repos/example/ci/git/refs/tags/pr-18"),
+                    call("DELETE", "/repos/example/ci/releases/46"),
+                    call("DELETE", "/repos/example/ci/git/refs/tags/pr-20"),
+                ], self.run_sweep(catalogs, "dev", pulls=pulls))
 
     def test_an_open_pr_keeps_its_build(self):
         self.assertFalse(retired(pull(state="open", merged_at=None), FakeSource("ahead"), "o/r", "b" * 40))
