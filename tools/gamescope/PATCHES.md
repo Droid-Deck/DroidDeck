@@ -561,6 +561,23 @@ in such a session moved the hover to the bottom bar. With the patch, 46 of 47 la
 bar. The one exception was in an early batch whose log was not kept, so it may not have run the patched binary. The
 last 40 starts in a row were clean.
 
+## 0151 steamcompmgr: a window under 32 pixels on a side does not take focus from a larger one
+
+Easy Anti-Cheat's launcher (STAR WARS: Squadrons, 1222730) draws its splash as a 640x360 window. It maps its close button
+as a separate 15x15 window, owned by a hidden error window, and a 640x21 progress bar transient for the splash. All of
+them carry the game's app id, and gamescope ranks game windows by map order, so the close button, mapped last, became the
+focus window and was scaled to fill the screen: a large blurred X instead of the splash for the launcher's 25 seconds.
+A window narrower or shorter than 32 pixels now ranks below any window that is not, right after the existing rule for
+1x1 windows, and the transient walk from the focus window no longer moves to such a window; from the splash it would have
+moved to the progress bar. A focus window that is itself that small still follows its transients, and an app whose
+windows are all that small is focused as before. Every resize chooses focus again, so a window that grows past 32 pixels
+is ranked at its new size. `tools/tests/test_gamescope_tiny_focus.py` compiles the size rule from this patch and checks
+where the patch applies it.
+
+On the Odin3 with DroidDeck-Bionic 19.1, stock gamescope's `focus_info` named the close icon (`0x120000e`) as the focus
+window and the screen showed the blurred X. With the patch it named the splash (`0x1200006`), and the splash filled the
+screen in 4 of 4 launches.
+
 ## 0998 Wayland backend: verified producer acquire fences for forwarded frames
 
 When the app opts in and the parent Wayland registry actually advertises
