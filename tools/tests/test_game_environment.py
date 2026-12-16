@@ -1046,6 +1046,28 @@ class LegacySteamLoaderTest(unittest.TestCase):
       self.assertEqual(17, MODULE["start"](self.command, self.env, None))
     self.assertFalse(self.target.exists())
 
+  def test_overlapping_launch_is_rejected_until_the_first_finishes_cleanup(self):
+    contender = os.open(self.program.parent, os.O_RDONLY | os.O_DIRECTORY)
+    self.addCleanup(os.close, contender)
+    move = MODULE["move_steam_dll_if_absent"]
+
+    def move_under_lock(source, target):
+      with self.assertRaises(BlockingIOError):
+        fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
+      move(source, target)
+
+    with patch.dict(move.__globals__, move_steam_dll_if_absent=move_under_lock):
+      with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
+        self.assertTrue(staged)
+        with patch("subprocess.Popen") as spawn, patch("os.execvpe") as execute, contextlib.redirect_stderr(io.StringIO()) as errors:
+          self.assertEqual(1, MODULE["start"](self.command, self.env, None))
+        self.assertIn("already running", errors.getvalue())
+        spawn.assert_not_called()
+        execute.assert_not_called()
+        self.assertEqual(self.source.read_bytes(), self.target.read_bytes())
+    self.assertFalse(self.target.exists())
+    fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
   def test_failed_spawn_removes_our_copy_but_a_game_replacement_is_kept(self):
     with patch("subprocess.Popen", side_effect=FileNotFoundError), self.assertRaises(FileNotFoundError):
       MODULE["start"](self.command, self.env, None)
@@ -1062,7 +1084,7 @@ class LegacySteamLoaderTest(unittest.TestCase):
       ([*self.command[:2], str(self.target.with_name("iw3mp.exe"))], self.env),
       (["proton", "run", self.command[2]], self.env),
     ]:
-      with MODULE["legacy_steam_dll"](command, env) as staged:
+      with patch("fcntl.flock", side_effect=AssertionError("unrelated launch")), MODULE["legacy_steam_dll"](command, env) as staged:
         self.assertFalse(staged)
         self.assertFalse(self.target.exists())
     self.source.write_bytes(pe_image(0x8664))

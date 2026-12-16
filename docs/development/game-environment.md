@@ -98,7 +98,9 @@ Windows Steam folder. This can stop startup with "Application load error (0x02)"
 
 The launcher checks that the 32-bit executable is in the install directory
 listed in the game's manifest in a Steam library. Selecting prefix 7940 for
-another program does not enable this workaround.
+another program does not enable this workaround. If a launch already uses a
+temporary DLL in that directory, a second launch stops. Try again after the
+first launch exits.
 
 For a verified launch, DroidDeck copies the Steam client's own 32-bit
 `legacycompat/Steam.dll` to a private folder in the game directory. It moves

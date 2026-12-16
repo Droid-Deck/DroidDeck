@@ -2340,6 +2340,10 @@ def remove_staged_steam_dll(target, captured, owned, expected):
       captured.parent.rmdir()
 
 
+class SteamLoaderError(RuntimeError):
+  pass
+
+
 @contextmanager
 def legacy_steam_dll(launch, env):
   # COD4 SP searches the executable's ancestors, never Proton's Program Files (x86)/Steam.
@@ -2354,7 +2358,20 @@ def legacy_steam_dll(launch, env):
   if not registered_steam_game(program, app_id, client, install) or pe_machine(program) != 0x14C:
     yield False
     return
-  folder = program.parent
+  lock = os.open(program.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+  try:
+    try:
+      fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError as error:
+      raise SteamLoaderError("another Call of Duty 4 launch is already running") from error
+    with staged_steam_dll(program.parent, client) as staged:
+      yield staged
+  finally:
+    os.close(lock)
+
+
+@contextmanager
+def staged_steam_dll(folder, client):
   target = folder / "Steam.dll"
   scratch = None
   owned = None
@@ -2392,8 +2409,12 @@ def legacy_steam_dll(launch, env):
 
 def start(launch, launch_env, digest, after=None, diagnostic_app_id=None):
     with GAME_DEBUG["desktop_program_logs"](launch_env) as (env, output):
-        with legacy_steam_dll(launch, env) as staged:
-          code = start_process(launch, env, digest, after, diagnostic_app_id, output, staged)
+        try:
+          with legacy_steam_dll(launch, env) as staged:
+            code = start_process(launch, env, digest, after, diagnostic_app_id, output, staged)
+        except SteamLoaderError as error:
+          print(f"droiddeck-game-env: {error}", file=sys.stderr)
+          return 1
         if output is not None:
             try:
                 print("droiddeck-game-env: desktop program exited with status %d" % code, file=sys.stderr, flush=True)
