@@ -160,33 +160,15 @@ class AutoDriverTrialTest {
         assertNull(AutoDriverTrial.current(context))
     }
 
-    @Test fun ddTurnipTrialsAndBadMarksFromAnEarlierBuildAreDropped() {
+    @Test fun aDdTurnipTrialOrBadMarkNeverRollsBackOrSkips() {
         context.getSharedPreferences("gpu_auto_trial", Context.MODE_PRIVATE).edit()
             .putStringSet("bad", setOf("dd-turnip:DD-Turnip-v1.4.2@v1.4.2", "banner@r4")).commit()
         AutoDriverTrial.begin(context, "dd-turnip:DD-Turnip-v1.5.0@v1.5.0", "DD-Turnip v1.5.0", "new-display", "new-linux", "old-display", "old-linux")
         session()
-        gameCrashes()
-        gameCrashes()
-        AutoDriverTrial.forgetDdTurnip(context)
+        assertFalse("a DD-Turnip session is not watched", AutoDriverTrial.observe(0, running = true, shown = true))
+        repeat(2) { AutoDriverTrial.displayStarting(context, "new-display") }
         assertNull(AutoDriverTrial.rollbackDue(context))
-        assertNull(AutoDriverTrial.current(context))
         assertEquals(setOf("banner@r4"), AutoDriverTrial.bad(context))
-    }
-
-    @Test fun anotherPairsTrialSurvivesDroppingDdTurnipMarks() {
-        context.getSharedPreferences("gpu_auto_trial", Context.MODE_PRIVATE).edit()
-            .putStringSet("bad", setOf("dd-turnip:DD-Turnip-v1.4.2@v1.4.2")).commit()
-        AutoDriverTrial.forgetDdTurnip(context)
-        assertEquals("banner@r5", AutoDriverTrial.current(context)?.release)
-        assertTrue(AutoDriverTrial.bad(context).isEmpty())
-    }
-
-    @Test fun onlyNonDdTurnipPairsGoOnTrial() {
-        fun pair(key: String) = DriverPairs.DriverPair(key, key, emptySet(), null, null,
-            TurnipReleases.Asset("src", "v1", "$key.zip", "https://example/$key", 1, false, "label", "0".repeat(64), key, bundle = true))
-        assertFalse(AutoDriverTrial.onTrial(pair(DriverPairs.ddTurnip("DD-Turnip-v1.5.0"))))
-        assertTrue(AutoDriverTrial.onTrial(pair(DriverPairs.BANNER)))
-        assertTrue(AutoDriverTrial.onTrial(pair(DriverPairs.NAD_MALI_G720)))
     }
 
     @Test fun aGameThatHandsOverToItsNextProcessIsOneLaunch() {

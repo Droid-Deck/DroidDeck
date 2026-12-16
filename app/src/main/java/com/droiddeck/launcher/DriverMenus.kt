@@ -12,7 +12,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableIntStateOf
 import com.droiddeck.launcher.gpu.AutoDriverTrial
-import com.droiddeck.launcher.gpu.AutoPicks
 import com.droiddeck.launcher.gpu.DriverBundle
 import com.droiddeck.launcher.core.DeviceSupport
 import com.droiddeck.launcher.gpu.DriverPairs
@@ -232,18 +231,9 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                         (gpu.family.mali && DriverPairs.isNonAdreno(p.key) && SessionPrefs.androidDriver(activity) == TurnipDriver.AUTO)),
             )
         }
-        val recommended = if (QuestExperimental.isSupported()) null else recommendedKey(pairs, rows.firstOrNull { it.active }?.key)
+        val recommended = if (QuestExperimental.isSupported()) null else DriverPairs.recommendedKey(gpu, pairs)
         pairRows = rows.map { if (it.key == recommended) it.copy(recommended = true) else it }.sortedByDescending { it.recommended }
     }
-
-    private fun recommendedKey(
-        pairs: List<DriverPairs.DriverPair>,
-        active: String? = pairRows.firstOrNull { it.active }?.key,
-    ) = DriverPairs.recommendedKey(
-        gpu, pairs, TurnipReleases.autoPicks(activity), AutoDriverTrial.bad(activity),
-        blob = AutoPicks.blobVersion(com.droiddeck.launcher.gpu.VulkanInfo.cachedOrNull()?.get("driver_version")),
-        active = active,
-    )
 
     fun chooseMode(next: String) {
         pairModeOpen = next == GPU_MODE_PAIR
@@ -317,7 +307,6 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                 Log.i(TAG, "auto: Mali display back on the phone's own driver (was $display)")
             }
         }
-        AutoDriverTrial.forgetDdTurnip(activity)
         AutoDriverTrial.rollbackDue(activity)?.let { trial ->
             AutoDriverTrial.rollBack(activity, trial)
             autoStatus = activity.getString(R.string.drivers_rolled_back, trial.name)
@@ -375,7 +364,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                 refreshReleaseRows()
                 refreshPairs()
                 val pairs = DriverPairs.from(TurnipReleases.cached(activity))
-                val key = recommendedKey(pairs)
+                val key = DriverPairs.recommendedKey(gpu, pairs)
                 val pair = pairs.firstOrNull { it.key == key }
                 val row = pairRows.firstOrNull { it.key == key }
                 when {
@@ -570,8 +559,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                         val changed = previousDisplay != displayId || previousLinux != linuxId
                         // A Mali pair's display is the phone's own driver (AUTO): not a download to own or prune.
                         SessionPrefs.setGpuAutoInstalled(activity, SessionPrefs.gpuAutoInstalled(activity) + setOf(displayId, linuxId).filter { it.isNotEmpty() && it != TurnipDriver.AUTO })
-                        if (!AutoDriverTrial.onTrial(pair)) AutoDriverTrial.clear(activity)
-                        else if (changed) AutoDriverTrial.begin(
+                        if (changed) AutoDriverTrial.begin(
                             activity, AutoDriverTrial.release(pair), "${pair.name} ${pair.version}", displayId, linuxId,
                             trial?.previousDisplay ?: previousDisplay, trial?.previousLinux ?: previousLinux,
                         )
