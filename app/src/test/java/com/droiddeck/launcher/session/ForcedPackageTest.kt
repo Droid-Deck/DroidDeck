@@ -83,6 +83,16 @@ class ForcedPackageTest {
         assertEquals(items[1] to null, ComponentsManager.adreno6xxNightlies(items.filter { it.file.startsWith("DD-dxvk-") && !it.file.startsWith("DD-dxvk-arm64ec-") }))
     }
 
+    @Test fun rejectedNightliesFromTheCurrentUpdaterStateAreVisibleBeforeSave() {
+        val plain = "DD-dxvk-3.2.1+11-nightly.wcp"
+        val arm64ec = "DD-dxvk-arm64ec-3.2.1+11-nightly.wcp"
+        val state = JSONObject().put("lines", JSONObject()
+            .put("dxvk", JSONObject().put("bad", JSONArray().put(plain)))
+            .put("dxvk-arm64ec", JSONObject().put("bad", JSONArray().put(arm64ec))))
+
+        assertEquals(setOf(plain, arm64ec), ComponentUpdater.rejectedDxvkNightlies(state))
+    }
+
     @Test fun forcedNightlyKeepsAnExistingManualQueuedSelection() {
         proton("proton-exp")
         val latest = item("DD-dxvk-3.2.1+11-nightly.wcp", ComponentsManager.DD_NIGHTLY)
