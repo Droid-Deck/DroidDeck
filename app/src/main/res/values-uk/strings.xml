@@ -4863,6 +4863,8 @@
     <string name="stores_notification_downloaded">%1$s завантажено</string>
     <string name="session_end_bridge_low_memory">Android закрив гру, бо на пристрої не вистачило пам’яті. Закрийте інші додатки або знизьте якість текстур чи роздільну здатність гри й спробуйте ще раз.</string>
     <string name="session_end_bridge_killed">Android зупинив графічний сервер MaliBridge під час роботи гри, тому гра закрилася. Якщо це повторюється, торкніться %1$s.</string>
+    <string name="session_end_bridge_crashed">Графічний сервер MaliBridge аварійно завершився під час сеансу (%1$s). Якщо це повторюється, торкніться %2$s.</string>
+    <string name="session_end_bridge_exit_status">статус завершення %1$d</string>
     <string name="rail_ports">Recomps</string>
     <string name="ports_search">Пошук портів Android</string>
     <string name="ports_sort_suggested">Запропоновані</string>
