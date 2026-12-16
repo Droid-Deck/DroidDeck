@@ -2255,6 +2255,30 @@ class GameEnvironmentTest(unittest.TestCase):
         self.assertEqual(MODULE["engine_fixes"](game, [], "42"), ({}, [], []))
         self.assertEqual(MODULE["engine_fixes"](game, []), ({}, [], []))
 
+    def test_left_4_dead_2_linux_uses_vulkan_unless_renderer_is_chosen(self):
+        fixes = MODULE["engine_fixes"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "Left 4 Dead 2"
+            (root / "bin").mkdir(parents=True)
+            (root / "left4dead2").mkdir()
+            (root / "bin/libdxvk_d3d9.so").write_bytes(b"")
+            hl2_sh = str(root / "hl2.sh")
+            hl2_bin = str(root / "hl2_linux")
+            env, extra, notes = fixes(hl2_sh, ["-game", "left4dead2", "-steam"], "550")
+            self.assertEqual((env, extra), ({}, ["-vulkan"]))
+            self.assertTrue(notes)
+            self.assertEqual(fixes(hl2_bin, [], "")[1], ["-vulkan"])
+            for choice in ("-vulkan", "-Vulkan", "-gl", "-GL"):
+                self.assertEqual(fixes(hl2_sh, ["-game", "left4dead2", choice], "550"), ({}, [], []))
+            self.assertEqual(fixes(str(root / "left4dead2.exe"), [], "550"), ({}, [], []))
+            (root / "bin/libdxvk_d3d9.so").unlink()
+            self.assertEqual(fixes(hl2_sh, ["-game", "left4dead2"], "550"), ({}, [], []))
+        with tempfile.TemporaryDirectory() as tmp:
+            other = Path(tmp) / "Half-Life 2"
+            (other / "bin").mkdir(parents=True)
+            (other / "bin/libdxvk_d3d9.so").write_bytes(b"")
+            self.assertEqual(fixes(str(other / "hl2.sh"), ["-game", "hl2"], "220"), ({}, [], []))
+
     def test_dragon_quest_monsters_4_writes_full_detail_mesh_settings(self):
         apply = MODULE["dragon_quest_monsters_4_mesh_detail"]
         wanted = "r.SkeletalMeshLODBias=-4\nr.SkeletalMeshLODRadiusScale=0.25\n"
