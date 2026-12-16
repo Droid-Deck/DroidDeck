@@ -113,6 +113,8 @@
     <string name="input_back_taps_hint">第一個動作：單擊。第二個動作：雙擊。</string>
     <string name="input_toggle_button">開關按鍵</string>
     <string name="input_toggle_button_hint">點一下按住，再點一下放開。開啟選單或切換設定檔會放開按鍵。</string>
+    <string name="input_turbo_button">連發</string>
+    <string name="input_turbo_button_hint">按住時每秒約按下該按鈕十次。</string>
     <string name="input_button_shape">形狀</string>
     <string name="input_shape_rounded">圓角</string>
     <string name="input_shape_pill">膠囊</string>
@@ -126,4 +128,6 @@
     <string name="input_diagonal_neighbors">相鄰方向</string>
     <string name="input_imported_keys_hint">舊的螢幕按鍵已存為下方的匯入設定檔。選一個使用或編輯。目前選取的設定檔保持不變。</string>
     <string name="input_import_failed">無法自動匯入舊的螢幕按鍵。原設定已保留。</string>
+    <string name="input_adaptive_capture">自適應觸控區域</string>
+    <string name="input_library_recovery_saved">先前的控制器設定已儲存到復原副本中。你可以繼續編輯目前的設定檔。</string>
 </resources>

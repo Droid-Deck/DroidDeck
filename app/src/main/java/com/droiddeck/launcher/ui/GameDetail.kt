@@ -44,7 +44,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.outlined.AcUnit
+import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
@@ -210,8 +210,9 @@ internal fun GameDetail(
     val scored = scores != null && (scores.metacritic != Lookup.None || scores.hltb != Lookup.None)
     val prefix = game?.protonPrefix?.takeIf { it.isDirectory }
     val addonTargets = remember(game?.gameId, game?.gameFiles) { game?.let(WowAddons::targets).orEmpty() }
+    val storeLink = storePageLink(game, store, id, item, listed, installed)
     val tabs = buildList {
-        if (description.isNotBlank() || developer.isNotBlank() || publisher.isNotBlank() || releaseDate.isNotBlank() || scored || (!s.shortcutPicker && title.isNotBlank() && title != id)) add(GameTab.ABOUT)
+        if (description.isNotBlank() || developer.isNotBlank() || publisher.isNotBlank() || releaseDate.isNotBlank() || scored || (!s.shortcutPicker && ((title.isNotBlank() && title != id) || storeLink != null))) add(GameTab.ABOUT)
         if (achievementState != null) add(GameTab.ACHIEVEMENTS)
         val cloud = game?.library == Library.XBOX_CLOUD
         if (game != null && !cloud) add(GameTab.LAUNCH)
@@ -278,6 +279,7 @@ internal fun GameDetail(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (installed != null && installed.sidecar.store == Store.ITCH) ItchCheckButton(installed)
                             if (installed != null && installed.sidecar.store == Store.GAMEJOLT) GameJoltCheckButton(installed)
+                            if (installed != null && installed.sidecar.store == Store.HUMBLE) HumbleCheckButton(installed)
                             FavoriteButton(favoriteKey)
                             RemoveButton(title, game, installed, a)
                         }
@@ -297,7 +299,7 @@ internal fun GameDetail(
                     if (frozen != null && !s.shortcutPicker) CompositionLocalProvider(LocalPillButtons provides true) {
                         PrimaryButton(
                             stringResource(R.string.frozen_thaw_game, title), enabled = !s.sessionRunning && !s.busy, main = true,
-                            icon = Icons.Outlined.AcUnit, modifier = Modifier.testTag("thaw-game"),
+                            icon = Icons.Outlined.Restore, modifier = Modifier.testTag("thaw-game"),
                             onClick = { a.onThawSlot(frozen.id) },
                         )
                     }
@@ -340,7 +342,7 @@ internal fun GameDetail(
                         CompositionLocalProvider(LocalRevealChecked provides false) {
                             when (tab) {
                                 GameTab.ABOUT -> AboutTab(developer, publisher, releaseDate, description, scores, stacked) {
-                                    if (!s.shortcutPicker) GameResourcesRow(title.takeUnless { it == id }.orEmpty(), game)
+                                    if (!s.shortcutPicker) GameResourcesRow(title.takeUnless { it == id }.orEmpty(), game, store, id, item, listed, installed)
                                 }
                                 GameTab.ACHIEVEMENTS -> achievementState?.let { st -> AchievementsTab(StoreAchievements.forSource(store?.id)?.label.orEmpty(), st) }
                                 GameTab.LAUNCH -> if (game != null) LaunchTab(game, s, a, hopRail)
@@ -618,6 +620,14 @@ internal fun GameActions(
                             openUrl(ctx, item?.storeUrl.orEmpty().ifBlank { GameJoltApi.pageUrl("game", installed.sidecar.id) })
                         }
                     }
+                    if (store == Store.HUMBLE && installed != null) HumbleUpdateButton(installed, download == null && StoresState.uninstalling[installed.key] == null)
+                    if (store == Store.HUMBLE && installed != null) HumbleVersionButton(installed, download == null && StoresState.uninstalling[installed.key] == null)
+                    if (inStore && store == Store.HUMBLE && installed != null) {
+                        val itemId = installed.sidecar.extra[com.droiddeck.launcher.stores.humble.HumbleLibrary.ITEM_ID].orEmpty()
+                        SecondaryButton(stringResource(R.string.stores_view_on, Store.HUMBLE.shortLabel)) {
+                            openUrl(ctx, item?.storeUrl.orEmpty().ifBlank { if (itemId.isBlank()) com.droiddeck.launcher.stores.humble.HumbleApi.LIBRARY else "${com.droiddeck.launcher.stores.humble.HumbleApi.LIBRARY}/content/$itemId" })
+                        }
+                    }
                     if (store == Store.EA && installed != null) EaUpdateButton(installed, download == null && StoresState.uninstalling[installed.key] == null)
                     if (store == Store.GOG && installed != null) GogMaintenanceActions(installed)
                     if (store == Store.XBOX && id != null) XboxInstalledStream(id, game?.name ?: item?.title.orEmpty(), item)
@@ -638,8 +648,17 @@ internal fun GameActions(
                             } else if (BattleNetInstall.updates[id] == true) {
                                 SecondaryButton(stringResource(R.string.bnet_update)) { BattleNetInstall.update(ctx, installed) }
                             }
+                            val kept = com.droiddeck.launcher.stores.battlenet.BattleNetAuth.saved.intValue
+                            val needsTicket = remember(installed.folder, kept) {
+                                com.droiddeck.launcher.stores.battlenet.BattleNetBackend.needsTicket(ctx, installed)
+                            }
+                            if (needsTicket) SecondaryButton(stringResource(R.string.stores_login_title, installed.sidecar.title)) {
+                                com.droiddeck.launcher.stores.battlenet.BattleNetBackend.signInFor(ctx, installed)
+                            }
                         }
-                        SecondaryButton(stringResource(R.string.bnet_open)) { a.onBattleNet() }
+                        if (installed?.sidecar?.extra?.containsKey(com.droiddeck.launcher.stores.battlenet.BattleNetDownload.PRODUCT) != true) {
+                            SecondaryButton(stringResource(R.string.bnet_open)) { a.onBattleNet() }
+                        }
                     }
                     if (game != null && !compactMenu) {
                         HideButton(hideKey(game), game)

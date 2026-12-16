@@ -6,6 +6,7 @@
 //! - `config.language` empty or the client language (english when the game has no depot for the
 //!   requested language but has english ones);
 //! - `config.lowviolence` depots skipped;
+//! - depots of another realm (`config.realm` without `steamglobal`, such as Steam China) skipped;
 //! - DLC depots (`dlcappid`) only when that DLC is owned;
 //! - `depotfromapp` / `sharedinstall` depots are shared depots of another app (e.g. 228980
 //!   Steamworks Common Redistributables) and go into that app's folder;
@@ -53,6 +54,8 @@ pub struct AppPlan {
     /// The app ships a Linux build (`common.oslist`). The client installs it, not these Windows
     /// depots, unless the game is mapped to a Proton; the caller checks that mapping.
     pub linux_build: bool,
+    /// `common.osarch` names arm64: on an arm64 device the client runs that Linux build natively.
+    pub linux_arm64: bool,
     pub depots: Vec<PlannedDepot>,
     pub shared_refs: Vec<SharedRef>,
     pub shared: Vec<SharedDepot>,
@@ -78,6 +81,7 @@ impl AppPlan {
             "buildId": self.build_id,
             "language": self.language,
             "linuxBuild": self.linux_build,
+            "linuxArm64": self.linux_arm64,
             "downloadBytes": self.download_bytes(),
             "installBytes": self.install_bytes(),
             "depots": self.depots.iter().map(|d| json!({
@@ -236,6 +240,14 @@ fn low_violence(config: Option<&KVNode>) -> bool {
     config.is_some_and(|c| str_at(c, &["lowviolence"]) == "1")
 }
 
+fn other_realm(config: Option<&KVNode>) -> bool {
+    let realm = config.map(|c| str_at(c, &["realm"])).unwrap_or_default();
+    !realm.trim().is_empty()
+        && !realm
+            .split(',')
+            .any(|r| r.trim().eq_ignore_ascii_case("steamglobal"))
+}
+
 struct Candidate<'a> {
     depot_id: u32,
     node: &'a KVNode,
@@ -317,6 +329,10 @@ pub fn plan_app_for(
         linux_build: str_at(appinfo, &["common", "oslist"])
             .split(',')
             .any(|os| os.trim().eq_ignore_ascii_case("linux")),
+        linux_arm64: {
+            let arch = str_at(appinfo, &["common", "osarch"]).to_ascii_lowercase();
+            arch.contains("arm64") || arch.contains("aarch64")
+        },
         ..Default::default()
     };
     if plan.install_dir.is_empty() {
@@ -339,7 +355,7 @@ pub fn plan_app_for(
             continue;
         }
         let config = depot.child("config");
-        if !os_ok(config, os) || low_violence(config) {
+        if !os_ok(config, os) || low_violence(config) || other_realm(config) {
             continue;
         }
         let dlc = uint_at(depot, &["dlcappid"]) as u32;
@@ -700,6 +716,20 @@ pub mod tests {
     }
 
     #[test]
+    fn a_steam_china_depot_is_left_out() {
+        // Lossless Scaling (993090) ships the same files in a global and a Steam China depot.
+        let info = parse(
+            r#""appinfo" { "config" { "installdir" "Lossless Scaling" } "depots" {
+                "993091" { "config" { "realm" "steamglobal" } "manifests" { "public" { "gid" "1" "size" "1" } } }
+                "993092" { "config" { "realm" "steamchina" } "manifests" { "public" { "gid" "2" "size" "1" } } }
+                "993093" { "config" { "realm" "steamglobal,steamchina" } "manifests" { "public" { "gid" "3" "size" "1" } } } } }"#,
+        );
+        let plan = plan_app(993090, &info, &HashSet::new(), None, "english").unwrap();
+        let ids: Vec<u32> = plan.depots.iter().map(|d| d.depot_id).collect();
+        assert_eq!(ids, vec![993091, 993093]);
+    }
+
+    #[test]
     fn unsupported_language_falls_back_to_english_depots() {
         let info = parse(
             r#""appinfo" { "config" { "installdir" "X" } "depots" {
@@ -744,7 +774,14 @@ pub mod tests {
             r#""appinfo" { "common" { "oslist" "windows,linux" } "config" { "installdir" "X" } "depots" {
                 "1" { "config" { "oslist" "windows" } "manifests" { "public" { "gid" "1" "size" "1" } } } } }"#,
         );
-        assert!(plan_app(1, &info, &HashSet::new(), None, "english").unwrap().linux_build);
+        let plan = plan_app(1, &info, &HashSet::new(), None, "english").unwrap();
+        assert!(plan.linux_build);
+        assert!(!plan.linux_arm64);
+        let arm = parse(
+            r#""appinfo" { "common" { "oslist" "windows,linux" "osarch" "arm64" } "config" { "installdir" "X" } "depots" {
+                "1" { "config" { "oslist" "windows" } "manifests" { "public" { "gid" "1" "size" "1" } } } } }"#,
+        );
+        assert!(plan_app(1, &arm, &HashSet::new(), None, "english").unwrap().linux_arm64);
     }
 
     /// Shaped like Cyberpunk 2077's (1091500): Windows and macOS depots, a language pack per OS, and an

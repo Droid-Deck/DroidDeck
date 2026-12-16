@@ -61,6 +61,57 @@ object StorageState {
         }, "storage-store-sizes").start()
     }
 
+    /** Game bytes, workshop bytes and when they were measured, by [StorageScan.sizeKey]. */
+    private val cardSizes = java.util.concurrent.ConcurrentHashMap<String, LongArray>()
+    /** The report generation in which a card folder could not be read; the next report tries it again. */
+    private val cardFailures = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private var cardGeneration = 0
+    private var cardsPublishedAt = 0L
+    private var measuringCards = false
+
+    // The manifest does not change when files inside the install folder do, so each report measures sizes that were
+    // already old when it was published again, once.
+    private fun cardSizeWanted(key: String): Boolean =
+        cardFailures[key] != cardGeneration && cardSizes[key].let { it == null || it[2] <= cardsPublishedAt - FRESH_MS }
+
+    private fun measureCardGames() {
+        val current = report ?: return
+        if (measuringCards) return
+        val wanted = current.games.mapNotNull { g -> g.sizeKey?.takeIf { cardSizeWanted(it) }?.let { it to g } }
+        if (wanted.isEmpty()) return
+        measuringCards = true
+        val generation = cardGeneration
+        Thread({
+            val started = android.os.SystemClock.elapsedRealtime()
+            for ((key, g) in wanted) {
+                val game = g.gameDir.let { if (it == null) 0L else StorageScan.measureFolder(it) }
+                val workshop = g.workshopDir.let { if (it == null) 0L else StorageScan.measureFolder(it) }
+                if (game == null || workshop == null) {
+                    cardFailures[key] = generation
+                    continue
+                }
+                cardSizes[key] = longArrayOf(game, workshop, System.currentTimeMillis())
+                main.post { fillCardSizes() }
+            }
+            Log.i(TAG, "measured ${wanted.size} Steam games on removable storage in ${android.os.SystemClock.elapsedRealtime() - started} ms")
+            main.post {
+                measuringCards = false
+                measureCardGames()
+            }
+        }, "storage-card-sizes").start()
+    }
+
+    private fun fillCardSizes() {
+        val current = report ?: return
+        val games = current.games.map { g ->
+            g.sizeKey?.let { cardSizes[it] }?.takeIf { it[0] != g.game || it[1] != g.workshop }?.let { g.withSizes(it[0], it[1]) } ?: g
+        }
+        if (games.indices.all { games[it] === current.games[it] }) return
+        report = current.withGames(games.sortedByDescending { it.total })
+    }
+
+    private fun scan(app: Context): StorageReport = StorageScan.scan(app, cardSizes)
+
     /** The last scan's overview from disk, shown until this run's first scan lands. */
     var saved by mutableStateOf<StorageSummary?>(null)
         private set
@@ -75,6 +126,13 @@ object StorageState {
         val live = result.storeGames.mapTo(HashSet()) { sizeKey(it) }
         storeSizes.keys.retainAll(live)
         measureStoreGames(app)
+        val cards = result.games.mapNotNullTo(HashSet()) { it.sizeKey }
+        cardSizes.keys.retainAll(cards)
+        cardFailures.keys.retainAll(cards)
+        cardGeneration++
+        cardsPublishedAt = System.currentTimeMillis()
+        fillCardSizes()
+        measureCardGames()
     }
     var lastFreed by mutableStateOf<Long?>(null)
     var progress by mutableStateOf<String?>(null)
@@ -109,7 +167,7 @@ object StorageState {
         val app = context.applicationContext
         scanning = true
         Thread({
-            val result = runCatching { StorageScan.scan(app) }
+            val result = runCatching { scan(app) }
                 .onFailure { Log.w(TAG, "storage scan failed", it) }.getOrNull()
             main.post {
                 if (result != null) publish(app, result)
@@ -148,7 +206,7 @@ object StorageState {
         cleaning = true
         Thread({
             val before = freeBytes(app)
-            val fresh = runCatching { StorageScan.scan(app) }.onFailure { Log.w(TAG, "storage scan before cleanup failed", it) }.getOrNull()
+            val fresh = runCatching { scan(app) }.onFailure { Log.w(TAG, "storage scan before cleanup failed", it) }.getOrNull()
             if (fresh != null && !SessionState.running) {
                 for (item in items) runCatching { cleanItem(fresh, item) }.onFailure { Log.w(TAG, "could not clean $item", it) }
             }
@@ -164,7 +222,7 @@ object StorageState {
         cleaning = true
         Thread({
             val before = freeBytes(app)
-            val current = runCatching { StorageScan.scan(app) }.getOrNull()?.tools?.firstOrNull { it.key == tool.key }
+            val current = runCatching { scan(app) }.getOrNull()?.tools?.firstOrNull { it.key == tool.key }
             val freed = if (current?.state == ToolState.UNUSED && !SessionState.running) {
                 runCatching { deleteTool(current) }.onFailure { Log.w(TAG, "could not remove ${tool.key}", it) }
                 (freeBytes(app) - before).coerceAtLeast(0)
@@ -184,7 +242,7 @@ object StorageState {
         lastError = null
         Thread({
             val before = freeBytes(app)
-            val fresh = runCatching { StorageScan.scan(app) }.getOrNull()
+            val fresh = runCatching { scan(app) }.getOrNull()
             val done = fresh != null && !SessionState.running &&
                 runCatching { action(app, fresh) }.onFailure { Log.w(TAG, "$name failed", it); main.post { lastError = it.message } }.getOrDefault(false)
             val freed = if (done) (freeBytes(app) - before).coerceAtLeast(0) else null
@@ -302,7 +360,7 @@ object StorageState {
     }
 
     private fun finish(app: Context, freed: Long?, onDone: (Long?) -> Unit) {
-        val rescanned = runCatching { StorageScan.scan(app) }.getOrNull()
+        val rescanned = runCatching { scan(app) }.getOrNull()
         main.post {
             if (rescanned != null) publish(app, rescanned)
             cleaning = false
