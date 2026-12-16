@@ -16,6 +16,12 @@ import java.util.concurrent.TimeUnit
 object EaStore {
     private const val SITE = "https://www.ea.com"
     private const val CATALOG = "$SITE/games/library/pc-download"
+    internal const val COMMERCE_PRODUCT = "https://store.ea.com/commerce/app/products/"
+    private const val PRODUCT_URL_PREFIX = "product_url_"
+    private const val NEGATIVE_PREFIX = "404|"
+    private const val NEGATIVE_TTL_MS = 24L * 60L * 60L * 1000L
+    private const val PROBE_TIMEOUT_MS = 10_000
+    private val VALID_SLUG = Regex("^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$")
     private const val PAGE_SIZE = 12
     private const val MAX_PAGES = 20
     private const val SHELF = 24
@@ -43,21 +49,121 @@ object EaStore {
     private fun cachedStoreUrl(catalog: StoreFront, item: CatalogItem): String? =
         catalog.everything().firstOrNull { sameGame(it, item) }?.storeUrl?.takeIf { it.isNotBlank() }
 
+    internal fun validSlug(raw: String?): String? {
+        val slug = raw?.trim()?.lowercase(java.util.Locale.ROOT).orEmpty()
+        return slug.takeIf { it.isNotEmpty() && VALID_SLUG.matches(it) }
+    }
+
+    fun cachedProductUrl(context: Context, vararg slugs: String?): String? {
+        val prefs = EaPrefs.get(context)
+        for (raw in slugs) {
+            val slug = validSlug(raw) ?: continue
+            val cached = prefs.getString("$PRODUCT_URL_PREFIX$slug", null)
+            if (cached != null && cached.startsWith("https://")) return cached
+        }
+        return null
+    }
+
+    private fun isNegativelyCached(raw: String?, now: Long): Boolean {
+        if (raw == null || !raw.startsWith(NEGATIVE_PREFIX)) return false
+        val at = raw.removePrefix(NEGATIVE_PREFIX).toLongOrNull() ?: return false
+        return now - at in 0 until NEGATIVE_TTL_MS
+    }
+
+    private fun isEaProductUrl(url: java.net.URL): Boolean {
+        if (!url.protocol.equals("https", ignoreCase = true)) return false
+        val host = url.host.lowercase(java.util.Locale.ROOT)
+        if (host != "store.ea.com" && host != "www.ea.com" && host != "ea.com") return false
+        val path = url.path.orEmpty().lowercase(java.util.Locale.ROOT)
+        if (path.contains("/login") || path.contains("/signin") || path.startsWith("/ea-app/library")) return false
+        return path.contains("/products/") || (path.startsWith("/games/") && path != "/games/" && !path.startsWith("/games/library"))
+    }
+
+    private fun probeProductUrl(url: String): Boolean? {
+        fun request(method: String): Pair<Int, java.net.URL>? {
+            var conn: java.net.HttpURLConnection? = null
+            return try {
+                conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                    requestMethod = method
+                    connectTimeout = PROBE_TIMEOUT_MS
+                    readTimeout = PROBE_TIMEOUT_MS
+                    instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", StoreNet.BROWSER_UA)
+                    setRequestProperty("Accept", "text/html,application/xhtml+xml,*/*")
+                }
+                val code = conn.responseCode
+                code to conn.url
+            } catch (_: Exception) {
+                null
+            } finally {
+                runCatching { conn?.disconnect() }
+            }
+        }
+        val (code, finalUrl) = request("HEAD")?.let { (c, u) -> if (c == 405) request("GET") else c to u } ?: return null
+        return when {
+            code in 200..299 -> isEaProductUrl(finalUrl)
+            code == 404 || code == 410 -> false
+            else -> null
+        }
+    }
+
+    private fun probeCommerceProductUrl(
+        context: Context,
+        slugs: List<String>,
+        probe: (String) -> Boolean?,
+        now: () -> Long,
+    ): String? {
+        val prefs = EaPrefs.get(context)
+        for (slug in slugs) {
+            val key = "$PRODUCT_URL_PREFIX$slug"
+            val cached = prefs.getString(key, null)
+            if (cached != null && cached.startsWith("https://")) return cached
+            val ts = now()
+            if (isNegativelyCached(cached, ts)) continue
+            val url = "$COMMERCE_PRODUCT$slug"
+            when (probe(url)) {
+                true -> {
+                    prefs.edit().putString(key, url).apply()
+                    return url
+                }
+                false -> prefs.edit().putString(key, "$NEGATIVE_PREFIX$ts").apply()
+                null -> {}
+            }
+        }
+        return null
+    }
+
     fun resolveStoreUrl(context: Context, item: CatalogItem): String? =
         resolveStoreUrl(context, item, front(context))
 
-    internal fun resolveStoreUrl(context: Context, item: CatalogItem, catalog: StoreFront): String? {
-        val enriched = if (item.extra["slug"].isNullOrEmpty()) {
+    internal fun resolveStoreUrl(
+        context: Context,
+        item: CatalogItem,
+        catalog: StoreFront,
+        probe: (String) -> Boolean? = ::probeProductUrl,
+        now: () -> Long = System::currentTimeMillis,
+    ): String? {
+        val enriched = if (item.extra["slug"].isNullOrEmpty() || item.extra["baseSlug"].isNullOrEmpty()) {
             EaLibrary.game(context, item.id)?.let { g ->
                 item.copy(
                     title = item.title.ifBlank { g.title },
-                    extra = item.extra + mapOf("slug" to g.slug, "productName" to g.productName),
+                    extra = item.extra + buildMap {
+                        if (item.extra["slug"].isNullOrEmpty() && g.slug.isNotEmpty()) put("slug", g.slug)
+                        if (item.extra["baseSlug"].isNullOrEmpty() && g.baseSlug.isNotEmpty()) put("baseSlug", g.baseSlug)
+                        if (item.extra["productName"].isNullOrEmpty() && g.productName.isNotEmpty()) put("productName", g.productName)
+                    },
                 )
             } ?: item
         } else {
             item
         }
         cachedStoreUrl(catalog, enriched)?.let { return it }
+        val candidates = listOfNotNull(
+            validSlug(enriched.extra["slug"]),
+            validSlug(enriched.extra["baseSlug"]),
+        ).distinct()
+        cachedProductUrl(context, *candidates.toTypedArray())?.let { return it }
+        probeCommerceProductUrl(context, candidates, probe, now)?.let { return it }
         catalog.shelves(false)
         return cachedStoreUrl(catalog, enriched)
     }

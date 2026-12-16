@@ -131,4 +131,49 @@ class GameResourcesRowTest {
             if (prev != null) StoresState.register(prev)
         }
     }
+
+    @Test fun coldStartInstalledEaGameForwardsSidecarExtraToResolveStoreUrl() {
+        val prev = StoresState.backend(Store.EA)
+        var receivedSlug: String? = null
+        val fakeBackend = object : StoreBackend {
+            override val store = Store.EA
+            override fun signIn(context: Context) {}
+            override fun signOut(context: Context) {}
+            override fun syncLibrary(context: Context, force: Boolean) {}
+            override fun loadShelves(context: Context, force: Boolean) {}
+            override fun install(context: Context, item: CatalogItem, root: File) {}
+            override fun uninstall(context: Context, game: InstalledStoreGame) {}
+            override fun resolveStoreUrl(context: Context, item: CatalogItem): String? {
+                receivedSlug = item.extra["slug"]
+                return receivedSlug?.let { "https://store.ea.com/commerce/app/products/$it" }
+            }
+        }
+        StoresState.register(fakeBackend)
+        try {
+            val installed = InstalledStoreGame(
+                com.droiddeck.launcher.stores.StoreGameSidecar(
+                    Store.EA, "Origin.OFR.50.0001234", "SteamWorld Dig", "SteamWorldDig.exe",
+                    extra = mapOf("slug" to "steamworld-dig"),
+                ),
+                File("/tmp/steamworld-dig"),
+            )
+            compose.setContent {
+                DroidDeckTheme {
+                    val resolved = rememberResolvedStoreUrl(null, Store.EA, installed.sidecar.id, item = null, listed = null, installed = installed)
+                    GameResourcesRow(installed.sidecar.title, null, Store.EA, installed.sidecar.id, item = null, listed = null, installed = installed, resolvedStoreUrl = resolved)
+                }
+            }
+            val viewOnEa = ctx.getString(R.string.stores_view_on, Store.EA.shortLabel)
+            compose.waitUntil(timeoutMillis = 5_000) {
+                compose.onAllNodes(androidx.compose.ui.test.hasText(viewOnEa)).fetchSemanticsNodes().isNotEmpty()
+            }
+            assertEquals("steamworld-dig", receivedSlug)
+            compose.onNodeWithText(viewOnEa).assertIsDisplayed().performClick()
+            val intent = shadowOf(ctx).nextStartedActivity
+            assertEquals(Intent.ACTION_VIEW, intent.action)
+            assertEquals("https://store.ea.com/commerce/app/products/steamworld-dig", intent.dataString)
+        } finally {
+            if (prev != null) StoresState.register(prev)
+        }
+    }
 }

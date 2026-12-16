@@ -37,6 +37,7 @@ data class EaGame(
     val cloudSaves: String = "",
     val locales: List<String> = emptyList(),
     val productName: String = "",
+    val baseSlug: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("offerId", offerId).put("contentId", contentId).put("title", title).put("slug", slug)
@@ -44,6 +45,7 @@ data class EaGame(
         .put("executePath", executePath).put("installCheck", installCheck).put("parameters", parameters)
         .put("multiplayerId", multiplayerId).put("masterTitleId", masterTitleId).put("cloudSaves", cloudSaves)
         .put("locales", JSONArray(locales)).put("productName", productName)
+        .apply { if (baseSlug.isNotEmpty()) put("baseSlug", baseSlug) }
 
     companion object {
         fun fromJson(o: JSONObject): EaGame? {
@@ -65,6 +67,7 @@ data class EaGame(
                 cloudSaves = o.optString("cloudSaves"),
                 locales = (0 until (locales?.length() ?: 0)).map { locales!!.optString(it) },
                 productName = o.optString("productName"),
+                baseSlug = o.optString("baseSlug"),
             )
         }
     }
@@ -120,10 +123,18 @@ object EaLibrary {
             owned = true,
             sizeBytes = prefs.getLong("size_${g.offerId}", 0L),
             storeUrl = STORE_URL,
-            extra = mapOf("contentId" to g.contentId, "slug" to g.slug, "version" to g.version, "productName" to g.productName),
+            extra = buildMap {
+                put("contentId", g.contentId)
+                put("slug", g.slug)
+                put("version", g.version)
+                put("productName", g.productName)
+                if (g.baseSlug.isNotEmpty()) put("baseSlug", g.baseSlug)
+            },
             logoUrl = g.logo.ifEmpty { null },
         )
-        val url = EaStore.cachedStoreUrl(context, base) ?: return base
+        val url = EaStore.cachedStoreUrl(context, base)
+            ?: EaStore.cachedProductUrl(context, g.slug, g.baseSlug)
+            ?: return base
         return base.copy(storeUrl = url)
     }
 
@@ -274,7 +285,7 @@ object EaLibrary {
                     tall = img?.tall.orEmpty(), wide = img?.wide.orEmpty(), logo = img?.logo.orEmpty(), version = offer.gameVersion,
                     executePath = offer.executePathOverride, installCheck = offer.installCheckOverride, parameters = offer.executeParameters,
                     multiplayerId = offer.multiplayerId, masterTitleId = offer.masterTitleId, cloudSaves = offer.cloudSaves, locales = offer.locales,
-                    productName = o.productName,
+                    productName = o.productName, baseSlug = o.baseSlug,
                 )
             }
             if (!storeCache(app, games, gen)) return

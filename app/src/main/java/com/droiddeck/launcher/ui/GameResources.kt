@@ -233,11 +233,11 @@ internal fun rememberResolvedStoreUrl(
         val id = (storeId ?: installed?.sidecar?.id ?: game?.storeId)?.trim().orEmpty()
         if (id.isEmpty()) return null
         val title = game?.name ?: installed?.sidecar?.title ?: ""
-        CatalogItem(resolvedStore, id, title, null)
+        CatalogItem(resolvedStore, id, title, null, extra = installed?.sidecar?.extra.orEmpty())
     }
     val ctx = LocalContext.current.applicationContext
     val key = resolvedStore to lookupItem.id
-    val resolved by produceState<Pair<Pair<Store, String>, String>?>(null, key, lookupItem.storeUrl) {
+    val resolved by produceState<Pair<Pair<Store, String>, String>?>(null, key, lookupItem.storeUrl, lookupItem.extra["slug"]) {
         value = withContext(Dispatchers.IO) {
             runCatching { StoresState.resolveStoreUrl(ctx, resolvedStore, lookupItem) }.getOrNull()
                 ?.let(::specificStoreUrl)

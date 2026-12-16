@@ -387,7 +387,7 @@ class EaTest {
                 { fetches++; com.droiddeck.launcher.stores.StoreFront.Catalog(com.droiddeck.launcher.stores.StoreShelves(whatsNew = listOf(newItem)), listOf(newItem)) },
                 key = key,
             )
-            assertNull(EaStore.resolveStoreUrl(app, missingOwned, freshFront))
+            assertNull(EaStore.resolveStoreUrl(app, missingOwned, freshFront, probe = { false }))
             assertEquals(0, fetches)
 
             EaPrefs.get(app).edit()
@@ -399,10 +399,94 @@ class EaTest {
                 { fetches++; com.droiddeck.launcher.stores.StoreFront.Catalog(com.droiddeck.launcher.stores.StoreShelves(whatsNew = listOf(newItem)), listOf(newItem)) },
                 key = key,
             )
-            assertEquals("https://www.ea.com/games/franchise/new-game", EaStore.resolveStoreUrl(app, missingOwned, expiredFront))
+            assertEquals("https://www.ea.com/games/franchise/new-game", EaStore.resolveStoreUrl(app, missingOwned, expiredFront, probe = { false }))
             assertEquals(1, fetches)
         } finally {
-            EaPrefs.get(app).edit().remove(key).remove("${key}_at").commit()
+            EaPrefs.get(app).edit().remove(key).remove("${key}_at").remove("product_url_new-game").commit()
+        }
+    }
+
+    @Test fun commerceProductProbeResolvesCachesAndHandlesFallbacksAndErrors() {
+        val app = RuntimeEnvironment.getApplication()
+        val key = "test_ea_commerce_probe"
+        val emptyFront = com.droiddeck.launcher.stores.StoreFront(
+            Store.EA, { EaPrefs.get(app) },
+            { com.droiddeck.launcher.stores.StoreFront.Catalog(com.droiddeck.launcher.stores.StoreShelves(), emptyList()) },
+            key = key,
+        )
+        val prefKeys = listOf(
+            key, "${key}_at",
+            "product_url_steamworld-dig",
+            "product_url_plants-vs-zombies",
+            "product_url_medal-of-honor-pacific-assault",
+            "product_url_edition-only-slug",
+            "product_url_base-game-slug",
+            "product_url_delisted-game",
+            "product_url_flaky-game",
+        )
+        try {
+            // 1. Owned EA titles absent from www.ea.com/games/library/pc-download resolve via store.ea.com and cache synchronously for toCatalogItem
+            for (slug in listOf("steamworld-dig", "plants-vs-zombies", "medal-of-honor-pacific-assault")) {
+                var probes = 0
+                val game = EaGame("Origin.OFR.$slug", "c", slug, slug)
+                val item = EaLibrary.toCatalogItem(app, game)
+                assertEquals(EaLibrary.STORE_URL, item.storeUrl)
+                val resolved = EaStore.resolveStoreUrl(app, item, emptyFront, probe = { url ->
+                    probes++
+                    url == "${EaStore.COMMERCE_PRODUCT}$slug"
+                })
+                assertEquals("${EaStore.COMMERCE_PRODUCT}$slug", resolved)
+                assertEquals(1, probes)
+                // Cached in EaPrefs: subsequent toCatalogItem and resolveStoreUrl hit cache without probing
+                assertEquals("${EaStore.COMMERCE_PRODUCT}$slug", EaLibrary.toCatalogItem(app, game).storeUrl)
+                assertEquals("${EaStore.COMMERCE_PRODUCT}$slug", EaStore.resolveStoreUrl(app, item, emptyFront, probe = { probes++; false }))
+                assertEquals(1, probes)
+            }
+
+            // 2. Edition slug 404 falls back to baseSlug 200
+            val editionGame = EaGame("Origin.OFR.ED", "c", "Edition Game", "edition-only-slug", baseSlug = "base-game-slug")
+            assertEquals(editionGame, EaGame.fromJson(editionGame.toJson()))
+            val editionItem = EaLibrary.toCatalogItem(app, editionGame)
+            val probedUrls = ArrayList<String>()
+            val editionResolved = EaStore.resolveStoreUrl(app, editionItem, emptyFront, probe = { url ->
+                probedUrls += url
+                url.endsWith("/base-game-slug")
+            })
+            assertEquals("${EaStore.COMMERCE_PRODUCT}base-game-slug", editionResolved)
+            assertEquals(
+                listOf("${EaStore.COMMERCE_PRODUCT}edition-only-slug", "${EaStore.COMMERCE_PRODUCT}base-game-slug"),
+                probedUrls,
+            )
+
+            // 3. Delisted 404 is negatively cached within TTL (returns null without re-probing)
+            var delistedProbes = 0
+            val delistedItem = CatalogItem(Store.EA, "Origin.OFR.DEL", "Delisted", null, storeUrl = EaLibrary.STORE_URL, extra = mapOf("slug" to "delisted-game"))
+            val t0 = 1_700_000_000_000L
+            assertNull(EaStore.resolveStoreUrl(app, delistedItem, emptyFront, probe = { delistedProbes++; false }, now = { t0 }))
+            assertEquals(1, delistedProbes)
+            assertNull(EaStore.resolveStoreUrl(app, delistedItem, emptyFront, probe = { delistedProbes++; true }, now = { t0 + 60_000L }))
+            assertEquals(1, delistedProbes)
+
+            // 4. Transient network failure (null) is NOT negatively cached so next call retries and succeeds
+            var flakyProbes = 0
+            val flakyItem = CatalogItem(Store.EA, "Origin.OFR.FLAKY", "Flaky", null, storeUrl = EaLibrary.STORE_URL, extra = mapOf("slug" to "flaky-game"))
+            assertNull(EaStore.resolveStoreUrl(app, flakyItem, emptyFront, probe = { flakyProbes++; null }, now = { t0 }))
+            assertEquals(1, flakyProbes)
+            assertEquals(
+                "${EaStore.COMMERCE_PRODUCT}flaky-game",
+                EaStore.resolveStoreUrl(app, flakyItem, emptyFront, probe = { flakyProbes++; true }, now = { t0 + 1_000L }),
+            )
+            assertEquals(2, flakyProbes)
+
+            // 5. Invalid slugs are rejected before probing
+            assertNull(EaStore.validSlug("../escape"))
+            assertNull(EaStore.validSlug("-leading"))
+            assertNull(EaStore.validSlug("has space"))
+            assertEquals("steamworld-dig", EaStore.validSlug(" SteamWorld-Dig "))
+        } finally {
+            val edit = EaPrefs.get(app).edit()
+            prefKeys.forEach { edit.remove(it) }
+            edit.commit()
         }
     }
 
