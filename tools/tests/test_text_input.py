@@ -753,6 +753,55 @@ class TextInputTest(unittest.TestCase):
         self.assertFalse(self.pid_alive(pid), "the bridge outlived the session that started it")
         self.assertFalse(socket_path.exists(), "the bridge left its socket behind")
 
+    def test_a_held_target_keycode_is_not_acknowledged_as_delivered(self):
+        helper = runpy.run_path(str(HELPER))
+        bridge = helper["XBridge"].__new__(helper["XBridge"])
+        bridge.held_keys = lambda handle: {12}
+        self.assertFalse(bridge._tap(None, 12),
+                         "a tap suppressed for a held key was acknowledged as delivered")
+
+    def test_a_held_existing_mapping_refuses_before_allocating_new_rows(self):
+        helper = runpy.run_path(str(HELPER))
+        bridge_type = helper["XBridge"]
+
+        class FakeBridge:
+            type_text = bridge_type.type_text
+
+            def state(self, name):
+                return SimpleNamespace(handle=None, codes={ord("a"): 1})
+
+            def held_keys(self, handle):
+                return {1}
+
+            def empty_rows(self, display, reserved):
+                raise AssertionError("a held mapped symbol must refuse before reserving rows")
+
+            def _tap(self, handle, keycode):
+                raise AssertionError("a refused frame must not tap")
+
+        self.assertFalse(bridge_type.type_text(FakeBridge(), FakeBridge().state(None), "ab"))
+
+    def test_a_held_later_character_refuses_the_frame_before_any_tap(self):
+        helper = runpy.run_path(str(HELPER))
+        bridge_type = helper["XBridge"]
+        taps = []
+
+        class FakeBridge:
+            type_text = bridge_type.type_text
+
+            def state(self, name):
+                return SimpleNamespace(handle=None, codes={ord("a"): 1, ord("b"): 2})
+
+            def held_keys(self, handle):
+                return {2}
+
+            def _tap(self, handle, keycode):
+                taps.append(keycode)
+                return True
+
+        self.assertFalse(bridge_type.type_text(FakeBridge(), FakeBridge().state(None), "ab"))
+        self.assertEqual([], taps, "a held later character must refuse the frame before any tap")
+
     def test_a_shutdown_client_during_a_blocked_tap_gets_no_ack(self):
         helper = runpy.run_path(str(HELPER))
         bridge_type = helper["XBridge"]
@@ -768,6 +817,9 @@ class TextInputTest(unittest.TestCase):
 
             def state(self, name):
                 return SimpleNamespace(handle=None, codes={ord("a"): 1, ord("b"): 2})
+
+            def held_keys(self, handle):
+                return set()
 
             def _tap(self, handle, keycode):
                 taps.append(keycode)

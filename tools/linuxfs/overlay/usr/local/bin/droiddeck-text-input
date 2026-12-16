@@ -234,6 +234,10 @@ class XBridge:
             if keysym not in seen:
                 seen.add(keysym)
                 needed.append(keysym)
+        held = self.held_keys(handle)
+        if any(keysym in state.codes and state.codes[keysym] in held for keysym in needed):
+            # Refuse before reserving any mapping when a required key that is already mapped is held.
+            return False
         missing = [keysym for keysym in needed if keysym not in state.codes]
         if missing:
             available = self.empty_rows(handle, set(state.codes.values()))
@@ -247,6 +251,10 @@ class XBridge:
                 state.codes[keysym] = keycode
                 state.owned[keycode] = (width, original)
             self.lib.XSync(handle, 0)
+        held = self.held_keys(handle)
+        if any(state.codes[_character_keysym(character)] in held for character in text):
+            # Refuse the entire frame before any tap so a held key cannot leave a prefix applied.
+            return False
         for character in text:
             if _STOP:
                 return False
@@ -258,6 +266,10 @@ class XBridge:
         return True
 
     def _tap(self, handle, keycode):
+        if keycode in self.held_keys(handle):
+            # Another source still holds this key; a tap's release would end that hold,
+            # so nothing was delivered and the frame must not be acknowledged.
+            return False
         pressed = False
         try:
             if not self.xtst.XTestFakeKeyEvent(handle, keycode, 1, 0):

@@ -5,6 +5,19 @@ import org.junit.Test
 
 class HeldInputTest {
     @Test
+    fun ownerMaskTracksActiveOwners() {
+        val input = HeldInput { _, _ -> }
+        assertEquals(0, input.ownerMask(33))
+        input.set(8, 33, true)
+        assertEquals(8, input.ownerMask(33))
+        input.set(16, 33, true)
+        input.set(8, 33, false)
+        assertEquals(16, input.ownerMask(33))
+        input.set(16, 33, false)
+        assertEquals(0, input.ownerMask(33))
+    }
+
+    @Test
     fun normalRoutingUsesDefaultEmitter() {
         val events = mutableListOf<Pair<Int, Boolean>>()
         val input = HeldInput { code, down -> events.add(code to down) }

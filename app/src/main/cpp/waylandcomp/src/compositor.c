@@ -841,6 +841,8 @@ static void map_toplevel(struct surface *s) {
     raise_kept_on_top();
     if (!g_desktop) g_key_target = s;
     apply_zorder();
+    /* Mapping can resolve the keyboard target differently from the previous text focus. */
+    droiddeck_text_input_refocus();
     publish_query_state();
 }
 
@@ -2427,6 +2429,7 @@ static void desktop_set_zorder(struct wl_client *c, struct wl_resource *r, struc
     g_zorder = copy;
     g_zorder_count = count;
     apply_zorder();
+    droiddeck_text_input_refocus();
     schedule_render();
 }
 static const struct droiddeck_desktop_v1_interface desktop_impl = {

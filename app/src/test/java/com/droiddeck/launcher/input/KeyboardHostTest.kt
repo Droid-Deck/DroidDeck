@@ -4,7 +4,9 @@ import android.app.Activity
 import android.content.Context
 import android.os.Looper
 import android.text.InputType
+import android.view.KeyCharacterMap
 import android.view.KeyEvent
+import android.view.InputDevice
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
@@ -18,21 +20,23 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.util.ReflectionHelpers
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE)
 class KeyboardHostTest {
+    private lateinit var activity: Activity
     private lateinit var imm: InputMethodManager
     private lateinit var host: KeyboardHost
     private val keys = mutableListOf<KeyEvent>()
     private val texts = mutableListOf<String>()
 
     @Before fun setUp() {
-        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-        host = KeyboardHost(activity, { keys += it; true }, { texts += it })
+        host = KeyboardHost(activity, { keys += it; true }, { text, _, _ -> texts += text })
         activity.setContentView(FrameLayout(activity).apply { addView(host) })
         idle()
     }
@@ -510,6 +514,435 @@ class KeyboardHostTest {
                      listOf(KeyEvent.KEYCODE_ESCAPE, KeyEvent.KEYCODE_ESCAPE), keys.map { it.keyCode })
         assertTrue("escape must not use the text channel", texts.isEmpty())
     }
+
+    @Config(sdk = [33])
+    @Test fun androidKeyboardIsVisibleOnlyWhileShownAndReportedOnScreen() {
+        assertFalse(host.visible)
+        host.show()
+        idle()
+        assertFalse("a requested keyboard without IME insets is not on screen", host.visible)
+        host.onImeVisibility(true)
+        assertTrue(host.visible)
+        host.onImeVisibility(false)
+        assertFalse(host.visible)
+        host.onImeVisibility(true)
+        host.hide()
+        idle()
+        assertFalse("a hidden host is not on screen", host.visible)
+    }
+
+    @Config(sdk = [33])
+    @Test fun physicalCharacterIsTypedThroughTheAndroidKeyboardTextChannel() {
+        val down = hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)
+        assertTrue(host.handlesHardwareKey(down))
+        host.typeHardwareKey(down)
+        idle()
+
+        assertEquals(listOf("a"), texts)
+        assertTrue("physical typing through the Android keyboard must not become guest key events", keys.isEmpty())
+    }
+
+    @Config(sdk = [33])
+    @Test fun physicalShiftedCharacterFollowsTheAndroidKeyCharacter() {
+        val down = hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, KeyEvent.META_SHIFT_ON)
+        assertTrue(host.handlesHardwareKey(down))
+        host.typeHardwareKey(down)
+        idle()
+
+        assertEquals(listOf("A"), texts)
+        assertTrue(keys.isEmpty())
+    }
+
+    @Config(sdk = [33])
+    @Test fun physicalEditingKeysShareTheSoftControlRoute() {
+        for ((keyCode, control) in listOf(
+            KeyEvent.KEYCODE_DEL to "\b",
+            KeyEvent.KEYCODE_FORWARD_DEL to "\u007f",
+            KeyEvent.KEYCODE_ENTER to "\r",
+            KeyEvent.KEYCODE_NUMPAD_ENTER to "\r",
+            KeyEvent.KEYCODE_TAB to "\t",
+        )) {
+            texts.clear()
+            val down = hardwareKey(KeyEvent.ACTION_DOWN, keyCode)
+            assertTrue("$keyCode must be accepted as a physical edit key", host.handlesHardwareKey(down))
+            host.typeHardwareKey(down)
+            idle()
+            assertEquals("a physical edit key must ride the Android keyboard text queue", listOf(control), texts)
+        }
+        assertTrue(keys.isEmpty())
+    }
+
+    @Config(sdk = [33])
+    @Test fun physicalShortcutsAndNavigationKeepTheirGuestRoute() {
+        assertFalse(host.handlesHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, KeyEvent.META_CTRL_ON)))
+        assertFalse(host.handlesHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB, KeyEvent.META_SHIFT_ON)))
+        assertFalse(host.handlesHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN)))
+        assertFalse(host.handlesHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ESCAPE)))
+        assertFalse(host.handlesHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A,
+            KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON)))
+        assertTrue(texts.isEmpty())
+    }
+
+    @Config(sdk = [33])
+    @Test fun physicalAltGrCharacterStaysOnTheAndroidKeyboardRoute() {
+        val down = hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A,
+            KeyEvent.META_ALT_ON or KeyEvent.META_ALT_RIGHT_ON)
+        assertTrue(host.handlesHardwareKey(down))
+        host.typeHardwareKey(down)
+        idle()
+
+        assertEquals(listOf("a"), texts)
+        assertTrue(keys.isEmpty())
+    }
+
+    @Config(sdk = [33])
+    @Test fun physicalTypingFinishesPendingImeCompositionFirst() {
+        host.show()
+        idle()
+        val connection = connection()
+        connection.setComposingText("中文", 1)
+
+        val down = hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)
+        assertTrue(host.handlesHardwareKey(down))
+        host.typeHardwareKey(down)
+        idle()
+
+        assertEquals(listOf("中文", "a"), texts)
+        assertTrue(keys.isEmpty())
+    }
+
+    @Config(sdk = [33])
+    @Test fun physicalBackspaceTrimsCompositionBeforeEnterFinishesIt() {
+        host.show()
+        idle()
+        val connection = connection()
+        connection.setComposingText("中文", 1)
+
+        val backspace = hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL)
+        assertTrue(host.handlesHardwareKey(backspace))
+        host.typeHardwareKey(backspace)
+        idle()
+        assertTrue("a backspace inside pending composition must not edit the guest", texts.isEmpty())
+
+        val enter = hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)
+        assertTrue(host.handlesHardwareKey(enter))
+        host.typeHardwareKey(enter)
+        idle()
+
+        assertEquals(listOf("中", "\r"), texts)
+        assertTrue(keys.isEmpty())
+    }
+
+    @Config(sdk = [33])
+    @Test fun physicalBackspaceRemovesWholeEmojiFromComposition() {
+        host.show()
+        idle()
+        val connection = connection()
+        connection.setComposingText("中😀", 1)
+
+        val backspace = hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL)
+        assertTrue(host.handlesHardwareKey(backspace))
+        host.typeHardwareKey(backspace)
+        idle()
+        assertTrue("backspace inside the composition must not edit the guest", texts.isEmpty())
+
+        val enter = hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)
+        host.typeHardwareKey(enter)
+        idle()
+
+        assertEquals(listOf("中", "\r"), texts)
+        assertTrue(keys.isEmpty())
+    }
+
+    @Config(sdk = [33])
+    @Test fun physicalForwardDeleteRemovesWholeEmojiBeforeTheCursor() {
+        host.show()
+        idle()
+        val connection = connection()
+        connection.setComposingText("😀中", 0)
+
+        val forwardDelete = hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_FORWARD_DEL)
+        assertTrue(host.handlesHardwareKey(forwardDelete))
+        host.typeHardwareKey(forwardDelete)
+        idle()
+        assertTrue("forward delete inside the composition must not edit the guest", texts.isEmpty())
+
+        val enter = hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)
+        host.typeHardwareKey(enter)
+        idle()
+
+        assertEquals(listOf("中", "\r"), texts)
+        assertTrue(keys.isEmpty())
+    }
+
+    @Config(sdk = [33])
+    @Test fun physicalDeleteRejectsCursorInsideSurrogatePair() {
+        host.show()
+        idle()
+        val connection = connection()
+        connection.setComposingText("a😀b", 1)
+        ReflectionHelpers.setField(host, "composingCursor", 2)
+
+        val backspace = hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL)
+        assertTrue(host.handlesHardwareKey(backspace))
+        assertFalse("a cursor inside a surrogate pair must be rejected", host.typeHardwareKey(backspace))
+        idle()
+        assertTrue(texts.isEmpty())
+    }
+
+    @Config(sdk = [33])
+    @Test fun physicalTabFinishesCompositionFirst() {
+        host.show()
+        idle()
+        val connection = connection()
+        connection.setComposingText("中文", 1)
+
+        val tab = hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB)
+        assertTrue(host.handlesHardwareKey(tab))
+        host.typeHardwareKey(tab)
+        idle()
+
+        assertEquals(listOf("中文", "\t"), texts)
+        assertTrue(keys.isEmpty())
+    }
+
+    @Config(sdk = [33])
+    @Test fun softTabFinishesCompositionFirst() {
+        host.show()
+        idle()
+        val connection = connection()
+        connection.setComposingText("中文", 1)
+
+        assertTrue(connection.sendKeyEvent(keyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB)))
+        idle()
+
+        assertEquals(listOf("中文", "\t"), texts)
+        assertTrue(keys.isEmpty())
+    }
+
+    @Config(sdk = [33])
+    @Test fun physicalDeadKeyComposesWithTheNextCharacter() {
+        val dead = deadKey(KeyCharacterMap.COMBINING_ACCENT or ACUTE)
+        assertTrue(host.handlesHardwareKey(dead))
+        assertTrue(host.typeHardwareKey(dead))
+        idle()
+        assertTrue("a dead key waits for its base character", texts.isEmpty())
+
+        assertTrue(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_E)))
+        idle()
+
+        assertEquals(listOf("\u00e9"), texts)
+        assertTrue(keys.isEmpty())
+    }
+
+    @Config(sdk = [33])
+    @Test fun physicalDeadAccentIsFlushedBeforeEnterAndTab() {
+        host.typeHardwareKey(deadKey(KeyCharacterMap.COMBINING_ACCENT or ACUTE))
+        host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+        idle()
+        assertEquals(listOf("\u00b4", "\r"), texts)
+
+        texts.clear()
+        host.typeHardwareKey(deadKey(KeyCharacterMap.COMBINING_ACCENT or GRAVE))
+        host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB))
+        idle()
+        assertEquals(listOf("\u02cb", "\t"), texts)
+        assertTrue(keys.isEmpty())
+    }
+
+    @Config(sdk = [33])
+    @Test fun physicalBackspaceOnlyCancelsAPendingDeadAccent() {
+        host.typeHardwareKey(deadKey(KeyCharacterMap.COMBINING_ACCENT or ACUTE))
+
+        assertTrue(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL)))
+        idle()
+        assertTrue("cancelling a dead accent must not edit the guest", texts.isEmpty())
+
+        assertTrue(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_E)))
+        idle()
+        assertEquals(listOf("e"), texts)
+    }
+
+    @Config(sdk = [33])
+    @Test fun physicalDeadKeyAfterDeadKeyResolvesThePendingAccent() {
+        host.typeHardwareKey(deadKey(KeyCharacterMap.COMBINING_ACCENT or ACUTE))
+        host.typeHardwareKey(deadKey(KeyCharacterMap.COMBINING_ACCENT or GRAVE))
+        idle()
+        val resolved = KeyEvent.getDeadChar(ACUTE, GRAVE).let { if (it > 0) it else ACUTE }
+        assertEquals(listOf(String(Character.toChars(resolved))), texts)
+
+        texts.clear()
+        host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_E))
+        idle()
+        assertEquals(listOf("\u00e8"), texts)
+    }
+
+    @Config(sdk = [33])
+    @Test fun physicalRepeatedDeadKeyEmitsTheLiteralAccentAndClearsIt() {
+        val composed = KeyEvent.getDeadChar(ACUTE, ACUTE)
+        host.typeHardwareKey(deadKey(KeyCharacterMap.COMBINING_ACCENT or ACUTE))
+        host.typeHardwareKey(deadKey(KeyCharacterMap.COMBINING_ACCENT or ACUTE))
+        idle()
+        if (composed > 0) {
+            assertEquals(listOf(String(Character.toChars(composed))), texts)
+            texts.clear()
+            host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_E))
+            idle()
+            assertEquals(listOf("e"), texts)
+        } else {
+            assertTrue(texts.isEmpty())
+        }
+    }
+
+    @Config(sdk = [33])
+    @Test fun softwareDeletesOnlyCancelAPendingDeadAccent() {
+        host.show()
+        idle()
+        val connection = connection()
+        host.typeHardwareKey(deadKey(KeyCharacterMap.COMBINING_ACCENT or ACUTE))
+
+        assertTrue(connection.deleteSurroundingText(1, 0))
+        idle()
+        assertTrue("cancelling a dead accent must not edit the guest", texts.isEmpty())
+
+        host.typeHardwareKey(deadKey(KeyCharacterMap.COMBINING_ACCENT or ACUTE))
+        assertTrue(connection.deleteSurroundingTextInCodePoints(0, 1))
+        idle()
+        assertTrue(texts.isEmpty())
+
+        host.typeHardwareKey(deadKey(KeyCharacterMap.COMBINING_ACCENT or ACUTE))
+        assertTrue(connection.sendKeyEvent(keyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL)))
+        idle()
+        assertTrue(texts.isEmpty())
+
+        host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_E))
+        idle()
+        assertEquals(listOf("e"), texts)
+    }
+
+    @Config(sdk = [33])
+    @Test fun softwareSubmitFlushesAPendingDeadAccent() {
+        host.show()
+        idle()
+        val connection = connection()
+        host.typeHardwareKey(deadKey(KeyCharacterMap.COMBINING_ACCENT or ACUTE))
+
+        assertTrue(connection.sendKeyEvent(keyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)))
+        idle()
+        assertEquals(listOf("\u00b4", "\r"), texts)
+
+        texts.clear()
+        host.typeHardwareKey(deadKey(KeyCharacterMap.COMBINING_ACCENT or GRAVE))
+        assertTrue(connection.sendKeyEvent(keyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB)))
+        idle()
+        assertEquals(listOf("\u02cb", "\t"), texts)
+
+        texts.clear()
+        host.typeHardwareKey(deadKey(KeyCharacterMap.COMBINING_ACCENT or ACUTE))
+        assertTrue(connection.performEditorAction(EditorInfo.IME_ACTION_DONE))
+        idle()
+        assertEquals(listOf("\u00b4", "\r"), texts)
+    }
+
+    @Config(sdk = [33])
+    @Test fun zeroLengthSoftwareDeletesPreserveAPendingDeadAccent() {
+        host.show()
+        idle()
+        val connection = connection()
+        host.typeHardwareKey(deadKey(KeyCharacterMap.COMBINING_ACCENT or ACUTE))
+
+        assertTrue(connection.deleteSurroundingText(0, 0))
+        assertTrue(connection.deleteSurroundingTextInCodePoints(0, 0))
+        idle()
+        assertTrue(texts.isEmpty())
+
+        host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_E))
+        idle()
+        assertEquals(listOf("\u00e9"), texts)
+    }
+
+    @Config(sdk = [33])
+    @Test fun pendingCompositionDoesNotFollowAGuestRecipientChange() {
+        var generation = 1
+        val bound = KeyboardHost(activity, { keys += it; true }, { text, _, _ -> texts += text }) { generation }
+        activity.setContentView(FrameLayout(activity).apply { addView(bound) })
+        bound.show()
+        idle()
+        val connection = bound.onCreateInputConnection(EditorInfo())!!
+        connection.setComposingText("中文", 1)
+
+        generation = 2
+        assertTrue(bound.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_E)))
+        idle()
+
+        assertEquals(listOf("e"), texts)
+        assertTrue(keys.isEmpty())
+    }
+
+    @Config(sdk = [33])
+    @Test fun pendingDeadAccentDoesNotFollowAGuestRecipientChange() {
+        var generation = 1
+        val bound = KeyboardHost(activity, { keys += it; true }, { text, _, _ -> texts += text }) { generation }
+        activity.setContentView(FrameLayout(activity).apply { addView(bound) })
+        bound.typeHardwareKey(deadKey(KeyCharacterMap.COMBINING_ACCENT or ACUTE))
+
+        generation = 2
+        assertTrue(bound.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_E)))
+        idle()
+
+        assertEquals(listOf("e"), texts)
+    }
+
+    @Config(sdk = [33])
+    @Test fun physicalBackspaceEditsTheNewRecipientInsteadOfOldComposition() {
+        var generation = 1
+        val bound = KeyboardHost(activity, { keys += it; true }, { text, _, _ -> texts += text }) { generation }
+        activity.setContentView(FrameLayout(activity).apply { addView(bound) })
+        bound.show()
+        idle()
+        val connection = bound.onCreateInputConnection(EditorInfo())!!
+        connection.setComposingText("abc", 1)
+
+        generation = 2
+        assertTrue(bound.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL)))
+        idle()
+
+        assertEquals(listOf("\b"), texts)
+        assertTrue(keys.isEmpty())
+        assertTrue(bound.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_E)))
+        idle()
+        assertEquals(listOf("\b", "e"), texts)
+    }
+
+    @Config(sdk = [33])
+    @Test fun newInputConnectionStartsWithoutOldComposition() {
+        host.show()
+        idle()
+        val first = connection()
+        first.setComposingText("中文", 1)
+
+        val second = host.onCreateInputConnection(EditorInfo())!!
+        assertTrue(second.sendKeyEvent(keyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)))
+        idle()
+
+        assertEquals(listOf("\r"), texts)
+    }
+
+    private class DeadKeyEvent(keyCode: Int, private val unicode: Int) :
+        KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, keyCode, 0, 0, 42, 0, 0, InputDevice.SOURCE_KEYBOARD) {
+        override fun getUnicodeChar(): Int = unicode
+    }
+
+    private companion object {
+        // Android's display-form accents: getDeadChar composes from these, not combining marks.
+        const val ACUTE = 0x00b4
+        const val GRAVE = 0x02cb
+    }
+
+    private fun deadKey(unicode: Int) = DeadKeyEvent(KeyEvent.KEYCODE_APOSTROPHE, unicode)
+
+    private fun hardwareKey(action: Int, keyCode: Int, metaState: Int = 0, repeat: Int = 0) =
+        KeyEvent(0L, 0L, action, keyCode, repeat, metaState, 42, 0, 0, InputDevice.SOURCE_KEYBOARD)
 
     private fun keyEvent(action: Int, keyCode: Int, metaState: Int = 0, repeat: Int = 0) =
         KeyEvent(0L, 0L, action, keyCode, repeat, metaState)

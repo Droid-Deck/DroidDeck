@@ -19,15 +19,20 @@ int droiddeck_key_is_down(uint32_t evdev);
 void droiddeck_dispatch_pending_input(void);
 
 void droiddeck_on_clipboard_text(const char *utf8, int len);
-int droiddeck_on_text_input_fallback(const char *utf8, int len, int token);
+int droiddeck_on_text_input_fallback(const char *utf8, int len, int token, uint32_t generation);
 void droiddeck_on_text_input(int enabled, const char *program, int x, int y, int w, int h);
 
 
 void droiddeck_host_clipboard_text(const char *utf8, int len);
 void droiddeck_host_text_commit(const char *utf8, int len);
+void droiddeck_host_text_commit_from(const char *utf8, int len, uint32_t generation);
 void droiddeck_host_text_commit_and_submit(const char *utf8, int len);
+void droiddeck_host_text_commit_and_submit_from(const char *utf8, int len, uint32_t generation);
 void droiddeck_host_text_preedit(const char *utf8, int len, int cursor_begin, int cursor_end);
+void droiddeck_host_text_preedit_from(const char *utf8, int len, int cursor_begin, int cursor_end,
+                                      uint32_t generation);
 void droiddeck_host_text_delete(int before, int after);
+void droiddeck_host_text_delete_from(int before, int after, uint32_t generation);
 void droiddeck_host_zero_copy(int on, int live);
 void droiddeck_host_mirror_capture(int on);
 void droiddeck_set_mirror_capture(int on);
@@ -45,6 +50,7 @@ void clipboard_init(struct wl_display *display);
 void clipboard_host_text(char *utf8, size_t len);
 void text_input_init(struct wl_display *display);
 int text_input_host_commit(const char *utf8, size_t len);
+uint32_t text_input_generation(void);
 void text_input_host_preedit(const char *utf8, size_t len, int cursor_begin, int cursor_end);
 void text_input_host_delete(int before, int after);
 void toplevel_icon_init(struct wl_display *display);

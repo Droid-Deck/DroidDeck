@@ -77,6 +77,9 @@ static int g_display_stub;
 static int g_loop_stub;
 static int g_fallback_accept;
 static int g_fallback_token;
+static uint32_t g_text_generation;
+static int g_dispatch_bumps_generation;
+static int g_dispatch_count;
 static int g_hdr_count;
 static int g_mirror_count, g_mirror_capture;
 
@@ -102,8 +105,9 @@ void text_input_host_preedit(const char *u, size_t n, int a, int b)
 
 void text_input_host_delete(int a, int b) { (void)a; (void)b; }
 void clipboard_host_text(char *u, size_t n) { (void)n; free(u); }
-int droiddeck_on_text_input_fallback(const char *u, int n, int token)
+int droiddeck_on_text_input_fallback(const char *u, int n, int token, uint32_t generation)
 {
+    (void)generation;
     if (!g_fallback_accept) return 0;
     if (n == 3 && memcmp(u, "x11", 3) == 0) {
         g_fallback_token = token;
@@ -116,6 +120,11 @@ int droiddeck_on_text_input_fallback(const char *u, int n, int token)
 int droiddeck_key_is_down(uint32_t k)
 {
     return k < KEY_CNT && g_native_key_down[k];
+}
+
+uint32_t text_input_generation(void)
+{
+    return g_text_generation;
 }
 
 void droiddeck_inject_key(uint32_t k, int s)
@@ -133,6 +142,8 @@ void droiddeck_inject_key(uint32_t k, int s)
 
 void droiddeck_dispatch_pending_input(void)
 {
+    g_dispatch_count++;
+    if (g_dispatch_bumps_generation) g_text_generation++;
     if (!g_pending_raw_release) return;
     droiddeck_inject_key(g_pending_raw_release, 0);
     g_pending_raw_release = 0;
@@ -349,6 +360,15 @@ int main(void)
         CHECK(!droiddeck_key_is_down(key));
     }
 
+    droiddeck_inject_key(KEY_LEFTCTRL, 0);
+    droiddeck_inject_key(KEY_RIGHTCTRL, 0);
+    g_n = 0;
+    g_dispatch_count = 0;
+    droiddeck_host_select_game_field(0);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_dispatch_count == 1);
+    CHECK(g_n == 4);
+
     for (int held = 0; held <= 1; ++held) {
         g_n = 0;
         if (held) {
@@ -464,6 +484,57 @@ int main(void)
     CHECK(g_ev[0].kind == 1 && strcmp(g_ev[0].text, "next") == 0);
     CHECK(g_ev[1].a == KEY_ENTER && g_ev[1].b == 1);
     CHECK(g_ev[2].a == KEY_ENTER && g_ev[2].b == 0);
+
+    g_n = 0;
+    g_dispatch_bumps_generation = 1;
+    droiddeck_host_text_commit_and_submit("wayland", 7);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 1 && g_ev[0].kind == 1 && strcmp(g_ev[0].text, "wayland") == 0);
+    CHECK(g_head == NULL && g_tail == NULL);
+    g_dispatch_bumps_generation = 0;
+
+    g_n = 0;
+    g_fallback_accept = 1;
+    g_text_generation = 1;
+    droiddeck_host_text_commit("x11", 3);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_fallback_token > 0);
+    int stale_token = g_fallback_token;
+    droiddeck_host_text_commit("stale", 5);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    g_text_generation = 2;
+    droiddeck_host_text_input_fallback_complete(stale_token, DROIDDECK_TEXT_UNRESOLVED);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    droiddeck_host_text_input_fallback_complete(stale_token, DROIDDECK_TEXT_NOT_DELIVERED);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0);
+    CHECK(g_head == NULL && g_tail == NULL);
+
+    /* A text posted for one recipient keeps that recipient even if focus moves before first deferral. */
+    g_n = 0;
+    g_fallback_accept = 1;
+    g_text_generation = 10;
+    droiddeck_host_text_commit("x11", 3);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_fallback_token > 0);
+    int queued_token = g_fallback_token;
+    droiddeck_host_text_commit("late", 4);
+    g_text_generation = 11;
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0);
+    droiddeck_host_text_input_fallback_complete(queued_token, DROIDDECK_TEXT_NOT_DELIVERED);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0);
+    CHECK(g_head == NULL && g_tail == NULL);
+
+    /* A non-deferred commit also drops when the recipient moves before it is delivered. */
+    g_n = 0;
+    g_fallback_accept = 0;
+    g_text_generation = 12;
+    droiddeck_host_text_commit("drift", 5);
+    g_text_generation = 13;
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0);
 
     close(g_wake[0]);
     close(g_wake[1]);

@@ -18,6 +18,8 @@ struct host_msg {
     char *text;
     size_t len;
     int a, b;
+    uint32_t generation;
+    int deferred;
     struct host_msg *next;
 };
 
@@ -27,6 +29,7 @@ static int g_wake[2] = {-1, -1};
 
 /* Compositor-thread-only fallback ordering state. */
 static int g_pending_token, g_pending_submit;
+static uint32_t g_pending_submit_generation;
 static int g_fallback_failed;
 static int g_next_token = 1;
 static struct host_msg *g_deferred_head, *g_deferred_tail;
@@ -51,11 +54,14 @@ void droiddeck_host_text_input_fallback_complete(int token, int result) {
     }
 }
 
-static void host_post(enum host_kind kind, const char *text, size_t len, int a, int b) {
+static void host_post_from(enum host_kind kind, const char *text, size_t len, int a, int b,
+                           uint32_t generation) {
     struct host_msg *m = calloc(1, sizeof(*m));
     if (!m) return;
     m->kind = kind;
     m->a = a; m->b = b;
+    if (kind == HOST_TEXT_COMMIT || kind == HOST_TEXT_PREEDIT || kind == HOST_TEXT_DELETE)
+        m->generation = generation;
     if (text && len) {
         if (!(m->text = malloc(len + 1))) { free(m); return; }
         memcpy(m->text, text, len);
@@ -73,20 +79,40 @@ static void host_post(enum host_kind kind, const char *text, size_t len, int a, 
     }
 }
 
+static void host_post(enum host_kind kind, const char *text, size_t len, int a, int b) {
+    uint32_t generation = 0;
+    if (kind == HOST_TEXT_COMMIT || kind == HOST_TEXT_PREEDIT || kind == HOST_TEXT_DELETE)
+        generation = text_input_generation();
+    host_post_from(kind, text, len, a, b, generation);
+}
+
 void droiddeck_host_clipboard_text(const char *utf8, int len) {
     host_post(HOST_CLIPBOARD, utf8, len > 0 ? (size_t)len : 0, 0, 0);
 }
 void droiddeck_host_text_commit(const char *utf8, int len) {
     host_post(HOST_TEXT_COMMIT, utf8, len > 0 ? (size_t)len : 0, 0, 0);
 }
+void droiddeck_host_text_commit_from(const char *utf8, int len, uint32_t generation) {
+    host_post_from(HOST_TEXT_COMMIT, utf8, len > 0 ? (size_t)len : 0, 0, 0, generation);
+}
 void droiddeck_host_text_commit_and_submit(const char *utf8, int len) {
     if (len > 0) host_post(HOST_TEXT_COMMIT, utf8, (size_t)len, 1, 0);
+}
+void droiddeck_host_text_commit_and_submit_from(const char *utf8, int len, uint32_t generation) {
+    if (len > 0) host_post_from(HOST_TEXT_COMMIT, utf8, (size_t)len, 1, 0, generation);
 }
 void droiddeck_host_text_preedit(const char *utf8, int len, int cursor_begin, int cursor_end) {
     host_post(HOST_TEXT_PREEDIT, utf8, len > 0 ? (size_t)len : 0, cursor_begin, cursor_end);
 }
+void droiddeck_host_text_preedit_from(const char *utf8, int len, int cursor_begin, int cursor_end,
+                                      uint32_t generation) {
+    host_post_from(HOST_TEXT_PREEDIT, utf8, len > 0 ? (size_t)len : 0, cursor_begin, cursor_end, generation);
+}
 void droiddeck_host_text_delete(int before, int after) {
     host_post(HOST_TEXT_DELETE, NULL, 0, before, after);
+}
+void droiddeck_host_text_delete_from(int before, int after, uint32_t generation) {
+    host_post_from(HOST_TEXT_DELETE, NULL, 0, before, after, generation);
 }
 void droiddeck_host_zero_copy(int on, int live) {
     host_post(HOST_ZERO_COPY, NULL, 0, on, live);
@@ -105,19 +131,29 @@ void droiddeck_host_select_game_field(int copy) {
     host_post(HOST_SELECT_GAME_FIELD, NULL, 0, copy, 0);
 }
 
-static void tap_unheld_key(uint32_t key) {
-    if (droiddeck_key_is_down(key)) return;
+/* Taps [key] without draining again, cancelling if the text recipient moved on. */
+static int tap_unheld_key_checked(uint32_t key, uint32_t generation) {
+    if (text_input_generation() != generation) return 0;
+    if (droiddeck_key_is_down(key)) return 1;
     droiddeck_inject_key(key, 1);
     droiddeck_inject_key(key, 0);
+    return 1;
+}
+
+/* Applies raw input for the held state, then taps unless the text recipient moved on. */
+static int tap_unheld_key_from(uint32_t key, uint32_t generation) {
+    droiddeck_dispatch_pending_input();
+    return tap_unheld_key_checked(key, generation);
 }
 
 static void select_game_field(int copy) {
-    /* Apply pending raw releases before using the compositor's held-key state. */
+    /* Apply pending raw input before taking temporary Ctrl: draining while Ctrl is held can
+       swallow a physical Ctrl press that cleanup would then release. */
     droiddeck_dispatch_pending_input();
+    uint32_t generation = text_input_generation();
     int temporary_ctrl = !droiddeck_key_is_down(KEY_LEFTCTRL) && !droiddeck_key_is_down(KEY_RIGHTCTRL);
     if (temporary_ctrl) droiddeck_inject_key(KEY_LEFTCTRL, 1);
-    tap_unheld_key(KEY_A);
-    if (copy) tap_unheld_key(KEY_C);
+    if (tap_unheld_key_checked(KEY_A, generation) && copy) tap_unheld_key_checked(KEY_C, generation);
     if (temporary_ctrl) droiddeck_inject_key(KEY_LEFTCTRL, 0);
 }
 
@@ -174,6 +210,13 @@ static int release_held_key(const struct host_msg *m) {
     return 1;
 }
 
+/* Text belongs to the guest recipient and keyboard focus current when it was posted. */
+static int stale_recipient(const struct host_msg *m) {
+    if (m->generation == text_input_generation()) return 0;
+    droiddeck_log("text-input", "dropped queued text after the guest text recipient changed");
+    return 1;
+}
+
 static void discard_deferred_input(void) {
     struct host_msg *m = g_deferred_head;
     while (m) {
@@ -192,6 +235,7 @@ static int on_wake(int fd, uint32_t mask, void *data) {
     while (read(fd, buf, sizeof(buf)) > 0) {}
     for (;;) {
         int deferred = 0, submit = 0;
+        uint32_t submit_generation = 0;
         pthread_mutex_lock(&g_mu);
         if (g_pending_token != 0 && g_completed_token == g_pending_token) {
             int result = g_completed_result;
@@ -201,8 +245,12 @@ static int on_wake(int fd, uint32_t mask, void *data) {
             if (result == DROIDDECK_TEXT_UNRESOLVED) {
                 g_fallback_failed = 1;
             } else {
-                if (result == DROIDDECK_TEXT_DELIVERED) submit = g_pending_submit;
+                if (result == DROIDDECK_TEXT_DELIVERED) {
+                    submit = g_pending_submit;
+                    submit_generation = g_pending_submit_generation;
+                }
                 g_pending_submit = 0;
+                g_pending_submit_generation = 0;
                 g_pending_token = 0;
                 g_fallback_failed = 0;
                 g_deferred_overflow = 0;
@@ -211,7 +259,7 @@ static int on_wake(int fd, uint32_t mask, void *data) {
         struct host_msg *m = g_head;
         if (m) { g_head = m->next; if (!g_head) g_tail = NULL; m->next = NULL; }
         pthread_mutex_unlock(&g_mu);
-        if (submit) tap_unheld_key(KEY_ENTER);
+        if (submit) (void)tap_unheld_key_from(KEY_ENTER, submit_generation);
         if (!m) break;
         if (g_pending_token != 0 &&
             (m->kind == HOST_TEXT_COMMIT || m->kind == HOST_TEXT_PREEDIT ||
@@ -233,6 +281,8 @@ static int on_wake(int fd, uint32_t mask, void *data) {
                 free(m);
                 continue;
             }
+            if (m->kind == HOST_TEXT_COMMIT || m->kind == HOST_TEXT_PREEDIT || m->kind == HOST_TEXT_DELETE)
+                m->deferred = 1;
             if (g_deferred_tail) g_deferred_tail->next = m; else g_deferred_head = m;
             g_deferred_tail = m;
             g_deferred_count++;
@@ -245,16 +295,19 @@ static int on_wake(int fd, uint32_t mask, void *data) {
             clipboard_host_text(m->text, m->len);
             m->text = NULL;
             break;
-        case HOST_TEXT_COMMIT:
+        case HOST_TEXT_COMMIT: {
+            if (stale_recipient(m)) break;
+            uint32_t generation = text_input_generation();
             if (!text_input_host_commit(m->text ? m->text : "", m->len)) {
                 int token = 0;
                 if (g_next_token == INT_MAX) g_next_token = 1;
                 else g_next_token++;
                 token = g_next_token;
                 g_pending_token = 0;
-                if (droiddeck_on_text_input_fallback(m->text ? m->text : "", (int)m->len, token)) {
+                if (droiddeck_on_text_input_fallback(m->text ? m->text : "", (int)m->len, token, m->generation)) {
                     g_pending_token = token;
                     g_pending_submit = m->a;
+                    g_pending_submit_generation = generation;
                 } else {
                     droiddeck_log("text-input", "fallback had no accepting Android listener");
                     pthread_mutex_lock(&g_mu);
@@ -262,13 +315,16 @@ static int on_wake(int fd, uint32_t mask, void *data) {
                     pthread_mutex_unlock(&g_mu);
                 }
             } else if (m->a) {
-                tap_unheld_key(KEY_ENTER);
+                tap_unheld_key_from(KEY_ENTER, generation);
             }
             break;
+        }
         case HOST_TEXT_PREEDIT:
+            if (stale_recipient(m)) break;
             text_input_host_preedit(m->text ? m->text : "", m->len, m->a, m->b);
             break;
         case HOST_TEXT_DELETE:
+            if (stale_recipient(m)) break;
             text_input_host_delete(m->a, m->b);
             break;
         case HOST_ZERO_COPY:
