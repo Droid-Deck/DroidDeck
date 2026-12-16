@@ -1838,6 +1838,27 @@ class GameEnvironmentTest(FexTestCase):
         self.assertEqual(dll.with_name("dinput8.dll.foreign-arch").read_bytes(), self.pe(0xAA64))
         self.assertIn("system32/dinput8.dll (machine 0xaa64)", log.getvalue())
 
+    def test_the_prefix_the_game_settings_choose_is_the_one_repaired(self):
+        proton, env, config, builtin, dll = self.x86_64_proton_and_prefix()
+        chosen = self.tmp / "profile/553850"
+        chosen_dll = self.write(chosen / "pfx/drive_c/windows/system32/dinput8.dll", self.pe(0xAA64))
+        config.write_text(json.dumps({"version": 1, "games": {"553850": {"STEAM_COMPAT_DATA_PATH": str(chosen)}}}))
+        with mock.patch.dict(G, {"GAME_ENVIRONMENT": str(config)}), contextlib.redirect_stderr(io.StringIO()):
+            started = G["game_environment"](env, proton[2:], proton)
+        self.assertEqual(str(chosen), started["STEAM_COMPAT_DATA_PATH"])
+        self.assertTrue(os.path.samefile(chosen_dll, builtin))
+        self.assertFalse(dll.is_symlink())
+        self.assertEqual(dll.read_bytes(), self.pe(0xAA64))
+
+    def test_unreadable_game_settings_still_repair_the_prefix(self):
+        proton, env, config, builtin, dll = self.x86_64_proton_and_prefix()
+        config.write_text("{")
+        log = io.StringIO()
+        with mock.patch.dict(G, {"GAME_ENVIRONMENT": str(config)}), contextlib.redirect_stderr(log):
+            G["game_environment"](env, proton[2:], proton)
+        self.assertIn("game settings were not applied", log.getvalue())
+        self.assertTrue(os.path.samefile(dll, builtin))
+
     def test_a_game_run_without_proton_leaves_the_prefix_alone(self):
         proton, env, config, builtin, dll = self.x86_64_proton_and_prefix()
         with mock.patch.dict(G, {"GAME_ENVIRONMENT": str(config)}), contextlib.redirect_stderr(io.StringIO()):

@@ -7,6 +7,7 @@ import os
 import platform
 import re
 import runpy
+import shutil
 import signal
 import stat
 import struct
@@ -1980,24 +1981,20 @@ def restore_compatible_system_dlls(prefix, proton, env=None):
     return restored
 
 
-def system_dll_link_problem(path, source):
+def relative_link_to(path, source):
     try:
-        if not path.exists():
-            return "broken link"
-        if not os.readlink(path).startswith("/") and os.path.samefile(path, source):
-            return "relative link"
+        return not os.readlink(path).startswith("/") and os.path.samefile(path, source)
     except OSError:
-        pass
-    return None
+        return False
 
 
 def repair_foreign_system_dlls(prefix, proton, env=None):
     repaired = []
     for folder, name, path, source, machines, builtins, backups in prefix_system_dlls(prefix, proton, env):
         if path.is_symlink():
-            reason = system_dll_link_problem(path, source)
-            if reason is None:
+            if not relative_link_to(path, source):
                 continue
+            reason = "relative link"
         elif path.is_file():
             machine = pe_machine(path)
             if machine is None or PE["machine_compatible"](path, machines, machine, builtins):
@@ -2009,23 +2006,21 @@ def repair_foreign_system_dlls(prefix, proton, env=None):
         backup = path.parent / (name + FOREIGN_SUFFIX)
         if backups:
             backup = path.parent / (name + FOREIGN_SUFFIX + ".%d" % (backups[-1][0] + 1))
+        copied = False
         try:
             # Wine under FEX opens files through raw syscalls, which resolve a relative link from a mounted
             # library's real folder at another depth; the native guest hook stores an absolute target as its real path.
             os.symlink(os.path.abspath(source), link)
-            if path.is_symlink():
-                os.replace(link, path)
-            else:
-                os.replace(path, backup)
-                try:
-                    os.replace(link, path)
-                except OSError:
-                    if not os.path.lexists(path) and os.path.lexists(backup):
-                        os.replace(backup, path)
-                    raise
+            if not path.is_symlink():
+                # A copy, so the DLL's name never goes missing if the launch stops before the swap.
+                shutil.copyfile(path, backup)
+                copied = True
+            os.replace(link, path)
         except OSError:
             if link.is_symlink():
                 link.unlink()
+            if copied:
+                backup.unlink()
             continue
         repaired.append("%s/%s (%s)" % (folder, name, reason))
     return repaired

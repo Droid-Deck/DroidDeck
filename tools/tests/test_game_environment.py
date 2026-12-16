@@ -4562,16 +4562,23 @@ class ForeignSystemDllTest(unittest.TestCase):
             self.assertEqual(["ucrtbase.dll", "ucrtbase.dll.foreign-arch"], sorted(p.name for p in system32.iterdir()))
             self.assertEqual([], self.run_repair(compat, proton))
 
-    def test_a_broken_link_gets_this_protons_dll_without_a_new_backup(self):
+    def test_a_broken_link_is_left_alone(self):
         with tempfile.TemporaryDirectory() as tmp:
             proton, compat, windows = self.prefix(tmp)
             system32 = windows / "system32"
-            (system32 / "ucrtbase.dll").symlink_to("../../missing/ucrtbase.dll")
-            (system32 / "ucrtbase.dll.foreign-arch").write_bytes(pe_image(0x8664))
-            self.assertEqual(["system32/ucrtbase.dll (broken link)"], self.run_repair(compat, proton))
-            self.assertTrue(os.path.samefile(system32 / "ucrtbase.dll",
-                                             proton.parent / "files/lib/wine/aarch64-windows/ucrtbase.dll"))
-            self.assertEqual(["ucrtbase.dll", "ucrtbase.dll.foreign-arch"], sorted(p.name for p in system32.iterdir()))
+            (system32 / "ucrtbase.dll").symlink_to("../../elsewhere/ucrtbase.dll")
+            self.assertEqual([], self.run_repair(compat, proton))
+            self.assertEqual("../../elsewhere/ucrtbase.dll", os.readlink(system32 / "ucrtbase.dll"))
+
+    def test_a_failed_swap_keeps_the_dll_and_leaves_no_backup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton, compat, windows = self.prefix(tmp)
+            system32 = windows / "system32"
+            (system32 / "ucrtbase.dll").write_bytes(pe_image(0x8664))
+            with mock.patch("os.replace", side_effect=OSError("interrupted")):
+                self.assertEqual([], self.run_repair(compat, proton))
+            self.assertEqual(["ucrtbase.dll"], [p.name for p in system32.iterdir()])
+            self.assertEqual(0x8664, MODULE["pe_machine"](system32 / "ucrtbase.dll"))
 
     def test_a_relative_link_to_another_file_is_left_alone(self):
         with tempfile.TemporaryDirectory() as tmp:
