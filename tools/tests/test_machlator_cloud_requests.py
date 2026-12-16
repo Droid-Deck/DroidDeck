@@ -92,46 +92,57 @@ class CloudRequestTest(unittest.TestCase):
         started = []
         logs = self.tmp / "machlator" / "logs"
         logs.mkdir(parents=True)
-        marker = logs / "windows-cloud.playing"
+        alive = logs / ("windows-cloud.playing.%d.%s" % (os.getpid(), LIVE["process_start"](os.getpid())))
+        # The same pid with another start time is another process: that launcher was killed.
+        gone = logs / ("windows-cloud.playing.%d.1" % os.getpid())
+        data = str(self.tmp / "machlator")
+        runs = []
+
+        def start(data, appid):
+            if not runs:
+                return None
+            started.append((data, appid))
+            return runs.pop(0)
+
         script = LIVE["Helper"].cloud_sync.__globals__
-        with mock.patch.dict(script, {"start_cloud_sync": lambda data, appid: started.append((data, appid)) or Run(),
-                                      "say": lambda message: None}):
+        with mock.patch.dict(script, {"start_cloud_sync": start, "say": lambda message: None}):
             helper = LIVE["Helper"](str(self.tmp), 0)
-            helper.cloud_dirs = {1091500: str(self.tmp / "machlator")}
-            helper.sync_after_game(1091500, str(self.tmp / "machlator"))
-            self.assertEqual(started, [], "no game was played")
-            marker.write_text("%d %s\n" % (os.getpid(), LIVE["process_start"](os.getpid())))
-            helper.sync_after_game(1091500, str(self.tmp / "machlator"))
-            self.assertEqual(started, [], "the launcher still runs")
-            self.assertTrue(marker.exists())
-            # The same pid with another start time is another process: the launcher was killed.
-            marker.write_text("%d 1\n" % os.getpid())
+            helper.cloud_dirs = {1091500: data}
+            helper.sync_after_game(1091500, data)
+            self.assertEqual(helper.cloud_wanted, {}, "no game was played")
+            alive.touch()
+            helper.sync_after_game(1091500, data)
+            self.assertEqual(helper.cloud_wanted, {}, "the launcher still runs")
+            gone.touch()
             helper.cloud_auto[1091500] = time.monotonic() + 300
-            helper.sync_after_game(1091500, str(self.tmp / "machlator"))
-            self.assertEqual(started, [(str(self.tmp / "machlator"), 1091500)])
-            self.assertFalse(marker.exists())
-            marker.write_text("%d 1\n" % os.getpid())
-            helper.sync_after_game(1091500, str(self.tmp / "machlator"))
+            helper.sync_after_game(1091500, data)
+            self.assertEqual((alive.exists(), gone.exists()), (True, False), "another launch's file stays")
+            self.assertEqual(started, [], "the helper could not be started")
+            self.assertGreater(helper.cloud_wanted[1091500][0], time.monotonic(), "so it is tried again later")
+            helper.cloud_wanted[1091500] = (0, "the game ended")
+            runs.extend(Run() for _ in range(4))
+            helper.start_wanted(1091500)
+            self.assertEqual(started, [(data, 1091500)])
+            gone.touch()
+            helper.sync_after_game(1091500, data)
             self.assertEqual(len(started), 1, "waits for the sync that is running")
-            self.assertFalse(marker.exists())
             helper.cloud_runs[1091500].code = 0
             helper.start_wanted(1091500)
             self.assertEqual(len(started), 2, "and follows it")
-            del started[1]
-            # Steam was not signed in online: the sync is run again, a minute apart, until one succeeds.
-            helper.cloud_runs[1091500].returncode = helper.cloud_runs[1091500].code = 1
-            helper.retry_after_game(1091500)
-            self.assertEqual(len(started), 2)
-            helper.cloud_runs[1091500].returncode = helper.cloud_runs[1091500].code = 1
-            helper.retry_after_game(1091500)
-            self.assertEqual(len(started), 2, "not again within the minute")
-            helper.cloud_owed[1091500] = 0
-            helper.retry_after_game(1091500)
-            self.assertEqual(len(started), 3)
-            helper.cloud_runs[1091500].returncode = helper.cloud_runs[1091500].code = 0
-            helper.retry_after_game(1091500)
-            helper.retry_after_game(1091500)
-            self.assertEqual(len(started), 3, "done once a sync succeeded")
+            # Steam not signed in online, the saves held by a launch (75), a save held back: asked again, less often.
+            for code, gap in ((1, 60), (75, 120)):
+                helper.cloud_runs[1091500].code = code
+                helper.start_wanted(1091500)
+                due = helper.cloud_wanted[1091500][0] - time.monotonic()
+                self.assertTrue(gap - 5 < due <= gap, due)
+                helper.start_wanted(1091500)
+                self.assertEqual(len(started), 2 + (gap > 60), "not before its time")
+                helper.cloud_wanted[1091500] = (0, "again")
+                helper.start_wanted(1091500)
+            self.assertEqual(len(started), 4)
+            helper.cloud_runs[1091500].code = 0
+            helper.start_wanted(1091500)
+            self.assertEqual((helper.cloud_wanted, helper.cloud_retry, helper.cloud_runs), ({}, {}, {}))
 
     def test_a_request_names_who_asked_and_one_app(self):
         request = LIVE["cloud_request"]

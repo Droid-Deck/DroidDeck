@@ -191,16 +191,28 @@ class Stopped(SteamError):
 
 # True while this process has an upload open at Steam: a stop then closes it before the process ends.
 UPLOAD_OPEN = [False]
+# While Steam answers the request that opens a batch, a stop is held back (first) and noted (second): the batch can
+# only be closed once its id is known.
+STOP_HELD = [False, False]
+# A sync asked for while a launch or another sync has the saves ends with this, for the asker to try again.
+BUSY = 75
+
+
+def stopped():
+    for each in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(each, signal.SIG_IGN)
+    return Stopped("stopped while sending")
 
 
 def stop(signum, frame):
+    if STOP_HELD[0]:
+        STOP_HELD[1] = True
+        return
     if not UPLOAD_OPEN[0]:
         signal.signal(signum, signal.SIG_DFL)
         os.kill(os.getpid(), signum)
         return
-    for each in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-        signal.signal(each, signal.SIG_IGN)
-    raise Stopped("stopped while sending")
+    raise stopped()
 
 
 class DevTools:
@@ -357,6 +369,8 @@ class Sync:
         self.open_path = self.cache / "upload"
         self.waiting_path = Path(data_dir) / "logs" / "windows-cloud.waiting"
         self.yields = False
+        # Set when something is left for a later sync: a save held back, or a batch Steam did not confirm closed.
+        self.incomplete = False
         self.staged = self.cache / "staged"
         self.account = None
         self.state = {}
@@ -497,6 +511,9 @@ class Sync:
                 self.open_path.unlink()
             except FileNotFoundError:
                 pass
+        else:
+            # Steam may still hold it open: the record stays for the next sync, which the asker is told to run.
+            self.incomplete = True
 
     def close_stale(self):
         try:
@@ -513,23 +530,24 @@ class Sync:
 
     def begin_batch(self, names, deleted):
         self.same_account()
-        # From here a stop is answered by closing the batch, not by ending at once.
+        for attempt in range(PENDING_TRIES):
+            STOP_HELD[:] = [True, False]
+            try:
+                batch = first(self.steam.call("Cloud.BeginAppUploadBatch#1", pb(
+                    (1, self.appid), (2, "DroidDeck " + socket.gethostname()), (3, names), (4, deleted))), 1, 0)
+                break
+            except BaseException as e:
+                STOP_HELD[0] = False
+                if not isinstance(e, SteamError) or e.eresult != EPENDING or attempt == PENDING_TRIES - 1:
+                    raise
+            if STOP_HELD[1]:
+                raise stopped()
+            time.sleep(PENDING_WAIT)
         UPLOAD_OPEN[0] = True
         try:
-            for attempt in range(PENDING_TRIES):
-                try:
-                    reply = self.steam.call("Cloud.BeginAppUploadBatch#1", pb(
-                        (1, self.appid), (2, "DroidDeck " + socket.gethostname()), (3, names), (4, deleted)))
-                    break
-                except SteamError as e:
-                    if e.eresult != EPENDING or attempt == PENDING_TRIES - 1:
-                        raise
-                    time.sleep(PENDING_WAIT)
-        except BaseException:
-            UPLOAD_OPEN[0] = False
-            raise
-        batch = first(reply, 1, 0)
-        try:
+            STOP_HELD[0] = False
+            if STOP_HELD[1]:
+                raise stopped()
             self.note_open(batch)
         except BaseException:
             self.close_open(batch, None, None, 2)
@@ -602,6 +620,7 @@ class Sync:
             return
         batch = self.begin_batch(names, [])
         sending = digest = None
+        result = 2
         try:
             for name in names:
                 info = cloud[name]
@@ -620,8 +639,9 @@ class Sync:
                     continue
                 self.steam.call("Cloud.ClientCommitFileUpload#1", pb((1, False), (2, self.appid), (3, digest), (4, name)))
                 sending = None
+            result = EOK
         finally:
-            self.close_open(batch, sending, digest, EOK)
+            self.close_open(batch, sending, digest, result)
 
     @staticmethod
     def process_start(pid):
@@ -749,6 +769,7 @@ class Sync:
             for name in [*changed, *deleted]:
                 mapped.pop(name, None)
             say("sent %d save file(s) to the Windows build's cloud, removed %d" % (len(changed), len(deleted)))
+        self.incomplete = self.incomplete or bool(held)
 
         # Changed elsewhere: fetched into the cache and linked into the home.
         wanted = {}
@@ -888,7 +909,7 @@ def main(argv):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             say("asked to sync while the game or another sync has these saves: left to that")
-            return 0
+            return BUSY
         return sync_once(data_dir, appid, None, True)
 
 
@@ -908,11 +929,14 @@ def sync_once(data_dir, appid, budget, if_free):
         finally:
             # An upload of Steam's own that was refused while this one was open is sent again by Steam.
             if if_free:
-                steam.evaluate(SETTLE_JS % appid)
+                try:
+                    steam.evaluate(SETTLE_JS % appid)
+                except (OSError, SteamError) as e:
+                    say("Steam was not asked to retry its own sync: %s" % e)
     except (OSError, ValueError, SteamError) as e:
         say("saves not synced: %s" % e)
         return 1
-    return 0
+    return 1 if sync.incomplete else 0
 
 
 if __name__ == "__main__":

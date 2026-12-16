@@ -148,9 +148,18 @@ class MachlatorToolTest(unittest.TestCase):
         cloud.write_text('#!/bin/sh\necho "$*" >> %s.log\n' % cloud)
         cloud.chmod(0o755)
         env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(self.tmp / "compat"), SteamAppId="1562430",
-                   HOME=str(self.tmp), DD_MACHLATOR_APPS=str(self.tmp / "apps"), DD_MACHLATOR_CLOUD=str(cloud), **extra)
+                   HOME=str(self.tmp), DD_MACHLATOR_APPS=str(self.tmp / "apps"), DD_MACHLATOR_CLOUD=str(cloud),
+                   PATH=self.steam_helper(False), **extra)
         subprocess.run([str(launcher), "run", "/games/x.app"], env=env, check=True)
         return (self.tmp / "data-dirs").read_text().splitlines()[-1]
+
+    def steam_helper(self, running):
+        """A PATH whose pgrep answers whether the session's Steam helper runs, whatever runs on this host."""
+        tools = self.tmp / "tools"
+        tools.mkdir(exist_ok=True)
+        (tools / "pgrep").write_text("#!/bin/sh\nexit %d\n" % (not running))
+        (tools / "pgrep").chmod(0o755)
+        return "%s%s%s" % (tools, os.pathsep, os.environ["PATH"])
 
     def test_each_steam_account_plays_in_a_folder_of_its_own(self):
         if shutil.which("bash") is None or os.name == "nt":
@@ -165,11 +174,11 @@ class MachlatorToolTest(unittest.TestCase):
                          ["sync --budget 60 %s-second 1562430" % first, "sync %s-second 1562430" % first])
 
     def test_the_launcher_names_itself_while_the_game_runs_and_leaves_the_last_sync_to_the_steam_helper(self):
-        if shutil.which("bash") is None or shutil.which("pgrep") is None or os.name == "nt":
-            self.skipTest("needs bash and pgrep")
-        playing = self.tmp / "compat" / "machlator" / "logs" / "windows-cloud.playing"
+        if shutil.which("bash") is None or os.name == "nt":
+            self.skipTest("needs bash")
+        data = self.tmp / "compat" / "machlator"
         seen = self.tmp / "seen"
-        self.make_runtime('#!/bin/sh\ncat %s > %s\necho " $PPID" >> %s\n' % (playing, seen, seen))
+        self.make_runtime('#!/bin/sh\necho "$(cd %s/logs && echo windows-cloud.playing.*) $PPID" > %s\n' % (data, seen))
         launcher = self.tmp / "machlator-tool"
         launcher.write_text(COMPAT["MAC_LAUNCHER_SH"].replace(COMPAT["MAC_RUNTIME"], str(self.runtime)))
         launcher.chmod(0o755)
@@ -178,23 +187,23 @@ class MachlatorToolTest(unittest.TestCase):
         cloud.chmod(0o755)
         env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(self.tmp / "compat"), SteamAppId="1562430",
                    HOME=str(self.tmp), DD_MACHLATOR_APPS=str(self.tmp / "apps"), DD_MACHLATOR_CLOUD=str(cloud))
-        # No Steam helper in this session: the launcher sends the saves itself and takes its name back.
-        subprocess.run([str(launcher), "run", "/games/x.app"], env=env, check=True)
-        named, parent = seen.read_text().split("\n")[0].split(), seen.read_text().split()[-1]
-        self.assertEqual(named[0], parent)
-        self.assertEqual(len(named), 2)
-        self.assertEqual((self.tmp / "cloud.log").read_text().splitlines(), ["sync --budget", "sync %s" % playing.parents[1]])
-        self.assertFalse(playing.exists())
-        helper = subprocess.Popen(["bash", "-c", "exec -a droiddeck-steam-compat sleep 30"])
-        self.addCleanup(helper.wait)
-        self.addCleanup(helper.kill)
-        for _ in range(100):
-            if subprocess.run(["pgrep", "-f", "droiddeck-steam-compat"], capture_output=True).returncode == 0:
-                break
-            time.sleep(0.05)
-        subprocess.run([str(launcher), "run", "/games/x.app"], env=env, check=True)
-        self.assertEqual(len((self.tmp / "cloud.log").read_text().splitlines()), 3, "only the sync before the game")
-        self.assertEqual(playing.read_text().split()[0], seen.read_text().split()[-1])
+
+        def play(helper_runs):
+            subprocess.run([str(launcher), "run", "/games/x.app"], env=dict(env, PATH=self.steam_helper(helper_runs)),
+                           check=True)
+            name, parent = seen.read_text().split()
+            self.assertEqual(name.split(".")[2], parent, "named after the launcher's pid")
+            self.assertEqual(len(name.split(".")), 4, "and its start time")
+            return (data / "logs" / name).exists(), len((self.tmp / "cloud.log").read_text().splitlines())
+
+        # No Steam helper in this session: the launcher sends the saves itself and takes its file back.
+        self.assertEqual(play(False), (False, 2))
+        self.assertEqual((self.tmp / "cloud.log").read_text().splitlines(), ["sync --budget", "sync %s" % data])
+        # The helper follows only folders whose account a sync wrote down: until then the launcher still syncs.
+        self.assertEqual(play(True), (False, 4))
+        (data / "windows-cloud").mkdir()
+        (data / "windows-cloud" / "account").write_text("76561198000000001")
+        self.assertEqual(play(True), (True, 5), "only the sync before the game; the file is the helper's to act on")
 
     def test_launcher_ends_with_the_games_exit_code(self):
         if shutil.which("bash") is None or os.name == "nt":

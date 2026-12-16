@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 import shutil
+import signal
 import tempfile
 import threading
 import time
@@ -434,6 +435,7 @@ class SyncTest(unittest.TestCase):
             self.sync()
         self.assertIn("stopped", self.log.getvalue())
         self.assertEqual((self.cloud.open_batch, self.cloud.begun), (None, None))
+        self.assertNotEqual(self.cloud.completed, MC.EOK)
         self.assertFalse((self.data / "windows-cloud" / "upload").exists())
 
     def test_a_newer_cloud_copy_of_a_save_written_through_its_link_keeps_this_devices_copy(self):
@@ -454,6 +456,45 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(save.read_bytes(), b"pc again")
         kept = [p.read_bytes() for p in (self.data / "windows-cloud" / "conflicts").rglob("*") if p.is_file()]
         self.assertEqual(kept, [b"written through"])
+
+    def test_a_stop_while_steam_opens_a_batch_waits_for_its_id_then_closes_it(self):
+        name = self.new_save()
+        real = self.cloud.call
+
+        def stopped_meanwhile(method, body):
+            reply = real(method, body)
+            if method == "Cloud.BeginAppUploadBatch#1":
+                MC.stop(signal.SIGTERM, None)
+                self.assertTrue(self.cloud.open_batch)
+            return reply
+
+        handlers = {each: signal.getsignal(each) for each in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+        self.addCleanup(lambda: [signal.signal(each, handler) for each, handler in handlers.items()])
+        with mock.patch.object(self.cloud, "call", stopped_meanwhile), self.assertRaises(MC.Stopped):
+            self.sync()
+        self.assertEqual((self.cloud.open_batch, self.cloud.begun), (None, None))
+        self.assertNotIn(name, self.cloud.files)
+        self.assertEqual(MC.STOP_HELD[0], False)
+
+    def test_a_sync_that_left_something_for_later_says_so_to_whoever_asked(self):
+        name = self.new_save()
+        real = self.cloud.call
+
+        def unconfirmed(method, body):
+            if method == "Cloud.CompleteAppUploadBatchBlocking#1":
+                raise MC.SteamError("Steam's UI did not answer in 60s")
+            return real(method, body)
+
+        with mock.patch.object(self.cloud, "call", unconfirmed), contextlib.redirect_stdout(io.StringIO()):
+            sync = MC.Sync(self.data, APP, self.cloud)
+            sync.run()
+        self.assertTrue(sync.incomplete)
+        self.assertTrue((self.data / "windows-cloud" / "upload").exists())
+        with contextlib.redirect_stdout(io.StringIO()):
+            sync = MC.Sync(self.data, APP, self.cloud)
+            sync.run()
+        self.assertFalse(sync.incomplete)
+        self.assertEqual((self.cloud.open_batch, self.cloud.files[name][0]), (None, b"played"))
 
     def test_a_stop_ends_the_process_at_once_unless_an_upload_is_open(self):
         with mock.patch.object(MC.os, "kill") as kill, mock.patch.object(MC.signal, "signal"):
@@ -588,7 +629,7 @@ class SyncTest(unittest.TestCase):
             with open(self.data / "logs" / "windows-cloud.lock", "a") as held:
                 fcntl.flock(held, fcntl.LOCK_EX)
                 with contextlib.redirect_stdout(self.log):
-                    self.assertEqual(MC.main(asked), 0)
+                    self.assertEqual(MC.main(asked), MC.BUSY)
                 self.assertEqual(self.cloud.calls, [])
                 self.assertIn("left to that", self.log.getvalue())
             with contextlib.redirect_stdout(self.log):
