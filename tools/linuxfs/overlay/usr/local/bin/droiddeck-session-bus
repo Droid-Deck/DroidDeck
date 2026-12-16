@@ -19,14 +19,21 @@ trap stop EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
+deadline=$((${EPOCHREALTIME/[.,]/} / 1000 + 5000))
+remaining() {
+  left=$((deadline - ${EPOCHREALTIME/[.,]/} / 1000))
+  [ "$left" -gt 0 ]
+}
 connectable() {
   [ -S "$bus" ] || return 1
   command -v dbus-send >/dev/null 2>&1 || return 0
-  dbus-send --bus="unix:path=$bus" --print-reply --dest=org.freedesktop.DBus \
+  remaining || return 1
+  printf -v seconds '%d.%03d' $((left / 1000)) $((left % 1000))
+  timeout "$seconds" dbus-send --bus="unix:path=$bus" --reply-timeout="$left" --print-reply --dest=org.freedesktop.DBus \
     /org/freedesktop/DBus org.freedesktop.DBus.GetId >/dev/null 2>&1
 }
 up=0
-for ((i = 0; i < 250; i++)); do
+while remaining; do
   connectable && { up=1; break; }
   kill -0 "$daemon" 2>/dev/null || break
   sleep 0.02

@@ -107,6 +107,15 @@ except OSError:
     sys.exit(1)
 """
 
+STALLED_DBUS_SEND = """#!/usr/bin/env python3
+import socket, sys, time
+address = next(a for a in sys.argv if a.startswith("--bus="))
+open(sys.argv[0] + ".args", "a").write(" ".join(sys.argv[1:]) + "\\n")
+s = socket.socket(socket.AF_UNIX)
+s.connect(address.split("unix:path=", 1)[1])
+time.sleep(60)
+"""
+
 CONNECT = """import os, socket
 s = socket.socket(socket.AF_UNIX)
 s.connect(os.environ["DBUS_SESSION_BUS_ADDRESS"].split("unix:path=", 1)[1])
@@ -206,6 +215,22 @@ class SessionBusHelperTest(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertIn("CONNECTED", result.stdout)
 
+    def test_a_bus_that_never_answers_is_given_up_within_the_startup_budget(self):
+        daemon = self.daemon(HANDED_OFF_DAEMON)
+        dbus_send = self.tool("dbus-send", STALLED_DBUS_SEND)
+        marker = self.root / "ran"
+        started = time.monotonic()
+        result = self.run_helper("touch", str(marker))
+        self.assertLess(time.monotonic() - started, 8)
+        self.assertEqual(127, result.returncode, result.stderr)
+        self.assertIn("session bus did not start", result.stderr)
+        self.assertFalse(marker.exists())
+        timeouts = [int(t) for t in re.findall(r"--reply-timeout=(\d+)", dbus_send.with_name("dbus-send.args").read_text())]
+        self.assertTrue(timeouts)
+        self.assertTrue(all(0 < t <= 5000 for t in timeouts), timeouts)
+        self.assertTrue(self.wait_for(daemon.with_name("dbus-daemon.stopped")))
+        self.assertEqual([], list(self.runtime.iterdir()))
+
     def test_without_dbus_send_a_listening_socket_is_enough(self):
         (self.bin / "dbus-send").unlink()
         self.daemon(HANDED_OFF_DAEMON)
@@ -217,11 +242,13 @@ class SessionBusHelperTest(unittest.TestCase):
     def test_stopping_the_tegra_session_lets_the_helper_remove_the_bus(self):
         daemon = self.daemon(HANDED_OFF_DAEMON)
         tegra = load_tegra()
-        client = subprocess.Popen([str(HELPER), "--", "sleep", "30"], env=self.env(), start_new_session=True)
+        running = self.root / "running"
+        client = subprocess.Popen([str(HELPER), "--", "sh", "-c", 'touch "$0"; exec sleep 30', str(running)],
+                                  env=self.env(), start_new_session=True)
         self.addCleanup(tegra.stop, client, True)
-        self.assertTrue(self.wait_for(daemon.with_name("dbus-daemon.args")))
+        self.assertTrue(self.wait_for(running))
         bus = next(self.runtime.iterdir()) / "bus"
-        self.assertTrue(self.wait_for(bus))
+        self.assertTrue(bus.exists())
         started = time.monotonic()
         tegra.stop(client, group=True)
         self.assertLess(time.monotonic() - started, 2)
