@@ -191,13 +191,14 @@ class ComponentsRepublishTest {
       assertEquals("d2rfix28 wow64", cachedDll("*").readText())
     }
 
-    @Test fun anIdenticalDownloadRetriesPublicationAfterTheArchiveWasRestored() {
+    @Test fun failedPublicationLeavesTheArchiveAvailableForAutomaticAndManualRetry() {
       proton("DroidDeck-Proton-11-14", "build")
       packageFile()
       ComponentsManager.setGameComponent(context, scope, "fex", fex)
       val stored = File(context.filesDir, "components/packages/$fex")
       val part = stored.copyTo(File(context.cacheDir, fex), overwrite = true)
       val download = fexDownload(part)
+      val retry = part.copyTo(File(context.cacheDir, "retry.wcp"), overwrite = true)
       val selected = launchState().readText()
       stored.writeBytes(ByteArray(stored.length().toInt()))
       val cached = cachedDll(scope)
@@ -208,11 +209,13 @@ class ComponentsRepublishTest {
       assertTrue(File(blocked, "busy").createNewFile())
 
       assertThrows(IOException::class.java) { ComponentsManager.finishDownload(context, download, part) }
-      assertTrue(ComponentsManager.isStored(context, fex))
+      assertFalse(ComponentsManager.isStored(context, fex))
+      assertTrue(ComponentsManager.packages(context).none { it.file == fex })
       assertTrue(scopedTools().isEmpty())
       assertTrue(blocked.deleteRecursively())
 
-      ComponentsManager.finishDownload(context, download, stored.copyTo(part))
+      ComponentsManager.finishDownload(context, download, retry)
+      assertTrue(ComponentsManager.isStored(context, fex))
       assertEquals(selected, launchState().readText())
       assertEquals("d2rfix28 wow64", cachedDll(scope).readText())
     }
@@ -244,10 +247,64 @@ class ComponentsRepublishTest {
       val published = launchState().readText()
       stored.writeBytes(ByteArray(stored.length().toInt()))
 
-      ComponentsManager.finishDownload(context, download, good)
+      whileRunning { ComponentsManager.finishDownload(context, download, good) }
 
       assertEquals(published, launchState().readText())
       assertEquals("d2rfix28 wow64", cached.readText())
+    }
+
+    @Test fun recoveryWaitsForTheGuestReadingTheOriginalFallback() {
+      val tool = "DroidDeck-Proton-11-14"
+      proton(tool, "build")
+      packageFile()
+      ComponentsManager.swap(context, tool, fex)
+      val stored = File(context.filesDir, "components/packages/$fex")
+      val good = stored.copyTo(File(context.cacheDir, fex), overwrite = true)
+      val download = fexDownload(good)
+      stored.writeBytes(ByteArray(stored.length().toInt()))
+      cachedDll("*").writeBytes(ByteArray(10))
+      assertTrue(ComponentsManager.republish(context))
+      val fallback = cachedDll("*")
+      val published = launchState().readText()
+      val historyKey = "$tool/fex"
+      assertTrue(ComponentsManager.trialFallbacks(context)?.has(historyKey) == true)
+
+      whileRunning {
+        val part = good.copyTo(File(context.cacheDir, "running.part"), overwrite = true)
+        assertThrows(IllegalStateException::class.java) { ComponentsManager.finishDownload(context, download, part) }
+        assertFalse(ComponentsManager.isStored(context, fex))
+        assertEquals(published, launchState().readText())
+        assertEquals("bundled FEX build", fallback.readText())
+      }
+      ComponentsManager.finishDownload(context, download, good)
+      assertEquals("d2rfix28 wow64", cachedDll("*").readText())
+      assertFalse(fallback.exists())
+      assertTrue(ComponentsManager.trialFallbacks(context)?.getJSONArray(historyKey)?.getJSONObject(0)?.has("through") == true)
+    }
+
+    @Test fun aLiveRefreshDoesNotRebuildOrPruneFilesAlreadyHandedToTheGuest() {
+      proton("DroidDeck-Proton-11-14", "build")
+      packageFile()
+      ComponentsManager.setGameComponent(context, scope, "fex", fex)
+      val cached = cachedDll(scope)
+      cached.writeBytes(ByteArray(10))
+      whileRunning {
+        assertTrue(ComponentsManager.republish(context))
+        assertTrue(scopedTools().isEmpty())
+        assertTrue(cached.readBytes().contentEquals(ByteArray(10)))
+        assertTrue(ComponentsManager.republish(context, beforeGuest = true))
+        assertEquals("d2rfix28 wow64", cachedDll(scope).readText())
+      }
+    }
+
+    private fun whileRunning(action: () -> Unit) {
+      val previous = SessionState.running
+      try {
+        SessionState.running = true
+        action()
+      } finally {
+        SessionState.running = previous
+      }
     }
 
     @Test fun aZeroedGameOverrideInheritsTheDefaultWithoutClearingTheProfile() {

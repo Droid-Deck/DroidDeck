@@ -174,19 +174,26 @@ object ComponentsManager {
         } finally {
             if (!pendingStateFile(context).exists()) tmp.delete()
         }
-        File(dir, "store").listFiles()?.filter { it.isDirectory && it.name !in prepared.keep }
-            ?.forEach { it.deleteRecursively() }
+        prepared.prune(dir)
     }
 
-    fun republish(context: Context): Boolean = synchronized(lock) {
+    fun republish(context: Context, beforeGuest: Boolean = false): Boolean = synchronized(lock) {
+      publishSelections(context, beforeGuest)
+    }
+
+    private fun publishSelections(context: Context, beforeGuest: Boolean = false, recovery: ArchiveRecovery? = null): Boolean {
         recoverState(context)
         val saved = stateFile(context)
         if (saved.exists() && runCatching { JSONObject(saved.readText()) }.isFailure) return false
         val state = loadState(context)
-        val prepared = prepareLaunchState(context, state)
-        if ((FileUtils.readString(File(launchDir(context), "desired.tsv")) ?: "") == prepared.text) return false
+        val prepared = prepareLaunchState(context, state, beforeGuest, recovery)
+        val dir = launchDir(context)
+        if ((FileUtils.readString(File(dir, "desired.tsv")) ?: "") == prepared.text) {
+          prepared.prune(dir)
+          return false
+        }
         saveState(context, state, prepared)
-        true
+        return true
     }
 
     private fun JSONObject.sub(key: String): JSONObject = optJSONObject(key) ?: JSONObject().also { put(key, it) }
@@ -615,7 +622,20 @@ object ComponentsManager {
     }
 
 
-    private data class PreparedLaunchState(val text: String, val keep: Set<String>)
+    private data class ArchiveRecovery(val destination: File, val verified: File)
+
+    private fun hasLaunchReaders(context: Context, beforeGuest: Boolean = false): Boolean =
+      (!beforeGuest && SessionState.running) || SessionState.guestPid > 1 || SessionState.phase == SessionPhase.STOPPING ||
+        SessionState.savingSnapshot || SessionSnapshots.any(context)
+
+    private class PreparedLaunchState(val text: String, val keep: Set<String>, val readers: Boolean) {
+      fun prune(dir: File) {
+        // The guest can still be copying paths from the previous table.
+        if (readers) return
+        File(dir, "store").listFiles()?.filter { it.isDirectory && it.name !in keep }
+          ?.forEach { it.deleteRecursively() }
+      }
+    }
 
     // A full-length file can still contain only zeros after storage loss.
     private fun File.zeroFilled(): Boolean = inputStream().use { input ->
@@ -683,22 +703,35 @@ object ComponentsManager {
       }
     }
 
-    private fun prepareLaunchState(context: Context, state: JSONObject): PreparedLaunchState {
+    private fun publishedBundle(dir: File, key: String) =
+      FileUtils.readString(File(dir, "desired.tsv"))?.contains("\t/$LAUNCH_DIR/store/$key/") == true
+
+    private fun cachedBundle(dir: File, comp: String): LaunchBundle? =
+      if (FileUtils.readString(File(dir, ".complete")) == "1\n") LaunchBundle(dir, comp).takeIf { it.intact() } else null
+
+    private fun prepareLaunchState(
+      context: Context, state: JSONObject, beforeGuest: Boolean = false, recovery: ArchiveRecovery? = null,
+    ): PreparedLaunchState {
         val dir = launchDir(context)
         val store = File(dir, "store").apply { mkdirs() }
         val all = protons(context)
         val lines = StringBuilder()
         val bundles = HashMap<String, LaunchBundle>()
+        val readers = hasLaunchReaders(context, beforeGuest)
+        check(recovery == null || !readers) { context.getString(R.string.pextra_stop_session) }
 
-        fun unpack(key: String, wcp: File, comp: String): LaunchBundle? {
+        fun unpack(key: String, archive: File, comp: String): LaunchBundle? {
+            val wcp = recovery?.takeIf { it.destination == archive }?.verified ?: archive
             check(wcp.isFile) { context.getString(R.string.cmgr_not_stored) }
             bundles[key]?.let { return it }
             val unpacked = File(store, key)
             val marker = File(unpacked, ".complete")
-            val cached = if (FileUtils.readString(marker) == "1\n") {
-              LaunchBundle(unpacked, comp).takeIf { it.intact() }
-            } else null
+            val cached = cachedBundle(unpacked, comp)
             if (cached == null) {
+                if (readers && (unpacked.exists() || publishedBundle(dir, key))) {
+                  Log.w(TAG, "Deferring rebuild of ${archive.name} while its files may be in use")
+                  return null
+                }
                 if (wcp.zeroFilled()) {
                   Log.w(TAG, "Cannot rebuild ${wcp.name}: zero-filled archive")
                   return null
@@ -796,7 +829,7 @@ object ComponentsManager {
             }
         }
         bundles.values.forEach { it.hashes.save() }
-        return PreparedLaunchState(lines.toString(), bundles.keys)
+        return PreparedLaunchState(lines.toString(), bundles.keys, readers)
     }
 
     internal fun runtimeManaged(comp: String, systemPowerVr: Boolean): Boolean = comp == "dxvk" && systemPowerVr
@@ -1103,22 +1136,30 @@ object ComponentsManager {
         try {
             if (dest.isFile && runCatching { Hashes.sha256(dest) }.getOrNull()?.equals(Hashes.sha256(part), true) == true) {
               // A previous recovery may have replaced the archive before publication failed.
-              if (download != null && dest.name in selectedPackages(context)) republish(context)
+              if (download != null && dest.name in selectedPackages(context) && !hasLaunchReaders(context)) republish(context)
               return
             }
-            val recovering = download != null && dest.isFile && dest.zeroFilled()
-            if (dest.exists() && !recovering) checkPackageUnused(context, loadState(context), dest.name)
+            val recovery = download?.takeIf { dest.isFile && dest.zeroFilled() }
+            if (dest.exists() && recovery == null) checkPackageUnused(context, loadState(context), dest.name)
             FileInputStream(part).use { it.fd.sync() }
             val store = File(launchDir(context), "store").canonicalFile
             val cacheKey = unpackedCacheKey(dest.name)
             val unpacked = File(store, cacheKey).canonicalFile
             check(unpacked.parentFile == store) { "Invalid unpacked component cache path for ${dest.name}" }
-            if (recovering && dest.name in selectedPackages(context)) {
-              // A running guest may still need the published copy while we restore its archive.
+            if (recovery != null && dest.name in selectedPackages(context)) {
+              if (hasLaunchReaders(context)) {
+                // A live repair may restore the archive only if the guest already has usable sources.
+                check(publishedBundle(launchDir(context), cacheKey) && cachedBundle(unpacked, recovery.comp) != null) {
+                  context.getString(R.string.pextra_stop_session)
+                }
+              } else {
+                // A failed publish must leave both Auto and Downloads able to retry.
+                publishSelections(context, recovery = ArchiveRecovery(dest, part))
+              }
               check(part.renameTo(dest)) { "Could not restore ${dest.name}" }
-              republish(context)
               return
             }
+            check(!unpacked.exists() || !hasLaunchReaders(context)) { context.getString(R.string.pextra_stop_session) }
             val complete = File(unpacked, ".complete")
             if (complete.exists()) check(complete.delete()) { "Could not invalidate unpacked component ${dest.name}" }
             if (!part.renameTo(dest)) {
