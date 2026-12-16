@@ -139,6 +139,10 @@ object ComponentUpdater {
     private fun latestStamp(context: Context): String =
         logLines(context).mapNotNull { STAMP.find(it)?.groupValues?.get(1) }.maxOrNull() ?: "0"
 
+    private fun forcedDxvkLine(choice: ComponentsManager.Choice?): ComponentUpdates.Line? =
+        choice?.takeIf { it.auto && it.file.startsWith("DD-dxvk-") }
+            ?.let { ComponentUpdates.line("dxvk", it.file.startsWith("DD-dxvk-arm64ec-")) }
+
     private fun lineOf(context: Context, state: JSONObject, p: ComponentsManager.Proton, comp: String): ComponentUpdates.Line? {
         if (!ComponentUpdates.autoFollows(p, comp) || !ComponentsManager.supports(p, comp)) return null
         if (comp == "fex") return ComponentUpdates.fexLine(p)
@@ -382,19 +386,20 @@ object ComponentUpdater {
         val byTool = protons.associateBy { it.dir.name }
         val lines = state.obj("lines")
         val choices = ComponentsManager.activeChoices(context)
+        val adreno6xx = GpuInfo.detect().family == GpuInfo.Family.A6XX
         for (comp in ComponentsManager.COMPONENTS) {
             val onLine = HashMap<String, MutableList<ComponentUpdates.Launch>>()
             for (run in runs) {
                 val p = byTool[run.tool] ?: continue
                 if (ComponentsManager.gameComponents(context, run.app).containsKey(comp)) continue
                 val choice = choices[p.id]?.get(comp)
-                val forcedLine = if (comp == "dxvk" && GpuInfo.detect().family == GpuInfo.Family.A6XX &&
-                    choice?.auto == true && choice.file.startsWith("DD-dxvk-") && ComponentsManager.supports(p, comp))
-                    ComponentUpdates.line("dxvk", choice.file.startsWith("DD-dxvk-arm64ec-")) else null
+                val forcedLine = forcedDxvkLine(choice).takeIf {
+                    comp == "dxvk" && adreno6xx && ComponentsManager.supports(p, comp)
+                }
                 val line = forcedLine ?: lineOf(context, state, p, comp) ?: continue
-                val current = state.optJSONObject("lines")?.optJSONObject(line.key)?.optString("current").orEmpty()
-                if (comp == "dxvk" && GpuInfo.detect().family == GpuInfo.Family.A6XX &&
-                    ((choice?.auto == true && choice.file.startsWith("DD-dxvk-") && choice.file != current) ||
+                val current = lines.optJSONObject(line.key)?.optString("current").orEmpty()
+                if (comp == "dxvk" && adreno6xx &&
+                    ((forcedLine != null && choice?.file != current) ||
                         (current.startsWith("DD-dxvk-") && (choice?.auto != true || choice.file != current)))) continue
                 onLine.getOrPut(line.key) { ArrayList() } += run
             }
@@ -406,16 +411,11 @@ object ComponentUpdater {
                 ), list)
                 ls.put("booted", JSONObject(verdict.booted.entries.toList().takeLast(BOOTED_KEPT).associate { it.key to it.value } as Map<*, *>))
                 ls.put("failed", JSONObject(verdict.failed as Map<*, *>))
-                val forcedNightlyManaged = comp == "dxvk" && GpuInfo.detect().family == GpuInfo.Family.A6XX &&
-                    protons.any { p ->
-                        val choice = choices[p.id]?.get(comp)
-                        val line = choice?.takeIf { it.auto && it.file.startsWith("DD-dxvk-") }
-                            ?.let { ComponentUpdates.line("dxvk", it.file.startsWith("DD-dxvk-arm64ec-")) }
-                            ?: lineOf(context, state, p, comp)
-                        line?.key == key && choice?.let {
-                            it.auto && it.file.startsWith("DD-dxvk-") &&
-                                it.file == lines.optJSONObject(key)?.optString("current")
-                        } == true
+                val current = ls.optString("current")
+                val forcedNightlyManaged = comp == "dxvk" && adreno6xx &&
+                    choices.values.any { selected ->
+                        val choice = selected[comp]
+                        forcedDxvkLine(choice)?.key == key && choice?.file == current
                     }
                 if (verdict.rollBack && (managed(context, comp) || forcedNightlyManaged) &&
                     !(key == FEX_WINDOWS && fexChosen(context, comp))) {
@@ -433,9 +433,7 @@ object ComponentUpdater {
         val bad = ls.optString("current")
         val choices = ComponentsManager.activeChoices(context)
         val onLine = protons.filter { p ->
-            val choice = choices[p.id]?.get(comp)
-            val forcedLine = if (comp == "dxvk" && onlyAutoOwned && choice?.auto == true && choice.file.startsWith("DD-dxvk-"))
-                ComponentUpdates.line("dxvk", choice.file.startsWith("DD-dxvk-arm64ec-")) else null
+            val forcedLine = if (comp == "dxvk" && onlyAutoOwned) forcedDxvkLine(choices[p.id]?.get(comp)) else null
             (forcedLine ?: lineOf(context, state, p, comp))?.key == key
         }
         val line = ComponentUpdates.LINES.first { it.key == key }
