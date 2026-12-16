@@ -1472,17 +1472,20 @@ object ComponentsManager {
         val catalogItems = if (gpu.family == GpuInfo.Family.A6XX) runCatching { catalog(context, false).items }.getOrDefault(emptyList()) else emptyList()
         val (plainNightly, arm64ecNightly) = adreno6xxNightlies(catalogItems)
         val family = FORCED_PACKAGES.filter { it.matches(gpu) }.map { base ->
-            if (gpu.family == GpuInfo.Family.A6XX && plainNightly != null && arm64ecNightly != null) {
-                base.copy(file = plainNightly.file, release = plainNightly.release,
-                    autoFile = arm64ecNightly.file, autoRelease = arm64ecNightly.release)
-            } else base
+            if (gpu.family == GpuInfo.Family.A6XX) base.copy(
+                file = plainNightly?.file ?: base.file,
+                release = plainNightly?.release ?: base.release,
+                autoFile = arm64ecNightly?.file ?: base.autoFile,
+                autoRelease = arm64ecNightly?.release ?: base.autoRelease,
+            ) else base
         }
         val pinned = if (dxvkAuto) family.mapNotNull { base -> base.autoRule()?.let { base to it } } else emptyList()
         val rules = family.map { base ->
             val priorNightlies = (catalogItems.map { it.file } + storedFiles(context)).filter {
-                it != base.file && ComponentUpdates.belongs(it, ComponentUpdates.line("dxvk", false))
+                ComponentUpdates.belongs(it, ComponentUpdates.line("dxvk", false))
             }.toCollection(LinkedHashSet())
             priorNightlies += setOf("dxvk-2.7.1-linux.wcp", "dxvk-gplasync-3.2.1-a6xx-1-linux.wcp")
+            priorNightlies.remove(base.file)
             ForcedRule(base, false, if (pinned.any { it.first == base }) { p -> !follows(p) } else { _ -> true },
                 replaces = priorNightlies)
         } +
@@ -1506,8 +1509,12 @@ object ComponentsManager {
             val targets = installed.filter { p ->
                 val active = state.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(rule.comp)
                 val current = active?.optString("protonVersion") == p.version
-                covers(p) && (forcedPackageWanted(active?.optString("file"), current) ||
-                    (auto && autoChoiceStale(active, rule.file)) || (replaces.isNotEmpty() && current && active?.optString("file").orEmpty() in replaces))
+                val activeFile = active?.optString("file").orEmpty()
+                val legacyDefault = activeFile in setOf("dxvk-2.7.1-linux.wcp", "dxvk-gplasync-3.2.1-a6xx-1-linux.wcp")
+                covers(p) && (forcedPackageWanted(activeFile, current) ||
+                    (auto && autoChoiceStale(active, rule.file)) ||
+                    (replaces.isNotEmpty() && current && activeFile in replaces &&
+                        (legacyDefault || active?.optBoolean("auto") == true)))
             }
             if (targets.isEmpty()) continue
             val missing = missingPackage(context, rule, lookup, fetch)
@@ -1516,7 +1523,24 @@ object ComponentsManager {
                 continue
             }
             if (label != null) lines.add(label)
-            lines.add(targets.joinToString("; ") { p -> if (auto) each(p) { applyAuto(p.id, rule.file) } else apply(p.id, rule.file) })
+            val followsAutoNightly = dxvkAuto && gpu.family == GpuInfo.Family.A6XX && !auto &&
+                rule.file == plainNightly?.file
+            val applied = targets.mapNotNull { p ->
+                synchronized(lock) {
+                    val latest = loadState(context)
+                    val expectedActive = state.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(rule.comp)?.toString()
+                    val actualActive = latest.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(rule.comp)?.toString()
+                    val expectedQueued = state.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(rule.comp)?.toString()
+                    val actualQueued = latest.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(rule.comp)?.toString()
+                    if (expectedActive != actualActive || expectedQueued != actualQueued) {
+                        Log.i(TAG, "${p.name}: keeping the newer ${LABEL[rule.comp]} selection")
+                        null
+                    } else each(p) {
+                        if (auto || followsAutoNightly) applyAuto(p.id, rule.file) else apply(p.id, rule.file)
+                    }
+                }
+            }
+            if (applied.isNotEmpty()) lines.add(applied.joinToString("; "))
         }
         return lines.filter { it.isNotEmpty() }.joinToString("; ").ifEmpty { null }
     }
