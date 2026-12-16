@@ -82,6 +82,13 @@ game profile is applied. A launch without a Steam app ID uses the supplied
 prefix. Repair keeps a foreign DLL as a backup, but replaces a dangling Wine
 link without overwriting an earlier backup.
 
+If a launch stops between the backup and the new link, the next launch
+checks the pending link against Proton before it restores the missing name.
+ProgramData repair records temporary permission changes on the locked prefix.
+On retry it removes only the recorded permission from the matching file and
+mode. A concurrent launch that needs to change the same x86-64 Proton tool
+must wait until the first game exits and then retry.
+
 **Reset game profile** removes all overrides owned by the selected game: Proton,
 FEX preset, component packages, environment variables, texture filtering and
 Windows components. The game then inherits the Default profile again.

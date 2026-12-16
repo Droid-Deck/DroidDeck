@@ -2123,38 +2123,61 @@ def is_stale_owner(owner, user):
         and subs != user
 
 
-def heal_wine_entry(path, is_dir, user):
+WINE_MODE_PREFIX = "user.droiddeck.wine-mode."
+
+
+def wine_mode_key(name):
+  return WINE_MODE_PREFIX + hashlib.sha256(os.fsencode(name)).hexdigest()
+
+
+def heal_wine_entry(path, name, is_dir, user, lock, interrupted):
+  try:
+    entry = os.lstat(path)
+    if stat.S_ISLNK(entry.st_mode):
+      return None, False
+    mode = stat.S_IMODE(entry.st_mode)
+
+    def record(original, bit):
+      return f"{entry.st_dev}:{entry.st_ino}:{original}:{bit}".encode()
+
+    # Only undo the exact temporary grant, even if the Wine descriptor is already gone.
+    if interrupted and (key := wine_mode_key(name)) in interrupted:
+      saved = os.getxattr(lock, key)
+      for bit in (stat.S_IRUSR, stat.S_IWUSR):
+        if mode & bit and saved == record(mode & ~bit, bit):
+          mode &= ~bit
+          os.chmod(path, mode, follow_symlinks=False)
+          break
+      os.removexattr(lock, key)
+      interrupted.discard(key)
+
+    def with_permission(bit, operation):
+      if mode & bit:
+        return operation()
+      # A read-only entry cannot hold its own recovery marker before chmod.
+      key = wine_mode_key(name)
+      os.setxattr(lock, key, record(mode, bit), os.XATTR_CREATE)
+      os.chmod(path, mode | bit, follow_symlinks=False)
+      try:
+        return operation()
+      finally:
+        os.chmod(path, mode, follow_symlinks=False)
+        os.removexattr(lock, key)
+
+    original = mode
+    owner = with_permission(stat.S_IRUSR, lambda: wine_sd_owner(path))
+    if not is_stale_owner(owner, user):
+      return (mode, mode), False
+    if not mode & stat.S_IRUSR or is_dir and not mode & stat.S_IXUSR:
+      mode |= stat.S_IRWXU if is_dir else stat.S_IRUSR | stat.S_IWUSR
+      os.chmod(path, mode, follow_symlinks=False)
     try:
-        mode = stat.S_IMODE(os.lstat(path).st_mode)
+      with_permission(stat.S_IWUSR, lambda: os.removexattr(path, WINE_SD, follow_symlinks=False))
+      return (original, mode), True
     except OSError:
-        return None, False
-    readable = mode
-    if not mode & stat.S_IRUSR:
-        readable = mode | stat.S_IRUSR
-        try:
-            os.chmod(path, readable)
-        except OSError:
-            return None, False
-    final = mode
-    stale = is_stale_owner(wine_sd_owner(path), user)
-    cleared = False
-    if stale and (not mode & stat.S_IRUSR or is_dir and not mode & stat.S_IXUSR):
-        final = mode | (stat.S_IRWXU if is_dir else stat.S_IRUSR | stat.S_IWUSR)
-    try:
-        if stale:
-            os.chmod(path, final | stat.S_IWUSR)
-            try:
-                os.removexattr(path, WINE_SD, follow_symlinks=False)
-                cleared = True
-            except OSError:
-                pass
-            if not final & stat.S_IWUSR:
-                os.chmod(path, final)
-        elif final != readable:
-            os.chmod(path, final)
-    except OSError:
-        return None, cleared
-    return (mode, final), cleared
+      return (original, mode), False
+  except (OSError, NotImplementedError):
+    return None, False
 
 
 def heal_shared_data(prefix):
@@ -2167,20 +2190,24 @@ def heal_shared_data(prefix):
         return [], []
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        return heal_shared_data_locked(root)
+        return heal_shared_data_locked(root, lock)
     finally:
         os.close(lock)
 
 
-def heal_shared_data_locked(root):
+def heal_shared_data_locked(root, lock):
+    try:
+      interrupted = {key for key in os.listxattr(lock) if key.startswith(WINE_MODE_PREFIX)}
+    except OSError:
+      interrupted = set()
     user = wine_user_sid()
     unlocked = []
     cleared = []
     pending = [(str(root), True)]
     while pending:
         path, is_dir = pending.pop()
-        modes, was_cleared = heal_wine_entry(path, is_dir, user)
         name = os.path.relpath(path, root)
+        modes, was_cleared = heal_wine_entry(path, name, is_dir, user, lock, interrupted)
         if was_cleared:
             cleared.append(name)
         if modes is None:

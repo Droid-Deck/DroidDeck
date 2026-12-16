@@ -5035,6 +5035,65 @@ class SharedDataHealTest(unittest.TestCase):
         for path in (mine, mine / "settings.ini", admins, outside):
             self.assertIn("user.wine.sd", os.listxattr(path))
 
+    def interrupt_mode_restore(self, target, mode):
+      chmod = os.chmod
+
+      def stop_before_restore(path, permissions, **options):
+        if Path(path) == target and permissions == mode:
+          raise SystemExit("interrupted")
+        chmod(path, permissions, **options)
+
+      target.chmod(mode)
+      with patch("os.chmod", side_effect=stop_before_restore), self.assertRaisesRegex(SystemExit, "interrupted"):
+        self.heal()
+
+    def test_next_launch_recovers_temporary_permissions_even_after_removing_the_descriptor(self):
+      tool = self.root / "Tool.exe"
+      tool.touch()
+      self.own(tool, self.STALE)
+      self.interrupt_mode_restore(tool, 0o550)
+      self.assertNotIn("user.wine.sd", os.listxattr(tool))
+      self.assertEqual(0o750, self.mode(tool))
+      self.assertEqual(([], []), self.heal())
+      self.assertEqual(0o550, self.mode(tool))
+
+      locked = self.root / "Locked"
+      locked.touch()
+      self.own(locked, self.CURRENT)
+      self.interrupt_mode_restore(locked, 0)
+      self.assertEqual(0o400, self.mode(locked))
+      self.assertEqual(([], []), self.heal())
+      self.assertEqual(0, self.mode(locked))
+
+    def test_interrupted_repair_leaves_a_new_mode_or_replacement_file_alone(self):
+      tool = self.root / "Tool.exe"
+      tool.touch()
+      self.own(tool, self.STALE)
+      self.interrupt_mode_restore(tool, 0o550)
+      tool.chmod(0o600)
+      self.heal()
+      self.assertEqual(0o600, self.mode(tool))
+
+      self.own(tool, self.STALE)
+      self.interrupt_mode_restore(tool, 0o550)
+      replacement = self.root / "replacement"
+      replacement.touch()
+      replacement.chmod(0o750)
+      replacement.replace(tool)
+      self.heal()
+      self.assertEqual(0o750, self.mode(tool))
+      self.assertFalse(any(key.startswith(MODULE["WINE_MODE_PREFIX"]) for key in os.listxattr(self.compat / "pfx")))
+
+    def test_unrecordable_permission_grant_leaves_the_read_only_entry_alone(self):
+      tool = self.root / "Tool.exe"
+      tool.touch()
+      self.own(tool, self.STALE)
+      tool.chmod(0o550)
+      with patch("os.setxattr", side_effect=PermissionError), patch("os.chmod") as change:
+        self.assertEqual(([], []), self.heal())
+        change.assert_not_called()
+      self.assertIn("user.wine.sd", os.listxattr(tool))
+
     def test_a_locked_program_data_folder_is_healed_before_its_entries(self):
         (self.root / "Vendor").mkdir()
         self.own(self.root / "Vendor", self.STALE)
