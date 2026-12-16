@@ -33,6 +33,23 @@ class UpdateCatalogTest(unittest.TestCase):
         current_file(ci, "example/fork", "catalog.json")
         ci.get.assert_called_once_with("/repos/example/fork/contents/catalog.json")
 
+    def test_official_feed_reads_and_publishes_main_unless_a_branch_is_explicit(self):
+        for branch, expected in ((None, "main"), ("dev", "dev")):
+            with self.subTest(branch=branch):
+                ci = Mock()
+                ci.get.return_value = None
+                ci.put.return_value = {}
+                repo = "droid-deck/droiddeck-ci"
+                endpoint = f"/repos/{repo}/contents/catalog.json"
+                with patch("tools.release.update_catalog.build_catalog", return_value={"schema": 1}), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    publish_catalog(Mock(), ci, "Droid-Deck/DroidDeck", repo, "catalog.json", branch)
+                ci.get.assert_called_once_with(f"{endpoint}?ref={expected}")
+                self.assertEqual(expected, ci.put.call_args.args[1]["branch"])
+        ci = Mock()
+        current_file(ci, "Droid-Deck/DroidDeck-CI", "catalog.json")
+        ci.get.assert_called_once_with("/repos/Droid-Deck/DroidDeck-CI/contents/catalog.json?ref=main")
+
     def test_current_file_encodes_explicit_branch_as_one_query_value(self):
         ci = Mock()
         current_file(ci, "example/fork", "catalog.json", "release/Updates+%2F")

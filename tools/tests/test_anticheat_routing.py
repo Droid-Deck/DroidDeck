@@ -237,7 +237,7 @@ class AntiCheatRoutingTest(unittest.TestCase):
         self.assertLess(launcher.index('dd_anticheat "$@"'), launcher.index('dd_components "$depot"'))
         wrapper = COMPAT["extra_wrapper_sh"]("proton")
         self.assertLess(wrapper.index("dd_x86_64_proton() {"), wrapper.index("dd_fallback="))
-        self.assertLess(wrapper.index('droiddeck-fex proton "$here/proton"'), wrapper.index('dd_components "$here"'))
+        self.assertLess(wrapper.index('droiddeck-fex proton "$here"/proton'), wrapper.index('dd_components "$here"'))
         self.assertIn('! dd_x86_64_proton "$d"', wrapper)
 
 

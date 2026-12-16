@@ -32,8 +32,8 @@ class UpdatesMenuTest {
     @Before
     fun setUp() {
         activity = Robolectric.buildActivity(Activity::class.java).setup().get()
-        menu = UpdatesMenu(activity, Handler(Looper.getMainLooper()), lookups::add) { _, sourceId ->
-            AppUpdates.Catalog(null, null, emptyList(), 0L, sourceId = sourceId)
+        menu = UpdatesMenu(activity, Handler(Looper.getMainLooper()), lookups::add) { _, selected, _ ->
+            AppUpdates.Catalog(null, null, emptyList(), 0L, sourceId = selected.id, catalogBranch = selected.catalogBranch)
         }
         menu.start()
         source = menu.sources.single().id

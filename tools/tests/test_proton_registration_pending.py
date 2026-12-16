@@ -39,6 +39,20 @@ def write_tool(directory, executable=True):
 
 
 class ProtonRegistrationPendingTest(unittest.TestCase):
+    def test_both_wrapper_paths_use_the_literal_manifest_executable(self):
+        entry = "bin/John's $HOME proton"
+        wrapper = COMPAT["extra_wrapper_sh"](entry)
+        fex = next(line for line in wrapper.splitlines() if 'droiddeck-fex proton "$here"' in line)
+        store = next(line for line in wrapper.splitlines() if line.startswith("DD_STORE_PROTON="))
+        script = [
+            'here="/a directory"',
+            'set -- ' + fex.split("droiddeck-fex proton ", 1)[1],
+            store,
+            'printf "%s\\n" "$1" "$DD_STORE_PROTON"',
+        ]
+        paths = subprocess.check_output(["bash", "-c", "\n".join(script)], text=True).splitlines()
+        self.assertEqual(paths, ["/a directory/" + entry] * 2)
+
     def make_archive(self, root):
         name = "GE-Proton-test"
         source = root / "export" / name

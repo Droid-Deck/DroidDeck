@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.gpu
 
+import com.droiddeck.launcher.artifact.RepositorySources
 import com.droiddeck.launcher.gpu.GpuInfo.Family
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -203,22 +204,29 @@ class DriverPairsTest {
     }
 
     @Test
-    fun adreno840RanksSourceQualifiedDdTurnipByItsUnqualifiedVersion() {
-        fun bundle(tag: String, sourceId: String): TurnipReleases.Asset {
+    fun autoUsesOnlyOfficialDdTurnipWhileAddedSourcesRemainManualChoices() {
+        val official = RepositorySources.source(TurnipReleases.DD_TURNIP_REPO)
+        val fork = RepositorySources.source("someone/drivers")
+        fun bundle(tag: String, source: RepositorySources.Source, id: String = source.id): TurnipReleases.Asset {
             val kind = DriverPairs.ddTurnip(tag)
             return TurnipReleases.Asset(
-                "Custom", tag, "$tag.zip", "https://example/$tag", 6_000_000, false,
-                "Android + Linux", "0".repeat(64), "$kind:$sourceId", bundle = true, pairKind = kind,
+                source.repository, tag, "$tag.zip", "https://example/$tag", 6_000_000, false,
+                "Android + Linux", "0".repeat(64), TurnipReleases.qualifiedPair(source.repository, id, kind),
+                bundle = true, pairKind = kind, sourceId = id, repository = source.repository,
             )
         }
-        val pairs = DriverPairs.from(TurnipReleases.Check(
-            listOf(bundle("DD-Turnip-v1.2.3", "a".repeat(64)), bundle("DD-Turnip-v2.0.0", "b".repeat(64))),
-            emptyList(), emptyList(), 0L,
-        ))
-        assertEquals(
-            "${DriverPairs.ddTurnip("DD-Turnip-v2.0.0")}:${"b".repeat(64)}",
-            DriverPairs.recommendedKey(gpu(840), pairs),
+        fun pairs(vararg assets: TurnipReleases.Asset) = DriverPairs.from(
+            TurnipReleases.Check(assets.toList(), emptyList(), emptyList(), 0L),
         )
+        val builtin = bundle("DD-Turnip-v1.2.3", official)
+        val custom = bundle("DD-Turnip-v2.0.0", fork)
+        val wrongIdentity = bundle("DD-Turnip-v3.0.0", official, fork.id)
+        val choices = pairs(custom, builtin, wrongIdentity)
+        assertTrue(choices.single { it.key == custom.pair }.complete)
+        assertTrue(choices.single { it.key == custom.pair }.suits(gpu(840)))
+        assertEquals(builtin.pair, DriverPairs.recommendedKey(gpu(840), choices))
+        assertEquals(DriverPairs.DD_TURNIP, DriverPairs.recommendedKey(gpu(840), pairs(custom)))
+        assertEquals(DriverPairs.DD_TURNIP, DriverPairs.recommendedKey(gpu(840), pairs(wrongIdentity)))
     }
 
     @Test

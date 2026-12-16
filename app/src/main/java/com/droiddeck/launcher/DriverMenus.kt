@@ -548,7 +548,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                 val zips = pair.assets
                 val ids = zips.mapIndexed { i, asset ->
                     (if (force) null else installedIdOf(asset))
-                        ?: installAsset(asset, deferSelection = select) { pct -> ui.post { pairPercent = (i * 100 + pct) / zips.size } }.also { downloaded = true }
+                        ?: installAsset(asset) { pct -> ui.post { pairPercent = (i * 100 + pct) / zips.size } }.also { downloaded = true }
                 }
                 if (pair.bundle != null) DriverBundle.get(activity, ids[0])!!.let { listOf(it.androidId, it.linuxId) } else ids
             }
@@ -628,7 +628,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
         else -> TurnipReleases.installedId(activity, asset, TurnipDriver(activity)::isInstalled)
     }
 
-    private fun installAsset(asset: TurnipReleases.Asset, deferSelection: Boolean = false, progress: (Int) -> Unit): String {
+    private fun installAsset(asset: TurnipReleases.Asset, progress: (Int) -> Unit): String {
         var file: File? = null
         try {
             require(asset.sourceId.isNotEmpty()) { "Driver release has no source identity" }
@@ -660,9 +660,8 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                             ?: throw IOException("Installed driver bundle disappeared") else null
                         TurnipReleases.recordDownload(activity, asset, id)
                         if (bundle != null) {
-                            DriverBundle.finishRemoteReplacement(activity, bundle, previousBundle?.id,
-                                deferSelection = deferSelection || SessionPrefs.gpuDriverMode(activity) == SessionPrefs.GPU_DRIVERS_AUTO,
-                            )
+                            // Only the selection callback may change either half of a driver pair.
+                            DriverBundle.finishRemoteReplacement(activity, bundle, previousBundle?.id, deferSelection = true)
                         }
                     },
                 )
@@ -827,7 +826,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
         refreshReleaseRows()
         Thread({
             val problem = try {
-                installAsset(asset, deferSelection = true) { pct ->
+                installAsset(asset) { pct ->
                     ui.post { releaseProgress[assetId] = pct; refreshReleaseRows() }
                 }
                 null

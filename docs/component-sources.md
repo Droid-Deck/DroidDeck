@@ -8,14 +8,17 @@ Each component has its own list. Built-in repositories can be hidden; added
 repositories can also be removed. Hidden sources are not checked and their
 available downloads disappear. Downloaded components remain available offline,
 including after their source is removed. Adding a repository does not install a
-package or change the active component.
+package or change the active component. Added GPU repositories supply manual
+driver choices. Adreno Auto selects DD-Turnip from the built-in Drivers-CI source.
 
 **Updates** uses the same editor. **Update from** explicitly selects the repository
 whose catalog is followed. Hiding that selected repository stops its checks;
 DroidDeck does not switch to another fork. The selected channel stays associated
 with the selected repository.
 
-Leave **Catalog branch** blank to follow the selected repository's default branch.
+With **Catalog branch** blank, the official DroidDeck-CI source reads `main`.
+Added repositories follow their default branch. Official install links require
+the official source on `main` because build identifiers can overlap across forks.
 Set a branch such as `dev` or `wallentx/powervr` to use that branch's catalog instead.
 Branch names are case-sensitive. Branch edits take effect only after **Save**.
 Each branch selection has its own cached catalog, and changing branches preserves
@@ -94,7 +97,8 @@ package identity, version, size, and digest are verified before installation;
 catalog signer text alone is not proof. Another signing key cannot silently
 replace an installed application.
 
-The catalog publisher follows the destination repository's default branch too:
+The publisher uses `main` for Droid-Deck/DroidDeck-CI and the destination
+repository’s default branch for forks.
 
 ```sh
 python3 tools/release/update_catalog.py \

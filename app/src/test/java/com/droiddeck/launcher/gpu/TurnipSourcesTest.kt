@@ -20,6 +20,9 @@ import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 @RunWith(RobolectricTestRunner::class)
@@ -189,38 +192,160 @@ class TurnipSourcesTest {
         )
     }
 
+    private fun ddListing(repo: String, tag: String, name: String = "DD-Turnip-v1.2.3.zip"): String =
+        JSONArray().put(JSONObject().put("id", 2).put("tag_name", tag)
+            .put("assets", JSONArray().put(JSONObject().put("id", 3).put("name", name)
+                .put("browser_download_url", GitHubArtifacts.releaseAssetUrl(repo, tag, name))
+                .put("size", 10).put("digest", "sha256:${"a".repeat(64)}")))).toString()
+
+    private fun withDriverTransport(repos: List<String>, listing: (String) -> String?, test: () -> Unit) {
+        val production = GitHubArtifacts.openConnection
+        try {
+            GitHubArtifacts.clearRateLimits()
+            GitHubArtifacts.openConnection = { url ->
+                val repo = repos.firstOrNull { url.path == "/repos/$it" }
+                val body = if (repo != null) {
+                    JSONObject().put("id", repos.indexOf(repo) + 1).put("full_name", repo).toString()
+                } else {
+                    val index = repos.indices.single { url.path == "/repositories/${it + 1}/releases" }
+                    listing(repos[index])
+                }
+                object : HttpURLConnection(url) {
+                    override fun connect() {}
+                    override fun disconnect() {}
+                    override fun usingProxy() = false
+                    override fun getResponseCode() = if (body == null) 429 else 200
+                    override fun getInputStream() = ByteArrayInputStream(body.orEmpty().toByteArray())
+                }
+            }
+            test()
+        } finally {
+            GitHubArtifacts.openConnection = production
+            GitHubArtifacts.clearRateLimits()
+        }
+    }
+
     @Test
     fun configuredSourceDoesNotAcceptAnOversizedDdTurnipVersion() {
         val context = RuntimeEnvironment.getApplication()
         val source = RepositorySources.source("owner/turnip")
         TurnipReleases.saveSources(context, TurnipReleases.sources(context).map { it.copy(hidden = true) } + source)
         val tag = "DD-Turnip-v9223372036854775808.0.0"
-        val name = "$tag.zip"
-        val production = GitHubArtifacts.openConnection
-        try {
-            GitHubArtifacts.openConnection = { url ->
-                val body = when (url.path) {
-                    "/repos/${source.repository}" -> JSONObject().put("id", 1).put("full_name", source.repository).toString()
-                    "/repositories/1/releases" -> JSONArray().put(JSONObject().put("id", 2).put("tag_name", tag)
-                        .put("assets", JSONArray().put(JSONObject().put("id", 3).put("name", name)
-                            .put("browser_download_url", GitHubArtifacts.releaseAssetUrl(source.repository, tag, name))
-                            .put("size", 10).put("digest", "sha256:${"a".repeat(64)}")))).toString()
-                    else -> error("Unexpected URL $url")
-                }
-                object : HttpURLConnection(url) {
-                    override fun connect() {}
-                    override fun disconnect() {}
-                    override fun usingProxy() = false
-                    override fun getResponseCode() = 200
-                    override fun getInputStream() = ByteArrayInputStream(body.toByteArray())
-                }
-            }
-            val check = TurnipReleases.refresh(context)
-            assertTrue(check.assets.isEmpty())
+        withDriverTransport(listOf(source.repository), { ddListing(it, tag, "$tag.zip") }) {
+            assertTrue(TurnipReleases.refresh(context).assets.isEmpty())
             assertTrue(TurnipReleases.cached(context)!!.assets.isEmpty())
-        } finally {
-            GitHubArtifacts.openConnection = production
-            GitHubArtifacts.clearRateLimits()
+        }
+    }
+
+    @Test
+    fun aVersionedArchiveUnderANightlyTagStaysManualOnBothOfficialAndForkSources() {
+        val context = RuntimeEnvironment.getApplication()
+        val fork = RepositorySources.source("owner/turnip")
+        val official = TurnipReleases.DD_TURNIP_REPO
+        TurnipReleases.saveSources(context, TurnipReleases.sources(context).map { it.copy(hidden = it.repository != official) } + fork)
+        val repos = listOf(official, fork.repository)
+        withDriverTransport(repos, { ddListing(it, "nightly") }) {
+            for (check in listOf(TurnipReleases.refresh(context), TurnipReleases.cached(context)!!)) {
+                assertEquals(repos, check.assets.map { it.repository })
+                assertTrue(check.assets.all { it.bundle && it.name == "DD-Turnip-v1.2.3.zip" })
+                assertNull(DriverPairs.newestDdTurnip(DriverPairs.from(check)))
+            }
+        }
+    }
+
+    @Test
+    fun aHiddenSourceKeepsItsLastGoodOffersWithoutSatisfyingAVisibleFailure() {
+        val context = RuntimeEnvironment.getApplication()
+        val fork = RepositorySources.source("owner/turnip")
+        val official = TurnipReleases.DD_TURNIP_REPO
+        val defaults = TurnipReleases.sources(context).map { it.copy(hidden = true) }
+        TurnipReleases.saveSources(context, defaults + fork)
+        var throttled = false
+        withDriverTransport(listOf(official, fork.repository), { if (throttled) null else ddListing(it, "v1.2.3") }) {
+            val initial = TurnipReleases.refresh(context)
+            TurnipReleases.saveSources(context, defaults + fork.copy(hidden = true))
+            val hidden = TurnipReleases.refresh(context)
+            assertTrue(hidden.assets.isEmpty())
+            assertTrue(hidden.latest.isEmpty())
+            assertEquals(initial.checkedAt, hidden.checkedAt)
+
+            throttled = true
+            TurnipReleases.saveSources(context, defaults.map { it.copy(hidden = it.repository != official) } + fork.copy(hidden = true))
+            val error = runCatching { TurnipReleases.refresh(context) }.exceptionOrNull()
+            assertTrue(error is GitHubArtifacts.RateLimitException)
+
+            TurnipReleases.saveSources(context, defaults + fork)
+            val shown = TurnipReleases.refresh(context)
+            assertTrue(shown.rateLimited)
+            assertEquals(initial.assets.single().id, shown.assets.single().id)
+            assertEquals(initial.latest, shown.latest)
+            assertEquals(initial.checkedAt, shown.checkedAt)
+            TurnipReleases.saveSources(context, defaults + fork.copy(catalogBranch = "other"))
+            assertTrue(TurnipReleases.cached(context)!!.assets.isEmpty())
+            assertTrue(TurnipReleases.cached(context)!!.latest.isEmpty())
+            TurnipReleases.saveSources(context, defaults)
+            TurnipReleases.refresh(context)
+            TurnipReleases.saveSources(context, defaults + fork)
+            assertTrue(TurnipReleases.cached(context)!!.assets.isEmpty())
+        }
+    }
+
+    @Test
+    fun aRefreshThatOutlivesItsSourcePolicyCannotReplaceTheCurrentCatalog() {
+        val context = RuntimeEnvironment.getApplication()
+        val first = RepositorySources.source("owner/turnip")
+        val second = RepositorySources.source("other/turnip")
+        val defaults = TurnipReleases.sources(context).map { it.copy(hidden = true) }
+        TurnipReleases.saveSources(context, defaults + first)
+        val prefs = context.getSharedPreferences("turnip_releases", 0)
+        var editPolicy = false
+        withDriverTransport(listOf(first.repository, second.repository), { repo ->
+            if (editPolicy) TurnipReleases.saveSources(context, defaults + first + second)
+            ddListing(repo, if (editPolicy) "v2.0.0" else "v1.0.0")
+        }) {
+            val initial = TurnipReleases.refresh(context)
+            val before = prefs.getString("latest", null)
+            editPolicy = true
+            val stale = TurnipReleases.refresh(context)
+            assertEquals(before, prefs.getString("latest", null))
+            assertEquals(initial.latest, stale.latest)
+        }
+    }
+
+    @Test
+    fun anOlderWorkerCannotOverwriteTheCatalogOfARecreatedActivity() {
+        val context = RuntimeEnvironment.getApplication()
+        val first = RepositorySources.source("owner/turnip")
+        val second = RepositorySources.source("other/turnip")
+        val defaults = TurnipReleases.sources(context).map { it.copy(hidden = true) }
+        val prefs = context.getSharedPreferences("turnip_releases", 0)
+        for (addSource in listOf(false, true)) {
+            TurnipReleases.saveSources(context, defaults + first)
+            val entered = CountDownLatch(1)
+            val resume = CountDownLatch(1)
+            val older = FutureTask { TurnipReleases.refresh(context) }
+            withDriverTransport(listOf(first.repository, second.repository), { repo ->
+                val stale = Thread.currentThread().name == "old-catalog"
+                if (stale) {
+                    entered.countDown()
+                    check(resume.await(10, TimeUnit.SECONDS))
+                }
+                ddListing(repo, if (stale) "v1.0.0" else "v2.0.0")
+            }) {
+                thread(name = "old-catalog") { older.run() }
+                val newest = try {
+                    assertTrue(entered.await(5, TimeUnit.SECONDS))
+                    if (addSource) TurnipReleases.saveSources(context, defaults + first + second)
+                    TurnipReleases.refresh(context) to prefs.getString("latest", null)
+                } finally {
+                    resume.countDown()
+                }
+                assertEquals(newest.first.latest, older.get(5, TimeUnit.SECONDS).latest)
+                assertEquals(newest.second, prefs.getString("latest", null))
+                val cached = TurnipReleases.cached(context)!!
+                assertEquals(if (addSource) 2 else 1, cached.assets.size)
+                assertTrue(cached.latest.all { it.second == "v2.0.0" })
+            }
         }
     }
 

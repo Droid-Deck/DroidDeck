@@ -265,34 +265,38 @@ class DriverMenusAutoTest {
         val generation = RepositorySources.generation(app, TurnipReleases.SOURCE_SCOPE, builtIns)
         val enteredRecord = CountDownLatch(1)
         val releaseRecord = CountDownLatch(1)
-        val sourceSaveStarted = CountDownLatch(1)
-        val sourceSaved = CountDownLatch(1)
+        val edited = RepositorySources.list(app, TurnipReleases.SOURCE_SCOPE, builtIns).map {
+            if (it.id == source.id) it.copy(hidden = true) else it
+        }
         val errors = ConcurrentLinkedQueue<Throwable>()
         var recorded = false
 
         val installer = thread {
             runCatching {
                 finishRemoteDriverInstall(app, source.id, generation, rollback = { error("unexpected rollback") }) {
+                    check(Thread.holdsLock(RepositorySources.lock))
                     enteredRecord.countDown()
-                    check(releaseRecord.await(2, TimeUnit.SECONDS))
+                    check(releaseRecord.await(10, TimeUnit.SECONDS))
                     recorded = true
                 }
             }.onFailure { errors.add(it) }
         }
-        assertTrue(enteredRecord.await(2, TimeUnit.SECONDS))
-        val policy = thread {
-            sourceSaveStarted.countDown()
-            runCatching {
-                RepositorySources.save(app, TurnipReleases.SOURCE_SCOPE, builtIns,
-                    RepositorySources.list(app, TurnipReleases.SOURCE_SCOPE, builtIns).map {
-                        if (it.id == source.id) it.copy(hidden = true) else it
-                    })
-            }.onFailure { errors.add(it) }
-            sourceSaved.countDown()
+        val policy = thread(start = false) {
+            runCatching { RepositorySources.save(app, TurnipReleases.SOURCE_SCOPE, builtIns, edited) }
+                .onFailure { errors.add(it) }
         }
-        assertTrue(sourceSaveStarted.await(2, TimeUnit.SECONDS))
-        assertFalse(sourceSaved.await(150, TimeUnit.MILLISECONDS))
-        releaseRecord.countDown()
+        try {
+            assertTrue(enteredRecord.await(5, TimeUnit.SECONDS))
+            policy.start()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            fun waitingOnPolicyLock() = policy.state == Thread.State.BLOCKED && policy.stackTrace.any {
+                it.className == RepositorySources::class.java.name && it.methodName == "save"
+            }
+            while (policy.isAlive && !waitingOnPolicyLock() && System.nanoTime() < deadline) Thread.sleep(5)
+            assertTrue("source save never blocked on the policy lock", waitingOnPolicyLock())
+        } finally {
+            releaseRecord.countDown()
+        }
         installer.join(2_000)
         policy.join(2_000)
 

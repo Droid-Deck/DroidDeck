@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.gpu
 
+import com.droiddeck.launcher.artifact.RepositorySources
 import com.droiddeck.launcher.gpu.GpuInfo.Family
 
 object DriverPairs {
@@ -119,12 +120,12 @@ object DriverPairs {
     }
 
     fun from(check: TurnipReleases.Check?): List<DriverPair> {
-        val assets = check?.assets.orEmpty().filter { it.pair.isNotEmpty() }
+        val byKey = check?.assets.orEmpty().filter { it.pair.isNotEmpty() }.groupBy { it.pair }
         val order = listOf(DD_TURNIP, BANNER, BANNER_A8XX, BANNER_ONEUI, BANNER_710, WN_BALANCED, WN_PERFORMANCE, NON_ADRENO)
-        return assets.map { it.pair }.distinct()
+        return byKey.keys
             .sortedBy { key -> order.indexOf(key.substringBefore(':')).let { i -> if (i < 0) order.size else i } }
             .map { key ->
-                val halves = assets.filter { it.pair == key }
+                val halves = byKey.getValue(key)
                 val pairKinds = halves.map { it.pairKind }.filter { it.isNotEmpty() }.distinct()
                 val kind = pairKinds.singleOrNull().orEmpty()
                 val (classifiedName, families) = kind.takeIf { it.isNotEmpty() }?.let(::describe)
@@ -172,10 +173,17 @@ object DriverPairs {
         return listed(kbase) ?: listed(family) ?: kbase ?: family
     }
 
+    private val ddTurnipSourceId by lazy { RepositorySources.source(TurnipReleases.DD_TURNIP_REPO).id }
+
+    // Added repositories supply manual choices. Auto only follows the built-in DD-Turnip feed.
     fun newestDdTurnip(pairs: List<DriverPair>): String? = pairs
-        .filter { it.key.startsWith("$DD_TURNIP:") && it.complete }
         .mapNotNull { pair ->
-            ddTurnipVersion(pair.assets.firstOrNull()?.pairKind ?: pair.key)?.let { pair to it }
+            val bundle = pair.bundle ?: return@mapNotNull null
+            if (pair.key != pair.pairKind || !pair.key.startsWith("$DD_TURNIP:")) return@mapNotNull null
+            val official = bundle.repository == TurnipReleases.DD_TURNIP_REPO && bundle.sourceId == ddTurnipSourceId
+            val legacy = bundle.repository.isEmpty() && bundle.sourceId.isEmpty() && bundle.source == "DroidDeck"
+            if (!official && !legacy) return@mapNotNull null
+            ddTurnipVersion(pair.pairKind)?.let { pair to it }
         }
         .maxWithOrNull { first, second -> first.second.compareTo(second.second) }
         ?.first?.key

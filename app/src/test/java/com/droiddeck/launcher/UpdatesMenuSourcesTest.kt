@@ -136,6 +136,23 @@ class UpdatesMenuSourcesTest {
     }
 
     @Test
+    fun changingThePersistedBranchWithoutTheEditorCallbackRejectsTheOldCatalogBeforePermission() {
+        val source = menu.sources.single()
+        menu.actions().onFollow(AppUpdates.Follow(AppUpdates.Channel.STABLE))
+        val selected = release("selected")
+        activity.getSharedPreferences("app_updates", 0).edit().putString(
+            AppUpdates.catalogCacheKey(source), AppUpdates.writeCatalog(catalog(selected)).toString(),
+        ).commit()
+        val cached = requireNotNull(AppUpdates.cached(activity, source.id))
+        menu.catalog = cached
+        AppUpdates.saveSources(activity, listOf(source.copy(catalogBranch = "dev")))
+        menu.actions().onInstall(requireNotNull(cached.stable))
+        assertEquals(activity.getString(R.string.upd_no_download), menu.error)
+        assertFalse(menu.askPermission)
+        assertNull(menu.stage)
+    }
+
+    @Test
     fun savingSourcesCancelsPendingInstallPermission() {
         respondWith(404)
         menu.actions().onFollow(AppUpdates.Follow(AppUpdates.Channel.STABLE))

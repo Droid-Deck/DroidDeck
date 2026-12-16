@@ -14,6 +14,7 @@ import urllib.parse
 import urllib.request
 
 API = "https://api.github.com"
+OFFICIAL_CI_REPO = "Droid-Deck/DroidDeck-CI"
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 PR_TAG = re.compile(r"^pr-([1-9][0-9]*)$")
 MAIN_TAG = re.compile(r"^main-([0-9a-f]{7,40})$")
@@ -530,7 +531,15 @@ def build_catalog(source: GitHub, ci: GitHub, source_repo: str, ci_repo: str, pr
     }
 
 
+def catalog_branch(repo: str, branch: str | None) -> str | None:
+    # Shipped clients and published build links read the official feed on main.
+    if branch is None and repo.lower() == OFFICIAL_CI_REPO.lower():
+        return "main"
+    return branch
+
+
 def current_file(ci: GitHub, repo: str, path: str, branch: str | None = None):
+    branch = catalog_branch(repo, branch)
     ref = f"?ref={q(branch)}" if branch is not None else ""
     try:
         return ci.get(f"/repos/{repo}/contents/{q(path)}{ref}")
@@ -548,6 +557,7 @@ def previous_catalog(old: dict | None) -> dict | None:
 
 
 def publish_catalog(source: GitHub, ci: GitHub, source_repo: str, ci_repo: str, path: str, branch: str | None = None):
+    branch = catalog_branch(ci_repo, branch)
     for attempt in range(4):
         old = current_file(ci, ci_repo, path, branch)
         catalog = build_catalog(source, ci, source_repo, ci_repo, previous_catalog(old))
@@ -585,9 +595,9 @@ def publish_catalog(source: GitHub, ci: GitHub, source_repo: str, ci_repo: str, 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--source-repo", default="Droid-Deck/DroidDeck")
-    parser.add_argument("--ci-repo", default="Droid-Deck/DroidDeck-CI")
+    parser.add_argument("--ci-repo", default=OFFICIAL_CI_REPO)
     parser.add_argument("--path", default="catalog.json")
-    parser.add_argument("--branch", help="Publish to this branch instead of the repository's default branch")
+    parser.add_argument("--branch", help="Catalog branch (defaults to main for official CI and the repository default for forks)")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     if args.branch is not None:

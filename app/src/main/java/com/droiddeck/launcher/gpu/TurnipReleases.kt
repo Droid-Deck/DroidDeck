@@ -19,6 +19,7 @@ object TurnipReleases {
     private const val KEY_RELEASE = "latest"
     private const val KEY_DOWNLOADS = "downloads"
     private val downloadReceiptsLock = Any()
+    @Volatile private var latestRefresh: Any? = null
 
     const val SOURCE_SCOPE = "gpu/turnip"
 
@@ -65,11 +66,10 @@ object TurnipReleases {
             val gpus = if (m.groupValues[3] == "Axxx") "all Adreno" else m.groupValues[3]
             Kind(m.groupValues[1].isNotEmpty(), "$gpus · $flavour", "wn-" + m.groupValues[2])
         },
-        Adapter("DroidDeck", "droid-deck/drivers-ci") { name, tag ->
+        Adapter("DroidDeck", DD_TURNIP_REPO) { name, tag ->
             if (!Regex("""^DD-Turnip-v\d+\.\d+\.\d+\.zip$""").matches(name)) return@Adapter null
-            val pair = DriverPairs.ddTurnip(tag)
-            if (DriverPairs.ddTurnipVersion(pair) == null) return@Adapter null
-            Kind(false, "Android + Linux · all Adreno", pair, bundle = true)
+            if (DriverPairs.ddTurnipVersion(name.removeSuffix(".zip")) == null) return@Adapter null
+            Kind(false, "Android + Linux · all Adreno", DriverPairs.ddTurnip(tag), bundle = true)
         },
         Adapter(NON_ADRENO_LABEL, NON_ADRENO_REPO, prerelease = true) { name, _ ->
             val match = Regex("""^(RADV-Xclipse(?:-[A-Za-z0-9]+)*?|PanVK-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*?)-Pair\.zip$""")
@@ -79,6 +79,7 @@ object TurnipReleases {
         },
     )
 
+    internal const val DD_TURNIP_REPO = "droid-deck/drivers-ci"
     const val NON_ADRENO_REPO = "the412banner/droiddeck-nonadreno-drivers"
     const val NON_ADRENO_LABEL = "Non-Adreno"
 
@@ -97,25 +98,54 @@ object TurnipReleases {
 
     fun cached(context: Context): Check? {
         val raw = prefs(context).getString(KEY_RELEASE, null) ?: return null
-        val visible = visibleSources(context).map { it.id }.toSet()
+        val visible = visibleSources(context).associateBy { it.repository }
         return runCatching { parse(JSONObject(raw), visible) }.getOrNull()
     }
 
     fun refresh(context: Context): Check {
-        val previous = prefs(context).getString(KEY_RELEASE, null)?.let {
-            runCatching { parse(JSONObject(it), null) }.getOrNull()
+        val request = Any()
+        val generation: Long
+        val configuredSources: List<RepositorySources.Source>
+        val visible: Map<String, RepositorySources.Source>
+        synchronized(RepositorySources.lock) {
+            latestRefresh = request
+            val (revision, rows) = RepositorySources.listedWithGeneration(context, SOURCE_SCOPE, sourceBuiltIns())
+            generation = revision
+            configuredSources = rows
+            visible = visibleSources(context).associateBy { it.repository }
         }
+        val previous = prefs(context).getString(KEY_RELEASE, null)?.let { raw ->
+            runCatching { JSONObject(raw) }.getOrNull()
+        }
+        val configuredByRepo = configuredSources.associateBy { it.repository }
+        fun previousRows(key: String): Map<String, List<JSONObject>> {
+            val rows = previous?.optJSONArray(key) ?: return emptyMap()
+            return (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }
+                .groupBy { cachedSource(it, configuredByRepo)?.id.orEmpty() }
+        }
+        val previousAssets = previousRows("assets")
+        val previousLatest = previousRows("latest")
         val assets = JSONArray()
         val latest = JSONArray()
         val failed = ArrayList<String>()
         var lastError: Exception? = null
         var rateLimited = false
-        val visibleSources = visibleSources(context)
-        for (configured in visibleSources) {
+        // Iterate in configured order even when a source is hidden or cannot be checked.
+        for (configured in configuredSources) {
+            if (latestRefresh !== request) break
+            fun carryOver() {
+                previousAssets[configured.id]?.forEach { assets.put(it) }
+                previousLatest[configured.id]?.forEach { latest.put(it) }
+            }
+            if (configured.repository !in visible) {
+                carryOver()
+                continue
+            }
             try {
                 val releases = GitHubArtifacts.refreshReleases(
                     context, SOURCE_SCOPE, sourceBuiltIns(), configured,
                     maxPages = if (configured.repository == NON_ADRENO_REPO) 5 else 3,
+                    cancelled = { latestRefresh !== request },
                 )
                 val source = RepositorySources.visible(context, SOURCE_SCOPE, sourceBuiltIns()).single { it.id == configured.id }
                 val preferred = SOURCES.firstOrNull { it.repo == source.repository }
@@ -139,53 +169,64 @@ object TurnipReleases {
                             .put("url", a.url).put("size", a.size)
                             .put("linux", linux).put("label", label).put("sha256", a.sha256).put("pair", pair).put("pairKind", kind.pair)
                             .put("bundle", kind.bundle).put("sourceId", source.id).put("repository", source.repository)
+                            .putOpt("catalogBranch", source.catalogBranch)
                             .put("repositoryId", source.repositoryId).put("releaseId", r.id).put("assetId", a.id)
                             .put("updatedAt", a.updatedAt))
                     }
                 }
                 if (newest != null) latest.put(JSONObject().put("source", preferred?.label ?: source.repository)
-                    .put("tag", newest).put("sourceId", source.id).put("repository", source.repository))
+                    .put("tag", newest).put("sourceId", source.id).put("repository", source.repository)
+                    .put("repositoryId", source.repositoryId).putOpt("catalogBranch", source.catalogBranch))
             } catch (e: Exception) {
                 failed.add(configured.repository)
                 if (lastError == null || GitHubArtifacts.isRateLimited(e)) lastError = e
                 rateLimited = rateLimited || GitHubArtifacts.isRateLimited(e)
-                previous?.assets?.filter { it.sourceId == configured.id }?.forEach { assets.put(encode(it)) }
-                val knownLabel = SOURCES.firstOrNull { it.repo == configured.repository }?.label
-                previous?.latest?.filter { it.first == knownLabel || it.first == configured.repository }?.forEach {
-                    latest.put(JSONObject().put("source", it.first).put("tag", it.second)
-                        .put("sourceId", configured.id).put("repository", configured.repository))
-                }
+                carryOver()
             }
         }
-        val allFailed = failed.isNotEmpty() && failed.size == visibleSources.size
-        if (allFailed && assets.length() == 0) throw lastError ?: IOException("no source answered")
+
+        val noneRefreshed = failed.size == visible.size
+        val checkedAt = if (noneRefreshed) previous?.optLong("checkedAt") ?: 0L else System.currentTimeMillis()
         val stored = JSONObject().put("assets", assets).put("latest", latest)
-            .put("failed", JSONArray(failed)).put("checkedAt", if (allFailed) previous?.checkedAt ?: 0L else System.currentTimeMillis())
-        prefs(context).edit().putString(KEY_RELEASE, stored.toString()).apply()
-        val current = visibleSources(context).map { it.id }.toSet()
-        return parse(stored, current, rateLimited)
+            .put("failed", JSONArray(failed)).put("checkedAt", checkedAt)
+        val check = parse(stored, visible, rateLimited)
+        val raw = stored.toString()
+        synchronized(RepositorySources.lock) {
+            if (latestRefresh !== request || generation != RepositorySources.generation(context, SOURCE_SCOPE, sourceBuiltIns())) {
+                return cached(context) ?: Check(emptyList(), emptyList(), emptyList(), 0L)
+            }
+            if (failed.isNotEmpty() && noneRefreshed && check.assets.isEmpty()) {
+                throw lastError ?: IOException("no source answered")
+            }
+            prefs(context).edit().putString(KEY_RELEASE, raw).apply()
+        }
+        return check
     }
 
     internal fun qualifiedPair(repository: String, sourceId: String, pair: String): String =
         if (repository in sourceBuiltIns()) pair else "$pair:$sourceId"
 
-    private fun encode(a: Asset): JSONObject = JSONObject().put("source", a.source).put("tag", a.tag)
-        .put("name", a.name).put("url", a.url).put("size", a.size).put("linux", a.linux)
-        .put("label", a.label).put("sha256", a.sha256).put("pair", a.pair).put("pairKind", a.pairKind).put("bundle", a.bundle)
-        .put("sourceId", a.sourceId).put("repository", a.repository).put("repositoryId", a.repositoryId)
-        .put("releaseId", a.releaseId).put("assetId", a.assetId).put("updatedAt", a.updatedAt)
+    private fun cachedSource(row: JSONObject, sources: Map<String, RepositorySources.Source>): RepositorySources.Source? {
+        val repository = row.optString("repository").ifEmpty {
+            SOURCES.firstOrNull { it.label == row.optString("source") }?.repo.orEmpty()
+        }
+        val source = sources[repository] ?: return null
+        val id = row.optString("sourceId")
+        val binding = row.optLong("repositoryId")
+        if (id.isNotEmpty() && id != source.id) return null
+        if (binding != 0L && source.repositoryId != null && binding != source.repositoryId) return null
+        if (row.optString("catalogBranch") != source.catalogBranch.orEmpty()) return null
+        return source
+    }
 
-    private fun parse(json: JSONObject, visible: Set<String>?, rateLimited: Boolean = false): Check {
+    private fun parse(json: JSONObject, visible: Map<String, RepositorySources.Source>, rateLimited: Boolean = false): Check {
         val out = ArrayList<Asset>()
         val list = json.getJSONArray("assets")
         for (i in 0 until list.length()) {
             val a = list.getJSONObject(i)
-            val legacyAdapter = SOURCES.firstOrNull { it.label == a.optString("source") }
-            val repository = a.optString("repository").ifEmpty { legacyAdapter?.repo.orEmpty() }
-            val sourceId = a.optString("sourceId").ifEmpty {
-                repository.takeIf { it.isNotEmpty() }?.let { RepositorySources.source(it).id }.orEmpty()
-            }
-            if (visible != null && (sourceId.isEmpty() || sourceId !in visible)) continue
+            val source = cachedSource(a, visible) ?: continue
+            val repository = source.repository
+            val sourceId = source.id
             val tag = a.getString("tag")
             val name = a.getString("name")
             val pair = a.optString("pair", "")
@@ -205,17 +246,14 @@ object TurnipReleases {
         val latest = ArrayList<Pair<String, String>>()
         val l = json.optJSONArray("latest") ?: JSONArray()
         for (i in 0 until l.length()) l.getJSONObject(i).let { row ->
-            val sourceId = row.optString("sourceId").ifEmpty {
-                SOURCES.firstOrNull { it.label == row.optString("source") }?.repo?.let { RepositorySources.source(it).id }.orEmpty()
-            }
-            if (visible == null || sourceId in visible) latest.add(row.getString("source") to row.getString("tag"))
+            if (cachedSource(row, visible) != null) latest.add(row.getString("source") to row.getString("tag"))
         }
         val failed = ArrayList<String>()
         val f = json.optJSONArray("failed") ?: JSONArray()
         for (i in 0 until f.length()) {
             val key = f.getString(i)
             val repository = SOURCES.firstOrNull { it.label == key }?.repo ?: key
-            if (visible == null || RepositorySources.source(repository).id in visible) failed.add(repository)
+            if (repository in visible) failed.add(repository)
         }
         return Check(out, latest, failed, json.optLong("checkedAt"), rateLimited)
     }

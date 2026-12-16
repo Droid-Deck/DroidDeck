@@ -14,6 +14,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertTrue
@@ -22,6 +23,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 
@@ -439,18 +441,97 @@ class AppUpdatesTest {
         AppUpdates.saveSources(context, AppUpdates.sources(context).map {
             if (it.id == official.id) it.copy(hidden = false) else it
         })
-        assertNull(AppUpdates.cached(context, official.id))
+        assertNotNull(AppUpdates.cached(context, official.id))
         assertFalse(context.getSharedPreferences("app_updates", 0).contains("catalog"))
 
         val main = AppUpdates.saveSources(context, AppUpdates.sources(context).map {
             if (it.id == official.id) it.copy(catalogBranch = "main") else it
         }).single { it.id == official.id }
         context.getSharedPreferences("app_updates", 0).edit()
+            .remove(AppUpdates.catalogCacheKey(main))
             .putString("catalog:${official.id}", AppUpdates.writeCatalog(catalog).toString())
             .commit()
         assertNotNull(AppUpdates.cached(context, official.id))
         assertTrue(context.getSharedPreferences("app_updates", 0).contains(AppUpdates.catalogCacheKey(main)))
         assertFalse(context.getSharedPreferences("app_updates", 0).contains("catalog:${official.id}"))
+    }
+
+    @Test
+    fun pendingPermissionUsesTheReparsedOfferOnlyWhenTheSourceChannelAndApkStillMatch() {
+        val selected = Follow(Channel.TEST, 93, "source-1")
+        val pending = AppUpdates.PendingInstall(selected, "dev", catalog.tests.single())
+        fun parsed(json: JSONObject = AppUpdates.writeCatalog(catalog)) =
+            AppUpdates.readCachedCatalog(json, selected.sourceId, "dev")
+        val fresh = parsed()
+        assertSame(fresh.tests.single(), pending.resolve(fresh, selected))
+        assertNull(pending.resolve(fresh, selected.copy(channel = Channel.STABLE)))
+        assertNull(pending.resolve(fresh, selected.copy(pr = 94)))
+        assertNull(pending.resolve(fresh, selected.copy(sourceId = "source-2")))
+        assertNull(pending.resolve(AppUpdates.readCachedCatalog(AppUpdates.writeCatalog(catalog), "source-2", "dev"), selected))
+        assertNull(pending.resolve(AppUpdates.readCachedCatalog(AppUpdates.writeCatalog(catalog), selected.sourceId, "other"), selected))
+        assertNull(pending.resolve(parsed(JSONObject()), selected))
+        for ((key, value) in listOf("commit" to "bbbbbbb", "tag" to "replacement", "pr" to 94)) {
+            val json = AppUpdates.writeCatalog(catalog)
+            json.getJSONArray("tests").getJSONObject(0).put(key, value)
+            assertNull(key, pending.resolve(parsed(json), selected))
+        }
+        for ((key, value) in listOf("url" to "https://github.com/other", "sha256" to "b".repeat(64),
+            "signerSha256" to "c".repeat(64), "packageName" to "other", "versionCode" to 10)) {
+            val json = AppUpdates.writeCatalog(catalog)
+            json.getJSONArray("tests").getJSONObject(0).getJSONObject("apk").put(key, value)
+            assertNull(key, pending.resolve(parsed(json), selected))
+        }
+        val history = AppUpdates.Catalog(stable, release("bbbbbbb"), emptyList(), 0L,
+            sourceId = selected.sourceId, previews = listOf(release("bbbbbbb"), release("aaaaaaa")))
+        val follow = Follow(Channel.NIGHTLY, sourceId = selected.sourceId)
+        val older = AppUpdates.PendingInstall(follow, "dev", history.previewBuilds.last())
+        val reparsed = parsed(AppUpdates.writeCatalog(history))
+        assertSame(reparsed.previewBuilds.last(), older.resolve(reparsed, follow))
+    }
+
+    @Test
+    fun officialCatalogUsesMainForBlankBranchesAndForksUseTheirOwnDefault() {
+        val context = RuntimeEnvironment.getApplication()
+        val official = AppUpdates.sources(context).single()
+        val custom = RepositorySources.source("example/droiddeck-ci")
+        AppUpdates.saveSources(context, listOf(official, custom))
+        assertEquals(AppUpdates.catalogCacheKey(official.copy(catalogBranch = "main")), AppUpdates.catalogCacheKey(official))
+        assertTrue(AppUpdates.catalogCacheKey(custom).endsWith(":default"))
+        val production = GitHubArtifacts.openConnection
+        val queries = mutableListOf<String?>()
+        try {
+            GitHubArtifacts.clearRateLimits()
+            GitHubArtifacts.openConnection = { url ->
+                val repo = if (url.path.startsWith("/repos/")) url.path.removePrefix("/repos/") else
+                    if (url.path.contains("/123/")) official.repository else custom.repository
+                val body = if (url.path.startsWith("/repos/")) {
+                    JSONObject().put("id", if (repo == official.repository) 123 else 456).put("full_name", repo)
+                } else {
+                    queries.add(url.query)
+                    val bytes = JSONObject().put("schema", 1).put("ciRepo", repo)
+                        .put("sourceRepo", "Droid-Deck/DroidDeck").toString().toByteArray()
+                    JSONObject().put("type", "file").put("path", "catalog.json").put("encoding", "base64")
+                        .put("size", bytes.size).put("content", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP))
+                }.toString().toByteArray()
+                object : HttpURLConnection(url) {
+                    override fun connect() {}
+                    override fun disconnect() {}
+                    override fun usingProxy() = false
+                    override fun getResponseCode() = 200
+                    override fun getInputStream() = ByteArrayInputStream(body)
+                }
+            }
+            AppUpdates.refresh(context, official.id)
+            AppUpdates.refresh(context, custom.id)
+            val rows = AppUpdates.sources(context).map { if (it.id == custom.id) it.copy(catalogBranch = "dev") else it }
+            AppUpdates.saveSources(context, rows)
+            assertEquals("dev", AppUpdates.refresh(context, custom.id).catalogBranch)
+            assertEquals("dev", AppUpdates.cached(context, custom.id)?.catalogBranch)
+            assertEquals(listOf("ref=main", null, "ref=dev"), queries)
+        } finally {
+            GitHubArtifacts.openConnection = production
+            GitHubArtifacts.clearRateLimits()
+        }
     }
 
     @Test

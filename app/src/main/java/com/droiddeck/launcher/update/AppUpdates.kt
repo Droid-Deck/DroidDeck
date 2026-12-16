@@ -36,7 +36,7 @@ object AppUpdates {
 
     data class Follow(val channel: Channel, val pr: Int = 0, val sourceId: String = "")
 
-    class Apk(
+    data class Apk(
         val name: String,
         val url: String,
         val size: Long,
@@ -88,9 +88,27 @@ object AppUpdates {
         val recentPreviews: List<PreviewChange> = emptyList(),
         val sourceId: String = "",
         val previews: List<Release> = emptyList(),
+        /** The saved branch selector captured with the catalog. Null selects the source's default. */
+        val catalogBranch: String? = null,
     ) {
         /** Every published Preview build, newest commit first; older catalogs only name the newest. */
         val previewBuilds: List<Release> get() = previews.ifEmpty { listOfNotNull(preview) }
+    }
+
+    internal class PendingInstall(
+        private val follow: Follow,
+        private val branch: String?,
+        private val requested: Release,
+    ) {
+        fun resolve(catalog: Catalog?, selected: Follow): Release? {
+            if (catalog == null || selected != follow || catalog.sourceId != follow.sourceId ||
+                catalog.catalogBranch != branch || requested.apk == null) return null
+            fun matches(candidate: Release) = candidate.tag == requested.tag && candidate.pr == requested.pr &&
+                candidate.commit == requested.commit && candidate.versionCode == requested.versionCode &&
+                candidate.apk == requested.apk
+            return release(catalog, selected)?.takeIf(::matches)
+                ?: if (selected.channel == Channel.NIGHTLY) catalog.previewBuilds.firstOrNull(::matches) else null
+        }
     }
 
     @JvmStatic fun sourceBuiltIns(): List<String> = listOf(CI_REPO)
@@ -436,7 +454,7 @@ object AppUpdates {
                     } else null
                 val editor = preferences.edit().remove(legacyScopedKey)
                 if (sourceId == RepositorySources.source(CI_REPO).id) editor.remove(KEY_CATALOG)
-                if (source.catalogBranch == "main" && legacyRaw != null) {
+                if (catalogRef(source) == "main" && legacyRaw != null) {
                     editor.putString(cacheKey, legacyRaw)
                     raw = legacyRaw
                 }
@@ -445,7 +463,9 @@ object AppUpdates {
             val cachedRaw = raw ?: return@synchronized null
             Triple(source, generation, cachedRaw)
         } ?: return null
-        val catalog = runCatching { readCachedCatalog(JSONObject(snapshot.third), sourceId) }.getOrNull() ?: return null
+        val catalog = runCatching {
+            readCachedCatalog(JSONObject(snapshot.third), sourceId, snapshot.first.catalogBranch)
+        }.getOrNull() ?: return null
         return runCatching {
             RepositorySources.whileCurrent(
                 context, SOURCE_SCOPE, sourceBuiltIns(), snapshot.first, snapshot.second,
@@ -460,10 +480,18 @@ object AppUpdates {
                 ?: throw IOException("The selected update source is hidden or unavailable")
             selected to RepositorySources.generation(context, SOURCE_SCOPE, sourceBuiltIns())
         }
+        return refreshCatalog(context, source, generation)
+    }
+
+    /** The official feed and its published links use main. A fork can follow its repository default. */
+    internal fun catalogRef(source: RepositorySources.Source): String? =
+        source.catalogBranch ?: "main".takeIf { source.repository.equals(CI_REPO, ignoreCase = true) }
+
+    internal fun refreshCatalog(context: Context, source: RepositorySources.Source, generation: Long): Catalog {
         val checkedAt = System.currentTimeMillis()
         val published = try {
             JSONObject(GitHubArtifacts.readRepositoryFile(
-                context, SOURCE_SCOPE, sourceBuiltIns(), source, "catalog.json", source.catalogBranch,
+                context, SOURCE_SCOPE, sourceBuiltIns(), source, "catalog.json", catalogRef(source),
                 1024 * 1024, generation,
             ).toString(Charsets.UTF_8))
         } catch (error: GitHubArtifacts.HttpException) {
@@ -472,7 +500,7 @@ object AppUpdates {
         }
         val catalog = try {
             readPublishedCatalog(published, context.packageName, checkedAt, expectedSourceRepo = null,
-                expectedCiRepo = source.repository, sourceId = source.id)
+                expectedCiRepo = source.repository, sourceId = source.id, catalogBranch = source.catalogBranch)
         } catch (e: IOException) {
             throw IOException(context.getString(R.string.appupd_catalog_rejected, e.message), e)
         }
@@ -496,7 +524,7 @@ object AppUpdates {
     internal fun catalogCacheKey(source: RepositorySources.Source): String {
         val branch = RepositorySources.normalizeCatalogBranch(source.catalogBranch)
         require(branch == source.catalogBranch) { "Repository source branch is not normalized" }
-        val selector = branch?.let {
+        val selector = catalogRef(source)?.let {
             "ref:${RepositorySources.sha256(it.toByteArray(Charsets.UTF_8))}"
         } ?: "default"
         return "$KEY_CATALOG:$CATALOG_CACHE_VERSION:${source.id}:$selector"
@@ -509,6 +537,7 @@ object AppUpdates {
         expectedSourceRepo: String? = REPO,
         expectedCiRepo: String = CI_REPO,
         sourceId: String = "",
+        catalogBranch: String? = null,
     ): Catalog {
         val schema = root.optInt("schema")
         val sourceRepo = root.optString("sourceRepo")
@@ -544,6 +573,7 @@ object AppUpdates {
                 .map { readPublishedRelease(previews.getJSONObject(it), packageName, canonicalSource, canonicalCi) }
                 .filter { it.pr == 0 }
                 .distinctBy { it.commit.lowercase() },
+            catalogBranch,
         )
     }
 
@@ -699,7 +729,7 @@ object AppUpdates {
         .put("summary", c.summary)
         .put("publishedAt", c.publishedAt)
 
-    internal fun readCachedCatalog(o: JSONObject, sourceId: String = ""): Catalog {
+    internal fun readCachedCatalog(o: JSONObject, sourceId: String = "", catalogBranch: String? = null): Catalog {
         val tests = o.optJSONArray("tests") ?: JSONArray()
         val preview = o.optJSONObject("preview") ?: o.optJSONObject("nightly")
         val recentPreviews = o.optJSONArray("recentPreviews") ?: JSONArray()
@@ -716,6 +746,7 @@ object AppUpdates {
                 .take(10),
             sourceId,
             (0 until previews.length()).map { readCachedRelease(previews.getJSONObject(it)) },
+            catalogBranch,
         )
     }
 

@@ -3376,7 +3376,7 @@ class GameEnvironmentTest(unittest.TestCase):
                                                                  COMPAT["EXTRA_WRAPPER"], "toolmanifest.vdf" + COMPAT["ORIGINAL_SUFFIX"]]))
             self.assertIn("/%s %%verb%%" % COMPAT["EXTRA_WRAPPER"], (extra / "toolmanifest.vdf").read_text())
             self.assertIn('"/proton %verb%"', (extra / ("toolmanifest.vdf" + COMPAT["ORIGINAL_SUFFIX"])).read_text())
-            self.assertIn('"$here/proton"', (extra / COMPAT["EXTRA_WRAPPER"]).read_text())
+            self.assertIn('"$here"/proton', (extra / COMPAT["EXTRA_WRAPPER"]).read_text())
             self.assertIn("GE-Proton11-7", [entry["name"] for entry in COMPAT["tool_catalog"](str(home), None)])
 
     def test_droiddeck_proton_is_adopted_and_labelled_like_any_other_extra(self):
@@ -3399,7 +3399,7 @@ class GameEnvironmentTest(unittest.TestCase):
             self.assertIn('"DroidDeck-Proton-11-7.5"', compat)
             self.assertIn('"display_name" "DroidDeck-Proton 11-7.5 (Compatible)"', compat)
             self.assertNotIn("require_tool_appid", (extra / "toolmanifest.vdf").read_text())
-            self.assertIn('"$here/proton"', (extra / COMPAT["EXTRA_WRAPPER"]).read_text())
+            self.assertIn('"$here"/proton', (extra / COMPAT["EXTRA_WRAPPER"]).read_text())
             catalog = COMPAT["tool_catalog"](str(home), None)
             self.assertIn({"name": "DroidDeck-Proton-11-7.5", "display": "DroidDeck-Proton 11-7.5 (Compatible)",
                            "dir": "DroidDeck-Proton 11-7.5", "valve": False}, catalog)
