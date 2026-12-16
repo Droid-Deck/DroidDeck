@@ -30,7 +30,14 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
@@ -82,6 +89,8 @@ internal object NexusView {
     /** The mod whose page is open, and the game it was opened for. */
     var open by mutableStateOf<Pair<NexusMods.Mod, Long>?>(null)
     val grid = LazyGridState()
+    /** Set while the browser is scrolled down, when the title, search and chips give their room to the grid. */
+    var tucked by mutableStateOf(false)
     /** Steam app id to its Nexus game, filled as each is looked up; a game Nexus lacks maps to null, a failed lookup stays out. */
     val games = mutableStateMapOf<Long, NexusGames.Game?>()
 }
@@ -176,14 +185,16 @@ internal fun NexusPage(s: FrontEndState, modifier: Modifier) {
     }
     val colors = MaterialTheme.colorScheme
     Column(modifier) {
-        ModeHeader(
-            stringResource(R.string.rail_nexus), NexusView.query, { NexusView.query = it },
-            placeholder = stringResource(R.string.nexus_search), inlineWhenStacked = true,
-            lead = {
-                Text(stringResource(R.string.rail_nexus), fontSize = if (LocalNarrowPane.current) 20.sp else 24.sp, fontWeight = FontWeight.Bold,
-                    color = colors.onBackground, maxLines = 1, modifier = Modifier.padding(end = 4.dp))
-            },
-        ) { DisplayButton() }
+        AnimatedVisibility(!(NexusView.tucked && current != null), enter = expandVertically(), exit = shrinkVertically()) {
+            ModeHeader(
+                stringResource(R.string.rail_nexus), NexusView.query, { NexusView.query = it },
+                placeholder = stringResource(R.string.nexus_search), inlineWhenStacked = true,
+                lead = {
+                    Text(stringResource(R.string.rail_nexus), fontSize = if (LocalNarrowPane.current) 20.sp else 24.sp, fontWeight = FontWeight.Bold,
+                        color = colors.onBackground, maxLines = 1, modifier = Modifier.padding(end = 4.dp))
+                },
+            ) { DisplayButton() }
+        }
         when {
             // Until a first match comes in, the page waits rather than saying none of the games are on Nexus.
             current == null && !targets.done -> {
@@ -237,21 +248,38 @@ private fun NexusBrowser(targets: List<NexusTarget>, current: NexusTarget, insta
         load()
     }
     val mine = installed.filter { it.key == current.target.key }
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (t in targets) TabChip(t.target.name, t.target.key == current.target.key, Modifier.testTag("nexus-game-${t.target.key}")) {
-            NexusView.game = t.target.key
-            NexusPageNotes.note = null
-            NexusView.installedOnly = false
+    // Scrolling down gives the header's room to the grid, and any scroll back up, or reaching the top, brings it back.
+    DisposableEffect(Unit) { onDispose { NexusView.tucked = false } }
+    LaunchedEffect(Unit) {
+        var last = NexusView.grid.firstVisibleItemIndex to NexusView.grid.firstVisibleItemScrollOffset
+        snapshotFlow { NexusView.grid.firstVisibleItemIndex to NexusView.grid.firstVisibleItemScrollOffset }.collect { now ->
+            val down = now.first > last.first || (now.first == last.first && now.second > last.second + 12)
+            val up = now.first < last.first || (now.first == last.first && now.second < last.second)
+            if (now.first == 0 && now.second == 0) NexusView.tucked = false
+            else if (down) NexusView.tucked = true
+            else if (up) NexusView.tucked = false
+            if (down || up) last = now
         }
     }
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (sort in NexusMods.Sort.entries) TabChip(sortLabel(sort), !NexusView.installedOnly && NexusView.sort == sort,
-            Modifier.testTag("nexus-sort-${sort.name.lowercase()}")) {
-            NexusView.sort = sort
-            NexusView.installedOnly = false
-        }
-        TabChip("${stringResource(R.string.nexus_section_installed)} · ${mine.size}", NexusView.installedOnly, Modifier.testTag("nexus-installed")) {
-            NexusView.installedOnly = true
+    AnimatedVisibility(!NexusView.tucked, enter = expandVertically(), exit = shrinkVertically()) {
+        Column {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (t in targets) TabChip(t.target.name, t.target.key == current.target.key, Modifier.testTag("nexus-game-${t.target.key}")) {
+                    NexusView.game = t.target.key
+                    NexusPageNotes.note = null
+                    NexusView.installedOnly = false
+                }
+            }
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (sort in NexusMods.Sort.entries) TabChip(sortLabel(sort), !NexusView.installedOnly && NexusView.sort == sort,
+                    Modifier.testTag("nexus-sort-${sort.name.lowercase()}")) {
+                    NexusView.sort = sort
+                    NexusView.installedOnly = false
+                }
+                TabChip("${stringResource(R.string.nexus_section_installed)} · ${mine.size}", NexusView.installedOnly, Modifier.testTag("nexus-installed")) {
+                    NexusView.installedOnly = true
+                }
+            }
         }
     }
     // An installer's options can be long, so they scroll with the grid instead of squeezing it. Options waiting for another
@@ -307,7 +335,16 @@ internal fun NexusStatus(game: Long) {
     }
     val text = busy ?: NexusInstaller.note?.takeIf { NexusInstaller.noteFor == game } ?: NexusPageNotes.note ?: return
     Column(Modifier.fillMaxWidth().padding(top = 4.dp).testTag("nexus-status")) {
-        Note(text)
+        // A finished job's note stays until the user is done with it.
+        if (busy == null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(Modifier.weight(1f)) { Note(text) }
+            Box(Modifier.testTag("nexus-status-dismiss")) {
+                SmallIconButton(Icons.Filled.Close, stringResource(R.string.common_close), MaterialTheme.colorScheme.onSurfaceVariant) {
+                    NexusInstaller.dismissNote()
+                    NexusPageNotes.note = null
+                }
+            }
+        } else Note(text)
         if (busy != null) {
             val p = NexusInstaller.progress
             if (p >= 0f) LinearProgressIndicator({ p }, Modifier.fillMaxWidth().padding(top = 6.dp).height(3.dp))
