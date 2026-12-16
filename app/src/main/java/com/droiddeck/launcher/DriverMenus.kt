@@ -563,7 +563,8 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                             activity, AutoDriverTrial.release(pair), "${pair.name} ${pair.version}", displayId, linuxId,
                             trial?.previousDisplay ?: previousDisplay, trial?.previousLinux ?: previousLinux,
                         )
-                        if (!held()) AutoDriverTrial.prune(activity, lastGood + setOf(displayId, linuxId))
+                        val live = setOfNotNull(CompositorHost.displayChoice.takeIf { CompositorHost.isStarted })
+                        if (!held()) AutoDriverTrial.prune(activity, lastGood + live + setOf(displayId, linuxId))
                         autoStatus = activity.getString(
                             if (downloaded) { if (restart) R.string.drivers_updated_to_restart else R.string.drivers_updated_to }
                             else { if (restart) R.string.drivers_switched_to_restart else R.string.drivers_switched_to },
