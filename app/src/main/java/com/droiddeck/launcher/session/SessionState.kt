@@ -183,8 +183,10 @@ object SessionState {
     @Volatile
     var fpsLimit: Int = 0
 
-    @Volatile
-    var steamFrameLimit: Int = 0
+    val noSteam: Boolean
+        get() = (mode == SessionService.MODE_RUN &&
+            program in setOf(NoSteamLaunch.PROTON_RUN, NoSteamLaunch.EPIC, NoSteamLaunch.BATTLENET)) ||
+            mode == SessionService.MODE_DESKTOP
 
     @Volatile
     var firstFrameSeen = false

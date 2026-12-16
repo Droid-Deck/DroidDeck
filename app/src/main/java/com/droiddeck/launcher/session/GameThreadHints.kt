@@ -112,7 +112,8 @@ object GameThreadHints {
         return (1..4).any { k -> refreshHz / k >= MIN_PACED_FPS && near(fps, refreshHz / k) }
     }
 
-    private fun frameLimit(): Int = SessionState.fpsLimit.takeIf { it > 0 } ?: SessionState.steamFrameLimit
+    private fun frameLimit(): Int = SessionState.fpsLimit.takeIf { it > 0 && SessionState.noSteam }
+        ?: WaylandCompositor.refreshTargetFrameRate().coerceAtLeast(0)
 
     private fun near(fps: Double, rate: Double) = abs(fps - rate) < PACE_TOLERANCE * rate
 
