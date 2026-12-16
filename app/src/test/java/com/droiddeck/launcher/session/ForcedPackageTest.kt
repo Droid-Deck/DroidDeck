@@ -643,11 +643,13 @@ class ForcedPackageTest {
         proton("valve")
         context.getSharedPreferences("session", Context.MODE_PRIVATE).edit().putBoolean("vkBridge", false).commit()
         writeState("valve", dxvk2, "experimental-11")
+        val bridgeFile = ComponentsManager.DXVK_FOR_VULKAN_1_1
+        writeComponentPackage(bridgeFile)
         val stateFile = File(context.filesDir, "components/state.json")
         val state = JSONObject(stateFile.readText())
         state.getJSONObject("queued").put("valve", JSONObject().put("dxvk",
             JSONObject().put("kind", "package")
-                .put("file", ComponentsManager.DXVK_FOR_VULKAN_1_1)
+                .put("file", bridgeFile)
                 .put("auto", true).put("bridge", true)))
         stateFile.writeText(state.toString())
 
@@ -655,6 +657,7 @@ class ForcedPackageTest {
 
         val after = JSONObject(stateFile.readText())
         assertFalse(after.optJSONObject("queued")?.optJSONObject("valve")?.has("dxvk") == true)
+        assertEquals(dxvk2, after.getJSONObject("active").getJSONObject("valve").getJSONObject("dxvk").getString("file"))
     }
 
     @Test fun forcedNightlyRollbackDoesNotTakeOverManualSelectionsOrQueues() {
@@ -816,6 +819,19 @@ class ForcedPackageTest {
     private fun refuseFetch(item: ComponentsManager.CatalogItem) { error("fetch ${item.file}") }
 
     private fun refuseApply(protonId: String, file: String): String = error("apply $protonId $file")
+
+    private fun writeComponentPackage(file: String) {
+        val archive = File(context.filesDir, "components/packages/$file")
+        archive.parentFile!!.mkdirs()
+        val profile = JSONObject().put("type", "DXVK-Linux").put("versionName", file).toString().toByteArray()
+        TarArchiveOutputStream(ZstdOutputStream(archive.outputStream())).use { tar ->
+            val entry = org.apache.commons.compress.archivers.tar.TarArchiveEntry("profile.json")
+            entry.size = profile.size.toLong()
+            tar.putArchiveEntry(entry)
+            tar.write(profile)
+            tar.closeArchiveEntry()
+        }
+    }
 
     private fun writeGameProfile(scope: String, comp: String, file: String) {
         val state = File(context.filesDir, "components/state.json")
