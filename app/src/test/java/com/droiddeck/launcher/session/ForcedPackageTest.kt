@@ -755,11 +755,11 @@ class ForcedPackageTest {
         install(
             gpu(650, GpuInfo.Family.A6XX),
             lookup = { file, release -> item(file, release) },
-            fetch = { fetched += it.file },
+            fetch = { fetched += it.file; writeComponentPackage(it.file) },
             apply = { _, _ -> "swapped" },
         )
         assertEquals(listOf(dxvk2), fetched)
-        assertFalse(File(context.filesDir, "components/packages/$dxvk2").isFile)
+        assertTrue(ComponentsManager.packages(context).any { it.file == dxvk2 && it.comp == "dxvk" })
     }
 
     @Test fun aFailedFetchIsLeftForTheSessionToLog() {
