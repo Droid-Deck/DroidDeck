@@ -60,15 +60,26 @@ class DriverPairsTest {
     }
 
     @Test
-    fun autoPicksWinNativeBalancedOn8xxAndBannersElsewhere() {
-        assertEquals(DriverPairs.WN_BALANCED, DriverPairs.recommendedKey(gpu(830), emptyList()))
-        assertEquals("840 with no DD-Turnip release listed", DriverPairs.WN_BALANCED, DriverPairs.recommendedKey(gpu(840), emptyList()))
-        assertEquals(DriverPairs.WN_BALANCED, DriverPairs.recommendedKey(gpu(825), emptyList()))
-        assertEquals(DriverPairs.BANNER, DriverPairs.recommendedKey(gpu(740), emptyList()))
-        assertEquals(DriverPairs.BANNER_ONEUI, DriverPairs.recommendedKey(gpu(740, oneUi = true), emptyList()))
-        assertEquals(DriverPairs.BANNER_710, DriverPairs.recommendedKey(gpu(720), emptyList()))
-        assertEquals(DriverPairs.BANNER, DriverPairs.recommendedKey(gpu(650), emptyList()))
+    fun autoPicksOnlyDdTurnipOnAdrenoEvenWithNoReleaseListed() {
+        for (adreno in listOf(gpu(840), gpu(830), gpu(825), gpu(740), gpu(740, oneUi = true), gpu(720), gpu(650), gpu(0), gpu(540)))
+            assertEquals(adreno.name, DriverPairs.DD_TURNIP, DriverPairs.recommendedKey(adreno, emptyList()))
         assertNull(DriverPairs.recommendedKey(gpu(0, adreno = false), emptyList()))
+    }
+
+    @Test
+    fun anUnknownAdrenoGetsTheNewestDdTurnipNotAnotherPair() {
+        val pairs = DriverPairs.from(TurnipReleases.Check(
+            listOf(
+                asset("Turnip-r4.zip", "r4", false, DriverPairs.BANNER),
+                asset("Turnip-r4-Linux.zip", "r4", true, DriverPairs.BANNER),
+                TurnipReleases.Asset("DroidDeck", "DD-Turnip-v1.0.0", "DD-Turnip-v1.0.0.zip", "https://example/dd", 6_000_000,
+                    false, "Android + Linux", "0".repeat(64), DriverPairs.ddTurnip("DD-Turnip-v1.0.0"), bundle = true),
+            ),
+            emptyList(), emptyList(), 0L,
+        ))
+        assertEquals(DriverPairs.ddTurnip("DD-Turnip-v1.0.0"), DriverPairs.recommendedKey(gpu(0), pairs, sdk = 36))
+        assertEquals(DriverPairs.ddTurnip("DD-Turnip-v1.0.0"), DriverPairs.recommendedKey(gpu(0), pairs, sdk = 34))
+        assertTrue(DriverPairs.autoEligible(gpu(0)))
     }
 
     @Test
@@ -164,7 +175,7 @@ class DriverPairsTest {
         assertEquals(DriverPairs.NAD_MALI_KBASE, DriverPairs.recommendedKey(mali("Mali-G925-Immortalis MC12"), emptyList(), sdk = 36))
         assertEquals(DriverPairs.NAD_MALI_JM, DriverPairs.recommendedKey(mali("Mali-G52 MC2"), emptyList(), sdk = 36))
         assertNull("a Mali no build covers uses the bridge", DriverPairs.recommendedKey(mali("Mali-T880"), emptyList(), sdk = 36))
-        assertEquals(DriverPairs.BANNER, DriverPairs.recommendedKey(gpu(740), emptyList()))
+        assertEquals(DriverPairs.DD_TURNIP, DriverPairs.recommendedKey(gpu(740), emptyList()))
     }
 
     @Test

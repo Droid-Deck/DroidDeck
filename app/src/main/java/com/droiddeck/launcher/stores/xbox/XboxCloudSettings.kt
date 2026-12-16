@@ -84,7 +84,7 @@ data class XboxCloudSettings(
                 fxaa = json.optBoolean("fxaa"), toon = json.optBoolean("toon"), crt = json.optBoolean("crt"), ntsc = json.optBoolean("ntsc"),
                 playerEngine = json.optString("playerEngine", d.playerEngine).takeIf { it == "native" } ?: "web",
                 frameGen = json.optString("frameGen", d.frameGen).let { if (it == "winfg") "ddfg" else it }
-                    .takeIf { it in setOf("off", "ddfg", "lsfg", "lsfg3", "lsfg4") } ?: d.frameGen,
+                    .takeIf { it in XboxNativeVideo.ALL_MODES } ?: d.frameGen,
                 fpsLimit = json.optInt("fpsLimit", d.fpsLimit).takeIf { it in setOf(0, 30, 45, 60, 120, 144, 165) } ?: 0,
                 fpsCustomOn = json.optBoolean("fpsCustomOn", d.fpsCustomOn),
                 fpsCustom = json.optInt("fpsCustom", d.fpsCustom).coerceIn(10, 165),
