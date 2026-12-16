@@ -34,6 +34,9 @@ object LosslessInstall {
     @Volatile private var holdUntil = 0L
     @Volatile private var watcher: Thread? = null
 
+    /** Counts the installs started here, so a watcher ends only the one whose end it saw. */
+    @Volatile private var generation = 0
+
     /**
      * An install is started here once per run of the app, so one that failed (no room, no network) is not retried in
      * a loop; the next run tries again. One the user cancelled stays cancelled, see [declined].
@@ -77,7 +80,8 @@ object LosslessInstall {
     @Synchronized
     fun request(context: Context, userAsked: Boolean = false): Boolean {
         val app = context.applicationContext
-        if (installing(app)) return true
+        // A user who closed the install wizard can open it again before its wait runs out.
+        if (if (userAsked) queued() || Lossless.steamInstallPending(app) else installing(app)) return true
         if (Lossless.sync(app) == LsfgNative.STATUS_OK) {
             setDeclined(app, false)
             return false
@@ -97,7 +101,10 @@ object LosslessInstall {
             else -> 0L
         }
         holdUntil = if (wait > 0) SystemClock.elapsedRealtime() + wait else 0L
-        if (wait == STARTED) watch(app)
+        if (wait == STARTED) {
+            generation++
+            watch(app)
+        }
         return wait == STARTED
     }
 
@@ -203,27 +210,48 @@ object LosslessInstall {
 
     /** Prepares LSFG as soon as the files land, whether or not a menu is open, for as long as the install lasts. */
     private fun watch(app: Context) {
-        if (watcher?.isAlive == true) return
+        if (watcher != null) return
         watcher = Thread({
-            val throughClient = askedAt != 0L
+            var seen = -1
+            var throughClient = false
             var steamStarted = false
             while (true) {
-                try { Thread.sleep(POLL_MS) } catch (e: InterruptedException) { break }
+                if (seen != generation) {
+                    seen = generation
+                    throughClient = askedAt != 0L
+                    steamStarted = false
+                }
+                try {
+                    Thread.sleep(POLL_MS)
+                } catch (e: InterruptedException) {
+                    if (finish(seen) { askedAt = 0L }) break else continue
+                }
                 val busy = installing(app)
                 steamStarted = steamStarted || Lossless.steamInstallPending(app)
                 if (Lossless.sync(app) == LsfgNative.STATUS_OK) {
                     Log.i(TAG, "$NAME installed; LSFG is ready")
+                    synchronized(this) { askedAt = 0L; watcher = null }
                     break
                 }
-                if (!busy) {
-                    // Steam writes the app manifest once its install wizard is accepted, so none means it was closed.
-                    val userCancelled = cancelled() || (throughClient && !steamStarted)
+                if (busy) continue
+                // Steam writes the app manifest once its install wizard is accepted, so none means it was closed.
+                val userCancelled = cancelled() || (throughClient && !steamStarted)
+                val ended = finish(seen) {
                     if (userCancelled) setDeclined(app, true)
                     Log.i(TAG, "the install of $NAME ended without it" + if (userCancelled) " (cancelled)" else "")
-                    break
+                    askedAt = 0L
                 }
+                if (ended) break
             }
-            askedAt = 0L
         }, "lossless-install").apply { isDaemon = true; start() }
+    }
+
+    /** Ends the watch with [end] unless an install started after [seen], which the same watcher then follows. */
+    @Synchronized
+    private fun finish(seen: Int, end: () -> Unit): Boolean {
+        if (seen != generation) return false
+        end()
+        watcher = null
+        return true
     }
 }

@@ -95,7 +95,8 @@ internal fun FrameGenMenu(
     val lsfgPickable = lossless.ready || installLossless
     val pickMode = onPick
     @Suppress("NAME_SHADOWING") val onPick: (FrameGen.Mode) -> Unit = {
-        if (installLossless && !lossless.ready && it.engine == FrameGen.ENGINE_LSFG) {
+        val picksLsfg = it.engine == FrameGen.ENGINE_LSFG && (mode.engine != FrameGen.ENGINE_LSFG || it == mode)
+        if (installLossless && !lossless.ready && picksLsfg) {
             val app = context.applicationContext
             scope.launch {
                 installed = withContext(Dispatchers.IO) {
