@@ -97,9 +97,10 @@ object ComponentUpdater {
         context: Context, proton: ComponentsManager.Proton, previous: String, target: String,
     ) = synchronized(lock) {
         val active = ComponentsManager.activeChoices(context)[proton.id]?.get("dxvk")
-        if (active == null || active.file != target || !active.auto) return@synchronized
+        if (active == null || active.file != target || !active.auto || !target.startsWith("DD-dxvk-")) return@synchronized
         val state = load(context)
-        val line = lineOf(context, state, proton, "dxvk") ?: return@synchronized
+        if (!ComponentsManager.supports(proton, "dxvk")) return@synchronized
+        val line = ComponentUpdates.line("dxvk", target.startsWith("DD-dxvk-arm64ec-"))
         val ls = state.obj("lines").obj(line.key)
         if (ls.optString("current") == target) return@synchronized
         ls.put("previous", previous.ifEmpty { ComponentUpdates.ORIGINAL })
@@ -322,7 +323,10 @@ object ComponentUpdater {
         for (key in lines.keys().asSequence().toList()) {
             val ls = lines.optJSONObject(key) ?: continue
             val pending = ls.optString("pendingNote")
-            if (pending.isEmpty() || key in unfinished || (ls.optJSONObject("restore")?.length() ?: 0) > 0) continue
+            val rejectedStillActive = key.startsWith("dxvk") && ls.strings("bad").any { bad ->
+                ComponentsManager.activeChoices(context).values.any { comps -> comps[key.substringBefore('-')]?.file == bad }
+            }
+            if (pending.isEmpty() || key in unfinished || rejectedStillActive || (ls.optJSONObject("restore")?.length() ?: 0) > 0) continue
             ls.remove("pendingNote")
             ls.put("note", pending)
             notes += pending
@@ -394,12 +398,20 @@ object ComponentUpdater {
         state.put("logMark", runs.maxOf { it.start })
         val byTool = protons.associateBy { it.dir.name }
         val lines = state.obj("lines")
+        val choices = ComponentsManager.activeChoices(context)
         for (comp in ComponentsManager.COMPONENTS) {
             val onLine = HashMap<String, MutableList<ComponentUpdates.Launch>>()
             for (run in runs) {
                 val p = byTool[run.tool] ?: continue
                 if (ComponentsManager.gameComponents(context, run.app).containsKey(comp)) continue
-                val line = lineOf(context, state, p, comp) ?: continue
+                val choice = choices[p.id]?.get(comp)
+                val forcedLine = if (comp == "dxvk" && GpuInfo.detect().family == GpuInfo.Family.A6XX &&
+                    choice?.auto == true && choice.file.startsWith("DD-dxvk-") && ComponentsManager.supports(p, comp))
+                    ComponentUpdates.line("dxvk", choice.file.startsWith("DD-dxvk-arm64ec-")) else null
+                val line = forcedLine ?: lineOf(context, state, p, comp) ?: continue
+                val current = state.optJSONObject("lines")?.optJSONObject(line.key)?.optString("current").orEmpty()
+                if (comp == "dxvk" && GpuInfo.detect().family == GpuInfo.Family.A6XX && current.startsWith("DD-dxvk-") &&
+                    (choice?.auto != true || choice.file != current)) continue
                 onLine.getOrPut(line.key) { ArrayList() } += run
             }
             for ((key, list) in onLine) {
@@ -410,11 +422,13 @@ object ComponentUpdater {
                 ), list)
                 ls.put("booted", JSONObject(verdict.booted.entries.toList().takeLast(BOOTED_KEPT).associate { it.key to it.value } as Map<*, *>))
                 ls.put("failed", JSONObject(verdict.failed as Map<*, *>))
-                val choices = ComponentsManager.activeChoices(context)
                 val forcedNightlyManaged = comp == "dxvk" && GpuInfo.detect().family == GpuInfo.Family.A6XX &&
                     protons.any { p ->
-                        lineOf(context, state, p, comp)?.key == key &&
-                            choices[p.id]?.get(comp)?.let { it.auto && it.file.startsWith("DD-dxvk-") } == true
+                        val choice = choices[p.id]?.get(comp)
+                        val line = choice?.takeIf { it.auto && it.file.startsWith("DD-dxvk-") }
+                            ?.let { ComponentUpdates.line("dxvk", it.file.startsWith("DD-dxvk-arm64ec-")) }
+                            ?: lineOf(context, state, p, comp)
+                        line?.key == key && choice?.let { it.auto && it.file.startsWith("DD-dxvk-") } == true
                     }
                 if (verdict.rollBack && (managed(context, comp) || forcedNightlyManaged) &&
                     !(key == FEX_WINDOWS && fexChosen(context, comp))) {
@@ -430,12 +444,17 @@ object ComponentUpdater {
     ) {
         val ls = state.obj("lines").obj(key)
         val bad = ls.optString("current")
-        val onLine = protons.filter { lineOf(context, state, it, comp)?.key == key }
+        val choices = ComponentsManager.activeChoices(context)
+        val onLine = protons.filter { p ->
+            val choice = choices[p.id]?.get(comp)
+            val forcedLine = if (comp == "dxvk" && onlyAutoOwned && choice?.auto == true && choice.file.startsWith("DD-dxvk-"))
+                ComponentUpdates.line("dxvk", choice.file.startsWith("DD-dxvk-arm64ec-")) else null
+            (forcedLine ?: lineOf(context, state, p, comp))?.key == key
+        }
         val line = ComponentUpdates.LINES.first { it.key == key }
         val back = ls.optString("previous").takeIf { prev -> prev == ComponentUpdates.ORIGINAL || (ComponentsManager.isStored(context, prev) &&
             (!ComponentUpdates.needsArm64x(line, onLine.map { ComponentsManager.arm64x(context, it, comp) }) || ComponentsManager.packageArm64x(context, prev, comp))) }
             ?: ComponentUpdates.ORIGINAL
-        val choices = ComponentsManager.activeChoices(context)
         val candidates = onLine.filter { choices.fileOf(it, comp) == bad }
         val targets = mutableListOf<ComponentsManager.Proton>()
         for (p in candidates) {
@@ -450,6 +469,7 @@ object ComponentUpdater {
             }.onFailure { Log.w(TAG, "roll back ${p.name} $key", it) }
             if (attempt.isFailure || attempt.getOrDefault(false)) targets += p
         }
+        if (onlyAutoOwned && targets.isEmpty()) return
         val after = ComponentsManager.activeChoices(context)
         val unfinished = targets.filter { after.fileOf(it, comp) == bad }
         for (p in targets - unfinished.toSet()) {
