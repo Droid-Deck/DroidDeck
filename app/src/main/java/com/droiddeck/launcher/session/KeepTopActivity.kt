@@ -87,8 +87,9 @@ class KeepTopActivity : Activity() {
             }.onFailure { Log.w(TAG, "could not guard display $displayId", it) }.getOrDefault(false)
         }
 
-        // Without this feature Android ignores the launch display and would put the guard over the game.
-        private fun canStart(context: Context) =
+        // Without this feature Android ignores the launch display and would put the guard over the game. Before
+        // Android 10 only one activity is resumed at a time, so the guard would pause the session it is there to keep.
+        private fun canStart(context: Context) = android.os.Build.VERSION.SDK_INT >= 29 &&
             context.packageManager.hasSystemFeature(PackageManager.FEATURE_ACTIVITIES_ON_SECONDARY_DISPLAYS)
 
         /** The page was shown again: a guard that stood down for a touch or a lost audio focus may return. */

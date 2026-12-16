@@ -702,7 +702,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private val otherAppReclaim = Runnable {
         if (topResumed || !resumed || !started || isFinishing || drawerOpenState || pipUi || isInPictureInPictureMode ||
-            !SessionState.running || com.droiddeck.launcher.ui.SessionTyping.focused ||
+            isInMultiWindowMode || !SessionState.running || com.droiddeck.launcher.ui.SessionTyping.focused ||
             android.os.Build.VERSION.SDK_INT < 29) return@Runnable
         // A page opened there since (the terminal) answers its own focus, typing included.
         if (secondScreenPresentation?.isShowing == true) return@Runnable
@@ -7349,8 +7349,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (::pip.isInitialized) pip.resumed()
         if (CompositorHost.isStarted) applyFrameGen()
         SessionPrefs.sessionPrefs(this).registerOnSharedPreferenceChangeListener(cardboardPrefListener)
-        // Android 8 and 9 have no top-resumed callback, so a page kept over a pause brings its guard back here.
-        if (android.os.Build.VERSION.SDK_INT < 29) updateKeepTop()
     }
 
     override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
@@ -7402,13 +7400,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val now = SystemClock.uptimeMillis()
         val keepTop = com.droiddeck.launcher.session.KeepTopActivity
         val startWindow = now - keepTopShownAt < KEEP_TOP_START_MS && now - otherDisplayTouchedAt >= FOCUS_RECLAIM_WINDOW_MS
+        val pressed = com.droiddeck.launcher.core.MemoryStall.now() || bottomPageCovers()
         // Android takes the focus for the guard before its onCreate runs here; only a guard that exists counts.
-        if (startWindow && keepTop.up && !keepTop.created) {
+        if (!pressed && startWindow && keepTop.up && !keepTop.created) {
             uiHandler.postDelayed(topBackRetry, 50L)
             return
         }
-        val guardStarting = startWindow && keepTop.created
-        if (!guardStarting && !com.droiddeck.launcher.core.MemoryStall.now() && !bottomPageCovers()) return
+        if (!pressed && !(startWindow && keepTop.created)) return
         keepTopShownAt = 0L
         Log.i(TAG, "the other display took the focus; taking it back")
         topTakenBackAt = SystemClock.uptimeMillis()
