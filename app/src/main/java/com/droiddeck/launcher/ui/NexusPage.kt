@@ -30,7 +30,14 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
@@ -62,6 +69,7 @@ import com.droiddeck.launcher.nexus.NexusGames
 import com.droiddeck.launcher.nexus.NexusInstaller
 import com.droiddeck.launcher.nexus.NexusMods
 import com.droiddeck.launcher.nexus.NexusPrefs
+import com.droiddeck.launcher.nexus.NexusOAuth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -81,6 +89,8 @@ internal object NexusView {
     /** The mod whose page is open, and the game it was opened for. */
     var open by mutableStateOf<Pair<NexusMods.Mod, Long>?>(null)
     val grid = LazyGridState()
+    /** Set while the browser is scrolled down, when the title, search and chips give their room to the grid. */
+    var tucked by mutableStateOf(false)
     /** Steam app id to its Nexus game, filled as each is looked up; a game Nexus lacks maps to null, a failed lookup stays out. */
     val games = mutableStateMapOf<Long, NexusGames.Game?>()
 }
@@ -131,7 +141,7 @@ internal fun NexusPage(s: FrontEndState, modifier: Modifier) {
     val targets = rememberNexusTargets(s.steamGames)
     val revision = NexusInstaller.revision.intValue
     val installed = remember(revision) { NexusInstaller.installed(context) }
-    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { NexusAccount.key(context); NexusAccount.refresh(context) } }
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { NexusAccount.signedIn(context); NexusAccount.refresh(context) } }
     val current = targets.list.firstOrNull { it.target.key == NexusView.game } ?: targets.list.firstOrNull()
     // A link from the site's download button installs into the game it is for. It stays pending while another job runs
     // or an installer's options wait, and while games are still being looked up, and is cleared only once handled.
@@ -170,14 +180,16 @@ internal fun NexusPage(s: FrontEndState, modifier: Modifier) {
     }
     val colors = MaterialTheme.colorScheme
     Column(modifier) {
-        ModeHeader(
-            stringResource(R.string.rail_nexus), NexusView.query, { NexusView.query = it },
-            placeholder = stringResource(R.string.nexus_search), inlineWhenStacked = true,
-            lead = {
-                Text(stringResource(R.string.rail_nexus), fontSize = if (LocalNarrowPane.current) 20.sp else 24.sp, fontWeight = FontWeight.Bold,
-                    color = colors.onBackground, maxLines = 1, modifier = Modifier.padding(end = 4.dp))
-            },
-        ) { DisplayButton() }
+        AnimatedVisibility(!(NexusView.tucked && current != null), enter = expandVertically(), exit = shrinkVertically()) {
+            ModeHeader(
+                stringResource(R.string.rail_nexus), NexusView.query, { NexusView.query = it },
+                placeholder = stringResource(R.string.nexus_search), inlineWhenStacked = true,
+                lead = {
+                    Text(stringResource(R.string.rail_nexus), fontSize = if (LocalNarrowPane.current) 20.sp else 24.sp, fontWeight = FontWeight.Bold,
+                        color = colors.onBackground, maxLines = 1, modifier = Modifier.padding(end = 4.dp))
+                },
+            ) { DisplayButton() }
+        }
         when {
             // Until a first match comes in, the page waits rather than saying none of the games are on Nexus.
             current == null && !targets.done -> {
@@ -231,21 +243,38 @@ private fun NexusBrowser(targets: List<NexusTarget>, current: NexusTarget, insta
         load()
     }
     val mine = installed.filter { it.key == current.target.key }
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (t in targets) TabChip(t.target.name, t.target.key == current.target.key, Modifier.testTag("nexus-game-${t.target.key}")) {
-            NexusView.game = t.target.key
-            NexusPageNotes.note = null
-            NexusView.installedOnly = false
+    // Scrolling down gives the header's room to the grid, and any scroll back up, or reaching the top, brings it back.
+    DisposableEffect(Unit) { onDispose { NexusView.tucked = false } }
+    LaunchedEffect(Unit) {
+        var last = NexusView.grid.firstVisibleItemIndex to NexusView.grid.firstVisibleItemScrollOffset
+        snapshotFlow { NexusView.grid.firstVisibleItemIndex to NexusView.grid.firstVisibleItemScrollOffset }.collect { now ->
+            val down = now.first > last.first || (now.first == last.first && now.second > last.second + 12)
+            val up = now.first < last.first || (now.first == last.first && now.second < last.second)
+            if (now.first == 0 && now.second == 0) NexusView.tucked = false
+            else if (down) NexusView.tucked = true
+            else if (up) NexusView.tucked = false
+            if (down || up) last = now
         }
     }
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (sort in NexusMods.Sort.entries) TabChip(sortLabel(sort), !NexusView.installedOnly && NexusView.sort == sort,
-            Modifier.testTag("nexus-sort-${sort.name.lowercase()}")) {
-            NexusView.sort = sort
-            NexusView.installedOnly = false
-        }
-        TabChip("${stringResource(R.string.nexus_section_installed)} · ${mine.size}", NexusView.installedOnly, Modifier.testTag("nexus-installed")) {
-            NexusView.installedOnly = true
+    AnimatedVisibility(!NexusView.tucked, enter = expandVertically(), exit = shrinkVertically()) {
+        Column {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (t in targets) TabChip(t.target.name, t.target.key == current.target.key, Modifier.testTag("nexus-game-${t.target.key}")) {
+                    NexusView.game = t.target.key
+                    NexusPageNotes.note = null
+                    NexusView.installedOnly = false
+                }
+            }
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (sort in NexusMods.Sort.entries) TabChip(sortLabel(sort), !NexusView.installedOnly && NexusView.sort == sort,
+                    Modifier.testTag("nexus-sort-${sort.name.lowercase()}")) {
+                    NexusView.sort = sort
+                    NexusView.installedOnly = false
+                }
+                TabChip("${stringResource(R.string.nexus_section_installed)} · ${mine.size}", NexusView.installedOnly, Modifier.testTag("nexus-installed")) {
+                    NexusView.installedOnly = true
+                }
+            }
         }
     }
     // An installer's options can be long, so they scroll with the grid instead of squeezing it. Options waiting for another
@@ -301,7 +330,16 @@ internal fun NexusStatus(game: Long) {
     }
     val text = busy ?: NexusInstaller.note?.takeIf { NexusInstaller.noteFor == game } ?: NexusPageNotes.note ?: return
     Column(Modifier.fillMaxWidth().padding(top = 4.dp).testTag("nexus-status")) {
-        Note(text)
+        // A finished job's note stays until the user is done with it.
+        if (busy == null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(Modifier.weight(1f)) { Note(text) }
+            Box(Modifier.testTag("nexus-status-dismiss")) {
+                SmallIconButton(Icons.Filled.Close, stringResource(R.string.common_close), MaterialTheme.colorScheme.onSurfaceVariant) {
+                    NexusInstaller.dismissNote()
+                    NexusPageNotes.note = null
+                }
+            }
+        } else Note(text)
         if (busy != null) {
             val p = NexusInstaller.progress
             if (p >= 0f) LinearProgressIndicator({ p }, Modifier.fillMaxWidth().padding(top = 6.dp).height(3.dp))
@@ -372,49 +410,89 @@ internal fun NexusAccountGroup(browsing: Boolean = false) {
     val user = NexusAccount.user.value
     var note by remember { mutableStateOf<String?>(null) }
     var checking by remember { mutableStateOf(false) }
-    SettingsGroup(stringResource(R.string.nexus_account), tag = "nexus-account") {
-        if (user == null) {
-            SettingsRow(stringResource(R.string.nexus_signed_out), stringResource(R.string.nexus_account_none)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SecondaryButton(stringResource(R.string.nexus_get_key), compact = true, modifier = Modifier.testTag("nexus-get-key")) {
-                        openUrl(context, NexusAccount.KEY_PAGE)
+    val signing = NexusOAuth.status.value
+    val waiting = signing is NexusOAuth.Status.Waiting
+    Column {
+        SettingsGroup(stringResource(R.string.nexus_account), tag = "nexus-account") {
+            if (user == null) {
+                val pasteKey = paste@{
+                    val key = clipboard.getText()?.text?.trim().orEmpty()
+                    if (key.isEmpty() || key.any(Char::isWhitespace)) {
+                        note = context.getString(R.string.nexus_clipboard_empty)
+                        return@paste
                     }
-                    PrimaryButton(stringResource(R.string.nexus_paste_key), enabled = !checking, compact = true, modifier = Modifier.testTag("nexus-paste-key")) {
-                        val key = clipboard.getText()?.text?.trim().orEmpty()
-                        if (key.isEmpty() || key.any(Char::isWhitespace)) { note = context.getString(R.string.nexus_clipboard_empty); return@PrimaryButton }
-                        checking = true
-                        scope.launch {
-                            note = try {
-                                withContext(Dispatchers.IO) { NexusAccount.signIn(context, key) }
-                                null
-                            } catch (e: NexusApi.HttpError) {
-                                context.getString(if (e.code == 401) R.string.nexus_key_rejected else R.string.nexus_offline, e.message)
-                            } catch (e: Exception) {
-                                context.getString(R.string.nexus_offline, e.message ?: e.javaClass.simpleName)
-                            } finally {
-                                checking = false
+                    checking = true
+                    NexusOAuth.cancel(context)
+                    scope.launch {
+                        note = try {
+                            withContext(Dispatchers.IO) { NexusAccount.signIn(context, key) }
+                            null
+                        } catch (e: NexusApi.HttpError) {
+                            context.getString(if (e.code == 401) R.string.nexus_key_rejected else R.string.nexus_offline, e.message)
+                        } catch (e: Exception) {
+                            context.getString(R.string.nexus_offline, e.message ?: e.javaClass.simpleName)
+                        } finally {
+                            checking = false
+                        }
+                    }
+                }
+                val browser = NexusOAuth.available
+                SettingsRow(stringResource(R.string.nexus_signed_out), stringResource(if (browser) R.string.nexus_account_browser else R.string.nexus_account_none)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (browser) {
+                            if (waiting) {
+                                SecondaryButton(stringResource(R.string.common_cancel), compact = true, modifier = Modifier.testTag("nexus-sign-in-cancel")) {
+                                    NexusOAuth.cancel(context)
+                                }
+                            } else {
+                                PrimaryButton(stringResource(R.string.nexus_sign_in), enabled = !checking, compact = true, modifier = Modifier.testTag("nexus-sign-in")) {
+                                    note = null
+                                    try {
+                                        val page = android.net.Uri.parse(NexusOAuth.start(context))
+                                        context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, page)
+                                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                                    } catch (e: Exception) {
+                                        NexusOAuth.cancel(context)
+                                        note = context.getString(R.string.nexus_sign_in_failed, e.message ?: e.javaClass.simpleName)
+                                    }
+                                }
+                            }
+                            SecondaryButton(stringResource(R.string.nexus_paste_key), enabled = !checking, compact = true, modifier = Modifier.testTag("nexus-paste-key")) {
+                                pasteKey()
+                            }
+                        } else {
+                            SecondaryButton(stringResource(R.string.nexus_get_key), compact = true, modifier = Modifier.testTag("nexus-get-key")) {
+                                openUrl(context, NexusAccount.KEY_PAGE)
+                            }
+                            PrimaryButton(stringResource(R.string.nexus_paste_key), enabled = !checking, compact = true, modifier = Modifier.testTag("nexus-paste-key")) {
+                                pasteKey()
                             }
                         }
                     }
                 }
+            } else {
+                SettingsRow(user.name, stringResource(if (user.premium) R.string.nexus_premium else R.string.nexus_free)) {
+                    SecondaryButton(stringResource(R.string.nexus_sign_out), compact = true, modifier = Modifier.testTag("nexus-sign-out")) {
+                        scope.launch { withContext(Dispatchers.IO) { NexusAccount.signOut(context) } }
+                    }
+                }
             }
-        } else {
-            SettingsRow(user.name, stringResource(if (user.premium) R.string.nexus_premium else R.string.nexus_free)) {
-                SecondaryButton(stringResource(R.string.nexus_sign_out), compact = true, modifier = Modifier.testTag("nexus-sign-out")) {
-                    scope.launch { withContext(Dispatchers.IO) { NexusAccount.signOut(context) } }
+            if (browsing) {
+                val label = stringResource(R.string.nexus_show_adult)
+                SettingsRow(label, stringResource(R.string.nexus_show_adult_hint)) {
+                    ToggleSwitch(NexusPrefs.showAdult.value, label = label, modifier = Modifier.testTag("nexus-show-adult")) {
+                        NexusPrefs.setShowAdult(context, it)
+                    }
                 }
             }
         }
-        if (browsing) {
-            val label = stringResource(R.string.nexus_show_adult)
-            SettingsRow(label, stringResource(R.string.nexus_show_adult_hint)) {
-                ToggleSwitch(NexusPrefs.showAdult.value, label = label, modifier = Modifier.testTag("nexus-show-adult")) {
-                    NexusPrefs.setShowAdult(context, it)
-                }
-            }
+        val shown = note ?: when (signing) {
+            is NexusOAuth.Status.Waiting -> if (user == null) stringResource(R.string.nexus_sign_in_waiting) else null
+            is NexusOAuth.Status.Failed -> stringResource(R.string.nexus_sign_in_failed, signing.message)
+            NexusOAuth.Status.Idle -> null
         }
+        shown?.let { Box(Modifier.padding(top = 8.dp)) { Note(it) } }
     }
-    note?.let { Box(Modifier.padding(top = 8.dp)) { Note(it) } }
 }
 
 @Composable

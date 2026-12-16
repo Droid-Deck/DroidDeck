@@ -715,6 +715,116 @@ def launch_steamvr():
         say("SteamVR library launch failed: %s" % e)
 
 
+# Steam cannot place a Mac build's Windows saves itself, so its own sync leaves such a game "Out of sync". The saves
+# helper does that sync when Steam reports the game out of sync and when the player asks Steam to retry.
+CLOUD_BINDING = "droiddeckCloudSync"
+CLOUD_HELPER = "/usr/local/bin/droiddeck-machlator-cloud"
+CLOUD_AUTO_GAP = 300
+CLOUD_RETRY_GAP = 60
+CLOUD_RETRY_MAX = 900
+CLOUD_PLAYING = "windows-cloud.playing."
+CLOUD_OWED = "windows-cloud.owed"
+CLOUD_JS = r"""
+(() => {
+  if (window.__droiddeckCloud) return "present";
+  const cloud = SteamClient.Cloud, apps = SteamClient.Apps;
+  if (typeof cloud?.RetryAppSync !== "function" || typeof apps?.RegisterForAppDetails !== "function") return "unavailable";
+  // 8 is what Steam shows after an upload of its own was refused, as while a stopped sync's upload was still open.
+  const OUT_OF_SYNC = 5, FAILED = 8;
+  const self = { watched: new Map(), status: new Map() };
+  const ask = (why, appid) => {
+    if (typeof window.__BINDING__ === "function") window.__BINDING__(why + ":" + appid);
+  };
+  const retry = cloud.RetryAppSync;
+  const wrapped = function (appid, ...args) {
+    if (self.watched.has(Number(appid))) ask("retry", Number(appid));
+    return retry.call(this, appid, ...args);
+  };
+  cloud.RetryAppSync = wrapped;
+  if (cloud.RetryAppSync !== wrapped) return "unavailable";
+  self.watch = appids => {
+    for (const appid of appids) {
+      if (self.watched.has(appid)) continue;
+      self.watched.set(appid, apps.RegisterForAppDetails(appid, details => {
+        const status = details?.eCloudStatus, was = self.status.get(appid);
+        self.status.set(appid, status);
+        if ((status === OUT_OF_SYNC || status === FAILED) && was !== status) ask("status", appid);
+      }));
+    }
+    return self.watched.size;
+  };
+  // Called by the helper after its sync: Steam sends what it could not, by its own retry, which asks for no further
+  // sync here.
+  self.settle = appid => {
+    if (self.status.get(appid) !== FAILED) return false;
+    retry.call(cloud, appid);
+    return true;
+  };
+  window.__droiddeckCloud = self;
+  return "installed";
+})()
+""".replace("__BINDING__", CLOUD_BINDING)
+
+
+def machlator_cloud_dirs(steam_root):
+    """Machlator data folders whose Windows saves the helper has synced at a launch: app -> SteamID64 -> folder.
+    Only a verified legacy home or the matching SteamID64 directory can be synced."""
+    found = {}
+    for library in COMPAT["libraries"](steam_root):
+        base = os.path.join(library, "steamapps", "compatdata")
+        try:
+            names = os.listdir(base)
+        except OSError:
+            continue
+        for name in names:
+            if name != "1091500":
+                continue
+            try:
+                folders = sorted(os.listdir(os.path.join(base, name)))
+            except OSError:
+                continue
+            for folder in folders:
+                if folder != "machlator" and not folder.startswith("machlator-"):
+                    continue
+                data = os.path.join(base, name, folder)
+                try:
+                    with open(os.path.join(data, "windows-cloud", "account")) as source:
+                        account = source.read().strip()
+                except OSError:
+                    continue
+                if account.isascii() and account.isdigit() and len(account) == 17 and folder in ("machlator", "machlator-" + account):
+                    found.setdefault(int(name), {}).setdefault(account, data)
+    return found
+
+
+def process_start(pid):
+    """The kernel's start time of a process (/proc/<pid>/stat field 22), which with the pid names one process."""
+    try:
+        with open("/proc/%d/stat" % int(pid)) as source:
+            return source.read().rsplit(")", 1)[1].split()[19]
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def cloud_request(payload):
+    """(asked by the player, appid) of a sync request from Steam's UI, or None."""
+    why, _, appid = payload.partition(":") if isinstance(payload, str) else ("", "", "")
+    if why not in ("retry", "status") or not (appid.isascii() and appid.isdecimal() and len(appid) <= 10):
+        return None
+    return why == "retry", int(appid)
+
+
+def start_cloud_sync(data, appid):
+    try:
+        os.makedirs(os.path.join(data, "logs"), exist_ok=True)
+        with open(os.path.join(data, "logs", "windows-cloud.txt"), "a") as log:
+            return subprocess.Popen([CLOUD_HELPER, "sync", "--if-free", data, str(appid)], stdin=subprocess.DEVNULL,
+                                    stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+                                    env={**os.environ, "LD_PRELOAD": ""})
+    except OSError as e:
+        say("Windows saves of app %d not synced: %s" % (appid, e))
+
+
 def choose_file(options):
     import gi
     gi.require_version("Gdk", "3.0")
@@ -1145,6 +1255,115 @@ class Helper:
         self.download_pause_undone = False
         self.download_pause_state = None
         self.download_pause_next = 0
+        self.cloud_page = None
+        self.cloud_next = 0
+        self.cloud_dirs = {}
+        self.cloud_runs = {}
+        self.cloud_retry = {}
+        self.cloud_run_dirs = {}
+        self.cloud_wanted = {}
+        self.cloud_auto = {}
+
+    def sync_cloud(self):
+        if time.monotonic() < self.cloud_next:
+            return
+        self.cloud_next = time.monotonic() + 15
+        found = machlator_cloud_dirs(self.steam_root)
+        self.cloud_dirs = {}
+        if not found:
+            return
+        try:
+            account = self.page.evaluate("String((window.App && App.m_CurrentUser || {}).strSteamID || '')")
+            self.cloud_dirs = {appid: folders[account] for appid, folders in found.items() if account in folders}
+            if not self.cloud_dirs:
+                return
+            for appid, data in self.cloud_dirs.items():
+                self.sync_after_game(appid, data)
+                self.start_wanted(appid)
+            if self.cloud_page is not self.page:
+                self.page.call("Runtime.addBinding", {"name": CLOUD_BINDING})
+                if self.page.evaluate(CLOUD_JS) not in ("installed", "present"):
+                    return
+                self.cloud_page = self.page
+            self.page.evaluate("window.__droiddeckCloud.watch(%s)" % json.dumps(sorted(self.cloud_dirs)))
+        except RuntimeError as e:
+            say("Windows saves: Steam's sync requests are not followed (%s)" % e)
+
+    def sync_after_game(self, appid, data):
+        """Steam stops a game's launcher with the game, so the saves go up from here once that launcher is gone. Each
+        launch leaves a file of its own, named after its launcher's pid and start time. What is owed after it stays on
+        disk until a sync of the folder succeeds, so a restart of this helper does not forget it."""
+        # Keep later launches separate until the prior sync has cleared its own marker.
+        if appid in self.cloud_runs:
+            return
+        logs = os.path.join(data, "logs")
+        try:
+            names = os.listdir(logs)
+        except OSError:
+            return
+        for name in names:
+            if not name.startswith(CLOUD_PLAYING):
+                continue
+            pid, _, start = name[len(CLOUD_PLAYING):].partition(".")
+            if process_start(pid) == start:
+                continue
+            try:
+                os.replace(os.path.join(logs, name), os.path.join(logs, CLOUD_OWED))
+            except OSError:
+                continue
+        if CLOUD_OWED in names or os.path.exists(os.path.join(logs, CLOUD_OWED)):
+            if appid not in self.cloud_wanted and appid not in self.cloud_runs:
+                self.cloud_sync(True, appid, "the game ended")
+
+    def cloud_sync(self, asked, appid, why=None, at=None):
+        """Asks for one sync of an app. It starts once no other runs for the app; one Steam's status asked for also
+        waits out the gap, as Steam reports the same state again whenever the cloud changes."""
+        data = self.cloud_dirs.get(appid)
+        if data is None:
+            return
+        if at is None:
+            at = 0 if asked else self.cloud_auto.get(appid, 0)
+        wanted = self.cloud_wanted.get(appid)
+        # A request is for the folder of the account signed in when it was made, and for no other.
+        if wanted is None or at < wanted[0] or wanted[2] != data:
+            self.cloud_wanted[appid] = (at, why or ("retry in Steam" if asked else "Steam reports it out of sync"), data)
+        self.start_wanted(appid)
+
+    def start_wanted(self, appid):
+        run = self.cloud_runs.get(appid)
+        if run is not None:
+            code = run.poll()
+            if code is None:
+                return
+            del self.cloud_runs[appid]
+            synced = self.cloud_run_dirs.pop(appid, None)
+            if code == 0:
+                self.cloud_retry.pop(appid, None)
+                try:
+                    os.unlink(os.path.join(synced, "logs", CLOUD_OWED))
+                except (OSError, TypeError):
+                    pass
+            elif synced == self.cloud_dirs.get(appid):
+                # Steam not signed in online, the saves held by a launch, a save held back: again, less and less often.
+                gap = self.cloud_retry[appid] = min(2 * self.cloud_retry.get(appid, CLOUD_RETRY_GAP // 2), CLOUD_RETRY_MAX)
+                self.cloud_sync(True, appid, "the last sync did not finish", time.monotonic() + gap)
+                return
+        data, wanted = self.cloud_dirs.get(appid), self.cloud_wanted.get(appid)
+        if wanted is None or data is None or time.monotonic() < wanted[0]:
+            return
+        if wanted[2] != data:
+            # Another account signed in since: its folder was not what the request was for.
+            del self.cloud_wanted[appid]
+            return
+        run = start_cloud_sync(data, appid)
+        if run is None:
+            self.cloud_wanted[appid] = (time.monotonic() + CLOUD_RETRY_GAP, wanted[1], data)
+            return
+        del self.cloud_wanted[appid]
+        self.cloud_auto[appid] = time.monotonic() + CLOUD_AUTO_GAP
+        say("syncing the Windows saves of app %d (%s)" % (appid, wanted[1]))
+        self.cloud_runs[appid] = run
+        self.cloud_run_dirs[appid] = data
 
     def sync_controls(self):
         try:
@@ -1567,6 +1786,10 @@ class Helper:
                 hdr_request(e.get("params", {}).get("payload"))
             if called(e, FILE_BINDING) and isinstance(e.get("params", {}).get("payload"), str):
                 self.open_chooser(e["params"]["payload"])
+            if called(e, CLOUD_BINDING):
+                request = cloud_request(e.get("params", {}).get("payload"))
+                if request:
+                    self.cloud_sync(*request)
         return events
 
     def serve_files(self):
@@ -1576,6 +1799,7 @@ class Helper:
             self.sync_windows()
             self.sync_ui_lite()
             self.sync_download_pause()
+            self.sync_cloud()
             sources = [self.page.ws] + ([self.chooser[1].stdout] if self.chooser is not None else [])
             sources += [page.ws for page in self.windows.values()]
             queued = self.page.ws.pending() or bool(self.page.events)
@@ -1600,6 +1824,7 @@ class Helper:
             self.sync_windows()
             self.sync_ui_lite()
             self.sync_download_pause()
+            self.sync_cloud()
             sources = [self.page.ws] + ([watcher] if watcher.fileno() >= 0 else [])
             sources += [page.ws for page in self.windows.values()]
             if self.chooser is not None:
