@@ -4468,6 +4468,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val keyboardKey = event.keyCode != KeyEvent.KEYCODE_BACK ||
             com.droiddeck.launcher.input.GuestKeys.isKeyboardEscape(event.keyCode, event.scanCode)
         if (CompositorHost.isStarted && keyboardKey && !fromController) {
+            if (!orderedImeKey && event.deviceId > 0 && keyboard?.typeHardwareKey(event) == true) return true
             val down = event.action == KeyEvent.ACTION_DOWN
             if (down && event.repeatCount > 0) return true
             val owner = if (event.deviceId <= 0) 16 else 8
@@ -6792,6 +6793,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun releaseHeldKeys() {
         guestKeysDown.toList().forEach { sendGuestKey(it, false) }
         heldKeys.release(8 or 16 or 32)
+        keyboard?.cancelHardwareTyping()
     }
 
     private fun releaseHeldGuestInput() {

@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Looper
 import android.text.InputType
 import android.view.KeyEvent
+import android.view.InputDevice
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
@@ -20,6 +21,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE)
@@ -510,6 +512,103 @@ class KeyboardHostTest {
                      listOf(KeyEvent.KEYCODE_ESCAPE, KeyEvent.KEYCODE_ESCAPE), keys.map { it.keyCode })
         assertTrue("escape must not use the text channel", texts.isEmpty())
     }
+
+    @Config(sdk = [33])
+    @Test fun physicalTypingUsesTheAndroidKeyboardTextChannelOnlyWhileOnScreen() {
+        val down = hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)
+        val up = hardwareKey(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A)
+
+        assertFalse("a hidden Android keyboard must leave physical keys on the guest route",
+            host.typeHardwareKey(down))
+
+        host.show()
+        idle()
+        assertFalse("a requested keyboard that is not on screen must leave physical keys on the guest route",
+            host.typeHardwareKey(down))
+
+        ReflectionHelpers.setField(host, "imeShowing", true)
+        assertTrue(host.typeHardwareKey(down))
+        assertTrue(host.typeHardwareKey(up))
+        idle()
+
+        assertEquals(listOf("a"), texts)
+        assertTrue("physical typing through the Android keyboard must not become guest key events", keys.isEmpty())
+    }
+
+    @Config(sdk = [33])
+    @Test fun physicalShiftedCharacterFollowsTheAndroidKeyCharacter() {
+        host.show()
+        ReflectionHelpers.setField(host, "imeShowing", true)
+        assertTrue(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, KeyEvent.META_SHIFT_ON)))
+        assertTrue(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A, KeyEvent.META_SHIFT_ON)))
+        idle()
+
+        assertEquals(listOf("A"), texts)
+        assertTrue(keys.isEmpty())
+    }
+
+    @Config(sdk = [33])
+    @Test fun physicalEditingKeysShareTheSoftControlRoute() {
+        host.show()
+        ReflectionHelpers.setField(host, "imeShowing", true)
+        for ((keyCode, control) in listOf(
+            KeyEvent.KEYCODE_DEL to "\b",
+            KeyEvent.KEYCODE_FORWARD_DEL to "\u007f",
+            KeyEvent.KEYCODE_ENTER to "\r",
+            KeyEvent.KEYCODE_NUMPAD_ENTER to "\r",
+            KeyEvent.KEYCODE_TAB to "\t",
+        )) {
+            texts.clear()
+            assertTrue(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, keyCode)))
+            assertTrue(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_UP, keyCode)))
+            idle()
+            assertEquals("a physical edit key must ride the Android keyboard text queue", listOf(control), texts)
+        }
+        assertTrue(keys.isEmpty())
+    }
+
+    @Config(sdk = [33])
+    @Test fun physicalShortcutsAndNavigationKeepTheirGuestRoute() {
+        host.show()
+        ReflectionHelpers.setField(host, "imeShowing", true)
+
+        assertFalse(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, KeyEvent.META_CTRL_ON)))
+        assertFalse(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB, KeyEvent.META_SHIFT_ON)))
+        assertFalse(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN)))
+        assertFalse(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ESCAPE)))
+        assertTrue(texts.isEmpty())
+    }
+
+    @Config(sdk = [33])
+    @Test fun physicalKeyAutoRepeatKeepsTypingWhileTheAndroidKeyboardIsShown() {
+        host.show()
+        ReflectionHelpers.setField(host, "imeShowing", true)
+        assertTrue(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)))
+        assertTrue(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, repeat = 1)))
+        assertTrue(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, repeat = 2)))
+        assertTrue(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A)))
+        idle()
+
+        assertEquals(listOf("a", "a", "a"), texts)
+        assertTrue(keys.isEmpty())
+    }
+
+    @Config(sdk = [33])
+    @Test fun physicalReleaseAfterTheKeyboardHidesIsStillConsumed() {
+        host.show()
+        ReflectionHelpers.setField(host, "imeShowing", true)
+        assertTrue(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)))
+        host.hide()
+        idle()
+        assertTrue(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A)))
+        idle()
+
+        assertEquals(listOf("a"), texts)
+        assertTrue(keys.isEmpty())
+    }
+
+    private fun hardwareKey(action: Int, keyCode: Int, metaState: Int = 0, repeat: Int = 0) =
+        KeyEvent(0L, 0L, action, keyCode, repeat, metaState, 42, 0, 0, InputDevice.SOURCE_KEYBOARD)
 
     private fun keyEvent(action: Int, keyCode: Int, metaState: Int = 0, repeat: Int = 0) =
         KeyEvent(0L, 0L, action, keyCode, repeat, metaState)
