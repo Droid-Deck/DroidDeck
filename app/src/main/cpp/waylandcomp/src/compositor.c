@@ -1000,11 +1000,6 @@ static void take_shm(struct surface *s, struct wl_shm_buffer *shm, struct wl_res
     s->buf_alpha = wl_shm_buffer_get_format(shm) == WL_SHM_FORMAT_ARGB8888;
     s->black_fill = 0;
     s->has_content = s->shm_img != NULL;
-    if (s->dst_set && !s->src_set && (s->dst[0] != w || s->dst[1] != h)) {
-        s->dst_set = 0;
-        s->dst[0] = -1;
-        s->dst[1] = -1;
-    }
     g_stat_shm++;
     struct client_info *ci = client_info_of(wl_resource_get_client(s->resource));
     if (ci && ci->asked_feedback) ci->shm_frames++;
@@ -1088,11 +1083,6 @@ static void take_dmabuf(struct surface *s, struct dmabuf_buffer *b, struct wl_re
     s->buf_h = b->height;
     s->buf_alpha = (b->format & 0xff) == 'A';
     s->has_content = b->img != NULL;
-    if (s->dst_set && !s->src_set && (s->dst[0] != b->width || s->dst[1] != b->height)) {
-        s->dst_set = 0;
-        s->dst[0] = -1;
-        s->dst[1] = -1;
-    }
     if (!repeat) g_stat_dmabuf++;
     const int announced_now = !s->announced_vulkan;
     if (!s->announced_vulkan) {
@@ -1428,8 +1418,19 @@ static void surface_drop_idle(struct surface *s) {
     if (buffer) send_buffer_release(buffer);
 }
 
+static void surface_drop_stale_dst(struct surface *s, int prev_w, int prev_h, int dst_fresh) {
+    if (dst_fresh || !s->dst_set || !prev_w || !prev_h) return;
+    if (s->dst[0] != prev_w || s->dst[1] != prev_h) return;
+    if (s->buf_w == prev_w && s->buf_h == prev_h) return;
+    s->dst_set = 0;
+    s->dst[0] = -1;
+    s->dst[1] = -1;
+}
+
 static void surface_state_apply(struct surface *s, struct surface_state *st) {
     struct surface *child;
+    const int dst_fresh = st->dst_set;
+    const int prev_w = s->buf_w, prev_h = s->buf_h;
 
     if (st->src_set) {
         s->src_set = st->src[2] > 0;
@@ -1482,6 +1483,7 @@ static void surface_state_apply(struct surface *s, struct surface_state *st) {
             s->has_content = 0;
             if (buffer) send_buffer_release(buffer);
         }
+        surface_drop_stale_dst(s, prev_w, prev_h, dst_fresh);
     }
     pending_releases_apply(s);
 
