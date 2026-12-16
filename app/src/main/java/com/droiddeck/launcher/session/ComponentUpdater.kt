@@ -86,7 +86,7 @@ object ComponentUpdater {
 
     internal fun rejectedDxvkNightlies(context: Context): Set<String> {
         val lines = load(context).optJSONObject("lines") ?: return emptySet()
-        return lines.keys().asSequence().filter { it.startsWith("dxvk|") }
+        return lines.keys().asSequence().filter { it.startsWith("dxvk") }
             .mapNotNull { lines.optJSONObject(it) }
             .flatMap { it.strings("bad").asSequence() }.toSet()
     }
