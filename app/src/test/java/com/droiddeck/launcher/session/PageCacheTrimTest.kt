@@ -17,6 +17,10 @@ class PageCacheTrimTest {
     @Test fun skipsSmallBuildUp() = assertFalse(PageCacheTrim.shouldTrim(PageCacheTrim.Mem(2000 * 1024, 1200 * 1024), 1000 * 1024))
     @Test fun skipsWhenPlentyFree() = assertFalse(PageCacheTrim.shouldTrim(PageCacheTrim.Mem(6000 * 1024, 5000 * 1024), 1000 * 1024))
     @Test fun lowFreeAcceptsSmallerBuildUp() = assertTrue(PageCacheTrim.shouldTrim(PageCacheTrim.Mem(500 * 1024, 1200 * 1024), 1000 * 1024))
+    @Test fun listIsReusedForTwoMinutes() {
+        assertFalse(PageCacheTrim.stale(10_000, 129_999))
+        assertTrue(PageCacheTrim.stale(10_000, 130_000))
+    }
 
     @Test fun bigFilesSkipLinksButEnterALinkedRoot() {
         fun big(dir: Path, name: String): Path = Files.createFile(dir.resolve(name)).also {

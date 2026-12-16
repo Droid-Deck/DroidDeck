@@ -34,6 +34,8 @@ internal object PageCacheTrim {
             (mem.freeKb < 1024 * 1024 && built >= 128 * 1024)
     }
 
+    internal fun stale(listedAt: Long, now: Long) = now - listedAt >= RESCAN_MS
+
     fun start(roots: () -> List<File>, alive: () -> Boolean) {
         // A new service instance can start while the previous instance is still scanning.
         val id = generation.incrementAndGet()
@@ -42,10 +44,26 @@ internal object PageCacheTrim {
             var baseline = 0L
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
             val scans = mutableMapOf<File, Scan>()
+            fun rescan(root: File): List<ByteArray>? {
+                val began = android.os.SystemClock.elapsedRealtime()
+                val found = scan(root, active)
+                if (!active.asBoolean) return null
+                val end = android.os.SystemClock.elapsedRealtime()
+                scans[root] = Scan(end, found)
+                Log.i(TAG, "scan: ${found.size} files, ${end - began} ms")
+                return found
+            }
             var trims = 0
             var failureLogged = false
+            var listed = false
             while (active.asBoolean) {
                 runCatching {
+                    // Walking the guest tree takes 15 s and more on some devices, longer than a game's load takes
+                    // to bring on a low-memory kill, so the lists are made before they are needed.
+                    if (!listed) {
+                        listed = true
+                        for (root in roots()) rescan(root) ?: return@Thread
+                    }
                     val mem = parse(File("/proc/meminfo").readText())
                     if (mem != null && shouldTrim(mem, baseline)) {
                         val began = System.nanoTime()
@@ -55,16 +73,7 @@ internal object PageCacheTrim {
                         for (root in roots()) {
                             if (!active.asBoolean) return@Thread
                             if (!shouldTrim(after ?: mem, baseline)) break
-                            val now = android.os.SystemClock.elapsedRealtime()
-                            val cached = scans[root]
-                            val files = if (cached != null && now - cached.at < RESCAN_MS) cached.files else {
-                                val found = scan(root, active)
-                                if (!active.asBoolean) return@Thread
-                                val end = android.os.SystemClock.elapsedRealtime()
-                                scans[root] = Scan(end, found)
-                                Log.i(TAG, "scan: ${found.size} files, ${end - now} ms")
-                                found
-                            }
+                            val files = scans[root]?.files ?: rescan(root) ?: return@Thread
                             for (path in files) {
                                 if (!active.asBoolean) return@Thread
                                 PageCacheNative.fadviseDontNeed(path)
@@ -75,6 +84,10 @@ internal object PageCacheTrim {
                         baseline = after?.fileKb ?: mem.fileKb
                         trims++
                         Log.i(TAG, "trim #$trims: free ${mem.freeKb / 1024} -> ${after?.freeKb?.div(1024)} MB, file cache ${mem.fileKb / 1024} -> ${after?.fileKb?.div(1024)} MB, $count files, ${(System.nanoTime() - began) / 1_000_000} ms")
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        for (root in roots()) {
+                            if (scans[root].let { it == null || stale(it.at, now) }) rescan(root) ?: return@Thread
+                        }
                     }
                 }.onFailure {
                     if (!failureLogged) Log.w(TAG, "trim failed: $it")
