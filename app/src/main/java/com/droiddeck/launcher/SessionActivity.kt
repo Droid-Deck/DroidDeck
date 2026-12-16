@@ -7348,6 +7348,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (::pip.isInitialized) pip.resumed()
         if (CompositorHost.isStarted) applyFrameGen()
         SessionPrefs.sessionPrefs(this).registerOnSharedPreferenceChangeListener(cardboardPrefListener)
+        // Android 8 and 9 have no top-resumed callback, so a page kept over a pause brings its guard back here.
+        updateKeepTop()
     }
 
     override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
