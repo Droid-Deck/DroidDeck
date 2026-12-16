@@ -867,7 +867,12 @@ object ComponentsManager {
                         applyOriginal(context, p, comp, v, File(originalsDir(context), "$pid/${safeName(v)}/$comp.wcp"), state)
                     } else {
                         val wcp = File(packagesDir(context), q.optString("file"))
+                        val previous = state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)?.optString("file").orEmpty()
                         applyPackage(context, p, packageInfo(context, wcp), wcp, state, q.optBoolean("auto"))
+                        if (comp == "dxvk" && q.optBoolean("auto") && GpuInfo.detect().family == GpuInfo.Family.A6XX &&
+                            wcp.name.startsWith("DD-dxvk-")) {
+                            ComponentUpdater.recordForcedDxvkTrial(context, p, previous, wcp.name)
+                        }
                     }
                     done += "${LABEL[comp]} ${q.optString("label")} → ${p.name}"
                 }.onFailure { Log.w(TAG, "queued $comp for ${p.name}", it) }
