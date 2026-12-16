@@ -34,6 +34,28 @@ class StoreArchiveUnpackerTest {
         assertEquals("secret", secret.readText())
     }
 
+    @Test fun mergingKeepsTheFolderItsOwnFilesAndLinks() {
+        val outside = tmp.newFolder("outside").apply { resolve("keep.txt").writeText("keep") }
+        val work = tmp.newFolder("work")
+        work.resolve("Data").mkdirs()
+        work.resolve("Data/old.esp").writeText("old")
+        work.resolve("readme.txt").writeText("old readme")
+        assumeTrue("this host cannot make symbolic links", link(work.resolve("saves"), outside))
+        val out = tmp.newFolder("out")
+        out.resolve("Data").mkdirs()
+        out.resolve("Data/new.esp").writeText("new")
+        out.resolve("readme.txt").writeText("new readme")
+
+        StoreArchiveUnpacker.mergeInto(out, work)
+
+        assertEquals("old", work.resolve("Data/old.esp").readText())
+        assertEquals("new", work.resolve("Data/new.esp").readText())
+        assertEquals("new readme", work.resolve("readme.txt").readText())
+        assertTrue(Files.isSymbolicLink(work.resolve("saves").toPath()))
+        assertEquals("keep", outside.resolve("keep.txt").readText())
+        assertFalse(out.resolve("Data/new.esp").exists())
+    }
+
     @Test fun aFolderWithoutLinksIsLeftAsItIs() {
         val staged = tmp.newFolder("staged")
         staged.resolve("a/b").mkdirs()

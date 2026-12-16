@@ -29,6 +29,8 @@ internal class StoreArchiveUnpacker(
 ) {
     var work: File = File("")
     var limit = Long.MAX_VALUE
+    /** Fail an archive that holds symbolic links instead of unpacking it without them. */
+    var refuseLinks = false
 
     class TooLarge : java.io.IOException()
 
@@ -91,19 +93,29 @@ internal class StoreArchiveUnpacker(
         if (size > limit) throw TooLarge()
         var done = 0L
         val tail = ArrayDeque<String>()
-        val code = bsdtar(listOf("-xvf", archive.absolutePath, "-C", work.absolutePath)) { line ->
-            if (line.startsWith("x ")) progress(++done, entries) else {
-                if (tail.size == 5) tail.removeFirst()
-                tail.addLast(line)
+        // A folder of its own, so only what the archive wrote is swept, and [work] may already hold a game's files.
+        val out = File(work, ".unpack-${System.nanoTime()}")
+        out.mkdirs()
+        try {
+            val code = bsdtar(listOf("-xvf", archive.absolutePath, "-C", out.absolutePath)) { line ->
+                if (line.startsWith("x ")) progress(++done, entries) else {
+                    if (tail.size == 5) tail.removeFirst()
+                    tail.addLast(line)
+                }
             }
-        }
-        // Even after a failed or cancelled run, as the caller's cleanup deletes recursively and would follow a linked folder.
-        val links = dropLinks(work)
-        if (links > 0) log("$label: removed $links symbolic links ${archive.name} unpacked")
-        if (cancelled.get()) return
-        if (code != 0) {
-            log("$label: bsdtar exited $code: ${tail.joinToString(" | ")}")
-            throw IllegalStateException(app.getString(extractFailed, code))
+            val links = dropLinks(out)
+            if (links > 0) log("$label: removed $links symbolic links ${archive.name} unpacked")
+            if (cancelled.get()) return
+            if (code != 0) {
+                log("$label: bsdtar exited $code: ${tail.joinToString(" | ")}")
+                throw IllegalStateException(app.getString(extractFailed, code))
+            }
+            if (links > 0 && refuseLinks) throw IllegalStateException(app.getString(extractFailed, code))
+            mergeInto(out, work)
+        } finally {
+            // The links go before the folder: a recursive delete follows a linked folder.
+            dropLinks(out)
+            out.deleteRecursively()
         }
     }
 
@@ -264,6 +276,16 @@ internal class StoreArchiveUnpacker(
 
     internal companion object {
         private val LISTED_SIZE = Regex("""^\S+\s+\d+\s+\S+\s+\S+\s+(\d+)\s""")
+
+        /** Moves everything in [from] into [to], merging folders and replacing files and links of the same name. */
+        fun mergeInto(from: File, to: File) {
+            to.mkdirs()
+            for (child in from.listFiles().orEmpty()) {
+                val target = File(to, child.name)
+                if (child.isDirectory && target.isDirectory && !Files.isSymbolicLink(target.toPath())) mergeInto(child, target)
+                else Files.move(child.toPath(), target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            }
+        }
 
         /** Deletes the symbolic links and special files under [root] without following any. Returns how many there were. */
         fun dropLinks(root: File): Int {

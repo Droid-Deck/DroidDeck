@@ -169,6 +169,7 @@ object WowAddons {
             val unpacker = StoreArchiveUnpacker(context, AtomicBoolean(), "Addons", R.string.stores_itch_archive, R.string.stores_itch_extract_failed, "addon-unpack")
             unpacker.work = work
             unpacker.limit = MAX_EXPANDED_BYTES
+            unpacker.refuseLinks = true
             try {
                 unpacker.unpack(archive, archive.name, { _, _ -> }, {})
             } catch (_: StoreArchiveUnpacker.TooLarge) {
