@@ -1284,9 +1284,6 @@ object ComponentsManager {
         ComponentUpdates.pick(items, ComponentUpdates.line("dxvk", false), rejected) to
             ComponentUpdates.pick(items, ComponentUpdates.line("dxvk", true), rejected)
 
-    private fun adreno6xxNightlies(context: Context) =
-        adreno6xxNightlies(catalog(context, false).items, ComponentUpdater.rejectedDxvkNightlies(context))
-
     internal fun autoDxvk(gpu: GpuInfo): ForcedPackage? = forcedDxvk(gpu)?.autoRule()
 
     internal fun forcedDxvk(gpu: GpuInfo): ForcedPackage? = FORCED_PACKAGES.firstOrNull { it.comp == "dxvk" && it.matches(gpu) }
@@ -1365,8 +1362,12 @@ object ComponentsManager {
         hardwareDxvk(context) && (runtimeManaged(context, "dxvk") || autoDxvk(GpuInfo.detect()) == null)
 
     fun pinnedAutoDxvk(context: Context): String? =
+        pinnedAutoDxvk(context, ComponentUpdater.rejectedDxvkNightlies(context))
+
+    private fun pinnedAutoDxvk(context: Context, rejected: Set<String>): String? =
         if (SessionPrefs.componentMode(context, "dxvk") == ComponentUpdates.AUTO) {
-            val latest = if (GpuInfo.detect().family == GpuInfo.Family.A6XX) adreno6xxNightlies(context).second else null
+            val latest = if (GpuInfo.detect().family == GpuInfo.Family.A6XX)
+                adreno6xxNightlies(catalog(context, false).items, rejected).second else null
             latest?.file ?: autoDxvk(GpuInfo.detect())?.file
         } else null
 
@@ -1448,6 +1449,8 @@ object ComponentsManager {
     private val forcedLock = Any()
 
     fun ensureForcedPackages(context: Context): String? {
+        val rejected = ComponentUpdater.rejectedDxvkNightlies(context)
+        val pinnedAuto = pinnedAutoDxvk(context, rejected) != null
         val trials = mutableListOf<ForcedDxvkTrial>()
         val result = synchronized(forcedLock) { ensureForcedPackages(
             context, GpuInfo.detect(),
@@ -1460,9 +1463,10 @@ object ComponentsManager {
             undoAuto = { id, comp -> undoAutoChoice(context, id, comp) },
             keepProtonDxvk = SessionPrefs.bridgeProtonDxvk(context),
             autoPossible = !com.droiddeck.launcher.core.DeviceSupport.adreno(),
-            dxvkAuto = pinnedAutoDxvk(context) != null,
+            dxvkAuto = pinnedAuto,
             applyBridge = { id, file -> swap(context, id, file, auto = true, bridgeOwned = true) },
             recordedTrials = trials,
+            rejectedDxvkNightlies = rejected,
         ) }
         trials.forEach { ComponentUpdater.recordForcedDxvkTrial(context, it.proton, it.previous, it.target) }
         return result
@@ -1509,11 +1513,12 @@ object ComponentsManager {
         dxvkAuto: Boolean = false,
         follows: (Proton) -> Boolean = ComponentUpdates::follows,
         recordedTrials: MutableList<ForcedDxvkTrial> = mutableListOf(),
+        rejectedDxvkNightlies: Set<String> = emptySet(),
     ): String? {
         val chooseDxvk = bridgeSession && !keepProtonDxvk
         val bridgeRule = if (chooseDxvk) bridgeDxvk(vulkan) else null
         val catalogItems = if (gpu.family == GpuInfo.Family.A6XX) runCatching { catalog(context, false).items }.getOrDefault(emptyList()) else emptyList()
-        val (plainNightly, arm64ecNightly) = adreno6xxNightlies(catalogItems, ComponentUpdater.rejectedDxvkNightlies(context))
+        val (plainNightly, arm64ecNightly) = adreno6xxNightlies(catalogItems, rejectedDxvkNightlies)
         val family = FORCED_PACKAGES.filter { it.matches(gpu) }.map { base ->
             if (gpu.family == GpuInfo.Family.A6XX) base.copy(
                 file = plainNightly?.file ?: base.file,
