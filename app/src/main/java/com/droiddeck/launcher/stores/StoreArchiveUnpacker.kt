@@ -97,6 +97,9 @@ internal class StoreArchiveUnpacker(
                 tail.addLast(line)
             }
         }
+        // Even after a failed or cancelled run, as the caller's cleanup deletes recursively and would follow a linked folder.
+        val links = dropLinks(work)
+        if (links > 0) log("$label: removed $links symbolic links ${archive.name} unpacked")
         if (cancelled.get()) return
         if (code != 0) {
             log("$label: bsdtar exited $code: ${tail.joinToString(" | ")}")
@@ -259,7 +262,31 @@ internal class StoreArchiveUnpacker(
         }
     }
 
-    private companion object {
-        val LISTED_SIZE = Regex("""^\S+\s+\d+\s+\S+\s+\S+\s+(\d+)\s""")
+    internal companion object {
+        private val LISTED_SIZE = Regex("""^\S+\s+\d+\s+\S+\s+\S+\s+(\d+)\s""")
+
+        /** Deletes the symbolic links and special files under [root] without following any. Returns how many there were. */
+        fun dropLinks(root: File): Int {
+            if (!root.isDirectory) return 0
+            var dropped = 0
+            Files.walkFileTree(root.toPath(), object : java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
+                override fun visitFile(file: java.nio.file.Path, attrs: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult {
+                    if (attrs.isSymbolicLink || attrs.isOther) {
+                        Files.deleteIfExists(file)
+                        dropped++
+                    }
+                    return java.nio.file.FileVisitResult.CONTINUE
+                }
+
+                override fun visitFileFailed(file: java.nio.file.Path, exc: java.io.IOException): java.nio.file.FileVisitResult {
+                    if (Files.isSymbolicLink(file)) {
+                        Files.deleteIfExists(file)
+                        dropped++
+                    }
+                    return java.nio.file.FileVisitResult.CONTINUE
+                }
+            })
+            return dropped
+        }
     }
 }
