@@ -79,6 +79,12 @@ object EaStore {
         return path.contains("/products/") || (path.startsWith("/games/") && path != "/games/" && !path.startsWith("/games/library"))
     }
 
+    internal fun classifyProbeResponse(code: Int, finalUrl: java.net.URL): Boolean? = when {
+        code in 200..299 -> if (isEaProductUrl(finalUrl)) true else null
+        code == 404 || code == 410 -> false
+        else -> null
+    }
+
     private fun probeProductUrl(url: String): Boolean? {
         fun request(method: String): Pair<Int, java.net.URL>? {
             var conn: java.net.HttpURLConnection? = null
@@ -100,11 +106,7 @@ object EaStore {
             }
         }
         val (code, finalUrl) = request("HEAD")?.let { (c, u) -> if (c == 405) request("GET") else c to u } ?: return null
-        return when {
-            code in 200..299 -> isEaProductUrl(finalUrl)
-            code == 404 || code == 410 -> false
-            else -> null
-        }
+        return classifyProbeResponse(code, finalUrl)
     }
 
     private fun probeCommerceProductUrl(

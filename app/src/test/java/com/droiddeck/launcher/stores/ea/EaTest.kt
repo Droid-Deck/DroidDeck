@@ -467,14 +467,25 @@ class EaTest {
             assertNull(EaStore.resolveStoreUrl(app, delistedItem, emptyFront, probe = { delistedProbes++; true }, now = { t0 + 60_000L }))
             assertEquals(1, delistedProbes)
 
-            // 4. Transient network failure (null) is NOT negatively cached so next call retries and succeeds
+            // 4. Transient network failure or non-product 200 redirect (null) is NOT negatively cached so next call retries and succeeds
+            assertNull(EaStore.classifyProbeResponse(200, java.net.URL("https://captive.example/login")))
+            assertNull(EaStore.classifyProbeResponse(200, java.net.URL("https://www.ea.com/login")))
+            assertEquals(true, EaStore.classifyProbeResponse(200, java.net.URL("https://store.ea.com/commerce/app/products/flaky-game")))
+            assertEquals(false, EaStore.classifyProbeResponse(404, java.net.URL("https://store.ea.com/commerce/app/products/flaky-game")))
             var flakyProbes = 0
             val flakyItem = CatalogItem(Store.EA, "Origin.OFR.FLAKY", "Flaky", null, storeUrl = EaLibrary.STORE_URL, extra = mapOf("slug" to "flaky-game"))
-            assertNull(EaStore.resolveStoreUrl(app, flakyItem, emptyFront, probe = { flakyProbes++; null }, now = { t0 }))
+            assertNull(EaStore.resolveStoreUrl(app, flakyItem, emptyFront, probe = {
+                flakyProbes++
+                EaStore.classifyProbeResponse(200, java.net.URL("https://captive.example/login"))
+            }, now = { t0 }))
             assertEquals(1, flakyProbes)
+            assertNull(EaPrefs.get(app).getString("product_url_flaky-game", null))
             assertEquals(
                 "${EaStore.COMMERCE_PRODUCT}flaky-game",
-                EaStore.resolveStoreUrl(app, flakyItem, emptyFront, probe = { flakyProbes++; true }, now = { t0 + 1_000L }),
+                EaStore.resolveStoreUrl(app, flakyItem, emptyFront, probe = {
+                    flakyProbes++
+                    EaStore.classifyProbeResponse(200, java.net.URL("https://store.ea.com/commerce/app/products/flaky-game"))
+                }, now = { t0 + 1_000L }),
             )
             assertEquals(2, flakyProbes)
 
