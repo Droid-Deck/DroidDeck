@@ -293,7 +293,9 @@ public class PulseAudioComponent extends SessionPart {
     }
 
     private boolean loadPlainAAudioSink(long token, String performanceMode) {
+        // The fallback only reopens disconnected streams in its write loop, which a failed resume skips.
         return pactlOk(token, "load-module", "module-aaudio-sink", "sink_name=AAudioSink",
+                "sink_properties=module-suspend-on-idle.timeout=-1",
                 "performance_mode=" + performanceMode, "adaptive=1", "volume=1.0", "control_dir=" + deviceControls)
                 && pactlOk(token, "set-default-sink", "AAudioSink");
     }
