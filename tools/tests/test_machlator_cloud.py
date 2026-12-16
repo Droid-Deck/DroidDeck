@@ -485,6 +485,14 @@ class SyncTest(unittest.TestCase):
             self.sync()
         self.assertEqual([self.cloud.files[n][0] for n in names], [b"new", b"old"])
         self.cloud.kill_at = None
+        other = self.saves / "ManualSave-2/sav.dat"
+        other.parent.mkdir()
+        other.write_bytes(b"other")
+        local_sha = MC.Sync.local_sha
+        with mock.patch.object(MC.Sync, "local_sha", lambda s, p: None if p == path else local_sha(s, p)):
+            self.sync()
+        self.assertEqual(self.cloud.files[PREFIX + "ManualSave-2/sav.dat"][0], b"other")
+        self.assertEqual(self.cloud.files[names[1]][0], b"old")
         self.sync()
         self.assertEqual([self.cloud.files[n][0] for n in names], [b"new", b"new"])
         self.assertEqual((self.saves / "ManualSave-1/sav.dat").read_bytes(), b"new")

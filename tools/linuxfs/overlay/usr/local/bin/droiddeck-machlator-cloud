@@ -730,6 +730,7 @@ class Sync:
             if not all(here.values()) or not all(there.values()):
                 self.incomplete = True
                 continue
+            plan = previous.pop(slot, {})
             if here == there:
                 for n, sha in here.items():
                     if not local[n].is_symlink():
@@ -740,7 +741,6 @@ class Sync:
             remote_changed = any(self.state.get(n, {}).get("sha") != sha for n, sha in there.items())
             # Steam commits files individually. Our first commit must not win a timestamp comparison
             # against the remaining members of the same interrupted upload.
-            plan = previous.get(slot, {})
             resume = plan.get("local") == here and all(
                 there.get(n) in (sha, plan["remote"].get(n)) for n, sha in here.items()
             ) and there.keys() <= here.keys()
@@ -763,12 +763,18 @@ class Sync:
                     continue
                 plans[slot] = {"local": here, "remote": there}
                 changed.update((n, local[n]) for n in here if here[n] != there.get(n))
-        if changed:
+        def save_plans(entries):
             tmp = self.plan_path.with_suffix(".part")
-            tmp.write_text(json.dumps(plans))
+            tmp.write_text(json.dumps(entries))
             os.replace(tmp, self.plan_path)
+
+        if changed:
+            save_plans({**previous, **plans})
             self.upload(changed, cloud)
-            self.plan_path.unlink()
+            if previous:
+                save_plans(previous)
+            else:
+                self.plan_path.unlink()
             for name, path in changed.items():
                 if not path.is_symlink():
                     self.adopt(name, path)
