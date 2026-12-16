@@ -422,6 +422,16 @@ class SteamEmulatorTest(Temp):
         (folder / "ColdClientLoader.exe").write_bytes(b"MZ")
         self.assertTrue(RUN["steam_emulator"](self.target(folder)))
 
+    def test_a_directory_named_like_an_emulator_settings_file_names_no_emulator(self):
+        folder = self.game()
+        (folder / "steam_emu.ini").mkdir()
+        self.assertFalse(RUN["steam_emulator"](self.target(folder)))
+
+    def test_a_dangling_link_named_like_an_emulator_loader_names_no_emulator(self):
+        folder = self.game()
+        (folder / "ColdClientLoader.exe").symlink_to(folder / "missing.exe")
+        self.assertFalse(RUN["steam_emulator"](self.target(folder)))
+
     def test_a_settings_folder_link_inside_the_game_names_an_emulator(self):
         folder = self.game()
         (folder / "settings").mkdir()

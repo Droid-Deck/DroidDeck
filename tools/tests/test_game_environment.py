@@ -2062,6 +2062,40 @@ class GameEnvironmentTest(unittest.TestCase):
                     self.assertEqual(MODULE["game_id"](env), expected if expected != "*" else "2929927072")
                     self.assertEqual(target.read_text(), expected)
 
+    def test_component_scope_and_environment_scope_reject_signed_selectors_together(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            component_dir = root / ".local/share/droiddeck-components"
+            base = root / "proton"
+            target = base / "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
+            component_dir.mkdir(parents=True)
+            target.parent.mkdir(parents=True)
+            (base / "version").write_text("1 build-1\n")
+            rows = []
+            for scope in ("*", "2929927072", "42", "4294967295"):
+                source = root / ("default" if scope == "*" else scope)
+                source.write_text(scope)
+                rows.append("%s\tproton\tbuild-1\tdxvk\t%s\t%s\t%s\n" % (
+                    scope, target.relative_to(base),
+                    hashlib.sha256(source.read_bytes()).hexdigest(), source,
+                ))
+            (component_dir / "desired.tsv").write_text("".join(rows))
+            script = COMPAT["DD_COMPONENTS_SETUP"] + '\nverb=waitforexitandrun; dd_components "$1"\n'
+            for selector in ("DROIDDECK_TITLE_ID", "DROIDDECK_APPID", "SteamAppId"):
+                for value in ("-1", "-0001", "-2147483648", "+1", "00000000042"):
+                    for extra, expected in (({"SteamGameId": str(42 << 32 | 0x02000000)}, "42"),
+                                            ({}, "2929927072")):
+                        with self.subTest(selector=selector, value=value, extra=extra):
+                            env = {key: item for key, item in os.environ.items()
+                                   if key not in ("DROIDDECK_TITLE_ID", "DROIDDECK_APPID", "SteamAppId", "SteamGameId")}
+                            env.update(HOME=str(root), STEAM_COMPAT_DATA_PATH="/steam/compatdata/2929927072",
+                                       **{selector: value}, **extra)
+                            target.write_text("untouched")
+                            subprocess.run(["bash", "-c", script, "test", str(base)], env=env,
+                                           check=True, capture_output=True)
+                            self.assertEqual(MODULE["game_id"](env), expected)
+                            self.assertEqual(target.read_text(), expected)
+
     def test_component_scope_uses_the_launcher_title_identity_for_a_shared_prefix(self):
         for name in ("DROIDDECK_TITLE_ID", "DROIDDECK_APPID"):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
