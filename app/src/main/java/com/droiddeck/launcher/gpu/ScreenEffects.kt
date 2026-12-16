@@ -19,33 +19,46 @@ data class ScreenEffects(
     val debandStrength: Int = 100,
     val aaMode: Int = AA_OFF,
     val toon: Boolean = false,
-    val crt: Boolean = false,
+    val crtMode: Int = CRT_OFF,
+    val crtCurvature: Boolean = false,
     val ntsc: Boolean = false,
 ) {
     val fxaa: Boolean get() = aaMode == AA_FXAA
     val smaa: Boolean get() = aaMode == AA_SMAA
+    val crt: Boolean get() = crtMode != CRT_OFF
     val effectiveCas: Int get() = if (cas) casLevel else 0
 
     val any: Boolean get() = brightness != 0 || contrast != 0 || abs(gamma - 1f) > 0.005f || saturation != 100 ||
-        effectiveCas > 0 || hdr || deband || aaMode != AA_OFF || toon || crt || ntsc
+        effectiveCas > 0 || hdr || deband || aaMode != AA_OFF || toon || crtMode != CRT_OFF || ntsc
 
     fun push(upscaler: Int) {
         WaylandCompositor.nativeSetCas(cas, casLevel)
         WaylandCompositor.nativeSetHdr(hdr && !SessionState.hdrDisplay)
         WaylandCompositor.nativeSetDeband(deband, debandStrength)
-        WaylandCompositor.nativeSetScreenEffects(brightness.toFloat(), contrast.toFloat(), gamma, saturation.toFloat(), aaMode, toon, crt, ntsc)
+        WaylandCompositor.nativeSetScreenEffects(brightness.toFloat(), contrast.toFloat(), gamma, saturation.toFloat(), aaMode, toon, crtMode, crtCurvature, ntsc)
         WaylandCompositor.nativeSetLookName(ScreenEffectLooks.match(this, upscaler)?.name)
     }
 
     fun encode(): JSONObject = JSONObject()
         .put("brightness", brightness).put("contrast", contrast).put("gamma", gamma.toDouble()).put("saturation", saturation)
         .put("cas", cas).put("casLevel", casLevel).put("hdr", hdr).put("deband", deband).put("debandStrength", debandStrength)
-        .put("aaMode", aaMode).put("fxaa", fxaa).put("toon", toon).put("crt", crt).put("ntsc", ntsc)
+        .put("aaMode", aaMode).put("fxaa", fxaa).put("toon", toon)
+        .put("crtMode", crtMode).put("crt", crt).put("crtCurvature", crtCurvature).put("ntsc", ntsc)
 
     companion object {
         const val AA_OFF = 0
         const val AA_FXAA = 1
         const val AA_SMAA = 2
+
+        const val CRT_OFF = 0
+        const val CRT_CLASSIC = 1
+        const val CRT_NEW_PIXIE = 2
+        const val CRT_GUEST = 3
+        const val CRT_LOTTES = 4
+        const val CRT_PVM = 5
+        const val CRT_LCD = 6
+        const val CRT_HYLLIAN = 7
+        const val CRT_GEOM = 8
 
         val OFF = ScreenEffects()
 
@@ -61,7 +74,8 @@ data class ScreenEffects(
             debandStrength = json.optInt("debandStrength", 100).coerceIn(0, 200),
             aaMode = json.optInt("aaMode", if (json.optBoolean("fxaa", false)) AA_FXAA else AA_OFF).coerceIn(AA_OFF, AA_SMAA),
             toon = json.optBoolean("toon", false),
-            crt = json.optBoolean("crt", false),
+            crtMode = json.optInt("crtMode", if (json.optBoolean("crt", false)) CRT_CLASSIC else CRT_OFF).coerceIn(CRT_OFF, CRT_GEOM),
+            crtCurvature = json.optBoolean("crtCurvature", false),
             ntsc = json.optBoolean("ntsc", false),
         )
     }
@@ -96,7 +110,7 @@ object ScreenEffectLooks {
             desc = "Film-like curve, slightly muted.", label = R.string.look_filmic, descRes = R.string.look_filmic_desc),
         Look("Arcade", ScreenEffects(brightness = 6, contrast = 20, gamma = 0.95f, saturation = 170, cas = true, casLevel = 45, deband = true),
             desc = "Loud and punchy.", label = R.string.look_arcade, descRes = R.string.look_arcade_desc),
-        Look("Retro CRT", ScreenEffects(brightness = 6, contrast = 14, gamma = 1.05f, saturation = 115, crt = true, ntsc = true),
+        Look("Retro CRT", ScreenEffects(brightness = 6, contrast = 14, gamma = 1.05f, saturation = 115, crtMode = ScreenEffects.CRT_CLASSIC, ntsc = true),
             desc = "The CRT tube and analogue signal passes together.", label = R.string.look_retro_crt, descRes = R.string.look_retro_crt_desc),
         Look("Upscale Sharp", ScreenEffects(contrast = 6, saturation = 104, cas = true, casLevel = 70), scalingMode = SCALING_FSR,
             desc = "For running below panel resolution.", label = R.string.look_upscale_sharp, descRes = R.string.look_upscale_sharp_desc),
@@ -110,7 +124,7 @@ object ScreenEffectLooks {
         val t = l.effects
         t.brightness == e.brightness && t.contrast == e.contrast && abs(t.gamma - e.gamma) < 0.005f &&
             t.saturation == e.saturation && t.effectiveCas == e.effectiveCas &&
-            t.aaMode == e.aaMode && t.crt == e.crt && t.toon == e.toon && t.ntsc == e.ntsc && t.deband == e.deband &&
+            t.aaMode == e.aaMode && t.crtMode == e.crtMode && t.crtCurvature == e.crtCurvature && t.toon == e.toon && t.ntsc == e.ntsc && t.deband == e.deband &&
             (l.scalingMode == null || l.scalingMode == upscaler)
     }
 }

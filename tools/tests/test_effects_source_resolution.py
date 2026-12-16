@@ -252,8 +252,8 @@ static struct { int active, rw, rh, ow, oh, post_upscale, ngen, from_queue, queu
 static struct queued_upscale { int w, h, ow, oh; } g_queued_upscale;
 static struct { int64_t present_ns, present_max_ns; unsigned presents; } g_perf;
 static int effects_active = 1, framegen, cardboard;
-struct fx_settings { int scaling, cas_on, cas_pct, fg_order; };
-static struct fx_settings g_cur = {4, 0, 0, 0};
+struct fx_settings { int scaling, cas_on, cas_pct, fg_order, crt; };
+static struct fx_settings g_cur = {4, 0, 0, 0, 0};
 static int copy_count, effects_count, screen_count, hdr_count, fail_scene, fail_effects, postprocessing;
 static int copied_w, copied_h, target_w, target_h;
 static int effects_w, effects_h, output_w, output_h, logical_w, logical_h;

@@ -52,7 +52,7 @@ void vkp_effects_set_cas(int enabled, int pct);
 void vkp_effects_set_hdr(int enabled);
 void vkp_effects_set_deband(int enabled, int pct);
 void vkp_effects_set_screen(float brightness, float contrast, float gamma, float saturation,
-                            int aa_mode, int toon, int crt, int ntsc);
+                            int aa_mode, int toon, int crt, int crt_curvature, int ntsc);
 void vkp_effects_set_look(const char *name);
 
 #endif
