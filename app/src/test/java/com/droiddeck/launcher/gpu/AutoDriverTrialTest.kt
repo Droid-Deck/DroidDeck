@@ -167,6 +167,8 @@ class AutoDriverTrialTest {
         session()
         assertFalse("a DD-Turnip session is not watched", AutoDriverTrial.observe(0, running = true, shown = true))
         repeat(2) { AutoDriverTrial.displayStarting(context, "new-display") }
+        val stored = context.getSharedPreferences("gpu_auto_trial", Context.MODE_PRIVATE)
+        assertFalse("no trial an older build would roll back", stored.contains("release") || stored.contains("failed"))
         assertNull(AutoDriverTrial.rollbackDue(context))
         assertEquals(setOf("banner@r4"), AutoDriverTrial.bad(context))
     }

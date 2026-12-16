@@ -74,6 +74,7 @@ object AutoDriverTrial {
     }
 
     fun begin(context: Context, release: String, name: String, display: String, linux: String, previousDisplay: String, previousLinux: String) {
+        if (isDdTurnip(release)) return clear(context)
         prefs(context).edit()
             .putString("release", release).putString("name", name)
             .putString("display", display).putString("linux", linux)
