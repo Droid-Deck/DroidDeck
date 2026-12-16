@@ -811,6 +811,7 @@ private fun LibraryGrid(
         }
     }
     val manage = !soundMode && !s.shortcutPicker
+    val railRoom = railBottomRoom()
     LazyVerticalGrid(
         columns = if (listMode) GridCells.Fixed(1) else remember(baseWidth, level) { LevelCells(baseWidth, level) }, state = grid,
         modifier = Modifier.fillMaxSize().onFocusChanged { onFocus(it.hasFocus) }.focusGroup()
@@ -821,7 +822,7 @@ private fun LibraryGrid(
                 gridH = it.height
             },
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
-        contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp),
+        contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp + railRoom),
     ) {
         val header: @Composable () -> Unit = {
             LibraryHeader(s, a, if (soundMode) total else visible.size + hiddenUninstalled, searchCleared, source == Store.XBOX.id, showUninstalled, onShowUninstalled, collections = Store.byId(source)?.takeIf { it == Store.ITCH || it == Store.GAMEJOLT }, soundMode = soundMode, onAddSoundtrack = onAddSoundtrack, onCollections = onCollections, source = source,
@@ -831,7 +832,7 @@ private fun LibraryGrid(
         item(key = if (soundMode) "header" else "filters", span = { GridItemSpan(maxLineSpan) }) {
             Box(Modifier.onSizeChanged { chipsH = it.height; gridW = it.width }) { Rise(0) { if (soundMode) header() else filters() } }
         }
-        val splashHeight = with(density) { (gridH - chipsH).toDp() - 28.dp }.coerceAtLeast(300.dp)
+        val splashHeight = with(density) { (gridH - chipsH).toDp() - 28.dp - railRoom }.coerceAtLeast(300.dp)
         if (showHeader) item(key = if (soundMode) "filters" else "header", span = { GridItemSpan(maxLineSpan) }) { Rise(1) { if (soundMode) filters() else header() } }
         for ((store, line) in syncing) item(key = "sync-${store.id}", span = { GridItemSpan(maxLineSpan) }) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
@@ -923,7 +924,7 @@ private fun LazyGridScope.libraryGrid(entries: List<LibraryEntry>, empty: Int, t
             Text(stringResource(empty), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
-    else items(entries, key = { it.key }, contentType = { "game" }) { tile(it) }
+    else items(entries, key = { it.key }, contentType = { "game" }) { Box(Modifier.focusRoom()) { tile(it) } }
 }
 
 @Composable

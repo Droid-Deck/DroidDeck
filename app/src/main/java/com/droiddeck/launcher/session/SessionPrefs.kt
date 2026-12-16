@@ -431,6 +431,12 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("railLabels", show).apply()
     }
 
+    fun floatingTabs(context: Context): Boolean = prefs(context).getBoolean("floatingTabs", false)
+
+    fun setFloatingTabs(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("floatingTabs", on).apply()
+    }
+
     fun discordPresence(context: Context): Boolean = prefs(context).getBoolean("discordPresence", false)
 
     fun setDiscordPresence(context: Context, on: Boolean) {
