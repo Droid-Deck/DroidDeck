@@ -314,5 +314,19 @@ class SceneClearTest(unittest.TestCase):
                 self.assertEqual(result["blits"] + result["blends"], 2)
 
 
+    def test_successful_hdr_composition_skips_target_clear(self):
+        source = SOURCE.read_text()
+        compose = source.index("const int hdr_compose_requested = hf && pass && n > 0")
+        success = source.index("hdr_how = g_swap_is_hdr ? 1 : 2;", compose)
+        fallback_clear = source.index("g_vk.CmdClearColorImage(cmd, target", success)
+        fallback_draws = source.index("for (int i = 0; i < draw_n && !hdr_how; i++)", fallback_clear)
+        guarded_clear = source.rfind("if (!hdr_how) {", success, fallback_clear)
+        self.assertGreater(success, compose)
+        self.assertGreater(fallback_clear, success)
+        self.assertGreater(fallback_draws, fallback_clear)
+        self.assertGreaterEqual(guarded_clear, success)
+        self.assertIn("hdr_unconverted = 1;", source[success:fallback_clear])
+
+
 if __name__ == "__main__":
     unittest.main()
