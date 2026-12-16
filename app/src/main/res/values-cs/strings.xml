@@ -4863,6 +4863,8 @@
     <string name="stores_notification_downloaded">%1$s staženo</string>
     <string name="session_end_bridge_low_memory">Android hru zavřel, protože zařízení mělo málo paměti. Zavřete jiné aplikace nebo snižte kvalitu textur či rozlišení hry a zkuste to znovu.</string>
     <string name="session_end_bridge_killed">Android zastavil grafický server MaliBridge za běhu hry, takže se hra zavřela. Pokud se to opakuje, klepněte na %1$s.</string>
+    <string name="session_end_bridge_crashed">Grafický server MaliBridge spadl během relace (%1$s). Pokud se to opakuje, klepněte na %2$s.</string>
+    <string name="session_end_bridge_exit_status">stav ukončení %1$d</string>
     <string name="rail_ports">Recomps</string>
     <string name="ports_search">Hledat Android porty</string>
     <string name="ports_sort_suggested">Doporučené</string>
