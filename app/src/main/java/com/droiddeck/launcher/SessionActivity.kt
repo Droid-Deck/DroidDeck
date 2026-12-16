@@ -686,7 +686,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
      */
     private fun otherAppTookFocus() {
         uiHandler.removeCallbacks(otherAppReclaim)
-        if (!resumed || pipUi || menuTouchedElsewhere || drawerOpenState || !SessionState.running) return
+        if (!resumed || pipUi || menuTouchedElsewhere || drawerOpenState || !SessionState.running ||
+            secondScreenPresentation?.isShowing == true) return
         val now = SystemClock.uptimeMillis()
         if (now - otherDisplayTouchedAt < FOCUS_RECLAIM_WINDOW_MS) return
         if (now - otherAppReclaimedAt < OTHER_APP_BACKOFF_MS) {
@@ -701,6 +702,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (topResumed || !resumed || !started || isFinishing || drawerOpenState || pipUi || isInPictureInPictureMode ||
             !SessionState.running || com.droiddeck.launcher.ui.SessionTyping.focused ||
             android.os.Build.VERSION.SDK_INT < 29) return@Runnable
+        // A page opened there since (the terminal) answers its own focus, typing included.
+        if (secondScreenPresentation?.isShowing == true) return@Runnable
         Log.i(TAG, "an app on the other display has held the focus for ${OTHER_APP_RECLAIM_MS / 1000} s; taking it back")
         otherAppReclaimedAt = SystemClock.uptimeMillis()
         com.droiddeck.launcher.ui.DualScreenPanel.moveTaskToFront(this, taskId)
