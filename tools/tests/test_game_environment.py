@@ -2210,19 +2210,31 @@ fi
             finally:
                 (hold / "release").touch()
 
-    def test_a_failed_extra_wrapper_refresh_is_reported(self):
+    def test_a_failed_extra_refresh_is_contained_to_that_extra(self):
         with tempfile.TemporaryDirectory() as tmp:
-            tools = Path(tmp) / "compatibilitytools.d"
-            extra = tools / "GE-Proton11-7"
-            extra.mkdir(parents=True)
-            (extra / "proton").write_text("")
-            (extra / "toolmanifest.vdf").write_text('"manifest" { "commandline" "/proton %verb%" }')
-            (extra / "compatibilitytool.vdf").write_text(
-                '"compatibilitytools" { "compat_tools" { "GE-Proton11-7" { "install_path" "." '
-                '"display_name" "GE-Proton 11-7" "from_oslist" "windows" "to_oslist" "linux" } } }')
-            with mock.patch.object(COMPAT["os"], "replace", side_effect=OSError("disk full")):
-                with self.assertRaises(OSError):
-                    COMPAT["adopt_extras"](str(tools))
+            steam = Path(tmp)
+            tools = steam / "compatibilitytools.d"
+            for entry in ("A-Proton", "B-Proton"):
+                extra = tools / entry
+                extra.mkdir(parents=True)
+                (extra / "proton").write_text("")
+                (extra / "toolmanifest.vdf").write_text('"manifest" { "commandline" "/proton %verb%" }')
+                (extra / "compatibilitytool.vdf").write_text(
+                    '"compatibilitytools" { "compat_tools" { "%s" { "install_path" "." '
+                    '"display_name" "%s" "from_oslist" "windows" "to_oslist" "linux" } } }' % (entry, entry))
+            real = COMPAT["write_changed"]
+
+            def fail_one(path, text, mode=None):
+                if Path(path).parent.name == "B-Proton":
+                    raise OSError("disk full")
+                return real(path, text, mode)
+
+            with mock.patch.dict(COMPAT["adopt_extras"].__globals__, {"write_changed": fail_one}):
+                adopted = COMPAT["adopt_extras"](str(tools))
+            self.assertEqual(adopted, {"A-Proton": "A-Proton"})
+            names = [tool["name"] for tool in COMPAT["tool_catalog"](str(steam), adopted)]
+            self.assertIn("A-Proton", names)
+            self.assertNotIn("B-Proton", names)
 
     def test_session_stops_when_the_wrapper_refresh_fails_or_leaves_an_old_wrapper(self):
         session = (BIN / "droiddeck-session").read_text()
@@ -2230,7 +2242,7 @@ fi
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             steam = root / "Steam"
-            tool = steam / "compatibilitytools.d/DroidDeck-Proton"
+            tool = steam / "compatibilitytools.d/droiddeck-proton-arm64"
             tool.mkdir(parents=True)
             wrapper = tool / "droiddeck-proton"
             old = "#!/bin/bash\n# old wrapper\n"
@@ -2270,6 +2282,44 @@ fi
             refreshed = run(refresh="# droiddeck-selector-contract: title-v1\n")
             self.assertEqual(refreshed.returncode, 0, refreshed.stderr)
             self.assertIn("continued", refreshed.stdout)
+
+    def test_session_ignores_an_inactive_extra_wrapper_leftover(self):
+        session = (BIN / "droiddeck-session").read_text()
+        function = re.search(r"^prepare_arm_library\(\) \{\n.*?^\}\n", session, re.M | re.S).group()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            steam = root / "Steam"
+            wrapper = steam / "compatibilitytools.d/droiddeck-proton-arm64/droiddeck-proton"
+            wrapper.parent.mkdir(parents=True)
+            leftover = steam / "compatibilitytools.d/GE-Proton11-7/droiddeck-proton-wrap"
+            leftover.parent.mkdir(parents=True)
+            (leftover.parent / "toolmanifest.vdf").write_text('"manifest" { "commandline" "/proton %verb%" }')
+            leftover.write_text("#!/bin/bash\n# stale wrapper from a tool without proton\n")
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            compat = bin_dir / "steam-compatibility"
+            compat.write_text(
+                "#!/bin/bash\n"
+                "case \" $* \" in *\" --seed-arm64-tools \"*) exit 0 ;; esac\n"
+                "if [ -n \"${FAKE_REFRESH:-}\" ]; then printf '%s' \"$FAKE_REFRESH\" > \"$FAKE_WRAPPER\" || exit 1; fi\n"
+                "exit \"${FAKE_STATUS:-0}\"\n")
+            compat.chmod(0o755)
+            script = ("steam_root=$1\n"
+                      "step() { :; }\n"
+                      "droiddeck-steam-library() { :; }\n"
+                      "droiddeck-seed-redists() { :; }\n"
+                      "droiddeck-steam-ui-scale() { :; }\n"
+                      "droiddeck-steam-shortcuts() { :; }\n"
+                      + function +
+                      "prepare_arm_library || exit $?\n"
+                      "echo continued\n")
+            env = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ["PATH"],
+                       FAKE_STATUS="0", FAKE_REFRESH="# droiddeck-selector-contract: title-v1\n",
+                       FAKE_WRAPPER=str(wrapper))
+            result = subprocess.run(["bash", "-c", script, "_", str(steam)], env=env,
+                                    capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("continued", result.stdout)
 
     def test_engine_fixes_follow_the_games_files(self):
         with tempfile.TemporaryDirectory() as tmp:

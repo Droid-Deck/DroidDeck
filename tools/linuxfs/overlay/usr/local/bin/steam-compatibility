@@ -945,7 +945,6 @@ def manifest_entry_point(path):
 
 def adopt_extras(tools):
     adopted = {}
-    failed = []
     try:
         entries = sorted(os.listdir(tools))
     except OSError:
@@ -962,14 +961,14 @@ def adopt_extras(tools):
         if not os.path.isfile(original) and os.path.isfile(legacy):
             try:
                 os.replace(legacy, original)
-            except OSError:
-                failed.append(entry)
+            except OSError as e:
+                print("steam-compatibility: could not adopt %s (%s)" % (entry, e))
                 continue
         if not os.path.isfile(original):
             try:
                 shutil.copy2(manifest, original)
-            except OSError:
-                failed.append(entry)
+            except OSError as e:
+                print("steam-compatibility: could not adopt %s (%s)" % (entry, e))
                 continue
         entry_point = manifest_entry_point(original)
         if not entry_point or entry_point in (EXTRA_WRAPPER, LEGACY_EXTRA_WRAPPER):
@@ -989,11 +988,8 @@ def adopt_extras(tools):
                 os.unlink(legacy_wrapper)
         except OSError as e:
             print("steam-compatibility: could not adopt %s (%s)" % (entry, e))
-            failed.append(entry)
             continue
         adopted[name] = entry
-    if failed:
-        raise OSError("could not refresh wrapper(s): %s" % ", ".join(failed))
     return adopted
 
 

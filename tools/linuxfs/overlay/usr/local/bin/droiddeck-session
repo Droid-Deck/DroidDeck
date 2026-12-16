@@ -665,7 +665,8 @@ prepare_arm_library() {
     return 1
   fi
   local _dd_wrapper _dd_wrappers=0
-  for _dd_wrapper in "$steam_root"/compatibilitytools.d/*/droiddeck-proton "$steam_root"/compatibilitytools.d/*/droiddeck-proton-wrap; do
+  for _dd_wrapper in "$steam_root"/compatibilitytools.d/droiddeck-proton-arm64/droiddeck-proton \
+                    "$steam_root"/compatibilitytools.d/droiddeck-proton-11-arm64/droiddeck-proton; do
     [ -f "$_dd_wrapper" ] || continue
     _dd_wrappers=$((_dd_wrappers + 1))
     if ! grep -q 'droiddeck-selector-contract: title-v1' "$_dd_wrapper"; then

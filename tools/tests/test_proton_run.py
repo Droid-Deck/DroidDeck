@@ -433,6 +433,31 @@ class OwnSteamIdTest(Temp):
         with mock.patch.dict(RUN, {"game_folder": swap}):
             self.assertFalse(RUN["own_steam_id"](self.target(folder)))
 
+    def test_a_native_guest_rootfs_file_is_compared_in_the_guest_path(self):
+        rootfs = self.tmp / "linuxfs"
+        folder = rootfs / "root/Games/Game"
+        folder.mkdir(parents=True)
+        (folder / "Game.exe").write_bytes(b"MZ")
+        app_id = folder / "steam_appid.txt"
+        app_id.write_text("620")
+        client = folder / "steamclient64.dll"
+        client.write_bytes(b"MZ" + b"ISteamClient" + b"ISteamApps")
+        other = rootfs / "root/Games/Other/steam_appid.txt"
+        other.parent.mkdir(parents=True)
+        other.write_text("456")
+        with mock.patch.dict(os.environ, {"DDNATV_ROOT": str(rootfs)}):
+            self.assertEqual(RUN["steam_app_id"](str(app_id), "/root/Games/Game"), 620)
+            matched, _ = RUN["implements_steam_client"](mock.Mock(path=str(client)), 1 << 20, "/root/Games/Game")
+            self.assertTrue(matched)
+            self.assertIsNone(RUN["steam_app_id"](str(other), "/root/Games/Game"))
+
+    def test_a_native_guest_rootfs_file_through_the_android_user_alias_is_accepted(self):
+        folder = self.game("620")
+        kernel = "/data/data/com.droiddeck.launcher/files/linuxfs/root/Games/Game/steam_appid.txt"
+        with mock.patch.dict(os.environ, {"DDNATV_ROOT": "/data/user/0/com.droiddeck.launcher/files/linuxfs"}), \
+                mock.patch.object(RUN["os"], "readlink", return_value=kernel):
+            self.assertEqual(RUN["steam_app_id"](str(folder / "steam_appid.txt"), "/root/Games/Game"), 620)
+
 
 class SteamEmulatorTest(Temp):
     def game(self):

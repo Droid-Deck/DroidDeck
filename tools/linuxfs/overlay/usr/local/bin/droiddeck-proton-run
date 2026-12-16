@@ -692,6 +692,25 @@ def steam_interface(content, marker):
 STEAM_DLL_NAME = re.compile(r"[A-Za-z0-9_.'-]+")
 
 
+def guest_path(path):
+    """A path as the native guest sees it: the kernel's /proc/self/fd target keeps the rootfs
+    prefix, which the guest's Steam and game folders do not."""
+    root = (os.environ.get("DDNATV_ROOT") or "").rstrip("/")
+    if not root:
+        return path
+    prefixes = [root]
+    if root.startswith("/data/user/0/"):
+        prefixes.append("/data/data/" + root[len("/data/user/0/"):])
+    elif root.startswith("/data/data/"):
+        prefixes.append("/data/user/0/" + root[len("/data/data/"):])
+    for prefix in prefixes:
+        if path == prefix:
+            return "/"
+        if path.startswith(prefix + "/"):
+            return path[len(prefix):]
+    return path
+
+
 def open_game_file(path, root=None):
     """Open a regular file once and make the type and folder checks on that open handle, so a path
     replaced during the scan cannot make a different file, outside the game, be read."""
@@ -704,8 +723,9 @@ def open_game_file(path, root=None):
         if not stat.S_ISREG(info.st_mode):
             raise OSError("not a regular file")
         if root is not None:
-            resolved = os.readlink("/proc/self/fd/%d" % descriptor)
-            if not resolved.startswith(root.rstrip(os.sep) + os.sep):
+            resolved = guest_path(os.readlink("/proc/self/fd/%d" % descriptor))
+            boundary = guest_path(root)
+            if not resolved.startswith(boundary.rstrip(os.sep) + os.sep):
                 raise OSError("outside the game folder")
         return os.fdopen(descriptor, "rb"), info.st_size
     except OSError:
