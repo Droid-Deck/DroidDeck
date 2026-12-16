@@ -671,6 +671,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (secondScreenMode == SecondScreenMode.TERMINAL && secondScreenPresentation?.isShowing == true) return@Runnable
         // A text field on a page there is being typed into.
         if (secondScreenPresentation?.let { it.isShowing && it.currentFocus?.onCheckIsTextEditor() == true } == true) return@Runnable
+        // Only the focus the touch gave the page; another app that took it since is otherAppTookFocus's.
+        if (secondScreenPresentation?.let { it.isShowing && it.window?.decorView?.hasWindowFocus() != true } == true) {
+            Log.i(TAG, "the focus went elsewhere than the touched page; leaving it")
+            return@Runnable
+        }
         Log.i(TAG, "focus left for the other display; taking it back")
         com.droiddeck.launcher.ui.DualScreenPanel.moveTaskToFront(this, taskId)
     }

@@ -70,7 +70,7 @@ class KeepTopActivity : Activity() {
 
         /** The page moved to another display: a guard left on the old one would take the first touch there. */
         fun releaseUnless(displayId: Int) {
-            if (up && guardDisplay != displayId) release()
+            if (guardDisplay != -1 && guardDisplay != displayId) release()
         }
 
         /** Returns whether the guard was started; only once [holdAudioFocus] has succeeded. */
@@ -83,7 +83,7 @@ class KeepTopActivity : Activity() {
             return runCatching {
                 val intent = Intent(context, KeepTopActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
-                    .putExtra(EXTRA_GENERATION, generation)
+                    .putExtra(EXTRA_GENERATION, ++generation)
                 context.startActivity(intent, ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle())
                 startedAt = SystemClock.uptimeMillis()
                 guardDisplay = displayId
@@ -105,6 +105,7 @@ class KeepTopActivity : Activity() {
         fun release() {
             generation++
             startedAt = 0L
+            guardDisplay = -1
             guard?.takeIf { !it.isFinishing }?.finishAndRemoveTask()
         }
 
