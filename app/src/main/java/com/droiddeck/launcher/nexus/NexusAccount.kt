@@ -87,7 +87,8 @@ object NexusAccount {
     }
 
     private fun fresh(context: Context, started: Int): Tokens = synchronized(renewing) {
-        val current = (synchronized(this) { read(context) } as? Saved.OAuth)?.tokens
+        // A request keeps the account it started with; one that changed meanwhile is not handed over.
+        val current = (synchronized(this) { read(context).takeIf { generation == started } } as? Saved.OAuth)?.tokens
             ?: throw NexusApi.HttpError(401, "signed out")
         // Another request may have renewed it while this one waited for the lock.
         if (current.expiresAt - EARLY_MS > clock()) return current
@@ -101,7 +102,10 @@ object NexusAccount {
             if (e.code == 400 || e.code == 401) signOutIf(context, started)
             throw e
         }
-        synchronized(this) { if (generation == started) save(context, oauth(renewed), user.value) }
+        synchronized(this) {
+            if (generation != started) throw NexusApi.HttpError(401, "signed out")
+            save(context, oauth(renewed), user.value)
+        }
         renewed
     }
 

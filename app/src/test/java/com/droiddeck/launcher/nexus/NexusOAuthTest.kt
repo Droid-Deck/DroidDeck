@@ -87,11 +87,35 @@ class NexusOAuthTest {
         assertTrue(NexusOAuth.status.value is NexusOAuth.Status.Idle)
     }
 
-    @Test fun aCallbackForAnotherRequestIsRefused() {
-        started()
+    @Test fun aCallbackForAnotherRequestIsIgnoredAndTheWaitingOneStillFinishes() {
+        val state = started().getQueryParameter("state")
         NexusOAuth.complete(context, callback("code=CODE&state=someone-else"))
-        assertTrue(NexusOAuth.status.value is NexusOAuth.Status.Failed)
+        assertTrue(NexusOAuth.status.value is NexusOAuth.Status.Waiting)
         assertTrue(posts.isEmpty())
+        assertNull(NexusAccount.credential(context))
+        NexusOAuth.complete(context, callback("code=CODE&state=$state"))
+        assertEquals("AT1", (NexusAccount.credential(context) as NexusApi.Credential.Bearer).token)
+    }
+
+    @Test fun aSignInCancelledWhileItsCodeIsTradedSavesNothing() {
+        val state = started().getQueryParameter("state")
+        NexusOAuth.post = { _, _ -> NexusOAuth.cancel(context); """{"access_token":"AT1","refresh_token":"RT1","expires_in":3600}""" }
+        NexusOAuth.complete(context, callback("code=CODE&state=$state"))
+        assertNull(NexusAccount.credential(context))
+        assertTrue(NexusOAuth.status.value is NexusOAuth.Status.Idle)
+    }
+
+    @Test fun aNewerSignInKeepsItsWaitWhenAnOlderOneFails() {
+        val first = started().getQueryParameter("state")
+        NexusOAuth.post = { _, _ -> started(); throw NexusApi.HttpError(400, "invalid_grant") }
+        NexusOAuth.complete(context, callback("code=CODE&state=$first"))
+        assertTrue(NexusOAuth.status.value is NexusOAuth.Status.Waiting)
+    }
+
+    @Test fun aRenewalDoesNotHandOverAnAccountThatChangedMeanwhile() {
+        NexusAccount.signIn(context, NexusAccount.Tokens("AT0", "RT0", now + 10_000), user)
+        NexusAccount.renew = { NexusAccount.signOut(context); NexusAccount.Tokens("AT9", "RT9", now + 3_600_000) }
+        assertThrows(NexusApi.HttpError::class.java) { NexusAccount.credential(context) }
         assertNull(NexusAccount.credential(context))
     }
 

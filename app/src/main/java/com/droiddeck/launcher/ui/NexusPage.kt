@@ -385,6 +385,7 @@ internal fun NexusAccountGroup(browsing: Boolean = false) {
                         return@paste
                     }
                     checking = true
+                    NexusOAuth.cancel(context)
                     scope.launch {
                         note = try {
                             withContext(Dispatchers.IO) { NexusAccount.signIn(context, key) }
@@ -409,7 +410,12 @@ internal fun NexusAccountGroup(browsing: Boolean = false) {
                             } else {
                                 PrimaryButton(stringResource(R.string.nexus_sign_in), enabled = !checking, compact = true, modifier = Modifier.testTag("nexus-sign-in")) {
                                     note = null
-                                    openUrl(context, NexusOAuth.start(context))
+                                    try {
+                                        openUrl(context, NexusOAuth.start(context))
+                                    } catch (e: Exception) {
+                                        NexusOAuth.cancel(context)
+                                        note = context.getString(R.string.nexus_sign_in_failed, e.message ?: e.javaClass.simpleName)
+                                    }
                                 }
                             }
                             SecondaryButton(stringResource(R.string.nexus_paste_key), enabled = !checking, compact = true, modifier = Modifier.testTag("nexus-paste-key")) {

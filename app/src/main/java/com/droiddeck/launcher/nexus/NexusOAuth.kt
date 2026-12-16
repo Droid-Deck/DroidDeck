@@ -25,7 +25,7 @@ object NexusOAuth {
     private const val TAG = "NexusOAuth"
 
     /** The client ID Nexus Mods issues to a registered app. Sign-in through the site stays off without one. */
-    val client: String = BuildConfig.NEXUS_OAUTH_CLIENT
+    internal var client: String = BuildConfig.NEXUS_OAUTH_CLIENT
 
     val available: Boolean get() = client.isNotEmpty()
 
@@ -51,6 +51,9 @@ object NexusOAuth {
     internal var clock: () -> Long = System::currentTimeMillis
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** The state of the sign-in the user still wants; a cancel or a newer sign-in clears it, and its result is dropped. */
+    private var current: String? = null
     private val random = SecureRandom()
 
     private fun pendingFile(context: Context) = File(context.filesDir, "nexus/oauth-pending.json")
@@ -72,6 +75,7 @@ object NexusOAuth {
         f.parentFile?.mkdirs()
         f.writeText(JSONObject().put("verifier", verifier).put("state", state).put("at", clock()).toString())
         f.setReadable(false, false); f.setReadable(true, true)
+        current = state
         status.value = Status.Waiting
         return authorizeUrl(challenge(verifier), state)
     }
@@ -79,6 +83,7 @@ object NexusOAuth {
     @Synchronized
     fun cancel(context: Context) {
         pendingFile(context).delete()
+        current = null
         status.value = Status.Idle
     }
 
@@ -102,28 +107,58 @@ object NexusOAuth {
         scope.launch { complete(app, uri) }
     }
 
+    private sealed class Pending {
+        class Taken(val verifier: String) : Pending()
+        object Other : Pending()
+        object None : Pending()
+    }
+
+    /** Takes the waiting request that [state] answers; a request [state] does not match stays waiting. */
     @Synchronized
-    private fun takePending(context: Context): JSONObject? {
+    private fun takePending(context: Context, state: String): Pending {
         val f = pendingFile(context)
-        val json = runCatching { JSONObject(f.readText()) }.getOrNull()
+        val json = runCatching { JSONObject(f.readText()) }.getOrNull() ?: return Pending.None
+        if (json.optString("state") != state) return Pending.Other
         f.delete()
-        return json?.takeIf { clock() - it.optLong("at") in 0..PENDING_MS }
+        if (clock() - json.optLong("at") !in 0..PENDING_MS) return Pending.None
+        current = state
+        return Pending.Taken(json.getString("verifier"))
     }
 
     internal fun complete(context: Context, uri: Uri) {
-        try {
-            // A callback is honoured only for a request this device started, and only once.
-            val pending = takePending(context) ?: throw IOException("no sign-in was waiting, or it waited too long")
-            uri.getQueryParameter("error")?.let { throw IOException(uri.getQueryParameter("error_description") ?: it) }
-            if (uri.getQueryParameter("state") != pending.getString("state")) throw IOException("the answer was not for this sign-in")
-            val code = uri.getQueryParameter("code")?.ifEmpty { null } ?: throw IOException("Nexus Mods sent no code")
-            val tokens = exchange(code, pending.getString("verifier"))
-            NexusAccount.signIn(context, tokens, whoAmI(tokens.access))
-            status.value = Status.Idle
-        } catch (e: Exception) {
-            Log.w(TAG, "sign-in failed: ${e.message}")
-            status.value = Status.Failed(e.message ?: e.javaClass.simpleName)
+        val state = uri.getQueryParameter("state").orEmpty()
+        // A callback is honoured only for a request this device started, and only once.
+        val verifier = when (val pending = takePending(context, state)) {
+            is Pending.Taken -> pending.verifier
+            Pending.Other -> {
+                Log.w(TAG, "ignored an answer for an earlier sign-in")
+                return
+            }
+            Pending.None -> return fail(null, "no sign-in was waiting, or it waited too long")
         }
+        try {
+            uri.getQueryParameter("error")?.let { throw IOException(uri.getQueryParameter("error_description") ?: it) }
+            val code = uri.getQueryParameter("code")?.ifEmpty { null } ?: throw IOException("Nexus Mods sent no code")
+            val tokens = exchange(code, verifier)
+            val account = whoAmI(tokens.access)
+            synchronized(this) {
+                if (current != state) return
+                NexusAccount.signIn(context, tokens, account)
+                current = null
+                status.value = Status.Idle
+            }
+        } catch (e: Exception) {
+            fail(state, e.message ?: e.javaClass.simpleName)
+        }
+    }
+
+    /** Shows [message], unless the user cancelled sign-in [state] or started another one meanwhile. */
+    @Synchronized
+    private fun fail(state: String?, message: String) {
+        Log.w(TAG, "sign-in failed: $message")
+        if (state != null && current != state) return
+        current = null
+        status.value = Status.Failed(message)
     }
 
     internal fun exchange(code: String, verifier: String): NexusAccount.Tokens = tokens(post("$BASE/token", mapOf(

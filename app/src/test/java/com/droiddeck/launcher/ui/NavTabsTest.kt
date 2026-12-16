@@ -145,10 +145,12 @@ class NavTabsTest : NavTabsFixture() {
             NavTabs.arrange(listOf("games", "steam", "setup", "stores", "desktop", "components", "android-apps", "updates", "bogus")))
     }
 
-    @Test fun nexusStaysOutWithoutAnOAuthClient() {
-        assertTrue(com.droiddeck.launcher.nexus.NexusOAuth.client.isEmpty())
+    @Test fun nexusIsListedOnlyWithAnOAuthClient() {
         assertFalse(NEXUS_TAB in NavTabs.listed(state()))
         assertFalse(NEXUS_TAB in NavTabs.listed(dualScreen()))
+        com.droiddeck.launcher.nexus.NexusOAuth.client = "test-client"
+        assertTrue(NEXUS_TAB in NavTabs.listed(state()))
+        assertTrue(NEXUS_TAB in NavTabs.listed(dualScreen()))
     }
 
     @Test fun companionsSitInMoreOnDualScreenDevicesOnly() {
@@ -191,7 +193,17 @@ class NavTabsTest : NavTabsFixture() {
 abstract class NavTabsFixture {
     protected val ctx: Context = ApplicationProvider.getApplicationContext()
 
-    @Before @After fun reset() {
+    @Before fun reset() {
+        com.droiddeck.launcher.nexus.NexusOAuth.client = ""
+        clear()
+    }
+
+    @After fun restore() {
+        clear()
+        com.droiddeck.launcher.nexus.NexusOAuth.client = com.droiddeck.launcher.BuildConfig.NEXUS_OAUTH_CLIENT
+    }
+
+    private fun clear() {
         ctx.getSharedPreferences("session", Context.MODE_PRIVATE).edit().clear().commit()
         NavTabs.load(ctx)
     }
