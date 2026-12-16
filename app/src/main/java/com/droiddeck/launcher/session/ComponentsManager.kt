@@ -858,45 +858,46 @@ object ComponentsManager {
     internal fun applyQueued(context: Context, managed: (String) -> Boolean): List<String> {
         val trials = mutableListOf<ForcedDxvkTrial>()
         val result = synchronized(lock) {
-        val state = loadState(context)
-        val queued = state.sub("queued")
-        if (queued.length() == 0) return@synchronized emptyList<String>()
-        val done = mutableListOf<String>()
-        val all = protons(context)
-        for (pid in queued.keys().asSequence().toList()) {
-            val p = all.firstOrNull { it.id == pid } ?: run { queued.remove(pid); null } ?: continue
-            if (inUse(context, p)) continue
-            val comps = queued.optJSONObject(pid) ?: continue
-            for (comp in comps.keys().asSequence().toList()) {
-                val q = comps.optJSONObject(comp) ?: continue
-                if (managed(comp)) continue
-                if (comp == "dxvk" && q.optBoolean("auto") && !q.optBoolean("bridge") && hardwareDxvk(context) &&
-                    SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO) {
-                    comps.remove(comp)
-                    continue
-                }
-                runCatching {
-                    if (q.optString("kind") == "original") {
-                        val v = q.optString("protonVersion")
-                        applyOriginal(context, p, comp, v, File(originalsDir(context), "$pid/${safeName(v)}/$comp.wcp"), state)
-                    } else {
-                        val wcp = File(packagesDir(context), q.optString("file"))
-                        val previous = state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)?.optString("file").orEmpty()
-                        applyPackage(context, p, packageInfo(context, wcp), wcp, state, q.optBoolean("auto"), q.optBoolean("bridge"))
-                        if (comp == "dxvk" && q.optBoolean("auto") && GpuInfo.detect().family == GpuInfo.Family.A6XX &&
-                            wcp.name.startsWith("DD-dxvk-")) {
-                            trials.add(ForcedDxvkTrial(p, previous, wcp.name))
-                        }
+            val state = loadState(context)
+            val queued = state.sub("queued")
+            if (queued.length() == 0) return@synchronized emptyList<String>()
+            val done = mutableListOf<String>()
+            val all = protons(context)
+            for (pid in queued.keys().asSequence().toList()) {
+                val p = all.firstOrNull { it.id == pid } ?: run { queued.remove(pid); null } ?: continue
+                if (inUse(context, p)) continue
+                val comps = queued.optJSONObject(pid) ?: continue
+                for (comp in comps.keys().asSequence().toList()) {
+                    val q = comps.optJSONObject(comp) ?: continue
+                    if (managed(comp)) continue
+                    if (comp == "dxvk" && q.optBoolean("auto") && !q.optBoolean("bridge") && hardwareDxvk(context) &&
+                        SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO) {
+                        comps.remove(comp)
+                        continue
                     }
-                    done += "${LABEL[comp]} ${q.optString("label")} → ${p.name}"
-                }.onFailure { Log.w(TAG, "queued $comp for ${p.name}", it) }
-                comps.remove(comp)
+                    runCatching {
+                        if (q.optString("kind") == "original") {
+                            val v = q.optString("protonVersion")
+                            applyOriginal(context, p, comp, v, File(originalsDir(context), "$pid/${safeName(v)}/$comp.wcp"), state)
+                        } else {
+                            val wcp = File(packagesDir(context), q.optString("file"))
+                            val previous = state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)?.optString("file").orEmpty()
+                            applyPackage(context, p, packageInfo(context, wcp), wcp, state, q.optBoolean("auto"), q.optBoolean("bridge"))
+                            if (comp == "dxvk" && q.optBoolean("auto") && GpuInfo.detect().family == GpuInfo.Family.A6XX &&
+                                wcp.name.startsWith("DD-dxvk-")) {
+                                trials.add(ForcedDxvkTrial(p, previous, wcp.name))
+                            }
+                        }
+                        done += "${LABEL[comp]} ${q.optString("label")} → ${p.name}"
+                    }.onFailure { Log.w(TAG, "queued $comp for ${p.name}", it) }
+                    comps.remove(comp)
+                }
+                if (comps.length() == 0) queued.remove(pid)
             }
-            if (comps.length() == 0) queued.remove(pid)
-        }
-        saveState(context, state)
-        done
-        }
+            saveState(context, state)
+            done
+            }
+
         trials.forEach { ComponentUpdater.recordForcedDxvkTrial(context, it.proton, it.previous, it.target) }
         return result
     }
