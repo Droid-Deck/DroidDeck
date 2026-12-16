@@ -639,6 +639,24 @@ class ForcedPackageTest {
         }
     }
 
+    @Test fun queuedBridgeFallbackIsDroppedAfterBridgeIsDisabled() {
+        proton("valve")
+        context.getSharedPreferences("session", Context.MODE_PRIVATE).edit().putBoolean("vkBridge", false).commit()
+        writeState("valve", dxvk2, "experimental-11")
+        val stateFile = File(context.filesDir, "components/state.json")
+        val state = JSONObject(stateFile.readText())
+        state.getJSONObject("queued").put("valve", JSONObject().put("dxvk",
+            JSONObject().put("kind", "package")
+                .put("file", ComponentsManager.DXVK_FOR_VULKAN_1_1)
+                .put("auto", true).put("bridge", true)))
+        stateFile.writeText(state.toString())
+
+        assertTrue(ComponentsManager.applyQueued(context) { false }.isEmpty())
+
+        val after = JSONObject(stateFile.readText())
+        assertFalse(after.optJSONObject("queued")?.optJSONObject("valve")?.has("dxvk") == true)
+    }
+
     @Test fun forcedNightlyRollbackDoesNotTakeOverManualSelectionsOrQueues() {
         proton("manual")
         proton("queued")
