@@ -25,6 +25,12 @@ PROBE = r"""
 #include <unistd.h>
 
 #define SIZE 100003
+#ifndef F_SEAL_EXEC
+#define F_SEAL_EXEC 0x0020
+#endif
+#ifndef MFD_EXEC
+#define MFD_EXEC 0x0010U
+#endif
 
 static unsigned long sum_of(int fd) {
   unsigned long sum = 0;
@@ -67,6 +73,19 @@ static void report(const char *label, int fd, int src) {
   close(fd);
 }
 
+static void exec_sealed(const char *label, unsigned flags, mode_t mode, const unsigned char *data) {
+  int fd = memfd_create(label, MFD_ALLOW_SEALING | flags);
+  if (fd < 0) fd = memfd_create(label, MFD_ALLOW_SEALING);
+  if (fd < 0 || write(fd, data, SIZE) != SIZE || fchmod(fd, mode) != 0 || fcntl(fd, F_ADD_SEALS, F_SEAL_EXEC) != 0) {
+    printf("%s\tunsupported\n", label);
+    return;
+  }
+  char path[64];
+  snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
+  report(label, open(path, O_RDONLY | O_CLOEXEC), fd);
+  close(fd);
+}
+
 int main(int argc, char **argv) {
   int src = memfd_create("probe-module", MFD_ALLOW_SEALING);
   unsigned char *data = malloc(SIZE);
@@ -94,6 +113,8 @@ int main(int argc, char **argv) {
   snprintf(path, sizeof(path), "/proc/self/fd/%d", src);
   report("keep-cloexec-off", open(path, O_RDONLY), src);
   report("write", open(path, O_RDWR), src);
+  exec_sealed("sealed-noexec", 0, 0, data);
+  exec_sealed("sealed-exec", MFD_EXEC, 0100, data);
   int foreign = memfd_create("probe-foreign", 0);
   fchmod(foreign, 0);
   pid_t child = fork();
@@ -106,6 +127,20 @@ int main(int argc, char **argv) {
   report("other-pid", open(path, O_RDONLY), src);
   kill(child, SIGKILL);
   waitpid(child, NULL, 0);
+
+  int live = memfd_create("probe-live", MFD_ALLOW_SEALING);
+  if (ftruncate(live, SIZE) != 0) return 7;
+  if (fcntl(live, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL) != 0) return 8;
+  fchmod(live, 0);
+  snprintf(path, sizeof(path), "/proc/self/fd/%d", live);
+  report("live-region", open(path, O_RDONLY | O_CLOEXEC), live);
+
+  int frozen = memfd_create("probe-frozen", MFD_ALLOW_SEALING);
+  if (write(frozen, data, SIZE) != SIZE) return 9;
+  if (fcntl(frozen, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE | F_SEAL_SEAL) != 0) return 10;
+  fchmod(frozen, 0);
+  snprintf(path, sizeof(path), "/proc/self/fd/%d", frozen);
+  report("frozen-region", open(path, O_RDONLY | O_CLOEXEC), frozen);
 
   int plain = open(argv[1], O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
   if (write(plain, "x", 1) != 1) return 4;
@@ -138,6 +173,30 @@ int main(int argc, char **argv) {
 """
 
 
+CHMOD_REFUSED = r"""
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <stdarg.h>
+#include <sys/syscall.h>
+
+long syscall(long number, ...) {
+  va_list ap;
+  va_start(ap, number);
+  long a[6];
+  for (int i = 0; i < 6; i++) a[i] = va_arg(ap, long);
+  va_end(ap);
+  if (number == SYS_fchmod) {
+    errno = EACCES;
+    return -1;
+  }
+  static long (*next)(long, ...);
+  if (!next) next = (long (*)(long, ...))dlsym(RTLD_NEXT, "syscall");
+  return next(number, a[0], a[1], a[2], a[3], a[4], a[5]);
+}
+"""
+
+
 class NativeHookMemfdReopenTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -159,6 +218,10 @@ class NativeHookMemfdReopenTest(unittest.TestCase):
         cls.bare = cls.run_probe(False)
         cls.kernel_openat2 = cls.bare["kernel-openat2"] == ["1"]
         cls.hooked = cls.run_probe(True, *(["how"] if cls.kernel_openat2 else []))
+        (tmp / "chmod_refused.c").write_text(CHMOD_REFUSED)
+        cls.chmod_refused = tmp / "chmod_refused.so"
+        subprocess.run([cls.cc, "-shared", "-fPIC", "-O1", "-o", str(cls.chmod_refused), str(tmp / "chmod_refused.c"), "-ldl"], check=True)
+        cls.hooked_chmod_refused = cls.run_probe(True, preload=f"{cls.hook}:{cls.chmod_refused}")
 
     @classmethod
     def tearDownClass(cls):
@@ -166,10 +229,10 @@ class NativeHookMemfdReopenTest(unittest.TestCase):
         cls.tmp.cleanup()
 
     @classmethod
-    def run_probe(cls, hook, *extra):
+    def run_probe(cls, hook, *extra, preload=None):
         if cls.plain.exists():
             os.chmod(cls.plain, 0o600)
-        hook_env = {"DDNATV_ROOT": str(cls.root), "LD_PRELOAD": str(cls.hook)} if hook else {}
+        hook_env = {"DDNATV_ROOT": str(cls.root), "LD_PRELOAD": preload or str(cls.hook)} if hook else {}
         env = {k: v for k, v in os.environ.items() if k not in ("LD_PRELOAD", "DDNATV_ROOT")}
         if cls.prefix:
             cmd = list(cls.prefix) + [arg for key, value in hook_env.items() for arg in ("-E", f"{key}={value}")]
@@ -200,6 +263,57 @@ class NativeHookMemfdReopenTest(unittest.TestCase):
                     self.assertEqual("1", cloexec)
                     self.assertEqual("100003", offset)
                     self.assertEqual("0", mode)
+
+    def exec_sealed(self, run, label):
+        if self.bare[label] == ["unsupported"]:
+            self.skipTest("the kernel has no exec seal")
+        self.assertEqual(["err", str(errno.EACCES)], self.bare[label])
+        return run[label]
+
+    def test_an_exec_sealed_copy_keeps_the_source_execute_bits(self):
+        sealed = str(0x2 | 0x4 | 0x8 | 0x20)
+        for run in (self.hooked, self.hooked_chmod_refused):
+            status, total, seals, name, cloexec, offset, mode, unwritable, fixed = self.exec_sealed(run, "sealed-noexec")
+            self.assertEqual("ok", status)
+            self.assertEqual(run["want"][0], total)
+            self.assertEqual(sealed, seals)
+            self.assertEqual(0, int(mode, 8) & 0o111)
+        self.assertEqual("0", self.hooked["sealed-noexec"][6])
+        status, total, seals, name, cloexec, offset, mode, unwritable, fixed = self.exec_sealed(self.hooked, "sealed-exec")
+        self.assertEqual("ok", status)
+        self.assertEqual(str(0x2 | 0x4 | 0x8 | 0x10 | 0x20), seals)
+        self.assertEqual("100", mode)
+
+    def test_an_exec_sealed_copy_whose_execute_bits_cannot_match_is_refused(self):
+        self.assertEqual(["err", str(errno.EACCES)], self.exec_sealed(self.hooked_chmod_refused, "sealed-exec"))
+
+    def test_a_refused_reopen_still_gets_a_copy_when_chmod_on_memfds_is_refused_too(self):
+        want = self.hooked_chmod_refused["want"][0]
+        for form in ("self", "dev"):
+            with self.subTest(form=form):
+                row = self.hooked_chmod_refused[f"{form}-open"]
+                self.assertEqual("ok", row[0], row)
+                status, total, seals, name, cloexec, offset, mode, unwritable, fixed = row
+                self.assertEqual(want, total)
+                self.assertEqual(str(0x2 | 0x4 | 0x8), seals)
+                self.assertEqual("1", unwritable)
+                self.assertEqual("1", fixed)
+                self.assertEqual("/memfd:probe-module", name)
+
+    def test_a_region_sealed_to_stay_writable_is_refused_as_the_kernel_refuses_it(self):
+        self.assertEqual(["err", str(errno.EACCES)], self.bare["live-region"])
+        self.assertEqual(["err", str(errno.EACCES)], self.hooked["live-region"])
+        self.assertEqual(["err", str(errno.EACCES)], self.hooked_chmod_refused["live-region"])
+
+    def test_a_region_sealed_against_writes_still_gets_a_copy(self):
+        want = self.hooked["want"][0]
+        status, total, seals, name, cloexec, offset, mode, unwritable, fixed = self.hooked["frozen-region"]
+        self.assertEqual("ok", status)
+        self.assertEqual(want, total)
+        self.assertEqual(str(0x1 | 0x2 | 0x4 | 0x8), seals)
+        self.assertEqual("/memfd:probe-frozen", name)
+        self.assertEqual("1", unwritable)
+        self.assertEqual("1", fixed)
 
     def test_close_on_exec_follows_the_open_flags(self):
         self.assertEqual("0", self.hooked["keep-cloexec-off"][4])
