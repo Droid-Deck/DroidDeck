@@ -2089,6 +2089,35 @@ class GameEnvironmentTest(unittest.TestCase):
                 self.assertEqual(MODULE["game_id"](env), "42")
                 self.assertEqual(target.read_text(), "42")
 
+    def test_component_scope_ignores_the_shared_prefix_as_a_title_id(self):
+        for name in ("DROIDDECK_TITLE_ID", "DROIDDECK_APPID"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                component_dir = root / ".local/share/droiddeck-components"
+                base = root / "proton"
+                target = base / "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
+                component_dir.mkdir(parents=True)
+                target.parent.mkdir(parents=True)
+                (base / "version").write_text("1 build-1\n")
+                rows = []
+                for scope in ("*", "2929927072", "42"):
+                    source = root / ("default" if scope == "*" else scope)
+                    source.write_text(scope)
+                    rows.append("%s\tproton\tbuild-1\tdxvk\t%s\t%s\t%s\n" % (
+                        scope, target.relative_to(base),
+                        hashlib.sha256(source.read_bytes()).hexdigest(), source,
+                    ))
+                (component_dir / "desired.tsv").write_text("".join(rows))
+                script = COMPAT["DD_COMPONENTS_SETUP"] + '\nverb=waitforexitandrun; dd_components "$1"\n'
+                env = {key: value for key, value in os.environ.items()
+                       if key not in ("SteamAppId", "SteamGameId", "DROIDDECK_TITLE_ID", "DROIDDECK_APPID")}
+                env.update(HOME=str(root), STEAM_COMPAT_DATA_PATH="/steam/compatdata/2929927072",
+                           SteamAppId="0", SteamGameId=str(42 << 32 | 0x02000000), **{name: "2929927072"})
+                target.write_text("untouched")
+                subprocess.run(["bash", "-c", script, "test", str(base)], env=env, check=True, capture_output=True)
+                self.assertEqual(MODULE["game_id"](env), "42")
+                self.assertEqual(target.read_text(), "42")
+
     def test_engine_fixes_follow_the_games_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             game = Path(tmp) / "Godot Game"
@@ -3074,6 +3103,11 @@ class GameEnvironmentTest(unittest.TestCase):
         config = {"version": 1, "shared": {}, "games": {"42": {"WINEDLLOVERRIDES": "o'clock.dll=n"}}}
         result = MODULE["apply_config"]({"WINEDLLOVERRIDES": "dxgi=n"}, config, "42")
         self.assertEqual(result["WINEDLLOVERRIDES"], "dxgi=n;o'clock=n")
+
+    def test_a_double_dll_override_keeps_its_target_in_the_merge(self):
+        config = {"version": 1, "shared": {}, "games": {"42": {"WINEDLLOVERRIDES": "foo.dll.dll=n"}}}
+        result = MODULE["apply_config"]({"WINEDLLOVERRIDES": "dxgi=n"}, config, "42")
+        self.assertEqual(result["WINEDLLOVERRIDES"], "dxgi=n;foo.dll.dll=n")
 
     def test_empty_stored_overrides_clear_the_launcher_ones(self):
         env = {"WINEDLLOVERRIDES": "steam_api64=n,b;lsteamclient=d"}

@@ -170,9 +170,9 @@ dd_components() {
   else
     cm_app=""
   fi
-  if [ "$cm_app" = 2929927072 ] && [[ "${DROIDDECK_TITLE_ID:-}" =~ ^[0-9]{1,10}$ ]] && (( 10#$DROIDDECK_TITLE_ID > 0 && 10#$DROIDDECK_TITLE_ID <= 4294967295 )); then
+  if [ "$cm_app" = 2929927072 ] && [[ "${DROIDDECK_TITLE_ID:-}" =~ ^[0-9]{1,10}$ ]] && (( 10#$DROIDDECK_TITLE_ID > 0 && 10#$DROIDDECK_TITLE_ID <= 4294967295 && 10#$DROIDDECK_TITLE_ID != 2929927072 )); then
     cm_app=$((10#$DROIDDECK_TITLE_ID))
-  elif [ "$cm_app" = 2929927072 ] && [[ "${DROIDDECK_APPID:-}" =~ ^[0-9]{1,10}$ ]] && (( 10#$DROIDDECK_APPID > 0 && 10#$DROIDDECK_APPID <= 4294967295 )); then
+  elif [ "$cm_app" = 2929927072 ] && [[ "${DROIDDECK_APPID:-}" =~ ^[0-9]{1,10}$ ]] && (( 10#$DROIDDECK_APPID > 0 && 10#$DROIDDECK_APPID <= 4294967295 && 10#$DROIDDECK_APPID != 2929927072 )); then
     cm_app=$((10#$DROIDDECK_APPID))
   elif [ "$cm_app" = 2929927072 ] && [[ "${SteamAppId:-}" =~ ^[0-9]{1,10}$ ]] && (( 10#$SteamAppId > 0 && 10#$SteamAppId <= 4294967295 )); then
     cm_app=$((10#$SteamAppId))

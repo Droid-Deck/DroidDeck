@@ -176,6 +176,38 @@ class SteamLibraryTest(Temp):
         os.symlink(folder / "redist", folder / "vendor")
         self.assertEqual(RUN["steam_libraries"](self.target(folder)), {"steam_api64"})
 
+    def test_a_library_file_link_from_a_subfolder_to_another_game_folder_is_not_counted(self):
+        folder = self.game()
+        (folder / "bin").mkdir()
+        other = self.tmp / "Other"
+        other.mkdir()
+        self.dll("Other/steam_api64.dll")
+        os.symlink(other / "steam_api64.dll", folder / "bin/steam_api64.dll")
+        self.assertEqual(RUN["steam_libraries"](self.target(folder)), set())
+
+    def test_a_library_file_link_inside_the_game_from_a_subfolder_is_found(self):
+        folder = self.game()
+        (folder / "bin").mkdir()
+        (folder / "assets").mkdir()
+        self.write("Game/assets/client.payload", b"MZ" + b"ISteamClient" + b"ISteamApps")
+        os.symlink(folder / "assets/client.payload", folder / "bin/steamclient64.dll")
+        self.assertEqual(RUN["steam_state"](self.target(folder)), ({"steamclient64"}, False, True))
+
+    def test_a_settings_folder_link_inside_the_game_from_a_subfolder_names_an_emulator(self):
+        folder = self.game()
+        (folder / "bin").mkdir()
+        (folder / "assets/settings").mkdir(parents=True)
+        os.symlink(folder / "assets/settings", folder / "bin/steam_settings")
+        self.assertTrue(RUN["steam_emulator"](self.target(folder)))
+
+    def test_a_family_library_alias_inside_the_game_from_a_subfolder_is_found(self):
+        folder = self.game()
+        (folder / "bin").mkdir()
+        (folder / "assets").mkdir()
+        self.write("Game/assets/client.payload", b"ISteamClient")
+        os.symlink(folder / "assets/client.payload", folder / "bin/steamclient.dll")
+        self.assertEqual(RUN["steam_family"](self.target(folder)), {"steamclient"})
+
     def test_a_library_file_link_into_another_game_is_not_counted(self):
         folder = self.game()
         other = self.tmp / "Other"
@@ -632,6 +664,10 @@ class OverrideTest(Temp):
         self.assertEqual(env["WINEDLLOVERRIDES"],
                          r"c:\bob'sgame\dinput8=n;steam_api64=n,b;lsteamclient=d")
 
+    def test_a_double_dll_suffix_keeps_its_target(self):
+        self.assertEqual(RUN["merge_overrides"]("foo.dll=n"), "foo=n")
+        self.assertEqual(RUN["merge_overrides"]("dxgi=n", "foo.dll.dll=n"), "dxgi=n;foo.dll.dll=n")
+
     def test_a_discovered_name_with_override_syntax_cannot_replace_a_rule(self):
         folder = self.game()
         self.dll("Game/evil;dinput8=b.dll")
@@ -642,7 +678,7 @@ class OverrideTest(Temp):
         self.assertEqual(env["WINEDLLOVERRIDES"], "dinput8=n;lsteamclient=d")
 
     def test_the_two_override_parsers_agree(self):
-        for value in ("o'clock.dll=n", "a;b=n", "dxgi=n;o'clock=n"):
+        for value in ("o'clock.dll=n", "a;b=n", "dxgi=n;o'clock=n", "foo.dll.dll=n"):
             self.assertEqual(RUN["merge_overrides"](value), GAME_ENV["merge_overrides"](value))
 
     def test_a_stored_override_is_appended_once(self):

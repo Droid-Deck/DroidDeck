@@ -42,14 +42,20 @@ def app_number(value):
     return str(number % 2**32)
 
 
+def title_number(value):
+    """The app id in a title identity variable, ignoring the shared prefix that is not a title."""
+    number = app_number(value)
+    return None if number in SHARED_PREFIXES else number
+
+
 def game_id(env):
     prefix = env.get("STEAM_COMPAT_DATA_PATH", "").rstrip("/")
     if not prefix:
         return None
     found = app_number(prefix.rsplit("/", 1)[-1])
     if found in SHARED_PREFIXES:
-        return (app_number(env.get("DROIDDECK_TITLE_ID", ""))
-                or app_number(env.get("DROIDDECK_APPID", ""))
+        return (title_number(env.get("DROIDDECK_TITLE_ID", ""))
+                or title_number(env.get("DROIDDECK_APPID", ""))
                 or app_number(env.get("SteamAppId", ""))
                 or shortcut_number(env.get("SteamGameId", "")) or found)
     return found
@@ -875,7 +881,8 @@ def merge_overrides(*values):
                     part = part[:-4]
                 if part:
                     modes[part] = mode.strip()
-    return ";".join(kept + [name + "=" + mode for name, mode in modes.items()])
+    return ";".join(kept + [name + (".dll" if name.endswith(".dll") else "") + "=" + mode
+                            for name, mode in modes.items()])
 
 
 def first_fitting(candidates):

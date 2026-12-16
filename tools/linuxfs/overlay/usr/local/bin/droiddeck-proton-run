@@ -565,6 +565,19 @@ def game_folder(root, path):
     return path if path.startswith(root.rstrip(os.sep) + os.sep) else None
 
 
+def game_boundary(target, folder):
+    """The folder that owns a listed Steam folder: the exe's folder for folders inside it, the start
+    folder for its own top, and the listed folder itself otherwise (a container on the way to the exe)."""
+    install = os.path.realpath(target.install) if target.install else None
+    start = os.path.realpath(target.start) if target.start else None
+    folder = os.path.realpath(folder)
+    if install and (folder == install or folder.startswith(install.rstrip(os.sep) + os.sep)):
+        return install
+    if start and folder == start:
+        return start
+    return folder
+
+
 def steam_folders(target, budget=None):
     """Where a game's Steam libraries can sit: beside the exe, at the folder it starts in, one level
     inside either, and inside the usual bin/x64 folders, since games keep them there. A start folder
@@ -699,14 +712,14 @@ def steam_libraries(target, folders=None, budget=None):
     left = STEAM_SCAN_BYTES
     files = 0
     for folder in steam_folders(target, budget) if folders is None else folders:
-        root = os.path.realpath(folder)
+        boundary = game_boundary(target, folder)
         for entry in scan_entries(folder, budget):
             name = entry.name.lower()
             if not name.endswith(".dll") or len(name) == 4:
                 continue
             if files >= STEAM_SCAN_FILES or left <= 0:
                 return found
-            if game_folder(root, entry.path) is None:
+            if game_folder(boundary, entry.path) is None:
                 continue
             files += 1
             matched, left = implements_steam_client(entry, left)
@@ -751,9 +764,9 @@ def steam_emulator(target, folders=None, budget=None):
     install = os.path.realpath(target.install) if target.install else None
     start = os.path.realpath(target.start) if target.start else None
     for folder in steam_folders(target, budget) if folders is None else folders:
-        root = os.path.realpath(folder)
+        boundary = game_boundary(target, folder)
         for entry in scan_entries(folder, budget):
-            if game_folder(root, entry.path) is None:
+            if game_folder(boundary, entry.path) is None:
                 continue
             name = entry.name.lower()
             if name in STEAM_EMULATOR_FILES:
@@ -777,9 +790,9 @@ def steam_family(target, folders=None, budget=None):
     the folder instead of answering with its own bridges."""
     found = set()
     for folder in steam_folders(target, budget) if folders is None else folders:
-        root = os.path.realpath(folder)
+        boundary = game_boundary(target, folder)
         for entry in scan_entries(folder, budget):
-            if game_folder(root, entry.path) is None:
+            if game_folder(boundary, entry.path) is None:
                 continue
             name = entry.name.lower()
             if name.endswith(".dll") and name[:-4] in STEAM_FAMILY_DLLS:
@@ -888,7 +901,8 @@ def merge_overrides(*values):
                     part = part[:-4]
                 if part:
                     modes[part] = mode.strip()
-    return ";".join(kept + [name + "=" + mode for name, mode in modes.items()])
+    return ";".join(kept + [name + (".dll" if name.endswith(".dll") else "") + "=" + mode
+                            for name, mode in modes.items()])
 
 
 def prefer_game_steam_client(env, state):
