@@ -1032,20 +1032,23 @@ class LegacySteamLoaderTest(unittest.TestCase):
     self.assertEqual(b"replacement", self.target.read_bytes())
 
   def test_replacement_at_capture_is_restored_without_overwriting_a_newer_dll(self):
-    rename = os.rename
+    move = MODULE["move_steam_dll_if_absent"]
     for recreate in ("absent", "file", "symlink"):
       with self.subTest(recreate=recreate):
         def replace_before_capture(source, destination):
+          if source != self.target:
+            return move(source, destination)
           replacement = self.target.with_suffix(".new")
           replacement.write_bytes(b"replacement")
           replacement.replace(self.target)
-          rename(source, destination)
+          move(source, destination)
           if recreate == "file":
             self.target.write_bytes(b"newer")
           elif recreate == "symlink":
             self.target.symlink_to("missing")
 
-        with patch("os.rename", side_effect=replace_before_capture), contextlib.redirect_stderr(io.StringIO()) as errors:
+        race = patch.dict(move.__globals__, move_steam_dll_if_absent=replace_before_capture)
+        with race, contextlib.redirect_stderr(io.StringIO()) as errors:
           with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
             self.assertTrue(staged)
         if recreate == "file":
@@ -1076,6 +1079,37 @@ class LegacySteamLoaderTest(unittest.TestCase):
       self.assertFalse(staged)
     self.assertTrue(self.target.is_symlink())
 
+  def test_missing_cleanup_space_skips_staging_before_creating_the_dll(self):
+    with patch("tempfile.mkdtemp", side_effect=OSError("disk full")):
+      with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
+        self.assertFalse(staged)
+        self.assertEqual([], list(self.target.parent.iterdir()))
+
+  def test_a_dll_installed_during_staging_wins(self):
+    original = Path.open
+
+    def competing_open(file, mode="r", *args, **kwargs):
+      handle = original(file, mode, *args, **kwargs)
+      if mode == "xb":
+        self.target.write_bytes(b"installed")
+      return handle
+
+    with patch.object(Path, "open", competing_open):
+      with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
+        self.assertFalse(staged)
+        self.assertEqual([self.target], list(self.target.parent.iterdir()))
+    self.assertEqual(b"installed", self.target.read_bytes())
+
+  def test_capture_does_not_overwrite_a_file_left_in_the_reserved_directory(self):
+    with contextlib.redirect_stderr(io.StringIO()) as errors:
+      with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
+        self.assertTrue(staged)
+        folder, = self.target.parent.glob(".droiddeck-steam-*")
+        other = folder / self.target.name
+        other.write_bytes(b"newer")
+    self.assertEqual(b"newer", other.read_bytes())
+    self.assertIn(str(other), errors.getvalue())
+
   def test_disk_full_removes_the_partial_copy_before_proton_can_start(self):
     original = Path.open
 
@@ -1083,13 +1117,15 @@ class LegacySteamLoaderTest(unittest.TestCase):
       handle = original(file, mode, *args, **kwargs)
       if mode == "xb":
         handle.write(b"MZ")
+        reserve.side_effect = OSError("no space for cleanup")
         handle.write = mock.Mock(side_effect=OSError("disk full"))
       return handle
 
-    with patch.object(Path, "open", partial_open), self.assertRaisesRegex(OSError, "disk full"):
-      with MODULE["legacy_steam_dll"](self.command, self.env):
-        self.fail("the partial DLL must not reach Proton")
-    self.assertFalse(self.target.exists())
+    with patch("tempfile.mkdtemp", wraps=tempfile.mkdtemp) as reserve:
+      with patch.object(Path, "open", partial_open), self.assertRaisesRegex(OSError, "disk full"):
+        with MODULE["legacy_steam_dll"](self.command, self.env):
+          self.fail("the partial DLL must not reach Proton")
+    self.assertEqual([], list(self.target.parent.iterdir()))
 
 
 class SystemGraphicsLaunchTest(unittest.TestCase):

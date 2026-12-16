@@ -97,8 +97,10 @@ The Steam release of Call of Duty 4 (7940) searches for `Steam.dll` beside
 Windows Steam folder. This can stop startup with "Application load error (0x02)".
 
 For that launch, DroidDeck copies the Steam client's own 32-bit
-`legacycompat/Steam.dll` next to the executable if no copy exists. It removes
-the file after Proton exits only if the file is still the same and unchanged.
+`legacycompat/Steam.dll` to a private folder in the game directory. It moves
+the complete file next to the executable only if the name is free. A full disk
+cannot leave a partial DLL there. After Proton exits, DroidDeck reuses the private
+folder to remove only its own unchanged copy.
 An interrupted session can leave a copy behind. The launcher never replaces
 an existing copy. Multiplayer and other games do not use this workaround.
 

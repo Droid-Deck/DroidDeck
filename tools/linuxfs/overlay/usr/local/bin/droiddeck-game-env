@@ -2283,35 +2283,38 @@ def diagnostic_game_exit(app_id, raw_code, source=None, wrapper_status=None):
     diagnostic_game_event("game_exit", app_id, values)
 
 
-def remove_staged_steam_dll(target, owned, expected):
+def move_steam_dll_if_absent(source, target):
+  # Guest hard links can be emulated with a copy, so use an atomic no-clobber move.
+  import ctypes
+  at_fdcwd, rename_noreplace = -100, 1
+  libc = ctypes.CDLL(None, use_errno=True)
+  if not hasattr(libc, "renameat2"):
+    raise OSError("renameat2 unavailable")
+  if libc.renameat2(at_fdcwd, os.fsencode(source), at_fdcwd, os.fsencode(target), rename_noreplace) != 0:
+    error = ctypes.get_errno()
+    raise OSError(error, os.strerror(error), target)
+
+
+def remove_staged_steam_dll(target, captured, owned, expected):
   def unchanged(path):
     current = path.lstat()
     return (os.path.samestat(owned, current) and current.st_size == len(expected)
             and path.read_bytes() == expected)
 
-  if not unchanged(target):
-    return
   # The public name can change between the check and removal. Only unlink a private name.
-  folder = Path(tempfile.mkdtemp(prefix=".droiddeck-steam-", dir=target.parent))
-  captured = folder / target.name
   try:
-    target.rename(captured)
+    if not unchanged(target):
+      return
+    move_steam_dll_if_absent(target, captured)
     if unchanged(captured):
       captured.unlink()
     else:
-      # The guest emulates hard links with a copy. Restore the original inode without clobbering a new name.
-      import ctypes
-      at_fdcwd, rename_noreplace = -100, 1
-      libc = ctypes.CDLL(None, use_errno=True)
-      if hasattr(libc, "renameat2") and libc.renameat2(
-          at_fdcwd, os.fsencode(captured), at_fdcwd, os.fsencode(target), rename_noreplace) != 0:
-        error = ctypes.get_errno()
-        raise OSError(error, os.strerror(error), target)
+      move_steam_dll_if_absent(captured, target)
   finally:
     if os.path.lexists(captured):
       print(f"droiddeck-game-env: preserved Steam.dll at {captured}", file=sys.stderr)
     else:
-      folder.rmdir()
+      captured.parent.rmdir()
 
 
 @contextmanager
@@ -2325,6 +2328,7 @@ def legacy_steam_dll(launch, env):
   install = env.get("STEAM_COMPAT_INSTALL_PATH")
   folder = Path(launch[2]).parent
   target = folder / "Steam.dll"
+  scratch = None
   owned = None
   ready = False
   try:
@@ -2333,20 +2337,25 @@ def legacy_steam_dll(launch, env):
         source = Path(client) / "legacycompat/Steam.dll"
         if pe_machine(source) == 0x14C:
           data = source.read_bytes()
-          with target.open("xb") as output:
+          scratch = Path(tempfile.mkdtemp(prefix=".droiddeck-steam-", dir=folder)) / target.name
+          with scratch.open("xb") as output:
             owned = os.fstat(output.fileno())
             output.write(data)
+          move_steam_dll_if_absent(scratch, target)
           ready = True
     except OSError as error:
       print(f"droiddeck-game-env: could not stage Steam.dll: {error}", file=sys.stderr)
-      if owned is not None:
+      if scratch is not None:
+        if owned is not None:
+          scratch.unlink()
+        scratch.parent.rmdir()
+      if owned is not None and not isinstance(error, FileExistsError):
         raise
     yield ready
   finally:
-    if owned is not None:
+    if ready:
       try:
-        expected = data if ready else data[:target.lstat().st_size]
-        remove_staged_steam_dll(target, owned, expected)
+        remove_staged_steam_dll(target, scratch, owned, data)
       except FileNotFoundError:
         pass
       except OSError as error:
