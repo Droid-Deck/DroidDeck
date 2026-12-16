@@ -2153,7 +2153,7 @@ def wine_mode_key(name):
   return WINE_MODE_PREFIX + hashlib.sha256(os.fsencode(name)).hexdigest()
 
 
-def heal_wine_entry(path, name, is_dir, user, lock, interrupted):
+def heal_wine_entry(path, name, is_dir, user, journals, interrupted):
   try:
     entry = os.lstat(path)
     if stat.S_ISLNK(entry.st_mode):
@@ -2163,29 +2163,36 @@ def heal_wine_entry(path, name, is_dir, user, lock, interrupted):
     def record(original, bit):
       return f"{entry.st_dev}:{entry.st_ino}:{original}:{bit}".encode()
 
-    # Only undo the exact temporary grant, even if the Wine descriptor is already gone.
-    if interrupted and (key := wine_mode_key(name)) in interrupted:
-      saved = os.getxattr(lock, key)
+    # The name can change before recovery. Only undo the recorded inode's exact grant.
+    for (journal, key), saved in tuple(interrupted.items()):
+      if not saved.startswith(f"{entry.st_dev}:{entry.st_ino}:".encode()):
+        continue
+      del interrupted[journal, key]
       for bit in (stat.S_IRUSR, stat.S_IWUSR):
         if mode & bit and saved == record(mode & ~bit, bit):
           mode &= ~bit
           os.chmod(path, mode, follow_symlinks=False)
           break
-      os.removexattr(lock, key)
-      interrupted.discard(key)
+      os.removexattr(journal, key)
 
     def with_permission(bit, operation):
       if mode & bit:
         return operation()
       # A read-only entry cannot hold its own recovery marker before chmod.
       key = wine_mode_key(name)
-      os.setxattr(lock, key, record(mode, bit), os.XATTR_CREATE)
+      for journal in journals:
+        try:
+          os.setxattr(journal, key, record(mode, bit), os.XATTR_CREATE)
+          break
+        except OSError:
+          if journal == journals[-1]:
+            raise
       os.chmod(path, mode | bit, follow_symlinks=False)
       try:
         return operation()
       finally:
         os.chmod(path, mode, follow_symlinks=False)
-        os.removexattr(lock, key)
+        os.removexattr(journal, key)
 
     original = mode
     owner = with_permission(stat.S_IRUSR, lambda: wine_sd_owner(path))
@@ -2213,16 +2220,28 @@ def heal_shared_data(prefix):
         return [], []
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        return heal_shared_data_locked(root, lock)
+        try:
+          parent = os.open(prefix, os.O_RDONLY | os.O_DIRECTORY)
+        except OSError:
+          return heal_shared_data_locked(root, (lock,))
+        try:
+          return heal_shared_data_locked(root, (lock, parent))
+        finally:
+          os.close(parent)
     finally:
         os.close(lock)
 
 
-def heal_shared_data_locked(root, lock):
-    try:
-      interrupted = {key for key in os.listxattr(lock) if key.startswith(WINE_MODE_PREFIX)}
-    except OSError:
-      interrupted = set()
+def heal_shared_data_locked(root, journals):
+    interrupted = {}
+    for journal in journals:
+      try:
+        for key in os.listxattr(journal):
+          if key.startswith(WINE_MODE_PREFIX):
+            interrupted[journal, key] = os.getxattr(journal, key)
+      except OSError:
+        continue
+    replaced = set()
     user = wine_user_sid()
     unlocked = []
     cleared = []
@@ -2230,7 +2249,10 @@ def heal_shared_data_locked(root, lock):
     while pending:
         path, is_dir = pending.pop()
         name = os.path.relpath(path, root)
-        modes, was_cleared = heal_wine_entry(path, name, is_dir, user, lock, interrupted)
+        if interrupted:
+          key = wine_mode_key(name)
+          replaced.update((journal, key) for journal in journals if (journal, key) in interrupted)
+        modes, was_cleared = heal_wine_entry(path, name, is_dir, user, journals, interrupted)
         if was_cleared:
             cleared.append(name)
         if modes is None:
@@ -2252,6 +2274,12 @@ def heal_shared_data_locked(root, lock):
                         continue
         except OSError:
             continue
+    # A replacement at the old name can be visited before the renamed original.
+    for journal, key in replaced.intersection(interrupted):
+      try:
+        os.removexattr(journal, key)
+      except OSError as error:
+        print(f"droiddeck-game-env: could not retire Wine mode marker: {error}", file=sys.stderr)
     return sorted(unlocked), sorted(cleared)
 
 

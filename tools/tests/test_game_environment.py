@@ -5109,6 +5109,63 @@ class SharedDataHealTest(unittest.TestCase):
       self.assertEqual(0o750, self.mode(tool))
       self.assertFalse(any(key.startswith(MODULE["WINE_MODE_PREFIX"]) for key in os.listxattr(self.compat / "pfx")))
 
+    def test_interrupted_grant_follows_the_inode_not_its_old_name(self):
+      tool = self.root / "Tool.exe"
+      tool.touch()
+      self.own(tool, self.STALE)
+      self.interrupt_mode_restore(tool, 0o550)
+      moved = tool.rename(self.root / "Moved.exe")
+      tool.touch(mode=0o750)
+      self.assertEqual(([], []), self.heal())
+      self.assertEqual(0o550, self.mode(moved))
+      self.assertEqual(0o750, self.mode(tool))
+      self.assertFalse(any(key.startswith(MODULE["WINE_MODE_PREFIX"]) for key in os.listxattr(self.compat / "pfx")))
+
+    def test_failed_restore_keeps_its_record_for_a_later_retry(self):
+      tool = self.root / "Tool.exe"
+      tool.touch()
+      self.own(tool, self.STALE)
+      self.interrupt_mode_restore(tool, 0o550)
+      with patch("os.chmod", side_effect=PermissionError):
+        self.heal()
+      self.assertEqual(0o750, self.mode(tool))
+      self.heal()
+      self.assertEqual(0o550, self.mode(tool))
+
+    def test_read_only_prefix_uses_the_compat_directory_before_a_temporary_grant(self):
+      vendor = self.root / "Vendor"
+      vendor.mkdir()
+      tool = vendor / "Tool.exe"
+      tool.touch()
+      self.own(tool, self.STALE)
+      self.own(vendor, self.STALE)
+      tool.chmod(0o444)
+      vendor.chmod(0)
+      prefix = self.compat / "pfx"
+      prefix.chmod(0o555)
+      save = os.setxattr
+
+      def refuse_prefix(handle, *args):
+        if os.path.samestat(os.fstat(handle), prefix.stat()):
+          raise PermissionError("read-only prefix")
+        return save(handle, *args)
+
+      with patch("os.setxattr", side_effect=refuse_prefix):
+        self.assertEqual((["Vendor"], ["Vendor", "Vendor/Tool.exe"]), self.heal())
+      self.assertEqual(0o444, self.mode(tool))
+      self.assertNotIn("user.wine.sd", os.listxattr(tool))
+      tool.chmod(0o644)
+      self.own(tool, self.STALE)
+      with patch("os.setxattr", side_effect=refuse_prefix):
+        self.interrupt_mode_restore(tool, 0o444)
+      self.assertTrue(any(key.startswith(MODULE["WINE_MODE_PREFIX"]) for key in os.listxattr(self.compat)))
+      tool = tool.rename(vendor / "Moved.exe")
+      self.assertEqual(([], []), self.heal())
+      self.assertFalse(any(key.startswith(MODULE["WINE_MODE_PREFIX"]) for key in os.listxattr(self.compat)))
+      self.assertEqual(0o555, self.mode(prefix))
+      self.assertEqual(0o444, self.mode(tool))
+      self.assertNotIn("user.wine.sd", os.listxattr(tool))
+
     def test_unrecordable_permission_grant_leaves_the_read_only_entry_alone(self):
       tool = self.root / "Tool.exe"
       tool.touch()
