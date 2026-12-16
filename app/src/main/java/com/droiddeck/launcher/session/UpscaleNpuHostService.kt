@@ -28,6 +28,8 @@ class UpscaleNpuHostService : Service() {
     }
 
     private val binder = Binder()
+    private val lock = Any()
+    private var destroyed = false
 
     override fun onBind(intent: Intent): IBinder {
         val socket = intent.getStringExtra(EXTRA_SOCKET)
@@ -50,7 +52,11 @@ class UpscaleNpuHostService : Service() {
             Os.setenv("DROIDDECK_UPSCALE_HTP_ARCH", arch, true)
             Os.setenv("DROIDDECK_UPSCALE_NATIVELIB_DIR", File(UpscaleComponent.dataDir(ctx), "jni").absolutePath, true)
             System.load(File(applicationInfo.nativeLibraryDir, UpscaleComponent.LAYER_LIBRARY).absolutePath)
-            val rc = UpscaleNpuHostNative.nativeStart(socket, fsr4.absolutePath)
+            // Start and stop share one lock, and a destroyed service never starts the host.
+            val rc = synchronized(lock) {
+                if (destroyed) return
+                UpscaleNpuHostNative.nativeStart(socket, fsr4.absolutePath)
+            }
             if (rc == 0) Log.i(TAG, "NPU helper ready ($arch)") else Log.w(TAG, "NPU helper did not start: errno ${-rc}")
         } catch (t: Throwable) {
             Log.e(TAG, "NPU helper did not start", t)
@@ -58,7 +64,10 @@ class UpscaleNpuHostService : Service() {
     }
 
     override fun onDestroy() {
-        runCatching { UpscaleNpuHostNative.nativeStop() }
+        synchronized(lock) {
+            destroyed = true
+            runCatching { UpscaleNpuHostNative.nativeStop() }
+        }
         super.onDestroy()
     }
 }

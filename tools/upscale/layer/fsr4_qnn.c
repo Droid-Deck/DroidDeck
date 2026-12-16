@@ -1181,6 +1181,19 @@ static void graph_unload_locked(qnn_graph *g) {
     g->ready = 0;
 }
 
+// Bytes of a tensor with fixed dims; 0 when a dim is 0 or the size passes 4 GiB (QNN's clientBuf size is 32-bit).
+static uint64_t tensor_nbytes(uint32_t dtype, uint32_t rank, const uint32_t *dims) {
+    uint64_t n = 1u;
+    if (dtype == QNN_DATATYPE_FLOAT_16 || dtype == 0x0316 || dtype == 0x0416) n = 2u;
+    else if (dtype == QNN_DATATYPE_FLOAT_32 || dtype == QNN_DATATYPE_INT_32 ||
+             dtype == QNN_DATATYPE_UINT_32 || dtype == QNN_DATATYPE_SFIXED_POINT_32) n = 4u;
+    for (uint32_t d = 0; d < rank && dims; d++) {
+        if (dims[d] == 0u || n > UINT32_MAX / dims[d]) return 0u;
+        n *= dims[d];
+    }
+    return n;
+}
+
 static int graph_load_locked(qnn_graph *g, const char *dir, const char *file, const qnn_ahb *buf,
                              int nslots, const uint64_t *in_offs, const uint64_t *out_offs) {
     if (g->ready) return 1;
@@ -1290,6 +1303,16 @@ static int graph_load_locked(qnn_graph *g, const char *dir, const char *file, co
             uint32_t *dims = NULL;
             tensor_fields(ts[io], &rank, &dims, &dtype, NULL, NULL, NULL);
 
+            // The layout comes from the caller (a game's layer through the NPU helper): each tensor must lie inside
+            // the shared buffer before it is registered or used as a raw buffer.
+            const uint64_t nbytes = tensor_nbytes(dtype, rank, dims);
+            if (nbytes == 0u || offs[io] > (uint64_t)buf->bytes || nbytes > (uint64_t)buf->bytes - offs[io]) {
+                set_qnn_err("qnn_tensor_range");
+                F4_LOGE("graph %s slot=%d io=%d: %llu B at %llu does not fit the %zu B buffer", file, s, io,
+                        (unsigned long long)nbytes, (unsigned long long)offs[io], buf->bytes);
+                graph_unload_locked(g);
+                return 0;
+            }
             int reg_ok = 0;
             if (!use_raw_fallback) {
                 QnnMemHtp_Descriptor_t hd;
@@ -1324,12 +1347,6 @@ static int graph_load_locked(qnn_graph *g, const char *dir, const char *file, co
                 }
             }
             if (!reg_ok) {
-                size_t elem_sz = 1u;
-                if (dtype == QNN_DATATYPE_FLOAT_16 || dtype == 0x0316 || dtype == 0x0416) elem_sz = 2u;
-                else if (dtype == QNN_DATATYPE_FLOAT_32 || dtype == QNN_DATATYPE_INT_32 ||
-                         dtype == QNN_DATATYPE_UINT_32 || dtype == QNN_DATATYPE_SFIXED_POINT_32) elem_sz = 4u;
-                size_t nbytes = elem_sz;
-                for (uint32_t d = 0; d < rank && dims; d++) nbytes *= dims[d];
                 if (ts[io]->version == QNN_TENSOR_VERSION_2) {
                     ts[io]->v2.memType = QNN_TENSORMEMTYPE_RAW;
                     ts[io]->v2.clientBuf.data = buf->mapped + offs[io];

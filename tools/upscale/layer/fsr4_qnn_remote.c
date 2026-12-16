@@ -138,6 +138,7 @@ static int recv_reply(int fd, void *msg, size_t len, int timeout_ms, int *fd_out
         struct msghdr mh = { .msg_iov = &io, .msg_iovlen = 1, .msg_control = cbuf, .msg_controllen = sizeof cbuf };
         ssize_t n = recvmsg(fd, &mh, MSG_CMSG_CLOEXEC);
         if (n < 0 && errno == EINTR) continue;
+        if (n < 0) return 0; // e.g. ECONNRESET: cbuf was not filled
         int got = -1;
         for (struct cmsghdr *cm = CMSG_FIRSTHDR(&mh); cm; cm = CMSG_NXTHDR(&mh, cm)) {
             if (cm->cmsg_level == SOL_SOCKET && cm->cmsg_type == SCM_RIGHTS && cm->cmsg_len >= CMSG_LEN(sizeof(int)))
@@ -335,6 +336,11 @@ int wl_fsr4_qnn_exec_offsets_zc(wl_fsr4_qnn *q, int slot,
                                 int zero_copy, double *out_ms) {
     if (out_ms) *out_ms = 0.0;
     if (!q || (slot != 0 && slot != 1)) return 0;
+    // Staging copies go through this process's mapping; without it the job would run on stale input.
+    if (!zero_copy && !q->mapped) {
+        set_err("npu_host_no_mapping");
+        return 0;
+    }
     // Staging copies (zero_copy 0) made through this process's mapping: the helper cleans and invalidates the same
     // memory through its own mapping around the job (cache maintenance by address reaches every core's cache).
     pthread_mutex_lock(&q->mu);

@@ -25,7 +25,8 @@ static wl_fsr4_qnn *open_graph(const char *name) {
 
 static void job(wl_fsr4_qnn *q, int slot, uint64_t out_off) {
     double ms = -1, t0 = now_ms();
-    int ok = wl_fsr4_qnn_exec_offsets_zc(q, slot, IN[slot], 4096u, out_off, 4096u, 1, &ms);
+    const uint64_t in_off = (slot == 0 || slot == 1) ? IN[slot] : IN[0]; // a bad slot keeps a valid offset
+    int ok = wl_fsr4_qnn_exec_offsets_zc(q, slot, in_off, 4096u, out_off, 4096u, 1, &ms);
     printf("exec slot %d ok %d ms %.2f took %d\n", slot, ok, ms, (int)(now_ms() - t0));
 }
 

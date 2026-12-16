@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -24,19 +25,25 @@
 #define H_LOGW(...) dd_upscale_log(DD_LOG_WARN, H_TAG, __VA_ARGS__)
 
 #define H_MAX_CONN 8
+// A connection without a graph must send its first request within this time, so idle peers cannot hold the slots.
+#define H_IDLE_MS 10000
 
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static int g_listen = -1;
 static int g_conn[H_MAX_CONN];
 static int g_nconn;
 static int g_served; // graphs set up since the start, for the service's log
+static unsigned g_gen; // changes at every start and stop; an accept from an older listener is refused
 static char g_dir[512];
 static char g_name[108];
 
-static void conn_add(int fd) {
+// 1 = added; 0 = full; -1 = the listener that accepted it was stopped or replaced.
+static int conn_add(int fd, unsigned gen) {
     pthread_mutex_lock(&g_mu);
-    if (g_nconn < H_MAX_CONN) g_conn[g_nconn++] = fd;
+    int rc = gen != g_gen ? -1 : g_nconn >= H_MAX_CONN ? 0 : 1;
+    if (rc == 1) g_conn[g_nconn++] = fd;
     pthread_mutex_unlock(&g_mu);
+    return rc;
 }
 
 static void conn_remove(int fd) {
@@ -51,6 +58,9 @@ static void conn_remove(int fd) {
 }
 
 static void cstr(char *s, size_t n) { s[n - 1] = 0; }
+
+// A file name from a game: relative to the data folder and without "..".
+static int rel_ok(const char *s) { return s[0] != '/' && !strstr(s, ".."); }
 
 static int send_reply(int fd, const void *msg, size_t len, int pass_fd) {
     struct iovec io = { (void *)msg, len };
@@ -88,6 +98,15 @@ static void *conn_thread(void *arg) {
     wl_fsr4_qnn *q = NULL;
     uint64_t total = 0;
     for (;;) {
+        if (!q) {
+            struct pollfd p = { fd, POLLIN, 0 };
+            int pr;
+            do pr = poll(&p, 1, H_IDLE_MS); while (pr < 0 && errno == EINTR);
+            if (pr == 0) {
+                H_LOGW("a connection sent nothing for %d s: closing", H_IDLE_MS / 1000);
+                break;
+            }
+        }
         HostMsg m;
         ssize_t n;
         do n = recv(fd, &m, sizeof m, 0); while (n < 0 && errno == EINTR);
@@ -118,6 +137,8 @@ static void *conn_thread(void *arg) {
                 snprintf(rep.error, sizeof rep.error, "npu_host_graph_exists");
             } else if (r->total_bytes == 0 || r->total_bytes > ((uint64_t)1 << 30)) {
                 snprintf(rep.error, sizeof rep.error, "npu_host_bad_size");
+            } else if (!rel_ok(r->wpack_rel) || !rel_ok(r->cache_rel)) {
+                snprintf(rep.error, sizeof rep.error, "npu_host_bad_name");
             } else {
                 const char *pm = r->power_mode[0] ? r->power_mode : "balanced";
                 const char *gn = r->graph_name[0] ? r->graph_name : NULL;
@@ -155,7 +176,7 @@ static void *conn_thread(void *arg) {
             WlNpuCacheRep rep;
             memset(&rep, 0, sizeof rep);
             wl_npu_hdr(&rep.h, op, m.h.seq, sizeof rep);
-            rep.ok = wl_fsr4_qnn_cache_ready(g_dir, m.cache.cache_rel);
+            rep.ok = rel_ok(m.cache.cache_rel) && wl_fsr4_qnn_cache_ready(g_dir, m.cache.cache_rel);
             if (!send_reply(fd, &rep, sizeof rep, -1)) break;
         } else {
             H_LOGW("unknown or malformed request (op %u, %zd B): closing", (unsigned)op, n);
@@ -169,8 +190,15 @@ static void *conn_thread(void *arg) {
     return NULL;
 }
 
+typedef struct {
+    int fd;
+    unsigned gen;
+} HostListener;
+
 static void *accept_thread(void *arg) {
-    const int lfd = (int)(intptr_t)arg;
+    const HostListener l = *(HostListener *)arg;
+    free(arg);
+    const int lfd = l.fd;
     const uid_t me = getuid();
     for (;;) {
         int fd = accept4(lfd, NULL, NULL, SOCK_CLOEXEC);
@@ -186,14 +214,12 @@ static void *accept_thread(void *arg) {
             close(fd);
             continue;
         }
-        pthread_mutex_lock(&g_mu);
-        const int full = g_nconn >= H_MAX_CONN;
-        pthread_mutex_unlock(&g_mu);
-        if (full) {
+        const int added = conn_add(fd, l.gen);
+        if (added <= 0) {
             close(fd);
+            if (added < 0) break; // stopped or replaced after this accept
             continue;
         }
-        conn_add(fd);
         pthread_t t;
         pthread_attr_t at;
         pthread_attr_init(&at);
@@ -238,13 +264,22 @@ static int host_start(const char *name, const char *fsr4_dir) {
         pthread_mutex_unlock(&g_mu);
         return -err;
     }
+    HostListener *l = (HostListener *)malloc(sizeof *l);
+    if (!l) {
+        close(fd);
+        pthread_mutex_unlock(&g_mu);
+        return -ENOMEM;
+    }
+    l->fd = fd;
+    l->gen = ++g_gen;
     pthread_t t;
     pthread_attr_t at;
     pthread_attr_init(&at);
     pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
-    const int rc = pthread_create(&t, &at, accept_thread, (void *)(intptr_t)fd);
+    const int rc = pthread_create(&t, &at, accept_thread, l);
     pthread_attr_destroy(&at);
     if (rc != 0) {
+        free(l);
         close(fd);
         pthread_mutex_unlock(&g_mu);
         return -rc;
@@ -259,6 +294,7 @@ static int host_start(const char *name, const char *fsr4_dir) {
 // Stops accepting and ends every connection (their threads free the graphs).
 static void host_stop(void) {
     pthread_mutex_lock(&g_mu);
+    g_gen++;
     if (g_listen >= 0) {
         shutdown(g_listen, SHUT_RDWR);
         close(g_listen);

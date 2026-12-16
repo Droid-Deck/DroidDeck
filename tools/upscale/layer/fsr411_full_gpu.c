@@ -845,6 +845,19 @@ static void f411_ensure_npu_started(WlFsr411FullGpu *p) {
     }
 }
 
+// Undoes the NPU buffer import (AHB, dma-buf or staging) of a bind that does not complete.
+static void f411_release_npu_ahb(WlFsr411FullGpu *p) {
+    const WlVkDispatch *vk = &p->vk;
+    if (p->npu_ahb_staging && p->npu_ahb_mapped && p->npu_ahb_mem) vk->UnmapMemory(vk->device, p->npu_ahb_mem);
+    if (p->npu_ahb_buf) vk->DestroyBuffer(vk->device, p->npu_ahb_buf, NULL);
+    if (p->npu_ahb_mem) vk->FreeMemory(vk->device, p->npu_ahb_mem, NULL);
+    p->npu_ahb_buf = VK_NULL_HANDLE;
+    p->npu_ahb_mem = VK_NULL_HANDLE;
+    p->npu_ahb_addr = 0;
+    p->npu_ahb_mapped = NULL;
+    p->npu_ahb_staging = 0;
+}
+
 static int f411_bind_npu_vk_resources(WlFsr411FullGpu *p) {
     if (p->npu_vk_bound) return 1;
     if (!p->npu_qnn) return 0;
@@ -992,6 +1005,7 @@ static int f411_bind_npu_vk_resources(WlFsr411FullGpu *p) {
     if (!f411_make_buf(p, 16u, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                        0, 1, &p->npu_retire_buf)) {
+        f411_release_npu_ahb(p);
         return 0;
     }
     memset(p->npu_retire_buf.mapped, 0, 16u);
@@ -1025,14 +1039,7 @@ static int f411_bind_npu_vk_resources(WlFsr411FullGpu *p) {
         }
         p->gpu_wait = 0;
         f411_free_buf(p, &p->npu_retire_buf);
-        if (p->npu_ahb_staging && p->npu_ahb_mapped && p->npu_ahb_mem) vk->UnmapMemory(vk->device, p->npu_ahb_mem);
-        if (p->npu_ahb_buf) vk->DestroyBuffer(vk->device, p->npu_ahb_buf, NULL);
-        if (p->npu_ahb_mem) vk->FreeMemory(vk->device, p->npu_ahb_mem, NULL);
-        p->npu_ahb_buf = VK_NULL_HANDLE;
-        p->npu_ahb_mem = VK_NULL_HANDLE;
-        p->npu_ahb_addr = 0;
-        p->npu_ahb_mapped = NULL;
-        p->npu_ahb_staging = 0;
+        f411_release_npu_ahb(p);
         snprintf(p->npu_fail_reason, sizeof p->npu_fail_reason, "npu_worker_thread_failed");
         F411_LOGW("FSR 4.1.1 Full NPU worker thread failed to start — GPU DP4a path remains active");
         __atomic_store_n(&p->npu_init_state, -1, __ATOMIC_RELEASE);
