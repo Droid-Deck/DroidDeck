@@ -360,9 +360,22 @@ extern volatile int g_display_buffer_driver;
 extern void droiddeck_on_overlay_planes(int planes);
 static int g_overlay_planes_told = -1;
 
-static void tell_overlay_planes(void) {
+static void tell_overlay_planes(int64_t now) {
+    static int64_t affordable_since, last_retry, retry_delay;
     const int planes = (g_zero_copy && g_display_buffer_driver) ? (sc_layer_overlay_affordable() ? 1 : 0) : -1;
+    if (planes != 1) affordable_since = 0;
     if (planes == g_overlay_planes_told) return;
+    if (planes < 0) {
+        last_retry = 0;
+    } else if (planes == 0) {
+        retry_delay = last_retry && now - last_retry < 1000000000LL ? 60000000000LL : 2000000000LL;
+    } else if (g_overlay_planes_told == 0) {
+        /* Gamescope's combined image is output-sized even while the game is scaled.
+         * Retrying immediately makes the two compositors alternate on every update. */
+        if (!affordable_since || now < affordable_since) affordable_since = now;
+        if (now - affordable_since < retry_delay) return;
+        last_retry = now;
+    }
     g_overlay_planes_told = planes;
     droiddeck_on_overlay_planes(planes);
 }
@@ -3337,7 +3350,7 @@ static void render_scene(int64_t scene_clock_ns) {
         rendered = vkp_render(w, h, dl.d, dl.n) == 0;
     } else if (hdr_route == 0 || hdr_route == 3) {
     const int pass_on = fx_on || framegen;
-    tell_overlay_planes();
+    tell_overlay_planes(scene_clock_ns);
     const int fg_layer = framegen && !g_mirror_capture && hdr_route == 0 &&
                          (vkp_framegen_queues() || framegen_fits_layer());
     g_framegen_layer = fg_layer;
