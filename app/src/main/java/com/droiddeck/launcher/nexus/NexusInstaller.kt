@@ -219,7 +219,7 @@ object NexusInstaller {
         val name = URLDecoder.decode(Uri.parse(url).lastPathSegment ?: "mod-$fileId", "UTF-8").substringAfterLast('/')
         // No installer's options can be waiting when a job starts, so anything unpacked earlier (a picker the process
         // died with) is left over.
-        File(context.cacheDir, "nexus").deleteRecursively()
+        StoreArchiveUnpacker.deleteTree(File(context.cacheDir, "nexus"))
         val work = File(context.cacheDir, "nexus/$fileId-${System.currentTimeMillis()}")
         work.mkdirs()
         try {
@@ -234,7 +234,7 @@ object NexusInstaller {
         } catch (e: Choosing) {
             return context.getString(R.string.nexus_fomod_choose, detail.mod.name)
         } finally {
-            if (choosing?.staged?.startsWith(work) != true) work.deleteRecursively()
+            if (choosing?.staged?.startsWith(work) != true) StoreArchiveUnpacker.deleteTree(work)
         }
     }
 
@@ -252,12 +252,13 @@ object NexusInstaller {
         throw IllegalStateException(context.getString(R.string.nexus_no_space, name, Formatter.formatShortFileSize(context, short)))
     }
 
-    /** Unpacks a downloaded [archive] into [staged] and puts its files in the game, as [mod]. */
-    /** The regular files unpacked under [root]; links, and anything reached through them, stay out of the game. */
-    private fun stagedFiles(root: File): Sequence<File> = root.walkTopDown()
-        .onEnter { it == root || !java.nio.file.Files.isSymbolicLink(it.toPath()) }
-        .filter { it.isFile && !java.nio.file.Files.isSymbolicLink(it.toPath()) }
+    /**
+     * The files unpacked under [root], including those an archive's own aliases lead to: the unpacker keeps only links
+     * that lead further down inside the archive's folder, so a FOMOD that names files through one still finds them.
+     */
+    private fun stagedFiles(root: File): Sequence<File> = root.walkTopDown().filter { it.isFile }
 
+    /** Unpacks a downloaded [archive] into [staged] and puts its files in the game, as [mod]. */
     internal fun installArchive(context: Context, target: Target, mod: Installed, archive: File, staged: File) {
         staged.mkdirs()
         StoreArchiveUnpacker(context, stop, "Nexus Mods", R.string.stores_itch_archive, R.string.stores_itch_extract_failed, "nexus-unpack")
@@ -324,7 +325,7 @@ object NexusInstaller {
                 Log.w(TAG, "install failed", e)
                 e.message ?: e.javaClass.simpleName
             } finally {
-                choice.staged.deleteRecursively()
+                StoreArchiveUnpacker.deleteTree(choice.staged)
                 busy = null
             }
         }
@@ -336,7 +337,7 @@ object NexusInstaller {
         choosing = null
         note = null
         // Each download unpacks into a folder of its own, so a retry never shares this one.
-        scope.launch { choice.staged.deleteRecursively() }
+        scope.launch { StoreArchiveUnpacker.deleteTree(choice.staged) }
     }
 
     internal fun placeChoice(context: Context, choice: Choice) {

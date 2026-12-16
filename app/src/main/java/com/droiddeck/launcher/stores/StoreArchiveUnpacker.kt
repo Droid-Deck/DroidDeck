@@ -108,8 +108,8 @@ internal class StoreArchiveUnpacker(
                     tail.addLast(line)
                 }
             }
-            val links = dropLinks(out)
-            if (links > 0) log("$label: removed $links symbolic links ${archive.name} unpacked")
+            val links = dropLinks(out, keepContained = !refuseLinks)
+            if (links > 0) log("$label: removed $links symbolic links or special files ${archive.name} unpacked")
             if (cancelled.get()) return
             if (code != 0) {
                 log("$label: bsdtar exited $code: ${tail.joinToString(" | ")}")
@@ -118,9 +118,7 @@ internal class StoreArchiveUnpacker(
             if (links > 0 && refuseLinks) throw IllegalStateException(app.getString(extractFailed, code))
             mergeInto(out, work)
         } finally {
-            // The links go before the folder: a recursive delete follows a linked folder.
-            dropLinks(out)
-            out.deleteRecursively()
+            deleteTree(out)
         }
     }
 
@@ -294,18 +292,29 @@ internal class StoreArchiveUnpacker(
             to.mkdirs()
             for (child in from.listFiles().orEmpty()) {
                 val target = File(to, child.name)
-                if (child.isDirectory && target.isDirectory && !Files.isSymbolicLink(target.toPath())) mergeInto(child, target)
+                val folder = child.isDirectory && !Files.isSymbolicLink(child.toPath())
+                if (folder && target.isDirectory && !Files.isSymbolicLink(target.toPath())) mergeInto(child, target)
                 else Files.move(child.toPath(), target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
             }
         }
 
-        /** Deletes the symbolic links and special files under [root] without following any. Returns how many there were. */
-        fun dropLinks(root: File): Int {
+        /**
+         * Deletes the symbolic links and special files under [root] without following any, and makes every folder in it
+         * writable so it can be emptied. With [keepContained], a link that can only lead further down from its own
+         * folder (relative, with no `.` or `..` step) stays, as games ship such aliases for their libraries.
+         * Returns how many were deleted.
+         */
+        fun dropLinks(root: File, keepContained: Boolean = false): Int {
             if (!root.isDirectory) return 0
             var dropped = 0
             Files.walkFileTree(root.toPath(), object : java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
+                override fun preVisitDirectory(dir: java.nio.file.Path, attrs: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult {
+                    dir.toFile().run { setReadable(true, true); setWritable(true, true); setExecutable(true, true) }
+                    return java.nio.file.FileVisitResult.CONTINUE
+                }
+
                 override fun visitFile(file: java.nio.file.Path, attrs: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult {
-                    if (attrs.isSymbolicLink || attrs.isOther) {
+                    if (attrs.isOther || (attrs.isSymbolicLink && !(keepContained && contained(file)))) {
                         Files.deleteIfExists(file)
                         dropped++
                     }
@@ -321,6 +330,18 @@ internal class StoreArchiveUnpacker(
                 }
             })
             return dropped
+        }
+
+        private fun contained(link: java.nio.file.Path): Boolean {
+            val target = runCatching { Files.readSymbolicLink(link) }.getOrNull() ?: return false
+            if (target.isAbsolute || target.root != null || target.toString().isEmpty()) return false
+            return target.none { it.toString().let { name -> name.isEmpty() || name == "." || name == ".." } }
+        }
+
+        /** Deletes [root] and everything in it without following a link out of it. */
+        fun deleteTree(root: File) {
+            dropLinks(root)
+            root.deleteRecursively()
         }
     }
 }

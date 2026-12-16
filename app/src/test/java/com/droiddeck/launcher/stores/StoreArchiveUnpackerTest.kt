@@ -56,6 +56,58 @@ class StoreArchiveUnpackerTest {
         assertFalse(out.resolve("Data/new.esp").exists())
     }
 
+    @Test fun linksThatOnlyLeadDownInsideTheFolderCanStay() {
+        val outside = tmp.newFolder("outside")
+        val staged = tmp.newFolder("staged")
+        staged.resolve("lib").mkdirs()
+        staged.resolve("lib/libfoo.so.1").writeText("so")
+        staged.resolve("textures").mkdirs()
+        assumeTrue("this host cannot make symbolic links", link(staged.resolve("lib/libfoo.so"), File("libfoo.so.1")))
+        link(staged.resolve("alias"), File("textures"))
+        link(staged.resolve("lib/up"), File("../textures"))
+        link(staged.resolve("lib/self"), File("."))
+        link(staged.resolve("away"), outside)
+
+        assertEquals(3, StoreArchiveUnpacker.dropLinks(staged, keepContained = true))
+
+        assertTrue(Files.isSymbolicLink(staged.resolve("lib/libfoo.so").toPath()))
+        assertTrue(Files.isSymbolicLink(staged.resolve("alias").toPath()))
+        for (gone in listOf("lib/up", "lib/self", "away")) {
+            assertFalse(gone, Files.exists(staged.resolve(gone).toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS))
+        }
+    }
+
+    @Test fun readOnlyFoldersCanBeMergedAndDeleted() {
+        val out = tmp.newFolder("out")
+        out.resolve("Data/Scripts").mkdirs()
+        out.resolve("Data/Scripts/a.pex").writeText("a")
+        out.resolve("Data/Scripts").setWritable(false)
+        out.resolve("Data").setWritable(false)
+        val work = tmp.newFolder("work")
+        work.resolve("Data").mkdirs()
+
+        StoreArchiveUnpacker.dropLinks(out)
+        StoreArchiveUnpacker.mergeInto(out, work)
+        StoreArchiveUnpacker.deleteTree(out)
+
+        assertEquals("a", work.resolve("Data/Scripts/a.pex").readText())
+        assertFalse(out.exists())
+    }
+
+    @Test fun mergingMovesALinkedFolderAsALink() {
+        val out = tmp.newFolder("out")
+        out.resolve("textures").mkdirs()
+        out.resolve("textures/t.dds").writeText("t")
+        assumeTrue("this host cannot make symbolic links", link(out.resolve("alias"), File("textures")))
+        val work = tmp.newFolder("work")
+        work.resolve("alias").mkdirs()
+
+        StoreArchiveUnpacker.mergeInto(out, work)
+
+        assertTrue(Files.isSymbolicLink(work.resolve("alias").toPath()))
+        assertEquals("t", work.resolve("textures/t.dds").readText())
+    }
+
     @Test fun aFolderWithoutLinksIsLeftAsItIs() {
         val staged = tmp.newFolder("staged")
         staged.resolve("a/b").mkdirs()
