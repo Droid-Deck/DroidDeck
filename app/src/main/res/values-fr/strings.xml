@@ -2323,6 +2323,11 @@
     <string name="nexus_needs">Nécessite</string>
     <string name="nexus_need_missing">Manquant</string>
     <string name="nexus_need_get">Obtenir</string>
+    <string name="nexus_need_page">Page du mod</string>
+    <string name="nexus_need_install_file">Installer un fichier</string>
+    <string name="nexus_need_download">Non installé. Téléchargez-le depuis la page du mod, puis installez le fichier.</string>
+    <string name="nexus_need_download_named">Non installé. Téléchargez le fichier nommé « %1$s » depuis la page du mod, puis installez-le.</string>
+    <string name="nexus_need_pick">Choisissez le fichier %1$s que vous avez téléchargé</string>
     <string name="bottom_page_mirror">Miroir</string>
     <string name="bottom_mirror_pick">Faites glisser sur la partie du jeu à afficher ici, comme la mini-carte.</string>
     <string name="bottom_mirror_save">Enregistrer la zone</string>

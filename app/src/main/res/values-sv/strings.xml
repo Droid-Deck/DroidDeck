@@ -2298,6 +2298,11 @@
     <string name="nexus_needs">Kräver</string>
     <string name="nexus_need_missing">Saknas</string>
     <string name="nexus_need_get">Hämta</string>
+    <string name="nexus_need_page">Modsida</string>
+    <string name="nexus_need_install_file">Installera fil</string>
+    <string name="nexus_need_download">Inte installerad. Ladda ned den från modsidan och installera sedan filen.</string>
+    <string name="nexus_need_download_named">Inte installerad. Ladda ned filen som heter ”%1$s” från modsidan och installera den sedan.</string>
+    <string name="nexus_need_pick">Välj %1$s-filen du laddade ned</string>
     <string name="bottom_page_mirror">Spegel</string>
     <string name="bottom_mirror_pick">Dra över den del av spelet som ska visas här, till exempel minikartan.</string>
     <string name="bottom_mirror_save">Spara område</string>

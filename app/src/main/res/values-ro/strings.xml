@@ -2324,6 +2324,11 @@
     <string name="nexus_needs">Necesită</string>
     <string name="nexus_need_missing">Lipsește</string>
     <string name="nexus_need_get">Obține</string>
+    <string name="nexus_need_page">Pagina modului</string>
+    <string name="nexus_need_install_file">Instalează fișierul</string>
+    <string name="nexus_need_download">Nu este instalat. Descarcă-l de pe pagina modului, apoi instalează fișierul.</string>
+    <string name="nexus_need_download_named">Nu este instalat. Descarcă fișierul numit „%1$s” de pe pagina modului, apoi instalează-l.</string>
+    <string name="nexus_need_pick">Alege fișierul %1$s descărcat</string>
     <string name="bottom_page_mirror">Oglindă</string>
     <string name="bottom_mirror_pick">Trage peste partea din joc care să apară aici, de exemplu minimapa.</string>
     <string name="bottom_mirror_save">Salvează zona</string>

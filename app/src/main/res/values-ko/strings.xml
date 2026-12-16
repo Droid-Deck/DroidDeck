@@ -2273,6 +2273,11 @@
     <string name="nexus_needs">필요 항목</string>
     <string name="nexus_need_missing">없음</string>
     <string name="nexus_need_get">받기</string>
+    <string name="nexus_need_page">모드 페이지</string>
+    <string name="nexus_need_install_file">파일 설치</string>
+    <string name="nexus_need_download">설치되지 않았습니다. 모드 페이지에서 내려받은 뒤 파일을 설치하세요.</string>
+    <string name="nexus_need_download_named">설치되지 않았습니다. 모드 페이지에서 “%1$s” 파일을 내려받은 뒤 설치하세요.</string>
+    <string name="nexus_need_pick">내려받은 %1$s 파일을 선택하세요</string>
     <string name="bottom_page_mirror">미러</string>
     <string name="bottom_mirror_pick">미니맵처럼 여기에 표시할 게임 화면 부분을 드래그하세요.</string>
     <string name="bottom_mirror_save">영역 저장</string>

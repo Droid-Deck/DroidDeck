@@ -2350,6 +2350,11 @@
     <string name="nexus_needs">Потрібно</string>
     <string name="nexus_need_missing">Відсутнє</string>
     <string name="nexus_need_get">Отримати</string>
+    <string name="nexus_need_page">Сторінка мода</string>
+    <string name="nexus_need_install_file">Установити файл</string>
+    <string name="nexus_need_download">Не встановлено. Завантажте його зі сторінки мода, потім установіть файл.</string>
+    <string name="nexus_need_download_named">Не встановлено. Завантажте зі сторінки мода файл із назвою «%1$s», потім установіть його.</string>
+    <string name="nexus_need_pick">Виберіть завантажений файл %1$s</string>
     <string name="bottom_page_mirror">Дзеркало</string>
     <string name="bottom_mirror_pick">Проведіть по частині гри, яку треба показувати тут, наприклад по мінікарті.</string>
     <string name="bottom_mirror_save">Зберегти область</string>

@@ -2315,6 +2315,11 @@
     <string name="nexus_needs">Richiede</string>
     <string name="nexus_need_missing">Mancante</string>
     <string name="nexus_need_get">Ottieni</string>
+    <string name="nexus_need_page">Pagina della mod</string>
+    <string name="nexus_need_install_file">Installa file</string>
+    <string name="nexus_need_download">Non installata. Scaricala dalla pagina della mod, poi installa il file.</string>
+    <string name="nexus_need_download_named">Non installata. Scarica dalla pagina della mod il file chiamato “%1$s”, poi installalo.</string>
+    <string name="nexus_need_pick">Scegli il file di %1$s che hai scaricato</string>
     <string name="bottom_page_mirror">Specchio</string>
     <string name="bottom_mirror_pick">Trascina sulla parte del gioco da mostrare qui, come la minimappa.</string>
     <string name="bottom_mirror_save">Salva area</string>

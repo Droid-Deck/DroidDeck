@@ -2298,6 +2298,11 @@
     <string name="nexus_needs">Kræver</string>
     <string name="nexus_need_missing">Mangler</string>
     <string name="nexus_need_get">Hent</string>
+    <string name="nexus_need_page">Modside</string>
+    <string name="nexus_need_install_file">Installér fil</string>
+    <string name="nexus_need_download">Ikke installeret. Hent den fra modsiden, og installér derefter filen.</string>
+    <string name="nexus_need_download_named">Ikke installeret. Hent filen med navnet “%1$s” fra modsiden, og installér den derefter.</string>
+    <string name="nexus_need_pick">Vælg den %1$s-fil, du hentede</string>
     <string name="bottom_page_mirror">Spejl</string>
     <string name="bottom_mirror_pick">Træk hen over den del af spillet, der skal vises her, f.eks. minikortet.</string>
     <string name="bottom_mirror_save">Gem område</string>

@@ -2298,6 +2298,11 @@
     <string name="nexus_needs">Szükséges</string>
     <string name="nexus_need_missing">Hiányzik</string>
     <string name="nexus_need_get">Beszerzés</string>
+    <string name="nexus_need_page">Mod oldala</string>
+    <string name="nexus_need_install_file">Fájl telepítése</string>
+    <string name="nexus_need_download">Nincs telepítve. Töltsd le a mod oldaláról, majd telepítsd a fájlt.</string>
+    <string name="nexus_need_download_named">Nincs telepítve. Töltsd le a mod oldaláról a(z) „%1$s” nevű fájlt, majd telepítsd.</string>
+    <string name="nexus_need_pick">Válaszd ki a letöltött %1$s fájlt</string>
     <string name="bottom_page_mirror">Tükör</string>
     <string name="bottom_mirror_pick">Húzd át a játék azon részét, amelyet itt szeretnél látni, például a minitérképet.</string>
     <string name="bottom_mirror_save">Terület mentése</string>

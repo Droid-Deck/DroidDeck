@@ -2298,6 +2298,11 @@
     <string name="nexus_needs">Απαιτεί</string>
     <string name="nexus_need_missing">Λείπει</string>
     <string name="nexus_need_get">Λήψη</string>
+    <string name="nexus_need_page">Σελίδα mod</string>
+    <string name="nexus_need_install_file">Εγκατάσταση αρχείου</string>
+    <string name="nexus_need_download">Δεν είναι εγκατεστημένο. Κατεβάστε το από τη σελίδα του mod και μετά εγκαταστήστε το αρχείο.</string>
+    <string name="nexus_need_download_named">Δεν είναι εγκατεστημένο. Κατεβάστε το αρχείο με όνομα «%1$s» από τη σελίδα του mod και μετά εγκαταστήστε το.</string>
+    <string name="nexus_need_pick">Επιλέξτε το αρχείο %1$s που κατεβάσατε</string>
     <string name="bottom_page_mirror">Καθρέφτης</string>
     <string name="bottom_mirror_pick">Σύρετε πάνω από το μέρος του παιχνιδιού που θέλετε να εμφανίζεται εδώ, όπως ο μικρός χάρτης.</string>
     <string name="bottom_mirror_save">Αποθήκευση περιοχής</string>

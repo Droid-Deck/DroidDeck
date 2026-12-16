@@ -2402,6 +2402,11 @@
     <string name="nexus_needs">يتطلب</string>
     <string name="nexus_need_missing">مفقود</string>
     <string name="nexus_need_get">احصل عليه</string>
+    <string name="nexus_need_page">صفحة التعديل</string>
+    <string name="nexus_need_install_file">تثبيت ملف</string>
+    <string name="nexus_need_download">غير مثبت. نزّله من صفحة التعديل، ثم ثبّت الملف.</string>
+    <string name="nexus_need_download_named">غير مثبت. نزّل الملف المسمى «%1$s» من صفحة التعديل، ثم ثبّته.</string>
+    <string name="nexus_need_pick">اختر ملف %1$s الذي نزّلته</string>
     <string name="bottom_page_mirror">المرآة</string>
     <string name="bottom_mirror_pick">اسحب فوق جزء اللعبة الذي تريد عرضه هنا، مثل الخريطة المصغّرة.</string>
     <string name="bottom_mirror_save">احفظ المنطقة</string>

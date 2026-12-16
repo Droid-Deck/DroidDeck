@@ -2290,6 +2290,11 @@
     <string name="nexus_needs">Benötigt</string>
     <string name="nexus_need_missing">Fehlt</string>
     <string name="nexus_need_get">Holen</string>
+    <string name="nexus_need_page">Mod-Seite</string>
+    <string name="nexus_need_install_file">Datei installieren</string>
+    <string name="nexus_need_download">Nicht installiert. Lade sie von der Mod-Seite herunter und installiere dann die Datei.</string>
+    <string name="nexus_need_download_named">Nicht installiert. Lade die Datei namens „%1$s“ von der Mod-Seite herunter und installiere sie dann.</string>
+    <string name="nexus_need_pick">Wähle die heruntergeladene Datei von %1$s</string>
     <string name="bottom_page_mirror">Spiegel</string>
     <string name="bottom_mirror_pick">Ziehe über den Teil des Spiels, der hier erscheinen soll, etwa die Minikarte.</string>
     <string name="bottom_mirror_save">Bereich speichern</string>

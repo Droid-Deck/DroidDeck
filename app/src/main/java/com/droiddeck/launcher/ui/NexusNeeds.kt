@@ -1,12 +1,19 @@
 package com.droiddeck.launcher.ui
 
+import android.app.Activity
+import android.os.Environment
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -16,8 +23,10 @@ import androidx.compose.ui.unit.dp
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.companion.CompanionGameFiles
 import com.droiddeck.launcher.companion.CompanionManifest
+import com.droiddeck.launcher.files.InAppFilePicker
 import com.droiddeck.launcher.frontend.Library
 import com.droiddeck.launcher.nexus.NexusAccount
+import com.droiddeck.launcher.nexus.NexusApi
 import com.droiddeck.launcher.nexus.NexusGames
 import com.droiddeck.launcher.nexus.NexusInstaller
 import com.droiddeck.launcher.nexus.NexusMods
@@ -31,12 +40,14 @@ internal fun pickNeedFile(files: List<NexusMods.File>, pattern: String?): NexusM
     files.filter { it.current && it.category != "UPDATE" && (pattern == null || it.name.contains(pattern, true)) }.maxByOrNull { it.date }
 
 /**
- * The Nexus mods a companion package needs in each of its installed games, each installed with one press. Shown in the
- * package's page on the Companions tab.
+ * The Nexus mods a companion package needs in each of its installed games. Shown in the package's page on the
+ * Companions tab. With DroidDeck's own Nexus Mods access each installs with one press; without it, the user downloads
+ * the file from the mod's page and DroidDeck installs that file, asking Nexus Mods nothing.
  */
 @Composable
 internal fun CompanionNeedsGroup(manifest: CompanionManifest, names: Map<Long, String>) {
-    if (manifest.requires.isEmpty() || !NexusOAuth.available) return
+    if (manifest.requires.isEmpty()) return
+    val online = NexusOAuth.available
     val context = LocalContext.current
     val revision = NexusInstaller.revision.intValue
     val games = manifest.steamApps.filter { it in names }
@@ -57,13 +68,43 @@ internal fun CompanionNeedsGroup(manifest: CompanionManifest, names: Map<Long, S
         }
     }
     var failed by remember { mutableStateOf<String?>(null) }
-    val signedIn = NexusAccount.user.value != null || remember { NexusAccount.signedIn(context) }
+    val signedIn = online && (NexusAccount.user.value != null || remember { NexusAccount.signedIn(context) })
+    // Which row's file the picker is choosing, as "game:requirement"; saved, as the picker is an activity of its own.
+    var picking by rememberSaveable { mutableStateOf<String?>(null) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val (id, index) = picking?.split(':')?.let { it[0].toLong() to it[1].toInt() } ?: return@rememberLauncherForActivityResult
+        picking = null
+        val file = InAppFilePicker.pickedFile(r.data)?.takeIf { r.resultCode == Activity.RESULT_OK } ?: return@rememberLauncherForActivityResult
+        val need = manifest.requires.getOrNull(index) ?: return@rememberLauncherForActivityResult
+        val dir = dirs[id] ?: return@rememberLauncherForActivityResult
+        failed = null
+        val target = NexusInstaller.Target(id, names[id] ?: need.name, dir, found[id]?.second)
+        if (!NexusInstaller.installFile(context, target, need.domain, need.modId, need.name, file)) failed = context.getString(R.string.nexus_busy)
+    }
     SettingsGroup(stringResource(R.string.nexus_needs), detail = stringResource(R.string.rail_nexus), tag = "companion-needs") {
         for (id in games) for ((index, need) in manifest.requires.withIndex()) {
             val dir = dirs[id]
             val have = (id to index) in present
             val label = if (games.size > 1) "${need.name} · ${names[id]}" else need.name
-            SettingsRow(label, stringResource(if (have) R.string.nexus_section_installed else R.string.nexus_need_missing)) {
+            val state = when {
+                have -> stringResource(R.string.nexus_section_installed)
+                online -> stringResource(R.string.nexus_need_missing)
+                need.file != null -> stringResource(R.string.nexus_need_download_named, need.file)
+                else -> stringResource(R.string.nexus_need_download)
+            }
+            if (!online) SettingsRow(label, state) {
+                if (!have && dir != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SecondaryButton(stringResource(R.string.nexus_need_page), compact = true, modifier = Modifier.testTag("companion-need-page-${need.modId}-$id")) {
+                        openUrl(context, "${NexusApi.SITE}/${need.domain}/mods/${need.modId}?tab=files")
+                    }
+                    PrimaryButton(stringResource(R.string.nexus_need_install_file), enabled = NexusInstaller.busy == null && NexusInstaller.choosing == null,
+                        compact = true, modifier = Modifier.testTag("companion-need-file-${need.modId}-$id")) {
+                        picking = "$id:$index"
+                        val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).path
+                        pick.launch(InAppFilePicker.buildIntent(context, listOf("zip", "7z", "rar"), context.getString(R.string.nexus_need_pick, need.name), downloads))
+                    }
+                }
+            } else SettingsRow(label, state) {
                 if (!have && dir != null) PrimaryButton(stringResource(R.string.nexus_need_get), enabled = NexusInstaller.busy == null && signedIn, compact = true,
                     modifier = Modifier.testTag("companion-need-${need.modId}-$id")) {
                     failed = null
@@ -82,5 +123,5 @@ internal fun CompanionNeedsGroup(manifest: CompanionManifest, names: Map<Long, S
     }
     NexusStatus(NexusInstaller.noteFor?.takeIf { it in games } ?: games.first())
     failed?.let { Box(Modifier.padding(top = 8.dp)) { Note(it) } }
-    if (!signedIn && manifest.requires.isNotEmpty() && present.size < games.size * manifest.requires.size) NexusAccountGroup()
+    if (online && !signedIn && manifest.requires.isNotEmpty() && present.size < games.size * manifest.requires.size) NexusAccountGroup()
 }

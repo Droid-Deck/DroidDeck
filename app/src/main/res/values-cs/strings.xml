@@ -2350,6 +2350,11 @@
     <string name="nexus_needs">Vyžaduje</string>
     <string name="nexus_need_missing">Chybí</string>
     <string name="nexus_need_get">Získat</string>
+    <string name="nexus_need_page">Stránka modu</string>
+    <string name="nexus_need_install_file">Instalovat soubor</string>
+    <string name="nexus_need_download">Není nainstalováno. Stáhněte ho ze stránky modu a pak nainstalujte soubor.</string>
+    <string name="nexus_need_download_named">Není nainstalováno. Stáhněte ze stránky modu soubor s názvem „%1$s“ a pak ho nainstalujte.</string>
+    <string name="nexus_need_pick">Vyberte stažený soubor %1$s</string>
     <string name="bottom_page_mirror">Zrcadlo</string>
     <string name="bottom_mirror_pick">Táhnutím označte část hry, která se tu má zobrazit, například minimapu.</string>
     <string name="bottom_mirror_save">Uložit oblast</string>

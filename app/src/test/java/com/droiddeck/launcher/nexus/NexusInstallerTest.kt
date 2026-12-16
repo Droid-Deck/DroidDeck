@@ -31,6 +31,8 @@ class NexusInstallerTest {
 
     @Before
     fun setUp() {
+        NexusInstaller.dismissChoice()
+        NexusInstaller.busy = null
         File(context.filesDir, "nexus").deleteRecursively()
         game = tmp.newFolder("Skyrim Special Edition")
         prefix = tmp.newFolder("pfx")
@@ -270,5 +272,19 @@ class NexusInstallerTest {
         game.deleteRecursively()
         NexusInstaller.uninstall(context, installed(4))
         assertTrue(NexusInstaller.installed(context).isEmpty())
+    }
+
+    @Test
+    fun aFileTheUserDownloadedInstallsAndTheirCopyStays() {
+        val download = zip("SkyUI_5_2_SE-12604-5-2SE.zip", mapOf("SkyUI_SE.esp" to plugin("Skyrim.esm")))
+
+        assertTrue(NexusInstaller.installFile(context, target, "skyrimspecialedition", 12604, "SkyUI", download))
+        val until = System.currentTimeMillis() + 30_000
+        while (NexusInstaller.busy != null && System.currentTimeMillis() < until) Thread.sleep(50)
+
+        assertEquals(context.getString(com.droiddeck.launcher.R.string.nexus_installed, "SkyUI", target.name), NexusInstaller.note)
+        assertTrue(File(game, "Data/SkyUI_SE.esp").isFile)
+        assertTrue(download.isFile)
+        assertEquals("SkyUI_5_2_SE-12604-5-2SE.zip", installed(12604).fileName)
     }
 }

@@ -2274,6 +2274,11 @@
     <string name="nexus_needs">Membutuhkan</string>
     <string name="nexus_need_missing">Tidak ada</string>
     <string name="nexus_need_get">Dapatkan</string>
+    <string name="nexus_need_page">Halaman mod</string>
+    <string name="nexus_need_install_file">Pasang file</string>
+    <string name="nexus_need_download">Belum terpasang. Unduh dari halaman mod, lalu pasang file-nya.</string>
+    <string name="nexus_need_download_named">Belum terpasang. Unduh file bernama “%1$s” dari halaman mod, lalu pasang.</string>
+    <string name="nexus_need_pick">Pilih file %1$s yang Anda unduh</string>
     <string name="bottom_page_mirror">Cermin</string>
     <string name="bottom_mirror_pick">Seret di atas bagian game yang ingin ditampilkan di sini, seperti peta mini.</string>
     <string name="bottom_mirror_save">Simpan area</string>

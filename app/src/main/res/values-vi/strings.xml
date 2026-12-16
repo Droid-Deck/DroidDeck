@@ -2273,6 +2273,11 @@
     <string name="nexus_needs">Cần</string>
     <string name="nexus_need_missing">Thiếu</string>
     <string name="nexus_need_get">Lấy</string>
+    <string name="nexus_need_page">Trang mod</string>
+    <string name="nexus_need_install_file">Cài tệp</string>
+    <string name="nexus_need_download">Chưa cài. Tải xuống từ trang mod, rồi cài tệp.</string>
+    <string name="nexus_need_download_named">Chưa cài. Tải tệp có tên “%1$s” từ trang mod, rồi cài nó.</string>
+    <string name="nexus_need_pick">Chọn tệp %1$s bạn đã tải xuống</string>
     <string name="bottom_page_mirror">Phản chiếu</string>
     <string name="bottom_mirror_pick">Kéo qua phần trò chơi muốn hiển thị ở đây, chẳng hạn bản đồ nhỏ.</string>
     <string name="bottom_mirror_save">Lưu vùng</string>

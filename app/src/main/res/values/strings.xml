@@ -2730,6 +2730,11 @@
     <string name="nexus_needs">Needs</string>
     <string name="nexus_need_missing">Missing</string>
     <string name="nexus_need_get">Get</string>
+    <string name="nexus_need_page">Mod page</string>
+    <string name="nexus_need_install_file">Install file</string>
+    <string name="nexus_need_download">Not installed. Download it from its mod page, then install the file.</string>
+    <string name="nexus_need_download_named">Not installed. Download the file named “%1$s” from its mod page, then install it.</string>
+    <string name="nexus_need_pick">Pick the %1$s file you downloaded</string>
     <string name="bottom_page_mirror">Mirror</string>
     <string name="bottom_mirror_pick">Drag over the part of the game to show here, such as the minimap.</string>
     <string name="bottom_mirror_save">Save region</string>

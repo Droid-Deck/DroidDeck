@@ -2298,6 +2298,11 @@
     <string name="nexus_needs">ज़रूरी</string>
     <string name="nexus_need_missing">अनुपलब्ध</string>
     <string name="nexus_need_get">पाएँ</string>
+    <string name="nexus_need_page">मॉड पेज</string>
+    <string name="nexus_need_install_file">फ़ाइल इंस्टॉल करें</string>
+    <string name="nexus_need_download">इंस्टॉल नहीं है। इसे मॉड पेज से डाउनलोड करें, फिर फ़ाइल इंस्टॉल करें।</string>
+    <string name="nexus_need_download_named">इंस्टॉल नहीं है। मॉड पेज से “%1$s” नाम की फ़ाइल डाउनलोड करें, फिर उसे इंस्टॉल करें।</string>
+    <string name="nexus_need_pick">डाउनलोड की गई %1$s फ़ाइल चुनें</string>
     <string name="bottom_page_mirror">मिरर</string>
     <string name="bottom_mirror_pick">गेम का वह हिस्सा चुनने के लिए खींचें जो यहाँ दिखे, जैसे मिनीमैप।</string>
     <string name="bottom_mirror_save">क्षेत्र सहेजें</string>

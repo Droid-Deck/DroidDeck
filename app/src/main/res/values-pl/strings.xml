@@ -2350,6 +2350,11 @@
     <string name="nexus_needs">Wymaga</string>
     <string name="nexus_need_missing">Brak</string>
     <string name="nexus_need_get">Pobierz</string>
+    <string name="nexus_need_page">Strona moda</string>
+    <string name="nexus_need_install_file">Zainstaluj plik</string>
+    <string name="nexus_need_download">Nie zainstalowano. Pobierz go ze strony moda, a następnie zainstaluj plik.</string>
+    <string name="nexus_need_download_named">Nie zainstalowano. Pobierz ze strony moda plik o nazwie „%1$s”, a następnie go zainstaluj.</string>
+    <string name="nexus_need_pick">Wybierz pobrany plik %1$s</string>
     <string name="bottom_page_mirror">Lustro</string>
     <string name="bottom_mirror_pick">Przeciągnij po fragmencie gry, który ma się tu wyświetlać, np. minimapie.</string>
     <string name="bottom_mirror_save">Zapisz obszar</string>

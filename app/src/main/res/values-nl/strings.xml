@@ -2298,6 +2298,11 @@
     <string name="nexus_needs">Vereist</string>
     <string name="nexus_need_missing">Ontbreekt</string>
     <string name="nexus_need_get">Ophalen</string>
+    <string name="nexus_need_page">Modpagina</string>
+    <string name="nexus_need_install_file">Bestand installeren</string>
+    <string name="nexus_need_download">Niet geïnstalleerd. Download hem van de modpagina en installeer daarna het bestand.</string>
+    <string name="nexus_need_download_named">Niet geïnstalleerd. Download het bestand met de naam “%1$s” van de modpagina en installeer het daarna.</string>
+    <string name="nexus_need_pick">Kies het gedownloade bestand van %1$s</string>
     <string name="bottom_page_mirror">Spiegel</string>
     <string name="bottom_mirror_pick">Sleep over het deel van de game dat hier moet verschijnen, zoals de minikaart.</string>
     <string name="bottom_mirror_save">Gebied opslaan</string>

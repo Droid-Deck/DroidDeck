@@ -2298,6 +2298,11 @@
     <string name="nexus_needs">Krever</string>
     <string name="nexus_need_missing">Mangler</string>
     <string name="nexus_need_get">Hent</string>
+    <string name="nexus_need_page">Modside</string>
+    <string name="nexus_need_install_file">Installer fil</string>
+    <string name="nexus_need_download">Ikke installert. Last den ned fra modsiden, og installer deretter filen.</string>
+    <string name="nexus_need_download_named">Ikke installert. Last ned filen som heter «%1$s» fra modsiden, og installer den deretter.</string>
+    <string name="nexus_need_pick">Velg %1$s-filen du lastet ned</string>
     <string name="bottom_page_mirror">Speil</string>
     <string name="bottom_mirror_pick">Dra over den delen av spillet som skal vises her, for eksempel minikartet.</string>
     <string name="bottom_mirror_save">Lagre område</string>

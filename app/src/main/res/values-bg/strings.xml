@@ -2298,6 +2298,11 @@
     <string name="nexus_needs">Изисква</string>
     <string name="nexus_need_missing">Липсва</string>
     <string name="nexus_need_get">Вземи</string>
+    <string name="nexus_need_page">Страница на мода</string>
+    <string name="nexus_need_install_file">Инсталиране на файл</string>
+    <string name="nexus_need_download">Не е инсталиран. Изтеглете го от страницата на мода, след това инсталирайте файла.</string>
+    <string name="nexus_need_download_named">Не е инсталиран. Изтеглете файла с име „%1$s“ от страницата на мода, след това го инсталирайте.</string>
+    <string name="nexus_need_pick">Изберете изтегления файл на %1$s</string>
     <string name="bottom_page_mirror">Огледало</string>
     <string name="bottom_mirror_pick">Плъзнете върху частта от играта, която да се показва тук, например мини картата.</string>
     <string name="bottom_mirror_save">Запази областта</string>

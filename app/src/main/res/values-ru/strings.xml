@@ -2351,6 +2351,11 @@
     <string name="nexus_needs">Требуется</string>
     <string name="nexus_need_missing">Отсутствует</string>
     <string name="nexus_need_get">Получить</string>
+    <string name="nexus_need_page">Страница мода</string>
+    <string name="nexus_need_install_file">Установить файл</string>
+    <string name="nexus_need_download">Не установлен. Скачайте его со страницы мода, затем установите файл.</string>
+    <string name="nexus_need_download_named">Не установлен. Скачайте со страницы мода файл с названием «%1$s», затем установите его.</string>
+    <string name="nexus_need_pick">Выберите скачанный файл %1$s</string>
     <string name="bottom_page_mirror">Зеркало</string>
     <string name="bottom_mirror_pick">Проведите по части игры, которую нужно показывать здесь, например по мини-карте.</string>
     <string name="bottom_mirror_save">Сохранить область</string>

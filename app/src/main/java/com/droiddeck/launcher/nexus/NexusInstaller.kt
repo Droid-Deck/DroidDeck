@@ -58,7 +58,7 @@ object NexusInstaller {
     data class Request(val game: NexusGames.Game, val modId: Int, val fileId: Int)
 
     var busy by mutableStateOf<String?>(null)
-        private set
+        internal set
     var progress by mutableFloatStateOf(-1f)
         private set
     var note by mutableStateOf<String?>(null)
@@ -144,23 +144,81 @@ object NexusInstaller {
      */
     fun install(context: Context, target: Target, link: Link? = null, request: () -> Request): Boolean {
         val app = context.applicationContext
-        synchronized(this) {
-            if (busy != null || choosing != null) return false
-            busy = app.getString(R.string.nexus_working)
-        }
-        progress = -1f
-        note = null
-        noteFor = target.key
-        stop.set(false)
-        scope.launch {
+        return job(app, target.key) {
             var asked: Request? = null
-            note = try {
+            try {
                 val r = request().also { asked = it }
                 run(app, target, r, link).also { if (link != null) rememberWaiting(app, "${r.game.domain}/${r.modId}/${r.fileId}", null) }
             } catch (e: NeedsSite) {
                 asked?.let { r -> rememberWaiting(app, "${r.game.domain}/${r.modId}/${r.fileId}", target) }
                 main.post { app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(e.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                 app.getString(R.string.nexus_free_download)
+            }
+        }
+    }
+
+    /**
+     * Installs [source], an archive the user downloaded from the site themselves, as [modName], mod [modId] of [domain].
+     * Asks Nexus Mods nothing, so it works without the app's own access to its API. [source] is copied, as unpacking
+     * deletes its archive and the user's download stays theirs.
+     */
+    fun installFile(context: Context, target: Target, domain: String, modId: Int, modName: String, source: File): Boolean {
+        val app = context.applicationContext
+        return job(app, target.key) {
+            if (!source.isFile) throw java.io.FileNotFoundException(source.path)
+            val name = source.name
+            val size = source.length()
+            roomFor(app, target, modName, size)
+            StoreArchiveUnpacker.deleteTree(File(app.cacheDir, "nexus"))
+            val work = File(app.cacheDir, "nexus/file-$modId-${System.currentTimeMillis()}")
+            work.mkdirs()
+            try {
+                val archive = File(work, name)
+                busy = app.getString(R.string.nexus_unpacking, modName)
+                cancellable = true
+                copyIn(source, archive, size)
+                progress = -1f
+                val mod = Installed(target.key, domain, 0, modId, 0, modName, name, "", emptyList(), 0, 0)
+                installArchive(app, target, mod, archive, File(work, "files"))
+                app.getString(R.string.nexus_installed, modName, target.name)
+            } catch (e: Choosing) {
+                app.getString(R.string.nexus_fomod_choose, modName)
+            } finally {
+                if (choosing?.staged?.startsWith(work) != true) StoreArchiveUnpacker.deleteTree(work)
+            }
+        }
+    }
+
+    private fun copyIn(source: File, archive: File, size: Long) {
+        source.inputStream().use { from ->
+            archive.outputStream().use { to ->
+                val buffer = ByteArray(256 * 1024)
+                var done = 0L
+                while (true) {
+                    if (stop.get()) throw Cancelled()
+                    val n = from.read(buffer)
+                    if (n < 0) break
+                    to.write(buffer, 0, n)
+                    done += n
+                    if (size > 0) progress = (done.toFloat() / size).coerceAtMost(1f)
+                }
+            }
+        }
+    }
+
+    /** Runs [body] as the installer's one job, for game [key]; false when another is running or waiting for choices. */
+    private fun job(app: Context, key: Long, body: () -> String): Boolean {
+        synchronized(this) {
+            if (busy != null || choosing != null) return false
+            busy = app.getString(R.string.nexus_working)
+        }
+        progress = -1f
+        note = null
+        noteFor = key
+        stop.set(false)
+        scope.launch {
+            note = try {
+                body()
             } catch (e: Cancelled) {
                 app.getString(R.string.nexus_cancelled)
             } catch (e: Exception) {

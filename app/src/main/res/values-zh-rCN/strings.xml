@@ -2363,6 +2363,11 @@
     <string name="nexus_needs">需要</string>
     <string name="nexus_need_missing">缺失</string>
     <string name="nexus_need_get">获取</string>
+    <string name="nexus_need_page">模组页面</string>
+    <string name="nexus_need_install_file">安装文件</string>
+    <string name="nexus_need_download">未安装。请从模组页面下载，然后安装该文件。</string>
+    <string name="nexus_need_download_named">未安装。请从模组页面下载名为“%1$s”的文件，然后安装。</string>
+    <string name="nexus_need_pick">选择你下载的 %1$s 文件</string>
     <string name="bottom_page_mirror">镜像</string>
     <string name="bottom_mirror_pick">拖动框选要在这里显示的游戏区域，例如小地图。</string>
     <string name="bottom_mirror_save">保存区域</string>
