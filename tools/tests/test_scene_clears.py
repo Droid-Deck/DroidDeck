@@ -300,6 +300,19 @@ class SceneClearTest(unittest.TestCase):
                 self.assertEqual(result["clears"], 0)
                 self.assertEqual(result["blits"] + result["blends"], 2)
 
+    def test_union_of_opaque_draws_skips_clear_but_a_gap_keeps_it(self):
+        for path in range(3):
+            with self.subTest(path=path, coverage="complete"):
+                result = self.run_case(path, 34)
+                self.assertEqual(result["result"], 0)
+                self.assertEqual(result["clears"], 0)
+                self.assertEqual(result["blits"] + result["blends"], 2)
+            with self.subTest(path=path, coverage="gap"):
+                result = self.run_case(path, 35)
+                self.assertEqual(result["result"], 0)
+                self.assertEqual(result["clears"], 1)
+                self.assertEqual(result["blits"] + result["blends"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()
