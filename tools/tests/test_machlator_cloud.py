@@ -471,6 +471,24 @@ class SyncTest(unittest.TestCase):
         self.sync()
         self.assertEqual(self.cloud.files[name][0], b"played")
 
+    def test_partial_overwrite_does_not_pair_new_metadata_with_old_game_data(self):
+        names = [PREFIX + "ManualSave-1/" + n for n in ("metadata.9.json", "sav.dat")]
+        for name in names:
+            self.cloud.put(name, b"old", ts=2500)
+        self.sync()
+        for name, ts in zip(names, (3000, 2000)):
+            path = self.saves / "ManualSave-1" / name.split("/")[-1]
+            path.write_bytes(b"new")
+            os.utime(path, (ts, ts))
+        self.cloud.kill_at = names[1]
+        with self.assertRaises(MC.Stopped):
+            self.sync()
+        self.assertEqual([self.cloud.files[n][0] for n in names], [b"new", b"old"])
+        self.cloud.kill_at = None
+        self.sync()
+        self.assertEqual([self.cloud.files[n][0] for n in names], [b"new", b"new"])
+        self.assertEqual((self.saves / "ManualSave-1/sav.dat").read_bytes(), b"new")
+
     def test_a_failed_initial_bind_can_retry_in_the_same_id_directory(self):
         data = self.tmp / ("machlator-" + self.cloud.steam_id)
         (data / "windows-cloud").mkdir(parents=True)

@@ -399,6 +399,7 @@ class Sync:
         self.state_path = self.cache / "state.json"
         self.owner_path = self.cache / "account"
         self.open_path = self.cache / "upload"
+        self.plan_path = self.cache / "upload-plan.json"
         self.waiting_path = Path(data_dir) / "logs" / "windows-cloud.waiting"
         self.yields = False
         # Set when something is left for a later sync: a save held back, or a batch Steam did not confirm closed.
@@ -628,7 +629,7 @@ class Sync:
                     request = urllib.request.Request(url, data=body, method=HTTP_METHODS.get(first(block, 4, 4), "PUT"))
                     for h in block.get(5, []):
                         header = unpb(h)
-                        request.add_header(text(header, 1), text(header, 2))
+                        request.add_unredirected_header(text(header, 1), text(header, 2))
                     try:
                         with urllib.request.urlopen(request, timeout=120) as r:
                             ok = ok and 200 <= r.status < 300
@@ -713,7 +714,11 @@ class Sync:
         slots = {}
         for name in sorted(local.keys() | cloud.keys() | self.state.keys()):
             slots.setdefault(name.rsplit("/", 1)[0], []).append(name)
-        changed, wanted = {}, {}
+        try:
+            previous = json.loads(self.plan_path.read_text())
+        except FileNotFoundError:
+            previous = {}
+        changed, wanted, plans = {}, {}, {}
         for slot, names in slots.items():
             here = {n: self.local_sha(local[n]) for n in names if n in local}
             there = {n: cloud[n]["sha"] for n in names if n in cloud}
@@ -733,10 +738,12 @@ class Sync:
                 continue
             dirty = [n for n, sha in here.items() if self.state.get(n, {}).get("sha") != sha and there.get(n) != sha]
             remote_changed = any(self.state.get(n, {}).get("sha") != sha for n, sha in there.items())
-            # A restored home archive can contain an older version of a slot. Decide once for the whole slot.
-            # A successful part of our own upload may have a later timestamp than its unsent siblings.
-            pending = here.keys() - there.keys()
-            resume = pending and not remote_changed and all(here.get(n) == sha for n, sha in there.items())
+            # Steam commits files individually. Our first commit must not win a timestamp comparison
+            # against the remaining members of the same interrupted upload.
+            plan = previous.get(slot, {})
+            resume = plan.get("local") == here and all(
+                there.get(n) in (sha, plan["remote"].get(n)) for n, sha in here.items()
+            ) and there.keys() <= here.keys()
             newer = there and not resume and (not dirty or max(cloud[n]["ts"] for n in there) >
                                               max(local[n].stat().st_mtime for n in dirty))
             if newer:
@@ -750,12 +757,18 @@ class Sync:
                     say("%s: partial local slot, keeping both versions" % slot)
                     self.incomplete = True
                     continue
-                if remote_changed and not all(self.try_download(n, cloud[n], self.conflict_path(n)) for n in there):
+                if not resume and remote_changed and not all(
+                        self.try_download(n, cloud[n], self.conflict_path(n)) for n in there):
                     self.incomplete = True
                     continue
+                plans[slot] = {"local": here, "remote": there}
                 changed.update((n, local[n]) for n in here if here[n] != there.get(n))
         if changed:
+            tmp = self.plan_path.with_suffix(".part")
+            tmp.write_text(json.dumps(plans))
+            os.replace(tmp, self.plan_path)
             self.upload(changed, cloud)
+            self.plan_path.unlink()
             for name, path in changed.items():
                 if not path.is_symlink():
                     self.adopt(name, path)

@@ -765,6 +765,10 @@ if command -v flock > /dev/null 2>&1 && exec 9>> "$data/logs/windows-cloud.lock"
   reap
   rm -f "$data/logs/windows-cloud.waiting"
   [ -z "$stopped" ] || exit 143
+  [ "$rc" = 0 ] || exit "$rc"
+else
+  echo "Could not lock Machlator saves" >&2
+  exit 1
 fi
 windows_cloud --budget 60
 if [ -n "${SteamAppUser:-}" ] && [ "$(cat "$data/windows-cloud/account" 2>/dev/null)" = "$account" ]; then
