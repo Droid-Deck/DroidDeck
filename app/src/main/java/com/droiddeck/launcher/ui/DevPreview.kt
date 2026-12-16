@@ -188,6 +188,7 @@ internal fun SessionDrawerPreview(secondScreens: List<SecondScreenDisplay>) {
         hudOn = hud, onHud = { hud = it },
         frameGen = frameGen, onFrameGenPick = { frameGen = it },
         lossless = Lossless.State.NONE,
+        installLossless = false,
         oscMode = osc, onOsc = { osc = it },
         suspendPolicy = suspend, onSuspendPolicy = { suspend = it },
         backActionsInverted = inverted, onBackActionsInverted = { inverted = it },
