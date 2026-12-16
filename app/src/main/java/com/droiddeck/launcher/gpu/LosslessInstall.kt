@@ -8,6 +8,7 @@ import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.stores.CatalogItem
 import com.droiddeck.launcher.stores.Store
+import com.droiddeck.launcher.stores.download.DownloadEntry
 import com.droiddeck.launcher.stores.download.DownloadQueue
 import com.droiddeck.launcher.stores.download.DownloadState
 import com.droiddeck.launcher.stores.steam.SteamClient
@@ -33,6 +34,9 @@ object LosslessInstall {
     @Volatile private var holdUntil = 0L
     @Volatile private var watcher: Thread? = null
 
+    /** Counts the installs started here, so a watcher ends only the one whose end it saw. */
+    @Volatile private var generation = 0
+
     /**
      * An install is started here once per run of the app, so one that failed (no room, no network) is not retried in
      * a loop; the next run tries again. One the user cancelled stays cancelled, see [declined].
@@ -53,7 +57,10 @@ object LosslessInstall {
 
     private fun queued(): Boolean = download()?.isActive == true
 
-    private fun cancelled(): Boolean = download()?.state == DownloadState.CANCELLED
+    /** The cancelled download the user overrode by picking LSFG, so it does not count as declining again. */
+    @Volatile private var overridden: DownloadEntry? = null
+
+    private fun cancelled(): Boolean = download()?.let { it.state == DownloadState.CANCELLED && it !== overridden } == true
 
     /** The user cancelled an install of Lossless Scaling; nothing installs it by itself again until it is installed. */
     private fun declined(context: Context) = prefs(context).getBoolean(KEY_DECLINED, false)
@@ -67,25 +74,37 @@ object LosslessInstall {
     /**
      * Starts an install when Lossless Scaling is missing: through the running Steam client, or with the Steam store
      * engine while no session can run the client. Reaches the client or the network; call off the main thread.
-     * Returns whether an install is under way.
+     * [userAsked] is the user picking LSFG: it tries again even after a failed or cancelled install, and lets the store
+     * engine check the library when this device has not seen the user own it. Returns whether an install is under way.
      */
     @Synchronized
-    fun request(context: Context): Boolean {
+    fun request(context: Context, userAsked: Boolean = false): Boolean {
         val app = context.applicationContext
-        if (installing(app)) return true
+        // A user who closed the install wizard can open it again before its wait runs out.
+        if (if (userAsked) queued() || Lossless.steamInstallPending(app) else installing(app)) return true
         if (Lossless.sync(app) == LsfgNative.STATUS_OK) {
             setDeclined(app, false)
             return false
         }
-        if (cancelled()) setDeclined(app, true)
+        if (userAsked) {
+            overridden = download()?.takeIf { it.state == DownloadState.CANCELLED }
+            setDeclined(app, false)
+            attempted = false
+            holdUntil = 0L
+        } else if (cancelled()) {
+            setDeclined(app, true)
+        }
         if (attempted || declined(app) || SystemClock.elapsedRealtime() < holdUntil) return false
         val wait = when {
             clientRunning() -> askClient(app)
-            !SteamClient.clientMayRun() && Lossless.owned(app) -> queueDownload(app)
+            !SteamClient.clientMayRun() && (Lossless.owned(app) || userAsked) -> queueDownload(app)
             else -> 0L
         }
         holdUntil = if (wait > 0) SystemClock.elapsedRealtime() + wait else 0L
-        if (wait == STARTED) watch(app)
+        if (wait == STARTED) {
+            generation++
+            watch(app)
+        }
         return wait == STARTED
     }
 
@@ -127,7 +146,11 @@ object LosslessInstall {
         }
     }
 
-    /** The install wizard's confirmation step (state 7) is answered only for an install asked here in the last two minutes. */
+    /**
+     * The install wizard's confirmation step (state 7) is answered only for an install asked here in the last two minutes.
+     * An app overview's `installed` is true while any of the account's Steam clients has the app; only
+     * `local_per_client_data` describes this one.
+     */
     internal fun script(owned: Boolean): String = """
         (() => {
           const id = $APP_ID;
@@ -137,7 +160,7 @@ object LosslessInstall {
               typeof installs?.ContinueInstall !== 'function') return 'unknown';
           const app = store.GetAppOverviewByAppID(id);
           if (!app && !$owned) return 'not_owned';
-          if (app?.installed === true || app?.local_per_client_data?.installed === true) return 'installed';
+          if (app?.local_per_client_data?.installed === true) return 'installed';
           let self = window.__droiddeckLossless;
           if (!self) {
             self = window.__droiddeckLossless = { asked: 0 };
@@ -187,27 +210,48 @@ object LosslessInstall {
 
     /** Prepares LSFG as soon as the files land, whether or not a menu is open, for as long as the install lasts. */
     private fun watch(app: Context) {
-        if (watcher?.isAlive == true) return
+        if (watcher != null) return
         watcher = Thread({
-            val throughClient = askedAt != 0L
+            var seen = -1
+            var throughClient = false
             var steamStarted = false
             while (true) {
-                try { Thread.sleep(POLL_MS) } catch (e: InterruptedException) { break }
+                if (seen != generation) {
+                    seen = generation
+                    throughClient = askedAt != 0L
+                    steamStarted = false
+                }
+                try {
+                    Thread.sleep(POLL_MS)
+                } catch (e: InterruptedException) {
+                    if (finish(seen) { askedAt = 0L }) break else continue
+                }
                 val busy = installing(app)
                 steamStarted = steamStarted || Lossless.steamInstallPending(app)
                 if (Lossless.sync(app) == LsfgNative.STATUS_OK) {
                     Log.i(TAG, "$NAME installed; LSFG is ready")
+                    synchronized(this) { askedAt = 0L; watcher = null }
                     break
                 }
-                if (!busy) {
-                    // Steam writes the app manifest once its install wizard is accepted, so none means it was closed.
-                    val userCancelled = cancelled() || (throughClient && !steamStarted)
+                if (busy) continue
+                // Steam writes the app manifest once its install wizard is accepted, so none means it was closed.
+                val userCancelled = cancelled() || (throughClient && !steamStarted)
+                val ended = finish(seen) {
                     if (userCancelled) setDeclined(app, true)
                     Log.i(TAG, "the install of $NAME ended without it" + if (userCancelled) " (cancelled)" else "")
-                    break
+                    askedAt = 0L
                 }
+                if (ended) break
             }
-            askedAt = 0L
         }, "lossless-install").apply { isDaemon = true; start() }
+    }
+
+    /** Ends the watch with [end] unless an install started after [seen], which the same watcher then follows. */
+    @Synchronized
+    private fun finish(seen: Int, end: () -> Unit): Boolean {
+        if (seen != generation) return false
+        end()
+        watcher = null
+        return true
     }
 }
