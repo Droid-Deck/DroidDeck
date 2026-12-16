@@ -77,6 +77,11 @@ prefix. The restore pass checks file metadata only for DLLs with a matching
 `.foreign-arch` or numbered backup. The separate repair pass still checks for
 incompatible DLLs, including those without a backup.
 
+For x86-64 Proton under FEX, these checks use the prefix selected after the
+game profile is applied. A launch without a Steam app ID uses the supplied
+prefix. Repair keeps a foreign DLL as a backup, but replaces a dangling Wine
+link without overwriting an earlier backup.
+
 **Reset game profile** removes all overrides owned by the selected game: Proton,
 FEX preset, component packages, environment variables, texture filtering and
 Windows components. The game then inherits the Default profile again.
