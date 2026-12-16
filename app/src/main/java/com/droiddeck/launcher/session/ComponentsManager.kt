@@ -775,7 +775,7 @@ object ComponentsManager {
 
     fun swap(
         context: Context, protonId: String, file: String, auto: Boolean = false,
-        bridgeOwned: Boolean = false, trackTrial: Boolean = false,
+        bridgeOwned: Boolean = false, trackTrial: Boolean = false, rollbackOwned: Boolean = false,
     ): String = synchronized(lock) {
         val p = proton(context, protonId)
         val wcp = File(packagesDir(context), safeName(file))
@@ -785,7 +785,12 @@ object ComponentsManager {
         val state = loadState(context)
         if (inUse(context, p)) {
             state.sub("queued").sub(p.id).put(info.comp, JSONObject().put("kind", "package").put("file", wcp.name).put("label", info.version)
-                .apply { if (auto) put("auto", true); if (bridgeOwned) put("bridge", true); if (trackTrial) put("trial", true) })
+                .apply {
+                    if (auto) put("auto", true)
+                    if (bridgeOwned) put("bridge", true)
+                    if (trackTrial) put("trial", true)
+                    if (rollbackOwned) put("rollback", true)
+                })
             saveState(context, state)
             return context.getString(R.string.cmgr_swap_queued, LABEL[info.comp], info.version, p.name)
         }
@@ -803,7 +808,7 @@ object ComponentsManager {
         if (active == null || active.optString("file") != expectedFile || !active.optBoolean("auto") ||
             active.optString("protonVersion") != p.version || (queued != null && !queued.optBoolean("auto"))) return@synchronized false
         if (targetFile == ComponentUpdates.ORIGINAL) restore(context, p.id, comp, safeName(p.version))
-        else swap(context, p.id, targetFile, auto = true)
+        else swap(context, p.id, targetFile, auto = true, rollbackOwned = true)
         true
     }
 
@@ -879,8 +884,8 @@ object ComponentsManager {
                         continue
                     }
                     if (managed(comp)) continue
-                    if (comp == "dxvk" && q.optBoolean("auto") && !q.optBoolean("bridge") && hardwareDxvk(context) &&
-                        SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO) {
+                    if (comp == "dxvk" && q.optBoolean("auto") && !q.optBoolean("bridge") && !q.optBoolean("rollback") &&
+                        hardwareDxvk(context) && SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO) {
                         comps.remove(comp)
                         continue
                     }
