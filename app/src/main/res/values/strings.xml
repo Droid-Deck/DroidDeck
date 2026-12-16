@@ -2703,7 +2703,7 @@
     <string name="nexus_fomod_broken">Couldn\'t read %1$s\'s installer: %2$s</string>
     <string name="nexus_endorsements">%1$s endorsements</string>
     <string name="nexus_downloads_count">%1$s downloads</string>
-    <string name="nexus_sign_in_first">Sign in to Nexus Mods with your API key to download.</string>
+    <string name="nexus_sign_in_first">Sign in to Nexus Mods to download.</string>
     <string name="nexus_section_files">Files</string>
     <string name="nexus_installs_in">Installs in %1$s</string>
     <string name="nexus_older_files">Older files · %1$d</string>
