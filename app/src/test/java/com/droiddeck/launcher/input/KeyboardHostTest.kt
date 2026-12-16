@@ -27,13 +27,14 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE)
 class KeyboardHostTest {
+    private lateinit var activity: Activity
     private lateinit var imm: InputMethodManager
     private lateinit var host: KeyboardHost
     private val keys = mutableListOf<KeyEvent>()
     private val texts = mutableListOf<String>()
 
     @Before fun setUp() {
-        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
         host = KeyboardHost(activity, { keys += it; true }, { texts += it })
         activity.setContentView(FrameLayout(activity).apply { addView(host) })
@@ -795,10 +796,10 @@ class KeyboardHostTest {
 
     @Config(sdk = [33])
     @Test fun softwareDeletesOnlyCancelAPendingDeadAccent() {
-        host.typeHardwareKey(deadKey(KeyCharacterMap.COMBINING_ACCENT or ACUTE))
         host.show()
         idle()
         val connection = connection()
+        host.typeHardwareKey(deadKey(KeyCharacterMap.COMBINING_ACCENT or ACUTE))
 
         assertTrue(connection.deleteSurroundingText(1, 0))
         idle()
@@ -821,10 +822,10 @@ class KeyboardHostTest {
 
     @Config(sdk = [33])
     @Test fun softwareSubmitFlushesAPendingDeadAccent() {
-        host.typeHardwareKey(deadKey(KeyCharacterMap.COMBINING_ACCENT or ACUTE))
         host.show()
         idle()
         val connection = connection()
+        host.typeHardwareKey(deadKey(KeyCharacterMap.COMBINING_ACCENT or ACUTE))
 
         assertTrue(connection.sendKeyEvent(keyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)))
         idle()
@@ -841,6 +842,69 @@ class KeyboardHostTest {
         assertTrue(connection.performEditorAction(EditorInfo.IME_ACTION_DONE))
         idle()
         assertEquals(listOf("\u00b4", "\r"), texts)
+    }
+
+    @Config(sdk = [33])
+    @Test fun zeroLengthSoftwareDeletesPreserveAPendingDeadAccent() {
+        host.show()
+        idle()
+        val connection = connection()
+        host.typeHardwareKey(deadKey(KeyCharacterMap.COMBINING_ACCENT or ACUTE))
+
+        assertTrue(connection.deleteSurroundingText(0, 0))
+        assertTrue(connection.deleteSurroundingTextInCodePoints(0, 0))
+        idle()
+        assertTrue(texts.isEmpty())
+
+        host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_E))
+        idle()
+        assertEquals(listOf("\u00e9"), texts)
+    }
+
+    @Config(sdk = [33])
+    @Test fun pendingCompositionDoesNotFollowAGuestRecipientChange() {
+        var generation = 1
+        val bound = KeyboardHost(activity, { keys += it; true }, { texts += it }) { generation }
+        activity.setContentView(FrameLayout(activity).apply { addView(bound) })
+        bound.show()
+        idle()
+        val connection = bound.onCreateInputConnection(EditorInfo())!!
+        connection.setComposingText("中文", 1)
+
+        generation = 2
+        assertTrue(bound.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_E)))
+        idle()
+
+        assertEquals(listOf("e"), texts)
+        assertTrue(keys.isEmpty())
+    }
+
+    @Config(sdk = [33])
+    @Test fun pendingDeadAccentDoesNotFollowAGuestRecipientChange() {
+        var generation = 1
+        val bound = KeyboardHost(activity, { keys += it; true }, { texts += it }) { generation }
+        activity.setContentView(FrameLayout(activity).apply { addView(bound) })
+        bound.typeHardwareKey(deadKey(KeyCharacterMap.COMBINING_ACCENT or ACUTE))
+
+        generation = 2
+        assertTrue(bound.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_E)))
+        idle()
+
+        assertEquals(listOf("e"), texts)
+    }
+
+    @Config(sdk = [33])
+    @Test fun newInputConnectionStartsWithoutOldComposition() {
+        host.show()
+        idle()
+        val first = connection()
+        first.setComposingText("中文", 1)
+
+        val second = host.onCreateInputConnection(EditorInfo())!!
+        assertTrue(second.sendKeyEvent(keyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)))
+        idle()
+
+        assertEquals(listOf("\r"), texts)
     }
 
     private class DeadKeyEvent(keyCode: Int, private val unicode: Int) :

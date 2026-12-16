@@ -294,6 +294,10 @@ public final class WaylandCompositor {
     private static native void nativeTextInputCommitAndSubmit(byte[] utf8);
     private static native void nativeTextInputPreedit(byte[] utf8, int cursorBegin, int cursorEnd);
     private static native void nativeTextInputDelete(int before, int after);
+
+    /** Identifies the current guest text recipient and keyboard focus for queued or composed text. */
+    public static int textInputGeneration() { return nativeTextInputGeneration(); }
+    private static native int nativeTextInputGeneration();
     private static native void nativeCompleteTextInputFallback(int token, int result);
 
     public static native void nativeStart(String xdgRuntimeDir);

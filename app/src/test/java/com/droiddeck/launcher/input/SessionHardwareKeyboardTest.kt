@@ -37,6 +37,7 @@ class SessionHardwareKeyboardTest {
         CompositorShadow.keys.clear()
         CompositorShadow.orderedKeys.clear()
         CompositorShadow.texts.clear()
+        CompositorShadow.recipientGeneration = 0
         activity = Robolectric.buildActivity(SessionActivity::class.java).get()
         addKeyboardDevice(42)
         keyboard = KeyboardHost(activity, { true }, WaylandCompositor::textInputCommit)
@@ -299,6 +300,19 @@ class SessionHardwareKeyboardTest {
         assertEquals(listOf("a"), CompositorShadow.texts)
     }
 
+    @Test fun physicalRepeatAfterTheGuestRecipientChangesIsDropped() {
+        showAndroidKeyboard()
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)))
+        assertEquals(listOf("a"), CompositorShadow.texts)
+
+        ReflectionHelpers.setField(activity, "guestTextInputGeneration", 7)
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, repeat = 1)))
+        assertTrue("a repeat cannot follow the press to another guest recipient", CompositorShadow.texts == listOf("a"))
+
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A)))
+        assertTrue(CompositorShadow.keys.isEmpty())
+    }
+
     @Test fun duplicateDownKeepsOriginalPressUntilRelease() {
         showAndroidKeyboard()
         assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)))
@@ -423,10 +437,12 @@ class SessionHardwareKeyboardTest {
             val keys = mutableListOf<Pair<Int, Int>>()
             val orderedKeys = mutableListOf<String>()
             val texts = mutableListOf<String>()
+            var recipientGeneration = 0
             @JvmStatic @Implementation fun __staticInitializer__() {}
             @JvmStatic @Implementation fun nativeSendKey(code: Int, value: Int) { keys += code to value }
             @JvmStatic @Implementation fun nativeSendKeyOrdered(code: Int, value: Int) { orderedKeys += "$code:$value" }
             @JvmStatic @Implementation fun textInputCommit(text: String) { texts += text }
+            @JvmStatic @Implementation fun textInputGeneration(): Int = recipientGeneration
         }
     }
 }

@@ -405,6 +405,13 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSelectGameField(
     droiddeck_host_select_game_field(copy);
 }
 
+JNIEXPORT jint JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeTextInputGeneration(
+        JNIEnv *env, jclass clazz) {
+    (void)env; (void)clazz;
+    return (jint)text_input_generation();
+}
+
 JNIEXPORT jboolean JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeFocusTakesTouch(
         JNIEnv *env, jclass clazz) {

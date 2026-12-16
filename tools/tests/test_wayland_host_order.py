@@ -78,6 +78,7 @@ static int g_loop_stub;
 static int g_fallback_accept;
 static int g_fallback_token;
 static uint32_t g_text_generation;
+static int g_dispatch_bumps_generation;
 static int g_hdr_count;
 static int g_mirror_count, g_mirror_capture;
 
@@ -139,6 +140,7 @@ void droiddeck_inject_key(uint32_t k, int s)
 
 void droiddeck_dispatch_pending_input(void)
 {
+    if (g_dispatch_bumps_generation) g_text_generation++;
     if (!g_pending_raw_release) return;
     droiddeck_inject_key(g_pending_raw_release, 0);
     g_pending_raw_release = 0;
@@ -470,6 +472,14 @@ int main(void)
     CHECK(g_ev[0].kind == 1 && strcmp(g_ev[0].text, "next") == 0);
     CHECK(g_ev[1].a == KEY_ENTER && g_ev[1].b == 1);
     CHECK(g_ev[2].a == KEY_ENTER && g_ev[2].b == 0);
+
+    g_n = 0;
+    g_dispatch_bumps_generation = 1;
+    droiddeck_host_text_commit_and_submit("wayland", 7);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 1 && g_ev[0].kind == 1 && strcmp(g_ev[0].text, "wayland") == 0);
+    CHECK(g_head == NULL && g_tail == NULL);
+    g_dispatch_bumps_generation = 0;
 
     g_n = 0;
     g_fallback_accept = 1;

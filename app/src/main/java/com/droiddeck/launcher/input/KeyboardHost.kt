@@ -18,6 +18,7 @@ class KeyboardHost(
     context: Context,
     private val sendKeyEvent: (KeyEvent) -> Boolean,
     private val sendText: (String) -> Unit,
+    private val recipientGeneration: () -> Int = { 0 },
 ) : View(context) {
     constructor(activity: Activity) :
         this(activity, { activity.dispatchKeyEvent(it) }, { WaylandCompositor.textInputCommit(it) })
@@ -35,7 +36,9 @@ class KeyboardHost(
         get() = Build.VERSION.SDK_INT < Build.VERSION_CODES.R || (shown && imeShowing)
     private var composingText = ""
     private var composingCursor = 0
+    private var composingRecipient = 0
     private var deadAccent = 0
+    private var deadAccentRecipient = 0
 
     init {
         isFocusable = false
@@ -48,6 +51,12 @@ class KeyboardHost(
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
         if (!shown) return null
+        // A new input connection must not flush composition buffered for the previous one.
+        composingText = ""
+        composingCursor = 0
+        deadAccent = 0
+        composingRecipient = recipientGeneration()
+        deadAccentRecipient = 0
         outAttrs.inputType = InputType.TYPE_CLASS_TEXT
         outAttrs.imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_FULLSCREEN or
             EditorInfo.IME_FLAG_NO_EXTRACT_UI
@@ -133,10 +142,12 @@ class KeyboardHost(
         val ch = event.unicodeChar
         if ((ch and KeyCharacterMap.COMBINING_ACCENT) != 0) {
             val next = ch and KeyCharacterMap.COMBINING_ACCENT_MASK
-            val pending = deadAccent
+            val current = recipientGeneration()
+            val pending = if (deadAccent != 0 && deadAccentRecipient == current) deadAccent else 0
             val composed = if (pending == 0) 0 else KeyEvent.getDeadChar(pending, next)
             // A successful composition consumes both dead keys; keep the second one only when it cannot compose.
-            deadAccent = if (composed > 0) 0 else next
+            deadAccent = if (pending != 0 && composed > 0) 0 else next
+            deadAccentRecipient = if (deadAccent != 0) current else 0
             finishComposing()
             if (pending != 0) {
                 val emitted = if (composed > 0) composed else pending
@@ -144,8 +155,10 @@ class KeyboardHost(
             }
             return true
         }
-        val accent = deadAccent
+        val current = recipientGeneration()
+        val accent = if (deadAccent != 0 && deadAccentRecipient == current) deadAccent else 0
         deadAccent = 0
+        deadAccentRecipient = 0
         finishComposing()
         if (accent != 0) {
             val composed = KeyEvent.getDeadChar(accent, ch)
@@ -177,12 +190,21 @@ class KeyboardHost(
     /** Drops a dead key waiting for its base character. */
     fun cancelHardwareTyping() {
         deadAccent = 0
+        deadAccentRecipient = 0
+    }
+
+    /** Takes the pending dead accent only while it belongs to the current guest recipient. */
+    private fun takeDeadAccent(): Int {
+        val accent = deadAccent
+        val matches = deadAccentRecipient == recipientGeneration()
+        deadAccent = 0
+        deadAccentRecipient = 0
+        return if (accent != 0 && matches) accent else 0
     }
 
     /** Emits a dead key that is still waiting for its base character. */
     private fun flushDeadAccent() {
-        val accent = deadAccent
-        deadAccent = 0
+        val accent = takeDeadAccent()
         if (accent != 0) type(String(Character.toChars(accent)))
     }
 
@@ -195,22 +217,24 @@ class KeyboardHost(
     /** A deletion only consumes a pending hardware accent; it never edits the guest. */
     private fun cancelDeadAccent(): Boolean {
         if (deadAccent == 0) return false
+        val matches = deadAccentRecipient == recipientGeneration()
         deadAccent = 0
-        return true
+        deadAccentRecipient = 0
+        return matches
     }
 
     private fun finishComposing() {
         val text = composingText
         composingText = ""
         composingCursor = 0
-        type(text)
+        if (text.isNotEmpty() && composingRecipient == recipientGeneration()) type(text)
     }
 
     private fun deleteSurrounding(beforeLength: Int, afterLength: Int): Boolean {
-        if (cancelDeadAccent()) return true
         val before = beforeLength.coerceAtLeast(0)
         val after = afterLength.coerceAtLeast(0)
         if (before == 0 && after == 0) return true
+        if (cancelDeadAccent()) return true
         val consumedBefore = minOf(before, composingCursor)
         val consumedAfter = minOf(after, composingText.length - composingCursor)
         val guestBefore = before - consumedBefore
@@ -225,10 +249,10 @@ class KeyboardHost(
     }
 
     private fun deleteSurroundingInCodePoints(beforeLength: Int, afterLength: Int): Boolean {
-        if (cancelDeadAccent()) return true
         val before = beforeLength.coerceAtLeast(0)
         val after = afterLength.coerceAtLeast(0)
         if (before == 0 && after == 0) return true
+        if (cancelDeadAccent()) return true
         if (splitsPair(composingCursor)) return false
         val text = composingText
         val beforePoints = Character.codePointCount(text, 0, composingCursor)
@@ -299,13 +323,16 @@ class KeyboardHost(
             composingText = ""
             composingCursor = 0
             deadAccent = 0
+            deadAccentRecipient = 0
             type(text)
             return true
         }
 
         override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
             deadAccent = 0
+            deadAccentRecipient = 0
             composingText = text?.toString().orEmpty()
+            composingRecipient = recipientGeneration()
             val rawCursor = if (newCursorPosition > 0) {
                 composingText.length.toLong() + newCursorPosition - 1L
             } else {

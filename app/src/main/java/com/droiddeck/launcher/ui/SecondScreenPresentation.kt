@@ -512,6 +512,7 @@ class SecondScreenPresentation(
                 WaylandCompositor.textInputCommit(text)
                 if (fieldKeyboard && text == "\r") root.post { closeFieldKeyboard() }
             },
+            recipientGeneration = { sessionActivity.guestTextRecipientGeneration() },
         )
         host.onImeChanged = { visible -> if (!visible && keyboardShown.value) keyboardClosed() }
         keyboardHost = host
