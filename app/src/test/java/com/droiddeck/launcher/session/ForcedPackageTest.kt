@@ -96,12 +96,7 @@ class ForcedPackageTest {
     @Test fun forcedNightlyKeepsAnExistingManualQueuedSelection() {
         proton("proton-exp")
         val latest = item("DD-dxvk-3.2.1+11-nightly.wcp", ComponentsManager.DD_NIGHTLY)
-        val cache = File(context.filesDir, "components/catalog.json")
-        cache.parentFile!!.mkdirs()
-        cache.writeText(JSONObject().put("fetchedAt", System.currentTimeMillis())
-            .put("items", JSONArray().put(JSONObject().put("file", latest.file).put("comp", latest.comp)
-                .put("release", latest.release).put("url", latest.url).put("size", latest.size).put("digest", latest.digest)))
-            .toString())
+        writeCatalogItems(listOf(latest))
         writeState("proton-exp", dxvk2, "experimental-11")
         val stateFile = File(context.filesDir, "components/state.json")
         val state = JSONObject(stateFile.readText())
@@ -134,12 +129,7 @@ class ForcedPackageTest {
         proton("proton-exp")
         val selected = "DD-dxvk-3.2.1+9-nightly.wcp"
         val latest = item("DD-dxvk-3.2.1+11-nightly.wcp", ComponentsManager.DD_NIGHTLY)
-        val cache = File(context.filesDir, "components/catalog.json")
-        cache.parentFile!!.mkdirs()
-        cache.writeText(JSONObject().put("fetchedAt", System.currentTimeMillis())
-            .put("items", JSONArray().put(JSONObject().put("file", latest.file).put("comp", latest.comp)
-                .put("release", latest.release).put("url", latest.url).put("size", latest.size).put("digest", latest.digest)))
-            .toString())
+        writeCatalogItems(listOf(latest))
         File(context.filesDir, "components/packages/$selected").apply { parentFile!!.mkdirs(); writeText("selected") }
         writeState("proton-exp", selected, "experimental-11")
         val applied = mutableListOf<String>()
@@ -156,12 +146,7 @@ class ForcedPackageTest {
         proton("dd-proton")
         proton("valve")
         val arm64ec = item("DD-dxvk-arm64ec-3.2.1+11-nightly.wcp", ComponentsManager.DD_NIGHTLY)
-        val cache = File(context.filesDir, "components/catalog.json")
-        cache.parentFile!!.mkdirs()
-        cache.writeText(JSONObject().put("fetchedAt", System.currentTimeMillis())
-            .put("items", JSONArray().put(JSONObject().put("file", arm64ec.file).put("comp", arm64ec.comp)
-                .put("release", arm64ec.release).put("url", arm64ec.url).put("size", arm64ec.size).put("digest", arm64ec.digest)))
-            .toString())
+        writeCatalogItems(listOf(arm64ec))
         val fetched = mutableListOf<String>()
         val plain = mutableListOf<String>()
         val auto = mutableListOf<String>()
@@ -688,12 +673,7 @@ class ForcedPackageTest {
         val archive = File(context.filesDir, "components/packages/${nightly.file}")
         archive.apply { parentFile!!.mkdirs(); writeText("locally imported bytes") }
         writeGameProfile("42", "dxvk", nightly.file)
-        val cache = File(context.filesDir, "components/catalog.json")
-        cache.parentFile!!.mkdirs()
-        cache.writeText(JSONObject().put("fetchedAt", System.currentTimeMillis())
-            .put("items", JSONArray().put(JSONObject().put("file", nightly.file).put("comp", nightly.comp)
-                .put("release", nightly.release).put("url", nightly.url).put("size", nightly.size).put("digest", nightly.digest)))
-            .toString())
+        writeCatalogItems(listOf(nightly))
 
         val result = install(
             gpu(650, GpuInfo.Family.A6XX),
@@ -833,6 +813,18 @@ class ForcedPackageTest {
             tar.write(profile)
             tar.closeArchiveEntry()
         }
+    }
+
+    private fun writeCatalogItems(items: List<ComponentsManager.CatalogItem>) {
+        val cache = File(context.filesDir, "components/catalog.json")
+        cache.parentFile!!.mkdirs()
+        cache.writeText(JSONObject().put("fetchedAt", System.currentTimeMillis())
+            .put("items", JSONArray().apply {
+                items.forEach { item ->
+                    put(JSONObject().put("file", item.file).put("comp", item.comp).put("release", item.release)
+                        .put("url", item.url).put("size", item.size).put("digest", item.digest))
+                }
+            }).toString())
     }
 
     private fun writeGameProfile(scope: String, comp: String, file: String) {
