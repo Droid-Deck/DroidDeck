@@ -313,7 +313,9 @@ class Sync:
         self.cache = Path(data_dir) / "windows-cloud"
         self.state_path = self.cache / "state.json"
         self.owner_path = self.cache / "account"
+        self.shared_path = self.cache / "other-account"
         self.staged = self.cache / "staged"
+        self.account = None
         self.state = {}
         self.layouts = LAYOUTS.get(appid, [])
         self.shas = {}
@@ -413,8 +415,14 @@ class Sync:
         os.replace(part, target)
         return target
 
+    def same_account(self):
+        """Steam's calls go out as whoever is signed in at that moment, so each change to the cloud checks first."""
+        if self.account and self.steam.account() != self.account:
+            raise SteamError("the signed-in Steam account changed during the sync")
+
     def upload(self, changed, deleted):
         names = sorted(changed)
+        self.same_account()
         reply = self.steam.call("Cloud.BeginAppUploadBatch#1", pb(
             (1, self.appid), (2, "DroidDeck " + socket.gethostname()), (3, names), (4, sorted(deleted))))
         batch = first(reply, 1, 0)
@@ -424,6 +432,7 @@ class Sync:
                 path = changed[name]
                 data = Path(path).read_bytes()
                 digest = hashlib.sha1(data).digest()
+                self.same_account()
                 begin = self.steam.call("Cloud.ClientBeginFileUpload#1", pb(
                     (1, self.appid), (2, len(data)), (3, len(data)), (4, digest), (5, int(os.stat(path).st_mtime)),
                     (6, name), (7, PLATFORM_WINDOWS), (10, False), (13, batch)))
@@ -452,6 +461,7 @@ class Sync:
                     raise SteamError("Steam did not keep %s" % name)
                 self.state[name] = {"sha": digest.hex()}
             for name in deleted:
+                self.same_account()
                 self.steam.call("Cloud.ClientDeleteFile#1", pb((1, self.appid), (2, name), (3, True), (4, batch)))
                 self.state.pop(name, None)
                 try:
@@ -471,6 +481,7 @@ class Sync:
                        and (not self.home_path(n) or self.state.get(n, {}).get("sha") == i["sha"]))
         if not names:
             return
+        self.same_account()
         reply = self.steam.call("Cloud.BeginAppUploadBatch#1", pb(
             (1, self.appid), (2, "DroidDeck " + socket.gethostname()), (3, names), (4, [])))
         batch = first(reply, 1, 0)
@@ -525,10 +536,12 @@ class Sync:
             owner = ""
         if owner and owner != account:
             say("these saves are synced with Steam account %s, not the signed-in %s: left alone" % (owner, account))
+            self.shared_path.write_text(account + "\n")
             return
         if not owner:
             self.cache.mkdir(parents=True, exist_ok=True)
             self.owner_path.write_text(account + "\n")
+        self.account = account
         self.load_state()
         cloud = enumerate_files(self.steam, self.appid)
         mapped = {n: i for n, i in cloud.items() if self.home_path(n)}
@@ -561,6 +574,13 @@ class Sync:
                     held.add(name)  # neither copy replaces the other until the next sync can keep both
                     continue
             changed[name] = path
+        # Another account's game ran in this home since the last sync: a save it removed is not the owner's deletion,
+        # and comes back from the cloud.
+        if self.shared_path.exists():
+            for name in [n for n in self.state if n not in local]:
+                self.state.pop(name)
+            self.save_state()
+            self.shared_path.unlink()
         # Deleted here: only files this device had in step with the cloud, and only while the game's folder still
         # holds something (an emptied or missing folder is not the player deleting every save) and could all be read.
         deleted = [n for n, s in self.state.items() if n not in local and n in mapped

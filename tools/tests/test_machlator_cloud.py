@@ -320,6 +320,37 @@ class SyncTest(unittest.TestCase):
         self.assertEqual((self.saves / "ManualSave-1" / "sav.dat").read_bytes(), b"first account")
         self.assertIn("left alone", self.log.getvalue())
 
+    def test_a_save_removed_while_another_account_played_is_not_the_owners_deletion(self):
+        self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"one")
+        self.cloud.put(PREFIX + "ManualSave-2/sav.dat", b"two")
+        self.sync()
+        owner, files = self.cloud.steam_id, dict(self.cloud.files)
+        self.cloud.steam_id = "76561198000000002"
+        self.cloud.files = {}
+        self.sync()
+        (self.saves / "ManualSave-1" / "sav.dat").unlink()
+        self.cloud.steam_id, self.cloud.files = owner, files
+        self.sync()
+        self.assertNotIn("Cloud.ClientDeleteFile#1", self.cloud.calls)
+        self.assertEqual((self.saves / "ManualSave-1" / "sav.dat").read_bytes(), b"one")
+        # The owner's own later deletion still goes up.
+        (self.saves / "ManualSave-1" / "sav.dat").unlink()
+        self.sync()
+        self.assertNotIn(PREFIX + "ManualSave-1/sav.dat", self.cloud.files)
+
+    def test_nothing_is_sent_once_the_signed_in_account_changes_during_a_sync(self):
+        self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"one")
+        self.sync()
+        new = self.saves / "ManualSave-2" / "sav.dat"
+        new.parent.mkdir()
+        new.write_bytes(b"made on the handheld")
+        answers = iter([self.cloud.steam_id])
+        with mock.patch.object(self.cloud, "account", lambda: next(answers, "76561198000000002")):
+            with self.assertRaises(MC.SteamError):
+                self.sync()
+        self.assertNotIn(PREFIX + "ManualSave-2/sav.dat", self.cloud.files)
+        self.assertNotIn("Cloud.BeginAppUploadBatch#1", self.cloud.calls)
+
     def test_a_sync_stopped_while_it_puts_the_clouds_newer_copy_back_deletes_nothing(self):
         self.cloud.put(PREFIX + "QuickSave-1/sav.dat", b"pc 2", ts=3000)
         self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"other")
