@@ -297,8 +297,28 @@ static void coverage_reference(void) {
             VkImageBlit old, now;
             int a = legacy_cover(d, i % 4, 8, 6, pass, &old);
             int b = find_opaque_cover(d, i % 4, 8, 6, pass, &now);
-            if (!pass) assert(a == b);
-            else if (a) assert(b);
+            if (!pass) {
+                assert(a == b);
+            } else {
+                int expected = 1;
+                for (int y = 0; y < 6; y++) {
+                    for (int x = 0; x < 8; x++) {
+                        int covered = 0;
+                        for (int j = 0; j < i % 4; j++) {
+                            VkImageBlit candidate;
+                            if (d[j].img && !d[j].blend &&
+                                draw_to_scene_blit(&d[j], 8, 6, &candidate) &&
+                                x >= candidate.dstOffsets[0].x && x < candidate.dstOffsets[1].x &&
+                                y >= candidate.dstOffsets[0].y && y < candidate.dstOffsets[1].y) {
+                                covered = 1;
+                                break;
+                            }
+                        }
+                        if (!covered) expected = 0;
+                    }
+                }
+                assert(b == expected);
+            }
             if (a) {
                 uint64_t ah = 0, bh = 0;
                 blit_rect(&ah, &old); blit_rect(&bh, &now);
