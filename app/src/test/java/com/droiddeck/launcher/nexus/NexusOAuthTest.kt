@@ -108,6 +108,15 @@ class NexusOAuthTest {
         assertTrue(NexusOAuth.status.value is NexusOAuth.Status.Idle)
     }
 
+    @Test fun aCallbackAfterCancelChangesNothing() {
+        val state = started().getQueryParameter("state")
+        NexusOAuth.cancel(context)
+        NexusOAuth.complete(context, callback("code=CODE&state=$state"))
+        assertTrue(NexusOAuth.status.value is NexusOAuth.Status.Idle)
+        assertTrue(posts.isEmpty())
+        assertNull(NexusAccount.credential(context))
+    }
+
     @Test fun aSignInCancelledWhileItsCodeIsTradedSavesNothing() {
         val state = started().getQueryParameter("state")
         NexusOAuth.post = { _, _ -> NexusOAuth.cancel(context); """{"access_token":"AT1","refresh_token":"RT1","expires_in":3600}""" }

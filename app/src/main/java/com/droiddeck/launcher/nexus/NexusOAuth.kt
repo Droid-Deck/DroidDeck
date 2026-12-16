@@ -110,6 +110,7 @@ object NexusOAuth {
     private sealed class Pending {
         class Taken(val verifier: String) : Pending()
         object Other : Pending()
+        object Expired : Pending()
         object None : Pending()
     }
 
@@ -120,10 +121,7 @@ object NexusOAuth {
         val json = runCatching { JSONObject(f.readText()) }.getOrNull() ?: return Pending.None
         if (json.optString("state") != state) return Pending.Other
         f.delete()
-        if (clock() - json.optLong("at") !in 0..PENDING_MS) {
-            if (current == state) current = null
-            return Pending.None
-        }
+        if (clock() - json.optLong("at") !in 0..PENDING_MS) return Pending.Expired
         current = state
         return Pending.Taken(json.getString("verifier"))
     }
@@ -137,7 +135,12 @@ object NexusOAuth {
                 Log.w(TAG, "ignored an answer for an earlier sign-in")
                 return
             }
-            Pending.None -> return fail(null, "no sign-in was waiting, or it waited too long")
+            Pending.Expired -> return fail(state, "the sign-in waited too long")
+            // Nothing waits after a cancel, or while a repeated callback's sign-in is still being finished.
+            Pending.None -> {
+                Log.w(TAG, "ignored an answer with no sign-in waiting")
+                return
+            }
         }
         try {
             uri.getQueryParameter("error")?.let { throw IOException(uri.getQueryParameter("error_description") ?: it) }
@@ -157,10 +160,9 @@ object NexusOAuth {
 
     /** Shows [message], unless the user cancelled sign-in [state] or started another one meanwhile. */
     @Synchronized
-    private fun fail(state: String?, message: String) {
+    private fun fail(state: String, message: String) {
         Log.w(TAG, "sign-in failed: $message")
-        // A repeated callback finds nothing waiting; the sign-in it repeats may still be finishing.
-        if (if (state == null) current != null else current != state) return
+        if (current != state) return
         current = null
         status.value = Status.Failed(message)
     }
