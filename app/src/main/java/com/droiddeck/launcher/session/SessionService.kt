@@ -501,7 +501,8 @@ class SessionService : Service() {
         }
         val trimGen = gen
         PageCacheTrim.start(
-            roots = { listOfNotNull(File(filesDir, "linuxfs"), GameStorage.effective(applicationContext)?.let { File(it.path) }).filter(File::isDirectory) },
+            localRoot = File(filesDir, "linuxfs"),
+            libraryRoot = { GameStorage.effective(applicationContext)?.let { File(it.path) } },
             alive = { SessionState.running && sessionGen == trimGen },
         )
         if (SessionState.stopRequested) {
