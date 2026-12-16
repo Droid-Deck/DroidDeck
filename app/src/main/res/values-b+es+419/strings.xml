@@ -4822,6 +4822,8 @@
     <string name="stores_notification_downloaded">%1$s descargado</string>
     <string name="session_end_bridge_low_memory">Android cerró el juego porque al dispositivo le faltó memoria. Cierra otras apps o baja la calidad de las texturas o la resolución del juego, y vuelve a intentarlo.</string>
     <string name="session_end_bridge_killed">Android detuvo el servidor gráfico de MaliBridge mientras el juego se ejecutaba, así que el juego se cerró. Si sigue pasando, toca %1$s.</string>
+    <string name="session_end_bridge_crashed">El servidor gráfico de MaliBridge falló durante la sesión (%1$s). Si sigue pasando, toca %2$s.</string>
+    <string name="session_end_bridge_exit_status">estado de salida %1$d</string>
     <string name="rail_ports">Recomps</string>
     <string name="ports_search">Buscar ports de Android</string>
     <string name="ports_sort_suggested">Sugeridos</string>

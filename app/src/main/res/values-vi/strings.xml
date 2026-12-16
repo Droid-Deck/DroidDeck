@@ -4750,6 +4750,8 @@
     <string name="stores_notification_downloaded">Đã tải xuống %1$s</string>
     <string name="session_end_bridge_low_memory">Android đã đóng game vì máy hết bộ nhớ. Hãy đóng bớt ứng dụng khác, hoặc giảm chất lượng texture hay độ phân giải của game, rồi thử lại.</string>
     <string name="session_end_bridge_killed">Android đã dừng máy chủ đồ họa của MaliBridge khi game đang chạy, nên game bị đóng. Nếu vẫn tiếp diễn, hãy chạm %1$s.</string>
+    <string name="session_end_bridge_crashed">Máy chủ đồ họa của MaliBridge đã gặp sự cố trong phiên (%1$s). Nếu vẫn tiếp diễn, hãy chạm %2$s.</string>
+    <string name="session_end_bridge_exit_status">trạng thái thoát %1$d</string>
     <string name="rail_ports">Recomps</string>
     <string name="ports_search">Tìm bản chuyển Android</string>
     <string name="ports_sort_suggested">Được gợi ý</string>
