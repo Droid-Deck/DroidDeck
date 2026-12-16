@@ -8,6 +8,7 @@ import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.stores.CatalogItem
 import com.droiddeck.launcher.stores.Store
+import com.droiddeck.launcher.stores.download.DownloadEntry
 import com.droiddeck.launcher.stores.download.DownloadQueue
 import com.droiddeck.launcher.stores.download.DownloadState
 import com.droiddeck.launcher.stores.steam.SteamClient
@@ -53,7 +54,10 @@ object LosslessInstall {
 
     private fun queued(): Boolean = download()?.isActive == true
 
-    private fun cancelled(): Boolean = download()?.state == DownloadState.CANCELLED
+    /** The cancelled download the user overrode by picking LSFG, so it does not count as declining again. */
+    @Volatile private var overridden: DownloadEntry? = null
+
+    private fun cancelled(): Boolean = download()?.let { it.state == DownloadState.CANCELLED && it !== overridden } == true
 
     /** The user cancelled an install of Lossless Scaling; nothing installs it by itself again until it is installed. */
     private fun declined(context: Context) = prefs(context).getBoolean(KEY_DECLINED, false)
@@ -67,21 +71,29 @@ object LosslessInstall {
     /**
      * Starts an install when Lossless Scaling is missing: through the running Steam client, or with the Steam store
      * engine while no session can run the client. Reaches the client or the network; call off the main thread.
-     * Returns whether an install is under way.
+     * [userAsked] is the user picking LSFG: it tries again even after a failed or cancelled install, and lets the store
+     * engine check the library when this device has not seen the user own it. Returns whether an install is under way.
      */
     @Synchronized
-    fun request(context: Context): Boolean {
+    fun request(context: Context, userAsked: Boolean = false): Boolean {
         val app = context.applicationContext
         if (installing(app)) return true
         if (Lossless.sync(app) == LsfgNative.STATUS_OK) {
             setDeclined(app, false)
             return false
         }
-        if (cancelled()) setDeclined(app, true)
+        if (userAsked) {
+            overridden = download()?.takeIf { it.state == DownloadState.CANCELLED }
+            setDeclined(app, false)
+            attempted = false
+            holdUntil = 0L
+        } else if (cancelled()) {
+            setDeclined(app, true)
+        }
         if (attempted || declined(app) || SystemClock.elapsedRealtime() < holdUntil) return false
         val wait = when {
             clientRunning() -> askClient(app)
-            !SteamClient.clientMayRun() && Lossless.owned(app) -> queueDownload(app)
+            !SteamClient.clientMayRun() && (Lossless.owned(app) || userAsked) -> queueDownload(app)
             else -> 0L
         }
         holdUntil = if (wait > 0) SystemClock.elapsedRealtime() + wait else 0L
