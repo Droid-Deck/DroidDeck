@@ -1496,7 +1496,7 @@ object ComponentsManager {
                 replaces = priorNightlies)
         } +
             pinned.map { (base, rule) -> ForcedRule(rule, true, follows, replaces = setOf("dxvk-2.7.1-linux.wcp", base.file, "dxvk-gplasync-3.2.1-a6xx-1-linux.wcp")) } +
-            listOfNotNull(bridgeRule?.let { ForcedRule(it, true, { true }, label = "${vulkan?.label}: DXVK ${it.file}") })
+            listOfNotNull(bridgeRule?.let { ForcedRule(it, false, { true }, label = "${vulkan?.label}: DXVK ${it.file}") })
         if (rules.isEmpty() && !autoPossible) return null
         val installed = protons(context)
         val lines = mutableListOf<String>()
@@ -1517,7 +1517,7 @@ object ComponentsManager {
                 val queued = state.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(rule.comp)
                 val current = active?.optString("protonVersion") == p.version
                 val activeFile = active?.optString("file").orEmpty()
-                val legacyDefault = activeFile in setOf("dxvk-2.7.1-linux.wcp", "dxvk-gplasync-3.2.1-a6xx-1-linux.wcp")
+                val legacyDefault = dxvkAuto && activeFile in setOf("dxvk-2.7.1-linux.wcp", "dxvk-gplasync-3.2.1-a6xx-1-linux.wcp")
                 val mayAdvanceAuto = dxvkAuto && active?.optBoolean("auto") == true && activeFile in replaces
                 covers(p) && (queued == null || queued.optBoolean("auto")) &&
                     (forcedPackageWanted(activeFile, current) ||
@@ -1547,10 +1547,10 @@ object ComponentsManager {
                         val queued = latest.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(rule.comp)
                         val automatic = auto || followsAutoNightly
                         val wcp = File(packagesDir(context), safeName(rule.file))
-                        val official = if (rule.pkg.release == DD_NIGHTLY) lookup(rule.file, rule.release) else null
+                        val official = if (rule.release == DD_NIGHTLY) lookup(rule.file, rule.release) else null
                         val verified = !wcp.isFile || runCatching {
                             val info = packageInfo(context, wcp)
-                            info.comp == rule.comp && (rule.pkg.release != DD_NIGHTLY ||
+                            info.comp == rule.comp && (rule.release != DD_NIGHTLY ||
                                 official != null && official.file == rule.file && official.release == rule.release &&
                                 official.comp == rule.comp && Hashes.isGithubSha256(official.digest) &&
                                 Hashes.sha256(wcp).equals(official.digest.substringAfter(':'), true))
@@ -1582,15 +1582,19 @@ object ComponentsManager {
         fetch: (CatalogItem) -> Unit,
     ): String? {
         val wcp = File(packagesDir(context), safeName(rule.file))
-        val item = if (rule.pkg.release == DD_NIGHTLY) lookup(rule.file, rule.release) else null
-        if (rule.pkg.release == DD_NIGHTLY && item == null) {
+        val item = if (rule.release == DD_NIGHTLY) lookup(rule.file, rule.release) else null
+        if (rule.release == DD_NIGHTLY && item == null) {
             return "${rule.file} is not in the package listing; ${LABEL.getValue(rule.comp)} stays on the Proton's copy"
         }
         val stored = if (wcp.isFile) runCatching { packageInfo(context, wcp) }.getOrNull() else null
-        val verified = stored != null && stored.comp == rule.comp && (rule.pkg.release != DD_NIGHTLY ||
+        val verified = stored != null && stored.comp == rule.comp && (rule.release != DD_NIGHTLY ||
             item != null && stored.file == item.file && Hashes.isGithubSha256(item.digest) &&
                 Hashes.sha256(wcp).equals(item.digest.substringAfter(':'), true))
         if (verified) return null
+        if (wcp.isFile && rule.release == DD_NIGHTLY &&
+            wcp.name in packagesInUse(loadState(context), protons(context))) {
+            return "${rule.file} is referenced by an existing selection; refusing to replace it"
+        }
         wcp.delete()
         val official = item ?: lookup(rule.file, rule.release)
             ?: return "${rule.file} is not in the package listing; ${LABEL.getValue(rule.comp)} stays on the Proton's copy"
