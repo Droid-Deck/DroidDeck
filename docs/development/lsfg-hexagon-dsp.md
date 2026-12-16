@@ -26,7 +26,7 @@ The switch is greyed out when the NPU can't be used:
 | Checking the NPU | The check is still running. |
 | Apps can't use this device's NPU | There is none, it is switched off, it has too little memory, or the system blocks apps from it. |
 | This version of Lossless Scaling doesn't work with the NPU | The engine can't read this `Lossless.dll`. |
-| The NPU engine didn't start | Anything else. The reason is in the log under `LsfgNpu`. |
+| The NPU engine didn't start | Anything else. The reason is in the log under `LsfgNpu`, and the last check's status and reason are in `graphics-report.txt` (`lsfg on the npu:`) of every later session's shared logs. |
 
 DroidDeck checks by opening a session on the NPU while the switch is on screen.
 There is no list of chips to keep up to date.
