@@ -707,7 +707,8 @@ cloud=${DD_MACHLATOR_CLOUD:-/usr/local/bin/droiddeck-machlator-cloud}
 account=
 if [ "${SteamAppId:-}" = 1091500 ]; then
   login=$(printf %s "${SteamAppUser:-}" | sha256sum | cut -d' ' -f1)
-  account=$(LD_PRELOAD= "$cloud" account)
+  # Let the guest resolve env before clearing the preload that translates guest paths.
+  account=$(env LD_PRELOAD= "$cloud" account)
   if [ -z "$account" ] && [ -n "${SteamAppUser:-}" ]; then
     for home in "$data" "$data"-*; do
       [ "$(cat "$home/windows-cloud/login" 2>/dev/null)" = "$login" ] || continue
@@ -751,7 +752,7 @@ reap() {
 }
 windows_cloud() {
   [ -n "${SteamAppId:-}" ] && [ -x "$cloud" ] || return 0
-  LD_PRELOAD= "$cloud" sync "$@" "$data" "$SteamAppId" >> "$data/logs/windows-cloud.txt" 2>&1 9>&- &
+  env LD_PRELOAD= "$cloud" sync "$@" "$data" "$SteamAppId" >> "$data/logs/windows-cloud.txt" 2>&1 9>&- &
   started $!
   reap
 }
