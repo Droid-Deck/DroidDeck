@@ -2212,6 +2212,9 @@
     <string name="nexus_paste_key">Dán khóa</string>
     <string name="nexus_clipboard_empty">Hãy sao chép khóa API từ Nexus Mods trước.</string>
     <string name="nexus_key_rejected">Nexus Mods không chấp nhận khóa đó.</string>
+    <string name="nexus_sign_in">Đăng nhập</string>
+    <string name="nexus_account_sso">Duyệt không cần tài khoản. Để tải xuống, hãy đăng nhập bằng tài khoản Nexus Mods trong trình duyệt hoặc dán khóa API cá nhân.</string>
+    <string name="nexus_sso_waiting">Chấp thuận DroidDeck trên trang Nexus Mods trong trình duyệt, rồi quay lại đây.</string>
     <string name="nexus_premium">Premium: mod tải về ngay</string>
     <string name="nexus_free">Tài khoản miễn phí: mỗi lần tải sẽ mở Nexus Mods, nơi bạn nhấn \"Slow download\"</string>
     <string name="nexus_sign_out">Đăng xuất</string>

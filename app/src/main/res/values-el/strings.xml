@@ -2237,6 +2237,9 @@
     <string name="nexus_paste_key">Επικόλληση κλειδιού</string>
     <string name="nexus_clipboard_empty">Αντιγράψτε πρώτα το κλειδί API από το Nexus Mods.</string>
     <string name="nexus_key_rejected">Το Nexus Mods δεν δέχτηκε αυτό το κλειδί.</string>
+    <string name="nexus_sign_in">Σύνδεση</string>
+    <string name="nexus_account_sso">Για περιήγηση δεν χρειάζεται λογαριασμός. Για λήψη, συνδεθείτε με τον λογαριασμό σας Nexus Mods στο πρόγραμμα περιήγησης ή επικολλήστε ένα προσωπικό κλειδί API.</string>
+    <string name="nexus_sso_waiting">Εγκρίνετε το DroidDeck στη σελίδα του Nexus Mods στο πρόγραμμα περιήγησης και μετά επιστρέψτε εδώ.</string>
     <string name="nexus_premium">Premium: τα mods κατεβαίνουν αμέσως</string>
     <string name="nexus_free">Δωρεάν λογαριασμός: κάθε λήψη ανοίγει το Nexus Mods, όπου πατάτε \"Slow download\"</string>
     <string name="nexus_sign_out">Αποσύνδεση</string>

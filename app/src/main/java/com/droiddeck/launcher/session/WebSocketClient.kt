@@ -10,22 +10,28 @@ import java.net.Socket
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLPeerUnverifiedException
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
 
-class LoopbackWebSocket(port: Int, path: String = "/", connectTimeoutMs: Int = 1_000, readTimeoutMs: Int = 0) : AutoCloseable {
-    private val socket = Socket()
+/** A WebSocket client for a loopback port, or with [secure] for a server on the internet. */
+class WebSocketClient private constructor(private val socket: Socket, host: String, path: String, readTimeoutMs: Int) : AutoCloseable {
+    constructor(port: Int, path: String = "/", connectTimeoutMs: Int = 1_000, readTimeoutMs: Int = 0) :
+        this(connected(InetSocketAddress("127.0.0.1", port), connectTimeoutMs), "127.0.0.1:$port", path, readTimeoutMs)
+
     private val out: OutputStream
     private val input: DataInputStream
     private val random = SecureRandom()
 
     init {
         try {
-            socket.connect(InetSocketAddress("127.0.0.1", port), connectTimeoutMs)
             socket.soTimeout = UPGRADE_TIMEOUT_MS
             socket.tcpNoDelay = true
             out = socket.getOutputStream()
             input = DataInputStream(socket.getInputStream().buffered())
             val key = Base64.getEncoder().encodeToString(ByteArray(16).also(random::nextBytes))
-            out.write(("GET $path HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+            out.write(("GET $path HTTP/1.1\r\nHost: $host\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
                 "Sec-WebSocket-Key: $key\r\nSec-WebSocket-Version: 13\r\n\r\n").toByteArray())
             out.flush()
             val status = line(input) ?: throw IOException("no upgrade response")
@@ -133,6 +139,36 @@ class LoopbackWebSocket(port: Int, path: String = "/", connectTimeoutMs: Int = 1
     internal companion object {
         const val MAX_FRAME = 16L * 1024 * 1024
         const val UPGRADE_TIMEOUT_MS = 3_000
+
+        private fun connected(address: InetSocketAddress, timeoutMs: Int): Socket {
+            val socket = Socket()
+            try {
+                socket.connect(address, timeoutMs)
+            } catch (e: Exception) {
+                runCatching { socket.close() }
+                throw e
+            }
+            return socket
+        }
+
+        /** Connects to `wss://[host][path]`, checking the server's certificate against [host]. */
+        fun secure(host: String, path: String = "/", connectTimeoutMs: Int = 10_000, readTimeoutMs: Int = 0): WebSocketClient {
+            val raw = connected(InetSocketAddress(host, 443), connectTimeoutMs)
+            try {
+                val tls = (SSLSocketFactory.getDefault() as SSLSocketFactory).createSocket(raw, host, 443, true) as SSLSocket
+                tls.soTimeout = connectTimeoutMs
+                tls.startHandshake()
+                // A bare SSLSocket checks the chain but not the name; HttpsURLConnection's verifier checks the name.
+                if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(host, tls.session)) {
+                    tls.close()
+                    throw SSLPeerUnverifiedException("the certificate is not for $host")
+                }
+                return WebSocketClient(tls, host, path, readTimeoutMs)
+            } catch (e: Exception) {
+                runCatching { raw.close() }
+                throw e
+            }
+        }
 
         fun accept(key: String): String = Base64.getEncoder().encodeToString(
             MessageDigest.getInstance("SHA-1").digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray()))

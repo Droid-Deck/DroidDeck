@@ -9,7 +9,7 @@ import java.util.concurrent.CompletableFuture
 import kotlin.concurrent.thread
 
 class CdpPage(port: Int, path: String, private val onEvent: (String, JSONObject) -> Unit) : AutoCloseable {
-    private val ws = LoopbackWebSocket(port, path, connectTimeoutMs = 2_000)
+    private val ws = WebSocketClient(port, path, connectTimeoutMs = 2_000)
     private val ids = AtomicInteger()
     private val pending = ConcurrentHashMap<Int, CompletableFuture<JSONObject>>()
     private val sender = Executors.newSingleThreadExecutor { r -> Thread(r, "cdp-send").apply { isDaemon = true } }

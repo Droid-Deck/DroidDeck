@@ -2289,6 +2289,9 @@
     <string name="nexus_paste_key">Вставити ключ</string>
     <string name="nexus_clipboard_empty">Спершу скопіюйте свій API-ключ з Nexus Mods.</string>
     <string name="nexus_key_rejected">Nexus Mods не прийняв цей ключ.</string>
+    <string name="nexus_sign_in">Увійти</string>
+    <string name="nexus_account_sso">Для перегляду обліковий запис не потрібен. Щоб завантажувати, увійдіть в обліковий запис Nexus Mods у браузері або вставте особистий API-ключ.</string>
+    <string name="nexus_sso_waiting">Дозвольте доступ DroidDeck на сторінці Nexus Mods у браузері, потім поверніться сюди.</string>
     <string name="nexus_premium">Premium: моди завантажуються одразу</string>
     <string name="nexus_free">Безкоштовний обліковий запис: кожне завантаження відкриває Nexus Mods, де потрібно натиснути \"Slow download\"</string>
     <string name="nexus_sign_out">Вийти</string>

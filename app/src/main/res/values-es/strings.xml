@@ -2263,6 +2263,9 @@
     <string name="nexus_paste_key">Pegar clave</string>
     <string name="nexus_clipboard_empty">Primero copia tu clave API de Nexus Mods.</string>
     <string name="nexus_key_rejected">Nexus Mods no aceptó esa clave.</string>
+    <string name="nexus_sign_in">Iniciar sesión</string>
+    <string name="nexus_account_sso">Para explorar no hace falta cuenta. Para descargar, inicia sesión con tu cuenta de Nexus Mods en el navegador o pega una clave API personal.</string>
+    <string name="nexus_sso_waiting">Aprueba DroidDeck en la página de Nexus Mods en tu navegador y luego vuelve aquí.</string>
     <string name="nexus_premium">Premium: los mods se descargan al momento</string>
     <string name="nexus_free">Cuenta gratuita: cada descarga abre Nexus Mods, donde pulsas \"Slow download\"</string>
     <string name="nexus_sign_out">Cerrar sesión</string>

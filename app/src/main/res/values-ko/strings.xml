@@ -2212,6 +2212,9 @@
     <string name="nexus_paste_key">키 붙여넣기</string>
     <string name="nexus_clipboard_empty">먼저 Nexus Mods에서 API 키를 복사하세요.</string>
     <string name="nexus_key_rejected">Nexus Mods가 이 키를 받지 않았습니다.</string>
+    <string name="nexus_sign_in">로그인</string>
+    <string name="nexus_account_sso">둘러보기에는 계정이 필요 없습니다. 다운로드하려면 브라우저에서 Nexus Mods 계정으로 로그인하거나 개인 API 키를 붙여넣으세요.</string>
+    <string name="nexus_sso_waiting">브라우저의 Nexus Mods 페이지에서 DroidDeck을 승인한 다음 여기로 돌아오세요.</string>
     <string name="nexus_premium">Premium: 모드가 바로 다운로드됩니다</string>
     <string name="nexus_free">무료 계정: 다운로드할 때마다 Nexus Mods가 열리며 \"Slow download\"를 누릅니다</string>
     <string name="nexus_sign_out">로그아웃</string>

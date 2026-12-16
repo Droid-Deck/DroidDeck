@@ -2268,6 +2268,9 @@
     <string name="nexus_paste_key">Colar chave</string>
     <string name="nexus_clipboard_empty">Copie primeiro a sua chave de API do Nexus Mods.</string>
     <string name="nexus_key_rejected">O Nexus Mods não aceitou essa chave.</string>
+    <string name="nexus_sign_in">Iniciar sessão</string>
+    <string name="nexus_account_sso">Navegar não exige conta. Para transferir, inicie sessão com a sua conta Nexus Mods no navegador ou cole uma chave de API pessoal.</string>
+    <string name="nexus_sso_waiting">Aprove o DroidDeck na página do Nexus Mods no navegador e depois volte aqui.</string>
     <string name="nexus_premium">Premium: os mods são transferidos de imediato</string>
     <string name="nexus_free">Conta gratuita: cada transferência abre o Nexus Mods, onde prime \"Slow download\"</string>
     <string name="nexus_sign_out">Terminar sessão</string>

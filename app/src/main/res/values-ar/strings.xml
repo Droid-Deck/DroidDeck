@@ -2341,6 +2341,9 @@
     <string name="nexus_paste_key">لصق المفتاح</string>
     <string name="nexus_clipboard_empty">انسخ مفتاح API من Nexus Mods أولًا.</string>
     <string name="nexus_key_rejected">لم يقبل Nexus Mods هذا المفتاح.</string>
+    <string name="nexus_sign_in">تسجيل الدخول</string>
+    <string name="nexus_account_sso">التصفح لا يحتاج إلى حساب. للتنزيل، سجّل الدخول بحساب Nexus Mods في المتصفح، أو الصق مفتاح API شخصيًا.</string>
+    <string name="nexus_sso_waiting">وافق على DroidDeck في صفحة Nexus Mods في المتصفح، ثم عد إلى هنا.</string>
     <string name="nexus_premium">Premium: تُنزَّل التعديلات فورًا</string>
     <string name="nexus_free">حساب مجاني: كل تنزيل يفتح Nexus Mods حيث تضغط \"Slow download\"</string>
     <string name="nexus_sign_out">تسجيل الخروج</string>

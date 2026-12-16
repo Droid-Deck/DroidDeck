@@ -2263,6 +2263,9 @@
     <string name="nexus_paste_key">Lipește cheia</string>
     <string name="nexus_clipboard_empty">Copiază mai întâi cheia API de pe Nexus Mods.</string>
     <string name="nexus_key_rejected">Nexus Mods nu a acceptat cheia.</string>
+    <string name="nexus_sign_in">Conectare</string>
+    <string name="nexus_account_sso">Pentru navigare nu ai nevoie de cont. Pentru descărcare, conectează-te în browser cu contul Nexus Mods sau lipește o cheie API personală.</string>
+    <string name="nexus_sso_waiting">Aprobă DroidDeck pe pagina Nexus Mods din browser, apoi revino aici.</string>
     <string name="nexus_premium">Premium: modurile se descarcă imediat</string>
     <string name="nexus_free">Cont gratuit: fiecare descărcare deschide Nexus Mods, unde apeși \"Slow download\"</string>
     <string name="nexus_sign_out">Deconectare</string>

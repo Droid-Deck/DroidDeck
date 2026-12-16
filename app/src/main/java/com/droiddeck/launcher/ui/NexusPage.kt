@@ -53,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.frontend.Library
@@ -62,6 +63,7 @@ import com.droiddeck.launcher.nexus.NexusGames
 import com.droiddeck.launcher.nexus.NexusInstaller
 import com.droiddeck.launcher.nexus.NexusMods
 import com.droiddeck.launcher.nexus.NexusPrefs
+import com.droiddeck.launcher.nexus.NexusSso
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -372,49 +374,79 @@ internal fun NexusAccountGroup(browsing: Boolean = false) {
     val user = NexusAccount.user.value
     var note by remember { mutableStateOf<String?>(null) }
     var checking by remember { mutableStateOf(false) }
-    SettingsGroup(stringResource(R.string.nexus_account), tag = "nexus-account") {
-        if (user == null) {
-            SettingsRow(stringResource(R.string.nexus_signed_out), stringResource(R.string.nexus_account_none)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SecondaryButton(stringResource(R.string.nexus_get_key), compact = true, modifier = Modifier.testTag("nexus-get-key")) {
-                        openUrl(context, NexusAccount.KEY_PAGE)
+    var waiting by remember { mutableStateOf(false) }
+    Column {
+        SettingsGroup(stringResource(R.string.nexus_account), tag = "nexus-account") {
+            if (user == null) {
+                fun signIn(key: suspend () -> String) {
+                    checking = true
+                    scope.launch {
+                        note = try {
+                            withContext(Dispatchers.IO) { NexusAccount.signIn(context, key()) }
+                            null
+                        } catch (_: NexusSso.Cancelled) {
+                            null
+                        } catch (e: NexusApi.HttpError) {
+                            context.getString(if (e.code == 401) R.string.nexus_key_rejected else R.string.nexus_offline, e.message)
+                        } catch (e: Exception) {
+                            context.getString(R.string.nexus_offline, e.message ?: e.javaClass.simpleName)
+                        } finally {
+                            checking = false
+                            waiting = false
+                        }
                     }
-                    PrimaryButton(stringResource(R.string.nexus_paste_key), enabled = !checking, compact = true, modifier = Modifier.testTag("nexus-paste-key")) {
-                        val key = clipboard.getText()?.text?.trim().orEmpty()
-                        if (key.isEmpty() || key.any(Char::isWhitespace)) { note = context.getString(R.string.nexus_clipboard_empty); return@PrimaryButton }
-                        checking = true
-                        scope.launch {
-                            note = try {
-                                withContext(Dispatchers.IO) { NexusAccount.signIn(context, key) }
-                                null
-                            } catch (e: NexusApi.HttpError) {
-                                context.getString(if (e.code == 401) R.string.nexus_key_rejected else R.string.nexus_offline, e.message)
-                            } catch (e: Exception) {
-                                context.getString(R.string.nexus_offline, e.message ?: e.javaClass.simpleName)
-                            } finally {
-                                checking = false
+                }
+                val pasteKey = {
+                    val key = clipboard.getText()?.text?.trim().orEmpty()
+                    if (key.isEmpty() || key.any(Char::isWhitespace)) note = context.getString(R.string.nexus_clipboard_empty)
+                    else signIn { key }
+                }
+                val sso = NexusSso.available
+                SettingsRow(stringResource(R.string.nexus_signed_out), stringResource(if (sso) R.string.nexus_account_sso else R.string.nexus_account_none)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (sso) {
+                            if (waiting) {
+                                SecondaryButton(stringResource(R.string.common_cancel), compact = true, modifier = Modifier.testTag("nexus-sign-in-cancel")) {
+                                    NexusSso.cancel()
+                                }
+                            } else {
+                                PrimaryButton(stringResource(R.string.nexus_sign_in), enabled = !checking, compact = true, modifier = Modifier.testTag("nexus-sign-in")) {
+                                    waiting = true
+                                    note = context.getString(R.string.nexus_sso_waiting)
+                                    signIn { NexusSso.requestKey { url -> ContextCompat.getMainExecutor(context).execute { openUrl(context, url) } } }
+                                }
+                            }
+                            SecondaryButton(stringResource(R.string.nexus_paste_key), enabled = !checking, compact = true, modifier = Modifier.testTag("nexus-paste-key")) {
+                                pasteKey()
+                            }
+                        } else {
+                            SecondaryButton(stringResource(R.string.nexus_get_key), compact = true, modifier = Modifier.testTag("nexus-get-key")) {
+                                openUrl(context, NexusAccount.KEY_PAGE)
+                            }
+                            PrimaryButton(stringResource(R.string.nexus_paste_key), enabled = !checking, compact = true, modifier = Modifier.testTag("nexus-paste-key")) {
+                                pasteKey()
                             }
                         }
                     }
                 }
+            } else {
+                SettingsRow(user.name, stringResource(if (user.premium) R.string.nexus_premium else R.string.nexus_free)) {
+                    SecondaryButton(stringResource(R.string.nexus_sign_out), compact = true, modifier = Modifier.testTag("nexus-sign-out")) {
+                        scope.launch { withContext(Dispatchers.IO) { NexusAccount.signOut(context) } }
+                    }
+                }
             }
-        } else {
-            SettingsRow(user.name, stringResource(if (user.premium) R.string.nexus_premium else R.string.nexus_free)) {
-                SecondaryButton(stringResource(R.string.nexus_sign_out), compact = true, modifier = Modifier.testTag("nexus-sign-out")) {
-                    scope.launch { withContext(Dispatchers.IO) { NexusAccount.signOut(context) } }
+            if (browsing) {
+                val label = stringResource(R.string.nexus_show_adult)
+                SettingsRow(label, stringResource(R.string.nexus_show_adult_hint)) {
+                    ToggleSwitch(NexusPrefs.showAdult.value, label = label, modifier = Modifier.testTag("nexus-show-adult")) {
+                        NexusPrefs.setShowAdult(context, it)
+                    }
                 }
             }
         }
-        if (browsing) {
-            val label = stringResource(R.string.nexus_show_adult)
-            SettingsRow(label, stringResource(R.string.nexus_show_adult_hint)) {
-                ToggleSwitch(NexusPrefs.showAdult.value, label = label, modifier = Modifier.testTag("nexus-show-adult")) {
-                    NexusPrefs.setShowAdult(context, it)
-                }
-            }
-        }
+        note?.let { Box(Modifier.padding(top = 8.dp)) { Note(it) } }
     }
-    note?.let { Box(Modifier.padding(top = 8.dp)) { Note(it) } }
 }
 
 @Composable

@@ -2237,6 +2237,9 @@
     <string name="nexus_paste_key">कुंजी चिपकाएँ</string>
     <string name="nexus_clipboard_empty">पहले Nexus Mods से अपनी API कुंजी कॉपी करें।</string>
     <string name="nexus_key_rejected">Nexus Mods ने यह कुंजी स्वीकार नहीं की।</string>
+    <string name="nexus_sign_in">साइन इन</string>
+    <string name="nexus_account_sso">ब्राउज़ करने के लिए खाते की ज़रूरत नहीं। डाउनलोड के लिए ब्राउज़र में अपने Nexus Mods खाते से साइन इन करें, या निजी API कुंजी चिपकाएँ।</string>
+    <string name="nexus_sso_waiting">अपने ब्राउज़र में Nexus Mods पेज पर DroidDeck को मंज़ूरी दें, फिर यहाँ लौट आएँ।</string>
     <string name="nexus_premium">Premium: मॉड तुरंत डाउनलोड होते हैं</string>
     <string name="nexus_free">मुफ़्त खाता: हर डाउनलोड Nexus Mods खोलता है, जहाँ आप \"Slow download\" दबाते हैं</string>
     <string name="nexus_sign_out">साइन आउट</string>

@@ -2237,6 +2237,9 @@
     <string name="nexus_paste_key">Liitä avain</string>
     <string name="nexus_clipboard_empty">Kopioi ensin API-avaimesi Nexus Modsista.</string>
     <string name="nexus_key_rejected">Nexus Mods ei hyväksynyt avainta.</string>
+    <string name="nexus_sign_in">Kirjaudu sisään</string>
+    <string name="nexus_account_sso">Selaamiseen ei tarvita tiliä. Lataamista varten kirjaudu selaimessa Nexus Mods -tililläsi tai liitä henkilökohtainen API-avain.</string>
+    <string name="nexus_sso_waiting">Hyväksy DroidDeck Nexus Mods -sivulla selaimessasi ja palaa sitten tänne.</string>
     <string name="nexus_premium">Premium: modit latautuvat heti</string>
     <string name="nexus_free">Ilmainen tili: jokainen lataus avaa Nexus Modsin, jossa painat \"Slow download\"</string>
     <string name="nexus_sign_out">Kirjaudu ulos</string>

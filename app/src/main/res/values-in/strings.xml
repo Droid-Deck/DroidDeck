@@ -2213,6 +2213,9 @@
     <string name="nexus_paste_key">Tempel kunci</string>
     <string name="nexus_clipboard_empty">Salin dulu kunci API Anda dari Nexus Mods.</string>
     <string name="nexus_key_rejected">Nexus Mods tidak menerima kunci itu.</string>
+    <string name="nexus_sign_in">Masuk</string>
+    <string name="nexus_account_sso">Menjelajah tidak perlu akun. Untuk mengunduh, masuk dengan akun Nexus Mods Anda di browser, atau tempel kunci API pribadi.</string>
+    <string name="nexus_sso_waiting">Setujui DroidDeck di halaman Nexus Mods pada browser Anda, lalu kembali ke sini.</string>
     <string name="nexus_premium">Premium: mod langsung terunduh</string>
     <string name="nexus_free">Akun gratis: setiap unduhan membuka Nexus Mods, tempat Anda menekan \"Slow download\"</string>
     <string name="nexus_sign_out">Keluar</string>

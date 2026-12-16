@@ -2237,6 +2237,9 @@
     <string name="nexus_paste_key">Indsæt nøgle</string>
     <string name="nexus_clipboard_empty">Kopiér først din API-nøgle fra Nexus Mods.</string>
     <string name="nexus_key_rejected">Nexus Mods godtog ikke den nøgle.</string>
+    <string name="nexus_sign_in">Log ind</string>
+    <string name="nexus_account_sso">Du kan kigge uden konto. For at hente skal du logge ind med din Nexus Mods-konto i browseren eller indsætte en personlig API-nøgle.</string>
+    <string name="nexus_sso_waiting">Godkend DroidDeck på Nexus Mods-siden i din browser, og vend så tilbage hertil.</string>
     <string name="nexus_premium">Premium: mods hentes med det samme</string>
     <string name="nexus_free">Gratis konto: hver overførsel åbner Nexus Mods, hvor du trykker på \"Slow download\"</string>
     <string name="nexus_sign_out">Log ud</string>
