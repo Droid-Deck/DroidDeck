@@ -2126,7 +2126,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             gameSwapBuiltIn = !::displayManager.isInitialized || displayManager.getDisplay(selectedSecondScreenDisplay)
                 ?.let(com.droiddeck.launcher.input.DualScreen::builtIn) ?: true,
             onGameOnBottom = { on -> drawerOpen = false; putGameOnBottom(on) },
-            monitorSize = bottomGame?.takeIf { monitorResolution != null }?.display?.mode?.let { it.physicalWidth to it.physicalHeight },
+            monitorSize = bottomGame?.takeIf { monitorResolution != null }?.let { monitorMode() },
             monitorResolution = monitorResolution.orEmpty(),
             onMonitorResolution = { choice ->
                 bottomGame?.let {
@@ -3606,6 +3606,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
     }
 
+    // The physical mode is in the panel's natural orientation; a rotated monitor swaps it.
+    private fun monitorMode(): Pair<Int, Int>? = bottomGame?.display?.let { d ->
+        val mode = d.mode ?: return@let null
+        if (d.rotation % 2 == 1) mode.physicalHeight to mode.physicalWidth else mode.physicalWidth to mode.physicalHeight
+    }
+
     private fun windowOutputSize(width: Int, height: Int): Pair<Int, Int>? {
         if (com.droiddeck.launcher.session.xr.XrPanels.immersiveActive) {
             val flat = immersiveFlatSize ?: SessionState.outputSize
@@ -3614,7 +3620,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (width <= 0 || height <= 0 || isInPictureInPictureMode) return null
         // The menu labels these choices from the physical mode, which can exceed a scaled surface.
         if (bottomGame != null) monitorResolution?.let { choice ->
-            val monitor = bottomGame?.display?.mode?.let { it.physicalWidth to it.physicalHeight } ?: (width to height)
+            val monitor = monitorMode() ?: (width to height)
             return com.droiddeck.launcher.session.SessionDisplay.resolveChoice(monitor, choice, portrait = monitor.second > monitor.first, shape = SessionPrefs.SHAPE_EXACT)
         }
         if (bottomGame != null) return when {
