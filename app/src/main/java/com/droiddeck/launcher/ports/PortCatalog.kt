@@ -166,7 +166,7 @@ object PortCatalog {
     }
 
     private val PC_ORIGINS = setOf("pc", "dos", "mac")
-    private val STEAM_APP = Regex("(?i)store\\.steampowered\\.com/app/(\\d{2,8})|\\bsteam\\b[^.\\n]{0,40}?\\bapp(?:id)?[ :#]*(\\d{2,8})")
+    private val STEAM_APP = Regex("(?i)store\\.steampowered\\.com/app/(\\d{2,8})|\\bsteam\\b[^.\\n]{0,40}?\\bapp(?:\\s*id)?[ :#]*(\\d{2,8})")
 
     internal fun steamIdsIn(text: String): Set<String> =
         STEAM_APP.findAll(text).mapNotNull { m -> m.groupValues.drop(1).firstOrNull { it.isNotEmpty() } }.toSet()
@@ -310,11 +310,13 @@ object PortCatalog {
         val req = p.optJSONObject("requirements") ?: JSONObject()
         val art = p.optJSONObject("art")
         val text = needs.joinToString("\n") { it.label + "\n" + it.instructions }
+        val steamAppId = p.optJSONObject("steam")?.str("appid")?.toUIntOrNull()?.takeIf { it != 0u }
         Port(
             id = p.optString("id"), name = p.optString("name"), game = p.optString("game"), aliases = p.optJSONArray("aliases").strings(),
             origin = origin, type = p.optString("type"), description = p.optString("description"), cover = art?.str("cover"),
             screenshots = art?.optJSONArray("screenshots").strings(), apks = apks, needs = needs, abis = req.optJSONArray("abi").strings(),
-            minSdk = req.optInt("min_sdk"), vulkan = req.optBoolean("vulkan"), steamAppIds = steamIdsIn(text), sources = listOf(RECOMPA.id),
+            minSdk = req.optInt("min_sdk"), vulkan = req.optBoolean("vulkan"),
+            steamAppIds = steamAppId?.let { setOf(it.toString()) } ?: steamIdsIn(text), sources = listOf(RECOMPA.id),
             downloads = p.optLong("downloads"), added = p.optString("added_at"),
             homepage = p.str("upstream") ?: "https://github.com/${apks.first().repo}",
         )

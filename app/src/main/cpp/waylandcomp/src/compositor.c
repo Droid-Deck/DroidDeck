@@ -179,6 +179,18 @@ static void wl_log_to_session(const char *fmt, va_list ap) {
     droiddeck_log("program", "libwayland: %s", line);
 }
 
+static void log_protocol_error(void *data, enum wl_protocol_logger_type type,
+                               const struct wl_protocol_logger_message *m) {
+    if (type != WL_PROTOCOL_LOGGER_EVENT || m->message != &wl_display_interface.events[WL_DISPLAY_ERROR] ||
+        m->arguments_count < 3) return;
+    struct wl_resource *object = (struct wl_resource *)m->arguments[0].o;
+    const char *message = m->arguments[2].s;
+    droiddeck_log("program", "protocol error sent to %s: %s@%u error %u: %s",
+                  client_name(wl_resource_get_client(m->resource)),
+                  object ? wl_resource_get_class(object) : "?", object ? wl_resource_get_id(object) : 0,
+                  m->arguments[1].u, message ? message : "");
+}
+
 static void on_client_created(struct wl_listener *l, void *data) {
     struct wl_client *client = data;
     struct client_info *ci = calloc(1, sizeof(*ci));
@@ -3195,8 +3207,8 @@ static int on_pictures_finished(int fd, uint32_t mask, void *data) {
     return 0;
 }
 
-static void render_scene(void) {
-    g_scene_due_ns = scene_next_due(now_ns(), g_scene_due_ns, g_fps_limit);
+static void render_scene(int64_t scene_clock_ns) {
+    g_scene_due_ns = scene_next_due(scene_clock_ns, g_scene_due_ns, g_fps_limit);
     if (atomic_load(&g_stream_on)) {
         g_dirty_since_ns = 0;
         g_zero_copy_shown = NULL;
@@ -3238,6 +3250,9 @@ static void render_scene(void) {
         if (g_hide_shell && !strcmp(client_name(wl_resource_get_client(s->resource)), "explorer.exe")) continue;
         add_tree(&dl, s, s->placed ? s->x : 0, s->placed ? s->y : 0, 0);
     }
+    int vr_shown = 0;
+    wl_list_for_each(s, &g_toplevels, toplevel_link) vr_shown |= s->keep_on_top && s->drawn;
+    vkp_cardboard_set_vr_shown(vr_shown);
 
     int rendered = 0;
     int fx_on = vkp_effects_active();
@@ -3484,7 +3499,7 @@ static int on_fallback_timer(void *data) {
     g_fallback_armed = 0;
     if (!g_dirty) return 0;
     if (scene_held_for_limit(now_ns(), g_scene_due_ns, g_fps_limit, g_release_unpaced)) schedule_render();
-    else render_scene();
+    else render_scene(now_ns());
     return 0;
 }
 
@@ -3527,7 +3542,7 @@ static void on_commit_idle(void *data) {
     g_render_idle = NULL;
     if (!g_dirty || !commit_renders_on() || !tick_takes_scene() || scene_waits_for_game(now_ns())) return;
     g_pace.commit_renders++;
-    render_scene();
+    render_scene(now_ns());
 }
 
 /* Black frame insertion strobes on the display's refresh tick and paces the game to the lit refresh,
@@ -3574,10 +3589,10 @@ static void bfi_tick(void) {
     if (g_bfi_picture_hold) {
         g_bfi_phase = 0;
         g_bfi_stats.lit++;
-        render_scene();
+        render_scene(now_ns());
     } else if ((g_bfi_phase++ & 1) == 0) {
         g_bfi_stats.lit++;
-        render_scene();
+        render_scene(now_ns());
     } else if (vkp_render_plain(g_scene_w, g_scene_h) == 0) {
         g_bfi_stats.dark++;
     } else {
@@ -3620,8 +3635,15 @@ static void on_vsync(int64_t frame_time_ns) {
         g_tick_held = 1;
         return;
     }
-    if (g_dirty && scene_held_for_limit(now, g_scene_due_ns, g_fps_limit, g_release_unpaced)) return;
-    if (g_dirty && !scene_waits_for_game(now)) render_scene();
+    if (!g_dirty) return;
+    int64_t clock_ns = now;
+    /* A late callback must not move a capped composition deadline off its display tick. */
+    if (g_fps_limit > 0 && !g_release_unpaced && !g_zero_copy && !atomic_load(&g_stream_on) &&
+        !vkp_framegen_active() && frame_time_ns > 0 && frame_time_ns <= now &&
+        now - frame_time_ns < nominal_refresh_ns())
+        clock_ns = frame_time_ns;
+    if (scene_held_for_limit(clock_ns, g_scene_due_ns, g_fps_limit, g_release_unpaced)) return;
+    if (!scene_waits_for_game(now)) render_scene(clock_ns);
 }
 
 
@@ -5291,6 +5313,7 @@ int droiddeck_wayland_run(void) {
     }
     droiddeck_log("display", "Wayland compositor listening on %s/wayland-0", rt ? rt : "?");
     wl_log_set_handler_server(wl_log_to_session);
+    wl_display_add_protocol_logger(display, log_protocol_error, NULL);
     /* A client that falls behind reading (gamescope at a few fps) must not be dropped for a full
      * event buffer: libwayland's default is 4 KB per direction. */
     wl_display_set_default_max_buffer_size(display, 1u << 20);

@@ -6,6 +6,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define BCDEC_IMPLEMENTATION
+#define BCDEC_STATIC
+#define BCDEC_BC4BC5_PRECISE
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#include "bcdec.h"
+#pragma GCC diagnostic pop
+
 VKAPI_ATTR VkResult VKAPI_CALL vkNegotiateLoaderLayerInterfaceVersion(VkNegotiateLayerInterface *interface);
 
 struct object { void *dispatch; };
@@ -15,6 +23,7 @@ static struct object mock_lacking = {&instance_table}, mock_capable = {&instance
 static struct object mock_device = {&device_table}, mock_command_buffer = {&device_table};
 
 static VkBool32 driver_saw_dual_source;
+static bool mock_maintenance4_enabled;
 static uint32_t *driver_code;
 static size_t driver_code_count;
 static VkPipelineColorBlendAttachmentState driver_attachments[4];
@@ -23,6 +32,8 @@ static VkColorBlendEquationEXT driver_equations[4];
 static uint32_t driver_equation_count;
 static VkCompareOp driver_depth_op, driver_pipeline_depth_op;
 static VkBool32 driver_depth_test;
+static uint32_t driver_depth_op_calls, driver_next_pipeline = 0x2000;
+static VkPipeline driver_destroyed_pipeline;
 
 #define MAIN 1
 #define VOID 2
@@ -245,6 +256,7 @@ static void VKAPI_CALL mock_properties(VkPhysicalDevice physical, VkPhysicalDevi
     bool arm = physical == (VkPhysicalDevice)&mock_arm || physical == (VkPhysicalDevice)&mock_zink_arm;
     properties->vendorID = arm ? 0x13b5 : 0;
     properties->limits.maxFragmentDualSrcAttachments = physical == (VkPhysicalDevice)&mock_capable;
+    properties->limits.maxBoundDescriptorSets = 15;
 }
 
 static void VKAPI_CALL mock_properties2(VkPhysicalDevice physical, VkPhysicalDeviceProperties2 *properties)
@@ -255,6 +267,11 @@ static void VKAPI_CALL mock_properties2(VkPhysicalDevice physical, VkPhysicalDev
 static void VKAPI_CALL mock_memory_properties(VkPhysicalDevice physical, VkPhysicalDeviceMemoryProperties *properties)
 {
     memset(properties, 0, sizeof(*properties));
+    properties->memoryTypeCount = 1;
+    properties->memoryTypes[0].propertyFlags =
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    properties->memoryHeapCount = 1;
+    properties->memoryHeaps[0].size = 256u << 20;
 }
 
 static void VKAPI_CALL mock_format_properties2(VkPhysicalDevice physical, VkFormat format, VkFormatProperties2 *out)
@@ -273,6 +290,10 @@ static VkResult VKAPI_CALL mock_create_device(VkPhysicalDevice physical, const V
                                               const VkAllocationCallbacks *allocator, VkDevice *device)
 {
     driver_saw_dual_source = info->pEnabledFeatures && info->pEnabledFeatures->dualSrcBlend;
+    mock_maintenance4_enabled = false;
+    for (uint32_t i = 0; i < info->enabledExtensionCount; i++)
+        if (!strcmp(info->ppEnabledExtensionNames[i], VK_KHR_MAINTENANCE_4_EXTENSION_NAME))
+            mock_maintenance4_enabled = true;
     for (const VkBaseInStructure *p = info->pNext; p; p = p->pNext) {
         if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 &&
             ((const VkPhysicalDeviceFeatures2 *)p)->features.dualSrcBlend)
@@ -319,8 +340,16 @@ static VkResult VKAPI_CALL mock_create_graphics_pipelines(VkDevice device, VkPip
     capture_code(module->pCode, module->codeSize);
     if (infos[0].pDepthStencilState)
         driver_pipeline_depth_op = infos[0].pDepthStencilState->depthCompareOp;
-    pipelines[0] = (VkPipeline)0x2000;
+    pipelines[0] = (VkPipeline)(uintptr_t)driver_next_pipeline++;
     return VK_SUCCESS;
+}
+
+static void VKAPI_CALL mock_bind_pipeline(VkCommandBuffer cmd, VkPipelineBindPoint point, VkPipeline pipeline) {}
+
+static void VKAPI_CALL mock_destroy_pipeline(VkDevice device, VkPipeline pipeline,
+                                             const VkAllocationCallbacks *allocator)
+{
+    driver_destroyed_pipeline = pipeline;
 }
 
 static VkResult VKAPI_CALL mock_begin_command_buffer(VkCommandBuffer cmd, const VkCommandBufferBeginInfo *info)
@@ -336,6 +365,7 @@ static void VKAPI_CALL mock_set_depth_test(VkCommandBuffer cmd, VkBool32 enable)
 static void VKAPI_CALL mock_set_depth_op(VkCommandBuffer cmd, VkCompareOp op)
 {
     driver_depth_op = op;
+    driver_depth_op_calls++;
 }
 
 static void VKAPI_CALL mock_set_blend_equation(VkCommandBuffer cmd, uint32_t first, uint32_t count,
@@ -346,6 +376,137 @@ static void VKAPI_CALL mock_set_blend_equation(VkCommandBuffer cmd, uint32_t fir
     if (first + count > driver_equation_count)
         driver_equation_count = first + count;
 }
+
+struct mock_mem {
+    uint8_t *data;
+    VkDeviceSize size;
+    bool used;
+};
+
+struct mock_buf {
+    VkDeviceSize size;
+    struct mock_mem *mem;
+    VkDeviceSize offset;
+    bool used;
+};
+
+static struct mock_mem mock_mems[32];
+static struct mock_buf mock_bufs[32];
+static uint64_t mock_next_handle = 0x10000;
+static const uint8_t *driver_copy_src;
+static VkBufferImageCopy driver_copy_region;
+static uint32_t driver_copy_count;
+
+static VkResult VKAPI_CALL mock_create_image(VkDevice device, const VkImageCreateInfo *info,
+                                             const VkAllocationCallbacks *allocator, VkImage *image)
+{
+    *image = (VkImage)(uintptr_t)(mock_next_handle++);
+    return VK_SUCCESS;
+}
+
+static void VKAPI_CALL mock_destroy_image(VkDevice device, VkImage image, const VkAllocationCallbacks *allocator) {}
+
+static VkResult VKAPI_CALL mock_create_buffer(VkDevice device, const VkBufferCreateInfo *info,
+                                              const VkAllocationCallbacks *allocator, VkBuffer *buffer)
+{
+    for (size_t i = 0; i < 32; i++) {
+        if (!mock_bufs[i].used) {
+            mock_bufs[i] = (struct mock_buf){.size = info->size, .used = true};
+            *buffer = (VkBuffer)&mock_bufs[i];
+            return VK_SUCCESS;
+        }
+    }
+    return VK_ERROR_OUT_OF_HOST_MEMORY;
+}
+
+static void VKAPI_CALL mock_destroy_buffer(VkDevice device, VkBuffer buffer, const VkAllocationCallbacks *allocator)
+{
+    if (buffer)
+        ((struct mock_buf *)buffer)->used = false;
+}
+
+static void VKAPI_CALL mock_get_buffer_memory_requirements(VkDevice device, VkBuffer buffer,
+                                                           VkMemoryRequirements *req)
+{
+    memset(req, 0, sizeof(*req));
+    req->size = ((struct mock_buf *)buffer)->size;
+    req->alignment = 64;
+    req->memoryTypeBits = 1;
+}
+
+static VkResult VKAPI_CALL mock_allocate_memory(VkDevice device, const VkMemoryAllocateInfo *info,
+                                                const VkAllocationCallbacks *allocator, VkDeviceMemory *memory)
+{
+    for (size_t i = 0; i < 32; i++) {
+        if (!mock_mems[i].used) {
+            mock_mems[i].data = calloc(1, info->allocationSize);
+            mock_mems[i].size = info->allocationSize;
+            mock_mems[i].used = true;
+            *memory = (VkDeviceMemory)&mock_mems[i];
+            return VK_SUCCESS;
+        }
+    }
+    return VK_ERROR_OUT_OF_HOST_MEMORY;
+}
+
+static void VKAPI_CALL mock_free_memory(VkDevice device, VkDeviceMemory memory, const VkAllocationCallbacks *allocator)
+{
+    if (memory) {
+        struct mock_mem *m = (struct mock_mem *)memory;
+        free(m->data);
+        memset(m, 0, sizeof(*m));
+    }
+}
+
+static VkResult VKAPI_CALL mock_bind_buffer_memory(VkDevice device, VkBuffer buffer, VkDeviceMemory memory,
+                                                   VkDeviceSize offset)
+{
+    struct mock_buf *b = (struct mock_buf *)buffer;
+    b->mem = (struct mock_mem *)memory;
+    b->offset = offset;
+    return VK_SUCCESS;
+}
+
+static VkResult VKAPI_CALL mock_map_memory(VkDevice device, VkDeviceMemory memory, VkDeviceSize offset,
+                                           VkDeviceSize size, VkMemoryMapFlags flags, void **data)
+{
+    struct mock_mem *m = (struct mock_mem *)memory;
+    *data = m->data + offset;
+    return VK_SUCCESS;
+}
+
+static void VKAPI_CALL mock_unmap_memory(VkDevice device, VkDeviceMemory memory) {}
+
+static VkResult VKAPI_CALL mock_allocate_command_buffers(VkDevice device, const VkCommandBufferAllocateInfo *info,
+                                                         VkCommandBuffer *buffers)
+{
+    for (uint32_t i = 0; i < info->commandBufferCount; i++)
+        buffers[i] = (VkCommandBuffer)&mock_command_buffer;
+    return VK_SUCCESS;
+}
+
+static void VKAPI_CALL mock_free_command_buffers(VkDevice device, VkCommandPool pool, uint32_t count,
+                                                 const VkCommandBuffer *buffers) {}
+
+static VkResult VKAPI_CALL mock_reset_command_buffer(VkCommandBuffer cmd, VkCommandBufferResetFlags flags)
+{
+    return VK_SUCCESS;
+}
+
+static void VKAPI_CALL mock_destroy_command_pool(VkDevice device, VkCommandPool pool,
+                                                 const VkAllocationCallbacks *allocator) {}
+
+static void VKAPI_CALL mock_cmd_copy_buffer_to_image(VkCommandBuffer cmd, VkBuffer buffer, VkImage image,
+                                                     VkImageLayout layout, uint32_t count,
+                                                     const VkBufferImageCopy *regions)
+{
+    struct mock_buf *b = (struct mock_buf *)buffer;
+    driver_copy_src = b->mem->data + b->offset;
+    driver_copy_region = regions[0];
+    driver_copy_count = count;
+}
+
+static void VKAPI_CALL mock_cmd_copy_buffer_to_image2(VkCommandBuffer cmd, const VkCopyBufferToImageInfo2 *info) {}
 
 #define MOCK(name, function) if (!strcmp(requested, name)) return (PFN_vkVoidFunction)function
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL mock_gipa(VkInstance instance, const char *requested)
@@ -364,6 +525,9 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL mock_gipa(VkInstance instance, c
     return NULL;
 }
 
+static void VKAPI_CALL mock_buffer_requirements_khr(VkDevice device, const VkDeviceBufferMemoryRequirements *info,
+                                                     VkMemoryRequirements2 *requirements);
+
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL mock_gdpa(VkDevice device, const char *requested)
 {
     MOCK("vkDestroyDevice", mock_destroy_device);
@@ -374,20 +538,59 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL mock_gdpa(VkDevice device, const
     MOCK("vkBeginCommandBuffer", mock_begin_command_buffer);
     MOCK("vkCmdSetDepthTestEnable", mock_set_depth_test);
     MOCK("vkCmdSetDepthCompareOp", mock_set_depth_op);
+    MOCK("vkCmdBindPipeline", mock_bind_pipeline);
+    MOCK("vkDestroyPipeline", mock_destroy_pipeline);
+    if (!strcmp(requested, "vkGetDeviceBufferMemoryRequirementsKHR"))
+        return mock_maintenance4_enabled ? (PFN_vkVoidFunction)mock_buffer_requirements_khr : NULL;
+    MOCK("vkNotARealCommandKHR", mock_begin_command_buffer);
+    MOCK("vkCreateImage", mock_create_image);
+    MOCK("vkDestroyImage", mock_destroy_image);
+    MOCK("vkCreateBuffer", mock_create_buffer);
+    MOCK("vkDestroyBuffer", mock_destroy_buffer);
+    MOCK("vkGetBufferMemoryRequirements", mock_get_buffer_memory_requirements);
+    MOCK("vkAllocateMemory", mock_allocate_memory);
+    MOCK("vkFreeMemory", mock_free_memory);
+    MOCK("vkBindBufferMemory", mock_bind_buffer_memory);
+    MOCK("vkMapMemory", mock_map_memory);
+    MOCK("vkUnmapMemory", mock_unmap_memory);
+    MOCK("vkAllocateCommandBuffers", mock_allocate_command_buffers);
+    MOCK("vkFreeCommandBuffers", mock_free_command_buffers);
+    MOCK("vkResetCommandBuffer", mock_reset_command_buffer);
+    MOCK("vkDestroyCommandPool", mock_destroy_command_pool);
+    MOCK("vkCmdCopyBufferToImage", mock_cmd_copy_buffer_to_image);
+    MOCK("vkCmdCopyBufferToImage2", mock_cmd_copy_buffer_to_image2);
     return NULL;
+}
+
+static void VKAPI_CALL mock_buffer_requirements_khr(VkDevice device, const VkDeviceBufferMemoryRequirements *info,
+                                                     VkMemoryRequirements2 *requirements)
+{
+    requirements->memoryRequirements.memoryTypeBits = 1;
 }
 
 static PFN_vkGetInstanceProcAddr layer_gipa;
 static PFN_vkGetDeviceProcAddr layer_gdpa;
 
-static VkResult create_device(VkPhysicalDevice physical, const void *chain, const VkPhysicalDeviceFeatures *enabled,
-                              VkDevice *device)
+static VkResult create_device_with_extensions(VkPhysicalDevice physical, const void *chain,
+                                              const VkPhysicalDeviceFeatures *enabled,
+                                              const char *const *extensions, uint32_t extension_count,
+                                              VkDevice *device)
 {
     VkLayerDeviceLink link = {NULL, mock_gipa, mock_gdpa};
     VkLayerDeviceCreateInfo loader = {VK_STRUCTURE_TYPE_LOADER_DEVICE_CREATE_INFO, chain, VK_LAYER_LINK_INFO, {&link}};
-    VkDeviceCreateInfo info = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &loader, 0, 0, NULL, 0, NULL, 0, NULL, enabled};
+    VkDeviceCreateInfo info = {
+        .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &loader,
+        .enabledExtensionCount = extension_count, .ppEnabledExtensionNames = extensions,
+        .pEnabledFeatures = enabled,
+    };
     PFN_vkCreateDevice create = (PFN_vkCreateDevice)layer_gipa((VkInstance)&mock_instance, "vkCreateDevice");
     return create(physical, &info, NULL, device);
+}
+
+static VkResult create_device(VkPhysicalDevice physical, const void *chain, const VkPhysicalDeviceFeatures *enabled,
+                              VkDevice *device)
+{
+    return create_device_with_extensions(physical, chain, enabled, NULL, 0, device);
 }
 
 static void destroy_device(VkDevice device)
@@ -556,7 +759,32 @@ static void test_capable_device(void)
     destroy_device(device);
 }
 
-static void create_depth_pipeline(VkDevice device, const VkPipelineDepthStencilStateCreateInfo *depth,
+static void test_descriptor_set_limit(void)
+{
+    VkPhysicalDevice arm = (VkPhysicalDevice)&mock_arm;
+    VkPhysicalDeviceProperties properties;
+    ((PFN_vkGetPhysicalDeviceProperties)layer_gipa((VkInstance)&mock_instance, "vkGetPhysicalDeviceProperties"))(
+        arm, &properties);
+    assert(properties.limits.maxBoundDescriptorSets == 8);
+
+    VkPhysicalDeviceProperties2 properties2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+    ((PFN_vkGetPhysicalDeviceProperties2)layer_gipa((VkInstance)&mock_instance, "vkGetPhysicalDeviceProperties2"))(
+        arm, &properties2);
+    assert(properties2.properties.limits.maxBoundDescriptorSets == 8);
+
+    VkPhysicalDevice other = (VkPhysicalDevice)&mock_capable;
+    ((PFN_vkGetPhysicalDeviceProperties)layer_gipa((VkInstance)&mock_instance, "vkGetPhysicalDeviceProperties"))(
+        other, &properties);
+    assert(properties.limits.maxBoundDescriptorSets == 15);
+    properties2 = (VkPhysicalDeviceProperties2){.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+    ((PFN_vkGetPhysicalDeviceProperties2)layer_gipa((VkInstance)&mock_instance, "vkGetPhysicalDeviceProperties2"))(
+        other, &properties2);
+    assert(properties2.properties.limits.maxBoundDescriptorSets == 15);
+}
+
+static VkPipelineCreateFlags depth_pipeline_flags;
+
+static VkPipeline create_depth_pipeline(VkDevice device, const VkPipelineDepthStencilStateCreateInfo *depth,
                                   const VkDynamicState *dynamic, uint32_t dynamic_count)
 {
     struct spirv plain;
@@ -570,6 +798,7 @@ static void create_depth_pipeline(VkDevice device, const VkPipelineDepthStencilS
     VkPipelineDynamicStateCreateInfo states = {VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, NULL, 0,
                                                dynamic_count, dynamic};
     VkGraphicsPipelineCreateInfo info = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .stageCount = 1,
+                                         .flags = depth_pipeline_flags,
                                          .pStages = &stage, .pDepthStencilState = depth, .pColorBlendState = &blend,
                                          .pDynamicState = dynamic_count ? &states : NULL};
     VkPipeline pipeline;
@@ -577,6 +806,25 @@ static void create_depth_pipeline(VkDevice device, const VkPipelineDepthStencilS
     PFN_vkCreateGraphicsPipelines create =
         (PFN_vkCreateGraphicsPipelines)layer_gdpa(device, "vkCreateGraphicsPipelines");
     assert(create(device, VK_NULL_HANDLE, 1, &info, NULL, &pipeline) == VK_SUCCESS);
+    return pipeline;
+}
+
+static void test_promoted_command_aliases(void)
+{
+    VkDevice device;
+    VkPhysicalDeviceFeatures enabled = {.dualSrcBlend = VK_TRUE};
+    const char *maintenance4[] = {VK_KHR_MAINTENANCE_4_EXTENSION_NAME};
+
+    assert(create_device_with_extensions((VkPhysicalDevice)&mock_lacking, NULL, &enabled,
+                                         maintenance4, 1, &device) == VK_SUCCESS);
+    assert(layer_gdpa(device, "vkGetDeviceBufferMemoryRequirements") ==
+           (PFN_vkVoidFunction)mock_buffer_requirements_khr);
+    assert(layer_gdpa(device, "vkNotARealCommand") == NULL);
+    destroy_device(device);
+
+    assert(create_device((VkPhysicalDevice)&mock_lacking, NULL, &enabled, &device) == VK_SUCCESS);
+    assert(layer_gdpa(device, "vkGetDeviceBufferMemoryRequirements") == NULL);
+    destroy_device(device);
 }
 
 static void test_depth_compare_op(void)
@@ -588,12 +836,26 @@ static void test_depth_compare_op(void)
     PFN_vkCmdSetDepthTestEnable set_test =
         (PFN_vkCmdSetDepthTestEnable)layer_gdpa(device, "vkCmdSetDepthTestEnable");
     PFN_vkCmdSetDepthCompareOp set_op = (PFN_vkCmdSetDepthCompareOp)layer_gdpa(device, "vkCmdSetDepthCompareOp");
+    PFN_vkCmdBindPipeline bind = (PFN_vkCmdBindPipeline)layer_gdpa(device, "vkCmdBindPipeline");
+    PFN_vkDestroyPipeline destroy = (PFN_vkDestroyPipeline)layer_gdpa(device, "vkDestroyPipeline");
     assert((PFN_vkVoidFunction)set_test != (PFN_vkVoidFunction)mock_set_depth_test);
     assert((PFN_vkVoidFunction)set_op != (PFN_vkVoidFunction)mock_set_depth_op);
+    assert((PFN_vkVoidFunction)bind != (PFN_vkVoidFunction)mock_bind_pipeline);
+    assert((PFN_vkVoidFunction)destroy != (PFN_vkVoidFunction)mock_destroy_pipeline);
 
     VkCommandBuffer cmd = (VkCommandBuffer)&mock_command_buffer;
     VkCommandBufferBeginInfo begin_info = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    VkPipelineDepthStencilStateCreateInfo depth = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+                                                   .depthCompareOp = VK_COMPARE_OP_NEVER};
+    const VkDynamicState both[] = {VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE, VK_DYNAMIC_STATE_DEPTH_COMPARE_OP};
+    const VkDynamicState op_only[] = {VK_DYNAMIC_STATE_DEPTH_COMPARE_OP};
+    const VkDynamicState test_only[] = {VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE};
+
+    /* The test enable and the compare op are both dynamic: the layer follows the application. */
+    VkPipeline dynamic_both = create_depth_pipeline(device, &depth, both, 2);
+    assert(driver_pipeline_depth_op == VK_COMPARE_OP_NEVER);
     assert(begin(cmd, &begin_info) == VK_SUCCESS);
+    bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, dynamic_both);
     set_op(cmd, VK_COMPARE_OP_LESS);
     assert(driver_depth_op == VK_COMPARE_OP_LESS);
     set_test(cmd, VK_FALSE);
@@ -607,17 +869,304 @@ static void test_depth_compare_op(void)
     set_op(cmd, VK_COMPARE_OP_GREATER);
     assert(driver_depth_op == VK_COMPARE_OP_GREATER);
 
-    VkPipelineDepthStencilStateCreateInfo depth = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
-                                                   .depthCompareOp = VK_COMPARE_OP_NEVER};
+    /* A static compare op must never be set by the layer, whatever the application does with the test enable. */
+    VkPipeline static_op = create_depth_pipeline(device, &depth, test_only, 1);
+    assert(begin(cmd, &begin_info) == VK_SUCCESS);
+    bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, static_op);
+    driver_depth_op_calls = 0;
+    set_test(cmd, VK_FALSE);
+    set_test(cmd, VK_TRUE);
+    assert(driver_depth_op_calls == 0);
+    /* Without any pipeline bound the compare op is not dynamic either. */
+    assert(begin(cmd, &begin_info) == VK_SUCCESS);
+    set_test(cmd, VK_FALSE);
+    assert(driver_depth_op_calls == 0);
+    /* Compute binds do not matter. */
+    bind(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, dynamic_both);
+    set_test(cmd, VK_FALSE);
+    assert(driver_depth_op_calls == 0);
+
+    /* A static test enable that is off: binding a pipeline with a dynamic compare op forwards ALWAYS, and a later
+     * application op is kept off the driver until a pipeline with the test on binds. */
+    VkPipeline off_static = create_depth_pipeline(device, &depth, op_only, 1);
+    depth.depthTestEnable = VK_TRUE;
+    VkPipeline on_static = create_depth_pipeline(device, &depth, op_only, 1);
+    assert(begin(cmd, &begin_info) == VK_SUCCESS);
+    driver_depth_op = VK_COMPARE_OP_LESS;
+    bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, off_static);
+    assert(driver_depth_op == VK_COMPARE_OP_ALWAYS);
+    set_op(cmd, VK_COMPARE_OP_GREATER);
+    assert(driver_depth_op == VK_COMPARE_OP_ALWAYS);
+    bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, on_static);
+    assert(driver_depth_op == VK_COMPARE_OP_GREATER);
+    set_op(cmd, VK_COMPARE_OP_LESS_OR_EQUAL);
+    assert(driver_depth_op == VK_COMPARE_OP_LESS_OR_EQUAL);
+    bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, off_static);
+    assert(driver_depth_op == VK_COMPARE_OP_ALWAYS);
+
+    /* A pipeline with a dynamic test enable makes the enable a dynamic value again: unknown until the application
+     * sets it, so an application op passes through. */
+    assert(begin(cmd, &begin_info) == VK_SUCCESS);
+    bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, off_static);
+    bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, dynamic_both);
+    set_op(cmd, VK_COMPARE_OP_GREATER);
+    assert(driver_depth_op == VK_COMPARE_OP_GREATER);
+    /* A test enable set through the dynamic command is not replaced by binding another dynamic pipeline. */
+    set_test(cmd, VK_FALSE);
+    assert(driver_depth_op == VK_COMPARE_OP_ALWAYS);
+    bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, dynamic_both);
+    assert(driver_depth_op == VK_COMPARE_OP_ALWAYS);
+    set_test(cmd, VK_TRUE);
+    assert(driver_depth_op == VK_COMPARE_OP_GREATER);
+
+    /* A pipeline without depth/stencil state leaves the enable alone; the enable set before it still applies. */
+    VkPipeline no_depth_state = create_depth_pipeline(device, NULL, NULL, 0);
+    assert(begin(cmd, &begin_info) == VK_SUCCESS);
+    bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, dynamic_both);
+    set_test(cmd, VK_TRUE);
+    bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, no_depth_state);
+    set_op(cmd, VK_COMPARE_OP_LESS);
+    assert(driver_depth_op == VK_COMPARE_OP_LESS);
+    bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, dynamic_both);
+    assert(driver_depth_op == VK_COMPARE_OP_LESS);
+
+    /* A pipeline library takes its depth state from elsewhere: the layer leaves such a pipeline alone. */
+    depth_pipeline_flags = VK_PIPELINE_CREATE_LIBRARY_BIT_KHR;
+    VkPipeline library = create_depth_pipeline(device, &depth, op_only, 1);
+    depth_pipeline_flags = 0;
+    assert(begin(cmd, &begin_info) == VK_SUCCESS);
+    driver_depth_op_calls = 0;
+    bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, library);
+    set_test(cmd, VK_FALSE);
+    assert(driver_depth_op_calls == 0);
+
+    /* A destroyed pipeline is forgotten and reaches the driver. */
+    destroy(device, on_static, NULL);
+    assert(driver_destroyed_pipeline == on_static);
+    assert(begin(cmd, &begin_info) == VK_SUCCESS);
+    driver_depth_op_calls = 0;
+    bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, on_static);
+    assert(driver_depth_op_calls == 0);
+
+    /* Pipeline creation still rewrites a static compare op while the static test is off. */
+    depth.depthTestEnable = VK_FALSE;
+    depth.depthCompareOp = VK_COMPARE_OP_NEVER;
     create_depth_pipeline(device, &depth, NULL, 0);
     assert(driver_pipeline_depth_op == VK_COMPARE_OP_ALWAYS && depth.depthCompareOp == VK_COMPARE_OP_NEVER);
-    const VkDynamicState dynamic[] = {VK_DYNAMIC_STATE_DEPTH_COMPARE_OP};
-    create_depth_pipeline(device, &depth, dynamic, 1);
+    create_depth_pipeline(device, &depth, op_only, 1);
     assert(driver_pipeline_depth_op == VK_COMPARE_OP_NEVER);
     depth.depthTestEnable = VK_TRUE;
     depth.depthCompareOp = VK_COMPARE_OP_LESS;
     create_depth_pipeline(device, &depth, NULL, 0);
     assert(driver_pipeline_depth_op == VK_COMPARE_OP_LESS);
+    destroy_device(device);
+}
+
+static void ref_decode_block(VkFormat fmt, const uint8_t *block, uint8_t *texels)
+{
+    switch (fmt) {
+    case VK_FORMAT_BC1_RGB_UNORM_BLOCK:
+    case VK_FORMAT_BC1_RGB_SRGB_BLOCK:
+        bcdec_bc1(block, texels, 16);
+        for (int i = 0; i < 16; i++)
+            texels[i * 4 + 3] = 0xff;
+        break;
+    case VK_FORMAT_BC1_RGBA_UNORM_BLOCK:
+    case VK_FORMAT_BC1_RGBA_SRGB_BLOCK:
+        bcdec_bc1(block, texels, 16);
+        break;
+    case VK_FORMAT_BC2_UNORM_BLOCK:
+    case VK_FORMAT_BC2_SRGB_BLOCK:
+        bcdec_bc2(block, texels, 16);
+        break;
+    case VK_FORMAT_BC3_UNORM_BLOCK:
+    case VK_FORMAT_BC3_SRGB_BLOCK:
+        bcdec_bc3(block, texels, 16);
+        break;
+    case VK_FORMAT_BC4_UNORM_BLOCK:
+        bcdec_bc4(block, texels, 4, 0);
+        break;
+    case VK_FORMAT_BC4_SNORM_BLOCK:
+        bcdec_bc4(block, texels, 4, 1);
+        break;
+    case VK_FORMAT_BC5_UNORM_BLOCK:
+        bcdec_bc5(block, texels, 8, 0);
+        break;
+    case VK_FORMAT_BC5_SNORM_BLOCK:
+        bcdec_bc5(block, texels, 8, 1);
+        break;
+    case VK_FORMAT_BC6H_UFLOAT_BLOCK:
+    case VK_FORMAT_BC6H_SFLOAT_BLOCK: {
+        uint16_t rgb[16 * 3];
+        bcdec_bc6h_half(block, rgb, 12, fmt == VK_FORMAT_BC6H_SFLOAT_BLOCK);
+        uint16_t *rgba = (uint16_t *)texels;
+        for (int i = 0; i < 16; i++) {
+            rgba[i * 4 + 0] = rgb[i * 3 + 0];
+            rgba[i * 4 + 1] = rgb[i * 3 + 1];
+            rgba[i * 4 + 2] = rgb[i * 3 + 2];
+            rgba[i * 4 + 3] = 0x3c00;
+        }
+        break;
+    }
+    case VK_FORMAT_BC7_UNORM_BLOCK:
+    case VK_FORMAT_BC7_SRGB_BLOCK:
+        bcdec_bc7(block, texels, 16);
+        break;
+    default:
+        assert(0);
+    }
+}
+
+static void ref_decode_region(VkFormat fmt, uint32_t block_bytes, uint32_t texel_bytes, const uint8_t *in,
+                              uint8_t *out, uint32_t width, uint32_t height, uint32_t slices,
+                              uint32_t row_length, uint32_t image_height)
+{
+    uint32_t row_texels = row_length ? row_length : width;
+    uint32_t height_texels = image_height ? image_height : height;
+    size_t source_row = (size_t)((row_texels + 3) / 4) * block_bytes;
+    size_t source_slice = (size_t)((height_texels + 3) / 4) * source_row;
+    size_t row_bytes = (size_t)width * texel_bytes;
+    uint8_t texels[16 * 8];
+    for (uint32_t s = 0; s < slices; s++) {
+        for (uint32_t by = 0; by < (height + 3) / 4; by++) {
+            for (uint32_t bx = 0; bx < (width + 3) / 4; bx++) {
+                ref_decode_block(fmt, in + (size_t)s * source_slice + (size_t)by * source_row +
+                                      (size_t)bx * block_bytes, texels);
+                for (uint32_t y = 0; y < 4 && by * 4 + y < height; y++) {
+                    uint32_t cols = width - bx * 4 < 4 ? width - bx * 4 : 4;
+                    memcpy(out + ((size_t)s * height + by * 4 + y) * row_bytes + (size_t)bx * 4 * texel_bytes,
+                           texels + (size_t)y * 4 * texel_bytes, (size_t)cols * texel_bytes);
+                }
+            }
+        }
+    }
+}
+
+static void test_bc_decode(void)
+{
+    VkDevice device;
+    VkPhysicalDeviceFeatures enabled = {.textureCompressionBC = VK_TRUE};
+    assert(create_device((VkPhysicalDevice)&mock_lacking, NULL, &enabled, &device) == VK_SUCCESS);
+
+    PFN_vkCreateImage create_image = (PFN_vkCreateImage)layer_gdpa(device, "vkCreateImage");
+    PFN_vkDestroyImage destroy_image = (PFN_vkDestroyImage)layer_gdpa(device, "vkDestroyImage");
+    PFN_vkCreateBuffer create_buffer = (PFN_vkCreateBuffer)layer_gdpa(device, "vkCreateBuffer");
+    PFN_vkDestroyBuffer destroy_buffer = (PFN_vkDestroyBuffer)layer_gdpa(device, "vkDestroyBuffer");
+    PFN_vkGetBufferMemoryRequirements get_buf_req =
+        (PFN_vkGetBufferMemoryRequirements)layer_gdpa(device, "vkGetBufferMemoryRequirements");
+    PFN_vkAllocateMemory alloc_mem = (PFN_vkAllocateMemory)layer_gdpa(device, "vkAllocateMemory");
+    PFN_vkFreeMemory free_mem = (PFN_vkFreeMemory)layer_gdpa(device, "vkFreeMemory");
+    PFN_vkBindBufferMemory bind_buf = (PFN_vkBindBufferMemory)layer_gdpa(device, "vkBindBufferMemory");
+    PFN_vkMapMemory map_mem = (PFN_vkMapMemory)layer_gdpa(device, "vkMapMemory");
+    PFN_vkUnmapMemory unmap_mem = (PFN_vkUnmapMemory)layer_gdpa(device, "vkUnmapMemory");
+    PFN_vkAllocateCommandBuffers alloc_cmds =
+        (PFN_vkAllocateCommandBuffers)layer_gdpa(device, "vkAllocateCommandBuffers");
+    PFN_vkFreeCommandBuffers free_cmds =
+        (PFN_vkFreeCommandBuffers)layer_gdpa(device, "vkFreeCommandBuffers");
+    PFN_vkResetCommandBuffer reset_cmd =
+        (PFN_vkResetCommandBuffer)layer_gdpa(device, "vkResetCommandBuffer");
+    PFN_vkCmdCopyBufferToImage copy_b2i =
+        (PFN_vkCmdCopyBufferToImage)layer_gdpa(device, "vkCmdCopyBufferToImage");
+    PFN_vkCmdCopyBufferToImage2 copy_b2i2 =
+        (PFN_vkCmdCopyBufferToImage2)layer_gdpa(device, "vkCmdCopyBufferToImage2");
+
+    VkDeviceSize src_size = 512u << 10;
+    VkBufferCreateInfo bci = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = src_size};
+    VkBuffer src_buf;
+    assert(create_buffer(device, &bci, NULL, &src_buf) == VK_SUCCESS);
+    VkMemoryRequirements req;
+    get_buf_req(device, src_buf, &req);
+    VkMemoryAllocateInfo mai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = req.size};
+    VkDeviceMemory src_mem;
+    assert(alloc_mem(device, &mai, NULL, &src_mem) == VK_SUCCESS);
+    assert(bind_buf(device, src_buf, src_mem, 0) == VK_SUCCESS);
+    void *mapped = NULL;
+    assert(map_mem(device, src_mem, 0, src_size, 0, &mapped) == VK_SUCCESS);
+    uint8_t *src = mapped;
+    uint32_t seed = 0x9e3779b9u;
+    for (size_t i = 0; i < src_size; i++) {
+        seed = seed * 1664525u + 1013904223u;
+        src[i] = (uint8_t)(seed >> 24);
+    }
+    /* Force a BC1 block with c0 <= c1 and 1-bit transparent indices to test opaque RGB vs RGBA. */
+    src[0] = 0x00; src[1] = 0x00; src[2] = 0xff; src[3] = 0xff;
+    src[4] = 0xff; src[5] = 0xff; src[6] = 0xff; src[7] = 0xff;
+
+    VkCommandBufferAllocateInfo cbai = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandBufferCount = 1};
+    VkCommandBuffer cmd;
+    assert(alloc_cmds(device, &cbai, &cmd) == VK_SUCCESS);
+
+    static const struct {
+        VkFormat fmt;
+        uint32_t block_bytes;
+        uint32_t texel_bytes;
+    } fmts[] = {
+        {VK_FORMAT_BC1_RGB_UNORM_BLOCK, 8, 4},   {VK_FORMAT_BC1_RGB_SRGB_BLOCK, 8, 4},
+        {VK_FORMAT_BC1_RGBA_UNORM_BLOCK, 8, 4},  {VK_FORMAT_BC1_RGBA_SRGB_BLOCK, 8, 4},
+        {VK_FORMAT_BC2_UNORM_BLOCK, 16, 4},      {VK_FORMAT_BC2_SRGB_BLOCK, 16, 4},
+        {VK_FORMAT_BC3_UNORM_BLOCK, 16, 4},      {VK_FORMAT_BC3_SRGB_BLOCK, 16, 4},
+        {VK_FORMAT_BC4_UNORM_BLOCK, 8, 1},       {VK_FORMAT_BC4_SNORM_BLOCK, 8, 1},
+        {VK_FORMAT_BC5_UNORM_BLOCK, 16, 2},      {VK_FORMAT_BC5_SNORM_BLOCK, 16, 2},
+        {VK_FORMAT_BC6H_UFLOAT_BLOCK, 16, 8},    {VK_FORMAT_BC6H_SFLOAT_BLOCK, 16, 8},
+        {VK_FORMAT_BC7_UNORM_BLOCK, 16, 4},      {VK_FORMAT_BC7_SRGB_BLOCK, 16, 4},
+    };
+    static const struct {
+        uint32_t w, h, layers, row_len, img_h;
+        bool remaining_layers;
+    } cases[] = {
+        {1, 1, 1, 0, 0, false},
+        {3, 5, 1, 0, 0, false},
+        {7, 9, 2, 12, 16, true},
+        {256, 256, 1, 0, 0, false},
+    };
+
+    uint8_t *ref = malloc(512u << 10);
+    assert(ref);
+    for (size_t fi = 0; fi < sizeof(fmts) / sizeof(fmts[0]); fi++) {
+        for (size_t ci = 0; ci < sizeof(cases) / sizeof(cases[0]); ci++) {
+            if (cases[ci].w == 256 && fi != 0 && fi != 12 && fi != 14)
+                continue;
+            VkImageCreateInfo ici = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
+                                     .format = fmts[fi].fmt, .extent = {cases[ci].w, cases[ci].h, 1},
+                                     .mipLevels = 1, .arrayLayers = cases[ci].layers};
+            VkImage img;
+            assert(create_image(device, &ici, NULL, &img) == VK_SUCCESS);
+
+            VkDeviceSize out_size = (VkDeviceSize)cases[ci].w * cases[ci].h * cases[ci].layers * fmts[fi].texel_bytes;
+            VkBufferImageCopy r = {
+                .bufferOffset = 0,
+                .bufferRowLength = cases[ci].row_len,
+                .bufferImageHeight = cases[ci].img_h,
+                .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0,
+                                     cases[ci].remaining_layers ? VK_REMAINING_ARRAY_LAYERS : cases[ci].layers},
+                .imageExtent = {cases[ci].w, cases[ci].h, 1},
+            };
+            driver_copy_count = 0;
+            if (ci == 1) {
+                VkBufferImageCopy2 r2 = {.sType = VK_STRUCTURE_TYPE_BUFFER_IMAGE_COPY_2, .bufferOffset = r.bufferOffset,
+                                         .bufferRowLength = r.bufferRowLength, .bufferImageHeight = r.bufferImageHeight,
+                                         .imageSubresource = r.imageSubresource, .imageExtent = r.imageExtent};
+                VkCopyBufferToImageInfo2 info2 = {.sType = VK_STRUCTURE_TYPE_COPY_BUFFER_TO_IMAGE_INFO_2,
+                                                  .srcBuffer = src_buf, .dstImage = img, .regionCount = 1,
+                                                  .pRegions = &r2};
+                copy_b2i2(cmd, &info2);
+            } else {
+                copy_b2i(cmd, src_buf, img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r);
+            }
+            assert(driver_copy_count == 1);
+            ref_decode_region(fmts[fi].fmt, fmts[fi].block_bytes, fmts[fi].texel_bytes, src, ref,
+                              cases[ci].w, cases[ci].h, cases[ci].layers, cases[ci].row_len, cases[ci].img_h);
+            assert(!memcmp(driver_copy_src + driver_copy_region.bufferOffset, ref, out_size));
+            assert(reset_cmd(cmd, 0) == VK_SUCCESS);
+            destroy_image(device, img, NULL);
+        }
+    }
+
+    free(ref);
+    free_cmds(device, VK_NULL_HANDLE, 1, &cmd);
+    unmap_mem(device, src_mem);
+    destroy_buffer(device, src_buf, NULL);
+    free_mem(device, src_mem, NULL);
     destroy_device(device);
 }
 
@@ -645,7 +1194,10 @@ int main(int argc, char **argv)
     test_geometry_shader_hidden_from_zink();
     test_lacking_device();
     test_capable_device();
+    test_descriptor_set_limit();
     test_depth_compare_op();
+    test_promoted_command_aliases();
+    test_bc_decode();
 
     ((PFN_vkDestroyInstance)layer_gipa(instance, "vkDestroyInstance"))(instance, NULL);
     free(driver_code);
