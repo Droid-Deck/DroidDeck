@@ -4838,6 +4838,39 @@ class ForeignSystemDllTest(unittest.TestCase):
             self.assertEqual(0x8664, MODULE["pe_machine"](windows / "system32/ucrtbase.dll"))
             self.assertEqual([], self.run_repair(Path(tmp) / "missing", proton))
 
+    def test_next_launch_completes_an_interrupted_foreign_dll_replacement(self):
+        with tempfile.TemporaryDirectory() as root:
+          proton, compat, windows = self.prefix(root)
+          dll = windows / "system32/ucrtbase.dll"
+          original = pe_image(0x8664)
+          dll.write_bytes(original)
+          replace = os.replace
+
+          def interrupt_after_backup(source, destination):
+            replace(source, destination)
+            if source == dll:
+              raise SystemExit
+
+          with patch("os.replace", side_effect=interrupt_after_backup), self.assertRaises(SystemExit):
+            self.run_repair(compat, proton)
+          self.assertFalse(dll.exists())
+          MODULE["restore_compatible_system_dlls"](str(compat), str(proton))
+          self.assertEqual(0xAA64, MODULE["pe_machine"](dll))
+          self.assertEqual(original, dll.with_suffix(".dll.foreign-arch").read_bytes())
+          self.assertFalse(dll.with_suffix(".dll.dd-new").is_symlink())
+
+    def test_a_backup_alone_or_an_unrelated_staging_link_does_not_recreate_a_deleted_dll(self):
+        with tempfile.TemporaryDirectory() as root:
+          proton, compat, windows = self.prefix(root)
+          system = windows / "system32"
+          for name in ("ucrtbase.dll", "rpcrt4.dll"):
+            (system / (name + ".foreign-arch")).write_bytes(pe_image(0x8664))
+          (system / "rpcrt4.dll.dd-new").symlink_to("other")
+          MODULE["restore_compatible_system_dlls"](str(compat), str(proton))
+          self.assertFalse(os.path.lexists(system / "ucrtbase.dll"))
+          self.assertFalse(os.path.lexists(system / "rpcrt4.dll"))
+          self.assertEqual(Path("other"), (system / "rpcrt4.dll.dd-new").readlink())
+
     def test_repair_does_not_unlink_another_writers_staging_link(self):
         with tempfile.TemporaryDirectory() as root:
           proton, compat, windows = self.prefix(root)

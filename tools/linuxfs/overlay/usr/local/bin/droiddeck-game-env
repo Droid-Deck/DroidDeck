@@ -1963,7 +1963,7 @@ def prefix_system_dlls(prefix, proton, env=None, *, backups_only=False):
                 continue
             backups.setdefault(stem, []).append((serial, windows / folder / entry))
         if backups_only:
-          names = [name for name in names if name in backups]
+          names = sorted(backups)
           if not names:
             continue
         try:
@@ -2037,15 +2037,23 @@ def install_system_link(path, target, backup=None):
 def restore_compatible_system_dlls(prefix, proton, env=None):
     restored = []
     for folder, name, path, source, machines, builtins, backups in prefix_system_dlls(prefix, proton, env, backups_only=True):
-        if not path.is_symlink() or not path.is_file():
+        backup = newest_foreign_backup(backups)
+        if backup is None or backup.is_symlink() or not backup.is_file():
             continue
         try:
+            if not path.is_symlink():
+              if path.exists():
+                continue
+              # The launcher can stop after saving the original but before installing the link.
+              pending = path.with_name(name + ".dd-new")
+              target = system_dll_target(source, path.parent, env)
+              if os.readlink(pending) != target:
+                continue
+              os.symlink(target, path)
+              pending.unlink()
             if not os.path.samefile(path, source):
                 continue
         except OSError:
-            continue
-        backup = newest_foreign_backup(backups)
-        if backup is None or backup.is_symlink() or not backup.is_file():
             continue
         machine = pe_machine(backup)
         if machine is None or not PE["machine_compatible"](backup, machines, machine, builtins, name):
