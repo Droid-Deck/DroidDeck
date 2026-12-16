@@ -1046,6 +1046,20 @@ class LegacySteamLoaderTest(unittest.TestCase):
       self.assertEqual(17, MODULE["start"](self.command, self.env, None))
     self.assertFalse(self.target.exists())
 
+  def assert_launch_refused(self, message):
+    start = MODULE["start"]
+    with patch.dict(start.__globals__, start_process=mock.Mock(side_effect=AssertionError("must not start Proton"))):
+      with contextlib.redirect_stderr(io.StringIO()) as errors:
+        self.assertEqual(1, start(self.command, self.env, None))
+    self.assertIn(message, errors.getvalue())
+    return errors.getvalue()
+
+  def test_lock_errors_refuse_staging_with_a_diagnostic(self):
+    for operation in ("os.open", "fcntl.flock"):
+      with self.subTest(operation=operation), patch(operation, side_effect=OSError("unavailable")):
+        self.assert_launch_refused("unavailable")
+        self.assertFalse(self.target.exists())
+
   def test_overlapping_launch_is_rejected_until_the_first_finishes_cleanup(self):
     contender = os.open(self.program.parent, os.O_RDONLY | os.O_DIRECTORY)
     self.addCleanup(os.close, contender)
@@ -1059,11 +1073,7 @@ class LegacySteamLoaderTest(unittest.TestCase):
     with patch.dict(move.__globals__, move_steam_dll_if_absent=move_under_lock):
       with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
         self.assertTrue(staged)
-        with patch("subprocess.Popen") as spawn, patch("os.execvpe") as execute, contextlib.redirect_stderr(io.StringIO()) as errors:
-          self.assertEqual(1, MODULE["start"](self.command, self.env, None))
-        self.assertIn("already running", errors.getvalue())
-        spawn.assert_not_called()
-        execute.assert_not_called()
+        self.assert_launch_refused("already running")
         self.assertEqual(self.source.read_bytes(), self.target.read_bytes())
     self.assertFalse(self.target.exists())
     fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -1186,21 +1196,42 @@ class LegacySteamLoaderTest(unittest.TestCase):
     self.assertEqual(b"newer", other.read_bytes())
     self.assertIn(str(other), errors.getvalue())
 
+  def test_interrupted_capture_requires_manual_recovery_before_another_launch(self):
+    saved = self.target.parent / ".droiddeck-steam-interrupted" / "Steam.dll"
+    saved.parent.mkdir()
+    saved.write_bytes(b"replacement")
+    self.assertIn("manually", self.assert_launch_refused(str(saved)))
+    self.assertFalse(self.target.exists())
+    self.assertEqual(b"replacement", saved.read_bytes())
+    saved.rename(self.target)
+    with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
+      self.assertFalse(staged)
+      self.assertEqual(b"replacement", self.target.read_bytes())
+
+  def test_interrupted_private_write_is_not_a_captured_replacement(self):
+    partial = self.target.parent / ".droiddeck-steam-interrupted" / "incoming"
+    partial.parent.mkdir()
+    partial.write_bytes(b"MZ")
+    with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
+      self.assertTrue(staged)
+      self.assertEqual(self.source.read_bytes(), self.target.read_bytes())
+    self.assertEqual(b"MZ", partial.read_bytes())
+    self.assertFalse(self.target.exists())
+
   def test_disk_full_removes_the_partial_copy_before_proton_can_start(self):
     original = Path.open
 
     def partial_open(file, mode="r", *args, **kwargs):
       handle = original(file, mode, *args, **kwargs)
       if mode == "xb":
+        self.assertNotEqual(file.name, self.target.name)
         handle.write(b"MZ")
         reserve.side_effect = OSError("no space for cleanup")
         handle.write = mock.Mock(side_effect=OSError("disk full"))
       return handle
 
-    with patch("tempfile.mkdtemp", wraps=tempfile.mkdtemp) as reserve:
-      with patch.object(Path, "open", partial_open), self.assertRaisesRegex(OSError, "disk full"):
-        with MODULE["legacy_steam_dll"](self.command, self.env):
-          self.fail("the partial DLL must not reach Proton")
+    with patch("tempfile.mkdtemp", wraps=tempfile.mkdtemp) as reserve, patch.object(Path, "open", partial_open):
+      self.assert_launch_refused("disk full")
     self.assertEqual([self.program], list(self.target.parent.iterdir()))
 
 

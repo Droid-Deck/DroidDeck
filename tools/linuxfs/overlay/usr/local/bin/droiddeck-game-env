@@ -2344,6 +2344,25 @@ class SteamLoaderError(RuntimeError):
   pass
 
 
+STEAM_DLL_SCRATCH = ".droiddeck-steam-"
+
+
+def steam_loader_slot_free(target):
+  names = os.listdir(target.parent)
+  if any(name.lower() == target.name.lower() for name in names):
+    return False
+  # A killed wrapper can strand another writer's file. Never load it automatically.
+  for name in names:
+    if name.startswith(STEAM_DLL_SCRATCH):
+      captured = target.parent / name / target.name
+      try:
+        captured.lstat()
+      except (FileNotFoundError, NotADirectoryError):
+        continue
+      raise SteamLoaderError(f"interrupted Steam.dll cleanup: inspect {captured} manually before retrying")
+  return True
+
+
 @contextmanager
 def legacy_steam_dll(launch, env):
   # COD4 SP searches the executable's ancestors, never Proton's Program Files (x86)/Steam.
@@ -2358,53 +2377,64 @@ def legacy_steam_dll(launch, env):
   if not registered_steam_game(program, app_id, client, install) or pe_machine(program) != 0x14C:
     yield False
     return
-  lock = os.open(program.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+  target = program.parent / "Steam.dll"
+  lock = None
   try:
     try:
+      lock = os.open(program.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
       fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+      free = steam_loader_slot_free(target)
     except BlockingIOError as error:
       raise SteamLoaderError("another Call of Duty 4 launch is already running") from error
-    with staged_steam_dll(program.parent, client) as staged:
+    except OSError as error:
+      raise SteamLoaderError(f"cannot lock or inspect {program.parent}: {error}") from error
+    if not free:
+      yield False
+      return
+    with staged_steam_dll(target, client) as staged:
       yield staged
   finally:
-    os.close(lock)
+    if lock is not None:
+      os.close(lock)
 
 
 @contextmanager
-def staged_steam_dll(folder, client):
-  target = folder / "Steam.dll"
+def staged_steam_dll(target, client):
+  source = Path(client) / "legacycompat/Steam.dll"
+  if pe_machine(source) != 0x14C:
+    yield False
+    return
   scratch = None
   owned = None
-  ready = False
   try:
-    try:
-      if not any(name.lower() == "steam.dll" for name in os.listdir(folder)):
-        source = Path(client) / "legacycompat/Steam.dll"
-        if pe_machine(source) == 0x14C:
-          data = source.read_bytes()
-          scratch = Path(tempfile.mkdtemp(prefix=".droiddeck-steam-", dir=folder)) / target.name
-          with scratch.open("xb") as output:
-            owned = os.fstat(output.fileno())
-            output.write(data)
-          move_steam_dll_if_absent(scratch, target)
-          ready = True
-    except OSError as error:
-      print(f"droiddeck-game-env: could not stage Steam.dll: {error}", file=sys.stderr)
-      if scratch is not None:
+    data = source.read_bytes()
+    scratch = Path(tempfile.mkdtemp(prefix=STEAM_DLL_SCRATCH, dir=target.parent)) / "incoming"
+    with scratch.open("xb") as output:
+      owned = os.fstat(output.fileno())
+      output.write(data)
+    move_steam_dll_if_absent(scratch, target)
+  except OSError as error:
+    if scratch is not None:
+      try:
         if owned is not None:
           scratch.unlink()
         scratch.parent.rmdir()
-      if owned is not None and not isinstance(error, FileExistsError):
-        raise
-    yield ready
+      except OSError as cleanup:
+        raise SteamLoaderError(f"cannot clean up {scratch} after {error}: {cleanup}") from cleanup
+    if owned is not None and not isinstance(error, FileExistsError):
+      raise SteamLoaderError(f"could not stage Steam.dll: {error}") from error
+    print(f"droiddeck-game-env: could not stage Steam.dll: {error}", file=sys.stderr)
+    yield False
+    return
+  try:
+    yield True
   finally:
-    if ready:
-      try:
-        remove_staged_steam_dll(target, scratch, owned, data)
-      except FileNotFoundError:
-        pass
-      except OSError as error:
-        print(f"droiddeck-game-env: could not remove staged Steam.dll: {error}", file=sys.stderr)
+    try:
+      remove_staged_steam_dll(target, scratch.with_name(target.name), owned, data)
+    except FileNotFoundError:
+      pass
+    except OSError as error:
+      print(f"droiddeck-game-env: could not remove staged Steam.dll: {error}", file=sys.stderr)
 
 
 def start(launch, launch_env, digest, after=None, diagnostic_app_id=None):

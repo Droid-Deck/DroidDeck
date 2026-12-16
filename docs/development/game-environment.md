@@ -107,7 +107,10 @@ For a verified launch, DroidDeck copies the Steam client's own 32-bit
 the complete file next to the executable only if the name is free. A full disk
 cannot leave a partial DLL there. After Proton exits, DroidDeck reuses the private
 folder to remove only its own unchanged copy.
-An interrupted session can leave a copy behind. The launcher never replaces
+An interrupted session can leave a copy behind. If the game has no `Steam.dll`
+and cleanup left one in a private folder, the next launch stops and logs its
+path. Inspect that file manually. Recover a known installation or verify the
+game files in Steam. Do not install an unknown DLL. The launcher never replaces
 an existing copy. Multiplayer and other games do not use this workaround.
 
 ## Saved compatibility mappings
