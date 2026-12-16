@@ -5968,6 +5968,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun closeSecondScreen(reset: Boolean) {
         com.droiddeck.launcher.session.KeepTopActivity.release()
+        keepTopShownAt = 0L
         dropDockedDrawer()
         val focused = secondScreenPresentation?.window?.decorView?.hasWindowFocus() == true
         secondScreenPresentation?.closeControls()
@@ -7361,6 +7362,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val page = secondScreenPresentation
         if (page?.isShowing != true) {
             keepTop.release()
+            keepTopShownAt = 0L
             return
         }
         if (topResumed && keepTop.holdAudioFocus(applicationContext) && keepTop.show(applicationContext, page.display.displayId)) {
@@ -7376,8 +7378,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             uiHandler.postDelayed(topBackRetry, wait)
             return
         }
-        // The guard's own start takes the focus without a touch, even under the docked menu.
-        val guardStarting = SystemClock.uptimeMillis() - keepTopShownAt < KEEP_TOP_START_MS
+        // The guard's own start takes the focus without a touch, even under the docked menu. A touch on the page
+        // (the terminal) is answered by focusLeftForOtherDisplay instead, and a guard that has gone takes nothing.
+        val now = SystemClock.uptimeMillis()
+        val guardStarting = com.droiddeck.launcher.session.KeepTopActivity.up && now - keepTopShownAt < KEEP_TOP_START_MS &&
+            now - otherDisplayTouchedAt >= FOCUS_RECLAIM_WINDOW_MS
         if (!guardStarting && !com.droiddeck.launcher.core.MemoryStall.now() && !bottomPageCovers()) return
         keepTopShownAt = 0L
         Log.i(TAG, "the other display took the focus; taking it back")
