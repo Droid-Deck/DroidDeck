@@ -113,7 +113,8 @@ class KeepTopActivity : Activity() {
         fun holdAudioFocus(context: Context): Boolean {
             if (audioFocus != null) return true
             if (!gameAssistant(context)) return true
-            if (!canStart(context)) return false
+            // A guard that stood down for another app's audio stays down until the page is shown again.
+            if (stoodDown || !canStart(context)) return false
             val manager = context.getSystemService(AudioManager::class.java) ?: return false
             val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                 .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).build())
