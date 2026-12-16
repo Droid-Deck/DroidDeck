@@ -986,19 +986,31 @@ class LegacySteamLoaderTest(unittest.TestCase):
     self.env = dict(STEAM_COMPAT_CLIENT_INSTALL_PATH=str(root / "Steam"),
                     STEAM_COMPAT_INSTALL_PATH=str(game), STEAM_COMPAT_DATA_PATH=str(root / "7940"))
     self.command = ["proton", "waitforexitandrun", str(self.program)]
+    client_env = patch.dict(os.environ, STEAM_COMPAT_CLIENT_INSTALL_PATH=str(self.client), DD_X64_STEAM_ROOT="")
+    client_env.start()
+    self.addCleanup(client_env.stop)
 
   def test_secondary_library_must_be_registered_with_the_client(self):
     client = self.client.parent / "Other Steam"
     (client / "steamapps").mkdir(parents=True)
     (client / "legacycompat").mkdir()
-    shutil.copyfile(self.source, client / "legacycompat/Steam.dll")
+    alternate = self.source.read_bytes() + b"alternate"
+    (client / "legacycompat/Steam.dll").write_bytes(alternate)
     env = dict(self.env, STEAM_COMPAT_CLIENT_INSTALL_PATH=str(client))
-    with MODULE["legacy_steam_dll"](self.command, env) as staged:
-      self.assertFalse(staged)
-    (client / "steamapps/libraryfolders.vdf").write_text(f'"libraryfolders" {{ "0" {{ "path" "{self.client}" }} }}')
-    with MODULE["legacy_steam_dll"](self.command, env) as staged:
+    with patch.dict(os.environ, STEAM_COMPAT_CLIENT_INSTALL_PATH=str(client)):
+      with MODULE["legacy_steam_dll"](self.command, env) as staged:
+        self.assertFalse(staged)
+      (client / "steamapps/libraryfolders.vdf").write_text(f'"libraryfolders" {{ "0" {{ "path" "{self.client}" }} }}')
+      with MODULE["legacy_steam_dll"](self.command, env) as staged:
+        self.assertTrue(staged)
+        self.assertEqual(alternate, self.target.read_bytes())
+    with MODULE["legacy_steam_dll"](self.command, dict(env, DD_X64_STEAM_ROOT=str(client))) as staged:
       self.assertTrue(staged)
       self.assertEqual(self.source.read_bytes(), self.target.read_bytes())
+    with patch.dict(os.environ, DD_X64_STEAM_ROOT=str(client)):
+      with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
+        self.assertTrue(staged)
+        self.assertEqual(alternate, self.target.read_bytes())
 
   def test_explicit_program_with_the_game_prefix_cannot_authorize_staging(self):
     runner = runpy.run_path(str(BIN / "droiddeck-proton-run"))

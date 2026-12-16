@@ -817,6 +817,21 @@ class ProtonRunTest(Temp):
             code = RUN["main"](argv)
         return code, calls, dirs
 
+    def test_only_cod4_single_player_pins_the_client_that_selected_proton(self):
+      options = "DD_X64_STEAM_ROOT=/alternate STEAM_COMPAT_CLIENT_INSTALL_PATH=/alternate DXVK_HUD=1 %command%"
+      for appid, executable in [("7940", "iw3sp.exe"), ("7940", "iw3mp.exe"), ("42", "iw3sp.exe")]:
+        with self.subTest(appid=appid, executable=executable):
+          program = self.game(appid, "Game " + appid, executable)
+          _, calls, _ = self.run_main(["--prefix", appid, "--options", options, "--", str(program)])
+          env = calls[0][2]
+          self.assertEqual("1", env["DXVK_HUD"])
+          if appid == "7940" and executable == "iw3sp.exe":
+            self.assertEqual(str(self.root), env["STEAM_COMPAT_CLIENT_INSTALL_PATH"])
+            self.assertNotIn("DD_X64_STEAM_ROOT", env)
+          else:
+            self.assertEqual("/alternate", env["STEAM_COMPAT_CLIENT_INSTALL_PATH"])
+            self.assertEqual("/alternate", env["DD_X64_STEAM_ROOT"])
+
     def test_without_steam_a_steam_game_starts_its_default_windows_launch(self):
         info = {"common": {"type": "Game", "oslist": "windows,linux"}, "config": {"launch": {
             "0": {"executable": "Bin\\Game.exe", "arguments": "-dx11 \"-name=Two Words\"", "workingdir": "bin",

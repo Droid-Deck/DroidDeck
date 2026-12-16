@@ -612,6 +612,10 @@ def main(argv):
     os.makedirs(target.compatdata, exist_ok=True)
     env = environment(os.environ, target, folder, root, window, game_id)
     env.update(extra)
+    if target.appid == "7940" and os.path.basename(program).lower() == "iw3sp.exe":
+      # The legacy DLL must come from the client that selected this tool, not a launch option.
+      env["STEAM_COMPAT_CLIENT_INSTALL_PATH"] = root
+      env.pop("DD_X64_STEAM_ROOT", None)
     if not argv:
         install = env["STEAM_COMPAT_INSTALL_PATH"]
         handoff = verb == VERB and desktop is None and os.path.isabs(install) and not x86_64_tool(folder) \
