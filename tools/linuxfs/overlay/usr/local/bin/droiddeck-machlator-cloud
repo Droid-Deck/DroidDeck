@@ -34,9 +34,13 @@ LAYOUTS = {
     1091500: [("%WinSavedGames%CD Projekt Red/Cyberpunk 2077/",
                "Library/Application Support/CD Projekt Red/Cyberpunk 2077/saves/")],
 }
-PLATFORMS_ALL = 0xFFFFFFFF
+# Steam here counts a Mac build's cloud files as its own to download, cannot place the Windows build's, and reports
+# the game "Out of sync" for as long as one is tagged for more than Windows. The saves this helper has in step carry
+# the Windows tag alone, so Steam's status follows what is really waiting. A real Mac skips files tagged this way.
+PLATFORM_WINDOWS = 1
 HTTP_METHODS = {1: "GET", 2: "HEAD", 3: "POST", 4: "PUT", 5: "DELETE"}
 EOK = 1
+EDUPLICATE = 29
 
 
 def say(msg):
@@ -160,7 +164,7 @@ CALL_JS = """(async () => {
 
 
 class SteamError(Exception):
-    pass
+    eresult = None
 
 
 class DevTools:
@@ -246,7 +250,9 @@ class DevTools:
         value = self.evaluate(CALL_JS % (json.dumps(method), json.dumps(base64.b64encode(body).decode())))
         reply = json.loads(value)
         if reply["eresult"] != EOK:
-            raise SteamError("%s answered %s %s" % (method, reply["eresult"], reply["message"]))
+            error = SteamError("%s answered %s %s" % (method, reply["eresult"], reply["message"]))
+            error.eresult = reply["eresult"]
+            raise error
         return unpb(base64.b64decode(reply["body"]))
 
     def account(self):
@@ -293,7 +299,8 @@ def enumerate_files(steam, appid):
         for raw in batch:
             f = unpb(raw)
             name = text(f, 3)
-            files[name] = {"sha": text(f, 10).lower(), "size": first(f, 5, 0), "ts": first(f, 4, 0), "url": text(f, 6)}
+            files[name] = {"sha": text(f, 10).lower(), "size": first(f, 5, 0), "ts": first(f, 4, 0), "url": text(f, 6),
+                           "platforms": [v.decode() if isinstance(v, bytes) else v for v in f.get(9, [])]}
         start += len(batch)
         if not batch or start >= first(reply, 2, 0):
             return files
@@ -419,7 +426,7 @@ class Sync:
                 digest = hashlib.sha1(data).digest()
                 begin = self.steam.call("Cloud.ClientBeginFileUpload#1", pb(
                     (1, self.appid), (2, len(data)), (3, len(data)), (4, digest), (5, int(os.stat(path).st_mtime)),
-                    (6, name), (7, PLATFORMS_ALL), (10, False), (13, batch)))
+                    (6, name), (7, PLATFORM_WINDOWS), (10, False), (13, batch)))
                 if first(begin, 1, 0):
                     raise SteamError("Steam asked to encrypt %s" % name)
                 ok = True
@@ -455,6 +462,33 @@ class Sync:
         finally:
             self.steam.call("Cloud.CompleteAppUploadBatchBlocking#1", pb((1, self.appid), (2, batch), (3, result)))
             self.save_state()
+
+    def tag_for_windows(self, cloud):
+        """Files of the Windows build that are in step here, or are that platform's own, lose their other platform
+        tags. Steam answers a file it already holds as a duplicate and keeps the new tags; nothing is sent."""
+        names = sorted(n for n, i in cloud.items() if i["platforms"] != ["Windows"]
+                       and any(n.startswith(prefix) for prefix, _ in self.layouts)
+                       and (not self.home_path(n) or self.state.get(n, {}).get("sha") == i["sha"]))
+        if not names:
+            return
+        reply = self.steam.call("Cloud.BeginAppUploadBatch#1", pb(
+            (1, self.appid), (2, "DroidDeck " + socket.gethostname()), (3, names), (4, [])))
+        batch = first(reply, 1, 0)
+        try:
+            for name in names:
+                info = cloud[name]
+                digest = bytes.fromhex(info["sha"])
+                try:
+                    self.steam.call("Cloud.ClientBeginFileUpload#1", pb(
+                        (1, self.appid), (2, info["size"]), (3, info["size"]), (4, digest), (5, info["ts"]),
+                        (6, name), (7, PLATFORM_WINDOWS), (10, False), (13, batch)))
+                except SteamError as e:
+                    if e.eresult != EDUPLICATE:
+                        raise
+                    continue
+                self.steam.call("Cloud.ClientCommitFileUpload#1", pb((1, False), (2, self.appid), (3, digest), (4, name)))
+        finally:
+            self.steam.call("Cloud.CompleteAppUploadBatchBlocking#1", pb((1, self.appid), (2, batch), (3, EOK)))
 
     def stop_background(self):
         try:
@@ -574,6 +608,12 @@ class Sync:
         self.save_state()
         if wanted:
             self.fetch(wanted, deadline)
+        for name in [*changed, *deleted]:
+            cloud.pop(name, None)
+        try:
+            self.tag_for_windows(cloud)
+        except SteamError as e:
+            say("Steam may show these saves as out of sync: %s" % e)
 
     def staged_path(self, name):
         return self.staged / name.replace("%", "")

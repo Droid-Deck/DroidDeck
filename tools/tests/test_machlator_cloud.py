@@ -30,7 +30,7 @@ class FakeCloud:
 
     def __init__(self, tmp):
         self.files, self.calls, self.blobs = {}, [], tmp / "blobs"
-        self.paths, self.serial = {}, 0
+        self.paths, self.serial, self.platforms = {}, 0, {}
         self.blobs.mkdir()
         cloud = self
 
@@ -46,7 +46,7 @@ class FakeCloud:
         self.server = http.server.HTTPServer(("127.0.0.1", 0), Put)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
-    def put(self, name, data, ts=1000):
+    def put(self, name, data, ts=1000, platforms=("Windows",)):
         # Steam's download URLs stop working once the file is replaced.
         if name in self.paths:
             self.paths[name].unlink()
@@ -54,6 +54,11 @@ class FakeCloud:
         blob = self.paths[name] = self.blobs / str(self.serial)
         blob.write_bytes(data)
         self.files[name] = (data, ts, blob.as_uri())
+        self.platforms[name] = list(platforms)
+
+    @staticmethod
+    def named(mask):
+        return ["Windows"] if mask == 1 else ["All"]
 
     steam_id = "76561198000000001"
 
@@ -66,7 +71,7 @@ class FakeCloud:
         if method == "Cloud.EnumerateUserFiles#1":
             out = b""
             for name, (data, ts, url) in sorted(self.files.items()):
-                out += MC.pb((1, MC.pb((3, name), (4, ts), (5, len(data)), (6, url), (9, "All"),
+                out += MC.pb((1, MC.pb((3, name), (4, ts), (5, len(data)), (6, url), (9, self.platforms[name]),
                                        (10, hashlib.sha1(data).hexdigest()))))
             return MC.unpb(out + MC.pb((2, len(self.files))))
         if method == "Cloud.BeginAppUploadBatch#1":
@@ -75,11 +80,19 @@ class FakeCloud:
         if method == "Cloud.ClientBeginFileUpload#1":
             self.uploading = MC.text(req, 6)
             self.ts = MC.first(req, 5)
+            self.mask = MC.first(req, 7)
+            held = self.files.get(self.uploading)
+            # A file the cloud already holds is refused as a duplicate, and its platform tags still change.
+            if held and hashlib.sha1(held[0]).digest() == MC.first(req, 4):
+                self.platforms[self.uploading] = self.named(self.mask)
+                error = MC.SteamError("duplicate")
+                error.eresult = 29
+                raise error
             block = MC.pb((1, "127.0.0.1:%d" % self.server.server_port), (2, "/blob"), (3, False), (4, 4),
                           (6, 0), (7, MC.first(req, 2)))
             return MC.unpb(MC.pb((2, block)))
         if method == "Cloud.ClientCommitFileUpload#1":
-            self.put(self.uploading, self.received, self.ts)
+            self.put(self.uploading, self.received, self.ts, self.named(self.mask))
             return {1: [1]}
         if method == "Cloud.ClientDeleteFile#1":
             self.files.pop(MC.text(req, 2))
@@ -122,6 +135,37 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(self.cloud.files[PREFIX + "user.gls"][0], b"pc user")
         self.assertNotIn("Cloud.BeginAppUploadBatch#1", self.cloud.calls)
         self.assertNotIn(PREFIX + "machlator-home.mlrcloud", self.cloud.files)
+
+    def test_saves_in_step_here_are_tagged_for_windows_alone_without_being_sent(self):
+        everywhere = ("All",)
+        self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"pc save", 1234, everywhere)
+        self.cloud.put(PREFIX + "user.gls", b"pc user", 1234, everywhere)
+        self.cloud.put("machlator-home.mlrcloud", b"home", 1234, everywhere)
+        self.cloud.received = None
+        self.sync()
+        self.assertEqual(self.cloud.platforms[PREFIX + "ManualSave-1/sav.dat"], ["Windows"])
+        self.assertEqual(self.cloud.platforms[PREFIX + "user.gls"], ["Windows"])
+        self.assertEqual(self.cloud.platforms["machlator-home.mlrcloud"], ["All"])
+        self.assertEqual(self.cloud.files[PREFIX + "ManualSave-1/sav.dat"][:2], (b"pc save", 1234))
+        self.assertIsNone(self.cloud.received)
+        self.assertEqual(self.cloud.completed, MC.EOK)
+        self.sync()
+        self.assertNotIn("Cloud.BeginAppUploadBatch#1", self.cloud.calls)
+
+    def test_a_save_not_fetched_yet_keeps_its_tags_so_steam_still_shows_it_waiting(self):
+        self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"pc save", 1234, ("All",))
+        self.cloud.paths[PREFIX + "ManualSave-1/sav.dat"].unlink()
+        self.sync()
+        self.assertFalse((self.saves / "ManualSave-1" / "sav.dat").exists())
+        self.assertEqual(self.cloud.platforms[PREFIX + "ManualSave-1/sav.dat"], ["All"])
+
+    def test_a_save_made_here_is_tagged_for_windows(self):
+        self.saves.mkdir(parents=True)
+        new = self.saves / "ManualSave-2" / "sav.dat"
+        new.parent.mkdir()
+        new.write_bytes(b"made on the handheld")
+        self.sync()
+        self.assertEqual(self.cloud.platforms[PREFIX + "ManualSave-2/sav.dat"], ["Windows"])
 
     def test_a_save_made_here_goes_to_the_cloud_under_its_windows_name(self):
         self.cloud.put(PREFIX + "ManualSave-1/sav.dat", b"pc save")
