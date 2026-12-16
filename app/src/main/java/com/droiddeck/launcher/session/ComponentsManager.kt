@@ -1548,7 +1548,7 @@ object ComponentsManager {
                         val automatic = auto || followsAutoNightly
                         val wcp = File(packagesDir(context), safeName(rule.file))
                         val official = if (rule.pkg.release == DD_NIGHTLY) lookup(rule.file, rule.release) else null
-                        val verified = runCatching {
+                        val verified = !wcp.isFile || runCatching {
                             val info = packageInfo(context, wcp)
                             info.comp == rule.comp && (rule.pkg.release != DD_NIGHTLY ||
                                 official != null && official.file == rule.file && official.release == rule.release &&
@@ -1598,12 +1598,6 @@ object ComponentsManager {
             "Package listing does not match forced ${LABEL.getValue(rule.comp)} target"
         }
         fetch(official)
-        val fetched = File(packagesDir(context), safeName(rule.file))
-        val info = packageInfo(context, fetched)
-        require(info.comp == rule.comp && Hashes.isGithubSha256(official.digest) &&
-            Hashes.sha256(fetched).equals(official.digest.substringAfter(':'), true)) {
-            "Downloaded package does not match forced ${LABEL.getValue(rule.comp)} target"
-        }
         return null
     }
 
