@@ -99,10 +99,11 @@ class KeepTopActivity : Activity() {
             guard?.takeIf { !it.isFinishing }?.finishAndRemoveTask()
         }
 
-        /** The session left the front: the guard goes, and so does the audio focus. */
+        /** The session left the front: the guard goes, and so does the audio focus. Coming back starts afresh. */
         fun end() {
             release()
             dropAudioFocus()
+            stoodDown = false
         }
 
         // The Thor's Game Assistant plays every app with a task on the second display at that display's volume,

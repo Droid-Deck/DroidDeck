@@ -687,7 +687,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun otherAppTookFocus() {
         uiHandler.removeCallbacks(otherAppReclaim)
         if (!resumed || pipUi || menuTouchedElsewhere || drawerOpenState || !SessionState.running ||
-            secondScreenPresentation?.isShowing == true) return
+            secondScreenPresentation?.isShowing == true ||
+            com.droiddeck.launcher.input.DualScreen.sessionDisplay(this, displayManager, shownOnDisplayId) == null) return
         val now = SystemClock.uptimeMillis()
         if (now - otherDisplayTouchedAt < FOCUS_RECLAIM_WINDOW_MS) return
         if (now - otherAppReclaimedAt < OTHER_APP_BACKOFF_MS) {
@@ -4723,6 +4724,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             if (!presentation.isShowing) presentation.show()
             presentation.showMenu(true)
             updateKeyboardRoute()
+            com.droiddeck.launcher.session.KeepTopActivity.rearm()
+            updateKeepTop()
             presentation.menuShown
         } catch (e: Exception) {
             Log.w(TAG, "could not open the menu on ${target.name}", e)
