@@ -37,7 +37,7 @@ class KeepTopActivity : Activity() {
     // display, and the guard leaves until the page is shown again.
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN && !isFinishing) {
-            Log.i(TAG, "touched; leaving display ${display?.displayId}")
+            Log.i(TAG, "touched; leaving display ${window.decorView.display?.displayId}")
             stoodDown = true
             release()
         }
@@ -57,6 +57,7 @@ class KeepTopActivity : Activity() {
         private var generation = 0
         private var guard: KeepTopActivity? = null
         private var startedAt = 0L
+        private var guardDisplay = -1
         private var stoodDown = false
         private var audioFocus: AudioFocusRequest? = null
         private var audio: AudioManager? = null
@@ -65,13 +66,18 @@ class KeepTopActivity : Activity() {
 
         /** Returns whether the guard was started; only once [holdAudioFocus] has succeeded. */
         fun show(context: Context, displayId: Int): Boolean {
-            if (up || stoodDown || (audioFocus == null && gameAssistant(context))) return false
+            if (stoodDown || (audioFocus == null && gameAssistant(context))) return false
+            if (up) {
+                if (guardDisplay == displayId) return false
+                release()
+            }
             return runCatching {
                 val intent = Intent(context, KeepTopActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
                     .putExtra(EXTRA_GENERATION, generation)
                 context.startActivity(intent, ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle())
                 startedAt = SystemClock.uptimeMillis()
+                guardDisplay = displayId
                 Log.i(TAG, "guarding display $displayId from a home launcher restart")
                 true
             }.onFailure { Log.w(TAG, "could not guard display $displayId", it) }.getOrDefault(false)
