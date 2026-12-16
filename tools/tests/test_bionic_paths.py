@@ -66,6 +66,20 @@ class ToolArguments(unittest.TestCase):
     def test_wine_keeps_the_guest_root(self):
         self.assertIn('DROIDDECK_GUEST_ROOT) ;;', LAUNCH.read_text())
 
+    def test_winepath_is_translated_and_kept_for_bionic(self):
+        text = PROTON.read_text()
+        self.assertIn('for v in XODUS_MOUNT_ROOT XODUS_CONTENT_ROOTS WINEPATH; do', text)
+        self.assertIn('WINEDLLOVERRIDES|WINEPATH) ;;', LAUNCH.read_text())
+        functions = text[text.index('real() {'):text.index('\nhere=')]
+        zreal_block = text[text.index('    zreal() {'):text.index('    # The HUD')]
+        raw = 'C:\\first\nline;Z:\\home\\games\\Game.exe.local\n;C:\\second'
+        env = dict(os.environ, DDNATV_ROOT=ANDROID, DDNATV_BINDS=BINDS, WINEPATH=raw)
+        got = subprocess.run(
+            ['bash', '-c', functions + '\n' + zreal_block + '\nprintf "%s" "$WINEPATH"', 'proton'],
+            env=env, capture_output=True, text=True, check=True,
+        ).stdout
+        self.assertEqual('C:\\first\nline;Z:\\storage\\emulated\\0\\Games\\Game.exe.local\n;C:\\second', got)
+
     def test_directaudio_settings_reach_the_built_in_driver(self):
         text = LAUNCH.read_text()
         block = text[text.index('KEEP="'):text.index('export PATH=/system/bin')]
