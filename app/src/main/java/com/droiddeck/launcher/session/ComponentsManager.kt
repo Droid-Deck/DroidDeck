@@ -1251,6 +1251,12 @@ object ComponentsManager {
             autoFile = "dxvk-gplasync-arm64ec-3.2.1-a6xx-1-linux.wcp", autoRelease = "Dxvk-gplasync-Linux"),
     )
 
+    internal fun adreno6xxNightlies(items: List<CatalogItem>): Pair<CatalogItem?, CatalogItem?> =
+        ComponentUpdates.pick(items, ComponentUpdates.line("dxvk", false), emptySet()) to
+            ComponentUpdates.pick(items, ComponentUpdates.line("dxvk", true), emptySet())
+
+    private fun adreno6xxNightlies(context: Context) = adreno6xxNightlies(catalog(context, false).items)
+
     internal fun autoDxvk(gpu: GpuInfo): ForcedPackage? = forcedDxvk(gpu)?.autoRule()
 
     internal fun forcedDxvk(gpu: GpuInfo): ForcedPackage? = FORCED_PACKAGES.firstOrNull { it.comp == "dxvk" && it.matches(gpu) }
@@ -1329,7 +1335,10 @@ object ComponentsManager {
         hardwareDxvk(context) && (runtimeManaged(context, "dxvk") || autoDxvk(GpuInfo.detect()) == null)
 
     fun pinnedAutoDxvk(context: Context): String? =
-        if (SessionPrefs.componentMode(context, "dxvk") == ComponentUpdates.AUTO) autoDxvk(GpuInfo.detect())?.file else null
+        if (SessionPrefs.componentMode(context, "dxvk") == ComponentUpdates.AUTO) {
+            val latest = if (GpuInfo.detect().family == GpuInfo.Family.A6XX) adreno6xxNightlies(context).second else null
+            latest?.file ?: autoDxvk(GpuInfo.detect())?.file
+        } else null
 
     data class Choice(val file: String, val auto: Boolean, val protonVersion: String)
 
@@ -1460,10 +1469,24 @@ object ComponentsManager {
     ): String? {
         val chooseDxvk = bridgeSession && !keepProtonDxvk
         val bridgeRule = if (chooseDxvk) bridgeDxvk(vulkan) else null
-        val family = FORCED_PACKAGES.filter { it.matches(gpu) }
+        val catalogItems = if (gpu.family == GpuInfo.Family.A6XX) runCatching { catalog(context, false).items }.getOrDefault(emptyList()) else emptyList()
+        val (plainNightly, arm64ecNightly) = adreno6xxNightlies(catalogItems)
+        val family = FORCED_PACKAGES.filter { it.matches(gpu) }.map { base ->
+            if (gpu.family == GpuInfo.Family.A6XX && plainNightly != null && arm64ecNightly != null) {
+                base.copy(file = plainNightly.file, release = plainNightly.release,
+                    autoFile = arm64ecNightly.file, autoRelease = arm64ecNightly.release)
+            } else base
+        }
         val pinned = if (dxvkAuto) family.mapNotNull { base -> base.autoRule()?.let { base to it } } else emptyList()
-        val rules = family.map { base -> ForcedRule(base, false, if (pinned.any { it.first == base }) { p -> !follows(p) } else { _ -> true }) } +
-            pinned.map { (base, rule) -> ForcedRule(rule, true, follows, replaces = setOf("dxvk-2.7.1-linux.wcp", base.file)) } +
+        val rules = family.map { base ->
+            val priorNightlies = catalogItems.filter { it.release == DD_NIGHTLY && it.comp == "dxvk" &&
+                it.file != base.file && it.file.startsWith("DD-dxvk-") }
+                .mapTo(LinkedHashSet()) { it.file }
+            if (gpu.family == GpuInfo.Family.A6XX && plainNightly != null) priorNightlies += "dxvk-gplasync-3.2.1-a6xx-1-linux.wcp"
+            ForcedRule(base, false, if (pinned.any { it.first == base }) { p -> !follows(p) } else { _ -> true },
+                replaces = priorNightlies)
+        } +
+            pinned.map { (base, rule) -> ForcedRule(rule, true, follows, replaces = setOf("dxvk-2.7.1-linux.wcp", base.file, "dxvk-gplasync-3.2.1-a6xx-1-linux.wcp")) } +
             listOfNotNull(bridgeRule?.let { ForcedRule(it, true, { true }, label = "${vulkan?.label}: DXVK ${it.file}") })
         if (rules.isEmpty() && !autoPossible) return null
         val installed = protons(context)
