@@ -1034,8 +1034,11 @@ object SessionPrefs {
 
     fun returnAfterGame(context: Context): Boolean = prefs(context).getBoolean("returnAfterGame", true)
 
+    /** Sleep to storage is withdrawn until it is reliable: the setting is hidden and a stored choice has no effect. */
+    const val DISK_SPILL_AVAILABLE = false
+
     /** A sleeping session writes its memory to storage instead of zram. */
-    fun diskSpill(context: Context): Boolean = prefs(context).getBoolean("diskSpill", false)
+    fun diskSpill(context: Context): Boolean = DISK_SPILL_AVAILABLE && prefs(context).getBoolean("diskSpill", false)
 
     fun setDiskSpill(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("diskSpill", on).apply()
