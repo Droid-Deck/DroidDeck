@@ -26,9 +26,13 @@ class KeyboardHost(
         private set
     var imeShowing = false
         private set
+    /** Requested and on screen, so physical typing belongs to this Android keyboard. */
+    val visible: Boolean
+        get() = shown && (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || imeShowing)
     var onImeChanged: ((Boolean) -> Unit)? = null
     val hideMeansDismissal: Boolean
         get() = Build.VERSION.SDK_INT < Build.VERSION_CODES.R || (shown && imeShowing)
+    private val hardwareKeysDown = HashSet<Int>()
 
     init {
         isFocusable = false
@@ -95,6 +99,34 @@ class KeyboardHost(
         if (text.isNullOrEmpty()) return
         // Text and soft editing actions share this queue to preserve IME ordering.
         sendText(text.toString())
+    }
+
+    /**
+     * Types a physical keyboard event through this Android keyboard while it is on screen.
+     * Returns false for navigation, shortcuts and modifiers, which keep their guest key route.
+     */
+    fun typeHardwareKey(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_UP) return hardwareKeysDown.remove(event.keyCode)
+        if (event.action != KeyEvent.ACTION_DOWN || !visible) return false
+        if (event.isCtrlPressed || event.isAltPressed || event.isMetaPressed ||
+            event.isSymPressed || event.isFunctionPressed) return false
+        val control = softControl(event.keyCode) ?: if (event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) ENTER else null
+        if (control != null) {
+            if (event.isShiftPressed) return false
+            hardwareKeysDown.add(event.keyCode)
+            type(control.toString())
+            return true
+        }
+        val ch = event.unicodeChar
+        if (ch <= 0 || Character.isISOControl(ch)) return false
+        hardwareKeysDown.add(event.keyCode)
+        type(String(Character.toChars(ch)))
+        return true
+    }
+
+    /** Drops hardware keys taken while the keyboard was on screen; their releases must not reach the guest. */
+    fun cancelHardwareTyping() {
+        hardwareKeysDown.clear()
     }
 
     fun tap(keyCode: Int) {
