@@ -266,15 +266,27 @@ def validate_adopted_tool(final, identity, required_prefix, expected_receipt=Non
         raise IncompletePlacement(str(error)) from error
 
 
-def replace_incomplete(tree, final, staging):
+def replace_incomplete(tree, final, staging, destination=None):
     previous = tempfile.mkdtemp(prefix=".repair-", dir=staging)
     os.replace(final, previous)
     try:
-        os.rename(tree, final)
+        os.rename(tree, destination or final)
     except OSError:
         os.rename(previous, final)
         raise
     shutil.rmtree(previous)
+
+
+def placement(tools, name):
+    visible = os.path.join(tools, name)
+    if os.path.lexists(os.path.join(visible, REGISTRATION_PENDING)):
+        compat()["quarantine_pending"](tools, name)
+    private = compat()["pending_path"](tools, name)
+    if os.path.lexists(private):
+        if os.path.lexists(visible):
+            raise SystemExit("droiddeck-proton-extra: conflicting pending and installed tools")
+        return private
+    return visible
 
 
 def qualified_name(name, identity):
@@ -398,7 +410,7 @@ def main():
     if required_prefix and not original_name.startswith(required_prefix):
         raise SystemExit("droiddeck-proton-extra: archive tool identity does not match its manifest")
     name = qualified_name(original_name, identity) if identity else original_name
-    final = os.path.join(tools, name)
+    final = placement(tools, name) if receipt is not None else os.path.join(tools, name)
     adopted = False
     repair = False
     if os.path.lexists(final):
@@ -416,7 +428,7 @@ def main():
     elif receipt is not None:
         old_identity = identity.rsplit("-", 1)[0]
         old_name = qualified_name(original_name, old_identity)
-        previous = os.path.join(tools, old_name)
+        previous = placement(tools, old_name)
         if os.path.lexists(previous):
             try:
                 validate_adopted_tool(previous, old_identity, required_prefix, receipt)
@@ -432,19 +444,17 @@ def main():
     if adopted:
         shutil.rmtree(tree)
     else:
+        destination = final
         if identity:
             namespace_tool(tree, identity, unpacked)
         if receipt is not None:
             record_receipt(tree, receipt)
-            marker = os.path.join(tree, REGISTRATION_PENDING)
-            with open(marker, "xb") as pending:
-                pending.flush()
-                os.fsync(pending.fileno())
+            destination = compat()["pending_path"](tools, name, create=True)
             compat()["prepare_pending"](tree, fresh=True)
         if repair:
-            replace_incomplete(tree, final, staging)
+            replace_incomplete(tree, final, staging, destination)
         else:
-            os.rename(tree, final)
+            os.rename(tree, destination)
     if local:
         shutil.rmtree(os.path.join(staging, "unpacked"), ignore_errors=True)
     else:

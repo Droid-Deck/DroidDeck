@@ -19,6 +19,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
+import java.nio.file.Files
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
@@ -120,6 +121,63 @@ class ComponentsArchiveTest {
         assertEquals(1, ComponentsManager.applyQueued(context) { false }.size)
         assertEquals(payload, File(tool, dll).readText())
         assertFalse(JSONObject(state.readText()).getJSONObject("queued").has(id))
+    }
+
+    @Test
+    fun privatePlacementWithoutAMarkerOwnsItsChoicesAndOriginalUntilPublication() {
+        val tool = proton("root/.local/share/Steam/compatibilitytools.d/Repairing Extra")
+        val id = ComponentsManager.safeName(tool.name)
+        val active = File(context.cacheDir, "active.wcp").also { writeWcp(it) }
+        val queued = File(context.cacheDir, "queued.wcp").also { writeWcp(it) }
+        ComponentsManager.importPackage(context, active, active.name)
+        ComponentsManager.importPackage(context, queued, queued.name)
+        ComponentsManager.swap(context, id, active.name)
+        val original = ComponentsManager.stored(context).originals.single { it.comp == "dxvk" }
+        val state = File(context.filesDir, "components/state.json")
+        val data = JSONObject(state.readText())
+        val choice = JSONObject().put("kind", "package").put("file", queued.name).put("label", "queued")
+        data.getJSONObject("queued").put(id, JSONObject().put("dxvk", choice))
+        state.writeText(data.toString())
+
+        val staging = File(tool.parentFile, ProtonExtras.PENDING_DIR).apply { mkdirs() }
+        val staged = File(staging, tool.name)
+        assertTrue(tool.renameTo(staged))
+        val alias = File(tool.parentFile, "alias")
+        Files.createSymbolicLink(alias.toPath(), staged.toPath())
+        assertTrue(ComponentsManager.protons(context).isEmpty())
+        assertTrue(ComponentsManager.applyQueued(context) { false }.isEmpty())
+        assertEquals(setOf(active.name, queued.name), ComponentsManager.selectedPackages(context))
+        assertFalse(ComponentsManager.deleteUnusedOriginal(context, id, "dxvk", original.protonVersion))
+        assertTrue(ComponentsManager.stored(context).originals.single { it.comp == "dxvk" }.kept)
+        assertFalse(ComponentsManager.deleteUnused(context, queued.name))
+        assertTrue(alias.delete())
+
+        assertTrue(staged.renameTo(tool))
+        assertEquals(id, ComponentsManager.protons(context).single().id)
+        assertEquals(1, ComponentsManager.applyQueued(context) { false }.size)
+        assertEquals(queued.name, ComponentsManager.activeChoices(context).getValue(id).getValue("dxvk").file)
+        assertFalse(JSONObject(state.readText()).getJSONObject("queued").has(id))
+    }
+
+    @Test
+    fun symlinkedStagingRootOrChildCannotClaimPackageOwnership() {
+        val external = proton("external/Private Extra")
+        val id = ComponentsManager.safeName(external.name)
+        val staging = File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/compatibilitytools.d/${ProtonExtras.PENDING_DIR}")
+        staging.parentFile!!.mkdirs()
+        val file = File(context.filesDir, "components/packages/choice.wcp").also { writeWcp(it) }
+        val choice = JSONObject().put("kind", "package").put("file", file.name)
+        File(context.filesDir, "components/state.json").writeText(JSONObject().put("queued",
+            JSONObject().put(id, JSONObject().put("dxvk", choice))).toString())
+
+        Files.createSymbolicLink(staging.toPath(), external.parentFile!!.toPath())
+        assertTrue(ComponentsManager.protons(context).isEmpty())
+        assertTrue(ComponentsManager.selectedPackages(context).isEmpty())
+        assertTrue(staging.delete())
+        assertTrue(staging.mkdir())
+        Files.createSymbolicLink(File(staging, external.name).toPath(), external.toPath())
+        assertTrue(ComponentsManager.protons(context).isEmpty())
+        assertTrue(ComponentsManager.selectedPackages(context).isEmpty())
     }
 
     @Test

@@ -4,6 +4,7 @@ import io
 import json
 import os
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, call, patch
 
 from tools.release import retire_test_builds as retirement
@@ -32,7 +33,7 @@ def pull(state="closed", merged_at=MERGED, draft=False, base="main"):
 
 
 class RetireTestBuildsTest(unittest.TestCase):
-    def run_sweep(self, catalogs, *branches, ci_repo="example/ci", now=NOW, pr=None):
+    def run_sweep(self, catalogs, *branches, ci_repo="example/ci", now=NOW, pr=None, configured=""):
         source, ci = Mock(), Mock()
         ci.get_all.return_value = [{"id": 43, "tag_name": "pr-17"}]
         endpoint = f"/repos/{ci_repo}/contents/catalog.json"
@@ -58,7 +59,8 @@ class RetireTestBuildsTest(unittest.TestCase):
         args = ["retire_test_builds.py", "--source-repo", "example/app", "--ci-repo", ci_repo]
         for branch in branches:
             args.extend(["--branch", branch])
-        with patch.dict(os.environ, CI_GITHUB_TOKEN="test"), patch("sys.argv", args), \
+        with patch.dict(os.environ, CI_GITHUB_TOKEN="test", DROIDDECK_EXTRA_CATALOG_BRANCHES=configured), \
+                patch("sys.argv", args), \
                 patch.object(retirement, "GitHub", side_effect=[source, ci]), \
                 patch("time.time", return_value=now / 1000), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(0, retirement.main())
@@ -67,6 +69,36 @@ class RetireTestBuildsTest(unittest.TestCase):
 
     def test_official_catalog_uses_main_once(self):
         self.assertEqual([], self.run_sweep({"?ref=main": None}, "main", ci_repo="droid-deck/droiddeck-ci"))
+
+    def test_all_bundled_retirement_steps_pass_the_same_repository_variable_as_data(self):
+        workflows = Path(__file__).resolve().parents[2] / ".github/workflows"
+        callers = []
+        for path in workflows.glob("*.yml"):
+            for step in path.read_text().split("\n      - "):
+                if "tools/release/retire_test_builds.py" not in step:
+                    continue
+                callers.append(path.name)
+                env, command = step.split("\n        run:", 1)
+                self.assertIn("DROIDDECK_EXTRA_CATALOG_BRANCHES: ${{ vars.DROIDDECK_EXTRA_CATALOG_BRANCHES }}",
+                              env.split("\n        env:", 1)[1])
+                self.assertNotIn("DROIDDECK_EXTRA_CATALOG_BRANCHES", command)
+        self.assertCountEqual(["build.yml", "pr-release-cleanup.yml", "pr-release-sweep.yml"], callers)
+
+    def test_repository_feeds_are_additive_to_cli_and_implicit_feeds(self):
+        configured = " main  dev\nrelease/mobile\n\ndev "
+        feeds = ("?ref=main", "", "?ref=dev", "?ref=release%2Fmobile", "?ref=beta")
+        for lagging in feeds:
+            with self.subTest(lagging=lagging):
+                catalogs = dict.fromkeys(feeds, "b" * 40)
+                catalogs[lagging] = "c" * 40
+                self.assertEqual([], self.run_sweep(catalogs, "dev", "beta", configured=configured))
+
+    def test_automatic_official_sweep_waits_for_configured_feeds(self):
+        catalogs = {"?ref=main": "b" * 40, "?ref=dev": None}
+        options = {"ci_repo": retirement.OFFICIAL_CI_REPO, "configured": "dev"}
+        self.assertEqual([], self.run_sweep(catalogs, **options))
+        catalogs["?ref=dev"] = "e" * 40
+        self.assertEqual(2, len(self.run_sweep(catalogs, **options)))
 
     def test_staggered_fork_feeds_each_block_early_deletion(self):
         for lagging in ("?ref=main", "", "?ref=dev", "?ref=release%2Fmobile"):

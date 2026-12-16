@@ -566,6 +566,7 @@ ORIGINAL_SUFFIX = ".droiddeck-orig"
 LEGACY_ORIGINAL_SUFFIX = ".bannerlator-orig"
 REGISTRATION_PENDING = ".droiddeck-registration-pending"
 PENDING_COMPAT = ".droiddeck-compatibilitytool-pending"
+PENDING_DIR = ".droiddeck-pending"
 EXTRA_MANIFEST_VDF = """"manifest"
 {
 	"version" "2"
@@ -611,7 +612,8 @@ dd_run ${DD_TASKSET:-} /usr/local/bin/droiddeck-game-env "$DD_STORE_PROTON" "$ve
 
 
 PENDING_GUARD = """here=$(dirname "$0")
-if [ -e "$here/.droiddeck-registration-pending" ] || [ -L "$here/.droiddeck-registration-pending" ]; then
+if [ -e "$here/.droiddeck-registration-pending" ] || [ -L "$here/.droiddeck-registration-pending" ] ||
+    [[ "$(cd "$here" && pwd -P)" == */.droiddeck-pending/* ]]; then
   echo "Proton registration is still pending" >&2
   exit 1
 fi
@@ -917,25 +919,38 @@ def write_tool_file(path, text, mode):
             os.unlink(tmp)
 
 
+def pending_path(tools, entry, create=False):
+    """Old guests scan direct children and ignore pending markers. Keep the whole tree out of reach."""
+    if not entry or entry.startswith(".") or entry != os.path.basename(entry):
+        raise OSError("Invalid pending tool name")
+    root = os.path.join(tools, PENDING_DIR)
+    path = os.path.join(root, entry)
+    if os.path.islink(root) or os.path.islink(path):
+        raise OSError("Unsafe pending tool directory")
+    if create:
+        os.makedirs(root, exist_ok=True)
+    return path
+
+
 def prepare_pending(tree, fresh=False):
-    """Keep Steam discovery private and block cached launches until Android commits."""
-    pending = os.path.join(tree, REGISTRATION_PENDING)
-    # A scanner can have observed the marker before Android's atomic commit.
-    # A prepared (nonempty) marker is already the final, private descriptor.
-    if not os.path.isfile(pending) or os.path.islink(pending) or os.path.getsize(pending):
-        return
-    public = os.path.join(tree, "compatibilitytool.vdf")
+    """Prepare only inside private staging, including retries from the old marker layout."""
+    marker = os.path.join(tree, REGISTRATION_PENDING)
     private = os.path.join(tree, PENDING_COMPAT)
-    if os.path.lexists(public):
-        os.replace(public, private)
+    descriptor = os.path.join(tree, "compatibilitytool.vdf")
+    if fresh and (os.path.lexists(marker) or os.path.lexists(private)):
+        raise OSError("Archive contains reserved registration files")
+    if not fresh and os.path.lexists(private):
+        if os.path.islink(private) or not os.path.isfile(private):
+            raise OSError("Invalid staged descriptor")
+        os.replace(private, descriptor)
+    if os.path.islink(descriptor) or not os.path.isfile(descriptor):
+        raise OSError("Missing compatibility descriptor")
     manifest = os.path.join(tree, "toolmanifest.vdf")
     wrapper = os.path.join(tree, EXTRA_WRAPPER)
-    if not fresh and manifest_entry_point(manifest) == EXTRA_WRAPPER and os.path.isfile(wrapper):
-        with open(wrapper, encoding="utf-8", errors="replace") as launcher:
-            if PENDING_GUARD in launcher.read(512):
-                return
     original = manifest + ORIGINAL_SUFFIX
     legacy = manifest + LEGACY_ORIGINAL_SUFFIX
+    if any(os.path.islink(path) for path in (manifest, original, legacy)):
+        raise OSError("Unsafe Proton manifest")
     if not os.path.lexists(original):
         if os.path.lexists(legacy):
             os.replace(legacy, original)
@@ -946,34 +961,61 @@ def prepare_pending(tree, fresh=False):
         raise OSError("Missing original Proton entry point")
     write_tool_file(wrapper, extra_wrapper_sh(entry), 0o755)
     write_tool_file(manifest, EXTRA_MANIFEST_VDF, 0o644)
+    if os.path.lexists(marker):
+        os.unlink(marker)
+
+
+def quarantine_pending(tools, entry):
+    """Migrate a legacy interrupted install without racing another scan or an Android commit."""
+    visible = os.path.join(tools, entry)
+    marker = os.path.join(visible, REGISTRATION_PENDING)
+    with locked():
+        if not os.path.lexists(marker):
+            return
+        if os.path.islink(visible) or not os.path.isfile(marker) or os.path.islink(marker):
+            raise OSError("Invalid legacy registration marker")
+        staged = pending_path(tools, entry, create=True)
+        if os.path.lexists(staged):
+            raise OSError("Pending tool already exists")
+        os.rename(visible, staged)
+        prepare_pending(staged)
 
 
 def adopt_extras(tools, required=None):
     adopted = {}
     try:
-        entries = sorted(os.listdir(tools))
+        entries = set(os.listdir(tools))
     except OSError:
         return adopted
-    for entry in entries:
+    if required:
+        entries.add(required)
+    for entry in sorted(entries):
         if entry in dict(OWN_TOOLS) or entry in (FEX_TOOL, MAC_TOOL) or entry.startswith("."):
             continue
         tool_dir = os.path.join(tools, entry)
+        registration_pending = False
+        try:
+            if os.path.lexists(os.path.join(tool_dir, REGISTRATION_PENDING)):
+                quarantine_pending(tools, entry)
+                if entry != required:
+                    continue
+            if entry == required:
+                staged = pending_path(tools, entry)
+                if os.path.lexists(staged):
+                    if os.path.lexists(tool_dir) or not os.path.isdir(staged):
+                        continue
+                    tool_dir = staged
+                    registration_pending = True
+                    if os.path.lexists(os.path.join(staged, REGISTRATION_PENDING)):
+                        with locked():
+                            if os.path.lexists(os.path.join(staged, REGISTRATION_PENDING)):
+                                prepare_pending(staged)
+        except OSError as error:
+            print("steam-compatibility: could not stage %s (%s)" % (entry, error))
+            continue
         manifest = os.path.join(tool_dir, "toolmanifest.vdf")
         if not os.path.isdir(tool_dir) or not os.path.isfile(manifest):
             continue
-        pending = os.path.join(tool_dir, REGISTRATION_PENDING)
-        if os.path.lexists(pending):
-            if os.path.islink(tool_dir) or os.path.islink(manifest) or os.path.islink(pending):
-                continue
-            try:
-                # Serialize legacy migration with preparation, never with the stdin wait.
-                with locked():
-                    prepare_pending(tool_dir)
-            except OSError as error:
-                print("steam-compatibility: could not stage %s (%s)" % (entry, error))
-                continue
-            if entry != required:
-                continue
         original = manifest + ORIGINAL_SUFFIX
         legacy = manifest + LEGACY_ORIGINAL_SUFFIX
         if not os.path.isfile(original) and os.path.isfile(legacy):
@@ -1003,19 +1045,14 @@ def adopt_extras(tools, required=None):
             print("steam-compatibility: %s has no runnable %s; left alone" % (entry, entry_point))
             continue
         compat_vdf = os.path.join(tool_dir, "compatibilitytool.vdf")
-        staged_vdf = os.path.join(tool_dir, PENDING_COMPAT)
-        registration_pending = os.path.lexists(pending)
         if registration_pending:
-            if entry != required:
+            if not os.path.isfile(compat_vdf) or os.path.islink(compat_vdf):
                 continue
             # Android owns the source policy and Stop signal. EOF leaves the tool private.
             print("steam-compatibility: ready for " + entry, flush=True)
             if sys.stdin.readline(512) != "authorize " + entry + "\n":
                 continue
-        identity = staged_vdf if registration_pending else compat_vdf
-        if registration_pending and (not os.path.isfile(identity) or os.path.islink(identity)):
-            continue
-        name = first_key(identity, ["compatibilitytools", "compat_tools"])
+        name = first_key(compat_vdf, ["compatibilitytools", "compat_tools"])
         if not name and registration_pending:
             continue
         name = name or entry
@@ -1023,12 +1060,8 @@ def adopt_extras(tools, required=None):
         try:
             descriptor = EXTRA_COMPAT_TOOL_VDF % (name, display_name(entry))
             if registration_pending:
-                # Keep the original identity private for retries. Android publishes the
-                # prepared marker with one rename after the final policy and Stop check.
-                with locked():
-                    if not os.path.isfile(pending) or os.path.islink(pending) or os.path.lexists(compat_vdf):
-                        continue
-                    write_tool_file(pending, descriptor, 0o644)
+                # Android publishes the whole directory in one rename after the final checks.
+                write_tool_file(compat_vdf, descriptor, 0o644)
             else:
                 write_changed(wrapper, extra_wrapper_sh(entry_point), 0o755)
                 write_changed(manifest, EXTRA_MANIFEST_VDF)
@@ -1656,8 +1689,10 @@ def tool_catalog(steam_root, extras=None):
                 continue
             extras[first_key(os.path.join(tool_dir, "compatibilitytool.vdf"), ["compatibilitytools", "compat_tools"]) or entry] = entry
     for name, entry in sorted(extras.items()):
-        tool = tool_entry(name, display_name(entry), os.path.join(tools, entry), False)
         path = os.path.join(tools, entry)
+        if not os.path.lexists(path):
+            path = pending_path(tools, entry)
+        tool = tool_entry(name, display_name(entry), path, False)
         if x86_64_layout(path):
             tool["x86_64"] = True
         if QUALIFIED_PROTON.search(entry):

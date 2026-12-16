@@ -51,7 +51,8 @@ def main() -> int:
     ci = GitHub(os.environ["CI_GITHUB_TOKEN"])
     # Releases and tags are shared by every feed. A missing Preview is evidence
     # to keep the build during the grace period, even when another feed is ready.
-    branches = dict.fromkeys(("main", catalog_branch(args.ci_repo, None), *args.branch))
+    configured = os.environ.get("DROIDDECK_EXTRA_CATALOG_BRANCHES", "").split()
+    branches = dict.fromkeys(("main", catalog_branch(args.ci_repo, None), *configured, *args.branch))
     previews = dict.fromkeys(preview_commit(ci, args.ci_repo, args.source_repo, branch) for branch in branches)
     failed = False
     for release in ci.get_all(f"/repos/{args.ci_repo}/releases"):

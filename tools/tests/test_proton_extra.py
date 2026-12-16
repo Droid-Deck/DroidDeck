@@ -163,12 +163,12 @@ class ProtonExtraTest(unittest.TestCase):
                             "--receipt", json.dumps(receipt)]
                     with mock.patch.object(GLOBALS["sys"], "argv", argv), contextlib.redirect_stdout(io.StringIO()):
                         EXTRA["main"]()
-                    final = steam / "compatibilitytools.d" / EXTRA["qualified_name"](src.name, identity)
+                    final = steam / "compatibilitytools.d/.droiddeck-pending" / EXTRA["qualified_name"](src.name, identity)
                     self.assertEqual(json.loads((final / ".droiddeck-source.json").read_text()), receipt)
             tools = steam / "compatibilitytools.d"
-            pending = list(tools.glob("*/.droiddeck-registration-pending"))
-            self.assertEqual({json.loads((marker.parent / ".droiddeck-source.json").read_text())["toolId"]
-                              for marker in pending}, {"source-ge", "source-manifest"})
+            pending = list((tools / ".droiddeck-pending").iterdir())
+            self.assertEqual({json.loads((tool / ".droiddeck-source.json").read_text())["toolId"]
+                              for tool in pending}, {"source-ge", "source-manifest"})
             self.assertEqual(len(pending), 2)
             self.assertEqual(EXTRA["installed"](str(tools)), [])
 

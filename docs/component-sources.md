@@ -93,6 +93,14 @@ The sidecar also declares a stable variant, display name, and installed tree pre
 }
 ```
 
+DroidDeck keeps unfinished Proton installs under
+`compatibilitytools.d/.droiddeck-pending/` until Android approves the complete
+tool. Older guests that scan the top level cannot pick up those installs.
+If you used an earlier experimental build, run the current guest once before
+downgrading so it can move interrupted installs into this private directory.
+
+## Publishing an update catalog
+
 An update catalog must identify its configured repository in `ciRepo`. Its
 `sourceRepo` identifies the application source repository. APK release URLs must
 belong to one of those repositories. Actual APK signatures, signer lineage,
@@ -116,11 +124,26 @@ of the branch containing `catalog.json`.
 
 ## Retiring shared test builds
 
-Deleting a test release and its tag affects every catalog in the repository.
-`tools/release/retire_test_builds.py` checks `main` and, for forks, the repository
-default branch even when the publisher omitted `--branch`. Pass `--branch` once
-for each additional branch your clients follow, for example
-`--branch dev --branch release/mobile`. Each option adds a feed to the check.
+Deleting a test release and its tag affects every catalog in the CI repository.
+`tools/release/retire_test_builds.py` checks `main` and, for forks, the CI
+repository’s default branch even when the publisher omitted `--branch`.
+
+Before directing clients to another feed, set the **Actions repository variable**
+`DROIDDECK_EXTRA_CATALOG_BRANCHES` in the repository that runs the workflows.
+List every additional catalog branch, separated by spaces or newlines, for
+example `dev release/mobile`. The Preview build (`build.yml`), PR cleanup
+(`pr-release-cleanup.yml`), and scheduled sweep (`pr-release-sweep.yml`) all
+read this setting. Leave it unset when the built-in checks cover every feed.
+
+For a fork, pass `--source-repo owner/app` for the repository containing the PRs
+and `--ci-repo owner/fork` for the repository holding the catalogs and test
+releases. The CI repository defaults to `Droid-Deck/DroidDeck-CI` even when
+`GITHUB_REPOSITORY` names a fork. Forks adapting the bundled jobs must also
+point their CI token and retirement commands at their own repositories.
+
+For a manual run, export the same variable or pass `--branch dev --branch
+release/mobile`. Each `--branch` adds a feed for that invocation only. Set the
+repository variable separately for automatic runs.
 
 For the first three days after a PR merges, every checked feed must offer a
 Preview containing the merge before the shared test build can be deleted.

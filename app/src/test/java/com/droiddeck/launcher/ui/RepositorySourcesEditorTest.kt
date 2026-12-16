@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.ui
 
 import android.app.Application
+import android.os.Looper
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -37,6 +38,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.util.ArrayDeque
 import kotlin.coroutines.CoroutineContext
@@ -149,7 +151,12 @@ class RepositorySourcesEditorTest {
         open()
         compose.onNodeWithContentDescription(context.getString(R.string.sources_hide, repository)).performClick()
         compose.onNodeWithText(context.getString(R.string.sources_save)).performClick()
-        compose.waitUntil(5_000) { saves == 1 }
+        // DriverPage uses real IO. Its lifecycle callback is queued on Android's
+        // main looper, which advancing the Compose test clock alone doesn't drain.
+        compose.waitUntil(5_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            saves == 1
+        }
 
         assertTrue(RepositorySources.list(context, scope, builtIns).single().hidden)
         assertFalse(RepositorySources.list(context, "driver-page/display", builtIns).single().hidden)

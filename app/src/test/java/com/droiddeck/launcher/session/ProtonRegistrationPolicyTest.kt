@@ -13,6 +13,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
@@ -59,12 +60,31 @@ class ProtonRegistrationPolicyTest {
         }
     }
 
+    private val tools get() = File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/compatibilitytools.d")
+    private val source get() = ProtonExtras.sources(context).single { it.id == ProtonExtras.ownSourceId }
+    private val tool get() = ProtonExtras.tools.single { it.id == ProtonExtras.OWN }.copy(sourceId = source.id)
+    private val asset get() = ProtonExtras.Asset(
+        "v1", "proton.tar.xz", "", null, 1, "b".repeat(64), source.id, source.repository,
+    )
+
+    private fun pendingTool(): File {
+        val identity = ProtonExtras.placementIdentity(tool, asset)
+        val dir = File(tools, "${ProtonExtras.PENDING_DIR}/${tool.prefix}--dd-$identity").apply { mkdirs() }
+        dir.resolve("proton").apply { writeText("#!/bin/sh"); check(setExecutable(true)) }
+        dir.resolve("droiddeck-proton-wrap").apply { writeText("#!/bin/sh"); check(setExecutable(true)) }
+        dir.resolve("toolmanifest.vdf").writeText(""""manifest" { "commandline" "/droiddeck-proton-wrap %verb%" }""")
+        dir.resolve("toolmanifest.vdf.droiddeck-orig").writeText(""""manifest" { "commandline" "/proton %verb%" }""")
+        dir.resolve("compatibilitytool.vdf").writeText(
+            """"compatibilitytools" { "compat_tools" { "Proton--dd-$identity" { "from_oslist" "windows" } } }""")
+        dir.resolve(".droiddeck-source.json").writeText(org.json.JSONObject().put("schema", 1)
+            .put("sourceId", source.id).put("repository", source.repository).put("sha256", asset.sha256)
+            .put("toolId", tool.id).put("baseId", tool.baseId).put("toolPrefix", tool.prefix).toString())
+        return dir
+    }
+
     @Test fun approvingAPendingToolRequiresCurrentPolicyAndDoesNotMakeItRunnable() {
-        val source = ProtonExtras.sources(context).single { it.id == ProtonExtras.ownSourceId }
-        val tool = ProtonExtras.tools.single { it.id == ProtonExtras.OWN }.copy(sourceId = source.id)
         val generation = ProtonExtras.sourceGeneration(context)
-        val placement = File(context.filesDir, "approval").apply { mkdirs() }
-        val marker = File(placement, ".droiddeck-registration-pending").apply { createNewFile() }
+        val placement = pendingTool()
         var approvals = 0
         fun approve(stopped: Boolean) = ProtonExtras.whileRegistrationCurrent(
             context, tool, placement, true, generation, null, { stopped },
@@ -74,39 +94,74 @@ class ProtonRegistrationPolicyTest {
         }
         assertFalse(approve(true))
         assertTrue(approve(false))
-        assertTrue(marker.exists())
-        marker.writeText("prepared")
+        assertFalse(File(tools, placement.name).exists())
         ProtonExtras.saveSources(context, ProtonExtras.sources(context).map { it.copy(hidden = true) })
         assertFalse(approve(false))
-        assertFalse(ProtonExtras.commitRegistration(context, tool, placement, true, generation, null) { false })
+        assertFalse(ProtonExtras.commitRegistration(context, tool, placement, true, generation, null, asset) { false })
         assertEquals(1, approvals)
-        assertEquals("prepared", marker.readText())
-        assertFalse(placement.resolve("compatibilitytool.vdf").exists())
+        assertTrue(placement.resolve("compatibilitytool.vdf").isFile)
+        assertFalse(File(tools, placement.name).exists())
     }
 
-    @Test fun cancellationAtThePolicyGuardPreservesBothFreshAndRetryMarkers() {
-        val source = ProtonExtras.sources(context).single { it.id == ProtonExtras.ownSourceId }
-        val tool = ProtonExtras.tools.single { it.id == ProtonExtras.OWN }.copy(sourceId = source.id)
+    @Test fun cancellationAtThePolicyGuardKeepsFreshAndRetryToolsEntirelyPrivate() {
         val generation = ProtonExtras.sourceGeneration(context)
-        val placement = File(context.filesDir, "placed").apply { mkdirs() }
         for (expected in listOf(null, source)) {
-            val marker = File(placement, ".droiddeck-registration-pending").apply { createNewFile() }
-            val descriptor = File(placement, "compatibilitytool.vdf")
-            assertFalse(ProtonExtras.commitRegistration(context, tool, placement, true, generation, expected) { false })
-            val prepared = "\"compatibilitytools\" { \"compat_tools\" { \"Proton\" { \"from_oslist\" \"windows\" } } }"
-            marker.writeText(prepared)
+            val placement = pendingTool()
+            val published = File(tools, placement.name)
+            val descriptor = placement.resolve("compatibilitytool.vdf")
+            val prepared = descriptor.readText()
+            descriptor.writeText("")
+            assertFalse(ProtonExtras.commitRegistration(context, tool, placement, true, generation, expected, asset) { false })
+            descriptor.writeText(prepared)
             var checkedInGuard = false
-            assertFalse(ProtonExtras.commitRegistration(context, tool, placement, true, generation, expected) {
+            assertFalse(ProtonExtras.commitRegistration(context, tool, placement, true, generation, expected, asset) {
                 checkedInGuard = Thread.holdsLock(RepositorySources.lock)
                 true
             })
             assertTrue(checkedInGuard)
-            assertEquals(prepared, marker.readText())
-            assertFalse(descriptor.exists())
-            assertTrue(ProtonExtras.commitRegistration(context, tool, placement, true, generation, expected) { false })
-            assertFalse(marker.exists())
             assertEquals(prepared, descriptor.readText())
-            assertTrue(descriptor.delete())
+            assertFalse(published.exists())
+            assertTrue(ProtonExtras.installedAll(context, tool).isEmpty())
+            assertTrue(ProtonExtras.commitRegistration(context, tool, placement, true, generation, expected, asset) { false })
+            assertFalse(placement.exists())
+            assertEquals(prepared, published.resolve("compatibilitytool.vdf").readText())
+            assertTrue(published.resolve(".droiddeck-source.json").isFile)
+            assertEquals(listOf(published.name), ProtonExtras.installedAll(context, tool))
+            assertTrue(ProtonExtras.commitRegistration(context, tool, published, false, generation, expected, asset) { false })
+            assertTrue(published.deleteRecursively())
+        }
+    }
+
+    @Test fun publicationAndFailedInstallCleanupNeverReplaceOrDeleteAnExistingPublicTool() {
+        val placement = pendingTool()
+        val published = File(tools, placement.name).apply { mkdirs() }
+        val selected = published.resolve("user_settings.py").apply { writeText("user data") }
+        val generation = ProtonExtras.sourceGeneration(context)
+        assertFalse(ProtonExtras.commitRegistration(context, tool, placement, true, generation, null, asset) { false })
+        assertTrue(placement.isDirectory)
+        ProtonExtras.discardFreshPlacement(context, placement.name)
+        assertFalse(placement.exists())
+        assertEquals("user data", selected.readText())
+    }
+
+    @Test fun stagingSymlinksAreRejectedForLookupPublicationAndCleanup() {
+        val placement = pendingTool()
+        val generation = ProtonExtras.sourceGeneration(context)
+        val detached = File(context.filesDir, "detached")
+        val staging = requireNotNull(placement.parentFile)
+        for (entry in listOf(staging, placement)) {
+            check(entry.renameTo(detached))
+            Files.createSymbolicLink(entry.toPath(), detached.toPath())
+            try {
+                assertFalse(ProtonExtras.adoptedPlacementMatches(context, placement.name, tool, asset))
+                assertFalse(ProtonExtras.commitRegistration(context, tool, placement, true, generation, null, asset) { false })
+                ProtonExtras.discardFreshPlacement(context, placement.name)
+                assertTrue(placement.resolve("proton").exists())
+                assertFalse(File(tools, placement.name).exists())
+            } finally {
+                Files.delete(entry.toPath())
+                check(detached.renameTo(entry))
+            }
         }
     }
 

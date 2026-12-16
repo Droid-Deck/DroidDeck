@@ -417,19 +417,29 @@ object ComponentsManager {
 
     private fun discoverProtons(context: Context, pendingDirectories: MutableSet<String>? = null): List<Proton> {
         val found = LinkedHashMap<String, Proton>()
-        val bases = listOf(File(steam(context), "compatibilitytools.d") to false) +
-            libraryRoots(context).map { File(it, "steamapps/common") to true }
+        val tools = File(steam(context), "compatibilitytools.d")
+        val staging = File(tools, ProtonExtras.PENDING_DIR)
+        // Scan staging first so a concurrent publication cannot make an owner
+        // disappear from both snapshots. Its location alone makes it pending.
+        if (pendingDirectories != null && Files.isDirectory(staging.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            for (pending in staging.listFiles().orEmpty()) {
+                if (Files.isDirectory(pending.toPath(), LinkOption.NOFOLLOW_LINKS)) pendingDirectories.add(pending.name)
+            }
+        }
+        val stagingPath = File(runCatching { tools.canonicalFile }.getOrDefault(tools), ProtonExtras.PENDING_DIR).toPath()
+        val bases = listOf(tools to false) + libraryRoots(context).map { File(it, "steamapps/common") to true }
         val rootPath = root(context).absolutePath.trimEnd('/')
         for ((base, valve) in bases) {
             val entries = base.listFiles()?.sortedBy { it.name } ?: continue
             for (dir in entries) {
+                if (dir == staging) continue
                 if (ProtonExtras.registrationPending(dir)) {
                     pendingDirectories?.add(dir.name)
                     continue
                 }
                 if (!isProtonTree(dir)) continue
                 val real = runCatching { dir.canonicalPath }.getOrDefault(dir.path)
-                if (found.containsKey(real)) continue
+                if (found.containsKey(real) || File(real).toPath().startsWith(stagingPath)) continue
                 val guest = if (dir.absolutePath.startsWith(rootPath)) dir.absolutePath.removePrefix(rootPath) else dir.absolutePath
                 found[real] = Proton(safeName(dir.name), displayName(dir), dir, guest, protonVersion(dir), valve)
             }

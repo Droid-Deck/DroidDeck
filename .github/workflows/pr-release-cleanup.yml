@@ -50,6 +50,7 @@ jobs:
         env:
           SOURCE_GITHUB_TOKEN: ${{ github.token }}
           CI_GITHUB_TOKEN: ${{ steps.ci-token.outputs.token }}
+          DROIDDECK_EXTRA_CATALOG_BRANCHES: ${{ vars.DROIDDECK_EXTRA_CATALOG_BRANCHES }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         # A merged PR's build stays until a Preview build carries the merge; build.yml and the sweep remove it then.
         run: python3 tools/release/retire_test_builds.py --pr "$PR_NUMBER"

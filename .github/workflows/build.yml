@@ -1095,6 +1095,7 @@ jobs:
         env:
           SOURCE_GITHUB_TOKEN: ${{ github.token }}
           CI_GITHUB_TOKEN: ${{ steps.ci-token.outputs.token }}
+          DROIDDECK_EXTRA_CATALOG_BRANCHES: ${{ vars.DROIDDECK_EXTRA_CATALOG_BRANCHES }}
         run: python3 tools/release/retire_test_builds.py
 
   catalog-after-retire:

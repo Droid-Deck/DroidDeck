@@ -640,6 +640,49 @@ class ProtonExtrasTest {
     }
 
     @Test
+    fun hiddenSourceReceiptsRemainRetryableAcrossLegacyAndPrivatePlacementLayouts() {
+        val context = RuntimeEnvironment.getApplication()
+        val repo = RepositorySources.source("example/private-proton")
+        ProtonExtras.saveSources(context, ProtonExtras.sources(context) + repo)
+        val generation = ProtonExtras.sourceGeneration(context)
+        RepositorySources.bind(context, ProtonExtras.SOURCE_SCOPE, ProtonExtras.sourceBuiltIns(), repo, 77, generation)
+        ProtonExtras.saveSources(context, ProtonExtras.sources(context).map { it.copy(hidden = true) })
+        val source = ProtonExtras.sources(context).single { it.id == repo.id }
+        val tool = ProtonExtras.Tool("custom", "Custom Proton", "Custom-Proton", source.repository,
+            Regex("a^"), source.id, "manifest")
+        val asset = ProtonExtras.Asset("v1", "build.tar.gz", "", null, 42, "b".repeat(64),
+            source.id, source.repository, 77, 2, 3, tool.name, tool.prefix)
+        val tools = File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/compatibilitytools.d")
+        val identity = "${source.id}-${asset.sha256}"
+        val name = "${tool.prefix}--dd-$identity"
+        val legacy = installTool(tools, name)
+        val descriptor = """"compatibilitytools" { "compat_tools" { "custom--dd-$identity" { "from_oslist" "windows" } } }"""
+        legacy.resolve("compatibilitytool.vdf").delete()
+        legacy.resolve(".droiddeck-registration-pending").createNewFile()
+        legacy.resolve(".droiddeck-compatibilitytool-pending").writeText(descriptor)
+        legacy.resolve(".droiddeck-source.json").writeText(JSONObject().put("schema", 1)
+            .put("sourceId", source.id).put("repository", source.repository).put("repositoryId", 77)
+            .put("toolId", tool.id).put("baseId", tool.baseId).put("toolName", tool.name)
+            .put("toolPrefix", tool.prefix).put("sha256", asset.sha256).put("tag", asset.tag).toString())
+
+        assertTrue(ProtonExtras.adoptedPlacementMatches(context, name, tool, asset))
+        assertTrue(ProtonExtras.installedAll(context, tool).isEmpty())
+        val staged = File(File(tools, ProtonExtras.PENDING_DIR).apply { mkdirs() }, name)
+        assertTrue(legacy.renameTo(staged))
+        assertTrue(ProtonExtras.adoptedPlacementMatches(context, name, tool, asset))
+        assertTrue(staged.resolve(".droiddeck-compatibilitytool-pending").renameTo(staged.resolve("compatibilitytool.vdf")))
+        assertTrue(staged.resolve(".droiddeck-registration-pending").delete())
+        assertTrue(ProtonExtras.availableTools(context).isEmpty())
+        assertEquals(tool.id, ProtonExtras.displayTools(context).single().id)
+        assertTrue(ProtonExtras.adoptedPlacementMatches(context, name, tool, asset))
+        assertTrue(ProtonExtras.installedAll(context, tool).isEmpty())
+        assertTrue(ProtonExtras.commitRegistration(
+            context, tool, staged, true, ProtonExtras.sourceGeneration(context), source, asset,
+        ) { false })
+        assertEquals(listOf(name), ProtonExtras.installedAll(context, tool))
+    }
+
+    @Test
     fun invalidCustomManifestDoesNotFallBackToAConflictingFilenameIdentity() {
         withCustomRelease(listOf("GE-Proton11-7-aarch64.tar.gz"), manifestPrefix = "../Invalid") {
             val context = RuntimeEnvironment.getApplication()
