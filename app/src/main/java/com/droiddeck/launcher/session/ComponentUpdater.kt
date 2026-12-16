@@ -95,7 +95,7 @@ object ComponentUpdater {
         context: Context, proton: ComponentsManager.Proton, previous: String, target: String,
     ) = synchronized(lock) {
         val active = ComponentsManager.activeChoices(context)[proton.id]?.get("dxvk")
-        if (active?.file != target || !active.auto) return@synchronized
+        if (active == null || active.file != target || !active.auto) return@synchronized
         val state = load(context)
         val line = lineOf(context, state, proton, "dxvk") ?: return@synchronized
         val ls = state.obj("lines").obj(line.key)
