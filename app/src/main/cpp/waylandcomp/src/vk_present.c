@@ -2393,7 +2393,7 @@ int vkp_image_height(const struct vkp_image *img) { return img ? img->h : 0; }
 void vkp_image_destroy(struct vkp_image *img) {
     if (!img) return;
     vkp_queue_settle();
-    if (g_dev_state == -3) return; /* completion unknown: retain GPU ownership */
+    if (g_dev_state == -3) return;
     if (g_dev) {
         blendp_forget_image(img->image);
         if (img->map) g_vk.UnmapMemory(g_dev, img->mem);
