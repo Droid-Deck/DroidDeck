@@ -4812,8 +4812,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
     private val refreshTargetListener = WaylandCompositor.RefreshTargetListener { refresh, frameRate ->
         runOnUiThread {
-            SessionState.steamFrameLimit = if (frameRate > 0 && (refresh == 0 || frameRate < refresh)) frameRate else 0
             if (isDestroyed) return@runOnUiThread
+            SessionState.steamFrameLimit = if (frameRate > 0 && (refresh == 0 || frameRate < refresh)) frameRate else 0
             if (guestRefresh != refresh || guestFrameRate != frameRate) {
                 guestRefresh = refresh
                 guestFrameRate = frameRate
