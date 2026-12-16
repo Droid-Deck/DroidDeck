@@ -65,6 +65,9 @@ class KeepTopActivity : Activity() {
 
         val up get() = guard?.isFinishing == false || SystemClock.uptimeMillis() - startedAt < START_TIMEOUT_MS
 
+        /** Android has created the guard, not just been asked to. */
+        val created get() = guard?.isFinishing == false
+
         /** Returns whether the guard was started; only once [holdAudioFocus] has succeeded. */
         fun show(context: Context, displayId: Int): Boolean {
             if (stoodDown || (audioFocus == null && gameAssistant(context)) || !canStart(context)) return false

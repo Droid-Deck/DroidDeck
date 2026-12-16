@@ -686,7 +686,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
      */
     private fun otherAppTookFocus() {
         uiHandler.removeCallbacks(otherAppReclaim)
-        if (!resumed || pipUi || menuTouchedElsewhere || drawerOpenState || !SessionState.running ||
+        // In split screen the focus can go to the app beside the session on its own display.
+        if (!resumed || pipUi || menuTouchedElsewhere || drawerOpenState || !SessionState.running || isInMultiWindowMode ||
             secondScreenPresentation?.isShowing == true ||
             com.droiddeck.launcher.input.DualScreen.sessionDisplay(this, displayManager, shownOnDisplayId) == null) return
         val now = SystemClock.uptimeMillis()
@@ -7349,7 +7350,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (CompositorHost.isStarted) applyFrameGen()
         SessionPrefs.sessionPrefs(this).registerOnSharedPreferenceChangeListener(cardboardPrefListener)
         // Android 8 and 9 have no top-resumed callback, so a page kept over a pause brings its guard back here.
-        updateKeepTop()
+        if (android.os.Build.VERSION.SDK_INT < 29) updateKeepTop()
     }
 
     override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
@@ -7399,8 +7400,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         // The guard's own start takes the focus without a touch, even under the docked menu. A touch on the page
         // (the terminal) is answered by focusLeftForOtherDisplay instead, and a guard that has gone takes nothing.
         val now = SystemClock.uptimeMillis()
-        val guardStarting = com.droiddeck.launcher.session.KeepTopActivity.up && now - keepTopShownAt < KEEP_TOP_START_MS &&
-            now - otherDisplayTouchedAt >= FOCUS_RECLAIM_WINDOW_MS
+        val keepTop = com.droiddeck.launcher.session.KeepTopActivity
+        val startWindow = now - keepTopShownAt < KEEP_TOP_START_MS && now - otherDisplayTouchedAt >= FOCUS_RECLAIM_WINDOW_MS
+        // Android takes the focus for the guard before its onCreate runs here; only a guard that exists counts.
+        if (startWindow && keepTop.up && !keepTop.created) {
+            uiHandler.postDelayed(topBackRetry, 50L)
+            return
+        }
+        val guardStarting = startWindow && keepTop.created
         if (!guardStarting && !com.droiddeck.launcher.core.MemoryStall.now() && !bottomPageCovers()) return
         keepTopShownAt = 0L
         Log.i(TAG, "the other display took the focus; taking it back")
