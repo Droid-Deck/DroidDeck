@@ -1,8 +1,8 @@
 # Automatic memory management
 
-The Steam session keeps enough memory free on its own. There are no memory settings: the
-session monitor in `droiddeck-session` measures how much memory is available and how fast it is
-being taken, and compresses just enough idle memory into zRAM to stay ahead of it.
+The Steam session monitor in `droiddeck-session` measures how much memory is available and how
+fast it is being taken. It asks processes to compress idle memory into zRAM. Android can still
+end the session if the game and its graphics allocations exceed what the device can hold.
 
 ## What the monitor measures
 
@@ -30,10 +30,15 @@ and memory is steady, and one second otherwise.
 | Target | floor + ten seconds of the fall rate | Where the monitor wants available memory to stay. |
 | Burst | two seconds of the fall rate, when that is at least 64 MiB and less than two fifths of RAM is available | Memory that will be taken before the next passes can react. |
 
-The amount to free is the distance to the target or the burst, whichever is larger. The hard
-part of it is what available memory is short of the floor, and nothing when it is above. With
-a memory stall of at least 1% the hard part is two seconds of the fall rate when that is
-larger, whatever the size of the fall and however much memory is available.
+The amount to free is the distance to the target or the burst, whichever is larger. Normally
+only the shortfall below the floor is urgent. When memory stalls take at least 1% of the sample
+interval, the monitor also looks two seconds ahead. Above the floor it counts only the part of
+that projected drop that would cross the floor as urgent. At or below the floor it keeps the
+larger of the current shortfall and the full projected drop.
+
+For example, with a floor of 896 MiB and a fall of 100 MiB/s during a stall, 1,000 MiB
+available leaves 104 MiB of headroom. The client can still be trimmed toward the target,
+but the game and its helpers only need to cover what remains of 96 MiB after the client trim.
 
 ## What gets compressed, in order
 
@@ -64,6 +69,11 @@ reads `pswpin` from `/proc/vmstat`: what was read back from swap, fading over ha
 is taken off what one pass may move (1 GiB in all, at most 256 MiB of it from the session). A device
 whose working set does not fit therefore stops being trimmed and is left to the kernel, until
 the forced level is reached.
+
+The preload indexes the 32,768 history slots by the high bits of a multiplicative hash of
+the page number. On a 4 KiB kernel, consecutive 1 MiB chunks are 256 pages apart. Using the
+low bits of the product gave them just 128 starting positions with 16 probes each. After
+2,048 such chunks the table could forget recently used memory even with most slots empty.
 
 A pass that gives back less than a quarter of what the floor is short by is followed by a wait:
 five seconds, doubling after each such pass up to a minute. The wait ends early when available
@@ -302,3 +312,17 @@ session with snapshots on (`DD_SNAPSHOTS=1`); any other session allocates as it 
 not paced while they draw: they allocate on the thread that draws, so emptying ahead of one Big Picture
 hero image held the next frame for about 850 ms (AYN Thor, 1080p: 1-2 presses in 20, none with pacing
 off). A thaw's rebuild of their GPU memory runs on vkshim's control thread and is still paced.
+
+File reads fill the same zone: page cache comes only from the Normal zone, and kswapd keeps that
+zone's free pages near its high watermark. Skyrim's launch and save load on the Thor read about
+1 GB/s, which brought the critical event and killed the session at every launch until the cache was
+dropped by hand first. `PageCacheTrim` drops the page cache of the session's big files
+(`fadvise(DONTNEED)` on every file of 8 MB or more under the guest tree and the game storage) once
+the cache has grown 256 MB since the last trim, polling every 0.5 s. Each trim gives the zone back
+as many free pages as it drops. MemFree is no guide: it counts the Movable zone, and a session was
+killed in a load with 3.7 GB of it free. The files are listed when the session starts: the guest
+tree holds over half a million entries and takes 15 to 20 s to walk, so a list made on demand left
+the first trim 40 s late. The walks run on their own thread, so a trim never waits for one, and
+files a later walk finds are advised as soon as it ends. With the list ready a trim takes 0.1 to
+0.4 s. Trimming makes the critical
+event rarer; it cannot stop every one in a 1 GB/s read.

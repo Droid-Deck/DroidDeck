@@ -299,8 +299,11 @@ run_gamescope() (
       printf 'DROIDDECK_DIAGNOSTICS event=session_exit compositor_status=%s steam_status=%s\n' "$compositor_status" "$child_status"
     fi
     [ "$child_status" -eq 0 ] || exit "$child_status"
-  elif [ "${DROIDDECK_ENHANCED_DIAGNOSTICS:-0}" = 1 ]; then
-    printf 'DROIDDECK_DIAGNOSTICS event=session_exit compositor_status=%s steam_status=unavailable\n' "$compositor_status"
+  else
+    echo "== gamescope ended (status $compositor_status) before the Steam session reported an exit"
+    if [ "${DROIDDECK_ENHANCED_DIAGNOSTICS:-0}" = 1 ]; then
+      printf 'DROIDDECK_DIAGNOSTICS event=session_exit compositor_status=%s steam_status=unavailable\n' "$compositor_status"
+    fi
   fi
   exit "$compositor_status"
 )
@@ -1294,7 +1297,9 @@ case $mode in
             _dd_need=$_burst
           fi
           if [ "$_dd_psi" -ge 100 ] && [ "$_burst" -gt "$_dd_hard" ]; then
-            _dd_hard=$_burst
+            # PSI includes unrelated processes. Only the part of the burst below the floor is urgent.
+            local _headroom=$((_dd_available - _dd_floor))
+            _dd_hard=$((_burst - (_headroom > 0 ? _headroom : 0)))
           fi
           [ "$_dd_hard" -gt 0 ] || _dd_hard=0
           [ "$_dd_need" -ge "$_dd_hard" ] || _dd_need=$_dd_hard

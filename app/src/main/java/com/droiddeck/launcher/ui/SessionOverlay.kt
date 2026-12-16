@@ -269,6 +269,8 @@ class DrawerActions(
     val frameGenTargetGameName: String? = null,
     val hasGameOverride: Boolean = false,
     val lossless: Lossless.State,
+    /** Opening frame generation installs Lossless Scaling when it is missing; previews leave it off. */
+    val installLossless: Boolean = true,
     val oscMode: String,
     val suspendPolicy: String,
     val steamDownloadsInBackground: Boolean = false,
@@ -1025,6 +1027,7 @@ private fun DrawerFrameGenSettings(host: MenuHost, a: DrawerActions, track: (Str
         FrameGenMenu(
             mode = a.frameGen,
             lossless = a.lossless,
+            installLossless = a.installLossless,
             onPick = a.onFrameGenPick,
 
             gameProfileId = a.frameGenTargetGameId,
