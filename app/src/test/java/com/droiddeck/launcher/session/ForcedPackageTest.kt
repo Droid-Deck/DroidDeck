@@ -825,6 +825,8 @@ class ForcedPackageTest {
         archive.parentFile!!.mkdirs()
         val profile = JSONObject().put("type", "DXVK-Linux").put("versionName", file).toString().toByteArray()
         TarArchiveOutputStream(ZstdOutputStream(archive.outputStream())).use { tar ->
+            tar.putArchiveEntry(org.apache.commons.compress.archivers.tar.TarArchiveEntry("files/"))
+            tar.closeArchiveEntry()
             val entry = org.apache.commons.compress.archivers.tar.TarArchiveEntry("profile.json")
             entry.size = profile.size.toLong()
             tar.putArchiveEntry(entry)
