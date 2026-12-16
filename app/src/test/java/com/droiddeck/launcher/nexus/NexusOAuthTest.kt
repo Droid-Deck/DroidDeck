@@ -108,6 +108,18 @@ class NexusOAuthTest {
         assertTrue(NexusOAuth.status.value is NexusOAuth.Status.Idle)
     }
 
+    @Test fun aLateCallbackAfterARestartStillShowsItsFailure() {
+        val state = started().getQueryParameter("state")
+        val pending = File(context.filesDir, "nexus/oauth-pending.json")
+        val saved = pending.readText()
+        NexusOAuth.cancel(context)
+        pending.writeText(saved)
+        now += 11 * 60_000L
+        NexusOAuth.complete(context, callback("code=CODE&state=$state"))
+        assertTrue(NexusOAuth.status.value is NexusOAuth.Status.Failed)
+        assertTrue(posts.isEmpty())
+    }
+
     @Test fun aCallbackAfterCancelChangesNothing() {
         val state = started().getQueryParameter("state")
         NexusOAuth.cancel(context)

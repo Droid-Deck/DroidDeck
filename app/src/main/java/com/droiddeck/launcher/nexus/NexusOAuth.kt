@@ -121,8 +121,9 @@ object NexusOAuth {
         val json = runCatching { JSONObject(f.readText()) }.getOrNull() ?: return Pending.None
         if (json.optString("state") != state) return Pending.Other
         f.delete()
-        if (clock() - json.optLong("at") !in 0..PENDING_MS) return Pending.Expired
+        // A request still on disk was not cancelled; after a restart only the disk remembers it was the user's latest.
         current = state
+        if (clock() - json.optLong("at") !in 0..PENDING_MS) return Pending.Expired
         return Pending.Taken(json.getString("verifier"))
     }
 
