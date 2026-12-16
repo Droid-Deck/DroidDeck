@@ -324,6 +324,7 @@ fn finalize_staged_file(
     if cancel.load(Ordering::Relaxed) { return Err("cancelled".into()); }
     let parent = file.final_path.parent().ok_or("GOG file has no parent")?;
     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    File::open(&file.stage_path).and_then(|f| f.sync_all()).map_err(|e| e.to_string())?;
     fs::rename(&file.stage_path, &file.final_path).map_err(|e| e.to_string())?;
     let a = applied.fetch_add(file.size, Ordering::Relaxed) + file.size;
     let d = done.fetch_add(1, Ordering::Relaxed) + 1;
@@ -678,7 +679,8 @@ pub fn run(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> Gog
                     out.seek(SeekFrom::Start(offset)).map_err(|e| e.to_string())?;
                     let mut source = File::open(old.path).map_err(|e| e.to_string())?;
                     source.seek(SeekFrom::Start(old.offset)).map_err(|e| e.to_string())?;
-                    std::io::copy(&mut source.take(old.size), out).map_err(|e| e.to_string())?;
+                    let copied = std::io::copy(&mut source.take(old.size), out).map_err(|e| e.to_string())?;
+                    if copied != old.size { return Err("GOG reused chunk is incomplete".into()); }
                     reused.fetch_add(old.size, Ordering::Relaxed);
                 } else {
                     missing_for_file.push((offset, chunk));
@@ -732,7 +734,7 @@ pub fn run(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> Gog
                 chunk_fetch_items.push(FetchItem {
                     id,
                     urls: endpoints,
-                    reserve: if compressed_size > 0 { compressed_size } else { csize },
+                    reserve: compressed_size,
                     range: None,
                 });
                 chunk_metas.push(PendingChunk {
