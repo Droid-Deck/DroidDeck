@@ -139,7 +139,11 @@ object LosslessInstall {
         }
     }
 
-    /** The install wizard's confirmation step (state 7) is answered only for an install asked here in the last two minutes. */
+    /**
+     * The install wizard's confirmation step (state 7) is answered only for an install asked here in the last two minutes.
+     * An app overview's `installed` is true while any of the account's Steam clients has the app; only
+     * `local_per_client_data` describes this one.
+     */
     internal fun script(owned: Boolean): String = """
         (() => {
           const id = $APP_ID;
@@ -149,7 +153,7 @@ object LosslessInstall {
               typeof installs?.ContinueInstall !== 'function') return 'unknown';
           const app = store.GetAppOverviewByAppID(id);
           if (!app && !$owned) return 'not_owned';
-          if (app?.installed === true || app?.local_per_client_data?.installed === true) return 'installed';
+          if (app?.local_per_client_data?.installed === true) return 'installed';
           let self = window.__droiddeckLossless;
           if (!self) {
             self = window.__droiddeckLossless = { asked: 0 };

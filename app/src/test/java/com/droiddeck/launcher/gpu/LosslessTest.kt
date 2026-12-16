@@ -138,6 +138,8 @@ class LosslessTest {
         assertTrue(owned.contains("const id = 993090;"))
         assertTrue(owned.contains("if (!app && !true) return 'not_owned';"))
         assertTrue(LosslessInstall.script(owned = false).contains("if (!app && !false) return 'not_owned';"))
+        assertFalse(owned.contains("app?.installed"))
+        assertTrue(owned.contains("if (app?.local_per_client_data?.installed === true) return 'installed';"))
     }
 
     @Test fun nothingInstallsWithoutASessionOrAKnownOwnership() {
