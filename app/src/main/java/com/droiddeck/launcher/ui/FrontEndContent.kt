@@ -113,9 +113,18 @@ internal fun Pane(
     BoxWithConstraints(modifier = modifier) {
       val fullscreen = s.launcherFullscreenMode.hidesSystemBars(androidx.compose.ui.platform.LocalConfiguration.current.orientation)
       val cutout = if (fullscreen) paneCutout(besideRail = !s.dualScreen) else PaneCutout()
+      val direction = androidx.compose.ui.platform.LocalLayoutDirection.current
+      val ltr = direction == androidx.compose.ui.unit.LayoutDirection.Ltr
+      // The window's own cutout: the rail's layout has already consumed Compose's cutout insets in fullscreen.
+      val camera = androidx.compose.ui.platform.LocalView.current.rootWindowInsets?.displayCutout
+      val cameraStartPx = camera?.let { if (ltr) it.safeInsetLeft else it.safeInsetRight } ?: 0
+      val cameraAtStart = cameraStartPx > 0
+      // In fullscreen the window pads the camera strip away from the page; a see-through rail leaves it bare.
+      val cameraStrip = if (fullscreen && !s.dualScreen) with(androidx.compose.ui.platform.LocalDensity.current) { cameraStartPx.toDp() } * RailFrost.morph else 0.dp
+      val backdropCutout = if (ltr) PaneCutout(cutout.left + cameraStrip, cutout.top, cutout.right) else PaneCutout(cutout.left, cutout.top, cutout.right + cameraStrip)
       val edgeShade = edgeShade(
-          tall = maxHeight > maxWidth, fullscreen = fullscreen,
-          ltr = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Ltr,
+          tall = maxHeight > maxWidth, fullscreen = fullscreen, ltr = ltr,
+          cameraAtStart = if (cameraAtStart) RailFrost.morph else 0f,
       )
       CompositionLocalProvider(LocalNarrowPane provides (maxWidth < NarrowPaneWidth), LocalPaneCutout provides cutout, LocalEdgeShade provides edgeShade) {
         val backdropArt: File? = when {
@@ -128,7 +137,7 @@ internal fun Pane(
         }
         val ground = MaterialTheme.colorScheme.background
         Box(
-            Modifier.fillMaxSize().underCutout(cutout)
+            Modifier.fillMaxSize().underCutout(backdropCutout)
                 .drawWithContent { drawContent(); drawEdgeShade(edgeShade, ground) },
         ) { Backdrop(backdropArt) }
         val pal = LocalPalette.current

@@ -78,9 +78,13 @@ private val ShadeTop = 60.dp
 private val ShadeTopLow = 36.dp
 private val ShadeSide = 76.dp
 
-internal fun edgeShade(tall: Boolean, fullscreen: Boolean, ltr: Boolean): EdgeShade = when {
+// [cameraAtStart]: 0..1, how far the camera beside a see-through tab rail gets the side fade too.
+internal fun edgeShade(tall: Boolean, fullscreen: Boolean, ltr: Boolean, cameraAtStart: Float = 0f): EdgeShade = when {
     tall -> EdgeShade(top = ShadeTop)
-    else -> EdgeShade(top = if (fullscreen) 0.dp else ShadeTopLow, left = if (ltr) 0.dp else ShadeSide, right = if (ltr) ShadeSide else 0.dp)
+    else -> {
+        val start = ShadeSide * cameraAtStart
+        EdgeShade(top = if (fullscreen) 0.dp else ShadeTopLow, left = if (ltr) start else ShadeSide, right = if (ltr) ShadeSide else start)
+    }
 }
 
 internal fun DrawScope.drawEdgeShade(shade: EdgeShade, background: Color, area: Size = size, strength: Float = 1f) {
