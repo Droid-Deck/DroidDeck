@@ -84,7 +84,8 @@ def git(*args):
 
 
 def is_gamescope_source(path):
-    return path.startswith('tools/gamescope/') or path == 'tools/components/recipes/gamescope.sh'
+    return path.startswith('tools/gamescope/') or path in {'tools/components/recipes/gamescope.sh',
+                                                           'tools/components/gamescope_bundle.py'}
 
 
 def changed(base, target=None):
@@ -158,11 +159,13 @@ def checked_output(relative):
     return target
 
 
-def read_gamescope(path):
+def read_gamescope(path, expected_sha256):
     data = path.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != expected_sha256:
+        raise ValueError(f'Gamescope archive sha256 is {digest}, not the expected {expected_sha256}')
     files = gamescope_bundle.read(data)
-    return files, {'archive_sha256': hashlib.sha256(data).hexdigest(),
-                   'origin': 'archive supplied to preparation; not verified'}
+    return files, {'archive_sha256': digest, 'origin': 'archive matching --gamescope-sha256'}
 
 
 def find_docker():
@@ -285,11 +288,12 @@ def validate_tracked_assets(package, llvm_strip):
     return checked
 
 
-def prepare(apk, rebuilt_dir, gamescope, llvm_strip=None, rebuilt_vr=None, vk_include=None, vr_image=vr_build.IMAGE):
+def prepare(apk, rebuilt_dir, gamescope, llvm_strip=None, rebuilt_vr=None, vk_include=None, vr_image=vr_build.IMAGE,
+            gamescope_sha256=None):
     classifications = check_sources()
     if runtime.digest(apk) != DONOR_SHA256:
         raise ValueError('Donor APK checksum mismatch')
-    gamescope_files, gamescope_build = read_gamescope(gamescope)
+    gamescope_files, gamescope_build = read_gamescope(gamescope, gamescope_sha256)
     replacements = {name: validate_rebuilt(rebuilt_dir / name, machine) for name, machine in REBUILT.items()}
     for name, data in replacements.items():
         if hashlib.sha256(data).hexdigest() != REBUILT_SHA256[name]:
@@ -410,6 +414,8 @@ def main():
     parser.add_argument('--apk', type=Path, default=ROOT / 'build/windows-setup/DroidDeck-PR.732-bdf876d.apk')
     parser.add_argument('--rebuilt-linuxfs', type=Path, default=ROOT / 'build/windows-setup/rebuilt-linuxfs')
     parser.add_argument('--gamescope', type=Path, default=ROOT / 'build/windows-setup/gamescope.tzst')
+    parser.add_argument('--gamescope-sha256',
+                        help='sha256 of the gamescope-arm64 artifact from the CI run the APK should match')
     parser.add_argument('--llvm-strip', type=Path, default=Path.home() /
                         'AppData/Local/Android/Sdk/ndk/27.3.13750724/toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-strip.exe')
     parser.add_argument('--rebuilt-vr', type=Path, help='Reuse a VR build with vr-build.json; default rebuilds in Docker')
@@ -425,10 +431,13 @@ def main():
     try:
         if args.check_sources:
             print(json.dumps(check_sources(), indent=2, sort_keys=True))
+        elif not args.gamescope_sha256:
+            parser.error('--gamescope-sha256 is required to prepare the runtime')
         else:
             prepare(args.apk.resolve(), args.rebuilt_linuxfs.resolve(), args.gamescope.resolve(), args.llvm_strip.resolve(),
                     args.rebuilt_vr.resolve() if args.rebuilt_vr else None,
-                    args.vk_include.resolve() if args.vk_include else None, args.vr_image)
+                    args.vk_include.resolve() if args.vk_include else None, args.vr_image,
+                    gamescope_sha256=args.gamescope_sha256)
     except (ValueError, OSError, subprocess.CalledProcessError, KeyError) as error:
         parser.exit(1, str(error) + '\n')
 

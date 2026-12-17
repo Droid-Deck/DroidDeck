@@ -190,8 +190,18 @@ jobs:
         with:
           path: app/build/gamescope.tzst
           key: gamescope-v1-${{ steps.plan.outputs.gamescope }}
+      - name: Check a cached gamescope bundle
+        id: cached-gamescope
+        if: steps.gamescope-cache.outputs.cache-hit == 'true'
+        run: |
+          if python3 tools/components/gamescope_bundle.py app/build/gamescope.tzst; then
+            echo "valid=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::The cached gamescope bundle failed its check; rebuilding it"
+            rm -f app/build/gamescope.tzst
+          fi
       - name: Build gamescope with tools/gamescope/patches
-        if: steps.gamescope-cache.outputs.cache-hit != 'true'
+        if: steps.cached-gamescope.outputs.valid != 'true'
         run: python3 tools/components/prepare.py gamescope
       - name: Check the gamescope bundle
         run: python3 tools/components/gamescope_bundle.py app/build/gamescope.tzst

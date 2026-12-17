@@ -60,13 +60,28 @@ class WindowsRuntimePreparationTest(unittest.TestCase):
 
     def test_gamescope_sources_are_classified_as_built_including_local_changes(self):
         committed = {'tools/gamescope/patches/0151-tiny-windows-lose-focus.patch',
-                     'tools/components/recipes/gamescope.sh'}
+                     'tools/components/recipes/gamescope.sh', 'tools/components/gamescope_bundle.py'}
         local = {'tools/gamescope/build-in-arch.sh'}
         with mock.patch.object(prepare, 'changed', side_effect=[committed, local, committed]), \
                 mock.patch.object(prepare, 'git', side_effect=[prepare.DONOR_TREE.encode(), b'']):
             classifications = prepare.check_sources()
             self.assertEqual(set(classifications), committed | local)
             self.assertTrue(all('supplied Gamescope archive replaces donor' in value for value in classifications.values()))
+
+    def test_gamescope_archive_must_match_the_given_digest(self):
+        with tempfile.TemporaryDirectory() as folder:
+            archive = Path(folder) / 'gamescope.tzst'
+            archive.write_bytes(b'substituted')
+            with mock.patch.object(prepare.gamescope_bundle, 'read') as read:
+                with self.assertRaisesRegex(ValueError, 'not the expected'):
+                    prepare.read_gamescope(archive, '0' * 64)
+                with self.assertRaisesRegex(ValueError, 'not the expected'):
+                    prepare.read_gamescope(archive, None)
+                read.assert_not_called()
+                digest = prepare.hashlib.sha256(b'substituted').hexdigest()
+                read.return_value = {'usr/local/bin/gamescope': b''}
+                _, build = prepare.read_gamescope(archive, digest)
+                self.assertEqual(build['archive_sha256'], digest)
 
     def test_android_xr_entry_is_audited_as_an_android_source(self):
         entry = 'app/src/main/cpp/androidxr/android_xr.cpp'
@@ -98,7 +113,7 @@ class WindowsRuntimePreparationTest(unittest.TestCase):
                     mock.patch.object(prepare, 'LOCAL_BUILD_PLUMBING', set()), \
                     mock.patch.object(prepare, 'source_assets', return_value={}), \
                     mock.patch.object(prepare, 'read_gamescope', return_value=({}, {
-                        'archive_sha256': 'hash', 'origin': 'archive supplied to preparation; not verified'})), \
+                        'archive_sha256': 'hash', 'origin': 'archive matching --gamescope-sha256'})), \
                     mock.patch.object(prepare, 'validate_tracked_assets', return_value={}), \
                     mock.patch.object(prepare, 'prepare_ime', return_value=({}, {})), \
                     mock.patch.object(prepare, 'git', return_value=b''), \
@@ -253,7 +268,7 @@ class WindowsRuntimePreparationTest(unittest.TestCase):
                     mock.patch.object(prepare, 'LOCAL_BUILD_PLUMBING', set()), \
                     mock.patch.object(prepare, 'source_assets', return_value={}), \
                     mock.patch.object(prepare, 'read_gamescope', return_value=({}, {
-                        'archive_sha256': 'hash', 'origin': 'archive supplied to preparation; not verified'})), \
+                        'archive_sha256': 'hash', 'origin': 'archive matching --gamescope-sha256'})), \
                     mock.patch.object(prepare, 'validate_tracked_assets', return_value={}), \
                     mock.patch.object(prepare, 'prepare_ime',
                                        return_value=(files, {'version': 1, 'files': {}})), \
@@ -285,7 +300,7 @@ class WindowsRuntimePreparationTest(unittest.TestCase):
                     mock.patch.object(prepare, 'LOCAL_BUILD_PLUMBING', set()), \
                     mock.patch.object(prepare, 'source_assets', return_value={}), \
                     mock.patch.object(prepare, 'read_gamescope', return_value=({}, {
-                        'archive_sha256': 'hash', 'origin': 'archive supplied to preparation; not verified'})), \
+                        'archive_sha256': 'hash', 'origin': 'archive matching --gamescope-sha256'})), \
                     mock.patch.object(prepare, 'validate_tracked_assets', return_value={}), \
                     mock.patch.object(prepare, 'prepare_ime',
                                       return_value=(files, {'version': 1, 'files': {}})) as prepare_ime, \
