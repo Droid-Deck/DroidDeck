@@ -129,6 +129,11 @@ class FramegenQueueTest(unittest.TestCase):
     def test_a_new_window_gets_feedback_even_if_previous_display_fences_stall(self):
         self.check('display-handoff')
 
+    def test_reusing_a_feedback_slot_honours_the_fence_before_wayland_dispatch(self):
+        self.check('display-ready')
+        self.check('display-failed')
+        self.check('display-many')
+
     def test_feedback_leaves_the_surface_before_the_black_base_can_complete_it(self):
         text = (SRC / 'compositor.c').read_text()
         scene = function(text, 'render_scene')

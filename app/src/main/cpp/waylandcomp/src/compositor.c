@@ -1401,16 +1401,25 @@ static void picture_completed(void *data, uint64_t serial, int64_t completed_ns,
     pthread_mutex_unlock(&g_feedback_lock);
 }
 
-static int on_display_presented(int fd, uint32_t mask, void *data) {
+static int64_t display_presented_ns(int fd) {
     struct sync_fence_info points[4] = {0};
     struct sync_file_info info = {.num_fences = 4, .sync_fence_info = (uintptr_t)points};
-    int64_t when = 0;
-    if ((mask & WL_EVENT_READABLE) && ioctl(fd, SYNC_IOC_FILE_INFO, &info) == 0 && info.status > 0) {
-        for (unsigned i = 0; i < info.num_fences && i < 4; i++)
-            if ((int64_t)points[i].timestamp_ns > when) when = (int64_t)points[i].timestamp_ns;
-        if (!when) when = now_ns();
+    int r;
+    do { r = ioctl(fd, SYNC_IOC_FILE_INFO, &info); } while (r < 0 && errno == EINTR);
+    if (r < 0 && errno == EINVAL) {
+        /* More points than fit here. Ask for just the aggregate status. */
+        info = (struct sync_file_info){0};
+        do { r = ioctl(fd, SYNC_IOC_FILE_INFO, &info); } while (r < 0 && errno == EINTR);
     }
-    finish_feedback(data, when);
+    if (r < 0 || info.status <= 0) return 0;
+    int64_t when = 0;
+    for (unsigned i = 0; i < info.num_fences && i < 4; i++)
+        if ((int64_t)points[i].timestamp_ns > when) when = (int64_t)points[i].timestamp_ns;
+    return when ? when : now_ns();
+}
+
+static int on_display_presented(int fd, uint32_t mask, void *data) {
+    finish_feedback(data, (mask & WL_EVENT_READABLE) ? display_presented_ns(fd) : 0);
     return 0;
 }
 
@@ -1444,7 +1453,8 @@ static struct queued_feedback *feedback_slot(void) {
          * starve the next window, but a picture still in the GPU queue needs its slot. */
         if (f->wake < 0 && (!oldest || f->serial < oldest->serial)) oldest = f;
     }
-    if (oldest) finish_feedback(oldest, 0);
+    /* The fence may have signalled before Wayland dispatches its watch. */
+    if (oldest) finish_feedback(oldest, display_presented_ns(oldest->fence));
     return oldest;
 }
 
