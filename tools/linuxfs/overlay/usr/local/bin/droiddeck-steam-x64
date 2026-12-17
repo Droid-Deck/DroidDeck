@@ -770,8 +770,14 @@ x64_gpu() {
   [ "${DD_X64_SOFTWARE:-0}" != 1 ] && [ -d /usr/local/share/fex-emu/GuestThunks ] && [ -d /usr/local/lib/fex-emu/HostThunks ]
 }
 
+x64_cef_gpu_failed() {
+  local build
+  build=$(x64_build)
+  [ -n "$build" ] && [ "$(cat "$X64_HOME/cef-gpu-failed" 2>/dev/null)" = "$build" ]
+}
+
 x64_webhelper_gpu() {
-  x64_gpu && [ "${DD_X64_CLIENT_SOFTWARE:-0}" != 1 ] && [ "${DD_X64_CEF_GPU:-1}" != 0 ]
+  x64_gpu && [ "${DD_X64_CLIENT_SOFTWARE:-0}" != 1 ] && [ "${DD_X64_CEF_GPU:-1}" != 0 ] && ! x64_cef_gpu_failed
 }
 
 x64_thunk_appconfigs() {
@@ -894,7 +900,8 @@ x64_gpu_watch() {
   n=$(tail -n +"$from" "$log" | grep -c "GPU process exited unexpectedly" || true)
   codes=$(tail -n +"$from" "$log" | grep -oE "GPU process exited unexpectedly: exit_code=[0-9]+" | sed 's/.*=//' |
     sort | uniq -c | awk '{ printf "%s%s x%s", s, $2, $1; s = ", " }')
-  echo "== x86-64: Steam's menu renderer gave up on the GPU after $n GPU process exits (exit code ${codes:-?}); the menus stay blank. See steam/console-linux.txt and steam/webhelper_gpu.txt"
+  x64_build > "$X64_HOME/cef-gpu-failed" 2>/dev/null || true
+  echo "== x86-64: Steam's menu renderer gave up on the GPU after $n GPU process exits (exit code ${codes:-?}); the menus stay blank until the next start, which renders them in software. See steam/console-linux.txt and steam/webhelper_gpu.txt"
   x64_gpu_probe
 }
 
