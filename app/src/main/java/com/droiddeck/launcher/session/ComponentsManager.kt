@@ -924,15 +924,22 @@ object ComponentsManager {
                         comps.remove(comp)
                         continue
                     }
-                    if (comp == "dxvk" && q.optBoolean("trial") &&
-                        (p.version != q.optString("trialExpectedVersion") ||
-                            state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)?.let {
-                                it.optString("file") != q.optString("trialExpectedFile") ||
-                                    it.optLong("at", -1L) != q.optLong("trialExpectedSelectionAt", -1L) ||
-                                    it.optString("protonVersion") != q.optString("trialExpectedVersion")
-                            } != false)) {
-                        comps.remove(comp)
-                        continue
+                    if (comp == "dxvk" && q.optBoolean("trial")) {
+                        val active = state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)
+                        val expectedFile = q.optString("trialExpectedFile")
+                        val expectedAt = q.optLong("trialExpectedSelectionAt", -1L)
+                        val sameBaseline = if (expectedFile.isEmpty() && expectedAt == -1L) {
+                            active == null || active.optString("file").isEmpty() && active.optLong("at", -1L) == -1L
+                        } else {
+                            active != null && active.optString("file") == expectedFile &&
+                                active.optLong("at", -1L) == expectedAt
+                        }
+                        if (p.version != q.optString("trialExpectedVersion") || !sameBaseline ||
+                            (active != null && active.optString("protonVersion").isNotEmpty() &&
+                                active.optString("protonVersion") != q.optString("trialExpectedVersion"))) {
+                            comps.remove(comp)
+                            continue
+                        }
                     }
                     if (comp == "dxvk" && auto && file.startsWith("DD-dxvk-") && file in rejectedNightlies) {
                         comps.remove(comp)
