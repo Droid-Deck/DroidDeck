@@ -71,6 +71,7 @@ object CompositorHost {
     ): Boolean {
         WaylandCompositor.nativeSetClockControl(java.io.File(context.filesDir, "${com.droiddeck.launcher.runtime.LinuxRuntime.DIR}/tmp/.dd-clock").path)
         xrHandoff.supersede()
+        frameGenRearm.take()
         ownVsyncThread = SessionPrefs.vsyncThread(context)
         WaylandCompositor.nativeSetRenderOnCommit(SessionPrefs.renderOnCommit(context))
         blackFrameInsertion = SessionPrefs.blackFrameInsertion(context)
@@ -140,17 +141,26 @@ object CompositorHost {
         WaylandCompositor.nativeSetSurface(null)
         WaylandCompositor.nativeSetSurface(surface)
         resumeVsync()
-        val generation = vsyncGeneration
-        Handler(android.os.Looper.getMainLooper()).postDelayed({
-            if (synchronized(this) { attached === surface && vsyncRunning && generation == vsyncGeneration }) rearm()
-        }, 600)
+        scheduleRearm(surface, rearm)
     }
 
+    private val frameGenRearm = FrameGenRearm(this) {
+        Handler(android.os.Looper.getMainLooper()).postDelayed(it, 600)
+    }
+
+    private fun scheduleRearm(surface: Surface, rearm: () -> Unit) {
+        frameGenRearm.schedule {
+            if (attached === surface && surface.isValid && vsyncRunning) rearm()
+        }
+    }
+
+    @Synchronized
     fun rearmFrameGen(rearm: () -> Unit) {
-        if (!started) return
+        val screen = attached ?: return
+        if (!started || !vsyncRunning) return
         WaylandCompositor.nativeSetFrameGenArmed(false, 0, 0)
         WaylandCompositor.nativeLog("screen", "presenting window changed: frame generation re-armed")
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(rearm, 600)
+        scheduleRearm(screen, rearm)
     }
 
     private var attached: Surface? = null
@@ -162,10 +172,14 @@ object CompositorHost {
             check(started) { "DroidDeck compositor is not running" }
             val screen = attached
             val ticking = vsyncRunning
+            val rearm = frameGenRearm.take()
             fun restore() {
                 if (screen != null && screen.isValid) {
                     WaylandCompositor.nativeSetSurface(screen)
-                    if (ticking) resumeVsync()
+                    if (ticking) {
+                        resumeVsync()
+                        rearm?.let(frameGenRearm::schedule)
+                    }
                 } else {
                     attached = null
                 }
@@ -189,8 +203,9 @@ object CompositorHost {
     @Synchronized
     fun detach(surface: Surface?) {
         if (!started) return
+        if (surface != null && attached !== surface) return
+        frameGenRearm.take()
         if (surface != null) {
-            if (attached !== surface) return
             if (xrHandoff.releaseOutgoingScreen()) {
                 attached = null
                 return
@@ -228,4 +243,29 @@ object CompositorHost {
     }
 
     val isStarted: Boolean get() = started
+}
+
+/** XR rollback can restore the same screen on a different vsync generation. */
+internal class FrameGenRearm(private val lock: Any, private val post: (Runnable) -> Unit) {
+    private class Request(val action: () -> Unit)
+    private var pending: Request? = null
+
+    fun schedule(action: () -> Unit) = synchronized(lock) {
+        val request = Request(action)
+        pending = request
+        post(Runnable {
+            synchronized(lock) {
+                if (pending === request) {
+                    pending = null
+                    request.action()
+                }
+            }
+        })
+    }
+
+    fun take(): (() -> Unit)? = synchronized(lock) {
+        val action = pending?.action
+        pending = null
+        action
+    }
 }
