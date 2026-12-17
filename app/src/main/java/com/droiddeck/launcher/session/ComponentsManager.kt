@@ -797,7 +797,7 @@ object ComponentsManager {
             saveState(context, state)
             return context.getString(R.string.cmgr_swap_queued, LABEL[info.comp], info.version, p.name)
         }
-        applyPackage(context, p, info, wcp, state, auto, bridgeOwned)
+        applyPackage(context, p, info, wcp, state, auto, bridgeOwned, rollbackOwned)
         state.sub("queued").optJSONObject(p.id)?.remove(info.comp)
         saveState(context, state)
         context.getString(R.string.cmgr_swap_done, LABEL[info.comp], info.version, p.name)
@@ -827,7 +827,7 @@ object ComponentsManager {
     private fun requireFits(p: Proton, info: Package) =
         check(info.comp != "fex" || fexFits(p.dir.name, info.file)) { "${info.file} is not a FEX build for ${p.name}" }
 
-    private fun applyPackage(context: Context, p: Proton, info: Package, wcp: File, state: JSONObject, auto: Boolean = false, bridgeOwned: Boolean = false) {
+    private fun applyPackage(context: Context, p: Proton, info: Package, wcp: File, state: JSONObject, auto: Boolean = false, bridgeOwned: Boolean = false, rollbackOwned: Boolean = false) {
         requireFits(p, info)
         ensureOriginal(context, p, info.comp, state)
         val previous = state.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(info.comp)
@@ -841,7 +841,7 @@ object ComponentsManager {
             .apply {
                 if (auto) put("auto", true)
                 if (bridgeOwned) put("bridge", true)
-                if (auto && info.comp == "dxvk" && wcp.name.startsWith("DD-dxvk-")) {
+                if (auto && !rollbackOwned && info.comp == "dxvk" && wcp.name.startsWith("DD-dxvk-")) {
                     put("trialPrevious", previous)
                     put("trialGeneration", generation)
                 }
@@ -935,7 +935,7 @@ object ComponentsManager {
                             val wcp = File(packagesDir(context), file)
                             val active = state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)
                             val previous = active?.takeIf { it.optString("protonVersion") == p.version }?.optString("file").orEmpty()
-                            applyPackage(context, p, packageInfo(context, wcp), wcp, state, auto, q.optBoolean("bridge"))
+                            applyPackage(context, p, packageInfo(context, wcp), wcp, state, auto, q.optBoolean("bridge"), q.optBoolean("rollback"))
                             if (comp == "dxvk" && auto && q.optBoolean("trial") &&
                                 GpuInfo.detect().family == GpuInfo.Family.A6XX && wcp.name.startsWith("DD-dxvk-")) {
                                 trials.add(ForcedDxvkTrial(p, previous, wcp.name, state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)?.optLong("trialGeneration", -1L) ?: -1L))
