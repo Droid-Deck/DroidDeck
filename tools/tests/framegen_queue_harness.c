@@ -843,7 +843,14 @@ static void dispatch_feedback(void) {
         if (poll(&p, 1, 0) == 1) e->callback(e->fd, WL_EVENT_READABLE, e->data);
     }
 }
+static int fail_wake;
+static int test_eventfd(unsigned int value, int flags) {
+    if (fail_wake) { errno = EMFILE; return -1; }
+    return eventfd(value, flags);
+}
+#define eventfd test_eventfd
 #include "queued_feedback.inc"
+#undef eventfd
 #undef timerfd_settime
 #undef ioctl
 
@@ -856,8 +863,8 @@ static void tracked_frame(struct surface *s, uint64_t requests) {
     assert(sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL, &submission) >= 0);
     layer_feedback(s, submission, reserved);
     if (submission.wait_for_gpu) {
-        assert(!submission.queued && !submission.dropped && blocked > waits_before && s->feedback.requests == requests);
-        feedback_present_all(&s->feedback, now, feedback_refresh_ns());
+        assert(!submission.queued && !submission.dropped && blocked > waits_before);
+        assert((discarded & requests) == requests && !(presented & requests));
     } else assert(submission.queued);
     assert(wl_list_empty(&s->feedback));
 }
@@ -960,7 +967,7 @@ static void display_handoff(int first_status) {
     const int before = nshown;
     tracked_frame(&old, overflow);
     between(1);
-    assert(nshown == before + 3 && presented == overflow && !discarded && feedback_period == 33333333);
+    assert(nshown == before + 3 && !presented && discarded == overflow);
     struct surface *receiver = first_status ? &old : &next;
     sc_layer_select_surface(receiver);
     int delayed = display_fence;
@@ -971,23 +978,23 @@ static void display_handoff(int first_status) {
         assert(eventfd_write(first, 1) == 0);   /* signalled before Wayland dispatch */
     }
     tracked_frame(receiver, 1u << n);
-    const unsigned dropped = first_status < 0;
-    assert(presented == (overflow | (first_status > 0)) && discarded == dropped);
+    const unsigned dropped = overflow | (first_status < 0);
+    assert(presented == (unsigned)(first_status > 0) && discarded == dropped);
     if (first_status > 0) assert(when == (fence_points > 4 ? now : fence_timestamp));
     fence_status = 1;
     between(1);
-    assert(presented == (overflow | (1u << n) | (first_status > 0)) && discarded == dropped);
+    assert(presented == ((1u << n) | (first_status > 0)) && discarded == dropped);
     if (!first_status) {
         fence_timestamp = now - PERIOD;
         assert(eventfd_write(first, 1) == 0);
         dispatch_feedback();
-        assert(presented == (overflow | (1u << n) | 1) && when == fence_timestamp && !discarded);
+        assert(presented == ((1u << n) | 1) && when == fence_timestamp && discarded == overflow);
     }
     close(first);
     assert(eventfd_write(delayed, 1) == 0);
     dispatch_feedback();
     close(delayed);
-    assert(presented == (overflow | ((2u << n) - 2 + (first_status >= 0))) && discarded == dropped);
+    assert(presented == (2u << n) - 2 + (first_status >= 0) && discarded == dropped);
     for (int i = 0; i < 64; i++) assert(!events[i].callback);
 }
 
@@ -1009,14 +1016,14 @@ static void display_full(void) {
     sc_layer_select_surface(&c);
     tracked_frame(&c, overflow);
     between(1);
-    assert(nshown == before + 3 && presented == overflow && !discarded);
+    assert(nshown == before + 3 && !presented && discarded == overflow);
     assert(eventfd_write(display_fence, 1) == 0);
     close(display_fence);
     display_fence = -1;
     tracked_frame(&c, overflow << 1);   /* one ready slot is enough before dispatch */
-    assert(presented == (overflow | 1) && !discarded);
+    assert(presented == 1 && discarded == overflow);
     between(1);
-    assert(presented == (overflow << 2) - 1 && !discarded);
+    assert(presented == ((overflow << 2) - 1 - overflow) && discarded == overflow);
     for (int i = 0; i < 64; i++) assert(!events[i].callback);
 }
 
@@ -1166,22 +1173,39 @@ static void display_reservation_unused(void) {
     assert(presented == 1 && feedback_period == 33333333);
 }
 
+static void display_wake_unavailable(void) {
+    struct surface s = {0};
+    fail_wake = unlatched = 1;
+    tracked_frame(&s, 3);
+    assert(nshown == 3 && !presented && discarded == 3 && !g_feedback_pending);
+    between(1);
+    assert(!presented && discarded == 3);
+    fail_wake = unlatched = 0;
+    tracked_frame(&s, 4);
+    between(1);
+    assert(nshown == 6 && presented == 4 && discarded == 3 && !g_feedback_pending);
+    s.feedback.requests = 8;
+    struct sc_layer_submission submission = {0};
+    assert(!reserve_layer_feedback(&s, &submission, 0));
+    assert(submission.wait_for_gpu && s.feedback.requests == 8 && discarded == 3);
+}
+
 static void display_retry_unavailable(void) {
     struct surface s = {0};
     fail_timer_watch = 1;
     tracked_frame(&s, 1);
     between(1);
-    assert(nshown == 3 && presented == 1 && !discarded && !retry_scheduled());
+    assert(nshown == 3 && !presented && discarded == 1 && !retry_scheduled());
     fail_timer_watch = 0;
     fail_timer_arm = 1;
     tracked_frame(&s, 2);
     between(1);
-    assert(nshown == 6 && presented == 3 && !discarded && !retry_scheduled());
+    assert(nshown == 6 && !presented && discarded == 3 && !retry_scheduled());
     fail_timer_arm = 0;
     tracked_frame(&s, 4);
     assert(retry_scheduled());
     between(1);
-    assert(nshown == 9 && shown[8] == 39 && presented == 7 && !discarded && !retry_scheduled());
+    assert(nshown == 9 && shown[8] == 39 && presented == 4 && discarded == 3 && !retry_scheduled());
     finish_display_feedback();
     assert(!retry_timer.callback && g_feedback_retry_fd < 0 && !g_feedback_pending);
 }
@@ -1254,7 +1278,7 @@ static void display_completion(void) {
     const int before = nshown;
     tracked_frame(&s, 32);
     between(1);
-    assert(discarded == 14 && presented == 49 && nshown == before + 3);
+    assert(discarded == 46 && presented == 17 && nshown == before + 3);
     for (int i = 0; i < 64; i++) assert(!events[i].callback);
 }
 
@@ -1600,6 +1624,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "display-completion")) display_completion();
     else if (!strcmp(name, "display-watch-failure")) display_watch_failure();
     else if (!strcmp(name, "display-retry-unavailable")) display_retry_unavailable();
+    else if (!strcmp(name, "display-wake-unavailable")) display_wake_unavailable();
     else if (!strcmp(name, "display-unused")) display_reservation_unused();
     else if (!strcmp(name, "display-teardown")) display_teardown();
     else if (!strcmp(name, "display-shutdown")) display_shutdown();

@@ -1623,6 +1623,8 @@ static struct queued_feedback *reserve_layer_feedback(struct surface *s, struct 
     };
     return f;
 synchronous:
+    /* Keep the picture displayable. A GPU wait cannot confirm that Android latched it. */
+    if (queues) g_pace.undrawn += feedback_discard_all(&s->feedback);
     submission->wait_for_gpu = 1;
     return NULL;
 }

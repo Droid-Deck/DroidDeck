@@ -142,6 +142,9 @@ class FramegenQueueTest(unittest.TestCase):
     def test_failed_display_watch_rechecks_the_fence_without_another_render(self):
         self.check('display-watch-failure')
 
+    def test_eventfd_failure_discards_only_unverifiable_feedback_and_recovers(self):
+        self.check('display-wake-unavailable')
+
     def test_retry_timer_failure_waits_for_the_gpu_and_recovers(self):
         self.check('display-retry-unavailable')
 
