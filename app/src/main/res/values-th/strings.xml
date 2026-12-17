@@ -3418,7 +3418,11 @@
     <string name="storage_droiddeck_uses">DroidDeck ใช้ %1$s วัดเมื่อ %2$s</string>
     <string name="storage_rescanning">กำลังสแกนใหม่…</string>
     <string name="storage_other_apps">แอป Android อื่น</string>
-    <string name="storage_safe_now">ล้างได้ตอนนี้</string>
+    <string name="storage_safe_now">พื้นที่ที่อาจเพิ่มคืนได้</string>
+    <string name="storage_safe_hint_protected">ค่าประมาณนี้ไม่รวมพรีฟิกซ์เกมที่เหลือและได้รับการปกป้อง กล่องโต้ตอบการล้างจะแสดงพื้นที่ที่คืนได้เมื่อเปิดการปกป้องไว้</string>
+    <string name="storage_keep_game_files">เก็บไฟล์เกมในเครื่องไว้</string>
+    <string name="storage_keep_game_files_detail">ข้ามพรีฟิกซ์เกมที่เหลือและแคชเชดเดอร์ ปิดตัวเลือกนี้เพื่อรวมรายการเหล่านี้ในการล้าง</string>
+    <string name="storage_only_game_files">เหลือเฉพาะไฟล์เกมที่ได้รับการปกป้อง</string>
     <string name="storage_safe_hint">รันไทม์ที่ไม่ได้ใช้ เศษที่เหลือ ล็อกเก่า</string>
     <string name="storage_clean_up">กำลังล้าง…</string>
     <string name="storage_session_running">หยุดเซสชันเพื่อล้างหรือลบอะไรก็ตาม ขนาดจะยังแสดงอยู่</string>
