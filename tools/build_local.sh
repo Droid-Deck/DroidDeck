@@ -550,19 +550,22 @@ elif ! restore_step xbox "${xbox_key}" "${xbox_out}"; then
     save_step xbox "${xbox_key}" "${xbox_out}"
 fi
 gamescope_out="${staging_dir}/gamescope"
-gamescope_key=$(inputs_hash "archlinuxarm" tools/gamescope tools/components/recipes/gamescope.sh)
-if [[ "${ci_components}" == 1 ]] && fetch_ci_gamescope; then
+gamescope_key=$(inputs_hash "archlinuxarm" tools/gamescope tools/components/recipes/gamescope.sh tools/components/gamescope_bundle.py)
+gamescope_bundle_ok() {
+    python3 tools/components/gamescope_bundle.py "${gamescope_out}/gamescope.tzst" >/dev/null 2>&1
+}
+if [[ "${ci_components}" == 1 ]] && fetch_ci_gamescope && gamescope_bundle_ok; then
     echo "gamescope: reused main CI run ${ci_run}"
-elif ! restore_step gamescope "${gamescope_key}" "${gamescope_out}"; then
+elif restore_step gamescope "${gamescope_key}" "${gamescope_out}" && gamescope_bundle_ok; then
+    :
+else
+    [[ -z "${ci_run}" ]] || rm -rf "${ci_cache}/${ci_run}-gamescope"
+    rm -rf "${cache_dir}/steps/gamescope/${gamescope_key}" "${gamescope_out}"
     bash tools/components/recipes/gamescope.sh
     mkdir -p "${gamescope_out}" && cp app/build/gamescope.tzst "${gamescope_out}/"
     save_step gamescope "${gamescope_key}" "${gamescope_out}"
 fi
-zstd -dc "${gamescope_out}/gamescope.tzst" | tar -xf - -C "${linuxfs_dir}"
-for gamescope_file in usr/local/bin/gamescope usr/lib/libVkLayer_FROG_gamescope_wsi_aarch64.so \
-        usr/local/share/droiddeck/gamescope-producer-acquire-v1; do
-    test -f "${linuxfs_dir}/${gamescope_file}"
-done
+python3 tools/components/gamescope_bundle.py "${gamescope_out}/gamescope.tzst" --extract "${linuxfs_dir}"
 
 if [[ "${ci_components}" != 1 ]]; then
     comet_out="${linuxfs_dir}/usr/local/lib/droiddeck-comet"

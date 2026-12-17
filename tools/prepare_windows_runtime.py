@@ -8,7 +8,6 @@ from a verified build manifest). Store engines are omitted (build with skipRust)
 """
 import argparse
 import hashlib
-import io
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -16,7 +15,6 @@ import shutil
 import struct
 import subprocess
 import sys
-import tarfile
 import tempfile
 from zipfile import ZipFile
 
@@ -27,6 +25,8 @@ import runtime_inputs as runtime
 from check_session_assets import source_assets
 sys.path.insert(0, str(ROOT / 'tools/vr'))
 import build_windows as vr_build
+sys.path.insert(0, str(ROOT / 'tools/components'))
+import gamescope_bundle
 
 
 DONOR_SHA256 = 'b7efef6442f384446bdd1750cec21f0eda61b370bc21d9f55187448e5c256760'
@@ -159,25 +159,10 @@ def checked_output(relative):
 
 
 def read_gamescope(path):
-    recipe = json.loads((ROOT / 'tools/components/recipes.json').read_text())['gamescope']
-    allowed = {name.removeprefix('app/src/main/assets/linuxfs/') for name in recipe['outputs']}
-    allowed.add('usr/local/share/droiddeck/gamescope-producer-acquire-v1')
-    data = subprocess.run(['zstd', '-dc', str(path)], capture_output=True, check=True).stdout
-    files = {}
-    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
-        for member in archive:
-            name = member.name.removeprefix('./')
-            validate_relative(name)
-            if member.isdir():
-                continue
-            if not member.isfile():
-                raise ValueError('Gamescope archive contains a non-regular member: ' + name)
-            if name in files:
-                raise ValueError('Duplicate Gamescope archive member: ' + name)
-            files[name] = archive.extractfile(member).read()
-    if set(files) != allowed:
-        raise ValueError('Unexpected Gamescope archive payload: ' + ', '.join(files))
-    return files, {'archive_sha256': runtime.digest(path), 'origin': 'archive supplied to preparation; not verified'}
+    data = path.read_bytes()
+    files = gamescope_bundle.read(data)
+    return files, {'archive_sha256': hashlib.sha256(data).hexdigest(),
+                   'origin': 'archive supplied to preparation; not verified'}
 
 
 def find_docker():

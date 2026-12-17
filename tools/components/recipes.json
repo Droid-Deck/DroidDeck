@@ -52,6 +52,7 @@
     "script": "tools/components/recipes/gamescope.sh",
     "inputs": [
       "tools/components/recipes/gamescope.sh",
+      "tools/components/gamescope_bundle.py",
       "tools/gamescope"
     ],
     "outputs": [

@@ -193,6 +193,8 @@ jobs:
       - name: Build gamescope with tools/gamescope/patches
         if: steps.gamescope-cache.outputs.cache-hit != 'true'
         run: python3 tools/components/prepare.py gamescope
+      - name: Check the gamescope bundle
+        run: python3 tools/components/gamescope_bundle.py app/build/gamescope.tzst
       - uses: actions/upload-artifact@v4
         with:
           name: gamescope-arm64
@@ -715,13 +717,7 @@ jobs:
           name: gamescope-arm64
           path: app/build/gamescope-artifact
       - name: Stage the patched gamescope
-        run: |
-          set -euo pipefail
-          zstd -dc app/build/gamescope-artifact/gamescope.tzst | tar -xf - -C app/src/main/assets/linuxfs
-          for f in usr/local/bin/gamescope usr/lib/libVkLayer_FROG_gamescope_wsi_aarch64.so \
-              usr/local/share/droiddeck/gamescope-producer-acquire-v1; do
-            test -f "app/src/main/assets/linuxfs/$f"
-          done
+        run: python3 tools/components/gamescope_bundle.py app/build/gamescope-artifact/gamescope.tzst --extract app/src/main/assets/linuxfs
 
       - name: Cache checksum-pinned pack inputs
         uses: actions/cache@v4
