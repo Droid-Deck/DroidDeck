@@ -46,6 +46,8 @@ struct client_info {
     struct wl_client *client;
     struct wl_listener destroy;
     pid_t pid;
+    uint32_t relay_owner, relay_worker;
+    uint64_t relay_start;
     char name[64];
     unsigned asked_feedback : 1, shm_gl_said : 1;
     unsigned declares_opaque : 1;

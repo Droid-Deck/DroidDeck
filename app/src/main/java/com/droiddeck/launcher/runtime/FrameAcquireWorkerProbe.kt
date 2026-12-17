@@ -17,6 +17,7 @@ import java.security.MessageDigest
 internal object FrameAcquireWorkerProbe {
     private const val SESSION_SCRIPT = "/usr/local/bin/droiddeck-session"
     private const val PATH = "/usr/local/bin/gamescope"
+    private const val RELAY = "/usr/local/bin/ddwlrelay"
     private const val CAPABILITY = "linuxfs/usr/local/share/droiddeck/gamescope-producer-acquire-v1"
     internal const val GAMESCOPE_ENABLE = "GAMESCOPE_DROIDDECK_PRODUCER_ACQUIRE=1"
     internal const val GAME_ENABLE = "DROIDDECK_GAME_DROIDDECK_GAME_FRAME_ACQUIRE=1"
@@ -28,6 +29,7 @@ internal object FrameAcquireWorkerProbe {
     internal data class Ticket(
         val owner: Int, val root: File, val configuredRoot: File, val binary: File,
         val expected: ByteArray, val expires: Long, val steamGameUrl: String?,
+        val relay: android.system.StructStat? = null,
     )
     internal data class Qualified(val ticket: Ticket, val dev: Long, val ino: Long, val mtime: Long, val ctime: Long)
     private var intent: Ticket? = null
@@ -94,7 +96,17 @@ internal object FrameAcquireWorkerProbe {
             val signedScript = context.assets.open("linuxfs" + SESSION_SCRIPT).use { digest(it, 1024L * 1024L) }
             require(MessageDigest.isEqual(stagedScript, signedScript))
             val expected = context.assets.open("linuxfs" + PATH).use { digest(it, MAX_BINARY_BYTES) }
-            Ticket(0, root, configuredRoot, file, expected, SystemClock.elapsedRealtime() + TTL_MS, steamGameUrl)
+            val relay = runCatching {
+                val staged = File(root.path + RELAY)
+                require(staged.canonicalFile == staged)
+                val before = Os.lstat(staged.path)
+                require(OsConstants.S_ISREG(before.st_mode))
+                val actual = staged.inputStream().use { digest(it, MAX_BINARY_BYTES) }
+                val signed = context.assets.open("linuxfs" + RELAY).use { digest(it, MAX_BINARY_BYTES) }
+                require(MessageDigest.isEqual(actual, signed) && stillSame(before, Os.lstat(staged.path)))
+                before
+            }.getOrNull()
+            Ticket(0, root, configuredRoot, file, expected, SystemClock.elapsedRealtime() + TTL_MS, steamGameUrl, relay)
         }.getOrNull()
     }
 
@@ -250,7 +262,11 @@ internal object FrameAcquireWorkerProbe {
             val st = Os.lstat(t.binary.path)
             require(OsConstants.S_ISREG(st.st_mode) && st.st_dev == q.dev && st.st_ino == q.ino &&
                 st.st_mtime == q.mtime && st.st_ctime == q.ctime)
-            if (WaylandCompositor.frameWorkerProbeGrant(t.owner, pid, t.expires, t.binary.path, st.st_dev, st.st_ino, startTicks)) {
+            val relay = t.relay?.takeIf {
+                runCatching { stillSame(it, Os.lstat(t.root.path + RELAY)) }.getOrDefault(false)
+            }
+            if (WaylandCompositor.frameWorkerProbeGrant(t.owner, pid, t.expires, t.binary.path, st.st_dev, st.st_ino,
+                    startTicks, relay?.st_dev ?: 0L, relay?.st_ino ?: 0L)) {
                 nativeOwner = t.owner
                 nativePid = pid
                 Reason.RESERVED

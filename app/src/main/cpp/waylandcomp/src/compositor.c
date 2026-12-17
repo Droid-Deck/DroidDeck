@@ -31,6 +31,7 @@
 #include <sys/sysmacros.h>
 #include <sys/stat.h>
 #include "frame_worker_peer.h"
+#include "frame_relay.h"
 #endif
 #include "display_buffers.h"
 #include "viewporter-server-protocol.h"
@@ -1801,6 +1802,7 @@ static char frame_worker_file[PATH_MAX];
 static struct dd_worker_grant frame_worker_grant;
 static int frame_worker_pidfd = -1;
 static bool frame_worker_map_reported;
+static uint64_t frame_relay_dev, frame_relay_ino;
 
 static enum dd_worker_stat_result frame_worker_starttime(pid_t pid, uint64_t *out) {
     char proc[64], line[4096];
@@ -1825,7 +1827,8 @@ void droiddeck_frame_worker_revoke(int owner, int pid) {
 }
 
 int droiddeck_frame_worker_grant(int owner, pid_t pid, uint64_t expires, const char *path,
-                                 uint64_t expected_dev, uint64_t expected_ino, uint64_t receipt) {
+                                 uint64_t expected_dev, uint64_t expected_ino, uint64_t receipt,
+                                 uint64_t relay_dev, uint64_t relay_ino) {
     struct stat st;
     if (owner <= 0 || pid <= 1 || !receipt || !path ||
         strlen(path) >= sizeof(frame_worker_file) || lstat(path, &st) < 0 || !S_ISREG(st.st_mode) ||
@@ -1868,6 +1871,8 @@ int droiddeck_frame_worker_grant(int owner, pid_t pid, uint64_t expires, const c
             .canonical_file = frame_worker_file, .app_launch_verified = true, .final_go = true,
         };
         frame_worker_map_reported = false;
+        frame_relay_dev = relay_dev;
+        frame_relay_ino = relay_ino;
         frame_worker_pidfd = pidfd;
         pidfd = -1;
     }
@@ -1913,6 +1918,45 @@ reject:
     return false;
 }
 
+static void frame_relay_identify(struct client_info *ci, const struct ucred *worker) {
+    if (!ci || worker->uid != getuid() || worker->pid <= 1 || ci->pid <= 1) return;
+    pthread_mutex_lock(&frame_worker_lock);
+    const struct dd_worker_grant *g = &frame_worker_grant;
+    if (frame_worker_pidfd >= 0 && g->pid == (uint32_t)worker->pid && frame_relay_ino) {
+        char path[PATH_MAX];
+        const char *base = strrchr(g->canonical_file, '/');
+        uint64_t start;
+        if (base && snprintf(path, sizeof(path), "%.*s/ddwlrelay", (int)(base - g->canonical_file),
+                             g->canonical_file) < (int)sizeof(path) &&
+            frame_worker_starttime(ci->pid, &start) == DD_WORKER_STAT_OK) {
+            struct dd_worker_grant relay = *g;
+            relay.pid = ci->pid;
+            relay.start_ticks = start;
+            relay.canonical_file = path;
+            relay.dev_major = major(frame_relay_dev);
+            relay.dev_minor = minor(frame_relay_dev);
+            relay.ino = frame_relay_ino;
+            if (frame_worker_verified_exec_locked(&relay, 0)) {
+                ci->relay_owner = g->owner;
+                ci->relay_worker = g->pid;
+                ci->relay_start = g->start_ticks;
+                droiddeck_log("probe", "verified snapshot relay for the frame worker");
+            }
+        }
+    }
+    pthread_mutex_unlock(&frame_worker_lock);
+}
+
+static int on_frame_relay(int fd, uint32_t events, void *data) {
+    struct ucred worker;
+    int stream = frame_relay_receive(fd, &worker);
+    if (stream < 0) return 0;
+    struct wl_client *client = wl_client_create(data, stream);
+    if (client) frame_relay_identify(client_info_of(client), &worker);
+    else close(stream);
+    return 0;
+}
+
 static int frame_acquire_peer_allowed(const struct wl_client *client, bool verify_exec, bool bind) {
     pid_t pid = 0;
     uid_t uid = (uid_t)-1;
@@ -1922,6 +1966,9 @@ static int frame_acquire_peer_allowed(const struct wl_client *client, bool verif
     uint64_t now = (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000;
     pthread_mutex_lock(&frame_worker_lock);
     const struct dd_worker_grant *g = &frame_worker_grant;
+    const struct client_info *ci = client_info_of((struct wl_client *)client);
+    if (ci && ci->relay_worker && ci->relay_owner == g->owner && ci->relay_start == g->start_ticks)
+        pid = ci->relay_worker;
     struct pollfd alive = {.fd = frame_worker_pidfd, .events = POLLIN};
     bool allowed = frame_worker_pidfd >= 0 && uid == getuid() && pid > 1 &&
                    g->pid == (uint32_t)pid && g->uid == uid && now < g->expires &&
@@ -5400,7 +5447,16 @@ int droiddeck_wayland_run(void) {
     droiddeck_ext_init(display);
     ahb_swapchain_init(display);
 #ifdef DROIDDECK_FRAME_ACQUIRE_PROBE
+    struct sockaddr_un relay_addr = {0};
+    int relay_fd = -1;
+    struct wl_event_source *relay_source = NULL;
     if (ahb_swapchain_advertised()) {
+        relay_fd = frame_relay_listen(&relay_addr, rt);
+        if (relay_fd >= 0) {
+            relay_source = wl_event_loop_add_fd(wl_display_get_event_loop(display), relay_fd,
+                                                WL_EVENT_READABLE, on_frame_relay, display);
+            if (!relay_source) { close(relay_fd); unlink(relay_addr.sun_path); relay_fd = -1; }
+        }
         wl_display_set_global_filter(display, frame_acquire_global_filter, NULL);
         wl_global_create(display, &droiddeck_frame_acquire_v1_interface, 1, NULL, bind_frame_acquire);
     }
@@ -5431,6 +5487,10 @@ int droiddeck_wayland_run(void) {
 
     g_output_announced_refresh_mhz = atomic_load(&g_output_refresh_mhz);
     wl_display_run(display);
+#ifdef DROIDDECK_FRAME_ACQUIRE_PROBE
+    if (relay_source) wl_event_source_remove(relay_source);
+    if (relay_fd >= 0) { close(relay_fd); unlink(relay_addr.sun_path); }
+#endif
 
     wl_display_destroy(display);
     return 0;
