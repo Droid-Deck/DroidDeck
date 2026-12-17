@@ -503,7 +503,7 @@ static AHardwareBuffer *blank_buffer(void) {
 
 struct cover { int width, height; };
 
-static ASurfaceTransaction *g_next_base_hide, *g_layer_hide[SC_LAYER_COUNT];
+static ASurfaceTransaction *g_clip_cover, *g_next_base_hide, *g_layer_hide[SC_LAYER_COUNT];
 
 static int prepare_cover(void) {
     if (!vkp_window() || !blank_buffer()) return -1;
@@ -516,6 +516,8 @@ static int prepare_cover(void) {
 int sc_layer_prepare_fifo(void) {
     /* A direct buffer may have no Vulkan fallback when ownership returns to the child. */
     if (load_api() != 0 || prepare_cover() != 0) return 0;
+    if (!g_clip_cover) g_clip_cover = api.txCreate();
+    if (!g_clip_cover) return 0;
     if (g_base_shown && !g_next_base_hide) {
         g_next_base_hide = api.txCreate();
         if (!g_next_base_hide) return 0;
@@ -570,7 +572,8 @@ static ASurfaceTransaction *child_transaction(struct layer *l, struct cover *cov
 int sc_layer_base_black(int width, int height) {
     if (load_api() != 0 || !vkp_window()) return -1;
     if (g_base_sc && g_base_shown && width == g_base_w && height == g_base_h) return 0;
-    ASurfaceTransaction *tx = api.txCreate();
+    ASurfaceTransaction *tx = g_clip_cover ? g_clip_cover : api.txCreate();
+    g_clip_cover = NULL;
     if (!tx) return -1;
     struct cover cover = {0};
     if (stage_cover(tx, width, height, &cover) != 0) {
@@ -583,6 +586,8 @@ int sc_layer_base_black(int width, int height) {
 
 static void base_hide(int retire) {
     if (retire) {
+        if (g_clip_cover) api.txDelete(g_clip_cover);
+        g_clip_cover = NULL;
         if (g_next_base_hide) api.txDelete(g_next_base_hide);
         g_next_base_hide = NULL;
         for (int i = 0; i < SC_LAYER_COUNT; i++) {
