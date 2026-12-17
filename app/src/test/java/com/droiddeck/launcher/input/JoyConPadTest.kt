@@ -216,6 +216,28 @@ class JoyConPadTest {
         assertEquals(1f, pad(0).rightTrigger)
     }
 
+    @Test fun switchProRemapsOnlyTheSelectedPhysicalPadInSlotZero() {
+        val odin = controller(0x2020, 0x0111)
+        val other = controller(0x045e, 0x0b13)
+        bridge.setSwitchProInputDevice(PhysicalInputKey.identity(odin))
+        assertTrue(bridge.usesSwitchProButtons(odin))
+        assertTrue(press(odin, KeyEvent.KEYCODE_BUTTON_A, 304))
+        assertTrue(pad(0).isDown(PadState.B))
+        assertFalse(pad(0).isDown(PadState.A))
+        bridge.applyTouch { it.press(PadState.A, true) }
+        assertTrue(pad(0).isDown(PadState.A))
+        assertTrue(press(other, KeyEvent.KEYCODE_BUTTON_X, 307))
+        assertTrue(pad(1).isDown(PadState.X))
+        bridge.setSwitchProInputDevice(PhysicalInputKey.identity(other))
+        assertTrue(bridge.onKeyEvent(key(odin, KeyEvent.KEYCODE_BUTTON_A, 304, KeyEvent.ACTION_UP)))
+        assertFalse(pad(0).isDown(PadState.B))
+        assertTrue(pad(0).isDown(PadState.A))
+        bridge.onDeviceRemoved(odin.id)
+        assertFalse(bridge.usesSwitchProButtons(other))
+        assertTrue(press(other, KeyEvent.KEYCODE_BUTTON_Y, 308))
+        assertTrue(pad(1).isDown(PadState.Y))
+    }
+
     @Test fun joyConsHeldForVrAreLeftAlone() {
         bridge.setExcluded { it == left.id }
         assertFalse(bridge.onKeyEvent(key(left, KeyEvent.KEYCODE_BUTTON_L1, BTN_TL)))

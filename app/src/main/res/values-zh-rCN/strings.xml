@@ -309,6 +309,8 @@
     <string name="mode_controller_ds4">DualShock 4</string>
     <string name="mode_controller_dualsense">DualSense</string>
     <string name="mode_controller_x360">Xbox 360 手柄</string>
+    <string name="switch_pro_input">交换 A/B 和 X/Y</string>
+    <string name="switch_pro_input_hint">仅对玩家 1 生效。系统使用任天堂布局时，选择右侧发送 A、上方发送 X 的手柄。使用 Xbox 布局时请关闭。</string>
     <string name="mode_controller_note">Deck：快捷访问按钮与陀螺仪。Xbox 360：用 Guide+A 打开快捷访问。</string>
     <string name="mode_back">返回</string>
     <string name="back_hold">长按返回键使用 Steam 快捷操作</string>

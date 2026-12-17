@@ -287,6 +287,7 @@ class DrawerActions(
     val onBackDoubleTapMs: (Int) -> Unit = {},
     val padType: String? = null,
     val onPadType: (String) -> Unit = {},
+    val onSwitchProInput: () -> Unit = {},
     val touchMode: String,
     val touchAuto: String,
     val pen: SessionPrefs.Pen? = null,
@@ -830,6 +831,7 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
         a.padType?.let { type ->
             ChoiceRow(host, "pad-type", stringResource(R.string.input_virtual_controller), stringResource(R.string.input_virtual_controller_hint),
                 padTypes, type, chipModifier = track("pad-type"), onPick = a.onPadType)
+            if (type == SessionPrefs.CONTROLLER_SWITCH_PRO) SwitchProInputRow(host, track("switch-pro-input"), a.onSwitchProInput)
         }
         c?.let {
             ToggleRow(host, "rumble", rumbleLabel, null, it.rumble, chipModifier = track("rumble"), onChange = a.onRumble)

@@ -1986,6 +1986,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
     private val menuOnPadType: (String) -> Unit = { id ->
         SessionPrefs.setSteamController(this@SessionActivity, id)
+        updateSwitchProInput(id)
         com.droiddeck.launcher.session.SteamDeckPad.showPad(SessionPrefs.padType(id))
         com.droiddeck.launcher.input.FakeInputWriter.setPadType(SessionPrefs.padType(id))
         com.droiddeck.launcher.session.InputSysfsComponent.padTypeChanged(SessionPrefs.padType(id))
@@ -2212,6 +2213,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             achievementsProgress = achievementsInFront?.progress,
             padType = if (SessionState.mode == SessionService.MODE_STEAM && SessionState.deckPad) padType else null,
             onPadType = menuOnPadType,
+            onSwitchProInput = { updateSwitchProInput(padType) },
             backHold = backHold,
             onBackHold = menuOnBackHold,
             dockedMenuController = dockedMenuController,
@@ -3248,6 +3250,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (!evdevMouseOn) releaseEvdevMouse()
         directCursorOn = SessionPrefs.directCursor(this)
         padType = SessionPrefs.steamController(this)
+        updateSwitchProInput(padType)
+    }
+
+    private fun updateSwitchProInput(type: String) {
+        val device = if (steamSession() && type == SessionPrefs.CONTROLLER_SWITCH_PRO) SessionPrefs.switchProInputDevice(this) else ""
+        padBridge?.setSwitchProInputDevice(device)
     }
 
 
