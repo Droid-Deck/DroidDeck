@@ -3511,7 +3511,11 @@
     <string name="storage_droiddeck_uses">DroidDeck занимает %1$s. Измерено %2$s.</string>
     <string name="storage_rescanning">повторное измерение…</string>
     <string name="storage_other_apps">Другие приложения Android</string>
-    <string name="storage_safe_now">Можно освободить сейчас</string>
+    <string name="storage_safe_now">Потенциально освобождаемое место</string>
+    <string name="storage_safe_hint_protected">Оценка не включает защищённые оставшиеся префиксы игр; окно очистки показывает, что можно освободить при включённой защите.</string>
+    <string name="storage_keep_game_files">Сохранять локальные файлы игр</string>
+    <string name="storage_keep_game_files_detail">Пропускает оставшиеся префиксы игр и кэш шейдеров. Отключите, чтобы включить их в очистку.</string>
+    <string name="storage_only_game_files">Остались только защищённые файлы игр.</string>
     <string name="storage_safe_hint">Неиспользуемые среды выполнения, остатки, старые журналы</string>
     <string name="storage_clean_up">Очистить…</string>
     <string name="storage_session_running">Остановите сессию, чтобы очистить или удалить что-либо. Размеры останутся видны.</string>
