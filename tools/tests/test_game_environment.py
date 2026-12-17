@@ -1967,8 +1967,95 @@ dd_components "$1"
 '''
             env = dict(os.environ, HOME=str(home), STEAM_COMPAT_DATA_PATH="/steam/compatdata/42",
                        FAKE_FAIL_JOURNAL="1")
+            result = subprocess.run(["bash", "-c", script, "test", str(base)], env=env)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(target.read_text(), "stock")
+
+    def test_overlapping_component_paths_keep_the_first_stock_backup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            component_dir = home / ".local/share/droiddeck-components"
+            base = root / "proton"
+            rel = "files/lib/wine/vkd3d-proton/aarch64-windows/d3d12.dll"
+            target = base / rel
+            component_dir.mkdir(parents=True)
+            target.parent.mkdir(parents=True)
+            (base / "version").write_text("1 build-1\n")
+            target.write_text("stock")
+            dxvk = root / "dxvk.dll"
+            vkd3d = root / "vkd3d.dll"
+            dxvk.write_text("dxvk-game")
+            vkd3d.write_text("vkd3d-game")
+            digest = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
+            (component_dir / "desired.tsv").write_text(
+                "42\tproton\tbuild-1\tdxvk\t%s\t%s\t%s\n"
+                "42\tproton\tbuild-1\tvkd3d\t%s\t%s\t%s\n"
+                % (rel, digest(dxvk), dxvk, rel, digest(vkd3d), vkd3d))
+            script = COMPAT["DD_COMPONENTS_SETUP"] + '\nverb=waitforexitandrun; dd_components "$1"\n'
+            env = dict(os.environ, HOME=str(home), STEAM_COMPAT_DATA_PATH="/steam/compatdata/42")
+            subprocess.run(["bash", "-c", script, "test", str(base)], env=env, check=True)
+            self.assertEqual(target.read_text(), "vkd3d-game")
+
+            env["STEAM_COMPAT_DATA_PATH"] = "/steam/compatdata/43"
             subprocess.run(["bash", "-c", script, "test", str(base)], env=env, check=True)
             self.assertEqual(target.read_text(), "stock")
+
+    def test_a_journal_failure_blocks_a_partial_component_set(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            component_dir = home / ".local/share/droiddeck-components"
+            base = root / "proton"
+            rels = (
+                "files/lib/wine/dxvk/aarch64-windows/d3d11.dll",
+                "files/lib/wine/dxvk/aarch64-windows/d3d10core.dll",
+            )
+            component_dir.mkdir(parents=True)
+            (base / "version").parent.mkdir(parents=True)
+            (base / "version").write_text("1 build-1\n")
+            targets = []
+            rows = []
+            for index, rel in enumerate(rels):
+                target = base / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("stock-%d" % index)
+                targets.append(target)
+                source = root / ("game-%d.dll" % index)
+                source.write_text("game-%d" % index)
+                rows.append("42\tproton\tbuild-1\tdxvk\t%s\t%s\t%s\n" % (
+                    rel, hashlib.sha256(source.read_bytes()).hexdigest(), source))
+            (component_dir / "desired.tsv").write_text("".join(rows))
+            script = COMPAT["DD_COMPONENTS_SETUP"] + '''
+mv() {
+  local last=
+  for last in "$@"; do :; done
+  if [[ "$last" == */files.tsv ]]; then
+    journal_calls=$(( ${journal_calls:-0} + 1 ))
+    if [ "${FAKE_FAIL_JOURNAL_AFTER:-0}" -gt 0 ] && [ "$journal_calls" -ge "$FAKE_FAIL_JOURNAL_AFTER" ]; then return 1; fi
+  fi
+  command mv "$@"
+}
+verb=waitforexitandrun
+dd_components "$1"
+'''
+            env = dict(os.environ, HOME=str(home), STEAM_COMPAT_DATA_PATH="/steam/compatdata/42",
+                       FAKE_FAIL_JOURNAL_AFTER="1")
+            result = subprocess.run(["bash", "-c", script, "test", str(base)], env=env)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(targets[0].read_text(), "stock-0")
+            self.assertEqual(targets[1].read_text(), "stock-1")
+
+            for index, target in enumerate(targets):
+                target.write_text("stock-%d" % index)
+            env["FAKE_FAIL_JOURNAL_AFTER"] = "2"
+            result = subprocess.run(["bash", "-c", script, "test", str(base)], env=env)
+            if result.returncode == 0:
+                self.assertEqual(targets[0].read_text(), "game-0")
+                self.assertEqual(targets[1].read_text(), "game-1")
+            else:
+                self.assertEqual(targets[0].read_text(), "stock-0")
+                self.assertEqual(targets[1].read_text(), "stock-1")
 
     def test_a_failed_restore_keeps_the_record_and_a_retry_succeeds(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2002,7 +2089,8 @@ dd_components "$1"
 
             env["STEAM_COMPAT_DATA_PATH"] = "/steam/compatdata/43"
             env["FAKE_FAIL_TARGET"] = str(target)
-            subprocess.run(["bash", "-c", script, "test", str(base)], env=env, check=True)
+            result = subprocess.run(["bash", "-c", script, "test", str(base)], env=env)
+            self.assertNotEqual(result.returncode, 0)
             self.assertEqual(target.read_text(), "game")
             env.pop("FAKE_FAIL_TARGET")
             subprocess.run(["bash", "-c", script, "test", str(base)], env=env, check=True)
