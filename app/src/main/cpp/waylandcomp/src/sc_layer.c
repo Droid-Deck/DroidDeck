@@ -211,6 +211,15 @@ struct layer {
 };
 
 static struct layer g_layers[SC_LAYER_COUNT];
+static int g_game_clipped;
+
+void sc_layer_begin_scene(void) { g_game_clipped = 0; }
+int sc_layer_needs_backdrop(void) { return g_layers[SC_LAYER_GAME].shown || g_game_clipped; }
+
+static void hide_clipped_game(void) {
+    sc_layer_hide();
+    g_game_clipped = 1;
+}
 static struct t2_in_slot g_t2_in[T2_IN_RING];
 static int g_t2_taken_prev = -1;
 static int g_t2_callbacks_set;
@@ -1235,7 +1244,7 @@ int sc_layer_present(struct vkp_image *src, int scene_w, int scene_h, const stru
     int og[8];
     if (over && !vkp_map_draw(over, og)) over = NULL;
     if (g == 0) {
-        sc_layer_hide();
+        hide_clipped_game();
         if (over) *over_shown = sc_layer_present_overlay(over->img, og, over->blend);
         return 0;
     }
@@ -1278,7 +1287,7 @@ int sc_layer_present_pass(const struct vkp_draw *draws, int n, int scene_w, int 
     if (!draws || n <= 0 || ensure_sc(l) != 0) return -1;
     if (vkp_update_map(scene_w, scene_h) != 0) return -1;
     if (vkp_pass_begin(scene_w, scene_h, draws, n, &rw, &rh) != 0) return -1;
-    if (!vkp_map_rect(rw, rh, (const int[4]){0, 0, scene_w, scene_h}, r)) { vkp_pass_abort(); sc_layer_hide(); return 0; }
+    if (!vkp_map_rect(rw, rh, (const int[4]){0, 0, scene_w, scene_h}, r)) { vkp_pass_abort(); hide_clipped_game(); return 0; }
     int wait_fd;
     int idx = take_free_slot(l, rw, rh, AHB_RGBA8, &wait_fd);
     if (idx < 0) { vkp_pass_abort(); log_drop(l); return g_alloc_failed ? -1 : 0; }
@@ -1859,7 +1868,7 @@ static int place_generated(struct layer *l, int n, int rw, int rh, const struct 
     const int mapped = vkp_map_rect(rw, rh, (const int[4]){0, 0, scene_w, scene_h}, r);
     if (!mapped) n = 0;
     if (composed) {
-        if (!mapped) { vkp_pass_abort(); sc_layer_hide(); return 0; }
+        if (!mapped) { vkp_pass_abort(); hide_clipped_game(); return 0; }
         idx[VKP_FG_MAX_GENERATIONS] = deep ? take_hdr_slot(l, rw, rh, &first_fd)
                                            : take_free_slot(l, rw, rh, AHB_RGBA8, &first_fd);
         if (idx[VKP_FG_MAX_GENERATIONS] < 0) { vkp_pass_abort(); vkp_framegen_pacer_abort(); log_drop(l); return g_alloc_failed ? -1 : 0; }
@@ -2157,7 +2166,7 @@ int sc_layer_present_hdr_scene(const struct vkp_draw *draws, int n, const struct
     if (!draws || n <= 0 || !hf || ensure_sc(l) != 0) return -1;
     if (vkp_update_map(scene_w, scene_h) != 0) return -1;
     if (vkp_pass_begin_hdr(scene_w, scene_h, draws, n, hf, &rw, &rh) != 0) return -1;
-    if (!vkp_map_rect(rw, rh, (const int[4]){0, 0, scene_w, scene_h}, r)) { vkp_pass_abort(); sc_layer_hide(); return 0; }
+    if (!vkp_map_rect(rw, rh, (const int[4]){0, 0, scene_w, scene_h}, r)) { vkp_pass_abort(); hide_clipped_game(); return 0; }
     const int tm = hf->tonemap;
     int wait_fd;
     int idx = tm ? take_free_slot(l, rw, rh, AHB_RGBA8, &wait_fd) : take_hdr_slot(l, rw, rh, &wait_fd);
@@ -2325,8 +2334,6 @@ static int hide_layer(struct layer *l) {
     l->shown = 0; l->cur_token = NULL;
     return 0;
 }
-
-int sc_layer_game_shown(void) { return g_layers[SC_LAYER_GAME].shown; }
 
 void sc_layer_hide(void) {
     layers_init();

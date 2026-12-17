@@ -2933,8 +2933,7 @@ static void check_surface_changed(void) {
     destroy_swapchain();
 }
 
-int vkp_base_black(int scene_w, int scene_h) {
-    vkp_apply_window_request();
+static int current_base_black(int scene_w, int scene_h) {
     if (vkp_quest_layer_presentation()) {
         if (vkp_update_map(scene_w, scene_h) != 0) return -1;
         return sc_layer_base_black((int)g_extent.width, (int)g_extent.height);
@@ -2947,6 +2946,11 @@ int vkp_base_black(int scene_w, int scene_h) {
     int r = render_black(scene_w, scene_h, 1);
     if (r == 0) g_perf.base_presents++;
     return r;
+}
+
+int vkp_base_black(int scene_w, int scene_h) {
+    vkp_apply_window_request();
+    return current_base_black(scene_w, scene_h);
 }
 
 void vkp_perf_take(struct vkp_perf *out) {
@@ -3017,7 +3021,8 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
                        const struct vkp_hdr_frame *hf, int *how, int fifo_copy) {
     if (how) *how = 0;
     if (g_dev_state == -1 || g_dev_state == -3) return -1;
-    vkp_apply_window_request();
+    /* A child or retry belongs to the window selected at the start of its scene. */
+    if (!fifo_copy && g_plain_frame != PLAIN_BACKDROP) vkp_apply_window_request();
     sc_layer_hide_base();
     check_surface_changed();
     if (dev_init() != 0 || !g_window || scene_w <= 0 || scene_h <= 0) return -1;
@@ -3434,9 +3439,9 @@ int vkp_try_fifo_copy(int scene_w, int scene_h, const struct vkp_draw *draws, in
 
 int vkp_child_backdrop(int scene_w, int scene_h) {
     /* Pool exhaustion can return success without showing the child. */
-    if (g_fifo_backdrop && !sc_layer_game_shown()) return -1;
-    int result = vkp_base_black(scene_w, scene_h);
-    if (result && g_fifo_backdrop && g_dev_state == 1 && g_window && sc_layer_game_shown()) {
+    if (g_fifo_backdrop && !sc_layer_needs_backdrop()) return -1;
+    int result = current_base_black(scene_w, scene_h);
+    if (result && g_fifo_backdrop && g_dev_state == 1 && g_window && sc_layer_needs_backdrop()) {
         g_backdrop_retry_ns = perf_now() + 16000000LL;
         return 0;
     }
@@ -3446,7 +3451,7 @@ int vkp_child_backdrop(int scene_w, int scene_h) {
 void vkp_retry_backdrop(int scene_w, int scene_h, int64_t now) {
     if (!g_backdrop_retry_ns || now < g_backdrop_retry_ns) return;
     g_backdrop_retry_ns = 0;
-    if (g_fifo_backdrop && sc_layer_game_shown()) vkp_child_backdrop(scene_w, scene_h);
+    if (g_fifo_backdrop && sc_layer_needs_backdrop()) vkp_child_backdrop(scene_w, scene_h);
 }
 
 int vkp_render_hdr(int scene_w, int scene_h, const struct vkp_draw *draws, int n,

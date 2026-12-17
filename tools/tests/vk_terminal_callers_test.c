@@ -71,7 +71,7 @@ void sc_layer_window_gone(void) {}
 int sc_layer_present_pass(const struct vkp_draw *d, int n, int w, int h) { return 0; }
 void sc_layer_hide(void) {}
 static int child_shown;
-int sc_layer_game_shown(void) { return child_shown; }
+int sc_layer_needs_backdrop(void) { return child_shown; }
 int sc_layer_base_black(int w, int h) { return 0; }
 void sc_layer_hide_base(void) {}
 void sc_layer_hide_overlay(void) {}
@@ -377,7 +377,12 @@ int main(int argc, char **argv) {
         assert(g_backdrop_retry_ns);
         vkp_retry_backdrop(64, 64, g_backdrop_retry_ns - 1);
         assert(acquires == 3);
+        g_req_pending = 1;
+        g_req_window = (ANativeWindow *)(uintptr_t)99;
         vkp_retry_backdrop(64, 64, g_backdrop_retry_ns);
+        assert(g_req_pending && g_window == (ANativeWindow *)(uintptr_t)1);
+        g_req_pending = 0;
+        g_req_window = NULL;
         assert(g_base_black && !g_fifo_backdrop && !g_backdrop_retry_ns);
         assert(vkp_child_backdrop(64, 64) == 0 && acquires == 4 && submits == 2);
         free(g_images);

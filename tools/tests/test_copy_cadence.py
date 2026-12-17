@@ -12,6 +12,28 @@ else:
 
 @unittest.skipUnless(shutil.which("cc"), "requires a C compiler")
 class CopyCadenceTest(unittest.TestCase):
+    def test_clipped_game_clears_fifo_but_a_dropped_game_keeps_it(self):
+        source = SOURCE.with_name("sc_layer.c").read_text()
+        start = source.index("static int g_game_clipped;")
+        end = source.index("\n}", source.index("static void hide_clipped_game(", start)) + 2
+        self.compile_and_run("""
+#include <assert.h>
+#define SC_LAYER_GAME 0
+static struct { int shown; } g_layers[1];
+static void sc_layer_hide(void) { g_layers[0].shown = 0; }
+""" + source[start:end] + """
+int main(void) {
+    sc_layer_begin_scene();
+    assert(!sc_layer_needs_backdrop());
+    hide_clipped_game();
+    assert(sc_layer_needs_backdrop());
+    sc_layer_begin_scene();
+    assert(!sc_layer_needs_backdrop());
+    g_layers[0].shown = 1;
+    assert(sc_layer_needs_backdrop());
+}
+""")
+
     def test_quest_layer_is_never_replaced_by_itself(self):
         source = extract_function(SOURCE.read_text(), "render_scene")
         condition = source.split("const int fifo_copy =", 1)[1].split(";", 1)[0]

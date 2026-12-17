@@ -3260,6 +3260,7 @@ static int on_pictures_finished(int fd, uint32_t mask, void *data) {
 }
 
 static void render_scene(int64_t scene_clock_ns) {
+    sc_layer_begin_scene();
     g_scene_due_ns = scene_next_due(scene_clock_ns, g_scene_due_ns, g_fps_limit);
     if (atomic_load(&g_stream_on)) {
         g_dirty_since_ns = 0;
