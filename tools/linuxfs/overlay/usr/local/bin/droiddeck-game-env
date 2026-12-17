@@ -2548,6 +2548,9 @@ def compatibility_launch(env, app_id, proton, config):
     except OSError:
         preset = ""
     else:
+        for key in ("FEX_SMCCHECKS", "FEX_DISABLEL2CACHE", "FEX_DYNAMICL1CACHE", "FEX_HIDEHYPERVISORBIT",
+                    "FEX_DYNAMICL1CACHEINCREASECOUNTHEURISTIC", "FEX_DYNAMICL1CACHEDECREASECOUNTHEURISTIC"):
+            env.pop(key, None)
         env.update(STABILITY_FEX)
         preset = "STABILITY"
     if env.get("DD_LAUNCH_DIR"):

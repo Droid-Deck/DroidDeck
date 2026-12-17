@@ -15,7 +15,8 @@ internal data class CompatibilityLaunch(val tool: String, val settings: String) 
 
         fun read(context: Context, key: String): CompatibilityLaunch? {
             val file = File(LinuxRuntime.sessionRoot(context), "compat-current")
-            val lines = runCatching { file.bufferedReader().use { it.readLines().take(3) } }.getOrNull() ?: return null
+            if (file.length() !in 1L..256L) return null
+            val lines = runCatching { file.readLines() }.getOrNull() ?: return null
             if (lines.firstOrNull() != key || file.lastModified() < System.currentTimeMillis() - 180_000L) return null
             file.delete()
             val tool = lines.getOrNull(1)?.take(70) ?: return null

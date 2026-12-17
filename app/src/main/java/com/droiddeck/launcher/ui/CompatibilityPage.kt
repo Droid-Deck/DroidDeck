@@ -12,6 +12,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -50,6 +52,7 @@ import com.droiddeck.launcher.session.SteamCompatibility
 import com.droiddeck.launcher.session.SteamEvidence
 import com.droiddeck.launcher.session.SteamVisit
 import com.droiddeck.launcher.session.steamVisits
+import com.droiddeck.launcher.core.FexPreset
 import com.droiddeck.launcher.stores.Store
 import com.droiddeck.launcher.stores.StoresState
 import kotlinx.coroutines.Dispatchers
@@ -114,7 +117,7 @@ internal fun Choice(label: String, selected: Boolean = false, modifier: Modifier
     val shape = RoundedCornerShape(if (pill) 24.dp else 10.dp)
     Text(label, modifier.clip(shape).background(if (selected) p.signal.copy(alpha = .18f) else p.surfaceVariant)
         .border(1.dp, if (selected) p.signal else p.line, shape).clickable(onClick = click)
-        .padding(horizontal = 14.dp, vertical = 11.dp), color = p.onBackground,
+        .padding(horizontal = 12.dp, vertical = if (pill) 7.dp else 9.dp), color = p.onBackground,
         fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 18.sp)
 }
 
@@ -126,7 +129,7 @@ internal fun GameBanner(title: String, sub: String, art: Any?, action: (@Composa
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.surfaceVariant)) {
         AsyncImage(art, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
         Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(Color(0xff101923), Color(0xca101923), Color.Transparent))))
-        Column(Modifier.padding(17.dp).fillMaxWidth(.86f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.padding(13.dp).fillMaxWidth(.86f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 22.sp, lineHeight = 26.sp)
             Text(sub, color = Color(0xffd3e4f4), fontSize = 14.sp, lineHeight = 18.sp)
             action?.invoke()
@@ -134,7 +137,7 @@ internal fun GameBanner(title: String, sub: String, art: Any?, action: (@Composa
     }
 }
 
-private fun capsule(id: Long, wide: Boolean = false) =
+internal fun capsule(id: Long, wide: Boolean = false) =
     "https://cdn.cloudflare.steamstatic.com/steam/apps/$id/" + if (wide) "header.jpg" else "library_600x900.jpg"
 
 private fun MacEvidence.source() = when (this) {
@@ -171,9 +174,9 @@ private fun GameRow(game: SteamEvidence, art: Any?, select: () -> Unit) {
         else -> p.signal
     }
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(p.surface)
-        .border(1.dp, p.line, RoundedCornerShape(12.dp)).clickable(onClick = select).padding(9.dp),
+        .border(1.dp, p.line, RoundedCornerShape(12.dp)).clickable(onClick = select).padding(7.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-        if (art != null) AsyncImage(art, null, Modifier.size(50.dp, 70.dp).clip(RoundedCornerShape(7.dp)), contentScale = ContentScale.Crop)
+        if (art != null) AsyncImage(art, null, Modifier.size(43.dp, 59.dp).clip(RoundedCornerShape(7.dp)), contentScale = ContentScale.Crop)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(game.name, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = p.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(title, color = p.onSurfaceVariant, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -186,12 +189,15 @@ private fun GameRow(game: SteamEvidence, art: Any?, select: () -> Unit) {
 @Composable
 private fun Posters(games: List<SteamEvidence>, wide: Boolean, select: (SteamEvidence) -> Unit) {
     val p = LocalPalette.current
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        games.forEach { game ->
-            val mac = game.mac ?: return@forEach
-            Column(Modifier.width(if (wide) 208.dp else 135.dp).clip(RoundedCornerShape(10.dp)).clickable { select(game) }) {
-                Box(Modifier.fillMaxWidth().height(if (wide) 82.dp else 157.dp).clip(RoundedCornerShape(10.dp)).background(p.surfaceVariant)) {
-                    AsyncImage(capsule(game.id, wide), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        items(games, key = { it.id }) { game ->
+            val mac = game.mac ?: return@items
+            Column(Modifier.width(if (wide) 183.dp else 120.dp).clip(RoundedCornerShape(10.dp)).clickable { select(game) }) {
+                Box(Modifier.fillMaxWidth().height(if (wide) 72.dp else 139.dp).clip(RoundedCornerShape(10.dp)).background(p.surfaceVariant)) {
+                    Text(game.name, Modifier.align(Alignment.Center).padding(8.dp), color = p.onBackground, fontWeight = FontWeight.Bold)
+                    var fallback by remember { mutableStateOf(false) }
+                    AsyncImage(capsule(game.id, wide || fallback), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop,
+                        onError = { fallback = true })
                     if (!wide) Text(stringResource(grade(mac)), Modifier.align(Alignment.BottomStart).padding(6.dp)
                         .background(Color(0xeb0c1015), RoundedCornerShape(12.dp)).padding(6.dp, 3.dp),
                         color = when (grade(mac)) {
@@ -224,11 +230,11 @@ internal fun CompatibilityLibrary(s: FrontEndState, modifier: Modifier) {
     var selected by remember { mutableStateOf<SteamEvidence?>(null) }
     var reporting by remember { mutableStateOf<SteamVisit?>(null) }
     val p = LocalPalette.current
-    val gap = Arrangement.spacedBy(10.dp)
-    Column(modifier.padding(horizontal = 18.dp, vertical = 10.dp).testTag("compatibility"), verticalArrangement = gap) {
+    val gap = Arrangement.spacedBy(7.dp)
+    Column(modifier.padding(horizontal = 16.dp, vertical = 5.dp).testTag("compatibility"), verticalArrangement = gap) {
         reporting?.let { visit ->
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = gap) {
-                ShareVisit(visit) { reporting = null }
+                ShareVisit(visit, allowRemoteArt = true) { reporting = null }
             }
             return@Column
         }
@@ -248,14 +254,14 @@ internal fun CompatibilityLibrary(s: FrontEndState, modifier: Modifier) {
             Heading(stringResource(R.string.compat_title))
             Spacer(Modifier.weight(1f))
             CompatibilityNote(model)
-            IconButton(onClick = { searching = !searching; query = "" }) {
+            IconButton(onClick = { if (tab == 2) tab = 0; searching = !searching; query = "" }, modifier = Modifier.size(36.dp)) {
                 Icon(Icons.Default.Search, stringResource(R.string.compat_search), tint = p.onSurfaceVariant)
             }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
             listOf(R.string.compat_library, R.string.compat_explore, R.string.compat_my_reports).forEachIndexed { index, label ->
                 Column(Modifier.clickable { tab = index; filter = 0; query = ""; searching = false }.width(IntrinsicSize.Max)) {
-                    Text(stringResource(label), Modifier.padding(vertical = 7.dp), color = if (index == tab) p.signal else p.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(label), Modifier.padding(vertical = 4.dp), color = if (index == tab) p.signal else p.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
                     if (index == tab) Box(Modifier.fillMaxWidth().height(2.dp).background(p.signal))
                 }
             }
@@ -267,7 +273,10 @@ internal fun CompatibilityLibrary(s: FrontEndState, modifier: Modifier) {
         if (searching) OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
             placeholder = { Text(stringResource(R.string.compat_search)) })
         val explore = tab == 1
-        val ports = all.values.filter { it.mac != null }.sortedBy { it.mac?.ordinal }
+        val ports = remember(all) {
+            val featured = listOf(1091500L, 1562430L, 870780L, 1332010L, 1868140L, 553420L)
+            featured.mapNotNull(all::get) + all.values.filter { it.mac != null && it.id !in featured }
+        }
         val source = if (explore) all.values else library.mapNotNull { (id, row) ->
             if (LibraryHidden.isHidden(row)) null else all[id] ?: SteamEvidence(id, row.title, emptyList(), null)
         }
@@ -297,7 +306,7 @@ internal fun CompatibilityLibrary(s: FrontEndState, modifier: Modifier) {
                     }
                     item(span = span) {
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = gap) {
-                            listOf(R.string.compat_all, R.string.compat_defaults, R.string.compat_issues, R.string.compat_no_reports,
+                            listOf(R.string.compat_all, R.string.compat_defaults, R.string.compat_issues, R.string.compat_unreported,
                                 R.string.compat_device_only, R.string.compat_mac_games).forEachIndexed { i, label ->
                                 Choice(stringResource(label), filter == i, pill = true) { filter = i }
                             }
@@ -426,11 +435,11 @@ private fun StabilityTrial(game: SteamEvidence) {
     if (pending || preset != "STABILITY") Choice(stringResource(if (pending) R.string.compat_queued else R.string.compat_fix)) { show = true }
     if (show) AlertDialog(
         onDismissRequest = { show = false },
-        title = { Heading(game.name) },
+        title = { GameBanner(game.name, stringResource(R.string.compat_fix), null) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 CompatibilityNote(stringResource(R.string.compat_trial_info))
-                Text("FEX · " + preset.ifBlank { stringResource(R.string.compat_defaults) } + " → Stability")
+                Text("FEX · " + stringResource(FexPreset.byId(preset).label) + " → " + stringResource(R.string.fex_stability_label))
             }
         },
         dismissButton = { TextButton(onClick = { show = false }) { Text(stringResource(android.R.string.cancel)) } },

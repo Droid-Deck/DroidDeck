@@ -15,6 +15,14 @@ The website does not consistently identify the runtime. Preserve those reports s
 
 ## Session activity
 
-The launcher's existing active Steam game detection supplies local observations. Steam selection alone never adds an entry. Durations measure observed activity, so a focus gap can split a run and a crash before a window appears may be missed. The app makes no success judgment. The user supplies the outcome and optional runtime explicitly.
+The launcher's existing active Steam game detection supplies local observations. Steam selection alone never adds an entry. Durations measure observed activity, so a focus gap can split a run and a crash before a window appears may be missed. The app makes no success judgment. The player supplies the outcome and can correct or omit the runtime.
 
-Keep at most 20 entries in process memory. A new session or process restart clears them. Turning off recording clears the list for this process. The Android share sheet receives only the text shown in the preview, after the user asks to share. It does not publish directly to the website.
+Keep at most 20 entries in process memory. Starting a new session clears the list. Turning off recording clears it and pauses new entries for the process. The launch wrappers use a single short-lived file in the session directory to identify the tool. The observer checks the AppID and time and removes the marker. The session service cleans up unconsumed markers. Unrecognized launches have no inferred tool. FEX labels reflect the configured preset or a one-launch override, not a trace of every environment variable.
+
+The preview shows the report text. Android sharing passes that text to the chosen app. Opening a GitHub draft sends the title and body to GitHub in a URL. Submitting the public issue requires a separate action there. Website maintainers review and incorporate reports manually. No report is published by the launcher.
+
+## Runtime comparison
+
+The switch review points to Steam Properties. Steam keeps ownership of depot downloads and compatibility mapping. The launcher can fetch artwork for curated games from Steam. Session panels use local artwork only.
+
+For launch crashes, the player can queue or cancel a Stability trial. The next matching DroidDeck-Proton or DroidDeck-Bionic launch consumes a per-AppID marker with an atomic unlink. The launcher never writes the saved FEX preset. The trial only affects the new process environment, even if the game crashes. Launching a different title or using Machlator leaves the trial pending.

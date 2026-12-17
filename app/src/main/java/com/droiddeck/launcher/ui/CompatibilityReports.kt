@@ -58,16 +58,16 @@ internal fun RecentGames() {
 @Composable
 private fun Include(label: String, checked: Boolean, change: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().clickable { change(!checked) }, verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(checked, null, Modifier.padding(12.dp))
+        Checkbox(checked, null, Modifier.padding(8.dp))
         Text(label, color = LocalPalette.current.onBackground)
     }
 }
 
 @Composable
-internal fun ShareVisit(visit: SteamVisit, back: () -> Unit) {
+internal fun ShareVisit(visit: SteamVisit, allowRemoteArt: Boolean = false, back: () -> Unit) {
     val context = LocalContext.current
     val p = LocalPalette.current
-    val gap = Arrangement.spacedBy(9.dp)
+    val gap = Arrangement.spacedBy(6.dp)
     var outcome by remember { mutableStateOf<Int?>(null) }
     var runtime by remember { mutableStateOf(visit.tool) }
     var device by remember { mutableStateOf(false) }
@@ -75,6 +75,9 @@ internal fun ShareVisit(visit: SteamVisit, back: () -> Unit) {
     var settings by remember { mutableStateOf(visit.settings) }
     var performance by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
+    var includeSettings by remember { mutableStateOf(visit.settings.isNotBlank()) }
+    var includePerformance by remember { mutableStateOf(false) }
+    var includeNotes by remember { mutableStateOf(false) }
     var preview by remember { mutableStateOf(false) }
     val exit = { if (preview) preview = false else back() }
     BackHandler(onBack = exit)
@@ -85,7 +88,7 @@ internal fun ShareVisit(visit: SteamVisit, back: () -> Unit) {
         Choice(if (preview) stringResource(R.string.compat_edit) else stringResource(R.string.common_back), click = exit)
         Heading(stringResource(if (preview) R.string.compat_preview else R.string.compat_share))
     }
-    GameBanner(visit.name, "Steam · " + visit.id, game?.hero ?: game?.art)
+    GameBanner(visit.name, "Steam · " + visit.id, game?.hero ?: game?.art ?: if (allowRemoteArt) capsule(visit.id, true) else null)
     val result = outcome
     if (preview && result != null) {
         val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
@@ -95,7 +98,9 @@ internal fun ShareVisit(visit: SteamVisit, back: () -> Unit) {
             if (device) Build.MODEL + " · " + gpu else null,
             if (versions) "DroidDeck $version" else null,
             if (versions) runtime.trim().ifBlank { null } else null,
-            settings.trim().ifBlank { null }, performance.trim().ifBlank { null }, notes.trim().ifBlank { null },
+            settings.trim().takeIf { includeSettings && it.isNotBlank() },
+            performance.trim().takeIf { includePerformance && it.isNotBlank() },
+            notes.trim().takeIf { includeNotes && it.isNotBlank() },
         ).joinToString("\n")
         Text(message, Modifier.fillMaxWidth().background(p.surface, RoundedCornerShape(12.dp)).padding(16.dp), color = p.onBackground)
         CompatibilityNote(stringResource(R.string.compat_public))
@@ -135,9 +140,12 @@ internal fun ShareVisit(visit: SteamVisit, back: () -> Unit) {
             }
             OutlinedTextField(runtime, { runtime = it.take(80) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(stringResource(R.string.compat_runtime)) })
         }
-        OutlinedTextField(settings, { settings = it.take(140) }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.compat_settings)) })
-        OutlinedTextField(performance, { performance = it.take(100) }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.compat_perf)) })
-        OutlinedTextField(notes, { notes = it.take(400) }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.compat_notes)) })
+        Include(stringResource(R.string.compat_settings), includeSettings) { includeSettings = it }
+        if (includeSettings) OutlinedTextField(settings, { settings = it.take(140) }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.compat_settings)) })
+        Include(stringResource(R.string.compat_perf), includePerformance) { includePerformance = it }
+        if (includePerformance) OutlinedTextField(performance, { performance = it.take(100) }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.compat_perf)) })
+        Include(stringResource(R.string.compat_notes), includeNotes) { includeNotes = it }
+        if (includeNotes) OutlinedTextField(notes, { notes = it.take(400) }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.compat_notes)) })
     }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         if (maxWidth >= 630.dp) Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
@@ -145,6 +153,8 @@ internal fun ShareVisit(visit: SteamVisit, back: () -> Unit) {
             Column(Modifier.weight(1f), verticalArrangement = gap) { fields() }
         } else Column(verticalArrangement = gap) { outcomes(); fields() }
     }
-    CompatibilityNote(stringResource(R.string.compat_private))
-    Button(enabled = outcome != null, onClick = { preview = true }) { Text(stringResource(R.string.compat_preview)) }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = gap) {
+        Box(Modifier.weight(1f)) { CompatibilityNote(stringResource(R.string.compat_private)) }
+        Button(enabled = outcome != null, onClick = { preview = true }) { Text(stringResource(R.string.compat_preview)) }
+    }
 }

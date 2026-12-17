@@ -83,4 +83,5 @@
     <string name="compat_notes">Additional notes (optional)</string>
     <string name="compat_public">GitHub opens a draft with this text. Submitting there makes it public under your GitHub account. You can also share privately with another app.</string>
     <string name="compat_issue">Open GitHub draft ↗</string>
+    <string name="compat_unreported">No reports</string>
 </resources>
