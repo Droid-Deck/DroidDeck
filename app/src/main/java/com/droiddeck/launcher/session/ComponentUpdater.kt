@@ -115,7 +115,7 @@ object ComponentUpdater {
         val savedLines = persisted.optJSONObject("lines") ?: return
         for (key in savedLines.keys().asSequence().toList().filter { it.startsWith("dxvk") }) {
             val saved = savedLines.optJSONObject(key) ?: continue
-            val current = currentLines.optJSONObject(key) ?: continue
+            val current = currentLines.optJSONObject(key) ?: currentLines.obj(key)
             val generation = saved.optLong("generation", -1L)
             if (generation <= current.optLong("generation", -1L)) continue
             for (field in listOf("generation", "current", "previous", "since", "failed", "note")) {
