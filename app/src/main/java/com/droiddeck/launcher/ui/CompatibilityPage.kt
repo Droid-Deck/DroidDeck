@@ -14,6 +14,15 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope
+import androidx.compose.foundation.lazy.grid.LazyGridScope
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import com.droiddeck.launcher.session.CompatibilityLaunch
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -72,17 +81,17 @@ private fun finding(mac: MacEvidence) = when (mac) {
 }
 
 @Composable
-private fun Heading(text: String) {
+internal fun Heading(text: String) {
     Text(text, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = LocalPalette.current.onBackground)
 }
 
 @Composable
-private fun CompatibilityNote(text: String) {
+internal fun CompatibilityNote(text: String) {
     Text(text, color = LocalPalette.current.onSurfaceVariant, fontSize = 14.sp, lineHeight = 19.sp)
 }
 
 @Composable
-private fun EvidenceCard(title: String, body: String, art: Any? = null, onClick: (() -> Unit)? = null) {
+internal fun EvidenceCard(title: String, body: String, art: Any? = null, onClick: (() -> Unit)? = null) {
     val pal = LocalPalette.current
     val shape = RoundedCornerShape(13.dp)
     Row(
@@ -100,6 +109,105 @@ private fun EvidenceCard(title: String, body: String, art: Any? = null, onClick:
 }
 
 @Composable
+internal fun Choice(label: String, selected: Boolean = false, modifier: Modifier = Modifier, pill: Boolean = false, click: () -> Unit) {
+    val p = LocalPalette.current
+    val shape = RoundedCornerShape(if (pill) 24.dp else 10.dp)
+    Text(label, modifier.clip(shape).background(if (selected) p.signal.copy(alpha = .18f) else p.surfaceVariant)
+        .border(1.dp, if (selected) p.signal else p.line, shape).clickable(onClick = click)
+        .padding(horizontal = 14.dp, vertical = 11.dp), color = p.onBackground,
+        fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 18.sp)
+}
+
+private val model get() = Build.MODEL.replace('_', ' ')
+
+@Composable
+internal fun GameBanner(title: String, sub: String, art: Any?, action: (@Composable () -> Unit)? = null) {
+    val p = LocalPalette.current
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.surfaceVariant)) {
+        AsyncImage(art, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+        Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(Color(0xff101923), Color(0xca101923), Color.Transparent))))
+        Column(Modifier.padding(17.dp).fillMaxWidth(.86f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 22.sp, lineHeight = 26.sp)
+            Text(sub, color = Color(0xffd3e4f4), fontSize = 14.sp, lineHeight = 18.sp)
+            action?.invoke()
+        }
+    }
+}
+
+private fun capsule(id: Long, wide: Boolean = false) =
+    "https://cdn.cloudflare.steamstatic.com/steam/apps/$id/" + if (wide) "header.jpg" else "library_600x900.jpg"
+
+private fun MacEvidence.source() = when (this) {
+    MacEvidence.ODIN, MacEvidence.DREDGE, MacEvidence.CONTROL -> "DroidDeck"
+    MacEvidence.CONTROLLER, MacEvidence.ARMADA -> "Armada OS"
+    else -> "Machlator ↗"
+}
+
+@Composable
+private fun status(value: String) = stringResource(when (value) {
+    "great" -> R.string.compat_great
+    "playable" -> R.string.compat_playable
+    else -> R.string.compat_runs
+})
+
+@Composable
+private fun GameRow(game: SteamEvidence, art: Any?, select: () -> Unit) {
+    val p = LocalPalette.current
+    val mac = game.mac
+    val report = game.reports.firstOrNull()
+    val title = when {
+        mac != null -> mac.source() + " · Machlator"
+        report != null -> report.device + " · " + report.month
+        else -> "Steam"
+    }
+    val result = when {
+        mac != null -> stringResource(grade(mac))
+        report != null -> status(report.grade) + if (report.note.isBlank()) "" else " · " + report.note
+        else -> stringResource(R.string.compat_no_reports)
+    }
+    val tint = when {
+        mac != null && grade(mac) == R.string.compat_issues -> p.warning
+        mac != null && grade(mac) == R.string.compat_tested || mac == null && report?.grade in listOf("great", "playable") -> p.good
+        else -> p.signal
+    }
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(p.surface)
+        .border(1.dp, p.line, RoundedCornerShape(12.dp)).clickable(onClick = select).padding(9.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+        if (art != null) AsyncImage(art, null, Modifier.size(50.dp, 70.dp).clip(RoundedCornerShape(7.dp)), contentScale = ContentScale.Crop)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(game.name, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = p.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, color = p.onSurfaceVariant, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(result, color = tint, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text("›", color = p.onSurfaceVariant, fontSize = 21.sp)
+    }
+}
+
+@Composable
+private fun Posters(games: List<SteamEvidence>, wide: Boolean, select: (SteamEvidence) -> Unit) {
+    val p = LocalPalette.current
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        games.forEach { game ->
+            val mac = game.mac ?: return@forEach
+            Column(Modifier.width(if (wide) 208.dp else 135.dp).clip(RoundedCornerShape(10.dp)).clickable { select(game) }) {
+                Box(Modifier.fillMaxWidth().height(if (wide) 82.dp else 157.dp).clip(RoundedCornerShape(10.dp)).background(p.surfaceVariant)) {
+                    AsyncImage(capsule(game.id, wide), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+                    if (!wide) Text(stringResource(grade(mac)), Modifier.align(Alignment.BottomStart).padding(6.dp)
+                        .background(Color(0xeb0c1015), RoundedCornerShape(12.dp)).padding(6.dp, 3.dp),
+                        color = when (grade(mac)) {
+                            R.string.compat_issues -> p.warning
+                            R.string.compat_tested -> p.good
+                            else -> p.signal
+                        }, fontSize = 11.sp)
+                }
+                Text(game.name, Modifier.padding(top = 5.dp), color = p.onBackground, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
+                Text(mac.source(), color = p.onSurfaceVariant, fontSize = 12.sp)
+            }
+        }
+    }
+}
+
+@Composable
 internal fun CompatibilityLibrary(s: FrontEndState, modifier: Modifier) {
     val context = LocalContext.current
     val all = catalog()
@@ -111,110 +219,260 @@ internal fun CompatibilityLibrary(s: FrontEndState, modifier: Modifier) {
     }
     var tab by remember { mutableIntStateOf(0) }
     var query by remember { mutableStateOf("") }
+    var filter by remember { mutableIntStateOf(0) }
+    var searching by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<SteamEvidence?>(null) }
-    val current = selected
+    var reporting by remember { mutableStateOf<SteamVisit?>(null) }
+    val p = LocalPalette.current
     val gap = Arrangement.spacedBy(10.dp)
-    Column(modifier.padding(16.dp).testTag("compatibility"), verticalArrangement = gap) {
-        if (current != null) {
-            BackHandler { selected = null }
-            SecondaryButton(stringResource(R.string.common_back), compact = true) { selected = null }
+    Column(modifier.padding(horizontal = 18.dp, vertical = 10.dp).testTag("compatibility"), verticalArrangement = gap) {
+        reporting?.let { visit ->
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = gap) {
-                GameEvidence(current, library[current.id]?.game)
+                ShareVisit(visit) { reporting = null }
             }
             return@Column
         }
-        Heading(stringResource(R.string.compat_title))
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = gap) {
-            listOf(R.string.compat_library, R.string.compat_explore, R.string.compat_recent).forEachIndexed { i, label ->
-                FilterChip(tab == i, { tab = i }, { Text(stringResource(label)) })
+        selected?.let { game ->
+            BackHandler { selected = null }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = gap) {
+                Choice("←  " + stringResource(R.string.compat_title)) { selected = null }
+                Spacer(Modifier.weight(1f))
+                Choice(stringResource(R.string.compat_share)) { reporting = SteamVisit(game.id, game.name, 0) }
+            }
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = gap) {
+                GameEvidence(game, library[game.id]?.game, full = true)
+            }
+            return@Column
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Heading(stringResource(R.string.compat_title))
+            Spacer(Modifier.weight(1f))
+            CompatibilityNote(model)
+            IconButton(onClick = { searching = !searching; query = "" }) {
+                Icon(Icons.Default.Search, stringResource(R.string.compat_search), tint = p.onSurfaceVariant)
+            }
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            listOf(R.string.compat_library, R.string.compat_explore, R.string.compat_my_reports).forEachIndexed { index, label ->
+                Column(Modifier.clickable { tab = index; filter = 0; query = ""; searching = false }.width(IntrinsicSize.Max)) {
+                    Text(stringResource(label), Modifier.padding(vertical = 7.dp), color = if (index == tab) p.signal else p.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
+                    if (index == tab) Box(Modifier.fillMaxWidth().height(2.dp).background(p.signal))
+                }
             }
         }
         if (tab == 2) {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = gap) { RecentGames() }
             return@Column
         }
-        if (tab == 1) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.compat_mac_note), Modifier.weight(1f), color = LocalPalette.current.onBackground)
-                TextButton(onClick = {
-                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/K1rAQu/Machlator"))
-                    try { context.startActivity(intent) } catch (_: ActivityNotFoundException) {
-                        Toast.makeText(context, R.string.compat_share_error, Toast.LENGTH_SHORT).show()
-                    }
-                }) { Text(stringResource(R.string.compat_info)) }
-            }
-        }
-        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
+        if (searching) OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
             placeholder = { Text(stringResource(R.string.compat_search)) })
-        val games = if (tab == 0) library.mapNotNull { (id, row) ->
+        val explore = tab == 1
+        val ports = all.values.filter { it.mac != null }.sortedBy { it.mac?.ordinal }
+        val source = if (explore) all.values else library.mapNotNull { (id, row) ->
             if (LibraryHidden.isHidden(row)) null else all[id] ?: SteamEvidence(id, row.title, emptyList(), null)
-        } else all.values
-        val shown = games.filter { it.name.contains(query.trim(), ignoreCase = true) }
-            .sortedWith(compareBy<SteamEvidence>({ it.mac == null }, { it.reports.isEmpty() }, { it.name.lowercase() }))
-        if (shown.isEmpty()) CompatibilityNote(stringResource(R.string.compat_none))
-        key(tab, query) {
-            LazyVerticalGrid(GridCells.Adaptive(255.dp), horizontalArrangement = gap, verticalArrangement = gap) {
-                items(shown, key = { it.id }) { game ->
-                    val label = game.mac?.let { "Machlator · " + stringResource(grade(it)) }
-                        ?: if (game.reports.isEmpty()) stringResource(R.string.compat_no_reports)
-                        else stringResource(R.string.compat_reports, game.reports.size)
-                    EvidenceCard(game.name, label, library[game.id]?.game?.art) { selected = game }
+        }
+        val shown = source.filter { it.name.contains(query.trim(), true) }.mapNotNull { it.filtered(filter, model) }
+            .sortedWith(compareBy<SteamEvidence> { it.mac == null }.thenByDescending { it.reports.firstOrNull()?.month }.thenBy { it.name })
+        val home = !searching && filter == 0
+        val select: (SteamEvidence) -> Unit = { selected = all[it.id] ?: it }
+        key(tab, filter, query) {
+            BoxWithConstraints {
+                val count = if (maxWidth >= 620.dp) 2 else 1
+                val span: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
+                LazyVerticalGrid(GridCells.Fixed(count), verticalArrangement = gap, horizontalArrangement = gap) {
+                    if (explore && home) item(span = span) {
+                        GameBanner(stringResource(R.string.compat_arm), stringResource(R.string.compat_mac_note),
+                            library[1562430L]?.game?.hero ?: capsule(1562430, true)) {
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = gap, verticalAlignment = Alignment.CenterVertically) {
+                                Choice(stringResource(R.string.compat_browse), true, pill = true) { filter = 5 }
+                                TextButton(onClick = { openLink(context, "https://github.com/K1rAQu/Machlator") }) { Text("Machlator by K1rAQu ↗", color = Color.White) }
+                            }
+                        }
+                    }
+                    if (explore && home) item(span = span) {
+                        Column(verticalArrangement = gap) {
+                            Heading(stringResource(R.string.compat_mac_games))
+                            Posters(ports, false, select)
+                        }
+                    }
+                    item(span = span) {
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = gap) {
+                            listOf(R.string.compat_all, R.string.compat_defaults, R.string.compat_issues, R.string.compat_no_reports,
+                                R.string.compat_device_only, R.string.compat_mac_games).forEachIndexed { i, label ->
+                                Choice(stringResource(label), filter == i, pill = true) { filter = i }
+                            }
+                        }
+                    }
+                    item(span = span) { Heading(stringResource(if (home) R.string.compat_latest else R.string.compat_all)) }
+                    if (shown.isEmpty()) item(span = span) { CompatibilityNote(stringResource(R.string.compat_none)) }
+                    fun LazyGridScope.cards(rows: List<SteamEvidence>) {
+                        items(rows, key = { it.id }) { game ->
+                            GameRow(game, library[game.id]?.game?.art ?: if (explore) capsule(game.id) else null) { select(game) }
+                        }
+                    }
+                    if (!explore && home) {
+                        cards(shown.take(4))
+                        if (ports.isNotEmpty()) item(span = span) {
+                            Column(verticalArrangement = gap) {
+                                Heading(stringResource(R.string.compat_more))
+                                Posters(ports.take(6), true, select)
+                            }
+                        }
+                        cards(shown.drop(4))
+                    } else cards(shown)
                 }
             }
         }
     }
 }
 
+internal fun openLink(context: android.content.Context, url: String) {
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(context, R.string.compat_share_error, Toast.LENGTH_SHORT).show()
+    }
+}
+
 @Composable
-private fun GameEvidence(game: SteamEvidence, installed: Library.SteamGame?) {
-    var compare by remember(game.id) { mutableStateOf(false) }
-    Heading(installed?.name ?: game.name)
+private fun GameEvidence(game: SteamEvidence, installed: Library.SteamGame?, full: Boolean = false) {
+    var compare by remember(game.id) { mutableStateOf(full) }
     val mac = game.mac
-    if (mac != null) EvidenceCard("Machlator · " + stringResource(grade(mac)), stringResource(finding(mac)), installed?.art)
-    SecondaryButton(stringResource(R.string.compat_compare), compact = true) { compare = !compare }
+    val context = LocalContext.current
+    val gpu = remember { GpuInfo.detect() }
+    val art = installed?.hero ?: installed?.art ?: if (full && mac != null) capsule(game.id, true) else null
+    GameBanner(installed?.name ?: game.name, model + " · " + gpu.displayName(context), art)
     if (compare) {
-        EvidenceCard("DroidDeck-Proton", stringResource(R.string.compat_windows))
-        EvidenceCard("DroidDeck-Bionic", stringResource(R.string.compat_bionic))
-        val supported = remember { MacGames.supported(GpuInfo.detect().family) }
-        EvidenceCard("Machlator", stringResource(when {
-            !supported -> R.string.compat_mac_hardware
-            mac == null -> R.string.compat_unverified
-            else -> R.string.compat_mac
-        }))
+        if (!full) Choice("←  " + stringResource(R.string.compat_details)) { compare = false }
+        Comparison(game, gpu)
+    } else {
+        if (mac != null) EvidenceCard("Machlator · " + stringResource(grade(mac)), stringResource(finding(mac)))
+        Choice("⇄   " + stringResource(R.string.compat_compare), true, Modifier.fillMaxWidth()) { compare = true }
     }
     if (game.reports.isEmpty()) {
         if (mac == null) CompatibilityNote(stringResource(R.string.compat_no_reports))
     } else {
         CompatibilityNote(stringResource(R.string.compat_reports_hint))
         for (report in game.reports) {
-            val status = stringResource(when (report.grade) {
-                "great" -> R.string.compat_great
-                "playable" -> R.string.compat_playable
-                else -> R.string.compat_runs
-            })
-            EvidenceCard(report.device, listOf(status, report.month, report.note).filter { it.isNotBlank() }.joinToString(" · "))
+            EvidenceCard(report.device, listOf(status(report.grade), report.month, report.note).filter { it.isNotBlank() }.joinToString(" · "))
         }
     }
 }
 
 @Composable
-internal fun BottomCompatibilityPanel(runningGame: () -> String?, back: (() -> Unit)? = null) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (back != null) SecondaryButton(stringResource(R.string.common_back), compact = true, onClick = back)
-        SessionCompatibility(true, Modifier, runningGame)
+private fun Comparison(game: SteamEvidence, gpu: GpuInfo) {
+    val p = LocalPalette.current
+    val mac = game.mac
+    val tools = listOf("DroidDeck-Proton", "Machlator", "DroidDeck-Bionic")
+    var index by remember(game.id) { mutableIntStateOf(if (mac == null) 0 else 1) }
+    var review by remember { mutableStateOf(false) }
+    val supported = MacGames.supported(gpu.family)
+    val label = tools[index]
+    val options: @Composable () -> Unit = {
+        Heading(stringResource(R.string.compat_ways))
+        tools.forEachIndexed { i, tool ->
+            val build = when (i) {
+                1 -> "Apple Silicon · " + stringResource(if (mac == null) R.string.compat_unverified else grade(mac))
+                2 -> "Windows · Bionic"
+                else -> "Windows · Proton"
+            }
+            Choice("$tool\n$build", index == i, Modifier.fillMaxWidth()) { index = i; review = false }
+        }
+    }
+    val detail: @Composable () -> Unit = {
+        Column(Modifier.fillMaxWidth().background(p.surface, RoundedCornerShape(14.dp)).padding(15.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Heading(label)
+            if (index == 1 && mac != null) {
+                Text(mac.source() + " · " + stringResource(grade(mac)), color = if (grade(mac) == R.string.compat_issues) p.warning else p.signal)
+                CompatibilityNote(stringResource(finding(mac)))
+            }
+            CompatibilityNote(stringResource(when {
+                index == 0 -> R.string.compat_windows
+                index == 2 -> R.string.compat_bionic
+                !supported -> R.string.compat_mac_hardware
+                mac == null -> R.string.compat_unverified
+                else -> R.string.compat_mac
+            }))
+            if (index != 1 || (supported && mac != null)) {
+                Choice(stringResource(R.string.compat_review), true, pill = true) { review = !review }
+                if (review) CompatibilityNote(stringResource(R.string.compat_switch, label))
+            }
+            if (index != 1) StabilityTrial(game)
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val gap = Arrangement.spacedBy(10.dp)
+        if (maxWidth >= 630.dp) Row(horizontalArrangement = gap) {
+            Column(Modifier.weight(.44f), verticalArrangement = gap) { options() }
+            Box(Modifier.weight(.56f)) { detail() }
+        } else Column(verticalArrangement = gap) { options(); detail() }
     }
 }
 
 @Composable
-internal fun SessionCompatibility(steam: Boolean, focus: Modifier, runningGame: () -> String?) {
+private fun StabilityTrial(game: SteamEvidence) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val file = remember(game.id) { CompatibilityLaunch.trial(context, game.id) }
+    var show by remember(game.id) { mutableStateOf(false) }
+    var pending by remember(game.id) { mutableStateOf(false) }
+    var preset by remember(game.id) { mutableStateOf("") }
+    LaunchedEffect(game.id) {
+        val state = withContext(Dispatchers.IO) { file.exists() to CompatibilityLaunch.preset(context, game.id.toString()) }
+        pending = state.first
+        preset = state.second
+    }
+    if (pending || preset != "STABILITY") Choice(stringResource(if (pending) R.string.compat_queued else R.string.compat_fix)) { show = true }
+    if (show) AlertDialog(
+        onDismissRequest = { show = false },
+        title = { Heading(game.name) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                CompatibilityNote(stringResource(R.string.compat_trial_info))
+                Text("FEX · " + preset.ifBlank { stringResource(R.string.compat_defaults) } + " → Stability")
+            }
+        },
+        dismissButton = { TextButton(onClick = { show = false }) { Text(stringResource(android.R.string.cancel)) } },
+        confirmButton = {
+            Button(onClick = {
+                show = false
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        runCatching {
+                            if (pending) file.delete() else {
+                                file.parentFile?.mkdirs()
+                                file.createNewFile()
+                            }
+                            file.exists()
+                        }.getOrDefault(pending)
+                    }
+                    if (result == pending) Toast.makeText(context, R.string.compat_trial_error, Toast.LENGTH_SHORT).show()
+                    pending = result
+                }
+            }) { Text(stringResource(if (pending) R.string.compat_cancel_trial else R.string.compat_try)) }
+        },
+    )
+}
+
+@Composable
+internal fun BottomCompatibilityPanel(runningGame: () -> String?, back: (() -> Unit)? = null) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SessionCompatibility(true, Modifier, runningGame, back)
+    }
+}
+
+@Composable
+internal fun SessionCompatibility(steam: Boolean, focus: Modifier, runningGame: () -> String?, back: (() -> Unit)? = null) {
     val app = LocalContext.current.applicationContext
     var recent by remember { mutableStateOf(false) }
     val all = catalog()
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (steam) SecondaryButton(
-            stringResource(if (recent) R.string.compat_details else R.string.compat_recent),
-            compact = true, modifier = focus.testTag("compat-recent"),
-        ) { recent = !recent }
+        if (steam) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (back != null) Choice(stringResource(R.string.compat_art), click = back)
+            Choice(stringResource(R.string.compat_title), !recent) { recent = false }
+            Choice(stringResource(R.string.compat_recent) + "  " + steamVisits.entries.size, recent, focus.testTag("compat-recent")) { recent = true }
+        }
         if (recent || !steam) {
             RecentGames()
         } else {
@@ -232,71 +490,4 @@ internal fun SessionCompatibility(steam: Boolean, focus: Modifier, runningGame: 
             }
         }
     }
-}
-
-@Composable
-private fun RecentGames() {
-    var chosen by remember { mutableStateOf<SteamVisit?>(null) }
-    val visit = chosen
-    if (visit != null) {
-        ShareVisit(visit) { chosen = null }
-        return
-    }
-    CompatibilityNote(stringResource(R.string.compat_recent_note))
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(R.string.compat_record), Modifier.weight(1f), color = LocalPalette.current.onBackground)
-        Switch(steamVisits.enabled, { steamVisits.setRecording(it) })
-    }
-    val entries = steamVisits.entries
-    if (entries.isEmpty()) CompatibilityNote(stringResource(if (steamVisits.enabled) R.string.compat_empty else R.string.compat_paused))
-    entries.forEach { entry ->
-        val duration = entry.end?.let { stringResource(R.string.compat_min, (it - entry.start) / 60000L) }
-            ?: stringResource(R.string.compat_now)
-        EvidenceCard(entry.name, duration + " · " + stringResource(R.string.compat_share)) { chosen = entry }
-    }
-    if (entries.isNotEmpty()) SecondaryButton(stringResource(R.string.compat_clear), compact = true) { steamVisits.clear() }
-}
-
-@Composable
-private fun ShareVisit(visit: SteamVisit, back: () -> Unit) {
-    val context = LocalContext.current
-    var outcome by remember { mutableStateOf<Int?>(null) }
-    var runtime by remember { mutableStateOf("") }
-    var device by remember { mutableStateOf(false) }
-    var preview by remember { mutableStateOf(false) }
-    SecondaryButton(stringResource(R.string.common_back), compact = true) { if (preview) preview = false else back() }
-    val selected = outcome
-    if (preview && selected != null) {
-        val message = listOfNotNull(
-            "DroidDeck · Steam · ${visit.name} (${visit.id})",
-            stringResource(selected), runtime.ifBlank { null },
-            if (device) Build.MODEL else null,
-        ).joinToString("\n")
-        Heading(stringResource(R.string.compat_preview))
-        Text(message, color = LocalPalette.current.onBackground)
-        CompatibilityNote(stringResource(R.string.compat_private))
-        Button(onClick = {
-            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, message)
-            try {
-                context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            } catch (_: ActivityNotFoundException) {
-                Toast.makeText(context, R.string.compat_share_error, Toast.LENGTH_SHORT).show()
-            }
-        }) { Text(stringResource(R.string.compat_send)) }
-        return
-    }
-    Heading(visit.name)
-    CompatibilityNote(stringResource(R.string.compat_result))
-    for (label in listOf(R.string.compat_failed, R.string.compat_menu, R.string.compat_issues_play, R.string.compat_playable, R.string.compat_great)) {
-        FilterChip(selected == label, { outcome = label }, { Text(stringResource(label)) })
-    }
-    CompatibilityNote(stringResource(R.string.compat_runtime))
-    for (tool in listOf("DroidDeck-Proton", "DroidDeck-Bionic", "Machlator")) {
-        FilterChip(runtime == tool, { runtime = if (runtime == tool) "" else tool }, { Text(tool) })
-    }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(device, { device = it })
-        Text(stringResource(R.string.compat_device), color = LocalPalette.current.onBackground)
-    }
-    Button(enabled = selected != null, onClick = { preview = true }) { Text(stringResource(R.string.compat_preview)) }
 }

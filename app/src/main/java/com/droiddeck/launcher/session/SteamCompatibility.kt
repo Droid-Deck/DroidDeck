@@ -10,7 +10,20 @@ internal data class SteamReport(val device: String, val month: String, val grade
 
 internal enum class MacEvidence { ODIN, DREDGE, CONTROL, ARMADA, CONTROLLER, UPSTREAM, EXPERIMENTAL }
 
-internal data class SteamEvidence(val id: Long, val name: String, val reports: List<SteamReport>, val mac: MacEvidence?)
+internal data class SteamEvidence(val id: Long, val name: String, val reports: List<SteamReport>, val mac: MacEvidence?) {
+    fun filtered(index: Int, device: String): SteamEvidence? {
+        val matching = when (index) {
+            1 -> reports.filter { it.note.contains("default settings", true) }
+            2 -> return takeIf { mac in listOf(MacEvidence.CONTROL, MacEvidence.CONTROLLER, MacEvidence.EXPERIMENTAL, MacEvidence.ODIN) ||
+                reports.any { r -> listOf("crash", "stutter", "glitch", "freeze").any { r.note.contains(it, true) } } }
+            3 -> return takeIf { reports.isEmpty() && mac == null }
+            4 -> reports.filter { it.device.replace(" ", "").contains(device.replace(" ", ""), true) }
+            5 -> return takeIf { mac != null }
+            else -> return this
+        }
+        return if (matching.isEmpty()) null else copy(reports = matching, mac = null)
+    }
+}
 
 internal object SteamCompatibility {
     private val ports = mapOf(
