@@ -115,10 +115,16 @@ cd "${APP_FILES:?Set APP_FILES to the stopped app files directory}/linuxfs/root/
 ```
 
 Proceed only if the command succeeds and prints no paths. If a marker
-remains, retry the install in the current build and repeat all three steps.
-If the app restarts, repeat the check after force-stopping it again. If you
-cannot verify the stopped tree, restore your pre-upgrade Steam tree before
-running an older guest or stay on the current build.
+remains, reopen the current build and go to **Components → Proton**. If you
+removed the tool’s source, open **Sources**, add the same GitHub
+`owner/repository` again, and press **Save**. A hidden source can stay hidden.
+Choose **Retry** for the interrupted install, wait for it to finish, and
+repeat all three steps.
+
+If the app restarts during the check or before the downgrade, repeat the
+steps. If **Retry** is unavailable or you cannot verify the stopped tree,
+restore your pre-upgrade Steam tree before running an older guest or stay
+on the current build.
 
 ## Publishing an update catalog
 
