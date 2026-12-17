@@ -238,7 +238,8 @@ static struct {
 } g_vk = {noop, noop, note_barriers, noop, noop, noop, noop, noop};
 static int g_dev_state = 1, g_window = 1, g_swapchain, g_swap_extra;
 static int g_colorspace_ext, g_swap_hdr_unavailable, g_swap_is_hdr, g_swap_hdr_want;
-static int g_plain_frame, g_first_frame_done, g_base_black;
+static enum { PLAIN_NONE, PLAIN_BLACK, PLAIN_BACKDROP } g_plain_frame;
+static int g_first_frame_done, g_base_black, g_fifo_backdrop;
 static int g_qfam, g_queue, g_dev, g_fence, g_swap_fmt = SCENE_FMT;
 static int g_cmds[4], g_acqs[4], g_rnds[4] = {11, 12, 13, 14}, g_rnd_count = 4, images[1] = {2}, *g_images = images;
 static uint32_t g_swap_md_identity;
@@ -268,7 +269,8 @@ static void check_surface_changed(void) {}
 static int dev_init(void) { return 0; }
 static int vkp_framegen_extra_images(void) { return 0; }
 static void destroy_swapchain(void) {}
-static int acquire_image(int k, int wait, uint32_t *image, VkResult *result) {
+static int acquire_image(int k, int wait, uint32_t *image, VkResult *result, int poll_only) {
+    assert(!poll_only);
     *image = 0; *result = VK_SUCCESS; return 0;
 }
 static void update_map(int w, int h) {
@@ -466,7 +468,7 @@ static void run_path(int offscreen, const struct vkp_draw *draw, int n, const st
     memcpy(before, draw, n * sizeof(*draw));
     int rw = 0, rh = 0;
     assert((offscreen ? pass_begin_impl(1920, 1080, draw, n, hdr, 0, &rw, &rh)
-                      : render_impl(1920, 1080, draw, n, hdr, NULL)) == 0);
+                      : render_impl(1920, 1080, draw, n, hdr, NULL, 0)) == 0);
     assert(memcmp(draw, before, n * sizeof(*draw)) == 0);
     if (offscreen) assert(rw == (fail_effects ? effects_w : (int)g_extent.width) &&
                           rh == (fail_effects ? effects_h : (int)g_extent.height));
@@ -491,7 +493,7 @@ static void check_path(int offscreen) {
     reset(); draw = fullscreen(); draw.dw = 1280; draw.dh = 720;
     int rw, rh;
     assert((offscreen ? pass_begin_impl(1280, 720, &draw, 1, NULL, 0, &rw, &rh)
-                      : render_impl(1280, 720, &draw, 1, NULL, NULL)) == 0);
+                      : render_impl(1280, 720, &draw, 1, NULL, NULL, 0)) == 0);
     check_input(1280, 720);
 }
 static void check_gates(void) {
