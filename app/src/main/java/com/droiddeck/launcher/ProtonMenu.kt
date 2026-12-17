@@ -64,9 +64,10 @@ internal class ProtonMenu(
     @VisibleForTesting internal var installer: (ProtonExtras.Tool, (String, Int) -> Unit) -> String? =
         { tool, progress -> ProtonExtras.install(activity, tool, onProgress = progress) }
 
-    fun installProton(id: String, automatic: Boolean = false) {
+    fun installProton(id: String, automatic: Boolean = false, retryDirectory: String? = null) {
         if (protonBusyId != null || ProtonExtras.installInProgress || SessionState.running) return
-        val tools = if (automatic) ProtonExtras.availableTools(activity) else ProtonExtras.displayTools(activity)
+        if (automatic && retryDirectory != null) return
+        val tools = if (retryDirectory == null) ProtonExtras.availableTools(activity) else ProtonExtras.displayTools(activity)
         val tool = tools.firstOrNull { it.id == id } ?: return
         protonBusyId = id
         protonProblem = null
@@ -74,10 +75,12 @@ internal class ProtonMenu(
         protonPercent = -1
         Thread({
             val problem = runCatching {
-                installer(tool) { label, value ->
+                fun progress(label: String, value: Int) {
                     if (tool.id == ProtonExtras.OWN) Onboarding.report(Onboarding.Step.PROTON, label, value)
                     ui.post { protonStage = label; protonPercent = value }
                 }
+                if (retryDirectory == null) installer(tool, ::progress)
+                else ProtonExtras.install(activity, tool, retryDirectory = retryDirectory, onProgress = ::progress)
             }.getOrElse { it.message ?: it.javaClass.simpleName }
             if (problem == null && !automatic && tool.id in REMEMBERED) ProtonExtras.setDeclined(activity, false, tool.id)
             if (tool.id == ProtonExtras.OWN) {
@@ -182,10 +185,13 @@ internal class ProtonMenu(
     fun refreshProtons() {
         refreshExperimental()
         val available = ProtonExtras.availableTools(activity).map { it.id }.toSet()
-        protonRows = ProtonExtras.displayTools(activity).map {
+        protonRows = ProtonExtras.displayTools(activity).mapNotNull {
             val all = ProtonExtras.installedAll(activity, it)
+            val retry = ProtonExtras.pendingPlacement(activity, it)?.directory
+            // Receipts from removed sources still identify installed builds, but cannot authorize a retry.
+            if (it.id !in available && all.isEmpty() && retry == null) return@mapNotNull null
             ProtonRow(it.id, if (it.label != 0) activity.getString(it.label) else it.name, all.lastOrNull(), ProtonExtras.queued(activity, it), all,
-                if (it.id in available) ProtonExtras.update(activity, it) else null)
+                if (retry == null && it.id in available) ProtonExtras.update(activity, it) else null, retry)
         }
     }
 

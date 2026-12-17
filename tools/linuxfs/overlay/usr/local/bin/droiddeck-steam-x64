@@ -16,8 +16,8 @@ mkdir -p "$X64_HOME"
 step() { echo "== STEP $(date -u +%H:%M:%S) $*" | tee -a "$LOG"; }
 . "${BASH_SOURCE[0]%/*}/droiddeck-fex-update"
 
-x64_arm64_ge_dirs() {
-  python3 "${BASH_SOURCE[0]%/*}/steam-compatibility" --arm64-ge-builds "$1" |
+x64_arm64_dirs() {
+  python3 "${BASH_SOURCE[0]%/*}/steam-compatibility" "$1" "$2" |
     LC_ALL=C sort -t $'\t' -k1,1Vr -k2,2 | cut -f2-
 }
 
@@ -27,16 +27,13 @@ x64_proton_ready() {
 }
 
 x64_default_dir() {
-  local d src
-  while IFS= read -r d; do
-    [ -f "$d/.droiddeck-arm64-proton" ] || continue
-    src=$ARM_STEAM/compatibilitytools.d/${d##*/}
-    [ -d "$src" ] && steam-compatibility --is-builtin-own "$src" && { echo "$d"; return; }
-  done < <(ls -d "$STEAM_X64"/compatibilitytools.d/DroidDeck-Proton* 2>/dev/null | sort -V -r)
-  while IFS= read -r src; do
-    d=$STEAM_X64/compatibilitytools.d/${src##*/}
-    [ -f "$d/.droiddeck-arm64-proton" ] && { echo "$d"; return; }
-  done < <(x64_arm64_ge_dirs "$ARM_STEAM/compatibilitytools.d")
+  local d src selector
+  for selector in --arm64-own-builds --arm64-ge-builds; do
+    while IFS= read -r src; do
+      d=$STEAM_X64/compatibilitytools.d/${src##*/}
+      x64_proton_ready "$src" && [ -f "$d/.droiddeck-arm64-proton" ] && { echo "$d"; return; }
+    done < <(x64_arm64_dirs "$selector" "$ARM_STEAM/compatibilitytools.d")
+  done
   echo "$STEAM_X64/compatibilitytools.d/droiddeck-proton-arm64"
 }
 x64_default_tool() {
@@ -1099,7 +1096,7 @@ case "${1:-}" in
   --gpu) x64_gpu; exit $? ;;
   --webhelper-gpu) x64_webhelper_gpu; exit $? ;;
   --default-tool) x64_default_tool; exit 0 ;;
-  --has-arm64-ge) [ -n "$(x64_arm64_ge_dirs "${2:?}/compatibilitytools.d")" ]; exit $? ;;
+  --has-arm64-ge) [ -n "$(x64_arm64_dirs --arm64-ge-builds "${2:?}/compatibilitytools.d")" ]; exit $? ;;
   --map-direct) shift; x64_map_direct "$@"; exit 0 ;;
 esac
 

@@ -136,16 +136,23 @@ object ProtonDefault {
 
     // The default that names a tool an update replaces moves to the new one, as the per-game picks do: otherwise the guest
     // no longer finds it and falls back to DroidDeck-Proton.
-    internal fun movedDefault(state: State, request: Request?, from: Set<String>, to: String, now: Long): Request? {
+    internal fun movedDefault(
+        state: State, request: Request?, from: Set<String>, to: String, now: Long, explicitOnly: Boolean = false,
+    ): Request? {
+        // As in steam-compatibility, a newer request wins. Otherwise only app or Steam picks are explicit.
+        val pending = request != null && request.seq > state.applied
+        if (explicitOnly && !pending && state.source != "app" && state.source != "steam") return null
         val (valve, dir) = chosen(state, request) ?: return null
         if (valve || dir !in from) return null
         return Request(nextSeq(now, state, request), false, to)
     }
 
     @Synchronized
-    fun moveDefault(context: Context, from: Set<String>, to: String) {
+    fun moveDefault(context: Context, from: Set<String>, to: String, explicitOnly: Boolean = false) {
         val d = dir(context)
-        val moved = movedDefault(state(context), parseRequest(read(File(d, "request.json"))), from, to, System.currentTimeMillis()) ?: return
+        val moved = movedDefault(
+            state(context), parseRequest(read(File(d, "request.json"))), from, to, System.currentTimeMillis(), explicitOnly,
+        ) ?: return
         writeRequest(d, moved)
     }
 

@@ -1954,31 +1954,57 @@ ARCH_WORDS = re.compile(r"(?i)aarch64|arm64|x86_64|x86-64|amd64")
 
 
 def builtin_own_proton(path, bionic=False, anticheat=False):
+    return builtin_own_receipt(path, bionic, anticheat) is not None
+
+
+def builtin_own_receipt(path, bionic=False, anticheat=False):
+    """Return the verified source receipt, {} for legacy builds, or None for other tools."""
     name = os.path.basename(path)
     if name.startswith(OWN_PROTON):
         family = "anticheat" if anticheat else "droiddeck"
     elif bionic and name.startswith(BIONIC_PROTON):
         family = "bionic"
     else:
-        return False
+        return None
     if x86_64_layout(path) != anticheat:
-        return False
+        return None
     qualified = QUALIFIED_PROTON.search(name)
     if not qualified:
-        return "--dd-" not in name
+        return {} if "--dd-" not in name else None
     receipt = os.path.join(path, ".droiddeck-source.json")
     try:
         if os.path.islink(path) or os.path.islink(receipt) or not os.path.isfile(receipt):
-            return False
+            return None
         with open(receipt, encoding="utf-8") as source:
             data = json.loads(source.read(16384))
         source_id, digest = qualified.groups()
-        return (isinstance(data, dict) and data.get("schema") == 1 and data.get("toolId") == family
+        if (isinstance(data, dict) and data.get("schema") == 1 and data.get("toolId") == family
                 and data.get("baseId") == family and data.get("repository") == OWN_PROTON_REPO
                 and data.get("sourceId") == source_id == hashlib.sha256(OWN_PROTON_REPO.encode()).hexdigest()
-                and data.get("sha256") == digest)
+                and data.get("sha256") == digest):
+            return data
     except (OSError, ValueError):
-        return False
+        pass
+    return None
+
+
+def arm64_own_builds(tools):
+    try:
+        entries = os.listdir(tools)
+    except OSError:
+        return
+    for name in entries:
+        path = os.path.join(tools, name)
+        if (not name.startswith(OWN_PROTON) or not os.path.isdir(path) or os.path.islink(path)
+                or any(os.path.lexists(os.path.join(path, m)) for m in (REGISTRATION_PENDING, PUBLICATION_PENDING))):
+            continue
+        receipt = builtin_own_receipt(path)
+        if receipt is None:
+            continue
+        version = receipt.get("tag") if receipt else name
+        if isinstance(version, str) and version and all(c.isprintable() for c in version + name):
+            # Legacy directories can use a space where release tags use a dash.
+            yield version.removeprefix(OWN_PROTON).lstrip(" -"), path
 
 
 def runnable_ge_builds(tools):
@@ -2534,8 +2560,9 @@ def x64_repoint(steam_root, tool, live=False, arm_root=None):
 
 
 def main():
-    if len(sys.argv) == 3 and sys.argv[1] == "--arm64-ge-builds":
-        for version, path in runnable_ge_builds(sys.argv[2]):
+    if len(sys.argv) == 3 and sys.argv[1] in ("--arm64-ge-builds", "--arm64-own-builds"):
+        builds = runnable_ge_builds if sys.argv[1] == "--arm64-ge-builds" else arm64_own_builds
+        for version, path in builds(sys.argv[2]):
             print(version, path, sep="\t")
         return
     if len(sys.argv) == 3 and sys.argv[1] in ("--is-builtin-own", "--is-builtin-anticheat"):
@@ -2587,7 +2614,7 @@ def main():
         return 1
     if required_extra is not None and not os.path.isdir(os.path.join(tools, required_extra)):
         # Only the private descriptor was prepared. An exact second pass after
-        # Android's atomic move publishes the catalog and may choose a new default.
+        # Android's atomic move confirms the catalog without changing defaults.
         print("steam-compatibility: registration prepared for " + required_extra)
         return
     for name, directory in sorted(extras.items()):
@@ -2598,13 +2625,20 @@ def main():
     live = live_helper_running()
     if required_extra is not None and not live and not os.path.isfile(config):
         initialize_config(config)
-    if live:
+    # Exact publication is acknowledged before Android writes the receipt and
+    # removes its marker. Only a subsequent ordinary scan may select this build.
+    recording = required_extra is not None and os.path.lexists(
+        os.path.join(tools, required_extra, PUBLICATION_PENDING))
+    if live or recording:
         with locked():
+            if not live and not config_can_publish_tools(config):
+                print("steam-compatibility: cannot confirm the Steam catalog", file=sys.stderr)
+                return 1
             state = read_json(state_path("state.json"))
             state["tools"] = catalog
             write_json(state_path("state.json"), state)
         published = True
-        print("steam-compatibility: the live helper keeps the client's mapping; tools listed")
+        print("steam-compatibility: tools listed with the current Steam mapping preserved")
     elif os.path.isfile(config) and (required_extra is None or config_can_publish_tools(config)):
         apps = installed_apps(steam_root)
         picks = valve_picks(steam_root)

@@ -103,13 +103,15 @@ tree from a guest terminal.
 
 ```sh
 cd "$HOME/.local/share/Steam/compatibilitytools.d" &&
-  find . -mindepth 2 -maxdepth 2 -name .droiddeck-registration-pending -print
+  find . -mindepth 2 -maxdepth 2 \( -name .droiddeck-registration-pending \
+    -o -name .droiddeck-publication-pending \) -print
 ```
 
-Proceed only if the command succeeds and prints no paths. If it lists a
-tool, finish or retry that install in the current build before downgrading.
-If you cannot verify the migration, restore your pre-upgrade Steam tree
-before running an older guest.
+Proceed only if the command succeeds and prints no paths. Either marker
+means the installation is unfinished. Retry that tool in the current build,
+wait for publication to finish, and run the check again. If either marker
+remains or verification fails, restore your pre-upgrade Steam tree before
+running an older guest.
 
 ## Publishing an update catalog
 

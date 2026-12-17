@@ -72,7 +72,7 @@ class SessionActivityProtonSeedTest {
         val file = "session/ProtonExtras.kt"
         val entry = body(file, "fun install(context:")
         val placement = body(file, "private fun finishPlacement(")
-        assertTrue(entry.contains("installNow(context, tool, cancelled, startingSession, onProgress)"))
+        assertTrue(entry.contains("installNow(context, tool, cancelled, startingSession, retryDirectory, onProgress)"))
         val guard = placement.indexOf("if (!startingSession && EsyncPacks.enabled(context))")
         assertTrue(guard >= 0 && guard < placement.indexOf("EsyncPacks.fetchWanted("))
         val service = File("src/main/java/com/droiddeck/launcher/session/SessionService.kt").readText()

@@ -766,6 +766,31 @@ class ProtonExtrasTest {
         assertTrue(ProtonExtras.installedIn(directory, sibling).isEmpty())
     }
 
+    @Test fun tidyMovesAnExplicitOfficialRequestAcrossSourceQualifiedBuilds() {
+        val context = RuntimeEnvironment.getApplication()
+        val root = LinuxRuntime.rootDir(context)
+        val dirs = File(root, "root/.local/share/Steam/compatibilitytools.d")
+        val official = tool(ProtonExtras.OWN)
+        val source = RepositorySources.source(official.repo)
+        fun build(version: Int): File {
+            val digest = version.toString().repeat(64)
+            val dir = installTool(dirs, "${official.prefix}-v$version--dd-${source.id}-$digest")
+            dir.resolve(".droiddeck-source.json").writeText(JSONObject()
+                .put("schema", 1).put("sourceId", source.id).put("repository", source.repository)
+                .put("sha256", digest).put("toolId", official.id).put("baseId", official.baseId)
+                .put("toolPrefix", official.prefix).put("tag", "v$version").toString())
+            return dir
+        }
+        val old = build(1)
+        val newest = build(2)
+        val request = File(root, "root/.local/share/droiddeck-compat/request.json")
+        request.parentFile!!.mkdirs()
+        request.writeText(JSONObject().put("seq", 1).put("valve", false).put("dir", old.name).toString())
+        ProtonExtras.tidy(context)
+        assertFalse(old.exists())
+        assertEquals(false to newest.name, ProtonDefault.defaultChoice(context))
+    }
+
     @Test fun tidyMovesTheSavedDefaultForEveryReplaceableForkFamily() {
         val context = RuntimeEnvironment.getApplication()
         val root = LinuxRuntime.rootDir(context)

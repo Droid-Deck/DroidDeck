@@ -632,6 +632,7 @@ fun ComponentsPage(
                     GetLine(
                         row.name,
                         when {
+                            row.retryDirectory != null -> stringResource(R.string.proton_queued)
                             row.update != null -> stringResource(R.string.proton_update_available, row.update)
                             row.queued -> stringResource(R.string.proton_queued)
                             else -> stringResource(R.string.proton_not_installed)
@@ -640,8 +641,12 @@ fun ComponentsPage(
                         stage = if (protons.busyId == row.id) protons.stage else null,
                         enabled = idle,
                         onCancel = if (row.queued && protons.busyId == null && !protons.sessionRunning) ({ protonActions.onCancel(row.id) }) else null,
-                        action = if (row.update != null) stringResource(R.string.common_update) else null,
-                    ) { protonActions.onInstall(row.id) }
+                        action = when {
+                            row.retryDirectory != null -> stringResource(R.string.stores_dl_retry)
+                            row.update != null -> stringResource(R.string.common_update)
+                            else -> null
+                        },
+                    ) { protonActions.onInstall(row) }
                 }
             }
             else -> {
@@ -1873,7 +1878,7 @@ class ProtonsState(
 )
 
 class ProtonsActions(
-    val onInstall: (String) -> Unit = {},
+    val onInstall: (ProtonRow) -> Unit = {},
     val onCancel: (String) -> Unit = {},
     val onRemove: (String, String) -> Unit = { _, _ -> },
     val onRemoveOlder: (String) -> Unit = {},
@@ -1885,8 +1890,9 @@ class ProtonsActions(
 class ProtonRow(
     val id: String, val name: String, val installed: String?, val queued: Boolean,
     val installedAll: List<String> = listOfNotNull(installed), val update: String? = null,
+    val retryDirectory: String? = null,
 ) {
-    val available: Boolean get() = installed == null || update != null
+    val available: Boolean get() = installed == null || update != null || retryDirectory != null
 }
 
 @Composable

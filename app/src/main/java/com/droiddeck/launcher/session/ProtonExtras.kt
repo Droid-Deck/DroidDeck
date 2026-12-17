@@ -675,8 +675,7 @@ object ProtonExtras {
         val newest = all.lastOrNull() ?: return
         val older = all.dropLast(1)
         if (older.isEmpty()) return
-        // Steam's guest follows the newest official ARM64 build automatically.
-        // Fork builds, Bionic and x86-64 need their explicit directory pick moved.
+        // Keep automatic official ARM64 defaults guest-managed. Explicit picks move before retirement.
         val guestManaged = tool.id == OWN && tool.baseId == OWN &&
             tool.sourceId.ifEmpty { RepositorySources.source(tool.repo).id } == ownSourceId
         replacing = true
@@ -686,7 +685,7 @@ object ProtonExtras {
                 if (runCatching { ComponentsManager.carryOver(context, old, newest) }.onFailure { Log.w(TAG, "components of $old", it) }.isFailure) continue
                 if (runCatching { keepUserSettings(context, old, newest) }.onFailure { Log.w(TAG, "user settings of $old", it) }.isFailure) continue
                 if (runCatching { ProtonDefault.moveGames(context, setOf(old), newest) }.onFailure { Log.w(TAG, "per-game picks of $old", it) }.isFailure) continue
-                if (!guestManaged && runCatching { ProtonDefault.moveDefault(context, setOf(old), newest) }
+                if (runCatching { ProtonDefault.moveDefault(context, setOf(old), newest, explicitOnly = guestManaged) }
                         .onFailure { Log.w(TAG, "default pick of $old", it) }.isFailure) continue
                 if (!deleteTool(context, old)) Log.w(TAG, "could not remove $old")
             }
@@ -725,7 +724,8 @@ object ProtonExtras {
     }
 
     fun install(context: Context, tool: Tool, cancelled: BooleanSupplier? = null,
-                startingSession: Boolean = false, onProgress: (String, Int) -> Unit): String? {
+                startingSession: Boolean = false, retryDirectory: String? = null,
+                onProgress: (String, Int) -> Unit): String? {
         if (!acquireProtonInstallLock(installLock, cancelled)) return context.getString(R.string.pextra_interrupted)
         var attempted = false
         return try {
@@ -734,7 +734,7 @@ object ProtonExtras {
             attempted = true
             installInProgress = true
             try {
-                installNow(context, tool, cancelled, startingSession, onProgress)
+                installNow(context, tool, cancelled, startingSession, retryDirectory, onProgress)
             } catch (error: Exception) {
                 Log.w(TAG, "install ${tool.id}", error)
                 GitHubArtifacts.failureMessage(context, error)
@@ -742,7 +742,7 @@ object ProtonExtras {
         } finally {
             installLock.unlock()
             // An in-game upscaler move to DroidDeck-Bionic may have waited for this install to end, failed or not.
-            if (attempted && !startingSession) runCatching { UpscaleRunner.retryIfFree(context) }
+            if (attempted && !startingSession && retryDirectory == null) runCatching { UpscaleRunner.retryIfFree(context) }
         }
     }
 
@@ -883,18 +883,24 @@ object ProtonExtras {
     }
 
     private fun installNow(context: Context, tool: Tool, cancelled: BooleanSupplier?,
-                           startingSession: Boolean, onProgress: (String, Int) -> Unit): String? {
+                           startingSession: Boolean, retryDirectory: String?, onProgress: (String, Int) -> Unit): String? {
         if (SessionState.running) return context.getString(R.string.pextra_stop_session)
         if (!LinuxRuntime.isInstalled(context)) return context.getString(R.string.user_apps_runtime_required)
         cleanRemoved(context, cancelled)
         if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
 
-        pendingPlacement(context, tool)?.let { pending ->
+        // Revalidate the exact local placement under the install lock. A stale Retry must never start a download.
+        val pending = pendingPlacement(context, tool)
+        if (retryDirectory != null && pending?.directory != retryDirectory) {
+            return context.getString(R.string.pextra_could_not_install, tool.name)
+        }
+        if (pending != null) {
             if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
             prepareGuest(context)
             onProgress(context.getString(R.string.pextra_installing, pending.selected.name), -1)
+            // Like startup, local retries defer optional sync-pack downloads.
             return finishPlacement(
-                context, tool, pending.selected, pending.directory, pending.asset, startingSession, onProgress,
+                context, tool, pending.selected, pending.directory, pending.asset, startingSession || retryDirectory != null, onProgress,
                 pending.sourceGeneration, pending.source, allowCommittedAdoption = true, cancelled = cancelled,
             )
         }

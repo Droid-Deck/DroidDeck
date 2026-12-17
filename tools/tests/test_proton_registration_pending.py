@@ -305,7 +305,7 @@ class ProtonRegistrationPendingTest(unittest.TestCase):
             self.assertIn("adopted " + current.name, install("2.0"))
             self.assertTrue(backup.is_dir())
 
-    def test_repair_keeps_archive_settings_and_a_recoverable_previous_copy(self):
+    def test_repair_preserves_user_edits_over_archive_defaults_and_keeps_the_backup(self):
         with tempfile.TemporaryDirectory() as temporary:
             tools = Path(temporary)
             tree, current = tools / "new", tools / "build"
@@ -314,11 +314,27 @@ class ProtonRegistrationPendingTest(unittest.TestCase):
                 (root / "user_settings.py").write_text(value)
             staged(current).parent.mkdir()
             EXTRA["replace_incomplete"](tree, current, tools, staged(current))
-            self.assertEqual("archive", (staged(current) / "user_settings.py").read_text())
+            self.assertEqual("user", (staged(current) / "user_settings.py").read_text())
             staged(current).rename(tree)
             restored = Path(EXTRA["placement"](str(tools), current.name))
             self.assertEqual(staged(current), restored)
             self.assertEqual("user", (restored / "user_settings.py").read_text())
+
+    def test_repair_settings_replace_archive_links_without_writing_through_them(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            original = Path(tmp) / "original"
+            replacement = Path(tmp) / "replacement"
+            original.mkdir()
+            replacement.mkdir()
+            (original / "user_settings.py").write_bytes(b"my preferences\n")
+            other = replacement / "proton"
+            other.write_bytes(b"launcher")
+            settings = replacement / "user_settings.py"
+            settings.symlink_to(other.name)
+            EXTRA["preserve_repair_settings"](str(original), str(replacement))
+            self.assertFalse(settings.is_symlink())
+            self.assertEqual(b"my preferences\n", settings.read_bytes())
+            self.assertEqual(b"launcher", other.read_bytes())
 
     def test_failed_repair_restores_previous_tree(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -441,7 +457,9 @@ class ProtonRegistrationPendingTest(unittest.TestCase):
                     self.assertEqual({}, COMPAT["adopt_extras"](str(tool.parent), tool.name))
 
     def register(self, steam, tool, **overrides):
-        args = ["steam-compatibility", str(steam), "--require-extra", tool.name]
+        args = ["steam-compatibility", str(steam)]
+        if tool is not None:
+            args.extend(["--require-extra", tool.name])
         replacements = {
             "build_tool": lambda *args: None,
             "build_fex_tool": lambda *args: None,
@@ -454,7 +472,7 @@ class ProtonRegistrationPendingTest(unittest.TestCase):
             **overrides,
         }
         with mock.patch.dict(COMPAT["main"].__globals__, replacements), mock.patch.object(sys, "argv", args), \
-                mock.patch.object(sys, "stdin", io.StringIO("authorize " + tool.name + "\n")), \
+                mock.patch.object(sys, "stdin", io.StringIO("authorize " + tool.name + "\n" if tool else "")), \
                 contextlib.redirect_stdout(io.StringIO()) as output, contextlib.redirect_stderr(io.StringIO()):
             status = COMPAT["main"]()
         return status, output.getvalue()
@@ -486,8 +504,23 @@ class ProtonRegistrationPendingTest(unittest.TestCase):
             self.assertIn("registration confirmed for " + tool.name, output)
             self.assertTrue(config.is_file())
             self.assertIn(tool.name, [r["dir"] for r in json.loads(state.read_text())["tools"]])
+            self.assertNotIn("Pending Proton", config.read_text())
+            self.assertNotIn("default", json.loads(state.read_text()))
+            # A stopped Android writer leaves the marker and its retry cannot
+            # consume an active default or a pending per-game mapping.
+            before = config.read_text()
+            state.write_text(json.dumps({"default": COMPAT["TOOL"], "source": "update"}))
+            for live in (False, True):
+                status, _ = self.register(steam, tool, live_helper_running=lambda: live)
+                self.assertIsNone(status)
+                self.assertEqual(before, config.read_text())
+                self.assertEqual(COMPAT["TOOL"], json.loads(state.read_text())["default"])
             marker.unlink()
             self.assertEqual([tool.name], EXTRA["installed"](str(tool.parent)))
+            status, _ = self.register(steam, None)
+            self.assertIsNone(status)
+            self.assertEqual("Pending Proton", json.loads(state.read_text())["default"])
+            self.assertEqual("Pending Proton", COMPAT["read_config_mapping"](str(config))["0"])
 
     def test_missing_steam_block_and_missing_live_catalog_cannot_confirm_registration(self):
         with tempfile.TemporaryDirectory() as temporary:

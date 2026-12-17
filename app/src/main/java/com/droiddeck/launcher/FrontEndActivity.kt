@@ -2903,7 +2903,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 experimentalReleases = protons.experimentalReleases,
             ),
             protonActions = com.droiddeck.launcher.ui.ProtonsActions(
-                onInstall = { id -> protons.installProton(id) },
+                onInstall = { row -> protons.installProton(row.id, retryDirectory = row.retryDirectory) },
                 onCancel = { id -> ProtonExtras.displayTools(this).firstOrNull { it.id == id }?.let { ProtonExtras.unqueue(this, it) }; protons.refreshProtons() },
                 onRemove = { id, dir -> protons.removeProton(id, dir) },
                 onRemoveOlder = { id -> protons.removeProton(id, older = true) },

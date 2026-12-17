@@ -172,6 +172,50 @@ class ProtonExtraTest(unittest.TestCase):
             self.assertEqual(len(pending), 2)
             self.assertEqual(EXTRA["installed"](str(tools)), [])
 
+    def test_x64_default_orders_official_arm64_receipts_with_legacy_directories(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tools = root / ".local/share/Steam/compatibilitytools.d"
+            mirrors = root / ".droiddeck-x64/.local/share/Steam/compatibilitytools.d"
+            env = dict(os.environ, HOME=tmp, XDG_DATA_HOME=str(root / ".local/share"),
+                       DD_X64_HOME=str(root / ".droiddeck-x64"))
+
+            def default():
+                return subprocess.check_output(["bash", str(BIN / "droiddeck-steam-x64"), "--default-tool"],
+                                               env=env, text=True, timeout=10).strip()
+
+            def build(version, digest=None, repo="droid-deck/droiddeck-proton"):
+                tag = "DroidDeck-Proton-" + version
+                name = "DroidDeck-Proton " + version
+                if digest:
+                    source_id = hashlib.sha256(repo.encode()).hexdigest()
+                    name = f"DroidDeck-Proton-aarch64--dd-{source_id}-{digest * 64}"
+                path = tools / name
+                path.mkdir(parents=True)
+                if digest:
+                    receipt = dict(schema=1, toolId="droiddeck", baseId="droiddeck", repository=repo,
+                                   sourceId=source_id, sha256=digest * 64, tag=tag)
+                    (path / ".droiddeck-source.json").write_text(json.dumps(receipt))
+                mirror = mirrors / name
+                mirror.mkdir(parents=True)
+                (mirror / ".droiddeck-arm64-proton").touch()
+                (mirror / "compatibilitytool.vdf").write_text('"compatibilitytools"\n"compat_tools"\n"%s"\n' % tag)
+                return path
+
+            build("11-8", "f")
+            newer = build("11-10", "0")
+            build("99-1", "a", repo="example/proton")
+            self.assertEqual(default(), "DroidDeck-Proton-11-10")
+            build("11-9")
+            self.assertEqual(default(), "DroidDeck-Proton-11-10")
+            for marker in (".droiddeck-registration-pending", ".droiddeck-publication-pending"):
+                with self.subTest(marker=marker):
+                    (newer / marker).symlink_to("missing")
+                    self.assertEqual(default(), "DroidDeck-Proton-11-9")
+                    (newer / marker).unlink()
+            build("11-11")
+            self.assertEqual(default(), "DroidDeck-Proton-11-11")
+
     def test_x64_startup_uses_only_runnable_ge_and_orders_by_release_tag(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

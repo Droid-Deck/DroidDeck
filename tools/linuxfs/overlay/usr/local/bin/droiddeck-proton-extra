@@ -274,18 +274,31 @@ def repair_backup(tools, name):
     return backup
 
 
+def preserve_repair_settings(previous, tree):
+    source = os.path.join(previous, "user_settings.py")
+    if not os.path.lexists(source):
+        return
+    source = regular_path(previous, source)
+    # A same-build repair restores the user's file over any packaged default.
+    # A link supplied in the replacement must never be followed by the copy.
+    fd, temporary = tempfile.mkstemp(dir=tree, prefix=".user-settings-")
+    try:
+        with os.fdopen(fd, "wb") as new, open(source, "rb") as old:
+            shutil.copyfileobj(old, new)
+            new.flush()
+            os.fsync(new.fileno())
+        os.replace(temporary, os.path.join(tree, "user_settings.py"))
+    finally:
+        if os.path.lexists(temporary):
+            os.unlink(temporary)
+
+
 def replace_incomplete(tree, final, tools, destination=None):
     # Keep the original outside the download scratch tree through Android's
     # approval, Steam publication and receipt write, even across process death.
     backup = repair_backup(tools, os.path.basename(final))
     os.makedirs(os.path.dirname(backup), exist_ok=True)
-    source = os.path.join(final, "user_settings.py")
-    target = os.path.join(tree, "user_settings.py")
-    if os.path.lexists(source) and not os.path.lexists(target):
-        with open(regular_path(final, source), "rb") as old, open(target, "xb") as new:
-            shutil.copyfileobj(old, new)
-            new.flush()
-            os.fsync(new.fileno())
+    preserve_repair_settings(final, tree)
     # A second failed repair must not overwrite the original recovery copy.
     previous = (tempfile.mkdtemp(prefix=".retry-", dir=os.path.dirname(backup))
                 if os.path.lexists(backup) else backup)

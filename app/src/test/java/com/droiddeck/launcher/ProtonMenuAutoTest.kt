@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import androidx.compose.ui.geometry.Rect
 import com.droiddeck.launcher.artifact.GitHubArtifacts
+import com.droiddeck.launcher.artifact.RepositorySources
 import com.droiddeck.launcher.frontend.AutoComponents
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.runtime.NativeGuest
@@ -286,6 +287,10 @@ class ProtonMenuAutoTest {
             parentFile!!.mkdirs()
             writeText("{\"seq\":1,\"dir\":\"DroidDeck-Proton-11-11.1\",\"valve\":false}")
         }
+        // This request was consumed before the guest started following the newest official build.
+        File(request.parentFile, "state.json").writeText(
+            """{"source":"update","applied":1,"default":"old","tools":[{"name":"old","dir":"${older.name}","valve":false}]}"""
+        )
         val before = request.readText()
         assertFalse(ProtonExtras.checkLatest(activity))
         menu.checkUpdates()
@@ -294,6 +299,20 @@ class ProtonMenuAutoTest {
         assertEquals(before, request.readText())
         assertTrue(ProtonExtras.installedAll(activity, ProtonExtras.tools.first { it.id == "ge" }).isEmpty())
         assertTrue(ProtonExtras.installedAll(activity, ProtonExtras.tools.first { it.id == "cachyos" }).isEmpty())
+    }
+
+    @Test fun aCachedUpdateCarriesAnUnconsumedOfficialProtonRequestToTheReplacement() {
+        val older = install("DroidDeck-Proton-11-11.1")
+        val request = File(root, "root/.local/share/droiddeck-compat/request.json").apply {
+            parentFile!!.mkdirs()
+            writeText("""{"seq":1,"dir":"${older.name}","valve":false}""")
+        }
+        menu.checkUpdates()
+        waitUntil { menu.protonBusyId == null && !older.exists() }
+        val moved = JSONObject(request.readText())
+        assertEquals("DroidDeck-Proton-11-12", moved.getString("dir"))
+        assertFalse(moved.getBoolean("valve"))
+        assertTrue(moved.getLong("seq") > 1)
     }
 
     @Test fun downloadsWaitForTheSessionNetworkPowerAndOtherInstallWork() {
@@ -458,6 +477,62 @@ class ProtonMenuAutoTest {
         waitUntil { attempts.size == 2 && menu.protonBusyId == null }
         assertEquals(listOf("ge", "cachyos"), attempts)
         assertTrue(ProtonExtras.displayTools(activity).none { it.id == ProtonExtras.OWN })
+    }
+
+    @Test fun aHiddenPendingUpdateOffersOnlyLocalRetryUntilTheSourceIsRemoved() {
+        val source = RepositorySources.source("example/private-proton")
+        val originals = ProtonExtras.sources(activity)
+        ProtonExtras.saveSources(activity, originals + source)
+        RepositorySources.bind(activity, ProtonExtras.SOURCE_SCOPE, ProtonExtras.sourceBuiltIns(),
+            source, 77, ProtonExtras.sourceGeneration(activity))
+        ProtonExtras.saveSources(activity, ProtonExtras.sources(activity).map { it.copy(hidden = it.id == source.id) })
+        val receipt = JSONObject().put("schema", 1).put("sourceId", source.id)
+            .put("repository", source.repository).put("repositoryId", 77)
+            .put("toolId", "custom").put("baseId", "manifest").put("toolPrefix", "Custom-Proton")
+        val older = install("Custom-Proton-v1")
+        older.resolve(".droiddeck-source.json").writeText(receipt.put("tag", "v1").toString())
+        val sha = "b".repeat(64)
+        val identity = "${source.id}-$sha"
+        val pending = install("Custom-Proton-v2--dd-$identity")
+        pending.resolve(ProtonExtras.PUBLICATION_PENDING).createNewFile()
+        pending.resolve("compatibilitytool.vdf").writeText(""""custom--dd-$identity" { "from_oslist" "windows" }""")
+        pending.resolve(".droiddeck-source.json").writeText(receipt.put("tag", "v2").put("sha256", sha).toString())
+
+        menu.refreshProtons()
+        val row = menu.protonRows.single { it.id == "custom" }
+        assertEquals(older.name, row.installed)
+        assertTrue(row.available)
+        assertNull(row.update)
+        assertEquals(pending.name, row.retryDirectory)
+        menu.installProton(row.id)
+        assertNull(menu.protonBusyId)
+
+        ProtonExtras.saveSources(activity, originals)
+        menu.refreshProtons()
+        val removed = menu.protonRows.single { it.id == row.id }
+        assertFalse(removed.available)
+        assertNull(removed.retryDirectory)
+        menu.installProton(row.id, retryDirectory = row.retryDirectory)
+        waitUntil { menu.protonBusyId == null }
+        assertNotNull(menu.protonProblem)
+        assertTrue(pending.resolve(ProtonExtras.PUBLICATION_PENDING).isFile)
+        assertTrue(older.deleteRecursively())
+        menu.refreshProtons()
+        assertTrue(menu.protonRows.none { it.id == row.id })
+    }
+
+    @Test fun aStaleLocalRetryCannotFallThroughToAFreshDownloadEvenIfTheSourceIsVisible() {
+        val original = GitHubArtifacts.openConnection
+        val connections = AtomicInteger()
+        try {
+            GitHubArtifacts.openConnection = { connections.incrementAndGet(); error("unexpected network request") }
+            menu.installProton("ge", retryDirectory = "GE-Proton-stale")
+            waitUntil { menu.protonBusyId == null }
+            assertEquals(activity.getString(R.string.pextra_could_not_install, "GE-Proton"), menu.protonProblem)
+            assertEquals(0, connections.get())
+        } finally {
+            GitHubArtifacts.openConnection = original
+        }
     }
 
     @Test fun anUninstalledRuntimeOrCurrentProtonDoesNotStartADownload() {
