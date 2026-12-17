@@ -2,15 +2,22 @@ package com.droiddeck.launcher.wayland
 
 /** The surface owner can change on the UI thread while the XR thread waits. */
 internal class XrHandoff(private val lock: Any) {
-    private class Transfer(val restore: () -> Unit)
+    private class Transfer(var restore: (() -> Unit)?)
     private var pending: Transfer? = null
 
     fun cancelAndRestore() {
         synchronized(lock) {
             val transfer = pending ?: return
             pending = null
-            transfer.restore()
+            transfer.restore?.invoke()
         }
+    }
+
+    // XR already queued the detach. Losing its old screen only removes rollback.
+    fun releaseOutgoingScreen(): Boolean = synchronized(lock) {
+        val transfer = pending ?: return@synchronized false
+        transfer.restore = null
+        true
     }
 
     fun supersede() = synchronized(lock) { pending = null }
@@ -35,7 +42,7 @@ internal class XrHandoff(private val lock: Any) {
             synchronized(lock) {
                 if (pending === token) {
                     pending = null
-                    token.restore()
+                    token.restore?.invoke()
                 }
             }
         }

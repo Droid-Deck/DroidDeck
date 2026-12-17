@@ -3,6 +3,7 @@ package com.droiddeck.launcher.wayland
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class XrHandoffTest {
@@ -48,6 +49,40 @@ class XrHandoffTest {
             transfer { true }
             assertEquals(listOf("pause", "restore", "pause", "activate"), events)
         }
+    }
+
+    @Test fun losingTheOutgoingScreenStillAllowsConfirmedActivation() {
+        assertFalse(handoff.releaseOutgoingScreen())
+        transfer {
+            assertTrue(handoff.releaseOutgoingScreen())
+            true
+        }
+        assertFalse(handoff.releaseOutgoingScreen())
+        assertEquals(listOf("pause", "activate"), events)
+    }
+
+    @Test fun releaseRefusalCannotRestoreADestroyedScreen() {
+        assertThrows(IllegalStateException::class.java) {
+            transfer {
+                assertTrue(handoff.releaseOutgoingScreen())
+                false
+            }
+        }
+        transfer { true }
+        assertEquals(listOf("pause", "pause", "activate"), events)
+    }
+
+    @Test fun sessionResetOrReplacementStillWinsAfterSurfaceDestruction() {
+        for (cancel in listOf(handoff::cancelAndRestore, handoff::supersede)) {
+            assertThrows(IllegalStateException::class.java) {
+                transfer {
+                    assertTrue(handoff.releaseOutgoingScreen())
+                    cancel()
+                    true
+                }
+            }
+        }
+        assertEquals(listOf("pause", "pause"), events)
     }
 
     @Test fun staleResultNeverOverwritesNewOwner() {

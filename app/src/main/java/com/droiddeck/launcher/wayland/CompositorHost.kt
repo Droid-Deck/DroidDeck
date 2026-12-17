@@ -186,7 +186,13 @@ object CompositorHost {
     @Synchronized
     fun detach(surface: Surface?) {
         if (!started) return
-        if (surface != null && attached != null && attached !== surface) return
+        if (surface != null) {
+            if (attached !== surface) return
+            if (xrHandoff.releaseOutgoingScreen()) {
+                attached = null
+                return
+            }
+        }
         xrHandoff.supersede()
         attached = null
         pauseVsync()
