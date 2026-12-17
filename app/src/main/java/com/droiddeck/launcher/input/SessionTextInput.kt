@@ -20,6 +20,7 @@ private enum class TextDelivery(val result: Int) {
     NOT_DELIVERED(WaylandCompositor.TEXT_NOT_DELIVERED),
     DELIVERED(WaylandCompositor.TEXT_DELIVERED),
     UNRESOLVED(WaylandCompositor.TEXT_UNRESOLVED),
+    PARTIAL(WaylandCompositor.TEXT_PARTIAL),
 }
 
 class SessionTextInput(context: Context, private val hasFocus: () -> Boolean) {
@@ -257,6 +258,7 @@ private class SessionTextDelivery(private val appContext: Context) {
             if (!isCurrent(received) || WaylandCompositor.textInputGeneration() != recipient) {
                 return TextDelivery.NOT_DELIVERED
             }
+            if (!publishExpectedRecipient(recipient)) return TextDelivery.NOT_DELIVERED
             val watch = RecipientWatch(live, received, recipient)
             watch.start()
             val ack = try {
@@ -277,9 +279,10 @@ private class SessionTextDelivery(private val appContext: Context) {
                 watch.stop()
             }
             if (ack == 0) Log.d(TAG, "guest did not complete text delivery")
-            if (ack != 0 && ack != 1 && isCurrent(received)) Log.w(TAG, "guest did not acknowledge text delivery")
+            if (ack != 0 && ack != 1 && ack != 2 && isCurrent(received)) Log.w(TAG, "guest did not acknowledge text delivery")
             return when (ack) {
                 1 -> TextDelivery.DELIVERED
+                2 -> TextDelivery.PARTIAL
                 0 -> TextDelivery.NOT_DELIVERED
                 else -> TextDelivery.UNRESOLVED
             }
@@ -324,6 +327,18 @@ private class SessionTextDelivery(private val appContext: Context) {
             } catch (e: InterruptedException) {
                 Thread.currentThread().interrupt()
             }
+        }
+    }
+
+    private fun publishExpectedRecipient(recipient: Int): Boolean {
+        val parent = endpoint().parentFile
+        if (parent == null || !parent.isDirectory) return true
+        return try {
+            File(parent, "text-input-expected").writeText("$recipient\n")
+            true
+        } catch (e: IOException) {
+            Log.w(TAG, "could not publish the expected text recipient", e)
+            false
         }
     }
 

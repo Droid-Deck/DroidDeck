@@ -315,6 +315,13 @@ public final class WaylandCompositor {
     /** Identifies the current guest text recipient and keyboard focus for queued or composed text. */
     public static int textInputGeneration() { return nativeTextInputGeneration(); }
     private static native int nativeTextInputGeneration();
+
+    /** Publishes each text recipient change to the helper that injects fallback text. */
+    public static void setTextRecipientPath(String path) { nativeSetTextRecipientPath(path); }
+    private static native void nativeSetTextRecipientPath(String path);
+
+    /** The fallback helper may have applied part of a frame before it stopped. */
+    public static final int TEXT_PARTIAL = 3;
     private static native void nativeCompleteTextInputFallback(int token, int result);
 
     public static native void nativeStart(String xdgRuntimeDir);

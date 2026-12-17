@@ -1,6 +1,10 @@
 #define _GNU_SOURCE 1
 #include <stdlib.h>
 #include <string.h>
+#include <stdio.h>
+#include <limits.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include "droiddeck_ext.h"
 #include "text-input-unstable-v3-server-protocol.h"
 
@@ -43,8 +47,34 @@ static struct text_input *g_told_ti;
 /* The guest recipient and keyboard focus that queued host text was typed for. */
 static struct text_input *g_recipient;
 static uint32_t g_generation;
+static char g_generation_path[PATH_MAX];
 
-static void bump_generation(void) { __atomic_fetch_add(&g_generation, 1, __ATOMIC_RELAXED); }
+static void publish_generation(uint32_t generation) {
+    if (!g_generation_path[0]) return;
+    char tmp[PATH_MAX + 5];
+    if (snprintf(tmp, sizeof(tmp), "%s.tmp", g_generation_path) >= (int)sizeof(tmp)) return;
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0) return;
+    char buf[16];
+    int len = snprintf(buf, sizeof(buf), "%u\n", generation);
+    ssize_t written = write(fd, buf, (size_t)len);
+    close(fd);
+    if (written != len) { unlink(tmp); return; }
+    if (rename(tmp, g_generation_path) != 0) unlink(tmp);
+}
+
+void text_input_set_generation_path(const char *path) {
+    if (!path) { g_generation_path[0] = '\0'; return; }
+    size_t len = strlen(path);
+    if (len == 0 || len >= sizeof(g_generation_path)) return;
+    memcpy(g_generation_path, path, len + 1);
+    publish_generation(text_input_generation());
+}
+
+static void bump_generation(void) {
+    uint32_t generation = __atomic_add_fetch(&g_generation, 1, __ATOMIC_RELAXED);
+    publish_generation(generation);
+}
 
 static const char *ti_program(struct text_input *ti) { return droiddeck_client_name(ti->client); }
 

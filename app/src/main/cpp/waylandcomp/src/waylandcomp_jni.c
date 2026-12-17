@@ -412,6 +412,17 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeTextInputGeneration(
     return (jint)text_input_generation();
 }
 
+JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetTextRecipientPath(
+        JNIEnv *env, jclass clazz, jstring path) {
+    (void)clazz;
+    if (!path) { text_input_set_generation_path(NULL); return; }
+    const char *p = (*env)->GetStringUTFChars(env, path, NULL);
+    if (!p) return;
+    text_input_set_generation_path(p);
+    (*env)->ReleaseStringUTFChars(env, path, p);
+}
+
 JNIEXPORT jboolean JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeFocusTakesTouch(
         JNIEnv *env, jclass clazz) {

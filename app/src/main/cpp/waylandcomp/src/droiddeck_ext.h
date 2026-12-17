@@ -43,6 +43,7 @@ enum droiddeck_text_input_result {
     DROIDDECK_TEXT_NOT_DELIVERED = 0,
     DROIDDECK_TEXT_DELIVERED = 1,
     DROIDDECK_TEXT_UNRESOLVED = 2,
+    DROIDDECK_TEXT_PARTIAL = 3,
 };
 void droiddeck_host_text_input_fallback_complete(int token, int result);
 
@@ -51,6 +52,7 @@ void clipboard_host_text(char *utf8, size_t len);
 void text_input_init(struct wl_display *display);
 int text_input_host_commit(const char *utf8, size_t len);
 uint32_t text_input_generation(void);
+void text_input_set_generation_path(const char *path);
 void text_input_host_preedit(const char *utf8, size_t len, int cursor_begin, int cursor_end);
 void text_input_host_delete(int before, int after);
 void toplevel_icon_init(struct wl_display *display);

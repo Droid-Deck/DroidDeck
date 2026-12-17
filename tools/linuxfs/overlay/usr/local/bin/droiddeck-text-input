@@ -13,6 +13,9 @@ import sys
 
 MAX_TEXT = 65536
 CANCELLABLE = 1 << 31
+ACK_OK = b'\x01'
+ACK_FAILED = b'\x00'
+ACK_PARTIAL = b'\x02'
 CLIENT_TIMEOUT = 2.0
 PROBE_TIMEOUT = 0.5
 FOCUS_PROPERTY = b'GAMESCOPE_KEYBOARD_FOCUS_DISPLAY'
@@ -29,6 +32,25 @@ X11_SPECIAL_KEYSYMS = {
 }
 
 _STOP = False
+
+
+def _recipient_unchanged(bridge):
+    directory = getattr(bridge, "control_dir", None)
+    if not directory:
+        return True
+    try:
+        with open(os.path.join(directory, "text-input-expected"), "r", encoding="ascii") as stream:
+            expected = stream.read().strip()
+    except OSError:
+        return True
+    if not expected:
+        return True
+    try:
+        with open(os.path.join(directory, "text-input-generation"), "r", encoding="ascii") as stream:
+            current = stream.read().strip()
+    except OSError:
+        return False
+    return current == expected
 
 
 class XModifierKeymap(ctypes.Structure):
@@ -227,6 +249,8 @@ class XBridge:
     def type_text(self, state, text, cancelled=None):
         """Reserve all required mappings before injecting any part of a frame."""
         handle = state.handle
+        self.partial_delivery = False
+        typed = 0
         needed = []
         seen = set()
         for character in text:
@@ -255,14 +279,23 @@ class XBridge:
         if any(state.codes[_character_keysym(character)] in held for character in text):
             # Refuse the entire frame before any tap so a held key cannot leave a prefix applied.
             return False
+        if not _recipient_unchanged(self):
+            return False
         for character in text:
             if _STOP:
+                self.partial_delivery = typed > 0
                 return False
             if cancelled is not None and cancelled():
+                self.partial_delivery = typed > 0
+                return False
+            if not _recipient_unchanged(self):
+                self.partial_delivery = typed > 0
                 return False
             keycode = state.codes[_character_keysym(character)]
             if not self._tap(handle, keycode):
+                self.partial_delivery = typed > 0
                 return False
+            typed += 1
         return True
 
     def _tap(self, handle, keycode):
@@ -350,8 +383,9 @@ def read_request(connection):
 
 
 def answer(connection, accepted):
+    code = ACK_OK if accepted == 1 else ACK_PARTIAL if accepted == 2 else ACK_FAILED
     try:
-        connection.sendall(b'\x01' if accepted else b'\x00')
+        connection.sendall(code)
         connection.shutdown(socket.SHUT_WR)
     except OSError:
         return
@@ -378,27 +412,29 @@ def _cancellation_probe(connection):
 
 def deliver(bridge, text, cancelled=None):
     if cancelled is not None and cancelled():
-        return False
+        return 0
     target = bridge.target_display()
     if target is None:
-        return False
+        return 0
     state = bridge.state(target)
     if state is None:
-        return False
-    return bridge.type_text(state, text, cancelled)
+        return 0
+    if bridge.type_text(state, text, cancelled):
+        return 1
+    return 2 if getattr(bridge, "partial_delivery", False) else 0
 
 
 def serve_connection(connection, bridge):
     connection.settimeout(CLIENT_TIMEOUT)
     request = read_request(connection)
-    accepted = False
+    accepted = 0
     if request is not None:
         text, cancellable = request
         cancelled = _cancellation_probe(connection) if cancellable else None
         try:
             accepted = deliver(bridge, text, cancelled)
         except Exception:
-            accepted = False
+            accepted = 0
     answer(connection, accepted)
 
 
@@ -436,6 +472,10 @@ def serve(path, bridge):
         server.listen(8)
         server.setblocking(False)
         owned = _identity(path)
+        try:
+            bridge.control_dir = os.path.dirname(os.path.abspath(path))
+        except AttributeError:
+            pass
         while not _STOP:
             try:
                 ready, _, _ = select.select([server], [], [], 0.25)

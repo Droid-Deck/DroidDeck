@@ -85,6 +85,9 @@ object CompositorHost {
         com.droiddeck.launcher.gpu.TpUbwcHint.applyToProcess(context)
         // A new native compositor starts with no guest text input; its first report rebuilds the snapshot.
         WaylandCompositor.resetTextInputState()
+        val recipientDir = com.droiddeck.launcher.runtime.LinuxRuntime.sessionRoot(context)
+        recipientDir.mkdirs()
+        WaylandCompositor.setTextRecipientPath(java.io.File(recipientDir, "text-input-generation").path)
         WaylandCompositor.nativeStartWithSurface(
             surface, xdgRuntimeDir, driverPath, libraryName, nativeLibDir,
             SessionPrefs.displayDriverFromAuto(context),

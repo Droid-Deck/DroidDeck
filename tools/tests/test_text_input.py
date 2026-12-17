@@ -26,6 +26,7 @@ SAMPLE = "中文ABC123，。é😀"
 MAX_TEXT = 65536
 ACK_OK = b"\x01"
 ACK_FAILED = b"\x00"
+ACK_PARTIAL = b"\x02"
 
 KEY_PRESS_MASK = 1 << 0
 KEY_RELEASE_MASK = 1 << 1
@@ -760,6 +761,64 @@ class TextInputTest(unittest.TestCase):
         self.assertFalse(bridge._tap(None, 12),
                          "a tap suppressed for a held key was acknowledged as delivered")
 
+    def test_a_recipient_change_stops_before_the_next_character(self):
+        helper = runpy.run_path(str(HELPER))
+        bridge_type = helper["XBridge"]
+        taps = []
+        with tempfile.TemporaryDirectory() as directory:
+            expected = Path(directory) / "text-input-expected"
+            current = Path(directory) / "text-input-generation"
+            expected.write_text("7\n")
+            current.write_text("7\n")
+
+            class FakeBridge:
+                type_text = bridge_type.type_text
+                control_dir = directory
+
+                def state(self, name):
+                    return SimpleNamespace(handle=None, codes={ord("a"): 1, ord("b"): 2})
+
+                def held_keys(self, handle):
+                    return set()
+
+                def _tap(self, handle, keycode):
+                    taps.append(keycode)
+                    if keycode == 1:
+                        current.write_text("8\n")
+                    return True
+
+            bridge = FakeBridge()
+            self.assertFalse(bridge_type.type_text(bridge, bridge.state(None), "ab"))
+            self.assertTrue(bridge.partial_delivery)
+            self.assertEqual([1], taps, "a character was typed after the guest recipient changed")
+
+    def test_a_changed_recipient_refuses_the_frame_before_any_tap(self):
+        helper = runpy.run_path(str(HELPER))
+        bridge_type = helper["XBridge"]
+        taps = []
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "text-input-expected").write_text("7\n")
+            (Path(directory) / "text-input-generation").write_text("8\n")
+
+            class FakeBridge:
+                type_text = bridge_type.type_text
+                control_dir = directory
+
+                def state(self, name):
+                    return SimpleNamespace(handle=None, codes={ord("a"): 1})
+
+                def held_keys(self, handle):
+                    return set()
+
+                def _tap(self, handle, keycode):
+                    taps.append(keycode)
+                    return True
+
+            bridge = FakeBridge()
+            self.assertFalse(bridge_type.type_text(bridge, bridge.state(None), "a"))
+            self.assertFalse(bridge.partial_delivery)
+            self.assertEqual([], taps)
+
     def test_a_held_existing_mapping_refuses_before_allocating_new_rows(self):
         helper = runpy.run_path(str(HELPER))
         bridge_type = helper["XBridge"]
@@ -843,8 +902,8 @@ class TextInputTest(unittest.TestCase):
         finally:
             release.set()
         client.settimeout(10)
-        self.assertEqual(ACK_FAILED, client.recv(1),
-                         "a client that stopped reading must be told the tap failed")
+        self.assertEqual(ACK_PARTIAL, client.recv(1),
+                         "a client that stopped reading after a partial frame must get the partial ack")
         worker.join(10)
         self.assertFalse(worker.is_alive(), "the connection thread did not finish")
         self.assertEqual([1], taps, "the bridge kept tapping after the client went away")

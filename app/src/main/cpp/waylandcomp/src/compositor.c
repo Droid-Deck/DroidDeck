@@ -2395,10 +2395,20 @@ static void bind_xdg_wm_base(struct wl_client *c, void *data, uint32_t ver, uint
 }
 
 
+static int caller_owns_desktop(struct wl_client *c) {
+    return g_desktop && wl_resource_get_client(g_desktop->resource) == c;
+}
+
+static int caller_owns_window(struct wl_client *c, const struct surface *s) {
+    return s && wl_resource_get_client(s->resource) == c;
+}
+
 static void desktop_destroy_req(struct wl_client *c, struct wl_resource *r) { wl_resource_destroy(r); }
 static void desktop_set_desktop(struct wl_client *c, struct wl_resource *r, struct wl_resource *surface) {
     struct surface *s = wl_resource_get_user_data(surface);
     if (!s || (s->role != ROLE_NONE && s->role != ROLE_DESKTOP)) return;
+    if (!caller_owns_window(c, s)) return;
+    if (g_desktop && g_desktop != s && !caller_owns_desktop(c)) return;
     s->role = ROLE_DESKTOP;
     g_desktop = s;
     droiddeck_log("desktop", "Windows virtual desktop created by %s", client_name(c));
@@ -2408,6 +2418,7 @@ static void desktop_set_window(struct wl_client *c, struct wl_resource *r, struc
                                uint32_t hwnd, int32_t x, int32_t y) {
     struct surface *s = wl_resource_get_user_data(surface);
     if (!s) return;
+    if (!caller_owns_desktop(c) && !caller_owns_window(c, s)) return;
     if (s->placed && (s->x != x || s->y != y) && s->mapped && log_budget()) {
         char name[160];
         describe(s, name, sizeof(name));
@@ -2425,6 +2436,13 @@ static void desktop_set_zorder(struct wl_client *c, struct wl_resource *r, struc
     uint32_t *copy = count ? malloc(count * sizeof(uint32_t)) : NULL;
     if (count && !copy) return;
     if (count) memcpy(copy, hwnds->data, count * sizeof(uint32_t));
+    if (!caller_owns_desktop(c)) {
+        if (count == 0) { free(copy); return; }
+        for (size_t i = 0; i < count; i++) {
+            struct surface *s = toplevel_by_hwnd(copy[i]);
+            if (!caller_owns_window(c, s)) { free(copy); return; }
+        }
+    }
     free(g_zorder);
     g_zorder = copy;
     g_zorder_count = count;
@@ -2439,6 +2457,7 @@ static const struct droiddeck_desktop_v1_interface desktop_impl = {
     .set_zorder = desktop_set_zorder,
 };
 static void bind_desktop(struct wl_client *c, void *data, uint32_t ver, uint32_t id) {
+    if (g_desktop && !caller_owns_desktop(c)) return;
     struct wl_resource *r = wl_resource_create(c, &droiddeck_desktop_v1_interface, ver, id);
     wl_resource_set_implementation(r, &desktop_impl, NULL, NULL);
 }

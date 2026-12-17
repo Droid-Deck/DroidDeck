@@ -150,6 +150,22 @@ class SessionTextInputTest {
     }
 
     @Test
+    fun partialGuestAckCompletesAsPartialEdit() {
+        val input = SessionTextInput(RuntimeEnvironment.getApplication()) { true }
+        try {
+            input.start()
+            ShadowLocalSocket.frameAck.set(2)
+            assertTrue(ShadowWaylandCompositor.submit(86))
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertEquals(86 to WaylandCompositor.TEXT_PARTIAL,
+                ShadowWaylandCompositor.completions.poll(5, TimeUnit.SECONDS))
+        } finally {
+            input.stop()
+        }
+    }
+
+    @Test
     fun recipientChangeBeforeSendCompletesWithoutWriting() {
         val input = SessionTextInput(RuntimeEnvironment.getApplication()) { true }
         try {
