@@ -8,7 +8,8 @@ import subprocess
 import sys
 
 HERE = Path(__file__).resolve().parent
-PIN = "3f64f6ed9a6f9a13b930db56ffda63b446951026"
+FORK = "https://github.com/Droid-Deck/HexEn"
+PIN = "b99eca68e5dc62f9ccd00c5767b76db124d50e6d"
 
 
 def build(args):
@@ -17,15 +18,14 @@ def build(args):
         raise ValueError("Use a new private output directory outside both checkouts")
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True)
     if head.strip() != PIN:
-        raise ValueError(f"Check out HexEn {PIN}")
+        raise ValueError(f"Check out {FORK} at {PIN}")
+    subprocess.run(["git", "diff", "--quiet", "HEAD", "--", "android", "native", "scripts", "nrprobe"],
+                   cwd=repo, check=True)
     out.mkdir(parents=True, exist_ok=False)
     native = repo / "native"
     bench = out / "bench.cpp"
-    bench.write_text((native / "teacher_v35_unified_bench.cpp").read_text(encoding="utf8"),
+    bench.write_text((repo / "android/bench.cpp").read_text(encoding="utf8"),
                      encoding="utf8", newline="\n")
-    patch = (HERE / "v79.patch").read_text(encoding="utf8")
-    subprocess.run(["git", "apply", "--ignore-space-change", "-"],
-                   cwd=out, check=True, input=patch.encode("utf8"))
     jni = out / "jni/arm64-v8a"
     jni.mkdir(parents=True)
     target = out / "device"
@@ -43,11 +43,7 @@ def build(args):
              f"-I{sdk / 'include/QNN'}", f"-I{native / 'third_party'}", f"-I{native}", f"-I{out}"]
     tools = flags + [f"-ffile-prefix-map={native}=hexen", f"-ffile-prefix-map={out}=out"]
     subprocess.run(tools + [str(bench), "-o", str(target / "bench")], check=True)
-    gpu = out / "gpu.cpp"
-    shutil.copyfile(bench, gpu)
-    subprocess.run(["git", "apply", "--ignore-space-change", "-"], cwd=out,
-                   check=True, input=(HERE / "gpu.patch").read_text().encode())
-    subprocess.run(tools + [str(gpu), "-o", str(target / "gpu")], check=True)
+    subprocess.run(tools + ["-DHEXEN_ADRENO", str(bench), "-o", str(target / "gpu")], check=True)
     for folder in (target, jni):
         shutil.copyfile(sdk / "lib/aarch64-android/libQnnGpu.so", folder / "libQnnGpu.so")
     subprocess.run(flags + ["-march=armv8.2-a+fp16", "-shared", "-fPIC", "-llog",
@@ -59,16 +55,9 @@ def build(args):
                             "-o", str(out / "bench_preview")], check=True)
     if args.weights is None:
         return
-    # Export-only mode still searches for Windows DLLs. Compilation runs on Android.
-    # Keep the upstream single-graph slot and its W4 schedule. The dimensions
-    # in the exported CPU weights and both tensors are the actual field size.
-    geometry = "" if args.detail else "c.RES_SPECS['320']=(128,64,128,64); "
-    subprocess.run([sys.executable, "-c",
-                    "from scripts import convert_dlss5_weights as c; "
-                    + geometry + "c.discover_qnn_sdk=lambda _:None; c.main()",
-                    "--skip-dep-check", "--weights", str(args.weights.resolve()),
-                    "--preset", "preset-a", "--resolutions", "320", "--export-only",
-                    "--output", str(out / "export")], cwd=repo, check=True,
+    subprocess.run([sys.executable, "-m", "android.export_android", f"v{args.htp}",
+                    "--weights", str(args.weights.resolve()), "--output", str(out / "export"),
+                    *(["--detail"] if args.detail else [])], cwd=repo, check=True,
                    env={**os.environ, "OPENBLAS_NUM_THREADS": "6"})
     export = out / "export"
     session = json.loads((export / "session.json").read_text())

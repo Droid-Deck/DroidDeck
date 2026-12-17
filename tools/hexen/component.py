@@ -7,7 +7,7 @@ import struct
 import subprocess
 import urllib.request
 import zipfile
-from prepare import HERE, build
+from prepare import FORK, build
 
 parser = argparse.ArgumentParser()
 for arg in ("hexen", "qairt", "sdk-zip", "clang", "out"):
@@ -19,6 +19,7 @@ args.weights = None
 build(args)
 root = args.out.resolve()
 repo = args.hexen.resolve()
+android = repo / "android"
 device = root / "device"
 manifest = []
 maven = "https://repo.maven.apache.org/maven2/com/chaquo/python/target/3.13.9-0/target-3.13.9-0-"
@@ -45,23 +46,21 @@ for url in [maven+"arm64-v8a.zip", maven+"stdlib.zip"] + [index+w for w in wheel
 
 cc = str(args.clang.resolve()).replace("clang++", "clang")
 flags = [cc, "-O2", "-Wl,-z,max-page-size=16384"]
-subprocess.run(flags + [str(HERE/"python_main.c"), "-L"+str(root/"jniLibs/arm64-v8a"),
+subprocess.run(flags + [str(android/"python_main.c"), "-L"+str(root/"jniLibs/arm64-v8a"),
                         "-lpython3.13", "-o", str(root/"python")], check=True)
-subprocess.run(flags + ["-fPIC", "-shared", str(HERE/"hexmath.c"), "-lm",
+subprocess.run(flags + ["-fPIC", "-shared", str(android/"hexmath.c"), "-lm",
                         "-o", str(root/"libhexmath.so")], check=True)
 package = root / "hexen-tools.zip"
 with zipfile.ZipFile(package, "x", compression=zipfile.ZIP_DEFLATED) as z:
     for path in [root/"python", root/"libhexmath.so", device/"bench", device/"gpu",
-                 root/"jni/arm64-v8a/libhexpreview.so", HERE/"erf_android.py", HERE/"export_android.py",
+                 root/"jni/arm64-v8a/libhexpreview.so", android/"erf_android.py", android/"export_android.py",
                  repo/"LICENSE", repo/"NOTICE", repo/"licenses/nlohmann-json-MIT.txt"]:
         z.write(path, path.name)
     paths = subprocess.check_output(["git", "ls-files", "scripts/*.py", "nrprobe/*.py"], cwd=repo, text=True)
     for rel in paths.splitlines():
         source = (repo/rel).read_text(encoding="utf8")
-        if rel == "scripts/export_teacher_v35_exact.py":
-            source = source.replace("from scipy.special import erf", "from erf_android import erf")
         z.writestr(rel, source)
-archive(package, f"https://github.com/Droid-Deck/DroidDeck-Components/releases/download/{args.tag}/{package.name}")
+archive(package, f"{FORK}/releases/download/{args.tag}/{package.name}")
 
 # Only the compressed byte ranges of the selected runtime are fetched at setup.
 sdk_url = "https://softwarecenter.qualcomm.com/api/download/software/sdks/Qualcomm_AI_Runtime_Community/All/2.53.0.261127/v2.53.0.261127.zip"
