@@ -1703,7 +1703,10 @@ object ComponentsManager {
                 .getOrElse { "${rule.file}: ${it.message ?: it.javaClass.simpleName}" }
             if (missing != null) {
                 val fallback = FORCED_PACKAGES.firstOrNull { it.matches(gpu) && it.comp == rule.comp }
-                    ?.takeIf { rule.comp == "dxvk" && rule.release == DD_NIGHTLY && !auto }
+                    ?.let { base ->
+                        if (rule.comp == "dxvk" && rule.file.startsWith("DD-dxvk-arm64ec-")) base.autoRule() else base
+                    }
+                    ?.takeIf { rule.comp == "dxvk" && rule.release == DD_NIGHTLY }
                 val fallbackMissing = fallback?.let {
                     runCatching { missingPackage(context, it, lookup, fetch) }.getOrElse { error ->
                         "${it.file}: ${error.message ?: error.javaClass.simpleName}"
