@@ -34,17 +34,17 @@ object ComponentUpdater {
         runCatching { JSONObject(String(AtomicFile(file(context)).readFully(), Charsets.UTF_8)) }.getOrDefault(JSONObject())
     }
 
-    private fun save(context: Context, state: JSONObject) {
-        synchronized(io) {
-            val atomic = AtomicFile(file(context))
-            val output = runCatching { atomic.startWrite() }.onFailure { Log.w(TAG, "could not save", it) }.getOrNull() ?: return
-            try {
-                output.write(state.toString(1).toByteArray(Charsets.UTF_8))
-                atomic.finishWrite(output)
-            } catch (error: Exception) {
-                atomic.failWrite(output)
-                Log.w(TAG, "could not save", error)
-            }
+    private fun save(context: Context, state: JSONObject): Boolean = synchronized(io) {
+        val atomic = AtomicFile(file(context))
+        val output = runCatching { atomic.startWrite() }.onFailure { Log.w(TAG, "could not save", it) }.getOrNull() ?: return@synchronized false
+        try {
+            output.write(state.toString(1).toByteArray(Charsets.UTF_8))
+            atomic.finishWrite(output)
+            true
+        } catch (error: Exception) {
+            atomic.failWrite(output)
+            Log.w(TAG, "could not save", error)
+            false
         }
     }
 
@@ -94,19 +94,34 @@ object ComponentUpdater {
     }
 
     internal fun recordForcedDxvkTrial(
-        context: Context, proton: ComponentsManager.Proton, previous: String, target: String,
+        context: Context, proton: ComponentsManager.Proton, previous: String, target: String, generation: Long,
     ) = synchronized(lock) {
         val active = ComponentsManager.activeChoices(context)[proton.id]?.get("dxvk")
-        if (active == null || active.file != target || !active.auto || !target.startsWith("DD-dxvk-")) return@synchronized
+        if (active == null || active.file != target || !active.auto || !target.startsWith("DD-dxvk-") ||
+            ComponentsManager.activeTrialGeneration(context, proton.id) != generation || generation < 0L) return@synchronized
         val state = load(context)
         if (!ComponentsManager.supports(proton, "dxvk")) return@synchronized
         val line = ComponentUpdates.line("dxvk", target.startsWith("DD-dxvk-arm64ec-"))
         val ls = state.obj("lines").obj(line.key)
-        if (ls.optString("current") == target) return@synchronized
-        ls.put("previous", previous.ifEmpty { ComponentUpdates.ORIGINAL })
+        if (ls.optLong("generation", -1L) >= generation) return@synchronized
+        ls.put("generation", generation).put("previous", previous.ifEmpty { ComponentUpdates.ORIGINAL })
             .put("current", target).put("since", latestStamp(context)).put("failed", JSONObject())
         ls.remove("note")
         save(context, state)
+    }
+
+    private fun mergeForcedDxvkTrials(state: JSONObject, persisted: JSONObject) {
+        val currentLines = state.obj("lines")
+        val savedLines = persisted.optJSONObject("lines") ?: return
+        for (key in savedLines.keys().asSequence().toList().filter { it.startsWith("dxvk") }) {
+            val saved = savedLines.optJSONObject(key) ?: continue
+            val current = currentLines.optJSONObject(key) ?: continue
+            val generation = saved.optLong("generation", -1L)
+            if (generation <= current.optLong("generation", -1L)) continue
+            for (field in listOf("generation", "current", "previous", "since", "failed", "note")) {
+                if (saved.has(field)) current.put(field, saved.get(field)) else current.remove(field)
+            }
+        }
     }
 
     private fun fexWindowsChoice(context: Context, ls: JSONObject): String? {
@@ -165,10 +180,11 @@ object ComponentUpdater {
         pinFexWindows(context, state)
         val rejectedNightlies = rejectedDxvkNightlies(state)
         ComponentsManager.pinnedAutoDxvk(context, rejectedNightlies)?.let { pinned ->
-            save(context, state)
+            val saveSucceeded = save(context, state)
             runCatching { ComponentsManager.ensureForcedPackages(context, rejectedNightlies) }
                 .onSuccess { if (it != null) Log.i(TAG, it) }.onFailure { Log.w(TAG, "pinned DXVK", it) }
-            state = load(context)
+            val persisted = load(context)
+            if (saveSucceeded) state = persisted else mergeForcedDxvkTrials(state, persisted)
             val followers = protons.filter { ComponentUpdates.follows(it) && ComponentsManager.supports(it, "dxvk") }.map { it.id to it.version }
             if (pinnedHeld(pinned, followers, ComponentsManager.activeChoices(context), pinnedBase())) state.remove(PINNED_NOTE)
             else state.put(PINNED_NOTE, context.getString(R.string.comp_auto_install_failed, pinned.removeSuffix(".wcp")))
