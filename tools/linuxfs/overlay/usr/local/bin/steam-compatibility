@@ -660,6 +660,150 @@ fi
 exec ${DD_TASKSET:-} /usr/local/bin/droiddeck-fex steam "$verb" "$@"
 """
 
+# Machlator runs a game's macOS arm64 build: "from_oslist" "macos" makes Steam install the title's macOS depot when the
+# tool is picked, and its macOS launch entry (the .app bundle) comes here. The runtime is staged from its add-on pack.
+MAC_TOOL = "machlator"
+# A dot folder: Steam loads tools from it, and every DroidDeck build's adopt_extras (older ones too, which do not know
+# Machlator) passes it over. A plain "machlator" folder was adopted as a Proton by such a build (windows -> linux), and
+# Steam then replaced the installed Mac game with its Windows depot.
+MAC_TOOL_DIR = "." + MAC_TOOL
+MAC_LAUNCHER = "machlator-tool"
+MAC_FILES = ("toolmanifest.vdf", "compatibilitytool.vdf", MAC_LAUNCHER)
+MAC_RUNTIME = "/usr/local/lib/droiddeck-machlator/machlator"
+MAC_COMPAT_TOOL_VDF = """"compatibilitytools"
+{
+	"compat_tools"
+	{
+		"%s"
+		{
+			"install_path" "."
+			"display_name" "%s"
+			"from_oslist" "macos"
+			"to_oslist" "linux"
+		}
+	}
+}
+"""
+MAC_MANIFEST_VDF = """"manifest"
+{
+	"version" "2"
+	"commandline" "/%s %%verb%%"
+	"use_tool_subprocess_reaper" "1"
+}
+""" % MAC_LAUNCHER
+MAC_LAUNCHER_SH = """#!/bin/bash
+verb=$1; shift
+case $verb in
+  getcompatpath | getnativepath) printf '%s\\n' "$1"; exit 0 ;;
+  run | waitforexitandrun) ;;
+  *) exit 0 ;;
+esac
+""" + DD_GAME_CPUS_SETUP + """
+dd_game_cpus
+# Fossilize follows the runtime's pipeline creation into an invalid jump; the runtime keeps its own pipeline cache.
+export DISABLE_VK_LAYER_VALVE_steam_fossilize_1=1
+data=${STEAM_COMPAT_DATA_PATH:-$HOME/.local/share/machlator/${SteamAppId:-0}}/machlator
+cloud=${DD_MACHLATOR_CLOUD:-/usr/local/bin/droiddeck-machlator-cloud}
+account=
+if [ "${SteamAppId:-}" = 1091500 ]; then
+  login=$(printf %s "${SteamAppUser:-}" | sha256sum | cut -d' ' -f1)
+  # Let the guest resolve env before clearing the preload that translates guest paths.
+  account=$(env LD_PRELOAD= "$cloud" account)
+  if [ -z "$account" ] && [ -n "${SteamAppUser:-}" ]; then
+    for home in "$data" "$data"-*; do
+      [ "$(cat "$home/windows-cloud/login" 2>/dev/null)" = "$login" ] || continue
+      account=$(cat "$home/windows-cloud/account" 2>/dev/null)
+      break
+    done
+  fi
+  if [[ $account =~ ^[0-9]{17}$ ]]; then
+    if [ "$(cat "$data/windows-cloud/account" 2>/dev/null)" != "$account" ]; then
+      data=$data-$account
+    fi
+  else
+    account=
+    data=$data-offline-$login
+  fi
+fi
+mkdir -p "$data/logs"
+if [ -z "${MACHLATOR_STEAM_LIBDIR:-}" ] && [ -f "${STEAM_COMPAT_CLIENT_INSTALL_PATH:-$HOME/.local/share/Steam}/linuxarm64/steamclient.so" ]; then
+  export MACHLATOR_STEAM_LIBDIR=${STEAM_COMPAT_CLIENT_INSTALL_PATH:-$HOME/.local/share/Steam}/linuxarm64
+fi
+if [ -z "$account" ]; then
+  [ -z "${SteamAppId:-}" ] ||
+    echo "$SteamAppId $$ $(sed 's/.*) //' /proc/$$/stat | cut -d' ' -f20)" >> "${DD_MACHLATOR_APPS:-/tmp/droiddeck-machlator-apps}"
+  exec ${DD_TASKSET:-} @RUNTIME@ --data "$data" "$@" > "$data/logs/last-run.txt" 2>&1
+fi
+# A stop reaches whichever of the sync, the game or the sync after it is running.
+child=
+stopped=
+trap 'stopped=1; [ -z "$child" ] || kill -TERM "$child" 2>/dev/null' TERM INT HUP
+started() {
+  child=$1
+  [ -z "$stopped" ] || kill -TERM "$child" 2>/dev/null
+}
+reap() {
+  while :; do
+    wait "$child"
+    rc=$?
+    kill -0 "$child" 2>/dev/null || break
+  done
+  child=
+}
+windows_cloud() {
+  [ -n "${SteamAppId:-}" ] && [ -x "$cloud" ] || return 0
+  env LD_PRELOAD= "$cloud" sync "$@" "$data" "$SteamAppId" >> "$data/logs/windows-cloud.txt" 2>&1 9>&- &
+  started $!
+  reap
+}
+# A sync that Steam's UI asked for runs under this lock and gives way to a waiting launch. The launch holds the lock
+# until its last sync is done, so no such sync runs beside the game.
+if command -v flock > /dev/null 2>&1 && exec 9>> "$data/logs/windows-cloud.lock"; then
+  echo $$ > "$data/logs/windows-cloud.waiting"
+  flock 9 &
+  started $!
+  reap
+  rm -f "$data/logs/windows-cloud.waiting"
+  [ -z "$stopped" ] || exit 143
+  [ "$rc" = 0 ] || exit "$rc"
+else
+  echo "Could not lock Machlator saves" >&2
+  exit 1
+fi
+windows_cloud --budget 60
+if [ -n "${SteamAppUser:-}" ] && [ "$(cat "$data/windows-cloud/account" 2>/dev/null)" = "$account" ]; then
+  printf %s "$login" > "$data/windows-cloud/login"
+fi
+[ -z "$stopped" ] || exit 143
+# This launcher's pid and start time (/proc/<pid>/stat field 22): while that process lives, the game is being played.
+playing=$(sed 's/.*) //' "/proc/$$/stat" 2>/dev/null | cut -d' ' -f20)
+[ -z "$playing" ] || [ -z "${SteamAppId:-}" ] || : > "$data/logs/windows-cloud.playing.$$.$playing"
+if [ -n "${DD_LAUNCH_DIR:-}" ] && [ -s "$data/windows-cloud/account" ]; then
+  printf %s "$data" > "$DD_LAUNCH_DIR/machlator-cloud-pending"
+fi
+${DD_TASKSET:-} @RUNTIME@ --data "$data" "$@" > "$data/logs/last-run.txt" 2>&1 9>&- &
+started $!
+# droiddeck-session passes touches through to the games listed here while their process lives (Machlator makes a
+# finger the mouse). The game's pid and its start time (/proc/<pid>/stat field 22) tell it from a later process given
+# the same pid.
+start=$(sed 's/.*) //' "/proc/$child/stat" 2>/dev/null | cut -d' ' -f20)
+[ -z "${SteamAppId:-}" ] || [ -z "$start" ] ||
+  echo "$SteamAppId $child $start" >> "${DD_MACHLATOR_APPS:-/tmp/droiddeck-machlator-apps}"
+reap
+game_rc=$rc
+# Steam stops this launcher together with the game, so the saves are not sent from here: the session's Steam helper
+# sees that the launcher a windows-cloud.playing file names is gone, however it ended, and runs the sync. That helper
+# follows only folders whose account a sync has written down; without it, or for another folder, the sync runs here,
+# and a stop can end it.
+stopped=
+if [ -s "$data/windows-cloud/account" ] && pgrep -f droiddeck-steam-compat > /dev/null 2>&1; then
+  exit "$game_rc"
+fi
+windows_cloud
+[ "$rc" != 0 ] || rm -f "$data/logs/windows-cloud.playing.$$.$playing"
+exit "$game_rc"
+""".replace("@RUNTIME@", MAC_RUNTIME)
+
 
 TOKEN = re.compile(r'\s*(?:"((?:[^"\\]|\\.)*)"|([{}])|//[^\n]*)')
 
@@ -794,7 +938,7 @@ def adopt_extras(tools):
     except OSError:
         return adopted
     for entry in entries:
-        if entry in dict(OWN_TOOLS) or entry == FEX_TOOL or entry.startswith("."):
+        if entry in dict(OWN_TOOLS) or entry in (FEX_TOOL, MAC_TOOL) or entry.startswith("."):
             continue
         tool_dir = os.path.join(tools, entry)
         manifest = os.path.join(tool_dir, "toolmanifest.vdf")
@@ -1058,10 +1202,15 @@ def valve_picks(steam_root):
     return sorted(picks, key=int)
 
 
+def launch_platforms(entry):
+    return {part.strip() for option in entry.get("launch_options", ())
+            for part in option["oslist"].split(",") if part.strip()}
+
+
 def tool_platforms(steam_root):
     entries = appinfo_entries(os.path.join(steam_root, "appcache", "appinfo.vdf"))
-    return {app: entry["oslist"] for app, entry in entries.items()
-            if entry["type"] == "tool" and entry["oslist"] & {"linux", "windows"}}
+    platforms = {app: entry["oslist"] | launch_platforms(entry) for app, entry in entries.items() if entry["type"] == "tool"}
+    return {app: found for app, found in platforms.items() if found & {"linux", "windows"}}
 
 
 def native_targets(steam_root, apps):
@@ -1080,6 +1229,21 @@ def native_targets(steam_root, apps):
             continue
         targets[app] = FEX_TOOL
     return targets
+
+
+def linux_build_needs_fex(steam_root, app):
+    entry = appinfo_entries(os.path.join(steam_root, "appcache", "appinfo.vdf"), [app]).get(app)
+    if not entry or not entry["installdir"]:
+        return False
+    programs = [option["executable"].replace("\\", "/").lstrip("/") for option in entry["launch_options"]
+                if not option["oslist"] or "linux" in option["oslist"]]
+    for manifest in manifest_paths(steam_root, app):
+        folder = os.path.join(os.path.dirname(manifest), "common", entry["installdir"])
+        found = [path for path in (os.path.join(folder, program) for program in programs) if os.path.isfile(path)]
+        if os.path.isfile(manifest) and found:
+            fex = runpy.run_path(os.path.join(os.path.dirname(os.path.realpath(__file__)), "droiddeck-fex"))
+            return all(fex["needs_fex"](path) for path in found)
+    return False
 
 
 def manifest_text(appid, name, installdir, bare=False):
@@ -1179,7 +1343,7 @@ def uses_valve_proton(names):
 def valve_proton_needed(steam_root, names=None):
     if not valve_proton_on_demand():
         return True
-    if not own_builds(tool_catalog(steam_root)):
+    if not own_builds(tool_catalog(steam_root), bionic=bool(os.environ.get("DDNATV_ROOT"))):
         return True
     if names is None:
         names = set((read_config_mapping(os.path.join(steam_root, "config", "config.vdf")) or {}).values())
@@ -1291,7 +1455,7 @@ NATIVE_CHOICE = object()
 
 
 def plan_mapping(current, installed, runnable, default, auto, native=None, picks=(), overrides=None, managed=None,
-                 native_choices=(), tools=None, removed=()):
+                 native_choices=(), tools=None, removed=(), needs_fex=None):
     tools = tools or {}
     runnable = {n.lower() for n in runnable}
     removed = {n.lower() for n in removed} - runnable
@@ -1306,8 +1470,16 @@ def plan_mapping(current, installed, runnable, default, auto, native=None, picks
         changes["0"] = default
     for app in sorted((set(current) | installed | picks | set(auto) | set(overrides) | native_choices | set(tools)) - {"0"}, key=app_order):
         name = current.get(app, "")
-        if app in tools and "linux" in tools[app] and "windows" not in tools[app]:
-            if name and (name.lower() in runnable or "proton" in name.lower()):
+        if app in tools and "linux" in tools[app]:
+            if "windows" not in tools[app]:
+                if name and (name.lower() in runnable or "proton" in name.lower()):
+                    changes[app] = None
+                continue
+            if app in overrides:
+                target = overrides[app]
+                if target is not DEFERRED_GAME_TOOL and (target or None) != (name or None):
+                    changes[app] = target or None
+            elif name and (name == auto.get(app) or unrunnable(name, runnable) or name.lower() in removed):
                 changes[app] = None
             continue
         if app in overrides:
@@ -1324,11 +1496,16 @@ def plan_mapping(current, installed, runnable, default, auto, native=None, picks
         target = native.get(app, default)
         if not name and (app in native_choices or (app in current and app in FEX_DEFAULT_APPS)):
             target = NATIVE_CHOICE
+        elif name == FEX_TOOL and app in native_choices and needs_fex and needs_fex(app):
+            kept[app] = NATIVE_CHOICE
+            continue
         stale = unrunnable(name, runnable) or name.lower() in removed
         if name and not stale and (mine is None or name != mine):
             continue
         if target is NATIVE_CHOICE:
             if not name and (app in native_choices or app in current or app in managed):
+                if needs_fex and needs_fex(app):
+                    changes[app] = FEX_TOOL
                 kept[app] = NATIVE_CHOICE
                 continue
             target = default
@@ -1375,6 +1552,9 @@ def removed_tools(state, catalog, directory=None):
     removed = previous - {t["name"] for t in catalog}
     if directory is None:
         return removed
+    if os.path.isdir(os.path.join(directory, MAC_TOOL_DIR)):
+        # A build that does not know Machlator listed it as adopted from its plain folder, which place_mac_tool replaced.
+        removed.discard(MAC_TOOL)
     known_dirs = {t.get("name"): t.get("dir") for t in known if isinstance(t, dict)}
     return {name for name in removed if isinstance(known_dirs.get(name), str) and
             not os.path.lexists(os.path.join(directory, known_dirs[name])) and
@@ -1556,12 +1736,15 @@ def requested_games(requests, catalog, runnable=None):
 
 
 OWN_PROTON = "DroidDeck-Proton"
+# DroidDeck-Bionic runs only without proot (DDNATV_ROOT set); with proot it falls back to DroidDeck-Proton.
+BIONIC_PROTON = "DroidDeck-Bionic"
 ARCH_WORDS = re.compile(r"(?i)aarch64|arm64|x86_64|x86-64|amd64")
 
 
-def own_builds(tools):
+def own_builds(tools, bionic=False):
+    prefixes = (OWN_PROTON, BIONIC_PROTON) if bionic else (OWN_PROTON,)
     return [t for t in tools if isinstance(t, dict) and not t.get("valve") and
-            isinstance(t.get("dir"), str) and t["dir"].startswith(OWN_PROTON) and t.get("name") and not t.get("x86_64")]
+            isinstance(t.get("dir"), str) and t["dir"].startswith(prefixes) and t.get("name") and not t.get("x86_64")]
 
 
 def build_key(name):
@@ -1866,7 +2049,8 @@ def register_default(config_path, apps=(), protect=(), default=None, catalog=Non
             current.setdefault(app, "")
         changes, auto = plan_mapping(
             current, apps, names, default, followers(state, current), native, picks,
-            overrides, managed, native_choices, tool_platforms(steam_root), removed)
+            overrides, managed, native_choices, tool_platforms(steam_root), removed,
+            (lambda app: linux_build_needs_fex(steam_root, app)) if linux_tool == FEX_TOOL else None)
         set_mappings(tokens, mapping, changes)
         text = serialize(tokens)
         if text != serialize(tokenize(original)):
@@ -1928,6 +2112,34 @@ def build_fex_tool(tool_dir):
     write_changed(os.path.join(tool_dir, FEX_LAUNCHER), FEX_LAUNCHER_SH, 0o755)
 
 
+def build_mac_tool(tool_dir, runtime=MAC_RUNTIME):
+    """Registers Machlator while its runtime is staged, and takes the tool away once it is not."""
+    if os.path.islink(tool_dir):
+        os.unlink(tool_dir)
+    elif os.path.isdir(tool_dir) and set(os.listdir(tool_dir)) - set(MAC_FILES):
+        shutil.rmtree(tool_dir)
+    if not os.access(runtime, os.X_OK):
+        if os.path.isdir(tool_dir):
+            shutil.rmtree(tool_dir)
+        return False
+    os.makedirs(tool_dir, exist_ok=True)
+    write_changed(os.path.join(tool_dir, "toolmanifest.vdf"), MAC_MANIFEST_VDF)
+    write_changed(os.path.join(tool_dir, "compatibilitytool.vdf"), MAC_COMPAT_TOOL_VDF % (MAC_TOOL, display_name("Machlator macOS")))
+    write_changed(os.path.join(tool_dir, MAC_LAUNCHER), MAC_LAUNCHER_SH, 0o755)
+    return True
+
+
+def place_mac_tool(tools, runtime=MAC_RUNTIME):
+    """Machlator in its dot folder; a plain "machlator" folder (registered there before, or adopted by a build that does not
+    know Machlator) would be a second tool of that name and goes."""
+    plain = os.path.join(tools, MAC_TOOL)
+    if os.path.islink(plain):
+        os.unlink(plain)
+    elif os.path.isdir(plain):
+        shutil.rmtree(plain)
+    return build_mac_tool(os.path.join(tools, MAC_TOOL_DIR), runtime)
+
+
 def remove_tool(tool_dir):
     if os.path.isdir(tool_dir) and not os.path.islink(tool_dir) and not set(os.listdir(tool_dir)) - set(OWN_FILES) - {LEGACY_LAUNCHER}:
         shutil.rmtree(tool_dir)
@@ -1951,7 +2163,12 @@ def local_tools(steam_root):
     return names
 
 
-def x64_repoint(steam_root, tool, live=False):
+def depotless_x64_tools(arm_root):
+    return {re.sub(r"arm64|aarch64", "a64", name) for name, sources in OWN_TOOLS
+            if find_source(arm_root, sources, runnable=True) is None}
+
+
+def x64_repoint(steam_root, tool, live=False, arm_root=None):
     config = os.path.join(steam_root, "config", "config.vdf")
     if not tool or not os.path.isfile(config):
         return []
@@ -1961,13 +2178,16 @@ def x64_repoint(steam_root, tool, live=False):
     mapping = mapping_block(tokens)
     if mapping is None:
         return []
+    if arm_root is None:
+        arm_root = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share"), "Steam")
     keep = local_tools(steam_root)
+    depotless = depotless_x64_tools(arm_root)
     moved = []
     current = read_mapping(tokens, mapping)
     changes = {} if "0" in current else {"0": tool}
     for app, name in current.items():
         named = name.lower()
-        legacy = named == "droiddeck-proton-arm64"
+        legacy = named == TOOL or named in depotless
         if (named.startswith("proton") or legacy) and named != tool.lower() \
                 and (legacy or named not in keep):
             changes[app] = tool
@@ -2016,6 +2236,8 @@ def main():
             "no ARM64 Proton depot yet; the session asks the client to fetch it"))
     build_fex_tool(os.path.join(tools, FEX_TOOL))
     print("steam-compatibility: registered %s" % FEX_TOOL)
+    if place_mac_tool(tools):
+        print("steam-compatibility: registered %s" % MAC_TOOL)
     extras = adopt_extras(tools)
     for name, directory in sorted(extras.items()):
         print("steam-compatibility: adopted %s as %s" % (directory, name))

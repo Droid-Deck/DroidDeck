@@ -87,6 +87,12 @@ object ProtonDefault {
         }
     }
 
+    /** The Proton the default points at now (a newer request first): (Valve tool, folder name). */
+    fun defaultChoice(context: Context): Pair<Boolean, String>? {
+        val d = dir(context)
+        return chosen(parseState(read(File(d, "state.json"))), parseRequest(read(File(d, "request.json"))))
+    }
+
     fun gameChoice(context: Context, scope: String): GameChoice? =
         parseGames(read(File(dir(context), GAMES)))[scope]
 
