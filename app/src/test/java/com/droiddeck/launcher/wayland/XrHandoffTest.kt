@@ -34,6 +34,22 @@ class XrHandoffTest {
         assertEquals(listOf("pause", "restore"), events)
     }
 
+    @Test fun sessionResetRestoresExactlyOnceBeforeTheWaiterReturns() {
+        for (accepted in listOf(false, true)) {
+            events.clear()
+            assertThrows(IllegalStateException::class.java) {
+                transfer {
+                    handoff.cancelAndRestore()
+                    handoff.cancelAndRestore()
+                    assertEquals(listOf("pause", "restore"), events)
+                    accepted
+                }
+            }
+            transfer { true }
+            assertEquals(listOf("pause", "restore", "pause", "activate"), events)
+        }
+    }
+
     @Test fun staleResultNeverOverwritesNewOwner() {
         for (accepted in listOf(false, true)) {
             assertThrows(IllegalStateException::class.java) {

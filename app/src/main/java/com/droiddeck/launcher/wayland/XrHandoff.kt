@@ -2,7 +2,16 @@ package com.droiddeck.launcher.wayland
 
 /** The surface owner can change on the UI thread while the XR thread waits. */
 internal class XrHandoff(private val lock: Any) {
-    private var pending: Any? = null
+    private class Transfer(val restore: () -> Unit)
+    private var pending: Transfer? = null
+
+    fun cancelAndRestore() {
+        synchronized(lock) {
+            val transfer = pending ?: return
+            pending = null
+            transfer.restore()
+        }
+    }
 
     fun supersede() = synchronized(lock) { pending = null }
 
@@ -11,10 +20,9 @@ internal class XrHandoff(private val lock: Any) {
         awaitRelease: () -> Boolean,
         activate: () -> Unit,
     ) {
-        val token = Any()
-        val restore = synchronized(lock) {
+        val token = synchronized(lock) {
             check(pending == null) { "XR handoff already in progress" }
-            suspendScreen().also { pending = token }
+            Transfer(suspendScreen()).also { pending = it }
         }
         try {
             check(awaitRelease()) { "XR screen release refused or timed out" }
@@ -27,7 +35,7 @@ internal class XrHandoff(private val lock: Any) {
             synchronized(lock) {
                 if (pending === token) {
                     pending = null
-                    restore()
+                    token.restore()
                 }
             }
         }

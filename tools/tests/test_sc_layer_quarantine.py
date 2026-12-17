@@ -36,6 +36,7 @@ typedef struct { int32_t left, top, right, bottom; } ARect;
 #define POOL_MAX 5
 #define SC_LAYER_COUNT 2
 #define SC_LAYER_GAME 0
+#define SC_LAYER_OVERLAY 1
 struct vkp_image { int unused; };
 /* PRODUCTION_STRUCTS */
 static struct layer g_layers[SC_LAYER_COUNT];
@@ -93,6 +94,8 @@ static void droiddeck_log(const char *tag, const char *format, ...) {
 }
 static void base_hide(int gone) { assert(gone == 1); ++base_hides; }
 static void layers_init(void) { ++initializations; }
+static void free_idle_pools(void) { abort(); }
+static int hide_layer(struct layer *l) { (void)l; abort(); }
 static void retire_sc(struct layer *l) { (void)l; ++retirements; }
 static void queue_drop(struct layer *l) {
     assert(l == &g_layers[SC_LAYER_GAME]);
@@ -138,6 +141,9 @@ static int test_late_picture(void) {
     assert(queue_pumps == 1);
     g_dev_state = -3;
     sc_layer_window_gone();
+    sc_layer_hide_overlay();
+    sc_layer_hide();
+    assert(!queue_drops && !retirements && !initializations);
     assert(write(picture[1], "x", 1) == 1);
     sc_layer_queue_pump(0);
     assert(sc_layer_queue_fd() == -1);
@@ -243,6 +249,8 @@ class ScLayerQuarantineTest(unittest.TestCase):
                                 function(sc, 'layer_of'),
                                 function(sc, 'drain_and_free_pools'),
                                 function(sc, 'hide_quarantined_layers'),
+                                function(sc, 'sc_layer_hide_overlay'),
+                                function(sc, 'sc_layer_hide'),
                                 function(sc, 'sc_layer_window_gone'),
                                 function(sc, 'sc_layer_queue_fd'),
                                 function(sc, 'sc_layer_queue_pump'),

@@ -213,7 +213,7 @@ object CompositorHost {
 
     @Synchronized
     fun newSession() {
-        xrHandoff.supersede()
+        xrHandoff.cancelAndRestore()
         WaylandCompositor.nativeSetClockControl(null)
         if (started) WaylandCompositor.nativeResetFirstFrame()
     }
