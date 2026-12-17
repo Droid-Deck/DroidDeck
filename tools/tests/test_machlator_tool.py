@@ -4,6 +4,7 @@ import runpy
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -116,8 +117,11 @@ class MachlatorToolTest(unittest.TestCase):
         launcher.chmod(0o755)
         compat = self.tmp / "compatdata" / "1562430"
         listed = self.tmp / "machlator-apps"
+        cloud = self.tmp / "cloud"
+        cloud.write_text('#!/bin/sh\necho "$* $(test -f %s && echo after || echo before)" >> %s.log\n' % (out, cloud))
+        cloud.chmod(0o755)
         env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(compat), SteamAppId="1562430", HOME=str(self.tmp),
-                   DD_MACHLATOR_APPS=str(listed))
+                   DD_MACHLATOR_APPS=str(listed), DD_MACHLATOR_CLOUD=str(cloud))
         game = "/games/DREDGE/DREDGE.app"
         self.assertEqual(subprocess.run([str(launcher), "getcompatpath", game], env=env, capture_output=True,
                                         text=True).stdout, game + "\n")
@@ -125,11 +129,162 @@ class MachlatorToolTest(unittest.TestCase):
         self.assertEqual(out.read_text().split("\n")[:4], ["--data", str(compat / "machlator"), game, "-arg"])
         environment = (self.tmp / "args.env").read_text()
         self.assertNotIn("ENABLE_GAMESCOPE_WSI=0", environment)
-        # The game's own pid and start time (the launcher execs the runtime), not the launch's history.
+        self.assertFalse((self.tmp / "cloud.log").exists())
+        # The game's own pid and start time, not the launcher's or the launch's history.
         self.assertEqual(listed.read_text(), "1562430 %s %s\n" % ((self.tmp / "args.pid").read_text().strip(),
                                                                  (self.tmp / "args.start").read_text().strip()))
         self.assertIn("DISABLE_VK_LAYER_VALVE_steam_fossilize_1=1", environment)
         self.assertTrue((compat / "machlator" / "logs").is_dir())
+
+    def launch(self, **extra):
+        self.make_runtime('#!/bin/sh\nprintf "%%s\\n" "$2" >> %s\n' % (self.tmp / "data-dirs"))
+        launcher = self.tmp / "machlator-tool"
+        launcher.write_text(COMPAT["MAC_LAUNCHER_SH"].replace(COMPAT["MAC_RUNTIME"], str(self.runtime)))
+        launcher.chmod(0o755)
+        cloud = self.tmp / "cloud"
+        cloud.write_text('#!/bin/sh\nif [ "$1" = account ]; then echo "${TEST_ID-76561198000000001}"; exit; fi\necho "$*" >> %s.log\n' % cloud)
+        cloud.chmod(0o755)
+        env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(self.tmp / "compat"), SteamAppId="1091500",
+                   HOME=str(self.tmp), DD_MACHLATOR_APPS=str(self.tmp / "apps"), DD_MACHLATOR_CLOUD=str(cloud),
+                   PATH=self.steam_helper(False), **extra)
+        subprocess.run([str(launcher), "run", "/games/x.app"], env=env, check=True)
+        return (self.tmp / "data-dirs").read_text().splitlines()[-1]
+
+    def steam_helper(self, running):
+        """A PATH whose pgrep answers whether the session's Steam helper runs, whatever runs on this host."""
+        tools = self.tmp / "tools"
+        tools.mkdir(exist_ok=True)
+        (tools / "pgrep").write_text("#!/bin/sh\nexit %d\n" % (not running))
+        (tools / "pgrep").chmod(0o755)
+        return "%s%s%s" % (tools, os.pathsep, os.environ["PATH"])
+
+    def test_each_steam_account_plays_in_a_folder_of_its_own(self):
+        if shutil.which("bash") is None or os.name == "nt":
+            self.skipTest("needs bash")
+        base = str(self.tmp / "compat" / "machlator")
+        self.assertEqual(self.launch(), base + "-76561198000000001")
+        self.assertEqual(self.launch(TEST_ID="76561198000000002"), base + "-76561198000000002")
+        self.assertTrue(self.launch(TEST_ID="").startswith(base + "-offline-"))
+        self.assertNotEqual(self.launch(TEST_ID="", SteamAppUser="one"), self.launch(TEST_ID="", SteamAppUser="two"))
+        self.assertEqual(len((self.tmp / "cloud.log").read_text().splitlines()), 4)
+        owner = Path(base) / "windows-cloud/account"
+        owner.parent.mkdir(parents=True)
+        owner.write_text("76561198000000001")
+        self.assertEqual(self.launch(SteamAppUser="one"), base)
+        self.assertEqual(self.launch(TEST_ID="", SteamAppUser="one"), base)
+        self.assertTrue(self.launch(TEST_ID="", SteamAppUser="two").startswith(base + "-offline-"))
+
+    def test_the_launcher_names_itself_while_the_game_runs_and_leaves_the_last_sync_to_the_steam_helper(self):
+        if shutil.which("bash") is None or os.name == "nt":
+            self.skipTest("needs bash")
+        data = self.tmp / "compat" / "machlator-76561198000000001"
+        seen = self.tmp / "seen"
+        self.make_runtime('#!/bin/sh\necho "$(cd %s/logs && echo windows-cloud.playing.*) $PPID" > %s\n' % (data, seen))
+        launcher = self.tmp / "machlator-tool"
+        launcher.write_text(COMPAT["MAC_LAUNCHER_SH"].replace(COMPAT["MAC_RUNTIME"], str(self.runtime)))
+        launcher.chmod(0o755)
+        cloud = self.tmp / "cloud"
+        cloud.write_text('#!/bin/sh\nif [ "$1" = account ]; then echo "${TEST_ID-76561198000000001}"; exit; fi\necho "$1 $2" >> %s.log\n' % cloud)
+        cloud.chmod(0o755)
+        env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(self.tmp / "compat"), SteamAppId="1091500",
+                   HOME=str(self.tmp), DD_MACHLATOR_APPS=str(self.tmp / "apps"), DD_MACHLATOR_CLOUD=str(cloud))
+
+        env["DD_LAUNCH_DIR"] = str(self.tmp)
+
+        def play(helper_runs):
+            subprocess.run([str(launcher), "run", "/games/x.app"], env=dict(env, PATH=self.steam_helper(helper_runs)),
+                           check=True)
+            name, parent = seen.read_text().split()
+            self.assertEqual(name.split(".")[2], parent, "named after the launcher's pid")
+            self.assertEqual(len(name.split(".")), 4, "and its start time")
+            return (data / "logs" / name).exists(), len((self.tmp / "cloud.log").read_text().splitlines())
+
+        # No Steam helper in this session: the launcher sends the saves itself and takes its file back.
+        self.assertEqual(play(False), (False, 2))
+        self.assertEqual((self.tmp / "cloud.log").read_text().splitlines(), ["sync --budget", "sync %s" % data])
+        # The helper follows only folders whose account a sync wrote down: until then the launcher still syncs.
+        self.assertEqual(play(True), (False, 4))
+        (data / "windows-cloud").mkdir()
+        (data / "windows-cloud" / "account").write_text("76561198000000001")
+        self.assertEqual(play(True), (True, 5), "only the sync before the game; the file is the helper's to act on")
+        self.assertEqual((self.tmp / "machlator-cloud-pending").read_text(), str(data))
+
+    def test_launcher_ends_with_the_games_exit_code(self):
+        if shutil.which("bash") is None or os.name == "nt":
+            self.skipTest("needs bash")
+        self.make_runtime("#!/bin/sh\nexit 3\n")
+        launcher = self.tmp / "machlator-tool"
+        launcher.write_text(COMPAT["MAC_LAUNCHER_SH"].replace(COMPAT["MAC_RUNTIME"], str(self.runtime)))
+        launcher.chmod(0o755)
+        env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(self.tmp / "compat"), SteamAppId="1562430",
+                   HOME=str(self.tmp), DD_MACHLATOR_APPS=str(self.tmp / "apps"), DD_MACHLATOR_CLOUD="/nonexistent")
+        self.assertEqual(subprocess.run([str(launcher), "run", "/games/x.app"], env=env).returncode, 3)
+
+    def test_a_stop_during_the_first_sync_ends_it_and_never_starts_the_game(self):
+        if shutil.which("bash") is None or os.name == "nt":
+            self.skipTest("needs bash")
+        ran = self.tmp / "ran"
+        self.make_runtime("#!/bin/sh\ntouch %s\n" % ran)
+        launcher = self.tmp / "machlator-tool"
+        launcher.write_text(COMPAT["MAC_LAUNCHER_SH"].replace(COMPAT["MAC_RUNTIME"], str(self.runtime)))
+        launcher.chmod(0o755)
+        helper_pid = self.tmp / "cloud.pid"
+        cloud = self.tmp / "cloud"
+        cloud.write_text("#!/bin/sh\nif [ \"$1\" = account ]; then echo 76561198000000001; exit; fi\necho $$ > %s.part\nmv %s.part %s\nexec sleep 30\n" % ((helper_pid,) * 3))
+        cloud.chmod(0o755)
+        env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(self.tmp / "compat"), SteamAppId="1091500",
+                   HOME=str(self.tmp), DD_MACHLATOR_APPS=str(self.tmp / "apps"), DD_MACHLATOR_CLOUD=str(cloud))
+        proc = subprocess.Popen([str(launcher), "run", "/games/x.app"], env=env)
+        self.addCleanup(lambda: proc.poll() is not None or proc.kill())
+        for _ in range(100):
+            if helper_pid.exists():
+                break
+            time.sleep(0.05)
+        pid = int(helper_pid.read_text())
+        proc.terminate()
+        self.assertEqual(proc.wait(timeout=10), 143)
+        self.assertFalse(ran.exists())
+        for _ in range(100):
+            try:
+                if Path("/proc/%d/stat" % pid).read_text().split(") ")[1][0] == "Z":
+                    break
+            except FileNotFoundError:
+                break
+            time.sleep(0.05)
+        else:
+            self.fail("the sync helper outlived the stopped launcher")
+
+    def test_a_launch_waits_for_a_sync_steam_asked_for_and_tells_it_so(self):
+        if shutil.which("bash") is None or shutil.which("flock") is None or os.name == "nt":
+            self.skipTest("needs bash and flock")
+        import fcntl
+        ran = self.tmp / "ran"
+        self.make_runtime("#!/bin/sh\ntouch %s\n" % ran)
+        launcher = self.tmp / "machlator-tool"
+        launcher.write_text(COMPAT["MAC_LAUNCHER_SH"].replace(COMPAT["MAC_RUNTIME"], str(self.runtime)))
+        launcher.chmod(0o755)
+        logs = self.tmp / "compat" / "machlator-76561198000000001" / "logs"
+        logs.mkdir(parents=True)
+        cloud = self.tmp / "cloud"
+        cloud.write_text('#!/bin/sh\necho 76561198000000001\n')
+        cloud.chmod(0o755)
+        env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(self.tmp / "compat"), SteamAppId="1091500",
+                   HOME=str(self.tmp), DD_MACHLATOR_APPS=str(self.tmp / "apps"), DD_MACHLATOR_CLOUD=str(cloud))
+        with open(logs / "windows-cloud.lock", "a") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            proc = subprocess.Popen([str(launcher), "run", "/games/x.app"], env=env)
+            self.addCleanup(lambda: proc.poll() is not None or proc.kill())
+            waiting = logs / "windows-cloud.waiting"
+            for _ in range(100):
+                if waiting.exists() and waiting.read_text().strip():
+                    break
+                time.sleep(0.05)
+            self.assertEqual(int(waiting.read_text()), proc.pid)
+            time.sleep(0.3)
+            self.assertFalse(ran.exists())
+        self.assertEqual(proc.wait(timeout=10), 0)
+        self.assertTrue(ran.exists())
+        self.assertFalse(waiting.exists())
 
     def test_the_session_passes_touches_only_to_running_mac_games(self):
         if shutil.which("bash") is None or os.name == "nt":

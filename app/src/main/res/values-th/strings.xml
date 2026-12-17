@@ -2212,6 +2212,10 @@
     <string name="nexus_paste_key">วางคีย์</string>
     <string name="nexus_clipboard_empty">คัดลอกคีย์ API จาก Nexus Mods ก่อน</string>
     <string name="nexus_key_rejected">Nexus Mods ไม่ยอมรับคีย์นี้</string>
+    <string name="nexus_sign_in">ลงชื่อเข้าใช้</string>
+    <string name="nexus_account_browser">การเรียกดูไม่ต้องใช้บัญชี หากต้องการดาวน์โหลด ให้ลงชื่อเข้าใช้ด้วยบัญชี Nexus Mods ในเบราว์เซอร์ หรือวางคีย์ API ส่วนตัว</string>
+    <string name="nexus_sign_in_waiting">อนุมัติ DroidDeck ในหน้า Nexus Mods บนเบราว์เซอร์ แล้วกลับมาที่นี่</string>
+    <string name="nexus_sign_in_failed">การลงชื่อเข้าใช้ Nexus Mods ไม่เสร็จสมบูรณ์: %1$s</string>
     <string name="nexus_premium">Premium: ดาวน์โหลดม็อดได้ทันที</string>
     <string name="nexus_free">บัญชีฟรี: การดาวน์โหลดแต่ละครั้งจะเปิด Nexus Mods ซึ่งคุณต้องกด \"Slow download\"</string>
     <string name="nexus_sign_out">ออกจากระบบ</string>
@@ -2269,6 +2273,11 @@
     <string name="nexus_needs">ต้องการ</string>
     <string name="nexus_need_missing">ขาดหาย</string>
     <string name="nexus_need_get">รับ</string>
+    <string name="nexus_need_page">หน้าม็อด</string>
+    <string name="nexus_need_install_file">ติดตั้งไฟล์</string>
+    <string name="nexus_need_download">ยังไม่ได้ติดตั้ง ดาวน์โหลดจากหน้าม็อด แล้วติดตั้งไฟล์</string>
+    <string name="nexus_need_download_named">ยังไม่ได้ติดตั้ง ดาวน์โหลดไฟล์ชื่อ “%1$s” จากหน้าม็อด แล้วติดตั้ง</string>
+    <string name="nexus_need_pick">เลือกไฟล์ %1$s ที่ดาวน์โหลดไว้</string>
     <string name="bottom_page_mirror">กระจก</string>
     <string name="bottom_mirror_pick">ลากครอบส่วนของเกมที่ต้องการแสดงที่นี่ เช่น มินิแมป</string>
     <string name="bottom_mirror_save">บันทึกพื้นที่</string>
