@@ -258,6 +258,30 @@ class ProtonRegistrationPolicyTest {
         assertEquals(2, attempts)
     }
 
+    @Test fun aLocalRetryWakesQueuedMovesOnlyWithSuccessfullyInstalledBionic() {
+        val bionic = ProtonExtras.tools.single { it.id == ProtonExtras.BIONIC }
+        val directory = File(tools, bionic.prefix + "-12").apply { mkdirs() }
+        directory.resolve("proton").apply { writeText("#!/bin/sh"); check(setExecutable(true)) }
+        directory.resolve("toolmanifest.vdf").writeText(""""manifest" { "commandline" "/proton %verb%" }""")
+        directory.resolve("compatibilitytool.vdf").writeText(""""from_oslist" "windows"""")
+        val marker = directory.resolve(ProtonExtras.PUBLICATION_PENDING).apply { createNewFile() }
+        val original = UpscaleRunner.retryPending
+        var notifications = 0
+        try {
+            UpscaleRunner.addPending(context, "42")
+            UpscaleRunner.retryPending = { notifications++ }
+            ProtonExtras.resumeUpscalerMoves(context, bionic, directory.name, true)
+            assertTrue(marker.delete())
+            ProtonExtras.resumeUpscalerMoves(context, bionic, directory.name, false)
+            ProtonExtras.resumeUpscalerMoves(context, tool, directory.name, true)
+            assertEquals(0, notifications)
+            ProtonExtras.resumeUpscalerMoves(context, bionic, directory.name, true)
+            assertEquals(1, notifications)
+        } finally {
+            UpscaleRunner.retryPending = original
+        }
+    }
+
     @Test fun aFailedPostRegistrationQueueRewriteKeepsBothRequestsForRetry() {
         val queue = File(context.filesDir, ".dd-proton-extra")
         val original = "ge --tag v2\ncachyos\n"

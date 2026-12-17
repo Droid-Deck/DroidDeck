@@ -98,20 +98,27 @@ DroidDeck keeps unfinished Proton installs under
 tool. Older guests that scan the top level cannot pick up those installs.
 If you used an earlier experimental build, select the **ARM64 Steam client**
 and start **Steam mode** with the current build before downgrading. Desktop
-mode and x86-64 Steam skip the migration. Stop Steam and verify the ARM64
-tree from a guest terminal.
+mode and x86-64 Steam skip the migration.
+
+1. Stop Steam and wait for Proton installs and updates to finish.
+2. In Android Settings, open DroidDeck’s app info and choose **Force stop**.
+   Keep the app stopped through the downgrade. Reopening it can start a
+   background install and invalidate the check.
+3. From an independent shell with access to the stopped app’s private data,
+   set `APP_FILES` to that installation’s Android `files` directory. Check the
+   ARM64 Steam tree without starting the app or its guest.
 
 ```sh
-cd "$HOME/.local/share/Steam/compatibilitytools.d" &&
+cd "${APP_FILES:?Set APP_FILES to the stopped app files directory}/linuxfs/root/.local/share/Steam/compatibilitytools.d" &&
   find . -mindepth 2 -maxdepth 2 \( -name .droiddeck-registration-pending \
     -o -name .droiddeck-publication-pending \) -print
 ```
 
-Proceed only if the command succeeds and prints no paths. Either marker
-means the installation is unfinished. Retry that tool in the current build,
-wait for publication to finish, and run the check again. If either marker
-remains or verification fails, restore your pre-upgrade Steam tree before
-running an older guest.
+Proceed only if the command succeeds and prints no paths. If a marker
+remains, retry the install in the current build and repeat all three steps.
+If the app restarts, repeat the check after force-stopping it again. If you
+cannot verify the stopped tree, restore your pre-upgrade Steam tree before
+running an older guest or stay on the current build.
 
 ## Publishing an update catalog
 

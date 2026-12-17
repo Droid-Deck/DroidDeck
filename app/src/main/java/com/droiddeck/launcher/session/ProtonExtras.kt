@@ -728,22 +728,32 @@ object ProtonExtras {
                 onProgress: (String, Int) -> Unit): String? {
         if (!acquireProtonInstallLock(installLock, cancelled)) return context.getString(R.string.pextra_interrupted)
         var attempted = false
+        var succeeded = false
         return try {
             if (installInProgress || prefetching) return context.getString(R.string.pextra_busy)
             if (startingSession && installed(context, tool) != null && pendingPlacement(context, tool) == null) return null
             attempted = true
             installInProgress = true
             try {
-                installNow(context, tool, cancelled, startingSession, retryDirectory, onProgress)
+                installNow(context, tool, cancelled, startingSession, retryDirectory, onProgress).also { succeeded = it == null }
             } catch (error: Exception) {
                 Log.w(TAG, "install ${tool.id}", error)
                 GitHubArtifacts.failureMessage(context, error)
             } finally { installInProgress = false }
         } finally {
             installLock.unlock()
-            // An in-game upscaler move to DroidDeck-Bionic may have waited for this install to end, failed or not.
-            if (attempted && !startingSession && retryDirectory == null) runCatching { UpscaleRunner.retryIfFree(context) }
+            if (attempted && !startingSession) runCatching {
+                resumeUpscalerMoves(context, tool, retryDirectory, succeeded)
+            }
         }
+    }
+
+    internal fun resumeUpscalerMoves(context: Context, tool: Tool, retryDirectory: String?, succeeded: Boolean) {
+        // A local retry must not trigger a download. Only wake queued moves
+        // once the official Bionic build they use has finished registration.
+        if (retryDirectory != null && (!succeeded || tool.id != BIONIC ||
+                installed(context, tools.first { it.id == BIONIC }) == null)) return
+        UpscaleRunner.retryIfFree(context)
     }
 
     private fun fetchArchive(context: Context, tool: Tool, asset: Asset, archive: File, onProgress: (String, Int) -> Unit,
