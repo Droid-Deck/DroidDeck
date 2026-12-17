@@ -27,7 +27,7 @@ class StorageSummary(
     }.toString()
 
     companion object {
-        private const val VERSION = 1
+        private const val VERSION = 2
 
         fun of(r: StorageReport) = StorageSummary(
             r.at, r.total, r.free, r.buckets, StorageState.safeBytes(r),
