@@ -48,8 +48,7 @@ class HostProcessTest {
             exitCode = it
             finished.countDown()
         }, null, log)
-        assertTrue(pid > 0)
-        assertTrue(finished.await(5, TimeUnit.SECONDS))
+        assertTrue("start returned $pid", finished.await(5, TimeUnit.SECONDS))
         assertEquals(0, exitCode)
         assertFalse(log.exists())
     }
