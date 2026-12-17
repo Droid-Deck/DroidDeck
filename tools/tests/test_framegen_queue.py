@@ -195,6 +195,40 @@ class FramegenQueueTest(unittest.TestCase):
         self.check('refused-pass')
         self.check('refused-fence')
 
+    def test_generation_cadence_tracks_selected_draws_instead_of_hud_commits(self):
+        scene = function((SRC / 'compositor.c').read_text(), 'render_scene')
+        budget = scene[scene.index('vkp_framegen_set_room(', scene.index('tell_overlay_planes(')):
+                       scene.index('sc_layer_present_generated(&dl.d[li]')]
+        self.assertIn('framegen_room(&ls->fg_cadence', budget)
+        self.assertNotIn('g_content_fps', budget)
+        source = '''#include "framegen_fit.h"
+#include <assert.h>
+int main(void) {
+    struct framegen_cadence game = {0}, menu = {0};
+    float left = 0;
+    int generated = 0;
+    uint64_t scene = 0;
+    for (int tick = 0; tick < 120; tick++) {
+        if (tick % 2) continue;  /* HUD commits at 60 Hz, game scenes arrive at 30 Hz */
+        float room = framegen_room(&game, ++scene, tick * 1000000000LL / 60, 60000);
+        generated += framegen_fit(1, room, &left);
+    }
+    assert(generated == 60);
+    assert(framegen_room(&menu, ++scene, 2000000000LL, 60000) == 0);
+    assert(framegen_room(&game, ++scene, 2016666667LL, 60000) == 0);
+    for (int i = 1; i <= 20; i++) {
+        float room = framegen_room(&game, ++scene, 2016666667LL + i * 16666667LL, 60000);
+        assert(room > 0.99f && room < 1.01f);
+    }
+    assert(framegen_room(&game, ++scene, 4000000000LL, 60000) == 0);
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / 'cadence'
+            subprocess.run([os.environ.get('CC', 'cc'), '-std=gnu11', '-I', str(SRC), '-x', 'c', '-', '-o', str(binary)],
+                           input=source, text=True, check=True)
+            subprocess.run([str(binary)], check=True)
+
     def test_no_more_images_than_the_panel_has_refreshes(self):
         source = '''#include "framegen_fit.h"
 #include <stdio.h>

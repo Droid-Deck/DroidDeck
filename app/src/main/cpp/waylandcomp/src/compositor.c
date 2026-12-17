@@ -41,6 +41,7 @@
 #include "relative-pointer-unstable-v1-server-protocol.h"
 #include "vk_present.h"
 #include "framegen_bridge.h"
+#include "framegen_fit.h"
 #include <pthread.h>
 #include "effects_chain.h"
 #include "cardboard.h"
@@ -242,6 +243,7 @@ struct surface {
 
 
     struct vkp_image *shm_img;
+    struct framegen_cadence fg_cadence;
     int black_fill;
     struct wl_resource *dmabuf;
     struct dmabuf_buffer *dmabuf_buf;
@@ -3301,6 +3303,8 @@ static int on_pictures_finished(int fd, uint32_t mask, void *data) {
 }
 
 static void render_scene(int64_t scene_clock_ns) {
+    static uint64_t scene_id;
+    scene_id++;
     g_scene_due_ns = scene_next_due(scene_clock_ns, g_scene_due_ns, g_fps_limit);
     if (atomic_load(&g_stream_on)) {
         g_dirty_since_ns = 0;
@@ -3435,8 +3439,6 @@ static void render_scene(int64_t scene_clock_ns) {
     const int pass_on = fx_on || framegen;
     tell_overlay_planes(scene_clock_ns);
     const int queues = framegen && vkp_framegen_queues();
-    vkp_framegen_set_room(queues && g_content_fps > 0
-                              ? (float)atomic_load(&g_output_refresh_mhz) / 1000.0f / (float)g_content_fps : 0.0f);
     const int fg_layer = framegen && !g_mirror_capture && hdr_route == 0 && (queues || framegen_fits_layer());
     g_framegen_layer = fg_layer;
     /* Linear with the ZeroFG pacer: composed through a plain copy, so the pacer times the game's frames too. */
@@ -3489,6 +3491,9 @@ static void render_scene(int64_t scene_clock_ns) {
         const int fg_pass = framegen && li >= 0 && framegen_composed_pass(fx_pass, queues, over);
         sc_layer_select_surface(framegen && li >= 0 ? ls : NULL);
         if (framegen && li >= 0) settle_unwaited();
+        vkp_framegen_set_room(queues && li >= 0 && ls && !vkp_framegen_lsfg_npu()
+                              ? framegen_room(&ls->fg_cadence, scene_id, now_ns(), atomic_load(&g_output_refresh_mhz))
+                              : 0.0f);
         struct sc_layer_submission submission = {0};
         const int generated = (framegen && li >= 0)
                                   ? sc_layer_present_generated(&dl.d[li], 1, NULL, w, h, fg_pass,
