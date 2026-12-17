@@ -911,9 +911,10 @@ object ComponentsManager {
                     }
                     if (managed(comp)) continue
                     if (comp == "dxvk" && q.optBoolean("rollback") &&
-                        (state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)?.let {
-                            it.optString("file") != q.optString("rollbackExpectedFile") || it.optString("protonVersion") != q.optString("rollbackExpectedVersion") || !it.optBoolean("auto")
-                        } != false)) {
+                        (p.version != q.optString("rollbackExpectedVersion") ||
+                            state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)?.let {
+                                it.optString("file") != q.optString("rollbackExpectedFile") || it.optString("protonVersion") != q.optString("rollbackExpectedVersion") || !it.optBoolean("auto")
+                            } != false)) {
                         comps.remove(comp)
                         continue
                     }
