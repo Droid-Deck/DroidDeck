@@ -569,7 +569,7 @@ private fun CleanUpDialog(report: StorageReport, sessionRunning: Boolean, onDism
                         checked = preserveGameFiles,
                         onCheckedChange = { checked ->
                             if (!StorageState.setGameFilePreservation(ctx, checked)) {
-                                Toast.makeText(ctx, R.string.storage_keep_game_files_save_failed, Toast.LENGTH_LONG).show()
+                                Toast.makeText(ctx, ctx.getString(R.string.storage_failed, ctx.getString(R.string.storage_keep_game_files)), Toast.LENGTH_LONG).show()
                             }
                         },
                     )
