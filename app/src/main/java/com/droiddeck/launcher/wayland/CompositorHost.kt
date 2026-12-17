@@ -34,7 +34,7 @@ object CompositorHost {
         val choreographer = Choreographer.getInstance()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             choreographer.postVsyncCallback { data ->
-                if (generation != vsyncGeneration) return@postVsyncCallback
+                if (!vsyncRunning || generation != vsyncGeneration) return@postVsyncCallback
                 val lines = data.frameTimelines
                 val line = data.preferredFrameTimeline
                 val period = if (lines.size > 1) {
@@ -49,7 +49,7 @@ object CompositorHost {
             return
         }
         choreographer.postFrameCallback { frameTimeNanos ->
-            if (generation != vsyncGeneration) return@postFrameCallback
+            if (!vsyncRunning || generation != vsyncGeneration) return@postFrameCallback
             WaylandCompositor.nativeVsync(frameTimeNanos)
             if (vsyncRunning) postVsync(generation)
         }
@@ -132,15 +132,18 @@ object CompositorHost {
 
     @Synchronized
     fun resize(surface: Surface, rearm: () -> Unit) {
-        if (!started) return
+        // A holder can still receive size changes after XR has taken the clock.
+        if (!started || attached !== surface) return
         WaylandCompositor.nativeSetFrameGenArmed(false, 0, 0)
         xrHandoff.supersede()
         WaylandCompositor.nativeLog("screen", "surface resized: rebinding the window, frame generation re-armed after")
         WaylandCompositor.nativeSetSurface(null)
-        attached = surface
         WaylandCompositor.nativeSetSurface(surface)
         resumeVsync()
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(rearm, 600)
+        val generation = vsyncGeneration
+        Handler(android.os.Looper.getMainLooper()).postDelayed({
+            if (synchronized(this) { attached === surface && vsyncRunning && generation == vsyncGeneration }) rearm()
+        }, 600)
     }
 
     fun rearmFrameGen(rearm: () -> Unit) {
