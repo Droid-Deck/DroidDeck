@@ -1360,19 +1360,24 @@ static void feedback_refused(void) {
     assert(nshown == 5 && shown[4] == 29 && presented == 2 && discarded == 1);
 }
 
-static void backlog_handoff(int reuse) {
-    struct surface a = {0}, b = {0};
+enum handoff_kind { OTHER_WINDOW, REUSED_ADDRESS, REMAP, REMAP_PARENT, RESELECT, RESHOW };
+static void backlog_handoff(enum handoff_kind kind) {
+    struct surface a = {0}, b = {0}, parent = {.children = &a};
     generations = 0;
     for (int i = 0; i < 8; i++) {
         tracked_frame(&a, 1u << i);
         finish(1);
         sc_layer_queue_pump(0);
     }
-    assert(nshown == 8 && ncompletions == 8);
-    if (reuse) detach_display_feedback(&a);
-    struct surface *next = reuse ? &a : &b;
+    assert(nshown == 8 && ncompletions == 8 && sc_layer_queue_fd() < 0);
+    if (kind == REUSED_ADDRESS || kind == REMAP) cancel_layer_tree(&a, 0);
+    if (kind == REUSED_ADDRESS) detach_display_feedback(&a);
+    if (kind == REMAP_PARENT) cancel_layer_tree(&parent, 0);
+    if (kind == RESELECT) sc_layer_select_surface(&b);
+    if (kind == RESHOW) sc_layer_hide();
+    struct surface *next = kind == OTHER_WINDOW ? &b : &a;
     sc_layer_select_surface(next);
-    tracked_frame(next, reuse ? 0 : 256);
+    tracked_frame(next, kind == REUSED_ADDRESS ? 0 : 256);
     finish(1);
     sc_layer_queue_pump(0);
     assert(in_order() == 9 && !presented && !discarded);
@@ -1386,7 +1391,7 @@ static void backlog_handoff(int reuse) {
     }
     assert(in_order() == 16 && discarded == (1u << 16));
     drain();
-    assert(presented == (reuse ? 0xfeff : 0xffff));
+    assert(presented == (kind == REUSED_ADDRESS ? 0xfeff : 0xffff));
 }
 
 static void feedback_backlog(void) {
@@ -1451,8 +1456,12 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "watch-reuse")) watch_reuse();
     else if (!strcmp(name, "handoff")) handoff();
     else if (!strcmp(name, "feedback-backlog")) feedback_backlog();
-    else if (!strcmp(name, "backlog-handoff")) backlog_handoff(0);
-    else if (!strcmp(name, "backlog-reuse")) backlog_handoff(1);
+    else if (!strcmp(name, "backlog-handoff")) backlog_handoff(OTHER_WINDOW);
+    else if (!strcmp(name, "backlog-reuse")) backlog_handoff(REUSED_ADDRESS);
+    else if (!strcmp(name, "backlog-remap")) backlog_handoff(REMAP);
+    else if (!strcmp(name, "backlog-parent")) backlog_handoff(REMAP_PARENT);
+    else if (!strcmp(name, "backlog-reselect")) backlog_handoff(RESELECT);
+    else if (!strcmp(name, "backlog-reshow")) backlog_handoff(RESHOW);
     else if (!strcmp(name, "feedback-refused")) feedback_refused();
     else if (!strcmp(name, "export-lost")) export_lost();
     else if (!strcmp(name, "effects")) { effects_on = 1; order(); }

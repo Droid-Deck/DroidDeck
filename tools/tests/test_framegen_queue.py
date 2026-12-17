@@ -122,6 +122,11 @@ class FramegenQueueTest(unittest.TestCase):
         self.check('backlog-handoff')
         self.check('backlog-reuse')
 
+    def test_remapping_with_an_empty_gpu_queue_starts_a_fresh_display_backlog(self):
+        for name in ('backlog-remap', 'backlog-parent', 'backlog-reselect', 'backlog-reshow'):
+            with self.subTest(name=name):
+                self.check(name)
+
     def test_destroying_a_surface_cancels_only_its_own_pictures_even_without_feedback(self):
         self.check('surface-gone')
 

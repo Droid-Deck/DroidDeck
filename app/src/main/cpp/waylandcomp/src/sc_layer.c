@@ -1452,6 +1452,7 @@ void sc_layer_surface_gone(const void *owner) {
 }
 
 void sc_layer_select_surface(const void *owner) {
+    if (g_original_owner != owner) g_original_owner = NULL;
     for (int i = 0; i < g_queued_n; i++) {
         struct sc_layer_feedback *f = &g_queued[i].feedback;
         if (f->owner && f->owner != owner) cancel_picture(f);
@@ -1950,6 +1951,7 @@ void sc_layer_wait_pictures(void) {
 
 /* The game is shown another way now: nothing that is still on its way may follow. */
 static void queue_drop(struct layer *l) {
+    g_original_owner = NULL;
     g_queue_w = 0;
     vkp_framegen_queue_drop();
     while (g_queued_n) {
