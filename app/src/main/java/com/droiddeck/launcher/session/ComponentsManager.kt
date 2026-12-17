@@ -1588,8 +1588,8 @@ object ComponentsManager {
         val (plainNightly, arm64ecNightly) = adreno6xxNightlies(catalogItems, rejectedDxvkNightlies)
         val family = FORCED_PACKAGES.filter { it.matches(gpu) }.map { base ->
             if (gpu.family == GpuInfo.Family.A6XX) base.copy(
-                file = if (dxvkAuto) plainNightly?.file ?: base.file else base.file,
-                release = if (dxvkAuto) plainNightly?.release ?: base.release else base.release,
+                file = if (SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.MANUAL) plainNightly?.file ?: base.file else base.file,
+                release = if (SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.MANUAL) plainNightly?.release ?: base.release else base.release,
                 autoFile = arm64ecNightly?.file ?: base.autoFile,
                 autoRelease = arm64ecNightly?.release ?: base.autoRelease,
             ) else base
