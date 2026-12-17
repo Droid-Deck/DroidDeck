@@ -33,7 +33,38 @@ object WirelessAdbFix {
     class Operation {
         private var active = true
 
-        @Synchronized fun cancel() { active = false }
+        private var commandRunning = false
+        private var afterCommand: (() -> Unit)? = null
+
+        fun cancel(onIdle: () -> Unit = {}) {
+            synchronized(this) {
+                active = false
+                if (commandRunning) {
+                    afterCommand = onIdle
+                    return
+                }
+            }
+            onIdle()
+        }
+
+        // Admit one command atomically with cancellation, without holding the UI thread on ADB I/O.
+        internal fun command(action: () -> ShellResult): ShellResult {
+            synchronized(this) {
+                check(active) { "Wireless ADB operation cancelled" }
+                check(!commandRunning)
+                commandRunning = true
+            }
+            try {
+                return action()
+            } finally {
+                val notify = synchronized(this) {
+                    commandRunning = false
+                    afterCommand.also { afterCommand = null }
+                }
+                notify?.invoke()
+            }
+        }
+
         @Synchronized fun isCurrent(): Boolean = active
         @Synchronized fun commit(action: () -> Unit) {
             check(active) { "Wireless ADB operation cancelled" }
@@ -96,13 +127,12 @@ object WirelessAdbFix {
         sdk: Int,
         legacySyncPending: Boolean = false,
         recoverLegacySync: Boolean = false,
-        stillCurrent: () -> Boolean = { true },
+        operation: Operation = Operation(),
         shell: (String) -> ShellResult,
     ): LimitChangeResult {
         check(!enabled || !legacySyncPending || recoverLegacySync) { "Legacy DeviceConfig sync recovery requires confirmation" }
         val guardedShell: (String) -> ShellResult = { command ->
-            check(stillCurrent()) { "Wireless ADB operation cancelled" }
-            shell(command)
+            operation.command { shell(command) }
         }
         val changes = PhantomProcessLimit.shellCommands(enabled, sdk).map { it to runShell(guardedShell, it) }
         val readings = readLimit { runShell(guardedShell, it) }
@@ -128,7 +158,7 @@ object WirelessAdbFix {
         )
         if (!enabled || !legacySyncPending || !normal.confirmed) return normal
         val recovery = LegacyDeviceConfigSync.recover(guardedShell)
-        val confirmed = recovery.confirmed && stillCurrent()
+        val confirmed = recovery.confirmed && operation.isCurrent()
         return normal.copy(
             confirmed = confirmed,
             diagnostics = "$diagnostics\n${recovery.diagnostics}",
@@ -409,8 +439,8 @@ object WirelessAdbFix {
         val legacySyncPending = requireLegacySyncConsent(context, enabled, recoverLegacySync)
         usingLocalHost(host, { context.getString(R.string.adbfix_local_only) }) { localHost ->
             loadOrCreateIdentity(context.applicationContext)
-            val result = Kadb.create(localHost, port).use { adb ->
-                val result = changeLimit(enabled, Build.VERSION.SDK_INT, legacySyncPending, recoverLegacySync, operation::isCurrent) { command ->
+            val result = Kadb.create(localHost, port, connectTimeout = 2_000, socketTimeout = 5_000).use { adb ->
+                val result = changeLimit(enabled, Build.VERSION.SDK_INT, legacySyncPending, recoverLegacySync, operation) { command ->
                     val response = adb.shell(command)
                     ShellResult(response.exitCode, response.output, response.allOutput)
                 }

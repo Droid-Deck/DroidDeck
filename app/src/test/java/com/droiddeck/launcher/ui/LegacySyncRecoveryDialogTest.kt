@@ -95,6 +95,30 @@ class LegacySyncRecoveryDialogTest {
     }
 
     @Test
+    fun ordinaryPairingCanReopenItsGuideWithoutRestartingTheService() {
+        assertTrue(WirelessAdbPairingService.start(activity))
+        assertNotNull(shadowOf(activity).nextStartedService)
+        for (active in listOf(Stage.Waiting, Stage.CodeNeeded("retry"))) {
+            stage.value = active
+            assertTrue(WirelessAdbPairingService.start(activity))
+            assertEquals(active, stage.value)
+            assertNull(shadowOf(activity).nextStartedService)
+        }
+        stage.value = Stage.Working("Applying")
+        assertFalse(WirelessAdbPairingService.start(activity))
+        assertNull(shadowOf(activity).nextStartedService)
+    }
+
+    @Test
+    fun ordinaryPairingCannotJoinLegacyRecovery() {
+        assertTrue(WirelessAdbPairingService.start(activity, enableLimit = true, recoverLegacySync = true))
+        assertNotNull(shadowOf(activity).nextStartedService)
+        assertFalse(WirelessAdbPairingService.start(activity))
+        assertEquals(Stage.Waiting, stage.value)
+        assertNull(shadowOf(activity).nextStartedService)
+    }
+
+    @Test
     fun cancellingLegacyPairingStartsNeitherServiceNorGuide() {
         markLegacyRepair()
         var guideStarts = 0

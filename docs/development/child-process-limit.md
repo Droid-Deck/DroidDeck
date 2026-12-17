@@ -91,8 +91,12 @@ before starting either the pairing service or its guide. The confirmed recovery
 intent travels with that pairing session. Cancellation starts neither. If another
 pairing is active, the app leaves it running and asks the user to retry after it
 finishes. The new guide stays closed so the earlier result cannot acknowledge
-the recovery. A canceled session must not begin settings writes after its
-connection-port discovery ends.
+the recovery. An ordinary pairing can reopen its own guide while waiting for
+a code. This does not restart the service or join a recovery session.
+
+Cancellation stops admission of new commands immediately. The service waits
+for any command already admitted to return before reporting idle, without
+blocking the UI thread. Cancellation cannot roll back a command sent to Android.
 A partial recovery failure refreshes the process status while preserving its
 specific diagnostic and the recovery marker. A typed partial-recovery error is
 not retried as a stale connection; port rediscovery still handles connection

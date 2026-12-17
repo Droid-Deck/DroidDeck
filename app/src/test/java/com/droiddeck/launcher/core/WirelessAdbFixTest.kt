@@ -19,7 +19,7 @@ class WirelessAdbFixTest {
     fun cancelledPairingDoesNotStartAnySettingsCommands() {
         val commands = mutableListOf<String>()
         val result = WirelessAdbFix.changeLimit(true, 33, legacySyncPending = true, recoverLegacySync = true,
-            stillCurrent = { false }) { command ->
+            operation = WirelessAdbFix.Operation().apply { cancel() }) { command ->
             commands += command
             WirelessAdbFix.ShellResult(0, "true")
         }
@@ -30,14 +30,14 @@ class WirelessAdbFixTest {
 
     @Test
     fun cancellationDuringLegacyModeReadPreventsTheDeviceWideWrite() {
-        var active = true
+        val operation = WirelessAdbFix.Operation()
         val commands = mutableListOf<String>()
         val shell = Shell(global = WirelessAdbFix.ShellResult(0, "true"), maxPhantom = WirelessAdbFix.ShellResult(0, "32"))
         val result = WirelessAdbFix.changeLimit(true, 33, legacySyncPending = true, recoverLegacySync = true,
-            stillCurrent = { active }) { command ->
+            operation = operation) { command ->
             commands += command
             if (command == LegacyDeviceConfigSync.GET_MODE) {
-                active = false
+                operation.cancel()
                 WirelessAdbFix.ShellResult(0, "persistent")
             } else shell.execute(command)
         }
@@ -50,14 +50,14 @@ class WirelessAdbFixTest {
 
     @Test
     fun cancellationDuringTheFinalSyncReadDoesNotConfirmAStaleRecovery() {
-        var active = true
+        val operation = WirelessAdbFix.Operation()
         var mode = "persistent"
         val shell = Shell(global = WirelessAdbFix.ShellResult(0, "true"), maxPhantom = WirelessAdbFix.ShellResult(0, "32"))
         val result = WirelessAdbFix.changeLimit(true, 33, legacySyncPending = true, recoverLegacySync = true,
-            stillCurrent = { active }) { command ->
+            operation = operation) { command ->
             when (command) {
                 LegacyDeviceConfigSync.GET_MODE -> {
-                    if (mode == "none") active = false
+                    if (mode == "none") operation.cancel()
                     WirelessAdbFix.ShellResult(0, mode)
                 }
                 LegacyDeviceConfigSync.RESTORE -> {

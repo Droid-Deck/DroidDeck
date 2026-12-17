@@ -99,6 +99,7 @@ class WirelessAdbPairingService : Service() {
         operation = WirelessAdbFix.Operation()
         session++
         resetKeypad()
+        ordinaryPairing = !enableLimit && !recoverSync
         limitEnabled = enableLimit
         recoverLegacySync = enableLimit && recoverSync
         pairingHost = null
@@ -232,12 +233,22 @@ class WirelessAdbPairingService : Service() {
         keypadToken = UUID.randomUUID().toString()
     }
 
-    private fun finish(stage: Stage) {
-        operation.cancel()
-        session++
-        resetKeypad()
+    private fun endSession(onIdle: () -> Unit) {
+        val owner = ++session
         main.removeCallbacks(timeout)
         stopDiscovery()
+        operation.cancel {
+            if (Looper.myLooper() == main.looper) onIdle()
+            else main.post { if (owner == session) onIdle() }
+        }
+    }
+
+    private fun finish(stage: Stage) {
+        resetKeypad()
+        endSession { publishResult(stage) }
+    }
+
+    private fun publishResult(stage: Stage) {
         publish(stage)
         val manager = getSystemService(NotificationManager::class.java)
         manager?.cancel(KEYPAD_NOTIFICATION_ID)
@@ -258,12 +269,10 @@ class WirelessAdbPairingService : Service() {
     }
 
     override fun onDestroy() {
-        operation.cancel()
-        session++
         getSystemService(NotificationManager::class.java)?.cancel(KEYPAD_NOTIFICATION_ID)
-        main.removeCallbacks(timeout)
-        stopDiscovery()
-        if (current.value.let { it is Stage.Waiting || it is Stage.CodeNeeded || it is Stage.Working }) publish(Stage.Idle)
+        endSession {
+            if (current.value.let { it is Stage.Waiting || it is Stage.CodeNeeded || it is Stage.Working }) publish(Stage.Idle)
+        }
         super.onDestroy()
     }
 
@@ -410,6 +419,7 @@ class WirelessAdbPairingService : Service() {
         private const val EXTRA_RECOVER_LEGACY_SYNC = "recover_legacy_sync"
         private const val TIMEOUT_MS = 5 * 60_000L
 
+        private var ordinaryPairing = false
         private val current = MutableStateFlow<Stage>(Stage.Idle)
         val stage: StateFlow<Stage> = current
 
@@ -418,6 +428,8 @@ class WirelessAdbPairingService : Service() {
         @MainThread
         fun start(context: Context, enableLimit: Boolean = false, recoverLegacySync: Boolean = false): Boolean {
             val previous = current.value
+            val ordinary = !enableLimit && !recoverLegacySync
+            if (ordinary && ordinaryPairing && (previous is Stage.Waiting || previous is Stage.CodeNeeded)) return true
             if (previous is Stage.Waiting || previous is Stage.CodeNeeded || previous is Stage.Working) {
                 Toast.makeText(context, R.string.adbpair_busy, Toast.LENGTH_LONG).show()
                 return false
@@ -427,6 +439,7 @@ class WirelessAdbPairingService : Service() {
                 .putExtra(EXTRA_RECOVER_LEGACY_SYNC, enableLimit && recoverLegacySync)
             val service = if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
             if (service == null) return false
+            ordinaryPairing = ordinary
             context.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
             publish(Stage.Waiting)
             return true

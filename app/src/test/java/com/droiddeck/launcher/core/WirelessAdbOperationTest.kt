@@ -24,6 +24,51 @@ class WirelessAdbOperationTest {
     }
 
     @Test
+    fun cancellationDefersIdleUntilTheAdmittedCommandReturnsAndRejectsAnotherWrite() {
+        val operation = WirelessAdbFix.Operation()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val idle = CountDownLatch(1)
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val command = executor.submit {
+                operation.command {
+                    entered.countDown()
+                    check(release.await(5, TimeUnit.SECONDS))
+                    WirelessAdbFix.ShellResult(0, "")
+                }
+            }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            operation.cancel { idle.countDown() }
+            assertFalse(operation.isCurrent())
+            assertEquals(1L, idle.count)
+            release.countDown()
+            command.get(5, TimeUnit.SECONDS)
+            assertEquals(0L, idle.count)
+            assertThrows(IllegalStateException::class.java) {
+                operation.command { throw AssertionError("Command started after cancellation") }
+            }
+        } finally {
+            release.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun failedCommandReleasesPendingCancellation() {
+        val operation = WirelessAdbFix.Operation()
+        var idle = false
+        assertThrows(java.io.IOException::class.java) {
+            operation.command {
+                operation.cancel { idle = true }
+                assertFalse(idle)
+                throw java.io.IOException("connection closed")
+            }
+        }
+        assertTrue(idle)
+    }
+
+    @Test
     fun cancellationCannotFinishInTheMiddleOfResultPublication() {
         val operation = WirelessAdbFix.Operation()
         val entered = CountDownLatch(1)
