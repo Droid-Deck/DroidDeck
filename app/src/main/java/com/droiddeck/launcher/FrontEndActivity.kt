@@ -964,7 +964,15 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     private fun readGameIntent(request: Intent, fresh: Boolean = true) {
         request.getStringExtra(com.droiddeck.launcher.stores.download.StoreDownloadService.EXTRA_NAV)?.let { navRequest = it; request.removeExtra(com.droiddeck.launcher.stores.download.StoreDownloadService.EXTRA_NAV) }
-        request.data?.let(com.droiddeck.launcher.nexus.NexusInstaller::parseLink)?.let { link ->
+        request.data?.takeIf { com.droiddeck.launcher.nexus.NexusOAuth.available && com.droiddeck.launcher.nexus.NexusOAuth.isCallback(it) }?.let { uri ->
+            if (fresh && request.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) com.droiddeck.launcher.nexus.NexusOAuth.receive(this, uri)
+            navRequest = com.droiddeck.launcher.ui.NEXUS_TAB
+            request.data = null
+            gameLinkReading = false
+            syncDualPanel()
+            return
+        }
+        request.data?.takeIf { com.droiddeck.launcher.nexus.NexusOAuth.available }?.let(com.droiddeck.launcher.nexus.NexusInstaller::parseLink)?.let { link ->
             com.droiddeck.launcher.nexus.NexusInstaller.incoming = link
             navRequest = com.droiddeck.launcher.ui.NEXUS_TAB
             request.data = null
@@ -984,7 +992,9 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         }
         request.data?.takeIf { it.scheme == "droiddeck" && it.host == "settings" }?.let { uri ->
             val section = uri.pathSegments.firstOrNull()
-            navRequest = if (section in setOf("storage", "sync", "downloads", "decky", "boot-movies", "npu", "nexus")) section
+            val tabs = setOf("storage", "sync", "downloads", "decky", "boot-movies", "npu") +
+                if (com.droiddeck.launcher.nexus.NexusOAuth.available) setOf("nexus") else emptySet()
+            navRequest = if (section in tabs) section
                 else "settings:" + (com.droiddeck.launcher.ui.SettingsSection.of(section) ?: com.droiddeck.launcher.ui.SettingsSection.OVERVIEW).key
             request.data = null
             gameLinkReading = false
@@ -2211,8 +2221,9 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             com.droiddeck.launcher.ui.DualScreenPanel.yieldTo(taskId, true)
             window.decorView.postDelayed({ if (hasWindowFocus()) com.droiddeck.launcher.ui.DualScreenPanel.yieldTo(taskId, false) }, 1500)
         }
+        val launchDisplay = if (outside && options == null) com.droiddeck.launcher.ui.DualScreenPanel.outsideLaunchDisplay(ownDisplayId()) else null
         try {
-            super.startActivityForResult(intent, requestCode, options)
+            super.startActivityForResult(intent, requestCode, launchDisplay?.let { ActivityOptions.makeBasic().setLaunchDisplayId(it).toBundle() } ?: options)
         } catch (e: RuntimeException) {
             if (outside) com.droiddeck.launcher.ui.DualScreenPanel.yieldTo(taskId, false)
             throw e
@@ -2670,7 +2681,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     private fun refreshSecondScreenDisplays() {
         if (!::displayManager.isInitialized) return
-        val ownDisplayId = if (android.os.Build.VERSION.SDK_INT >= 30) display?.displayId ?: android.view.Display.DEFAULT_DISPLAY else @Suppress("DEPRECATION") windowManager.defaultDisplay.displayId
+        val ownDisplayId = ownDisplayId()
         dualScreenMode = SessionPrefs.dualScreenMode(this)
         secondScreenDisplays = SecondScreenDisplays.available(displayManager, ownDisplayId)
         ownScreen = ownDisplayId.takeIf { it != Display.DEFAULT_DISPLAY }?.let { id ->
@@ -2684,6 +2695,9 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         dualDisplayId = target?.displayId ?: -1
         syncDualPanel()
     }
+
+    private fun ownDisplayId(): Int =
+        if (android.os.Build.VERSION.SDK_INT >= 30) display?.displayId ?: android.view.Display.DEFAULT_DISPLAY else @Suppress("DEPRECATION") windowManager.defaultDisplay.displayId
 
     private fun syncDualPanel() {
         if (launchPending()) return
