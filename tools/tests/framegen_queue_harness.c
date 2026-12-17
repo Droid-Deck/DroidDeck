@@ -51,6 +51,7 @@ ASurfaceTransaction *display_begin(void);
 void display_buffer(int slot);
 void display_complete(void *ctx, void (*fn)(void *, void *));
 void display_time(int64_t ns);
+void display_dataspace(int32_t ds);
 void display_apply(void);
 
 #define LAYER_IMAGE 1000
@@ -72,6 +73,7 @@ static void shown_adapter(void *ctx, void *stats) { on_shown(ctx, stats); }
 static void set_complete(ASurfaceTransaction *t, void *ctx, sc_complete_fn fn) { on_shown = fn; display_complete(ctx, shown_adapter); }
 static int release_fence(ASurfaceTransactionStats *s, ASurfaceControl *c) { return -1; }
 static void set_time(ASurfaceTransaction *t, int64_t ns) { display_time(ns); }
+static void set_dataspace(ASurfaceTransaction *t, ASurfaceControl *s, int32_t ds) { display_dataspace(ds); }
 
 int AHardwareBuffer_allocate(const AHardwareBuffer_Desc *d, AHardwareBuffer **b) { return -1; }
 void AHardwareBuffer_describe(const AHardwareBuffer *b, AHardwareBuffer_Desc *d) { *d = (AHardwareBuffer_Desc){0}; }
@@ -87,6 +89,7 @@ void layer_setup(void) {
     api.txApply = tx_apply; api.setBuffer = set_buffer; api.setZOrder = set_z; api.setVisibility = set_visible;
     api.setGeometry = set_geometry; api.setBufferTransparency = set_visible; api.reparent = set_parent;
     api.setOnComplete = set_complete; api.prevReleaseFence = release_fence; api.setDesiredPresentTime = set_time;
+    api.setBufferDataSpace = set_dataspace;
     struct layer *l = layer_of(SC_LAYER_GAME);
     for (int i = 0; i < POOL_MAX; i++) {
         g_ahbs[i].slot = i;
@@ -109,6 +112,7 @@ int layer_busy(void) {
 #include "vk_present.h"
 #include "framegen_bridge.h"
 #include "sc_layer.h"
+#include "droiddeck_color.h"
 #include "blend_pass.h"
 #include "effects_chain.h"
 #include "hdr_compose.h"
@@ -248,6 +252,9 @@ static VkResult bind_memory(VkDevice d, VkImage i, VkDeviceMemory m, VkDeviceSiz
 
 /* ---------- the display ---------- */
 static int shown[4096], nshown, pending_slot;
+static int32_t dataspace;
+static int64_t previous_ns;
+void display_dataspace(int32_t ds) { dataspace = ds; }
 enum { PERIOD = 8333333 };
 static int64_t now = 1000000000LL, pending_ns, last_ns, close_presents;
 int test_clock(clockid_t id, struct timespec *t) {
@@ -264,6 +271,7 @@ void display_apply(void) {
         assert(last_use[LAYER + pending_slot] <= completed);   /* a finished picture */
         shown[nshown++] = tags[LAYER + pending_slot];
         close_presents += pending_ns - last_ns < PERIOD * 3 / 4;
+        previous_ns = last_ns;
         last_ns = pending_ns;
     }
     pending_slot = -1;
@@ -291,6 +299,8 @@ int vkp_framegen_run(VkCommandBuffer c, VkImage s, VkImageView v, int w, int h, 
 int vkp_framegen_queues(void) { return engine_on && !waits && vkp_queue_supported(); }
 void vkp_framegen_set_paced_route(int composed) {}
 int vkp_framegen_pass_queues(void) { return !zerofg_pass && vkp_framegen_queues(); }
+void adrenotools_set_context_priority(uint32_t priority) { (void)priority; }
+uint32_t adrenotools_context_priority_raised(void) { return 0; }
 void vkp_framegen_presented(int n) {}
 void vkp_framegen_timing_submitted(void) {}
 void vkp_framegen_timing_completed(void) {}
@@ -375,7 +385,6 @@ void blendp_destroy(void) {}
 void blendp_forget_image(VkImage i) {}
 void blendp_begin_frame(void) {}
 int blendp_draw(VkCommandBuffer c, VkImage s, VkFormat sf, int sw, int sh, int sg, VkImage d, VkFormat df, int dw, int dh, const VkImageBlit *b) { return -1; }
-struct droiddeck_color;
 int droiddeck_color_requested(void) { return 0; }
 float droiddeck_color_sdr_white(void) { return 203.0f; }
 float droiddeck_color_desired_headroom(const struct droiddeck_color *c, char *why, size_t n) { return 0.0f; }
@@ -415,6 +424,30 @@ static void order(void) {
     }
     drain();
     assert(in_order() == 400 && nshown == 400 * 3 && blocked == 0 && idles == 0 && close_presents == 0);
+}
+
+/* Leave six pictures outstanding at a four-refresh cadence. The next group loses one generated picture. */
+static void cut_colour(void) {
+    for (int i = 0; i < 2; i++) {
+        frame();
+        finish(1);
+        sc_layer_queue_pump(0);
+        now += 4 * PERIOD;
+        sc_layer_frame_timeline(now + 2 * PERIOD, now + PERIOD, PERIOD);
+    }
+    struct droiddeck_color color = {.dataspace = DROIDDECK_ADATASPACE_BT2020_PQ};
+    frame_number++;
+    assert(sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, &color) == 2);
+    color.dataspace = DROIDDECK_ADATASPACE_UNKNOWN;
+    assert(nshown == 6 && dataspace == DROIDDECK_ADATASPACE_UNKNOWN);
+    finish(1);
+    sc_layer_queue_pump(0);
+    assert(nshown == 8 && shown[6] == 31 && shown[7] == 39);
+    assert(last_ns - previous_ns == PERIOD);
+    assert(dataspace == DROIDDECK_ADATASPACE_BT2020_PQ);
+    frame();
+    drain();
+    assert(dataspace == DROIDDECK_ADATASPACE_UNKNOWN);
 }
 
 /* The GPU is always two frames behind, as a game that fills it leaves it. */
@@ -618,6 +651,7 @@ int main(int argc, char **argv) {
     if (!strcmp(name, "order")) order();
     else if (!strcmp(name, "effects")) { effects_on = 1; order(); }
     else if (!strcmp(name, "behind")) behind();
+    else if (!strcmp(name, "cut-colour")) cut_colour();
     else if (!strcmp(name, "slow")) slow();
     else if (!strcmp(name, "mixed")) mixed();
     else if (!strcmp(name, "stopped")) stopped();

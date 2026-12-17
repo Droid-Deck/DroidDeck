@@ -154,6 +154,7 @@ struct slot {
     int release_fd;
     int busy;
     uint64_t generation;
+    int64_t used_ns;
     int linear;
     int dmabuf_fd;
     uint32_t stride;
@@ -233,6 +234,8 @@ static int g_timeline_late;
 static int64_t g_cadence_seen_ns, g_cadence_gap_ns, g_cadence_target_ns;
 static int g_group_frames = 1, g_group_index;
 static int g_showing_queued;
+static int g_group_cut;        /* the group being shown left a generated image out */
+static int64_t g_cut_next_ns;  /* after such a group: the refresh the next one starts on (0: none) */
 static unsigned g_stat_aimed_next, g_stat_aimed_later, g_stat_aimed_even;
 static int g_two_logged;
 static AHardwareBuffer *g_blank;
@@ -350,10 +353,20 @@ static void apply_present_time(ASurfaceTransaction *tx, int game) {
     int64_t target = present + ahead * period;
     if (game && g_group_index > 0) {
         int64_t steps = (g_group_index * g_cadence_gap_ns / g_group_frames + period / 2) / period;
-        if (steps < g_group_index) steps = g_group_index;
+        if (steps < g_group_index || g_group_cut) steps = g_group_index;
         if (target < g_cadence_target_ns + steps * period) target = g_cadence_target_ns + steps * period;
     } else if (game) {
+        const int64_t earliest = target;
         target = cadence_target(now, target, period);
+        if (g_cut_next_ns) {
+            /* The group before this one left an image out and showed the rest back to back: this one starts one refresh
+             * before its even step, whether that step or the picture before it would have set its start. Each such
+             * group makes the queue one picture shorter. A start this picture can no longer make is not asked for.
+             * The value is used here once, at the first game picture after that group, and only for a picture shown
+             * from the queue: a group that ends early, or frame generation going off, leaves nothing behind. */
+            if (g_showing_queued && g_cut_next_ns > earliest - period / 2) g_cadence_target_ns = target = g_cut_next_ns;
+            g_cut_next_ns = 0;
+        }
     }
     if (game && g_showing_queued) {
         /* Of two pictures due in one refresh the display shows the newer alone. */
@@ -365,6 +378,12 @@ static void apply_present_time(ASurfaceTransaction *tx, int game) {
         last_ns = target;
     }
     if (game && g_group_frames > 1 && ++g_group_index >= g_group_frames) { g_group_index = 0; g_group_frames = 1; }
+    if (game && g_group_cut && g_group_index == 0) {
+        /* A group that left an image out: the next one is to start one refresh before its even step from this group's
+         * first picture. Where that refresh is this group's last picture or before it (more pictures than refreshes),
+         * the rule above puts the next group behind the last picture, as it did before. */
+        g_cut_next_ns = g_cadence_target_ns + ((g_cadence_gap_ns + period / 2) / period - 1) * period;
+    }
     if (planned > 0) {
         target = planned;
     }
@@ -1073,6 +1092,7 @@ static int present_slot_xform(struct layer *l, int idx, const int r[8], const st
     apply_colour(tx, l, color);
     pthread_mutex_lock(&g_lock);
     s->busy = 1;
+    s->used_ns = now_ns();
     l->cur_slot = idx;
     l->cur_t2_in_slot = -1;
     pthread_mutex_unlock(&g_lock);
@@ -1379,15 +1399,19 @@ static void queued_next(struct layer *l, int wait_ms) {
     pthread_mutex_lock(&g_lock);
     const int waiting = l->pending_callbacks;
     pthread_mutex_unlock(&g_lock);
+    int cut = 0;
     if (q.m > 0 && waiting > QUEUE_RESERVE) {
         q.m--;
         slots_idle(l, q.idx, q.m, q.m + 1);
+        cut = 1;
     } else if (q.m == 0 && waiting > QUEUE_RESERVE + 2) {
         slots_idle(l, q.idx, VKP_FG_MAX_GENERATIONS, VKP_FG_MAX_GENERATIONS + 1);
         return;
     }
     g_showing_queued = 1;
+    g_group_cut = cut;
     show_generated(l, q.idx, q.m, 1, q.r, q.coloured ? &q.color : NULL);
+    g_group_cut = 0;
     g_showing_queued = 0;
 }
 
@@ -2019,16 +2043,20 @@ void sc_layer_queue_pump(int make_room) {
             if (real_rot_idx >= 0 && real_rot_idx < POOL_MAX) slots_idle(l, &real_rot_idx, 0, 1);
             continue;
         }
+        int cut = 0;
         if (m > 0 && waiting > QUEUE_RESERVE) {
             m--;
             if (gen_idx[m] >= 0 && gen_idx[m] < POOL_MAX) slots_idle(l, gen_idx, m, m + 1);
+            cut = 1;
         } else if (m == 0 && waiting > QUEUE_RESERVE + 2) {
             if (real_rot_idx >= 0 && real_rot_idx < POOL_MAX) slots_idle(l, &real_rot_idx, 0, 1);
             continue;
         }
         while (g_queued_n) queued_next(l, 100);
         g_showing_queued = 1;
+        g_group_cut = cut;
         show_generated_t2(l, gen_idx, m, real_idx, real_rot_idx, t2.out_rot, r, (int)t2.w, (int)t2.h);
+        g_group_cut = 0;
         g_showing_queued = 0;
     }
 
@@ -2255,6 +2283,50 @@ int sc_layer_present_overlay(struct vkp_image *src, const int geo[8], int transl
     return overlay_shown(l, idx, geo, translucent);
 }
 
+#define POOL_IDLE_FREE_NS 10000000000LL
+
+static void free_idle_pools(void) {
+    static int64_t checked_ns;
+    const int64_t now = now_ns();
+    if (now - checked_ns < 1000000000LL) return;
+    checked_ns = now;
+    for (int i = 0; i < SC_LAYER_COUNT; i++) {
+        struct layer *l = &g_layers[i];
+        struct { AHardwareBuffer *ahb; struct vkp_image *img; int release_fd, dmabuf_fd; } gone[POOL_MAX];
+        int freed = 0, left = 0;
+        uint64_t bytes = 0;
+        pthread_mutex_lock(&g_lock);
+        for (int j = 0; j < POOL_MAX; j++) {
+            struct slot *s = &l->slots[j];
+            if (!s->ahb) continue;
+            if (j == l->cur_slot || s->busy || now - s->used_ns < POOL_IDLE_FREE_NS ||
+                (s->release_fd >= 0 && !fence_signalled(s->release_fd))) { left++; continue; }
+            gone[freed].ahb = s->ahb;
+            gone[freed].img = s->img;
+            gone[freed].release_fd = s->release_fd;
+            gone[freed].dmabuf_fd = s->linear ? s->dmabuf_fd : -1;
+            bytes += (uint64_t)s->w * (uint64_t)s->h * 4;
+            const uint64_t generation = s->generation + 1;
+            memset(s, 0, sizeof(*s));
+            s->release_fd = -1;
+            s->dmabuf_fd = -1;
+            s->generation = generation;
+            freed++;
+        }
+        pthread_mutex_unlock(&g_lock);
+        for (int k = 0; k < freed; k++) {
+            if (gone[k].release_fd >= 0) close(gone[k].release_fd);
+            if (gone[k].dmabuf_fd >= 0) vkp_framegen_t2_forget_fd(gone[k].dmabuf_fd);
+            if (gone[k].img) { vkp_image_forget_storage_view(gone[k].img); vkp_image_destroy(gone[k].img); }
+            AHardwareBuffer_release(gone[k].ahb);
+        }
+        if (freed)
+            droiddeck_log("layer", "%s: %d pool buffer%s unused for %lld s freed (about %llu MiB), %d kept", l->name,
+                          freed, freed == 1 ? "" : "s", POOL_IDLE_FREE_NS / 1000000000LL,
+                          (unsigned long long)(bytes >> 20), left);
+    }
+}
+
 static int hide_layer(struct layer *l) {
     if (!l->sc || !l->shown || api.state != 1) return 0;
     ASurfaceTransaction *tx = api.txCreate();
@@ -2289,11 +2361,13 @@ void sc_layer_hide(void) {
     if (g_layers[SC_LAYER_GAME].shown) hide_layer(&g_layers[SC_LAYER_GAME]);
     if (said && !g_layers[SC_LAYER_GAME].shown && !g_layers[SC_LAYER_OVERLAY].shown)
         droiddeck_log("layer", "layers hidden (scene is not a single fullscreen window)");
+    free_idle_pools();
 }
 
 void sc_layer_hide_overlay(void) {
     layers_init();
     struct layer *l = &g_layers[SC_LAYER_OVERLAY];
+    free_idle_pools();
     if (!l->sc) return;
     if (l->shown && hide_layer(l) != 0) return;
     retire_sc(l);

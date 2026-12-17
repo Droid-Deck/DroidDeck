@@ -8,10 +8,12 @@ import unittest
 
 # From the root as tools.tests.<name>, or with this folder on the path (CI, direct runs, another `tools` package).
 try:
+    from tools.tests.test_vk_pending_completion import function
     from tools.tests.test_vk_terminal_callers import vulkan_include
 except ModuleNotFoundError as e:
     if e.name not in ('tools', 'tools.tests'):
         raise
+    from test_vk_pending_completion import function
     from test_vk_terminal_callers import vulkan_include
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -100,6 +102,9 @@ class FramegenQueueTest(unittest.TestCase):
         for case in ('order', 'effects', 'behind'):
             self.check(case)
 
+    def test_shortened_group_keeps_its_colour_and_uses_consecutive_refreshes(self):
+        self.check('cut-colour')
+
     def test_every_picture_has_a_refresh_of_its_own(self):
         self.check('uneven')
 
@@ -162,8 +167,7 @@ int main(void) {
         # A source check: render_scene needs the whole compositor. The budget is kept between frames, so a route that
         # generates frames on the game's layer without setting it would use the one the last route left.
         text = (SRC / 'compositor.c').read_text()
-        start = text.index('static void render_scene(void) {')
-        scene = text[start:text.index('\n}\n', start)]
+        scene = function(text, 'render_scene')
         calls = []
         for opener, budget in (('if (hdr_route == 1) {', 'vkp_framegen_set_room(0.0f)'),
                                ('} else if (hdr_route == 0 || hdr_route == 3) {', 'vkp_framegen_set_room(')):
