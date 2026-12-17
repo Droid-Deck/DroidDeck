@@ -129,6 +129,12 @@ int __android_log_print(int, const char *, const char *, ...);
     def test_normal_present(self):
         self.run_scenario('normal')
 
+    def test_optional_fifo_and_return_to_child_poll_for_images(self):
+        self.run_scenario('fifo-busy')
+
+    def test_suboptimal_acquire_cannot_mask_a_failed_present(self):
+        self.run_scenario('fifo-present-error')
+
     def test_normal_framegen_present(self):
         self.run_scenario('framegen')
 

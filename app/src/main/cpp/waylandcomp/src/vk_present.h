@@ -86,6 +86,8 @@ int vkp_completion_unknown(void);
 int vkp_framegen_wait_idle(void);
 
 int vkp_render(int scene_w, int scene_h, const struct vkp_draw *draws, int n);
+int vkp_try_fifo_copy(int scene_w, int scene_h, const struct vkp_draw *draws, int n);
+int vkp_child_backdrop(int scene_w, int scene_h);
 int vkp_render_plain(int scene_w, int scene_h);
 int vkp_base_black(int scene_w, int scene_h);
 

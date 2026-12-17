@@ -3363,7 +3363,7 @@ static void render_scene(int64_t scene_clock_ns) {
             droiddeck_log("framegen", "generated frames and the composed HDR picture go on the game's display layer");
         }
         if (framegen ? generated >= 0 : sc_layer_present_hdr_scene(dl.d, dl.n, &hs.hf, w, h, hs.color) == 0) {
-            rendered = vkp_base_black(w, h) == 0;
+            rendered = vkp_child_backdrop(w, h) == 0;
             if (fell_back) { fell_back = 0; droiddeck_log("color", "the composed picture is on the game's display layer again"); }
         } else {
             hdr_route = 2;
@@ -3499,13 +3499,13 @@ static void render_scene(int64_t scene_clock_ns) {
                 copy = 1;
                 hdr_copy = "the overlay layer refused the window above it";
             } else {
-                rendered = vkp_base_black(w, h) == 0;
+                rendered = vkp_child_backdrop(w, h) == 0;
                 g_scene_queues = sc_layer_queues();
             }
         } else {
             settle_unwaited();
             if (!fifo_copy) sc_layer_hide();
-            rendered = vkp_render(w, h, dl.d, dl.n) == 0;
+            rendered = (fifo_copy ? vkp_try_fifo_copy(w, h, dl.d, dl.n) : vkp_render(w, h, dl.d, dl.n)) == 0;
             copy = 1;
             if (fifo_copy) {
                 if (rendered) sc_layer_hide();

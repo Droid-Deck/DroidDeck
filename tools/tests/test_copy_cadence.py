@@ -27,6 +27,7 @@ struct copy_cadence { int steady; };
 struct surface { struct copy_cadence copy_cadence; };
 static int hidden, attempted;
 #define vkp_render(...) (attempted++, result)
+#define vkp_try_fifo_copy(...) (assert(fifo_copy), attempted++, result)
 #define sc_layer_hide() do { assert(attempted == fifo_copy); hidden++; } while (0)
 static void run(int fifo_copy, int result) {
     struct surface s = {{1}}, *ls = &s;

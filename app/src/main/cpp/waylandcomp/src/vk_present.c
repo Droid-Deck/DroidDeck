@@ -198,6 +198,7 @@ static VkExtent2D g_extent;
 static int g_first_frame_done;
 
 static int g_base_black;
+static int g_fifo_backdrop;
 
 int vkp_quest_layer_presentation(void) {
     static int enabled = -1;
@@ -479,6 +480,7 @@ int vkp_apply_window_request(void) {
         if (w) ANativeWindow_release(w);
         if (!w || !detached) { window_request_applied(generation); return 0; }
         sc_layer_window_gone();
+        g_fifo_backdrop = 0;
         destroy_swapchain();
         window_request_applied(generation);
         droiddeck_log("gpu", "screen surface rebound: rebuilding the swapchain at its new size");
@@ -489,6 +491,7 @@ int vkp_apply_window_request(void) {
     g_swap_hdr_unavailable = 0;
     if (g_window) ANativeWindow_release(g_window);
     g_window = w;
+    g_fifo_backdrop = 0;
     g_swap_retry_at_ns = 0;
     g_swap_fail_logged = 0;
     window_request_applied(generation);
@@ -1257,6 +1260,7 @@ static void release_lost_device(void) {
     g_swap_retry_at_ns = 0;
     g_swap_fail_logged = 0;
     g_base_black = 0;
+    g_fifo_backdrop = 0;
     g_queued_upscale = (struct queued_upscale){0};
     g_dev_state = 0;
 }
@@ -2876,14 +2880,16 @@ static void record_screen_blit(VkCommandBuffer cmd, VkImage src, int src_w, int 
                             0, 0, NULL, 0, NULL, 1, &b_present);
 }
 
-static int acquire_image(int k, int first, uint32_t *img, VkResult *ar_out) {
+static int acquire_image(int k, int first, uint32_t *img, VkResult *ar_out, int poll_only) {
     for (int attempt = 0; ; attempt++) {
         if (g_dev_state != 1) return -1;
         if (!g_swapchain && (!first || swap_init() != 0)) return -1;
         const int64_t t_acq = perf_now();
-        VkResult ar = g_vk.AcquireNextImageKHR(g_dev, g_swapchain, 1000000000ULL, g_acqs[k], VK_NULL_HANDLE, img);
+        VkResult ar = g_vk.AcquireNextImageKHR(g_dev, g_swapchain, poll_only ? 0 : 1000000000ULL,
+                                              g_acqs[k], VK_NULL_HANDLE, img);
         perf_add(&g_perf.acquire_ns, &g_perf.acquire_max_ns, &g_perf.acquires, perf_now() - t_acq);
         if (ar == VK_SUCCESS || ar == VK_SUBOPTIMAL_KHR) { *ar_out = ar; return 0; }
+        if (poll_only && (ar == VK_TIMEOUT || ar == VK_NOT_READY)) return -1;
         if (ar == VK_ERROR_DEVICE_LOST) { device_lost("acquire"); return -1; }
         if (ar == VK_ERROR_OUT_OF_DATE_KHR || ar == VK_ERROR_SURFACE_LOST_KHR) {
             droiddeck_log("gpu", "screen surface %s on acquire: rebuilding the swapchain", vk_result_name(ar));
@@ -2898,12 +2904,16 @@ static int acquire_image(int k, int first, uint32_t *img, VkResult *ar_out) {
     }
 }
 
-static int g_plain_frame;
-int vkp_render_plain(int scene_w, int scene_h) {
-    g_plain_frame = 1;
+static enum { PLAIN_NONE, PLAIN_BLACK, PLAIN_BACKDROP } g_plain_frame;
+static int render_black(int scene_w, int scene_h, int backdrop) {
+    g_plain_frame = backdrop ? PLAIN_BACKDROP : PLAIN_BLACK;
     int r = vkp_render(scene_w, scene_h, NULL, 0);
-    g_plain_frame = 0;
+    g_plain_frame = PLAIN_NONE;
     return r;
+}
+
+int vkp_render_plain(int scene_w, int scene_h) {
+    return render_black(scene_w, scene_h, 0);
 }
 
 static void check_surface_changed(void) {
@@ -2933,7 +2943,7 @@ int vkp_base_black(int scene_w, int scene_h) {
         g_perf.base_kept++;
         return 0;
     }
-    int r = vkp_render_plain(scene_w, scene_h);
+    int r = render_black(scene_w, scene_h, 1);
     if (r == 0) g_perf.base_presents++;
     return r;
 }
@@ -3003,7 +3013,7 @@ static void send_hdr_metadata(const struct droiddeck_color *c) {
 }
 
 static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, int n,
-                       const struct vkp_hdr_frame *hf, int *how) {
+                       const struct vkp_hdr_frame *hf, int *how, int fifo_copy) {
     if (how) *how = 0;
     if (g_dev_state == -1 || g_dev_state == -3) return -1;
     vkp_apply_window_request();
@@ -3030,7 +3040,8 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
 
     uint32_t img = 0;
     VkResult ar;
-    if (acquire_image(0, 1, &img, &ar) != 0) return -1;
+    const int poll_only = fifo_copy || (g_plain_frame == PLAIN_BACKDROP && g_fifo_backdrop);
+    if (acquire_image(0, 1, &img, &ar, poll_only) != 0) return -1;
     update_map(scene_w, scene_h);
     if (g_swap_is_hdr && hf && hf->color && hf->color->identity != g_swap_md_identity) {
         g_swap_md_identity = hf->color->identity;
@@ -3262,7 +3273,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
     for (int k = 0; k < presents; k++) {
         if (k > 0) {
             VkResult ark;
-            if (acquire_image(k, 0, &img, &ark) != 0) {
+            if (acquire_image(k, 0, &img, &ark, 0) != 0) {
                 /* Teardown may have retained this frame's pending work, or
                  * acquire may have reported real device loss. Neither permits
                  * a completion-marker submit or another fence wait. */
@@ -3377,7 +3388,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
         droiddeck_log("gpu", "screen surface %s on present: rebuilding the swapchain", vk_result_name(pr));
         destroy_swapchain();
         return -1;
-    } else if (pr == VK_SUBOPTIMAL_KHR || ar == VK_SUBOPTIMAL_KHR) {
+    } else if (pr == VK_SUBOPTIMAL_KHR || (pr == VK_SUCCESS && ar == VK_SUBOPTIMAL_KHR)) {
         static int said;
         if (!said) { said = 1; droiddeck_log("gpu", "surface reports SUBOPTIMAL (panel rotation); presenting as is"); }
     } else if (pr != VK_SUCCESS) {
@@ -3387,6 +3398,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
     }
 
     g_base_black = (g_plain_frame && n == 0 && !hf) ? 1 : 0;
+    g_fifo_backdrop = fifo_copy;
 
     if (drawn && !g_first_frame_done) {
         g_first_frame_done = 1;
@@ -3411,12 +3423,22 @@ int vkp_render(int scene_w, int scene_h, const struct vkp_draw *draws, int n) {
         }
         return vkp_base_black(scene_w, scene_h);
     }
-    return render_impl(scene_w, scene_h, draws, n, NULL, NULL);
+    return render_impl(scene_w, scene_h, draws, n, NULL, NULL, 0);
+}
+
+int vkp_try_fifo_copy(int scene_w, int scene_h, const struct vkp_draw *draws, int n) {
+    return render_impl(scene_w, scene_h, draws, n, NULL, NULL, 1);
+}
+
+int vkp_child_backdrop(int scene_w, int scene_h) {
+    /* The child has already queued. Retry a busy FIFO backdrop on the next child update. */
+    int result = vkp_base_black(scene_w, scene_h);
+    return g_fifo_backdrop && g_dev_state == 1 && g_window ? 0 : result;
 }
 
 int vkp_render_hdr(int scene_w, int scene_h, const struct vkp_draw *draws, int n,
                    const struct vkp_hdr_frame *hf, int *how) {
-    return render_impl(scene_w, scene_h, draws, n, hf, how);
+    return render_impl(scene_w, scene_h, draws, n, hf, how, 0);
 }
 
 

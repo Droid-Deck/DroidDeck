@@ -14,13 +14,14 @@ static void record_timing(unsigned event) {
 }
 static VkResult idle_answer, fence_answer, acquire_answer, present_answer;
 static unsigned fail_acquire_at, fence_timeouts;
+static uint64_t last_timeout;
 static int generated;
 
 /* Every work-issuing callback is an oracle: no GPU operation after a terminal
  * result. Object destruction is counted separately for genuine device loss. */
 static void live(void) { assert(g_dev_state == 1); ++operations; }
 static VkResult acquire(VkDevice d, VkSwapchainKHR s, uint64_t t, VkSemaphore a, VkFence f, uint32_t *i) {
-    live(); ++acquires; *i = 0;
+    live(); ++acquires; *i = 0; last_timeout = t;
     return acquires == fail_acquire_at ? acquire_answer : VK_SUCCESS;
 }
 static VkResult idle(VkDevice d) { live(); ++idle_calls; return idle_answer; }
@@ -360,10 +361,29 @@ int main(int argc, char **argv) {
         assert(submits == 1 && waits == 1);
         free(g_images);
     }
-    else if (!strcmp(name, "normal") || !strcmp(name, "framegen")) {
+    else if (!strcmp(name, "fifo-busy")) {
+        setup(0);
+        fail_acquire_at = 1; acquire_answer = VK_NOT_READY;
+        assert(vkp_try_fifo_copy(64, 64, NULL, 0) == -1);
+        assert(last_timeout == 0 && !submits && !g_fifo_backdrop);
+        assert(vkp_try_fifo_copy(64, 64, NULL, 0) == 0 && g_fifo_backdrop);
+        fail_acquire_at = 3; acquire_answer = VK_TIMEOUT;
+        assert(vkp_child_backdrop(64, 64) == 0 && !g_base_black && g_fifo_backdrop);
+        assert(last_timeout == 0 && submits == 1);
+        assert(vkp_child_backdrop(64, 64) == 0 && g_base_black && !g_fifo_backdrop);
+        assert(vkp_child_backdrop(64, 64) == 0 && acquires == 4 && submits == 2);
+        free(g_images);
+    } else if (!strcmp(name, "fifo-present-error")) {
+        setup(0);
+        fail_acquire_at = 1; acquire_answer = VK_SUBOPTIMAL_KHR;
+        present_answer = VK_ERROR_OUT_OF_HOST_MEMORY;
+        assert(vkp_try_fifo_copy(64, 64, NULL, 0) == -1);
+        assert(!g_swapchain && !g_fifo_backdrop && idle_calls == 1);
+    } else if (!strcmp(name, "normal") || !strcmp(name, "framegen")) {
         int extra = !strcmp(name, "framegen"); setup(extra);
         assert(vkp_render(64, 64, NULL, 0) == 0 && g_dev_state == 1);
         assert(acquires == (unsigned)(1 + extra) && submits == (unsigned)(1 + extra));
+        assert(last_timeout == 1000000000ULL);
         assert(waits == 1 && markers == 0 && idle_calls == 0 && destroys == 0);
         assert(presented_notifications == (unsigned)extra);
         if (extra) {
