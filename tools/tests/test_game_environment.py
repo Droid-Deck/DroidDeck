@@ -4592,10 +4592,10 @@ class ForeignSystemDllTest(unittest.TestCase):
             (system32 / "ucrtbase.dll").write_bytes(pe_image(0x8664))
 
             def disk_full(source, target):
-                Path(target).write_bytes(b"MZ")
+                target.write(b"MZ")
                 raise OSError(28, "No space left on device")
 
-            with mock.patch("shutil.copyfile", side_effect=disk_full):
+            with mock.patch("shutil.copyfileobj", side_effect=disk_full):
                 self.assertEqual([], self.run_repair(compat, proton))
             self.assertEqual(["ucrtbase.dll"], [p.name for p in system32.iterdir()])
             self.assertEqual(0x8664, MODULE["pe_machine"](system32 / "ucrtbase.dll"))
@@ -4615,6 +4615,24 @@ class ForeignSystemDllTest(unittest.TestCase):
                 os.close(held)
                 healer.join(5)
             self.assertTrue(dll.is_symlink())
+
+    def test_a_backup_another_repair_made_meanwhile_is_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton, compat, windows = self.prefix(tmp)
+            system32 = windows / "system32"
+            dll = system32 / "ucrtbase.dll"
+            dll.write_bytes(pe_image(0x8664))
+            real_symlink = os.symlink
+
+            def other_repair_copies_first(target, link):
+                (system32 / "ucrtbase.dll.foreign-arch").write_bytes(pe_image(0x8664) + b"other")
+                real_symlink(target, link)
+
+            with mock.patch("os.symlink", side_effect=other_repair_copies_first):
+                self.assertEqual([], self.run_repair(compat, proton))
+            self.assertEqual(pe_image(0x8664) + b"other", (system32 / "ucrtbase.dll.foreign-arch").read_bytes())
+            self.assertEqual(pe_image(0x8664), dll.read_bytes())
+            self.assertFalse(os.path.lexists(system32 / "ucrtbase.dll.dd-new"))
 
     def test_a_broken_link_is_left_alone(self):
         with tempfile.TemporaryDirectory() as tmp:

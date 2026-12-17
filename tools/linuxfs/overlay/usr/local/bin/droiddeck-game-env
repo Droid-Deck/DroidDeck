@@ -2020,9 +2020,11 @@ def repair_foreign_system_dlls(prefix, proton, env=None):
             # library's real folder at another depth; the native guest hook stores an absolute target as its real path.
             os.symlink(os.path.abspath(source), link)
             if not path.is_symlink():
-                # A copy, so the DLL's name never goes missing if the launch stops before the swap.
-                backing_up = True
-                shutil.copyfile(path, backup)
+                # A copy, so the DLL's name never goes missing if the launch stops before the swap; created
+                # exclusively, so a repair only ever removes a backup it made.
+                with open(path, "rb") as original, open(backup, "xb") as copy:
+                    backing_up = True
+                    shutil.copyfileobj(original, copy)
             os.replace(link, path)
         except OSError:
             if link.is_symlink():
