@@ -199,6 +199,7 @@ static int g_first_frame_done;
 
 static int g_base_black;
 static int g_fifo_backdrop;
+static int64_t g_backdrop_retry_ns;
 
 int vkp_quest_layer_presentation(void) {
     static int enabled = -1;
@@ -3399,6 +3400,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
 
     g_base_black = (g_plain_frame && n == 0 && !hf) ? 1 : 0;
     g_fifo_backdrop = fifo_copy;
+    g_backdrop_retry_ns = 0;
 
     if (drawn && !g_first_frame_done) {
         g_first_frame_done = 1;
@@ -3431,9 +3433,20 @@ int vkp_try_fifo_copy(int scene_w, int scene_h, const struct vkp_draw *draws, in
 }
 
 int vkp_child_backdrop(int scene_w, int scene_h) {
-    /* The child has already queued. Retry a busy FIFO backdrop on the next child update. */
+    /* Pool exhaustion can return success without showing the child. */
+    if (g_fifo_backdrop && !sc_layer_game_shown()) return -1;
     int result = vkp_base_black(scene_w, scene_h);
-    return g_fifo_backdrop && g_dev_state == 1 && g_window ? 0 : result;
+    if (result && g_fifo_backdrop && g_dev_state == 1 && g_window && sc_layer_game_shown()) {
+        g_backdrop_retry_ns = perf_now() + 16000000LL;
+        return 0;
+    }
+    return result;
+}
+
+void vkp_retry_backdrop(int scene_w, int scene_h, int64_t now) {
+    if (!g_backdrop_retry_ns || now < g_backdrop_retry_ns) return;
+    g_backdrop_retry_ns = 0;
+    if (g_fifo_backdrop && sc_layer_game_shown()) vkp_child_backdrop(scene_w, scene_h);
 }
 
 int vkp_render_hdr(int scene_w, int scene_h, const struct vkp_draw *draws, int n,

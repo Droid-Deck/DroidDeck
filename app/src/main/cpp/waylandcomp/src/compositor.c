@@ -3698,7 +3698,10 @@ static void on_vsync(int64_t frame_time_ns) {
         g_tick_held = 1;
         return;
     }
-    if (!g_dirty) return;
+    if (!g_dirty) {
+        vkp_retry_backdrop(g_scene_w, g_scene_h, now);
+        return;
+    }
     int64_t clock_ns = now;
     /* A late callback must not move a capped composition deadline off its display tick. */
     if (g_fps_limit > 0 && !g_release_unpaced && !g_zero_copy && !atomic_load(&g_stream_on) &&

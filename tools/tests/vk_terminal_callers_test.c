@@ -70,6 +70,8 @@ void ANativeWindow_release(ANativeWindow *w) {}
 void sc_layer_window_gone(void) {}
 int sc_layer_present_pass(const struct vkp_draw *d, int n, int w, int h) { return 0; }
 void sc_layer_hide(void) {}
+static int child_shown;
+int sc_layer_game_shown(void) { return child_shown; }
 int sc_layer_base_black(int w, int h) { return 0; }
 void sc_layer_hide_base(void) {}
 void sc_layer_hide_overlay(void) {}
@@ -367,10 +369,16 @@ int main(int argc, char **argv) {
         assert(vkp_try_fifo_copy(64, 64, NULL, 0) == -1);
         assert(last_timeout == 0 && !submits && !g_fifo_backdrop);
         assert(vkp_try_fifo_copy(64, 64, NULL, 0) == 0 && g_fifo_backdrop);
+        assert(vkp_child_backdrop(64, 64) == -1 && acquires == 2 && !g_backdrop_retry_ns);
+        child_shown = 1;
         fail_acquire_at = 3; acquire_answer = VK_TIMEOUT;
         assert(vkp_child_backdrop(64, 64) == 0 && !g_base_black && g_fifo_backdrop);
         assert(last_timeout == 0 && submits == 1);
-        assert(vkp_child_backdrop(64, 64) == 0 && g_base_black && !g_fifo_backdrop);
+        assert(g_backdrop_retry_ns);
+        vkp_retry_backdrop(64, 64, g_backdrop_retry_ns - 1);
+        assert(acquires == 3);
+        vkp_retry_backdrop(64, 64, g_backdrop_retry_ns);
+        assert(g_base_black && !g_fifo_backdrop && !g_backdrop_retry_ns);
         assert(vkp_child_backdrop(64, 64) == 0 && acquires == 4 && submits == 2);
         free(g_images);
     } else if (!strcmp(name, "fifo-present-error")) {
