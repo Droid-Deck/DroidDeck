@@ -600,8 +600,9 @@ static int net_make(server *s, uint32_t w, uint32_t h) {
     if (s->mult_bits)
         say(s, "the parameter file has the timestamps of%s%s%s: a game frame there is the frame call and one more call for each further generated frame",
             (s->mult_bits >> 3) & 1 ? " x3" : "", (s->mult_bits >> 4) & 1 ? " x4" : "", s->mult_bits >> 5 ? " (and higher)" : "");
-    say(s, "prepared %ux%u in %.0f ms: %d HVX threads, out_f16 %d, fd_slot0 %d, tier2 %d, %zu bytes shared (rpcmem, mapped %s); corner %d%s, sleep between calls %s",
-        w, h, (now_s() - t0) * 1e3, lsfg_npu_engine_threads(s->eng), lsfg_npu_engine_out_f16(s->eng), s->slot0_mapped, s->t2_ok,
+    say(s, "prepared %ux%u in %.0f ms: %d HVX threads, %u MB VTCM, out_f16 %d, fd_slot0 %d, tier2 %d, %zu bytes shared (rpcmem, mapped %s); corner %d%s, sleep between calls %s",
+        w, h, (now_s() - t0) * 1e3, lsfg_npu_engine_threads(s->eng), (unsigned)(lsfg_npu_engine_vtcm_bytes(s->eng) >> 20),
+        lsfg_npu_engine_out_f16(s->eng), s->slot0_mapped, s->t2_ok,
         s->mem_size, s->map_static ? "once for the session if FastRPC can" : "by the call", s->cur_corner, s->corner < 0 ? " (auto)" : "",
         s->allow_sleep ? "allowed" : "off");
     s->made = 1;
