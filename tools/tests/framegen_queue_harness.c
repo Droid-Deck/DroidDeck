@@ -314,6 +314,7 @@ void vkp_framegen_timing_completed(void) {}
 void vkp_framegen_timing_aborted(void) {}
 /* The NPU route (main's queue for it) is off here: these frames are LSFG's own on the GPU. */
 int vkp_framegen_lsfg_npu(void) { return 0; }
+int vkp_framegen_late_real(void) { return 0; }
 VkImage vkp_framegen_queued_image(int w, int h, VkFormat fmt) { return VK_NULL_HANDLE; }
 void vkp_framegen_queue_drop(void) {}
 int vkp_framegen_queue_out(VkCommandBuffer cmd, VkImage gens[VKP_FG_MAX_GENERATIONS], VkImage *real, int *w, int *h) { return 0; }
@@ -650,7 +651,8 @@ static void refused(const char *what) {
 
 /* A bit per Wayland request. A terminal event consumes it, even if its surface lives on. */
 struct wl_list { unsigned requests; };
-struct surface { struct wl_list feedback; };
+struct surface { struct wl_list feedback; struct surface *children, *child_link; };
+#define wl_list_for_each(it, list, link) for ((it) = *(list); (it); (it) = (it)->link)
 static struct { unsigned undrawn; } g_pace;
 static unsigned presented, discarded;
 static int64_t when;
@@ -723,11 +725,11 @@ static void feedback_drop(void) {
 }
 
 static void surface_gone(void) {
-    struct surface old = {0}, live = {0};
+    struct surface old = {0}, live = {0}, parent = {.children = &old};
     tracked_frame(&old, 0);
     tracked_frame(&live, 1);
     tracked_frame(&old, 2);
-    sc_layer_surface_gone(&old);
+    cancel_layer_tree(&parent, 0);
     assert(discarded == 2 && !nshown && !presented);
     between(1);
     assert(!nshown);
@@ -736,6 +738,15 @@ static void surface_gone(void) {
     tracked_frame(&old, 4);  /* a new surface at the same address */
     between(1);
     assert(nshown == 6 && shown[5] == 49 && presented == 5 && discarded == 2);
+}
+
+static void overlay(void) {
+    assert(framegen_composed_pass(0, 1, 0));
+    const int composed = framegen_composed_pass(0, 1, 1);
+    assert(!composed);
+    frame_number++;
+    assert(sc_layer_present_generated(&draw, 1, NULL, 64, 64, composed, NULL, NULL) >= 0);
+    assert(submitted == 1 && blocked == 1 && !exports && sc_layer_queue_fd() < 0);
 }
 
 int fail_transaction;
@@ -789,6 +800,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "feedback")) feedback();
     else if (!strcmp(name, "feedback-drop")) feedback_drop();
     else if (!strcmp(name, "surface-gone")) surface_gone();
+    else if (!strcmp(name, "overlay")) overlay();
     else if (!strcmp(name, "feedback-backlog")) feedback_backlog();
     else if (!strcmp(name, "feedback-refused")) feedback_refused();
     else if (!strcmp(name, "export-lost")) export_lost();

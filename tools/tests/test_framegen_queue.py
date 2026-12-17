@@ -79,7 +79,9 @@ class FramegenQueueTest(unittest.TestCase):
         compositor = (SRC / 'compositor.c').read_text()
         begin = compositor.index('static struct queued_feedback {')
         end = compositor.index('static void presentation_destroy(', begin)
-        (tmp / 'queued_feedback.inc').write_text(compositor[begin:end])
+        (tmp / 'queued_feedback.inc').write_text(compositor[begin:end] +
+                                                 function(compositor, 'cancel_layer_tree') + '\n' +
+                                                 function(compositor, 'framegen_composed_pass'))
         objects = []
         for part in ('PRESENT', 'LAYER', 'CASES'):
             objects.append(str(tmp / f'{part}.o'))
@@ -124,7 +126,25 @@ class FramegenQueueTest(unittest.TestCase):
         black = scene.index('rendered = vkp_base_black', call)
         self.assertIn('&submission', scene[call:black])
         self.assertIn('layer_feedback(ls, submission)', scene[call:black])
-        self.assertIn('sc_layer_surface_gone(s)', function(text, 'surface_resource_destroy'))
+        self.assertIn('framegen_composed_pass(fx_pass, queues, over)', scene[:call])
+
+    def test_unmap_and_detach_cancel_the_same_pictures_as_destruction(self):
+        text = (SRC / 'compositor.c').read_text()
+        for name in ('surface_resource_destroy', 'xdg_toplevel_resource_destroy'):
+            self.assertIn('unmap_toplevel(s)', function(text, name))
+        for name in ('unmap_toplevel', 'detach_from_parent'):
+            self.assertIn('cancel_layer_tree(s, 0)', function(text, name))
+        apply = function(text, 'surface_state_apply')
+        self.assertIn('cancel_layer_tree(s, 0)', apply[apply.index('if (!buffer)'):apply.index('else if (!db)')])
+
+    def test_layer_uses_the_draw_source_when_surfaces_share_a_buffer(self):
+        text = (SRC / 'compositor.c').read_text()
+        add = function(text, 'add_surface')
+        self.assertLess(add.index('dl->below = dl->top'), add.index('dl->top = s'))
+        self.assertIn('over ? dl.below : dl.top', function(text, 'render_scene'))
+
+    def test_overlay_uses_the_direct_copy_without_queuing_the_game_pass(self):
+        self.check('overlay')
 
     def test_lost_device_after_failed_fence_export_does_not_present(self):
         self.check('export-lost')

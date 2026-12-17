@@ -844,7 +844,16 @@ static void map_toplevel(struct surface *s) {
     publish_query_state();
 }
 
+static void cancel_layer_tree(struct surface *s, int depth) {
+    if (depth > 8 || sc_layer_queue_fd() < 0) return;
+    sc_layer_surface_gone(s);
+    struct surface *child;
+    wl_list_for_each(child, &s->children, child_link)
+        cancel_layer_tree(child, depth + 1);
+}
+
 static void unmap_toplevel(struct surface *s) {
+    cancel_layer_tree(s, 0);
     if (!s->mapped) return;
     s->mapped = 0;
     {
@@ -1515,8 +1524,10 @@ static void surface_state_apply(struct surface *s, struct surface_state *st) {
         uint8_t pixel[4];
 
         g_pace.replaced += feedback_discard_all(&s->feedback);
-        if (!buffer) g_pace.null_attaches++;
-        else if (!db) s->last_dmabuf = NULL;
+        if (!buffer) {
+            g_pace.null_attaches++;
+            cancel_layer_tree(s, 0);
+        } else if (!db) s->last_dmabuf = NULL;
 
         wl_list_remove(&st->buffer_destroy.link);
         wl_list_init(&st->buffer_destroy.link);
@@ -1987,6 +1998,7 @@ static void bind_frame_acquire(struct wl_client *client, void *data, uint32_t ve
 
 static void detach_from_parent(struct surface *s) {
     if (!s->parent) return;
+    cancel_layer_tree(s, 0);
     wl_list_remove(&s->child_link);
     wl_list_init(&s->child_link);
     s->parent = NULL;
@@ -2039,7 +2051,6 @@ static void surface_resource_destroy(struct wl_resource *r) {
     wl_resource_for_each_safe(cb, cbtmp, &s->frames) wl_resource_destroy(cb);
     feedback_discard_all(&s->pending_feedback);
     feedback_discard_all(&s->feedback);
-    sc_layer_surface_gone(s);
     if (s->viewport) wl_resource_set_user_data(s->viewport, NULL);
     if (s->subsurface) wl_resource_set_user_data(s->subsurface, NULL);
     if (s->xdg_surface) wl_resource_set_user_data(s->xdg_surface, NULL);
@@ -2558,7 +2569,12 @@ static void bind_output(struct wl_client *c, void *data, uint32_t ver, uint32_t 
 }
 
 
-struct draw_list { struct vkp_draw *d; int n, cap; };
+struct draw_list {
+    struct vkp_draw *d;
+    int n, cap;
+    /* Only the last two draws can be layer candidates. Several surfaces can share one image. */
+    struct surface *top, *below;
+};
 
 #define ZERO_COPY_FALLBACK_SIGNATURES 32u
 enum zero_copy_fallback_reason {
@@ -2676,6 +2692,8 @@ static void add_surface(struct draw_list *dl, struct surface *s, int ox, int oy)
         dl->d = d;
         dl->cap = cap;
     }
+    dl->below = dl->top;
+    dl->top = s;
     dl->d[dl->n++] = (struct vkp_draw){img, sx, sy, sw, sh, ox, oy, dw, dh,
                                       surface_translucent(s, dw, dh)};
     s->drawn = 1;
@@ -2945,6 +2963,12 @@ static int is_hdr_surface(struct surface *s) {
 static int is_raw_hdr_surface(struct surface *s) {
     const struct droiddeck_color *c = s ? droiddeck_color_of(s->resource) : NULL;
     return c && c->dataspace;
+}
+
+static int framegen_composed_pass(int effects, int queues, int over) {
+    /* An overlay blit waits on the same GPU queue. Copy both layers together on the direct route. */
+    if (over && !vkp_framegen_lsfg_npu()) return 0;
+    return effects || queues || vkp_framegen_late_real();
 }
 
 static int framegen_fits_layer(void) {
@@ -3410,9 +3434,8 @@ static void render_scene(int64_t scene_clock_ns) {
         else
             droiddeck_log("effects", "zero-copy resumed: the game is back on its own display layer");
     }
-    struct surface *ls = li >= 0 ? surface_for_image(dl.d[li].img) : NULL;
+    struct surface *ls = li < 0 ? layer_only : (over ? dl.below : dl.top);
     const struct vkp_draw *ld = li >= 0 ? &dl.d[li] : NULL;
-    if (li < 0) ls = layer_only;
     if (g_zero_copy && li < 0 && !ls && !blocked && !cardboard) {
         if (!cursor_on && !bfi) note_layer_candidate_rejected(&dl, w, h);
         note_copy_scene(&dl, w, h, cursor_on);
@@ -3429,7 +3452,7 @@ static void render_scene(int64_t scene_clock_ns) {
     if (li >= 0 || ls) {
         vkp_apply_window_request();
         int r = -1;
-        const int fg_pass = framegen && (fx_pass || queues || vkp_framegen_late_real()) && li >= 0;
+        const int fg_pass = framegen && li >= 0 && framegen_composed_pass(fx_pass, queues, over);
         if (framegen && li >= 0) settle_unwaited();
         struct sc_layer_submission submission = {0};
         const int generated = (framegen && li >= 0)
