@@ -3415,7 +3415,11 @@
     <string name="storage_droiddeck_uses">DroidDeck 使用 %1$s。統計時間 %2$s。</string>
     <string name="storage_rescanning">正在重新統計…</string>
     <string name="storage_other_apps">其他 Android 應用程式</string>
-    <string name="storage_safe_now">現在可安全釋放</string>
+    <string name="storage_safe_now">可能釋出的空間</string>
+    <string name="storage_safe_hint_protected">此估算不包含受保護的殘留遊戲前綴；開啟保護時，可在清理對話框中查看可釋出的空間。</string>
+    <string name="storage_keep_game_files">保留本機遊戲檔案</string>
+    <string name="storage_keep_game_files_detail">略過殘留遊戲前綴和著色器快取。關閉後會將其納入清理。</string>
+    <string name="storage_only_game_files">只剩下受保護的遊戲檔案。</string>
     <string name="storage_safe_hint">未使用的執行環境、殘留、舊日誌</string>
     <string name="storage_clean_up">清理…</string>
     <string name="storage_session_running">停止工作階段後才能清理或移除。容量仍會顯示。</string>
