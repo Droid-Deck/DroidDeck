@@ -3418,7 +3418,11 @@
     <string name="storage_droiddeck_uses">DroidDeck dùng %1$s. Đo trên %2$s.</string>
     <string name="storage_rescanning">đang quét lại…</string>
     <string name="storage_other_apps">Ứng dụng Android khác</string>
-    <string name="storage_safe_now">Có thể dọn ngay</string>
+    <string name="storage_safe_now">Dung lượng có thể giải phóng</string>
+    <string name="storage_safe_hint_protected">Ước tính không bao gồm các tiền tố trò chơi còn lại được bảo vệ; hộp thoại dọn dẹp hiển thị dung lượng có thể giải phóng khi bật chế độ bảo vệ.</string>
+    <string name="storage_keep_game_files">Giữ tệp trò chơi cục bộ</string>
+    <string name="storage_keep_game_files_detail">Bỏ qua tiền tố trò chơi còn lại và bộ nhớ đệm shader. Tắt để đưa chúng vào quá trình dọn dẹp.</string>
+    <string name="storage_only_game_files">Chỉ còn lại các tệp trò chơi được bảo vệ.</string>
     <string name="storage_safe_hint">Runtime không dùng, phần còn lại, log cũ</string>
     <string name="storage_clean_up">Đang dọn…</string>
     <string name="storage_session_running">Dừng phiên để dọn hoặc xóa bất cứ thứ gì. Kích thước vẫn hiển thị.</string>
