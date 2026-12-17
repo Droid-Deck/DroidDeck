@@ -91,8 +91,8 @@ class XboxLaunchLeasesTest {
     @Test fun multipleAttachedResourcesAllCloseAndValidChecksBoundaries() {
         val events = ArrayList<String>()
         val token = leases.begin("game", "account", "session")
-        assertTrue(leases.attach(token, Closeable { events.add("first"); throw IllegalStateException("boom") }))
-        assertTrue(leases.attach(token, Closeable { events.add("second") }))
+        assertTrue(leases.attach(token, Closeable { events.add("first") }))
+        assertTrue(leases.attach(token, Closeable { events.add("second"); throw IllegalStateException("boom") }))
         assertTrue(leases.valid(token, "game", "account", "session"))
         assertFalse(leases.valid(token, "other", "account", "session"))
         assertFalse(leases.valid(token, "game", "other", "session"))

@@ -203,6 +203,20 @@ class StoreAccountsCipherTest {
         assertTrue(file(Store.GOG).exists())
     }
 
+    @Test fun accountStateDistinguishesSignedInUnavailableAndSignedOut() {
+        assertEquals(StoreAccounts.AccountState.SignedOut, StoreAccounts.accountState(app, Store.XBOX))
+
+        StoreAccounts.write(app, Store.XBOX, JSONObject().put("username", "player@example.test"))
+        assertEquals(StoreAccounts.AccountState.SignedIn("player@example.test"), StoreAccounts.accountState(app, Store.XBOX))
+
+        StoreAccounts.keys = Flaky(key, 1) { java.security.ProviderException("busy") }
+        assertEquals(StoreAccounts.AccountState.Unavailable, StoreAccounts.accountState(app, Store.XBOX))
+        assertEquals(StoreAccounts.AccountState.SignedIn("player@example.test"), StoreAccounts.accountState(app, Store.XBOX))
+
+        StoreAccounts.clear(app, Store.XBOX)
+        assertEquals(StoreAccounts.AccountState.SignedOut, StoreAccounts.accountState(app, Store.XBOX))
+    }
+
     @Test fun aKeyGoneFromTheKeystoreReadsAsSignedOutAndIsDeleted() {
         StoreAccounts.write(app, Store.AMAZON, creds)
         StoreAccounts.keys = object : CredentialCipher.KeyProvider {
