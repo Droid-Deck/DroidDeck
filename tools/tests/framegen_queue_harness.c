@@ -311,6 +311,7 @@ void display_apply(void) {
     pending_ns = 0;
 }
 static void dispatch_feedback(void);
+static int defer_dispatch;
 static void refresh(void) {
     now += PERIOD;
     sc_layer_frame_timeline(now + 2 * PERIOD, now + PERIOD, PERIOD);
@@ -319,7 +320,7 @@ static void refresh(void) {
     void (*fn)(void *, void *) = completions[0].fn;
     memmove(completions, completions + 1, sizeof(completions[0]) * (size_t)--ncompletions);
     fn(ctx, (void *)(uintptr_t)1);
-    dispatch_feedback();
+    if (!defer_dispatch) dispatch_feedback();
 }
 
 /* ---------- the engine ---------- */
@@ -855,6 +856,51 @@ static void display_handoff(int first_status) {
     for (int i = 0; i < 32; i++) assert(!events[i].callback);
 }
 
+static void display_teardown(void) {
+    struct surface s = {0}, live = {0};
+    display_fence = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    assert(display_fence >= 0);
+    tracked_frame(&live, 1);
+    between(1);
+    tracked_frame(&s, 2);
+    between(1);
+    assert(!presented && !discarded);
+    fence_timestamp = now - PERIOD;
+    assert(eventfd_write(display_fence, 1) == 0);
+    finish_display_feedback(&s);   /* before the fence watch runs */
+    assert(presented == 2 && when == fence_timestamp && !discarded);
+    dispatch_feedback();
+    assert(presented == 3 && !discarded);
+
+    defer_dispatch = 1;   /* Android has called back but Wayland has yet to read the wake fd */
+    tracked_frame(&s, 4);
+    between(1);
+    finish_display_feedback(&s);
+    assert(presented == 7 && when == fence_timestamp && !discarded);
+    fence_status = -EIO;
+    tracked_frame(&s, 8);
+    between(1);
+    finish_display_feedback(&s);
+    assert(presented == 7 && discarded == 8);
+    fence_status = 1;
+    assert(eventfd_read(display_fence, &(eventfd_t){0}) == 0);
+    tracked_frame(&s, 16);
+    between(1);
+    finish_display_feedback(&s);
+    assert(presented == 7 && discarded == 24);
+    close(display_fence);
+    display_fence = -1;
+    tracked_frame(&s, 32);
+    between(1);
+    const int64_t completed_at = now;
+    refresh();
+    finish_display_feedback(&s);
+    assert(presented == 39 && when == completed_at && discarded == 24);
+    defer_dispatch = 0;
+    dispatch_feedback();
+    for (int i = 0; i < 32; i++) assert(!events[i].callback);
+}
+
 static void display_completion(void) {
     struct surface s = {0};
     display_fence = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
@@ -883,7 +929,7 @@ static void display_completion(void) {
     tracked_frame(&s, 8);
     finish(1);
     sc_layer_queue_pump(0);
-    discard_display_feedback(&s);
+    finish_display_feedback(&s);
     tracked_frame(&s, 16);
     between(1);   /* old callback after the same slot was reused */
     assert(discarded == 14 && presented == 1);
@@ -1054,6 +1100,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "feedback")) feedback();
     else if (!strcmp(name, "feedback-drop")) feedback_drop();
     else if (!strcmp(name, "display-completion")) display_completion();
+    else if (!strcmp(name, "display-teardown")) display_teardown();
     else if (!strcmp(name, "display-handoff")) display_handoff(0);
     else if (!strcmp(name, "display-ready")) display_handoff(1);
     else if (!strcmp(name, "display-failed")) display_handoff(-EIO);

@@ -123,6 +123,11 @@ class FramegenQueueTest(unittest.TestCase):
     def test_display_completion_waits_for_the_present_fence_and_ignores_late_callbacks(self):
         self.check('display-completion')
 
+    def test_teardown_preserves_displayed_pictures_before_wayland_dispatch(self):
+        self.check('display-teardown')
+        destroy = function((SRC / 'compositor.c').read_text(), 'surface_resource_destroy')
+        self.assertLess(destroy.index('unmap_toplevel(s)'), destroy.index('finish_display_feedback(s)'))
+
     def test_a_failed_gpu_fence_discards_the_group_before_display(self):
         self.check('gpu-failure')
 

@@ -1367,40 +1367,6 @@ static struct queued_feedback {
 } g_queued_feedback[VKP_QUEUE_FRAMES + 16];
 static pthread_mutex_t g_feedback_lock = PTHREAD_MUTEX_INITIALIZER;
 
-static void finish_feedback(struct queued_feedback *f, int64_t when) {
-    if (f->source) wl_event_source_remove(f->source);
-    pthread_mutex_lock(&g_feedback_lock);
-    f->serial = 0;
-    if (f->wake >= 0) close(f->wake);
-    if (f->fence >= 0) close(f->fence);
-    pthread_mutex_unlock(&g_feedback_lock);
-    f->owner = NULL;
-    if (when > 0) feedback_present_all(&f->list, when);
-    else g_pace.undrawn += feedback_discard_all(&f->list);
-}
-
-static void discard_queued_feedback(void *data) { finish_feedback(data, 0); }
-
-static void discard_display_feedback(struct surface *s) {
-    for (size_t i = 0; i < sizeof(g_queued_feedback) / sizeof(g_queued_feedback[0]); i++) {
-        struct queued_feedback *f = &g_queued_feedback[i];
-        if (f->owner && (!s || f->owner == s)) finish_feedback(f, 0);
-    }
-}
-
-/* SurfaceControl can call back on any thread, including after a slot was cancelled and reused. */
-static void picture_completed(void *data, uint64_t serial, int64_t completed_ns, int fence) {
-    struct queued_feedback *f = data;
-    pthread_mutex_lock(&g_feedback_lock);
-    if (f->serial == serial && f->wake >= 0) {
-        f->completed_ns = completed_ns;
-        f->fence = fence;
-        const uint64_t one = 1;
-        while (write(f->wake, &one, sizeof(one)) < 0 && errno == EINTR) {}
-    } else if (fence >= 0) close(fence);
-    pthread_mutex_unlock(&g_feedback_lock);
-}
-
 static int64_t display_presented_ns(int fd) {
     struct sync_fence_info points[4] = {0};
     struct sync_file_info info = {.num_fences = 4, .sync_fence_info = (uintptr_t)points};
@@ -1418,8 +1384,51 @@ static int64_t display_presented_ns(int fd) {
     return when ? when : now_ns();
 }
 
+/* Teardown and slot reuse can beat either Wayland watch. Take the callback result and
+ * invalidate its serial together, then check the fence without waiting or holding the lock. */
+static void finish_feedback(struct queued_feedback *f) {
+    if (f->source) wl_event_source_remove(f->source);
+    pthread_mutex_lock(&g_feedback_lock);
+    f->serial = 0;
+    const int wake = f->wake, fence = f->fence;
+    int64_t when = f->completed_ns;
+    f->wake = f->fence = -1;
+    pthread_mutex_unlock(&g_feedback_lock);
+    if (wake >= 0) close(wake);
+    if (fence >= 0) {
+        when = display_presented_ns(fence);
+        close(fence);
+    }
+    f->owner = NULL;
+    if (when > 0) feedback_present_all(&f->list, when);
+    else g_pace.undrawn += feedback_discard_all(&f->list);
+}
+
+static void discard_queued_feedback(void *data) { finish_feedback(data); }
+
+static void finish_display_feedback(struct surface *s) {
+    for (size_t i = 0; i < sizeof(g_queued_feedback) / sizeof(g_queued_feedback[0]); i++) {
+        struct queued_feedback *f = &g_queued_feedback[i];
+        if (f->owner && (!s || f->owner == s)) finish_feedback(f);
+    }
+}
+
+/* SurfaceControl can call back on any thread, including after a slot was cancelled and reused. */
+static void picture_completed(void *data, uint64_t serial, int64_t completed_ns, int fence) {
+    struct queued_feedback *f = data;
+    pthread_mutex_lock(&g_feedback_lock);
+    if (f->serial == serial && f->wake >= 0) {
+        f->completed_ns = completed_ns;
+        f->fence = fence;
+        const uint64_t one = 1;
+        while (write(f->wake, &one, sizeof(one)) < 0 && errno == EINTR) {}
+    } else if (fence >= 0) close(fence);
+    pthread_mutex_unlock(&g_feedback_lock);
+}
+
 static int on_display_presented(int fd, uint32_t mask, void *data) {
-    finish_feedback(data, (mask & WL_EVENT_READABLE) ? display_presented_ns(fd) : 0);
+    (void)fd; (void)mask;
+    finish_feedback(data);
     return 0;
 }
 
@@ -1431,16 +1440,16 @@ static int on_picture_completed(int fd, uint32_t mask, void *data) {
     pthread_mutex_lock(&g_feedback_lock);
     close(f->wake);
     f->wake = -1;
-    const int64_t when = (mask & WL_EVENT_READABLE) ? f->completed_ns : 0;
+    const int fence = f->fence;
     pthread_mutex_unlock(&g_feedback_lock);
-    if (!when || f->fence < 0) {
+    if (!(mask & WL_EVENT_READABLE) || fence < 0) {
         /* Devices without present fences still give us the transaction's OnComplete. */
-        finish_feedback(f, when);
+        finish_feedback(f);
         return 0;
     }
-    f->source = wl_event_loop_add_fd(wl_display_get_event_loop(g_display), f->fence,
+    f->source = wl_event_loop_add_fd(wl_display_get_event_loop(g_display), fence,
                                      WL_EVENT_READABLE, on_display_presented, f);
-    if (!f->source) finish_feedback(f, 0);
+    if (!f->source) finish_feedback(f);
     return 0;
 }
 
@@ -1453,8 +1462,7 @@ static struct queued_feedback *feedback_slot(void) {
          * starve the next window, but a picture still in the GPU queue needs its slot. */
         if (f->wake < 0 && (!oldest || f->serial < oldest->serial)) oldest = f;
     }
-    /* The fence may have signalled before Wayland dispatches its watch. */
-    if (oldest) finish_feedback(oldest, display_presented_ns(oldest->fence));
+    if (oldest) finish_feedback(oldest);
     return oldest;
 }
 
@@ -2174,7 +2182,7 @@ static void surface_resource_destroy(struct wl_resource *r) {
     wl_resource_for_each_safe(cb, cbtmp, &s->frames) wl_resource_destroy(cb);
     feedback_discard_all(&s->pending_feedback);
     feedback_discard_all(&s->feedback);
-    discard_display_feedback(s);
+    finish_display_feedback(s);
     if (s->viewport) wl_resource_set_user_data(s->viewport, NULL);
     if (s->subsurface) wl_resource_set_user_data(s->subsurface, NULL);
     if (s->xdg_surface) wl_resource_set_user_data(s->xdg_surface, NULL);
@@ -5583,7 +5591,7 @@ int droiddeck_wayland_run(void) {
     wl_display_run(display);
 
     sc_layer_hide();
-    discard_display_feedback(NULL);
+    finish_display_feedback(NULL);
     g_answer_source = g_pictures_source = NULL;
     wl_display_destroy(display);
     return 0;
