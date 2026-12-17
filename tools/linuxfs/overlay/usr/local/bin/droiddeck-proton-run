@@ -958,14 +958,18 @@ def merge_overrides(*values):
     for value in values:
         for entry in (value or "").split(";"):
             entry = entry.strip()
-            if '"' in entry:
+            if not entry:
                 continue
             name, equals, mode = entry.partition("=")
+            if equals and '"' in mode:
+                continue
             if not equals or not name:
-                if entry:
+                if '"' not in entry:
                     kept.append(entry)
                 continue
             for part in re.split(r"[, \t]+", name):
+                if '"' in part:
+                    continue
                 part = dll_key(part)
                 if part:
                     modes[part] = mode.strip()

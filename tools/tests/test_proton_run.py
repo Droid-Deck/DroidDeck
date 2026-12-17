@@ -803,6 +803,14 @@ class OverrideTest(Temp):
         for values in (("foo=b", "foo.dll.dll=n,b"), ("foo=b;foo.dll.dll=b", "lsteamclient=n,b")):
             self.assertEqual(RUN["merge_overrides"](*values), GAME_ENV["merge_overrides"](*values))
 
+    def test_mixed_quoted_groups_keep_unquoted_assignments(self):
+        for parser in (RUN["merge_overrides"], GAME_ENV["merge_overrides"]):
+            with self.subTest(parser=parser):
+                self.assertEqual(parser("dxgi=b", 'dxgi,"d3d11"=n'), "dxgi=n")
+                self.assertEqual(parser('dxgi,"d3d11"=n'), "dxgi=n")
+                self.assertEqual(parser("dxgi=b", 'dxgi, "d3d11"\td3d9=n'), "dxgi=n;d3d9=n")
+                self.assertEqual(parser('foo="bad";bar=d'), "bar=d")
+
     def test_a_stored_override_is_appended_once(self):
         result = GAME_ENV["apply_config"](
             {"WINEDLLOVERRIDES": "steam_api64=n,b;lsteamclient=d"},

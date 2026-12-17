@@ -756,6 +756,29 @@ class DirtTelemetryFixTest(unittest.TestCase):
         self.assertEqual(os.readlink(self.target), str(self.own))
         self.assertFalse(os.path.lexists(self.target.with_name("ws2_32.dll.droiddeck-original")))
 
+    def test_a_compact_companion_list_survives_the_dirt_fix_merge(self):
+        self.config("DiRT Showdown", self.SHOWDOWN_ON)
+        self.proton.write_text("#!" + sys.executable + "\nimport os\nprint(os.environ.get('WINEDLLOVERRIDES', ''))\n")
+        self.proton.chmod(0o755)
+        home = Path(self.tmp.name) / "home"
+        home.mkdir()
+        config = home / ".config/droiddeck/game-environment.json"
+        config.parent.mkdir(parents=True)
+        shared = ",".join("s%04d" % i for i in range(1200)) + "=n"
+        companion = ",".join("c%04d" % i for i in range(150)) + "=n"
+        config.write_text(json.dumps({"version": 1, "shared": {"WINEDLLOVERRIDES": shared}}))
+        app_id = MODULE["game_id"]({"STEAM_COMPAT_DATA_PATH": str(self.prefix)})
+        (config.parent / "companions.json").write_text(json.dumps(
+            {"version": 1, "games": {app_id: {"env": {"WINEDLLOVERRIDES": companion}}}}))
+        runner = Path(self.tmp.name) / "run.py"
+        runner.write_text("import runpy, sys\nmain = runpy.run_path(sys.argv[1])['main']\n"
+                          "main.__globals__['DIRT_WS2'] = sys.argv[2]\n"
+                          "sys.argv = [sys.argv[1]] + sys.argv[3:]\nsys.exit(main())\n")
+        result = subprocess.run([sys.executable, str(runner), str(BIN / "droiddeck-game-env"), str(self.stand_in), *self.command()],
+            env={**os.environ, "HOME": str(home), "STEAM_COMPAT_DATA_PATH": str(self.prefix)}, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines()[-1], shared + ";" + companion + ";ws2_32=n,b;tabtip.exe=d")
+
     def test_a_proton_that_cannot_start_leaves_the_prefix_as_it_was(self):
         self.config("DiRT Showdown", self.SHOWDOWN_ON)
         self.proton.write_text("not a program")
@@ -2095,6 +2118,263 @@ dd_components "$1"
             env.pop("FAKE_FAIL_TARGET")
             subprocess.run(["bash", "-c", script, "test", str(base)], env=env, check=True)
             self.assertEqual(target.read_text(), "stock")
+
+    def _component_environment(self, root, rows):
+        home = root / "home"
+        components = home / ".local/share/droiddeck-components"
+        base = root / "proton"
+        components.mkdir(parents=True)
+        base.mkdir(parents=True)
+        (base / "version").write_text("1 build-1\n")
+        (components / "desired.tsv").write_text("".join(rows))
+        return home, components, base
+
+    def _component_script(self):
+        return COMPAT["DD_COMPONENTS_SETUP"] + '\nverb=waitforexitandrun; dd_components "$1"\n'
+
+    def test_a_component_mode_failure_leaves_the_existing_target_untouched(self):
+        rel = "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "game.dll"
+            source.write_text("game")
+            rows = ["42\tproton\tbuild-1\tdxvk\t%s\t%s\t%s\n" % (
+                rel, hashlib.sha256(source.read_bytes()).hexdigest(), source)]
+            home, components, base = self._component_environment(root, rows)
+            target = base / rel
+            target.parent.mkdir(parents=True)
+            target.write_text("stock")
+            script = COMPAT["DD_COMPONENTS_SETUP"] + '''
+chmod() { return 1; }
+verb=waitforexitandrun
+dd_components "$1"
+'''
+            result = subprocess.run(["bash", "-c", script, "test", str(base)],
+                env=dict(os.environ, HOME=str(home), STEAM_COMPAT_DATA_PATH="/steam/compatdata/42"),
+                capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(target.read_text(), "stock")
+            self.assertEqual(list(target.parent.glob("*.dd-new.*")), [])
+
+    def test_a_missing_original_backup_keeps_the_component_record(self):
+        rel = "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "game.dll"
+            source.write_text("game")
+            rows = ["42\tproton\tbuild-1\tdxvk\t%s\t%s\t%s\n" % (
+                rel, hashlib.sha256(source.read_bytes()).hexdigest(), source)]
+            home, components, base = self._component_environment(root, rows)
+            target = base / rel
+            target.parent.mkdir(parents=True)
+            target.write_text("stock")
+            script = self._component_script()
+            run = lambda app: subprocess.run(["bash", "-c", script, "test", str(base)],
+                env=dict(os.environ, HOME=str(home), STEAM_COMPAT_DATA_PATH="/steam/compatdata/" + app),
+                capture_output=True)
+            self.assertEqual(run("42").returncode, 0)
+            self.assertEqual(target.read_text(), "game")
+            backup = list(components.glob("applied/*/*/original/*"))
+            self.assertEqual(len(backup), 1)
+            backup[0].unlink()
+            result = run("43")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(target.read_text(), "game")
+            self.assertTrue(list(components.glob("applied/*/*/files.tsv")))
+            backup[0].write_text("stock")
+            self.assertEqual(run("43").returncode, 0)
+            self.assertEqual(target.read_text(), "stock")
+
+    def test_an_unreadable_selection_does_not_restore_stock_component_files(self):
+        rel = "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "game.dll"
+            source.write_text("game")
+            rows = ["42\tproton\tbuild-1\tdxvk\t%s\t%s\t%s\n" % (
+                rel, hashlib.sha256(source.read_bytes()).hexdigest(), source)]
+            home, components, base = self._component_environment(root, rows)
+            target = base / rel
+            target.parent.mkdir(parents=True)
+            target.write_text("stock")
+            script = self._component_script()
+            env = dict(os.environ, HOME=str(home), STEAM_COMPAT_DATA_PATH="/steam/compatdata/42")
+            self.assertEqual(subprocess.run(["bash", "-c", script, "test", str(base)], env=env).returncode, 0)
+            fake_bin = root / "bin"
+            fake_bin.mkdir()
+            awk = fake_bin / "awk"
+            awk.write_text("#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = \"$DD_FAIL_DESIRED\" ]; then exit 2; fi\ndone\nexec "
+                            + shlex.quote(shutil.which("awk")) + " \"$@\"\n")
+            awk.chmod(0o755)
+            env = dict(env, STEAM_COMPAT_DATA_PATH="/steam/compatdata/43",
+                       PATH=str(fake_bin) + ":" + os.environ.get("PATH", ""),
+                       DD_FAIL_DESIRED=str(components / "desired.tsv"))
+            result = subprocess.run(["bash", "-c", script, "test", str(base)], env=env,
+                                    capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(target.read_text(), "game")
+
+    def test_an_unreadable_component_journal_blocks_backup_and_apply(self):
+        rel = "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "game.dll"
+            source.write_text("game")
+            other = root / "other.dll"
+            other.write_text("other")
+            digest = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
+            rows = ["42\tproton\tbuild-1\tdxvk\t%s\t%s\t%s\n" % (rel, digest(source), source)]
+            home, components, base = self._component_environment(root, rows)
+            target = base / rel
+            target.parent.mkdir(parents=True)
+            target.write_text("stock")
+            script = self._component_script()
+            env = dict(os.environ, HOME=str(home), STEAM_COMPAT_DATA_PATH="/steam/compatdata/42")
+            self.assertEqual(subprocess.run(["bash", "-c", script, "test", str(base)], env=env).returncode, 0)
+            journal = next(components.glob("applied/*/*/files.tsv"))
+            backup = next(components.glob("applied/*/*/original/*"))
+            saved_backup = backup.read_bytes()
+            journal.chmod(0o000)
+            (components / "desired.tsv").write_text(
+                "43\tproton\tbuild-1\tdxvk\t%s\t%s\t%s\n" % (rel, digest(other), other))
+            env["STEAM_COMPAT_DATA_PATH"] = "/steam/compatdata/43"
+            result = subprocess.run(["bash", "-c", script, "test", str(base)], env=env,
+                                    capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(target.read_text(), "game")
+            self.assertEqual(backup.read_bytes(), saved_backup)
+
+    def test_component_moves_reject_directory_destinations(self):
+        rel = "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lock = lambda base: hashlib.sha256(str(base).encode()).hexdigest()
+            build = hashlib.sha256(b"build-1").hexdigest()
+            bhash = lambda comp: hashlib.sha256((comp + "\t" + rel).encode()).hexdigest()
+
+            def prepare(case, count=1, target_dir=False):
+                sources = []
+                rows = []
+                for index in range(count):
+                    source = case / ("game-%d.dll" % index)
+                    source.parent.mkdir(parents=True, exist_ok=True)
+                    source.write_text("game-%d" % index)
+                    sources.append(source)
+                if count == 1:
+                    rows = ["42\tproton\tbuild-1\tdxvk\t%s\t%s\t%s\n" % (
+                        rel, hashlib.sha256(sources[0].read_bytes()).hexdigest(), sources[0])]
+                else:
+                    rows = ["42\tproton\tbuild-1\t%s\t%s\t%s\t%s\n" % (
+                        comp, rel, hashlib.sha256(sources[i].read_bytes()).hexdigest(), sources[i])
+                        for i, comp in enumerate(("dxvk", "vkd3d"))]
+                home, components, base = self._component_environment(case, rows)
+                target = base / rel
+                target.parent.mkdir(parents=True)
+                if target_dir:
+                    target.mkdir()
+                else:
+                    target.write_text("stock")
+                return home, components, base, target
+
+            def run(home, base, app="42"):
+                return subprocess.run(["bash", "-c", self._component_script(), "test", str(base)],
+                    env=dict(os.environ, HOME=str(home), STEAM_COMPAT_DATA_PATH="/steam/compatdata/" + app),
+                    capture_output=True)
+
+            for name, mode in (("journal", "journal"), ("backup", "backup"),
+                               ("inherit", "inherit"), ("restore", "restore"), ("install", "install")):
+                with self.subTest(site=mode):
+                    case = root / name
+                    if mode == "journal":
+                        home, components, base, target = prepare(case)
+                        state = components / "applied" / lock(base) / build
+                        (state / "files.tsv").mkdir(parents=True)
+                        result = run(home, base)
+                    elif mode == "backup":
+                        home, components, base, target = prepare(case)
+                        original = components / "applied" / lock(base) / build / "original"
+                        (original / bhash("dxvk")).mkdir(parents=True)
+                        result = run(home, base)
+                    elif mode == "inherit":
+                        home, components, base, target = prepare(case, count=2)
+                        original = components / "applied" / lock(base) / build / "original"
+                        (original / bhash("vkd3d")).mkdir(parents=True)
+                        result = run(home, base)
+                    elif mode == "restore":
+                        home, components, base, target = prepare(case)
+                        self.assertEqual(run(home, base).returncode, 0)
+                        target.unlink()
+                        target.mkdir()
+                        result = run(home, base, "43")
+                    else:
+                        home, components, base, target = prepare(case, target_dir=True)
+                        result = run(home, base)
+                    self.assertNotEqual(result.returncode, 0)
+                    if mode in ("restore", "install"):
+                        self.assertTrue(target.is_dir())
+                    else:
+                        self.assertEqual(target.read_text(), "stock")
+
+    def test_a_smaller_component_package_restores_its_omitted_files(self):
+        rel1 = "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
+        rel2 = "files/lib/wine/dxvk/aarch64-windows/openvr_api_dxvk.dll"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            digest = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
+            sources = {}
+            for name in ("a1", "a2", "b1"):
+                path = root / (name + ".dll")
+                path.write_text(name)
+                sources[name] = path
+            rows = [
+                "42\tproton\tbuild-1\tdxvk\t%s\t%s\t%s\n" % (rel1, digest(sources["a1"]), sources["a1"]),
+                "42\tproton\tbuild-1\tdxvk\t%s\t%s\t%s\n" % (rel2, digest(sources["a2"]), sources["a2"]),
+                "43\tproton\tbuild-1\tdxvk\t%s\t%s\t%s\n" % (rel1, digest(sources["b1"]), sources["b1"]),
+            ]
+            home, components, base = self._component_environment(root, rows)
+            target1, target2 = base / rel1, base / rel2
+            target1.parent.mkdir(parents=True)
+            target1.write_text("stock1")
+            target2.write_text("stock2")
+            script = self._component_script()
+            run = lambda app: subprocess.run(["bash", "-c", script, "test", str(base)],
+                env=dict(os.environ, HOME=str(home), STEAM_COMPAT_DATA_PATH="/steam/compatdata/" + app),
+                capture_output=True)
+            self.assertEqual(run("42").returncode, 0)
+            self.assertEqual((target1.read_text(), target2.read_text()), ("a1", "a2"))
+            self.assertEqual(run("43").returncode, 0)
+            self.assertEqual((target1.read_text(), target2.read_text()), ("b1", "stock2"))
+
+    def test_a_component_lock_failure_stops_the_launch(self):
+        rel = "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "game.dll"
+            source.write_text("game")
+            rows = ["42\tproton\tbuild-1\tdxvk\t%s\t%s\t%s\n" % (
+                rel, hashlib.sha256(source.read_bytes()).hexdigest(), source)]
+            script = self._component_script()
+            for mode in ("open", "flock"):
+                with self.subTest(mode=mode):
+                    case = root / mode
+                    home, components, base = self._component_environment(case, rows)
+                    target = base / rel
+                    target.parent.mkdir(parents=True)
+                    target.write_text("stock")
+                    env = dict(os.environ, HOME=str(home), STEAM_COMPAT_DATA_PATH="/steam/compatdata/42")
+                    if mode == "open":
+                        (components / "locks").write_text("not a folder")
+                    else:
+                        fake_bin = case / "bin"
+                        fake_bin.mkdir()
+                        flock = fake_bin / "flock"
+                        flock.write_text("#!/bin/sh\nexit 1\n")
+                        flock.chmod(0o755)
+                        env["PATH"] = str(fake_bin) + ":" + os.environ.get("PATH", "")
+                    result = subprocess.run(["bash", "-c", script, "test", str(base)], env=env,
+                                            capture_output=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(target.read_text(), "stock")
 
     def test_a_proton_build_change_does_not_restore_old_backups(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -3675,6 +3955,16 @@ fi
                                         config, "42")
         self.assertEqual(result["WINEDLLOVERRIDES"],
                          "steam_api64=n,b;lsteamclient=d;" + compact + ";foo=b")
+
+    def test_the_inherited_merge_keeps_launcher_overrides_before_the_stored_value(self):
+        shared = ",".join("d%04d" % i for i in range(1300)) + "=n"
+        own = ",".join("g%04d" % i for i in range(60)) + "=b"
+        config = {"version": 1, "shared": {"WINEDLLOVERRIDES": shared},
+                  "games": {"42": {"WINEDLLOVERRIDES": own}}}
+        result = MODULE["apply_config"]({"WINEDLLOVERRIDES": "steam_api64=n,b;lsteamclient=d"},
+                                        config, "42", {"WINEDLLOVERRIDES": "d3dgear64=d"})
+        self.assertEqual(result["WINEDLLOVERRIDES"],
+                         "steam_api64=n,b;lsteamclient=d;d3dgear64=d;" + own)
 
     def test_the_raw_candidate_is_skipped_when_it_contains_a_nul(self):
         compact = ",".join("d%04d" % i for i in range(1022)) + '=n;bad="\0"'

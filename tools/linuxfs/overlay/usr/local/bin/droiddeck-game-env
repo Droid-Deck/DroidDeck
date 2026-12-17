@@ -889,18 +889,31 @@ def merge_overrides(*values):
     for value in values:
         for entry in (value or "").split(";"):
             entry = entry.strip()
-            if '"' in entry:
+            if not entry:
                 continue
             name, equals, mode = entry.partition("=")
+            if equals and '"' in mode:
+                continue
             if not equals or not name:
-                if entry:
+                if '"' not in entry:
                     kept.append(entry)
                 continue
             for part in re.split(r"[, \t]+", name):
+                if '"' in part:
+                    continue
                 part = dll_key(part)
                 if part:
                     modes[part] = mode.strip()
     return ";".join(kept + [dll_name(name) + "=" + mode for name, mode in modes.items()])
+
+
+def merge_overrides_compact(*values):
+    """Merge overrides, but keep the written form when normalising makes the list longer."""
+    plain = ";".join(value for value in values if isinstance(value, str) and value)
+    merged = merge_overrides(*values)
+    if "\0" in merged:
+        return plain if "\0" not in plain else merged
+    return plain if "\0" not in plain and len(plain) < len(merged) else merged
 
 
 def first_fitting(candidates):
@@ -1181,6 +1194,7 @@ def apply_config(env, config, app_id, fixes=None):
     stored, own = entries.get("WINEDLLOVERRIDES"), game.get("WINEDLLOVERRIDES")
     # The layers as written, so a candidate can keep every one without normalising the list.
     raw = ";".join(layer for layer in (shared_raw, fixed, own) if isinstance(layer, str) and layer)
+    lower_raw = ";".join(layer for layer in (fixed, own) if isinstance(layer, str) and layer)
     if isinstance(stored, str) and isinstance(own, str) and stored and own:
         candidates = [merge_overrides(stored, own), stored + ";" + own]
         if raw:
@@ -1216,6 +1230,8 @@ def apply_config(env, config, app_id, fixes=None):
                 candidates = [merge_overrides(inherited, value), inherited + ";" + value]
                 if raw:
                     candidates.append(inherited + ";" + raw)
+                if fixed is not None and lower_raw and lower_raw != raw:
+                    candidates.append(inherited + ";" + lower_raw)
                 candidates.append(value)
                 combined = first_fitting(candidates)
                 if combined is None:
@@ -2705,10 +2721,10 @@ def main():
                 own = fixes.get(key)
                 fixes[key] = own + ";" + value if key == "WINEDLLOVERRIDES" and own else value
             if components:
-                fixes["WINEDLLOVERRIDES"] = merge_overrides(components, fixes.get("WINEDLLOVERRIDES", ""))
+                fixes["WINEDLLOVERRIDES"] = merge_overrides_compact(components, fixes.get("WINEDLLOVERRIDES", ""))
             dirt_prefix = dirt_ws2_wanted(command, env)
             if dirt_prefix:
-                fixes["WINEDLLOVERRIDES"] = merge_overrides(fixes.get("WINEDLLOVERRIDES", ""), "ws2_32=n,b")
+                fixes["WINEDLLOVERRIDES"] = merge_overrides_compact(fixes.get("WINEDLLOVERRIDES", ""), "ws2_32=n,b")
         if waiting:
             if launch_config_valid:
                 if "vblank_mode" in config.get("shared", {}):

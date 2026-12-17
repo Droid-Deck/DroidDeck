@@ -152,9 +152,15 @@ dd_components() {
   # Hold the shared tool for selection and the whole launch: another launch with a different
   # saved profile must not replace or remove files under this one.
   cm_lock=$(printf '%s' "$base" | sha256sum | cut -d' ' -f1)
-  mkdir -p "$cm_dir/locks" 2>/dev/null
   if command -v flock >/dev/null 2>&1; then
-    exec 9>>"$cm_dir/locks/$cm_lock.lock" && flock 9 || return 0
+    if ! mkdir -p "$cm_dir/locks" 2>/dev/null || ! { exec 9>>"$cm_dir/locks/$cm_lock.lock"; } 2>/dev/null; then
+      echo "droiddeck-proton: components: could not open the component lock" >&2
+      return 1
+    fi
+    if ! flock 9; then
+      echo "droiddeck-proton: components: could not lock the component selection" >&2
+      return 1
+    fi
   fi
   cm_app=${STEAM_COMPAT_DATA_PATH}
   while [[ "$cm_app" == */ ]]; do cm_app=${cm_app%/}; done
@@ -207,10 +213,13 @@ dd_components() {
       for (i = 1; i <= count; i++)
         if (scopes[i] == app || (scopes[i] == "*" && !specific[comps[i]])) print rows[i]
     }
-  ' "$cm_list")
+  ' "$cm_list") || {
+    echo "droiddeck-proton: components: could not read the component selection" >&2
+    return 1
+  }
   local cm_rows=() cm_files=() row h p cm_tmp
   local -A cm_sums=()
-  local -A cm_active=()
+  local -A cm_taken=()
   local -A cm_owned=()
   while IFS=$'\\t' read -r scope t want comp rel sum src; do
     [ -n "$scope" ] || continue
@@ -221,7 +230,7 @@ dd_components() {
     # A row without such a source (a glibc package, or a removal) is skipped and the tool keeps its FEX files.
     if [ "$comp" = fex ] && [[ "$cm_tool" == DroidDeck-Bionic* ]] && [[ "${src,,}" != *bionic* ]]; then continue; fi
     cm_rows+=("$comp"$'\\t'"$rel"$'\\t'"$sum"$'\\t'"$src")
-    cm_active["$comp"]=1
+    cm_taken["$rel"]=1
     [ "$src" != "-" ] && [ -f "$base/$rel" ] && cm_files+=("$base/$rel")
   done <<< "$cm_selected"
   if [ ${#cm_files[@]} -gt 0 ]; then
@@ -229,7 +238,7 @@ dd_components() {
   fi
   # An absent component row means the tool's stock files: keep the first state seen before an
   # override, tied to the installed build, and put it back when a later title selects no row.
-  local cm_build_key cm_state cm_orig cm_backup cm_key cm_hash cm_c cm_r cm_s cm_f cm_tmp
+  local cm_build_key cm_state cm_orig cm_backup cm_key cm_hash cm_c cm_r cm_s cm_f cm_tmp cm_mode
   local cm_ok=1 comp rel sum src
   local -A cm_saved=()
   local -A cm_done=()
@@ -255,18 +264,25 @@ dd_components() {
       _r=${_k#*$'\\t'}
       printf '%s\\t%s\\t%s\\n' "$_c" "$_r" "${cm_saved[$_k]}" >> "$_tmp" || { rm -f "$_tmp"; return 1; }
     done
-    if ! mv -f "$_tmp" "$cm_orig"; then
+    if ! mv -fT "$_tmp" "$cm_orig"; then
       rm -f "$_tmp"
       return 1
     fi
     return 0
   }
   if [ -f "$cm_orig" ]; then
+    if ! { : < "$cm_orig"; } 2>/dev/null; then
+      echo "droiddeck-proton: components: could not read the saved component state" >&2
+      return 1
+    fi
     while IFS=$'\\t' read -r cm_c cm_r cm_s; do
       if [ -n "$cm_c" ] && [ -n "$cm_r" ] && { [ "$cm_s" = "f" ] || [ "$cm_s" = "-" ]; }; then
         cm_saved["$cm_c"$'\\t'"$cm_r"]=$cm_s
       fi
     done < "$cm_orig"
+  elif [ -e "$cm_orig" ] || [ -L "$cm_orig" ]; then
+    echo "droiddeck-proton: components: could not read the saved component state" >&2
+    return 1
   fi
   # Plan every new recovery record and its backup before any component file changes. One
   # journal commit covers all rows, so a failure leaves the live files and journal intact.
@@ -299,7 +315,7 @@ dd_components() {
         if [ ! -f "$cm_backup/$cm_r" ]; then cm_ok=0; break; fi
         mkdir -p "$cm_backup" || { cm_ok=0; break; }
         cm_tmp=$(mktemp "$cm_backup/.new.XXXXXX") || { cm_ok=0; break; }
-        if cp -p "$cm_backup/$cm_r" "$cm_tmp" && mv -f "$cm_tmp" "$cm_backup/$cm_hash"; then
+        if cp -p "$cm_backup/$cm_r" "$cm_tmp" && mv -fT "$cm_tmp" "$cm_backup/$cm_hash"; then
           cm_staged+=("$cm_backup/$cm_hash")
         else
           rm -f "$cm_tmp"
@@ -311,7 +327,7 @@ dd_components() {
       if [ -f "$cm_f" ]; then
         mkdir -p "$cm_backup" || { cm_ok=0; break; }
         cm_tmp=$(mktemp "$cm_backup/.new.XXXXXX") || { cm_ok=0; break; }
-        if cp -p "$cm_f" "$cm_tmp" && mv -f "$cm_tmp" "$cm_backup/$cm_hash"; then
+        if cp -p "$cm_f" "$cm_tmp" && mv -fT "$cm_tmp" "$cm_backup/$cm_hash"; then
           cm_staged+=("$cm_backup/$cm_hash")
         else
           rm -f "$cm_tmp"
@@ -335,16 +351,17 @@ dd_components() {
   fi
   for row in "${!cm_saved[@]}"; do
     cm_c=${row%%$'\\t'*}
-    [ -n "${cm_owned[$cm_c]:-}" ] && continue
-    [ -n "${cm_active[$cm_c]:-}" ] && continue
     cm_r=${row#*$'\\t'}
+    [ -n "${cm_owned[$cm_c]:-}" ] && continue
+    [ -n "${cm_taken[$cm_r]:-}" ] && continue
     cm_s=${cm_saved[$row]}
     cm_f="$base/$cm_r"
     cm_hash=$(cm_backup_hash "$cm_c" "$cm_r")
-    if [ "$cm_s" = "f" ] && [ -f "$cm_backup/$cm_hash" ]; then
+    if [ "$cm_s" = "f" ]; then
+      if [ ! -f "$cm_backup/$cm_hash" ]; then cm_ok=0; break; fi
       mkdir -p "$(dirname "$cm_f")" || { cm_ok=0; break; }
       cm_tmp=$(mktemp "$cm_f.dd-orig.XXXXXX") || { cm_ok=0; break; }
-      if cp -p "$cm_backup/$cm_hash" "$cm_tmp" && mv -f "$cm_tmp" "$cm_f"; then
+      if cp -p "$cm_backup/$cm_hash" "$cm_tmp" && mv -fT "$cm_tmp" "$cm_f"; then
         cm_checked=$((cm_checked + 1))
         cm_fixed=$((cm_fixed + 1))
         cm_done["$row"]=$cm_s
@@ -404,12 +421,12 @@ dd_components() {
     [ -f "$src" ] || continue
     mkdir -p "$(dirname "$cm_f")" || { cm_ok=0; break; }
     cm_tmp=$(mktemp "$cm_f.dd-new.XXXXXX") || { cm_ok=0; break; }
-    if ! { cp -f "$src" "$cm_tmp" && mv -f "$cm_tmp" "$cm_f"; }; then
+    case "$rel" in *.so) cm_mode=755 ;; *) cm_mode=644 ;; esac
+    if ! { cp -f "$src" "$cm_tmp" && chmod "$cm_mode" "$cm_tmp" && mv -fT "$cm_tmp" "$cm_f"; }; then
       rm -f "$cm_tmp"
       cm_ok=0
       break
     fi
-    case "$rel" in *.so) chmod 755 "$cm_f" ;; *) chmod 644 "$cm_f" ;; esac
     cm_fixed=$((cm_fixed + 1))
   done
   if [ "$cm_ok" = 0 ]; then
