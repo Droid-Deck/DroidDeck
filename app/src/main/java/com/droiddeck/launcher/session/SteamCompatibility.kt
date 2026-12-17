@@ -65,7 +65,10 @@ internal object SteamCompatibility {
         catalog ?: context.assets.open("steam-reports.tsv").bufferedReader().useLines(::parse).also { catalog = it }
 }
 
-internal data class SteamVisit(val id: Long, val name: String, val start: Long, val end: Long? = null)
+internal data class SteamVisit(
+    val id: Long, val name: String, val start: Long, val end: Long? = null,
+    val tool: String = "", val settings: String = "",
+)
 
 internal class SteamVisits {
     var enabled by mutableStateOf(true)
@@ -80,12 +83,12 @@ internal class SteamVisits {
     var entries by mutableStateOf(emptyList<SteamVisit>())
         private set
 
-    fun observe(id: Long?, name: String?, now: Long = SystemClock.elapsedRealtime()) {
+    fun observe(id: Long?, name: String?, now: Long = SystemClock.elapsedRealtime(), tool: String = "", settings: String = "") {
         if (!enabled) return
         val active = entries.firstOrNull()?.takeIf { it.end == null }
         if (active?.id == id) return
         val closed = if (active == null) entries else listOf(active.copy(end = now)) + entries.drop(1)
-        entries = if (id == null || name == null) closed else (listOf(SteamVisit(id, name, now)) + closed).take(20)
+        entries = if (id == null || name == null) closed else (listOf(SteamVisit(id, name, now, tool = tool, settings = settings)) + closed).take(20)
     }
 
     fun clear() { entries = emptyList() }

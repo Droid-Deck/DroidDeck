@@ -1558,7 +1558,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                             id to activeGame
                         }
                         if (target.first != frameGenActiveGameId) {
-                            com.droiddeck.launcher.session.steamVisits.observe(target.first, target.second?.takeIf { Library.fromSteamClient(it) }?.name)
+                            val steamGame = target.second?.takeIf { Library.fromSteamClient(it) }
+                            val launch = if (steamGame == null || !com.droiddeck.launcher.session.steamVisits.enabled) null else
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    com.droiddeck.launcher.session.CompatibilityLaunch.read(this@SessionActivity, steamGame.profileKey)
+                                }
+                            com.droiddeck.launcher.session.steamVisits.observe(target.first, steamGame?.name,
+                                tool = launch?.tool.orEmpty(), settings = launch?.settings.orEmpty())
                             val previousActiveGameId = frameGenActiveGameId
                             frameGenActiveGameId = target.first
                             com.droiddeck.launcher.power.PowerManager.setSteamGame(target.first?.toString())

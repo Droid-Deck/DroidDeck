@@ -2538,6 +2538,26 @@ def exec_proton(command, env):
     os.execvpe(command[0], command, env)
 
 
+def compatibility_launch(env, app_id, proton, config):
+    tool = Path(proton).parent.name
+    if not app_id.isdecimal() or not tool.startswith(("DroidDeck-Proton", "DroidDeck-Bionic")):
+        return
+    trial = config / ("stability-once-" + app_id)
+    try:
+        trial.unlink()
+    except OSError:
+        preset = ""
+    else:
+        env.update(STABILITY_FEX)
+        preset = "STABILITY"
+    if env.get("DD_LAUNCH_DIR"):
+        try:
+            marker = Path(env["DD_LAUNCH_DIR"]) / "compat-current"
+            marker.write_text(app_id + "\n" + tool + "\n" + preset, encoding="utf-8")
+        except OSError:
+            pass
+
+
 def main():
     command = sys.argv[1:]
     if not command:
@@ -2667,6 +2687,7 @@ def main():
         if gl_default and env.get("vblank_mode") == "0":
             print("droiddeck-game-env: OpenGL does not wait for the screen refresh (vblank_mode=0)", file=sys.stderr)
     if app_id and len(command) > 1 and command[1] == "waitforexitandrun":
+        compatibility_launch(env, app_id, command[0], Path.home() / ".config/droiddeck")
         command = offline_without_anticheat(command, env)
     env = game_logs(command, env, app_id)
     if mic_enabled == "0":

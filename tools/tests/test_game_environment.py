@@ -41,6 +41,28 @@ def loader(path, resources=b"", machine=0x14C, section=b".rsrc", legacy=False, t
     return str(path)
 
 
+class CompatibilityLaunchTest(unittest.TestCase):
+    def test_stability_only_consumed_by_matching_launch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            trial = folder / "stability-once-123"
+            trial.touch()
+            launch = MODULE["compatibility_launch"]
+            tool = "/tools/DroidDeck-Proton 10/proton"
+            env = {"DD_LAUNCH_DIR": directory}
+            launch(env, "124", tool, folder)
+            launch(env, "123", "/other/proton", folder)
+            self.assertTrue(trial.exists())
+            launch(env, "123", tool, folder)
+            self.assertFalse(trial.exists())
+            self.assertEqual(env["FEX_MULTIBLOCK"], "0")
+            self.assertEqual((folder / "compat-current").read_text().splitlines(),
+                             ["123", "DroidDeck-Proton 10", "STABILITY"])
+            fresh = {}
+            launch(fresh, "123", tool, folder)
+            self.assertEqual(fresh, {})
+
+
 class UpscalerSettingsTest(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp()
