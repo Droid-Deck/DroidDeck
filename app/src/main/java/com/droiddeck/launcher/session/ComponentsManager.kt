@@ -943,6 +943,7 @@ object ComponentsManager {
                         comps.remove(comp)
                         continue
                     }
+                    var applied = false
                     runCatching {
                         if (q.optString("kind") == "original") {
                             val v = q.optString("protonVersion")
@@ -958,8 +959,9 @@ object ComponentsManager {
                             }
                         }
                         done += "${LABEL[comp]} ${q.optString("label")} → ${p.name}"
+                        applied = true
                     }.onFailure { Log.w(TAG, "queued $comp for ${p.name}", it) }
-                    comps.remove(comp)
+                    if (applied) comps.remove(comp)
                 }
                 if (comps.length() == 0) queued.remove(pid)
             }
