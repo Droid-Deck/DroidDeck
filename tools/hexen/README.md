@@ -22,6 +22,12 @@ On Thor firmware 1.0.0.377 the FastRPC device can exist while CDSP is disabled i
 
 After the fast NPU installation, **NPU · Detail** can build a second model from the same DLL. Choose **Lighting resolution** in the drawer to switch. The larger field is intended for slower scenes. Both options use all 71 blocks with the same mixed weight precision. Earlier Odin 3 Portal measurements were 6 ms and 27.5 ms for the model alone. The 30 Hz limit is a ceiling.
 
+### Fast mode on handhelds
+
+At the 30 Hz limit the Fast NPU path can start one surface read while the previous frame finishes. The read waits until the model's estimated run time has elapsed and respects the update interval. A slow read can still push the time to show the result past 33 ms. Watch both the update rate and total time when checking motion.
+
+On Hexagon V73 the Fast path samples a smaller guide and draws a layer up to 224×126. The V79 Fast path and both Detail paths keep the 320×180 limit. This changes how precisely lighting can follow edges. It leaves the game resolution, model weights and graph dimensions alone.
+
 ### Measuring motion
 
 Build `replay` with the standalone preparation command below. In the private runtime folder feed it tightly packed 320×180 BGRA frames via standard input. The optional argument is a gain from 0 to 1. Standard output contains premultiplied RGBA overlays, with graph times on standard error. To compare the same predictions with stabilization enabled, run on a Linux host

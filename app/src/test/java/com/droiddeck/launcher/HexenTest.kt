@@ -16,6 +16,9 @@ class HexenTest {
         assertEquals(180 to 320, hexenSize(1440, 2560))
         assertEquals(320 to 144, hexenSize(2400, 1080))
         assertEquals(128 to 64, hexenSize(128, 64))
+        assertEquals(224 to 126, hexenSize(1920, 1080, compact = true))
+        assertEquals(126 to 224, hexenSize(1080, 1920, compact = true))
+        assertEquals(168 to 126, hexenSize(1440, 1080, compact = true))
     }
 
     @Test fun packArchitectures() {

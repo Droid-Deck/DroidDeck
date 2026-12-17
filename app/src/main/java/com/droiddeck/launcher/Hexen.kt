@@ -34,8 +34,9 @@ internal fun npuInterval(rate: Int, modelMs: Float, gameMs: Float): Long =
 internal fun lightingInterval(ms: Float, duty: Int): Long =
     if (duty <= 0) 0 else maxOf(33L, kotlin.math.ceil(ms * 100 / duty).toLong())
 
-internal fun hexenSize(width: Int, height: Int): Pair<Int, Int> {
-    val scale = minOf(1.0, 320.0 / maxOf(width, height), 180.0 / minOf(width, height))
+internal fun hexenSize(width: Int, height: Int, compact: Boolean = false): Pair<Int, Int> {
+    val limit = if (compact) 224.0 else 320.0
+    val scale = minOf(1.0, limit / maxOf(width, height), (limit * 9 / 16) / minOf(width, height))
     return maxOf(1, (width * scale).roundToInt()) to maxOf(1, (height * scale).roundToInt())
 }
 
@@ -49,6 +50,8 @@ class Hexen internal constructor(
     private val main = Handler(Looper.getMainLooper())
     private val thread = HandlerThread("HexEn capture")
     private val worker by lazy { thread.start(); Handler(thread.looper) }
+    private val copyThread = HandlerThread("HexEn surface read")
+    private val copier by lazy { copyThread.start(); Handler(copyThread.looper) }
     private val image = ImageView(context).apply {
         visibility = View.GONE
         scaleType = ImageView.ScaleType.FIT_XY
@@ -162,6 +165,7 @@ class Hexen internal constructor(
     }
 
     override fun onDestroy(owner: LifecycleOwner) {
+        if (copyThread.isAlive) copyThread.quitSafely()
         if (thread.isAlive) thread.quitSafely()
     }
 
@@ -190,6 +194,10 @@ class Hexen internal constructor(
     private inner class Stream : ServiceConnection {
         private val useGpu = gpu
         private val useDetail = !gpu && detail
+        // V73 spends nearly as long composing the layer as running the graph.
+        // Keep the same Fast graph and reduce only the guide and overlay.
+        private val compact = !useGpu && !useDetail &&
+            com.droiddeck.launcher.session.UpscaleComponent.npuArch() == "v73"
         private var frameStart = 0L
         private var waiting = false
         private var requested = false
@@ -201,6 +209,30 @@ class Hexen internal constructor(
         private val gameFrames = FloatArray(30)
         private var warm = false
         private var captureStart = 0L
+        private var pendingCopy: Copy? = null
+
+        // PixelCopy can wait on a render fence. Once the input is in shared
+        // memory, the capture bitmap is free for one read during inference.
+        // Complete on worker so a result cannot race shared memory or Binder.
+        private inner class Copy(val target: Bitmap, deadline: Long) {
+            val ready = java.util.concurrent.CompletableFuture<Int>()
+            var start = 0L
+            var nanos = 0L
+            init {
+                copier.postAtTime({
+                    if (current !== this@Stream) return@postAtTime
+                    start = android.os.SystemClock.uptimeMillis()
+                    nanos = System.nanoTime()
+                    try {
+                        PixelCopy.request(game, target, { ready.complete(it) }, worker)
+                    } catch (_: IllegalArgumentException) {
+                        worker.post { ready.complete(PixelCopy.ERROR_SOURCE_INVALID) }
+                    } catch (e: Exception) {
+                        failed(e)
+                    }
+                }, deadline)
+            }
+        }
         private val scheduled = Runnable {
             waiting = false
             main.postDelayed(timeout, 5000)
@@ -292,11 +324,13 @@ class Hexen internal constructor(
                 main.postDelayed({ next() }, 150)
                 return
             }
-            val (w, h) = hexenSize(game.width, game.height)
+            val (w, h) = hexenSize(game.width, game.height, compact)
             frameStart = android.os.SystemClock.uptimeMillis()
             val gain = strength / 100f
             val compare = split
             val smooth = stabilize && !useGpu
+            val prefetch = !useGpu && !useDetail && warm && rate == 30
+            val interval = npuInterval(rate, modelTime, gameTime)
             worker.post {
                 if (current !== this) return@post
                 try {
@@ -314,18 +348,26 @@ class Hexen internal constructor(
                         }
                     }
                     if (current !== this) return@post
-                    captureStart = System.nanoTime()
-                    PixelCopy.request(game, capture, { result ->
-                        if (current !== this) return@request
+                    val copy = pendingCopy?.takeIf { it.target === capture } ?: Copy(capture, android.os.SystemClock.uptimeMillis())
+                    pendingCopy = null
+                    copy.ready.thenAccept { result ->
+                        if (current !== this) return@thenAccept
                         if (result != PixelCopy.SUCCESS) {
                             retry()
-                            return@request
+                            return@thenAccept
                         }
                         try {
+                            frameStart = copy.start
+                            captureStart = copy.nanos
                             captureEnd = System.nanoTime()
                             val bytes = checkNotNull(buffer)
                             bytes.rewind()
                             capture.copyPixelsToBuffer(bytes)
+                            if (prefetch) {
+                                // After a slow read, avoid queuing a stale frame for the entire inference.
+                                val earliest = android.os.SystemClock.uptimeMillis() + modelTime.toLong()
+                                pendingCopy = Copy(capture, maxOf(frameStart + interval, earliest))
+                            }
                             call(HexenService.FRAME) {
                                 writeInt(w)
                                 writeInt(h)
@@ -341,7 +383,7 @@ class Hexen internal constructor(
                         } catch (e: Exception) {
                             failed(e)
                         }
-                    }, worker)
+                    }
                 } catch (_: IllegalArgumentException) {
                     retry()
                 } catch (e: Exception) {
@@ -405,6 +447,8 @@ class Hexen internal constructor(
             waiting = true
             if (requested) {
                 requested = false
+                main.post(scheduled)
+            } else if (pendingCopy != null) {
                 main.post(scheduled)
             } else if (interval > 0) {
                 val start = if (cold) android.os.SystemClock.uptimeMillis() - cost.toLong() else frameStart
