@@ -38,6 +38,7 @@ void droiddeck_host_mirror_capture(int on);
 void droiddeck_set_mirror_capture(int on);
 void droiddeck_host_hdr_output(int on);
 void droiddeck_host_key(int evdev, int state);
+void droiddeck_host_key_from(int evdev, int state, uint32_t generation);
 void droiddeck_host_select_game_field(int copy);
 enum droiddeck_text_input_result {
     DROIDDECK_TEXT_NOT_DELIVERED = 0,

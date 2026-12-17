@@ -135,6 +135,10 @@ void droiddeck_host_key(int evdev, int state) {
     host_post(HOST_KEY, NULL, 0, evdev, state);
 }
 
+void droiddeck_host_key_from(int evdev, int state, uint32_t generation) {
+    host_post_from(HOST_KEY, NULL, 0, evdev, state, generation, 0);
+}
+
 void droiddeck_host_select_game_field(int copy) {
     host_post(HOST_SELECT_GAME_FIELD, NULL, 0, copy, 0);
 }

@@ -175,7 +175,8 @@ class BottomDesktopPanel(
             }
             if (event.action == KeyEvent.ACTION_DOWN && press != null) {
                 if (press.active && keyboardHost.visible && keyboardHost.handlesHardwareKey(event)) {
-                    if (BottomDesktop.textInputGeneration(context) == press.recipient) {
+                    if (BottomDesktop.textInputActive(context) &&
+                        BottomDesktop.textInputGeneration(context) == press.recipient) {
                         keyboardHost.typeHardwareKey(event, press.recipient)
                     } else {
                         press.active = false
@@ -185,7 +186,11 @@ class BottomDesktopPanel(
             }
             if (keyboardHost.visible && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
                 keyboardHost.handlesHardwareKey(event)) {
-                val recipient = BottomDesktop.textInputGeneration(context)
+                val recipient = if (BottomDesktop.textInputActive(context)) {
+                    BottomDesktop.textInputGeneration(context)
+                } else {
+                    null
+                }
                 if (recipient != null) {
                     textPresses[id] = TextPress(recipient, true)
                     keyboardHost.typeHardwareKey(event, recipient)

@@ -256,14 +256,18 @@ private class SessionTextDelivery(private val appContext: Context) {
             return TextDelivery.NOT_DELIVERED
         }
         var requested = false
+        var connected = false
+        val attemptedIdentity = socketIdentity()
+        var watch: RecipientWatch? = null
         try {
             live.connect(LocalSocketAddress(endpoint().path, LocalSocketAddress.Namespace.FILESYSTEM))
+            connected = true
             live.soTimeout = TIMEOUT_MS
             if (!isCurrent(received) || WaylandCompositor.textInputGeneration() != recipient) {
                 return TextDelivery.NOT_DELIVERED
             }
             if (!publishExpectedRecipient(recipient)) return TextDelivery.NOT_DELIVERED
-            val watch = RecipientWatch(live, received, recipient)
+            watch = RecipientWatch(live, received, recipient)
             watch.start()
             val ack = try {
                 val out = live.outputStream
@@ -310,9 +314,11 @@ private class SessionTextDelivery(private val appContext: Context) {
         private val recipient: Int,
     ) {
         private val done = AtomicBoolean(false)
+        val cancelled = AtomicBoolean(false)
         private val thread = Thread({
             while (!done.get()) {
                 if (!isCurrent(received) || WaylandCompositor.textInputGeneration() != recipient) {
+                    cancelled.set(true)
                     if (done.compareAndSet(false, true)) requestCancel(live)
                     return@Thread
                 }
@@ -403,10 +409,10 @@ private class SessionTextDelivery(private val appContext: Context) {
         }
     }
 
-    private fun invalidateFallback() {
-        val failed = socketIdentity()
+    private fun invalidateFallback(failed: SocketIdentity, sessionGeneration: Long) {
         synchronized(lock) {
-            if (failed != null) fallbackRejectedId = failed
+            if (!active || generation != sessionGeneration) return
+            fallbackRejectedId = failed
             fallbackPresent = false
             fallbackCheckedAt = 0L
         }

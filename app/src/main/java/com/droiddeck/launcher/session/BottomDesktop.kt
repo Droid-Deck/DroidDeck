@@ -212,14 +212,20 @@ object BottomDesktop {
     /** False when the next attach starts a new compositor process, which needs a surface no earlier one used. */
     val connected: Boolean get() = service != null
 
-    fun sendKey(evdev: Int, down: Boolean) {
+    fun sendKey(evdev: Int, down: Boolean, recipient: Int = -1) {
         val target = service ?: return
-        send(target, Message.obtain(null, Comp.MSG_KEY, evdev, if (down) 1 else 0))
+        val msg = Message.obtain(null, Comp.MSG_KEY, evdev, if (down) 1 else 0)
+        if (recipient >= 0) msg.data = Bundle().apply { putInt(Comp.KEY_GENERATION, recipient) }
+        send(target, msg)
     }
 
     /** Bottom compositor's current text-input recipient generation, published by its native side. */
     fun textInputGeneration(context: Context): Int? =
         runCatching { File(runtimeDir(context), "text-input-generation").readText().trim().toInt() }.getOrNull()
+
+    /** Whether a text-input-v3 client in the bottom compositor currently accepts committed text. */
+    fun textInputActive(context: Context): Boolean =
+        runCatching { File(runtimeDir(context), "text-input-active").readText().trim() == "1" }.getOrDefault(false)
 
     fun sendText(text: String, recipient: Int = -1) {
         val target = service ?: return
@@ -231,8 +237,8 @@ object BottomDesktop {
                     '\u007f' -> 111
                     else -> 15
                 }
-                sendKey(evdev, true)
-                sendKey(evdev, false)
+                sendKey(evdev, true, recipient)
+                sendKey(evdev, false, recipient)
             }
             return
         }

@@ -22,6 +22,7 @@ class BottomDesktopCompositorService : Service() {
     @Volatile private var attachTag = 0
     private var outputWidth = 0
     private var outputHeight = 0
+    private var textRuntimeDir: File? = null
 
     private val handler = object : Handler(Looper.getMainLooper()) {
         override fun handleMessage(msg: Message) {
@@ -31,7 +32,11 @@ class BottomDesktopCompositorService : Service() {
                 MSG_RESIZE -> resize(msg.arg1, msg.arg2)
                 MSG_TOUCH -> WaylandCompositor.nativeSendTouch(msg.arg1 and 0xff, msg.arg1 shr 8,
                     msg.arg2 ushr 16, msg.arg2 and 0xffff)
-                MSG_KEY -> WaylandCompositor.nativeSendKeyOrdered(msg.arg1, msg.arg2)
+                MSG_KEY -> {
+                    val generation = msg.data?.getInt(KEY_GENERATION, -1) ?: -1
+                    if (generation >= 0) WaylandCompositor.nativeSendKeyOrderedFrom(msg.arg1, msg.arg2, generation)
+                    else WaylandCompositor.nativeSendKeyOrdered(msg.arg1, msg.arg2)
+                }
                 MSG_POINTER -> WaylandCompositor.nativeSendPointer(1, msg.arg1, msg.arg2)
                 MSG_SCENE -> WaylandCompositor.nativeSendSceneInput(msg.arg1, msg.arg2, msg.peekData()?.getInt(KEY_B) ?: 0)
                 MSG_CURSOR -> if (CompositorHost.isStarted) WaylandCompositor.nativeSetCursorComposite(msg.arg1 != 0)
@@ -93,9 +98,27 @@ class BottomDesktopCompositorService : Service() {
         )
         outputWidth = width
         outputHeight = height
+        textRuntimeDir = runtimeDir
+        publishTextInputActive(false)
+        WaylandCompositor.setTextInputListener { enabled, _, _, _, _, _ ->
+            publishTextInputActive(enabled)
+        }
         if (resized) WaylandCompositor.nativeResizeOutput(width, height)
         Log.i(TAG, (if (started) "compositor started" else "compositor attached") + " at ${width}x$height in ${runtimeDir.path}")
         reply(MSG_ATTACHED)
+    }
+
+    private fun publishTextInputActive(enabled: Boolean) {
+        val dir = textRuntimeDir ?: return
+        val target = File(dir, "text-input-active")
+        val tmp = File(dir, "text-input-active.tmp")
+        runCatching {
+            tmp.writeText(if (enabled) "1\n" else "0\n")
+            if (!tmp.renameTo(target)) {
+                target.writeText(if (enabled) "1\n" else "0\n")
+                tmp.delete()
+            }
+        }
     }
 
     private fun resize(width: Int, height: Int) {

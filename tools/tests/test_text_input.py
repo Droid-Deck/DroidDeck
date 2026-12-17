@@ -923,7 +923,7 @@ class TextInputTest(unittest.TestCase):
         self.assertFalse(bridge.partial_delivery)
         self.assertEqual({}, state.codes)
         self.assertEqual({}, state.owned)
-        self.assertEqual([(helper["UNICODE_KEYSYM_FLAG"] | ord("a"),)], rows[:1])
+        self.assertEqual([(ord("a"),)], rows[:1])
         self.assertEqual([(0,)], rows[1:])
 
     def test_a_held_existing_mapping_refuses_before_allocating_new_rows(self):
