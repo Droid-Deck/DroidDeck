@@ -41,12 +41,13 @@ def build(args):
     clang = args.clang.resolve()
     flags = [str(clang), "-std=c++20", "-O2", "-static-libstdc++", "-ldl",
              f"-I{sdk / 'include/QNN'}", f"-I{native / 'third_party'}", f"-I{native}", f"-I{out}"]
-    subprocess.run(flags + [str(bench), "-o", str(target / "bench")], check=True)
+    tools = flags + [f"-ffile-prefix-map={native}=hexen", f"-ffile-prefix-map={out}=out"]
+    subprocess.run(tools + [str(bench), "-o", str(target / "bench")], check=True)
     gpu = out / "gpu.cpp"
     shutil.copyfile(bench, gpu)
     subprocess.run(["git", "apply", "--ignore-space-change", "-"], cwd=out,
                    check=True, input=(HERE / "gpu.patch").read_text().encode())
-    subprocess.run(flags + [str(gpu), "-o", str(target / "gpu")], check=True)
+    subprocess.run(tools + [str(gpu), "-o", str(target / "gpu")], check=True)
     for folder in (target, jni):
         shutil.copyfile(sdk / "lib/aarch64-android/libQnnGpu.so", folder / "libQnnGpu.so")
     subprocess.run(flags + ["-march=armv8.2-a+fp16", "-shared", "-fPIC", "-llog",
@@ -56,6 +57,8 @@ def build(args):
                             "-o", str(jni / "libhexpreview.so")], check=True)
     subprocess.run(flags + ["-march=armv8.2-a+fp16", "-llog", str(HERE / "bench_preview.cpp"),
                             "-o", str(out / "bench_preview")], check=True)
+    if args.weights is None:
+        return
     # Export-only mode still searches for Windows DLLs. Compilation runs on Android.
     # Keep the upstream single-graph slot and its W4 schedule. The dimensions
     # in the exported CPU weights and both tensors are the actual field size.
