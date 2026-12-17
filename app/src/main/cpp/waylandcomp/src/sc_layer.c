@@ -1218,7 +1218,7 @@ int sc_layer_present(struct vkp_image *src, int scene_w, int scene_h, const stru
     if (over && !vkp_map_draw(over, og)) over = NULL;
     if (g == 0) {
         sc_layer_hide();
-        if (over) *over_shown = sc_layer_present_overlay(over->img, og, over->blend) == 0 ? 1 : -1;
+        if (over) *over_shown = sc_layer_present_overlay(over->img, og, over->blend);
         return 0;
     }
 
@@ -1227,7 +1227,7 @@ int sc_layer_present(struct vkp_image *src, int scene_w, int scene_h, const stru
     if (idx < 0) {
         log_drop(l);
         if (g_alloc_failed) return -1;
-        if (over) *over_shown = sc_layer_present_overlay(over->img, og, over->blend) == 0 ? 1 : -1;
+        if (over) *over_shown = sc_layer_present_overlay(over->img, og, over->blend);
         return 0;
     }
     blits[0].dst = l->slots[idx].img;
@@ -1236,7 +1236,7 @@ int sc_layer_present(struct vkp_image *src, int scene_w, int scene_h, const stru
     if (over) {
         note_game_geometry(r);
         const int taken = overlay_slot(ol, over->img, &over_idx, &blits[1].wait_fd);
-        *over_shown = taken < 0 ? -1 : 1;
+        *over_shown = taken == 0 ? SC_OVERLAY_DROPPED : taken;
         if (taken > 0) blits[1].dst = ol->slots[over_idx].img;
     }
     if (vkp_blit_images(blits, over_idx >= 0 ? 2 : 1) != 0) return -1;
@@ -2232,10 +2232,10 @@ int sc_layer_present_overlay(struct vkp_image *src, const int geo[8], int transl
     int idx;
     struct vkp_blit blit = {.src = src, .wait_fd = -1};
     const int taken = overlay_slot(l, src, &idx, &blit.wait_fd);
-    if (taken <= 0) return taken;
+    if (taken <= 0) return taken == 0 ? SC_OVERLAY_DROPPED : SC_OVERLAY_FAILED;
     blit.dst = l->slots[idx].img;
     if (vkp_blit_images(&blit, 1) != 0) return -1;
-    return overlay_shown(l, idx, geo, translucent);
+    return overlay_shown(l, idx, geo, translucent) == 0 ? SC_OVERLAY_SHOWN : SC_OVERLAY_FAILED;
 }
 
 #define POOL_IDLE_FREE_NS 10000000000LL

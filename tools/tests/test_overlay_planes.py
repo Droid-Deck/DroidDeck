@@ -13,6 +13,11 @@ else:
 @unittest.skipUnless(shutil.which("cc"), "requires a C compiler")
 class OverlayPlanesTest(unittest.TestCase):
     def test_combined_frames_do_not_immediately_reopen_the_overlay(self):
+        source = SOURCE.read_text()
+        header = SOURCE.with_name("sc_layer.h").read_text()
+        results = header[header.index("enum sc_overlay_result "):].split(";", 1)[0] + ";"
+        helpers = "\n".join(extract_function(source, name)
+                            for name in ("note_overlay_result", "tell_overlay_planes"))
         program = """
 #include <assert.h>
 #include <stdint.h>
@@ -21,7 +26,9 @@ static int g_overlay_retry_pending;
 static int affordable = 1, changes, applied;
 static int sc_layer_overlay_affordable(void) { return affordable; }
 static void droiddeck_on_overlay_planes(int planes) { changes++; applied = planes; }
-""" + extract_function(SOURCE.read_text(), "tell_overlay_planes") + """
+static int hides;
+static void sc_layer_hide_overlay(void) { hides++; }
+""" + results + helpers + """
 int main(void) {
     const int64_t ms = 1000000;
     tell_overlay_planes(ms);
@@ -48,7 +55,12 @@ int main(void) {
     assert(applied == 0);
     tell_overlay_planes(127200*ms);
     assert(applied == 1);
-    g_overlay_retry_pending = 0;
+    note_overlay_result(SC_OVERLAY_DROPPED);
+    assert(g_overlay_retry_pending && !hides);
+    note_overlay_result(SC_OVERLAY_NONE);
+    assert(g_overlay_retry_pending && hides == 1);
+    note_overlay_result(SC_OVERLAY_SHOWN);
+    assert(!g_overlay_retry_pending && hides == 1);
     affordable = 0;
     tell_overlay_planes(127300*ms);
     affordable = 1;
