@@ -367,7 +367,10 @@ class SecondScreenPresentation(
             sessionActivity.refreshClipboard()
             if (keyboardPending) showPendingKeyboard()
         } else {
-            keyboardHost?.cancelHardwareTyping()
+            keyboardHost?.let { host ->
+                host.cancelHardwareTyping()
+                sessionActivity.forgetHardwareHost(host)
+            }
         }
     }
 

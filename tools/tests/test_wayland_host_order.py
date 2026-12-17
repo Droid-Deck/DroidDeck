@@ -301,14 +301,14 @@ int main(void)
     droiddeck_host_text_input_fallback_complete(g_fallback_token, DROIDDECK_TEXT_NOT_DELIVERED);
     droiddeck_host_text_commit("resume", 6);
     CHECK(on_wake(g_wake[0], 0, NULL) == 0);
-    CHECK(g_n == saved + 14);
+    CHECK(g_n == saved + 13);
     CHECK(g_ev[saved + 2].a == KEY_LEFTCTRL && g_ev[saved + 2].b == 1);
     CHECK(g_ev[saved + 3].a == KEY_A && g_ev[saved + 3].b == 1);
     CHECK(g_ev[saved + 5].a == KEY_LEFTCTRL && g_ev[saved + 5].b == 0);
     CHECK(g_ev[saved + 6].kind == 1 && strcmp(g_ev[saved + 6].text, "discard") == 0);
     CHECK(g_ev[saved + 7].a == 32u && g_ev[saved + 7].b == 1);
     CHECK(g_ev[saved + 9].kind == 1 && strcmp(g_ev[saved + 9].text, "held") == 0);
-    CHECK(g_ev[saved + 13].kind == 1 && strcmp(g_ev[saved + 13].text, "resume") == 0);
+    CHECK(g_ev[saved + 12].kind == 1 && strcmp(g_ev[saved + 12].text, "resume") == 0);
     CHECK(g_head == NULL && g_tail == NULL);
     for (int pending = 0; pending <= 1; ++pending) {
         g_n = 0;
@@ -613,6 +613,44 @@ int main(void)
     g_target_epoch = 8;
     CHECK(on_wake(g_wake[0], 0, NULL) == 0);
     CHECK(g_n == 0);
+
+    /* A direct commit-and-submit skips Enter when mapping changes the live target. */
+    g_n = 0;
+    g_fallback_accept = 0;
+    g_text_generation = 60;
+    g_target_epoch = 10;
+    droiddeck_host_text_commit_and_submit("wayland", 7);
+    g_target_epoch = 11;
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 1 && g_ev[0].kind == 1 && strcmp(g_ev[0].text, "wayland") == 0);
+
+    /* A fallback commit-and-submit skips Enter when the live target changed while pending. */
+    g_n = 0;
+    g_fallback_accept = 1;
+    g_text_generation = 62;
+    g_target_epoch = 20;
+    droiddeck_host_text_commit_and_submit("x11", 3);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_fallback_token > 0);
+    int submit_token = g_fallback_token;
+    g_target_epoch = 21;
+    droiddeck_host_text_input_fallback_complete(submit_token, DROIDDECK_TEXT_DELIVERED);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0);
+
+    /* An ordered release does not end a physical hold that blocked its press. */
+    g_n = 0;
+    g_fallback_accept = 0;
+    g_text_generation = 61;
+    g_target_epoch = 12;
+    droiddeck_inject_key(KEY_ENTER, 1);
+    CHECK(g_n == 1 && droiddeck_key_is_down(KEY_ENTER));
+    g_n = 0;
+    droiddeck_host_key(KEY_ENTER, 1);
+    droiddeck_host_key(KEY_ENTER, 0);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0 && droiddeck_key_is_down(KEY_ENTER));
+    droiddeck_inject_key(KEY_ENTER, 0);
 
     close(g_wake[0]);
     close(g_wake[1]);
