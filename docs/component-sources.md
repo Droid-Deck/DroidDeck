@@ -76,7 +76,11 @@ component type. For example:
 
 Publish the Proton sidecar and its archive together on a GitHub release with
 **Set as a pre-release** cleared. Proton discovery skips sidecars on prereleases.
-The sidecar also declares a stable variant, display name, and installed tree prefix.
+The sidecar declares a stable variant, a display name, and a case-sensitive
+`prefix` for the extracted Proton directory. In the example below, package
+the tool under `My-Proton-1.0/` inside `my-proton-aarch64.tar.xz`. The archive
+filename must match `artifact.name` exactly. The directory name must start
+with `My-Proton`, including capitalization.
 
 ```json
 {
