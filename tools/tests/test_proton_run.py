@@ -208,6 +208,31 @@ class SteamLibraryTest(Temp):
         os.symlink(folder / "assets/client.payload", folder / "bin/steamclient.dll")
         self.assertEqual(RUN["steam_family"](self.target(folder)), {"steamclient"})
 
+    def test_a_shared_start_root_library_counts_only_when_stored_there_or_in_the_game(self):
+        for reach, expected in (("neighbor", set()), ("root", {"steam_api64"}),
+                                ("game", {"steam_api64"})):
+            with self.subTest(reach=reach):
+                start = self.tmp / ("Shelf-" + reach)
+                folder = start / "A"
+                folder.mkdir(parents=True)
+                (folder / "A.exe").write_bytes(b"MZ")
+                if reach == "neighbor":
+                    self.dll("Shelf-neighbor/B/steam_api64.dll")
+                    self.write("Shelf-neighbor/B/steamclient.dll", b"MZ")
+                    os.symlink(start / "B/steam_api64.dll", start / "steam_api64.dll")
+                    os.symlink(start / "B/steamclient.dll", start / "steamclient.dll")
+                elif reach == "root":
+                    self.dll("Shelf-root/steam_api64.dll")
+                else:
+                    (folder / "redist").mkdir()
+                    self.dll("Shelf-game/A/redist/steam_api64.dll")
+                    os.symlink(folder / "redist/steam_api64.dll", start / "steam_api64.dll")
+                target = self.target(folder, start)
+                self.assertEqual(RUN["steam_libraries"](target), expected)
+                if reach == "neighbor":
+                    self.assertEqual(RUN["steam_family"](target), set())
+                    self.assertEqual(RUN["steam_state"](target), (set(), False, False))
+
     def test_a_library_file_link_into_another_game_is_not_counted(self):
         folder = self.game()
         other = self.tmp / "Other"
