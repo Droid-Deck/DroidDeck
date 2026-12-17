@@ -959,7 +959,8 @@ object ComponentsManager {
                             continue
                         }
                     }
-                    if (comp == "dxvk" && auto && file.startsWith("DD-dxvk-") && file in rejectedNightlies) {
+                    if (comp == "dxvk" && auto && file.startsWith("DD-dxvk-") &&
+                        file in ComponentUpdater.rejectedDxvkNightlies(context)) {
                         comps.remove(comp)
                         continue
                     }
