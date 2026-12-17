@@ -249,6 +249,7 @@ static unsigned g_stat_aimed_next, g_stat_aimed_later, g_stat_aimed_even;
 static int g_two_logged;
 static AHardwareBuffer *g_blank;
 static ASurfaceControl *g_base_sc;
+static ASurfaceTransaction *g_base_hide;
 static int g_base_w, g_base_h, g_base_shown;
 
 static void layers_init(void) {
@@ -498,29 +499,66 @@ static AHardwareBuffer *blank_buffer(void) {
     return g_blank;
 }
 
-int sc_layer_base_black(int width, int height) {
-    if (width <= 0 || height <= 0 || load_api() != 0 || !vkp_window()) return -1;
-    if (g_base_sc && g_base_shown && width == g_base_w && height == g_base_h) return 0;
+struct cover { int width, height; };
+
+static int stage_cover(ASurfaceTransaction *tx, int width, int height, struct cover *cover) {
+    if (width <= 0 || height <= 0 || !vkp_window()) return -1;
     AHardwareBuffer *black = blank_buffer();
     if (!black) return -1;
     if (!g_base_sc) g_base_sc = api.createFromWindow(vkp_window(), "droiddeck_wayland_black");
     if (!g_base_sc) return -1;
-    ASurfaceTransaction *tx = api.txCreate();
-    if (!tx) return -1;
+    /* Reserve the way back to the swapchain before showing an opaque cover. */
+    if (!g_base_hide) g_base_hide = api.txCreate();
+    if (!g_base_hide) return -1;
     ARect src = {0, 0, 16, 16}, dst = {0, 0, width, height};
     api.setBuffer(tx, g_base_sc, black, -1);
     api.setBufferTransparency(tx, g_base_sc, ASC_TRANSPARENCY_OPAQUE);
     api.setZOrder(tx, g_base_sc, 0);
     api.setGeometry(tx, g_base_sc, &src, &dst, 0);
     api.setVisibility(tx, g_base_sc, ASC_VISIBILITY_SHOW);
-    api.txApply(tx); api.txDelete(tx);
-    g_base_w = width; g_base_h = height; g_base_shown = 1;
+    *cover = (struct cover){width, height};
+    return 0;
+}
+
+static void apply_covered(ASurfaceTransaction *tx, struct cover cover) {
+    api.txApply(tx);
+    api.txDelete(tx);
+    if (cover.width) {
+        g_base_w = cover.width;
+        g_base_h = cover.height;
+        g_base_shown = 1;
+    }
+}
+
+static ASurfaceTransaction *child_transaction(struct layer *l, struct cover *cover) {
+    ASurfaceTransaction *tx = api.txCreate();
+    int w, h;
+    if (tx && l == &g_layers[SC_LAYER_GAME] && vkp_fifo_backdrop_size(&w, &h) &&
+        (!g_base_shown || w != g_base_w || h != g_base_h) && stage_cover(tx, w, h, cover) != 0) {
+        api.txDelete(tx);
+        return NULL;
+    }
+    return tx;
+}
+
+int sc_layer_base_black(int width, int height) {
+    if (load_api() != 0 || !vkp_window()) return -1;
+    if (g_base_sc && g_base_shown && width == g_base_w && height == g_base_h) return 0;
+    ASurfaceTransaction *tx = api.txCreate();
+    if (!tx) return -1;
+    struct cover cover = {0};
+    if (stage_cover(tx, width, height, &cover) != 0) {
+        api.txDelete(tx);
+        return -1;
+    }
+    apply_covered(tx, cover);
     return 0;
 }
 
 static void base_hide(int retire) {
-    if (!g_base_sc) return;
-    ASurfaceTransaction *tx = api.txCreate();
+    if (!g_base_sc || (!retire && !g_base_shown)) return;
+    ASurfaceTransaction *tx = g_base_hide ? g_base_hide : api.txCreate();
+    g_base_hide = NULL;
     if (tx) {
         api.setVisibility(tx, g_base_sc, ASC_VISIBILITY_HIDE);
         if (retire) api.reparent(tx, g_base_sc, NULL);
@@ -1065,7 +1103,8 @@ static void rollback_swap_sc(struct layer *l, ASurfaceControl *old, int was_show
 static int present_slot_xform(struct layer *l, int idx, const int r[8], const struct droiddeck_color *color,
                               int translucent, int transform) {
     struct slot *s = &l->slots[idx];
-    ASurfaceTransaction *tx = api.txCreate();
+    struct cover cover = {0};
+    ASurfaceTransaction *tx = child_transaction(l, &cover);
     if (!tx) {
         return -1;
     }
@@ -1097,8 +1136,7 @@ static int present_slot_xform(struct layer *l, int idx, const int r[8], const st
     l->cur_t2_in_slot = -1;
     pthread_mutex_unlock(&g_lock);
     apply_present_time(tx, l == &g_layers[SC_LAYER_GAME]);
-    api.txApply(tx);
-    api.txDelete(tx);
+    apply_covered(tx, cover);
     l->cur_token = NULL;
     if (!l->shown) { l->shown = 1; droiddeck_log("layer", "%s: layer shown", l->name); }
     g_stat_layer_frames++;
@@ -1114,7 +1152,8 @@ static int present_t2_in_slot(struct layer *l, int t2_idx, const int r[8]) {
     if (t2_idx < 0 || t2_idx >= T2_IN_RING) return -1;
     struct t2_in_slot *ts = &g_t2_in[t2_idx];
     if (!ts->ahb) return -1;
-    ASurfaceTransaction *tx = api.txCreate();
+    struct cover cover = {0};
+    ASurfaceTransaction *tx = child_transaction(l, &cover);
     if (!tx) return -1;
     const int was_shown = l->shown;
     const int32_t ds_applied = l->ds_applied;
@@ -1142,8 +1181,7 @@ static int present_t2_in_slot(struct layer *l, int t2_idx, const int r[8]) {
     l->cur_t2_in_slot = t2_idx;
     pthread_mutex_unlock(&g_lock);
     apply_present_time(tx, l == &g_layers[SC_LAYER_GAME]);
-    api.txApply(tx);
-    api.txDelete(tx);
+    apply_covered(tx, cover);
     l->cur_token = NULL;
     if (!l->shown) { l->shown = 1; droiddeck_log("layer", "%s: layer shown", l->name); }
     g_stat_layer_frames++;
@@ -1180,17 +1218,17 @@ int sc_layer_present_ahb(AHardwareBuffer *ahb, int w, int h, int acquire_fd, voi
     int g = layer_geometry(w, h, scene_w, scene_h, draw, r);
     if (g < 0) goto unavailable;
     if (g == 0) { if (acquire_fd >= 0) close(acquire_fd); hide_clipped_game(); return 1; }
+    struct cover cover = {0};
     if (token == l->cur_token && l->shown && !l->recreate_pending) {
         if (acquire_fd >= 0) close(acquire_fd);
-        ASurfaceTransaction *tx = api.txCreate();
-        if (tx) {
-            apply_geometry(tx, l, r); apply_frame_rate(tx, l); apply_colour(tx, l, color);
-            api.txApply(tx); api.txDelete(tx);
-        }
+        ASurfaceTransaction *tx = child_transaction(l, &cover);
+        if (!tx) return -1;
+        apply_geometry(tx, l, r); apply_frame_rate(tx, l); apply_colour(tx, l, color);
+        apply_covered(tx, cover);
         vkp_signal_first_frame();
         return 0;
     }
-    ASurfaceTransaction *tx = api.txCreate();
+    ASurfaceTransaction *tx = child_transaction(l, &cover);
     if (!tx) goto unavailable;
     const int was_shown = l->shown;
     const int32_t ds_applied = l->ds_applied;
@@ -1214,8 +1252,7 @@ int sc_layer_present_ahb(AHardwareBuffer *ahb, int w, int h, int acquire_fd, voi
     apply_frame_rate(tx, l);
     apply_colour(tx, l, color);
     apply_present_time(tx, 1);
-    api.txApply(tx);
-    api.txDelete(tx);
+    apply_covered(tx, cover);
     pthread_mutex_lock(&g_lock);
     l->cur_slot = -1;
     l->cur_t2_in_slot = -1;

@@ -373,7 +373,7 @@ int main(int argc, char **argv) {
         assert(vkp_child_backdrop(64, 64) == -1 && acquires == 2 && !g_backdrop_retry_ns);
         child_shown = 1;
         cover_failure = 1;
-        assert(vkp_child_backdrop(64, 64) == 0 && !g_base_black && g_fifo_backdrop);
+        assert(vkp_child_backdrop(64, 64) == -1 && !g_base_black && g_fifo_backdrop);
         assert(last_timeout == 0 && submits == 1);
         assert(g_backdrop_retry_ns);
         vkp_retry_backdrop(g_backdrop_retry_ns - 1);
@@ -397,7 +397,19 @@ int main(int argc, char **argv) {
         fail_acquire_at = 1; acquire_answer = VK_SUBOPTIMAL_KHR;
         present_answer = VK_ERROR_OUT_OF_HOST_MEMORY;
         assert(vkp_try_fifo_copy(64, 64, NULL, 0) == -1);
-        assert(!g_swapchain && !g_fifo_backdrop && idle_calls == 1);
+        assert(g_swapchain && !g_fifo_backdrop && !idle_calls && !vkp_fifo_available());
+        assert(vkp_try_fifo_copy(64, 64, NULL, 0) == -1 && acquires == 1);
+        destroy_swapchain();
+        assert(!g_fifo_fault && !g_swapchain && idle_calls == 1);
+    } else if (!strcmp(name, "fifo-acquire-error")) {
+        setup(0);
+        g_base_black = 1;
+        fail_acquire_at = 1; acquire_answer = VK_ERROR_OUT_OF_DATE_KHR;
+        assert(vkp_try_fifo_copy(64, 64, NULL, 0) == -1);
+        assert(!vkp_fifo_available() && !idle_calls && !submits);
+        assert(vkp_child_backdrop(64, 64) == 0 && !idle_calls && acquires == 1);
+        destroy_swapchain();
+        assert(!g_fifo_fault && !g_swapchain && idle_calls == 1);
     } else if (!strcmp(name, "normal") || !strcmp(name, "framegen")) {
         int extra = !strcmp(name, "framegen"); setup(extra);
         assert(vkp_render(64, 64, NULL, 0) == 0 && g_dev_state == 1);

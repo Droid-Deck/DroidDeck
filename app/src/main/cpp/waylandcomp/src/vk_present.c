@@ -199,6 +199,7 @@ static int g_first_frame_done;
 
 static int g_base_black;
 static int g_fifo_backdrop;
+static int g_fifo_fault;
 static int64_t g_backdrop_retry_ns;
 
 int vkp_quest_layer_presentation(void) {
@@ -421,6 +422,7 @@ static void destroy_swapchain(void) {
     if (g_swapchain) g_vk.DestroySwapchainKHR(g_dev, g_swapchain, NULL);
     g_swapchain = VK_NULL_HANDLE;
     destroy_present_semaphores();
+    g_fifo_fault = 0;
     reset_sync();
     g_swap_md_identity = 0;
     if (g_surface) g_vk.DestroySurfaceKHR(g_inst, g_surface, NULL);
@@ -1262,6 +1264,7 @@ static void release_lost_device(void) {
     g_swap_fail_logged = 0;
     g_base_black = 0;
     g_fifo_backdrop = 0;
+    g_fifo_fault = 0;
     g_queued_upscale = (struct queued_upscale){0};
     g_dev_state = 0;
 }
@@ -2892,6 +2895,11 @@ static int acquire_image(int k, int first, uint32_t *img, VkResult *ar_out, int 
         if (ar == VK_SUCCESS || ar == VK_SUBOPTIMAL_KHR) { *ar_out = ar; return 0; }
         if (poll_only && (ar == VK_TIMEOUT || ar == VK_NOT_READY)) return -1;
         if (ar == VK_ERROR_DEVICE_LOST) { device_lost("acquire"); return -1; }
+        if (poll_only) {
+            droiddeck_log("gpu", "FIFO acquire failed (%s), deferring swapchain recovery", vk_result_name(ar));
+            g_fifo_fault = 1;
+            return -1;
+        }
         if (ar == VK_ERROR_OUT_OF_DATE_KHR || ar == VK_ERROR_SURFACE_LOST_KHR) {
             droiddeck_log("gpu", "screen surface %s on acquire: rebuilding the swapchain", vk_result_name(ar));
             destroy_swapchain();
@@ -2917,7 +2925,7 @@ int vkp_render_plain(int scene_w, int scene_h) {
     return render_black(scene_w, scene_h, 0);
 }
 
-static void check_surface_changed(void) {
+static void check_surface_changed(int defer) {
     if (!g_swapchain || !g_surface || g_dev_state != 1) return;
     const int64_t now = perf_now();
     if (now - g_surface_checked_ns < 100000000LL) return;
@@ -2930,7 +2938,10 @@ static void check_surface_changed(void) {
     droiddeck_log("gpu", "screen surface changed (%ux%u -> %ux%u, transform %d -> %d): rebuilding the swapchain",
                g_caps_extent.width, g_caps_extent.height, caps.currentExtent.width, caps.currentExtent.height,
                (int)g_surface_transform, (int)caps.currentTransform);
-    destroy_swapchain();
+    if (defer) {
+        g_fifo_fault = 1;
+        g_surface_checked_ns = 0;
+    } else destroy_swapchain();
 }
 
 static int current_base_black(int scene_w, int scene_h) {
@@ -2938,7 +2949,7 @@ static int current_base_black(int scene_w, int scene_h) {
         if (vkp_update_map(scene_w, scene_h) != 0) return -1;
         return sc_layer_base_black((int)g_extent.width, (int)g_extent.height);
     }
-    check_surface_changed();
+    check_surface_changed(0);
     if (g_base_black && g_swapchain && g_window && g_dev_state == 1) {
         g_perf.base_kept++;
         return 0;
@@ -3023,7 +3034,12 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
     if (g_dev_state == -1 || g_dev_state == -3) return -1;
     /* A child or retry belongs to the window selected at the start of its scene. */
     if (!fifo_copy && g_plain_frame != PLAIN_BACKDROP) vkp_apply_window_request();
-    check_surface_changed();
+    if (fifo_copy) {
+        check_surface_changed(1);
+        if (!vkp_fifo_available()) return -1;
+    } else if (g_fifo_fault) {
+        destroy_swapchain();
+    } else check_surface_changed(0);
     if (dev_init() != 0 || !g_window || scene_w <= 0 || scene_h <= 0) return -1;
 
     if (!fifo_copy && g_swapchain && vkp_framegen_extra_images() != g_swap_extra) {
@@ -3318,7 +3334,8 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
                           img, g_rnd_count);
             if (history_staged || timing_submitted) vkp_framegen_timing_aborted();
             if (history_staged) zfg_discard_history_update();
-            destroy_swapchain();
+            if (fifo_copy) g_fifo_fault = 1;
+            else destroy_swapchain();
             return -1;
         }
         VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .waitSemaphoreCount = 1,
@@ -3330,7 +3347,8 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
             if (history_staged) zfg_discard_history_update();
             if (qr == VK_ERROR_DEVICE_LOST) device_lost("submit");
             else LOGE("present: submit %d/%d failed (%d)", k + 1, presents, (int)qr);
-            if (g_dev_state != -2) destroy_swapchain();
+            if (fifo_copy) g_fifo_fault = 1;
+            else if (g_dev_state != -2) destroy_swapchain();
             return -1;
         }
         fence_submitted = last;
@@ -3388,6 +3406,11 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
     }
     vkp_effects_release_generated_sources();
     if (fg) vkp_framegen_presented(presented_gen);
+    if (fifo_copy && pr != VK_SUCCESS && pr != VK_SUBOPTIMAL_KHR) {
+        droiddeck_log("gpu", "FIFO present failed (%s), deferring swapchain recovery", vk_result_name(pr));
+        g_fifo_fault = 1;
+        return -1;
+    }
     if (pr == VK_ERROR_OUT_OF_DATE_KHR || pr == VK_ERROR_SURFACE_LOST_KHR) {
         droiddeck_log("gpu", "screen surface %s on present: rebuilding the swapchain", vk_result_name(pr));
         destroy_swapchain();
@@ -3437,18 +3460,29 @@ int vkp_try_fifo_copy(int scene_w, int scene_h, const struct vkp_draw *draws, in
     return render_impl(scene_w, scene_h, draws, n, NULL, NULL, 1);
 }
 
-static void cover_fifo_backdrop(void) {
+int vkp_fifo_available(void) {
+    return g_dev_state == 1 && g_swapchain && !g_swap_is_hdr && !g_fifo_fault;
+}
+
+int vkp_fifo_backdrop_size(int *width, int *height) {
+    if (!g_fifo_backdrop || g_dev_state != 1 || !g_window) return 0;
+    *width = (int)g_extent.width;
+    *height = (int)g_extent.height;
+    return 1;
+}
+
+static int cover_fifo_backdrop(void) {
     /* Keep idle retries out of Vulkan, including swapchain recreation on resize. */
     int r = sc_layer_base_black((int)g_extent.width, (int)g_extent.height);
     g_backdrop_retry_ns = r ? perf_now() + 16000000LL : 0;
+    return r;
 }
 
 int vkp_child_backdrop(int scene_w, int scene_h) {
     if (!g_fifo_backdrop) return current_base_black(scene_w, scene_h);
     /* Pool exhaustion can return success without showing the child. */
     if (!sc_layer_needs_backdrop() || g_dev_state != 1 || !g_window) return -1;
-    cover_fifo_backdrop();
-    return 0;
+    return cover_fifo_backdrop();
 }
 
 void vkp_retry_backdrop(int64_t now) {
@@ -3495,7 +3529,7 @@ int vkp_update_map(int scene_w, int scene_h) {
         update_map(scene_w, scene_h);
         return g_map.valid ? 0 : -1;
     }
-    check_surface_changed();
+    check_surface_changed(0);
     if (g_dev_state != 1) return -1;
     if (!g_swapchain && swap_init() != 0) return -1;
     update_map(scene_w, scene_h);

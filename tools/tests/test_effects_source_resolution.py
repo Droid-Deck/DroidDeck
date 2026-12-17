@@ -239,7 +239,8 @@ static struct {
 static int g_dev_state = 1, g_window = 1, g_swapchain, g_swap_extra;
 static int g_colorspace_ext, g_swap_hdr_unavailable, g_swap_is_hdr, g_swap_hdr_want;
 static enum { PLAIN_NONE, PLAIN_BLACK, PLAIN_BACKDROP } g_plain_frame;
-static int g_first_frame_done, g_base_black, g_fifo_backdrop;
+static int g_first_frame_done, g_base_black, g_fifo_backdrop, g_fifo_fault;
+static int vkp_fifo_available(void) { return 0; }
 static int64_t g_backdrop_retry_ns;
 static int g_qfam, g_queue, g_dev, g_fence, g_swap_fmt = SCENE_FMT;
 static int g_cmds[4], g_acqs[4], g_rnds[4] = {11, 12, 13, 14}, g_rnd_count = 4, images[1] = {2}, *g_images = images;
@@ -266,7 +267,7 @@ static VkImage recorded_targets[16];
 static int recorded_after_effects[16], recorded_barrier_marks[16];
 static void vkp_apply_window_request(void) {}
 static void sc_layer_hide_base(void) {}
-static void check_surface_changed(void) {}
+static void check_surface_changed(int defer) {}
 static int dev_init(void) { return 0; }
 static int vkp_framegen_extra_images(void) { return 0; }
 static void destroy_swapchain(void) {}

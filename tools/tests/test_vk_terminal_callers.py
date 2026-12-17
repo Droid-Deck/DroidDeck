@@ -138,6 +138,9 @@ int __android_log_print(int, const char *, const char *, ...);
     def test_suboptimal_acquire_cannot_mask_a_failed_present(self):
         self.run_scenario('fifo-present-error')
 
+    def test_fifo_acquire_error_keeps_cached_child_without_idle(self):
+        self.run_scenario('fifo-acquire-error')
+
     def test_normal_framegen_present(self):
         self.run_scenario('framegen')
 

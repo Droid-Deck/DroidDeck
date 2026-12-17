@@ -3475,7 +3475,7 @@ static void render_scene(int64_t scene_clock_ns) {
         /* At half refresh an independently latched copy can alternate between one
          * and three ticks. Keep direct buffers first, then use the FIFO swapchain. */
         const int fifo_copy = r != 0 && li >= 0 && !pass_on && !hs.n_hdr && !vkp_quest_layer_presentation() &&
-                              ls && ls == g_hud_surface &&
+                              vkp_fifo_available() && ls && ls == g_hud_surface &&
                               ls->copy_cadence.steady && ls->copy_cadence.period == nominal_refresh_ns() &&
                               t_scene - ls->copy_cadence.last < 250000000LL;
         if (!fg_pass && generated >= 0 && r != 0 && li >= 0 && !fifo_copy) {

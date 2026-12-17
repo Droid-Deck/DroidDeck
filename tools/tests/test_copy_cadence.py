@@ -12,6 +12,55 @@ else:
 
 @unittest.skipUnless(shutil.which("cc"), "requires a C compiler")
 class CopyCadenceTest(unittest.TestCase):
+    def test_child_and_cover_commit_together_with_reserved_hide(self):
+        source = SOURCE.with_name("sc_layer.c").read_text()
+        block = source[source.index("struct cover {"):source.index("static void replace_with_blank(")]
+        self.compile_and_run("""
+#include <assert.h>
+#include <stddef.h>
+#define SC_LAYER_GAME 0
+#define ASC_VISIBILITY_SHOW 1
+#define ASC_VISIBILITY_HIDE 0
+#define ASC_TRANSPARENCY_OPAQUE 1
+typedef int ASurfaceTransaction, AHardwareBuffer;
+typedef struct { int a,b,c,d; } ARect;
+static struct layer { int shown; } g_layers[2];
+static int g_base_w, g_base_h, g_base_shown, *g_base_sc, *g_base_hide;
+static int budget, applied, hidden, staged, objects[10], count;
+static int *create(void) { return budget > 0 ? (budget--, &objects[count++]) : NULL; }
+static void apply(int *tx) { applied++; if (*tx == -1) hidden++; }
+static void visibility(int *tx, int *sc, int show) {
+    *tx = show ? 1 : -1;
+    if (show) staged++;
+}
+static int *surface(int w, const char *s) { return objects; }
+static void noop(int *obj, ...) {}
+static struct {
+    int *(*txCreate)(void), *(*createFromWindow)(int, const char *);
+    void (*txApply)(int *), (*setVisibility)(int *, int *, int);
+    void (*txDelete)(int *, ...), (*setBuffer)(int *, ...), (*setBufferTransparency)(int *, ...),
+         (*setZOrder)(int *, ...), (*setGeometry)(int *, ...), (*reparent)(int *, ...), (*release)(int *, ...);
+} api = {create, surface, apply, visibility, noop, noop, noop, noop, noop, noop, noop};
+static int load_api(void) { return 0; }
+static int vkp_window(void) { return 1; }
+static int *blank_buffer(void) { return objects; }
+static int vkp_fifo_backdrop_size(int *w, int *h) { *w = 1280; *h = 720; return 1; }
+""" + block + """
+int main(void) {
+    struct cover c = {0};
+    budget = 1;
+    assert(!child_transaction(g_layers, &c) && !applied && !g_base_shown);
+    budget = 2;
+    int *tx = child_transaction(g_layers, &c);
+    assert(tx && *tx == 1 && !applied && !g_base_shown && g_base_hide);
+    apply_covered(tx, c);
+    assert(g_base_shown && applied == 1 && staged == 1 && !budget);
+    assert(!sc_layer_base_black(1280, 720) && applied == 1);
+    sc_layer_hide_base();
+    assert(!g_base_shown && !g_base_hide && applied == 2 && hidden == 1);
+}
+""")
+
     def test_clipped_game_clears_fifo_but_a_dropped_game_keeps_it(self):
         source = SOURCE.with_name("sc_layer.c").read_text()
         start = source.index("static int g_game_clipped;")

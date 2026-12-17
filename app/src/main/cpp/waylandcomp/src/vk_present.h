@@ -89,6 +89,8 @@ int vkp_render(int scene_w, int scene_h, const struct vkp_draw *draws, int n);
 int vkp_try_fifo_copy(int scene_w, int scene_h, const struct vkp_draw *draws, int n);
 int vkp_child_backdrop(int scene_w, int scene_h);
 void vkp_retry_backdrop(int64_t now);
+int vkp_fifo_backdrop_size(int *width, int *height);
+int vkp_fifo_available(void);
 int vkp_render_plain(int scene_w, int scene_h);
 int vkp_base_black(int scene_w, int scene_h);
 
