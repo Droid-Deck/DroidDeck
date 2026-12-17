@@ -129,6 +129,33 @@ class RuntimeInputsTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'sources changed'):
                     runtime.verify(self.root)
 
+    def test_local_record_rejects_mali_edits_after_component_selection(self):
+        layer = self.root / 'tools/venus/layer'
+        layer.mkdir(parents=True)
+        source = layer / 'mali_compat.c'
+        builder = layer.parent / 'build-layer.sh'
+        source.write_text('compiled source')
+        builder.write_text('original build flags')
+        selected = runtime.sources(self.root, runtime.MALI_SOURCE_PATHS)
+        self.assertEqual(selected, runtime.mali_sources(runtime.sources(self.root)))
+        runtime.record(self.root, expected_mali=selected)
+        manifest = self.root / runtime.MANIFEST
+        original = manifest.read_bytes()
+        for path in (source, layer / 'new.c', builder):
+            with self.subTest(path=path):
+                previous = path.read_bytes() if path.exists() else None
+                path.write_text('edited after the layer was built')
+                with self.assertRaisesRegex(ValueError, 'Mali layer sources changed'):
+                    runtime.record(self.root, expected_mali=selected)
+                self.assertEqual(original, manifest.read_bytes())
+                if previous is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(previous)
+        source.unlink()
+        with self.assertRaisesRegex(ValueError, 'Mali layer sources changed'):
+            runtime.record(self.root, expected_mali=selected)
+
     def test_missing_mali_layer_payload_cannot_be_attested(self):
         for name in ('assets/linuxfs/usr/local/lib/droiddeck-mali/libVkLayer_droiddeck_mali_compat.so',
                      'assets/linuxfs/usr/local/share/vulkan/implicit_layer.d/VkLayer_droiddeck_mali_compat.json'):

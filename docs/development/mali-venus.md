@@ -188,6 +188,9 @@ How it ships:
 - Every APK build compiles `layer/` with `tools/venus/build-layer.sh` into `assets/linuxfs/usr/local/…`
   (CI's components job and `tools/build_local.sh`). `ci-build.sh` no longer packs it, and the copy in
   older `venus.tzst` bundles is not extracted, so a merged layer change ships without a new bundle.
+- The builder verifies the Vulkan, SPIR-V and bcdec header contents against pinned hashes before compilation.
+  Local builds snapshot the layer sources and builder before selecting CI components or compiling locally.
+  If those inputs change before the runtime manifest is recorded, rerun `tools/build_local.sh`.
 - Both CI and local builds use `build-layer.sh extract` to unpack only the pinned ICD/server and
   preserve the tree-built layer. A missing layer or mismatched manifest fails packaging.
 - `SessionFiles.kt` stages both files into the guest at every session start (its `optional` list).

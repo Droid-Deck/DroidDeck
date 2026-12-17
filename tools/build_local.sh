@@ -185,6 +185,7 @@ fetch_ci_xbox() {
 
 git_common=$(git -C "${repo_root}" rev-parse --path-format=absolute --git-common-dir)
 proot_out="${repo_root}/app/src/main/jniLibs/arm64-v8a"
+python3 "${repo_root}/tools/release/runtime_inputs.py" mali-sources "${staging_dir}/mali-sources.json"
 if reuse_ci_components; then
     ci_components=1
     echo "components: every recipe identity matches main CI run ${ci_run}; reusing its prepared components (DROIDDECK_CI_COMPONENTS=0 builds them here)"
@@ -597,7 +598,7 @@ python3 tools/powervr/fetch.py
 bash tools/packs/build.sh app/build/packs
 mkdir -p "${cache_dir}/ime"
 python3 "${repo_root}/tools/ime/prepare.py" --packages "${cache_dir}/ime" --download --output "${linuxfs_dir}"
-python3 tools/release/runtime_inputs.py record
+python3 tools/release/runtime_inputs.py record "${staging_dir}/mali-sources.json"
 ./gradlew "${gradle_task}" --console=plain -PndkVersion="${ndk_version}" ${gradle_rust_arg}
 python3 tools/release/check_session_assets.py "app/build/outputs/apk/${build_variant}/app-${build_variant}.apk"
 python3 tools/release/runtime_inputs.py apk "app/build/outputs/apk/${build_variant}/app-${build_variant}.apk"

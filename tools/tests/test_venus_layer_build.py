@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -69,6 +70,13 @@ class VenusLayerBuildTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="droiddeck-venus-layer-"))
         self.addCleanup(shutil.rmtree, self.tmp)
+        self.script = self.tmp / "build-layer.sh"
+        (self.tmp / "layer").symlink_to(LAYER, target_is_directory=True)
+        script = SCRIPT.read_text()
+        for variable, name in (("VULKAN", "vulkan/vk_layer.h"), ("SPIRV", "spirv/unified1/spirv.h"), ("BCDEC", "bcdec.h")):
+            digest = hashlib.sha256(name.encode() + b"\0" + hashlib.sha256(b"header").digest()).hexdigest()
+            script = re.sub(rf"^{variable}_SHA256=.+$", f"{variable}_SHA256={digest}", script, flags=re.MULTILINE)
+        self.script.write_text(script)
         self.bin = self.tmp / "bin"
         self.calls = self.tmp / "calls"
         self.bin.mkdir()
@@ -78,16 +86,16 @@ class VenusLayerBuildTest(unittest.TestCase):
             path.write_text(body)
             path.chmod(0o755)
 
-    def run_script(self, *args, script=SCRIPT):
+    def run_script(self, *args, script=None):
         environment = dict(os.environ, CC=str(self.bin / "cc"), STRIP=str(self.bin / "strip"),
                            CALLS=str(self.calls), PATH=str(self.bin) + os.pathsep + os.environ["PATH"])
-        return subprocess.run(["bash", str(script), *args], env=environment, capture_output=True, text=True)
+        return subprocess.run(["bash", str(script or self.script), *args], env=environment, capture_output=True, text=True)
 
     def prepare_headers(self):
         deps = self.tmp / "deps"
         for name in ("vulkan/include/vulkan/vk_layer.h", "spirv/include/spirv/unified1/spirv.h", "bcdec/bcdec.h"):
             (deps / name).parent.mkdir(parents=True, exist_ok=True)
-            (deps / name).write_text("header\n")
+            (deps / name).write_text("header")
         pins = re.findall(r"^(?:SDK|BCDEC)=(.+)$", SCRIPT.read_text(), re.MULTILINE)
         (deps / ".headers-version").write_text("\n".join(pins) + "\n")
         return deps
@@ -156,6 +164,34 @@ class VenusLayerBuildTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(list(deps.glob(".headers.*")), [])
 
+    def test_moved_sdk_tag_cannot_stamp_changed_headers(self):
+        (self.bin / "git").write_text(FETCH_GIT.replace("printf header", "printf changed"))
+        (self.bin / "curl").write_text(FETCH_CURL)
+        deps = self.tmp / "deps"
+        result = self.run_script("headers", str(deps))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("checksum mismatch: vulkan/include", result.stderr)
+        self.assertFalse((deps / ".headers-version").exists())
+        (self.bin / "git").write_text(FETCH_GIT)
+        result = self.run_script("headers", str(deps))
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_build_checks_cached_include_trees_even_with_matching_stamp(self):
+        deps = self.prepare_headers()
+        for name in ("vulkan/include/vulkan/vulkan_core.h", "spirv/include/spirv/unified1/spirv.h", "bcdec/bcdec.h"):
+            with self.subTest(name=name):
+                header = deps / name
+                original = header.read_bytes() if header.exists() else None
+                header.write_text("changed")
+                result = self.run_script("build", str(deps), str(self.tmp / "linuxfs"))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("checksum mismatch", result.stderr)
+                self.assertFalse((self.calls / "cc").exists())
+                if original is None:
+                    header.unlink()
+                else:
+                    header.write_bytes(original)
+
     def test_failed_clone_does_not_poison_the_next_attempt(self):
         deps = self.tmp / "deps"
         (self.bin / "git").write_text(FETCH_GIT + "exit 1\n")
@@ -172,7 +208,7 @@ class VenusLayerBuildTest(unittest.TestCase):
         source = self.tmp / "changed-pins"
         (source / "layer").mkdir(parents=True, exist_ok=True)
         script = source / "build-layer.sh"
-        script.write_text(re.sub(r"^(" + variable + r"=.+)$", r"\1-updated", SCRIPT.read_text(), flags=re.MULTILINE))
+        script.write_text(re.sub(r"^(" + variable + r"=.+)$", r"\1-updated", self.script.read_text(), flags=re.MULTILINE))
         return script
 
     def test_changed_header_pins_refetch_all_dependencies(self):

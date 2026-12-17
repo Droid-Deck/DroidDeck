@@ -2,6 +2,9 @@
 set -euo pipefail
 SDK=vulkan-sdk-1.4.357.0
 BCDEC=https://raw.githubusercontent.com/iOrange/bcdec/80859ed3b7afb1c527a2a99d70c61457bea72d0c/bcdec.h
+VULKAN_SHA256=e9492f4195282288eaf7b52b9470fbe96f473f294b7a47de6685e405cf89ca2a
+SPIRV_SHA256=f606f5682fa2752134f111e1d408929977838ec2d27f2541affc52830572e7f6
+BCDEC_SHA256=ce837dd014c91872be327c1577c1ea3cb22a6a1d7c3168ce449ac45045847192
 LAYER=$(cd "$(dirname "$0")/layer" && pwd)
 LIBRARY=usr/local/lib/droiddeck-mali/libVkLayer_droiddeck_mali_compat.so
 MANIFEST=usr/local/share/vulkan/implicit_layer.d/VkLayer_droiddeck_mali_compat.json
@@ -17,6 +20,26 @@ header_identity() {
 
 headers_match() {
     [ -f "$1/.headers-version" ] && [ "$(cat "$1/.headers-version")" = "$(header_identity)" ]
+}
+
+verify_headers() {
+    python3 - "$1" "$VULKAN_SHA256" "$SPIRV_SHA256" "$BCDEC_SHA256" <<'PY'
+import hashlib
+from pathlib import Path
+import sys
+
+for name, expected in zip(("vulkan/include", "spirv/include", "bcdec"), sys.argv[2:]):
+    root = Path(sys.argv[1]) / name
+    digest = hashlib.sha256()
+    for path in sorted(root.rglob("*")):
+        if path.is_symlink():
+            sys.exit(f"Unexpected symlink in Mali headers: {path}")
+        if path.is_file():
+            digest.update(path.relative_to(root).as_posix().encode() + b"\0")
+            digest.update(hashlib.sha256(path.read_bytes()).digest())
+    if digest.hexdigest() != expected:
+        sys.exit(f"Mali header checksum mismatch: {name} (got {digest.hexdigest()})")
+PY
 }
 
 headers() (
@@ -43,6 +66,7 @@ headers() (
         test -s "$tmp/bcdec.h"
         mv "$tmp/bcdec.h" "$deps/bcdec/bcdec.h"
     fi
+    verify_headers "$deps"
     header_identity > "$tmp/version"
     mv "$tmp/version" "$deps/.headers-version"
 )
@@ -59,6 +83,7 @@ build() {
         echo "Stale Mali compatibility layer header pins: $deps (run headers first)" >&2
         exit 1
     fi
+    verify_headers "$deps"
     mkdir -p "$out/$(dirname "$LIBRARY")" "$out/$(dirname "$MANIFEST")"
     "${CC:-aarch64-linux-gnu-gcc}" -shared -fPIC -O2 -Wall -Wextra -Wno-unused-parameter -fvisibility=hidden -pthread \
         -I"$deps/vulkan/include" -I"$deps/spirv/include" -I"$deps/bcdec" -o "$out/$LIBRARY" "$LAYER"/*.c
