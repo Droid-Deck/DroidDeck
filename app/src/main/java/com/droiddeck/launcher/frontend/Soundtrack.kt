@@ -44,12 +44,23 @@ object Soundtrack {
 
     internal fun leadingNumber(fileName: String): Int? = DIGITS.find(fileName.substringAfterLast(" - "))?.groupValues?.get(1)?.toIntOrNull()
 
+    private fun titleKey(r: Raw): String =
+        (r.tagTitle?.takeIf { it.isNotBlank() } ?: cleanTitle(r.file.name)).lowercase().filter { it.isLetterOrDigit() }
+
     private fun identity(r: Raw): String {
         val d = r.tagDisc
         val t = r.tagTrack
         if (d != null && t != null) return "n:$d:$t"
-        val title = (r.tagTitle?.takeIf { it.isNotBlank() } ?: cleanTitle(r.file.name)).lowercase().filter { it.isLetterOrDigit() }
-        return "t:$title:${leadingNumber(r.file.name)}"
+        return "t:${titleKey(r)}:${leadingNumber(r.file.name)}"
+    }
+
+    private fun identities(raws: List<Raw>): List<String> {
+        val ids = raws.map { identity(it) }
+        val byTitle = HashMap<String, String>()
+        raws.forEachIndexed { i, r -> if (ids[i].startsWith("n:")) byTitle.putIfAbsent(titleKey(r), ids[i]) }
+        return raws.mapIndexed { i, r ->
+            if (ids[i].startsWith("n:")) ids[i] else byTitle[titleKey(r)]?.takeIf { titleKey(r).isNotEmpty() } ?: ids[i]
+        }
     }
 
     private fun better(a: Raw, b: Raw): Raw {
@@ -69,8 +80,9 @@ object Soundtrack {
         val disc = HashMap<String, Int>()
         val track = HashMap<String, Int>()
         val title = HashMap<String, String>()
-        for (r in raws) {
-            val id = identity(r)
+        val ids = identities(raws)
+        for ((i, r) in raws.withIndex()) {
+            val id = ids[i]
             unique[id] = unique[id]?.let { better(it, r) } ?: r
             if (r.folder.isNotEmpty() && home[id].isNullOrEmpty()) home[id] = r.folder
             r.tagDisc?.let { disc.putIfAbsent(id, it) }
