@@ -662,6 +662,53 @@ class ForcedPackageTest {
         assertEquals(dxvk2, after.getJSONObject("active").getJSONObject("valve").getJSONObject("dxvk").getString("file"))
     }
 
+    @Test fun immediateNightlyRollbackDoesNotCreateANewTrial() {
+        proton("rollback")
+        val rejected = "DD-dxvk-3.2.1+11-nightly.wcp"
+        writeState("rollback", rejected, "experimental-11")
+        val stateFile = File(context.filesDir, "components/state.json")
+        val state = JSONObject(stateFile.readText())
+        state.getJSONObject("active").getJSONObject("rollback").getJSONObject("dxvk")
+            .put("auto", true).put("trialPrevious", "older.wcp").put("trialGeneration", 100L)
+        stateFile.writeText(state.toString())
+        writeComponentPackage("older.wcp")
+
+        assertTrue(ComponentsManager.rollbackAutoSelection(context, "rollback", "dxvk", rejected, "older.wcp"))
+
+        val active = JSONObject(stateFile.readText()).getJSONObject("active").getJSONObject("rollback").getJSONObject("dxvk")
+        assertEquals("older.wcp", active.getString("file"))
+        assertFalse(active.has("trialPrevious"))
+        assertFalse(active.has("trialGeneration"))
+    }
+
+    @Test fun completingAnExistingTrialOnlyAdvancesItsGeneration() {
+        proton("proton-exp")
+        val target = "DD-dxvk-3.2.1+11-nightly.wcp"
+        writeState("proton-exp", target, "experimental-11")
+        val stateFile = File(context.filesDir, "components/state.json")
+        val active = JSONObject(stateFile.readText())
+        active.getJSONObject("active").getJSONObject("proton-exp").getJSONObject("dxvk")
+            .put("auto", true).put("trialGeneration", 200L)
+        stateFile.writeText(active.toString())
+
+        val updatesFile = File(context.filesDir, "components/updates.json")
+        updatesFile.writeText(JSONObject().put("lines", JSONObject().put("dxvk",
+            JSONObject().put("generation", 100L).put("current", target).put("previous", "baseline.wcp")
+                .put("since", "2026-12-01 12:00:00").put("failed", JSONObject().put("proton-exp", 3))
+                .put("note", "existing note"))).toString())
+
+        ComponentUpdater.recordForcedDxvkTrial(
+            context, ComponentsManager.protons(context).single(), "rejected.wcp", target, 200L,
+        )
+
+        val line = JSONObject(updatesFile.readText()).getJSONObject("lines").getJSONObject("dxvk")
+        assertEquals(200L, line.getLong("generation"))
+        assertEquals("baseline.wcp", line.getString("previous"))
+        assertEquals("2026-12-01 12:00:00", line.getString("since"))
+        assertEquals(3, line.getJSONObject("failed").getInt("proton-exp"))
+        assertEquals("existing note", line.getString("note"))
+    }
+
     @Test fun forcedNightlyRollbackDoesNotTakeOverManualSelectionsOrQueues() {
         proton("manual")
         proton("queued")
