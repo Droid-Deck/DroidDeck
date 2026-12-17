@@ -14,9 +14,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun HexenSetup(v79: Boolean, available: Boolean) {
+internal fun HexenSetup(supported: Boolean, available: Boolean) {
     SettingsGroup(stringResource(R.string.hexen_title)) {
-        if (v79) PackRow(false, available)
+        if (supported) PackRow(false, available)
         PackRow(true, true)
     }
 }

@@ -1,4 +1,4 @@
-"""Build private Android V79 libraries and export one user-supplied model."""
+"""Build private Android libraries and export one user-supplied model."""
 import argparse
 import json
 import os
@@ -30,12 +30,12 @@ def build(args):
     jni.mkdir(parents=True)
     target = out / "device"
     target.mkdir()
-    for lib in ("QnnHtp", "QnnSystem", "QnnHtpV79Stub", "QnnHtpPrepare"):
+    for lib in ("QnnHtp", "QnnSystem", f"QnnHtpV{args.htp}Stub", "QnnHtpPrepare"):
         source = sdk / f"lib/aarch64-android/lib{lib}.so"
         shutil.copyfile(source, target / source.name)
         if lib != "QnnHtpPrepare":
             shutil.copyfile(source, jni / source.name)
-    skel = sdk / "lib/hexagon-v79/unsigned/libQnnHtpV79Skel.so"
+    skel = sdk / f"lib/hexagon-v{args.htp}/unsigned/libQnnHtpV{args.htp}Skel.so"
     for folder in (jni, target):
         shutil.copyfile(skel, folder / skel.name)
     clang = args.clang.resolve()
@@ -54,10 +54,15 @@ def build(args):
                             f"-ffile-prefix-map={native}=hexen", f"-ffile-prefix-map={out}=out",
                             str(HERE / "preview.cpp"),
                             "-o", str(jni / "libhexpreview.so")], check=True)
+    subprocess.run(flags + ["-march=armv8.2-a+fp16", "-llog", str(HERE / "bench_preview.cpp"),
+                            "-o", str(out / "bench_preview")], check=True)
     # Export-only mode still searches for Windows DLLs. Compilation runs on Android.
+    # Keep the upstream single-graph slot and its W4 schedule. The dimensions
+    # in the exported CPU weights and both tensors are the actual field size.
+    geometry = "" if args.detail else "c.RES_SPECS['320']=(128,64,128,64); "
     subprocess.run([sys.executable, "-c",
                     "from scripts import convert_dlss5_weights as c; "
-                    "c.discover_qnn_sdk=lambda _:None; c.main()",
+                    + geometry + "c.discover_qnn_sdk=lambda _:None; c.main()",
                     "--skip-dep-check", "--weights", str(args.weights.resolve()),
                     "--preset", "preset-a", "--resolutions", "320", "--export-only",
                     "--output", str(out / "export")], cwd=repo, check=True,
@@ -65,6 +70,8 @@ def build(args):
     export = out / "export"
     session = json.loads((export / "session.json").read_text())
     session["graph_options"]["opt_level"] = args.opt
+    if args.htp == 73:
+        session["graph_options"]["vtcm_mb"] = 4
     session["graphs"][0]["graph_options"]["opt_level"] = args.opt
     (target / "session.json").write_text(json.dumps(session, indent=2))
     shutil.copytree(export / "graphs", target / "graphs")
@@ -76,4 +83,6 @@ if __name__ == "__main__":
     for name in ("hexen", "qairt", "weights", "clang", "out"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--opt", type=int, choices=[2, 3], default=2)
+    parser.add_argument("--htp", type=int, choices=[73, 79], default=79)
+    parser.add_argument("--detail", action="store_true", help="Use 320x192 instead of fast 128x64")
     build(parser.parse_args())

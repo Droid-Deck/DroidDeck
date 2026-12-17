@@ -452,7 +452,7 @@ private fun NpuOverview(
                 }
             }
             if (android.os.Build.VERSION.SDK_INT >= 28)
-                HexenSetup(npu?.arch == "v79", state == NpuState.READY)
+                HexenSetup(com.droiddeck.launcher.HexenPack.supports(npu?.arch), state == NpuState.READY)
             SettingsGroup(stringResource(R.string.npu_upscaling)) {
                 SettingsRow(stringResource(R.string.npu_active), null) { ValueText(active.toString()) }
                 SettingsRow(stringResource(R.string.game_upscaler_off), null) { ValueText((games.size - active).toString()) }

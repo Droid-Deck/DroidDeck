@@ -44,7 +44,7 @@ class HexenService : Service() {
                             Os.setenv("DSP_LIBRARY_PATH", path, true)
                         }
                         val libs = if (gpu) listOf("QnnSystem", "QnnGpu", "hexpreview")
-                            else listOf("QnnSystem", "QnnHtpV79Stub", "QnnHtp", "hexpreview")
+                            else listOf("QnnSystem", HexenPack.stub, "QnnHtp", "hexpreview")
                         for (name in libs)
                             System.load(File(dir, "lib$name.so").absolutePath)
                         handle = open(dir.absolutePath)

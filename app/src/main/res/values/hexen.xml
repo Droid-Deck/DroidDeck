@@ -26,11 +26,11 @@
     <string name="hexen_manual">Manual</string>
     <string name="hexen_refresh">Refresh lighting</string>
     <string name="hexen_manual_stats">GPU · Manual · %1$d ms</string>
-    <string name="hexen_ready">Preset A · V79</string>
+    <string name="hexen_ready">Preset A · NPU</string>
     <string name="hexen_installed">Installed. Open Frame Generation in the game drawer to turn on relighting.</string>
     <string name="hexen_import">Import ZIP</string>
     <string name="hexen_busy">Verifying pack…</string>
-    <string name="hexen_select">Select your own A320 ZIP created with tools/hexen/pack.py. Only use a graph you compiled yourself.</string>
-    <string name="hexen_invalid">Import failed. Check storage and use the matching QAIRT 2.53 and A320 export.</string>
+    <string name="hexen_select">Select your own Preset A ZIP from tools/hexen/pack.py. Use the 128 × 64 export for faster updates.</string>
+    <string name="hexen_invalid">Import failed. Check storage, chip version and QAIRT 2.53 Preset A export.</string>
     <string name="hexen_locked">CDSP is unavailable. Enable the NPU before playing.</string>
 </resources>

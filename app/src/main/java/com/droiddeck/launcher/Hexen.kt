@@ -28,7 +28,7 @@ internal fun lightingInterval(ms: Float, duty: Int): Long =
     if (duty <= 0) 0 else maxOf(500L, (ms * 100 / duty).toLong())
 
 internal fun hexenSize(width: Int, height: Int): Pair<Int, Int> {
-    val scale = minOf(1.0, 640.0 / maxOf(width, height), 360.0 / minOf(width, height))
+    val scale = minOf(1.0, 320.0 / maxOf(width, height), 180.0 / minOf(width, height))
     return maxOf(1, (width * scale).roundToInt()) to maxOf(1, (height * scale).roundToInt())
 }
 
@@ -57,7 +57,7 @@ class Hexen internal constructor(
         root.addView(this, root.indexOfChild(image)+1, FrameLayout.LayoutParams(-2, -2,
             android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL).apply { bottomMargin = 28 })
     }
-    val hasNpu = com.droiddeck.launcher.session.UpscaleComponent.npuArch() == "v79"
+    val hasNpu = HexenPack.supports(com.droiddeck.launcher.session.UpscaleComponent.npuArch())
     var gpu by mutableStateOf(!hasNpu || prefs.getBoolean("gpu", !HexenPack.ready(context, false)))
         private set
     var showStats by mutableStateOf(prefs.getBoolean("stats", false))

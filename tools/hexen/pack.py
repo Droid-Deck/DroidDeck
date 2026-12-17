@@ -1,4 +1,4 @@
-"""Package a private prepare.py export with its finalized V79 context."""
+"""Package a private prepare.py export with its finalized Android context."""
 import argparse
 import hashlib
 from pathlib import Path
@@ -13,7 +13,8 @@ args = parser.parse_args()
 if args.destination.resolve().is_relative_to(Path(__file__).resolve().parents[2]):
     parser.error("Choose a private location outside the checkout")
 with ZipFile(args.destination, "x") as archive:
-    backend = ("QnnGpu",) if args.gpu else ("QnnHtp", "QnnHtpV79Stub", "QnnHtpV79Skel")
+    arch = "V73" if (args.export / "jni/arm64-v8a/libQnnHtpV73Stub.so").exists() else "V79"
+    backend = ("QnnGpu",) if args.gpu else ("QnnHtp", f"QnnHtp{arch}Stub", f"QnnHtp{arch}Skel")
     for name in ("hexpreview", "QnnSystem", *backend):
         lib = args.export / "jni/arm64-v8a" / f"lib{name}.so"
         archive.write(lib, lib.name)
