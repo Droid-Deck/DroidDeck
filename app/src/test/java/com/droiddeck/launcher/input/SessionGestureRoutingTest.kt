@@ -132,10 +132,13 @@ class SessionGestureRoutingTest {
         }
     }
 
-    @Test fun gainingPointerCaptureReleasesTheMainSurfaceButton() {
+    @Test fun gainingPointerCaptureKeepsTheMainSurfaceDragUntilCaptureIsLost() {
         pressMainSurfaceMouse()
         ReflectionHelpers.callInstanceMethod<Unit>(activity, "onSessionPointerCaptureChanged",
             ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType!!, true))
+        assertEquals(listOf(Triple(3, PointerGestures.BTN_LEFT, 1)), CompositorShadow.sceneInputs)
+        ReflectionHelpers.callInstanceMethod<Unit>(activity, "onSessionPointerCaptureChanged",
+            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType!!, false))
         assertEquals(listOf(Triple(3, PointerGestures.BTN_LEFT, 1), Triple(3, PointerGestures.BTN_LEFT, 0)),
             CompositorShadow.sceneInputs)
     }

@@ -25,6 +25,8 @@ import android.view.InputDevice
  */
 class UsbMouse(private val context: Context, private val listener: Listener) {
     interface Listener {
+        /** Called on the main thread and again on the reader just before detaching Android input. */
+        fun canClaim(): Boolean
         /** Return the physical buttons already accounted for before the first report. */
         fun onReady(inputDeviceId: Int?): Int
         fun onDetached(inputDeviceId: Int)
@@ -65,6 +67,7 @@ class UsbMouse(private val context: Context, private val listener: Listener) {
      */
     fun grab(): Boolean {
         if (grab != null) return true
+        if (!listener.canClaim()) return false
         val (device, mouse, inputDeviceId) = findMouse() ?: return false
         if (device.deviceName in failed) return false
         if (!usb.hasPermission(device)) {
@@ -143,6 +146,7 @@ class UsbMouse(private val context: Context, private val listener: Listener) {
         private var ready = false
         private var removalDeferred = false
         private var buttons = 0
+        private var suppressed: Int? = if (inputDeviceId == null) null else 0
         val thread = Thread({
             try {
                 run()
@@ -180,6 +184,15 @@ class UsbMouse(private val context: Context, private val listener: Listener) {
             var claimed = false
             var boot = false
             try {
+                if (!listener.canClaim()) {
+                    main.post {
+                        if (grab !== this) return@post
+                        grab = null
+                        finishRemoval()
+                        listener.onChanged()
+                    }
+                    return
+                }
                 claimed = synchronized(claimLock) { running && connection.claimInterface(mouse, true) }
                 if (!claimed) {
                     main.post { ended(markFailed = false) }
@@ -253,10 +266,15 @@ class UsbMouse(private val context: Context, private val listener: Listener) {
 
         private fun deliver(state: HidMouseReport.State) {
             if (grab !== this) return
-            val changed = buttons xor state.buttons
-            buttons = state.buttons
+            // An unmatched first report describes state, not new presses. Each
+            // inherited bit becomes eligible after its first physical release.
+            val blocked = (suppressed ?: state.buttons) and state.buttons
+            suppressed = blocked
+            val next = state.buttons and blocked.inv()
+            val changed = buttons xor next
+            buttons = next
             if (state.dx != 0 || state.dy != 0) listener.onMove(state.dx, state.dy)
-            for (i in 0 until BUTTONS) if (changed and (1 shl i) != 0) listener.onButton(i, state.buttons and (1 shl i) != 0)
+            for (i in 0 until BUTTONS) if (changed and (1 shl i) != 0) listener.onButton(i, next and (1 shl i) != 0)
             if (state.wheel != 0) listener.onWheel(state.wheel)
         }
 

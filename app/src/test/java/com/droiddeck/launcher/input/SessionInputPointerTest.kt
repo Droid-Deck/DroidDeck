@@ -273,9 +273,8 @@ class SessionInputPointerTest {
         ReflectionHelpers.setField(activity, "surfaceView", view)
     }
 
-    private fun surfaceButton(device: Int, down: Boolean, x: Float = 400f) {
+    private fun surfaceButton(device: Int, down: Boolean, x: Float = 400f, button: Int = MotionEvent.BUTTON_PRIMARY) {
         val action = if (down) MotionEvent.ACTION_BUTTON_PRESS else MotionEvent.ACTION_BUTTON_RELEASE
-        val button = MotionEvent.BUTTON_PRIMARY
         val props = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_MOUSE })
         val coords = arrayOf(MotionEvent.PointerCoords().apply { this.x = x; y = 300f })
         val event = MotionEvent.obtain(0, 1, action, 1, props, coords, 0, if (down) button else 0,
@@ -301,10 +300,80 @@ class SessionInputPointerTest {
         assertTrue(CompositorShadow.pointers[0].second < CompositorShadow.pointers[1].second)
     }
 
+    private fun grantCapture() {
+        ReflectionHelpers.callInstanceMethod<Unit>(activity, "onSessionPointerCaptureChanged",
+            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType!!, true))
+    }
+
+    private fun usbListener(): UsbMouse.Listener {
+        val usb = ReflectionHelpers.getField<UsbMouse>(activity, "usbMouse")
+        return ReflectionHelpers.getField(usb, "listener")
+    }
+
+    @Test fun capturedMouseContinuesTheSurfaceDragWithoutInterruptingAnotherMouse() {
+        showMainSurface()
+        surfaceButton(6, true)
+        surfaceButton(7, true)
+        grantCapture()
+        assertEquals(listOf(1), CompositorShadow.events.map { it.third })
+        assertTrue(captured(MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.BUTTON_PRIMARY))
+        assertTrue(captured(MotionEvent.ACTION_BUTTON_RELEASE, MotionEvent.BUTTON_PRIMARY))
+        assertEquals(listOf(1), CompositorShadow.events.map { it.third })
+        assertTrue(captured(MotionEvent.ACTION_BUTTON_RELEASE, MotionEvent.BUTTON_PRIMARY, device = 7))
+        assertEquals(listOf(1, 0), CompositorShadow.events.map { it.third })
+    }
+
+    @Test fun captureDoesNotTurnAnOutsideHoldIntoAClickOrMenu() {
+        showMainSurface()
+        surfaceButton(6, true, 1100f, MotionEvent.BUTTON_TERTIARY)
+        grantCapture()
+        assertTrue(captured(MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.BUTTON_TERTIARY))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(MouseMenuHold.HOLD_MS))
+        assertFalse(state<Boolean>("drawerOpenState").value)
+        assertTrue(captured(MotionEvent.ACTION_BUTTON_RELEASE, MotionEvent.BUTTON_TERTIARY))
+        assertTrue(CompositorShadow.events.isEmpty())
+    }
+
+    @Test fun capturePreservesASurfaceMiddleHoldAndOpensTheMenu() {
+        showMainSurface()
+        surfaceButton(6, true, button = MotionEvent.BUTTON_TERTIARY)
+        grantCapture()
+        assertEquals(listOf(Triple(3, PointerGestures.BTN_MIDDLE, 1)), CompositorShadow.events)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(MouseMenuHold.HOLD_MS))
+        assertTrue(state<Boolean>("drawerOpenState").value)
+    }
+
+    @Test fun usbClaimWaitsForAcceptedAndRejectedButtonsToFinish() {
+        showMainSurface()
+        val listener = usbListener()
+        surfaceButton(1, true)
+        surfaceButton(2, true, 1100f)
+        assertFalse(listener.canClaim())
+        surfaceButton(1, false)
+        assertFalse(listener.canClaim())
+        surfaceButton(2, false)
+        assertTrue(listener.canClaim())
+    }
+
+    @Test fun usbHandoffArmsTheMenuOnlyForAnAcceptedMiddleButton() {
+        showMainSurface()
+        val listener = usbListener()
+        surfaceButton(2, true, 1100f, MotionEvent.BUTTON_TERTIARY)
+        assertEquals(MotionEvent.BUTTON_TERTIARY, listener.onReady(2))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(MouseMenuHold.HOLD_MS))
+        assertFalse(state<Boolean>("drawerOpenState").value)
+        listener.onButton(MouseMenuHold.MIDDLE, false)
+        assertTrue(CompositorShadow.events.isEmpty())
+        surfaceButton(2, true, button = MotionEvent.BUTTON_TERTIARY)
+        assertEquals(MotionEvent.BUTTON_TERTIARY, listener.onReady(2))
+        assertEquals(listOf(Triple(3, PointerGestures.BTN_MIDDLE, 1)), CompositorShadow.events)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(MouseMenuHold.HOLD_MS))
+        assertTrue(state<Boolean>("drawerOpenState").value)
+    }
+
     @Test fun usbHandoffKeepsTheMatchingDragUntilItsPhysicalRelease() {
         showMainSurface()
-        val usb = ReflectionHelpers.getField<UsbMouse>(activity, "usbMouse")
-        val listener = ReflectionHelpers.getField<UsbMouse.Listener>(usb, "listener")
+        val listener = usbListener()
         surfaceButton(1, true)
         assertEquals(0, listener.onReady(null))
         assertEquals(0, listener.onReady(2))
@@ -321,8 +390,7 @@ class SessionInputPointerTest {
 
     @Test fun usbHandoffPreservesSharedHoldsAndReleasesOnReaderLoss() {
         showMainSurface()
-        val usb = ReflectionHelpers.getField<UsbMouse>(activity, "usbMouse")
-        val listener = ReflectionHelpers.getField<UsbMouse.Listener>(usb, "listener")
+        val listener = usbListener()
         surfaceButton(1, true)
         surfaceButton(2, true)
         assertEquals(MotionEvent.BUTTON_PRIMARY, listener.onReady(2))
@@ -334,8 +402,7 @@ class SessionInputPointerTest {
 
     @Test fun anOutsidePressDoesNotBecomeAGuestClickOnUsbHandoff() {
         showMainSurface()
-        val usb = ReflectionHelpers.getField<UsbMouse>(activity, "usbMouse")
-        val listener = ReflectionHelpers.getField<UsbMouse.Listener>(usb, "listener")
+        val listener = usbListener()
         surfaceButton(2, true, 1100f)
         assertEquals(MotionEvent.BUTTON_PRIMARY, listener.onReady(2))
         listener.onButton(0, false)
@@ -449,11 +516,12 @@ class SessionInputPointerTest {
         }
     }
 
-    private fun captured(action: Int, button: Int = 0, x: Float = 0f, source: Int = InputDevice.SOURCE_MOUSE_RELATIVE): Boolean {
+    private fun captured(action: Int, button: Int = 0, x: Float = 0f, source: Int = InputDevice.SOURCE_MOUSE_RELATIVE,
+                         device: Int = 6): Boolean {
         val tool = if (source == InputDevice.SOURCE_TOUCHPAD) MotionEvent.TOOL_TYPE_FINGER else MotionEvent.TOOL_TYPE_MOUSE
         val properties = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = tool })
         val coords = arrayOf(MotionEvent.PointerCoords().apply { this.x = x })
-        val event = MotionEvent.obtain(0, 0, action, 1, properties, coords, 0, button, 1f, 1f, 6, 0,
+        val event = MotionEvent.obtain(0, 0, action, 1, properties, coords, 0, button, 1f, 1f, device, 0,
             source, 0)
         ReflectionHelpers.callInstanceMethod<Unit>(event, "setActionButton",
             ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, button))

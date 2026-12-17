@@ -24,6 +24,10 @@ internal class MainSurfaceMouseOwnership {
 
     private val devices = mutableMapOf<Int, State>()
 
+    val hasButtons: Boolean get() = devices.isNotEmpty()
+
+    fun holds(button: Int): Boolean = devices.values.any { it.accepted and button != 0 }
+
     fun handle(
         deviceId: Int,
         event: MainSurfaceMouseEvent,
@@ -34,7 +38,7 @@ internal class MainSurfaceMouseOwnership {
         val decision = when (event) {
             MainSurfaceMouseEvent.BUTTON_PRESS -> {
                 when {
-                    state.accepted and actionButton != 0 -> MainSurfaceMouseDecision(false)
+                    (state.accepted or state.rejected) and actionButton != 0 -> MainSurfaceMouseDecision(false)
                     insideSurface -> {
                         val forward = acceptedByOtherDevices(deviceId, actionButton) == 0
                         state.accepted = state.accepted or actionButton

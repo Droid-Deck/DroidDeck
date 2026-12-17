@@ -36,6 +36,7 @@ class UsbMouseTest {
     private val events = mutableListOf<String>()
     private var held = 0
     private val mouse = UsbMouse(app, object : UsbMouse.Listener {
+        override fun canClaim() = !blocked
         override fun onReady(inputDeviceId: Int?): Int {
             events += "ready:$inputDeviceId"
             return held
@@ -50,7 +51,11 @@ class UsbMouseTest {
 
     @Before fun setUp() {
         failure = null
-        firstButtons = 1
+        reports = byteArrayOf(1)
+        blocked = false
+        blockOnOpen = false
+        claims = 0
+        closes = 0
         val input = InputDeviceBuilder.newBuilder().setId(91).setName("USB mouse")
             .setDescriptor("usb-mouse").setSources(InputDevice.SOURCE_MOUSE).build()
         shadowOf(app.getSystemService(InputManager::class.java)).addInputDevice(input)
@@ -95,6 +100,47 @@ class UsbMouseTest {
         assertEquals(listOf("ready:91", "move", "button:0:true", "lost"), events)
     }
 
+    @Test fun aHeldSurfaceButtonDefersTheGrabUntilRelease() {
+        blocked = true
+        assertFalse(mouse.grab())
+        assertFalse(mouse.active)
+        assertEquals(0, claims)
+        blocked = false
+        queueReader()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, claims)
+        assertEquals(listOf("ready:91", "move", "button:0:true", "lost"), events)
+    }
+
+    @Test fun aPressDuringOpenClosesWithoutClaimingAndAllowsRetry() {
+        blockOnOpen = true
+        queueReader()
+        assertEquals(0, claims)
+        assertEquals(1, closes)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(mouse.active)
+        assertEquals(listOf("changed"), events)
+        events.clear()
+        blockOnOpen = false
+        blocked = false
+        queueReader()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, claims)
+        assertEquals(listOf("ready:91", "move", "button:0:true", "lost"), events)
+    }
+
+    @Test fun cancellingABlockedReaderDoesNotRescheduleOverItsReplacement() {
+        blockOnOpen = true
+        queueReader()
+        mouse.release()
+        blockOnOpen = false
+        blocked = false
+        queueReader()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, claims)
+        assertEquals(listOf("ready:91", "move", "button:0:true", "lost"), events)
+    }
+
     @Test fun aHeldPressIsNotRepeatedWhenAndroidDetachesDuringSetup() {
         held = 1
         queueReader()
@@ -106,7 +152,7 @@ class UsbMouseTest {
 
     @Test fun theFirstReportCanReleaseAnInheritedPress() {
         held = 1
-        firstButtons = 0
+        reports = byteArrayOf(0)
         queueReader()
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(listOf("ready:91", "move", "button:0:false", "lost"), events)
@@ -138,13 +184,16 @@ class UsbMouseTest {
         assertFalse(mouse.active)
     }
 
-    @Test fun identicalMouseModelsDoNotGuessWhichAndroidInputWasClaimed() {
+    @Test fun ambiguousHandoffIgnoresInitiallyHeldButtonsUntilEachIsReleased() {
         val other = InputDeviceBuilder.newBuilder().setId(92).setName("USB mouse")
             .setDescriptor("second-usb-mouse").setSources(InputDevice.SOURCE_MOUSE).build()
         shadowOf(app.getSystemService(InputManager::class.java)).addInputDevice(other)
+        // Primary and middle start held. Secondary can still click before either is released.
+        reports = byteArrayOf(5, 5, 7, 6, 2, 0, 1, 0)
         queueReader()
         shadowOf(Looper.getMainLooper()).idle()
-        assertEquals(listOf("ready:null", "move", "button:0:true", "lost"), events)
+        assertEquals(listOf("ready:null", "move", "button:1:true", "button:1:false",
+            "button:0:true", "button:0:false", "lost"), events)
     }
 
     @Test fun aCancelledReaderCannotHandOffToOrDeliverOverItsReplacement() {
@@ -159,30 +208,41 @@ class UsbMouseTest {
     class Manager {
         @Implementation fun getDeviceList() = hashMapOf(device.deviceName to device)
         @Implementation fun hasPermission(device: UsbDevice) = true
-        @Implementation fun openDevice(device: UsbDevice): UsbDeviceConnection? =
-            if (failure == "open") null else Shadow.newInstanceOf(UsbDeviceConnection::class.java)
+        @Implementation fun openDevice(device: UsbDevice): UsbDeviceConnection? {
+            if (blockOnOpen) blocked = true
+            return if (failure == "open") null else Shadow.newInstanceOf(UsbDeviceConnection::class.java)
+        }
     }
 
     @Implements(UsbDeviceConnection::class)
     class Connection {
-        private var sent = false
-        @Implementation fun claimInterface(iface: UsbInterface, force: Boolean) = failure != "claim"
+        private var next = 0
+        @Implementation fun claimInterface(iface: UsbInterface, force: Boolean): Boolean {
+            claims++
+            return failure != "claim"
+        }
         @Implementation fun controlTransfer(type: Int, request: Int, value: Int, index: Int, data: ByteArray?,
                                             length: Int, timeout: Int) = if (failure == "setup") -1 else 0
         @Implementation fun bulkTransfer(endpoint: UsbEndpoint, data: ByteArray, length: Int, timeout: Int): Int {
             if (failure == "read") error("device disconnected")
-            if (sent) return -1
-            sent = true
-            byteArrayOf(firstButtons, 4, 0).copyInto(data)
+            if (next >= reports.size) return -1
+            data[0] = reports[next]
+            data[1] = if (next == 0) 4 else 0
+            data[2] = 0
+            next++
             return 3
         }
         @Implementation fun releaseInterface(iface: UsbInterface) = true
-        @Implementation fun close() {}
+        @Implementation fun close() { closes++ }
     }
 
     companion object {
         private lateinit var device: UsbDevice
-        private var firstButtons: Byte = 1
+        private var reports = byteArrayOf(1)
+        @Volatile private var blocked = false
+        private var blockOnOpen = false
+        private var claims = 0
+        private var closes = 0
         private var failure: String? = null
     }
 }
