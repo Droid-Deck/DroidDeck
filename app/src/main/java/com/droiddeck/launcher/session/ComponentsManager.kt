@@ -1749,7 +1749,7 @@ object ComponentsManager {
                     val expectedQueued = state.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(rule.comp)?.toString()
                     val actualQueued = latest.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(rule.comp)?.toString()
                     if (expectedActive != actualActive || expectedQueued != actualQueued ||
-                        (automaticNightlyRule(rule, rule.comp) && rule.file in rejectedAtCommit)) {
+                        ((rule.comp == "dxvk" && rule.release == DD_NIGHTLY && rule.file.startsWith("DD-dxvk-")) && rule.file in rejectedAtCommit)) {
                         Log.i(TAG, "${p.name}: keeping the newer ${LABEL[rule.comp]} selection or skipping rejected nightly")
                         null
                     } else if (actualQueued?.let { runCatching { JSONObject(it).optBoolean("rollback") }.getOrDefault(false) } == true) {
