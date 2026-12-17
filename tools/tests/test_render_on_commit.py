@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 from test_output_refresh import SOURCE, extract_function
+from test_scene_limit_hold import extract_function as extract_timer
 
 
 PREAMBLE = r'''
@@ -48,7 +49,16 @@ static int vkp_framegen_active(void) { return framegen; }
 static int vkp_apply_window_request(void) { return window_requests; }
 static int vkp_effects_sync(void) { return effects_changes; }
 static int vkp_cardboard_pose_changed(void) { return pose_changes; }
-static void render_scene(void) { renders++; g_dirty = 0; g_dirty_since_ns = 0; g_rendered_tick_ns = g_tick_vsync_ns; g_tick_held = 0; }
+static int g_zero_copy;
+static int64_t scene_clock;
+static void render_scene(int64_t scene_clock_ns) {
+    scene_clock = scene_clock_ns;
+    renders++;
+    g_dirty = 0;
+    g_dirty_since_ns = 0;
+    g_rendered_tick_ns = g_tick_vsync_ns;
+    g_tick_held = 0;
+}
 static int on_fallback_timer(void *data) { return 0; }
 static void on_commit_idle(void *data);
 volatile int g_bfi;
@@ -263,6 +273,55 @@ int main(void) {
     assert(!tick_takes_scene());
     g_rendered_tick_ns = g_tick_vsync_ns - 1;
     assert(tick_takes_scene());
+    /* Hold and advance capped, composed scenes on the same display clock. */
+    g_release_unpaced = 0;
+    g_fps_limit = 60;
+    g_output_refresh_mhz = 120000;
+    const int64_t base = clock_ns + 100 * ms;
+    g_scene_due_ns = base + 2 * ms;
+    g_dirty = 1;
+    clock_ns = base + 3 * ms;
+    r0 = renders;
+    on_vsync(base);
+    assert(renders == r0 && g_dirty);
+    clock_ns = base + 10 * ms;
+    on_vsync(base + 8 * ms);
+    assert(renders == r0 + 1 && scene_clock == base + 8 * ms);
+
+    /* Identical display ticks, unequal dispatch delays. No skipped ticks or 3/1 cadence at half rate. */
+    for (int fps = 120; fps >= 60; fps /= 2) {
+        const int64_t epoch = clock_ns + 100 * ms;
+        g_fps_limit = fps;
+        g_scene_due_ns = 0;
+        for (int i = 0; i < 240; i++) {
+            int64_t frame = epoch + i * 8333333LL;
+            clock_ns = frame + (i % 7 == 0 ? 5 * ms : ms / 2);
+            g_dirty = 1;
+            r0 = renders;
+            on_vsync(frame);
+            assert(renders - r0 == (i % (120 / fps) == 0));
+            if (renders != r0)
+                g_scene_due_ns = scene_next_due(scene_clock, g_scene_due_ns, fps);
+        }
+    }
+
+    /* Do not phase-lock to a bad or stale tick, or pace an unrelated output. */
+    g_scene_due_ns = 0;
+    for (int mode = 0; mode < 8; mode++) {
+        g_dirty = 1;
+        clock_ns += 16 * ms;
+        int64_t stamp = clock_ns - 2 * ms;
+        if (mode == 0) stamp = 0;
+        if (mode == 1) stamp = clock_ns + ms;
+        if (mode == 2) stamp = clock_ns - 9 * ms;
+        g_zero_copy = mode == 3;
+        atomic_store(&g_stream_on, mode == 4);
+        framegen = mode == 5;
+        g_fps_limit = mode == 6 ? 0 : 60;
+        g_release_unpaced = mode == 7;
+        on_vsync(stamp);
+        assert(scene_clock == clock_ns);
+    }
     puts("PASS");
     return 0;
 }
@@ -279,9 +338,11 @@ class RenderOnCommitTest(unittest.TestCase):
         render = extract_function(source, 'render_scene')
         self.assertIn('g_rendered_tick_ns = g_tick_vsync_ns;', render)
         self.assertIn('g_tick_held = 0;', render)
-        functions = ('scene_held_for_limit', 'commit_renders_on', 'tick_takes_scene', 'render_on_commit', 'schedule_render', 'scene_waits_for_game', 'on_commit_idle',
+        functions = ('nominal_refresh_ns', 'scene_held_for_limit', 'commit_renders_on', 'tick_takes_scene', 'render_on_commit', 'schedule_render', 'scene_waits_for_game', 'on_commit_idle',
                      'bfi_blocked', 'bfi_update', 'bfi_tick', 'on_vsync')
-        harness = PREAMBLE + '\n'.join(extract_function(source, name) for name in functions) + CHECKS
+        self.assertIn('g_scene_due_ns = scene_next_due(scene_clock_ns, g_scene_due_ns, g_fps_limit);', render)
+        harness = PREAMBLE + extract_timer(source, 'scene_next_due') + '\n'
+        harness += '\n'.join(extract_function(source, name) for name in functions) + CHECKS
         with tempfile.TemporaryDirectory(prefix='droiddeck-render-on-commit-') as folder:
             path = Path(folder)
             (path / 'commit.c').write_text(harness)

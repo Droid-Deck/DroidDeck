@@ -34,8 +34,27 @@ jobs:
           retention-days: 7
           compression-level: 0
           path: out/debs/
+  scrcpy-server:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;35.0.0'
+          tools/ubuntu/build-scrcpy-server.sh out/scrcpy-server.jar
+      - uses: actions/upload-artifact@v4
+        with:
+          name: droiddeck-scrcpy-server
+          path: out/scrcpy-server.jar
   rootfs:
-    needs: debs
+    needs: [debs, scrcpy-server]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 120
     steps:
@@ -46,6 +65,10 @@ jobs:
         with:
           name: ubuntu-runtime-debs
           path: out/debs
+      - uses: actions/download-artifact@v4
+        with:
+          name: droiddeck-scrcpy-server
+          path: out/server
       - uses: actions/create-github-app-token@v2
         id: components-token
         if: github.event_name == 'workflow_dispatch' && inputs.tag != ''
@@ -68,7 +91,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update -qq && sudo apt-get install -y -qq zstd gpgv ubuntu-keyring >/dev/null
           tag='${{ inputs.tag }}'
-          tools/ubuntu/build.sh out/debs out "${tag:-ubuntu-dev}"
+          tools/ubuntu/build.sh out/debs out "${tag:-ubuntu-dev}" out/server/scrcpy-server.jar
       - uses: actions/upload-artifact@v4
         with:
           name: ubuntu-runtime
@@ -78,6 +101,7 @@ jobs:
             out/*.tar.zst
             out/*.sha256
             out/*.packages.txt
+            out/*.i18n.txt
       - name: Publish
         if: github.event_name == 'workflow_dispatch' && inputs.tag != ''
         env:
@@ -91,5 +115,6 @@ jobs:
           gh release create "$TAG" --latest=false --prerelease="$prerelease" --title "$TAG" \
             --notes "Ubuntu 26.04 LTS arm64 runtime for DroidDeck ($GITHUB_REPOSITORY tools/ubuntu, $GITHUB_SHA): size $(stat -c %s "out/$TAG.tar.zst"), sha256 $(cat "out/$TAG.sha256"). $TAG-desktop.tar.zst is the Kubuntu Plasma desktop built on top of it, holding only what the runtime does not already have: size $(stat -c %s "out/$TAG-desktop.tar.zst"), sha256 $(cat "out/$TAG-desktop.sha256"). The .packages.txt files list every installed package and version." \
             "out/$TAG.tar.zst" "out/$TAG.sha256" "out/$TAG.packages.txt" \
-            "out/$TAG-desktop.tar.zst" "out/$TAG-desktop.sha256" "out/$TAG-desktop.packages.txt" out/debs/*.deb
+            "out/$TAG-desktop.tar.zst" "out/$TAG-desktop.sha256" "out/$TAG-desktop.packages.txt" \
+            "out/$TAG-desktop.i18n.txt" out/$TAG-desktop-i18n-*.tar.zst out/debs/*.deb
           gh release edit "$TAG" --latest=false --prerelease="$prerelease"

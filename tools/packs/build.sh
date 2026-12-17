@@ -13,6 +13,8 @@ source "$here/tracking/release.env"
 source "$here/butler/release.env"
 # shellcheck source=zstd/release.env
 source "$here/zstd/release.env"
+# shellcheck source=machlator/release.env
+source "$here/machlator/release.env"
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -77,7 +79,7 @@ fetch "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_land
 cp "$here/tracking/hand_landmarker_lite.task" "$work/tracking/"
 [ "$(sha256 "$work/tracking/hand_landmarker_lite.task")" = 173c0f47ecee7e935bd4a1e93aa580756b4180c1307c07d709313e82c28672c8 ] || {
     echo "checksum mismatch for hand_landmarker_lite.task" >&2; exit 1; }
-fetch "https://repo1.maven.org/maven2/org/opencv/opencv/${OPENCV_VERSION}/opencv-${OPENCV_VERSION}.aar" \
+fetch "https://repo.maven.apache.org/maven2/org/opencv/opencv/${OPENCV_VERSION}/opencv-${OPENCV_VERSION}.aar" \
     "$OPENCV_AAR_SHA256" "$work/opencv.aar"
 fetch "https://dl.google.com/dl/android/maven2/com/google/mediapipe/tasks-core/${MEDIAPIPE_VERSION}/tasks-core-${MEDIAPIPE_VERSION}.aar" \
     "$MEDIAPIPE_AAR_SHA256" "$work/tasks-core.aar"
@@ -98,6 +100,11 @@ pack powervr "$repo/app/src/main/assets/hybris" runtime.tzst version.txt
 [ ! -f "$linuxfs/droiddeck-ubisoft/droiddeck-upc.exe" ] || pack ubisoft "$linuxfs/droiddeck-ubisoft" droiddeck-upc.exe
 [ ! -f "$linuxfs/droiddeck-rockstar/Launcher64.exe" ] || pack rockstar "$linuxfs/droiddeck-rockstar" Launcher32.exe Launcher64.exe
 [ ! -f "$linuxfs/droiddeck-dirt/ws2_32.dll" ] || pack dirt "$linuxfs/droiddeck-dirt" ws2_32.dll
+upscale=(_nvngx.dll amd_fidelityfx_dx12.dll amd_fidelityfx_loader_dx12.dll amd_fidelityfx_upscaler_dx12.dll
+         amd_fidelityfx_upscaler_vk.dll amd_fidelityfx_vk.dll ffx_fsr2_api_x64.dll ffx_fsr3upscaler_x64.dll
+         libxess.dll nvapi64.dll nvngx.dll nvngx_dlss.dll)
+[ ! -f "$linuxfs/droiddeck-upscale/bridges/x86_64-windows/nvngx.dll" ] || pack upscale "$linuxfs/droiddeck-upscale" \
+    "${upscale[@]/#/bridges/x86_64-windows/}" "${upscale[@]/#/bridges/aarch64-windows/}"
 [ ! -f "$linuxfs/droiddeck-epic/EpicGamesLauncher.exe" ] || pack epic "$linuxfs/droiddeck-epic" EpicGamesLauncher.exe
 
 mkdir "$work/butler"
@@ -106,3 +113,9 @@ fetch "https://broth.itch.zone/butler/linux-arm64/${BUTLER_VERSION}/archive/defa
 unzip -q -j "$work/butler.zip" butler 7z.so libc7zip.so -d "$work/butler"
 printf '%s\n' "$BUTLER_VERSION" > "$work/butler/version"
 pack butler "$work/butler" version butler 7z.so libc7zip.so
+
+mkdir "$work/machlator"
+fetch "https://github.com/$MACHLATOR_REPO/releases/download/$MACHLATOR_VERSION/machlator-linux-arm64.tar.gz" \
+    "$MACHLATOR_SHA256" "$work/machlator.tar.gz"
+tar -xzf "$work/machlator.tar.gz" -C "$work/machlator" --strip-components=1 machlator/machlator machlator/version
+pack machlator "$work/machlator" version machlator
