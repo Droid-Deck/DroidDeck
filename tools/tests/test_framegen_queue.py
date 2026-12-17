@@ -114,6 +114,9 @@ class FramegenQueueTest(unittest.TestCase):
         self.check('feedback-drop')
         self.check('feedback-backlog')
 
+    def test_destroying_a_surface_cancels_only_its_own_pictures_even_without_feedback(self):
+        self.check('surface-gone')
+
     def test_generated_pictures_cannot_complete_feedback_if_the_real_submission_fails(self):
         self.check('feedback-refused')
 
@@ -124,7 +127,7 @@ class FramegenQueueTest(unittest.TestCase):
         black = scene.index('rendered = vkp_base_black', call)
         self.assertIn('&submission', scene[call:black])
         self.assertIn('layer_feedback(ls, submission)', scene[call:black])
-        self.assertIn('discard_surface_feedback(s)', function(text, 'surface_resource_destroy'))
+        self.assertIn('sc_layer_surface_gone(s)', function(text, 'surface_resource_destroy'))
 
     def test_lost_device_after_failed_fence_export_does_not_present(self):
         self.check('export-lost')

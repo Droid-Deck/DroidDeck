@@ -704,11 +704,11 @@ static void feedback(void) {
 static void feedback_drop(void) {
     struct surface s = {0};
     tracked_frame(&s, 1);
-    discard_surface_feedback(&s);
+    sc_layer_surface_gone(&s);
     assert(discarded == 1);
     tracked_frame(&s, 2);   /* the old surface's address may already be in use again */
     between(1);
-    assert(!presented && discarded == 1);
+    assert(!nshown && !presented && discarded == 1);
     sc_layer_hide();
     assert(discarded == 3 && g_pace.undrawn == 2);
     drain();
@@ -720,6 +720,22 @@ static void feedback_drop(void) {
     assert(s.feedback.requests == 8);
     layer_feedback(&s, (struct sc_layer_submission){.dropped = 1});
     assert(wl_list_empty(&s.feedback) && discarded == 11);
+}
+
+static void surface_gone(void) {
+    struct surface old = {0}, live = {0};
+    tracked_frame(&old, 0);
+    tracked_frame(&live, 1);
+    tracked_frame(&old, 2);
+    sc_layer_surface_gone(&old);
+    assert(discarded == 2 && !nshown && !presented);
+    between(1);
+    assert(!nshown);
+    between(2);
+    assert(nshown == 3 && shown[2] == 29 && presented == 1 && discarded == 2);
+    tracked_frame(&old, 4);  /* a new surface at the same address */
+    between(1);
+    assert(nshown == 6 && shown[5] == 49 && presented == 5 && discarded == 2);
 }
 
 int fail_transaction;
@@ -772,6 +788,7 @@ int main(int argc, char **argv) {
     if (!strcmp(name, "order")) order();
     else if (!strcmp(name, "feedback")) feedback();
     else if (!strcmp(name, "feedback-drop")) feedback_drop();
+    else if (!strcmp(name, "surface-gone")) surface_gone();
     else if (!strcmp(name, "feedback-backlog")) feedback_backlog();
     else if (!strcmp(name, "feedback-refused")) feedback_refused();
     else if (!strcmp(name, "export-lost")) export_lost();

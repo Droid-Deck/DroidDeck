@@ -1394,9 +1394,23 @@ static struct queued queued_pop(void) {
     return q;
 }
 
+void sc_layer_surface_gone(const void *owner) {
+    if (!owner) return;
+    for (int i = 0; i < g_queued_n; i++) {
+        struct sc_layer_feedback *f = &g_queued[i].feedback;
+        if (f->owner != owner) continue;
+        if (f->finish) f->finish(f->data, 0);
+        /* Leave the watched fence in place. The pump still owns the display buffers. */
+        *f = (struct sc_layer_feedback){.cancelled = 1};
+    }
+}
+
 static void queued_next(struct layer *l, int wait_ms) {
     struct queued q = queued_pop();
-    if (fence_wait(q.fd, wait_ms) <= 0 || !vkp_framegen_active()) { queued_discard(l, &q); return; }
+    if (q.feedback.cancelled || fence_wait(q.fd, wait_ms) <= 0 || !vkp_framegen_active()) {
+        queued_discard(l, &q);
+        return;
+    }
     close(q.fd);
     pthread_mutex_lock(&g_lock);
     const int waiting = l->pending_callbacks;

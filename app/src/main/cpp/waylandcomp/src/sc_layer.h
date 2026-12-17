@@ -32,9 +32,13 @@ int sc_layer_present_pass(const struct vkp_draw *draws, int n, int scene_w, int 
 /* For a queued GPU pass, fill in the returned feedback before the next game-layer operation.
  * finish runs on the compositor thread once, after submission of the real picture or on discard. */
 struct sc_layer_feedback {
+    const void *owner;
+    int cancelled;
     void (*finish)(void *data, int shown);
     void *data;
 };
+void sc_layer_surface_gone(const void *owner);
+
 struct sc_layer_submission {
     struct sc_layer_feedback *queued;
     int dropped;

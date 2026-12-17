@@ -1332,7 +1332,6 @@ static void feedback_present_all(struct wl_list *list, int64_t t) {
 /* The queue moves its entries. Feedback resources need a stable list head until the real picture is submitted or dropped. */
 static struct queued_feedback {
     struct wl_list list;
-    struct surface *owner;
     int busy;
 } g_queued_feedback[VKP_QUEUE_FRAMES];
 
@@ -1340,11 +1339,11 @@ static void finish_queued_feedback(void *data, int shown) {
     struct queued_feedback *f = data;
     if (shown) feedback_present_all(&f->list, presented_ns(now_ns()));
     else g_pace.undrawn += feedback_discard_all(&f->list);
-    f->owner = NULL;
     f->busy = 0;
 }
 
 static void layer_feedback(struct surface *s, struct sc_layer_submission submission) {
+    if (submission.queued) submission.queued->owner = s;
     if (wl_list_empty(&s->feedback)) return;
     if (!submission.queued) {
         if (submission.dropped) g_pace.undrawn += feedback_discard_all(&s->feedback);
@@ -1354,23 +1353,14 @@ static void layer_feedback(struct surface *s, struct sc_layer_submission submiss
         struct queued_feedback *f = &g_queued_feedback[i];
         if (f->busy) continue;
         f->busy = 1;
-        f->owner = s;
         wl_list_init(&f->list);
         wl_list_insert_list(&f->list, &s->feedback);
         wl_list_init(&s->feedback);
-        *submission.queued = (struct sc_layer_feedback){finish_queued_feedback, f};
+        submission.queued->finish = finish_queued_feedback;
+        submission.queued->data = f;
         return;
     }
     g_pace.undrawn += feedback_discard_all(&s->feedback);
-}
-
-static void discard_surface_feedback(struct surface *s) {
-    for (int i = 0; i < VKP_QUEUE_FRAMES; i++) {
-        struct queued_feedback *f = &g_queued_feedback[i];
-        if (f->owner != s) continue;
-        f->owner = NULL;
-        g_pace.undrawn += feedback_discard_all(&f->list);
-    }
 }
 
 static void presentation_destroy(struct wl_client *c, struct wl_resource *r) { wl_resource_destroy(r); }
@@ -2049,7 +2039,7 @@ static void surface_resource_destroy(struct wl_resource *r) {
     wl_resource_for_each_safe(cb, cbtmp, &s->frames) wl_resource_destroy(cb);
     feedback_discard_all(&s->pending_feedback);
     feedback_discard_all(&s->feedback);
-    discard_surface_feedback(s);
+    sc_layer_surface_gone(s);
     if (s->viewport) wl_resource_set_user_data(s->viewport, NULL);
     if (s->subsurface) wl_resource_set_user_data(s->subsurface, NULL);
     if (s->xdg_surface) wl_resource_set_user_data(s->xdg_surface, NULL);
