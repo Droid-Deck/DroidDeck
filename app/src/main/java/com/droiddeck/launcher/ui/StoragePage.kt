@@ -134,6 +134,7 @@ internal fun StoragePanel(s: FrontEndState, a: FrontEndActions) {
     var cleanup by remember { mutableStateOf(false) }
     val report = StorageState.report
     val summary = report?.let { remember(it) { StorageSummary.of(it) } } ?: StorageState.saved
+    LaunchedEffect(ctx) { StorageState.loadGameFilePreservation(ctx) }
     LaunchedEffect(Unit) { StorageState.refresh(ctx); AgentStorage.measure(ctx) }
     LaunchedEffect(s.sessionRunning) { if (!s.sessionRunning) StorageState.refresh(ctx, force = report != null) }
     if (summary == null) {
@@ -337,9 +338,8 @@ private fun OverviewContent(report: StorageSummary, sessionRunning: Boolean, wid
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
     val used = report.total - report.free
-    val preserveGameFiles = LocalContext.current.getSharedPreferences("storage-cleanup", android.content.Context.MODE_PRIVATE)
-        .getBoolean("preserve_game_files", true)
-    val safe = (report.safe - if (preserveGameFiles) report.prefixes else 0L).coerceAtLeast(0L)
+    val preserveGameFiles = StorageState.preserveGameFiles
+    val safe = (report.safe - if (preserveGameFiles) report.safeLeftovers else 0L).coerceAtLeast(0L)
     val low = report.free < StorageState.LOW_SPACE_BYTES
     ActionStatus()
     val summary = Modifier.fillMaxWidth().padding(top = 8.dp).clip(Shape14).background(colors.surface).border(1.dp, pal.line, Shape14)
@@ -538,9 +538,7 @@ private fun CleanUpDialog(report: StorageReport, sessionRunning: Boolean, onDism
     val pal = LocalPalette.current
     val gameFileItems = setOf(CleanItem.LEFTOVERS, CleanItem.LEFTOVERS_UNSURE, CleanItem.SHADERS)
     val available = CleanItem.entries.filter { StorageState.bytes(report, it) > 0 }
-    var preserveGameFiles by rememberSaveable {
-        mutableStateOf(ctx.getSharedPreferences("storage-cleanup", android.content.Context.MODE_PRIVATE).getBoolean("preserve_game_files", true))
-    }
+    val preserveGameFiles = StorageState.preserveGameFiles
     val selectable = available.filterNot { preserveGameFiles && it in gameFileItems }
     var picked by remember { mutableStateOf(available.filter { it in StorageState.SAFE }.toSet()) }
     val selected = picked.intersect(selectable.toSet())
@@ -570,9 +568,9 @@ private fun CleanUpDialog(report: StorageReport, sessionRunning: Boolean, onDism
                         },
                         checked = preserveGameFiles,
                         onCheckedChange = { checked ->
-                            preserveGameFiles = checked
-                            ctx.getSharedPreferences("storage-cleanup", android.content.Context.MODE_PRIVATE)
-                                .edit().putBoolean("preserve_game_files", checked).apply()
+                            if (!StorageState.setGameFilePreservation(ctx, checked)) {
+                                Toast.makeText(ctx, R.string.storage_keep_game_files_save_failed, Toast.LENGTH_LONG).show()
+                            }
                         },
                     )
                 }
@@ -895,8 +893,7 @@ internal fun LowSpaceDialog(free: Long, warn: Boolean, onWarnChange: (Boolean) -
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.storage_low_body), fontSize = 14.sp)
-                val preserveGameFiles = LocalContext.current.getSharedPreferences("storage-cleanup", android.content.Context.MODE_PRIVATE)
-                    .getBoolean("preserve_game_files", true)
+                val preserveGameFiles = StorageState.preserveGameFiles
                 val reclaimable = report?.let { StorageState.safeBytes(it) - if (preserveGameFiles) StorageState.bytes(it, CleanItem.LEFTOVERS) else 0L }?.coerceAtLeast(0L) ?: 0L
                 if (reclaimable > 0) Text(
                     stringResource(R.string.storage_low_safe, gb(reclaimable)), fontSize = 13.sp, color = pal.good,
