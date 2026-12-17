@@ -88,8 +88,11 @@ recovery can be retried without first removing restrictions again.
 
 If the saved pairing no longer works, guided re-pairing requests confirmation
 before starting either the pairing service or its guide. The confirmed recovery
-intent travels with that pairing session; cancellation starts neither. A canceled
-session must not begin settings writes after its connection-port discovery ends.
+intent travels with that pairing session. Cancellation starts neither. If another
+pairing is active, the app leaves it running and asks the user to retry after it
+finishes. The new guide stays closed so the earlier result cannot acknowledge
+the recovery. A canceled session must not begin settings writes after its
+connection-port discovery ends.
 A partial recovery failure refreshes the process status while preserving its
 specific diagnostic and the recovery marker. A typed partial-recovery error is
 not retried as a stale connection; port rediscovery still handles connection

@@ -7,6 +7,9 @@ import android.content.Context
 import android.os.Looper
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.core.WirelessAdbFix
+import com.droiddeck.launcher.core.WirelessAdbPairingService
+import com.droiddeck.launcher.core.WirelessAdbPairingService.Stage
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -20,6 +23,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowToast
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = Application::class)
@@ -29,6 +33,7 @@ class LegacySyncRecoveryDialogTest {
     private var dialog: AlertDialog? = null
     private val confirmations = mutableListOf<Boolean>()
     private var cancellations = 0
+    private val stage = WirelessAdbPairingService.stage as MutableStateFlow<Stage>
 
     @Before
     fun setUp() {
@@ -38,6 +43,7 @@ class LegacySyncRecoveryDialogTest {
 
     @After
     fun tearDown() {
+        stage.value = Stage.Idle
         dialog?.dismiss()
         controller.pause().stop().destroy()
     }
@@ -60,6 +66,32 @@ class LegacySyncRecoveryDialogTest {
         assertTrue(intent.getBooleanExtra("recover_legacy_sync", false))
         assertEquals(1, guideStarts)
         assertTrue(com.droiddeck.launcher.core.LegacyDeviceConfigSync.pending(activity))
+    }
+
+    @Test
+    fun busyPairingCannotAcknowledgeAnotherRecovery() {
+        markLegacyRepair()
+        var guideStarts = 0
+        for (active in listOf(Stage.Waiting, Stage.CodeNeeded(), Stage.Working("Pairing"))) {
+            stage.value = Stage.Idle
+            dialog = LegacySyncRecoveryDialog.startPairing(activity, true) { guideStarts++ }
+            stage.value = active
+            dialog!!.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertEquals(active, stage.value)
+            assertNull(shadowOf(activity).nextStartedService)
+            assertEquals(activity.getString(R.string.adbpair_busy), ShadowToast.getTextOfLatestToast())
+            stage.value = Stage.Done
+            assertEquals(0, guideStarts)
+            assertTrue(com.droiddeck.launcher.core.LegacyDeviceConfigSync.pending(activity))
+        }
+        dialog = LegacySyncRecoveryDialog.startPairing(activity, true) { guideStarts++ }
+        dialog!!.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(shadowOf(activity).nextStartedService.getBooleanExtra("recover_legacy_sync", false))
+        assertEquals(Stage.Waiting, stage.value)
+        assertEquals(1, guideStarts)
     }
 
     @Test

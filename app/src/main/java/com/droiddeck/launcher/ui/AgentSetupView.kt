@@ -316,6 +316,5 @@ private fun pair(context: android.content.Context) {
             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
         return
     }
-    WirelessAdbPairingService.start(context)
-    PairingGuideActivity.start(context, null, false)
+    if (WirelessAdbPairingService.start(context)) PairingGuideActivity.start(context, null, false)
 }

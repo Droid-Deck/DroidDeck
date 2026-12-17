@@ -2917,6 +2917,7 @@
     <string name="adbfix_no_pairing">No Wireless debugging pairing is saved</string>
     <string name="adbfix_enter_address">Enter the current Wireless debugging IP address &amp; Port</string>
     <string name="adbfix_local_only">Use this device\'s Wireless debugging address. Another device cannot verify this device\'s child-process limit.</string>
+    <string name="adbpair_busy">Wireless debugging setup is already in progress. Try again when it finishes.</string>
     <string name="adbfix_legacy_sync_title">Restore settings changed by older DroidDeck?</string>
     <string name="adbfix_legacy_sync_message">An older Android 12 repair may have disabled system configuration updates (DeviceConfig) across this device. Continuing may re-enable these updates as well as restore child-process limits. DroidDeck cannot tell whether another tool changed this policy later. Continue only if you also want configuration updates restored. A device restart may be needed.</string>
     <string name="adbfix_legacy_sync_restore">Restore limits and configuration updates</string>

@@ -27,8 +27,7 @@ internal object LegacySyncRecoveryDialog {
 
     fun startPairing(activity: Activity, enabled: Boolean, onStarted: () -> Unit): AlertDialog? =
         request(activity, enabled, onCancelled = {}) { recoverLegacySync ->
-            WirelessAdbPairingService.start(activity, enabled, recoverLegacySync)
-            onStarted()
+            if (WirelessAdbPairingService.start(activity, enabled, recoverLegacySync)) onStarted()
         }
 
     fun request(
