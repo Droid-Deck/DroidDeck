@@ -43,6 +43,7 @@ class UsbMouse(private val context: Context, private val listener: Listener) {
     private val permissionAction by lazy { context.packageName + ".USB_MOUSE_PERMISSION" }
     private val asked = mutableSetOf<String>()
     private val failed = mutableSetOf<String>()
+    private val tried = mutableSetOf<String>()
     private var receiverRegistered = false
     @Volatile private var grab: Grab? = null
     private var lastReader: Thread? = null
@@ -56,7 +57,7 @@ class UsbMouse(private val context: Context, private val listener: Listener) {
         override fun onReceive(context: Context, intent: Intent) {
             val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
             Log.i(TAG, "USB mouse access ${if (granted) "granted" else "denied"}")
-            if (granted) listener.onChanged()
+            if (granted) listener.onChanged() else tried.clear()
         }
     }
 
@@ -71,7 +72,7 @@ class UsbMouse(private val context: Context, private val listener: Listener) {
         var blocked = false
         var permission: UsbDevice? = null
         for (device in devices) {
-            if (device.deviceName in failed) continue
+            if (device.deviceName in failed || device.deviceName in tried) continue
             val mouse = (0 until device.interfaceCount).map(device::getInterface).firstOrNull(::isBootMouse) ?: continue
             val endpoint = (0 until mouse.endpointCount).map(mouse::getEndpoint).firstOrNull {
                 it.direction == UsbConstants.USB_DIR_IN && it.type == UsbConstants.USB_ENDPOINT_XFER_INT
@@ -92,19 +93,20 @@ class UsbMouse(private val context: Context, private val listener: Listener) {
                 devices.none { other -> other.deviceName != device.deviceName &&
                     other.vendorId == device.vendorId && other.productId == device.productId }
             }
-            val reader = Grab(device, mouse, endpoint, inputs, inputId, lastReader)
+            val reader = Grab(device, mouse, endpoint, inputs, inputId, lastReader, onBlocked)
             grab = reader
             lastReader = reader.thread
             reader.thread.start()
             return true
         }
         if (permission != null && asked.add(permission.deviceName)) askPermission(permission)
-        if (blocked) onBlocked()
+        if (blocked) onBlocked() else if (permission == null) tried.clear()
         return false
     }
 
     /** Hands the mouse back to Android. */
     fun release() {
+        tried.clear()
         val current = grab ?: return
         grab = null
         current.cancel()
@@ -146,6 +148,7 @@ class UsbMouse(private val context: Context, private val listener: Listener) {
         private val inputs: Set<Int>,
         private val inputDeviceId: Int?,
         private val previous: Thread?,
+        private val onBlocked: () -> Unit,
     ) {
         @Volatile private var running = true
         private val claimLock = Any()
@@ -214,6 +217,7 @@ class UsbMouse(private val context: Context, private val listener: Listener) {
                 if (!running) return
                 main.post {
                     if (grab !== this) return@post
+                    tried.clear()
                     ready = true
                     removalDeferred = false
                     buttons = listener.onReady(inputDeviceId)
@@ -268,6 +272,10 @@ class UsbMouse(private val context: Context, private val listener: Listener) {
             Log.i(TAG, "USB mouse \"${device.productName}\" could not be set up")
             grab = null
             finishRemoval()
+            // Recheck current devices and holds, including any pending permission
+            // candidate. Each reader gets at most one attempt during this pass.
+            tried += device.deviceName
+            grab(onBlocked)
         }
 
         private fun deliver(state: HidMouseReport.State) {

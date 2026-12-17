@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.input
 
+import android.app.PendingIntent
+import android.content.Intent
 import android.hardware.input.InputManager
 import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
@@ -56,6 +58,9 @@ class UsbMouseTest {
         blockOnOpen = -1
         claims = 0
         closes = 0
+        needsPermission = null
+        requested = null
+        opened.clear()
         devices.clear()
         addMouse(91, 1)
     }
@@ -99,6 +104,46 @@ class UsbMouseTest {
             assertFalse(mouse.active)
             assertTrue(events.isEmpty())
         }
+    }
+
+    @Test fun failedOpenResumesPermissionForTheOtherMouseWithoutReopeningTheFailedReader() {
+        addMouse(92, 2)
+        needsPermission = devices.keys.first()
+        failure = "open"
+        queueReader()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(mouse.active)
+        assertEquals(listOf(devices.keys.last()), opened)
+        val (asked, result) = requireNotNull(requested)
+        assertEquals(needsPermission, asked)
+
+        // Reordering USB enumeration must not select the failed reader again.
+        devices[asked] = devices.remove(asked)!!
+        needsPermission = null
+        failure = null
+        result.send(app, 0, Intent().putExtra(UsbManager.EXTRA_PERMISSION_GRANTED, true))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf("changed"), events)
+        events.clear()
+        queueReader()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf("ready:91", "move", "button:0:true", "lost"), events)
+        assertEquals(devices.keys.toList(), opened)
+    }
+
+    @Test fun successfulOrCancelledReaderDoesNotPromptForAnotherMouse() {
+        addMouse(92, 2)
+        needsPermission = devices.keys.first()
+        failure = "open"
+        queueReader()
+        mouse.release()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(null, requested)
+        failure = null
+        queueReader()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf("ready:92", "move", "button:0:true", "lost"), events)
+        assertEquals(null, requested)
     }
 
     @Test fun successfulHandoffPrecedesTheFirstReport() {
@@ -247,8 +292,13 @@ class UsbMouseTest {
     @Implements(UsbManager::class)
     class Manager {
         @Implementation fun getDeviceList(): HashMap<String, UsbDevice> = devices
-        @Implementation fun hasPermission(device: UsbDevice) = true
+        @Implementation fun hasPermission(device: UsbDevice) = device.deviceName != needsPermission
+        @Implementation fun requestPermission(device: UsbDevice, result: PendingIntent) {
+            check(requested == null)
+            requested = device.deviceName to result
+        }
         @Implementation fun openDevice(device: UsbDevice): UsbDeviceConnection? {
+            opened += device.deviceName
             if (blockOnOpen != -1) blockedInput = blockOnOpen
             return if (failure == "open") null else Shadow.newInstanceOf(UsbDeviceConnection::class.java)
         }
@@ -278,6 +328,9 @@ class UsbMouseTest {
 
     companion object {
         private val devices = linkedMapOf<String, UsbDevice>()
+        private val opened = mutableListOf<String>()
+        private var needsPermission: String? = null
+        private var requested: Pair<String, PendingIntent>? = null
         private var reports = byteArrayOf(1)
         @Volatile private var blockedInput = -1
         private var blockOnOpen = -1
