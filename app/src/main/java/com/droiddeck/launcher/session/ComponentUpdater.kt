@@ -155,8 +155,10 @@ object ComponentUpdater {
         logLines(context).mapNotNull { STAMP.find(it)?.groupValues?.get(1) }.maxOrNull() ?: "0"
 
     private fun forcedDxvkLine(choice: ComponentsManager.Choice?): ComponentUpdates.Line? =
-        choice?.takeIf { it.auto && it.file.startsWith("DD-dxvk-") }
-            ?.let { ComponentUpdates.line("dxvk", it.file.startsWith("DD-dxvk-arm64ec-")) }
+        choice?.takeIf {
+            it.auto && (it.file.startsWith("DD-dxvk-") ||
+                it.file == ComponentsManager.forcedDxvk(GpuInfo.detect())?.file)
+        }?.let { ComponentUpdates.line("dxvk", it.file.startsWith("DD-dxvk-arm64ec-")) }
 
     private fun lineOf(context: Context, state: JSONObject, p: ComponentsManager.Proton, comp: String): ComponentUpdates.Line? {
         if (!ComponentUpdates.autoFollows(p, comp) || !ComponentsManager.supports(p, comp)) return null
