@@ -8,6 +8,7 @@ import com.droiddeck.launcher.frontend.AutoComponents
 import com.droiddeck.launcher.gpu.GpuInfo
 import java.io.File
 import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
@@ -418,6 +419,10 @@ object ComponentUpdater {
                 val choice = choices[p.id]?.get(comp)
                 val forcedLine = forcedDxvkLine(choice).takeIf {
                     comp == "dxvk" && adreno6xx && ComponentsManager.supports(p, comp)
+                }
+                if (forcedLine != null && (choice?.at ?: 0L) > 0L) {
+                    val adoptedAt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(choice!!.at * 1000L))
+                    if (run.start < adoptedAt) continue
                 }
                 val fallbackLine = if (comp == "dxvk" && adreno6xx && ComponentsManager.supports(p, comp) &&
                     choice?.file == ComponentsManager.forcedDxvk(GpuInfo.detect())?.file)
