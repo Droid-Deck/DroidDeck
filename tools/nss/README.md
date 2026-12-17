@@ -1,5 +1,44 @@
 # Arm NSS on Odin 3 Portal
 
+The DroidDeck app runs [Arm NSS High](https://huggingface.co/Arm/neural-super-sampling) directly on the handheld. The scripts below are for measurement and reference comparisons only.
+
+## Try it in game
+
+1. Open **More → NPU → Arm NSS**, review the model license and tap **Set up**. Alternatively, import `nss_v1_0_1_high_fp32.pt`. Import still downloads the Qualcomm runtime. The installer checks SHA-256 digests for the checkpoint and libraries.
+2. Start a game. Open **Frame Generation → Arm NSS** in the drawer. Pick **NPU** or **GPU**, then turn on **Neural rendering**. Changing processors stops the effect. Turn it back on to build the selected graph on the device.
+3. Start at 100% with frame history on. Use **Original left · Enhanced right** to compare live. Raise strength up to 250% to exaggerate the difference, which can clip highlights. The reconstruction limit and floating stats control the NSS layer. HexEn and NSS run one at a time.
+
+[Installed model](figures/setup2.webp) · [Processor](figures/drawer-gpu.webp) · [Controls](figures/nss-controls.webp)
+
+## Cyberpunk 2077 on Odin 3 Portal
+
+![Live split through V's face, original left and Hexagon right](figures/face-npu-hud.webp)
+
+[Split without NSS stats](figures/face-npu-split.webp) · [250% strength](figures/face-npu-250.webp) · [Adreno split](figures/face-gpu-hud.webp) · [Matching full-screen crops](figures/detail.webp)
+
+![Game FPS and processed layer rates](figures/live.png)
+
+| Scene | Off FPS | Hexagon FPS | Adreno FPS | Hexagon overlay Hz | Adreno overlay Hz |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Charter Hill café | 21.89 | 21.55 | 20.45 | 21.88 | 18.50 |
+| V in photo mode | 24.89 | 24.20 | 22.90 | 24.04 | 17.67 |
+
+Café captures with NSS [off](figures/actualOff.webp), on [Hexagon](figures/actualNpu.webp) and on [Adreno](figures/actualGpu.webp). The world kept moving with the camera fixed. At 100% the filter softens fine hair and text. Hexagon kept closest to game cadence. On Adreno, the game could show 23 FPS while the processed image updated about 18 times per second.
+
+**FPS** averages the [visible integer HUD readings](figures/hud.png) in [hud.csv](figures/hud.csv). Each condition used 20 screen grabs with a one-second pause between them. Two blank café readings and one blank face reading were omitted from the off averages. Full screen, 100%, history enabled, 30 Hz limit, frame generation off. Café order was off, NPU, GPU. Photo order was GPU, NPU, off. Small differences can reflect rounding, capture cost, time and scene changes. These short runs estimate gameplay cost, with no claim of a speedup.
+
+**Overlay Hz** uses separate Android SurfaceFlinger presentation traces in [live.csv](figures/live.csv). The café ran full screen in order off A, NPU A, GPU A, GPU B, NPU B, off B for roughly 25 seconds each. The table uses B for both processors. GPU A measured 18.65 Hz. The face used split view for 15 seconds each. Rows ending in `-overlay` measure the activity layer. Other rows track the direct game layer when off and its SurfaceView when enabled. These surfaces can repeat content. Do not treat their rates as unique rendered game frames.
+
+To collect a trace, identify the layer with `adb shell dumpsys SurfaceFlinger --list`. For each sample append `cat /proc/uptime` and `dumpsys SurfaceFlinger --latency "LAYER"` on the device, one snapshot per second. Run `python live.py trace.txt --csv intervals.csv` per layer or pass multiple trace files. The script checks overlap and progress, discards pending fences and the initial history, and differences unique actual presentation times. Hz is interval count divided by elapsed seconds.
+
+## How the app uses the model
+
+HexEn supplies capture, shared memory, controls and compositing. Its relighting graph predicts a light field. NSS has a different input layout and predicts 36 kernel values and four feedback channels. The app loads the pinned checkpoint's raw tensor records without executing Python or pickle. It constructs an FP16 QNN graph for Hexagon V79 or Adreno in a separate process. No NVIDIA DLL or exported model is required.
+
+A 1280×720 capture supplies rotating 640×360 sample phases. Native CPU code prepares features, applies the predicted filters and blends history with a per-pixel change check. Split view leaves the left half transparent over the original game. This is an SDR post-process without engine depth, motion vectors or camera jitter. It leaves game render resolution unchanged. Fast motion can trail, and the HUD is filtered too.
+
+## Earlier offline reference experiment
+
 This is an offline experiment with [Arm NSS v1.0.1 High](https://huggingface.co/Arm/neural-super-sampling/tree/39ed48a9beef9dc7250c0fbea5a4c8d6d49666b8). The Odin runs the kernel prediction and feedback network. A Linux host runs Arm's PyTorch preprocessing and reconstruction for each frame. This tool does not change the APK.
 
 ## What the device measured
