@@ -2,11 +2,9 @@ package com.droiddeck.launcher
 
 import android.content.Context
 import java.io.File
-import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
-import java.util.zip.ZipInputStream
 
 internal object HexenPack {
     fun supports(arch: String?) = arch == "v73" || arch == "v79"
@@ -85,36 +83,36 @@ internal object HexenPack {
         }
     }
 
-    @Synchronized fun install(dest: File, input: InputStream, gpu: Boolean = false) {
+    @Synchronized fun activate(dest: File, work: File, gpu: Boolean) {
         val stage = File(dest.parentFile, "hexen-stage")
         val old = File(dest.parentFile, "hexen-old")
         stage.deleteRecursively()
         check(stage.mkdir())
         try {
-            ZipInputStream(input.buffered()).use { zip ->
-                val missing = names.filter { included(it, gpu) }.toMutableSet()
-                val buffer = ByteArray(131072)
-                while (true) {
-                    val entry = zip.nextEntry ?: break
-                    require(missing.remove(entry.name))
-                    val file = File(stage, entry.name)
-                    val limit = if (entry.name == "context.bin") {
-                        if (gpu) 420_000_000 else 140_000_000
-                    } else 16_000_000
-                    file.outputStream().use { out ->
-                        var size = 0
-                        while (true) {
-                            val n = zip.read(buffer)
-                            if (n < 0) break
-                            size += n
-                            require(size <= limit)
-                            out.write(buffer, 0, n)
+            val model = File(work, "model")
+            for (name in names.filter { included(it, gpu) }) {
+                val file = File(stage, name)
+                when (name) {
+                    "context.sha256" -> continue
+                    "context.bin" -> {
+                        check(File(model, "context/context.bin").renameTo(file))
+                        require(file.length() in 1..(if (gpu) 420_000_000L else 140_000_000L))
+                        val digest = MessageDigest.getInstance("SHA-256")
+                        file.inputStream().use { input ->
+                            val buf = ByteArray(131072)
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                digest.update(buf, 0, n)
+                            }
                         }
-                        require(size > 0)
+                        val checksum = File(stage, "context.sha256")
+                        checksum.writeText(digest.digest().hex())
+                        check(checksum.setReadOnly())
                     }
-                    check(file.setReadOnly())
+                    else -> check(File(if (name.startsWith("lib")) work else model, name).renameTo(file))
                 }
-                require(missing.isEmpty())
+                check(file.setReadOnly())
             }
             verify(stage, gpu)
             if (dest.exists()) {

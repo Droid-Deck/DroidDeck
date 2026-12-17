@@ -1,62 +1,42 @@
 package com.droiddeck.launcher.ui
 
-import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import com.droiddeck.launcher.HexenInstaller
 import com.droiddeck.launcher.HexenPack
 import com.droiddeck.launcher.R
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 @Composable
 internal fun HexenSetup(supported: Boolean, available: Boolean) {
     SettingsGroup(stringResource(R.string.hexen_title)) {
-        if (supported) PackRow(false, available)
-        PackRow(true, true)
+        if (supported) ProcessorRow(false, available)
+        ProcessorRow(true, true)
     }
 }
 
 @Composable
-private fun PackRow(gpu: Boolean, available: Boolean) {
+private fun ProcessorRow(gpu: Boolean, available: Boolean) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var ready by remember(gpu) { mutableStateOf(HexenPack.ready(context, gpu)) }
-    var busy by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
+    val job by HexenInstaller.status.collectAsState()
+    val current = job?.takeIf { it.gpu == gpu }
+    val ready = remember(gpu, current?.busy) { HexenPack.ready(context, gpu) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch {
-            busy = true
-            try {
-                withContext(Dispatchers.IO) {
-                    checkNotNull(context.contentResolver.openInputStream(uri)).use {
-                        HexenPack.install(HexenPack.dir(context, gpu), it, gpu)
-                    }
-                }
-                ready = true
-                failed = false
-            } catch (e: Exception) {
-                Log.w("HexEn", "Import failed", e)
-                failed = true
-            } finally {
-                busy = false
-            }
+        if (uri != null) HexenInstaller.start(context, uri, gpu)
+    }
+    val hint = when {
+        current != null -> stringResource(current.message, current.percent)
+        !available -> stringResource(R.string.hexen_locked)
+        ready -> stringResource(R.string.hexen_installed)
+        gpu -> stringResource(R.string.hexen_gpu_hint)
+        else -> stringResource(R.string.hexen_select)
+    }
+    SettingsRow(stringResource(if (gpu) R.string.hexen_gpu else R.string.hexen_ready), hint, hintLines = 5) {
+        PadTextButton(enabled = job?.busy != true && available, onClick = { picker.launch(arrayOf("*/*")) }) {
+            Text(stringResource(if (ready) R.string.hexen_rebuild else R.string.hexen_choose))
         }
     }
-    SettingsRow(stringResource(if (gpu) R.string.hexen_gpu else R.string.hexen_ready), stringResource(when {
-            busy -> R.string.hexen_busy
-            failed -> R.string.hexen_invalid
-            !available -> R.string.hexen_locked
-            ready -> R.string.hexen_installed
-            gpu -> R.string.hexen_gpu_hint
-            else -> R.string.hexen_select
-        }), hintLines = 5) {
-            PadTextButton(enabled = !busy, onClick = { picker.launch(arrayOf("application/zip", "application/x-zip-compressed")) }) {
-                Text(stringResource(R.string.hexen_import))
-            }
-        }
 }

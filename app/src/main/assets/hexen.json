@@ -1,0 +1,131 @@
+[
+  {
+    "url": "https://repo.maven.apache.org/maven2/com/chaquo/python/target/3.13.9-0/target-3.13.9-0-arm64-v8a.zip",
+    "size": 6657582,
+    "hash": "c19f39fecada0b3932ab7a61b0f214c1212068cbbae0dc22c2afa38a4f354b8e"
+  },
+  {
+    "url": "https://repo.maven.apache.org/maven2/com/chaquo/python/target/3.13.9-0/target-3.13.9-0-stdlib.zip",
+    "size": 2509264,
+    "hash": "6172dfdaa0e89dc051936790a511d81debbae66bf9f3a95ea255290e9b0b3aca"
+  },
+  {
+    "url": "https://chaquo.com/pypi-13.1/numpy/numpy-1.26.2-0-cp313-cp313-android_24_arm64_v8a.whl",
+    "size": 5085708,
+    "hash": "05db9adc14aa49f075a5ea5c59559c361e54efd926f321eddd3b37e2fd05b721"
+  },
+  {
+    "url": "https://chaquo.com/pypi-13.1/pillow/pillow-11.0.0-0-cp313-cp313-android_24_arm64_v8a.whl",
+    "size": 582449,
+    "hash": "0d380685ae11d55ab6ac8152b1eb79999913c458f412fa50d7cc9157558bd174"
+  },
+  {
+    "url": "https://chaquo.com/pypi-13.1/chaquopy-openblas/chaquopy_openblas-0.2.20-5-py3-none-android_21_arm64_v8a.whl",
+    "size": 4342777,
+    "hash": "1e8e67a4f9e2fcde384890678bafbf7ffefe7b2cb4887e5c2996ba7607f4324c"
+  },
+  {
+    "url": "https://chaquo.com/pypi-13.1/chaquopy-libcxx/chaquopy_libcxx-180000-0-py3-none-android_24_arm64_v8a.whl",
+    "size": 413239,
+    "hash": "811547210b01eefb0fb850fd35bd27b53a00a76b9466b8c03e049b7e8175004b"
+  },
+  {
+    "url": "https://chaquo.com/pypi-13.1/chaquopy-libgfortran/chaquopy_libgfortran-4.9-0-py3-none-android_21_arm64_v8a.whl",
+    "size": 495679,
+    "hash": "0b4caed1147f2a19707d4ba730afea57f7b8f2d8c046d8a48cf49377741c4604"
+  },
+  {
+    "url": "https://chaquo.com/pypi-13.1/chaquopy-libjpeg/chaquopy_libjpeg-1.5.3-1-py3-none-android_21_arm64_v8a.whl",
+    "size": 176242,
+    "hash": "5555be57a2633fb5a3c0c810e89c8b705c471e3dabd95aa596fc7fdd48322728"
+  },
+  {
+    "url": "https://github.com/Droid-Deck/DroidDeck-Components/releases/download/hexen-tools-v1/hexen-tools.zip",
+    "size": 2138623,
+    "hash": "36a0ab1ff84e87c414fc3b610208413e6f1701d7d32b23f06ce49e97ae301f1f"
+  },
+  {
+    "url": "https://softwarecenter.qualcomm.com/api/download/software/sdks/Qualcomm_AI_Runtime_Community/All/2.53.0.261127/v2.53.0.261127.zip",
+    "name": "libQnnSystem.so",
+    "targets": [
+      "gpu",
+      "v73",
+      "v79"
+    ],
+    "offset": 515464453,
+    "size": 1570141,
+    "hash": "30f7d788c9e171c80fcbda16b9627ee09d30aeeef8acba0133b7885872859676"
+  },
+  {
+    "url": "https://softwarecenter.qualcomm.com/api/download/software/sdks/Qualcomm_AI_Runtime_Community/All/2.53.0.261127/v2.53.0.261127.zip",
+    "name": "libQnnGpu.so",
+    "targets": [
+      "gpu"
+    ],
+    "offset": 452270516,
+    "size": 5110808,
+    "hash": "7d7d62983ce46dbcce355cb1e5f234bb2dbb4e1f3e74379d13dbc89dfe828e34"
+  },
+  {
+    "url": "https://softwarecenter.qualcomm.com/api/download/software/sdks/Qualcomm_AI_Runtime_Community/All/2.53.0.261127/v2.53.0.261127.zip",
+    "name": "libQnnHtp.so",
+    "targets": [
+      "v73",
+      "v79"
+    ],
+    "offset": 460948889,
+    "size": 2042072,
+    "hash": "a394aa169ce9abe63476e10c42974f1e52d2b3c7ca85c22394b5733cda328793"
+  },
+  {
+    "url": "https://softwarecenter.qualcomm.com/api/download/software/sdks/Qualcomm_AI_Runtime_Community/All/2.53.0.261127/v2.53.0.261127.zip",
+    "name": "libQnnHtpPrepare.so",
+    "targets": [
+      "v73",
+      "v79"
+    ],
+    "offset": 465117831,
+    "size": 36966536,
+    "hash": "7ac5b8314f85c1960a1cd8260dd6ef6c42540d66fcc0837ad359efc448234203"
+  },
+  {
+    "url": "https://softwarecenter.qualcomm.com/api/download/software/sdks/Qualcomm_AI_Runtime_Community/All/2.53.0.261127/v2.53.0.261127.zip",
+    "name": "libQnnHtpV73Stub.so",
+    "targets": [
+      "v73"
+    ],
+    "offset": 503133262,
+    "size": 298035,
+    "hash": "5861ce739b6923f36e183f91df3ea5cd384b7f3fb6c18516ee825f977188cc67"
+  },
+  {
+    "url": "https://softwarecenter.qualcomm.com/api/download/software/sdks/Qualcomm_AI_Runtime_Community/All/2.53.0.261127/v2.53.0.261127.zip",
+    "name": "libQnnHtpV79Stub.so",
+    "targets": [
+      "v79"
+    ],
+    "offset": 503887968,
+    "size": 298031,
+    "hash": "ea0457bb46fbc57a0455087da4cf1f518eeaf721143f91d446c2b773d743d8e3"
+  },
+  {
+    "url": "https://softwarecenter.qualcomm.com/api/download/software/sdks/Qualcomm_AI_Runtime_Community/All/2.53.0.261127/v2.53.0.261127.zip",
+    "name": "libQnnHtpV73Skel.so",
+    "targets": [
+      "v73"
+    ],
+    "offset": 1997121796,
+    "size": 4552222,
+    "hash": "5ef026a484e10f35c6f65428dd01072276a71da97fe5f2ef700cf9de3f47ccd9"
+  },
+  {
+    "url": "https://softwarecenter.qualcomm.com/api/download/software/sdks/Qualcomm_AI_Runtime_Community/All/2.53.0.261127/v2.53.0.261127.zip",
+    "name": "libQnnHtpV79Skel.so",
+    "targets": [
+      "v79"
+    ],
+    "offset": 2053144221,
+    "size": 4634152,
+    "hash": "5dbbd6179eab24ca091a00662d8dbf2643fa62bfcf2f487dfe6b8002574e29d7"
+  }
+]

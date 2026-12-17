@@ -1,9 +1,6 @@
 package com.droiddeck.launcher
 
-import java.io.ByteArrayOutputStream
 import java.io.File
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -35,19 +32,13 @@ class HexenTest {
         assertEquals(0L, lightingInterval(580f, 0))
     }
 
-    @Test fun badPackLeavesExistingInstallationAlone() {
+    @Test fun failedBuildKeepsPreviousInstallation() {
         val folder = temp.newFolder("installed")
         val existing = File(folder, "context.bin").apply { writeText("ok") }
-        for (name in listOf("../escape", "libother.so", "context.bin", "libhexpreview.so")) {
-            val bytes = ByteArrayOutputStream()
-            ZipOutputStream(bytes).use {
-                it.putNextEntry(ZipEntry(name))
-                it.write(1)
-            }
-            assertTrue(runCatching { HexenPack.install(folder, bytes.toByteArray().inputStream(), gpu = true) }.isFailure)
-            assertEquals("ok", existing.readText())
-            assertFalse(File(temp.root, "escape").exists())
-            assertFalse(File(temp.root, "hexen-stage").exists())
-        }
+        val work = temp.newFolder("incomplete")
+        File(work, "libQnnGpu.so").writeText("unfinished")
+        assertTrue(runCatching { HexenPack.activate(folder, work, gpu = true) }.isFailure)
+        assertEquals("ok", existing.readText())
+        assertFalse(File(temp.root, "hexen-stage").exists())
     }
 }
