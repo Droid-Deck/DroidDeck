@@ -359,10 +359,24 @@ static int g_mirror_capture;
 extern volatile int g_display_buffer_driver;
 extern void droiddeck_on_overlay_planes(int planes);
 static int g_overlay_planes_told = -1;
+static int g_overlay_retry_pending;
 
-static void tell_overlay_planes(void) {
+static void tell_overlay_planes(int64_t now) {
+    static int64_t affordable_since, retry_delay;
     const int planes = (g_zero_copy && g_display_buffer_driver) ? (sc_layer_overlay_affordable() ? 1 : 0) : -1;
+    if (planes != 1) affordable_since = 0;
     if (planes == g_overlay_planes_told) return;
+    if (planes < 0) {
+        g_overlay_retry_pending = 0;
+    } else if (planes == 0) {
+        retry_delay = g_overlay_retry_pending ? 60000000000LL : 2000000000LL;
+    } else if (g_overlay_planes_told == 0) {
+        /* Gamescope's combined image is output-sized even while the game is scaled.
+         * Retrying immediately makes the two compositors alternate on every update. */
+        if (!affordable_since || now < affordable_since) affordable_since = now;
+        if (now - affordable_since < retry_delay) return;
+        g_overlay_retry_pending = 1;
+    }
     g_overlay_planes_told = planes;
     droiddeck_on_overlay_planes(planes);
 }
@@ -2884,6 +2898,15 @@ static struct surface *surface_for_image(const struct vkp_image *img) {
     return NULL;
 }
 
+static void note_overlay_result(int ov, struct surface *game, const struct vkp_image *image) {
+    if (ov <= 0) sc_layer_hide_overlay();
+    if (ov != SC_OVERLAY_SHOWN || !g_overlay_retry_pending || !game || !image) return;
+    /* A different Wayland client can draw over Gamescope's still-combined frame. */
+    struct surface *overlay = surface_for_image(image);
+    if (overlay && overlay != game && wl_resource_get_client(overlay->resource) == wl_resource_get_client(game->resource))
+        g_overlay_retry_pending = 0;
+}
+
 static struct surface *ahb_layer_only_candidate(int scene_w, int scene_h) {
     static struct {
         const struct surface *surface;
@@ -3410,7 +3433,7 @@ static void render_scene(int64_t scene_clock_ns) {
         rendered = vkp_render(w, h, dl.d, dl.n) == 0;
     } else if (hdr_route == 0 || hdr_route == 3) {
     const int pass_on = fx_on || framegen;
-    tell_overlay_planes();
+    tell_overlay_planes(scene_clock_ns);
     const int queues = framegen && vkp_framegen_queues();
     vkp_framegen_set_room(queues && g_content_fps > 0
                               ? (float)atomic_load(&g_output_refresh_mhz) / 1000.0f / (float)g_content_fps : 0.0f);
@@ -3508,8 +3531,8 @@ static void render_scene(int64_t scene_clock_ns) {
             if (ls) ls->drawn = 1;
             int go[8];
             if (!ov_done && over == 1 && li >= 0 && vkp_map_draw(&dl.d[li + 1], go))
-                ov = sc_layer_present_overlay(dl.d[li + 1].img, go, dl.d[li + 1].blend) == 0 ? 1 : -1;
-            if (ov <= 0) sc_layer_hide_overlay();
+                ov = sc_layer_present_overlay(dl.d[li + 1].img, go, dl.d[li + 1].blend);
+            note_overlay_result(ov, ls, over == 1 && li >= 0 ? dl.d[li + 1].img : NULL);
             if (ov < 0) {
                 settle_unwaited();
                 sc_layer_hide();
