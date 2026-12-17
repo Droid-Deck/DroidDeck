@@ -212,8 +212,10 @@ struct layer {
 
 static struct layer g_layers[SC_LAYER_COUNT];
 static int g_game_clipped;
+static int g_game_queued;
 
-void sc_layer_begin_scene(void) { g_game_clipped = 0; }
+void sc_layer_begin_scene(void) { g_game_clipped = g_game_queued = 0; }
+int sc_layer_scene_queued(void) { return g_game_queued; }
 int sc_layer_needs_backdrop(void) { return g_layers[SC_LAYER_GAME].shown || g_game_clipped; }
 
 static void hide_clipped_game(void) {
@@ -1253,10 +1255,11 @@ int sc_layer_present_ahb(AHardwareBuffer *ahb, int w, int h, int acquire_fd, voi
     if (g == 0) { if (acquire_fd >= 0) close(acquire_fd); hide_clipped_game(); return 1; }
     if (token == l->cur_token && l->shown && !l->recreate_pending) {
         if (acquire_fd >= 0) close(acquire_fd);
-        ASurfaceTransaction *tx = api.txCreate();
+        struct cover cover = {0};
+        ASurfaceTransaction *tx = child_transaction(l, &cover);
         if (tx) {
             apply_geometry(tx, l, r); apply_frame_rate(tx, l); apply_colour(tx, l, color);
-            api.txApply(tx); api.txDelete(tx);
+            apply_covered(tx, cover);
         }
         vkp_signal_first_frame();
         return 0;
@@ -2197,6 +2200,7 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
                         g_t2_live = 1;
                         g_queue_w = scene_w;
                         g_queue_h = scene_h;
+                        g_game_queued = 1;
                         sc_layer_queue_pump(0);
                         return 0;
                     }
@@ -2220,6 +2224,7 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
         pthread_mutex_unlock(&g_lock);
         g_queue_w = scene_w;
         g_queue_h = scene_h;
+        g_game_queued = 1;
         sc_layer_queue_pump(0);
         return 0;
     }

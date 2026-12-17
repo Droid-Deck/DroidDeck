@@ -71,6 +71,8 @@ void sc_layer_window_gone(void) {}
 int sc_layer_present_pass(const struct vkp_draw *d, int n, int w, int h) { return 0; }
 void sc_layer_hide(void) {}
 static int child_shown;
+static int queued_child;
+int sc_layer_scene_queued(void) { return queued_child; }
 int sc_layer_needs_backdrop(void) { return child_shown; }
 static int cover_failure, covers;
 int sc_layer_base_black(int w, int h) { covers++; return cover_failure ? -1 : 0; }
@@ -371,6 +373,9 @@ int main(int argc, char **argv) {
         assert(last_timeout == 0 && !submits && !g_fifo_backdrop);
         assert(vkp_try_fifo_copy(64, 64, NULL, 0) == 0 && g_fifo_backdrop);
         assert(vkp_child_backdrop(64, 64) == -1 && acquires == 2 && !g_backdrop_retry_ns);
+        queued_child = 1;
+        assert(vkp_child_backdrop(64, 64) == 0 && !covers && !g_backdrop_retry_ns);
+        queued_child = 0;
         child_shown = 1;
         cover_failure = 1;
         assert(vkp_child_backdrop(64, 64) == -1 && !g_base_black && g_fifo_backdrop);

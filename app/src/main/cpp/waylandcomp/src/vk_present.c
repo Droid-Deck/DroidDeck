@@ -3480,8 +3480,9 @@ static int cover_fifo_backdrop(void) {
 
 int vkp_child_backdrop(int scene_w, int scene_h) {
     if (!g_fifo_backdrop) return current_base_black(scene_w, scene_h);
-    /* Pool exhaustion can return success without showing the child. */
-    if (!sc_layer_needs_backdrop() || g_dev_state != 1 || !g_window) return -1;
+    if (g_dev_state != 1 || !g_window) return -1;
+    /* Preserve queue acceptance. Its first child transaction carries the cover. */
+    if (!sc_layer_needs_backdrop()) return sc_layer_scene_queued() ? 0 : -1;
     return cover_fifo_backdrop();
 }
 

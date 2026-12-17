@@ -89,6 +89,10 @@ static void sc_layer_hide(void) { g_layers[0].shown = 0; }
 int main(void) {
     sc_layer_begin_scene();
     assert(!sc_layer_needs_backdrop());
+    g_game_queued = 1;
+    assert(sc_layer_scene_queued() && !sc_layer_needs_backdrop());
+    sc_layer_begin_scene();
+    assert(!sc_layer_scene_queued());
     hide_clipped_game();
     assert(sc_layer_needs_backdrop());
     sc_layer_begin_scene();
