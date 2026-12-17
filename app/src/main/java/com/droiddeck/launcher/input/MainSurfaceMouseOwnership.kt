@@ -17,6 +17,8 @@ internal data class MainSurfaceMouseDecision(
     val releaseButtons: Int = 0,
 )
 
+internal data class SurfaceMouseHandoff(val accepted: Int, val physical: Int, val release: Int)
+
 internal class MainSurfaceMouseOwnership {
     private data class State(var accepted: Int = 0, var rejected: Int = 0)
 
@@ -75,9 +77,12 @@ internal class MainSurfaceMouseOwnership {
         devices.clear()
     }
 
-    fun removeDevice(deviceId: Int): Int {
-        val state = devices.remove(deviceId) ?: return 0
-        return state.accepted and acceptedByOtherDevices(deviceId, state.accepted).inv()
+    fun removeDevice(deviceId: Int): Int = detach(deviceId).release
+
+    fun detach(deviceId: Int): SurfaceMouseHandoff {
+        val state = devices.remove(deviceId) ?: return SurfaceMouseHandoff(0, 0, 0)
+        val lastOwner = state.accepted and acceptedByOtherDevices(deviceId, state.accepted).inv()
+        return SurfaceMouseHandoff(state.accepted, state.accepted or state.rejected, lastOwner)
     }
 
     private fun acceptedByOtherDevices(deviceId: Int, buttons: Int): Int =

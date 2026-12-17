@@ -571,24 +571,25 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         onMenu = { releasePads(); drawerOpen = true },
     )
     private val usbMouse = com.droiddeck.launcher.input.UsbMouse(this, object : com.droiddeck.launcher.input.UsbMouse.Listener {
-        override fun onReady(inputDeviceId: Int?) {
-            inputDeviceId?.let(::releaseSurfaceMouseDevice)
+        override fun onReady(inputDeviceId: Int?): Int {
             Log.i(TAG, "pointer capture refused; reading the USB mouse directly")
+            return inputDeviceId?.let(::transferSurfaceMouseToUsb) ?: 0
         }
+        override fun onDetached(inputDeviceId: Int) = releaseSurfaceMouseDevice(inputDeviceId)
         override fun onMove(dx: Int, dy: Int) {
             usbMenuHold.onMove(dx, dy)
             onRelativeMouse(dx.toFloat(), dy.toFloat())
         }
         override fun onButton(index: Int, down: Boolean) {
             if (down) lastUserPressMs = android.os.SystemClock.uptimeMillis()
-            heldButtons.set(8, USB_MOUSE_BUTTONS[index], down)
+            heldButtons.set(USB_MOUSE_OWNER, USB_MOUSE_BUTTONS[index], down)
             usbMenuHold.onButton(index, down)
         }
         override fun onWheel(steps: Int) = sendSceneWheel(-steps)
         override fun onChanged() = updatePointerCapture()
         override fun onLost() {
             usbMenuHold.reset()
-            heldButtons.release(8)
+            heldButtons.release(USB_MOUSE_OWNER)
             updatePointerCapture()
             requestRelativeMouse()
         }
@@ -1058,7 +1059,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         override fun onInputDeviceRemoved(deviceId: Int) {
             physicalShortcuts.onDeviceRemoved(deviceId)
             penStream.deviceRemoved(deviceId)
-            releaseSurfaceMouseDevice(deviceId)
+            if (!usbMouse.deferRemoval(deviceId)) releaseSurfaceMouseDevice(deviceId)
             Log.i(TAG, "input device $deviceId disconnected")
             dropMouseCursor()
             backQamInput.onDeviceRemoved(deviceId)
@@ -6639,6 +6640,19 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         releaseGuestMouseButtons(mainSurfaceMouseOwnership.removeDevice(deviceId))
     }
 
+    private fun transferSurfaceMouseToUsb(deviceId: Int): Int = synchronized(heldButtons) {
+        val handoff = mainSurfaceMouseOwnership.detach(deviceId)
+        // The first three Android and HID button bits agree. Claim before releasing
+        // so the guest sees a continuous hold, even with another surface owner.
+        for (index in 0..2) {
+            if (handoff.accepted and (1 shl index) != 0) {
+                heldButtons.set(USB_MOUSE_OWNER, USB_MOUSE_BUTTONS[index], true)
+            }
+        }
+        releaseGuestMouseButtons(handoff.release)
+        handoff.physical and (MotionEvent.BUTTON_PRIMARY or MotionEvent.BUTTON_SECONDARY or MotionEvent.BUTTON_TERTIARY)
+    }
+
     private fun releaseMainSurfaceMouseOwnership() = synchronized(heldButtons) {
         releaseGuestMouseButtons(mainSurfaceMouseOwnership.clear())
     }
@@ -6696,7 +6710,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             if (usbMouse.active) {
                 usbMouse.release()
                 usbMenuHold.reset()
-                heldButtons.release(8)
+                heldButtons.release(USB_MOUSE_OWNER)
             }
             return
         }
@@ -7062,7 +7076,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun releaseHeldPointerInput() {
         mouseBackInput.cancel()
         cancelPen(releaseKey = true)
-        heldButtons.release(1 or 2 or 8 or 16)
+        heldButtons.release(1 or 2 or 8 or 16 or USB_MOUSE_OWNER)
     }
 
     private fun releaseHeldKeys() {
@@ -8369,6 +8383,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         uiHandler.removeCallbacks(cursorResync)
         uiHandler.removeCallbacks(usbMouseFallback)
         usbMouse.close()
+        heldButtons.release(USB_MOUSE_OWNER)
         releaseEvdevMouse()
         if (runtimeRemovalBlocked) { super.onDestroy(); return }
         watching = false
@@ -8555,6 +8570,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         private val steamVrWorker = java.util.concurrent.ThreadPoolExecutor(0, 1, 30, java.util.concurrent.TimeUnit.SECONDS,
             java.util.concurrent.LinkedBlockingQueue()) { Thread(it, "steamvr") }
         private const val MAIN_SURFACE_MOUSE_OWNER = 128
+        private const val USB_MOUSE_OWNER = 256
         private const val SCALE_FIT = 1
         private const val SCALE_INTEGER = 4
         private const val ALIGN_CENTER = 0

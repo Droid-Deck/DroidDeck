@@ -34,10 +34,15 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter.from
 class UsbMouseTest {
     private val app = RuntimeEnvironment.getApplication()
     private val events = mutableListOf<String>()
+    private var held = 0
     private val mouse = UsbMouse(app, object : UsbMouse.Listener {
-        override fun onReady(inputDeviceId: Int?) { events += "ready:$inputDeviceId" }
+        override fun onReady(inputDeviceId: Int?): Int {
+            events += "ready:$inputDeviceId"
+            return held
+        }
+        override fun onDetached(inputDeviceId: Int) { events += "detached:$inputDeviceId" }
         override fun onMove(dx: Int, dy: Int) { events += "move" }
-        override fun onButton(index: Int, down: Boolean) { events += "button" }
+        override fun onButton(index: Int, down: Boolean) { events += "button:$index:$down" }
         override fun onWheel(steps: Int) { events += "wheel" }
         override fun onChanged() { events += "changed" }
         override fun onLost() { events += "lost" }
@@ -45,6 +50,7 @@ class UsbMouseTest {
 
     @Before fun setUp() {
         failure = null
+        firstButtons = 1
         val input = InputDeviceBuilder.newBuilder().setId(91).setName("USB mouse")
             .setDescriptor("usb-mouse").setSources(InputDevice.SOURCE_MOUSE).build()
         shadowOf(app.getSystemService(InputManager::class.java)).addInputDevice(input)
@@ -86,7 +92,50 @@ class UsbMouseTest {
     @Test fun successfulHandoffPrecedesTheFirstReport() {
         queueReader()
         shadowOf(Looper.getMainLooper()).idle()
-        assertEquals(listOf("ready:91", "move", "button", "lost"), events)
+        assertEquals(listOf("ready:91", "move", "button:0:true", "lost"), events)
+    }
+
+    @Test fun aHeldPressIsNotRepeatedWhenAndroidDetachesDuringSetup() {
+        held = 1
+        queueReader()
+        assertFalse(mouse.deferRemoval(92))
+        assertTrue(mouse.deferRemoval(91))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf("ready:91", "move", "lost"), events)
+    }
+
+    @Test fun theFirstReportCanReleaseAnInheritedPress() {
+        held = 1
+        firstButtons = 0
+        queueReader()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf("ready:91", "move", "button:0:false", "lost"), events)
+    }
+
+    @Test fun failedSetupFinishesADeferredRemoval() {
+        failure = "setup"
+        queueReader()
+        assertTrue(mouse.deferRemoval(91))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf("detached:91"), events)
+        assertFalse(mouse.active)
+    }
+
+    @Test fun cancellationFinishesADeferredRemovalExactlyOnce() {
+        queueReader()
+        assertTrue(mouse.deferRemoval(91))
+        mouse.release()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf("detached:91"), events)
+    }
+
+    @Test fun aReaderExceptionAfterTransferSignalsLoss() {
+        held = 1
+        failure = "read"
+        queueReader()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf("ready:91", "lost"), events)
+        assertFalse(mouse.active)
     }
 
     @Test fun identicalMouseModelsDoNotGuessWhichAndroidInputWasClaimed() {
@@ -95,7 +144,7 @@ class UsbMouseTest {
         shadowOf(app.getSystemService(InputManager::class.java)).addInputDevice(other)
         queueReader()
         shadowOf(Looper.getMainLooper()).idle()
-        assertEquals(listOf("ready:null", "move", "button", "lost"), events)
+        assertEquals(listOf("ready:null", "move", "button:0:true", "lost"), events)
     }
 
     @Test fun aCancelledReaderCannotHandOffToOrDeliverOverItsReplacement() {
@@ -103,7 +152,7 @@ class UsbMouseTest {
         mouse.release()
         queueReader()
         shadowOf(Looper.getMainLooper()).idle()
-        assertEquals(listOf("ready:91", "move", "button", "lost"), events)
+        assertEquals(listOf("ready:91", "move", "button:0:true", "lost"), events)
     }
 
     @Implements(UsbManager::class)
@@ -121,9 +170,10 @@ class UsbMouseTest {
         @Implementation fun controlTransfer(type: Int, request: Int, value: Int, index: Int, data: ByteArray?,
                                             length: Int, timeout: Int) = if (failure == "setup") -1 else 0
         @Implementation fun bulkTransfer(endpoint: UsbEndpoint, data: ByteArray, length: Int, timeout: Int): Int {
+            if (failure == "read") error("device disconnected")
             if (sent) return -1
             sent = true
-            byteArrayOf(1, 4, 0).copyInto(data)
+            byteArrayOf(firstButtons, 4, 0).copyInto(data)
             return 3
         }
         @Implementation fun releaseInterface(iface: UsbInterface) = true
@@ -132,6 +182,7 @@ class UsbMouseTest {
 
     companion object {
         private lateinit var device: UsbDevice
+        private var firstButtons: Byte = 1
         private var failure: String? = null
     }
 }

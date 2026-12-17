@@ -301,19 +301,45 @@ class SessionInputPointerTest {
         assertTrue(CompositorShadow.pointers[0].second < CompositorShadow.pointers[1].second)
     }
 
-    @Test fun usbHandoffReleasesOnlyTheMatchingSurfaceMouse() {
+    @Test fun usbHandoffKeepsTheMatchingDragUntilItsPhysicalRelease() {
         showMainSurface()
         val usb = ReflectionHelpers.getField<UsbMouse>(activity, "usbMouse")
         val listener = ReflectionHelpers.getField<UsbMouse.Listener>(usb, "listener")
         surfaceButton(1, true)
-        listener.onReady(null)
-        listener.onReady(2)
+        assertEquals(0, listener.onReady(null))
+        assertEquals(0, listener.onReady(2))
         assertEquals(listOf(Triple(3, 272, 1)), CompositorShadow.events)
         surfaceButton(1, false)
         surfaceButton(2, true)
-        listener.onReady(2)
+        assertEquals(MotionEvent.BUTTON_PRIMARY, listener.onReady(2))
+        assertEquals(listOf(1, 0, 1), CompositorShadow.events.map { it.third })
         surfaceButton(2, false)
+        assertEquals(listOf(1, 0, 1), CompositorShadow.events.map { it.third })
+        listener.onButton(0, false)
         assertEquals(listOf(1, 0, 1, 0), CompositorShadow.events.map { it.third })
+    }
+
+    @Test fun usbHandoffPreservesSharedHoldsAndReleasesOnReaderLoss() {
+        showMainSurface()
+        val usb = ReflectionHelpers.getField<UsbMouse>(activity, "usbMouse")
+        val listener = ReflectionHelpers.getField<UsbMouse.Listener>(usb, "listener")
+        surfaceButton(1, true)
+        surfaceButton(2, true)
+        assertEquals(MotionEvent.BUTTON_PRIMARY, listener.onReady(2))
+        surfaceButton(1, false)
+        assertEquals(listOf(1), CompositorShadow.events.map { it.third })
+        listener.onLost()
+        assertEquals(listOf(1, 0), CompositorShadow.events.map { it.third })
+    }
+
+    @Test fun anOutsidePressDoesNotBecomeAGuestClickOnUsbHandoff() {
+        showMainSurface()
+        val usb = ReflectionHelpers.getField<UsbMouse>(activity, "usbMouse")
+        val listener = ReflectionHelpers.getField<UsbMouse.Listener>(usb, "listener")
+        surfaceButton(2, true, 1100f)
+        assertEquals(MotionEvent.BUTTON_PRIMARY, listener.onReady(2))
+        listener.onButton(0, false)
+        assertTrue(CompositorShadow.events.isEmpty())
     }
 
     @Test fun switchingMouseBackendsLetsAnotherDevicePressBeforeCapture() {
