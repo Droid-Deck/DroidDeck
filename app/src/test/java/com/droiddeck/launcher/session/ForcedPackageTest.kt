@@ -710,6 +710,30 @@ class ForcedPackageTest {
         assertEquals("existing note", line.getString("note"))
     }
 
+    @Test fun aRejectedNightlyCannotCompleteItsGeneration() {
+        proton("rejected")
+        val target = "DD-dxvk-3.2.1+11-nightly.wcp"
+        writeState("rejected", target, "experimental-11")
+        val stateFile = File(context.filesDir, "components/state.json")
+        val active = JSONObject(stateFile.readText())
+        active.getJSONObject("active").getJSONObject("rejected").getJSONObject("dxvk")
+            .put("auto", true).put("trialGeneration", 200L)
+        stateFile.writeText(active.toString())
+        val updatesFile = File(context.filesDir, "components/updates.json")
+        updatesFile.writeText(JSONObject().put("lines", JSONObject().put("dxvk",
+            JSONObject().put("generation", 100L).put("current", "baseline.wcp")
+                .put("previous", "older.wcp").put("bad", JSONArray().put(target)))).toString())
+
+        ComponentUpdater.recordForcedDxvkTrial(
+            context, ComponentsManager.protons(context).single(), "older.wcp", target, 200L,
+        )
+
+        val line = JSONObject(updatesFile.readText()).getJSONObject("lines").getJSONObject("dxvk")
+        assertEquals(100L, line.getLong("generation"))
+        assertEquals("baseline.wcp", line.getString("current"))
+        assertEquals("older.wcp", line.getString("previous"))
+    }
+
     @Test fun forcedNightlyRollbackDoesNotTakeOverManualSelectionsOrQueues() {
         proton("manual")
         proton("queued")
