@@ -110,6 +110,9 @@ class FramegenQueueTest(unittest.TestCase):
         for case in ('order', 'effects', 'behind'):
             self.check(case)
 
+    def test_fifo_handoff_waits_for_the_first_child_and_reports_only_the_real_picture(self):
+        self.check('fifo-handoff')
+
     def test_shortened_group_keeps_its_colour_and_uses_consecutive_refreshes(self):
         self.check('cut-colour')
 
@@ -174,14 +177,14 @@ class FramegenQueueTest(unittest.TestCase):
         self.check('display-failed')
         self.check('display-many')
 
-    def test_feedback_leaves_the_surface_before_the_black_base_can_complete_it(self):
+    def test_feedback_leaves_the_surface_before_the_backdrop_can_complete_it(self):
         text = (SRC / 'compositor.c').read_text()
         scene = function(text, 'render_scene')
         call = scene.index('sc_layer_present_generated(&dl.d[li]')
-        black = scene.index('rendered = vkp_base_black', call)
-        self.assertIn('&submission', scene[call:black])
+        backdrop = scene.index('rendered = vkp_child_backdrop', call)
+        self.assertIn('&submission', scene[call:backdrop])
         self.assertIn('reserve_layer_feedback(ls, &submission', scene[:call])
-        self.assertIn('layer_feedback(ls, submission, reserved)', scene[call:black])
+        self.assertIn('layer_feedback(ls, submission, reserved)', scene[call:backdrop])
         self.assertIn('framegen_composed_pass(fx_pass, queues, over)', scene[:call])
 
     def test_unmap_and_detach_cancel_the_same_pictures_as_destruction(self):

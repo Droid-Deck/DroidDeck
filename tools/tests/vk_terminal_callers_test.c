@@ -12,15 +12,16 @@ static void record_timing(unsigned event) {
     assert(timing_event_count < sizeof(timing_events) / sizeof(timing_events[0]));
     timing_events[timing_event_count++] = event;
 }
-static VkResult idle_answer, fence_answer, acquire_answer, present_answer;
+static VkResult idle_answer, fence_answer, acquire_answer, present_answer, submit_answer;
 static unsigned fail_acquire_at, fence_timeouts;
+static uint64_t last_timeout;
 static int generated;
 
 /* Every work-issuing callback is an oracle: no GPU operation after a terminal
  * result. Object destruction is counted separately for genuine device loss. */
 static void live(void) { assert(g_dev_state == 1); ++operations; }
 static VkResult acquire(VkDevice d, VkSwapchainKHR s, uint64_t t, VkSemaphore a, VkFence f, uint32_t *i) {
-    live(); ++acquires; *i = 0;
+    live(); ++acquires; *i = 0; last_timeout = t;
     return acquires == fail_acquire_at ? acquire_answer : VK_SUCCESS;
 }
 static VkResult idle(VkDevice d) { live(); ++idle_calls; return idle_answer; }
@@ -30,7 +31,7 @@ static VkResult wait_fences(VkDevice d, uint32_t n, const VkFence *f, VkBool32 a
     return fence_answer;
 }
 static VkResult submit(VkQueue q, uint32_t n, const VkSubmitInfo *s, VkFence f) {
-    live(); ++submits; if (!s->commandBufferCount) ++markers; return VK_SUCCESS;
+    live(); ++submits; if (!s->commandBufferCount) ++markers; return submit_answer;
 }
 static VkResult present(VkQueue q, const VkPresentInfoKHR *p) { live(); return present_answer; }
 static VkResult reset_cmd(VkCommandBuffer c, VkCommandBufferResetFlags f) { live(); ++resets; return VK_SUCCESS; }
@@ -69,7 +70,12 @@ void ANativeWindow_release(ANativeWindow *w) {}
 void sc_layer_window_gone(void) {}
 int sc_layer_present_pass(const struct vkp_draw *d, int n, int w, int h) { return 0; }
 void sc_layer_hide(void) {}
-int sc_layer_base_black(int w, int h) { return 0; }
+static int child_shown;
+static int queued_child;
+int sc_layer_scene_queued(void) { return queued_child; }
+int sc_layer_needs_backdrop(void) { return child_shown; }
+static int cover_failure, covers;
+int sc_layer_base_black(int w, int h) { covers++; return cover_failure ? -1 : 0; }
 void sc_layer_hide_base(void) {}
 void sc_layer_hide_overlay(void) {}
 void vkp_cardboard_bind_device(VkDevice d, const VkPhysicalDeviceMemoryProperties *m) {}
@@ -361,10 +367,75 @@ int main(int argc, char **argv) {
         assert(submits == 1 && waits == 1);
         free(g_images);
     }
-    else if (!strcmp(name, "normal") || !strcmp(name, "framegen")) {
+    else if (!strcmp(name, "fifo-busy")) {
+        setup(0);
+        fail_acquire_at = 1; acquire_answer = VK_NOT_READY;
+        assert(vkp_try_fifo_copy(64, 64, NULL, 0) == VKP_FIFO_DECLINED);
+        assert(last_timeout == 0 && !submits && !g_fifo_backdrop);
+        assert(vkp_try_fifo_copy(64, 64, NULL, 0) == 0 && g_fifo_backdrop);
+        assert(vkp_child_backdrop(64, 64) == -1 && acquires == 2 && !g_backdrop_retry_ns);
+        queued_child = 1;
+        assert(vkp_child_backdrop(64, 64) == 0 && !covers && !g_backdrop_retry_ns);
+        queued_child = 0;
+        child_shown = 1;
+        cover_failure = 1;
+        assert(vkp_child_backdrop(64, 64) == -1 && !g_base_black && g_fifo_backdrop);
+        assert(last_timeout == 0 && submits == 1);
+        assert(g_backdrop_retry_ns);
+        vkp_retry_backdrop(g_backdrop_retry_ns - 1);
+        assert(covers == 1 && acquires == 2);
+        cover_failure = 0;
+        g_req_pending = 1;
+        g_req_window = (ANativeWindow *)(uintptr_t)99;
+        vkp_retry_backdrop(g_backdrop_retry_ns);
+        assert(g_req_pending && g_window == (ANativeWindow *)(uintptr_t)1);
+        g_req_pending = 0;
+        g_req_window = NULL;
+        assert(covers == 2 && !g_backdrop_retry_ns && !idle_calls);
+        assert(acquires == 2 && submits == 1);
+        generated = 1;
+        assert(vkp_try_fifo_copy(64, 64, NULL, 0) == VKP_FIFO_DECLINED && acquires == 2);
+        assert(render_impl(64, 64, NULL, 0, NULL, NULL, 1) == 0);
+        assert(acquires == 3 && submits == 2 && !last_timeout && !presented_notifications);
+        free(g_images);
+    } else if (!strcmp(name, "fifo-submit-error") || !strcmp(name, "fifo-layout")) {
+        setup(0);
+        struct vkp_image overlay = {.image = (VkImage)(uintptr_t)99, .w = 16, .h = 16};
+        struct vkp_draw d = {.img = &overlay};
+        if (!strcmp(name, "fifo-submit-error")) {
+            submit_answer = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+            assert(vkp_try_fifo_copy(64, 64, &d, 1) == VKP_FIFO_DECLINED);
+            assert(!overlay.in_general && !waits && !idle_calls && g_fifo_fault);
+        } else {
+            assert(vkp_try_fifo_copy(64, 64, &d, 1) == 0);
+            assert(overlay.in_general && waits == 1 && !g_fifo_fault);
+        }
+        assert(submits == 1);
+        destroy_swapchain();
+    } else if (!strcmp(name, "fifo-present-error")) {
+        setup(0);
+        fail_acquire_at = 1; acquire_answer = VK_SUBOPTIMAL_KHR;
+        present_answer = VK_ERROR_OUT_OF_HOST_MEMORY;
+        assert(vkp_try_fifo_copy(64, 64, NULL, 0) == VKP_FIFO_DECLINED && waits == 1);
+        assert(g_swapchain && !g_fifo_backdrop && !idle_calls && !vkp_fifo_available());
+        assert(vkp_try_fifo_copy(64, 64, NULL, 0) == VKP_FIFO_DECLINED && acquires == 1);
+        destroy_swapchain();
+        assert(!g_fifo_fault && !g_swapchain && idle_calls == 1);
+    } else if (!strcmp(name, "fifo-acquire-error")) {
+        setup(0);
+        g_base_black = 1;
+        fail_acquire_at = 1; acquire_answer = VK_ERROR_OUT_OF_DATE_KHR;
+        assert(vkp_try_fifo_copy(64, 64, NULL, 0) == VKP_FIFO_DECLINED);
+        assert(!vkp_fifo_available() && !idle_calls && !submits);
+        assert(vkp_child_backdrop(64, 64) == 0 && !idle_calls && acquires == 1);
+        g_surface_checked_ns = perf_now() - 100000001LL;
+        check_surface_changed(0);
+        assert(!g_fifo_fault && !g_swapchain && idle_calls == 1);
+    } else if (!strcmp(name, "normal") || !strcmp(name, "framegen")) {
         int extra = !strcmp(name, "framegen"); setup(extra);
         assert(vkp_render(64, 64, NULL, 0) == 0 && g_dev_state == 1);
         assert(acquires == (unsigned)(1 + extra) && submits == (unsigned)(1 + extra));
+        assert(last_timeout == 1000000000ULL);
         assert(waits == 1 && markers == 0 && idle_calls == 0 && destroys == 0);
         assert(presented_notifications == (unsigned)extra);
         if (extra) {

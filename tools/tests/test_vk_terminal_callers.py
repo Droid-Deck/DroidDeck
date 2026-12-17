@@ -132,6 +132,21 @@ int __android_log_print(int, const char *, const char *, ...);
     def test_normal_present(self):
         self.run_scenario('normal')
 
+    def test_optional_fifo_and_return_to_child_poll_for_images(self):
+        self.run_scenario('fifo-busy')
+
+    def test_suboptimal_acquire_cannot_mask_a_failed_present(self):
+        self.run_scenario('fifo-present-error')
+
+    def test_fifo_submit_refusal_keeps_overlay_initial_layout(self):
+        self.run_scenario('fifo-submit-error')
+
+    def test_fifo_submission_commits_overlay_layout(self):
+        self.run_scenario('fifo-layout')
+
+    def test_fifo_acquire_error_keeps_cached_child_without_idle(self):
+        self.run_scenario('fifo-acquire-error')
+
     def test_normal_framegen_present(self):
         self.run_scenario('framegen')
 

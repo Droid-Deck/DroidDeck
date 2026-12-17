@@ -6,6 +6,8 @@
 struct vkp_image;
 struct vkp_image *test_image(uintptr_t image, int dmabuf);
 void present_setup(void);
+void use_fifo_backdrop(void);
+int layer_covered(void);
 int send_npu_output(void);
 void layer_setup(void);
 int layer_pool(void);
@@ -34,6 +36,8 @@ struct vkp_image *test_image(uintptr_t image, int dmabuf) {
     *img = (struct vkp_image){.image = (VkImage)image, .w = 64, .h = 64, .dmabuf = dmabuf, .blit_dst = !dmabuf, .source_fd = -1};
     return img;
 }
+
+void use_fifo_backdrop(void) { g_fifo_backdrop = 1; }
 
 void present_setup(void) {
     g_dev_state = 1;
@@ -81,7 +85,7 @@ void display_dataspace(int32_t ds);
 void display_apply(void);
 
 #define LAYER_IMAGE 1000
-static struct AHardwareBuffer { int slot; } g_ahbs[POOL_MAX];
+static struct AHardwareBuffer { int slot; } g_ahbs[POOL_MAX + 1];
 static ASurfaceControl *create_sc(ANativeWindow *w, const char *n) { return (ASurfaceControl *)(uintptr_t)7; }
 static void release_sc(ASurfaceControl *s) {}
 static ASurfaceTransaction *tx_create(void) {
@@ -119,7 +123,9 @@ void AHardwareBuffer_acquire(AHardwareBuffer *b) {}
 void AHardwareBuffer_release(AHardwareBuffer *b) {}
 void ahb_swapchain_layer_released(void *token, int fd) {}
 
+int layer_covered(void) { return g_base_shown; }
 void layer_setup(void) {
+    g_blank = &g_ahbs[POOL_MAX];
     api.state = 1;
     api.createFromWindow = create_sc; api.release = release_sc; api.txCreate = tx_create; api.txDelete = tx_delete;
     api.txApply = tx_apply; api.setBuffer = set_buffer; api.setZOrder = set_z; api.setVisibility = set_visible;
@@ -856,6 +862,30 @@ static void tracked_frame(struct surface *s, uint64_t requests) {
     assert(wl_list_empty(&s->feedback));
 }
 
+static void fifo_handoff(void) {
+    struct surface s = {0};
+    assert(sc_layer_prepare_fifo());
+    use_fifo_backdrop();
+    sc_layer_begin_scene();
+    tracked_frame(&s, 1);
+    assert(sc_layer_scene_queued() && !sc_layer_needs_backdrop());
+    assert(vkp_child_backdrop(64, 64) == 0);
+    assert(!layer_covered() && !nshown && !presented && !discarded);
+    finish(1);
+    sc_layer_queue_pump(0);
+    assert(layer_covered() && nshown == 3 && shown[2] == 19);
+    refresh(); refresh();
+    assert(!presented && !discarded);
+    refresh();
+    assert(presented == 1 && when == now && !discarded);
+    sc_layer_begin_scene();
+    assert(!sc_layer_scene_queued() && sc_layer_needs_backdrop());
+    frame();
+    assert(sc_layer_scene_queued());
+    drain();
+    assert(in_order() == 2 && presented == 1 && !discarded);
+}
+
 static void feedback(void) {
     struct surface s = {0};
     tracked_frame(&s, 3);
@@ -1513,6 +1543,7 @@ int main(int argc, char **argv) {
     pending_slot = -1;
     refresh();
     if (!strcmp(name, "order")) order();
+    else if (!strcmp(name, "fifo-handoff")) fifo_handoff();
     else if (!strcmp(name, "feedback")) feedback();
     else if (!strcmp(name, "feedback-drop")) feedback_drop();
     else if (!strcmp(name, "display-completion")) display_completion();
