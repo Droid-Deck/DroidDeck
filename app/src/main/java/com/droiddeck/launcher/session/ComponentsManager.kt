@@ -1503,13 +1503,8 @@ object ComponentsManager {
 
     private val forcedLock = Any()
 
-    fun ensureForcedPackages(context: Context): String? {
-        val rejected = ComponentUpdater.rejectedDxvkNightlies(context)
-        pendingForcedDxvkTrials(context).forEach {
-            ComponentUpdater.recordForcedDxvkTrial(context, it.proton, it.previous, it.target, it.generation)
-        }
-        return ensureForcedPackages(context, rejected)
-    }
+    fun ensureForcedPackages(context: Context): String? =
+        ensureForcedPackages(context, ComponentUpdater.rejectedDxvkNightlies(context))
 
     private fun pendingForcedDxvkTrials(context: Context): List<ForcedDxvkTrial> = synchronized(lock) {
         val state = loadState(context)
@@ -1525,6 +1520,9 @@ object ComponentsManager {
     }
 
     internal fun ensureForcedPackages(context: Context, rejected: Set<String>): String? {
+        pendingForcedDxvkTrials(context).forEach {
+            ComponentUpdater.recordForcedDxvkTrial(context, it.proton, it.previous, it.target, it.generation)
+        }
         val pinnedAuto = pinnedAutoDxvk(context, rejected) != null
         val trials = mutableListOf<ForcedDxvkTrial>()
         val result = synchronized(forcedLock) { ensureForcedPackages(
