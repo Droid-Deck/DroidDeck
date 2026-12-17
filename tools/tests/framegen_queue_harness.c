@@ -862,6 +862,26 @@ static void tracked_frame(struct surface *s, uint64_t requests) {
     assert(wl_list_empty(&s->feedback));
 }
 
+static void redraw(void) {
+    struct surface s = {0};
+    for (int tick = 0; tick < 60; ++tick) {
+        if (!(tick % 2)) {
+            generations = 1;
+            tracked_frame(&s, 1ull << (tick / 2));
+        } else {
+            generations = 0;
+            struct sc_layer_submission submission = {.feedback.redraw = 1};
+            assert(sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL, &submission) == 0);
+            layer_feedback(&s, submission, NULL);
+        }
+        finish(1);
+        sc_layer_queue_pump(0);
+        refresh();
+    }
+    drain();
+    assert(nshown == 60 && in_order() == 30 && presented == (1ull << 30) - 1 && !discarded);
+}
+
 static void fifo_handoff(void) {
     struct surface s = {0};
     assert(sc_layer_prepare_fifo());
@@ -1490,6 +1510,36 @@ static void feedback_backlog(void) {
     assert(presented == 255 && discarded == 256);
 }
 
+static void export_feedback(int latched) {
+    struct surface s = {0};
+    struct sc_layer_submission submission = {0};
+    s.feedback.requests = 1;
+    struct queued_feedback *reserved = reserve_layer_feedback(&s, &submission, 1);
+    assert(reserved);
+    fail_export = 1;
+    unlatched = !latched;
+    display_fence = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    assert(display_fence >= 0);
+    frame_number++;
+    assert(sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL, &submission) == 2);
+    assert(idles == 1 && nshown == 3 && !submission.queued && submission.submitted);
+    layer_feedback(&s, submission, reserved);
+    assert(!s.feedback.requests && !presented && !discarded);
+    refresh(); refresh();
+    assert(!presented && !discarded);
+    refresh();
+    if (latched) {
+        assert(!presented && !discarded);
+        fence_timestamp = now + PERIOD;
+        refresh();
+        assert(eventfd_write(display_fence, 1) == 0);
+        dispatch_feedback();
+        assert(presented == 1 && when == fence_timestamp && !discarded);
+    } else assert(!presented && discarded == 1);
+    assert(!g_feedback_pending);
+    close(display_fence);
+}
+
 static void export_then_switch(int fail) {
     frame();
     between(1);
@@ -1543,6 +1593,7 @@ int main(int argc, char **argv) {
     pending_slot = -1;
     refresh();
     if (!strcmp(name, "order")) order();
+    else if (!strcmp(name, "redraw")) redraw();
     else if (!strcmp(name, "fifo-handoff")) fifo_handoff();
     else if (!strcmp(name, "feedback")) feedback();
     else if (!strcmp(name, "feedback-drop")) feedback_drop();
@@ -1576,6 +1627,8 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "backlog-reselect")) backlog_handoff(RESELECT);
     else if (!strcmp(name, "backlog-reshow")) backlog_handoff(RESHOW);
     else if (!strcmp(name, "feedback-refused")) feedback_refused();
+    else if (!strcmp(name, "export-feedback")) export_feedback(1);
+    else if (!strcmp(name, "export-unlatched")) export_feedback(0);
     else if (!strcmp(name, "export-lost")) export_lost();
     else if (!strcmp(name, "export-switch")) export_then_switch(0);
     else if (!strcmp(name, "export-replacement-failed")) export_then_switch(1);

@@ -253,6 +253,7 @@ struct surface {
 
     struct vkp_image *shm_img;
     struct framegen_cadence fg_cadence;
+    uint64_t content_serial;
     int black_fill;
     struct wl_resource *dmabuf;
     struct dmabuf_buffer *dmabuf_buf;
@@ -1617,6 +1618,9 @@ static struct queued_feedback *reserve_layer_feedback(struct surface *s, struct 
     pthread_mutex_unlock(&g_feedback_lock);
     f->owner = s;
     wl_list_init(&f->list);
+    submission->feedback = (struct sc_layer_feedback){
+        .discard = discard_queued_feedback, .complete = picture_completed, .serial = serial, .data = f,
+    };
     return f;
 synchronous:
     submission->wait_for_gpu = 1;
@@ -1624,19 +1628,18 @@ synchronous:
 }
 
 static void layer_feedback(struct surface *s, struct sc_layer_submission submission, struct queued_feedback *f) {
-    if (!submission.queued) {
+    if (!submission.queued && !submission.submitted) {
         if (f) finish_feedback(f);
         if (submission.dropped) g_pace.undrawn += feedback_discard_all(&s->feedback);
         return;
     }
-    submission.queued->owner = s;
+    if (submission.queued) {
+        *submission.queued = submission.feedback;
+        submission.queued->owner = s;
+    }
     if (!f) return;
     wl_list_insert_list(&f->list, &s->feedback);
     wl_list_init(&s->feedback);
-    submission.queued->discard = discard_queued_feedback;
-    submission.queued->complete = picture_completed;
-    submission.queued->serial = f->serial;
-    submission.queued->data = f;
 }
 
 static void presentation_destroy(struct wl_client *c, struct wl_resource *r) { wl_resource_destroy(r); }
@@ -1786,6 +1789,7 @@ static void surface_state_apply(struct surface *s, struct surface_state *st) {
     s->damage_local = st->damage_local;
     if (st->attach) {
         struct wl_resource *buffer = st->buffer;
+        if (buffer) s->content_serial++;
         struct dmabuf_buffer *db = get_dmabuf(buffer);
         struct wl_shm_buffer *shm = buffer && !db ? wl_shm_buffer_get(buffer) : NULL;
         uint8_t pixel[4];
@@ -3591,6 +3595,7 @@ static void render_scene(int64_t scene_clock_ns) {
     g_scene_queues = 0;
     g_rendered_tick_ns = g_tick_vsync_ns;
     g_tick_held = 0;
+    const int hud_updated = g_hud_fresh;
     g_hud_fresh = 0;
     g_hdr_unimported = NULL;
     wl_list_for_each(s, &g_surfaces, link) s->drawn = 0;
@@ -3751,12 +3756,14 @@ static void render_scene(int64_t scene_clock_ns) {
         const int fg_pass = framegen && li >= 0 && framegen_composed_pass(fx_pass, queues, over);
         sc_layer_select_surface(framegen && li >= 0 ? ls : NULL);
         if (framegen && li >= 0) settle_unwaited();
-        vkp_framegen_set_room(queues && li >= 0 && ls && !vkp_framegen_lsfg_npu()
-                              ? framegen_room(&ls->fg_cadence, scene_id, now_ns(), atomic_load(&g_output_refresh_mhz))
-                              : 0.0f);
+        const float room = queues && li >= 0 && ls && !vkp_framegen_lsfg_npu()
+            ? framegen_room(&ls->fg_cadence, scene_id, ls->content_serial, now_ns(), atomic_load(&g_output_refresh_mhz))
+            : 0.0f;
+        vkp_framegen_set_room(room);
         struct sc_layer_submission submission = {.wait_for_gpu = !ls};
         struct queued_feedback *reserved = fg_pass && ls
             ? reserve_layer_feedback(ls, &submission, queues && !vkp_framegen_lsfg_npu()) : NULL;
+        submission.feedback.redraw = room == FRAMEGEN_REDRAW && hud_updated && ls != g_hud_surface;
         const int generated = (framegen && li >= 0)
                                   ? sc_layer_present_generated(&dl.d[li], 1, NULL, w, h, fg_pass,
                                                                ls ? droiddeck_surface_color(ls) : NULL, &submission) : 0;

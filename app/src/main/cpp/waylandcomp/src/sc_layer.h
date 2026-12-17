@@ -34,7 +34,7 @@ int sc_layer_present_pass(const struct vkp_draw *draws, int n, int scene_w, int 
  * Discard runs on the compositor thread. Completion can run on any thread and hands off the present fence. */
 struct sc_layer_feedback {
     const void *owner;
-    int cancelled;
+    int cancelled, redraw;
     void (*discard)(void *data);
     void (*complete)(void *data, uint64_t serial, int64_t completed_ns, int fence);
     uint64_t serial;
@@ -45,7 +45,9 @@ void sc_layer_select_surface(const void *owner);
 
 struct sc_layer_submission {
     int wait_for_gpu;   /* input: the compositor could not track a queued picture */
+    struct sc_layer_feedback feedback;
     struct sc_layer_feedback *queued;
+    int submitted;   /* the original went straight to Android with its completion callback */
     int dropped;
 };
 int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const struct vkp_hdr_frame *hf,

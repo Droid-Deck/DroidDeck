@@ -64,8 +64,7 @@ int vkp_framegen_format_ok(VkFormat fmt);
 int vkp_framegen_queues(void);
 /* LSFG on the GPU: the pass vkp_framegen_run recorded last is sent without a wait (vk_present.h); only one recorded with LSFG. */
 int vkp_framegen_pass_queues(void);
-/* How many refreshes the panel has for one game frame (0: not known). LSFG on the GPU then asks for up to 3 % more images than
- * fit (framegen_fit.h): the display layer leaves out what is over its reserve. */
+/* Refreshes per game frame, zero if unknown. FRAMEGEN_REDRAW keeps the existing LSFG history. */
 void vkp_framegen_set_room(float refreshes);
 int vkp_framegen_queue_ready(int make_room);
 int vkp_framegen_queue_out(VkCommandBuffer cmd, VkImage gens[VKP_FG_MAX_GENERATIONS], VkImage *real, int *w, int *h);

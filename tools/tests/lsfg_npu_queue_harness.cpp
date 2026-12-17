@@ -1,6 +1,7 @@
 /* The queue of lsfg_npu_host.cpp with the engine's real worker (lsfg_npu_pipe.c), a service that answers here, and a GPU whose
  * fences the cases signal. test_lsfg_npu_queue.py puts the small classes below in the place of the LSFG chain's headers. */
 #include "lsfg_npu_host.hpp"
+#include "lsfg_engine.h"
 
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -1258,6 +1259,26 @@ static void hud_hold_t2_unoffered() {
     for (int i = 0; i < 4; i++) close(pool.outFds[i]);
 }
 
+static void gpuHistory() {
+    Engine engine;
+    assert(engine.init(device.Handle(), device.PhysicalHandle(), "test"));
+    engine.configure(2, 0, 1.0f, 60.0f);
+    assert(engine.prepare(64, 32, VK_FORMAT_R8G8B8A8_UNORM));
+    uint64_t frame = 0;
+    while (frame < 12 && !engine.plan(1, frame + 1)) {
+        engine.process((VkCommandBuffer)1, (VkImage)1, 64, 32, 0);
+        ++frame;
+    }
+    assert(frame < 12 && copyImageCalls > 0);
+    const int copies = copyImageCalls, shared = LsfgChain::sharedCalls;
+    engine.process((VkCommandBuffer)1, (VkImage)1, 64, 32, 0);
+    assert(copyImageCalls == copies + 1);
+    assert(LsfgChain::sharedCalls == shared + 1 && LsfgChain::sharedFrame == frame);
+    assert(engine.plan(1, frame + 2) == 1);
+    engine.process((VkCommandBuffer)1, (VkImage)1, 64, 32, 1);
+    assert(LsfgChain::sharedFrame == frame + 1);
+}
+
 int main(int argc, char** argv) {
     assert(argc == 2);
     const std::string name = argv[1];
@@ -1274,6 +1295,10 @@ int main(int argc, char** argv) {
     vkd.CreateSampler = createSampler; vkd.DestroySampler = destroySampler;
     vkd.CmdBindPipeline = cmdBindPipeline; vkd.CmdBindDescriptorSets = cmdBindDescriptorSets;
     vkd.CmdDispatch = cmdDispatch;
+    if (name == "gpu-history") {
+        gpuHistory();
+        return 0;
+    }
     host.init(device);
     if (name == "disabled") {
         host.configure(false, "/dsp", "/params");

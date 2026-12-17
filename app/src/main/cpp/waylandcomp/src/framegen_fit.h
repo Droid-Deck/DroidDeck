@@ -4,15 +4,20 @@
 
 struct framegen_cadence {
     int64_t samples[8], last;
-    uint64_t scene;
+    uint64_t scene, content;
     unsigned count, next;
 };
 
-/* Sample only scenes sent to generation on this surface. Commits from the HUD can run at a different rate. */
-static inline float framegen_room(struct framegen_cadence *c, uint64_t scene, int64_t now, int refresh_mhz) {
-    if (c->scene + 1 != scene || now <= c->last || now - c->last > 500000000LL)
-        c->count = c->next = 0;
+#define FRAMEGEN_REDRAW (-1.0f)
+
+/* A different surface can trigger a redraw. Only a new attachment on the selected surface counts as a frame. */
+static inline float framegen_room(struct framegen_cadence *c, uint64_t scene, uint64_t content,
+                                  int64_t now, int refresh_mhz) {
+    if (c->scene + 1 != scene) c->count = c->next = 0;
     c->scene = scene;
+    if (c->count && c->content == content) return FRAMEGEN_REDRAW;
+    if (now <= c->last || now - c->last > 500000000LL) c->count = c->next = 0;
+    c->content = content;
     c->last = now;
     const unsigned oldest = c->count < 8 ? 0 : c->next;
     const float room = c->count && refresh_mhz > 0

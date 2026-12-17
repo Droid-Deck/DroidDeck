@@ -1577,7 +1577,8 @@ static void queued_next(struct layer *l, int wait_ms) {
         q.m--;
         slots_idle(l, q.idx, q.m, q.m + 1);
         cut = 1;
-    } else if (q.m == 0 && originals > QUEUE_RESERVE + 2) {
+    } else if (q.m == 0 && (originals > QUEUE_RESERVE + 2 ||
+                            (originals && q.feedback.redraw && !q.feedback.complete))) {
         slots_idle(l, q.idx, VKP_FG_MAX_GENERATIONS, VKP_FG_MAX_GENERATIONS + 1);
         if (q.feedback.discard) q.feedback.discard(q.feedback.data);
         return;
@@ -2098,6 +2099,8 @@ static int place_generated(struct layer *l, int n, int rw, int rh, const struct 
         dst[m] = l->slots[idx[m]].img;
         if (!have_fd) { first_fd = fd; have_fd = 1; }
     }
+    const struct sc_layer_feedback *completion = submission && submission->feedback.complete && vkp_pass_gpu_queued()
+        ? &submission->feedback : NULL;
     if (vkp_pass_copy_generated(dst, m, real, first_fd) != 0) {
         vkp_framegen_pacer_abort();
         slots_idle(l, idx, 0, m);
@@ -2120,7 +2123,9 @@ static int place_generated(struct layer *l, int n, int rw, int rh, const struct 
     }
     /* This pass was waited for, and so is everything sent before it. */
     while (g_queued_n) queued_next(l, 100);
-    if (show_generated(l, idx, m, real != NULL, r, color, NULL) != 0) return -1;
+    /* A failed fence export can turn a queued pass into a synchronous GPU wait. Android still owns presentation. */
+    if (show_generated(l, idx, m, real != NULL, r, color, completion) != 0) return -1;
+    if (completion) submission->submitted = 1;
     if (hf && hf->color && hf->color->dataspace)
         droiddeck_color_frame_shown(hf->color, deep ? DROIDDECK_HDR_COMPOSED : DROIDDECK_HDR_TONEMAPPED,
                                     deep ? g_hdr_pool_fmt : AHB_RGBA8);
@@ -2285,6 +2290,7 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
     struct sc_layer_submission untracked = {0};
     if (!submission) submission = &untracked;
     submission->queued = NULL;
+    submission->submitted = 0;
     submission->dropped = 0;
     struct layer *l = layer_of(SC_LAYER_GAME);
     int rw = 0, rh = 0;

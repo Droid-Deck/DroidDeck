@@ -261,6 +261,10 @@ class FramegenQueueTest(unittest.TestCase):
     def test_a_client_picture_is_marked_until_the_gpu_has_read_it(self):
         self.check('marks')
 
+    def test_gpu_export_failure_still_waits_for_the_android_display_outcome(self):
+        self.check('export-feedback')
+        self.check('export-unlatched')
+
     def test_gpu_export_failure_does_not_disable_a_later_npu_queue(self):
         self.check('export-switch')
         self.check('export-replacement-failed')
@@ -271,30 +275,39 @@ class FramegenQueueTest(unittest.TestCase):
 
     def test_generation_cadence_tracks_selected_draws_instead_of_hud_commits(self):
         scene = function((SRC / 'compositor.c').read_text(), 'render_scene')
-        budget = scene[scene.index('vkp_framegen_set_room(', scene.index('tell_overlay_planes(')):
+        budget = scene[scene.index('const float room =', scene.index('tell_overlay_planes(')):
                        scene.index('sc_layer_present_generated(&dl.d[li]')]
-        self.assertIn('framegen_room(&ls->fg_cadence', budget)
+        self.assertIn('framegen_room(&ls->fg_cadence, scene_id, ls->content_serial', budget)
+        apply = function((SRC / 'compositor.c').read_text(), 'surface_state_apply')
+        self.assertIn('if (buffer) s->content_serial++;', apply[apply.index('if (st->attach)'):apply.index('if (!buffer)')])
         self.assertNotIn('g_content_fps', budget)
+        self.assertIn('vkp_framegen_set_room(room)', budget)
+        self.check('redraw')
         source = '''#include "framegen_fit.h"
 #include <assert.h>
 int main(void) {
     struct framegen_cadence game = {0}, menu = {0};
     float left = 0;
     int generated = 0;
-    uint64_t scene = 0;
-    for (int tick = 0; tick < 120; tick++) {
-        if (tick % 2) continue;  /* HUD commits at 60 Hz, game scenes arrive at 30 Hz */
-        float room = framegen_room(&game, ++scene, tick * 1000000000LL / 60, 60000);
-        generated += framegen_fit(1, room, &left);
+    uint64_t scene = 0, content = 0;
+    for (int tick = 0; tick < 60; tick++) {
+        if (!(tick % 2)) content++;
+        float room = framegen_room(&game, ++scene, content, tick * 1000000000LL / 60, 60000);
+        if (tick % 2) {
+            assert(room == FRAMEGEN_REDRAW);
+        } else {
+            assert(!tick || (room > 1.99f && room < 2.01f));
+            generated += framegen_fit(1, room, &left);
+        }
     }
-    assert(generated == 60);
-    assert(framegen_room(&menu, ++scene, 2000000000LL, 60000) == 0);
-    assert(framegen_room(&game, ++scene, 2016666667LL, 60000) == 0);
+    assert(generated == 30);
+    assert(framegen_room(&menu, ++scene, 1, 1000000000LL, 60000) == 0);
+    assert(framegen_room(&game, ++scene, content, 1016666667LL, 60000) == 0);
     for (int i = 1; i <= 20; i++) {
-        float room = framegen_room(&game, ++scene, 2016666667LL + i * 16666667LL, 60000);
+        float room = framegen_room(&game, ++scene, ++content, 1016666667LL + i * 16666667LL, 60000);
         assert(room > 0.99f && room < 1.01f);
     }
-    assert(framegen_room(&game, ++scene, 4000000000LL, 60000) == 0);
+    assert(framegen_room(&game, ++scene, ++content, 4000000000LL, 60000) == 0);
 }
 '''
         with tempfile.TemporaryDirectory() as tmp:
