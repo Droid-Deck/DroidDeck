@@ -822,6 +822,61 @@ class TextInputTest(unittest.TestCase):
             self.assertFalse(bridge.partial_delivery)
             self.assertEqual([], taps)
 
+    def test_an_x11_focus_change_stops_before_the_next_character(self):
+        helper = runpy.run_path(str(HELPER))
+        bridge_type = helper["XBridge"]
+        taps = []
+        focus = [10]
+
+        class FakeBridge:
+            type_text = bridge_type.type_text
+
+            def state(self, name):
+                return SimpleNamespace(handle=None, codes={ord("a"): 1, ord("b"): 2})
+
+            def held_keys(self, handle):
+                return set()
+
+            def focused_window(self, handle):
+                return focus[0]
+
+            def _tap(self, handle, keycode):
+                taps.append(keycode)
+                if keycode == 1:
+                    focus[0] = 11
+                return True
+
+        bridge = FakeBridge()
+        self.assertFalse(bridge_type.type_text(bridge, bridge.state(None), "ab", focus_window=10))
+        self.assertTrue(bridge.partial_delivery)
+        self.assertEqual([1], taps, "a character was typed after the X11 focus changed")
+
+    def test_a_different_x11_focus_refuses_the_frame_before_any_tap(self):
+        helper = runpy.run_path(str(HELPER))
+        bridge_type = helper["XBridge"]
+        taps = []
+
+        class FakeBridge:
+            type_text = bridge_type.type_text
+
+            def state(self, name):
+                return SimpleNamespace(handle=None, codes={ord("a"): 1})
+
+            def held_keys(self, handle):
+                return set()
+
+            def focused_window(self, handle):
+                return 11
+
+            def _tap(self, handle, keycode):
+                taps.append(keycode)
+                return True
+
+        bridge = FakeBridge()
+        self.assertFalse(bridge_type.type_text(bridge, bridge.state(None), "a", focus_window=10))
+        self.assertFalse(bridge.partial_delivery)
+        self.assertEqual([], taps)
+
     def test_a_held_existing_mapping_refuses_before_allocating_new_rows(self):
         helper = runpy.run_path(str(HELPER))
         bridge_type = helper["XBridge"]

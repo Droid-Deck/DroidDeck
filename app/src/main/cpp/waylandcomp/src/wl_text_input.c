@@ -303,27 +303,32 @@ static int all_controls(const char *utf8, size_t len) {
 }
 
 /* Taps [code] unless raw input still holds it: a tap's release must not end another source's hold.
- * Draining raw input can move the guest recipient, so the tap is cancelled when that happens. */
-static int tap_unheld_control(uint32_t code) {
-    uint32_t generation = text_input_generation();
+ * Draining raw input can move the guest recipient or live target; both identities must still match. */
+static int tap_unheld_control(uint32_t code, uint32_t generation, uint32_t target_epoch) {
+    if (text_input_generation() != generation || droiddeck_ime_target_epoch() != target_epoch) return 0;
     droiddeck_dispatch_pending_input();
-    if (text_input_generation() != generation) return 0;
+    if (text_input_generation() != generation || droiddeck_ime_target_epoch() != target_epoch) return 0;
     if (droiddeck_key_is_down(code)) return 1;
     droiddeck_inject_key(code, 1);
     droiddeck_inject_key(code, 0);
     return 1;
 }
 
-int text_input_host_commit(const char *utf8, size_t len) {
+int text_input_host_commit(const char *utf8, size_t len, uint32_t generation, uint32_t target_epoch) {
     struct text_input *ti = active_input();
     if (!ti) {
         droiddeck_log("text-input", "typed text (%zu chars): no program accepts Wayland text input", utf8_chars(utf8, len));
         return 0;
     }
     if (len > 0 && all_controls(utf8, len)) {
+        if (text_input_generation() != generation || droiddeck_ime_target_epoch() != target_epoch) {
+            droiddeck_log("text-input", "dropped stale soft controls after the guest target changed");
+            return 1;
+        }
         /* Keep editing keys on the compositor queue so they cannot overtake text commits. */
         for (size_t i = 0; i < len; i++) {
-            if (!tap_unheld_control((uint32_t)control_evdev((unsigned char)utf8[i]))) {
+            if (!tap_unheld_control((uint32_t)control_evdev((unsigned char)utf8[i]),
+                                    generation, target_epoch)) {
                 droiddeck_log("text-input", "stopped soft controls after the guest text recipient changed");
                 return 1;
             }
@@ -348,10 +353,14 @@ void text_input_host_preedit(const char *utf8, size_t len, int cursor_begin, int
     ti->has_preedit = len > 0;
 }
 
-void text_input_host_delete(int before, int after) {
+void text_input_host_delete(int before, int after, uint32_t generation, uint32_t target_epoch) {
     if (before <= 0 && after <= 0) return;
     if (before > 64) before = 64;
     if (after > 64) after = 64;
+    if (text_input_generation() != generation || droiddeck_ime_target_epoch() != target_epoch) {
+        droiddeck_log("text-input", "dropped stale deletion after the guest target changed");
+        return;
+    }
     struct text_input *ti = active_input();
     if (ti && ti->has_preedit) {
         zwp_text_input_v3_send_preedit_string(ti->res, "", 0, 0);
@@ -359,13 +368,13 @@ void text_input_host_delete(int before, int after) {
         ti->has_preedit = 0;
     }
     for (int i = 0; i < before; i++) {
-        if (!tap_unheld_control(KEY_BACKSPACE)) {
+        if (!tap_unheld_control(KEY_BACKSPACE, generation, target_epoch)) {
             droiddeck_log("text-input", "stopped deleting after the guest text recipient changed");
             return;
         }
     }
     for (int i = 0; i < after; i++) {
-        if (!tap_unheld_control(KEY_DELETE)) {
+        if (!tap_unheld_control(KEY_DELETE, generation, target_epoch)) {
             droiddeck_log("text-input", "stopped deleting after the guest text recipient changed");
             return;
         }

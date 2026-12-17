@@ -82,10 +82,12 @@ static uint32_t g_target_epoch;
 static int g_dispatch_bumps_generation;
 static int g_dispatch_count;
 static int g_hdr_count;
+static int g_delete_count;
 static int g_mirror_count, g_mirror_capture;
 
-int text_input_host_commit(const char *u, size_t n)
+int text_input_host_commit(const char *u, size_t n, uint32_t generation, uint32_t target_epoch)
 {
+    (void)generation; (void)target_epoch;
     struct ev *e;
     if (n == 3 && memcmp(u, "x11", 3) == 0)
         return 0;
@@ -104,7 +106,7 @@ void text_input_host_preedit(const char *u, size_t n, int a, int b)
     (void)u; (void)n; (void)a; (void)b;
 }
 
-void text_input_host_delete(int a, int b) { (void)a; (void)b; }
+void text_input_host_delete(int a, int b, uint32_t generation, uint32_t target_epoch) { (void)a; (void)b; (void)generation; (void)target_epoch; g_delete_count++; }
 void clipboard_host_text(char *u, size_t n) { (void)n; free(u); }
 int droiddeck_on_text_input_fallback(const char *u, int n, int token, uint32_t generation)
 {
@@ -651,6 +653,35 @@ int main(void)
     CHECK(on_wake(g_wake[0], 0, NULL) == 0);
     CHECK(g_n == 0 && droiddeck_key_is_down(KEY_ENTER));
     droiddeck_inject_key(KEY_ENTER, 0);
+
+    /* Cleanup keeps scanning past a foreign action's control message for its own submit. */
+    g_n = 0;
+    g_fallback_accept = 1;
+    g_text_generation = 70;
+    droiddeck_host_text_commit_from("x11", 3, 70, 11);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_fallback_token > 0);
+    int submit_token2 = g_fallback_token;
+    droiddeck_host_text_commit_from("\\t", 1, 70, 0);
+    droiddeck_host_text_commit_from("\\r", 1, 70, 11);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0 && g_n == 0);
+    droiddeck_host_text_input_fallback_complete(submit_token2, DROIDDECK_TEXT_NOT_DELIVERED);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 1 && g_ev[0].kind == 1 && strcmp(g_ev[0].text, "\t") == 0);
+
+    /* A deletion queued for one live target is dropped when mapping changes the target. */
+    g_delete_count = 0;
+    g_text_generation = 71;
+    g_target_epoch = 30;
+    droiddeck_host_text_delete(1, 0);
+    g_target_epoch = 31;
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_delete_count == 0);
+    g_text_generation = 72;
+    g_target_epoch = 32;
+    droiddeck_host_text_delete(0, 1);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_delete_count == 1);
 
     close(g_wake[0]);
     close(g_wake[1]);

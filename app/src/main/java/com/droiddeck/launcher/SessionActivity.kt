@@ -4500,7 +4500,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         return super.dispatchKeyEvent(event)
     }
 
-    private data class HardwarePressKey(val deviceId: Int, val keyCode: Int)
+    private data class HardwarePressKey(val deviceId: Int, val keyCode: Int, val scanCode: Int = 0)
     private enum class HardwareRoute { GUEST, TEXT, SWALLOW }
     private class HardwarePress(
         val route: HardwareRoute,
@@ -4510,8 +4510,15 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val recipient: Int = 0,
     )
 
+    private fun hardwarePressKey(event: KeyEvent): HardwarePressKey =
+        HardwarePressKey(
+            event.deviceId,
+            event.keyCode,
+            if (event.keyCode == KeyEvent.KEYCODE_UNKNOWN) event.scanCode else 0,
+        )
+
     private fun routeHardwareKey(event: KeyEvent): Boolean {
-        val key = HardwarePressKey(event.deviceId, event.keyCode)
+        val key = hardwarePressKey(event)
         val cancelled = cancelledPresses[key]
         if (cancelled?.contains(event.downTime) == true) {
             // A late event of a press that already ended must not touch the press that replaced it.

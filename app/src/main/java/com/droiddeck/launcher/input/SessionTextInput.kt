@@ -288,7 +288,10 @@ private class SessionTextDelivery(private val appContext: Context) {
             }
         } catch (e: IOException) {
             if (isCurrent(received)) Log.w(TAG, "could not hand text to the guest", e)
-            if (!requested) return TextDelivery.NOT_DELIVERED
+            if (!requested) {
+                invalidateFallback()
+                return TextDelivery.NOT_DELIVERED
+            }
             return TextDelivery.UNRESOLVED
         } finally {
             release(live)
@@ -376,9 +379,29 @@ private class SessionTextDelivery(private val appContext: Context) {
             if (!active) return false
             if (fallbackCheckedAt == 0L || now - fallbackCheckedAt >= FALLBACK_CHECK_MS) {
                 fallbackCheckedAt = now
-                fallbackPresent = endpoint().exists() && fallbackPrerequisites()
+                fallbackPresent = endpoint().exists() && fallbackPrerequisites() && fallbackListening()
             }
             return fallbackPresent
+        }
+    }
+
+    /** A killed helper can leave its socket path behind; only a live listener is usable. */
+    private fun fallbackListening(): Boolean {
+        val live = LocalSocket()
+        return try {
+            live.connect(LocalSocketAddress(endpoint().path, LocalSocketAddress.Namespace.FILESYSTEM))
+            true
+        } catch (e: IOException) {
+            false
+        } finally {
+            close(live)
+        }
+    }
+
+    private fun invalidateFallback() {
+        synchronized(lock) {
+            fallbackPresent = false
+            fallbackCheckedAt = 0L
         }
     }
 

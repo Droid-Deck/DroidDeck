@@ -66,7 +66,8 @@ static void host_post_from(enum host_kind kind, const char *text, size_t len, in
     if (kind == HOST_TEXT_COMMIT || kind == HOST_TEXT_PREEDIT || kind == HOST_TEXT_DELETE ||
         kind == HOST_KEY || kind == HOST_SELECT_GAME_FIELD)
         m->generation = generation;
-    if (kind == HOST_TEXT_COMMIT || kind == HOST_KEY || kind == HOST_SELECT_GAME_FIELD)
+    if (kind == HOST_TEXT_COMMIT || kind == HOST_TEXT_DELETE || kind == HOST_KEY ||
+        kind == HOST_SELECT_GAME_FIELD)
         m->target_epoch = droiddeck_ime_target_epoch();
     if (text && len) {
         if (!(m->text = malloc(len + 1))) { free(m); return; }
@@ -184,8 +185,12 @@ static void discard_queued_submit(uint32_t batch) {
     int enter_held = g_ordered_key_down[KEY_ENTER];
     int key_pad_enter_held = g_ordered_key_down[KEY_KPENTER];
     while (m) {
-        /* Submits queued by the same input action share its batch; an unrelated Enter stays. */
-        if (m->batch != batch) break;
+        /* Preserve another action's message and keep looking for this batch's submit. */
+        if (m->batch != batch) {
+            prev = m;
+            m = m->next;
+            continue;
+        }
         int soft_submit = 0;
         if (m->kind == HOST_TEXT_COMMIT) {
             if (m->a || m->len == 0) break;
@@ -315,7 +320,8 @@ static int on_wake(int fd, uint32_t mask, void *data) {
         case HOST_TEXT_COMMIT: {
             if (stale_recipient(m)) break;
             uint32_t generation = text_input_generation();
-            if (!text_input_host_commit(m->text ? m->text : "", m->len)) {
+            if (!text_input_host_commit(m->text ? m->text : "", m->len,
+                                        m->generation, m->target_epoch)) {
                 int token = 0;
                 if (g_next_token == INT_MAX) g_next_token = 1;
                 else g_next_token++;
@@ -344,7 +350,11 @@ static int on_wake(int fd, uint32_t mask, void *data) {
             break;
         case HOST_TEXT_DELETE:
             if (stale_recipient(m)) break;
-            text_input_host_delete(m->a, m->b);
+            if (m->target_epoch != droiddeck_ime_target_epoch()) {
+                droiddeck_log("text-input", "dropped queued deletion after the guest text target changed");
+                break;
+            }
+            text_input_host_delete(m->a, m->b, m->generation, m->target_epoch);
             break;
         case HOST_ZERO_COPY:
             ahb_swapchain_set_mode(m->a, m->b);

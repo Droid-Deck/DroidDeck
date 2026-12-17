@@ -107,6 +107,8 @@ class XBridge:
         lib.XSync.restype = ctypes.c_int
         lib.XQueryKeymap.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
         lib.XQueryKeymap.restype = ctypes.c_int
+        lib.XGetInputFocus.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_int)]
+        lib.XGetInputFocus.restype = ctypes.c_int
         lib.XGetModifierMapping.argtypes = [ctypes.c_void_p]
         lib.XGetModifierMapping.restype = ctypes.POINTER(XModifierKeymap)
         lib.XFreeModifiermap.argtypes = [ctypes.POINTER(XModifierKeymap)]
@@ -138,6 +140,12 @@ class XBridge:
             self.lib.XSync(state.handle, 0)
             self.lib.XCloseDisplay(state.handle)
         self._open_displays.clear()
+
+    def focused_window(self, handle):
+        focus = ctypes.c_ulong(0)
+        revert = ctypes.c_int(0)
+        self.lib.XGetInputFocus(handle, ctypes.byref(focus), ctypes.byref(revert))
+        return focus.value
 
     def target_display(self):
         main = os.environ.get('DISPLAY', '').strip()
@@ -246,11 +254,20 @@ class XBridge:
             available.append((keycode, width, tuple(row)))
         return available
 
-    def type_text(self, state, text, cancelled=None):
+    def type_text(self, state, text, cancelled=None, focus_window=None):
         """Reserve all required mappings before injecting any part of a frame."""
         handle = state.handle
         self.partial_delivery = False
         typed = 0
+        focus_getter = getattr(self, "focused_window", None)
+
+        def focus_unchanged():
+            if focus_window is None or focus_getter is None:
+                return True
+            return focus_getter(handle) == focus_window
+
+        if not focus_unchanged():
+            return False
         needed = []
         seen = set()
         for character in text:
@@ -288,7 +305,7 @@ class XBridge:
             if cancelled is not None and cancelled():
                 self.partial_delivery = typed > 0
                 return False
-            if not _recipient_unchanged(self):
+            if not _recipient_unchanged(self) or not focus_unchanged():
                 self.partial_delivery = typed > 0
                 return False
             keycode = state.codes[_character_keysym(character)]
@@ -419,7 +436,9 @@ def deliver(bridge, text, cancelled=None):
     state = bridge.state(target)
     if state is None:
         return 0
-    if bridge.type_text(state, text, cancelled):
+    get_focus = getattr(bridge, "focused_window", None)
+    focus_window = get_focus(state.handle) if get_focus is not None else None
+    if bridge.type_text(state, text, cancelled, focus_window):
         return 1
     return 2 if getattr(bridge, "partial_delivery", False) else 0
 

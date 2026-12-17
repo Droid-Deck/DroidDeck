@@ -147,10 +147,32 @@ class BottomDesktopPanel(
         super.onDetachedFromWindow()
     }
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+    private val textPressKeys = HashSet<Long>()
+
+    private fun pressId(event: KeyEvent): Long =
+        (event.deviceId.toLong() shl 32) xor (event.keyCode.toLong() and 0xffffffffL)
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (BottomDesktop.state == BottomDesktop.State.RUNNING && !PadBridge.isControllerKeyEvent(event) &&
-            event.keyCode != KeyEvent.KEYCODE_BACK && sendKey(event)) true
-        else super.dispatchKeyEvent(event)
+            event.keyCode != KeyEvent.KEYCODE_BACK) {
+            val id = pressId(event)
+            if (event.action == KeyEvent.ACTION_UP && textPressKeys.remove(id)) return true
+            if (event.action == KeyEvent.ACTION_DOWN && textPressKeys.contains(id)) {
+                if (keyboardHost.visible && keyboardHost.handlesHardwareKey(event)) {
+                    keyboardHost.typeHardwareKey(event)
+                }
+                return true
+            }
+            if (keyboardHost.visible && event.action == KeyEvent.ACTION_DOWN &&
+                keyboardHost.handlesHardwareKey(event)) {
+                textPressKeys.add(id)
+                keyboardHost.typeHardwareKey(event)
+                return true
+            }
+            if (sendKey(event)) return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
 
     private fun sendKey(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount > 0) return true

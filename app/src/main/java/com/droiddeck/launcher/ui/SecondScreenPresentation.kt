@@ -149,6 +149,13 @@ class SecondScreenPresentation(
         keyboardHost?.cancelHardwareTyping()
     }
 
+    /** A hidden keyboard must not keep delivering repeats to a held TEXT press. */
+    private fun invalidateHardwareHost() {
+        val host = keyboardHost ?: return
+        host.cancelHardwareTyping()
+        sessionActivity.forgetHardwareHost(host)
+    }
+
     fun closeFieldKeyboard() {
         if (!fieldKeyboard) return
         keyboardPending = false
@@ -159,6 +166,7 @@ class SecondScreenPresentation(
         fieldKeyboard = false
         imeSeen = false
         keyboardHost?.takeIf { it.shown }?.hide()
+        invalidateHardwareHost()
         keyboardShown.value = false
         onKeyboardClosed()
     }
@@ -179,6 +187,7 @@ class SecondScreenPresentation(
         if (!showsKeyboard || chatView != null) return
         wake()
         keyboardHost?.takeIf { it.shown }?.hide()
+        invalidateHardwareHost()
         keyboardShown.value = false
         keyboardPending = false
         fieldKeyboard = false
@@ -218,6 +227,7 @@ class SecondScreenPresentation(
         if (on) {
             wake()
             keyboardHost?.takeIf { it.shown }?.hide()
+            invalidateHardwareHost()
             keyboardShown.value = false
             ownComposeViews()
             val view = menuView ?: androidx.compose.ui.platform.ComposeView(context).apply {
@@ -367,10 +377,7 @@ class SecondScreenPresentation(
             sessionActivity.refreshClipboard()
             if (keyboardPending) showPendingKeyboard()
         } else {
-            keyboardHost?.let { host ->
-                host.cancelHardwareTyping()
-                sessionActivity.forgetHardwareHost(host)
-            }
+            invalidateHardwareHost()
         }
     }
 

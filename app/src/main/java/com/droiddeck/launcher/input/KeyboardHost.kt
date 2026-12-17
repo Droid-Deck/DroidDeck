@@ -141,7 +141,8 @@ class KeyboardHost(
         if (event.action != KeyEvent.ACTION_DOWN) return false
         val control = hardwareControl(event.keyCode)
         if (control != null) {
-            return !event.isShiftPressed && !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed
+            return !event.isShiftPressed && !event.isCtrlPressed && !event.isAltPressed &&
+                !event.isMetaPressed && !event.isFunctionPressed && !event.isSymPressed
         }
         if (!printableModifiers(event)) return false
         val ch = event.unicodeChar
@@ -379,11 +380,13 @@ class KeyboardHost(
         private val controlRoutes = HashMap<Int, Boolean>()
 
         override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean = batched {
+            val recipient = recipientGeneration()
+            val staleComposition = composingText.isNotEmpty() && composingRecipient != recipient
             composingText = ""
             composingCursor = 0
             deadAccent = 0
             deadAccentRecipient = 0
-            emit(text, recipientGeneration(), false)
+            if (!staleComposition) emit(text, recipient, false)
             return@batched true
         }
 
