@@ -3448,7 +3448,11 @@
     <string name="storage_droiddeck_uses">Το DroidDeck χρησιμοποιεί %1$s. Μετρήθηκε στις %2$s.</string>
     <string name="storage_rescanning">νέα μέτρηση…</string>
     <string name="storage_other_apps">Άλλες εφαρμογές Android</string>
-    <string name="storage_safe_now">Μπορούν να ελευθερωθούν τώρα</string>
+    <string name="storage_safe_now">Δυνητικά ελευθερώσιμος χώρος</string>
+    <string name="storage_safe_hint_protected">Η εκτίμηση εξαιρεί τα προστατευμένα υπόλοιπα προθέματα παιχνιδιών· το παράθυρο καθαρισμού δείχνει τι μπορεί να ελευθερωθεί με ενεργή την προστασία.</string>
+    <string name="storage_keep_game_files">Διατήρηση τοπικών αρχείων παιχνιδιών</string>
+    <string name="storage_keep_game_files_detail">Παραλείπει τα υπόλοιπα προθέματα παιχνιδιών και τις cache shader. Απενεργοποιήστε το για να συμπεριληφθούν στον καθαρισμό.</string>
+    <string name="storage_only_game_files">Απομένουν μόνο προστατευμένα αρχεία παιχνιδιών.</string>
     <string name="storage_safe_hint">Αχρησιμοποίητα περιβάλλοντα, υπολείμματα, παλιά αρχεία καταγραφής</string>
     <string name="storage_clean_up">Καθαρισμός…</string>
     <string name="storage_session_running">Σταμάτησε τη συνεδρία για να καθαρίσεις ή να διαγράψεις κάτι. Τα μεγέθη παραμένουν ορατά.</string>
