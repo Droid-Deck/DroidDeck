@@ -76,6 +76,7 @@ const char *vkp_gpu_name(void);
 
 int vkp_ready(void);
 int vkp_has_window(void);
+/* False on timeout or when GPU quarantine prevents a safe handoff. */
 int vkp_wait_window_request(int timeout_ms);
 int vkp_device_lost(void);
 /* Compositor thread only. Submitted reads may still be pending: retain imported

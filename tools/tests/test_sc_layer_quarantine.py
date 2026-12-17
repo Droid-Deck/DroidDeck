@@ -25,10 +25,11 @@ HARNESS = r'''
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 typedef struct { int refs; } AHardwareBuffer;
 typedef struct ASurfaceControl ASurfaceControl;
-typedef struct ANativeWindow ANativeWindow;
+typedef struct ANativeWindow { int refs; } ANativeWindow;
 typedef struct { int32_t left, top, right, bottom; } ARect;
 #define POOL_MAX 5
 #define SC_LAYER_COUNT 2
@@ -38,6 +39,22 @@ struct vkp_image { int unused; };
 static struct layer g_layers[SC_LAYER_COUNT];
 static struct { int state; } api;
 static int g_dev_state, g_pending_cb;
+static pthread_mutex_t g_req_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_req_condition = PTHREAD_COND_INITIALIZER;
+static ANativeWindow *g_req_window, *g_window;
+static int g_req_pending, g_req_detached;
+static uint64_t g_req_generation, g_req_processed;
+static int g_req_handoff_ok = 1;
+static int g_swap_hdr_unavailable, g_swap_fail_logged;
+static int64_t g_swap_retry_at_ns;
+static int quarantine_on_idle;
+static void destroy_swapchain(void) {
+    if (quarantine_on_idle) g_dev_state = -3;
+}
+static void ANativeWindow_release(ANativeWindow *window) {
+    assert(window->refs > 0);
+    --window->refs;
+}
 static unsigned base_hides, initializations, retirements, ahb_releases;
 static unsigned destroyed, queue_drops, callback_resets;
 static unsigned t2_releases, t2_flushes, forgotten_views;
@@ -76,7 +93,26 @@ static void vkp_image_destroy(struct vkp_image *img) {
     free(img);
 }
 /* PRODUCTION_FUNCTIONS */
+static int test_handoff(const char *test) {
+    ANativeWindow window = {.refs = 2};
+    g_window = &window;
+    g_dev_state = strcmp(test, "quarantined") == 0 ? -3 : 1;
+    quarantine_on_idle = strcmp(test, "idle-failure") == 0;
+    vk_present_set_window(NULL);
+    if (strcmp(test, "rebound") == 0) vk_present_set_window(&window);
+    assert(vkp_apply_window_request());
+    assert(vkp_wait_window_request(100) == (g_dev_state != -3));
+    assert(!g_req_pending && g_req_processed == g_req_generation);
+    if (strcmp(test, "quarantined") == 0) {
+        assert(!base_hides && !retirements && !queue_drops);
+        vk_present_set_window(NULL);
+        assert(!vkp_apply_window_request());
+        assert(!vkp_wait_window_request(100));
+    }
+    return 0;
+}
 int main(int argc, char **argv) {
+    if (argc == 2) return test_handoff(argv[1]);
     assert(argc == 4);
     g_dev_state = atoi(argv[1]); api.state = atoi(argv[2]);
     const int repeats = atoi(argv[3]);
@@ -140,7 +176,11 @@ class ScLayerQuarantineTest(unittest.TestCase):
         production = '\n'.join([function(vk, 'vkp_completion_unknown'),
                                 function(sc, 'layer_of'),
                                 function(sc, 'drain_and_free_pools'),
-                                function(sc, 'sc_layer_window_gone')])
+                                function(sc, 'sc_layer_window_gone'),
+                                function(vk, 'vk_present_set_window'),
+                                function(vk, 'finish_window_request'),
+                                function(vk, 'vkp_wait_window_request'),
+                                function(vk, 'vkp_apply_window_request')])
         probe = HARNESS.replace('/* PRODUCTION_STRUCTS */', structs)
         probe = probe.replace('/* PRODUCTION_FUNCTIONS */', production)
         cls.tmp = tempfile.TemporaryDirectory(prefix='droiddeck-window-quarantine-')
@@ -162,6 +202,13 @@ class ScLayerQuarantineTest(unittest.TestCase):
         result = subprocess.run([str(self.binary), str(state), str(api), str(repeats)],
                                 capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_surface_handoff_reports_the_outcome(self):
+        for case in ('healthy', 'quarantined', 'idle-failure', 'rebound'):
+            with self.subTest(case=case):
+                result = subprocess.run([str(self.binary), case],
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_unknown_completion_retains_ahb_image_fd_and_layer(self):
         self.run_scenario(-3)
