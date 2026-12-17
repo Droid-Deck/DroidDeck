@@ -4,6 +4,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SteamCompatibilityTest {
+    @Test fun delayedToolUpdatesOnlyTheCurrentLaunch() {
+        val visits = SteamVisits()
+        visits.observe(42, "Game", 10)
+        assertTrue(visits.awaitingTool(42, 12))
+        assertFalse(visits.awaitingTool(43, 12))
+        assertFalse(visits.awaitingTool(42, 100_000))
+        visits.observe(42, "Game", 20, "Machlator")
+        assertEquals("Machlator", visits.entries.single().tool)
+        assertEquals(10L, visits.entries.single().start)
+        assertFalse(visits.awaitingTool(42, 22))
+        visits.clear()
+        assertFalse(visits.awaitingTool(42, 23))
+    }
+
     @Test fun filtersKeepMatchingEvidenceSeparateFromMacResults() {
         val game = SteamCompatibility.parse(sequenceOf(
             "1562430\tDREDGE\tAYN Thor\t2026-10\tgreat\tdefault settings",

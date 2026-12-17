@@ -119,6 +119,8 @@ import com.droiddeck.launcher.input.TouchpadGestures
 import com.droiddeck.launcher.input.TouchscreenGestures
 import com.droiddeck.launcher.input.ScrollTouchGestures
 import com.droiddeck.launcher.runtime.LinuxRuntime
+import com.droiddeck.launcher.session.CompatibilityLaunch
+import com.droiddeck.launcher.session.steamVisits
 import com.droiddeck.launcher.session.ContentCadence
 import com.droiddeck.launcher.session.LoadingState
 import com.droiddeck.launcher.hud.DroidDeckHudConfig
@@ -1557,14 +1559,16 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                             }
                             id to activeGame
                         }
-                        if (target.first != frameGenActiveGameId) {
+                        if (target.first != frameGenActiveGameId || steamVisits.awaitingTool(target.first)) {
                             val steamGame = target.second?.takeIf { Library.fromSteamClient(it) }
-                            val launch = if (steamGame == null || !com.droiddeck.launcher.session.steamVisits.enabled) null else
+                            val launch = if (steamGame == null || !steamVisits.enabled) null else
                                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                    com.droiddeck.launcher.session.CompatibilityLaunch.read(this@SessionActivity, steamGame.profileKey)
+                                    CompatibilityLaunch.read(this@SessionActivity, steamGame.profileKey)
                                 }
-                            com.droiddeck.launcher.session.steamVisits.observe(target.first, steamGame?.name,
+                            steamVisits.observe(target.first, steamGame?.name,
                                 tool = launch?.tool.orEmpty(), settings = launch?.settings.orEmpty())
+                        }
+                        if (target.first != frameGenActiveGameId) {
                             val previousActiveGameId = frameGenActiveGameId
                             frameGenActiveGameId = target.first
                             com.droiddeck.launcher.power.PowerManager.setSteamGame(target.first?.toString())

@@ -88,6 +88,11 @@ internal class SteamVisits {
         private set
     val activeId get() = entries.firstOrNull()?.takeIf { it.end == null }?.id
 
+    fun awaitingTool(id: Long?, now: Long = SystemClock.elapsedRealtime()): Boolean {
+        val active = entries.firstOrNull() ?: return false
+        return active.id == id && active.end == null && active.tool.isEmpty() && now - active.start < 90_000L
+    }
+
     fun setRecording(value: Boolean) {
         enabled = value
         if (!value) clear()
@@ -99,7 +104,12 @@ internal class SteamVisits {
     fun observe(id: Long?, name: String?, now: Long = SystemClock.elapsedRealtime(), tool: String = "", settings: String = "") {
         if (!enabled) return
         val active = entries.firstOrNull()?.takeIf { it.end == null }
-        if (active?.id == id) return
+        if (active?.id == id) {
+            if (active != null && active.tool.isEmpty() && tool.isNotEmpty()) {
+                entries = listOf(active.copy(tool = tool, settings = settings)) + entries.drop(1)
+            }
+            return
+        }
         val closed = if (active == null) entries else listOf(active.copy(end = now)) + entries.drop(1)
         entries = if (id == null || name == null) closed else (listOf(SteamVisit(id, name, now, tool = tool, settings = settings)) + closed).take(20)
     }
