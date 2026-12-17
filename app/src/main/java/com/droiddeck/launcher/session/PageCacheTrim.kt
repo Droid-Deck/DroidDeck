@@ -1,5 +1,8 @@
 package com.droiddeck.launcher.session
 
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import java.io.File
 import java.io.IOException
@@ -8,14 +11,41 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import java.util.function.BooleanSupplier
 
 internal object PageCacheTrim {
     private const val TAG = "PageCacheTrim"
     internal const val MIN_FILE_BYTES = 8L shl 20
-    private const val POLL_MS = 3000L
-    private const val RESCAN_MS = 120_000L
+    private const val POLL_MS = 500L
+    internal const val RESCAN_MS = 120_000L
+    private val generation = AtomicLong()
+    private val library = RecentScan()
 
     data class Mem(val freeKb: Long, val fileKb: Long)
+    internal enum class Coverage { COMPLETE, PARTIAL }
+    internal class Scan(val root: File, val at: Long, val files: List<ByteArray>, val coverage: Coverage = Coverage.COMPLETE)
+
+    internal class RecentScan {
+      private var last: Scan? = null
+
+      @Synchronized fun lookup(root: File, now: Long): Scan? {
+        expire(now)
+        return last?.takeIf { it.root == root }
+      }
+
+      @Synchronized fun publish(scan: Scan, active: BooleanSupplier): Boolean {
+        if (!active.asBoolean) return false
+        last = scan
+        return true
+      }
+
+      @Synchronized fun expire(now: Long) {
+        if (last?.let { stale(it.at, now) } == true) last = null
+      }
+    }
 
     fun parse(meminfo: String): Mem? {
         fun field(name: String) = Regex("""(?m)^$name:\s+(\d+) kB""").find(meminfo)?.groupValues?.get(1)?.toLongOrNull()
@@ -24,34 +54,129 @@ internal object PageCacheTrim {
         return Mem(free, file)
     }
 
+    // On some Qualcomm devices file pages live only in the Normal zone and lmkd judges free memory by
+    // that zone alone, so every MB of cache read after a trim uses up the headroom the trim made
+    // there, while MemFree still counts the Movable zone's gigabytes. A game's load reads 1 GB/s.
     fun shouldTrim(mem: Mem, baselineFileKb: Long): Boolean {
         val built = mem.fileKb - baselineFileKb
-        return (mem.freeKb < 2560 * 1024 && built >= 768 * 1024) ||
-            (mem.freeKb < 1024 * 1024 && built >= 128 * 1024)
+        return built >= 256 * 1024 || (mem.freeKb < 1024 * 1024 && built >= 128 * 1024)
     }
 
-    fun start(roots: () -> List<File>, alive: () -> Boolean) {
+    internal fun stale(listedAt: Long, now: Long) = now - listedAt >= RESCAN_MS
+
+    /** Files no trim has advised: those new in a refreshed list, or a whole list a trim needed before it was made. */
+    internal fun unadvised(old: List<ByteArray>?, new: List<ByteArray>, missed: Boolean): List<ByteArray> {
+        if (missed) return new
+        if (old == null) return emptyList()
+        val known = old.mapTo(HashSet()) { String(it, Charsets.ISO_8859_1) }
+        return new.filter { String(it, Charsets.ISO_8859_1) !in known }
+    }
+
+    internal class Lists(private val localRoot: File, private val recent: RecentScan) {
+        private val scans = HashMap<File, Scan>()
+        private val missed = HashSet<File>()
+        private val late = ArrayList<ByteArray>()
+
+        private fun current(root: File, now: Long): Scan? {
+          if (root == localRoot) return scans[root]
+          return scans[root] ?: recent.lookup(root, now)?.also { scans[root] = it }
+        }
+
+        @Synchronized fun needsScan(root: File, now: Long) = current(root, now).let { it == null || stale(it.at, now) }
+
+        @Synchronized fun publish(scan: Scan, active: BooleanSupplier): Boolean {
+            val root = scan.root
+            if (root == localRoot || scan.coverage == Coverage.PARTIAL) {
+              if (!active.asBoolean) return false
+            } else if (!recent.publish(scan, active)) return false
+            late += unadvised(scans.put(root, scan)?.files, scan.files, missed.remove(root))
+            return true
+        }
+
+        @Synchronized fun forTrim(root: File, now: Long): List<ByteArray>? =
+          current(root, now)?.files ?: null.also { missed += root }
+
+        @Synchronized fun takeLate(): List<ByteArray> = ArrayList(late).also { late.clear() }
+    }
+
+    internal fun untilCancelled(alive: () -> Boolean): BooleanSupplier {
+      var active = true
+      return BooleanSupplier {
+        active = active && alive()
+        active
+      }
+    }
+
+    fun start(localRoot: File, libraryRoot: () -> File?, alive: () -> Boolean) {
+        fun roots() = listOfNotNull(localRoot, libraryRoot()).filter(File::isDirectory)
+        // A new service instance can start while the previous instance is still scanning.
+        val id = synchronized(library) {
+          library.expire(SystemClock.elapsedRealtime())
+          generation.incrementAndGet()
+        }
+        val active = BooleanSupplier { generation.get() == id && alive() }
+        val lists = Lists(localRoot, library)
+        val refresh = LinkedBlockingQueue<Unit>(1)
+        // Walking the guest tree takes 15 s and more on some devices, longer than a game's load takes to bring
+        // on a low-memory kill, so the lists are made on their own thread from the start and a trim never waits.
+        Thread({
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            while (active.asBoolean) {
+                runCatching {
+                    for (root in roots()) {
+                        if (!active.asBoolean) return@Thread
+                        val began = SystemClock.elapsedRealtime()
+                        if (!lists.needsScan(root, began)) continue
+                        val collecting = untilCancelled { active.asBoolean }
+                        val found = scan(root, collecting)
+                        if (!lists.publish(found, collecting)) return@Thread
+                        if (root != localRoot && found.coverage == Coverage.COMPLETE) Handler(Looper.getMainLooper()).postDelayed({
+                          library.expire(SystemClock.elapsedRealtime())
+                        }, RESCAN_MS)
+                        Log.i(TAG, "scan: ${found.files.size} files, ${found.at - began} ms")
+                    }
+                }.onFailure { Log.w(TAG, "scan failed: $it") }
+                while (active.asBoolean && refresh.poll(1, TimeUnit.SECONDS) == null) Unit
+            }
+        }, "page-cache-list").apply { isDaemon = true }.start()
         Thread({
             var baseline = 0L
-            var files = emptyList<File>()
-            var scanned = 0L
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            fun advise(files: List<ByteArray>): Boolean {
+                for (path in files) {
+                    if (!active.asBoolean) return false
+                    PageCacheNative.fadviseDontNeed(path)
+                }
+                return true
+            }
             var trims = 0
             var failureLogged = false
-            while (alive()) {
+            while (active.asBoolean) {
                 runCatching {
+                    val late = lists.takeLate()
+                    if (late.isNotEmpty()) {
+                        if (!advise(late)) return@Thread
+                        parse(File("/proc/meminfo").readText())?.let { baseline = minOf(baseline, it.fileKb) }
+                        Log.i(TAG, "advised ${late.size} files listed after a trim needed them")
+                    }
                     val mem = parse(File("/proc/meminfo").readText())
                     if (mem != null && shouldTrim(mem, baseline)) {
-                        val now = System.currentTimeMillis()
-                        if (now - scanned > RESCAN_MS) {
-                            files = roots().flatMap { root -> bigFiles(root) }
-                            scanned = now
-                        }
                         val began = System.nanoTime()
-                        files.forEach(::drop)
-                        val after = parse(File("/proc/meminfo").readText())
+                        var count = 0
+                        var after: Mem? = mem
+                        // Reclaim local files before those behind Android's SD card provider.
+                        for (root in roots()) {
+                            if (!active.asBoolean) return@Thread
+                            if (!shouldTrim(after ?: mem, baseline)) break
+                            val files = lists.forTrim(root, SystemClock.elapsedRealtime()) ?: continue
+                            if (!advise(files)) return@Thread
+                            count += files.size
+                            after = parse(File("/proc/meminfo").readText())
+                        }
                         baseline = after?.fileKb ?: mem.fileKb
                         trims++
-                        Log.i(TAG, "trim #$trims: free ${mem.freeKb / 1024} -> ${after?.freeKb?.div(1024)} MB, file cache ${mem.fileKb / 1024} -> ${after?.fileKb?.div(1024)} MB, ${files.size} files, ${(System.nanoTime() - began) / 1_000_000} ms")
+                        Log.i(TAG, "trim #$trims: free ${mem.freeKb / 1024} -> ${after?.freeKb?.div(1024)} MB, file cache ${mem.fileKb / 1024} -> ${after?.fileKb?.div(1024)} MB, $count files, ${(System.nanoTime() - began) / 1_000_000} ms")
+                        refresh.offer(Unit)
                     }
                 }.onFailure {
                     if (!failureLogged) Log.w(TAG, "trim failed: $it")
@@ -90,15 +215,22 @@ internal object PageCacheTrim {
         return out
     }
 
-    private fun drop(file: File) {
-        PageCacheNative.fadviseDontNeed(file.path)
+    private fun scan(root: File, active: BooleanSupplier): Scan {
+        val paths = ArrayList<ByteArray>()
+        val status = PageCacheNative.collect(root.absolutePath.toByteArray(), MIN_FILE_BYTES, paths, active)
+        val files = if (status == PageCacheNative.FALLBACK) bigFiles(root).map { it.path.toByteArray() } else paths
+        val coverage = if (status == PageCacheNative.COMPLETE) Coverage.COMPLETE else Coverage.PARTIAL
+        return Scan(root, SystemClock.elapsedRealtime(), files, coverage)
     }
 }
 
 internal object PageCacheNative {
+    const val FALLBACK = 0
+    const val COMPLETE = 1
     init {
         System.loadLibrary("sdnative")
     }
 
-    @JvmStatic external fun fadviseDontNeed(path: String): Int
+    @JvmStatic external fun collect(root: ByteArray, minimum: Long, results: ArrayList<ByteArray>, active: BooleanSupplier): Int
+    @JvmStatic external fun fadviseDontNeed(path: ByteArray): Int
 }

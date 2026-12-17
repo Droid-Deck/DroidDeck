@@ -65,6 +65,9 @@ static void wl_buffer_send_release(struct wl_resource *r) { ++r->releases; }
 static void wl_display_flush_clients(void *d) {}
 static int timerfd_settime(int fd, int flags, const struct itimerspec *v, void *old) { last_timer = *v; return 0; }
 static void perf_note_release(int64_t since) {}
+static void vkp_queue_settle(void) {}
+static uint64_t vkp_queue_mark(void) { return 0; }
+static int vkp_queue_passed(uint64_t mark) { return 1; }
 static int64_t now_ns(void) { return 1000000000LL; }
 static void vkp_image_destroy(struct vkp_image *img) { ++image_destroys; }
 static void AHardwareBuffer_release(AHardwareBuffer *ahb) { ++ahb_releases; }

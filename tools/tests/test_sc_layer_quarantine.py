@@ -32,13 +32,16 @@ typedef struct ANativeWindow ANativeWindow;
 typedef struct { int32_t left, top, right, bottom; } ARect;
 #define POOL_MAX 5
 #define SC_LAYER_COUNT 2
+#define SC_LAYER_GAME 0
 struct vkp_image { int unused; };
 /* PRODUCTION_STRUCTS */
 static struct layer g_layers[SC_LAYER_COUNT];
 static struct { int state; } api;
 static int g_dev_state, g_pending_cb;
 static unsigned base_hides, initializations, retirements, ahb_releases;
-static unsigned destroyed;
+static unsigned destroyed, queue_drops, callback_resets;
+static unsigned t2_releases, t2_flushes, forgotten_views;
+static int g_t2_callbacks_set;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static int64_t now_ns(void) { return 0; }
 static void droiddeck_log(const char *tag, const char *format, ...) {
@@ -47,6 +50,24 @@ static void droiddeck_log(const char *tag, const char *format, ...) {
 static void base_hide(int gone) { assert(gone == 1); ++base_hides; }
 static void layers_init(void) { ++initializations; }
 static void retire_sc(struct layer *l) { (void)l; ++retirements; }
+static void queue_drop(struct layer *l) {
+    assert(l == &g_layers[SC_LAYER_GAME]);
+    ++queue_drops;
+}
+static void vkp_framegen_set_t2_callbacks(const void *callbacks) {
+    assert(!callbacks);
+    ++callback_resets;
+}
+static void vkp_framegen_t2_forget_fd(int fd) { (void)fd; }
+static void vkp_image_forget_storage_view(struct vkp_image *img) {
+    assert(img);
+    ++forgotten_views;
+}
+static void t2_in_release(struct layer *l, int force_all) {
+    assert(l == &g_layers[SC_LAYER_GAME] && force_all);
+    ++t2_releases;
+}
+static void t2_flush_retired(void) { ++t2_flushes; }
 static void AHardwareBuffer_release(AHardwareBuffer *ahb) {
     assert(ahb->refs == 1); --ahb->refs; ++ahb_releases;
 }
@@ -59,6 +80,7 @@ int main(int argc, char **argv) {
     assert(argc == 4);
     g_dev_state = atoi(argv[1]); api.state = atoi(argv[2]);
     const int repeats = atoi(argv[3]);
+    g_t2_callbacks_set = 1;
     for (int i=0; i<SC_LAYER_COUNT; ++i)
         for (int j=0; j<POOL_MAX; ++j) g_layers[i].slots[j].release_fd = -1;
     struct vkp_image *img = calloc(1, sizeof(*img)); assert(img);
@@ -73,22 +95,31 @@ int main(int argc, char **argv) {
     if (g_dev_state == -3) {
         assert(!ahb_releases && ahb.refs == 1);
         assert(!base_hides && !initializations && !retirements);
-        assert(!destroyed);
+        assert(!destroyed && !forgotten_views);
+        assert(!queue_drops && !callback_resets && g_t2_callbacks_set);
+        assert(!t2_releases && !t2_flushes);
         assert(memcmp(before,g_layers,sizeof(before)) == 0);
         assert(fcntl(pipefd[0],F_GETFD) >= 0);
         free(img); close(pipefd[0]);
     } else if (api.state == 1) {
         assert(base_hides == (unsigned)repeats);
-        assert(initializations == (unsigned)repeats);
+        assert(initializations == (unsigned)(2 * repeats));
+        assert(queue_drops == (unsigned)repeats);
+        assert(callback_resets == (unsigned)repeats && !g_t2_callbacks_set);
+        assert(t2_releases == (unsigned)repeats);
+        assert(t2_flushes == (unsigned)repeats);
         assert(retirements == (unsigned)(SC_LAYER_COUNT*repeats));
         assert(ahb_releases == 1 && ahb.refs == 0);
-        assert(destroyed == 1);
+        assert(destroyed == 1 && forgotten_views == 1);
         assert(!slot->img && !slot->ahb && !slot->busy && slot->release_fd == -1);
         assert(!g_layers[0].first_logged);
         errno=0; assert(fcntl(pipefd[0],F_GETFD) == -1 && errno == EBADF);
     } else {
         assert(base_hides == (unsigned)repeats);
-        assert(!initializations && !retirements && !ahb_releases);
+        assert(initializations == (unsigned)repeats);
+        assert(queue_drops == (unsigned)repeats);
+        assert(callback_resets == (unsigned)repeats && !g_t2_callbacks_set);
+        assert(!retirements && !ahb_releases && !t2_releases && !t2_flushes);
         assert(memcmp(before,g_layers,sizeof(before)) == 0);
         free(img); close(pipefd[0]);
     }
@@ -107,6 +138,7 @@ class ScLayerQuarantineTest(unittest.TestCase):
         structs = '\n'.join(re.search(r'struct ' + name + r' \{.*?\n\};', sc, re.S).group()
                             for name in ('slot', 'layer'))
         production = '\n'.join([function(vk, 'vkp_completion_unknown'),
+                                function(sc, 'layer_of'),
                                 function(sc, 'drain_and_free_pools'),
                                 function(sc, 'sc_layer_window_gone')])
         probe = HARNESS.replace('/* PRODUCTION_STRUCTS */', structs)
@@ -149,7 +181,7 @@ class ScLayerQuarantineTest(unittest.TestCase):
     def test_uninitialized_device_keeps_existing_cleanup(self):
         self.run_scenario(0)
 
-    def test_healthy_no_api_keeps_base_hide_only(self):
+    def test_healthy_no_api_clears_queue_and_hides_base(self):
         self.run_scenario(1, api=0)
 
 

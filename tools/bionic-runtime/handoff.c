@@ -87,6 +87,12 @@ static const char *rewrite_path(const char *path, char *out, size_t size) {
     return path;
 }
 
+// The pid translation of a session restored from a snapshot (hook/procpids.c) is the native hook's: this
+// shim's programs are not restored, so the pids they see are the real ones.
+static int proc_pids_on(void) { return 0; }
+static int g_pid_real(int pid) { return pid; }
+static int g_pid_virtual(int pid) { return pid; }
+
 // The native hook's SIGCHLD handling (hook/signals.c) is not part of this shim: its programs record their
 // first parent for the session's subreapers, and reap nothing themselves.
 static void ddnatv_manage_sigchld(void) {}

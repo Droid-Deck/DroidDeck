@@ -14,6 +14,7 @@ struct droiddeck_color;
 struct vkp_hdr_frame;
 
 enum sc_layer_id { SC_LAYER_GAME = 0, SC_LAYER_OVERLAY = 1, SC_LAYER_COUNT = 2 };
+enum sc_overlay_result { SC_OVERLAY_FAILED = -1, SC_OVERLAY_NONE, SC_OVERLAY_SHOWN, SC_OVERLAY_DROPPED };
 
 int sc_layer_available(void);
 #define SC_LAYER_AHB_USAGE_VENDOR_UBWC (1ULL << 28)
@@ -45,6 +46,12 @@ int sc_layer_overlay_affordable(void);
 int sc_layer_queues(void);
 
 int sc_layer_present_overlay(struct vkp_image *src, const int geo[8], int translucent);
+
+/* Shows the queued frames (vk_present.h) that can be shown. With make_room the engine's answer for the oldest one is waited
+ * for when the queue is full. Pictures that the display has no place for yet hold it up for 100 ms at most. queue_fd is
+ * readable when the pictures that go to the display next are finished (-1: there are none). */
+void sc_layer_queue_pump(int make_room);
+int sc_layer_queue_fd(void);
 
 void sc_layer_hide(void);
 int sc_layer_base_black(int width, int height);
