@@ -11,12 +11,9 @@ import subprocess
 import tempfile
 import unittest
 
-# From the root as tools.tests.<name>, or with this folder on the path (CI, direct runs, another `tools` package).
-try:
-    from tools.tests.test_vk_pending_completion import function
-except ModuleNotFoundError as e:
-    if e.name not in ('tools', 'tools.tests'):
-        raise
+if __package__:
+    from .test_vk_pending_completion import function
+else:
     from test_vk_pending_completion import function
 
 ROOT = Path(__file__).resolve().parents[2]
