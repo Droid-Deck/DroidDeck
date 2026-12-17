@@ -126,6 +126,9 @@ class FramegenQueueTest(unittest.TestCase):
     def test_failed_display_watch_rechecks_the_fence_without_another_render(self):
         self.check('display-watch-failure')
 
+    def test_retry_timer_failure_stops_the_picture_before_submission_and_recovers(self):
+        self.check('display-retry-unavailable')
+
     def test_destroying_a_surface_during_android_fence_handoff_keeps_the_result(self):
         self.check('display-handoff-destroy')
         self.check('display-disconnect')

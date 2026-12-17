@@ -1384,6 +1384,17 @@ static int64_t display_presented_ns(int fd) {
     return when ? when : now_ns();
 }
 
+static int g_feedback_retry_fd = -1;
+static struct wl_event_source *g_feedback_retry;
+static unsigned g_feedback_pending;
+
+static void close_feedback_retry(void) {
+    if (g_feedback_retry) wl_event_source_remove(g_feedback_retry);
+    if (g_feedback_retry_fd >= 0) close(g_feedback_retry_fd);
+    g_feedback_retry = NULL;
+    g_feedback_retry_fd = -1;
+}
+
 /* Shutdown and slot reuse can beat either Wayland watch. Take the callback result and
  * invalidate its serial together, then check the fence without waiting or holding the lock. */
 static void finish_feedback(struct queued_feedback *f) {
@@ -1400,6 +1411,8 @@ static void finish_feedback(struct queued_feedback *f) {
         close(fence);
     }
     f->owner = NULL;
+    if (!--g_feedback_pending && timerfd_settime(g_feedback_retry_fd, 0, &(struct itimerspec){0}, NULL) != 0)
+        close_feedback_retry();
     if (when > 0) feedback_present_all(&f->list, when);
     else g_pace.undrawn += feedback_discard_all(&f->list);
 }
@@ -1413,15 +1426,10 @@ static void detach_display_feedback(struct surface *s) {
         if (g_queued_feedback[i].owner == s) g_queued_feedback[i].owner = NULL;
 }
 
-static struct wl_event_source *g_feedback_retry;
-static int g_feedback_retry_armed;
-
 static void finish_display_feedback(void) {
-    if (g_feedback_retry) wl_event_source_remove(g_feedback_retry);
-    g_feedback_retry = NULL;
-    g_feedback_retry_armed = 0;
     for (size_t i = 0; i < sizeof(g_queued_feedback) / sizeof(g_queued_feedback[0]); i++)
         if (g_queued_feedback[i].serial) finish_feedback(&g_queued_feedback[i]);
+    close_feedback_retry();
 }
 
 /* SurfaceControl can call back on any thread, including after a slot was cancelled and reused. */
@@ -1450,24 +1458,32 @@ static int display_fence_ready(int fd) {
     return r > 0;
 }
 
-/* A failed watch cannot cancel an Android transaction. Poll only the unwatched
- * fences on one timer, including when the game has stopped drawing. */
-static int retry_display_feedback(void *data) {
-    (void)data;
-    g_feedback_retry_armed = 0;
-    int pending = 0;
+static int retry_display_feedback(int fd, uint32_t mask, void *data) {
+    (void)mask; (void)data;
+    uint64_t ticks;
+    while (read(fd, &ticks, sizeof(ticks)) < 0 && errno == EINTR) {}
     for (size_t i = 0; i < sizeof(g_queued_feedback) / sizeof(g_queued_feedback[0]); i++) {
         struct queued_feedback *f = &g_queued_feedback[i];
-        if (!f->serial || f->wake >= 0 || f->source) continue;
-        if (display_fence_ready(f->fence)) finish_feedback(f);
-        else pending = 1;
+        if (f->serial && f->wake < 0 && !f->source && display_fence_ready(f->fence))
+            finish_feedback(f);
     }
-    if (pending) {
-        if (!g_feedback_retry)
-            g_feedback_retry = wl_event_loop_add_timer(wl_display_get_event_loop(g_display), retry_display_feedback, NULL);
-        if (g_feedback_retry && wl_event_source_timer_update(g_feedback_retry, 8) == 0)
-            g_feedback_retry_armed = 1;
+    return 0;
+}
+
+/* Reserve a periodic fallback before submitting to Android. A failed fence watch
+ * must not require allocating or rearming another event source after submission. */
+static int ensure_feedback_retry(void) {
+    if (g_feedback_pending) return 1;
+    if (g_feedback_retry_fd < 0) {
+        g_feedback_retry_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
+        if (g_feedback_retry_fd < 0) return 0;
+        g_feedback_retry = wl_event_loop_add_fd(wl_display_get_event_loop(g_display), g_feedback_retry_fd,
+                                                WL_EVENT_READABLE, retry_display_feedback, NULL);
     }
+    const struct timespec period = {.tv_nsec = 32000000};
+    const struct itimerspec timer = {.it_value = period, .it_interval = period};
+    if (g_feedback_retry && timerfd_settime(g_feedback_retry_fd, 0, &timer, NULL) == 0) return 1;
+    close_feedback_retry();
     return 0;
 }
 
@@ -1488,7 +1504,7 @@ static int on_picture_completed(int fd, uint32_t mask, void *data) {
     }
     f->source = wl_event_loop_add_fd(wl_display_get_event_loop(g_display), fence,
                                      WL_EVENT_READABLE, on_display_presented, f);
-    if (!f->source && !g_feedback_retry_armed) retry_display_feedback(NULL);
+    if (!f->source && display_fence_ready(fence)) finish_feedback(f);
     return 0;
 }
 
@@ -1532,10 +1548,13 @@ static void layer_feedback(struct surface *s, struct sc_layer_submission submiss
     if (wake >= 0) {
         f->source = wl_event_loop_add_fd(wl_display_get_event_loop(g_display), wake,
                                          WL_EVENT_READABLE, on_picture_completed, f);
-        if (!f->source) {
+        if (!f->source || !ensure_feedback_retry()) {
+            if (f->source) wl_event_source_remove(f->source);
+            f->source = NULL;
             close(wake);
             goto unavailable;
         }
+        g_feedback_pending++;
         pthread_mutex_lock(&g_feedback_lock);
         if (++serial == 0) ++serial;
         f->serial = serial;
@@ -5396,8 +5415,6 @@ static struct wl_event_source *g_stats_timer;
 volatile unsigned g_zero_copy_last;
 
 static int on_stats_timer(void *data) {
-    /* Also recover if the loop could not allocate or arm the short retry timer. */
-    if (!g_feedback_retry_armed) retry_display_feedback(NULL);
     int windows = 0;
     struct surface *s;
     wl_list_for_each(s, &g_toplevels, toplevel_link) windows++;

@@ -743,23 +743,26 @@ static struct wl_event_source {
     void *data;
 } watch, events[64], *g_pictures_source, *g_answer_source;
 static int fail_watch, watches, removals;
+#include <sys/timerfd.h>
 static struct wl_event_source retry_timer;
-static int (*retry_callback)(void *);
-static int retry_scheduled;
-static struct wl_event_source *wl_event_loop_add_timer(struct wl_event_loop *loop, int (*cb)(void *), void *data) {
-    retry_callback = cb;
-    retry_timer.data = data;
-    return &retry_timer;
+static int fail_timer_watch, fail_timer_arm;
+static int retry_display_feedback(int fd, uint32_t mask, void *data);
+static int test_timer_settime(int fd, int flags, const struct itimerspec *timer, struct itimerspec *old) {
+    if (fail_timer_arm && timer->it_value.tv_nsec) { errno = ENOMEM; return -1; }
+    return timerfd_settime(fd, flags, timer, old);
 }
-static int wl_event_source_timer_update(struct wl_event_source *source, int ms) {
-    assert(source == &retry_timer && ms > 0);
-    retry_scheduled = 1;
-    return 0;
+#define timerfd_settime test_timer_settime
+static int retry_scheduled(void) {
+    if (!retry_timer.callback) return 0;
+    struct itimerspec timer;
+    assert(timerfd_gettime(retry_timer.fd, &timer) == 0);
+    return timer.it_interval.tv_nsec != 0;
 }
 static void retry_tick(void) {
-    assert(retry_scheduled && retry_callback);
-    retry_scheduled = 0;
-    retry_callback(retry_timer.data);
+    assert(retry_scheduled());
+    struct pollfd p = {retry_timer.fd, POLLIN, 0};
+    assert(poll(&p, 1, 1000) == 1);
+    retry_timer.callback(retry_timer.fd, WL_EVENT_READABLE, retry_timer.data);
 }
 static struct wl_display *g_display;
 static struct wl_event_loop *wl_display_get_event_loop(struct wl_display *d) { return NULL; }
@@ -769,6 +772,11 @@ static int on_pictures_finished(int fd, uint32_t mask, void *data) { abort(); }
 static struct wl_event_source *wl_event_loop_add_fd(struct wl_event_loop *loop, int fd, uint32_t mask,
                                                      int (*cb)(int, uint32_t, void *), void *data) {
     assert(fd >= 0);
+    if (cb == retry_display_feedback) {
+        if (fail_timer_watch) return NULL;
+        retry_timer = (struct wl_event_source){fd, cb, data};
+        return &retry_timer;
+    }
     if (cb != on_pictures_finished) {
         if (fail_feedback_watch) return NULL;
         for (int i = 0; i < 64; i++) {
@@ -796,6 +804,7 @@ static void dispatch_feedback(void) {
     }
 }
 #include "queued_feedback.inc"
+#undef timerfd_settime
 #undef ioctl
 
 static void tracked_frame(struct surface *s, uint64_t requests) {
@@ -1021,13 +1030,35 @@ static void display_disconnect(void) {
     assert(presented == 2 && !discarded);
 }
 
+static void display_retry_unavailable(void) {
+    struct surface s = {0};
+    fail_timer_watch = 1;
+    tracked_frame(&s, 1);
+    between(1);
+    assert(!nshown && discarded == 1 && !retry_scheduled());
+    fail_timer_watch = 0;
+    fail_timer_arm = 1;
+    tracked_frame(&s, 2);
+    between(1);
+    assert(!nshown && discarded == 3 && !retry_scheduled());
+    fail_timer_arm = 0;
+    tracked_frame(&s, 4);
+    assert(retry_scheduled());
+    between(1);
+    assert(nshown == 3 && shown[2] == 39 && presented == 4 && discarded == 3 && !retry_scheduled());
+    finish_display_feedback();
+    assert(!retry_timer.callback && g_feedback_retry_fd < 0 && !g_feedback_pending);
+}
+
 static void display_watch_failure(void) {
     struct surface s = {0};
     display_fence = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     assert(display_fence >= 0);
     tracked_frame(&s, 1);
     tracked_frame(&s, 2);
-    fail_feedback_watch = 1;   /* the wake watches succeeded, the fence watches fail */
+    assert(retry_scheduled());
+    fail_timer_watch = fail_timer_arm = 1;   /* cannot create or rearm any timer after submission */
+    fail_feedback_watch = 1;
     between(2);
     refresh(); refresh(); refresh();
     assert(!presented && !discarded);
@@ -1037,14 +1068,14 @@ static void display_watch_failure(void) {
     fence_timestamp = now - PERIOD;
     assert(eventfd_write(display_fence, 1) == 0);
     retry_tick();   /* no new render */
-    assert(presented == 3 && !discarded && when == fence_timestamp && !retry_scheduled);
-    fail_feedback_watch = 0;
+    assert(presented == 3 && !discarded && when == fence_timestamp && !retry_scheduled());
+    fail_feedback_watch = fail_timer_watch = fail_timer_arm = 0;
     tracked_frame(&s, 4);
     fail_feedback_watch = 1;
     fence_status = -EIO;
     between(1);
-    if (retry_scheduled) retry_tick();
-    assert(presented == 3 && discarded == 4 && !retry_scheduled);
+    if (retry_scheduled()) retry_tick();
+    assert(presented == 3 && discarded == 4 && !retry_scheduled());
     close(display_fence);
     for (int i = 0; i < 64; i++) assert(!events[i].callback);
 }
@@ -1250,6 +1281,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "feedback-drop")) feedback_drop();
     else if (!strcmp(name, "display-completion")) display_completion();
     else if (!strcmp(name, "display-watch-failure")) display_watch_failure();
+    else if (!strcmp(name, "display-retry-unavailable")) display_retry_unavailable();
     else if (!strcmp(name, "display-teardown")) display_teardown();
     else if (!strcmp(name, "display-disconnect")) display_disconnect();
     else if (!strcmp(name, "display-handoff-destroy")) display_handoff_destroy();
