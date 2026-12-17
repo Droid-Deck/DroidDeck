@@ -789,7 +789,13 @@ object ComponentsManager {
                 .apply {
                     if (auto) put("auto", true)
                     if (bridgeOwned) put("bridge", true)
-                    if (auto && !rollbackOwned && info.comp == "dxvk" && wcp.name.startsWith("DD-dxvk-")) put("trial", true)
+                    if (auto && !rollbackOwned && info.comp == "dxvk" && wcp.name.startsWith("DD-dxvk-")) {
+                        put("trial", true)
+                        val active = state.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(info.comp)
+                        put("trialExpectedVersion", p.version)
+                        put("trialExpectedFile", active?.optString("file").orEmpty())
+                        put("trialExpectedSelectionAt", active?.optLong("at", -1L) ?: -1L)
+                    }
                     if (rollbackOwned) put("rollback", true)
                     if (rollbackOwned && rollbackExpectedFile != null) put("rollbackExpectedFile", rollbackExpectedFile)
                     if (rollbackOwned && rollbackExpectedVersion != null) put("rollbackExpectedVersion", rollbackExpectedVersion)
@@ -914,6 +920,16 @@ object ComponentsManager {
                         (p.version != q.optString("rollbackExpectedVersion") ||
                             state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)?.let {
                                 it.optString("file") != q.optString("rollbackExpectedFile") || it.optString("protonVersion") != q.optString("rollbackExpectedVersion") || !it.optBoolean("auto")
+                            } != false)) {
+                        comps.remove(comp)
+                        continue
+                    }
+                    if (comp == "dxvk" && q.optBoolean("trial") &&
+                        (p.version != q.optString("trialExpectedVersion") ||
+                            state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)?.let {
+                                it.optString("file") != q.optString("trialExpectedFile") ||
+                                    it.optLong("at", -1L) != q.optLong("trialExpectedSelectionAt", -1L) ||
+                                    it.optString("protonVersion") != q.optString("trialExpectedVersion")
                             } != false)) {
                         comps.remove(comp)
                         continue
