@@ -676,6 +676,26 @@ static void feedback_present_all(struct wl_list *list, int64_t t) {
     when = t;
     wl_list_init(list);
 }
+enum { WL_EVENT_READABLE = 1 };
+static struct wl_event_source { int fd; } watch, *g_pictures_source, *g_answer_source;
+static int fail_watch, watches, removals;
+static struct wl_display *g_display;
+static struct wl_event_loop *wl_display_get_event_loop(struct wl_display *d) { return NULL; }
+int vkp_framegen_answer_fd(void) { return -1; }
+static int on_engine_answer(int fd, uint32_t mask, void *data) { abort(); }
+static int on_pictures_finished(int fd, uint32_t mask, void *data) { abort(); }
+static struct wl_event_source *wl_event_loop_add_fd(struct wl_event_loop *loop, int fd, uint32_t mask,
+                                                     int (*cb)(int, uint32_t, void *), void *data) {
+    assert(fd >= 0 && cb == on_pictures_finished);
+    watches++;
+    if (fail_watch) return NULL;
+    watch.fd = fd;
+    return &watch;
+}
+static void wl_event_source_remove(struct wl_event_source *source) {
+    assert(source == &watch);
+    removals++;
+}
 #include "queued_feedback.inc"
 
 static void tracked_frame(struct surface *s, unsigned requests) {
@@ -740,6 +760,31 @@ static void surface_gone(void) {
     assert(nshown == 6 && shown[5] == 49 && presented == 5 && discarded == 2);
 }
 
+static void watch_failure(void) {
+    struct surface s = {0};
+    tracked_frame(&s, 1);
+    watch_queued_frames();
+    tracked_frame(&s, 2);
+    watch_queued_frames();
+    assert(watches == 1 && !removals && g_pictures_source && watch.fd == sc_layer_queue_fd());
+    tracked_frame(&s, 4);
+    finish(1);
+    sc_layer_queue_pump(0);   /* a render gets to the first fence before its callback */
+    fail_watch = fail_dup = 1;
+    watch_queued_frames();
+    assert(watches == 2 && removals == 1 && !g_pictures_source && sc_layer_queue_fd() < 0);
+    assert(presented == 1 && discarded == 6 && completed == 1 && !idles);
+    fail_watch = fail_dup = 0;
+    drain();
+    assert(nshown == 3);
+    tracked_frame(&s, 8);
+    watch_queued_frames();
+    assert(watches == 3 && g_pictures_source && watch.fd == sc_layer_queue_fd());
+    between(1);
+    watch_queued_frames();
+    assert(!g_pictures_source && removals == 2 && presented == 9 && discarded == 6);
+}
+
 static void overlay(void) {
     assert(framegen_composed_pass(0, 1, 0));
     const int composed = framegen_composed_pass(0, 1, 1);
@@ -801,6 +846,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "feedback-drop")) feedback_drop();
     else if (!strcmp(name, "surface-gone")) surface_gone();
     else if (!strcmp(name, "overlay")) overlay();
+    else if (!strcmp(name, "watch")) watch_failure();
     else if (!strcmp(name, "feedback-backlog")) feedback_backlog();
     else if (!strcmp(name, "feedback-refused")) feedback_refused();
     else if (!strcmp(name, "export-lost")) export_lost();

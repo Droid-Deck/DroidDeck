@@ -3243,8 +3243,18 @@ static void watch_queued_frames(void) {
     const int answer = vkp_framegen_answer_fd(), pictures = sc_layer_queue_fd();
     if (!g_answer_source && answer >= 0)
         g_answer_source = wl_event_loop_add_fd(loop, answer, WL_EVENT_READABLE, on_engine_answer, NULL);
-    if (!g_pictures_source && pictures >= 0)
+    /* A render can advance the queue before the old watch fires, even reusing the same fd number. */
+    static uint64_t watched;
+    const uint64_t serial = sc_layer_queue_serial();
+    if (g_pictures_source && watched != serial) {
+        wl_event_source_remove(g_pictures_source);
+        g_pictures_source = NULL;
+    }
+    if (!g_pictures_source && pictures >= 0) {
         g_pictures_source = wl_event_loop_add_fd(loop, pictures, WL_EVENT_READABLE, on_pictures_finished, NULL);
+        if (g_pictures_source) watched = serial;
+        else sc_layer_discard_pictures();
+    }
 }
 
 static int on_engine_answer(int fd, uint32_t mask, void *data) {
@@ -5435,6 +5445,7 @@ int droiddeck_wayland_run(void) {
     wl_display_run(display);
 
     sc_layer_hide();
+    g_answer_source = g_pictures_source = NULL;
     wl_display_destroy(display);
     return 0;
 }

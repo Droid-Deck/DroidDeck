@@ -1367,6 +1367,7 @@ static struct queued {
     struct sc_layer_feedback feedback;
 } g_queued[VKP_QUEUE_FRAMES];
 static int g_queued_n;
+static uint64_t g_queue_serial;
 static int g_queue_w, g_queue_h;
 /* Presents the display has not reported back yet. Above this a game frame leaves one generated image out, and a game faster
  * than the panel leaves a frame out. */
@@ -1391,6 +1392,7 @@ static struct queued queued_pop(void) {
     const struct queued q = g_queued[0];
     memmove(&g_queued[0], &g_queued[1], sizeof(g_queued[0]) * (size_t)(VKP_QUEUE_FRAMES - 1));
     g_queued_n--;
+    g_queue_serial++;
     return q;
 }
 
@@ -1870,20 +1872,25 @@ static int show_generated_t2(struct layer *l, const int *gen_idx, int m, int rea
     return 0;
 }
 
+void sc_layer_discard_pictures(void) {
+    while (g_queued_n) {
+        const struct queued q = queued_pop();
+        queued_discard(layer_of(SC_LAYER_GAME), &q);
+    }
+}
+
 /* The game is shown another way now: nothing that is still on its way may follow. */
 static void queue_drop(struct layer *l) {
     g_queue_w = 0;
     vkp_framegen_queue_drop();
-    while (g_queued_n) {
-        const struct queued q = queued_pop();
-        queued_discard(l, &q);
-    }
+    sc_layer_discard_pictures();
     t2_in_release(l, 0);
     t2_flush_retired();
     pool_shrink(l);
 }
 
 int sc_layer_queue_fd(void) { return g_queued_n ? g_queued[0].fd : -1; }
+uint64_t sc_layer_queue_serial(void) { return g_queue_serial; }
 
 static int place_generated(struct layer *l, int n, int rw, int rh, const struct vkp_hdr_frame *hf,
                            int scene_w, int scene_h, int composed, const struct droiddeck_color *color,

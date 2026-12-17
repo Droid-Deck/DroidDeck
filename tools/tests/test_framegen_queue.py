@@ -81,7 +81,8 @@ class FramegenQueueTest(unittest.TestCase):
         end = compositor.index('static void presentation_destroy(', begin)
         (tmp / 'queued_feedback.inc').write_text(compositor[begin:end] +
                                                  function(compositor, 'cancel_layer_tree') + '\n' +
-                                                 function(compositor, 'framegen_composed_pass'))
+                                                 function(compositor, 'framegen_composed_pass') + '\n' +
+                                                 function(compositor, 'watch_queued_frames'))
         objects = []
         for part in ('PRESENT', 'LAYER', 'CASES'):
             objects.append(str(tmp / f'{part}.o'))
@@ -142,6 +143,9 @@ class FramegenQueueTest(unittest.TestCase):
         add = function(text, 'add_surface')
         self.assertLess(add.index('dl->below = dl->top'), add.index('dl->top = s'))
         self.assertIn('over ? dl.below : dl.top', function(text, 'render_scene'))
+
+    def test_failed_fence_watch_discards_unfinished_pictures_and_recovers(self):
+        self.check('watch')
 
     def test_overlay_uses_the_direct_copy_without_queuing_the_game_pass(self):
         self.check('overlay')
