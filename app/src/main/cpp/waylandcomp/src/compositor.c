@@ -1348,6 +1348,11 @@ static unsigned feedback_discard_all(struct wl_list *list) {
     return n;
 }
 
+static void feedback_release_all(struct wl_list *list) {
+    struct wl_resource *fb, *tmp;
+    wl_resource_for_each_safe(fb, tmp, list) wl_resource_destroy(fb);
+}
+
 static uint32_t nominal_refresh_ns(void) {
     int mhz = atomic_load(&g_output_refresh_mhz);
     if (mhz <= 0) mhz = 60000;
@@ -1394,7 +1399,7 @@ static struct queued_feedback {
     struct wl_event_source *source;
     uint64_t serial;
     int wake, fence;
-    int64_t completed_ns;
+    int64_t completed_ns;   /* Negative while unknown, zero for an unlatched picture. */
 } g_queued_feedback[2 * (VKP_QUEUE_FRAMES + 16)];
 static pthread_mutex_t g_feedback_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -1408,7 +1413,8 @@ static int64_t display_presented_ns(int fd) {
         info = (struct sync_file_info){0};
         do { r = ioctl(fd, SYNC_IOC_FILE_INFO, &info); } while (r < 0 && errno == EINTR);
     }
-    if (r < 0 || info.status <= 0) return 0;
+    if (r < 0 || !info.status) return -1;
+    if (info.status < 0) return 0;
     int64_t when = 0;
     for (unsigned i = 0; i < info.num_fences && i < 4; i++)
         if ((int64_t)points[i].timestamp_ns > when) when = (int64_t)points[i].timestamp_ns;
@@ -1438,7 +1444,7 @@ static void stop_unused_retry(void) {
 
 /* Shutdown and slot reuse can beat either Wayland watch. Take the callback result and
  * invalidate its serial together, then check the fence without waiting or holding the lock. */
-static void finish_feedback(struct queued_feedback *f) {
+static void resolve_feedback(struct queued_feedback *f, int shutdown) {
     if (f->source) wl_event_source_remove(f->source);
     pthread_mutex_lock(&g_feedback_lock);
     f->serial = 0;
@@ -1455,8 +1461,12 @@ static void finish_feedback(struct queued_feedback *f) {
     g_feedback_pending--;
     stop_unused_retry();
     if (when > 0) feedback_present_all(&f->list, when, nominal_refresh_ns());
+    /* At disconnect, an outstanding Android callback or fence does not prove the picture was discarded. */
+    else if (shutdown && when < 0) feedback_release_all(&f->list);
     else g_pace.undrawn += feedback_discard_all(&f->list);
 }
+
+static void finish_feedback(struct queued_feedback *f) { resolve_feedback(f, 0); }
 
 static void discard_queued_feedback(void *data) { finish_feedback(data); }
 
@@ -1475,7 +1485,7 @@ static void finish_display_feedback(void) {
         if (s->waiting) feedback_discard_all(&s->waiting->feedback);
     }
     for (size_t i = 0; i < sizeof(g_queued_feedback) / sizeof(g_queued_feedback[0]); i++)
-        if (g_queued_feedback[i].serial) finish_feedback(&g_queued_feedback[i]);
+        if (g_queued_feedback[i].serial) resolve_feedback(&g_queued_feedback[i], 1);
     close_feedback_retry();
 }
 
@@ -1614,7 +1624,7 @@ static struct queued_feedback *reserve_layer_feedback(struct surface *s, struct 
     f->serial = serial;
     f->wake = wake;
     f->fence = -1;
-    f->completed_ns = 0;
+    f->completed_ns = -1;
     pthread_mutex_unlock(&g_feedback_lock);
     f->owner = s;
     wl_list_init(&f->list);

@@ -218,6 +218,10 @@ class FramegenQueueTest(unittest.TestCase):
         self.assertLess(scene.index('sc_layer_select_surface(framegen && li >= 0 ? ls : NULL)'),
                         scene.index('sc_layer_present_generated(&dl.d[li]'))
 
+    def test_ready_fence_cannot_show_an_original_after_off_or_null_attach(self):
+        self.check('watch-off')
+        self.check('watch-null')
+
     def test_gpu_fence_callback_presents_and_watches_the_next_picture(self):
         self.check('watch-dispatch')
 

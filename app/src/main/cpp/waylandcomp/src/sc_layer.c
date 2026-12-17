@@ -470,7 +470,8 @@ static void on_complete(void *context, ASurfaceTransactionStats *stats) {
             fence = api.presentFence(stats);
             failed = fence < 0 && errno != 0 && errno != EBADF;
         }
-        ctx->feedback.complete(ctx->feedback.data, ctx->feedback.serial, latched && !failed ? now_ns() : 0, fence);
+        const int64_t completed_ns = failed ? -1 : latched ? now_ns() : 0;
+        ctx->feedback.complete(ctx->feedback.data, ctx->feedback.serial, completed_ns, fence);
     }
     if (ctx->retire && ctx->sc) api.release(ctx->sc);
     free(ctx);

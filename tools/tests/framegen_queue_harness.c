@@ -754,13 +754,18 @@ struct surface {
 static struct surface *g_surfaces;
 #define wl_list_for_each(it, list, link) for ((it) = *(list); (it); (it) = (it)->link)
 static struct { unsigned undrawn; } g_pace;
-static uint64_t presented, discarded;
+static uint64_t presented, discarded, released;
 static int64_t when;
 static int64_t now_ns(void) { return now; }
 static int64_t presented_ns(int64_t t) { return t; }
 static void wl_list_init(struct wl_list *list) { list->requests = 0; }
 static int wl_list_empty(struct wl_list *list) { return !list->requests; }
 static void wl_list_insert_list(struct wl_list *list, struct wl_list *from) { list->requests |= from->requests; }
+static void feedback_release_all(struct wl_list *list) {
+    assert(!(list->requests & (presented | discarded | released)));
+    released |= list->requests;
+    wl_list_init(list);
+}
 static unsigned feedback_discard_all(struct wl_list *list) {
     assert(!(list->requests & (presented | discarded)));
     discarded |= list->requests;
@@ -1097,6 +1102,16 @@ static void display_shutdown(void) {
     fence_timestamp = now - PERIOD;
     assert(eventfd_write(display_fence, 1) == 0);
     assert(!presented && !discarded);
+    close(display_fence);
+    display_fence = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    assert(display_fence >= 0);
+    tracked_frame(&s, 64);
+    between(1);   /* no signal on this display fence */
+    unlatched = 1;
+    tracked_frame(&s, 128);
+    between(1);
+    unlatched = 0;
+    tracked_frame(&s, 256);   /* still in the GPU queue */
     struct surface_state waiting = {.feedback.requests = 4};
     struct surface other = {.feedback.requests = 8, .pending_feedback.requests = 16, .waiting = &waiting};
     g_surfaces = &s;
@@ -1104,12 +1119,13 @@ static void display_shutdown(void) {
     s.feedback.requests = 32;
     sc_layer_hide();
     finish_display_feedback();
-    assert(presented == 3 && when == fence_timestamp && discarded == 60);
+    const uint64_t dropped = 60 | 128 | 256;
+    assert(presented == 3 && when == fence_timestamp && discarded == dropped && released == 64);
     assert(!g_feedback_pending && !retry_scheduled());
     for (int i = 0; i < 64; i++) assert(!events[i].callback);
     dispatch_feedback();
     finish_display_feedback();
-    assert(presented == 3 && discarded == 60);
+    assert(presented == 3 && discarded == dropped && released == 64);
     close(display_fence);
 }
 
@@ -1331,14 +1347,14 @@ static void display_completion(void) {
     finish_display_feedback();   /* compositor shutdown */
     tracked_frame(&s, 16);
     between(1);   /* old callback after the same slot was reused */
-    assert(discarded == 14 && presented == 1);
+    assert(discarded == 6 && released == 8 && presented == 1);
     drain();
-    assert(presented == 17 && discarded == 14);
+    assert(presented == 17 && discarded == 6 && released == 8);
     fail_feedback_watch = 1;
     const int before = nshown;
     tracked_frame(&s, 32);
     between(1);
-    assert(discarded == 46 && presented == 17 && nshown == before + 3);
+    assert(discarded == 38 && released == 8 && presented == 17 && nshown == before + 3);
     for (int i = 0; i < 64; i++) assert(!events[i].callback);
 }
 
@@ -1394,6 +1410,22 @@ static void handoff(void) {
     sc_layer_select_surface(NULL);
     between(1);
     assert(nshown == 3 && presented == 2 && discarded == 5);
+}
+
+static void watch_cancel(int off) {
+    struct surface s = {0};
+    tracked_frame(&s, 1);
+    watch_queued_frames();
+    assert(g_pictures_source == &watch && watch.callback);
+    finish(1);
+    if (off) engine_on = 0;
+    else cancel_layer_tree(&s, 0);
+    assert(watch.callback(watch.fd, WL_EVENT_READABLE, watch.data) == 0);
+    assert(!nshown && !presented && discarded == 1 && !g_pictures_source && sc_layer_queue_fd() < 0);
+    engine_on = 1;
+    tracked_frame(&s, 2);
+    between(1);
+    assert(nshown == 3 && shown[2] == 29 && presented == 2 && discarded == 1);
 }
 
 static void watch_dispatch(void) {
@@ -1736,6 +1768,8 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "watch-no-feedback")) watch_without_feedback();
     else if (!strcmp(name, "watch-no-timer")) watch_no_timer();
     else if (!strcmp(name, "reserve-no-feedback")) reserve_without_feedback();
+    else if (!strcmp(name, "watch-off")) watch_cancel(1);
+    else if (!strcmp(name, "watch-null")) watch_cancel(0);
     else if (!strcmp(name, "watch-dispatch")) watch_dispatch();
     else if (!strcmp(name, "watch-reuse")) watch_reuse();
     else if (!strcmp(name, "handoff")) handoff();
