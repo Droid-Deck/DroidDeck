@@ -35,9 +35,12 @@ class BottomDesktopCompositorService : Service() {
                 MSG_KEY -> {
                     val generation = msg.data?.getInt(KEY_GENERATION, -1) ?: -1
                     val targetEpoch = msg.data?.getInt(KEY_TARGET_EPOCH, -1) ?: -1
-                    if (generation >= 0 && targetEpoch >= 0)
-                        WaylandCompositor.nativeSendKeyOrderedFrom(msg.arg1, msg.arg2, generation, targetEpoch)
-                    else WaylandCompositor.nativeSendKeyOrdered(msg.arg1, msg.arg2)
+                    if (generation >= 0 || targetEpoch >= 0) {
+                        if (generation >= 0 && targetEpoch >= 0)
+                            WaylandCompositor.nativeSendKeyOrderedFrom(msg.arg1, msg.arg2, generation, targetEpoch)
+                    } else {
+                        WaylandCompositor.nativeSendKeyOrdered(msg.arg1, msg.arg2)
+                    }
                 }
                 MSG_POINTER -> WaylandCompositor.nativeSendPointer(1, msg.arg1, msg.arg2)
                 MSG_SCENE -> WaylandCompositor.nativeSendSceneInput(msg.arg1, msg.arg2, msg.peekData()?.getInt(KEY_B) ?: 0)
@@ -50,7 +53,7 @@ class BottomDesktopCompositorService : Service() {
                         if (generation >= 0 && targetEpoch >= 0)
                             WaylandCompositor.textInputCommit(text, generation, targetEpoch, 0)
                         else if (generation >= 0) WaylandCompositor.textInputCommit(text, generation)
-                        else WaylandCompositor.textInputCommit(text)
+                        else if (targetEpoch < 0) WaylandCompositor.textInputCommit(text)
                     }
                 }
                 MSG_STOP -> {

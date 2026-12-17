@@ -220,13 +220,6 @@ public final class WaylandCompositor {
         }
     }
 
-    /** Cached enabled state from the last native text-input report. */
-    public static boolean isTextInputActive() {
-        synchronized (WaylandCompositor.class) {
-            return textInputReported && textInputEnabled;
-        }
-    }
-
     public static void resetTextInputState() {
         synchronized (WaylandCompositor.class) {
             textInputReported = false;

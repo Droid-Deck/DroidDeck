@@ -16,6 +16,7 @@ CANCELLABLE = 1 << 31
 ACK_OK = b'\x01'
 ACK_FAILED = b'\x00'
 ACK_PARTIAL = b'\x02'
+CAPABILITY = "recipient-v1"
 CLIENT_TIMEOUT = 2.0
 PROBE_TIMEOUT = 0.5
 FOCUS_PROPERTY = b'GAMESCOPE_KEYBOARD_FOCUS_DISPLAY'
@@ -506,6 +507,20 @@ def _release(path, owned):
             pass
 
 
+def _write_capability(directory, identity):
+    path = os.path.join(directory, "text-input-capability")
+    tmp = path + ".tmp"
+    try:
+        with open(tmp, "w", encoding="ascii") as stream:
+            stream.write("%s %d %d\n" % (CAPABILITY, identity[0], identity[1]))
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
 def serve(path, bridge):
     if not _remove_stale(path):
         print("droiddeck-text-input: refusing to replace %s" % path, file=sys.stderr)
@@ -518,10 +533,13 @@ def serve(path, bridge):
         server.listen(8)
         server.setblocking(False)
         owned = _identity(path)
+        control_dir = os.path.dirname(os.path.abspath(path))
         try:
-            bridge.control_dir = os.path.dirname(os.path.abspath(path))
+            bridge.control_dir = control_dir
         except AttributeError:
             pass
+        if owned is not None:
+            _write_capability(control_dir, owned)
         while not _STOP:
             try:
                 ready, _, _ = select.select([server], [], [], 0.25)

@@ -1096,7 +1096,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 else super.onResolvePointerIcon(event, pointerIndex)
         }
         WaylandCompositor.setTextInputListener(guestTextInputListener)
-        guestTextInputActive = WaylandCompositor.isTextInputActive()
         sessionRoot = root
         window.decorView.setOnApplyWindowInsetsListener { view, insets ->
             applyNotchInset(insets)

@@ -391,7 +391,8 @@ private class SessionTextDelivery(private val appContext: Context) {
             if (fallbackCheckedAt == 0L || now - fallbackCheckedAt >= FALLBACK_CHECK_MS) {
                 fallbackCheckedAt = now
                 val identity = socketIdentity()
-                fallbackPresent = identity != null && identity != fallbackRejectedId && fallbackPrerequisites()
+                fallbackPresent = identity != null && identity != fallbackRejectedId &&
+                    fallbackPrerequisites() && fallbackCapabilityMatches(identity)
             }
             return fallbackPresent
         }
@@ -416,6 +417,17 @@ private class SessionTextDelivery(private val appContext: Context) {
             fallbackRejectedId = failed
             fallbackPresent = false
             fallbackCheckedAt = 0L
+        }
+    }
+
+    /** An older helper without the recipient guard must not receive physical text frames. */
+    private fun fallbackCapabilityMatches(identity: SocketIdentity): Boolean {
+        val parent = endpoint().parentFile ?: return false
+        return try {
+            File(parent, "text-input-capability").readText().trim() ==
+                "recipient-v1 ${identity.dev} ${identity.ino}"
+        } catch (e: IOException) {
+            false
         }
     }
 
