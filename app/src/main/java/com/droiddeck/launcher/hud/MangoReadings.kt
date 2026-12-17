@@ -7,6 +7,13 @@ import java.io.File
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+internal fun hotterHudTemperature(cpuC: Int?, gpuC: Int?): Int? =
+    when {
+        cpuC == null -> gpuC
+        gpuC == null -> cpuC
+        else -> maxOf(cpuC, gpuC)
+    }
+
 internal class MangoReadings(
     private val sessionDir: File,
     private val rootDir: File,
@@ -110,6 +117,9 @@ internal class MangoReadings(
         val milli = LinuxRuntime.gpuTempSource()?.let { readLong(File(it)) } ?: return null
         return (milli / 1000.0).toInt()
     }
+
+    /** The warmer of the same CPU and GPU readings the performance HUD shows. */
+    fun chipTempC(): Int? = hotterHudTemperature(cpuTempC(), gpuTempC())
 
     fun memory(): Memory? {
         val kb = HashMap<String, Long>()

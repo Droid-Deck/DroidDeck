@@ -271,7 +271,7 @@ private fun LiveRows(ui: PowerUiState) {
     val live = ui.live
     val unavailable = stringResource(R.string.power_unavailable)
     LiveRow(stringResource(R.string.power_live_fps), if (live.fps >= 1) String.format(Locale.ROOT, "%.0f", live.fps) else unavailable)
-    LiveRow(stringResource(R.string.power_live_soc), live.socC?.let { stringResource(R.string.power_celsius, it.toInt()) } ?: unavailable)
+    LiveRow(stringResource(R.string.power_live_soc), live.displayChipC?.let { stringResource(R.string.power_celsius, it) } ?: unavailable)
     if (PowerManager.ui.fanPresent) LiveRow(
         stringResource(R.string.power_live_fan),
         live.fanPercent?.let { stringResource(R.string.power_fan_percent, it) } ?: unavailable,
@@ -420,7 +420,7 @@ private fun FanGroup(host: MenuHost, ui: PowerUiState, config: PowerConfig, trac
             format = { labels.celsius(it) }, modifier = track("power-fan-target"),
         ) { save(config.copy(fanTargetC = it)) }
         if (config.fan == FanMode.CURVE && ui.fanScaled) {
-            FanCurveEditor(config.fanCurve, ui.live.socC, config.fanShiftC) { save(config.copy(fanCurve = it)) }
+            FanCurveEditor(config.fanCurve, ui.live.displayChipC?.toDouble(), config.fanShiftC) { save(config.copy(fanCurve = it)) }
             for ((i, p) in config.fanCurve.points.withIndex()) SliderRow(
                 stringResource(R.string.power_fan_point, p.first), null, p.second, 0..100, step = 5,
                 format = { labels.percent(it) }, modifier = track("power-fan-point-$i"),
