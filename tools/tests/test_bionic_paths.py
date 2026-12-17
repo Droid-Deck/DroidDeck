@@ -75,8 +75,14 @@ class ToolArguments(unittest.TestCase):
             block = re.sub(r'(/system)?/vendor/lib64', lambda m: shlex.quote(tmp + m[0]), block)
             script = block + 'linker() { echo "$LD_LIBRARY_PATH"; }\nLINKER=linker\nwine_\nwineserver_\n'
 
-            def libs(layer=':/layer', npu='1'):
-                env = dict(PACK='/pack', F='/files', UPSCALE_LAYER=layer, DROIDDECK_UPSCALE_NPU=npu)
+            manifest = Path(tmp) / 'VK_LAYER_DROIDDECK_upscale.json'
+            manifest.touch()
+
+            def libs(layer=True, npu='1', enabled='1', disabled=None):
+                env = dict(PACK='/pack', F='/files', UPSCALE_LAYER=f':{tmp}' if layer else '',
+                           DROIDDECK_UPSCALE_LAYER=tmp, DROIDDECK_UPSCALE=enabled, DROIDDECK_UPSCALE_NPU=npu)
+                if disabled is not None:
+                    env['DROIDDECK_UPSCALE_DISABLE'] = disabled
                 wine, server = subprocess.check_output(['sh', '-c', script], env=env, text=True).splitlines()
                 self.assertEqual(base, server)
                 return wine
@@ -87,8 +93,14 @@ class ToolArguments(unittest.TestCase):
                 vendor.mkdir(parents=True)
                 (vendor / 'libcdsprpc.so').touch()
                 self.assertEqual(f'{base}:{vendor}', libs())
-            self.assertEqual(base, libs(layer=''))
+            self.assertEqual(base, libs(layer=False))
             self.assertEqual(base, libs(npu='0'))
+            self.assertEqual(base, libs(disabled='1'))
+            self.assertEqual(base, libs(disabled=''))
+            self.assertEqual(base, libs(disabled='0'))
+            self.assertEqual(base, libs(enabled='0'))
+            manifest.unlink()
+            self.assertEqual(base, libs())
 
     def test_winepath_is_translated_and_kept_for_bionic(self):
         text = PROTON.read_text()

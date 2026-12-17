@@ -204,7 +204,10 @@ LIBS=$PACK/egl:$F/lib:$PACK/lib:/system/lib64
 # A bundled QNN stub loaded outside sphal needs FastRPC in Wine's own namespace.
 # The upscaler can switch to an NPU engine while the game is running.
 WINE_LIBS=$LIBS
-if [ -n "$UPSCALE_LAYER" ] && [ "${DROIDDECK_UPSCALE_NPU:-}" = 1 ]; then
+# Vulkan tests the enable value but the presence of the disable variable.
+if [ -n "$UPSCALE_LAYER" ] && [ "${DROIDDECK_UPSCALE_NPU:-}" = 1 ] &&
+   [ "${DROIDDECK_UPSCALE:-}" = 1 ] && [ -z "${DROIDDECK_UPSCALE_DISABLE+x}" ] &&
+   [ -r "$DROIDDECK_UPSCALE_LAYER/VK_LAYER_DROIDDECK_upscale.json" ]; then
   for dir in /vendor/lib64 /system/vendor/lib64; do
     [ -r "$dir/libcdsprpc.so" ] || continue
     WINE_LIBS=$LIBS:$dir
