@@ -3991,8 +3991,9 @@
     <string name="storage_droiddeck_uses">DroidDeck uses %1$s. Measured at %2$s.</string>
     <string name="storage_rescanning">measuring again…</string>
     <string name="storage_other_apps">Other Android apps</string>
-    <string name="storage_safe_now">Safe to free now</string>
+    <string name="storage_safe_now">Potential space to free</string>
     <string name="storage_safe_hint">Unused runtimes, leftovers, old logs</string>
+    <string name="storage_safe_hint_protected">Estimate excludes protected leftover prefixes; the cleanup dialog shows what can be freed with protection on.</string>
     <string name="storage_clean_up">Clean up…</string>
     <string name="storage_session_running">Stop the session to clean up or remove anything. Sizes are still shown.</string>
     <string name="storage_default_group">Install location</string>
