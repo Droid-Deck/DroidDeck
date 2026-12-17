@@ -60,6 +60,7 @@ static struct {
     void (*setOnComplete)(ASurfaceTransaction *, void *, sc_complete_fn);
     int (*prevReleaseFence)(ASurfaceTransactionStats *, ASurfaceControl *);
     int (*presentFence)(ASurfaceTransactionStats *);
+    int64_t (*latchTime)(ASurfaceTransactionStats *);
     void (*setFrameRate)(ASurfaceTransaction *, ASurfaceControl *, float, int8_t);
     void (*setFrameRateStrategy)(ASurfaceTransaction *, ASurfaceControl *, float, int8_t, int8_t);
     void (*setBufferDataSpace)(ASurfaceTransaction *, ASurfaceControl *, int32_t);
@@ -105,6 +106,7 @@ static int load_api(void) {
     SYM(setOnComplete, "ASurfaceTransaction_setOnComplete");
     SYM(prevReleaseFence, "ASurfaceTransactionStats_getPreviousReleaseFenceFd");
     SYM(presentFence, "ASurfaceTransactionStats_getPresentFenceFd");
+    SYM(latchTime, "ASurfaceTransactionStats_getLatchTime");
     SYM(setFrameRate, "ASurfaceTransaction_setFrameRate");
     SYM(setFrameRateStrategy, "ASurfaceTransaction_setFrameRateWithChangeStrategy");
     SYM(setBufferDataSpace, "ASurfaceTransaction_setBufferDataSpace");
@@ -269,6 +271,7 @@ static struct layer *layer_of(int id) {
 }
 
 struct complete_ctx {
+    struct sc_layer_feedback feedback;
     ASurfaceControl *sc;
     int layer;
     int prev_slot;
@@ -437,14 +440,20 @@ static void on_complete(void *context, ASurfaceTransactionStats *stats) {
         int fd = (stats && ctx->sc) ? api.prevReleaseFence(stats, ctx->sc) : -1;
         ahb_swapchain_layer_released(ctx->prev_token, fd);
     }
+    if (ctx->feedback.complete) {
+        const int latched = stats && (!api.latchTime || api.latchTime(stats) > 0);
+        int fence = latched && api.presentFence ? api.presentFence(stats) : -1;
+        ctx->feedback.complete(ctx->feedback.data, ctx->feedback.serial, latched ? now_ns() : 0, fence);
+    }
     if (ctx->retire && ctx->sc) api.release(ctx->sc);
     free(ctx);
 }
 
 static int add_complete_on(ASurfaceTransaction *tx, struct layer *l, ASurfaceControl *sc,
-                           int prev_slot, void *prev_token, int retire) {
+                           int prev_slot, void *prev_token, int retire, const struct sc_layer_feedback *feedback) {
     struct complete_ctx *ctx = calloc(1, sizeof(*ctx));
     if (!ctx) return -1;
+    if (feedback) ctx->feedback = *feedback;
     ctx->sc = sc; ctx->layer = (int)(l - g_layers); ctx->prev_slot = prev_slot;
     ctx->prev_t2_in_slot = -1;
     pthread_mutex_lock(&g_lock);
@@ -463,7 +472,7 @@ static int add_complete_on(ASurfaceTransaction *tx, struct layer *l, ASurfaceCon
 }
 
 static int add_complete(ASurfaceTransaction *tx, struct layer *l, int prev_slot, void *prev_token, int retire) {
-    return add_complete_on(tx, l, l->sc, prev_slot, prev_token, retire);
+    return add_complete_on(tx, l, l->sc, prev_slot, prev_token, retire, NULL);
 }
 
 static AHardwareBuffer *blank_buffer(void) {
@@ -1081,7 +1090,7 @@ static void rollback_swap_sc(struct layer *l, ASurfaceControl *old, int was_show
 }
 
 static int present_slot_xform(struct layer *l, int idx, const int r[8], const struct droiddeck_color *color,
-                              int translucent, int transform) {
+                              int translucent, int transform, const struct sc_layer_feedback *feedback) {
     struct slot *s = &l->slots[idx];
     ASurfaceTransaction *tx = api.txCreate();
     if (!tx) {
@@ -1099,7 +1108,7 @@ static int present_slot_xform(struct layer *l, int idx, const int r[8], const st
                               translucent ? ASC_TRANSPARENCY_TRANSLUCENT : ASC_TRANSPARENCY_OPAQUE);
     if (!l->shown) api.setVisibility(tx, l->sc, ASC_VISIBILITY_SHOW);
     if (old) retire_ops(tx, old);
-    if (add_complete_on(tx, l, old ? old : l->sc, l->cur_slot, l->cur_token, old ? 1 : 0) != 0) {
+    if (add_complete_on(tx, l, old ? old : l->sc, l->cur_slot, l->cur_token, old ? 1 : 0, feedback) != 0) {
         api.txDelete(tx);
         rollback_swap_sc(l, old, was_shown, ds_applied, md_applied, hr_applied);
         droiddeck_log("layer", "%s: frame transition skipped because its release callback could not be allocated", l->name);
@@ -1125,7 +1134,7 @@ static int present_slot_xform(struct layer *l, int idx, const int r[8], const st
 
 static int present_slot(struct layer *l, int idx, const int r[8], const struct droiddeck_color *color,
                         int translucent) {
-    return present_slot_xform(l, idx, r, color, translucent, 0);
+    return present_slot_xform(l, idx, r, color, translucent, 0, NULL);
 }
 
 static int present_t2_in_slot(struct layer *l, int t2_idx, const int r[8]) {
@@ -1145,7 +1154,7 @@ static int present_t2_in_slot(struct layer *l, int t2_idx, const int r[8]) {
     api.setBufferTransparency(tx, l->sc, ASC_TRANSPARENCY_OPAQUE);
     if (!l->shown) api.setVisibility(tx, l->sc, ASC_VISIBILITY_SHOW);
     if (old) retire_ops(tx, old);
-    if (add_complete_on(tx, l, old ? old : l->sc, l->cur_slot, l->cur_token, old ? 1 : 0) != 0) {
+    if (add_complete_on(tx, l, old ? old : l->sc, l->cur_slot, l->cur_token, old ? 1 : 0, NULL) != 0) {
         api.txDelete(tx);
         rollback_swap_sc(l, old, was_shown, ds_applied, md_applied, hr_applied);
         droiddeck_log("layer", "%s: frame transition skipped because its release callback could not be allocated", l->name);
@@ -1222,7 +1231,7 @@ int sc_layer_present_ahb(AHardwareBuffer *ahb, int w, int h, int acquire_fd, voi
     if (!l->shown) api.setVisibility(tx, l->sc, ASC_VISIBILITY_SHOW);
     if (old) retire_ops(tx, old);
     if (add_complete_on(tx, l, old ? old : l->sc, l->cur_slot,
-                        l->cur_token == token ? NULL : l->cur_token, old ? 1 : 0) != 0) {
+                        l->cur_token == token ? NULL : l->cur_token, old ? 1 : 0, NULL) != 0) {
         api.txDelete(tx);
         rollback_swap_sc(l, old, was_shown, ds_applied, md_applied, hr_applied);
         droiddeck_log("layer", "zero-copy: frame transition skipped because its release callback could not be allocated");
@@ -1347,7 +1356,7 @@ static void plan_output(int k, int m) {
 }
 
 static int show_generated(struct layer *l, const int *idx, int m, int real, const int r[8],
-                          const struct droiddeck_color *color) {
+                          const struct droiddeck_color *color, const struct sc_layer_feedback *feedback) {
     g_group_index = 0;
     g_group_frames = m + 1;
     for (int k = 0; k < m; k++) {
@@ -1364,7 +1373,7 @@ static int show_generated(struct layer *l, const int *idx, int m, int real, cons
     else vkp_framegen_presented(m);
     if (real) {
         plan_output(m, m);
-        if (present_slot(l, idx[VKP_FG_MAX_GENERATIONS], r, color, 0) != 0) {
+        if (present_slot_xform(l, idx[VKP_FG_MAX_GENERATIONS], r, color, 0, 0, feedback) != 0) {
             vkp_framegen_pacer_abort();
             slots_idle(l, idx, VKP_FG_MAX_GENERATIONS, VKP_FG_MAX_GENERATIONS + 1);
             g_group_index = 0;
@@ -1392,7 +1401,7 @@ static int g_queue_w, g_queue_h;
 #define QUEUE_RESERVE 5
 
 static void queued_discard(struct layer *l, const struct queued *q) {
-    if (q->feedback.finish) q->feedback.finish(q->feedback.data, 0);
+    if (q->feedback.discard) q->feedback.discard(q->feedback.data);
     /* The GPU may still be writing them: the slots carry its fence on. A slot that cannot have a copy of it is parked with
      * the fence itself until it signals. */
     struct parked p = {.fd = q->fd};
@@ -1415,7 +1424,7 @@ static struct queued queued_pop(void) {
 }
 
 static void cancel_picture(struct sc_layer_feedback *f) {
-    if (f->finish) f->finish(f->data, 0);
+    if (f->discard) f->discard(f->data);
     /* Leave the watched fence in place. The pump still owns the display buffers. */
     *f = (struct sc_layer_feedback){.cancelled = 1};
 }
@@ -1452,15 +1461,15 @@ static void queued_next(struct layer *l, int wait_ms) {
         cut = 1;
     } else if (q.m == 0 && waiting > QUEUE_RESERVE + 2) {
         slots_idle(l, q.idx, VKP_FG_MAX_GENERATIONS, VKP_FG_MAX_GENERATIONS + 1);
-        if (q.feedback.finish) q.feedback.finish(q.feedback.data, 0);
+        if (q.feedback.discard) q.feedback.discard(q.feedback.data);
         return;
     }
     g_showing_queued = 1;
     g_group_cut = cut;
-    const int shown = show_generated(l, q.idx, q.m, 1, q.r, q.coloured ? &q.color : NULL) == 0;
+    const int submitted = show_generated(l, q.idx, q.m, 1, q.r, q.coloured ? &q.color : NULL, &q.feedback) == 0;
     g_group_cut = 0;
     g_showing_queued = 0;
-    if (q.feedback.finish) q.feedback.finish(q.feedback.data, shown);
+    if (!submitted && q.feedback.discard) q.feedback.discard(q.feedback.data);
 }
 
 static void pool_shrink(struct layer *l) {
@@ -1864,7 +1873,7 @@ static int show_generated_t2(struct layer *l, const int *gen_idx, int m, int rea
     for (int k = 0; k < m; k++) {
         plan_output(k, m);
         if (gen_idx[k] >= 0 && gen_idx[k] < POOL_MAX &&
-            present_slot_xform(l, gen_idx[k], rr, NULL, 0, xform) == 0)
+            present_slot_xform(l, gen_idx[k], rr, NULL, 0, xform, NULL) == 0)
             continue;
         vkp_framegen_pacer_abort();
         for (int j = k; j < m; j++)
@@ -1877,7 +1886,7 @@ static int show_generated_t2(struct layer *l, const int *gen_idx, int m, int rea
     vkp_framegen_queue_shown(m);
     if (use_rot) {
         plan_output(m, m);
-        if (present_slot_xform(l, real_rot_idx, rr, NULL, 0, xform) != 0) {
+        if (present_slot_xform(l, real_rot_idx, rr, NULL, 0, xform, NULL) != 0) {
             vkp_framegen_pacer_abort();
             slots_idle(l, &real_rot_idx, 0, 1);
             g_group_index = 0;
@@ -1986,7 +1995,7 @@ static int place_generated(struct layer *l, int n, int rw, int rh, const struct 
     }
     /* This pass was waited for, and so is everything sent before it. */
     while (g_queued_n) queued_next(l, 100);
-    if (show_generated(l, idx, m, real != NULL, r, color) != 0) return -1;
+    if (show_generated(l, idx, m, real != NULL, r, color, NULL) != 0) return -1;
     if (hf && hf->color && hf->color->dataspace)
         droiddeck_color_frame_shown(hf->color, deep ? DROIDDECK_HDR_COMPOSED : DROIDDECK_HDR_TONEMAPPED,
                                     deep ? g_hdr_pool_fmt : AHB_RGBA8);
@@ -2072,7 +2081,7 @@ static int place_queued_direct(struct layer *l, int make_room, int pw, int ph, i
         return 1;
     }
     while (g_queued_n) queued_next(l, 100);
-    show_generated(l, idx, use_m, 1, r, NULL);
+    show_generated(l, idx, use_m, 1, r, NULL, NULL);
     return 1;
 }
 

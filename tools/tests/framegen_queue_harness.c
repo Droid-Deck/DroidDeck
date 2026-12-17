@@ -9,7 +9,7 @@ void present_setup(void);
 void layer_setup(void);
 int layer_pool(void);
 int layer_busy(void);
-extern int fail_transaction;
+extern int fail_transaction, display_fence, unlatched;
 
 #ifdef PART_PRESENT
 #include "vk_present.c"
@@ -76,6 +76,8 @@ static sc_complete_fn on_shown;
 static void shown_adapter(void *ctx, void *stats) { on_shown(ctx, stats); }
 static void set_complete(ASurfaceTransaction *t, void *ctx, sc_complete_fn fn) { on_shown = fn; display_complete(ctx, shown_adapter); }
 static int release_fence(ASurfaceTransactionStats *s, ASurfaceControl *c) { return -1; }
+static int present_fence(ASurfaceTransactionStats *s) { return display_fence < 0 ? -1 : dup(display_fence); }
+static int64_t latch_time(ASurfaceTransactionStats *s) { return unlatched ? -1 : 1; }
 static void set_time(ASurfaceTransaction *t, int64_t ns) { display_time(ns); }
 static void set_dataspace(ASurfaceTransaction *t, ASurfaceControl *s, int32_t ds) { display_dataspace(ds); }
 
@@ -94,6 +96,8 @@ void layer_setup(void) {
     api.setGeometry = set_geometry; api.setBufferTransparency = set_visible; api.reparent = set_parent;
     api.setOnComplete = set_complete; api.prevReleaseFence = release_fence; api.setDesiredPresentTime = set_time;
     api.setBufferDataSpace = set_dataspace;
+    api.presentFence = present_fence;
+    api.latchTime = latch_time;
     struct layer *l = layer_of(SC_LAYER_GAME);
     for (int i = 0; i < POOL_MAX; i++) {
         g_ahbs[i].slot = i;
@@ -284,6 +288,7 @@ void display_apply(void) {
     pending_slot = -1;
     pending_ns = 0;
 }
+static void dispatch_feedback(void);
 static void refresh(void) {
     now += PERIOD;
     sc_layer_frame_timeline(now + 2 * PERIOD, now + PERIOD, PERIOD);
@@ -291,7 +296,8 @@ static void refresh(void) {
     void *ctx = completions[0].ctx;
     void (*fn)(void *, void *) = completions[0].fn;
     memmove(completions, completions + 1, sizeof(completions[0]) * (size_t)--ncompletions);
-    fn(ctx, NULL);
+    fn(ctx, (void *)(uintptr_t)1);
+    dispatch_feedback();
 }
 
 /* ---------- the engine ---------- */
@@ -676,8 +682,27 @@ static void feedback_present_all(struct wl_list *list, int64_t t) {
     when = t;
     wl_list_init(list);
 }
+#include <poll.h>
+#include <errno.h>
+#include <linux/sync_file.h>
+#include <pthread.h>
 enum { WL_EVENT_READABLE = 1 };
-static struct wl_event_source { int fd; } watch, *g_pictures_source, *g_answer_source;
+int display_fence = -1, unlatched;
+static int fence_status = 1, fail_feedback_watch;
+static int64_t fence_timestamp;
+static int test_ioctl(int fd, unsigned long request, struct sync_file_info *info) {
+    assert(request == SYNC_IOC_FILE_INFO && fd >= 0);
+    info->status = fence_status;
+    info->num_fences = 1;
+    ((struct sync_fence_info *)(uintptr_t)info->sync_fence_info)->timestamp_ns = fence_timestamp;
+    return 0;
+}
+#define ioctl test_ioctl
+static struct wl_event_source {
+    int fd;
+    int (*callback)(int, uint32_t, void *);
+    void *data;
+} watch, events[32], *g_pictures_source, *g_answer_source;
 static int fail_watch, watches, removals;
 static struct wl_display *g_display;
 static struct wl_event_loop *wl_display_get_event_loop(struct wl_display *d) { return NULL; }
@@ -686,17 +711,35 @@ static int on_engine_answer(int fd, uint32_t mask, void *data) { abort(); }
 static int on_pictures_finished(int fd, uint32_t mask, void *data) { abort(); }
 static struct wl_event_source *wl_event_loop_add_fd(struct wl_event_loop *loop, int fd, uint32_t mask,
                                                      int (*cb)(int, uint32_t, void *), void *data) {
-    assert(fd >= 0 && cb == on_pictures_finished);
+    assert(fd >= 0);
+    if (cb != on_pictures_finished) {
+        if (fail_feedback_watch) return NULL;
+        for (int i = 0; i < 32; i++) {
+            if (events[i].callback) continue;
+            events[i] = (struct wl_event_source){fd, cb, data};
+            return &events[i];
+        }
+        abort();
+    }
     watches++;
     if (fail_watch) return NULL;
     watch.fd = fd;
     return &watch;
 }
 static void wl_event_source_remove(struct wl_event_source *source) {
-    assert(source == &watch);
-    removals++;
+    if (source == &watch) removals++;
+    else source->callback = NULL;
+}
+static void dispatch_feedback(void) {
+    for (int i = 0; i < 32; i++) {
+        struct wl_event_source *e = &events[i];
+        if (!e->callback) continue;
+        struct pollfd p = {e->fd, POLLIN, 0};
+        if (poll(&p, 1, 0) == 1) e->callback(e->fd, WL_EVENT_READABLE, e->data);
+    }
 }
 #include "queued_feedback.inc"
+#undef ioctl
 
 static void tracked_frame(struct surface *s, unsigned requests) {
     struct sc_layer_submission submission;
@@ -716,11 +759,56 @@ static void feedback(void) {
     refresh();
     finish(1);
     sc_layer_queue_pump(0);
-    assert(presented == 3 && when == now && !discarded && nshown == 3 && shown[2] == 19);
+    assert(!presented && !discarded && nshown == 3 && shown[2] == 19);
+    refresh(); refresh();
+    assert(!presented);
+    refresh();
+    assert(presented == 3 && when == now && !discarded);
     engine_on = 0;   /* fence callback before the next render */
     finish(1);
     sc_layer_queue_pump(0);
     assert(presented == 3 && discarded == 4 && nshown == 3 && sc_layer_queue_fd() < 0);
+}
+
+static void display_completion(void) {
+    struct surface s = {0};
+    display_fence = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    assert(display_fence >= 0);
+    tracked_frame(&s, 1);
+    between(1);
+    dispatch_feedback();
+    assert(!presented && !discarded);
+    fence_timestamp = now + PERIOD;
+    refresh(); refresh();
+    assert(eventfd_write(display_fence, 1) == 0);
+    dispatch_feedback();
+    assert(presented == 1 && when == fence_timestamp && when < now);
+    fence_status = -1;
+    tracked_frame(&s, 2);
+    between(1);
+    dispatch_feedback();
+    assert(discarded == 2 && presented == 1);
+    close(display_fence);
+    display_fence = -1;
+    unlatched = 1;
+    tracked_frame(&s, 4);
+    between(1);
+    assert(discarded == 6 && presented == 1);
+    unlatched = 0;
+    tracked_frame(&s, 8);
+    finish(1);
+    sc_layer_queue_pump(0);
+    discard_display_feedback(&s);
+    tracked_frame(&s, 16);
+    between(1);   /* old callback after the same slot was reused */
+    assert(discarded == 14 && presented == 1);
+    drain();
+    assert(presented == 17 && discarded == 14);
+    fail_feedback_watch = 1;
+    tracked_frame(&s, 32);
+    between(1);
+    assert(discarded == 46 && presented == 17);
+    for (int i = 0; i < 32; i++) assert(!events[i].callback);
 }
 
 static void feedback_drop(void) {
@@ -790,10 +878,10 @@ static void watch_failure(void) {
     fail_watch = fail_dup = 1;
     watch_queued_frames();
     assert(watches == 2 && removals == 1 && !g_pictures_source && sc_layer_queue_fd() < 0);
-    assert(presented == 1 && discarded == 6 && completed == 1 && !idles);
+    assert(!presented && discarded == 6 && completed == 1 && !idles);
     fail_watch = fail_dup = 0;
     drain();
-    assert(nshown == 3);
+    assert(nshown == 3 && presented == 1);
     tracked_frame(&s, 8);
     watch_queued_frames();
     assert(watches == 3 && g_pictures_source && watch.fd == sc_layer_queue_fd());
@@ -831,7 +919,9 @@ static void feedback_backlog(void) {
         finish(1);
         sc_layer_queue_pump(0);
     }
-    assert(presented == 255 && nshown == 8 && discarded == 256);
+    assert(!presented && nshown == 8 && discarded == 256);
+    drain();
+    assert(presented == 255 && discarded == 256);
 }
 
 static void export_lost(void) {
@@ -861,6 +951,7 @@ int main(int argc, char **argv) {
     if (!strcmp(name, "order")) order();
     else if (!strcmp(name, "feedback")) feedback();
     else if (!strcmp(name, "feedback-drop")) feedback_drop();
+    else if (!strcmp(name, "display-completion")) display_completion();
     else if (!strcmp(name, "surface-gone")) surface_gone();
     else if (!strcmp(name, "overlay")) overlay();
     else if (!strcmp(name, "watch")) watch_failure();

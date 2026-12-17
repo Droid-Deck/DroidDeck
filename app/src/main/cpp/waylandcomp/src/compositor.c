@@ -14,6 +14,8 @@
 #include <poll.h>
 #include <sys/ioctl.h>
 #include <sys/timerfd.h>
+#include <sys/eventfd.h>
+#include <linux/sync_file.h>
 #include <sys/syscall.h>
 #include <sys/sysmacros.h>
 #include <android/log.h>
@@ -1354,17 +1356,83 @@ static void feedback_present_all(struct wl_list *list, int64_t t) {
     }
 }
 
-/* The queue moves its entries. Feedback resources need a stable list head until the real picture is submitted or dropped. */
+/* A picture can outlive both its queue entry and its surface. Only the Wayland thread touches the resource list. */
 static struct queued_feedback {
     struct wl_list list;
-    int busy;
-} g_queued_feedback[VKP_QUEUE_FRAMES];
+    struct surface *owner;
+    struct wl_event_source *source;
+    uint64_t serial;
+    int wake, fence;
+    int64_t completed_ns;
+} g_queued_feedback[VKP_QUEUE_FRAMES + 16];
+static pthread_mutex_t g_feedback_lock = PTHREAD_MUTEX_INITIALIZER;
 
-static void finish_queued_feedback(void *data, int shown) {
-    struct queued_feedback *f = data;
-    if (shown) feedback_present_all(&f->list, presented_ns(now_ns()));
+static void finish_feedback(struct queued_feedback *f, int64_t when) {
+    if (f->source) wl_event_source_remove(f->source);
+    pthread_mutex_lock(&g_feedback_lock);
+    f->serial = 0;
+    if (f->wake >= 0) close(f->wake);
+    if (f->fence >= 0) close(f->fence);
+    pthread_mutex_unlock(&g_feedback_lock);
+    f->owner = NULL;
+    if (when > 0) feedback_present_all(&f->list, when);
     else g_pace.undrawn += feedback_discard_all(&f->list);
-    f->busy = 0;
+}
+
+static void discard_queued_feedback(void *data) { finish_feedback(data, 0); }
+
+static void discard_display_feedback(struct surface *s) {
+    for (size_t i = 0; i < sizeof(g_queued_feedback) / sizeof(g_queued_feedback[0]); i++) {
+        struct queued_feedback *f = &g_queued_feedback[i];
+        if (f->owner && (!s || f->owner == s)) finish_feedback(f, 0);
+    }
+}
+
+/* SurfaceControl can call back on any thread, including after a slot was cancelled and reused. */
+static void picture_completed(void *data, uint64_t serial, int64_t completed_ns, int fence) {
+    struct queued_feedback *f = data;
+    pthread_mutex_lock(&g_feedback_lock);
+    if (f->serial == serial && f->wake >= 0) {
+        f->completed_ns = completed_ns;
+        f->fence = fence;
+        const uint64_t one = 1;
+        while (write(f->wake, &one, sizeof(one)) < 0 && errno == EINTR) {}
+    } else if (fence >= 0) close(fence);
+    pthread_mutex_unlock(&g_feedback_lock);
+}
+
+static int on_display_presented(int fd, uint32_t mask, void *data) {
+    struct sync_fence_info points[4] = {0};
+    struct sync_file_info info = {.num_fences = 4, .sync_fence_info = (uintptr_t)points};
+    int64_t when = 0;
+    if ((mask & WL_EVENT_READABLE) && ioctl(fd, SYNC_IOC_FILE_INFO, &info) == 0 && info.status > 0) {
+        for (unsigned i = 0; i < info.num_fences && i < 4; i++)
+            if ((int64_t)points[i].timestamp_ns > when) when = (int64_t)points[i].timestamp_ns;
+        if (!when) when = now_ns();
+    }
+    finish_feedback(data, when);
+    return 0;
+}
+
+static int on_picture_completed(int fd, uint32_t mask, void *data) {
+    (void)fd;
+    struct queued_feedback *f = data;
+    wl_event_source_remove(f->source);
+    f->source = NULL;
+    pthread_mutex_lock(&g_feedback_lock);
+    close(f->wake);
+    f->wake = -1;
+    const int64_t when = (mask & WL_EVENT_READABLE) ? f->completed_ns : 0;
+    pthread_mutex_unlock(&g_feedback_lock);
+    if (!when || f->fence < 0) {
+        /* Devices without present fences still give us the transaction's OnComplete. */
+        finish_feedback(f, when);
+        return 0;
+    }
+    f->source = wl_event_loop_add_fd(wl_display_get_event_loop(g_display), f->fence,
+                                     WL_EVENT_READABLE, on_display_presented, f);
+    if (!f->source) finish_feedback(f, 0);
+    return 0;
 }
 
 static void layer_feedback(struct surface *s, struct sc_layer_submission submission) {
@@ -1374,14 +1442,28 @@ static void layer_feedback(struct surface *s, struct sc_layer_submission submiss
         if (submission.dropped) g_pace.undrawn += feedback_discard_all(&s->feedback);
         return;
     }
-    for (int i = 0; i < VKP_QUEUE_FRAMES; i++) {
+    static uint64_t serial;
+    for (size_t i = 0; i < sizeof(g_queued_feedback) / sizeof(g_queued_feedback[0]); i++) {
         struct queued_feedback *f = &g_queued_feedback[i];
-        if (f->busy) continue;
-        f->busy = 1;
+        if (f->owner) continue;
+        int wake = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+        if (wake < 0) break;
+        f->source = wl_event_loop_add_fd(wl_display_get_event_loop(g_display), wake,
+                                         WL_EVENT_READABLE, on_picture_completed, f);
+        if (!f->source) { close(wake); break; }
+        pthread_mutex_lock(&g_feedback_lock);
+        f->serial = ++serial;
+        f->wake = wake;
+        f->fence = -1;
+        f->completed_ns = 0;
+        pthread_mutex_unlock(&g_feedback_lock);
+        f->owner = s;
         wl_list_init(&f->list);
         wl_list_insert_list(&f->list, &s->feedback);
         wl_list_init(&s->feedback);
-        submission.queued->finish = finish_queued_feedback;
+        submission.queued->discard = discard_queued_feedback;
+        submission.queued->complete = picture_completed;
+        submission.queued->serial = f->serial;
         submission.queued->data = f;
         return;
     }
@@ -2067,6 +2149,7 @@ static void surface_resource_destroy(struct wl_resource *r) {
     wl_resource_for_each_safe(cb, cbtmp, &s->frames) wl_resource_destroy(cb);
     feedback_discard_all(&s->pending_feedback);
     feedback_discard_all(&s->feedback);
+    discard_display_feedback(s);
     if (s->viewport) wl_resource_set_user_data(s->viewport, NULL);
     if (s->subsurface) wl_resource_set_user_data(s->subsurface, NULL);
     if (s->xdg_surface) wl_resource_set_user_data(s->xdg_surface, NULL);
@@ -5475,6 +5558,7 @@ int droiddeck_wayland_run(void) {
     wl_display_run(display);
 
     sc_layer_hide();
+    discard_display_feedback(NULL);
     g_answer_source = g_pictures_source = NULL;
     wl_display_destroy(display);
     return 0;
