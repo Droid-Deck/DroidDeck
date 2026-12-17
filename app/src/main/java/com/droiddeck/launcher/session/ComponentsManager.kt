@@ -921,14 +921,16 @@ object ComponentsManager {
                         continue
                     }
                     if (comp == "dxvk" && q.optBoolean("bridge")) {
-                        val detectedBridge = bridgeDxvk(AppVulkan.detect(context))
                         if (!com.droiddeck.launcher.core.DeviceSupport.vkBridge(context) ||
-                            SessionPrefs.bridgeProtonDxvk(context) ||
-                            (detectedBridge != null && detectedBridge.file != file)) {
+                            SessionPrefs.bridgeProtonDxvk(context)) {
                             comps.remove(comp)
                             continue
                         }
-                        if (detectedBridge == null) continue
+                        val detectedVulkan = AppVulkan.detect(context) ?: continue
+                        if (bridgeDxvk(detectedVulkan)?.file != file) {
+                            comps.remove(comp)
+                            continue
+                        }
                     }
                     if (managed(comp)) continue
                     if (comp == "dxvk" && q.optBoolean("rollback") &&
