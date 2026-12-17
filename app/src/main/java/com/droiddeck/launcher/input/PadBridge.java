@@ -405,10 +405,11 @@ public final class PadBridge {
     }
 
     public synchronized boolean usesSwitchProButtons(InputDevice device) {
-        if (switchProButtons.getSelectedDevice().isEmpty() || partners[0] != NO_CONTROLLER) return false;
+        if (partners[0] != NO_CONTROLLER) return false;
         if (owners[0] != NO_CONTROLLER) {
-            return owners[0] == device.getId() && switchProButtons.getSelectedDevice().equals(primaryDevice);
+            return owners[0] == device.getId() && switchProButtons.usesSwap(primaryDevice, state);
         }
+        if (switchProButtons.getSelectedDevice().isEmpty()) return false;
         for (int i = 1; i < SLOTS; i++) {
             if (owners[i] == device.getId() || partners[i] == device.getId()) return false;
         }

@@ -238,6 +238,27 @@ class JoyConPadTest {
         assertTrue(pad(1).isDown(PadState.Y))
     }
 
+    @Test fun switchProCaptureFollowsTheHeldLayoutUntilTheLastFaceButtonIsReleased() {
+        val odin = controller(0x2020, 0x0111)
+        val device = PhysicalInputKey.identity(odin)
+        bridge.setSwitchProInputDevice(device)
+        assertTrue(press(odin, KeyEvent.KEYCODE_BUTTON_X, 307))
+        bridge.setSwitchProInputDevice("")
+        assertTrue(bridge.usesSwitchProButtons(odin))
+        assertTrue(press(odin, KeyEvent.KEYCODE_BUTTON_A, 304))
+        assertTrue(pad(0).isDown(PadState.B))
+        assertTrue(bridge.onKeyEvent(key(odin, KeyEvent.KEYCODE_BUTTON_X, 307, KeyEvent.ACTION_UP)))
+        assertTrue(bridge.usesSwitchProButtons(odin))
+        assertTrue(bridge.onKeyEvent(key(odin, KeyEvent.KEYCODE_BUTTON_A, 304, KeyEvent.ACTION_UP)))
+        assertFalse(bridge.usesSwitchProButtons(odin))
+
+        assertTrue(press(odin, KeyEvent.KEYCODE_BUTTON_X, 307))
+        bridge.setSwitchProInputDevice(device)
+        assertFalse(bridge.usesSwitchProButtons(odin))
+        assertTrue(bridge.onKeyEvent(key(odin, KeyEvent.KEYCODE_BUTTON_X, 307, KeyEvent.ACTION_UP)))
+        assertTrue(bridge.usesSwitchProButtons(odin))
+    }
+
     @Test fun joyConsHeldForVrAreLeftAlone() {
         bridge.setExcluded { it == left.id }
         assertFalse(bridge.onKeyEvent(key(left, KeyEvent.KEYCODE_BUTTON_L1, BTN_TL)))
