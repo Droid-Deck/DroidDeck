@@ -825,11 +825,11 @@ object ComponentsManager {
         val previous = state.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(info.comp)
             ?.takeIf { it.optString("protonVersion") == p.version }?.optString("file").orEmpty()
         val hashes = installFiles(context, p.dir, info.comp, wcp)
-        val generation = System.currentTimeMillis() / 1000
+        val generation = System.currentTimeMillis()
         state.sub("active").sub(p.id).put(info.comp, JSONObject()
             .put("file", wcp.name).put("label", info.version).put("protonVersion", p.version)
             .put("files", JSONObject(hashes.filterKeys { owned(info.comp, it) } as Map<*, *>))
-            .put("at", generation)
+            .put("at", generation / 1000)
             .apply {
                 if (auto) put("auto", true)
                 if (bridgeOwned) put("bridge", true)
@@ -929,7 +929,7 @@ object ComponentsManager {
                             applyPackage(context, p, packageInfo(context, wcp), wcp, state, auto, q.optBoolean("bridge"))
                             if (comp == "dxvk" && auto && q.optBoolean("trial") &&
                                 GpuInfo.detect().family == GpuInfo.Family.A6XX && wcp.name.startsWith("DD-dxvk-")) {
-                                trials.add(ForcedDxvkTrial(p, previous, wcp.name, state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)?.optLong("at", -1L) ?: -1L))
+                                trials.add(ForcedDxvkTrial(p, previous, wcp.name, state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)?.optLong("trialGeneration", -1L) ?: -1L))
                             }
                         }
                         done += "${LABEL[comp]} ${q.optString("label")} → ${p.name}"
@@ -1420,7 +1420,7 @@ object ComponentsManager {
     internal data class ForcedDxvkTrial(val proton: Proton, val previous: String, val target: String, val generation: Long)
 
     internal fun activeTrialGeneration(context: Context, protonId: String): Long = synchronized(lock) {
-        loadState(context).optJSONObject("active")?.optJSONObject(protonId)?.optJSONObject("dxvk")?.optLong("at", -1L) ?: -1L
+        loadState(context).optJSONObject("active")?.optJSONObject(protonId)?.optJSONObject("dxvk")?.optLong("trialGeneration", -1L) ?: -1L
     }
 
     fun activeChoices(context: Context): Map<String, Map<String, Choice>> = synchronized(lock) {
