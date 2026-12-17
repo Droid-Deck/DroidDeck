@@ -211,6 +211,17 @@ struct layer {
 };
 
 static struct layer g_layers[SC_LAYER_COUNT];
+static int g_game_clipped;
+static int g_game_queued;
+
+void sc_layer_begin_scene(void) { g_game_clipped = g_game_queued = 0; }
+int sc_layer_scene_queued(void) { return g_game_queued; }
+int sc_layer_needs_backdrop(void) { return g_layers[SC_LAYER_GAME].shown || g_game_clipped; }
+
+static void hide_clipped_game(void) {
+    sc_layer_hide();
+    g_game_clipped = 1;
+}
 static struct t2_in_slot g_t2_in[T2_IN_RING];
 static int g_t2_taken_prev = -1;
 static int g_t2_callbacks_set;
@@ -240,6 +251,7 @@ static unsigned g_stat_aimed_next, g_stat_aimed_later, g_stat_aimed_even;
 static int g_two_logged;
 static AHardwareBuffer *g_blank;
 static ASurfaceControl *g_base_sc;
+static ASurfaceTransaction *g_base_hide;
 static int g_base_w, g_base_h, g_base_shown;
 
 static void layers_init(void) {
@@ -489,29 +501,104 @@ static AHardwareBuffer *blank_buffer(void) {
     return g_blank;
 }
 
-int sc_layer_base_black(int width, int height) {
-    if (width <= 0 || height <= 0 || load_api() != 0 || !vkp_window()) return -1;
-    if (g_base_sc && g_base_shown && width == g_base_w && height == g_base_h) return 0;
-    AHardwareBuffer *black = blank_buffer();
-    if (!black) return -1;
+struct cover { int width, height; };
+
+static ASurfaceTransaction *g_clip_cover, *g_next_base_hide, *g_layer_hide[SC_LAYER_COUNT];
+
+static int prepare_cover(void) {
+    if (!vkp_window() || !blank_buffer()) return -1;
     if (!g_base_sc) g_base_sc = api.createFromWindow(vkp_window(), "droiddeck_wayland_black");
     if (!g_base_sc) return -1;
-    ASurfaceTransaction *tx = api.txCreate();
-    if (!tx) return -1;
+    if (!g_base_hide) g_base_hide = api.txCreate();
+    return g_base_hide ? 0 : -1;
+}
+
+int sc_layer_prepare_fifo(void) {
+    /* A direct buffer may have no Vulkan fallback when ownership returns to the child. */
+    if (load_api() != 0 || prepare_cover() != 0) return 0;
+    if (!g_clip_cover) g_clip_cover = api.txCreate();
+    if (!g_clip_cover) return 0;
+    if (g_base_shown && !g_next_base_hide) {
+        g_next_base_hide = api.txCreate();
+        if (!g_next_base_hide) return 0;
+    }
+    for (int i = 0; i < SC_LAYER_COUNT; i++) {
+        if (!g_layers[i].shown || g_layer_hide[i]) continue;
+        g_layer_hide[i] = api.txCreate();
+        if (!g_layer_hide[i]) return 0;
+    }
+    return 1;
+}
+
+static ASurfaceTransaction *take_hide(int i) {
+    ASurfaceTransaction *tx = g_layer_hide[i];
+    g_layer_hide[i] = NULL;
+    return tx ? tx : api.txCreate();
+}
+
+static int stage_cover(ASurfaceTransaction *tx, int width, int height, struct cover *cover) {
+    if (width <= 0 || height <= 0 || prepare_cover() != 0) return -1;
     ARect src = {0, 0, 16, 16}, dst = {0, 0, width, height};
-    api.setBuffer(tx, g_base_sc, black, -1);
+    api.setBuffer(tx, g_base_sc, g_blank, -1);
     api.setBufferTransparency(tx, g_base_sc, ASC_TRANSPARENCY_OPAQUE);
     api.setZOrder(tx, g_base_sc, 0);
     api.setGeometry(tx, g_base_sc, &src, &dst, 0);
     api.setVisibility(tx, g_base_sc, ASC_VISIBILITY_SHOW);
-    api.txApply(tx); api.txDelete(tx);
-    g_base_w = width; g_base_h = height; g_base_shown = 1;
+    *cover = (struct cover){width, height};
+    return 0;
+}
+
+static void apply_covered(ASurfaceTransaction *tx, struct cover cover) {
+    api.txApply(tx);
+    api.txDelete(tx);
+    if (cover.width) {
+        g_base_w = cover.width;
+        g_base_h = cover.height;
+        g_base_shown = 1;
+    }
+}
+
+static ASurfaceTransaction *child_transaction(struct layer *l, struct cover *cover) {
+    ASurfaceTransaction *tx = api.txCreate();
+    int w, h;
+    if (tx && l == &g_layers[SC_LAYER_GAME] && vkp_fifo_backdrop_size(&w, &h) &&
+        (!g_base_shown || w != g_base_w || h != g_base_h) && stage_cover(tx, w, h, cover) != 0) {
+        api.txDelete(tx);
+        return NULL;
+    }
+    return tx;
+}
+
+int sc_layer_base_black(int width, int height) {
+    if (load_api() != 0 || !vkp_window()) return -1;
+    if (g_base_sc && g_base_shown && width == g_base_w && height == g_base_h) return 0;
+    ASurfaceTransaction *tx = g_clip_cover ? g_clip_cover : api.txCreate();
+    g_clip_cover = NULL;
+    if (!tx) return -1;
+    struct cover cover = {0};
+    if (stage_cover(tx, width, height, &cover) != 0) {
+        api.txDelete(tx);
+        return -1;
+    }
+    apply_covered(tx, cover);
     return 0;
 }
 
 static void base_hide(int retire) {
-    if (!g_base_sc) return;
-    ASurfaceTransaction *tx = api.txCreate();
+    if (retire) {
+        if (g_clip_cover) api.txDelete(g_clip_cover);
+        g_clip_cover = NULL;
+        if (g_next_base_hide) api.txDelete(g_next_base_hide);
+        g_next_base_hide = NULL;
+        for (int i = 0; i < SC_LAYER_COUNT; i++) {
+            if (g_layer_hide[i]) api.txDelete(g_layer_hide[i]);
+            g_layer_hide[i] = NULL;
+        }
+    }
+    if (!g_base_sc || (!retire && !g_base_shown)) return;
+    ASurfaceTransaction *tx = g_base_hide ? g_base_hide : api.txCreate();
+    g_base_hide = g_next_base_hide;
+    g_next_base_hide = NULL;
     if (tx) {
         api.setVisibility(tx, g_base_sc, ASC_VISIBILITY_HIDE);
         if (retire) api.reparent(tx, g_base_sc, NULL);
@@ -1056,7 +1143,8 @@ static void rollback_swap_sc(struct layer *l, ASurfaceControl *old, int was_show
 static int present_slot_xform(struct layer *l, int idx, const int r[8], const struct droiddeck_color *color,
                               int translucent, int transform) {
     struct slot *s = &l->slots[idx];
-    ASurfaceTransaction *tx = api.txCreate();
+    struct cover cover = {0};
+    ASurfaceTransaction *tx = child_transaction(l, &cover);
     if (!tx) {
         return -1;
     }
@@ -1088,8 +1176,7 @@ static int present_slot_xform(struct layer *l, int idx, const int r[8], const st
     l->cur_t2_in_slot = -1;
     pthread_mutex_unlock(&g_lock);
     apply_present_time(tx, l == &g_layers[SC_LAYER_GAME]);
-    api.txApply(tx);
-    api.txDelete(tx);
+    apply_covered(tx, cover);
     l->cur_token = NULL;
     if (!l->shown) { l->shown = 1; droiddeck_log("layer", "%s: layer shown", l->name); }
     g_stat_layer_frames++;
@@ -1105,7 +1192,8 @@ static int present_t2_in_slot(struct layer *l, int t2_idx, const int r[8]) {
     if (t2_idx < 0 || t2_idx >= T2_IN_RING) return -1;
     struct t2_in_slot *ts = &g_t2_in[t2_idx];
     if (!ts->ahb) return -1;
-    ASurfaceTransaction *tx = api.txCreate();
+    struct cover cover = {0};
+    ASurfaceTransaction *tx = child_transaction(l, &cover);
     if (!tx) return -1;
     const int was_shown = l->shown;
     const int32_t ds_applied = l->ds_applied;
@@ -1133,8 +1221,7 @@ static int present_t2_in_slot(struct layer *l, int t2_idx, const int r[8]) {
     l->cur_t2_in_slot = t2_idx;
     pthread_mutex_unlock(&g_lock);
     apply_present_time(tx, l == &g_layers[SC_LAYER_GAME]);
-    api.txApply(tx);
-    api.txDelete(tx);
+    apply_covered(tx, cover);
     l->cur_token = NULL;
     if (!l->shown) { l->shown = 1; droiddeck_log("layer", "%s: layer shown", l->name); }
     g_stat_layer_frames++;
@@ -1170,18 +1257,20 @@ int sc_layer_present_ahb(AHardwareBuffer *ahb, int w, int h, int acquire_fd, voi
     if (!ahb || !token || ensure_sc(l) != 0) goto unavailable;
     int g = layer_geometry(w, h, scene_w, scene_h, draw, r);
     if (g < 0) goto unavailable;
-    if (g == 0) { if (acquire_fd >= 0) close(acquire_fd); sc_layer_hide(); return 1; }
+    if (g == 0) { if (acquire_fd >= 0) close(acquire_fd); hide_clipped_game(); return 1; }
     if (token == l->cur_token && l->shown && !l->recreate_pending) {
         if (acquire_fd >= 0) close(acquire_fd);
-        ASurfaceTransaction *tx = api.txCreate();
+        struct cover cover = {0};
+        ASurfaceTransaction *tx = child_transaction(l, &cover);
         if (tx) {
             apply_geometry(tx, l, r); apply_frame_rate(tx, l); apply_colour(tx, l, color);
-            api.txApply(tx); api.txDelete(tx);
+            apply_covered(tx, cover);
         }
         vkp_signal_first_frame();
         return 0;
     }
-    ASurfaceTransaction *tx = api.txCreate();
+    struct cover cover = {0};
+    ASurfaceTransaction *tx = child_transaction(l, &cover);
     if (!tx) goto unavailable;
     const int was_shown = l->shown;
     const int32_t ds_applied = l->ds_applied;
@@ -1205,8 +1294,7 @@ int sc_layer_present_ahb(AHardwareBuffer *ahb, int w, int h, int acquire_fd, voi
     apply_frame_rate(tx, l);
     apply_colour(tx, l, color);
     apply_present_time(tx, 1);
-    api.txApply(tx);
-    api.txDelete(tx);
+    apply_covered(tx, cover);
     pthread_mutex_lock(&g_lock);
     l->cur_slot = -1;
     l->cur_t2_in_slot = -1;
@@ -1235,7 +1323,7 @@ int sc_layer_present(struct vkp_image *src, int scene_w, int scene_h, const stru
     int og[8];
     if (over && !vkp_map_draw(over, og)) over = NULL;
     if (g == 0) {
-        sc_layer_hide();
+        hide_clipped_game();
         if (over) *over_shown = sc_layer_present_overlay(over->img, og, over->blend);
         return 0;
     }
@@ -1278,7 +1366,7 @@ int sc_layer_present_pass(const struct vkp_draw *draws, int n, int scene_w, int 
     if (!draws || n <= 0 || ensure_sc(l) != 0) return -1;
     if (vkp_update_map(scene_w, scene_h) != 0) return -1;
     if (vkp_pass_begin(scene_w, scene_h, draws, n, &rw, &rh) != 0) return -1;
-    if (!vkp_map_rect(rw, rh, (const int[4]){0, 0, scene_w, scene_h}, r)) { vkp_pass_abort(); sc_layer_hide(); return 0; }
+    if (!vkp_map_rect(rw, rh, (const int[4]){0, 0, scene_w, scene_h}, r)) { vkp_pass_abort(); hide_clipped_game(); return 0; }
     int wait_fd;
     int idx = take_free_slot(l, rw, rh, AHB_RGBA8, &wait_fd);
     if (idx < 0) { vkp_pass_abort(); log_drop(l); return g_alloc_failed ? -1 : 0; }
@@ -1859,7 +1947,7 @@ static int place_generated(struct layer *l, int n, int rw, int rh, const struct 
     const int mapped = vkp_map_rect(rw, rh, (const int[4]){0, 0, scene_w, scene_h}, r);
     if (!mapped) n = 0;
     if (composed) {
-        if (!mapped) { vkp_pass_abort(); sc_layer_hide(); return 0; }
+        if (!mapped) { vkp_pass_abort(); hide_clipped_game(); return 0; }
         idx[VKP_FG_MAX_GENERATIONS] = deep ? take_hdr_slot(l, rw, rh, &first_fd)
                                            : take_free_slot(l, rw, rh, AHB_RGBA8, &first_fd);
         if (idx[VKP_FG_MAX_GENERATIONS] < 0) { vkp_pass_abort(); vkp_framegen_pacer_abort(); log_drop(l); return g_alloc_failed ? -1 : 0; }
@@ -2117,6 +2205,7 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
                         g_t2_live = 1;
                         g_queue_w = scene_w;
                         g_queue_h = scene_h;
+                        g_game_queued = 1;
                         sc_layer_queue_pump(0);
                         return 0;
                     }
@@ -2140,6 +2229,7 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
         pthread_mutex_unlock(&g_lock);
         g_queue_w = scene_w;
         g_queue_h = scene_h;
+        g_game_queued = 1;
         sc_layer_queue_pump(0);
         return 0;
     }
@@ -2157,7 +2247,7 @@ int sc_layer_present_hdr_scene(const struct vkp_draw *draws, int n, const struct
     if (!draws || n <= 0 || !hf || ensure_sc(l) != 0) return -1;
     if (vkp_update_map(scene_w, scene_h) != 0) return -1;
     if (vkp_pass_begin_hdr(scene_w, scene_h, draws, n, hf, &rw, &rh) != 0) return -1;
-    if (!vkp_map_rect(rw, rh, (const int[4]){0, 0, scene_w, scene_h}, r)) { vkp_pass_abort(); sc_layer_hide(); return 0; }
+    if (!vkp_map_rect(rw, rh, (const int[4]){0, 0, scene_w, scene_h}, r)) { vkp_pass_abort(); hide_clipped_game(); return 0; }
     const int tm = hf->tonemap;
     int wait_fd;
     int idx = tm ? take_free_slot(l, rw, rh, AHB_RGBA8, &wait_fd) : take_hdr_slot(l, rw, rh, &wait_fd);
@@ -2302,7 +2392,7 @@ static void free_idle_pools(void) {
 
 static int hide_layer(struct layer *l) {
     if (!l->sc || !l->shown || api.state != 1) return 0;
-    ASurfaceTransaction *tx = api.txCreate();
+    ASurfaceTransaction *tx = take_hide((int)(l - g_layers));
     if (!tx) return -1;
     api.setVisibility(tx, l->sc, ASC_VISIBILITY_HIDE);
     if (add_complete(tx, l, l->cur_slot, l->cur_token, 0) != 0) {
