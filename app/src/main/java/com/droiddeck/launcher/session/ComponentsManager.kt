@@ -1496,6 +1496,13 @@ object ComponentsManager {
         val latest = adreno6xxNightlies(catalog(context, false).items, rejected).second
         val fallback = autoDxvk(gpu)?.file
         if (latest != null && fallback != null) {
+            val wcp = File(packagesDir(context), safeName(latest.file))
+            val verifiedNightly = wcp.isFile && runCatching {
+                val info = packageInfo(context, wcp)
+                info.comp == "dxvk" && info.file == latest.file &&
+                    Hashes.isGithubSha256(latest.digest) &&
+                    Hashes.sha256(wcp).equals(latest.digest.substringAfter(':'), true)
+            }.getOrDefault(false)
             val followers = runCatching { protons(context) }.getOrDefault(emptyList())
                 .filter { ComponentUpdates.follows(it) && supports(it, "dxvk") }
             val choices = activeChoices(context)
@@ -1504,7 +1511,7 @@ object ComponentsManager {
                 choice != null && choice.protonVersion == p.version &&
                     (!choice.auto || choice.file == fallback)
             }
-            if (allUseFallback) return fallback
+            if (allUseFallback && !verifiedNightly) return fallback
         }
         return latest?.file ?: fallback
     }
