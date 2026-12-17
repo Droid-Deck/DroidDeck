@@ -2213,6 +2213,10 @@
     <string name="nexus_paste_key">Tempel kunci</string>
     <string name="nexus_clipboard_empty">Salin dulu kunci API Anda dari Nexus Mods.</string>
     <string name="nexus_key_rejected">Nexus Mods tidak menerima kunci itu.</string>
+    <string name="nexus_sign_in">Masuk</string>
+    <string name="nexus_account_browser">Menjelajah tidak perlu akun. Untuk mengunduh, masuk dengan akun Nexus Mods Anda di browser, atau tempel kunci API pribadi.</string>
+    <string name="nexus_sign_in_waiting">Setujui DroidDeck di halaman Nexus Mods pada browser Anda, lalu kembali ke sini.</string>
+    <string name="nexus_sign_in_failed">Masuk ke Nexus Mods tidak selesai: %1$s</string>
     <string name="nexus_premium">Premium: mod langsung terunduh</string>
     <string name="nexus_free">Akun gratis: setiap unduhan membuka Nexus Mods, tempat Anda menekan \"Slow download\"</string>
     <string name="nexus_sign_out">Keluar</string>
@@ -2270,6 +2274,11 @@
     <string name="nexus_needs">Membutuhkan</string>
     <string name="nexus_need_missing">Tidak ada</string>
     <string name="nexus_need_get">Dapatkan</string>
+    <string name="nexus_need_page">Halaman mod</string>
+    <string name="nexus_need_install_file">Pasang file</string>
+    <string name="nexus_need_download">Belum terpasang. Unduh dari halaman mod, lalu pasang file-nya.</string>
+    <string name="nexus_need_download_named">Belum terpasang. Unduh file bernama “%1$s” dari halaman mod, lalu pasang.</string>
+    <string name="nexus_need_pick">Pilih file %1$s yang Anda unduh</string>
     <string name="bottom_page_mirror">Cermin</string>
     <string name="bottom_mirror_pick">Seret di atas bagian game yang ingin ditampilkan di sini, seperti peta mini.</string>
     <string name="bottom_mirror_save">Simpan area</string>
@@ -4751,6 +4760,8 @@
     <string name="stores_notification_downloaded">%1$s terunduh</string>
     <string name="session_end_bridge_low_memory">Android menutup gim karena memori perangkat hampir habis. Tutup aplikasi lain, atau turunkan kualitas tekstur atau resolusi gim, lalu coba lagi.</string>
     <string name="session_end_bridge_killed">Android menghentikan server grafis MaliBridge saat gim berjalan, sehingga gim tertutup. Jika terus terjadi, ketuk %1$s.</string>
+    <string name="session_end_bridge_crashed">Server grafis MaliBridge mengalami crash selama sesi (%1$s). Jika terus terjadi, ketuk %2$s.</string>
+    <string name="session_end_bridge_exit_status">status keluar %1$d</string>
     <string name="rail_ports">Recomps</string>
     <string name="ports_search">Cari port Android</string>
     <string name="ports_sort_suggested">Disarankan</string>

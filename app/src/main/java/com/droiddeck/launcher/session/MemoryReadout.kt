@@ -27,6 +27,7 @@ internal object MemoryReadout {
 
     private val rssAnon = Regex("""(?m)^RssAnon:\s+(\d+) kB""")
     private val rssShmem = Regex("""(?m)^RssShmem:\s+(\d+) kB""")
+    private val uidLine = Regex("""(?m)^Uid:\s+(\d+)""")
     private val winePrefix = "WINEPREFIX=".toByteArray()
 
     fun residentKb(status: String): Long {
@@ -55,30 +56,24 @@ internal object MemoryReadout {
 
     fun device(): Device? = runCatching { parseMeminfo(File("/proc/meminfo").readText()) }.getOrNull()
 
-    fun split(root: Int = android.os.Process.myPid()): Split {
-        val children = HashMap<Int, MutableList<Int>>()
-        File("/proc").list()?.forEach { entry ->
-            val pid = entry.toIntOrNull() ?: return@forEach
-            val parent = parentOf(pid) ?: return@forEach
-            children.getOrPut(parent) { ArrayList() }.add(pid)
-        }
+    private fun ownedBy(status: String, uid: Int): Boolean = uidLine.find(status)?.groupValues?.get(1)?.toIntOrNull() == uid
+
+    fun split(): Split = split(File("/proc"), android.os.Process.myPid(), android.os.Process.myUid(), gpuKb())
+
+    internal fun split(proc: File, self: Int, uid: Int, kgslGpuKb: Long?): Split {
         var game = 0L
         var droiddeck = 0L
-        val queue = ArrayDeque<Int>().apply { add(root) }
-        val seen = HashSet<Int>()
-        while (queue.isNotEmpty()) {
-            val pid = queue.removeFirst()
-            if (!seen.add(pid)) continue
-            val status = runCatching { File("/proc/$pid/status").readText() }.getOrNull()
-            if (status != null) {
-                val kb = residentKb(status)
-                val windows = pid != root && runCatching { inWinePrefix(File("/proc/$pid/environ").readBytes()) }.getOrDefault(false)
-                if (windows) game += kb else droiddeck += kb
-            }
-            children[pid]?.let(queue::addAll)
+        val owned = ArrayList<File>()
+        proc.listFiles()?.forEach { dir ->
+            val pid = dir.name.toIntOrNull() ?: return@forEach
+            val status = runCatching { File(dir, "status").readText() }.getOrNull() ?: return@forEach
+            if (!ownedBy(status, uid)) return@forEach
+            owned.add(dir)
+            val kb = residentKb(status)
+            val windows = pid != self && runCatching { inWinePrefix(File(dir, "environ").readBytes()) }.getOrDefault(false)
+            if (windows) game += kb else droiddeck += kb
         }
-        val kgslGpuKb = gpuKb()
-        return Split(game, droiddeck, kgslGpuKb ?: mappedGpuKb(seen), kgslGpuKb)
+        return Split(game, droiddeck, kgslGpuKb ?: mappedGpuKb(owned), kgslGpuKb)
     }
 
     fun gpuMappedKb(maps: Sequence<String>): Long {
@@ -95,22 +90,9 @@ internal object MemoryReadout {
         return bytes / 1024
     }
 
-    private fun mappedGpuKb(pids: Collection<Int>): Long? =
-        pids.sumOf { pid -> runCatching { File("/proc/$pid/maps").useLines { maps -> gpuMappedKb(maps) } }.getOrDefault(0L) }
+    private fun mappedGpuKb(processes: Collection<File>): Long? =
+        processes.sumOf { dir -> runCatching { File(dir, "maps").useLines { maps -> gpuMappedKb(maps) } }.getOrDefault(0L) }
             .takeIf { it > 0 }
-
-    private fun parentOf(pid: Int): Int? {
-        val stat = runCatching { File("/proc/$pid/stat").readText() }.getOrNull() ?: return null
-        return parentPid(stat)
-    }
-
-    internal fun parentPid(stat: String): Int? {
-        val close = stat.lastIndexOf(')')
-        if (close < 0 || close + 4 >= stat.length || stat[close + 1] != ' ' || stat[close + 3] != ' ') return null
-        val start = close + 4
-        val end = stat.indexOf(' ', start)
-        return stat.substring(start, if (end < 0) stat.length else end).toIntOrNull()
-    }
 
     private fun gpuKb(): Long? = runCatching {
         File("/sys/class/kgsl/kgsl/page_alloc").readText().trim().split(Regex("\\s+"))[0].toLong() / 1024

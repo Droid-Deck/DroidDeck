@@ -2237,6 +2237,10 @@
     <string name="nexus_paste_key">Lim inn nøkkel</string>
     <string name="nexus_clipboard_empty">Kopier API-nøkkelen din fra Nexus Mods først.</string>
     <string name="nexus_key_rejected">Nexus Mods godtok ikke den nøkkelen.</string>
+    <string name="nexus_sign_in">Logg på</string>
+    <string name="nexus_account_browser">Du kan bla uten konto. For å laste ned logger du på med Nexus Mods-kontoen din i nettleseren, eller limer inn en personlig API-nøkkel.</string>
+    <string name="nexus_sign_in_waiting">Godkjenn DroidDeck på Nexus Mods-siden i nettleseren, og kom så tilbake hit.</string>
+    <string name="nexus_sign_in_failed">Påloggingen til Nexus Mods ble ikke fullført: %1$s</string>
     <string name="nexus_premium">Premium: mods lastes ned med en gang</string>
     <string name="nexus_free">Gratis konto: hver nedlasting åpner Nexus Mods, der du trykker på \"Slow download\"</string>
     <string name="nexus_sign_out">Logg av</string>
@@ -2294,6 +2298,11 @@
     <string name="nexus_needs">Krever</string>
     <string name="nexus_need_missing">Mangler</string>
     <string name="nexus_need_get">Hent</string>
+    <string name="nexus_need_page">Modside</string>
+    <string name="nexus_need_install_file">Installer fil</string>
+    <string name="nexus_need_download">Ikke installert. Last den ned fra modsiden, og installer deretter filen.</string>
+    <string name="nexus_need_download_named">Ikke installert. Last ned filen som heter «%1$s» fra modsiden, og installer den deretter.</string>
+    <string name="nexus_need_pick">Velg %1$s-filen du lastet ned</string>
     <string name="bottom_page_mirror">Speil</string>
     <string name="bottom_mirror_pick">Dra over den delen av spillet som skal vises her, for eksempel minikartet.</string>
     <string name="bottom_mirror_save">Lagre område</string>
@@ -4781,6 +4790,8 @@
     <string name="stores_notification_downloaded">%1$s lastet ned</string>
     <string name="session_end_bridge_low_memory">Android lukket spillet fordi enheten gikk tom for minne. Lukk andre apper, eller senk spillets teksturkvalitet eller oppløsning, og prøv igjen.</string>
     <string name="session_end_bridge_killed">Android stoppet MaliBridges grafikktjener mens spillet kjørte, så spillet ble lukket. Hvis det fortsetter, trykk på %1$s.</string>
+    <string name="session_end_bridge_crashed">MaliBridges grafikktjener krasjet under økten (%1$s). Hvis det fortsetter, trykk på %2$s.</string>
+    <string name="session_end_bridge_exit_status">avslutningsstatus %1$d</string>
     <string name="rail_ports">Recomps</string>
     <string name="ports_search">Søk i Android-porter</string>
     <string name="ports_sort_suggested">Foreslått</string>

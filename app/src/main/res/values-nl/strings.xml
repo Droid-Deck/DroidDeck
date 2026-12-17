@@ -2237,6 +2237,10 @@
     <string name="nexus_paste_key">Sleutel plakken</string>
     <string name="nexus_clipboard_empty">Kopieer eerst je API-sleutel van Nexus Mods.</string>
     <string name="nexus_key_rejected">Nexus Mods heeft die sleutel niet geaccepteerd.</string>
+    <string name="nexus_sign_in">Inloggen</string>
+    <string name="nexus_account_browser">Bladeren kan zonder account. Om te downloaden log je in de browser in met je Nexus Mods-account, of plak je een persoonlijke API-sleutel.</string>
+    <string name="nexus_sign_in_waiting">Keur DroidDeck goed op de pagina van Nexus Mods in je browser en kom dan hier terug.</string>
+    <string name="nexus_sign_in_failed">Inloggen bij Nexus Mods is niet voltooid: %1$s</string>
     <string name="nexus_premium">Premium: mods worden meteen gedownload</string>
     <string name="nexus_free">Gratis account: elke download opent Nexus Mods, waar je op \"Slow download\" drukt</string>
     <string name="nexus_sign_out">Uitloggen</string>
@@ -2294,6 +2298,11 @@
     <string name="nexus_needs">Vereist</string>
     <string name="nexus_need_missing">Ontbreekt</string>
     <string name="nexus_need_get">Ophalen</string>
+    <string name="nexus_need_page">Modpagina</string>
+    <string name="nexus_need_install_file">Bestand installeren</string>
+    <string name="nexus_need_download">Niet geïnstalleerd. Download hem van de modpagina en installeer daarna het bestand.</string>
+    <string name="nexus_need_download_named">Niet geïnstalleerd. Download het bestand met de naam “%1$s” van de modpagina en installeer het daarna.</string>
+    <string name="nexus_need_pick">Kies het gedownloade bestand van %1$s</string>
     <string name="bottom_page_mirror">Spiegel</string>
     <string name="bottom_mirror_pick">Sleep over het deel van de game dat hier moet verschijnen, zoals de minikaart.</string>
     <string name="bottom_mirror_save">Gebied opslaan</string>
@@ -4781,6 +4790,8 @@
     <string name="stores_notification_downloaded">%1$s gedownload</string>
     <string name="session_end_bridge_low_memory">Android heeft de game gesloten omdat het apparaat te weinig geheugen had. Sluit andere apps, of verlaag de textuurkwaliteit of resolutie van de game, en probeer het opnieuw.</string>
     <string name="session_end_bridge_killed">Android heeft de grafische server van MaliBridge gestopt terwijl de game liep, waardoor de game is gesloten. Als dit blijft gebeuren, tik je op %1$s.</string>
+    <string name="session_end_bridge_crashed">De grafische server van MaliBridge is vastgelopen tijdens de sessie (%1$s). Als dit blijft gebeuren, tik je op %2$s.</string>
+    <string name="session_end_bridge_exit_status">afsluitstatus %1$d</string>
     <string name="rail_ports">Recomps</string>
     <string name="ports_search">Android-ports zoeken</string>
     <string name="ports_sort_suggested">Aanbevolen</string>

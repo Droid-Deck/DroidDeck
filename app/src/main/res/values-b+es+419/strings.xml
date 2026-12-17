@@ -2333,6 +2333,10 @@
     <string name="nexus_paste_key">Pegar clave</string>
     <string name="nexus_clipboard_empty">Primero copia tu clave API de Nexus Mods.</string>
     <string name="nexus_key_rejected">Nexus Mods no aceptó esa clave.</string>
+    <string name="nexus_sign_in">Iniciar sesión</string>
+    <string name="nexus_account_browser">Para explorar no hace falta cuenta. Para descargar, inicia sesión con tu cuenta de Nexus Mods en el navegador o pega una clave API personal.</string>
+    <string name="nexus_sign_in_waiting">Aprueba DroidDeck en la página de Nexus Mods en tu navegador y luego vuelve aquí.</string>
+    <string name="nexus_sign_in_failed">No se completó el inicio de sesión en Nexus Mods: %1$s</string>
     <string name="nexus_premium">Premium: los mods se descargan al instante</string>
     <string name="nexus_free">Cuenta gratuita: cada descarga abre Nexus Mods, donde presionas \"Slow download\"</string>
     <string name="nexus_sign_out">Cerrar sesión</string>
@@ -2390,6 +2394,11 @@
     <string name="nexus_needs">Necesita</string>
     <string name="nexus_need_missing">Falta</string>
     <string name="nexus_need_get">Obtener</string>
+    <string name="nexus_need_page">Página del mod</string>
+    <string name="nexus_need_install_file">Instalar archivo</string>
+    <string name="nexus_need_download">No está instalado. Descárgalo desde la página del mod y luego instala el archivo.</string>
+    <string name="nexus_need_download_named">No está instalado. Descarga el archivo llamado «%1$s» desde la página del mod y luego instálalo.</string>
+    <string name="nexus_need_pick">Elige el archivo de %1$s que descargaste</string>
     <string name="bottom_page_mirror">Espejo</string>
     <string name="bottom_mirror_pick">Arrastra sobre la parte del juego que quieras ver aquí, como el minimapa.</string>
     <string name="bottom_mirror_save">Guardar región</string>
@@ -4822,6 +4831,8 @@
     <string name="stores_notification_downloaded">%1$s descargado</string>
     <string name="session_end_bridge_low_memory">Android cerró el juego porque al dispositivo le faltó memoria. Cierra otras apps o baja la calidad de las texturas o la resolución del juego, y vuelve a intentarlo.</string>
     <string name="session_end_bridge_killed">Android detuvo el servidor gráfico de MaliBridge mientras el juego se ejecutaba, así que el juego se cerró. Si sigue pasando, toca %1$s.</string>
+    <string name="session_end_bridge_crashed">El servidor gráfico de MaliBridge falló durante la sesión (%1$s). Si sigue pasando, toca %2$s.</string>
+    <string name="session_end_bridge_exit_status">estado de salida %1$d</string>
     <string name="rail_ports">Recomps</string>
     <string name="ports_search">Buscar ports de Android</string>
     <string name="ports_sort_suggested">Sugeridos</string>

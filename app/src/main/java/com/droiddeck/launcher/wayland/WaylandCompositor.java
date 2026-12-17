@@ -141,6 +141,10 @@ public final class WaylandCompositor {
         if (l != null) l.onRefreshTarget((int) (target >> 32), (int) target);
     }
 
+    public static int refreshTargetFrameRate() {
+        return (int) refreshTarget;
+    }
+
     public static void clearRefreshTargetListener(RefreshTargetListener l) {
         if (refreshTargetListener == l) refreshTargetListener = null;
     }

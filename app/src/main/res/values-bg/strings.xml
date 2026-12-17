@@ -2237,6 +2237,10 @@
     <string name="nexus_paste_key">Постави ключ</string>
     <string name="nexus_clipboard_empty">Първо копирайте API ключа си от Nexus Mods.</string>
     <string name="nexus_key_rejected">Nexus Mods не прие този ключ.</string>
+    <string name="nexus_sign_in">Вход</string>
+    <string name="nexus_account_browser">За разглеждане не е нужен профил. За изтегляне влезте с профила си в Nexus Mods в браузъра или поставете личен API ключ.</string>
+    <string name="nexus_sign_in_waiting">Одобрете DroidDeck на страницата на Nexus Mods в браузъра, след което се върнете тук.</string>
+    <string name="nexus_sign_in_failed">Входът в Nexus Mods не завърши: %1$s</string>
     <string name="nexus_premium">Premium: модовете се изтеглят веднага</string>
     <string name="nexus_free">Безплатен профил: всяко изтегляне отваря Nexus Mods, където натискате \"Slow download\"</string>
     <string name="nexus_sign_out">Изход</string>
@@ -2294,6 +2298,11 @@
     <string name="nexus_needs">Изисква</string>
     <string name="nexus_need_missing">Липсва</string>
     <string name="nexus_need_get">Вземи</string>
+    <string name="nexus_need_page">Страница на мода</string>
+    <string name="nexus_need_install_file">Инсталиране на файл</string>
+    <string name="nexus_need_download">Не е инсталиран. Изтеглете го от страницата на мода, след това инсталирайте файла.</string>
+    <string name="nexus_need_download_named">Не е инсталиран. Изтеглете файла с име „%1$s“ от страницата на мода, след това го инсталирайте.</string>
+    <string name="nexus_need_pick">Изберете изтегления файл на %1$s</string>
     <string name="bottom_page_mirror">Огледало</string>
     <string name="bottom_mirror_pick">Плъзнете върху частта от играта, която да се показва тук, например мини картата.</string>
     <string name="bottom_mirror_save">Запази областта</string>
@@ -4781,6 +4790,8 @@
     <string name="stores_notification_downloaded">%1$s е изтеглена</string>
     <string name="session_end_bridge_low_memory">Android затвори играта, защото устройството остана без достатъчно памет. Затворете други приложения или намалете качеството на текстурите или резолюцията на играта, след което опитайте отново.</string>
     <string name="session_end_bridge_killed">Android спря графичния сървър на MaliBridge, докато играта работеше, и тя се затвори. Ако продължава да се случва, натиснете %1$s.</string>
+    <string name="session_end_bridge_crashed">Графичният сървър на MaliBridge се срина по време на сесията (%1$s). Ако продължава да се случва, натиснете %2$s.</string>
+    <string name="session_end_bridge_exit_status">статус на излизане %1$d</string>
     <string name="rail_ports">Recomps</string>
     <string name="ports_search">Търсене на Android портове</string>
     <string name="ports_sort_suggested">Предложени</string>
