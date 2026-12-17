@@ -1442,7 +1442,7 @@ object ComponentsManager {
             latest?.file ?: autoDxvk(GpuInfo.detect())?.file
         } else null
 
-    data class Choice(val file: String, val auto: Boolean, val protonVersion: String)
+    data class Choice(val file: String, val auto: Boolean, val protonVersion: String, val at: Long = 0L)
 
     internal data class ForcedDxvkTrial(val proton: Proton, val previous: String, val target: String, val generation: Long)
 
@@ -1455,7 +1455,7 @@ object ComponentsManager {
         active.keys().asSequence().toList().associateWith { pid ->
             val comps = active.optJSONObject(pid) ?: JSONObject()
             comps.keys().asSequence().toList().mapNotNull { c ->
-                comps.optJSONObject(c)?.let { c to Choice(it.optString("file"), it.optBoolean("auto"), it.optString("protonVersion")) }
+                comps.optJSONObject(c)?.let { c to Choice(it.optString("file"), it.optBoolean("auto"), it.optString("protonVersion"), it.optLong("at", 0L)) }
             }.toMap()
         }
     }
