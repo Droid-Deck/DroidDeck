@@ -78,9 +78,10 @@ class ToolArguments(unittest.TestCase):
             manifest = Path(tmp) / 'VK_LAYER_DROIDDECK_upscale.json'
             manifest.touch()
 
-            def libs(layer=True, npu='1', enabled='1', disabled=None):
+            def libs(layer=True, npu='1', enabled='1', disabled=None, **loader):
                 env = dict(PACK='/pack', F='/files', UPSCALE_LAYER=f':{tmp}' if layer else '',
                            DROIDDECK_UPSCALE_LAYER=tmp, DROIDDECK_UPSCALE=enabled, DROIDDECK_UPSCALE_NPU=npu)
+                env.update(loader)
                 if disabled is not None:
                     env['DROIDDECK_UPSCALE_DISABLE'] = disabled
                 wine, server = subprocess.check_output(['sh', '-c', script], env=env, text=True).splitlines()
@@ -99,6 +100,17 @@ class ToolArguments(unittest.TestCase):
             self.assertEqual(base, libs(disabled=''))
             self.assertEqual(base, libs(disabled='0'))
             self.assertEqual(base, libs(enabled='0'))
+            for exclusion in ('~implicit~', '~all~', '*', manifest.stem, 'other,*DroidDeck*,last',
+                              'VK_LAYER_DROIDDECK_*', '*_upscale'):
+                with self.subTest(exclusion=exclusion):
+                    self.assertEqual(base, libs(VK_LOADER_LAYERS_DISABLE=exclusion))
+            with_rpc = f'{base}:{vendor}'
+            self.assertEqual(with_rpc, libs(VK_LOADER_LAYERS_DISABLE='*gamescope*,~explicit~'))
+            self.assertEqual(with_rpc, libs(VK_LOADER_LAYERS_DISABLE='~implicit~', VK_LOADER_LAYERS_ALLOW='*upscale'))
+            self.assertEqual(with_rpc, libs(VK_LOADER_LAYERS_DISABLE='*', VK_LOADER_LAYERS_ENABLE=manifest.stem))
+            self.assertEqual(base, libs(disabled='1', VK_LOADER_LAYERS_ENABLE=manifest.stem))
+            self.assertEqual(base, libs(VK_IMPLICIT_LAYER_PATH='/another/layer'))
+            self.assertEqual(with_rpc, libs(VK_IMPLICIT_LAYER_PATH=f'/another/layer:{tmp}/'))
             manifest.unlink()
             self.assertEqual(base, libs())
 
