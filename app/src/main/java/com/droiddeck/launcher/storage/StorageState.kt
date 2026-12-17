@@ -22,6 +22,23 @@ object StorageState {
     const val LOW_SPACE_BYTES = 10L * 1024 * 1024 * 1024
     private const val FRESH_MS = 5L * 60 * 1000
 
+    var preserveGameFiles by mutableStateOf(true)
+        private set
+
+    fun loadGameFilePreservation(context: Context) {
+        preserveGameFiles = context.applicationContext
+            .getSharedPreferences("storage-cleanup", Context.MODE_PRIVATE)
+            .getBoolean("preserve_game_files", true)
+    }
+
+    fun setGameFilePreservation(context: Context, enabled: Boolean): Boolean {
+        val saved = context.applicationContext
+            .getSharedPreferences("storage-cleanup", Context.MODE_PRIVATE)
+            .edit().putBoolean("preserve_game_files", enabled).commit()
+        if (saved) preserveGameFiles = enabled
+        return saved
+    }
+
     var report by mutableStateOf<StorageReport?>(null)
         private set
     var scanning by mutableStateOf(false)
