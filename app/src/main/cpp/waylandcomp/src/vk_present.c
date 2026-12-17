@@ -2898,6 +2898,7 @@ static int acquire_image(int k, int first, uint32_t *img, VkResult *ar_out, int 
         if (poll_only) {
             droiddeck_log("gpu", "FIFO acquire failed (%s), deferring swapchain recovery", vk_result_name(ar));
             g_fifo_fault = 1;
+            g_surface_checked_ns = perf_now();
             return -1;
         }
         if (ar == VK_ERROR_OUT_OF_DATE_KHR || ar == VK_ERROR_SURFACE_LOST_KHR) {
@@ -2930,6 +2931,10 @@ static void check_surface_changed(int defer) {
     const int64_t now = perf_now();
     if (now - g_surface_checked_ns < 100000000LL) return;
     g_surface_checked_ns = now;
+    if (g_fifo_fault && !defer) {
+        destroy_swapchain();
+        return;
+    }
     VkSurfaceCapabilitiesKHR caps;
     if (g_vk.GetPhysicalDeviceSurfaceCapabilitiesKHR(g_pd, g_surface, &caps) != VK_SUCCESS) return;
     if (caps.currentExtent.width == g_caps_extent.width && caps.currentExtent.height == g_caps_extent.height &&
@@ -3410,7 +3415,8 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
     if (fifo_copy && pr != VK_SUCCESS && pr != VK_SUBOPTIMAL_KHR) {
         droiddeck_log("gpu", "FIFO present failed (%s), deferring swapchain recovery", vk_result_name(pr));
         g_fifo_fault = 1;
-        return -1;
+        g_surface_checked_ns = perf_now();
+        return VKP_FIFO_DECLINED;
     }
     if (pr == VK_ERROR_OUT_OF_DATE_KHR || pr == VK_ERROR_SURFACE_LOST_KHR) {
         droiddeck_log("gpu", "screen surface %s on present: rebuilding the swapchain", vk_result_name(pr));

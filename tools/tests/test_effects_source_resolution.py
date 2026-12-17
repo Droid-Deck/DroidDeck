@@ -243,6 +243,7 @@ static int g_first_frame_done, g_base_black, g_fifo_backdrop, g_fifo_fault;
 #define VKP_FIFO_DECLINED 1
 static int vkp_fifo_available(void) { return 0; }
 static int64_t g_backdrop_retry_ns;
+static int64_t g_surface_checked_ns;
 static int g_qfam, g_queue, g_dev, g_fence, g_swap_fmt = SCENE_FMT;
 static int g_cmds[4], g_acqs[4], g_rnds[4] = {11, 12, 13, 14}, g_rnd_count = 4, images[1] = {2}, *g_images = images;
 static uint32_t g_swap_md_identity;

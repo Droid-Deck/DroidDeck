@@ -3508,7 +3508,7 @@ static void render_scene(int64_t scene_clock_ns) {
         } else {
             settle_unwaited();
             if (!fifo_copy) sc_layer_hide();
-            rendered = (fifo_copy ? fifo_result : vkp_render(w, h, dl.d, dl.n)) == 0;
+            rendered = (fifo_result == VKP_FIFO_DECLINED ? vkp_render(w, h, dl.d, dl.n) : fifo_result) == 0;
             copy = 1;
             if (fifo_copy) {
                 if (rendered) sc_layer_hide();

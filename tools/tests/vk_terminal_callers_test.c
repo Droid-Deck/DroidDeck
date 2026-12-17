@@ -401,7 +401,7 @@ int main(int argc, char **argv) {
         setup(0);
         fail_acquire_at = 1; acquire_answer = VK_SUBOPTIMAL_KHR;
         present_answer = VK_ERROR_OUT_OF_HOST_MEMORY;
-        assert(vkp_try_fifo_copy(64, 64, NULL, 0) == -1);
+        assert(vkp_try_fifo_copy(64, 64, NULL, 0) == VKP_FIFO_DECLINED && waits == 1);
         assert(g_swapchain && !g_fifo_backdrop && !idle_calls && !vkp_fifo_available());
         assert(vkp_try_fifo_copy(64, 64, NULL, 0) == VKP_FIFO_DECLINED && acquires == 1);
         destroy_swapchain();
@@ -413,7 +413,8 @@ int main(int argc, char **argv) {
         assert(vkp_try_fifo_copy(64, 64, NULL, 0) == VKP_FIFO_DECLINED);
         assert(!vkp_fifo_available() && !idle_calls && !submits);
         assert(vkp_child_backdrop(64, 64) == 0 && !idle_calls && acquires == 1);
-        destroy_swapchain();
+        g_surface_checked_ns = perf_now() - 100000001LL;
+        check_surface_changed(0);
         assert(!g_fifo_fault && !g_swapchain && idle_calls == 1);
     } else if (!strcmp(name, "normal") || !strcmp(name, "framegen")) {
         int extra = !strcmp(name, "framegen"); setup(extra);
