@@ -302,7 +302,11 @@ static VkResult reset_fence(VkDevice d, uint32_t n, const VkFence *f) {
     return VK_SUCCESS;
 }
 static VkResult idle_result;
-static VkResult idle(VkDevice d) { idles++; finish(SUBMITS); return idle_result; }
+static VkResult idle(VkDevice d) {
+    idles++;
+    if (idle_result == VK_SUCCESS) finish(SUBMITS);
+    return idle_result;
+}
 static void destroy_swapchain(VkDevice d, VkSwapchainKHR s, const VkAllocationCallbacks *a) {}
 static void destroy_surface(VkInstance i, VkSurfaceKHR s, const VkAllocationCallbacks *a) {}
 static void destroy_image(VkDevice d, VkImage i, const VkAllocationCallbacks *a) { assert(last_use[(uintptr_t)i] <= completed); }
@@ -568,6 +572,18 @@ static void uneven(void) {
 
 /* Some frames are waited for: they never overtake a queued one that is still shown. */
 static void mixed(void) {
+    frame();
+    assert(exports == 1 && !blocked && !completed && !nshown && sc_layer_queue_fd() >= 0);
+    waits = 1;
+    frame();
+    assert(exports == 1 && blocked == 1 && completed == 2 && sc_layer_queue_fd() < 0);
+    assert(nshown == 6 && shown[2] == 19 && shown[5] == 29);
+    waits = 0;
+    frame();
+    assert(exports == 2 && blocked == 1 && completed == 2 && nshown == 6 && sc_layer_queue_fd() >= 0);
+    between(1);
+    assert(in_order() == 3 && shown[nshown - 1] == 39);
+
     srand(3);
     for (int i = 0; i < 300; i++) {
         waits = i % 7 == 0;
@@ -714,13 +730,17 @@ static void refused(const char *what) {
     for (int i = 0; i < 20; i++) { frame(); between(3); }
     if (!strcmp(what, "pass")) fail_submit = 1;
     if (!strcmp(what, "fence")) fail_export = 1;
+    const int before = nshown;
     frame_number++;
-    sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL, NULL);
-    fail_submit = 0;
+    const int result = sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL, NULL);
+    if (fail_submit) assert(result < 0 && nshown == before);
+    else assert(fail_export && result >= 0 && nshown == before + 3 && shown[nshown - 1] == frame_number * 10 + 9);
+    assert(sc_layer_queue_fd() < 0 && !vkp_queue_supported());
+    fail_submit = fail_export = 0;
     for (int i = 0; i < 20; i++) { frame(); between(3); }
     assert(!vkp_queue_supported() && vkp_queue_mark() == 0 && sc_layer_queue_fd() < 0);
     for (uint64_t m = 1; m < 30; m++) assert(vkp_queue_passed(m));
-    assert(in_order() >= 39 && shown[nshown - 1] == frame_number * 10 + 9);
+    assert(in_order() == (result < 0 ? 40 : 41) && shown[nshown - 1] == frame_number * 10 + 9);
 }
 
 /* A bit per Wayland request. A terminal event consumes it, even if its surface lives on. */
@@ -774,8 +794,12 @@ static int test_ioctl(int fd, unsigned long request, struct sync_file_info *info
     struct pollfd p = {fd, POLLIN, 0};
     info->status = poll(&p, 1, 0) == 1 ? fence_status : 0;
     if (info->num_fences && info->num_fences < fence_points) { errno = EINVAL; return -1; }
-    if (info->num_fences)
-        ((struct sync_fence_info *)(uintptr_t)info->sync_fence_info)->timestamp_ns = fence_timestamp;
+    if (info->num_fences) {
+        struct sync_fence_info *points = (struct sync_fence_info *)(uintptr_t)info->sync_fence_info;
+        const unsigned latest = fence_points / 2;
+        for (unsigned i = 0; i < fence_points; i++)
+            points[i].timestamp_ns = fence_timestamp - (i == latest ? 0 : PERIOD);
+    }
     info->num_fences = fence_points;
     return 0;
 }
@@ -811,7 +835,9 @@ static struct wl_display *g_display;
 static struct wl_event_loop *wl_display_get_event_loop(struct wl_display *d) { return NULL; }
 int vkp_framegen_answer_fd(void) { return -1; }
 static int on_engine_answer(int fd, uint32_t mask, void *data) { abort(); }
-static int on_pictures_finished(int fd, uint32_t mask, void *data) { abort(); }
+static int on_pictures_finished(int fd, uint32_t mask, void *data);
+static int flushes;
+static void wl_display_flush_clients(struct wl_display *d) { flushes++; }
 static struct wl_event_source *wl_event_loop_add_fd(struct wl_event_loop *loop, int fd, uint32_t mask,
                                                      int (*cb)(int, uint32_t, void *), void *data) {
     assert(fd >= 0);
@@ -831,12 +857,12 @@ static struct wl_event_source *wl_event_loop_add_fd(struct wl_event_loop *loop, 
     }
     watches++;
     if (fail_watch) return NULL;
-    watch.fd = fd;
+    watch = (struct wl_event_source){fd, cb, data};
     return &watch;
 }
 static void wl_event_source_remove(struct wl_event_source *source) {
     if (source == &watch) removals++;
-    else source->callback = NULL;
+    source->callback = NULL;
 }
 static void dispatch_feedback(void) {
     for (int i = 0; i < 64; i++) {
@@ -1370,6 +1396,26 @@ static void handoff(void) {
     assert(nshown == 3 && presented == 2 && discarded == 5);
 }
 
+static void watch_dispatch(void) {
+    frame();
+    frame();
+    watch_queued_frames();
+    const int first = watch.fd;
+    for (int pass = 0; pass < 2; ++pass) {
+        assert(g_pictures_source == &watch && watch.callback && watch.fd == sc_layer_queue_fd());
+        assert(watches == pass + 1 && removals == pass);
+        if (pass) assert(watch.fd != first);
+        struct pollfd p = {watch.fd, POLLIN, 0};
+        assert(poll(&p, 1, 0) == 0);
+        finish(1);
+        assert(poll(&p, 1, 0) == 1 && (p.revents & POLLIN));
+        assert(watch.callback(watch.fd, WL_EVENT_READABLE, watch.data) == 0);
+        assert(in_order() == pass + 1 && shown[nshown - 1] == (pass + 1) * 10 + 9);
+        assert(flushes == pass + 1);
+    }
+    assert(!g_pictures_source && !watch.callback && removals == 2 && sc_layer_queue_fd() < 0);
+}
+
 static void watch_reuse(void) {
     reuse_export = 1;
     frame();
@@ -1624,6 +1670,17 @@ static void export_then_switch(int fail) {
     assert(!vkp_queue_supported());
 }
 
+static void export_unknown(void) {
+    fail_export = 1;
+    idle_result = VK_ERROR_OUT_OF_HOST_MEMORY;
+    frame_number++;
+    assert(sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL, NULL) < 0);
+    assert(idles == 1 && submitted == 1 && !completed && !nshown && sc_layer_queue_fd() < 0);
+    assert(vkp_completion_unknown() && !vkp_device_lost() && !vkp_queue_supported());
+    npu_selected = 1;
+    assert(!vkp_queue_supported() && !retired && subs[0].sem && sems[subs[0].sem].pending);
+}
+
 static void export_lost(void) {
     fail_export = 1;
     idle_result = VK_ERROR_DEVICE_LOST;
@@ -1669,6 +1726,8 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "display-full")) display_full();
     else if (!strcmp(name, "display-ready")) display_handoff(1);
     else if (!strcmp(name, "display-failed")) display_handoff(-EIO);
+    else if (!strcmp(name, "display-two")) { fence_points = 2; display_handoff(1); }
+    else if (!strcmp(name, "display-three")) { fence_points = 3; display_handoff(1); }
     else if (!strcmp(name, "display-many")) { fence_points = 5; display_handoff(1); }
     else if (!strcmp(name, "gpu-failure")) gpu_failure();
     else if (!strcmp(name, "surface-gone")) surface_gone();
@@ -1677,6 +1736,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "watch-no-feedback")) watch_without_feedback();
     else if (!strcmp(name, "watch-no-timer")) watch_no_timer();
     else if (!strcmp(name, "reserve-no-feedback")) reserve_without_feedback();
+    else if (!strcmp(name, "watch-dispatch")) watch_dispatch();
     else if (!strcmp(name, "watch-reuse")) watch_reuse();
     else if (!strcmp(name, "handoff")) handoff();
     else if (!strcmp(name, "feedback-backlog")) feedback_backlog();
@@ -1689,6 +1749,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "feedback-refused")) feedback_refused();
     else if (!strcmp(name, "export-feedback")) export_feedback(1);
     else if (!strcmp(name, "export-unlatched")) export_feedback(0);
+    else if (!strcmp(name, "export-unknown")) export_unknown();
     else if (!strcmp(name, "export-lost")) export_lost();
     else if (!strcmp(name, "export-switch")) export_then_switch(0);
     else if (!strcmp(name, "export-replacement-failed")) export_then_switch(1);

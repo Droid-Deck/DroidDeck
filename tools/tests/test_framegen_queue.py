@@ -86,7 +86,8 @@ class FramegenQueueTest(unittest.TestCase):
                                                  compositor[begin:end] +
                                                  function(compositor, 'cancel_layer_tree') + '\n' +
                                                  function(compositor, 'framegen_composed_pass') + '\n' +
-                                                 function(compositor, 'watch_queued_frames'))
+                                                 function(compositor, 'watch_queued_frames') + '\n' +
+                                                 function(compositor, 'on_pictures_finished'))
         objects = []
         for part in ('PRESENT', 'LAYER', 'CASES'):
             objects.append(str(tmp / f'{part}.o'))
@@ -181,6 +182,8 @@ class FramegenQueueTest(unittest.TestCase):
     def test_reusing_a_feedback_slot_honours_the_fence_before_wayland_dispatch(self):
         self.check('display-ready')
         self.check('display-failed')
+        self.check('display-two')
+        self.check('display-three')
         self.check('display-many')
 
     def test_feedback_leaves_the_surface_before_the_backdrop_can_complete_it(self):
@@ -214,6 +217,9 @@ class FramegenQueueTest(unittest.TestCase):
         self.assertLess(scene.index('sc_layer_select_surface(NULL)'), scene.index('sc_layer_present_generated(dl.d,'))
         self.assertLess(scene.index('sc_layer_select_surface(framegen && li >= 0 ? ls : NULL)'),
                         scene.index('sc_layer_present_generated(&dl.d[li]'))
+
+    def test_gpu_fence_callback_presents_and_watches_the_next_picture(self):
+        self.check('watch-dispatch')
 
     def test_a_reused_descriptor_gets_a_new_fence_watch(self):
         self.check('watch-reuse')
@@ -266,6 +272,9 @@ class FramegenQueueTest(unittest.TestCase):
 
     def test_a_client_picture_is_marked_until_the_gpu_has_read_it(self):
         self.check('marks')
+
+    def test_export_and_idle_failure_quarantines_the_pending_pass(self):
+        self.check('export-unknown')
 
     def test_gpu_export_failure_still_waits_for_the_android_display_outcome(self):
         self.check('export-feedback')
