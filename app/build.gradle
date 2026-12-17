@@ -157,6 +157,7 @@ android {
         buildConfigField "String", "NEXUS_OAUTH_REDIRECT", "\"${escapeJava(nexusOAuthRedirect)}\""
         resValue 'bool', 'nexus_enabled', nexusOAuthClient.isEmpty() ? 'false' : 'true'
         buildConfigField "boolean", "VELA_NPU_BRIDGE", "${!velaNpuDir.isEmpty()}"
+        buildConfigField "boolean", "HEXEN_PREVIEW", "${project.hasProperty('hexenLocal')}"
         buildConfigField "String", "RELEASE_SIGNER", "\"${releaseSigner}\""
         buildConfigField "long", "COMMIT_TIME", "${commitTime}L * 1000L"
         buildConfigField "String", "UPDATE_CATALOG_BRANCH", "\"${(System.getenv("DROIDDECK_UPDATE_CATALOG_BRANCH") ?: "main").with { it ==~ /[A-Za-z0-9._-]+/ ? it : "main" }}\""
@@ -308,6 +309,10 @@ def stageRuntimeAssets = tasks.register('stageRuntimeAssets', Sync) {
     into(runtimeAssetsDir)
 }
 android.sourceSets.main.assets.setSrcDirs([runtimeAssetsDir])
+if (project.hasProperty('hexenLocal')) {
+    def hexenLocal = rootProject.file(project.property('hexenLocal'))
+    android.sourceSets.main.jniLibs.srcDir(new File(hexenLocal, 'jni'))
+}
 def stageGraphicsNotices = tasks.register('stageGraphicsNotices', Copy) {
     from(layout.projectDirectory.file('src/main/cpp/shaders/THIRD_PARTY_NOTICES.txt'))
     into(layout.buildDirectory.dir('graphicsNotices/licenses/graphics'))

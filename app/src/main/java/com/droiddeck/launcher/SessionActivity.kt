@@ -1299,6 +1299,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }.apply { addView(sessionOverlay) })
         if (airTriggerInput != null) airTriggerGlow = com.droiddeck.launcher.ui.AirTriggerGlow(this).also { root.addView(it) }
         setContentView(root)
+        if (BuildConfig.HEXEN_PREVIEW) HexPreview(root, surfaceView, ::holdComposedOutput)
         glassesScope.launch { Glasses.state.collect {
             glasses = it
             onGlassesChanged()
