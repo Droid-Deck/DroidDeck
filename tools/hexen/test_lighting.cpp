@@ -19,6 +19,9 @@ int main() {
             auto alpha = v >> 24;
             assert(alpha <= 82);
             for (int shift : {0, 8, 16}) assert(((v >> shift) & 255) <= alpha);
+            auto boost = lighting(p, (j << 16) | ((255-j) << 8) | i, p, 2.5f);
+            assert((boost >> 24) <= 204);
+            for (int shift : {0, 8, 16}) assert(((boost >> shift) & 255) <= (boost >> 24));
         }
     }
 }

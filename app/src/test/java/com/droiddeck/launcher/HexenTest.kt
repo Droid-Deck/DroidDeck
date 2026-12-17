@@ -21,6 +21,12 @@ class HexenTest {
         assertEquals(168 to 126, hexenSize(1440, 1080, compact = true))
     }
 
+    @Test fun strengthRetainsExistingStepsAndCapsBoostedOpacity() {
+        assertEquals((0..100 step 10).toList(), hexenStrengths.take(11))
+        assertEquals(listOf(125, 150, 175, 200, 225, 250), hexenStrengths.drop(11))
+        assertTrue(hexenStrengths.last() * .32 <= 80)
+    }
+
     @Test fun packArchitectures() {
         assertTrue(HexenPack.supports("v73"))
         assertTrue(HexenPack.supports("v79"))

@@ -7,7 +7,7 @@ int main(int argc, char** argv) {
         Preview preview(".");
         constexpr size_t pixels = 320 * 180;
         const float gain = argc > 1 ? std::stof(argv[1]) : .5f;
-        if (!(gain >= 0 && gain <= 1)) return 2;
+        if (!(gain >= 0 && gain <= 2.5f)) return 2;
         preview.src.resize(pixels);
         std::vector<uint32_t> overlay(pixels);
         while (fread(preview.src.data(), 4, pixels, stdin) == pixels) {

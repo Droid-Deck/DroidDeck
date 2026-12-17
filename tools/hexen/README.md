@@ -22,6 +22,10 @@ On Thor firmware 1.0.0.377 the FastRPC device can exist while CDSP is disabled i
 
 After the fast NPU installation, **NPU · Detail** can build a second model from the same DLL. Choose **Lighting resolution** in the drawer to switch. The larger field is intended for slower scenes. Both options use all 71 blocks with the same mixed weight precision. Earlier Odin 3 Portal measurements were 6 ms and 27.5 ms for the model alone. The 30 Hz limit is a ceiling.
 
+### Strength
+
+The original range is 0–100%. Choose 125–250% to multiply the lighting change after the model runs. Try 150% first. At 250% the overlay can reach 80% opacity in a static area. Stronger settings can obscure fine texture and amplify flicker. Switch back to 100% or lower if moving edges look unstable. No model rebuild is needed.
+
 ### Fast mode on handhelds
 
 At the 30 Hz limit the Fast NPU path can start one surface read while the previous frame finishes. The read waits until the model's estimated run time has elapsed and respects the update interval. A slow read can still push the time to show the result past 33 ms. Watch both the update rate and total time when checking motion.
@@ -30,7 +34,7 @@ On Hexagon V73 the Fast path samples a smaller guide and draws a layer up to 224
 
 ### Measuring motion
 
-Build `replay` with the standalone preparation command below. In the private runtime folder feed it tightly packed 320×180 BGRA frames via standard input. The optional argument is a gain from 0 to 1. Standard output contains premultiplied RGBA overlays, with graph times on standard error. To compare the same predictions with stabilization enabled, run on a Linux host
+Build `replay` with the standalone preparation command below. In the private runtime folder feed it tightly packed 320×180 BGRA frames via standard input. The optional argument is a gain from 0 to 2.5, where 1 means 100%. Standard output contains premultiplied RGBA overlays, with graph times on standard error. To compare the same predictions with stabilization enabled, run on a Linux host
 
 ```sh
 g++ -O3 tools/hexen/test_motion.cpp -o /tmp/hex-motion

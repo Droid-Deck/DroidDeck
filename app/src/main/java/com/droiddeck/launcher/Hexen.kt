@@ -31,6 +31,9 @@ import kotlin.math.roundToInt
 internal fun npuInterval(rate: Int, modelMs: Float, gameMs: Float): Long =
     maxOf(1000L / rate, kotlin.math.ceil(modelMs * 2.5f).toLong(), gameMs.coerceAtMost(200f).toLong())
 
+// The bridge caps base opacity at 0.32. Keep at least 20% of the live surface.
+internal val hexenStrengths = (0..100 step 10).toList() + listOf(125, 150, 175, 200, 225, 250)
+
 internal fun lightingInterval(ms: Float, duty: Int): Long =
     if (duty <= 0) 0 else maxOf(33L, kotlin.math.ceil(ms * 100 / duty).toLong())
 
@@ -97,7 +100,7 @@ class Hexen internal constructor(
         private set
     var split by mutableStateOf(prefs.getBoolean("split", false))
         private set
-    var strength by mutableStateOf(prefs.getInt("strength", 50))
+    var strength by mutableStateOf(prefs.getInt("strength", 50).coerceIn(0, hexenStrengths.last()))
         private set
     var status by mutableStateOf("")
         private set
@@ -149,7 +152,7 @@ class Hexen internal constructor(
     }
 
     fun adjust(value: Int) {
-        strength = value.coerceIn(0, 100)
+        strength = value.coerceIn(0, hexenStrengths.last())
         prefs.edit().putInt("strength", strength).apply()
         if (gpu) refreshLighting()
     }

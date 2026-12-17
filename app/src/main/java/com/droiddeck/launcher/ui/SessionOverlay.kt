@@ -1063,7 +1063,7 @@ private fun DrawerFrameGenPage(host: MenuHost, a: DrawerActions, track: (String)
                 listOf(false to "128 × 64", true to "320 × 192"), effect.detail,
                 chipModifier = track("hexen-field"), onPick = effect::chooseDetail)
             ChoiceRow(host, "hexen-strength", stringResource(R.string.hexen_strength), null,
-                (0..100 step 10).map { it to "$it%" }, effect.strength,
+                com.droiddeck.launcher.hexenStrengths.map { it to "$it%" }, effect.strength,
                 chipModifier = track("hexen-strength"), onPick = effect::adjust)
             ChoiceRow(host, "hexen-view", stringResource(R.string.hexen_view), null,
                 listOf(false to stringResource(R.string.hexen_full), true to stringResource(R.string.hexen_split)),
