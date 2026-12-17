@@ -67,6 +67,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -561,6 +562,9 @@ private fun CleanUpDialog(report: StorageReport, sessionRunning: Boolean, onDism
                         Text(stringResource(R.string.storage_keep_game_files_detail), fontSize = 12.sp, color = colors.onSurfaceVariant)
                     }
                     Switch(
+                        modifier = Modifier.semantics {
+                            contentDescription = ctx.getString(R.string.storage_keep_game_files)
+                        },
                         checked = preserveGameFiles,
                         onCheckedChange = { checked ->
                             preserveGameFiles = checked
