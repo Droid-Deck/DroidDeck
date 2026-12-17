@@ -3478,7 +3478,11 @@
     <string name="storage_droiddeck_uses">DroidDeck occupa %1$s. Misurato il %2$s.</string>
     <string name="storage_rescanning">nuova misurazione…</string>
     <string name="storage_other_apps">Altre app Android</string>
-    <string name="storage_safe_now">Liberabile ora</string>
+    <string name="storage_safe_now">Spazio potenzialmente liberabile</string>
+    <string name="storage_safe_hint_protected">La stima esclude i prefissi di gioco residui protetti; la finestra di pulizia mostra cosa si può liberare con la protezione attiva.</string>
+    <string name="storage_keep_game_files">Mantieni i file di gioco locali</string>
+    <string name="storage_keep_game_files_detail">Salta i prefissi di gioco residui e le cache degli shader. Disattiva per includerli nella pulizia.</string>
+    <string name="storage_only_game_files">Sono rimasti solo file di gioco protetti.</string>
     <string name="storage_safe_hint">Runtime inutilizzati, residui, vecchi log</string>
     <string name="storage_clean_up">Pulisci…</string>
     <string name="storage_session_running">Interrompi la sessione per pulire o rimuovere qualcosa. Le dimensioni restano visibili.</string>
