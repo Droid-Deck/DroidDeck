@@ -123,6 +123,9 @@ class FramegenQueueTest(unittest.TestCase):
     def test_display_completion_waits_for_the_present_fence_and_ignores_late_callbacks(self):
         self.check('display-completion')
 
+    def test_failed_display_watch_rechecks_the_fence_without_another_render(self):
+        self.check('display-watch-failure')
+
     def test_destroying_a_surface_during_android_fence_handoff_keeps_the_result(self):
         self.check('display-handoff-destroy')
         self.check('display-disconnect')
