@@ -1489,12 +1489,25 @@ object ComponentsManager {
     fun pinnedAutoDxvk(context: Context): String? =
         pinnedAutoDxvk(context, ComponentUpdater.rejectedDxvkNightlies(context))
 
-    internal fun pinnedAutoDxvk(context: Context, rejected: Set<String>): String? =
-        if (SessionPrefs.componentMode(context, "dxvk") == ComponentUpdates.AUTO) {
-            val latest = if (GpuInfo.detect().family == GpuInfo.Family.A6XX)
-                adreno6xxNightlies(catalog(context, false).items, rejected).second else null
-            latest?.file ?: autoDxvk(GpuInfo.detect())?.file
-        } else null
+    internal fun pinnedAutoDxvk(context: Context, rejected: Set<String>): String? {
+        if (SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO) return null
+        val gpu = GpuInfo.detect()
+        if (gpu.family != GpuInfo.Family.A6XX) return autoDxvk(gpu)?.file
+        val latest = adreno6xxNightlies(catalog(context, false).items, rejected).second
+        val fallback = autoDxvk(gpu)?.file
+        if (latest != null && fallback != null) {
+            val followers = runCatching { protons(context) }.getOrDefault(emptyList())
+                .filter { ComponentUpdates.follows(it) && supports(it, "dxvk") }
+            val choices = activeChoices(context)
+            val allUseFallback = followers.isNotEmpty() && followers.all { p ->
+                val choice = choices[p.id]?.get("dxvk")
+                choice != null && choice.protonVersion == p.version &&
+                    (!choice.auto || choice.file == fallback)
+            }
+            if (allUseFallback) return fallback
+        }
+        return latest?.file ?: fallback
+    }
 
     data class Choice(val file: String, val auto: Boolean, val protonVersion: String, val at: Long = 0L)
 
