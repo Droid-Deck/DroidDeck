@@ -12,6 +12,11 @@ else:
 
 @unittest.skipUnless(shutil.which("cc"), "requires a C compiler")
 class CopyCadenceTest(unittest.TestCase):
+    def test_quest_layer_is_never_replaced_by_itself(self):
+        source = extract_function(SOURCE.read_text(), "render_scene")
+        condition = source.split("const int fifo_copy =", 1)[1].split(";", 1)[0]
+        self.assertIn("!vkp_quest_layer_presentation()", condition)
+
     def test_fifo_handoff_retains_the_layer_on_failure(self):
         source = extract_function(SOURCE.read_text(), "render_scene")
         start = source.index("if (!fifo_copy) sc_layer_hide();")
