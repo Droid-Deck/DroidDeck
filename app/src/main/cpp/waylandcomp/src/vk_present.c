@@ -3023,11 +3023,10 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
     if (g_dev_state == -1 || g_dev_state == -3) return -1;
     /* A child or retry belongs to the window selected at the start of its scene. */
     if (!fifo_copy && g_plain_frame != PLAIN_BACKDROP) vkp_apply_window_request();
-    sc_layer_hide_base();
     check_surface_changed();
     if (dev_init() != 0 || !g_window || scene_w <= 0 || scene_h <= 0) return -1;
 
-    if (g_swapchain && vkp_framegen_extra_images() != g_swap_extra) {
+    if (!fifo_copy && g_swapchain && vkp_framegen_extra_images() != g_swap_extra) {
         droiddeck_log("gpu", "frame generation now wants %d present%s per frame: rebuilding the swapchain",
                    1 + vkp_framegen_extra_images(), vkp_framegen_extra_images() ? "s" : "");
         destroy_swapchain();
@@ -3046,8 +3045,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
 
     uint32_t img = 0;
     VkResult ar;
-    const int poll_only = fifo_copy || (g_plain_frame == PLAIN_BACKDROP && g_fifo_backdrop);
-    if (acquire_image(0, 1, &img, &ar, poll_only) != 0) return -1;
+    if (acquire_image(0, 1, &img, &ar, fifo_copy) != 0) return -1;
     update_map(scene_w, scene_h);
     if (g_swap_is_hdr && hf && hf->color && hf->color->identity != g_swap_md_identity) {
         g_swap_md_identity = hf->color->identity;
@@ -3055,8 +3053,8 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
     }
 
     const int fx = !g_plain_frame && vkp_effects_active();
-    const int fg = !g_plain_frame && vkp_framegen_active();
-    int cb = !g_plain_frame && vkp_cardboard_active();
+    const int fg = !fifo_copy && !g_plain_frame && vkp_framegen_active();
+    int cb = !fifo_copy && !g_plain_frame && vkp_cardboard_active();
     if (cb && hf) {
         static int said;
         if (!said) { said = 1; droiddeck_log("cardboard", "HDR frames are shown flat: the cardboard pass is 8-bit only"); }
@@ -3406,6 +3404,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
     g_base_black = (g_plain_frame && n == 0 && !hf) ? 1 : 0;
     g_fifo_backdrop = fifo_copy;
     g_backdrop_retry_ns = 0;
+    sc_layer_hide_base();
 
     if (drawn && !g_first_frame_done) {
         g_first_frame_done = 1;
@@ -3434,24 +3433,28 @@ int vkp_render(int scene_w, int scene_h, const struct vkp_draw *draws, int n) {
 }
 
 int vkp_try_fifo_copy(int scene_w, int scene_h, const struct vkp_draw *draws, int n) {
+    if (vkp_framegen_active() || vkp_quest_layer_presentation() || vkp_cardboard_active()) return -1;
     return render_impl(scene_w, scene_h, draws, n, NULL, NULL, 1);
 }
 
-int vkp_child_backdrop(int scene_w, int scene_h) {
-    /* Pool exhaustion can return success without showing the child. */
-    if (g_fifo_backdrop && !sc_layer_needs_backdrop()) return -1;
-    int result = current_base_black(scene_w, scene_h);
-    if (result && g_fifo_backdrop && g_dev_state == 1 && g_window && sc_layer_needs_backdrop()) {
-        g_backdrop_retry_ns = perf_now() + 16000000LL;
-        return 0;
-    }
-    return result;
+static void cover_fifo_backdrop(void) {
+    /* Keep idle retries out of Vulkan, including swapchain recreation on resize. */
+    int r = sc_layer_base_black((int)g_extent.width, (int)g_extent.height);
+    g_backdrop_retry_ns = r ? perf_now() + 16000000LL : 0;
 }
 
-void vkp_retry_backdrop(int scene_w, int scene_h, int64_t now) {
+int vkp_child_backdrop(int scene_w, int scene_h) {
+    if (!g_fifo_backdrop) return current_base_black(scene_w, scene_h);
+    /* Pool exhaustion can return success without showing the child. */
+    if (!sc_layer_needs_backdrop() || g_dev_state != 1 || !g_window) return -1;
+    cover_fifo_backdrop();
+    return 0;
+}
+
+void vkp_retry_backdrop(int64_t now) {
     if (!g_backdrop_retry_ns || now < g_backdrop_retry_ns) return;
     g_backdrop_retry_ns = 0;
-    if (g_fifo_backdrop && sc_layer_needs_backdrop()) vkp_child_backdrop(scene_w, scene_h);
+    if (g_fifo_backdrop && g_dev_state == 1 && g_window && sc_layer_needs_backdrop()) cover_fifo_backdrop();
 }
 
 int vkp_render_hdr(int scene_w, int scene_h, const struct vkp_draw *draws, int n,

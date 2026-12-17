@@ -3700,7 +3700,7 @@ static void on_vsync(int64_t frame_time_ns) {
         return;
     }
     if (!g_dirty) {
-        vkp_retry_backdrop(g_scene_w, g_scene_h, now);
+        vkp_retry_backdrop(now);
         return;
     }
     int64_t clock_ns = now;
