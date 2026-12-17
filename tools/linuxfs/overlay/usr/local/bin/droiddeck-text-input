@@ -9,7 +9,9 @@ import signal
 import socket
 import stat
 import struct
+import subprocess
 import sys
+import time
 
 MAX_TEXT = 65536
 CANCELLABLE = 1 << 31
@@ -17,6 +19,10 @@ CLIENT_TIMEOUT = 2.0
 PROBE_TIMEOUT = 0.5
 INPUT_METHOD_TIMEOUT = 1.0
 INPUT_METHOD_COMMIT_TIMEOUT = 5.0
+PASTE_DELAY = 0.15
+CONTROL_L = 37  # X keycode; evdev 29 + 8
+V = 55          # X keycode; evdev 47 + 8
+PASTE_KEYS = ((CONTROL_L, True), (V, True), (V, False), (CONTROL_L, False))
 FOCUS_PROPERTY = b'GAMESCOPE_KEYBOARD_FOCUS_DISPLAY'
 ANY_PROPERTY_TYPE = 0
 PROPERTY_WORDS = 1024
@@ -249,6 +255,9 @@ class XBridge:
                 state.codes[keysym] = keycode
                 state.owned[keycode] = (width, original)
             self.lib.XSync(handle, 0)
+            # The client may not have read MappingNotify yet; typing at once
+            # used to drop the first character of a run (Hi arrived as i).
+            time.sleep(0.05)
         for character in text:
             if _STOP:
                 return False
@@ -416,6 +425,39 @@ class InputMethodRelay:
         return {b'\x01': True, b'\x00': False}.get(ack)
 
 
+def paste(bridge, name, text, cancelled=None):
+    """Publish text on the CLIPBOARD selection and send Ctrl+V."""
+    handle = bridge.display(name)
+    if handle is None:
+        return False
+    try:
+        result = subprocess.run(['xclip', '-selection', 'clipboard', '-i'],
+                                input=text.encode('utf-8'), timeout=5, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if result.returncode != 0:
+        return False
+    if cancelled is not None and cancelled():
+        return False
+    time.sleep(PASTE_DELAY)
+    if cancelled is not None and cancelled():
+        return False
+    pressed = []
+    for code, down in PASTE_KEYS:
+        if not bridge.xtst.XTestFakeKeyEvent(handle, code, 1 if down else 0, 0):
+            for held in reversed(pressed):
+                bridge.xtst.XTestFakeKeyEvent(handle, held, 0, 0)
+            bridge.lib.XSync(handle, 0)
+            return False
+        bridge.lib.XSync(handle, 0)
+        if down:
+            pressed.append(code)
+    # Let the target read the selection before acknowledging the frame, or
+    # the next paste could replace this text before it is consumed.
+    time.sleep(PASTE_DELAY)
+    return True
+
+
 def deliver(bridge, text, cancelled=None, input_method=None):
     if cancelled is not None and cancelled():
         return False
@@ -428,6 +470,13 @@ def deliver(bridge, text, cancelled=None, input_method=None):
     target = bridge.target_display()
     if target is None:
         return False
+    # Wine maps only the low byte of a Unicode keysym, so XTest cannot carry
+    # non-ASCII text into a game. The clipboard can, and a game accepts its
+    # own paste shortcut: publish the text and send Ctrl+V instead. ASCII
+    # controls (Backspace, Return, Forward Delete) stay on the keycode path.
+    if not text.isascii():
+        if paste(bridge, target, text, cancelled):
+            return True
     state = bridge.state(target)
     if state is None:
         return False
