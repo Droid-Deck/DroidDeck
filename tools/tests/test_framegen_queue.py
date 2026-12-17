@@ -118,6 +118,10 @@ class FramegenQueueTest(unittest.TestCase):
         self.check('feedback-drop')
         self.check('feedback-backlog')
 
+    def test_a_previous_windows_backlog_cannot_suppress_the_new_windows_original(self):
+        self.check('backlog-handoff')
+        self.check('backlog-reuse')
+
     def test_destroying_a_surface_cancels_only_its_own_pictures_even_without_feedback(self):
         self.check('surface-gone')
 

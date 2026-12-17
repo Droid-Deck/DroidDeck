@@ -46,6 +46,9 @@ int test_clock(clockid_t id, struct timespec *t);
 #define clock_gettime test_clock
 int test_dup(int fd);
 #define dup test_dup
+#include <poll.h>
+int test_poll(struct pollfd *fds, nfds_t n, int timeout);
+#define poll test_poll
 #include <sys/ioctl.h>
 #include <linux/sync_file.h>
 int gpu_status = 1;
@@ -56,6 +59,7 @@ static int layer_ioctl(int fd, unsigned long request, void *arg) {
 }
 #define ioctl layer_ioctl
 #include "sc_layer.c"
+#undef poll
 #undef ioctl
 
 ASurfaceTransaction *display_begin(void);
@@ -1303,6 +1307,20 @@ static void reserve_without_feedback(void) {
     assert(!presented && !discarded && !idles);
 }
 
+static int budget_wait;
+int test_poll(struct pollfd *fds, nfds_t n, int timeout) {
+    if (!budget_wait || timeout <= 0) return poll(fds, n, timeout);
+    if (budget_wait++ == 1) {
+        assert(timeout == 100);
+        now += 63000000;
+        finish(1);
+    } else {
+        assert(budget_wait == 3 && timeout == 37);
+        now += 37000000;
+    }
+    return poll(fds, n, 0);
+}
+
 static void watch_no_timer(void) {
     fail_watch = fail_timer_watch = 1;
     frame();
@@ -1310,14 +1328,15 @@ static void watch_no_timer(void) {
     watch_queued_frames();
     assert(in_order() == 1 && sc_layer_queue_fd() < 0 && !retry_scheduled());
     frame();
-    fail_dup = 1;
-    watch_queued_frames();   /* stalled GPU, no way to watch or duplicate its fence */
-    assert(completed == 1 && in_order() == 1 && !idles && sc_layer_queue_fd() < 0);
-    fail_watch = fail_timer_watch = fail_dup = 0;
+    frame();
+    budget_wait = fail_dup = 1;
+    watch_queued_frames();   /* first fence takes 63 ms, second is still busy at the deadline */
+    assert(budget_wait == 3 && completed == 2 && in_order() == 2 && !idles && sc_layer_queue_fd() < 0);
+    budget_wait = fail_watch = fail_timer_watch = fail_dup = 0;
     drain();
     frame();
     between(1);
-    assert(in_order() == 2 && shown[nshown - 1] == 39);
+    assert(in_order() == 3 && shown[nshown - 1] == 49);
 }
 
 static void overlay(void) {
@@ -1339,6 +1358,35 @@ static void feedback_refused(void) {
     tracked_frame(&s, 2);
     between(1);
     assert(nshown == 5 && shown[4] == 29 && presented == 2 && discarded == 1);
+}
+
+static void backlog_handoff(int reuse) {
+    struct surface a = {0}, b = {0};
+    generations = 0;
+    for (int i = 0; i < 8; i++) {
+        tracked_frame(&a, 1u << i);
+        finish(1);
+        sc_layer_queue_pump(0);
+    }
+    assert(nshown == 8 && ncompletions == 8);
+    if (reuse) detach_display_feedback(&a);
+    struct surface *next = reuse ? &a : &b;
+    sc_layer_select_surface(next);
+    tracked_frame(next, reuse ? 0 : 256);
+    finish(1);
+    sc_layer_queue_pump(0);
+    assert(in_order() == 9 && !presented && !discarded);
+    for (int i = 0; i < 8; i++) refresh();
+    assert(presented == 255 && !discarded);
+    /* Late completions for the old owner must not reduce the new owner's count. */
+    for (int i = 9; i <= 16; i++) {
+        tracked_frame(next, 1u << i);
+        finish(1);
+        sc_layer_queue_pump(0);
+    }
+    assert(in_order() == 16 && discarded == (1u << 16));
+    drain();
+    assert(presented == (reuse ? 0xfeff : 0xffff));
 }
 
 static void feedback_backlog(void) {
@@ -1403,6 +1451,8 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "watch-reuse")) watch_reuse();
     else if (!strcmp(name, "handoff")) handoff();
     else if (!strcmp(name, "feedback-backlog")) feedback_backlog();
+    else if (!strcmp(name, "backlog-handoff")) backlog_handoff(0);
+    else if (!strcmp(name, "backlog-reuse")) backlog_handoff(1);
     else if (!strcmp(name, "feedback-refused")) feedback_refused();
     else if (!strcmp(name, "export-lost")) export_lost();
     else if (!strcmp(name, "effects")) { effects_on = 1; order(); }

@@ -1432,6 +1432,7 @@ static void discard_queued_feedback(void *data) { finish_feedback(data); }
 /* Unmapping already cancelled pictures still in the GPU queue. The feedback resource
  * for a submitted picture outlives the surface, even if Android has yet to call back. */
 static void detach_display_feedback(struct surface *s) {
+    sc_layer_surface_gone(s);   /* also forget the owner when the GPU queue is empty */
     for (size_t i = 0; i < sizeof(g_queued_feedback) / sizeof(g_queued_feedback[0]); i++)
         if (g_queued_feedback[i].owner == s) g_queued_feedback[i].owner = NULL;
 }

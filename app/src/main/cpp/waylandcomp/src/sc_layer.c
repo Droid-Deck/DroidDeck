@@ -230,6 +230,11 @@ static void t2_in_release(struct layer *l, int force_all);
 static int g_layers_ready;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static int g_pending_cb;
+/* Only the compositor compares surface pointers. Android callbacks use the
+ * generation so late completions cannot debit the next window's originals. */
+static const void *g_original_owner;
+static uint64_t g_original_generation;
+static int g_pending_originals;
 static unsigned g_stat_layer_frames;
 static pthread_mutex_t g_timeline_lock = PTHREAD_MUTEX_INITIALIZER;
 static int64_t g_timeline_present_ns, g_timeline_deadline_ns, g_timeline_period_ns;
@@ -273,6 +278,7 @@ static struct layer *layer_of(int id) {
 
 struct complete_ctx {
     struct sc_layer_feedback feedback;
+    uint64_t original_generation;
     ASurfaceControl *sc;
     int layer;
     int prev_slot;
@@ -433,6 +439,8 @@ static void on_complete(void *context, ASurfaceTransactionStats *stats) {
             ts->sf_busy = 0;
         }
     }
+    if (ctx->original_generation && ctx->original_generation == g_original_generation)
+        g_pending_originals--;
     if (g_pending_cb > 0) g_pending_cb--;
     if (ctx->layer >= 0 && ctx->layer < SC_LAYER_COUNT && g_layers[ctx->layer].pending_callbacks > 0)
         g_layers[ctx->layer].pending_callbacks--;
@@ -465,6 +473,10 @@ static int add_complete_on(ASurfaceTransaction *tx, struct layer *l, ASurfaceCon
         ctx->prev_t2_in_generation = g_t2_in[l->cur_t2_in_slot].generation;
     }
     ctx->prev_token = prev_token; ctx->retire = retire;
+    if (feedback && feedback->owner) {
+        ctx->original_generation = g_original_generation;
+        g_pending_originals++;
+    }
     g_pending_cb++;
     l->pending_callbacks++;
     pthread_mutex_unlock(&g_lock);
@@ -1432,6 +1444,7 @@ static void cancel_picture(struct sc_layer_feedback *f) {
 
 void sc_layer_surface_gone(const void *owner) {
     if (!owner) return;
+    if (g_original_owner == owner) g_original_owner = NULL;
     for (int i = 0; i < g_queued_n; i++) {
         struct sc_layer_feedback *f = &g_queued[i].feedback;
         if (f->owner == owner) cancel_picture(f);
@@ -1462,14 +1475,20 @@ static void queued_next(struct layer *l, int wait_ms) {
     }
     close(q.fd);
     pthread_mutex_lock(&g_lock);
+    if (q.feedback.owner && q.feedback.owner != g_original_owner) {
+        g_original_owner = q.feedback.owner;
+        g_original_generation++;
+        g_pending_originals = 0;
+    }
     const int waiting = l->pending_callbacks;
+    const int originals = q.feedback.owner ? g_pending_originals : waiting;
     pthread_mutex_unlock(&g_lock);
     int cut = 0;
     if (q.m > 0 && waiting > QUEUE_RESERVE) {
         q.m--;
         slots_idle(l, q.idx, q.m, q.m + 1);
         cut = 1;
-    } else if (q.m == 0 && waiting > QUEUE_RESERVE + 2) {
+    } else if (q.m == 0 && originals > QUEUE_RESERVE + 2) {
         slots_idle(l, q.idx, VKP_FG_MAX_GENERATIONS, VKP_FG_MAX_GENERATIONS + 1);
         if (q.feedback.discard) q.feedback.discard(q.feedback.data);
         return;
