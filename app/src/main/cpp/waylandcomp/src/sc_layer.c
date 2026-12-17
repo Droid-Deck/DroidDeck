@@ -463,8 +463,14 @@ static void on_complete(void *context, ASurfaceTransactionStats *stats) {
     }
     if (ctx->feedback.complete) {
         const int latched = stats && (!api.latchTime || api.latchTime(stats) > 0);
-        int fence = latched && api.presentFence ? api.presentFence(stats) : -1;
-        ctx->feedback.complete(ctx->feedback.data, ctx->feedback.serial, latched ? now_ns() : 0, fence);
+        int fence = -1, failed = 0;
+        if (latched && api.presentFence) {
+            /* Android duplicates the fence. No fence can return -1 directly or through dup(-1). */
+            errno = 0;
+            fence = api.presentFence(stats);
+            failed = fence < 0 && errno != 0 && errno != EBADF;
+        }
+        ctx->feedback.complete(ctx->feedback.data, ctx->feedback.serial, latched && !failed ? now_ns() : 0, fence);
     }
     if (ctx->retire && ctx->sc) api.release(ctx->sc);
     free(ctx);

@@ -163,6 +163,7 @@ int layer_busy(void) {
 #include "cardboard.h"
 #include "gpu_busy.h"
 #include <assert.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -183,7 +184,10 @@ static struct { uintptr_t cmd, fence, sem; } subs[SUBMITS];
 static int next_cmd = 1, next_fence = 1, next_sem = 1, submitted, completed;
 static int blocked, idles, exports, fail_export, fail_submit, fail_dup;
 static int npu_selected, fail_replacement, retired;
-int test_dup(int fd) { return fail_dup ? -1 : dup(fd); }
+int test_dup(int fd) {
+    if (fail_dup) { errno = fail_dup; return -1; }
+    return dup(fd);
+}
 static int tags[IMAGES], last_use[IMAGES];    /* what an image holds, and the submission that used it last */
 static struct { uintptr_t cmd; uintptr_t image; } uses[64];
 static int nuses;
@@ -758,7 +762,6 @@ static void feedback_present_all(struct wl_list *list, int64_t t, uint32_t refre
     wl_list_init(list);
 }
 #include <poll.h>
-#include <errno.h>
 #include <linux/sync_file.h>
 #include <pthread.h>
 enum { WL_EVENT_READABLE = 1 };
@@ -1240,6 +1243,37 @@ static void display_watch_failure(void) {
     for (int i = 0; i < 64; i++) assert(!events[i].callback);
 }
 
+static void display_fence_copy_failure(void) {
+    struct surface s = {0};
+    display_fence = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    assert(display_fence >= 0);
+    tracked_frame(&s, 1);
+    fail_dup = EMFILE;
+    between(1);
+    assert(nshown == 3 && !presented && discarded == 1 && !g_feedback_pending);
+    tracked_frame(&s, 2);
+    fail_dup = ENFILE;
+    between(1);
+    assert(nshown == 6 && !presented && discarded == 3 && !g_feedback_pending);
+    fail_dup = 0;
+    tracked_frame(&s, 4);
+    between(1);
+    assert(!presented && discarded == 3);
+    fence_timestamp = now;
+    assert(eventfd_write(display_fence, 1) == 0);
+    dispatch_feedback();
+    assert(presented == 4 && when == fence_timestamp && !g_feedback_pending);
+    close(display_fence);
+    display_fence = -1;
+    tracked_frame(&s, 8);
+    finish(1);
+    sc_layer_queue_pump(0);
+    refresh(); refresh();
+    errno = EMFILE;
+    refresh();
+    assert(presented == 12 && when == now && discarded == 3);
+}
+
 static void display_completion(void) {
     struct surface s = {0};
     display_fence = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
@@ -1622,6 +1656,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "feedback")) feedback();
     else if (!strcmp(name, "feedback-drop")) feedback_drop();
     else if (!strcmp(name, "display-completion")) display_completion();
+    else if (!strcmp(name, "display-fence-copy")) display_fence_copy_failure();
     else if (!strcmp(name, "display-watch-failure")) display_watch_failure();
     else if (!strcmp(name, "display-retry-unavailable")) display_retry_unavailable();
     else if (!strcmp(name, "display-wake-unavailable")) display_wake_unavailable();
