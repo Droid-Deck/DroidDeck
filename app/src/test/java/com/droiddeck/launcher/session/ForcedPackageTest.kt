@@ -671,12 +671,13 @@ class ForcedPackageTest {
         state.getJSONObject("active").getJSONObject("rollback").getJSONObject("dxvk")
             .put("auto", true).put("trialPrevious", "older.wcp").put("trialGeneration", 100L)
         stateFile.writeText(state.toString())
-        writeComponentPackage("older.wcp")
+        val rollbackTarget = "DD-dxvk-3.2.0+10-nightly.wcp"
+        writeComponentPackage(rollbackTarget)
 
-        assertTrue(ComponentsManager.rollbackAutoSelection(context, "rollback", "dxvk", rejected, "older.wcp"))
+        assertTrue(ComponentsManager.rollbackAutoSelection(context, "rollback", "dxvk", rejected, rollbackTarget))
 
         val active = JSONObject(stateFile.readText()).getJSONObject("active").getJSONObject("rollback").getJSONObject("dxvk")
-        assertEquals("older.wcp", active.getString("file"))
+        assertEquals(rollbackTarget, active.getString("file"))
         assertFalse(active.has("trialPrevious"))
         assertFalse(active.has("trialGeneration"))
     }
@@ -869,7 +870,14 @@ class ForcedPackageTest {
         archive.parentFile!!.mkdirs()
         val profile = JSONObject().put("type", "DXVK-Linux").put("versionName", file).toString().toByteArray()
         TarArchiveOutputStream(ZstdOutputStream(archive.outputStream())).use { tar ->
-            tar.putArchiveEntry(org.apache.commons.compress.archivers.tar.TarArchiveEntry("files/"))
+            val filesDir = org.apache.commons.compress.archivers.tar.TarArchiveEntry("files/")
+            tar.putArchiveEntry(filesDir)
+            tar.closeArchiveEntry()
+            val dxvkBytes = "test dxvk payload".toByteArray()
+            val dxvkEntry = org.apache.commons.compress.archivers.tar.TarArchiveEntry("files/lib/wine/dxvk/aarch64-windows/d3d11.dll")
+            dxvkEntry.size = dxvkBytes.size.toLong()
+            tar.putArchiveEntry(dxvkEntry)
+            tar.write(dxvkBytes)
             tar.closeArchiveEntry()
             val entry = org.apache.commons.compress.archivers.tar.TarArchiveEntry("profile.json")
             entry.size = profile.size.toLong()
