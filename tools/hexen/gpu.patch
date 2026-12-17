@@ -1,0 +1,78 @@
+--- a/gpu.cpp
++++ b/gpu.cpp
+@@ -67,8 +67,8 @@ struct UnifiedRuntime {
+     Qnn_BackendHandle_t backend = nullptr;
+
+     explicit UnifiedRuntime(const fs::path& sdk) {
+-        auto dll = dlopen(sdk == "gpu" ? "libQnnGpu.so" : "libQnnHtp.so", RTLD_NOW | RTLD_LOCAL);
+-        if (!dll) throw std::runtime_error("load QnnHtp.dll from " + sdk.string());
++        auto dll = dlopen("libQnnGpu.so", RTLD_NOW | RTLD_LOCAL);
++        if (!dll) throw std::runtime_error("GPU library unavailable");
+         auto get = reinterpret_cast<decltype(&QnnInterface_getProviders)>(dlsym(dll, "QnnInterface_getProviders"));
+         const QnnInterface_t** p = nullptr;
+         uint32_t n = 0;
+@@ -603,7 +603,7 @@ int main(int argc, char** argv) {
+                 std::deque<QnnHtpGraph_CustomConfig_t> htp_cfgs;
+                 std::deque<QnnGraph_Config_t> g_cfgs;
+                 std::vector<const QnnGraph_Config_t*> g_ptrs;
+-                build_graph_configs(opts, htp_cfgs, g_cfgs, g_ptrs);
++                g_ptrs.push_back(nullptr);
+
+                 Qnn_GraphHandle_t graph = nullptr;
+                 const double t0 = now_ms();
+@@ -619,11 +619,39 @@ int main(int argc, char** argv) {
+                             continue;
+                         }
+                     }
++                    {
++                        auto& t=v->t.v1;
++                        if(v->role==3){
++                            size_t n=1;
++                            for(auto z:v->dims)n*=z;
++                            std::vector<uint8_t> fp(n*2);
++                            if(v->data.size()!=n*std::max(8,int(v->bits))/8) throw std::runtime_error("size "+v->name);
++                            for(size_t j=0;j<n;j++){
++                                int q=v->bits==32?((int32_t*)v->data.data())[j]:v->bits==16?(v->sign?((int16_t*)v->data.data())[j]:((uint16_t*)v->data.data())[j]):((int8_t*)v->data.data())[j];
++                                if(v->bits==4)q=((q+8)&15)-8;
++                                float scale=v->scale;int off=v->zp;
++                                auto& p=t.quantizeParams;
++                                if(p.quantizationEncoding==QNN_QUANTIZATION_ENCODING_AXIS_SCALE_OFFSET){
++                                    auto a=p.axisScaleOffsetEncoding;
++                                    auto so=a.scaleOffset[j%a.numScaleOffsets];
++                                    scale=so.scale;off=-so.offset;
++                                }else if(v->bits==4){
++                                    auto a=p.bwAxisScaleOffsetEncoding;
++                                    scale=a.scales[j%a.numElements];off=a.offsets?-a.offsets[j%a.numElements]:0;
++                                }
++                                ((__fp16*)fp.data())[j]=float(q-off)*scale;
++                            }
++                            v->data.swap(fp);
++                            t.clientBuf={v->data.data(),uint32_t(v->data.size())};
++                        }
++                        t.dataType=QNN_DATATYPE_FLOAT_16;
++                        t.quantizeParams=QNN_QUANTIZE_PARAMS_INIT;
++                    }
+                     qcheck(rt.api.tensorCreateGraphTensor(graph, &v->t), (gname + ":" + v->name).c_str());
+                     resolved[i] = v->t;
+                 }
+
+-                const bool validate_ops = opts.value("validate_ops", false);
++                const bool validate_ops=false;
+                 std::unordered_map<std::string, Qnn_Tensor_t> param_tensor_cache;
+                 size_t param_seq = 0;
+
+@@ -702,6 +730,14 @@ int main(int argc, char** argv) {
+                           << (t1 - t0) << " ms; finalizing (opt_level=" << opts.value("opt_level", 3.0f) << ")...\n" << std::flush;
+                 qcheck(rt.api.graphFinalize(graph, nullptr, nullptr), ("graphFinalize:" + gname).c_str());
+                 const double t2 = now_ms();
++                auto in=pack.it[0]->t, out=pack.ot[0]->t;
++                in.v1.clientBuf={pack.ib[0].data(),uint32_t(pack.ib[0].size())};
++                out.v1.clientBuf={pack.ob[0].data(),uint32_t(pack.ob[0].size())};
++                for(int k=0;k<4;k++){
++                    auto start=now_ms();
++                    qcheck(rt.api.graphExecute(graph,&in,1,&out,1,nullptr,nullptr),"execute");
++                    std::cerr << "GPU ms " << now_ms()-start << std::endl;
++                }
+                 per_graph_compile.push_back({
+                     {"name", gname},
+                     {"build_ms", t1 - t0},

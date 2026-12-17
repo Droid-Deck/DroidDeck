@@ -42,8 +42,17 @@ def build(args):
     flags = [str(clang), "-std=c++20", "-O2", "-static-libstdc++", "-ldl",
              f"-I{sdk / 'include/QNN'}", f"-I{native / 'third_party'}", f"-I{native}", f"-I{out}"]
     subprocess.run(flags + [str(bench), "-o", str(target / "bench")], check=True)
+    gpu = out / "gpu.cpp"
+    shutil.copyfile(bench, gpu)
+    subprocess.run(["git", "apply", "--ignore-space-change", "-"], cwd=out,
+                   check=True, input=(HERE / "gpu.patch").read_text().encode())
+    subprocess.run(flags + [str(gpu), "-o", str(target / "gpu")], check=True)
+    for folder in (target, jni):
+        shutil.copyfile(sdk / "lib/aarch64-android/libQnnGpu.so", folder / "libQnnGpu.so")
     subprocess.run(flags + ["-march=armv8.2-a+fp16", "-shared", "-fPIC", "-llog",
-                            "-Wl,-z,max-page-size=16384", str(HERE / "preview.cpp"),
+                            "-Wl,-z,max-page-size=16384", "-Wl,--build-id=none",
+                            f"-ffile-prefix-map={native}=hexen", f"-ffile-prefix-map={out}=out",
+                            str(HERE / "preview.cpp"),
                             "-o", str(jni / "libhexpreview.so")], check=True)
     # Export-only mode still searches for Windows DLLs. Compilation runs on Android.
     subprocess.run([sys.executable, "-c",

@@ -1,0 +1,124 @@
+package com.droiddeck.launcher
+
+import android.content.Context
+import java.io.File
+import java.io.InputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.security.MessageDigest
+import java.util.zip.ZipInputStream
+
+internal object HexenPack {
+    // Only this bridge and QAIRT 2.53 build may be executed. The user supplies
+    // their own finalized graph, which varies with the compilation environment.
+    private val hashes = mapOf(
+        "libQnnGpu.so" to "0f441a0c46229bc820aaca6c1cbb8e026aff5cae723ff1cd6057417b0495116e",
+        "libhexpreview.so" to "95ea9ded4837ca455b74d87f3a9326203b926c46a6e5c65285a2244ff65c8412",
+        "libQnnHtp.so" to "cb39efb87a00ee7eb10be76313630059802615dd5a6999d5a38e03dd0d95dd78",
+        "libQnnSystem.so" to "c7368e5157a12467760489381b84c2ea055e020d7aad40f19e3d83a58e558b43",
+        "libQnnHtpV79Stub.so" to "e811ca3913421b0ca2a84d18ec3ca6cc2e726f5570450b916e61e886a0d5338a",
+        "libQnnHtpV79Skel.so" to "e53eea7bf1febc87036b6214087ee228a6cca07306574c975b52598d2d7cae94",
+    )
+    private val names = hashes.keys + setOf("context.bin", "context.sha256", "tensors.txt", "cpu_front_back_weights.bin")
+    private fun included(name: String, gpu: Boolean) = when {
+        name.startsWith("libQnnHtp") -> !gpu
+        name == "libQnnGpu.so" -> gpu
+        else -> true
+    }
+    fun dir(context: Context, gpu: Boolean) = File(context.noBackupFilesDir, if (gpu) "hexen-gpu" else "hexen-htp")
+    fun ready(context: Context, gpu: Boolean) = names.all { !included(it, gpu) || File(dir(context, gpu), it).isFile }
+
+    private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
+
+    // The same DLL can calibrate to slightly different scales. Check the
+    // fixed header and lift weights, then match both endpoints to the CPU pack.
+    private fun verifyModel(folder: File) {
+        val file = File(folder, "cpu_front_back_weights.bin")
+        require(file.length() == 2100L)
+        val weights = file.readBytes()
+        val digest = MessageDigest.getInstance("SHA-256")
+        digest.update(weights, 0, 36)
+        digest.update(weights, 52, weights.size - 52)
+        require(digest.digest().hex() == "1ad9dc6493886b107b6287d3795797d51c8a1ea8ecc190b18f9147d19034ea0a")
+        val params = ByteBuffer.wrap(weights, 36, 16).order(ByteOrder.LITTLE_ENDIAN)
+        val tensors = File(folder, "tensors.txt")
+        require(tensors.length() in 1L..512L)
+        val lines = tensors.readLines()
+        require(lines.size == 2)
+        fun endpoint(line: String, name: String, channels: Int) {
+            val scale = params.float
+            val zero = params.int
+            val token = line.split(' ')[4]
+            require(token.matches(Regex("[0-9.eE+-]+")) && token.toFloat() == scale && scale in 1e-7f..0.01f)
+            require(zero in 0..65535 && line == "$name 16 0 $token $zero 4 1 192 320 $channels -")
+        }
+        endpoint(lines[0], "b0_in 1", 32)
+        endpoint(lines[1], "b70_end 2", 4)
+    }
+
+    fun verify(folder: File, gpu: Boolean) {
+        verifyModel(folder)
+        val context = File(folder, "context.sha256")
+        require(context.length() == 64L)
+        for ((name, hash) in hashes + ("context.bin" to context.readText())) {
+            if (!included(name, gpu)) continue
+            val file = File(folder, name)
+            val digest = MessageDigest.getInstance("SHA-256")
+            file.inputStream().use { stream ->
+                val bytes = ByteArray(131072)
+                while (true) {
+                    val n = stream.read(bytes)
+                    if (n < 0) break
+                    digest.update(bytes, 0, n)
+                }
+            }
+            require(digest.digest().hex() == hash) { name }
+        }
+    }
+
+    @Synchronized fun install(dest: File, input: InputStream, gpu: Boolean = false) {
+        val stage = File(dest.parentFile, "hexen-stage")
+        val old = File(dest.parentFile, "hexen-old")
+        stage.deleteRecursively()
+        check(stage.mkdir())
+        try {
+            ZipInputStream(input.buffered()).use { zip ->
+                val missing = names.filter { included(it, gpu) }.toMutableSet()
+                val buffer = ByteArray(131072)
+                while (true) {
+                    val entry = zip.nextEntry ?: break
+                    require(missing.remove(entry.name))
+                    val file = File(stage, entry.name)
+                    val limit = if (entry.name == "context.bin") {
+                        if (gpu) 420_000_000 else 140_000_000
+                    } else 16_000_000
+                    file.outputStream().use { out ->
+                        var size = 0
+                        while (true) {
+                            val n = zip.read(buffer)
+                            if (n < 0) break
+                            size += n
+                            require(size <= limit)
+                            out.write(buffer, 0, n)
+                        }
+                        require(size > 0)
+                    }
+                    check(file.setReadOnly())
+                }
+                require(missing.isEmpty())
+            }
+            verify(stage, gpu)
+            if (dest.exists()) {
+                old.deleteRecursively()
+                check(dest.renameTo(old))
+            }
+            if (!stage.renameTo(dest)) {
+                old.renameTo(dest)
+                error("Cannot install HexEn")
+            }
+            old.deleteRecursively()
+        } finally {
+            stage.deleteRecursively()
+        }
+    }
+}

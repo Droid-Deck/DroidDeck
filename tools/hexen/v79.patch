@@ -70,7 +70,7 @@
 
      explicit UnifiedRuntime(const fs::path& sdk) {
 -        auto dll = qnn_dep_check::load_runtime(sdk, L"QnnHtp.dll");
-+        auto dll = dlopen("libQnnHtp.so", RTLD_NOW | RTLD_LOCAL);
++        auto dll = dlopen(sdk == "gpu" ? "libQnnGpu.so" : "libQnnHtp.so", RTLD_NOW | RTLD_LOCAL);
          if (!dll) throw std::runtime_error("load QnnHtp.dll from " + sdk.string());
 -        auto get = reinterpret_cast<decltype(&QnnInterface_getProviders)>(GetProcAddress(dll, "QnnInterface_getProviders"));
 +        auto get = reinterpret_cast<decltype(&QnnInterface_getProviders)>(dlsym(dll, "QnnInterface_getProviders"));

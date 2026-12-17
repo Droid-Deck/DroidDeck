@@ -1,0 +1,360 @@
+package com.droiddeck.launcher
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.graphics.Bitmap
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.os.Looper
+import android.os.Parcel
+import android.os.SharedMemory
+import android.util.Log
+import android.view.PixelCopy
+import android.view.SurfaceView
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.ImageView
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import kotlin.math.roundToInt
+
+internal fun lightingInterval(ms: Float, duty: Int): Long =
+    if (duty <= 0) 0 else maxOf(500L, (ms * 100 / duty).toLong())
+
+internal fun hexenSize(width: Int, height: Int): Pair<Int, Int> {
+    val scale = minOf(1.0, 640.0 / maxOf(width, height), 360.0 / minOf(width, height))
+    return maxOf(1, (width * scale).roundToInt()) to maxOf(1, (height * scale).roundToInt())
+}
+
+class Hexen internal constructor(
+    root: FrameLayout,
+    private val game: SurfaceView,
+    private val hold: (Boolean) -> Unit,
+) : DefaultLifecycleObserver {
+    private val context = game.context
+    private val prefs = context.getSharedPreferences("hexen", Context.MODE_PRIVATE)
+    private val main = Handler(Looper.getMainLooper())
+    private val thread = HandlerThread("HexEn capture")
+    private val worker by lazy { thread.start(); Handler(thread.looper) }
+    private val image = ImageView(context).apply {
+        visibility = View.GONE
+        scaleType = ImageView.ScaleType.FIT_XY
+        root.addView(this, root.indexOfChild(game) + 1)
+    }
+
+    private val stats = android.widget.TextView(context).apply {
+        visibility = View.GONE
+        setTextColor(0xffa4ffe5.toInt())
+        setBackgroundColor(0xc0101823.toInt())
+        setPadding(18, 8, 18, 8)
+        textSize = 12f
+        root.addView(this, root.indexOfChild(image)+1, FrameLayout.LayoutParams(-2, -2,
+            android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL).apply { bottomMargin = 28 })
+    }
+    val hasNpu = com.droiddeck.launcher.session.UpscaleComponent.npuArch() == "v79"
+    var gpu by mutableStateOf(!hasNpu || prefs.getBoolean("gpu", !HexenPack.ready(context, false)))
+        private set
+    var showStats by mutableStateOf(prefs.getBoolean("stats", false))
+        private set
+    var rate by mutableStateOf(prefs.getInt("rate", 15))
+        private set
+    var duty by mutableStateOf(prefs.getInt("duty", 10))
+        private set
+    var enabled by mutableStateOf(prefs.getBoolean("enabled", false))
+        private set
+    var split by mutableStateOf(prefs.getBoolean("split", false))
+        private set
+    var strength by mutableStateOf(prefs.getInt("strength", 50))
+        private set
+    var status by mutableStateOf("")
+        private set
+    private var resumed = false
+    @Volatile private var current: Stream? = null
+
+    fun select(value: Boolean) {
+        if (gpu == value) return
+        if (enabled) toggle()
+        gpu = value
+        status = ""
+        prefs.edit().putBoolean("gpu", value).apply()
+    }
+
+    fun setLimit(value: Int) {
+        rate = value
+        prefs.edit().putInt("rate", value).apply()
+    }
+
+    fun chooseDuty(value: Int) {
+        duty = value
+        prefs.edit().putInt("duty", value).apply()
+        refreshLighting()
+    }
+
+    fun refreshLighting() { current?.request() }
+
+    fun toggleStats() {
+        showStats = !showStats
+        prefs.edit().putBoolean("stats", showStats).apply()
+        updateStats()
+    }
+
+    private fun updateStats() {
+        stats.visibility = if (showStats && enabled && resumed) View.VISIBLE else View.GONE
+        stats.text = "HexEn  ·  $status"
+    }
+
+    fun toggle() {
+        enabled = !enabled
+        prefs.edit().putBoolean("enabled", enabled).apply()
+        refresh()
+    }
+
+    fun compare(value: Boolean) {
+        split = value
+        prefs.edit().putBoolean("split", value).apply()
+        if (gpu) refreshLighting()
+    }
+
+    fun adjust(value: Int) {
+        strength = value.coerceIn(0, 100)
+        prefs.edit().putInt("strength", strength).apply()
+        if (gpu) refreshLighting()
+    }
+
+    override fun onResume(owner: LifecycleOwner) {
+        resumed = true
+        refresh()
+    }
+
+    override fun onPause(owner: LifecycleOwner) {
+        resumed = false
+        refresh()
+    }
+
+    override fun onDestroy(owner: LifecycleOwner) {
+        if (thread.isAlive) thread.quitSafely()
+    }
+
+    private fun refresh() {
+        current?.let {
+            current = null
+            image.visibility = View.GONE
+            image.setImageDrawable(null)
+            hold(false)
+            it.stop()
+        }
+        status = ""
+        if (enabled && resumed) {
+            status = context.getString(R.string.hexen_start)
+            val stream = Stream()
+            current = stream
+            hold(true)
+            stream.start()
+        }
+        updateStats()
+    }
+
+    // One in-flight copy. Binder carries commands only, with pixels in a
+    // reusable shared allocation. Retired streams cannot publish late frames.
+    @android.annotation.TargetApi(27)
+    private inner class Stream : ServiceConnection {
+        private val useGpu = gpu
+        private var frameStart = 0L
+        private var waiting = false
+        private var requested = false
+        private var graphTime = 0f
+        private val scheduled = Runnable {
+            waiting = false
+            main.postDelayed(timeout, 5000)
+            next()
+        }
+
+        fun request() {
+            if (!waiting) {
+                requested = true
+                return
+            }
+            main.removeCallbacks(scheduled)
+            scheduled.run()
+        }
+        private var bound = false
+        private lateinit var remote: IBinder
+        private var memory: SharedMemory? = null
+        private var buffer: java.nio.ByteBuffer? = null
+        private lateinit var capture: Bitmap
+        private var output = emptyArray<Bitmap>()
+        private var index = 0
+        private var errors = 0
+        private var started = System.nanoTime()
+        private var frames = 0
+        private var elapsed = 0f
+        private val timeout = Runnable { fail(R.string.hexen_timeout) }
+
+        fun start() {
+            if (!HexenPack.ready(context, useGpu)) return fail(R.string.hexen_missing)
+            bound = runCatching {
+                context.bindService(Intent(context, HexenService::class.java), this, Context.BIND_AUTO_CREATE)
+            }.getOrDefault(false)
+            if (!bound) fail(R.string.hexen_error)
+            else main.postDelayed(timeout, if (useGpu) 120000 else 15000)
+        }
+
+        override fun onServiceConnected(name: ComponentName, service: IBinder) {
+            if (current !== this) return
+            remote = service
+            next()
+        }
+
+        override fun onServiceDisconnected(name: ComponentName) = fail(R.string.hexen_error)
+        override fun onBindingDied(name: ComponentName) = fail(R.string.hexen_error)
+        override fun onNullBinding(name: ComponentName) = fail(R.string.hexen_error)
+
+        private fun fail(message: Int) {
+            if (current !== this) return
+            toggle()
+            status = context.getString(if (useGpu && message == R.string.hexen_error) R.string.hexen_gpu_error else message)
+        }
+
+        private fun releaseMemory() {
+            buffer?.let { SharedMemory.unmap(it) }
+            buffer = null
+            memory?.close()
+            memory = null
+        }
+
+        fun stop() {
+            main.removeCallbacks(timeout)
+            main.removeCallbacks(scheduled)
+            if (bound) context.unbindService(this)
+            if (thread.isAlive) worker.post { releaseMemory() }
+        }
+
+        private fun call(code: Int, write: Parcel.() -> Unit) {
+            val data = Parcel.obtain()
+            val reply = Parcel.obtain()
+            try {
+                data.write()
+                check(remote.transact(code, data, reply, 0))
+                val ms = reply.readFloat()
+                check(ms >= 0)
+                if (code == HexenService.FRAME) {
+                    elapsed += ms
+                    graphTime = ms
+                }
+            } finally {
+                reply.recycle()
+                data.recycle()
+            }
+        }
+
+        private fun next() {
+            if (current !== this) return
+            if (!game.isShown || game.width < 1 || game.height < 1 || !game.holder.surface.isValid) {
+                image.visibility = View.GONE
+                main.postDelayed({ next() }, 150)
+                return
+            }
+            val (w, h) = hexenSize(game.width, game.height)
+            frameStart = android.os.SystemClock.uptimeMillis()
+            val gain = strength / 100f
+            val compare = split
+            worker.post {
+                if (current !== this) return@post
+                try {
+                    if (memory == null || capture.width != w || capture.height != h) {
+                        releaseMemory()
+                        capture = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                        output = Array(2) { Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888) }
+                        val region = SharedMemory.create("HexEn", w * h * 4)
+                        memory = region
+                        buffer = region.mapReadWrite()
+                        call(HexenService.OPEN) {
+                            region.writeToParcel(this, 0)
+                            writeInt(if (useGpu) 1 else 0)
+                        }
+                    }
+                    if (current !== this) return@post
+                    PixelCopy.request(game, capture, { result ->
+                        if (current !== this) return@request
+                        if (result != PixelCopy.SUCCESS) {
+                            retry()
+                            return@request
+                        }
+                        try {
+                            val bytes = checkNotNull(buffer)
+                            bytes.rewind()
+                            capture.copyPixelsToBuffer(bytes)
+                            call(HexenService.FRAME) {
+                                writeInt(w)
+                                writeInt(h)
+                                writeFloat(gain)
+                                writeInt(if (compare) 1 else 0)
+                            }
+                            bytes.rewind()
+                            val frame = output[index]
+                            index = 1 - index
+                            frame.copyPixelsFromBuffer(bytes)
+                            main.post { show(frame) }
+                        } catch (e: Exception) {
+                            failed(e)
+                        }
+                    }, worker)
+                } catch (_: IllegalArgumentException) {
+                    retry()
+                } catch (e: Exception) {
+                    failed(e)
+                }
+            }
+        }
+
+        private fun failed(error: Exception) {
+            Log.e("HexEn", "Lighting request failed", error)
+            main.post { fail(R.string.hexen_error) }
+        }
+
+        private fun retry() = main.post {
+            if (current === this) {
+                image.visibility = View.GONE
+                if (++errors >= 30) fail(R.string.hexen_capture)
+                else main.postDelayed({ next() }, 100)
+            }
+        }
+
+        private fun show(frame: Bitmap) {
+            if (current !== this) return
+            errors = 0
+            main.removeCallbacks(timeout)
+            if (image.layoutParams.width != game.width || image.layoutParams.height != game.height)
+                image.layoutParams = FrameLayout.LayoutParams(game.width, game.height)
+            image.x = game.x
+            image.y = game.y
+            image.setImageBitmap(frame)
+            image.visibility = View.VISIBLE
+            frames++
+            val now = System.nanoTime()
+            if (useGpu || now - started >= 1_000_000_000L) {
+                val fps = frames * 1e9 / (now - started)
+                status = if (useGpu && duty == 0) context.getString(R.string.hexen_manual_stats, graphTime.roundToInt())
+                else context.getString(R.string.hexen_stats, if (useGpu) "GPU" else "NPU", fps, (elapsed / frames).roundToInt())
+                updateStats()
+                started = now
+                frames = 0
+                elapsed = 0f
+            }
+            // Leave room for game rendering between long GPU submissions.
+            // Idle time is intentional and must not trigger the watchdog.
+            val interval = if (useGpu) lightingInterval(graphTime, duty) else 1000L / rate
+            waiting = true
+            if (requested) {
+                requested = false
+                main.post(scheduled)
+            } else if (interval > 0) main.postAtTime(scheduled, frameStart + interval)
+        }
+    }
+}

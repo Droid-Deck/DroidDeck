@@ -99,7 +99,9 @@
         android:isGame="true">
 
         <meta-data android:name="android.game_mode_config" android:resource="@xml/game_mode_config" />
+        <uses-native-library android:name="libOpenCL.so" android:required="false" />
         <uses-native-library android:name="libcdsprpc.so" android:required="false" />
+        <service android:name=".HexenService" android:exported="false" android:process=":hexen" />
         <service android:name="com.droiddeck.launcher.npu.NpuUpscalerService"
             android:exported="false" android:process=":npu" />
         <!-- In-game upscaler: builds the NPU graph caches before a game needs them, in its own process (session.UpscaleNpuCache). -->

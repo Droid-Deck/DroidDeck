@@ -254,6 +254,7 @@ data class AirTriggerMenu(
 )
 
 class DrawerActions(
+    val hexen: com.droiddeck.launcher.Hexen? = null,
     val steam: Boolean,
     val desktop: Boolean,
     val direct: Boolean = false,
@@ -1043,6 +1044,46 @@ private fun DrawerFrameGenSettings(host: MenuHost, a: DrawerActions, track: (Str
 @Composable
 private fun DrawerFrameGenPage(host: MenuHost, a: DrawerActions, track: (String) -> Modifier) {
     DrawerFrameGenSettings(host, a, track)
+    val effect = a.hexen ?: return
+    val on = stringResource(if (effect.enabled) R.string.hexen_on else R.string.hexen_off)
+    val ready = com.droiddeck.launcher.HexenPack.ready(LocalContext.current, effect.gpu)
+    SettingsGroup(stringResource(R.string.hexen_title), compact = true, key = "hexen",
+        detail = if (!ready) stringResource(R.string.hexen_setup) else summary(on, "${effect.strength}%")) {
+        if (effect.hasNpu) ChoiceRow(host, "hexen-backend", stringResource(R.string.hexen_backend), null,
+            listOf(false to "NPU", true to "GPU"), effect.gpu,
+            chipModifier = track("hexen-backend"), onPick = effect::select)
+        SettingsRow(stringResource(R.string.hexen_effect),
+            if (!ready) stringResource(R.string.hexen_missing)
+            else effect.status.ifEmpty { stringResource(R.string.hexen_hint) }) {
+            PadTextButton(onClick = effect::toggle, enabled = ready || effect.enabled, modifier = track("hexen")) { Text(on) }
+        }
+        if (ready) {
+            ChoiceRow(host, "hexen-strength", stringResource(R.string.hexen_strength), null,
+                (0..100 step 10).map { it to "$it%" }, effect.strength,
+                chipModifier = track("hexen-strength"), onPick = effect::adjust)
+            ChoiceRow(host, "hexen-view", stringResource(R.string.hexen_view), null,
+                listOf(false to stringResource(R.string.hexen_full), true to stringResource(R.string.hexen_split)),
+                effect.split, chipModifier = track("hexen-view"), onPick = effect::compare)
+            if (!effect.gpu) ChoiceRow(host, "hexen-rate", stringResource(R.string.hexen_rate), null,
+                listOf(5, 10, 15, 20, 30).map { it to "$it Hz" }, effect.rate,
+                chipModifier = track("hexen-rate"), onPick = effect::setLimit)
+            if (effect.gpu) {
+                ChoiceRow(host, "hexen-duty", stringResource(R.string.hexen_duty), stringResource(R.string.hexen_gpu_cost),
+                    listOf(0 to stringResource(R.string.hexen_manual), 10 to "10%", 20 to "20%", 35 to "35%"),
+                    effect.duty, chipModifier = track("hexen-duty"), onPick = effect::chooseDuty)
+                if (effect.duty == 0 && effect.enabled) SettingsRow(stringResource(R.string.hexen_manual), null) {
+                    PadTextButton(onClick = effect::refreshLighting, modifier = track("hexen-refresh")) {
+                        Text(stringResource(R.string.hexen_refresh))
+                    }
+                }
+            }
+            SettingsRow(stringResource(R.string.hexen_float), null) {
+                PadTextButton(onClick = effect::toggleStats, modifier = track("hexen-stats")) {
+                    Text(stringResource(if (effect.showStats) R.string.hexen_on else R.string.hexen_off))
+                }
+            }
+        }
+    }
 }
 
 
