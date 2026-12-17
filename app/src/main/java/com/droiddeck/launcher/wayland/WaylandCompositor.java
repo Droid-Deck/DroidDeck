@@ -271,11 +271,15 @@ public final class WaylandCompositor {
 
     public static void setClipboardText(String text) { nativeSetClipboardText(utf8(text)); }
 
-    public static void textInputCommit(String text) { if (text != null && !text.isEmpty()) nativeTextInputCommit(utf8(text), -1); }
+    public static void textInputCommit(String text) { if (text != null && !text.isEmpty()) nativeTextInputCommit(utf8(text), -1, 0); }
 
     /** Commits text for the guest recipient identified by [generation]; dropped if that recipient changed. */
     public static void textInputCommit(String text, int generation) {
-        if (text != null && !text.isEmpty()) nativeTextInputCommit(utf8(text), generation);
+        if (text != null && !text.isEmpty()) nativeTextInputCommit(utf8(text), generation, 0);
+    }
+    /** Sends text tagged with the input action's batch so only its own submit is cleaned up. */
+    public static void textInputCommit(String text, int generation, int batch) {
+        if (text != null && !text.isEmpty()) nativeTextInputCommit(utf8(text), generation, batch);
     }
 
     public static void textInputCommitAndSubmit(String text) {
@@ -307,7 +311,7 @@ public final class WaylandCompositor {
     }
 
     private static native void nativeSetClipboardText(byte[] utf8);
-    private static native void nativeTextInputCommit(byte[] utf8, int generation);
+    private static native void nativeTextInputCommit(byte[] utf8, int generation, int batch);
     private static native void nativeTextInputCommitAndSubmit(byte[] utf8, int generation);
     private static native void nativeTextInputPreedit(byte[] utf8, int cursorBegin, int cursorEnd, int generation);
     private static native void nativeTextInputDelete(int before, int after, int generation);

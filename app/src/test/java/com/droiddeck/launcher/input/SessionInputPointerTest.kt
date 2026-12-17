@@ -260,7 +260,7 @@ class SessionInputPointerTest {
 
     @Test fun wowChatQueuesCaretKeysBeforeAtomicTextAndSubmit() {
         ReflectionHelpers.setField(activity, "keyboard",
-            KeyboardHost(activity, { false }, { text, _, _ -> WaylandCompositor.textInputCommit(text) }))
+            KeyboardHost(activity, { false }, { text, _, _, _ -> WaylandCompositor.textInputCommit(text) }))
         fun send(replace: Boolean) = ReflectionHelpers.callInstanceMethod<Unit>(activity, "sendWowChat",
             ReflectionHelpers.ClassParameter.from(String::class.java, "中文"),
             ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType!!, replace))
@@ -337,6 +337,7 @@ class SessionInputPointerTest {
             @JvmStatic @Implementation fun nativeSendKeyOrdered(code: Int, value: Int) { ordered += "key:$code:$value" }
             @JvmStatic @Implementation fun nativeSelectGameField(copy: Boolean) { ordered += "select:$copy" }
             @JvmStatic @Implementation fun textInputCommit(text: String) { ordered += "text:$text" }
+            @JvmStatic @Implementation fun textInputCommit(text: String, generation: Int, batch: Int) { ordered += "text:$text" }
             @JvmStatic @Implementation fun textInputCommitAndSubmit(text: String) { ordered += "submit:$text" }
         }
     }

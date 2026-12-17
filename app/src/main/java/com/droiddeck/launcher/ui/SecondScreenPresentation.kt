@@ -508,8 +508,8 @@ class SecondScreenPresentation(
                     (event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER)) root.post { closeFieldKeyboard() }
                 handled
             },
-            sendText = { text, recipient, hardware ->
-                WaylandCompositor.textInputCommit(text, recipient)
+            sendText = { text, recipient, hardware, batch ->
+                WaylandCompositor.textInputCommit(text, recipient, batch)
                 if (!hardware && fieldKeyboard && text == "\r") root.post { closeFieldKeyboard() }
             },
             recipientGeneration = { WaylandCompositor.textInputGeneration() },

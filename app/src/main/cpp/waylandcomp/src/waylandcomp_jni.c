@@ -858,12 +858,12 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetClipboardText(JNI
 
 JNIEXPORT void JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeTextInputCommit(
-        JNIEnv *env, jclass clazz, jbyteArray utf8, jint generation) {
+        JNIEnv *env, jclass clazz, jbyteArray utf8, jint generation, jint batch) {
     int len;
     char *buf = dup_bytes(env, utf8, &len);
     if (buf && len) {
         if (generation < 0) droiddeck_host_text_commit(buf, len);
-        else droiddeck_host_text_commit_from(buf, len, (uint32_t)generation);
+        else droiddeck_host_text_commit_from(buf, len, (uint32_t)generation, (uint32_t)batch);
     }
     free(buf);
 }

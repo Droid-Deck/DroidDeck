@@ -17,14 +17,14 @@ import com.droiddeck.launcher.wayland.WaylandCompositor
 class KeyboardHost(
     context: Context,
     private val sendKeyEvent: (KeyEvent) -> Boolean,
-    private val sendText: (String, Int, Boolean) -> Unit,
+    private val sendText: (String, Int, Boolean, Int) -> Unit,
     private val recipientGeneration: () -> Int = { 0 },
 ) : View(context) {
     constructor(activity: Activity) :
         this(
             activity,
             { activity.dispatchKeyEvent(it) },
-            { text, recipient, _ -> WaylandCompositor.textInputCommit(text, recipient) },
+            { text, recipient, _, batch -> WaylandCompositor.textInputCommit(text, recipient, batch) },
         )
 
     private val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
@@ -43,6 +43,21 @@ class KeyboardHost(
     private var composingRecipient = 0
     private var deadAccent = 0
     private var deadAccentRecipient = 0
+    private var actionBatch = 0
+    private var nextBatch = 1
+
+    /** Groups every message emitted by one Android input callback so cleanup only drops its own submit. */
+    private inline fun <T> batched(block: () -> T): T {
+        if (actionBatch != 0) return block()
+        val id = nextBatch
+        nextBatch = if (nextBatch == Int.MAX_VALUE) 1 else nextBatch + 1
+        actionBatch = id
+        try {
+            return block()
+        } finally {
+            actionBatch = 0
+        }
+    }
 
     init {
         isFocusable = false
@@ -111,15 +126,20 @@ class KeyboardHost(
         clearFocus()
     }
 
-    fun type(text: CharSequence?) {
+    fun type(text: CharSequence?) = batched {
         emit(text, recipientGeneration(), false)
     }
 
     /** Sends text for the guest recipient and input source that produced it. */
     private fun emit(text: CharSequence?, recipient: Int, hardware: Boolean) {
         if (text.isNullOrEmpty()) return
+        val batch = if (actionBatch != 0) actionBatch else {
+            val id = nextBatch
+            nextBatch = if (nextBatch == Int.MAX_VALUE) 1 else nextBatch + 1
+            id
+        }
         // Text and soft editing actions share this queue to preserve IME ordering.
-        sendText(text.toString(), recipient, hardware)
+        sendText(text.toString(), recipient, hardware, batch)
     }
 
     /** Whether [event] is text input for this Android keyboard: a character, dead key or plain editing key. */
@@ -136,13 +156,13 @@ class KeyboardHost(
     }
 
     /** Types a hardware key press through the Android keyboard; false when a deletion cannot be applied. */
-    fun typeHardwareKey(event: KeyEvent, recipient: Int = recipientGeneration()): Boolean {
+    fun typeHardwareKey(event: KeyEvent, recipient: Int = recipientGeneration()): Boolean = batched {
         val control = hardwareControl(event.keyCode)
         if (control != null) {
             if (control == BACKSPACE || control == FORWARD_DELETE) {
                 // A pending dead accent has nothing to delete yet, so the key only cancels it.
-                if (cancelDeadAccent(recipient)) return true
-                return if (control == BACKSPACE) {
+                if (cancelDeadAccent(recipient)) return@batched true
+                return@batched if (control == BACKSPACE) {
                     deleteSurroundingInCodePoints(1, 0, recipient, true)
                 } else {
                     deleteSurroundingInCodePoints(0, 1, recipient, true)
@@ -150,7 +170,7 @@ class KeyboardHost(
             }
             emitPendingText(recipient, true)
             emit(control.toString(), recipient, true)
-            return true
+            return@batched true
         }
         val ch = event.unicodeChar
         if ((ch and KeyCharacterMap.COMBINING_ACCENT) != 0) {
@@ -165,7 +185,7 @@ class KeyboardHost(
                 val emitted = if (composed > 0) composed else pending
                 emit(String(Character.toChars(emitted)), recipient, true)
             }
-            return true
+            return@batched true
         }
         val accent = if (deadAccent != 0 && deadAccentRecipient == recipient) deadAccent else 0
         deadAccent = 0
@@ -175,15 +195,15 @@ class KeyboardHost(
             val composed = KeyEvent.getDeadChar(accent, ch)
             if (composed > 0) {
                 emit(String(Character.toChars(composed)), recipient, true)
-                return true
+                return@batched true
             }
             emit(String(Character.toChars(accent)), recipient, true)
         }
         if (ch > 0 && !Character.isISOControl(ch)) {
             emit(String(Character.toChars(ch)), recipient, true)
-            return true
+            return@batched true
         }
-        return false
+        return@batched false
     }
 
     private fun hardwareControl(keyCode: Int): Char? =
@@ -348,27 +368,29 @@ class KeyboardHost(
     }
 
     fun tap(keyCode: Int) {
-        val control = softControl(keyCode)
-        if (control != null) {
-            emit(control.toString(), recipientGeneration(), false)
-            return
+        batched {
+            val control = softControl(keyCode)
+            if (control != null) {
+                emit(control.toString(), recipientGeneration(), false)
+                return@batched
+            }
+            val t = System.currentTimeMillis()
+            sendKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_DOWN, keyCode, 0))
+            sendKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_UP, keyCode, 0))
         }
-        val t = System.currentTimeMillis()
-        sendKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_DOWN, keyCode, 0))
-        sendKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_UP, keyCode, 0))
     }
 
     private inner class KeyConnection : BaseInputConnection(this, false) {
         // A press keeps the route chosen on its first down across repeats and the matching up.
         private val controlRoutes = HashMap<Int, Boolean>()
 
-        override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+        override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean = batched {
             composingText = ""
             composingCursor = 0
             deadAccent = 0
             deadAccentRecipient = 0
             emit(text, recipientGeneration(), false)
-            return true
+            return@batched true
         }
 
         override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
@@ -385,20 +407,20 @@ class KeyboardHost(
             return true
         }
 
-        override fun finishComposingText(): Boolean {
+        override fun finishComposingText(): Boolean = batched {
             finishComposing(recipientGeneration(), false)
-            return true
+            return@batched true
         }
 
         override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean =
-            deleteSurrounding(beforeLength, afterLength)
+            batched { deleteSurrounding(beforeLength, afterLength) }
 
         override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean =
-            deleteSurroundingInCodePoints(beforeLength, afterLength)
+            batched { deleteSurroundingInCodePoints(beforeLength, afterLength) }
 
-        override fun sendKeyEvent(event: KeyEvent): Boolean {
+        override fun sendKeyEvent(event: KeyEvent): Boolean = batched {
             val control = softControl(event.keyCode)
-            if (control == null) return this@KeyboardHost.sendKeyEvent(event)
+            if (control == null) return@batched this@KeyboardHost.sendKeyEvent(event)
             if (event.action == KeyEvent.ACTION_DOWN) {
                 val soft = if (event.repeatCount == 0) {
                     val route = !event.isModified()
@@ -407,29 +429,29 @@ class KeyboardHost(
                 } else {
                     controlRoutes[event.keyCode] ?: !event.isModified()
                 }
-                if (!soft) return this@KeyboardHost.sendKeyEvent(event)
+                if (!soft) return@batched this@KeyboardHost.sendKeyEvent(event)
                 val recipient = recipientGeneration()
                 if (control == BACKSPACE || control == FORWARD_DELETE) {
-                    if (cancelDeadAccent(recipient)) return true
+                    if (cancelDeadAccent(recipient)) return@batched true
                 } else {
                     emitPendingText(recipient, false)
                 }
                 emit(control.toString(), recipient, false)
-                return true
+                return@batched true
             }
             if (event.action == KeyEvent.ACTION_UP) {
                 val soft = controlRoutes.remove(event.keyCode) ?: !event.isModified()
-                if (soft) return true
-                return this@KeyboardHost.sendKeyEvent(event)
+                if (soft) return@batched true
+                return@batched this@KeyboardHost.sendKeyEvent(event)
             }
-            return this@KeyboardHost.sendKeyEvent(event)
+            return@batched this@KeyboardHost.sendKeyEvent(event)
         }
 
-        override fun performEditorAction(actionCode: Int): Boolean {
+        override fun performEditorAction(actionCode: Int): Boolean = batched {
             val recipient = recipientGeneration()
             emitPendingText(recipient, false)
             emit(ENTER.toString(), recipient, false)
-            return true
+            return@batched true
         }
 
         override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence = ""

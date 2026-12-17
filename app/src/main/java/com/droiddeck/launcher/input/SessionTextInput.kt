@@ -376,10 +376,17 @@ private class SessionTextDelivery(private val appContext: Context) {
             if (!active) return false
             if (fallbackCheckedAt == 0L || now - fallbackCheckedAt >= FALLBACK_CHECK_MS) {
                 fallbackCheckedAt = now
-                fallbackPresent = endpoint().exists()
+                fallbackPresent = endpoint().exists() && fallbackPrerequisites()
             }
             return fallbackPresent
         }
+    }
+
+    /** The helper refuses frames without the recipient sidecars, so do not consume a key for it. */
+    private fun fallbackPrerequisites(): Boolean {
+        val root = LinuxRuntime.sessionRoot(appContext)
+        val generation = File(root, "text-input-generation")
+        return root.isDirectory && root.canWrite() && generation.isFile && generation.canRead()
     }
 
     private fun endpoint(): File = File(LinuxRuntime.sessionRoot(appContext), "text-input.sock")

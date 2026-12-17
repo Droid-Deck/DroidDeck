@@ -49,7 +49,7 @@ class BottomDesktopPanel(
     private val keyboardHost = KeyboardHost(
         context,
         sendKeyEvent = { event -> sendKey(event) },
-        sendText = { text, _, _ -> BottomDesktop.sendText(text) },
+        sendText = { text, _, _, _ -> BottomDesktop.sendText(text) },
     )
     private var directTouch = SessionPrefs.bottomDesktopDirectTouch(context)
     private val touchMode = mutableStateOf(directTouch)

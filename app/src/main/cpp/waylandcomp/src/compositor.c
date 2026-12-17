@@ -4873,8 +4873,7 @@ static void key_event(uint32_t evdev, int pressed) {
     }
     int mods_changed = update_modifiers(evdev, pressed);
     struct surface *target = NULL;
-    struct wl_resource *ime = text_input_current_target();
-    if (!ime) ime = droiddeck_ime_target();
+    struct wl_resource *ime = droiddeck_ime_target();
     if (ime) target = wl_resource_get_user_data(ime);
     if (!target && g_key_target && g_key_target->mapped && g_key_target != g_desktop) target = g_key_target;
     if (!target) target = g_desktop;

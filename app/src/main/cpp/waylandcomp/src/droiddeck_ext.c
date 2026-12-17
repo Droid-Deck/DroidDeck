@@ -19,6 +19,7 @@ struct host_msg {
     size_t len;
     int a, b;
     uint32_t generation;
+    uint32_t batch;
     int deferred;
     struct host_msg *next;
 };
@@ -29,7 +30,7 @@ static int g_wake[2] = {-1, -1};
 
 /* Compositor-thread-only fallback ordering state. */
 static int g_pending_token, g_pending_submit;
-static uint32_t g_pending_submit_generation;
+static uint32_t g_pending_submit_generation, g_pending_batch;
 static int g_fallback_failed;
 static int g_next_token = 1;
 static struct host_msg *g_deferred_head, *g_deferred_tail;
@@ -55,11 +56,12 @@ void droiddeck_host_text_input_fallback_complete(int token, int result) {
 }
 
 static void host_post_from(enum host_kind kind, const char *text, size_t len, int a, int b,
-                           uint32_t generation) {
+                           uint32_t generation, uint32_t batch) {
     struct host_msg *m = calloc(1, sizeof(*m));
     if (!m) return;
     m->kind = kind;
     m->a = a; m->b = b;
+    m->batch = batch;
     if (kind == HOST_TEXT_COMMIT || kind == HOST_TEXT_PREEDIT || kind == HOST_TEXT_DELETE ||
         kind == HOST_KEY || kind == HOST_SELECT_GAME_FIELD)
         m->generation = generation;
@@ -85,7 +87,7 @@ static void host_post(enum host_kind kind, const char *text, size_t len, int a, 
     if (kind == HOST_TEXT_COMMIT || kind == HOST_TEXT_PREEDIT || kind == HOST_TEXT_DELETE ||
         kind == HOST_KEY || kind == HOST_SELECT_GAME_FIELD)
         generation = text_input_generation();
-    host_post_from(kind, text, len, a, b, generation);
+    host_post_from(kind, text, len, a, b, generation, 0);
 }
 
 void droiddeck_host_clipboard_text(const char *utf8, int len) {
@@ -94,27 +96,27 @@ void droiddeck_host_clipboard_text(const char *utf8, int len) {
 void droiddeck_host_text_commit(const char *utf8, int len) {
     host_post(HOST_TEXT_COMMIT, utf8, len > 0 ? (size_t)len : 0, 0, 0);
 }
-void droiddeck_host_text_commit_from(const char *utf8, int len, uint32_t generation) {
-    host_post_from(HOST_TEXT_COMMIT, utf8, len > 0 ? (size_t)len : 0, 0, 0, generation);
+void droiddeck_host_text_commit_from(const char *utf8, int len, uint32_t generation, uint32_t batch) {
+    host_post_from(HOST_TEXT_COMMIT, utf8, len > 0 ? (size_t)len : 0, 0, 0, generation, batch);
 }
 void droiddeck_host_text_commit_and_submit(const char *utf8, int len) {
     if (len > 0) host_post(HOST_TEXT_COMMIT, utf8, (size_t)len, 1, 0);
 }
 void droiddeck_host_text_commit_and_submit_from(const char *utf8, int len, uint32_t generation) {
-    if (len > 0) host_post_from(HOST_TEXT_COMMIT, utf8, (size_t)len, 1, 0, generation);
+    if (len > 0) host_post_from(HOST_TEXT_COMMIT, utf8, (size_t)len, 1, 0, generation, 0);
 }
 void droiddeck_host_text_preedit(const char *utf8, int len, int cursor_begin, int cursor_end) {
     host_post(HOST_TEXT_PREEDIT, utf8, len > 0 ? (size_t)len : 0, cursor_begin, cursor_end);
 }
 void droiddeck_host_text_preedit_from(const char *utf8, int len, int cursor_begin, int cursor_end,
                                       uint32_t generation) {
-    host_post_from(HOST_TEXT_PREEDIT, utf8, len > 0 ? (size_t)len : 0, cursor_begin, cursor_end, generation);
+    host_post_from(HOST_TEXT_PREEDIT, utf8, len > 0 ? (size_t)len : 0, cursor_begin, cursor_end, generation, 0);
 }
 void droiddeck_host_text_delete(int before, int after) {
     host_post(HOST_TEXT_DELETE, NULL, 0, before, after);
 }
 void droiddeck_host_text_delete_from(int before, int after, uint32_t generation) {
-    host_post_from(HOST_TEXT_DELETE, NULL, 0, before, after, generation);
+    host_post_from(HOST_TEXT_DELETE, NULL, 0, before, after, generation, 0);
 }
 void droiddeck_host_zero_copy(int on, int live) {
     host_post(HOST_ZERO_COPY, NULL, 0, on, live);
@@ -170,12 +172,14 @@ static void restore_deferred_to_front(void) {
 }
 
 /* Only suppress the queued submit for this commit, not a later commit or a held-key release. */
-static void discard_queued_submit(void) {
+static void discard_queued_submit(uint32_t batch) {
     struct host_msg *prev = NULL;
     struct host_msg *m = g_head;
     int enter_held = g_ordered_key_down[KEY_ENTER];
     int key_pad_enter_held = g_ordered_key_down[KEY_KPENTER];
     while (m) {
+        /* Submits queued by the same input action share its batch; an unrelated Enter stays. */
+        if (m->batch != batch) break;
         int soft_submit = 0;
         if (m->kind == HOST_TEXT_COMMIT) {
             if (m->a || m->len == 0) break;
@@ -245,7 +249,7 @@ static int on_wake(int fd, uint32_t mask, void *data) {
             restore_deferred_to_front();
             if (result == DROIDDECK_TEXT_PARTIAL)
                 droiddeck_log("text-input", "fallback may have applied part of the text");
-            if (result != DROIDDECK_TEXT_DELIVERED) discard_queued_submit();
+            if (result != DROIDDECK_TEXT_DELIVERED) discard_queued_submit(g_pending_batch);
             if (result == DROIDDECK_TEXT_UNRESOLVED) {
                 g_fallback_failed = 1;
             } else {
@@ -255,6 +259,7 @@ static int on_wake(int fd, uint32_t mask, void *data) {
                 }
                 g_pending_submit = 0;
                 g_pending_submit_generation = 0;
+                g_pending_batch = 0;
                 g_pending_token = 0;
                 g_fallback_failed = 0;
                 g_deferred_overflow = 0;
@@ -312,10 +317,11 @@ static int on_wake(int fd, uint32_t mask, void *data) {
                     g_pending_token = token;
                     g_pending_submit = m->a;
                     g_pending_submit_generation = generation;
+                    g_pending_batch = m->batch;
                 } else {
                     droiddeck_log("text-input", "fallback had no accepting Android listener");
                     pthread_mutex_lock(&g_mu);
-                    discard_queued_submit();
+                    discard_queued_submit(m->batch);
                     pthread_mutex_unlock(&g_mu);
                 }
             } else if (m->a) {

@@ -52,15 +52,26 @@ static char g_generation_path[PATH_MAX];
 static void publish_generation(uint32_t generation) {
     if (!g_generation_path[0]) return;
     char tmp[PATH_MAX + 5];
-    if (snprintf(tmp, sizeof(tmp), "%s.tmp", g_generation_path) >= (int)sizeof(tmp)) return;
+    if (snprintf(tmp, sizeof(tmp), "%s.tmp", g_generation_path) >= (int)sizeof(tmp)) {
+        unlink(g_generation_path);
+        return;
+    }
     int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
-    if (fd < 0) return;
+    if (fd < 0) { unlink(g_generation_path); return; }
     char buf[16];
     int len = snprintf(buf, sizeof(buf), "%u\n", generation);
     ssize_t written = write(fd, buf, (size_t)len);
     close(fd);
-    if (written != len) { unlink(tmp); return; }
-    if (rename(tmp, g_generation_path) != 0) unlink(tmp);
+    if (written != len) {
+        unlink(tmp);
+        /* Without a current value the helper must refuse frames instead of trusting a stale file. */
+        unlink(g_generation_path);
+        return;
+    }
+    if (rename(tmp, g_generation_path) != 0) {
+        unlink(tmp);
+        unlink(g_generation_path);
+    }
 }
 
 void text_input_set_generation_path(const char *path) {
@@ -88,7 +99,6 @@ static struct text_input *active_input(void) {
 
 uint32_t text_input_generation(void) { return __atomic_load_n(&g_generation, __ATOMIC_RELAXED); }
 
-struct wl_resource *text_input_current_target(void) { return g_target; }
 
 static void tell_app(void) {
     struct text_input *ti = active_input();

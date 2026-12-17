@@ -41,7 +41,7 @@ class SessionHardwareKeyboardTest {
         CompositorShadow.recipientGeneration = 0
         activity = Robolectric.buildActivity(SessionActivity::class.java).get()
         addKeyboardDevice(42)
-        keyboard = KeyboardHost(activity, { true }, { text, recipient, _ ->
+        keyboard = KeyboardHost(activity, { true }, { text, recipient, _, _ ->
             WaylandCompositor.textInputCommit(text, recipient)
         })
         ReflectionHelpers.setField(activity, "keyboard", keyboard)
@@ -456,6 +456,10 @@ class SessionHardwareKeyboardTest {
             @JvmStatic @Implementation fun nativeSendKeyOrdered(code: Int, value: Int) { orderedKeys += "$code:$value" }
             @JvmStatic @Implementation fun textInputCommit(text: String) { texts += text }
             @JvmStatic @Implementation fun textInputCommit(text: String, generation: Int) {
+                texts += text
+                recipients += generation
+            }
+            @JvmStatic @Implementation fun textInputCommit(text: String, generation: Int, batch: Int) {
                 texts += text
                 recipients += generation
             }

@@ -556,6 +556,30 @@ int main(void)
     CHECK(on_wake(g_wake[0], 0, NULL) == 0);
     CHECK(g_n == 2 && !droiddeck_key_is_down(KEY_ENTER));
 
+    /* Submit cleanup only removes submits queued by the same input action batch. */
+    g_n = 0;
+    g_fallback_accept = 1;
+    g_text_generation = 40;
+    droiddeck_host_text_commit_from("x11", 3, 40, 7);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_fallback_token > 0);
+    int failed_token = g_fallback_token;
+    droiddeck_host_text_commit_from("\\r", 1, 40, 8);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0 && g_n == 0);
+    droiddeck_host_text_input_fallback_complete(failed_token, DROIDDECK_TEXT_NOT_DELIVERED);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 1 && g_ev[0].kind == 1 && strcmp(g_ev[0].text, "\\r") == 0);
+
+    g_n = 0;
+    droiddeck_host_text_commit_from("x11", 3, 40, 9);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_fallback_token > 0);
+    failed_token = g_fallback_token;
+    droiddeck_host_text_commit_from("\\r", 1, 40, 9);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0 && g_n == 0);
+    droiddeck_host_text_input_fallback_complete(failed_token, DROIDDECK_TEXT_NOT_DELIVERED);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0 && g_n == 0);
+
     /* A queued select/copy command is dropped after its recipient changes. */
     g_n = 0;
     g_fallback_accept = 0;
