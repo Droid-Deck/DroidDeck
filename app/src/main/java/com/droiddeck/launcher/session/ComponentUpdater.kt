@@ -414,7 +414,10 @@ object ComponentUpdater {
                 val forcedLine = forcedDxvkLine(choice).takeIf {
                     comp == "dxvk" && adreno6xx && ComponentsManager.supports(p, comp)
                 }
-                val line = forcedLine ?: lineOf(context, state, p, comp) ?: continue
+                val fallbackLine = if (comp == "dxvk" && adreno6xx && ComponentsManager.supports(p, comp) &&
+                    choice?.file == ComponentsManager.forcedDxvk(GpuInfo.detect())?.file)
+                    ComponentUpdates.line("dxvk", false) else null
+                val line = forcedLine ?: fallbackLine ?: lineOf(context, state, p, comp) ?: continue
                 val current = lines.optJSONObject(line.key)?.optString("current").orEmpty()
                 if (comp == "dxvk" && adreno6xx &&
                     ((forcedLine != null && choice?.file != current) ||
