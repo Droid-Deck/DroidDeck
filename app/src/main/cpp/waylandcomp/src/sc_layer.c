@@ -2167,7 +2167,7 @@ void sc_layer_queue_pump(int make_room) {
 int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const struct vkp_hdr_frame *hf,
                                int scene_w, int scene_h, int composed, const struct droiddeck_color *color,
                                struct sc_layer_submission *submission) {
-    if (submission) *submission = (struct sc_layer_submission){0};
+    if (submission) { submission->queued = NULL; submission->dropped = 0; }
     struct layer *l = layer_of(SC_LAYER_GAME);
     int rw = 0, rh = 0;
     sc_layer_queue_pump(1);
@@ -2240,7 +2240,8 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
         t2_in_clear_npu_refs();
     }
 
-    int n = vkp_pass_begin_generate(scene_w, scene_h, draws, n_draws, hf, composed, &rw, &rh);
+    const int allow_gpu_queue = composed && !(submission && submission->wait_for_gpu);
+    int n = vkp_pass_begin_generate(scene_w, scene_h, draws, n_draws, hf, allow_gpu_queue, &rw, &rh);
     if (n < 0) return -1;
     if (n == VKP_PASS_QUEUED) {
         pthread_mutex_lock(&g_lock);

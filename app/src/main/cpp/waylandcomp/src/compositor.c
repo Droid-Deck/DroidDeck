@@ -1342,14 +1342,14 @@ static int64_t presented_ns(int64_t render_ns) {
     return tick;
 }
 
-static void feedback_present_all(struct wl_list *list, int64_t t) {
+static void feedback_present_all(struct wl_list *list, int64_t t, uint32_t refresh_ns) {
     struct wl_resource *fb, *tmp;
     t = droiddeck_clock_domain_adjust_ns(t);
     uint64_t sec = (uint64_t)(t / 1000000000LL);
     uint32_t nsec = (uint32_t)(t % 1000000000LL);
     wl_resource_for_each_safe(fb, tmp, list) {
         wp_presentation_feedback_send_presented(fb, (uint32_t)(sec >> 32), (uint32_t)sec, nsec,
-                                                feedback_refresh_ns(), 0, 0,
+                                                refresh_ns, 0, 0,
                                                 WP_PRESENTATION_FEEDBACK_KIND_VSYNC);
         wl_resource_destroy(fb);
         g_pace.presented++;
@@ -1413,7 +1413,7 @@ static void finish_feedback(struct queued_feedback *f) {
     f->owner = NULL;
     if (!--g_feedback_pending && timerfd_settime(g_feedback_retry_fd, 0, &(struct itimerspec){0}, NULL) != 0)
         close_feedback_retry();
-    if (when > 0) feedback_present_all(&f->list, when);
+    if (when > 0) feedback_present_all(&f->list, when, nominal_refresh_ns());
     else g_pace.undrawn += feedback_discard_all(&f->list);
 }
 
@@ -1535,47 +1535,51 @@ static struct queued_feedback *feedback_slot(struct surface *s) {
     return NULL;
 }
 
-static void layer_feedback(struct surface *s, struct sc_layer_submission submission) {
-    if (submission.queued) submission.queued->owner = s;
-    if (wl_list_empty(&s->feedback)) return;
+static struct queued_feedback *reserve_layer_feedback(struct surface *s, struct sc_layer_submission *submission,
+                                                        int queues) {
+    if (wl_list_empty(&s->feedback)) return NULL;
+    static uint64_t serial;
+    struct queued_feedback *f = queues ? feedback_slot(s) : NULL;
+    int wake = f ? eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK) : -1;
+    if (wake < 0) goto synchronous;
+    f->source = wl_event_loop_add_fd(wl_display_get_event_loop(g_display), wake,
+                                     WL_EVENT_READABLE, on_picture_completed, f);
+    if (!f->source || !ensure_feedback_retry()) {
+        if (f->source) wl_event_source_remove(f->source);
+        f->source = NULL;
+        close(wake);
+        goto synchronous;
+    }
+    g_feedback_pending++;
+    pthread_mutex_lock(&g_feedback_lock);
+    if (++serial == 0) ++serial;
+    f->serial = serial;
+    f->wake = wake;
+    f->fence = -1;
+    f->completed_ns = 0;
+    pthread_mutex_unlock(&g_feedback_lock);
+    f->owner = s;
+    wl_list_init(&f->list);
+    return f;
+synchronous:
+    submission->wait_for_gpu = 1;
+    return NULL;
+}
+
+static void layer_feedback(struct surface *s, struct sc_layer_submission submission, struct queued_feedback *f) {
     if (!submission.queued) {
+        if (f) finish_feedback(f);
         if (submission.dropped) g_pace.undrawn += feedback_discard_all(&s->feedback);
         return;
     }
-    static uint64_t serial;
-    struct queued_feedback *f = feedback_slot(s);
-    int wake = f ? eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK) : -1;
-    if (wake >= 0) {
-        f->source = wl_event_loop_add_fd(wl_display_get_event_loop(g_display), wake,
-                                         WL_EVENT_READABLE, on_picture_completed, f);
-        if (!f->source || !ensure_feedback_retry()) {
-            if (f->source) wl_event_source_remove(f->source);
-            f->source = NULL;
-            close(wake);
-            goto unavailable;
-        }
-        g_feedback_pending++;
-        pthread_mutex_lock(&g_feedback_lock);
-        if (++serial == 0) ++serial;
-        f->serial = serial;
-        f->wake = wake;
-        f->fence = -1;
-        f->completed_ns = 0;
-        pthread_mutex_unlock(&g_feedback_lock);
-        f->owner = s;
-        wl_list_init(&f->list);
-        wl_list_insert_list(&f->list, &s->feedback);
-        wl_list_init(&s->feedback);
-        submission.queued->discard = discard_queued_feedback;
-        submission.queued->complete = picture_completed;
-        submission.queued->serial = f->serial;
-        submission.queued->data = f;
-        return;
-    }
-unavailable:
-    /* This group is still in the GPU queue. Do not submit a picture we report as discarded. */
-    submission.queued->cancelled = 1;
-    g_pace.undrawn += feedback_discard_all(&s->feedback);
+    submission.queued->owner = s;
+    if (!f) return;
+    wl_list_insert_list(&f->list, &s->feedback);
+    wl_list_init(&s->feedback);
+    submission.queued->discard = discard_queued_feedback;
+    submission.queued->complete = picture_completed;
+    submission.queued->serial = f->serial;
+    submission.queued->data = f;
 }
 
 static void presentation_destroy(struct wl_client *c, struct wl_resource *r) { wl_resource_destroy(r); }
@@ -3686,9 +3690,13 @@ static void render_scene(int64_t scene_clock_ns) {
                               ? framegen_room(&ls->fg_cadence, scene_id, now_ns(), atomic_load(&g_output_refresh_mhz))
                               : 0.0f);
         struct sc_layer_submission submission = {0};
+        struct queued_feedback *reserved = fg_pass && ls
+            ? reserve_layer_feedback(ls, &submission, queues && !vkp_framegen_lsfg_npu()) : NULL;
         const int generated = (framegen && li >= 0)
                                   ? sc_layer_present_generated(&dl.d[li], 1, NULL, w, h, fg_pass,
                                                                ls ? droiddeck_surface_color(ls) : NULL, &submission) : 0;
+        if (fg_pass && ls && generated >= 0) layer_feedback(ls, submission, reserved);
+        else if (reserved) finish_feedback(reserved);
         const int layer_say = fg_pass && fg_linear ? 4 : 1 + fg_pass;
         if (generated > 0 && g_framegen_layer_said != layer_say) {
             g_framegen_layer_said = layer_say;
@@ -3736,7 +3744,6 @@ static void render_scene(int64_t scene_clock_ns) {
                 copy = 1;
                 hdr_copy = "the overlay layer refused the window above it";
             } else {
-                if (fg_pass && ls) layer_feedback(ls, submission);
                 rendered = vkp_base_black(w, h) == 0;
                 g_scene_queues = sc_layer_queues();
             }
@@ -3771,7 +3778,7 @@ static void render_scene(int64_t scene_clock_ns) {
             hud_frame_shown(t);
         }
         wl_list_for_each(s, &g_surfaces, link) {
-            if (s->drawn) feedback_present_all(&s->feedback, t);
+            if (s->drawn) feedback_present_all(&s->feedback, t, feedback_refresh_ns());
             else g_pace.undrawn += feedback_discard_all(&s->feedback);
         }
         fire_all_frames();

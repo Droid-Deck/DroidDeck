@@ -44,6 +44,7 @@ void sc_layer_surface_gone(const void *owner);
 void sc_layer_select_surface(const void *owner);
 
 struct sc_layer_submission {
+    int wait_for_gpu;   /* input: the compositor could not track a queued picture */
     struct sc_layer_feedback *queued;
     int dropped;
 };

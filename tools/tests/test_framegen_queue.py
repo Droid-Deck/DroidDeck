@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -63,6 +64,7 @@ static inline int __system_property_get(const char *name, char *value) { (void)n
 }
 
 
+@unittest.skipUnless(sys.platform.startswith('linux'), 'requires Linux eventfd, timerfd and sync files')
 class FramegenQueueTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -79,7 +81,9 @@ class FramegenQueueTest(unittest.TestCase):
         compositor = (SRC / 'compositor.c').read_text()
         begin = compositor.index('static struct queued_feedback {')
         end = compositor.index('static void presentation_destroy(', begin)
-        (tmp / 'queued_feedback.inc').write_text(compositor[begin:end] +
+        (tmp / 'queued_feedback.inc').write_text(function(compositor, 'nominal_refresh_ns') + '\n' +
+                                                 function(compositor, 'feedback_refresh_ns') + '\n' +
+                                                 compositor[begin:end] +
                                                  function(compositor, 'cancel_layer_tree') + '\n' +
                                                  function(compositor, 'framegen_composed_pass') + '\n' +
                                                  function(compositor, 'watch_queued_frames'))
@@ -126,8 +130,11 @@ class FramegenQueueTest(unittest.TestCase):
     def test_failed_display_watch_rechecks_the_fence_without_another_render(self):
         self.check('display-watch-failure')
 
-    def test_retry_timer_failure_stops_the_picture_before_submission_and_recovers(self):
+    def test_retry_timer_failure_waits_for_the_gpu_and_recovers(self):
         self.check('display-retry-unavailable')
+
+    def test_switching_to_a_waited_engine_releases_the_unused_feedback_reservation(self):
+        self.check('display-unused')
 
     def test_destroying_a_surface_during_android_fence_handoff_keeps_the_result(self):
         self.check('display-handoff-destroy')
@@ -144,7 +151,7 @@ class FramegenQueueTest(unittest.TestCase):
     def test_a_new_window_gets_feedback_even_if_previous_display_fences_stall(self):
         self.check('display-handoff')
 
-    def test_full_feedback_pool_drops_only_unsubmitted_work_and_recovers(self):
+    def test_full_feedback_pool_presents_synchronously_and_recovers(self):
         self.check('display-full')
 
     def test_reusing_a_feedback_slot_honours_the_fence_before_wayland_dispatch(self):
@@ -158,7 +165,8 @@ class FramegenQueueTest(unittest.TestCase):
         call = scene.index('sc_layer_present_generated(&dl.d[li]')
         black = scene.index('rendered = vkp_base_black', call)
         self.assertIn('&submission', scene[call:black])
-        self.assertIn('layer_feedback(ls, submission)', scene[call:black])
+        self.assertIn('reserve_layer_feedback(ls, &submission', scene[:call])
+        self.assertIn('layer_feedback(ls, submission, reserved)', scene[call:black])
         self.assertIn('framegen_composed_pass(fx_pass, queues, over)', scene[:call])
 
     def test_unmap_and_detach_cancel_the_same_pictures_as_destruction(self):

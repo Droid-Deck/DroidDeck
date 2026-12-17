@@ -3749,7 +3749,7 @@ int vkp_pass_begin(int scene_w, int scene_h, const struct vkp_draw *draws, int n
 }
 
 int vkp_pass_begin_generate(int scene_w, int scene_h, const struct vkp_draw *draws, int n,
-                            const struct vkp_hdr_frame *hf, int composed, int *rw, int *rh) {
+                            const struct vkp_hdr_frame *hf, int allow_gpu_queue, int *rw, int *rh) {
     g_pass.queueable = !hf;
     g_pass.queued = 0;
     const int begun = pass_begin_impl(scene_w, scene_h, draws, n, hf, 1, rw, rh);
@@ -3758,7 +3758,7 @@ int vkp_pass_begin_generate(int scene_w, int scene_h, const struct vkp_draw *dra
     if (g_pass.queued) { g_pass.active = 0; return VKP_PASS_QUEUED; }
     /* LSFG on the GPU: sent without a wait. Only on the composed route this pass was given: a direct pass has no real slot to
      * queue, and the settings may have changed since the compositor chose its route. */
-    if (!hf && composed && vkp_framegen_pass_queues()) g_pass.from_queue = g_pass.gpu_queued = 1;
+    if (!hf && allow_gpu_queue && vkp_framegen_pass_queues()) g_pass.from_queue = g_pass.gpu_queued = 1;
     return g_pass.ngen;
 }
 
