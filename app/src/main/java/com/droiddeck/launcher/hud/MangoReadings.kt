@@ -81,8 +81,9 @@ internal class MangoReadings(
         return busy.coerceIn(0f, 100f).toInt().also { cpuPercents[key] = it }
     }
 
-    fun cpuTempC(): Int? {
-        externalCpuTemp()?.let { return it }
+    fun cpuTempC(): Int? = externalCpuTemp() ?: hardwareCpuTempC()
+
+    private fun hardwareCpuTempC(): Int? {
         var sum = 0f
         var count = 0
         for (zone in LinuxRuntime.cpuTempZones()) {
@@ -118,8 +119,8 @@ internal class MangoReadings(
         return (milli / 1000.0).toInt()
     }
 
-    /** The warmer of the same CPU and GPU readings the performance HUD shows. */
-    fun chipTempC(): Int? = hotterHudTemperature(cpuTempC(), gpuTempC())
+    /** Reuse the HUD's hardware sensors, not its optional external ADB file on the power worker. */
+    fun chipTempC(): Int? = hotterHudTemperature(hardwareCpuTempC(), gpuTempC())
 
     fun memory(): Memory? {
         val kb = HashMap<String, Long>()
