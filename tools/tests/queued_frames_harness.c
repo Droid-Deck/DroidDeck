@@ -92,7 +92,6 @@ int test_clock(clockid_t id, struct timespec *t);
 
 void ordinary_targets(void) {
     const int64_t p = 8333333, gap = 3 * p / 2;
-    /* Two arrivals aim at the same refresh, then a gap lets the display catch up. */
     for (int i = 1; i <= 300; i++) {
         int64_t t = i * 3 * p;
         assert(separate_present_target(t, p, gap, 1) == t);
