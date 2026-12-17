@@ -12,6 +12,32 @@ else:
 
 @unittest.skipUnless(shutil.which("cc"), "requires a C compiler")
 class CopyCadenceTest(unittest.TestCase):
+    def test_fifo_handoff_retains_the_layer_on_failure(self):
+        source = extract_function(SOURCE.read_text(), "render_scene")
+        start = source.index("if (!fifo_copy) sc_layer_hide();")
+        block = source[start:source.index("\n        }", start)]
+        program = """
+#include <assert.h>
+struct copy_cadence { int steady; };
+struct surface { struct copy_cadence copy_cadence; };
+static int hidden, attempted;
+#define vkp_render(...) (attempted++, result)
+#define sc_layer_hide() do { assert(attempted == fifo_copy); hidden++; } while (0)
+static void run(int fifo_copy, int result) {
+    struct surface s = {{1}}, *ls = &s;
+    int rendered, copy = 0;
+    const char *hdr_copy = 0;
+    hidden = attempted = 0;
+""" + block + """
+    assert(copy && attempted == 1);
+    assert(hidden == (!fifo_copy || result == 0));
+    assert(s.copy_cadence.steady == (!fifo_copy || result == 0));
+    assert(!!hdr_copy == !fifo_copy);
+}
+int main(void) { run(1, -1); run(1, 0); run(0, -1); run(0, 0); }
+"""
+        self.compile_and_run(program)
+
     def test_only_sustained_half_refresh_locks_and_a_rate_change_releases_it(self):
         source = SOURCE.read_text()
         start = source.index("struct copy_cadence {")
@@ -55,6 +81,9 @@ int main(void) {
     }
 }
 """
+        self.compile_and_run(program)
+
+    def compile_and_run(self, program):
         with tempfile.TemporaryDirectory() as folder:
             binary = Path(folder) / "cadence"
             subprocess.run(["cc", "-std=c11", "-Wall", "-Werror", "-x", "c", "-", "-o", binary],

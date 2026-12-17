@@ -3503,10 +3503,15 @@ static void render_scene(int64_t scene_clock_ns) {
             }
         } else {
             settle_unwaited();
-            sc_layer_hide();
+            if (!fifo_copy) sc_layer_hide();
             rendered = vkp_render(w, h, dl.d, dl.n) == 0;
             copy = 1;
-            if (!fifo_copy) hdr_copy = "its display layer was unavailable this frame";
+            if (fifo_copy) {
+                if (rendered) sc_layer_hide();
+                else ls->copy_cadence = (struct copy_cadence){0};
+            } else {
+                hdr_copy = "its display layer was unavailable this frame";
+            }
         }
     } else {
         settle_unwaited();
