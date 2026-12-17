@@ -114,6 +114,9 @@ class FramegenQueueTest(unittest.TestCase):
         self.check('feedback-drop')
         self.check('feedback-backlog')
 
+    def test_generated_pictures_cannot_complete_feedback_if_the_real_submission_fails(self):
+        self.check('feedback-refused')
+
     def test_feedback_leaves_the_surface_before_the_black_base_can_complete_it(self):
         text = (SRC / 'compositor.c').read_text()
         scene = function(text, 'render_scene')

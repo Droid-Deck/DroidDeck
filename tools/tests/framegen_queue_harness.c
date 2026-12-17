@@ -9,6 +9,7 @@ void present_setup(void);
 void layer_setup(void);
 int layer_pool(void);
 int layer_busy(void);
+extern int fail_transaction;
 
 #ifdef PART_PRESENT
 #include "vk_present.c"
@@ -58,7 +59,10 @@ void display_apply(void);
 static struct AHardwareBuffer { int slot; } g_ahbs[POOL_MAX];
 static ASurfaceControl *create_sc(ANativeWindow *w, const char *n) { return (ASurfaceControl *)(uintptr_t)7; }
 static void release_sc(ASurfaceControl *s) {}
-static ASurfaceTransaction *tx_create(void) { return (ASurfaceTransaction *)(uintptr_t)8; }
+static ASurfaceTransaction *tx_create(void) {
+    if (fail_transaction > 0 && --fail_transaction == 0) return NULL;
+    return (ASurfaceTransaction *)(uintptr_t)8;
+}
 static void tx_delete(ASurfaceTransaction *t) {}
 static void tx_apply(ASurfaceTransaction *t) { display_apply(); }
 static void set_buffer(ASurfaceTransaction *t, ASurfaceControl *s, AHardwareBuffer *b, int fd) {
@@ -718,6 +722,18 @@ static void feedback_drop(void) {
     assert(wl_list_empty(&s.feedback) && discarded == 11);
 }
 
+int fail_transaction;
+static void feedback_refused(void) {
+    struct surface s = {0};
+    tracked_frame(&s, 1);
+    fail_transaction = generations + 1;   /* only the real picture is refused */
+    between(1);
+    assert(nshown == 2 && shown[1] == 12 && !presented && discarded == 1);
+    tracked_frame(&s, 2);
+    between(1);
+    assert(nshown == 5 && shown[4] == 29 && presented == 2 && discarded == 1);
+}
+
 static void feedback_backlog(void) {
     struct surface s = {0};
     generations = 0;
@@ -757,6 +773,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "feedback")) feedback();
     else if (!strcmp(name, "feedback-drop")) feedback_drop();
     else if (!strcmp(name, "feedback-backlog")) feedback_backlog();
+    else if (!strcmp(name, "feedback-refused")) feedback_refused();
     else if (!strcmp(name, "export-lost")) export_lost();
     else if (!strcmp(name, "effects")) { effects_on = 1; order(); }
     else if (!strcmp(name, "behind")) behind();
