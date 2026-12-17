@@ -5,12 +5,19 @@ import subprocess
 import tempfile
 import unittest
 
-USERNS = shutil.which("unshare") is not None and subprocess.run(["unshare", "-Urm", "true"], capture_output=True).returncode == 0
+def tmpfs_mountable():
+    if shutil.which("unshare") is None:
+        return False
+    with tempfile.TemporaryDirectory() as probe:
+        return subprocess.run(["unshare", "-Urm", "mount", "-t", "tmpfs", "tmpfs", probe], capture_output=True).returncode == 0
+
+
+USERNS = tmpfs_mountable()
 
 FASTPATH = Path(__file__).resolve().parents[1] / "proot/fastpath/fastpath.c"
 
 PROGRAM = r"""
-#include "FASTPATH"
+#include "fastpath.c"
 #include <sys/mount.h>
 
 static const char *race_from, *race_to;
@@ -152,6 +159,21 @@ int main(int argc, char **argv) {
       i += 2;
     } else if (!strcmp(op, "host-mount")) {
       show(mount("tmpfs", argv[++i], "tmpfs", 0, NULL) == 0 ? 0 : -errno);
+    } else if (!strcmp(op, "host-bind-ro")) {
+      const char *dir = argv[++i];
+      struct statfs vfs;
+      unsigned long keep = 0;
+      if (host_sys(SYS_statfs, (long)dir, (long)&vfs, 0, 0, 0, 0) == 0) {
+        if (vfs.f_flags & ST_NOSUID) keep |= MS_NOSUID;
+        if (vfs.f_flags & ST_NODEV) keep |= MS_NODEV;
+        if (vfs.f_flags & ST_NOEXEC) keep |= MS_NOEXEC;
+        if (vfs.f_flags & ST_NOATIME) keep |= MS_NOATIME;
+        if (vfs.f_flags & ST_NODIRATIME) keep |= MS_NODIRATIME;
+        if (vfs.f_flags & ST_RELATIME) keep |= MS_RELATIME;
+      }
+      int bound = mount(dir, dir, NULL, MS_BIND, NULL) == 0
+                  && mount(NULL, dir, NULL, MS_BIND | MS_REMOUNT | MS_RDONLY | keep, NULL) == 0;
+      show(bound ? 0 : -errno);
     } else if (!strcmp(op, "take-over")) {
       for (int fd = DIR_FD_FLOOR; fd < DIR_FD_FLOOR + DIRS; fd++) {
         char link[40], out[PATH_MAX];
@@ -184,9 +206,9 @@ class FastPathFuseDirsTest(unittest.TestCase):
             raise unittest.SkipTest("gcc is not available")
         cls.build = tempfile.TemporaryDirectory()
         source = Path(cls.build.name) / "fuse_dirs.c"
-        source.write_text(PROGRAM.replace("FASTPATH", str(FASTPATH)))
+        source.write_text(PROGRAM)
         cls.program = Path(cls.build.name) / "fuse_dirs"
-        subprocess.run(["gcc", "-O1", "-Wall", "-Wextra", "-Werror", "-Wno-format-truncation", "-pthread", "-o", str(cls.program), str(source), "-ldl"], check=True)
+        subprocess.run(["gcc", "-O1", "-Wall", "-Wextra", "-Werror", "-Wno-format-truncation", "-pthread", "-iquote", str(FASTPATH.parent), "-o", str(cls.program), str(source), "-ldl"], check=True)
 
     @classmethod
     def tearDownClass(cls):
@@ -201,8 +223,8 @@ class FastPathFuseDirsTest(unittest.TestCase):
         self.card = base / "card"
         (self.card / "Games/steamapps/common/Game/Data").mkdir(parents=True)
 
-    def ask(self, *ops, wrap=()):
-        argv = [*wrap, str(self.program), str(self.root), str(self.card), "/mnt/card", "--", *ops]
+    def ask(self, *ops, wrap=(), binds=()):
+        argv = [*wrap, str(self.program), str(self.root), str(self.card), "/mnt/card", *binds, "--", *ops]
         return subprocess.run(argv, capture_output=True, text=True, timeout=20, check=True).stdout.split()
 
     def test_files_deep_in_a_fuse_library_are_created_renamed_and_removed(self):
@@ -311,6 +333,22 @@ class FastPathFuseDirsTest(unittest.TestCase):
                        "stat", "/mnt/card/Games/steamapps/common/Game/Data/under", wrap=("unshare", "-Urm"))
         self.assertEqual(["ok", "ok", "ok", "E2"], out)
         self.assertEqual(["under"], [p.name for p in data.iterdir()])
+
+    @unittest.skipUnless(USERNS, "mount namespaces are not available")
+    def test_a_read_only_bind_over_a_cached_folder_is_not_bypassed(self):
+        data = self.card / "Games/steamapps/common/Game/Data"
+        out = self.ask("fuse", "ttl", "60000", "touch", "/mnt/card/Games/steamapps/common/Game/Data/before",
+                       "host-bind-ro", str(data),
+                       "touch", "/mnt/card/Games/steamapps/common/Game/Data/after", wrap=("unshare", "-Urm"))
+        self.assertEqual(["ok", "ok", "E30"], out)
+        self.assertEqual(["before"], [p.name for p in data.iterdir()])
+
+    def test_a_bind_that_does_not_cover_the_path_does_not_stop_cached_lookups(self):
+        data = "/mnt/card/Games/steamapps/common/Game/Data"
+        out = self.ask("fuse", "touch", f"{data}/a", "fds",
+                       binds=(str(self.card.parent / "missing"), "/mnt/missing"))
+        self.assertEqual("ok", out[0])
+        self.assertGreater(int(out[1]), 0)
 
     def test_a_call_the_filesystem_does_not_implement_leaves_the_fast_path_on(self):
         data = "/mnt/card/Games/steamapps/common/Game/Data"

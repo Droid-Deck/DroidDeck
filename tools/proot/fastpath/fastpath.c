@@ -418,13 +418,27 @@ static int host_bind(const char *h) {
 static unsigned hash_of(const char *s);
 #define DIRS 64
 #define DIR_FD_FLOOR 1000
-struct dirslot { unsigned hash, epoch; int fd, refs; dev_t dev; ino_t ino; long tag; char path[PATH_MAX]; char seen[PATH_MAX]; };
+struct dirslot { unsigned hash, epoch; int fd, refs; dev_t dev; ino_t ino; uint64_t mnt; long tag; char path[PATH_MAX]; char seen[PATH_MAX]; };
 static struct dirslot dirs[DIRS];
 static unsigned dir_epoch;
 struct near { long fd; int slot, own; const char *name; };
 
+static int covering_bind(const char *h) {
+  int best = -1;
+  for (int i = 0; i < nbinds; i++) {
+    int r = held(&binds[i]);
+    if (r < 0) return -2;
+    if (!r) {
+      if (under(h, binds[i].host, strlen(binds[i].host))) return -2;
+      continue;
+    }
+    if (under(h, binds[i].host, binds[i].hlen) && (best < 0 || binds[i].hlen > binds[best].hlen)) best = i;
+  }
+  return best;
+}
+
 static int fuse_bind(const char *h) {
-  int i = host_bind(h);
+  int i = covering_bind(h);
   if (i < 0) return -1;
   int f = __atomic_load_n(&binds[i].fuse, __ATOMIC_ACQUIRE);
   if (!f) {
@@ -452,6 +466,13 @@ static int fd_id(long fd, dev_t *dev, ino_t *ino) {
   return 0;
 }
 
+static int mount_of(long dirfd, const char *path, int flags, uint64_t *mnt) {
+  struct statx sx;
+  if (sc(SYS_statx, dirfd, (long)path, flags, STATX_MNT_ID, (long)&sx) != 0 || !(sx.stx_mask & STATX_MNT_ID)) return -1;
+  *mnt = sx.stx_mnt_id;
+  return 0;
+}
+
 static long dir_tag(void) {
   static uint64_t state;
   uint64_t z = __atomic_add_fetch(&state, 0x9e3779b97f4a7c15ULL, __ATOMIC_RELAXED), seed = 0;
@@ -472,7 +493,9 @@ static int dir_owned(const struct dirslot *e) {
 
 static int dir_fresh(const struct dirslot *e, const char *dir) {
   struct stat st;
-  if (sc(SYS_newfstatat, AT_FDCWD, (long)dir, (long)&st, 0, 0) != 0 || st.st_dev != e->dev || st.st_ino != e->ino) {
+  uint64_t mnt;
+  if (sc(SYS_newfstatat, AT_FDCWD, (long)dir, (long)&st, 0, 0) != 0 || st.st_dev != e->dev || st.st_ino != e->ino
+      || mount_of(AT_FDCWD, dir, 0, &mnt) != 0 || mnt != e->mnt) {
     __atomic_add_fetch(&dir_epoch, 1, __ATOMIC_RELEASE);
     return 0;
   }
@@ -534,8 +557,10 @@ static int dir_keep(const char *dir, long fd, struct near *n) {
   ino_t ino;
   long tag = dir_tag();
   struct stat st;
+  uint64_t mnt, path_mnt;
   if (fd_id(high, &dev, &ino) < 0 || strlen(dir) >= PATH_MAX
-      || sc(SYS_newfstatat, AT_FDCWD, (long)dir, (long)&st, 0, 0) != 0 || st.st_dev != dev || st.st_ino != ino) {
+      || sc(SYS_newfstatat, AT_FDCWD, (long)dir, (long)&st, 0, 0) != 0 || st.st_dev != dev || st.st_ino != ino
+      || mount_of(high, "", AT_EMPTY_PATH, &mnt) != 0 || mount_of(AT_FDCWD, dir, 0, &path_mnt) != 0 || mnt != path_mnt) {
     near_put(n);
     return -1;
   }
@@ -551,6 +576,7 @@ static int dir_keep(const char *dir, long fd, struct near *n) {
     e->fd = (int)high;
     e->dev = dev;
     e->ino = ino;
+    e->mnt = mnt;
     e->refs = 1;
     strcpy(e->path, dir);
     strcpy(e->seen, seen);
