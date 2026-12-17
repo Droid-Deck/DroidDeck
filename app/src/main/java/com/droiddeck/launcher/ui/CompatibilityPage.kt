@@ -217,6 +217,10 @@ private fun Posters(games: List<SteamEvidence>, wide: Boolean, select: (SteamEvi
 internal fun CompatibilityLibrary(s: FrontEndState, modifier: Modifier) {
     val context = LocalContext.current
     val all = catalog()
+    rememberHiddenSync()
+    LaunchedEffect(context) { StoresState.refresh(context) }
+    val signedIn = StoresState.isSignedIn(Store.STEAM)
+    LaunchedEffect(signedIn) { if (signedIn) StoresState.loadLibrary(context, Store.STEAM) }
     val owned = StoresState.library[Store.STEAM].orEmpty()
     val library = remember(s.steamGames, owned) {
         libraryEntries(s.steamGames, mapOf(Store.STEAM to owned), emptySet())
