@@ -1,0 +1,128 @@
+package com.droiddeck.launcher.input
+
+import android.hardware.input.InputManager
+import android.hardware.usb.UsbConstants
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbDeviceConnection
+import android.hardware.usb.UsbEndpoint
+import android.hardware.usb.UsbInterface
+import android.hardware.usb.UsbManager
+import android.os.Looper
+import android.view.InputDevice
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.annotation.LooperMode
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.InputDeviceBuilder
+import org.robolectric.util.ReflectionHelpers
+import org.robolectric.util.ReflectionHelpers.ClassParameter.from
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], manifest = Config.NONE, shadows = [UsbMouseTest.Manager::class, UsbMouseTest.Connection::class])
+@LooperMode(LooperMode.Mode.PAUSED)
+class UsbMouseTest {
+    private val app = RuntimeEnvironment.getApplication()
+    private val events = mutableListOf<String>()
+    private val mouse = UsbMouse(app, object : UsbMouse.Listener {
+        override fun onReady() { events += "ready" }
+        override fun onMove(dx: Int, dy: Int) { events += "move" }
+        override fun onButton(index: Int, down: Boolean) { events += "button" }
+        override fun onWheel(steps: Int) { events += "wheel" }
+        override fun onChanged() { events += "changed" }
+        override fun onLost() { events += "lost" }
+    })
+
+    @Before fun setUp() {
+        failure = null
+        val input = InputDeviceBuilder.newBuilder().setId(91).setName("USB mouse")
+            .setDescriptor("usb-mouse").setSources(InputDevice.SOURCE_MOUSE).build()
+        shadowOf(app.getSystemService(InputManager::class.java)).addInputDevice(input)
+        val endpoint = ReflectionHelpers.callConstructor(UsbEndpoint::class.java,
+            from(Int::class.javaPrimitiveType, 0x81), from(Int::class.javaPrimitiveType, UsbConstants.USB_ENDPOINT_XFER_INT),
+            from(Int::class.javaPrimitiveType, 8), from(Int::class.javaPrimitiveType, 1))
+        val iface = Shadow.newInstanceOf(UsbInterface::class.java)
+        ReflectionHelpers.setField(iface, "mClass", UsbConstants.USB_CLASS_HID)
+        ReflectionHelpers.setField(iface, "mSubclass", 1)
+        ReflectionHelpers.setField(iface, "mProtocol", 2)
+        ReflectionHelpers.setField(iface, "mEndpoints", arrayOf(endpoint))
+        device = Shadow.newInstanceOf(UsbDevice::class.java)
+        ReflectionHelpers.setField(device, "mName", "/dev/bus/usb/001/002")
+        ReflectionHelpers.setField(device, "mVendorId", input.vendorId)
+        ReflectionHelpers.setField(device, "mProductId", input.productId)
+        ReflectionHelpers.setField(device, "mInterfaces", arrayOf(iface))
+    }
+
+    @After fun close() = mouse.close()
+
+    private fun queueReader() {
+        assertTrue(mouse.grab())
+        val thread = ReflectionHelpers.getField<Thread>(mouse, "lastReader")
+        thread.join(3000)
+        assertFalse(thread.isAlive)
+        assertTrue(events.isEmpty())
+    }
+
+    @Test fun failedOpenClaimOrSetupNeverTakesOverTheDrag() {
+        for (stage in listOf("open", "claim", "setup")) {
+            failure = stage
+            queueReader()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(mouse.active)
+            assertTrue(events.isEmpty())
+        }
+    }
+
+    @Test fun successfulHandoffPrecedesTheFirstReport() {
+        queueReader()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf("ready", "move", "button", "lost"), events)
+    }
+
+    @Test fun aCancelledReaderCannotHandOffToOrDeliverOverItsReplacement() {
+        queueReader()
+        mouse.release()
+        queueReader()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf("ready", "move", "button", "lost"), events)
+    }
+
+    @Implements(UsbManager::class)
+    class Manager {
+        @Implementation fun getDeviceList() = hashMapOf(device.deviceName to device)
+        @Implementation fun hasPermission(device: UsbDevice) = true
+        @Implementation fun openDevice(device: UsbDevice): UsbDeviceConnection? =
+            if (failure == "open") null else Shadow.newInstanceOf(UsbDeviceConnection::class.java)
+    }
+
+    @Implements(UsbDeviceConnection::class)
+    class Connection {
+        private var sent = false
+        @Implementation fun claimInterface(iface: UsbInterface, force: Boolean) = failure != "claim"
+        @Implementation fun controlTransfer(type: Int, request: Int, value: Int, index: Int, data: ByteArray?,
+                                            length: Int, timeout: Int) = if (failure == "setup") -1 else 0
+        @Implementation fun bulkTransfer(endpoint: UsbEndpoint, data: ByteArray, length: Int, timeout: Int): Int {
+            if (sent) return -1
+            sent = true
+            byteArrayOf(1, 4, 0).copyInto(data)
+            return 3
+        }
+        @Implementation fun releaseInterface(iface: UsbInterface) = true
+        @Implementation fun close() {}
+    }
+
+    companion object {
+        private lateinit var device: UsbDevice
+        private var failure: String? = null
+    }
+}

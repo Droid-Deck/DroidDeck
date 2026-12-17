@@ -222,8 +222,9 @@ class DroidDeckHudHost(context: Context) {
         hud.passesTouchAt = { x, y -> passesTouchAt?.invoke(x, y) == true }
         hud.visibility = View.GONE
         val margin = (16 * root.resources.displayMetrics.density).roundToInt()
+        // A layout margin would also subtract this starting offset from the full-width strip.
+        hud.translationX = margin.toFloat()
         root.addView(hud, index, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            leftMargin = margin
             topMargin = margin
         })
         SessionPrefs.droidDeckHudPosition(context)?.let { (x, y) -> wantX = x; wantY = y; hud.post { keepOnScreen(hud) } }

@@ -25,6 +25,8 @@ import android.view.InputDevice
  */
 class UsbMouse(private val context: Context, private val listener: Listener) {
     interface Listener {
+        /** The current reader claimed and configured the mouse. Delivered before its first report. */
+        fun onReady()
         fun onMove(dx: Int, dy: Int)
         fun onButton(index: Int, down: Boolean)
         fun onWheel(steps: Int)
@@ -53,7 +55,7 @@ class UsbMouse(private val context: Context, private val listener: Listener) {
     }
 
     /**
-     * Returns whether the mouse is now read here, setting it up on the reader thread; asks for access once per
+     * Returns whether a reader is starting or active. Only [Listener.onReady] signals handoff. Asks for access once per
      * plugged-in mouse. A mouse that fails setup after being claimed isn't tried again until it is replugged, since
      * releasing it re-adds Android's mouse, which would start another attempt.
      */
@@ -68,10 +70,10 @@ class UsbMouse(private val context: Context, private val listener: Listener) {
         val endpoint = (0 until mouse.endpointCount).map(mouse::getEndpoint).firstOrNull {
             it.direction == UsbConstants.USB_DIR_IN && it.type == UsbConstants.USB_ENDPOINT_XFER_INT
         } ?: return false
-        grab = Grab(device, mouse, endpoint, lastReader).also {
-            lastReader = it.thread
-            it.thread.start()
-        }
+        val reader = Grab(device, mouse, endpoint, lastReader)
+        grab = reader
+        lastReader = reader.thread
+        reader.thread.start()
         return true
     }
 
@@ -150,6 +152,7 @@ class UsbMouse(private val context: Context, private val listener: Listener) {
                 }
                 boot = format === HidMouseReport.BOOT
                 if (!running) return
+                main.post { if (grab === this) listener.onReady() }
                 Log.i(TAG, String.format(java.util.Locale.ROOT, "reading USB mouse %04x:%04x \"%s\" directly (%s)",
                     device.vendorId, device.productId, device.productName, if (boot) "boot protocol" else "report ${format.reportId}"))
                 read(connection, format)

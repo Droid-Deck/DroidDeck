@@ -50,7 +50,9 @@ class SessionInputPointerTest {
         CompositorShadow.events.clear()
         CompositorShadow.keys.clear()
         CompositorShadow.ordered.clear()
+        CompositorShadow.pointerCountsAtButton.clear()
         WriterShadow.mouse.clear()
+        WriterShadow.canOpen = true
         WriterShadow.beforeWheel = null
     }
 
@@ -265,6 +267,63 @@ class SessionInputPointerTest {
         assertTrue(CompositorShadow.events.isEmpty())
     }
 
+    private fun showMainSurface() {
+        val view = object : SurfaceView(activity) { override fun isShown() = true }
+        view.layout(0, 0, 1000, 600)
+        ReflectionHelpers.setField(activity, "surfaceView", view)
+    }
+
+    private fun surfaceButton(device: Int, down: Boolean, x: Float = 400f) {
+        val action = if (down) MotionEvent.ACTION_BUTTON_PRESS else MotionEvent.ACTION_BUTTON_RELEASE
+        val button = MotionEvent.BUTTON_PRIMARY
+        val props = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_MOUSE })
+        val coords = arrayOf(MotionEvent.PointerCoords().apply { this.x = x; y = 300f })
+        val event = MotionEvent.obtain(0, 1, action, 1, props, coords, 0, if (down) button else 0,
+            1f, 1f, device, 0, InputDevice.SOURCE_MOUSE, 0)
+        try {
+            ReflectionHelpers.callInstanceMethod<Unit>(event, "setActionButton",
+                ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType!!, button))
+            assertTrue(activity.dispatchGenericMotionEvent(event))
+        } finally {
+            event.recycle()
+        }
+    }
+
+    @Test fun surfaceButtonsReachTheGuestAfterTheirPointerPositions() {
+        showMainSurface()
+        surfaceButton(1, true, 1100f)
+        surfaceButton(1, false, 500f)
+        assertTrue(CompositorShadow.pointers.isEmpty())
+        assertTrue(CompositorShadow.events.isEmpty())
+        surfaceButton(1, true, 300f)
+        surfaceButton(1, false, 700f)
+        assertEquals(listOf(1, 2), CompositorShadow.pointerCountsAtButton)
+        assertTrue(CompositorShadow.pointers[0].second < CompositorShadow.pointers[1].second)
+    }
+
+    @Test fun switchingMouseBackendsLetsAnotherDevicePressBeforeCapture() {
+        showMainSurface()
+        state<Boolean>("evdevMouseOn").value = true
+        surfaceButton(1, true)
+        WriterShadow.canOpen = false
+        invoke("openEvdevMouse")
+        assertEquals(listOf(Triple(3, 272, 1)), CompositorShadow.events)
+        WriterShadow.canOpen = true
+        invoke("openEvdevMouse")
+        assertEquals(listOf(Triple(3, 272, 1), Triple(3, 272, 0)), CompositorShadow.events)
+        surfaceButton(2, true)
+        invoke("closeEvdevMouse")
+        assertEquals(listOf("button:272:true", "button:272:false", "release"), WriterShadow.mouse)
+        surfaceButton(3, true)
+        assertEquals(Triple(3, 272, 1), CompositorShadow.events.last())
+        invoke("openEvdevMouse")
+        surfaceButton(4, true)
+        invoke("releaseEvdevMouse")
+        assertEquals(listOf("button:272:true", "button:272:false", "destroy"), WriterShadow.mouse.takeLast(3))
+        surfaceButton(5, true)
+        assertEquals(Triple(3, 272, 1), CompositorShadow.events.last())
+    }
+
     @Test fun leavingRawMouseReleasesItsHoldBeforeReturningToTheWaylandSeat() {
         ReflectionHelpers.setField(activity, "mouseWriter", FakeInputWriter(activity.cacheDir.path, FakeInputWriter.MOUSE_SLOT))
         ReflectionHelpers.setField(activity, "evdevMouseActive", true)
@@ -372,12 +431,16 @@ class SessionInputPointerTest {
     class CompositorShadow {
         companion object {
             val pointers = mutableListOf<Triple<Int, Int, Int>>()
+            val pointerCountsAtButton = mutableListOf<Int>()
             val events = mutableListOf<Triple<Int, Int, Int>>()
             val keys = mutableListOf<Pair<Int, Int>>()
             val ordered = mutableListOf<String>()
             @JvmStatic @Implementation fun __staticInitializer__() {}
             @JvmStatic @Implementation fun nativeSendPointer(action: Int, x: Int, y: Int) { pointers += Triple(action, x, y) }
-            @JvmStatic @Implementation fun nativeSendSceneInput(type: Int, code: Int, value: Int) { events += Triple(type, code, value) }
+            @JvmStatic @Implementation fun nativeSendSceneInput(type: Int, code: Int, value: Int) {
+                if (type == 3) pointerCountsAtButton += pointers.size
+                events += Triple(type, code, value)
+            }
             @JvmStatic @Implementation fun nativeSendKey(code: Int, value: Int) { keys += code to value }
             @JvmStatic @Implementation fun nativeSendKeyOrdered(code: Int, value: Int) { ordered += "key:$code:$value" }
             @JvmStatic @Implementation fun nativeSelectGameField(copy: Boolean) { ordered += "select:$copy" }
@@ -388,6 +451,7 @@ class SessionInputPointerTest {
 
     @Implements(value = FakeInputWriter::class, isInAndroidSdk = false)
     class WriterShadow {
+        @Implementation fun open(): Boolean = canOpen
         @Implementation fun writeMouseButton(code: Short, down: Boolean) { mouse += "button:$code:$down" }
         @Implementation fun writeMouseDelta(dx: Float, dy: Float) { mouse += "delta:$dx:$dy" }
         @Implementation fun writeMouseWheel(vertical: Int, horizontal: Int, value120: Int) {
@@ -398,6 +462,7 @@ class SessionInputPointerTest {
         @Implementation fun destroy() { mouse += "destroy" }
         companion object {
             val mouse: MutableList<String> = Collections.synchronizedList(mutableListOf())
+            var canOpen = true
             @Volatile var beforeWheel: (() -> Unit)? = null
             @JvmStatic @Implementation fun __staticInitializer__() {}
             @JvmStatic @Implementation fun writeDeckControls(index: Int, mask: Int, pads: ShortArray, pressure: ShortArray) {}
