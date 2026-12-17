@@ -333,6 +333,21 @@ void sc_layer_cadence_info(int64_t *gap_ns, int *group_frames) {
     if (group_frames) *group_frames = g_group_frames;
 }
 
+static int64_t separate_present_target(int64_t target, int64_t period, int64_t gap, int ordinary) {
+    static int64_t previous, previous_period;
+    /* SurfaceFlinger can latch only one buffer per refresh. Use at most one spare
+     * refresh, without feeding the delay back into the cadence estimate. */
+    if (ordinary && previous && period == previous_period) {
+        if (gap > period + period / 8 && llabs(target - previous) < period / 2)
+            target += period;
+        else if (target < previous && previous - target <= period)
+            target = previous;
+    }
+    previous = ordinary ? target : 0;
+    previous_period = period;
+    return target;
+}
+
 static void apply_present_time(ASurfaceTransaction *tx, int game) {
     pthread_mutex_lock(&g_lock);
     const int64_t planned = game ? g_planned_next_ns : 0;
@@ -377,6 +392,9 @@ static void apply_present_time(ASurfaceTransaction *tx, int game) {
         }
         last_ns = target;
     }
+    if (game)
+        target = separate_present_target(target, period, g_cadence_gap_ns,
+                                         !planned && !g_showing_queued && g_group_frames == 1);
     if (game && g_group_frames > 1 && ++g_group_index >= g_group_frames) { g_group_index = 0; g_group_frames = 1; }
     if (game && g_group_cut && g_group_index == 0) {
         /* A group that left an image out: the next one is to start one refresh before its even step from this group's
@@ -1218,7 +1236,7 @@ int sc_layer_present(struct vkp_image *src, int scene_w, int scene_h, const stru
     if (over && !vkp_map_draw(over, og)) over = NULL;
     if (g == 0) {
         sc_layer_hide();
-        if (over) *over_shown = sc_layer_present_overlay(over->img, og, over->blend) == 0 ? 1 : -1;
+        if (over) *over_shown = sc_layer_present_overlay(over->img, og, over->blend);
         return 0;
     }
 
@@ -1227,7 +1245,7 @@ int sc_layer_present(struct vkp_image *src, int scene_w, int scene_h, const stru
     if (idx < 0) {
         log_drop(l);
         if (g_alloc_failed) return -1;
-        if (over) *over_shown = sc_layer_present_overlay(over->img, og, over->blend) == 0 ? 1 : -1;
+        if (over) *over_shown = sc_layer_present_overlay(over->img, og, over->blend);
         return 0;
     }
     blits[0].dst = l->slots[idx].img;
@@ -1236,7 +1254,7 @@ int sc_layer_present(struct vkp_image *src, int scene_w, int scene_h, const stru
     if (over) {
         note_game_geometry(r);
         const int taken = overlay_slot(ol, over->img, &over_idx, &blits[1].wait_fd);
-        *over_shown = taken < 0 ? -1 : 1;
+        *over_shown = taken == 0 ? SC_OVERLAY_DROPPED : taken;
         if (taken > 0) blits[1].dst = ol->slots[over_idx].img;
     }
     if (vkp_blit_images(blits, over_idx >= 0 ? 2 : 1) != 0) return -1;
@@ -2232,10 +2250,10 @@ int sc_layer_present_overlay(struct vkp_image *src, const int geo[8], int transl
     int idx;
     struct vkp_blit blit = {.src = src, .wait_fd = -1};
     const int taken = overlay_slot(l, src, &idx, &blit.wait_fd);
-    if (taken <= 0) return taken;
+    if (taken <= 0) return taken == 0 ? SC_OVERLAY_DROPPED : SC_OVERLAY_FAILED;
     blit.dst = l->slots[idx].img;
     if (vkp_blit_images(&blit, 1) != 0) return -1;
-    return overlay_shown(l, idx, geo, translucent);
+    return overlay_shown(l, idx, geo, translucent) == 0 ? SC_OVERLAY_SHOWN : SC_OVERLAY_FAILED;
 }
 
 #define POOL_IDLE_FREE_NS 10000000000LL
