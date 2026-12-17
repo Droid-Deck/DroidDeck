@@ -48,6 +48,8 @@ object SettingsReset {
         ControllerPrefs.resetAll(context)
         InputProfiles.resetAll(context)
         context.getSharedPreferences("app-ui", Context.MODE_PRIVATE).edit().clear().commit()
+        context.getSharedPreferences("storage-cleanup", Context.MODE_PRIVATE).edit()
+            .clear().putBoolean("preserve_game_files", true).commit()
         context.getSharedPreferences("frame_gen", Context.MODE_PRIVATE).edit().clear().commit()
         context.getSharedPreferences("steam_touch", Context.MODE_PRIVATE).edit()
             .apply { STEAM_TOUCH_KEYS.forEach { remove(it) } }.commit()
