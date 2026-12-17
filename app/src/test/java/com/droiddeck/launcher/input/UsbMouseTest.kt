@@ -35,7 +35,7 @@ class UsbMouseTest {
     private val app = RuntimeEnvironment.getApplication()
     private val events = mutableListOf<String>()
     private val mouse = UsbMouse(app, object : UsbMouse.Listener {
-        override fun onReady() { events += "ready" }
+        override fun onReady(inputDeviceId: Int?) { events += "ready:$inputDeviceId" }
         override fun onMove(dx: Int, dy: Int) { events += "move" }
         override fun onButton(index: Int, down: Boolean) { events += "button" }
         override fun onWheel(steps: Int) { events += "wheel" }
@@ -86,7 +86,16 @@ class UsbMouseTest {
     @Test fun successfulHandoffPrecedesTheFirstReport() {
         queueReader()
         shadowOf(Looper.getMainLooper()).idle()
-        assertEquals(listOf("ready", "move", "button", "lost"), events)
+        assertEquals(listOf("ready:91", "move", "button", "lost"), events)
+    }
+
+    @Test fun identicalMouseModelsDoNotGuessWhichAndroidInputWasClaimed() {
+        val other = InputDeviceBuilder.newBuilder().setId(92).setName("USB mouse")
+            .setDescriptor("second-usb-mouse").setSources(InputDevice.SOURCE_MOUSE).build()
+        shadowOf(app.getSystemService(InputManager::class.java)).addInputDevice(other)
+        queueReader()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf("ready:null", "move", "button", "lost"), events)
     }
 
     @Test fun aCancelledReaderCannotHandOffToOrDeliverOverItsReplacement() {
@@ -94,7 +103,7 @@ class UsbMouseTest {
         mouse.release()
         queueReader()
         shadowOf(Looper.getMainLooper()).idle()
-        assertEquals(listOf("ready", "move", "button", "lost"), events)
+        assertEquals(listOf("ready:91", "move", "button", "lost"), events)
     }
 
     @Implements(UsbManager::class)

@@ -301,6 +301,21 @@ class SessionInputPointerTest {
         assertTrue(CompositorShadow.pointers[0].second < CompositorShadow.pointers[1].second)
     }
 
+    @Test fun usbHandoffReleasesOnlyTheMatchingSurfaceMouse() {
+        showMainSurface()
+        val usb = ReflectionHelpers.getField<UsbMouse>(activity, "usbMouse")
+        val listener = ReflectionHelpers.getField<UsbMouse.Listener>(usb, "listener")
+        surfaceButton(1, true)
+        listener.onReady(null)
+        listener.onReady(2)
+        assertEquals(listOf(Triple(3, 272, 1)), CompositorShadow.events)
+        surfaceButton(1, false)
+        surfaceButton(2, true)
+        listener.onReady(2)
+        surfaceButton(2, false)
+        assertEquals(listOf(1, 0, 1, 0), CompositorShadow.events.map { it.third })
+    }
+
     @Test fun switchingMouseBackendsLetsAnotherDevicePressBeforeCapture() {
         showMainSurface()
         state<Boolean>("evdevMouseOn").value = true

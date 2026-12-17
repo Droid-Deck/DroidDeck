@@ -571,8 +571,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         onMenu = { releasePads(); drawerOpen = true },
     )
     private val usbMouse = com.droiddeck.launcher.input.UsbMouse(this, object : com.droiddeck.launcher.input.UsbMouse.Listener {
-        override fun onReady() {
-            releaseMainSurfaceMouseOwnership()
+        override fun onReady(inputDeviceId: Int?) {
+            inputDeviceId?.let(::releaseSurfaceMouseDevice)
             Log.i(TAG, "pointer capture refused; reading the USB mouse directly")
         }
         override fun onMove(dx: Int, dy: Int) {
@@ -1058,9 +1058,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         override fun onInputDeviceRemoved(deviceId: Int) {
             physicalShortcuts.onDeviceRemoved(deviceId)
             penStream.deviceRemoved(deviceId)
-            synchronized(heldButtons) {
-                releaseGuestMouseButtons(mainSurfaceMouseOwnership.removeDevice(deviceId))
-            }
+            releaseSurfaceMouseDevice(deviceId)
             Log.i(TAG, "input device $deviceId disconnected")
             dropMouseCursor()
             backQamInput.onDeviceRemoved(deviceId)
@@ -6635,6 +6633,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             .filter { buttons and it != 0 }
             .mapNotNull(::guestMouseButton)
             .forEach { heldButtons.set(MAIN_SURFACE_MOUSE_OWNER, it, false) }
+    }
+
+    private fun releaseSurfaceMouseDevice(deviceId: Int) = synchronized(heldButtons) {
+        releaseGuestMouseButtons(mainSurfaceMouseOwnership.removeDevice(deviceId))
     }
 
     private fun releaseMainSurfaceMouseOwnership() = synchronized(heldButtons) {

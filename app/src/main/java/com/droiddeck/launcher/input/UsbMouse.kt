@@ -26,7 +26,7 @@ import android.view.InputDevice
 class UsbMouse(private val context: Context, private val listener: Listener) {
     interface Listener {
         /** The current reader claimed and configured the mouse. Delivered before its first report. */
-        fun onReady()
+        fun onReady(inputDeviceId: Int?)
         fun onMove(dx: Int, dy: Int)
         fun onButton(index: Int, down: Boolean)
         fun onWheel(steps: Int)
@@ -61,7 +61,7 @@ class UsbMouse(private val context: Context, private val listener: Listener) {
      */
     fun grab(): Boolean {
         if (grab != null) return true
-        val (device, mouse) = findMouse() ?: return false
+        val (device, mouse, inputDeviceId) = findMouse() ?: return false
         if (device.deviceName in failed) return false
         if (!usb.hasPermission(device)) {
             if (asked.add(device.deviceName)) askPermission(device)
@@ -70,7 +70,7 @@ class UsbMouse(private val context: Context, private val listener: Listener) {
         val endpoint = (0 until mouse.endpointCount).map(mouse::getEndpoint).firstOrNull {
             it.direction == UsbConstants.USB_DIR_IN && it.type == UsbConstants.USB_ENDPOINT_XFER_INT
         } ?: return false
-        val reader = Grab(device, mouse, endpoint, lastReader)
+        val reader = Grab(device, mouse, endpoint, inputDeviceId, lastReader)
         grab = reader
         lastReader = reader.thread
         reader.thread.start()
@@ -90,13 +90,25 @@ class UsbMouse(private val context: Context, private val listener: Listener) {
         receiverRegistered = false
     }
 
-    private fun findMouse(): Pair<UsbDevice, UsbInterface>? {
+    private data class Target(val device: UsbDevice, val mouse: UsbInterface, val inputDeviceId: Int?)
+
+    private fun findMouse(): Target? {
         val androidMice = InputDevice.getDeviceIds().asList().mapNotNull { InputDevice.getDevice(it) }
             .filter { !it.isVirtual && it.supportsSource(InputDevice.SOURCE_MOUSE) }
-            .map { it.vendorId to it.productId }.toSet()
-        return usb.deviceList.values.filter { (it.vendorId to it.productId) in androidMice }.firstNotNullOfOrNull { device ->
-            (0 until device.interfaceCount).map(device::getInterface).firstOrNull(::isBootMouse)?.let { device to it }
+            .groupBy { it.vendorId to it.productId }
+        val devices = usb.deviceList.values
+        for (device in devices) {
+            val matches = androidMice[device.vendorId to device.productId] ?: continue
+            val mouse = (0 until device.interfaceCount).map(device::getInterface).firstOrNull(::isBootMouse) ?: continue
+            // USB bus IDs are not Android input IDs. For identical mice, let
+            // onInputDeviceRemoved identify the detached input instead of guessing.
+            val input = matches.singleOrNull()?.takeIf {
+                devices.none { other -> other.deviceName != device.deviceName &&
+                    other.vendorId == device.vendorId && other.productId == device.productId }
+            }
+            return Target(device, mouse, input?.id)
         }
+        return null
     }
 
     private fun askPermission(device: UsbDevice) {
@@ -118,6 +130,7 @@ class UsbMouse(private val context: Context, private val listener: Listener) {
         private val device: UsbDevice,
         private val mouse: UsbInterface,
         private val endpoint: UsbEndpoint,
+        private val inputDeviceId: Int?,
         private val previous: Thread?,
     ) {
         @Volatile private var running = true
@@ -152,7 +165,7 @@ class UsbMouse(private val context: Context, private val listener: Listener) {
                 }
                 boot = format === HidMouseReport.BOOT
                 if (!running) return
-                main.post { if (grab === this) listener.onReady() }
+                main.post { if (grab === this) listener.onReady(inputDeviceId) }
                 Log.i(TAG, String.format(java.util.Locale.ROOT, "reading USB mouse %04x:%04x \"%s\" directly (%s)",
                     device.vendorId, device.productId, device.productName, if (boot) "boot protocol" else "report ${format.reportId}"))
                 read(connection, format)
