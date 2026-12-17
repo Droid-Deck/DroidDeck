@@ -2277,6 +2277,10 @@
     <string name="nexus_paste_key">Colar chave</string>
     <string name="nexus_clipboard_empty">Copie primeiro sua chave de API do Nexus Mods.</string>
     <string name="nexus_key_rejected">O Nexus Mods não aceitou essa chave.</string>
+    <string name="nexus_sign_in">Entrar</string>
+    <string name="nexus_account_browser">Navegar não exige conta. Para baixar, entre com sua conta Nexus Mods no navegador ou cole uma chave de API pessoal.</string>
+    <string name="nexus_sign_in_waiting">Aprove o DroidDeck na página do Nexus Mods no navegador e depois volte aqui.</string>
+    <string name="nexus_sign_in_failed">O login no Nexus Mods não foi concluído: %1$s</string>
     <string name="nexus_premium">Premium: os mods baixam na hora</string>
     <string name="nexus_free">Conta gratuita: cada download abre o Nexus Mods, onde você toca em \"Slow download\"</string>
     <string name="nexus_sign_out">Sair</string>
@@ -2334,6 +2338,11 @@
     <string name="nexus_needs">Requer</string>
     <string name="nexus_need_missing">Faltando</string>
     <string name="nexus_need_get">Obter</string>
+    <string name="nexus_need_page">Página do mod</string>
+    <string name="nexus_need_install_file">Instalar arquivo</string>
+    <string name="nexus_need_download">Não instalado. Baixe na página do mod e depois instale o arquivo.</string>
+    <string name="nexus_need_download_named">Não instalado. Baixe o arquivo chamado “%1$s” na página do mod e depois instale-o.</string>
+    <string name="nexus_need_pick">Escolha o arquivo de %1$s que você baixou</string>
     <string name="bottom_page_mirror">Espelho</string>
     <string name="bottom_mirror_pick">Arraste sobre a parte do jogo que deve aparecer aqui, como o minimapa.</string>
     <string name="bottom_mirror_save">Salvar região</string>

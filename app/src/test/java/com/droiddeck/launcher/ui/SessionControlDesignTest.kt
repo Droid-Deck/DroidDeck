@@ -24,6 +24,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performTouchInput
@@ -90,6 +91,25 @@ class SessionControlDesignTest {
         engine(FrameGen.ENGINE_ZEROFG).assertDoesNotExist()
         assertEquals(FrameGen.Mode(FrameGen.ENGINE_ZEROFG, 3), mode.value)
         engineAnchor.assertIsFocused()
+    }
+
+    @Test
+    fun lsfgCanBePickedToInstallLosslessScaling() {
+        val mode = mutableStateOf(FrameGen.Mode(FrameGen.ENGINE_DDFG, 3))
+        compose.setContent {
+            DroidDeckTheme {
+                Box(Modifier.width(300.dp)) {
+                    FrameGenMenu(
+                        mode.value, Lossless.State.NONE, { mode.value = it },
+                        sessionHost = rememberMenuHost(), installLossless = true,
+                    )
+                }
+            }
+        }
+
+        engineAnchor.performClick()
+        engine(FrameGen.ENGINE_LSFG).assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(FrameGen.Mode(FrameGen.ENGINE_LSFG, 3), mode.value) }
     }
 
     @Test
