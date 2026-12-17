@@ -3,6 +3,7 @@ package com.droiddeck.launcher.core
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import java.io.File
+import java.io.FileOutputStream
 import java.util.function.Consumer
 
 object HostProcess {
@@ -11,6 +12,17 @@ object HostProcess {
     // sh -c WORKER_CD sh DIR NAME=VALUE... -- PROGRAM ARGS...
     private const val WORKER_CD = "cd \"\$1\" || exit 126; shift; " +
         "while [ \$# -gt 0 ] && [ \"\$1\" != -- ]; do export \"\$1\"; shift; done; shift; exec \"\$@\""
+
+    private fun writableOutput(outputFile: File?): File? {
+        if (outputFile == null) return null
+        return try {
+            FileOutputStream(outputFile, true).close()
+            outputFile
+        } catch (e: Exception) {
+            Log.w(TAG, "could not open ${outputFile.path}; discarding output", e)
+            null
+        }
+    }
 
     /** Android 10+ refuses to execute app data files for targetSdk 29+; its linker still loads them. */
     @JvmStatic
@@ -30,6 +42,7 @@ object HostProcess {
     fun start(command: String, env: Array<String>?, dir: File?, onExit: Consumer<Int>?, onLine: Consumer<String>?, outputFile: File?, onOutputComplete: Runnable?): Int {
         val argv = split(command)
         if (argv.isEmpty()) return -1
+        val log = if (onLine == null) writableOutput(outputFile) else null
         return try {
             val builder = ProcessBuilder(argv)
             if (dir != null) builder.directory(dir)
@@ -39,8 +52,8 @@ object HostProcess {
             }
             builder.redirectErrorStream(true)
             if (onLine == null) {
-                if (outputFile == null) builder.redirectOutput(File("/dev/null"))
-                else builder.redirectOutput(ProcessBuilder.Redirect.appendTo(outputFile))
+                if (log == null) builder.redirectOutput(File("/dev/null"))
+                else builder.redirectOutput(ProcessBuilder.Redirect.appendTo(log))
             }
             val process = builder.start()
             val pid = pidOf(process)
@@ -81,10 +94,11 @@ object HostProcess {
                        outputFile: File? = null, onOutputComplete: Runnable? = null): Int {
         val context = com.droiddeck.launcher.runtime.GuestWorkers.context
         val argv = split(command)
+        val outputTarget = if (onLine == null) writableOutput(outputFile) else outputFile
         // A missing working directory fails the launch (start() returns -1 for it), not the program
         if (context == null || argv.isEmpty() || !com.droiddeck.launcher.runtime.GuestWorkers.enabled(context) ||
             (dir != null && !dir.isDirectory)) {
-            return start(command, env, dir, onExit, onLine, outputFile, onOutputComplete)
+            return start(command, env, dir, onExit, onLine, outputTarget, onOutputComplete)
         }
         val environment = LinkedHashMap(System.getenv())
         env?.forEach { line ->
@@ -106,7 +120,7 @@ object HostProcess {
             input = ParcelFileDescriptor.open(File("/dev/null"), ParcelFileDescriptor.MODE_READ_ONLY)
             output = when {
                 onLine != null -> ParcelFileDescriptor.createPipe().let { reader = it[0]; it[1] }
-                outputFile != null -> ParcelFileDescriptor.open(outputFile,
+                outputTarget != null -> ParcelFileDescriptor.open(outputTarget,
                     ParcelFileDescriptor.MODE_WRITE_ONLY or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_APPEND)
                 else -> ParcelFileDescriptor.open(File("/dev/null"), ParcelFileDescriptor.MODE_WRITE_ONLY)
             }
@@ -122,7 +136,7 @@ object HostProcess {
         }
         if (pid <= 0) {
             reader?.close()
-            return start(command, env, dir, onExit, onLine, outputFile, onOutputComplete)
+            return start(command, env, dir, onExit, onLine, outputTarget, onOutputComplete)
         }
         Log.i(TAG, "started pid $pid outside the child-process count: ${argv.first()} (${argv.size - 1} arguments)")
         reader?.let { pipe ->
