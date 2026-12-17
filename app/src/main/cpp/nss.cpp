@@ -103,6 +103,10 @@ struct Renderer {
                         vqmovn_u32(vcvtnq_u32_f32(c)),vdup_n_u16(0)))),0);
                 };
                 history[j]=pack(result)|0xff000000;
+                if (split && x == width/2) {
+                    pixels[j]=0xffcaef65u;
+                    continue;
+                }
                 if ((split && x<width/2) || strength<=0) {
                     pixels[j]=0;
                     continue;

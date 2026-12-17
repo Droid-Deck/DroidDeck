@@ -12,7 +12,9 @@ The DroidDeck app runs [Arm NSS High](https://huggingface.co/Arm/neural-super-sa
 
 ## Cyberpunk 2077 on Odin 3 Portal
 
-![Live split through V's face, original left and Hexagon right](figures/face-npu-hud.webp)
+![Odin replay through the Hexagon renderer, original left and NSS right](figures/divider.webp)
+
+Split view draws HexEn's one-pixel mint divider after updating frame history. The image above replays the original Cyberpunk capture through the updated renderer on the Odin. The [live HUD capture](figures/face-npu-hud.webp) and benchmark shots below predate the divider.
 
 [Split without NSS stats](figures/face-npu-split.webp) · [250% strength](figures/face-npu-250.webp) · [Adreno split](figures/face-gpu-hud.webp) · [Matching full-screen crops](figures/detail.webp)
 
