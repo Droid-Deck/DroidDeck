@@ -3419,7 +3419,11 @@
     <string name="storage_droiddeck_uses">DroidDeck memakai %1$s. Diukur pada %2$s.</string>
     <string name="storage_rescanning">memindai ulang…</string>
     <string name="storage_other_apps">Aplikasi Android lain</string>
-    <string name="storage_safe_now">Bisa dikosongkan sekarang</string>
+    <string name="storage_safe_now">Ruang yang berpotensi dibebaskan</string>
+    <string name="storage_safe_hint_protected">Perkiraan tidak mencakup prefiks game tersisa yang dilindungi; dialog pembersihan menampilkan ruang yang dapat dibebaskan saat perlindungan aktif.</string>
+    <string name="storage_keep_game_files">Simpan file game lokal</string>
+    <string name="storage_keep_game_files_detail">Melewati prefiks game tersisa dan cache shader. Nonaktifkan untuk menyertakannya dalam pembersihan.</string>
+    <string name="storage_only_game_files">Hanya file game yang dilindungi yang tersisa.</string>
     <string name="storage_safe_hint">Runtime yang tidak dipakai, sisa, log lama</string>
     <string name="storage_clean_up">Membersihkan…</string>
     <string name="storage_session_running">Hentikan sesi untuk membersihkan atau menghapus apa pun. Ukuran tetap terlihat.</string>
