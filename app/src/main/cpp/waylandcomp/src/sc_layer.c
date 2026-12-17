@@ -1251,16 +1251,17 @@ int sc_layer_present_ahb(AHardwareBuffer *ahb, int w, int h, int acquire_fd, voi
     int g = layer_geometry(w, h, scene_w, scene_h, draw, r);
     if (g < 0) goto unavailable;
     if (g == 0) { if (acquire_fd >= 0) close(acquire_fd); hide_clipped_game(); return 1; }
-    struct cover cover = {0};
     if (token == l->cur_token && l->shown && !l->recreate_pending) {
         if (acquire_fd >= 0) close(acquire_fd);
-        ASurfaceTransaction *tx = child_transaction(l, &cover);
-        if (!tx) return -1;
-        apply_geometry(tx, l, r); apply_frame_rate(tx, l); apply_colour(tx, l, color);
-        apply_covered(tx, cover);
+        ASurfaceTransaction *tx = api.txCreate();
+        if (tx) {
+            apply_geometry(tx, l, r); apply_frame_rate(tx, l); apply_colour(tx, l, color);
+            api.txApply(tx); api.txDelete(tx);
+        }
         vkp_signal_first_frame();
         return 0;
     }
+    struct cover cover = {0};
     ASurfaceTransaction *tx = child_transaction(l, &cover);
     if (!tx) goto unavailable;
     const int was_shown = l->shown;
