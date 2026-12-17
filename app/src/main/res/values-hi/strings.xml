@@ -3448,7 +3448,11 @@
     <string name="storage_droiddeck_uses">DroidDeck %1$s इस्तेमाल करता है। %2$s पर मापा गया।</string>
     <string name="storage_rescanning">फिर से माप रहे हैं…</string>
     <string name="storage_other_apps">दूसरे Android ऐप</string>
-    <string name="storage_safe_now">अभी खाली की जा सकती है</string>
+    <string name="storage_safe_now">संभावित रूप से खाली की जा सकने वाली जगह</string>
+    <string name="storage_safe_hint_protected">अनुमान में सुरक्षित रखे गए बचे हुए गेम प्रीफ़िक्स शामिल नहीं हैं; सुरक्षा चालू होने पर सफ़ाई संवाद बताता है कि कितनी जगह खाली की जा सकती है।</string>
+    <string name="storage_keep_game_files">स्थानीय गेम फ़ाइलें सुरक्षित रखें</string>
+    <string name="storage_keep_game_files_detail">बचे हुए गेम प्रीफ़िक्स और शेडर कैश छोड़ देता है। इन्हें सफ़ाई में शामिल करने के लिए इसे बंद करें।</string>
+    <string name="storage_only_game_files">केवल सुरक्षित गेम फ़ाइलें बाकी हैं।</string>
     <string name="storage_safe_hint">अप्रयुक्त रनटाइम, बचे अवशेष, पुराने लॉग</string>
     <string name="storage_clean_up">साफ़ कर रहे हैं…</string>
     <string name="storage_session_running">साफ़ करने या कुछ हटाने के लिए सेशन रोकें। आकार दिखते रहेंगे।</string>
