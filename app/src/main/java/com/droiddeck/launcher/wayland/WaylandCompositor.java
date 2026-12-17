@@ -281,6 +281,10 @@ public final class WaylandCompositor {
     public static void textInputCommit(String text, int generation, int batch) {
         if (text != null && !text.isEmpty()) nativeTextInputCommit(utf8(text), generation, batch);
     }
+    /** Sends text with both the sender's recipient generation and live target epoch. */
+    public static void textInputCommit(String text, int generation, int targetEpoch, int batch) {
+        if (text != null && !text.isEmpty()) nativeTextInputCommitFrom(utf8(text), generation, targetEpoch, batch);
+    }
 
     public static void textInputCommitAndSubmit(String text) {
         if (text != null && !text.isEmpty()) nativeTextInputCommitAndSubmit(utf8(text), -1);
@@ -312,6 +316,7 @@ public final class WaylandCompositor {
 
     private static native void nativeSetClipboardText(byte[] utf8);
     private static native void nativeTextInputCommit(byte[] utf8, int generation, int batch);
+    private static native void nativeTextInputCommitFrom(byte[] utf8, int generation, int targetEpoch, int batch);
     private static native void nativeTextInputCommitAndSubmit(byte[] utf8, int generation);
     private static native void nativeTextInputPreedit(byte[] utf8, int cursorBegin, int cursorEnd, int generation);
     private static native void nativeTextInputDelete(int before, int after, int generation);
@@ -362,7 +367,7 @@ public final class WaylandCompositor {
 
     // Ordered delivery: key events share the host queue with text commits so keys cannot overtake pending text.
     public static native void nativeSendKeyOrdered(int evdev, int state);
-    public static native void nativeSendKeyOrderedFrom(int evdev, int state, int generation);
+    public static native void nativeSendKeyOrderedFrom(int evdev, int state, int generation, int targetEpoch);
     public static native void nativeSelectGameField(boolean copy);
 
     public static native boolean nativeFocusTakesTouch();

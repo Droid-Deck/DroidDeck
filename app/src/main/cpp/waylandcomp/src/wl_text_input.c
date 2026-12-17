@@ -48,38 +48,56 @@ static struct text_input *g_told_ti;
 static struct text_input *g_recipient;
 static uint32_t g_generation;
 static char g_generation_path[PATH_MAX];
+static char g_target_epoch_path[PATH_MAX];
 
-static void publish_generation(uint32_t generation) {
-    if (!g_generation_path[0]) return;
+static void publish_number(const char *path, uint32_t value) {
+    if (!path || !path[0]) return;
     char tmp[PATH_MAX + 5];
-    if (snprintf(tmp, sizeof(tmp), "%s.tmp", g_generation_path) >= (int)sizeof(tmp)) {
-        unlink(g_generation_path);
+    if (snprintf(tmp, sizeof(tmp), "%s.tmp", path) >= (int)sizeof(tmp)) {
+        unlink(path);
         return;
     }
     int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
-    if (fd < 0) { unlink(g_generation_path); return; }
+    if (fd < 0) { unlink(path); return; }
     char buf[16];
-    int len = snprintf(buf, sizeof(buf), "%u\n", generation);
+    int len = snprintf(buf, sizeof(buf), "%u\n", value);
     ssize_t written = write(fd, buf, (size_t)len);
     close(fd);
     if (written != len) {
         unlink(tmp);
-        /* Without a current value the helper must refuse frames instead of trusting a stale file. */
-        unlink(g_generation_path);
+        /* Without a current value readers must refuse frames instead of trusting a stale file. */
+        unlink(path);
         return;
     }
-    if (rename(tmp, g_generation_path) != 0) {
+    if (rename(tmp, path) != 0) {
         unlink(tmp);
-        unlink(g_generation_path);
+        unlink(path);
     }
 }
 
+static void publish_generation(uint32_t generation) {
+    publish_number(g_generation_path, generation);
+}
+
+void text_input_publish_target_epoch(uint32_t epoch) {
+    publish_number(g_target_epoch_path, epoch);
+}
+
 void text_input_set_generation_path(const char *path) {
-    if (!path) { g_generation_path[0] = '\0'; return; }
+    if (!path) {
+        g_generation_path[0] = '\0';
+        g_target_epoch_path[0] = '\0';
+        return;
+    }
     size_t len = strlen(path);
     if (len == 0 || len >= sizeof(g_generation_path)) return;
     memcpy(g_generation_path, path, len + 1);
+    if (snprintf(g_target_epoch_path, sizeof(g_target_epoch_path), "%s.target", path) >=
+        (int)sizeof(g_target_epoch_path)) {
+        g_target_epoch_path[0] = '\0';
+    }
     publish_generation(text_input_generation());
+    text_input_publish_target_epoch(droiddeck_ime_target_epoch());
 }
 
 static void bump_generation(void) {

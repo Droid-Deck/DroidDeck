@@ -212,10 +212,15 @@ object BottomDesktop {
     /** False when the next attach starts a new compositor process, which needs a surface no earlier one used. */
     val connected: Boolean get() = service != null
 
-    fun sendKey(evdev: Int, down: Boolean, recipient: Int = -1) {
+    fun sendKey(evdev: Int, down: Boolean, recipient: Int = -1, targetEpoch: Int = -1) {
         val target = service ?: return
         val msg = Message.obtain(null, Comp.MSG_KEY, evdev, if (down) 1 else 0)
-        if (recipient >= 0) msg.data = Bundle().apply { putInt(Comp.KEY_GENERATION, recipient) }
+        if (recipient >= 0 || targetEpoch >= 0) {
+            msg.data = Bundle().apply {
+                if (recipient >= 0) putInt(Comp.KEY_GENERATION, recipient)
+                if (targetEpoch >= 0) putInt(Comp.KEY_TARGET_EPOCH, targetEpoch)
+            }
+        }
         send(target, msg)
     }
 
@@ -227,7 +232,11 @@ object BottomDesktop {
     fun textInputActive(context: Context): Boolean =
         runCatching { File(runtimeDir(context), "text-input-active").readText().trim() == "1" }.getOrDefault(false)
 
-    fun sendText(text: String, recipient: Int = -1) {
+    /** Bottom compositor's live raw-key target epoch, so controls keep the sender's target. */
+    fun textInputTargetEpoch(context: Context): Int? =
+        runCatching { File(runtimeDir(context), "text-input-generation.target").readText().trim().toInt() }.getOrNull()
+
+    fun sendText(text: String, recipient: Int = -1, targetEpoch: Int = -1) {
         val target = service ?: return
         if (text.isNotEmpty() && text.all { it == '\r' || it == '\n' || it == '\b' || it == '\u007f' || it == '\t' }) {
             for (c in text) {
@@ -237,8 +246,8 @@ object BottomDesktop {
                     '\u007f' -> 111
                     else -> 15
                 }
-                sendKey(evdev, true, recipient)
-                sendKey(evdev, false, recipient)
+                sendKey(evdev, true, recipient, targetEpoch)
+                sendKey(evdev, false, recipient, targetEpoch)
             }
             return
         }
@@ -246,6 +255,7 @@ object BottomDesktop {
             data = Bundle().apply {
                 putString(Comp.KEY_TEXT, text)
                 if (recipient >= 0) putInt(Comp.KEY_GENERATION, recipient)
+                if (targetEpoch >= 0) putInt(Comp.KEY_TARGET_EPOCH, targetEpoch)
             }
         })
     }

@@ -34,7 +34,9 @@ class BottomDesktopCompositorService : Service() {
                     msg.arg2 ushr 16, msg.arg2 and 0xffff)
                 MSG_KEY -> {
                     val generation = msg.data?.getInt(KEY_GENERATION, -1) ?: -1
-                    if (generation >= 0) WaylandCompositor.nativeSendKeyOrderedFrom(msg.arg1, msg.arg2, generation)
+                    val targetEpoch = msg.data?.getInt(KEY_TARGET_EPOCH, -1) ?: -1
+                    if (generation >= 0 && targetEpoch >= 0)
+                        WaylandCompositor.nativeSendKeyOrderedFrom(msg.arg1, msg.arg2, generation, targetEpoch)
                     else WaylandCompositor.nativeSendKeyOrdered(msg.arg1, msg.arg2)
                 }
                 MSG_POINTER -> WaylandCompositor.nativeSendPointer(1, msg.arg1, msg.arg2)
@@ -44,7 +46,10 @@ class BottomDesktopCompositorService : Service() {
                 MSG_TEXT -> msg.data?.let { data ->
                     data.getString(KEY_TEXT)?.let { text ->
                         val generation = data.getInt(KEY_GENERATION, -1)
-                        if (generation >= 0) WaylandCompositor.textInputCommit(text, generation)
+                        val targetEpoch = data.getInt(KEY_TARGET_EPOCH, -1)
+                        if (generation >= 0 && targetEpoch >= 0)
+                            WaylandCompositor.textInputCommit(text, generation, targetEpoch, 0)
+                        else if (generation >= 0) WaylandCompositor.textInputCommit(text, generation)
                         else WaylandCompositor.textInputCommit(text)
                     }
                 }
@@ -156,6 +161,7 @@ class BottomDesktopCompositorService : Service() {
         const val KEY_LOG = "log"
         const val KEY_TEXT = "text"
         const val KEY_GENERATION = "generation"
+        const val KEY_TARGET_EPOCH = "targetEpoch"
         const val KEY_B = "b"
         private const val SCALE_FIT = 1
         private const val ALIGN_CENTER = 0

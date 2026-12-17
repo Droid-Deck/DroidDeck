@@ -5139,7 +5139,8 @@ static void note_ime_target(void) {
     text_input_refresh_live_target();
     if (t == g_ime_target_seen) return;
     g_ime_target_seen = t;
-    __atomic_add_fetch(&g_ime_target_epoch, 1, __ATOMIC_RELEASE);
+    uint32_t epoch = __atomic_add_fetch(&g_ime_target_epoch, 1, __ATOMIC_RELEASE);
+    text_input_publish_target_epoch(epoch);
 }
 
 uint32_t droiddeck_ime_target_epoch(void) {

@@ -46,10 +46,13 @@ class BottomDesktopPanel(
     private val status = ComposeView(context).apply {
         setContent { DroidDeckTheme { BottomDesktopStatus(state.value, ::startAgain) } }
     }
+    private var activeTargetEpoch: Int? = null
     private val keyboardHost = KeyboardHost(
         context,
         sendKeyEvent = { event -> sendKey(event) },
-        sendText = { text, recipient, _, _ -> BottomDesktop.sendText(text, recipient) },
+        sendText = { text, recipient, _, _ ->
+            BottomDesktop.sendText(text, recipient, activeTargetEpoch ?: BottomDesktop.textInputTargetEpoch(context) ?: -1)
+        },
         recipientGeneration = { BottomDesktop.textInputGeneration(context) ?: 0 },
     )
     private var directTouch = SessionPrefs.bottomDesktopDirectTouch(context)
@@ -152,7 +155,17 @@ class BottomDesktopPanel(
         super.onDetachedFromWindow()
     }
 
-    private class TextPress(val recipient: Int, var active: Boolean)
+    private class TextPress(val recipient: Int, val targetEpoch: Int, var active: Boolean)
+
+    private fun withTargetEpoch(epoch: Int, block: () -> Unit) {
+        val previous = activeTargetEpoch
+        activeTargetEpoch = epoch
+        try {
+            block()
+        } finally {
+            activeTargetEpoch = previous
+        }
+    }
 
     /** Records stay until their key-up arrives so a hidden keyboard still consumes the release. */
     private val textPresses = HashMap<Long, TextPress>()
@@ -176,8 +189,11 @@ class BottomDesktopPanel(
             if (event.action == KeyEvent.ACTION_DOWN && press != null) {
                 if (press.active && keyboardHost.visible && keyboardHost.handlesHardwareKey(event)) {
                     if (BottomDesktop.textInputActive(context) &&
-                        BottomDesktop.textInputGeneration(context) == press.recipient) {
-                        keyboardHost.typeHardwareKey(event, press.recipient)
+                        BottomDesktop.textInputGeneration(context) == press.recipient &&
+                        BottomDesktop.textInputTargetEpoch(context) == press.targetEpoch) {
+                        withTargetEpoch(press.targetEpoch) {
+                            keyboardHost.typeHardwareKey(event, press.recipient)
+                        }
                     } else {
                         press.active = false
                     }
@@ -186,14 +202,14 @@ class BottomDesktopPanel(
             }
             if (keyboardHost.visible && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
                 keyboardHost.handlesHardwareKey(event)) {
-                val recipient = if (BottomDesktop.textInputActive(context)) {
-                    BottomDesktop.textInputGeneration(context)
-                } else {
-                    null
-                }
-                if (recipient != null) {
-                    textPresses[id] = TextPress(recipient, true)
-                    keyboardHost.typeHardwareKey(event, recipient)
+                val active = BottomDesktop.textInputActive(context)
+                val recipient = if (active) BottomDesktop.textInputGeneration(context) else null
+                val targetEpoch = if (active) BottomDesktop.textInputTargetEpoch(context) else null
+                if (recipient != null && targetEpoch != null) {
+                    textPresses[id] = TextPress(recipient, targetEpoch, true)
+                    withTargetEpoch(targetEpoch) {
+                        keyboardHost.typeHardwareKey(event, recipient)
+                    }
                     return true
                 }
             }

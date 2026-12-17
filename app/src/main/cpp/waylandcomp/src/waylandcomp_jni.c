@@ -401,9 +401,9 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSendKeyOrdered(
 
 JNIEXPORT void JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSendKeyOrderedFrom(
-        JNIEnv *env, jclass clazz, jint evdev, jint state, jint generation) {
+        JNIEnv *env, jclass clazz, jint evdev, jint state, jint generation, jint target_epoch) {
     (void)env; (void)clazz;
-    droiddeck_host_key_from(evdev, state, (uint32_t)generation);
+    droiddeck_host_key_from_epoch(evdev, state, (uint32_t)generation, (uint32_t)target_epoch);
 }
 
 JNIEXPORT void JNICALL
@@ -878,6 +878,19 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeTextInputCommit(
     if (buf && len) {
         if (generation < 0) droiddeck_host_text_commit(buf, len);
         else droiddeck_host_text_commit_from(buf, len, (uint32_t)generation, (uint32_t)batch);
+    }
+    free(buf);
+}
+
+JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeTextInputCommitFrom(
+        JNIEnv *env, jclass clazz, jbyteArray utf8, jint generation, jint target_epoch, jint batch) {
+    int len;
+    char *buf = dup_bytes(env, utf8, &len);
+    if (buf && len) {
+        if (generation < 0) droiddeck_host_text_commit(buf, len);
+        else droiddeck_host_text_commit_from_epoch(buf, len, (uint32_t)generation,
+                                                   (uint32_t)target_epoch, (uint32_t)batch);
     }
     free(buf);
 }

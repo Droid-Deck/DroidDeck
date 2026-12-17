@@ -56,8 +56,8 @@ void droiddeck_host_text_input_fallback_complete(int token, int result) {
     }
 }
 
-static void host_post_from(enum host_kind kind, const char *text, size_t len, int a, int b,
-                           uint32_t generation, uint32_t batch) {
+static void host_post_from_epoch(enum host_kind kind, const char *text, size_t len, int a, int b,
+                                 uint32_t generation, uint32_t batch, uint32_t target_epoch) {
     struct host_msg *m = calloc(1, sizeof(*m));
     if (!m) return;
     m->kind = kind;
@@ -68,7 +68,7 @@ static void host_post_from(enum host_kind kind, const char *text, size_t len, in
         m->generation = generation;
     if (kind == HOST_TEXT_COMMIT || kind == HOST_TEXT_DELETE || kind == HOST_KEY ||
         kind == HOST_SELECT_GAME_FIELD)
-        m->target_epoch = droiddeck_ime_target_epoch();
+        m->target_epoch = target_epoch;
     if (text && len) {
         if (!(m->text = malloc(len + 1))) { free(m); return; }
         memcpy(m->text, text, len);
@@ -84,6 +84,11 @@ static void host_post_from(enum host_kind kind, const char *text, size_t len, in
         ssize_t n = write(g_wake[1], &c, 1);
         (void)n;
     }
+}
+
+static void host_post_from(enum host_kind kind, const char *text, size_t len, int a, int b,
+                           uint32_t generation, uint32_t batch) {
+    host_post_from_epoch(kind, text, len, a, b, generation, batch, droiddeck_ime_target_epoch());
 }
 
 static void host_post(enum host_kind kind, const char *text, size_t len, int a, int b) {
@@ -102,6 +107,11 @@ void droiddeck_host_text_commit(const char *utf8, int len) {
 }
 void droiddeck_host_text_commit_from(const char *utf8, int len, uint32_t generation, uint32_t batch) {
     host_post_from(HOST_TEXT_COMMIT, utf8, len > 0 ? (size_t)len : 0, 0, 0, generation, batch);
+}
+void droiddeck_host_text_commit_from_epoch(const char *utf8, int len, uint32_t generation,
+                                           uint32_t target_epoch, uint32_t batch) {
+    host_post_from_epoch(HOST_TEXT_COMMIT, utf8, len > 0 ? (size_t)len : 0, 0, 0,
+                         generation, batch, target_epoch);
 }
 void droiddeck_host_text_commit_and_submit(const char *utf8, int len) {
     if (len > 0) host_post(HOST_TEXT_COMMIT, utf8, (size_t)len, 1, 0);
@@ -137,6 +147,10 @@ void droiddeck_host_key(int evdev, int state) {
 
 void droiddeck_host_key_from(int evdev, int state, uint32_t generation) {
     host_post_from(HOST_KEY, NULL, 0, evdev, state, generation, 0);
+}
+
+void droiddeck_host_key_from_epoch(int evdev, int state, uint32_t generation, uint32_t target_epoch) {
+    host_post_from_epoch(HOST_KEY, NULL, 0, evdev, state, generation, 0, target_epoch);
 }
 
 void droiddeck_host_select_game_field(int copy) {

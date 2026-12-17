@@ -256,12 +256,10 @@ private class SessionTextDelivery(private val appContext: Context) {
             return TextDelivery.NOT_DELIVERED
         }
         var requested = false
-        var connected = false
         val attemptedIdentity = socketIdentity()
         var watch: RecipientWatch? = null
         try {
             live.connect(LocalSocketAddress(endpoint().path, LocalSocketAddress.Namespace.FILESYSTEM))
-            connected = true
             live.soTimeout = TIMEOUT_MS
             if (!isCurrent(received) || WaylandCompositor.textInputGeneration() != recipient) {
                 return TextDelivery.NOT_DELIVERED
@@ -297,7 +295,10 @@ private class SessionTextDelivery(private val appContext: Context) {
         } catch (e: IOException) {
             if (isCurrent(received)) Log.w(TAG, "could not hand text to the guest", e)
             if (!requested) {
-                invalidateFallback()
+                val cancelledByWatch = watch?.cancelled?.get() == true
+                if (!cancelledByWatch && attemptedIdentity != null) {
+                    invalidateFallback(attemptedIdentity, received)
+                }
                 return TextDelivery.NOT_DELIVERED
             }
             return TextDelivery.UNRESOLVED
