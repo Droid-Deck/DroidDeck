@@ -1329,6 +1329,50 @@ static void feedback_present_all(struct wl_list *list, int64_t t) {
     }
 }
 
+/* The queue moves its entries. Feedback resources need a stable list head until the real picture is submitted or dropped. */
+static struct queued_feedback {
+    struct wl_list list;
+    struct surface *owner;
+    int busy;
+} g_queued_feedback[VKP_QUEUE_FRAMES];
+
+static void finish_queued_feedback(void *data, int shown) {
+    struct queued_feedback *f = data;
+    if (shown) feedback_present_all(&f->list, presented_ns(now_ns()));
+    else g_pace.undrawn += feedback_discard_all(&f->list);
+    f->owner = NULL;
+    f->busy = 0;
+}
+
+static void layer_feedback(struct surface *s, struct sc_layer_submission submission) {
+    if (wl_list_empty(&s->feedback)) return;
+    if (!submission.queued) {
+        if (submission.dropped) g_pace.undrawn += feedback_discard_all(&s->feedback);
+        return;
+    }
+    for (int i = 0; i < VKP_QUEUE_FRAMES; i++) {
+        struct queued_feedback *f = &g_queued_feedback[i];
+        if (f->busy) continue;
+        f->busy = 1;
+        f->owner = s;
+        wl_list_init(&f->list);
+        wl_list_insert_list(&f->list, &s->feedback);
+        wl_list_init(&s->feedback);
+        *submission.queued = (struct sc_layer_feedback){finish_queued_feedback, f};
+        return;
+    }
+    g_pace.undrawn += feedback_discard_all(&s->feedback);
+}
+
+static void discard_surface_feedback(struct surface *s) {
+    for (int i = 0; i < VKP_QUEUE_FRAMES; i++) {
+        struct queued_feedback *f = &g_queued_feedback[i];
+        if (f->owner != s) continue;
+        f->owner = NULL;
+        g_pace.undrawn += feedback_discard_all(&f->list);
+    }
+}
+
 static void presentation_destroy(struct wl_client *c, struct wl_resource *r) { wl_resource_destroy(r); }
 static void presentation_feedback(struct wl_client *c, struct wl_resource *r,
                                   struct wl_resource *surface, uint32_t id) {
@@ -2005,6 +2049,7 @@ static void surface_resource_destroy(struct wl_resource *r) {
     wl_resource_for_each_safe(cb, cbtmp, &s->frames) wl_resource_destroy(cb);
     feedback_discard_all(&s->pending_feedback);
     feedback_discard_all(&s->feedback);
+    discard_surface_feedback(s);
     if (s->viewport) wl_resource_set_user_data(s->viewport, NULL);
     if (s->subsurface) wl_resource_set_user_data(s->subsurface, NULL);
     if (s->xdg_surface) wl_resource_set_user_data(s->xdg_surface, NULL);
@@ -3204,6 +3249,7 @@ static int on_pictures_finished(int fd, uint32_t mask, void *data) {
     g_pictures_source = NULL;
     sc_layer_queue_pump(0);
     watch_queued_frames();
+    wl_display_flush_clients(g_display);
     return 0;
 }
 
@@ -3306,7 +3352,7 @@ static void render_scene(int64_t scene_clock_ns) {
         sc_layer_hide_overlay();
         /* The HDR pass waits for the GPU and is never queued, so it has no generation budget: not the one route 0 left. */
         if (framegen) vkp_framegen_set_room(0.0f);
-        const int generated = framegen ? sc_layer_present_generated(dl.d, dl.n, &hs.hf, w, h, 1, hs.color) : 0;
+        const int generated = framegen ? sc_layer_present_generated(dl.d, dl.n, &hs.hf, w, h, 1, hs.color, NULL) : 0;
         if (framegen) g_framegen_layer = generated >= 0;
         if (generated > 0 && g_framegen_layer_said != 3) {
             g_framegen_layer_said = 3;
@@ -3395,9 +3441,10 @@ static void render_scene(int64_t scene_clock_ns) {
         int r = -1;
         const int fg_pass = framegen && (fx_pass || queues || vkp_framegen_late_real()) && li >= 0;
         if (framegen && li >= 0) settle_unwaited();
+        struct sc_layer_submission submission = {0};
         const int generated = (framegen && li >= 0)
                                   ? sc_layer_present_generated(&dl.d[li], 1, NULL, w, h, fg_pass,
-                                                               ls ? droiddeck_surface_color(ls) : NULL) : 0;
+                                                               ls ? droiddeck_surface_color(ls) : NULL, &submission) : 0;
         const int layer_say = fg_pass && fg_linear ? 4 : 1 + fg_pass;
         if (generated > 0 && g_framegen_layer_said != layer_say) {
             g_framegen_layer_said = layer_say;
@@ -3445,6 +3492,7 @@ static void render_scene(int64_t scene_clock_ns) {
                 copy = 1;
                 hdr_copy = "the overlay layer refused the window above it";
             } else {
+                if (fg_pass && ls) layer_feedback(ls, submission);
                 rendered = vkp_base_black(w, h) == 0;
                 g_scene_queues = sc_layer_queues();
             }
@@ -5373,6 +5421,7 @@ int droiddeck_wayland_run(void) {
     g_output_announced_refresh_mhz = atomic_load(&g_output_refresh_mhz);
     wl_display_run(display);
 
+    sc_layer_hide();
     wl_display_destroy(display);
     return 0;
 }

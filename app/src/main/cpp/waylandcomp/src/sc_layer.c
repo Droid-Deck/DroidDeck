@@ -1364,6 +1364,7 @@ static int show_generated(struct layer *l, const int *idx, int m, int real, cons
 static struct queued {
     int idx[VKP_FG_MAX_GENERATIONS + 1], m, r[8], fd, coloured;
     struct droiddeck_color color;
+    struct sc_layer_feedback feedback;
 } g_queued[VKP_QUEUE_FRAMES];
 static int g_queued_n;
 static int g_queue_w, g_queue_h;
@@ -1372,6 +1373,7 @@ static int g_queue_w, g_queue_h;
 #define QUEUE_RESERVE 5
 
 static void queued_discard(struct layer *l, const struct queued *q) {
+    if (q->feedback.finish) q->feedback.finish(q->feedback.data, 0);
     /* The GPU may still be writing them: the slots carry its fence on. A slot that cannot have a copy of it is parked with
      * the fence itself until it signals. */
     struct parked p = {.fd = q->fd};
@@ -1394,7 +1396,7 @@ static struct queued queued_pop(void) {
 
 static void queued_next(struct layer *l, int wait_ms) {
     struct queued q = queued_pop();
-    if (fence_wait(q.fd, wait_ms) <= 0) { queued_discard(l, &q); return; }
+    if (fence_wait(q.fd, wait_ms) <= 0 || !vkp_framegen_active()) { queued_discard(l, &q); return; }
     close(q.fd);
     pthread_mutex_lock(&g_lock);
     const int waiting = l->pending_callbacks;
@@ -1406,13 +1408,15 @@ static void queued_next(struct layer *l, int wait_ms) {
         cut = 1;
     } else if (q.m == 0 && waiting > QUEUE_RESERVE + 2) {
         slots_idle(l, q.idx, VKP_FG_MAX_GENERATIONS, VKP_FG_MAX_GENERATIONS + 1);
+        if (q.feedback.finish) q.feedback.finish(q.feedback.data, 0);
         return;
     }
     g_showing_queued = 1;
     g_group_cut = cut;
-    show_generated(l, q.idx, q.m, 1, q.r, q.coloured ? &q.color : NULL);
+    const int shown = show_generated(l, q.idx, q.m, 1, q.r, q.coloured ? &q.color : NULL) == 0;
     g_group_cut = 0;
     g_showing_queued = 0;
+    if (q.feedback.finish) q.feedback.finish(q.feedback.data, shown);
 }
 
 static void pool_shrink(struct layer *l) {
@@ -1868,17 +1872,29 @@ static void queue_drop(struct layer *l) {
 int sc_layer_queue_fd(void) { return g_queued_n ? g_queued[0].fd : -1; }
 
 static int place_generated(struct layer *l, int n, int rw, int rh, const struct vkp_hdr_frame *hf,
-                           int scene_w, int scene_h, int composed, const struct droiddeck_color *color) {
+                           int scene_w, int scene_h, int composed, const struct droiddeck_color *color,
+                           struct sc_layer_submission *submission) {
     int r[8], idx[VKP_FG_MAX_GENERATIONS + 1], m = 0, first_fd = -1, have_fd = 0;
     struct vkp_image *dst[VKP_FG_MAX_GENERATIONS], *real = NULL;
     const int deep = hf && !hf->tonemap;
     const int mapped = vkp_map_rect(rw, rh, (const int[4]){0, 0, scene_w, scene_h}, r);
     if (!mapped) n = 0;
     if (composed) {
-        if (!mapped) { vkp_pass_abort(); sc_layer_hide(); return 0; }
+        if (!mapped) {
+            if (submission) submission->dropped = 1;
+            vkp_pass_abort();
+            sc_layer_hide();
+            return 0;
+        }
         idx[VKP_FG_MAX_GENERATIONS] = deep ? take_hdr_slot(l, rw, rh, &first_fd)
                                            : take_free_slot(l, rw, rh, AHB_RGBA8, &first_fd);
-        if (idx[VKP_FG_MAX_GENERATIONS] < 0) { vkp_pass_abort(); vkp_framegen_pacer_abort(); log_drop(l); return g_alloc_failed ? -1 : 0; }
+        if (idx[VKP_FG_MAX_GENERATIONS] < 0) {
+            if (submission) submission->dropped = 1;
+            vkp_pass_abort();
+            vkp_framegen_pacer_abort();
+            log_drop(l);
+            return g_alloc_failed ? -1 : 0;
+        }
         pthread_mutex_lock(&g_lock);
         l->slots[idx[VKP_FG_MAX_GENERATIONS]].busy = 1;
         pthread_mutex_unlock(&g_lock);
@@ -1913,6 +1929,8 @@ static int place_generated(struct layer *l, int n, int rw, int rh, const struct 
         memcpy(q->r, r, sizeof(r));
         q->m = m;
         q->fd = finished;
+        q->feedback = (struct sc_layer_feedback){0};
+        if (submission) submission->queued = &q->feedback;
         q->coloured = color != NULL;
         if (color) q->color = *color;
         return m;
@@ -2000,6 +2018,7 @@ static int place_queued_direct(struct layer *l, int make_room, int pw, int ph, i
         memcpy(q->r, r, sizeof(r));
         q->m = use_m;
         q->fd = finished;
+        q->feedback = (struct sc_layer_feedback){0};
         q->coloured = 0;
         return 1;
     }
@@ -2073,12 +2092,14 @@ void sc_layer_queue_pump(int make_room) {
         }
         if ((n = vkp_pass_begin_queued(make_room, &rw, &rh)) < 0) break;
         if (!ready) vkp_pass_abort();
-        else place_generated(l, n, rw, rh, NULL, g_queue_w, g_queue_h, 1, NULL);
+        else place_generated(l, n, rw, rh, NULL, g_queue_w, g_queue_h, 1, NULL, NULL);
     }
 }
 
 int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const struct vkp_hdr_frame *hf,
-                               int scene_w, int scene_h, int composed, const struct droiddeck_color *color) {
+                               int scene_w, int scene_h, int composed, const struct droiddeck_color *color,
+                               struct sc_layer_submission *submission) {
+    if (submission) *submission = (struct sc_layer_submission){0};
     struct layer *l = layer_of(SC_LAYER_GAME);
     int rw = 0, rh = 0;
     sc_layer_queue_pump(1);
@@ -2173,7 +2194,7 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
     } else {
         pool_shrink(l);
     }
-    return place_generated(l, n, rw, rh, hf, scene_w, scene_h, composed, color);
+    return place_generated(l, n, rw, rh, hf, scene_w, scene_h, composed, color, submission);
 }
 
 int sc_layer_present_hdr_scene(const struct vkp_draw *draws, int n, const struct vkp_hdr_frame *hf,

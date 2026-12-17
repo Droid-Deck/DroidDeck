@@ -29,8 +29,19 @@ int sc_layer_present(struct vkp_image *src, int scene_w, int scene_h, const stru
                      const struct droiddeck_color *color, const struct vkp_draw *over, int *over_shown);
 
 int sc_layer_present_pass(const struct vkp_draw *draws, int n, int scene_w, int scene_h);
+/* For a queued GPU pass, fill in the returned feedback before the next game-layer operation.
+ * finish runs on the compositor thread once, after submission of the real picture or on discard. */
+struct sc_layer_feedback {
+    void (*finish)(void *data, int shown);
+    void *data;
+};
+struct sc_layer_submission {
+    struct sc_layer_feedback *queued;
+    int dropped;
+};
 int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const struct vkp_hdr_frame *hf,
-                               int scene_w, int scene_h, int composed, const struct droiddeck_color *color);
+                               int scene_w, int scene_h, int composed, const struct droiddeck_color *color,
+                               struct sc_layer_submission *submission);
 
 int sc_layer_present_hdr_scene(const struct vkp_draw *draws, int n, const struct vkp_hdr_frame *hf,
                                int scene_w, int scene_h, const struct droiddeck_color *color);

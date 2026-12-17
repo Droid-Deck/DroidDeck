@@ -3768,14 +3768,17 @@ int vkp_pass_begin_hdr(int scene_w, int scene_h, const struct vkp_draw *draws, i
     return pass_begin_impl(scene_w, scene_h, draws, n, hf, 0, rw, rh);
 }
 
-void vkp_queue_settle(void) {
-    if (!g_unsettled) return;
+static VkResult settle_queue(void) {
+    if (g_dev_state != 1) return VK_ERROR_UNKNOWN;
+    if (!g_unsettled) return VK_SUCCESS;
     g_unsettled = 0;
-    if (g_dev_state != 1) return;
     /* A lost device is reported by the next submission: an engine may be among the callers, and recovery destroys it. */
     const VkResult idle = g_vk.DeviceWaitIdle(g_dev);
     if (idle != VK_SUCCESS && idle != VK_ERROR_DEVICE_LOST) quarantine_pending_work(idle, "queued frames");
+    return idle;
 }
+
+void vkp_queue_settle(void) { (void)settle_queue(); }
 
 int vkp_framegen_wait_idle(void) {
     if (g_dev_state != 1) return 0;
@@ -3789,10 +3792,11 @@ int vkp_framegen_wait_idle(void) {
     return 0;
 }
 
-static void refuse_queue(void) {
+static VkResult refuse_queue(void) {
     g_flights_state = -1;
-    vkp_queue_settle();
+    const VkResult idle = settle_queue();
     droiddeck_log("framegen", "frames are no longer queued on the GPU: it refused one");
+    return idle;
 }
 
 int vkp_queue_supported(void) {
@@ -4197,8 +4201,9 @@ static int send_queued_pass(VkCommandBuffer cmd, int gpu_wait) {
                                         .handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT};
     if (g_export_sem_fd(g_dev, &gi, &g_pass.finished_fd) != VK_SUCCESS) {
         g_pass.finished_fd = -1;
-        refuse_queue();   /* waits for the pass */
-        if (vkp_completion_unknown()) return -1;
+        const VkResult idle = refuse_queue();
+        if (idle == VK_ERROR_DEVICE_LOST) device_lost("queued layer export");
+        if (idle != VK_SUCCESS) return -1;
     }
     return 0;
 }

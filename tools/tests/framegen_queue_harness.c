@@ -233,7 +233,10 @@ static VkResult reset_fence(VkDevice d, uint32_t n, const VkFence *f) {
     fences[(uintptr_t)*f].signalled = 0;
     return VK_SUCCESS;
 }
-static VkResult idle(VkDevice d) { idles++; finish(SUBMITS); return VK_SUCCESS; }
+static VkResult idle_result;
+static VkResult idle(VkDevice d) { idles++; finish(SUBMITS); return idle_result; }
+static void destroy_swapchain(VkDevice d, VkSwapchainKHR s, const VkAllocationCallbacks *a) {}
+static void destroy_surface(VkInstance i, VkSurfaceKHR s, const VkAllocationCallbacks *a) {}
 static void destroy_image(VkDevice d, VkImage i, const VkAllocationCallbacks *a) { assert(last_use[(uintptr_t)i] <= completed); }
 static void free_memory(VkDevice d, VkDeviceMemory m, const VkAllocationCallbacks *a) {}
 /* The presenter's own images (the HDR pass makes one to compose in). */
@@ -358,7 +361,7 @@ void vkp_effects_forget_image(VkImage i) {}
 const void *vkp_framegen_device_features(VkInstance i, PFN_vkGetInstanceProcAddr p, VkPhysicalDevice d) { return NULL; }
 void vkp_framegen_device_ready(VkDevice d, VkQueue q, uint32_t f, int e) {}
 void vkp_framegen_device_lost(void) {}
-int vkp_framegen_active(void) { return 1; }
+int vkp_framegen_active(void) { return engine_on; }
 void vkp_framegen_set_layer_timing(int layer) {}
 void vkp_framegen_completed(void) {}
 void vkp_framegen_pacer_abort(void) {}
@@ -395,7 +398,7 @@ void droiddeck_color_frame_shown(const struct droiddeck_color *c, int path, uint
 static struct vkp_draw draw;
 static void frame(void) {
     frame_number++;
-    assert(sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL) >= 0);
+    assert(sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL, NULL) >= 0);
 }
 /* What happens between two game frames: the GPU ends `done` passes, and the panel refreshes three times. */
 static void between(int done) {
@@ -437,7 +440,7 @@ static void cut_colour(void) {
     }
     struct droiddeck_color color = {.dataspace = DROIDDECK_ADATASPACE_BT2020_PQ};
     frame_number++;
-    assert(sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, &color) == 2);
+    assert(sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, &color, NULL) == 2);
     color.dataspace = DROIDDECK_ADATASPACE_UNKNOWN;
     assert(nshown == 6 && dataspace == DROIDDECK_ADATASPACE_UNKNOWN);
     finish(1);
@@ -525,7 +528,15 @@ static void stopped(void) {
 
 /* No display picture is free: the pass is sent all the same, because the engine's next frame needs what it leaves there. */
 static void no_room(void) {
-    for (int i = 0; i < 60; i++) frame();   /* no refresh: the display gives nothing back */
+    int dropped = 0;
+    for (int i = 0; i < 60; i++) {   /* no refresh: the display gives nothing back */
+        struct sc_layer_submission submission;
+        frame_number++;
+        assert(sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL, &submission) >= 0);
+        assert(submission.dropped == !submission.queued);
+        dropped += submission.dropped;
+    }
+    assert(dropped > 0);
     assert(engine_frames == 60 && submitted == 60);
     drain();
     in_order();
@@ -553,7 +564,7 @@ static void off_queued(void) {
 static void direct(void) {
     for (int i = 0; i < 50; i++) {
         frame_number++;
-        assert(sc_layer_present_generated(&draw, 1, NULL, 64, 64, 0, NULL) >= 0);
+        assert(sc_layer_present_generated(&draw, 1, NULL, 64, 64, 0, NULL, NULL) >= 0);
         between(0);
         vkp_queue_settle();
     }
@@ -568,7 +579,7 @@ static void hdr(void) {
     hdr_encodes = 1;
     for (int i = 0; i < 50; i++) {
         frame_number++;
-        assert(sc_layer_present_generated(&draw, 1, &hf, 64, 64, 1, NULL) >= 0);
+        assert(sc_layer_present_generated(&draw, 1, &hf, 64, 64, 1, NULL, NULL) >= 0);
         between(0);
         vkp_queue_settle();
     }
@@ -625,12 +636,105 @@ static void refused(const char *what) {
     if (!strcmp(what, "pass")) fail_submit = 1;
     if (!strcmp(what, "fence")) fail_export = 1;
     frame_number++;
-    sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL);
+    sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL, NULL);
     fail_submit = 0;
     for (int i = 0; i < 20; i++) { frame(); between(3); }
     assert(!vkp_queue_supported() && vkp_queue_mark() == 0 && sc_layer_queue_fd() < 0);
     for (uint64_t m = 1; m < 30; m++) assert(vkp_queue_passed(m));
     assert(in_order() >= 39 && shown[nshown - 1] == frame_number * 10 + 9);
+}
+
+/* A bit per Wayland request. A terminal event consumes it, even if its surface lives on. */
+struct wl_list { unsigned requests; };
+struct surface { struct wl_list feedback; };
+static struct { unsigned undrawn; } g_pace;
+static unsigned presented, discarded;
+static int64_t when;
+static int64_t now_ns(void) { return now; }
+static int64_t presented_ns(int64_t t) { return t; }
+static void wl_list_init(struct wl_list *list) { list->requests = 0; }
+static int wl_list_empty(struct wl_list *list) { return !list->requests; }
+static void wl_list_insert_list(struct wl_list *list, struct wl_list *from) { list->requests |= from->requests; }
+static unsigned feedback_discard_all(struct wl_list *list) {
+    assert(!(list->requests & (presented | discarded)));
+    discarded |= list->requests;
+    unsigned n = __builtin_popcount(list->requests);
+    wl_list_init(list);
+    return n;
+}
+static void feedback_present_all(struct wl_list *list, int64_t t) {
+    if (wl_list_empty(list)) return;
+    assert(nshown && shown[nshown - 1] % 10 == 9);
+    assert(!(list->requests & (presented | discarded)));
+    presented |= list->requests;
+    when = t;
+    wl_list_init(list);
+}
+#include "queued_feedback.inc"
+
+static void tracked_frame(struct surface *s, unsigned requests) {
+    struct sc_layer_submission submission;
+    s->feedback.requests = requests;
+    frame_number++;
+    assert(sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL, &submission) >= 0 && submission.queued);
+    layer_feedback(s, submission);
+    assert(wl_list_empty(&s->feedback));
+}
+
+static void feedback(void) {
+    struct surface s = {0};
+    tracked_frame(&s, 3);
+    tracked_frame(&s, 4);
+    sc_layer_queue_pump(0);
+    assert(!presented && !discarded && !nshown);
+    refresh();
+    finish(1);
+    sc_layer_queue_pump(0);
+    assert(presented == 3 && when == now && !discarded && nshown == 3 && shown[2] == 19);
+    engine_on = 0;   /* fence callback before the next render */
+    finish(1);
+    sc_layer_queue_pump(0);
+    assert(presented == 3 && discarded == 4 && nshown == 3 && sc_layer_queue_fd() < 0);
+}
+
+static void feedback_drop(void) {
+    struct surface s = {0};
+    tracked_frame(&s, 1);
+    discard_surface_feedback(&s);
+    assert(discarded == 1);
+    tracked_frame(&s, 2);   /* the old surface's address may already be in use again */
+    between(1);
+    assert(!presented && discarded == 1);
+    sc_layer_hide();
+    assert(discarded == 3 && g_pace.undrawn == 2);
+    drain();
+    tracked_frame(&s, 4);
+    between(1);
+    assert(presented == 4 && discarded == 3);
+    s.feedback.requests = 8;
+    layer_feedback(&s, (struct sc_layer_submission){0});
+    assert(s.feedback.requests == 8);
+    layer_feedback(&s, (struct sc_layer_submission){.dropped = 1});
+    assert(wl_list_empty(&s.feedback) && discarded == 11);
+}
+
+static void feedback_backlog(void) {
+    struct surface s = {0};
+    generations = 0;
+    for (int i = 0; i < 9; i++) {
+        tracked_frame(&s, 1u << i);
+        finish(1);
+        sc_layer_queue_pump(0);
+    }
+    assert(presented == 255 && nshown == 8 && discarded == 256);
+}
+
+static void export_lost(void) {
+    fail_export = 1;
+    idle_result = VK_ERROR_DEVICE_LOST;
+    frame_number++;
+    assert(sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL, NULL) < 0);
+    assert(vkp_device_lost() && submitted == 1 && !nshown && sc_layer_queue_fd() < 0);
 }
 
 int main(int argc, char **argv) {
@@ -640,6 +744,7 @@ int main(int argc, char **argv) {
         .GetDeviceProcAddr = proc, .ResetCommandBuffer = reset_cmd, .BeginCommandBuffer = begin_cmd, .EndCommandBuffer = end_cmd,
         .CmdPipelineBarrier = barrier, .CmdClearColorImage = clear, .CmdBlitImage = blit, .QueueSubmit = submit,
         .WaitForFences = wait_fences, .ResetFences = reset_fence, .DeviceWaitIdle = idle, .DestroyImage = destroy_image,
+        .DestroySwapchainKHR = destroy_swapchain, .DestroySurfaceKHR = destroy_surface,
         .FreeMemory = free_memory, .CreateImage = create_image, .GetImageMemoryRequirements = image_needs,
         .AllocateMemory = alloc_memory, .BindImageMemory = bind_memory};
     present_setup();
@@ -649,6 +754,10 @@ int main(int argc, char **argv) {
     pending_slot = -1;
     refresh();
     if (!strcmp(name, "order")) order();
+    else if (!strcmp(name, "feedback")) feedback();
+    else if (!strcmp(name, "feedback-drop")) feedback_drop();
+    else if (!strcmp(name, "feedback-backlog")) feedback_backlog();
+    else if (!strcmp(name, "export-lost")) export_lost();
     else if (!strcmp(name, "effects")) { effects_on = 1; order(); }
     else if (!strcmp(name, "behind")) behind();
     else if (!strcmp(name, "cut-colour")) cut_colour();

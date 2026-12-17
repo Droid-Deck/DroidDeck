@@ -79,6 +79,10 @@ class FramegenQueueTest(unittest.TestCase):
         for name, text in HEADERS.items():
             (tmp / name).parent.mkdir(parents=True, exist_ok=True)
             (tmp / name).write_text(text)
+        compositor = (SRC / 'compositor.c').read_text()
+        begin = compositor.index('static struct queued_feedback {')
+        end = compositor.index('static void presentation_destroy(', begin)
+        (tmp / 'queued_feedback.inc').write_text(compositor[begin:end])
         objects = []
         for part in ('PRESENT', 'LAYER', 'CASES'):
             objects.append(str(tmp / f'{part}.o'))
@@ -104,6 +108,23 @@ class FramegenQueueTest(unittest.TestCase):
 
     def test_shortened_group_keeps_its_colour_and_uses_consecutive_refreshes(self):
         self.check('cut-colour')
+
+    def test_queued_feedback_follows_the_real_picture_even_when_framegen_is_switched_off(self):
+        self.check('feedback')
+        self.check('feedback-drop')
+        self.check('feedback-backlog')
+
+    def test_feedback_leaves_the_surface_before_the_black_base_can_complete_it(self):
+        text = (SRC / 'compositor.c').read_text()
+        scene = function(text, 'render_scene')
+        call = scene.index('sc_layer_present_generated(&dl.d[li]')
+        black = scene.index('rendered = vkp_base_black', call)
+        self.assertIn('&submission', scene[call:black])
+        self.assertIn('layer_feedback(ls, submission)', scene[call:black])
+        self.assertIn('discard_surface_feedback(s)', function(text, 'surface_resource_destroy'))
+
+    def test_lost_device_after_failed_fence_export_does_not_present(self):
+        self.check('export-lost')
 
     def test_every_picture_has_a_refresh_of_its_own(self):
         self.check('uneven')

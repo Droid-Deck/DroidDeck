@@ -732,7 +732,7 @@ void droiddeck_color_frame_shown(const struct droiddeck_color *c, int path, uint
 static struct vkp_draw draw;
 static void frame(void) {
     frame_number++;
-    assert(sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL) >= 0);
+    assert(sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL, NULL) >= 0);
 }
 static void drain(void) {
     for (int i = 0; i < 200; i++) { finish(1); sc_layer_queue_pump(0); refresh(); }
@@ -908,7 +908,7 @@ static void tier2_rot_crop(void) {
         present_set_zoom(cases[c].zoom);
         for (int i = 0; i < 4; i++) {
             frame_number++;
-            assert(sc_layer_present_generated(&draw, 1, NULL, 1280, 720, 1, NULL) >= 0);
+            assert(sc_layer_present_generated(&draw, 1, NULL, 1280, 720, 1, NULL, NULL) >= 0);
             for (int e = 0; e < 3; e++) { finish(1); sc_layer_queue_pump(0); refresh(); }
         }
         drain();
@@ -936,7 +936,7 @@ static void tier2_rot_crop(void) {
         present_set_zoom(ov_cases[c].zoom);
         for (int i = 0; i < 4; i++) {
             frame_number++;
-            assert(sc_layer_present_generated(&draw, 1, NULL, 1280, 720, 1, NULL) >= 0);
+            assert(sc_layer_present_generated(&draw, 1, NULL, 1280, 720, 1, NULL, NULL) >= 0);
             for (int e = 0; e < 3; e++) { finish(1); sc_layer_queue_pump(0); refresh(); }
         }
         drain();
@@ -1090,7 +1090,7 @@ static void refused(const char *what) {
     for (int i = 0; i < 20; i++) { frame(); finish(3); sc_layer_queue_pump(0); refresh(); }
     if (!strcmp(what, "frame")) fail_submit = 1;
     frame_number++;
-    sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL);
+    sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL, NULL);
     fail_submit = 0;
     frame();
     finish(2);
