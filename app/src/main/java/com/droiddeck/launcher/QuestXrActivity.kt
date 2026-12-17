@@ -29,18 +29,18 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
     }
 
     fun onXrActive(active: Boolean) {
-        XrPanels.setDrawing(active)
-        if (active) {
-            check(CompositorHost.isStarted) { "DroidDeck compositor is not running" }
-            SessionService.resume(this)
-            WaylandCompositor.nativeSetCardboard(false, 1, 0.064f, 3f, 4f, 0f, 0f, 90f, 0f, 0f, false, 0f)
-            WaylandCompositor.nativeSetFrameGenArmed(false, 0, 0)
-            WaylandCompositor.nativeSetZeroCopy(false)
-            CompositorHost.attachXr()
-            WaylandCompositor.nativeVsync(System.nanoTime())
-            check(WaylandCompositor.nativeWaitSurface(3000)) { "XR frame GPU handshake timed out" }
+        var ready = false
+        try {
+            if (active) {
+                check(CompositorHost.isStarted) { "DroidDeck compositor is not running" }
+                SessionService.resume(this)
+                CompositorHost.attachXr()
+                ready = true
+            }
+        } finally {
+            XrPanels.setDrawing(ready)
+            SessionService.setXrActivityVisible(this, ready)
         }
-        SessionService.setXrActivityVisible(this, active)
         if (active) startSteamVr()
     }
 

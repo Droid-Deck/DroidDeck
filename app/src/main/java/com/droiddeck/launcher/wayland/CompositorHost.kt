@@ -70,6 +70,7 @@ object CompositorHost {
         layerFpsLimit: Int = fpsLimit,
     ): Boolean {
         WaylandCompositor.nativeSetClockControl(java.io.File(context.filesDir, "${com.droiddeck.launcher.runtime.LinuxRuntime.DIR}/tmp/.dd-clock").path)
+        xrHandoff.supersede()
         ownVsyncThread = SessionPrefs.vsyncThread(context)
         WaylandCompositor.nativeSetRenderOnCommit(SessionPrefs.renderOnCommit(context))
         blackFrameInsertion = SessionPrefs.blackFrameInsertion(context)
@@ -133,10 +134,12 @@ object CompositorHost {
     fun resize(surface: Surface, rearm: () -> Unit) {
         if (!started) return
         WaylandCompositor.nativeSetFrameGenArmed(false, 0, 0)
+        xrHandoff.supersede()
         WaylandCompositor.nativeLog("screen", "surface resized: rebinding the window, frame generation re-armed after")
         WaylandCompositor.nativeSetSurface(null)
         attached = surface
         WaylandCompositor.nativeSetSurface(surface)
+        resumeVsync()
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(rearm, 600)
     }
 
@@ -149,18 +152,42 @@ object CompositorHost {
 
     private var attached: Surface? = null
 
-    @Synchronized
-    fun attachXr() {
-        check(started) { "DroidDeck compositor is not running" }
-        pauseVsync()
-        attached = null
-        WaylandCompositor.nativeSetSurface(null)
-    }
+    private val xrHandoff = XrHandoff(this)
+
+    fun attachXr() = xrHandoff.transfer(
+        suspendScreen = {
+            check(started) { "DroidDeck compositor is not running" }
+            val screen = attached
+            val ticking = vsyncRunning
+            fun restore() {
+                if (screen != null && screen.isValid) {
+                    WaylandCompositor.nativeSetSurface(screen)
+                    if (ticking) resumeVsync()
+                } else {
+                    attached = null
+                }
+            }
+            WaylandCompositor.nativeSetSurface(null)
+            pauseVsync()
+            ::restore
+        },
+        awaitRelease = {
+            WaylandCompositor.nativeVsync(System.nanoTime())
+            WaylandCompositor.nativeWaitSurface(3000)
+        },
+        activate = {
+            WaylandCompositor.nativeSetCardboard(false, 1, 0.064f, 3f, 4f, 0f, 0f, 90f, 0f, 0f, false, 0f)
+            WaylandCompositor.nativeSetFrameGenArmed(false, 0, 0)
+            WaylandCompositor.nativeSetZeroCopy(false)
+            attached = null
+        },
+    )
 
     @Synchronized
     fun detach(surface: Surface?) {
         if (!started) return
         if (surface != null && attached != null && attached !== surface) return
+        xrHandoff.supersede()
         attached = null
         pauseVsync()
         WaylandCompositor.nativeSetSurface(null)
@@ -172,7 +199,9 @@ object CompositorHost {
         vsyncRunning = true
         WaylandCompositor.nativeLog("screen", if (ownVsyncThread) "screen tick runs on its own display-priority thread" else "screen tick runs on the main thread")
         if (!ownVsyncThread) {
-            postVsync(generation)
+            val main = android.os.Looper.getMainLooper()
+            if (android.os.Looper.myLooper() == main) postVsync(generation)
+            else Handler(main).post { if (generation == vsyncGeneration && vsyncRunning) postVsync(generation) }
             return
         }
         vsyncHandler.post { postVsync(generation) }
@@ -184,6 +213,7 @@ object CompositorHost {
 
     @Synchronized
     fun newSession() {
+        xrHandoff.supersede()
         WaylandCompositor.nativeSetClockControl(null)
         if (started) WaylandCompositor.nativeResetFirstFrame()
     }
