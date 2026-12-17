@@ -815,7 +815,9 @@ object ComponentsManager {
         val active = state.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(comp)
         val queued = state.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(comp)
         if (active == null || active.optString("file") != expectedFile || !active.optBoolean("auto") ||
-            active.optString("protonVersion") != p.version || (queued != null && !queued.optBoolean("auto"))) return@synchronized false
+            active.optString("protonVersion") != p.version ||
+            SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO ||
+            (queued != null && (!queued.optBoolean("auto") || queued.optBoolean("rollback")))) return@synchronized false
         if (targetFile == ComponentUpdates.ORIGINAL) {
             val original = File(originalsDir(context), "${p.id}/${safeName(p.version)}/$comp.wcp")
             if (!original.isFile) return@synchronized false
@@ -922,7 +924,8 @@ object ComponentsManager {
                     }
                     if (managed(comp)) continue
                     if (comp == "dxvk" && q.optBoolean("rollback") &&
-                        (p.version != q.optString("rollbackExpectedVersion") ||
+                        (SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO ||
+                            p.version != q.optString("rollbackExpectedVersion") ||
                             state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)?.let {
                                 it.optString("file") != q.optString("rollbackExpectedFile") || it.optString("protonVersion") != q.optString("rollbackExpectedVersion") || !it.optBoolean("auto")
                             } != false)) {
@@ -1125,6 +1128,13 @@ object ComponentsManager {
             wanted.forEach { (comp, entry) ->
                 if (comp == "fex" && !fexFits(target.dir.name, entry.optString("file"))) return@forEach
                 if (active?.has(comp) != true && !queued.has(comp)) {
+                    if (comp == "dxvk" && entry.optBoolean("auto") && entry.optString("file").startsWith("DD-dxvk-")) {
+                        val baseline = active?.optJSONObject(comp)
+                        entry.put("trial", true)
+                            .put("trialExpectedVersion", target.version)
+                            .put("trialExpectedFile", baseline?.optString("file").orEmpty())
+                            .put("trialExpectedSelectionAt", baseline?.optLong("at", -1L) ?: -1L)
+                    }
                     queued.put(comp, entry)
                     changed = true
                 }
@@ -1141,7 +1151,11 @@ object ComponentsManager {
                 val file = entry.optString("file")
                 if (comp in COMPONENTS && file.endsWith(".wcp") && present(file)) {
                     put(comp, JSONObject().put("kind", "package").put("file", file).put("label", entry.optString("label"))
-                        .apply { if (entry.optBoolean("auto")) put("auto", true); if (entry.optBoolean("bridge")) put("bridge", true) })
+                        .apply {
+                        if (entry.optBoolean("auto")) put("auto", true)
+                        if (entry.optBoolean("bridge")) put("bridge", true)
+                        if (comp == "dxvk" && entry.optBoolean("auto") && entry.optLong("trialGeneration", -1L) >= 0L) put("trial", true)
+                    })
                 }
             }
         }
@@ -1669,7 +1683,7 @@ object ComponentsManager {
                 val activeFile = active?.optString("file").orEmpty()
                 val legacyDefault = dxvkAuto && activeFile in setOf("dxvk-2.7.1-linux.wcp", "dxvk-gplasync-3.2.1-a6xx-1-linux.wcp")
                 val mayAdvanceAuto = dxvkAuto && active?.optBoolean("auto") == true && activeFile in replaces
-                covers(p) && (queued == null || queued.optBoolean("auto")) &&
+                covers(p) && (queued == null || queued.optBoolean("auto") && !queued.optBoolean("rollback")) &&
                     (forcedPackageWanted(activeFile, current) ||
                     (auto && autoChoiceStale(active, rule.file)) ||
                     (replaces.isNotEmpty() && current && activeFile in replaces && (legacyDefault || mayAdvanceAuto)))
@@ -1692,6 +1706,9 @@ object ComponentsManager {
                     val actualQueued = latest.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(rule.comp)?.toString()
                     if (expectedActive != actualActive || expectedQueued != actualQueued) {
                         Log.i(TAG, "${p.name}: keeping the newer ${LABEL[rule.comp]} selection")
+                        null
+                    } else if (actualQueued?.let { runCatching { JSONObject(it).optBoolean("rollback") }.getOrDefault(false) } == true) {
+                        Log.i(TAG, "${p.name}: preserving the queued DXVK rollback")
                         null
                     } else {
                         val queued = latest.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(rule.comp)
