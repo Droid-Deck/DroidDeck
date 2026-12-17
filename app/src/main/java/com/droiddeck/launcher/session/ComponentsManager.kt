@@ -903,7 +903,7 @@ object ComponentsManager {
                         comps.remove(comp)
                         continue
                     }
-                    if (comp == "dxvk" && auto && !q.optBoolean("bridge") && !q.optBoolean("rollback") &&
+                    if (comp == "dxvk" && auto && !q.optBoolean("bridge") &&
                         hardwareDxvk(context) && SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO) {
                         comps.remove(comp)
                         continue
@@ -919,7 +919,7 @@ object ComponentsManager {
                             applyPackage(context, p, packageInfo(context, wcp), wcp, state, auto, q.optBoolean("bridge"))
                             if (comp == "dxvk" && auto && q.optBoolean("trial") &&
                                 GpuInfo.detect().family == GpuInfo.Family.A6XX && wcp.name.startsWith("DD-dxvk-")) {
-                                trials.add(ForcedDxvkTrial(p, previous, wcp.name))
+                                trials.add(ForcedDxvkTrial(p, previous, wcp.name, state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)?.optLong("at", -1L) ?: -1L))
                             }
                         }
                         done += "${LABEL[comp]} ${q.optString("label")} → ${p.name}"
@@ -932,7 +932,7 @@ object ComponentsManager {
             done
         }
 
-        trials.forEach { ComponentUpdater.recordForcedDxvkTrial(context, it.proton, it.previous, it.target) }
+        trials.forEach { ComponentUpdater.recordForcedDxvkTrial(context, it.proton, it.previous, it.target, it.generation) }
         return result
     }
 
@@ -1407,7 +1407,11 @@ object ComponentsManager {
 
     data class Choice(val file: String, val auto: Boolean, val protonVersion: String)
 
-    internal data class ForcedDxvkTrial(val proton: Proton, val previous: String, val target: String)
+    internal data class ForcedDxvkTrial(val proton: Proton, val previous: String, val target: String, val generation: Long)
+
+    internal fun activeTrialGeneration(context: Context, protonId: String): Long = synchronized(lock) {
+        loadState(context).optJSONObject("active")?.optJSONObject(protonId)?.optJSONObject("dxvk")?.optLong("at", -1L) ?: -1L
+    }
 
     fun activeChoices(context: Context): Map<String, Map<String, Choice>> = synchronized(lock) {
         val active = loadState(context).optJSONObject("active") ?: return emptyMap()
@@ -1503,7 +1507,7 @@ object ComponentsManager {
             recordedTrials = trials,
             rejectedDxvkNightlies = rejected,
         ) }
-        trials.forEach { ComponentUpdater.recordForcedDxvkTrial(context, it.proton, it.previous, it.target) }
+        trials.forEach { ComponentUpdater.recordForcedDxvkTrial(context, it.proton, it.previous, it.target, it.generation) }
         return result
     }
 
@@ -1654,7 +1658,7 @@ object ComponentsManager {
                             if (automatic && followsAutoNightly) {
                                 val previous = expectedActive?.let { JSONObject(it) }
                                     ?.takeIf { it.optString("protonVersion") == p.version }?.optString("file").orEmpty()
-                                recordedTrials.add(ForcedDxvkTrial(p, previous, rule.file))
+                                recordedTrials.add(ForcedDxvkTrial(p, previous, rule.file, activeTrialGeneration(context, p.id)))
                             }
                             result
                         }
