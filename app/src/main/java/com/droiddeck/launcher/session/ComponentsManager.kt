@@ -1758,8 +1758,10 @@ object ComponentsManager {
                             val actualActive = latest.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(rule.comp)?.toString()
                             val expectedQueued = state.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(rule.comp)?.toString()
                             val actualQueued = latest.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(rule.comp)?.toString()
-                            if (expectedActive != actualActive || expectedQueued != actualQueued ||
-                                actualQueued?.let { runCatching { JSONObject(it).optBoolean("rollback") }.getOrDefault(false) } == true) {
+                            val queuedEntry = actualQueued?.let { runCatching { JSONObject(it) }.getOrNull() }
+                            val queuedRollback = queuedEntry?.optBoolean("rollback") == true
+                            val queuedManual = queuedEntry != null && !queuedEntry.optBoolean("auto")
+                            if (expectedActive != actualActive || expectedQueued != actualQueued || queuedRollback || queuedManual) {
                                 null
                             } else {
                                 val wcp = File(packagesDir(context), safeName(fallback.file))
