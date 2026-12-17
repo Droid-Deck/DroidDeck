@@ -70,6 +70,7 @@ import com.droiddeck.launcher.R
 import com.droiddeck.launcher.frontend.AddedGameArt
 import com.droiddeck.launcher.frontend.AddedGameEdits
 import com.droiddeck.launcher.frontend.AddedGames
+import com.droiddeck.launcher.frontend.LaunchOptionSuggestions
 import com.droiddeck.launcher.frontend.LogoPosition
 import com.droiddeck.launcher.frontend.SoundtrackCollectionArt
 import com.droiddeck.launcher.frontend.SteamGameArt
@@ -274,7 +275,10 @@ private fun ArtOnlyEditor(
 }
 
 @Composable
-internal fun SteamLaunchOptionsPanel(appId: Int) {
+internal fun SteamLaunchOptionsPanel(
+    appId: Int,
+    suggestions: List<LaunchOptionSuggestions.Suggestion> = emptyList(),
+) {
     val app = LocalContext.current.applicationContext
     val colors = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
@@ -284,38 +288,8 @@ internal fun SteamLaunchOptionsPanel(appId: Int) {
     var saving by remember(appId) { mutableStateOf(false) }
     var loading by remember(appId) { mutableStateOf(false) }
     var error by remember(appId) { mutableStateOf<Int?>(null) }
-    LaunchedEffect(appId, version) {
-        options = withContext(Dispatchers.IO) { SteamLaunchOptions.current(app, appId) } ?: options.orEmpty()
-        loading = false
-    }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    DisposableEffect(lifecycle, appId) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME && !saving) {
-                loading = true
-                version++
-            }
-        }
-        lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
-    }
-    Column(Modifier.fillMaxWidth().tabPanel(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        val value = options
-        MenuItem(
-            stringResource(R.string.edit_launch_options), checked = false, enabled = value != null && !saving && !loading,
-            detail = if (value == null || saving || loading) "…" else value.ifEmpty { "—" },
-        ) { if (!saving && !loading) options?.let { editing = it } }
-        val message = error
-        Text(
-            stringResource(message ?: R.string.edit_launch_options_steam_hint),
-            fontSize = 12.sp,
-            color = if (message == null) colors.onSurfaceVariant else colors.error,
-            modifier = Modifier.padding(start = 4.dp),
-        )
-    }
-    val before = editing
-    if (before != null) TextEntryDialog(stringResource(R.string.edit_launch_options), before, onDismiss = { editing = null }) { value ->
-        if (saving || value == before.trim()) return@TextEntryDialog
+    fun saveOptions(value: String, before: String) {
+        if (saving || value == before.trim()) return
         saving = true
         scope.launch {
             try {
@@ -336,6 +310,50 @@ internal fun SteamLaunchOptionsPanel(appId: Int) {
                 saving = false
             }
         }
+    }
+    LaunchedEffect(appId, version) {
+        options = withContext(Dispatchers.IO) { SteamLaunchOptions.current(app, appId) } ?: options.orEmpty()
+        loading = false
+    }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, appId) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && !saving) {
+                loading = true
+                version++
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    Column(Modifier.fillMaxWidth().tabPanel(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        val value = options
+        val ready = value != null && !saving && !loading
+        MenuItem(
+            stringResource(R.string.edit_launch_options), checked = false, enabled = ready,
+            detail = if (!ready) "…" else value.ifEmpty { "—" },
+        ) { if (ready) options?.let { editing = it } }
+        for (suggestion in suggestions) {
+            val checked = value != null && LaunchOptionSuggestions.isEnabled(value, suggestion.flag)
+            MenuItem(
+                stringResource(suggestion.labelRes), checked = checked, enabled = ready,
+                detail = suggestion.flag,
+            ) {
+                val current = options ?: return@MenuItem
+                saveOptions(LaunchOptionSuggestions.toggle(current, suggestion.flag), current)
+            }
+        }
+        val message = error
+        Text(
+            stringResource(message ?: R.string.edit_launch_options_steam_hint),
+            fontSize = 12.sp,
+            color = if (message == null) colors.onSurfaceVariant else colors.error,
+            modifier = Modifier.padding(start = 4.dp),
+        )
+    }
+    val before = editing
+    if (before != null) TextEntryDialog(stringResource(R.string.edit_launch_options), before, onDismiss = { editing = null }) { value ->
+        saveOptions(value, before)
     }
 }
 
