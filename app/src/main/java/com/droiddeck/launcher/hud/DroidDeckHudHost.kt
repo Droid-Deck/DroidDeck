@@ -85,7 +85,8 @@ class DroidDeckHudHost(context: Context) {
     private val listener = object : WaylandCompositor.GameListener {
         override fun onGameSurface(window: String?, gpuName: String?) {
             if (!gpuName.isNullOrBlank()) handler.post { this@DroidDeckHudHost.gpuName = cleanGpuName(gpuName) }
-            if (window != null && window != lastWindow) {
+            if (window == null) lastWindow = null
+            else if (window != lastWindow) {
                 lastWindow = window
                 handler.post {
                     onPresentingWindowChanged?.invoke()
@@ -299,6 +300,7 @@ class DroidDeckHudHost(context: Context) {
     private fun refreshLabels(hud: DroidDeckHudView) {
         if (feed.engine.isNotBlank() && !feed.steamFocused) engine = feed.engine
         hud.setEngineLabel(engine)
+        hud.setDisplayServer(hudDisplayServer(lastWindow))
         if (gpuName.isNotBlank()) hud.setGpuModel(gpuName)
         val rows = hud.enabledRows
         if ("showResolution" in rows) {
