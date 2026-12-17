@@ -359,22 +359,23 @@ static int g_mirror_capture;
 extern volatile int g_display_buffer_driver;
 extern void droiddeck_on_overlay_planes(int planes);
 static int g_overlay_planes_told = -1;
+static int g_overlay_retry_pending;
 
 static void tell_overlay_planes(int64_t now) {
-    static int64_t affordable_since, last_retry, retry_delay;
+    static int64_t affordable_since, retry_delay;
     const int planes = (g_zero_copy && g_display_buffer_driver) ? (sc_layer_overlay_affordable() ? 1 : 0) : -1;
     if (planes != 1) affordable_since = 0;
     if (planes == g_overlay_planes_told) return;
     if (planes < 0) {
-        last_retry = 0;
+        g_overlay_retry_pending = 0;
     } else if (planes == 0) {
-        retry_delay = last_retry && now - last_retry < 1000000000LL ? 60000000000LL : 2000000000LL;
+        retry_delay = g_overlay_retry_pending ? 60000000000LL : 2000000000LL;
     } else if (g_overlay_planes_told == 0) {
         /* Gamescope's combined image is output-sized even while the game is scaled.
          * Retrying immediately makes the two compositors alternate on every update. */
         if (!affordable_since || now < affordable_since) affordable_since = now;
         if (now - affordable_since < retry_delay) return;
-        last_retry = now;
+        g_overlay_retry_pending = 1;
     }
     g_overlay_planes_told = planes;
     droiddeck_on_overlay_planes(planes);
@@ -3446,7 +3447,9 @@ static void render_scene(int64_t scene_clock_ns) {
             int go[8];
             if (!ov_done && over == 1 && li >= 0 && vkp_map_draw(&dl.d[li + 1], go))
                 ov = sc_layer_present_overlay(dl.d[li + 1].img, go, dl.d[li + 1].blend) == 0 ? 1 : -1;
-            if (ov <= 0) sc_layer_hide_overlay();
+            /* The convar may take several tries to reach Gamescope. Only a working split proves recovery. */
+            if (ov > 0) g_overlay_retry_pending = 0;
+            else sc_layer_hide_overlay();
             if (ov < 0) {
                 settle_unwaited();
                 sc_layer_hide();

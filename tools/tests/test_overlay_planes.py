@@ -17,6 +17,7 @@ class OverlayPlanesTest(unittest.TestCase):
 #include <assert.h>
 #include <stdint.h>
 static int g_zero_copy = 1, g_display_buffer_driver = 1, g_overlay_planes_told = -1;
+static int g_overlay_retry_pending;
 static int affordable = 1, changes, applied;
 static int sc_layer_overlay_affordable(void) { return affordable; }
 static void droiddeck_on_overlay_planes(int planes) { changes++; applied = planes; }
@@ -36,27 +37,39 @@ int main(void) {
     affordable = 1;
     tell_overlay_planes(63000*ms);
     assert(changes == 5 && applied == 1);
+    assert(g_overlay_retry_pending);
+    // The command is retried twice while Gamescope still shows the combined image.
+    tell_overlay_planes(67000*ms);
     affordable = 0;
-    tell_overlay_planes(65000*ms);
-    affordable = 1;
-    tell_overlay_planes(65100*ms);
-    affordable = 0;
-    tell_overlay_planes(66100*ms);
-    affordable = 1;
     tell_overlay_planes(67100*ms);
+    affordable = 1;
+    tell_overlay_planes(67200*ms);
+    tell_overlay_planes(70200*ms);
     assert(applied == 0);
-    tell_overlay_planes(69100*ms);
+    tell_overlay_planes(127200*ms);
+    assert(applied == 1);
+    g_overlay_retry_pending = 0;
+    affordable = 0;
+    tell_overlay_planes(127300*ms);
+    affordable = 1;
+    tell_overlay_planes(127400*ms);
+    affordable = 0;
+    tell_overlay_planes(128400*ms);
+    affordable = 1;
+    tell_overlay_planes(129400*ms);
+    assert(applied == 0);
+    tell_overlay_planes(131400*ms);
     assert(applied == 1);
     affordable = 0;
-    tell_overlay_planes(69200*ms);
+    tell_overlay_planes(131500*ms);
     g_zero_copy = 0;
-    tell_overlay_planes(69300*ms);
-    assert(applied == -1);
+    tell_overlay_planes(131600*ms);
+    assert(applied == -1 && !g_overlay_retry_pending);
     g_zero_copy = affordable = 1;
-    tell_overlay_planes(69400*ms);
+    tell_overlay_planes(131700*ms);
     assert(applied == 1);
     g_display_buffer_driver = 0;
-    tell_overlay_planes(69500*ms);
+    tell_overlay_planes(131800*ms);
     assert(applied == -1);
 }
 """
