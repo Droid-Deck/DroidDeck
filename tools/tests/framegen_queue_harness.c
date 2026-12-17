@@ -686,11 +686,11 @@ static void refused(const char *what) {
 }
 
 /* A bit per Wayland request. A terminal event consumes it, even if its surface lives on. */
-struct wl_list { unsigned requests; };
+struct wl_list { uint64_t requests; };
 struct surface { struct wl_list feedback; struct surface *children, *child_link; };
 #define wl_list_for_each(it, list, link) for ((it) = *(list); (it); (it) = (it)->link)
 static struct { unsigned undrawn; } g_pace;
-static unsigned presented, discarded;
+static uint64_t presented, discarded;
 static int64_t when;
 static int64_t now_ns(void) { return now; }
 static int64_t presented_ns(int64_t t) { return t; }
@@ -700,7 +700,7 @@ static void wl_list_insert_list(struct wl_list *list, struct wl_list *from) { li
 static unsigned feedback_discard_all(struct wl_list *list) {
     assert(!(list->requests & (presented | discarded)));
     discarded |= list->requests;
-    unsigned n = __builtin_popcount(list->requests);
+    unsigned n = __builtin_popcountll(list->requests);
     wl_list_init(list);
     return n;
 }
@@ -736,7 +736,7 @@ static struct wl_event_source {
     int fd;
     int (*callback)(int, uint32_t, void *);
     void *data;
-} watch, events[32], *g_pictures_source, *g_answer_source;
+} watch, events[64], *g_pictures_source, *g_answer_source;
 static int fail_watch, watches, removals;
 static struct wl_display *g_display;
 static struct wl_event_loop *wl_display_get_event_loop(struct wl_display *d) { return NULL; }
@@ -748,7 +748,7 @@ static struct wl_event_source *wl_event_loop_add_fd(struct wl_event_loop *loop, 
     assert(fd >= 0);
     if (cb != on_pictures_finished) {
         if (fail_feedback_watch) return NULL;
-        for (int i = 0; i < 32; i++) {
+        for (int i = 0; i < 64; i++) {
             if (events[i].callback) continue;
             events[i] = (struct wl_event_source){fd, cb, data};
             return &events[i];
@@ -765,7 +765,7 @@ static void wl_event_source_remove(struct wl_event_source *source) {
     else source->callback = NULL;
 }
 static void dispatch_feedback(void) {
-    for (int i = 0; i < 32; i++) {
+    for (int i = 0; i < 64; i++) {
         struct wl_event_source *e = &events[i];
         if (!e->callback) continue;
         struct pollfd p = {e->fd, POLLIN, 0};
@@ -775,7 +775,7 @@ static void dispatch_feedback(void) {
 #include "queued_feedback.inc"
 #undef ioctl
 
-static void tracked_frame(struct surface *s, unsigned requests) {
+static void tracked_frame(struct surface *s, uint64_t requests) {
     struct sc_layer_submission submission;
     s->feedback.requests = requests;
     frame_number++;
@@ -819,8 +819,9 @@ static void gpu_failure(void) {
 
 static void display_handoff(int first_status) {
     struct surface old = {0}, next = {0};
-    const unsigned n = sizeof(g_queued_feedback) / sizeof(g_queued_feedback[0]);
+    const unsigned n = sizeof(g_queued_feedback) / sizeof(g_queued_feedback[0]) / 2;
     assert(n < 31);
+    const unsigned overflow = 1u << (n + 1);
     display_fence = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     assert(display_fence >= 0);
     const int first = display_fence;
@@ -833,7 +834,12 @@ static void display_handoff(int first_status) {
         between(1);
     }
     assert(!presented && !discarded);
-    sc_layer_select_surface(&next);
+    const int before = nshown;
+    tracked_frame(&old, overflow);
+    between(1);
+    assert(nshown == before && !presented && discarded == overflow);
+    struct surface *receiver = first_status ? &old : &next;
+    sc_layer_select_surface(receiver);
     int delayed = display_fence;
     display_fence = -1;
     if (first_status) {
@@ -841,19 +847,54 @@ static void display_handoff(int first_status) {
         fence_status = first_status;
         assert(eventfd_write(first, 1) == 0);   /* signalled before Wayland dispatch */
     }
-    tracked_frame(&next, 1u << n);
-    const unsigned shown_first = first_status > 0;
-    assert(presented == shown_first && discarded == !shown_first);
-    if (shown_first) assert(when == (fence_points > 4 ? now : fence_timestamp));
-    close(first);
+    tracked_frame(receiver, 1u << n);
+    const unsigned dropped = overflow | (first_status < 0);
+    assert(presented == (unsigned)(first_status > 0) && discarded == dropped);
+    if (first_status > 0) assert(when == (fence_points > 4 ? now : fence_timestamp));
     fence_status = 1;
     between(1);
-    assert(presented == ((1u << n) | shown_first) && discarded == !shown_first);
+    assert(presented == ((1u << n) | (first_status > 0)) && discarded == dropped);
+    if (!first_status) {
+        fence_timestamp = now - PERIOD;
+        assert(eventfd_write(first, 1) == 0);
+        dispatch_feedback();
+        assert(presented == ((1u << n) | 1) && when == fence_timestamp && discarded == overflow);
+    }
+    close(first);
     assert(eventfd_write(delayed, 1) == 0);
     dispatch_feedback();
     close(delayed);
-    assert(presented == (2u << n) - 2 + shown_first && discarded == !shown_first);
-    for (int i = 0; i < 32; i++) assert(!events[i].callback);
+    assert(presented == (2u << n) - 2 + (first_status >= 0) && discarded == dropped);
+    for (int i = 0; i < 64; i++) assert(!events[i].callback);
+}
+
+static void display_full(void) {
+    struct surface a = {0}, b = {0}, c = {0};
+    const unsigned n = sizeof(g_queued_feedback) / sizeof(g_queued_feedback[0]);
+    assert(n < 63);
+    display_fence = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    assert(display_fence >= 0);
+    for (unsigned i = 0; i < n; i++) {
+        struct surface *s = i < n / 2 ? &a : &b;
+        sc_layer_select_surface(s);
+        tracked_frame(s, UINT64_C(1) << i);
+        between(1);
+    }
+    assert(!presented && !discarded);
+    const int before = nshown;
+    const uint64_t overflow = UINT64_C(1) << n;
+    sc_layer_select_surface(&c);
+    tracked_frame(&c, overflow);
+    between(1);
+    assert(nshown == before && !presented && discarded == overflow);
+    assert(eventfd_write(display_fence, 1) == 0);
+    close(display_fence);
+    display_fence = -1;
+    tracked_frame(&c, overflow << 1);   /* one ready slot is enough before dispatch */
+    assert(presented == 1 && discarded == overflow);
+    between(1);
+    assert(presented == ((overflow - 1) | (overflow << 1)) && discarded == overflow);
+    for (int i = 0; i < 64; i++) assert(!events[i].callback);
 }
 
 static void display_teardown(void) {
@@ -898,7 +939,7 @@ static void display_teardown(void) {
     assert(presented == 39 && when == completed_at && discarded == 24);
     defer_dispatch = 0;
     dispatch_feedback();
-    for (int i = 0; i < 32; i++) assert(!events[i].callback);
+    for (int i = 0; i < 64; i++) assert(!events[i].callback);
 }
 
 static void display_completion(void) {
@@ -936,10 +977,11 @@ static void display_completion(void) {
     drain();
     assert(presented == 17 && discarded == 14);
     fail_feedback_watch = 1;
+    const int before = nshown;
     tracked_frame(&s, 32);
     between(1);
-    assert(discarded == 46 && presented == 17);
-    for (int i = 0; i < 32; i++) assert(!events[i].callback);
+    assert(discarded == 46 && presented == 17 && nshown == before);
+    for (int i = 0; i < 64; i++) assert(!events[i].callback);
 }
 
 static void feedback_drop(void) {
@@ -1102,6 +1144,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "display-completion")) display_completion();
     else if (!strcmp(name, "display-teardown")) display_teardown();
     else if (!strcmp(name, "display-handoff")) display_handoff(0);
+    else if (!strcmp(name, "display-full")) display_full();
     else if (!strcmp(name, "display-ready")) display_handoff(1);
     else if (!strcmp(name, "display-failed")) display_handoff(-EIO);
     else if (!strcmp(name, "display-many")) { fence_points = 5; display_handoff(1); }

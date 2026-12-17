@@ -1364,7 +1364,7 @@ static struct queued_feedback {
     uint64_t serial;
     int wake, fence;
     int64_t completed_ns;
-} g_queued_feedback[VKP_QUEUE_FRAMES + 16];
+} g_queued_feedback[2 * (VKP_QUEUE_FRAMES + 16)];
 static pthread_mutex_t g_feedback_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static int64_t display_presented_ns(int fd) {
@@ -1453,17 +1453,32 @@ static int on_picture_completed(int fd, uint32_t mask, void *data) {
     return 0;
 }
 
-static struct queued_feedback *feedback_slot(void) {
-    struct queued_feedback *oldest = NULL;
-    for (size_t i = 0; i < sizeof(g_queued_feedback) / sizeof(g_queued_feedback[0]); i++) {
+/* One window can fill its usual queue and display backlog without taking the next
+ * window's slots. Never evict a picture already handed to SurfaceControl. */
+static struct queued_feedback *feedback_slot(struct surface *s) {
+    const size_t count = sizeof(g_queued_feedback) / sizeof(g_queued_feedback[0]);
+    struct queued_feedback *available = NULL;
+    size_t owned = 0;
+    for (size_t i = 0; i < count; i++) {
         struct queued_feedback *f = &g_queued_feedback[i];
-        if (!f->owner) return f;
-        /* Only OnComplete closes the wake fd on a live entry. A stalled display fence must not
-         * starve the next window, but a picture still in the GPU queue needs its slot. */
-        if (f->wake < 0 && (!oldest || f->serial < oldest->serial)) oldest = f;
+        if (!f->owner && !available) available = f;
+        if (f->owner == s) owned++;
     }
-    if (oldest) finish_feedback(oldest);
-    return oldest;
+    if (available && owned < count / 2) return available;
+
+    /* A render can get here before Wayland dispatches a ready fence. */
+    for (size_t i = 0; i < count; i++) {
+        struct queued_feedback *f = &g_queued_feedback[i];
+        if (!f->owner || f->wake >= 0 || (owned >= count / 2 && f->owner != s)) continue;
+        struct pollfd p = {.fd = f->fence, .events = POLLIN};
+        int r;
+        do { r = poll(&p, 1, 0); } while (r < 0 && errno == EINTR);
+        if (r > 0) {
+            finish_feedback(f);
+            return f;
+        }
+    }
+    return NULL;
 }
 
 static void layer_feedback(struct surface *s, struct sc_layer_submission submission) {
@@ -1474,15 +1489,14 @@ static void layer_feedback(struct surface *s, struct sc_layer_submission submiss
         return;
     }
     static uint64_t serial;
-    struct queued_feedback *f = feedback_slot();
+    struct queued_feedback *f = feedback_slot(s);
     int wake = f ? eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK) : -1;
     if (wake >= 0) {
         f->source = wl_event_loop_add_fd(wl_display_get_event_loop(g_display), wake,
                                          WL_EVENT_READABLE, on_picture_completed, f);
         if (!f->source) {
             close(wake);
-            g_pace.undrawn += feedback_discard_all(&s->feedback);
-            return;
+            goto unavailable;
         }
         pthread_mutex_lock(&g_feedback_lock);
         f->serial = ++serial;
@@ -1500,6 +1514,9 @@ static void layer_feedback(struct surface *s, struct sc_layer_submission submiss
         submission.queued->data = f;
         return;
     }
+unavailable:
+    /* This group is still in the GPU queue. Do not submit a picture we report as discarded. */
+    submission.queued->cancelled = 1;
     g_pace.undrawn += feedback_discard_all(&s->feedback);
 }
 

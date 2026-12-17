@@ -134,6 +134,9 @@ class FramegenQueueTest(unittest.TestCase):
     def test_a_new_window_gets_feedback_even_if_previous_display_fences_stall(self):
         self.check('display-handoff')
 
+    def test_full_feedback_pool_drops_only_unsubmitted_work_and_recovers(self):
+        self.check('display-full')
+
     def test_reusing_a_feedback_slot_honours_the_fence_before_wayland_dispatch(self):
         self.check('display-ready')
         self.check('display-failed')
