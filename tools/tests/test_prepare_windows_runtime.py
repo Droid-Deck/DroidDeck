@@ -58,6 +58,16 @@ class WindowsRuntimePreparationTest(unittest.TestCase):
             self.assertEqual(set(classifications), committed | local | new)
             self.assertTrue(all('never imported from donor' in value for value in classifications.values()))
 
+    def test_gamescope_sources_are_classified_as_built_including_local_changes(self):
+        committed = {'tools/gamescope/patches/0151-tiny-windows-lose-focus.patch',
+                     'tools/components/recipes/gamescope.sh'}
+        local = {'tools/gamescope/build-in-arch.sh'}
+        with mock.patch.object(prepare, 'changed', side_effect=[committed, local, committed]), \
+                mock.patch.object(prepare, 'git', side_effect=[prepare.DONOR_TREE.encode(), b'']):
+            classifications = prepare.check_sources()
+            self.assertEqual(set(classifications), committed | local)
+            self.assertTrue(all('supplied Gamescope archive replaces donor' in value for value in classifications.values()))
+
     def test_android_xr_entry_is_audited_as_an_android_source(self):
         entry = 'app/src/main/cpp/androidxr/android_xr.cpp'
         with tempfile.TemporaryDirectory() as folder, \
@@ -88,7 +98,7 @@ class WindowsRuntimePreparationTest(unittest.TestCase):
                     mock.patch.object(prepare, 'LOCAL_BUILD_PLUMBING', set()), \
                     mock.patch.object(prepare, 'source_assets', return_value={}), \
                     mock.patch.object(prepare, 'read_gamescope', return_value=({}, {
-                        'archive_sha256': 'hash', 'recipe': 'tools/components/recipes/gamescope.sh'})), \
+                        'archive_sha256': 'hash', 'origin': 'archive supplied to preparation; not verified'})), \
                     mock.patch.object(prepare, 'validate_tracked_assets', return_value={}), \
                     mock.patch.object(prepare, 'prepare_ime', return_value=({}, {})), \
                     mock.patch.object(prepare, 'git', return_value=b''), \
@@ -243,7 +253,7 @@ class WindowsRuntimePreparationTest(unittest.TestCase):
                     mock.patch.object(prepare, 'LOCAL_BUILD_PLUMBING', set()), \
                     mock.patch.object(prepare, 'source_assets', return_value={}), \
                     mock.patch.object(prepare, 'read_gamescope', return_value=({}, {
-                        'archive_sha256': 'hash', 'recipe': 'tools/components/recipes/gamescope.sh'})), \
+                        'archive_sha256': 'hash', 'origin': 'archive supplied to preparation; not verified'})), \
                     mock.patch.object(prepare, 'validate_tracked_assets', return_value={}), \
                     mock.patch.object(prepare, 'prepare_ime',
                                        return_value=(files, {'version': 1, 'files': {}})), \
@@ -275,7 +285,7 @@ class WindowsRuntimePreparationTest(unittest.TestCase):
                     mock.patch.object(prepare, 'LOCAL_BUILD_PLUMBING', set()), \
                     mock.patch.object(prepare, 'source_assets', return_value={}), \
                     mock.patch.object(prepare, 'read_gamescope', return_value=({}, {
-                        'archive_sha256': 'hash', 'recipe': 'tools/components/recipes/gamescope.sh'})), \
+                        'archive_sha256': 'hash', 'origin': 'archive supplied to preparation; not verified'})), \
                     mock.patch.object(prepare, 'validate_tracked_assets', return_value={}), \
                     mock.patch.object(prepare, 'prepare_ime',
                                       return_value=(files, {'version': 1, 'files': {}})) as prepare_ime, \

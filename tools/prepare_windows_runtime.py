@@ -2,8 +2,8 @@
 
 The donor was built from a CI merge, not just the PR head. Only unchanged
 components are reused. Session helpers come from this checkout, libblsession
-must be rebuilt for all three architectures, Gamescope comes from a
-build of tools/gamescope, and the VR components are rebuilt in Docker (or reused
+must be rebuilt for all three architectures, Gamescope comes from a supplied
+archive whose digest is recorded, and the VR components are rebuilt in Docker (or reused
 from a verified build manifest). Store engines are omitted (build with skipRust).
 """
 import argparse
@@ -83,6 +83,10 @@ def git(*args):
     return subprocess.check_output(['git', '-C', str(ROOT), *args])
 
 
+def is_gamescope_source(path):
+    return path.startswith('tools/gamescope/') or path == 'tools/components/recipes/gamescope.sh'
+
+
 def changed(base, target=None):
     args = ['diff', '--no-ext-diff', '--ignore-cr-at-eol', '--name-only', '-z', base]
     if target:
@@ -96,14 +100,15 @@ def check_sources():
     helper_sources = {path.relative_to(ROOT).as_posix() for path in source_assets()}
     reviewed = (LOCAL_BUILD_PLUMBING | LOCAL_ANDROID_SOURCES | IME_SOURCES |
                 (LOCAL_SESSION_HELPERS & helper_sources))
-    unexpected = {p for p in changed(AUDITED_SOURCE, 'HEAD') - reviewed if not vr_build.is_source(p)}
+    unexpected = {p for p in changed(AUDITED_SOURCE, 'HEAD') - reviewed
+                  if not vr_build.is_source(p) and not is_gamescope_source(p)}
     if unexpected:
         raise ValueError('Sources changed since the component audit:\n' + '\n'.join(sorted(unexpected)))
     local = changed('HEAD')
     untracked = set(filter(None, git('ls-files', '--others', '--exclude-standard', '-z',
                                     '--', *CHECK_PATHS).decode().split('\0')))
     unexpected = {p for p in (local - reviewed) | (untracked - LOCAL_ANDROID_SOURCES - IME_SOURCES)
-                  if not vr_build.is_source(p)}
+                  if not vr_build.is_source(p) and not is_gamescope_source(p)}
     if unexpected:
         raise ValueError('Unreviewed runtime/native/Rust changes:\n' + '\n'.join(sorted(unexpected)))
     classifications = {}
@@ -120,8 +125,8 @@ def check_sources():
             action = 'restaged from current source with LF line endings'
         elif path in {'tools/linuxfs/preload/net.c', 'tools/linuxfs/preload/webhelper.c'}:
             action = 'all three libblsession libraries rebuilt from current source'
-        elif path.startswith('tools/gamescope/') or path == 'tools/components/recipes/gamescope.sh':
-            action = 'Gamescope built from current tools/gamescope replaces donor'
+        elif is_gamescope_source(path):
+            action = 'Gamescope input; the supplied Gamescope archive replaces donor'
         elif path in {'tools/build_local.sh', 'tools/directaudio/fetch.sh'}:
             action = 'audited download/build cache plumbing; component inputs unchanged'
         elif path == 'app/src/main/cpp/waylandcomp/src/compositor.c':
@@ -172,7 +177,7 @@ def read_gamescope(path):
             files[name] = archive.extractfile(member).read()
     if set(files) != allowed:
         raise ValueError('Unexpected Gamescope archive payload: ' + ', '.join(files))
-    return files, {'archive_sha256': runtime.digest(path), 'recipe': 'tools/components/recipes/gamescope.sh'}
+    return files, {'archive_sha256': runtime.digest(path), 'origin': 'archive supplied to preparation; not verified'}
 
 
 def find_docker():
@@ -352,7 +357,7 @@ def prepare(apk, rebuilt_dir, gamescope, llvm_strip=None, rebuilt_vr=None, vk_in
         target = 'app/src/main/assets/linuxfs/' + name
         checked_output(target)
         plan[target] = data
-        origins[target] = 'Gamescope built from tools/gamescope'
+        origins[target] = 'Gamescope archive supplied to preparation'
     for name, data in vr_files.items():
         target = 'app/src/main/' + VR_PREFIX + name
         checked_output(target)
@@ -410,7 +415,7 @@ def prepare(apk, rebuilt_dir, gamescope, llvm_strip=None, rebuilt_vr=None, vk_in
     }
     output = ROOT / 'app/build/windows-runtime-provenance.json'
     output.write_text(json.dumps(provenance, indent=2, sort_keys=True) + '\n', encoding='utf-8')
-    print('Runtime inputs verified; donor components, rebuilt preloads, rebuilt VR and built Gamescope recorded.')
+    print('Runtime inputs verified; donor components, rebuilt preloads, rebuilt VR and the supplied Gamescope recorded.')
     print('Store engines omitted: build with -PskipRust=true.')
     print(output)
 

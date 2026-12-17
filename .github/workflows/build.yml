@@ -718,7 +718,10 @@ jobs:
         run: |
           set -euo pipefail
           zstd -dc app/build/gamescope-artifact/gamescope.tzst | tar -xf - -C app/src/main/assets/linuxfs
-          test -f app/src/main/assets/linuxfs/usr/local/bin/gamescope
+          for f in usr/local/bin/gamescope usr/lib/libVkLayer_FROG_gamescope_wsi_aarch64.so \
+              usr/local/share/droiddeck/gamescope-producer-acquire-v1; do
+            test -f "app/src/main/assets/linuxfs/$f"
+          done
 
       - name: Cache checksum-pinned pack inputs
         uses: actions/cache@v4

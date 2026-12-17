@@ -559,7 +559,10 @@ elif ! restore_step gamescope "${gamescope_key}" "${gamescope_out}"; then
     save_step gamescope "${gamescope_key}" "${gamescope_out}"
 fi
 zstd -dc "${gamescope_out}/gamescope.tzst" | tar -xf - -C "${linuxfs_dir}"
-test -f "${linuxfs_dir}/usr/local/bin/gamescope"
+for gamescope_file in usr/local/bin/gamescope usr/lib/libVkLayer_FROG_gamescope_wsi_aarch64.so \
+        usr/local/share/droiddeck/gamescope-producer-acquire-v1; do
+    test -f "${linuxfs_dir}/${gamescope_file}"
+done
 
 if [[ "${ci_components}" != 1 ]]; then
     comet_out="${linuxfs_dir}/usr/local/lib/droiddeck-comet"
