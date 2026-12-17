@@ -57,6 +57,8 @@ public final class PadBridge {
     private volatile java.util.function.IntPredicate excluded = id -> false;
     private final FakeInputWriter[] playerWriters = new FakeInputWriter[SLOTS];
     private final PadState[] playerStates = new PadState[SLOTS];
+    private final boolean[] physicalSelect = new boolean[SLOTS];
+    private final boolean[] touchpadSelect = new boolean[SLOTS];
     private final float[][] rawSticks = new float[SLOTS][4];
     private final Map<Integer, Boolean> rightStickLayouts = new HashMap<>();
     private final TriggerKey[][] keyTriggers = TriggerKey.slots(SLOTS);
@@ -415,7 +417,7 @@ public final class PadBridge {
             case KeyEvent.KEYCODE_BUTTON_L1: pad.press(4, pressed); break;
             case KeyEvent.KEYCODE_BUTTON_R1: pad.press(5, pressed); break;
             case KeyEvent.KEYCODE_BUTTON_SELECT:
-            case KeyEvent.KEYCODE_BACK: pad.press(6, pressed); break;
+            case KeyEvent.KEYCODE_BACK: physicalSelect[slot] = pressed; pad.press(6, pressed || touchpadSelect[slot]); break;
             case KeyEvent.KEYCODE_BUTTON_START:
             case KeyEvent.KEYCODE_MENU: pad.press(7, pressed); break;
             case KeyEvent.KEYCODE_BUTTON_THUMBL: pad.press(8, pressed); break;
@@ -455,19 +457,45 @@ public final class PadBridge {
 
     public synchronized boolean onTouchpadButton(MotionEvent event) {
         InputDevice pad = event.getDevice();
-        if (pad == null || isFromController(pad)) return false;
+        if (pad == null) return false;
         int action = event.getActionMasked();
         if (action != MotionEvent.ACTION_BUTTON_PRESS && action != MotionEvent.ACTION_BUTTON_RELEASE) return false;
-        String descriptor = pad.getDescriptor();
+        int slot = touchpadSlot(pad);
+        if (slot < 0) return false;
+        boolean pressed = action == MotionEvent.ACTION_BUTTON_PRESS;
+        touchpadSelect[slot] = pressed;
+        stateFor(slot).press(6, pressed || physicalSelect[slot]);
+        if (pressed) notePlayerInput();
+        publish(slot);
+        return true;
+    }
+
+    static boolean sameControllerFamily(InputDevice pad, InputDevice owner) {
+        if (pad.getVendorId() != owner.getVendorId() || pad.getProductId() != owner.getProductId()) return false;
+        return controllerName(pad.getName()).equals(controllerName(owner.getName()));
+    }
+
+    private static String controllerName(String name) {
+        if (name == null) return "";
+        String trimmed = name.trim();
+        return trimmed.endsWith(" Touchpad") ? trimmed.substring(0, trimmed.length() - " Touchpad".length()) : trimmed;
+    }
+
+    private int touchpadSlot(InputDevice pad) {
+        boolean combined = isFromController(pad);
+        int id = pad.getId();
         for (int slot = 0; slot < SLOTS; slot++) {
-            InputDevice owner = owners[slot] == NO_CONTROLLER ? null : InputDevice.getDevice(owners[slot]);
-            if (owner == null || !descriptor.equals(owner.getDescriptor())) continue;
-            stateFor(slot).press(6, action == MotionEvent.ACTION_BUTTON_PRESS);
-            if (action == MotionEvent.ACTION_BUTTON_PRESS) notePlayerInput();
-            publish(slot);
-            return true;
+            if (owners[slot] == id || partners[slot] == id) return slot;
         }
-        return false;
+        if (combined) return -1;
+        for (int slot = 0; slot < SLOTS; slot++) {
+            for (int member : new int[] {owners[slot], partners[slot]}) {
+                if (member == NO_CONTROLLER) continue;
+                InputDevice owner = InputDevice.getDevice(member);
+                if (owner != null && sameControllerFamily(pad, owner)) return slot;
+            }
+        }
+        return -1;
     }
 
     public synchronized void setStickDeadZone(int percent) {
@@ -510,6 +538,8 @@ public final class PadBridge {
 
     private void clearPlayerState(int slot) {
         stateFor(slot).clear();
+        physicalSelect[slot] = false;
+        touchpadSelect[slot] = false;
         retainedSticks[slot] = 0;
         Arrays.fill(rawSticks[slot], 0f);
         for (TriggerKey key : keyTriggers[slot]) key.reset();
