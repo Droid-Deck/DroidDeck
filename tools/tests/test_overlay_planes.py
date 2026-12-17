@@ -21,6 +21,11 @@ class OverlayPlanesTest(unittest.TestCase):
         program = """
 #include <assert.h>
 #include <stdint.h>
+#include <stddef.h>
+struct surface { int resource; };
+struct vkp_image { struct surface *owner; };
+static struct surface *surface_for_image(const struct vkp_image *image) { return image->owner; }
+static int wl_resource_get_client(int resource) { return resource / 10; }
 static int g_zero_copy = 1, g_display_buffer_driver = 1, g_overlay_planes_told = -1;
 static int g_overlay_retry_pending;
 static int affordable = 1, changes, applied;
@@ -55,11 +60,15 @@ int main(void) {
     assert(applied == 0);
     tell_overlay_planes(127200*ms);
     assert(applied == 1);
-    note_overlay_result(SC_OVERLAY_DROPPED);
+    struct surface game = {10}, split = {11}, host = {20};
+    struct vkp_image overlay = {&split}, unrelated = {&host};
+    note_overlay_result(SC_OVERLAY_SHOWN, &game, &unrelated);
     assert(g_overlay_retry_pending && !hides);
-    note_overlay_result(SC_OVERLAY_NONE);
+    note_overlay_result(SC_OVERLAY_DROPPED, &game, &overlay);
+    assert(g_overlay_retry_pending && !hides);
+    note_overlay_result(SC_OVERLAY_NONE, &game, NULL);
     assert(g_overlay_retry_pending && hides == 1);
-    note_overlay_result(SC_OVERLAY_SHOWN);
+    note_overlay_result(SC_OVERLAY_SHOWN, &game, &overlay);
     assert(!g_overlay_retry_pending && hides == 1);
     affordable = 0;
     tell_overlay_planes(127300*ms);
