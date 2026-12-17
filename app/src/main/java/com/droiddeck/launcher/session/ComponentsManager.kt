@@ -810,8 +810,16 @@ object ComponentsManager {
         val queued = state.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(comp)
         if (active == null || active.optString("file") != expectedFile || !active.optBoolean("auto") ||
             active.optString("protonVersion") != p.version || (queued != null && !queued.optBoolean("auto"))) return@synchronized false
-        if (targetFile == ComponentUpdates.ORIGINAL) restore(context, p.id, comp, safeName(p.version))
-        else swap(context, p.id, targetFile, auto = true, rollbackOwned = true,
+        if (targetFile == ComponentUpdates.ORIGINAL) {
+            restore(context, p.id, comp, safeName(p.version))
+            val latest = loadState(context)
+            val pending = latest.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(comp)
+            if (pending?.optString("kind") == "original") {
+                pending.put("rollback", true).put("rollbackExpectedFile", expectedFile)
+                    .put("rollbackExpectedVersion", p.version)
+                saveState(context, latest)
+            }
+        } else swap(context, p.id, targetFile, auto = true, rollbackOwned = true,
             rollbackExpectedFile = expectedFile, rollbackExpectedVersion = p.version)
         true
     }
