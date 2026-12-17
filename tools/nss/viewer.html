@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Odin 3 Portal · NSS comparison</title>
+<style>
+* {box-sizing:border-box}
+body {margin:0 auto;padding:2vw;max-width:1380px;background:#0c121b;color:#ebf2ff;font:16px system-ui}
+h1 {font-size:clamp(1.3rem,3vw,2rem);margin:0 0 .4rem}
+p {color:#acbdd4;margin:.4rem 0 1rem}
+header,footer {display:flex;gap:1rem;align-items:center;flex-wrap:wrap;margin:12px 0}
+label {display:flex;align-items:center;gap:.5rem;color:#b8c8de}
+select,button {border:1px solid #435572;border-radius:7px;padding:8px;background:#182638;color:white;font:inherit}
+select:focus,button:focus {outline:2px solid #53e2c2}
+canvas {width:100%;display:block;touch-action:none;cursor:ew-resize}
+input {accent-color:#53e2c2}
+#stats {font-variant-numeric:tabular-nums;color:#53e2c2}
+#stage {overflow:auto}
+#stage.zoom canvas {width:2560px;image-rendering:pixelated;touch-action:auto}
+small {color:#acbdd4}
+</style>
+<h1>Arm NSS High  ·  Odin 3 Portal</h1>
+<p>Static replay &nbsp; / &nbsp; 640 × 360 → 1280 × 720 &nbsp; / &nbsp; four frames, flat depth, zero motion</p>
+<header>
+<label>Scene <select id="scene"></select></label>
+<label>Left <select id="left"></select></label>
+<button id="swap">Swap</button>
+<label>Right <select id="right"></select></label>
+<button id="zoom">2× pixels</button>
+</header>
+<div id="stage"><canvas width="1280" height="720" aria-label="Comparison. Use the split slider to move the divider."></canvas></div>
+<footer>
+<label>Split <input id="split" type="range" value="50"></label>
+<label>Right blend <input id="blend" type="range" value="100"><output></output></label>
+<span id="stats"></span>
+</footer>
+<small>Drag the image or use Split. Blend mixes the right image over the left. Scores use the unmixed images. Latency is the V graph benchmark only. The first three scenes cycle through four sample positions. Fixed phase repeats one position.</small>
+<script>
+const data = /*DATA*/null;
+const get = id => document.getElementById(id);
+const canvas = document.querySelector('canvas'), ctx = canvas.getContext('2d');
+const scene = get('scene'), left = get('left'), right = get('right'), split = get('split'), blend = get('blend');
+let images = [], version = 0;
+function draw() {
+  if (!images.length) return;
+  const x = Math.round(canvas.width * split.value/100);
+  ctx.drawImage(images[left.selectedIndex],0,0);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x,0,canvas.width-x,canvas.height);
+  ctx.clip();
+  ctx.globalAlpha = blend.value/100;
+  ctx.drawImage(images[right.selectedIndex],0,0);
+  ctx.restore();
+  if (x>0 && x<canvas.width) {
+    ctx.fillStyle = '#53e2c2';
+    ctx.fillRect(x-1,0,2,canvas.height);
+  }
+  document.querySelector('output').value = blend.value+'%';
+  const scores = data.scenes[scene.value].values;
+  const score = el => scores[el.selectedIndex] ? scores[el.selectedIndex]+' dB' :
+    (el.value === 'Reference' ? 'reference' : 'relighting only');
+  get('stats').textContent = score(left)+'  /  '+score(right)+'    '+(data.stats[right.value] || '');
+}
+async function load() {
+  const ticket = ++version;
+  images = [];
+  const next = await Promise.all(data.scenes[scene.value].images.map(async url => {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    return img;
+  }));
+  if (ticket === version) { images = next; draw(); }
+}
+if (data) {
+  for (const name of Object.keys(data.scenes)) scene.add(new Option(name,name));
+  for (const el of [left,right]) for (const label of data.labels) el.add(new Option(label,label));
+  right.selectedIndex = 1;
+  scene.onchange = load;
+  for (const el of [left,right,split,blend]) el.oninput = draw;
+  get('swap').onclick = () => {
+    const old = left.selectedIndex;
+    left.selectedIndex = right.selectedIndex;
+    right.selectedIndex = old;
+    draw();
+  };
+  get('zoom').onclick = e => {
+    e.target.textContent = get('stage').classList.toggle('zoom') ? 'Fit width' : '2× pixels';
+  };
+  canvas.onpointerdown = e => { canvas.setPointerCapture(e.pointerId); move(e); };
+  function move(e) {
+    if (!canvas.hasPointerCapture(e.pointerId)) return;
+    const box = canvas.getBoundingClientRect();
+    split.value = (e.clientX-box.left)*100/box.width;
+    draw();
+  }
+  canvas.onpointermove = move;
+  load();
+} else {
+  get('stats').textContent = 'Run report.py and open compare.html.';
+}
+</script>
+</html>
