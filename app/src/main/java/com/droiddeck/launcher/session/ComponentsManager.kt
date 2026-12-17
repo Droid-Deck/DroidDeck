@@ -822,12 +822,22 @@ object ComponentsManager {
     private fun applyPackage(context: Context, p: Proton, info: Package, wcp: File, state: JSONObject, auto: Boolean = false, bridgeOwned: Boolean = false) {
         requireFits(p, info)
         ensureOriginal(context, p, info.comp, state)
+        val previous = state.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(info.comp)
+            ?.takeIf { it.optString("protonVersion") == p.version }?.optString("file").orEmpty()
         val hashes = installFiles(context, p.dir, info.comp, wcp)
+        val generation = System.currentTimeMillis() / 1000
         state.sub("active").sub(p.id).put(info.comp, JSONObject()
             .put("file", wcp.name).put("label", info.version).put("protonVersion", p.version)
             .put("files", JSONObject(hashes.filterKeys { owned(info.comp, it) } as Map<*, *>))
-            .put("at", System.currentTimeMillis() / 1000)
-            .apply { if (auto) put("auto", true); if (bridgeOwned) put("bridge", true) })
+            .put("at", generation)
+            .apply {
+                if (auto) put("auto", true)
+                if (bridgeOwned) put("bridge", true)
+                if (auto && info.comp == "dxvk" && wcp.name.startsWith("DD-dxvk-")) {
+                    put("trialPrevious", previous)
+                    put("trialGeneration", generation)
+                }
+            })
         Log.i(TAG, "swapped ${info.comp} ${info.version} into ${p.name} ${p.version}")
     }
 
@@ -1485,8 +1495,26 @@ object ComponentsManager {
 
     private val forcedLock = Any()
 
-    fun ensureForcedPackages(context: Context): String? =
-        ensureForcedPackages(context, ComponentUpdater.rejectedDxvkNightlies(context))
+    fun ensureForcedPackages(context: Context): String? {
+        val rejected = ComponentUpdater.rejectedDxvkNightlies(context)
+        pendingForcedDxvkTrials(context).forEach {
+            ComponentUpdater.recordForcedDxvkTrial(context, it.proton, it.previous, it.target, it.generation)
+        }
+        return ensureForcedPackages(context, rejected)
+    }
+
+    private fun pendingForcedDxvkTrials(context: Context): List<ForcedDxvkTrial> = synchronized(lock) {
+        val state = loadState(context)
+        val all = protons(context).associateBy { it.id }
+        state.optJSONObject("active")?.keys()?.asSequence()?.flatMap { id ->
+            val p = all[id] ?: return@flatMap emptySequence()
+            val active = state.optJSONObject("active")?.optJSONObject(id)?.optJSONObject("dxvk") ?: return@flatMap emptySequence()
+            val file = active.optString("file")
+            if (!active.optBoolean("auto") || !file.startsWith("DD-dxvk-") || active.optLong("trialGeneration", -1L) < 0L)
+                return@flatMap emptySequence()
+            sequenceOf(ForcedDxvkTrial(p, active.optString("trialPrevious"), file, active.optLong("trialGeneration")))
+        }?.toList().orEmpty()
+    }
 
     internal fun ensureForcedPackages(context: Context, rejected: Set<String>): String? {
         val pinnedAuto = pinnedAutoDxvk(context, rejected) != null
