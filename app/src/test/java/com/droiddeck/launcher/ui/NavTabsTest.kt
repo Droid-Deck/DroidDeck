@@ -17,7 +17,7 @@ import org.robolectric.annotation.Config
 class NavTabsTest : NavTabsFixture() {
 
     @Test fun aFreshInstallShowsTheDefaultBarMoreAndHiddenTabs() {
-        assertEquals(listOf("steam", "desktop", "games", "downloads", "setup", "updates", NavTabs.MORE), navigationKeys(state()))
+        assertEquals(listOf("steam", "desktop", "games", "compatibility", "downloads", "setup", "updates", NavTabs.MORE), navigationKeys(state()))
         assertEquals(listOf("frozen", "stores", "recomps", "soundtracks", "components", "storage", "sync", "decky", "boot-movies", "npu"), NavTabs.more(state()))
         assertEquals(TabPlace.HIDDEN, NavTabs.place(state(), "android-apps"))
         assertEquals(TabPlace.HIDDEN, NavTabs.place(state(), "agent"))
@@ -43,7 +43,7 @@ class NavTabsTest : NavTabsFixture() {
     @Test fun showingMusicOnceKeepsItShownAfterReload() {
         place("soundtracks", TabPlace.BAR)
         NavTabs.load(ctx)
-        assertEquals(listOf("steam", "desktop", "games", "downloads", "setup", "updates", "soundtracks", NavTabs.MORE), navigationKeys(state()))
+        assertEquals(listOf("steam", "desktop", "games", "compatibility", "downloads", "setup", "updates", "soundtracks", NavTabs.MORE), navigationKeys(state()))
     }
 
     @Test fun shelvedTabsLeaveTheBarAndAddMoreAtTheEnd() {
@@ -80,7 +80,7 @@ class NavTabsTest : NavTabsFixture() {
         NavTabs.reset(ctx)
         NavTabs.load(ctx)
         assertTrue(NavTabs.isDefault())
-        assertEquals(listOf("steam", "desktop", "games", "downloads", "setup", "updates", NavTabs.MORE), navigationKeys(state()))
+        assertEquals(listOf("steam", "desktop", "games", "compatibility", "downloads", "setup", "updates", NavTabs.MORE), navigationKeys(state()))
     }
 
     @Test fun anOldLayoutKeepsWhatItsSwitchesShowed() {
@@ -88,7 +88,7 @@ class NavTabsTest : NavTabsFixture() {
             .putBoolean("gameStoresEnabled", false).putBoolean("soundtracksEnabled", false).commit()
         NavTabs.load(ctx)
         val s = state()
-        assertEquals(listOf("steam", "games", "desktop", "components", "setup", "updates", NavTabs.MORE), navigationKeys(s))
+        assertEquals(listOf("steam", "games", "compatibility", "desktop", "components", "setup", "updates", NavTabs.MORE), navigationKeys(s))
         assertEquals(listOf("frozen", "recomps", "storage", "sync", "decky", "boot-movies", "npu"), NavTabs.more(s))
         listOf("stores", "downloads", "soundtracks", "android-apps", "agent").forEach { assertEquals(it, TabPlace.HIDDEN, NavTabs.place(s, it)) }
         val prefs = ctx.getSharedPreferences("session", Context.MODE_PRIVATE)
@@ -133,15 +133,15 @@ class NavTabsTest : NavTabsFixture() {
 
     @Test fun movingSwapsWithTheNextVisibleTabAndPersists() {
         moveTab("games", -1)
-        assertEquals(listOf("steam", "games", "desktop", "downloads"), navigationKeys(state()).take(4))
+        assertEquals(listOf("steam", "games", "desktop", "compatibility"), navigationKeys(state()).take(4))
         NavTabs.load(ctx)
-        assertEquals(listOf("steam", "games", "desktop", "downloads"), navigationKeys(state()).take(4))
+        assertEquals(listOf("steam", "games", "desktop", "compatibility"), navigationKeys(state()).take(4))
     }
 
     @Test fun tabsMissingFromASavedOrderSlotInAfterTheirDefaultNeighbour() {
-        assertEquals(listOf("updates", "stores", "recomps", "soundtracks", "components", "storage", "sync", "decky", "boot-movies", "npu", "companions", "nexus", "android-apps", "agent", "steam", "desktop", "games", "frozen", "downloads", "setup"),
+        assertEquals(listOf("updates", "stores", "recomps", "soundtracks", "components", "storage", "sync", "decky", "boot-movies", "npu", "companions", "nexus", "android-apps", "agent", "steam", "desktop", "games", "compatibility", "frozen", "downloads", "setup"),
             NavTabs.arrange(listOf("updates", "steam")))
-        assertEquals(listOf("games", "frozen", "downloads", "steam", "setup", "stores", "recomps", "soundtracks", "desktop", "components", "storage", "sync", "decky", "boot-movies", "npu", "companions", "nexus", "android-apps", "agent", "updates"),
+        assertEquals(listOf("games", "compatibility", "frozen", "downloads", "steam", "setup", "stores", "recomps", "soundtracks", "desktop", "components", "storage", "sync", "decky", "boot-movies", "npu", "companions", "nexus", "android-apps", "agent", "updates"),
             NavTabs.arrange(listOf("games", "steam", "setup", "stores", "desktop", "components", "android-apps", "updates", "bogus")))
     }
 

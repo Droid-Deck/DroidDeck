@@ -2213,7 +2213,7 @@ def build_parser() -> argparse.ArgumentParser:
     drawer_cmd = commands.add_parser("drawer", help="the session drawer (in-game menu): state, open, close, or turn to a page")
     drawer_cmd.add_argument("drawer_op", nargs="?", choices=["state", "open", "close", "page"], default="state")
     drawer_cmd.add_argument("page", nargs="?", help="with page or open: controller, hud, framegen, display, effects, "
-                                                    "games, vr, session, more, achievements, agent")
+                                                    "games, compatibility, vr, session, more, achievements, agent")
 
     settings = commands.add_parser("settings", aliases=["setting"],
                                    help="find, open, read and change settings by their label, as a person would")

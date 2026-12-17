@@ -9,7 +9,7 @@ class SessionDrawerPageTest {
         assertEquals(DrawerPages.arrange(emptyList()).strip(), pages.strip())
         assertEquals(
             listOf(SessionDrawerPage.CONTROLLER, SessionDrawerPage.HUD, SessionDrawerPage.POWER, SessionDrawerPage.FRAMEGEN,
-                SessionDrawerPage.DISPLAY, SessionDrawerPage.EFFECTS, SessionDrawerPage.GAMES,
+                SessionDrawerPage.DISPLAY, SessionDrawerPage.EFFECTS, SessionDrawerPage.GAMES, SessionDrawerPage.COMPATIBILITY,
                 SessionDrawerPage.SESSION, SessionDrawerPage.MORE),
             pages.strip(),
         )

@@ -77,7 +77,7 @@ private fun Heading(text: String) {
 }
 
 @Composable
-private fun Note(text: String) {
+private fun CompatibilityNote(text: String) {
     Text(text, color = LocalPalette.current.onSurfaceVariant, fontSize = 14.sp, lineHeight = 19.sp)
 }
 
@@ -94,7 +94,7 @@ private fun EvidenceCard(title: String, body: String, art: Any? = null, onClick:
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, color = pal.onBackground, fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Note(body)
+            CompatibilityNote(body)
         }
     }
 }
@@ -151,7 +151,7 @@ internal fun CompatibilityLibrary(s: FrontEndState, modifier: Modifier) {
         } else all.values
         val shown = games.filter { it.name.contains(query.trim(), ignoreCase = true) }
             .sortedWith(compareBy<SteamEvidence>({ it.mac == null }, { it.reports.isEmpty() }, { it.name.lowercase() }))
-        if (shown.isEmpty()) Note(stringResource(R.string.compat_none))
+        if (shown.isEmpty()) CompatibilityNote(stringResource(R.string.compat_none))
         key(tab, query) {
             LazyVerticalGrid(GridCells.Adaptive(255.dp), horizontalArrangement = gap, verticalArrangement = gap) {
                 items(shown, key = { it.id }) { game ->
@@ -183,9 +183,9 @@ private fun GameEvidence(game: SteamEvidence, installed: Library.SteamGame?) {
         }))
     }
     if (game.reports.isEmpty()) {
-        if (mac == null) Note(stringResource(R.string.compat_no_reports))
+        if (mac == null) CompatibilityNote(stringResource(R.string.compat_no_reports))
     } else {
-        Note(stringResource(R.string.compat_reports_hint))
+        CompatibilityNote(stringResource(R.string.compat_reports_hint))
         for (report in game.reports) {
             val status = stringResource(when (report.grade) {
                 "great" -> R.string.compat_great
@@ -220,14 +220,14 @@ internal fun SessionCompatibility(steam: Boolean, focus: Modifier, runningGame: 
         } else {
             val id = rememberShownGame(runningGame)
             if (id == null) {
-                Note(stringResource(R.string.compat_pick))
+                CompatibilityNote(stringResource(R.string.compat_pick))
             } else key(id) {
                 val game by produceState<Library.SteamGame?>(null, id) {
                     value = withContext(Dispatchers.IO) {
                         LibraryCache.load(app).firstOrNull { Library.fromSteamClient(it) && it.appId.toLong() == id }
                     }
                 }
-                Note(stringResource(if (runningGame()?.toLongOrNull() == id) R.string.compat_running else R.string.compat_selected))
+                CompatibilityNote(stringResource(if (runningGame()?.toLongOrNull() == id) R.string.compat_running else R.string.compat_selected))
                 GameEvidence(all[id] ?: SteamEvidence(id, game?.name ?: stringResource(R.string.compat_app, id), emptyList(), null), game)
             }
         }
@@ -242,13 +242,13 @@ private fun RecentGames() {
         ShareVisit(visit) { chosen = null }
         return
     }
-    Note(stringResource(R.string.compat_recent_note))
+    CompatibilityNote(stringResource(R.string.compat_recent_note))
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(R.string.compat_record), Modifier.weight(1f), color = LocalPalette.current.onBackground)
         Switch(steamVisits.enabled, { steamVisits.setRecording(it) })
     }
     val entries = steamVisits.entries
-    if (entries.isEmpty()) Note(stringResource(if (steamVisits.enabled) R.string.compat_empty else R.string.compat_paused))
+    if (entries.isEmpty()) CompatibilityNote(stringResource(if (steamVisits.enabled) R.string.compat_empty else R.string.compat_paused))
     entries.forEach { entry ->
         val duration = entry.end?.let { stringResource(R.string.compat_min, (it - entry.start) / 60000L) }
             ?: stringResource(R.string.compat_now)
@@ -274,7 +274,7 @@ private fun ShareVisit(visit: SteamVisit, back: () -> Unit) {
         ).joinToString("\n")
         Heading(stringResource(R.string.compat_preview))
         Text(message, color = LocalPalette.current.onBackground)
-        Note(stringResource(R.string.compat_private))
+        CompatibilityNote(stringResource(R.string.compat_private))
         Button(onClick = {
             val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, message)
             try {
@@ -286,11 +286,11 @@ private fun ShareVisit(visit: SteamVisit, back: () -> Unit) {
         return
     }
     Heading(visit.name)
-    Note(stringResource(R.string.compat_result))
+    CompatibilityNote(stringResource(R.string.compat_result))
     for (label in listOf(R.string.compat_failed, R.string.compat_menu, R.string.compat_issues_play, R.string.compat_playable, R.string.compat_great)) {
         FilterChip(selected == label, { outcome = label }, { Text(stringResource(label)) })
     }
-    Note(stringResource(R.string.compat_runtime))
+    CompatibilityNote(stringResource(R.string.compat_runtime))
     for (tool in listOf("DroidDeck-Proton", "DroidDeck-Bionic", "Machlator")) {
         FilterChip(runtime == tool, { runtime = if (runtime == tool) "" else tool }, { Text(tool) })
     }
