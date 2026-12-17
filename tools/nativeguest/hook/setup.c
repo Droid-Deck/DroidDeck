@@ -890,28 +890,95 @@ static const char *usrmerge_retry_path(const char *target, char *alt, size_t alt
     return alt;
 }
 
-// sun_path is 108 bytes. A name that does not fit is {root}/tmp/.ctx_sock_<16 hex of the path>,
-// the same name patched Go programs use. Adopted storage makes the root about 92 characters, so
-// that name is about 123 and snprintf used to keep the prefix and drop the hash: every long
-// socket became one file. *dirfd is then a directory fd the caller closes after the syscall, and
-// the name is /proc/self/fd/<fd>/.ctx_sock_<hash>. The kernel still creates the file under
-// {root}/tmp with the hash intact (unlink has no 108-byte limit, so it removes that file).
+static int ctx_hex(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    return -1;
+}
+
+static int ctx_sock_alias_hash(const char *path, unsigned long long *hash) {
+    static const char prefix[] = "/proc/self/fd/";
+    static const char mid[] = "/.ctx_sock_";
+    if (!path || strncmp(path, prefix, sizeof(prefix) - 1) != 0) return 0;
+    const char *p = path + (sizeof(prefix) - 1);
+    if (*p < '0' || *p > '9') return 0;
+    while (*p >= '0' && *p <= '9') p++;
+    if (strncmp(p, mid, sizeof(mid) - 1) != 0) return 0;
+    p += sizeof(mid) - 1;
+    unsigned long long value = 0;
+    for (int i = 0; i < 16; i++) {
+        int digit = ctx_hex(p[i]);
+        if (digit < 0) return 0;
+        value = (value << 4) | (unsigned)digit;
+    }
+    if (p[16] != '\0') return 0;
+    if (hash) *hash = value;
+    return 1;
+}
+
+static int open_ctx_tmp(const char *root) {
+    char dir[PATH_MAX];
+    int n = snprintf(dir, sizeof(dir), "%s/tmp", root && root[0] ? root : "");
+    if (n <= 0 || (size_t)n >= sizeof(dir)) return -1;
+    int fd = (int)syscall(SYS_openat, AT_FDCWD, dir, O_PATH | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) {
+        syscall(SYS_mkdirat, AT_FDCWD, dir, 01777);
+        fd = (int)syscall(SYS_openat, AT_FDCWD, dir, O_PATH | O_DIRECTORY | O_CLOEXEC);
+    }
+    return fd;
+}
+
+static int proc_ctx_name(int fd, unsigned long long hash, char *out_buf, size_t out_size, int *dirfd) {
+    int m = snprintf(out_buf, out_size, "/proc/self/fd/%d/.ctx_sock_%016llx", fd, hash);
+    if (m > 0 && (size_t)m < out_size) {
+        if (dirfd) *dirfd = fd;
+        else syscall(SYS_close, fd);
+        return 1;
+    }
+    syscall(SYS_close, fd);
+    return 0;
+}
+
+static int ctx_sock_stable_path(const char *path, char *out, size_t outsz) {
+    unsigned long long hash = 0;
+    if (!ctx_sock_alias_hash(path, &hash) || outsz == 0) return 0;
+    init_ddnatv_hook();
+    int n = g_ddnatv_root[0]
+        ? snprintf(out, outsz, "%s/tmp/.ctx_sock_%016llx", g_ddnatv_root, hash)
+        : snprintf(out, outsz, "/tmp/.ctx_sock_%016llx", hash);
+    return n > 0 && (size_t)n < outsz;
+}
+
 static const char *rewrite_unix_socket_path(const char *sun_path, char *out_buf, size_t out_size, int *dirfd) {
     if (dirfd) *dirfd = -1;
     if (!sun_path || out_size == 0) return sun_path;
     // Abstract sockets start with null byte (\0); leave untouched
     if (sun_path[0] == '\0') return sun_path;
 
+    unsigned long long alias_hash = 0;
+    if (ctx_sock_alias_hash(sun_path, &alias_hash)) {
+        init_ddnatv_hook();
+        int fd = open_ctx_tmp(g_ddnatv_root);
+        if (fd >= 0 && proc_ctx_name(fd, alias_hash, out_buf, out_size, dirfd)) return out_buf;
+        strncpy(out_buf, sun_path, out_size - 1);
+        out_buf[out_size - 1] = '\0';
+        return out_buf;
+    }
+
     char full[PATH_MAX];
     const char *rw = (sun_path[0] == '/') ? rewrite_path(sun_path, full, sizeof(full)) : sun_path;
     size_t rw_len = strlen(rw);
 
+    // If rewritten path fits safely in sockaddr_un.sun_path (usually 108 bytes)
     if (rw_len < out_size) {
         strncpy(out_buf, rw, out_size - 1);
         out_buf[out_size - 1] = '\0';
         return out_buf;
     }
 
+    // Path exceeds sockaddr_un 108-byte limit!
+    // Deterministically hash the path into /tmp to guarantee it fits safely (< 80 bytes)
+    // while remaining 100% deterministic between server and client.
     unsigned long long hash = 14695981039346656037ULL;
     for (const char *p = rw; *p; p++) {
         hash ^= (unsigned char)(*p);
@@ -923,22 +990,8 @@ static const char *rewrite_unix_socket_path(const char *sun_path, char *out_buf,
     int n = snprintf(out_buf, out_size, "%s/tmp/.ctx_sock_%016llx", root, hash);
     if (n > 0 && (size_t)n < out_size) return out_buf;
 
-    char dir[PATH_MAX];
-    snprintf(dir, sizeof(dir), "%s/tmp", root);
-    int fd = (int)syscall(SYS_openat, AT_FDCWD, dir, O_PATH | O_DIRECTORY | O_CLOEXEC);
-    if (fd < 0) {
-        syscall(SYS_mkdirat, AT_FDCWD, dir, 01777);
-        fd = (int)syscall(SYS_openat, AT_FDCWD, dir, O_PATH | O_DIRECTORY | O_CLOEXEC);
-    }
-    if (fd >= 0) {
-        int m = snprintf(out_buf, out_size, "/proc/self/fd/%d/.ctx_sock_%016llx", fd, hash);
-        if (m > 0 && (size_t)m < out_size) {
-            if (dirfd) *dirfd = fd;
-            else syscall(SYS_close, fd);
-            return out_buf;
-        }
-        syscall(SYS_close, fd);
-    }
+    int fd = open_ctx_tmp(root);
+    if (fd >= 0 && proc_ctx_name(fd, hash, out_buf, out_size, dirfd)) return out_buf;
     return out_buf;
 }
 

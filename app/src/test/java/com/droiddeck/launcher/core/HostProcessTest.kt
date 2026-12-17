@@ -1,13 +1,16 @@
 package com.droiddeck.launcher.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -33,5 +36,20 @@ class HostProcessTest {
         assertTrue(finished.await(5, TimeUnit.SECONDS))
         assertEquals(0, exitCode)
         assertEquals(listOf("guest output", "tracer stdout", "tracer stderr"), log.readLines())
+    }
+
+    @Test fun anUnopenableLogStillStartsTheProgram() {
+        assumeFalse(System.getProperty("os.name").orEmpty().startsWith("Windows"))
+        val log = File(temporary.root, "missing/session.log")
+        val script = temporary.newFile("tracer.sh").apply { writeText("printf 'still running\\n'\n") }
+        val finished = CountDownLatch(1)
+        var exitCode = -1
+        val pid = HostProcess.startUncounted("/bin/sh ${script.name}", null, temporary.root, {
+            exitCode = it
+            finished.countDown()
+        }, null, log)
+        assertTrue("start returned $pid", finished.await(5, TimeUnit.SECONDS))
+        assertEquals(0, exitCode)
+        assertFalse(log.exists())
     }
 }

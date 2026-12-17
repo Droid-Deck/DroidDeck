@@ -36,6 +36,7 @@ enum {
     NR_LINKAT = 37, NR_RENAMEAT = 38, NR_STATFS = 43, NR_TRUNCATE = 45, NR_FACCESSAT = 48,
     NR_CHDIR = 49, NR_CHROOT = 51, NR_FCHMODAT = 53, NR_FCHOWNAT = 54, NR_OPENAT = 56, NR_CLOSE = 57,
     NR_READLINKAT = 78, NR_NEWFSTATAT = 79, NR_UTIMENSAT = 88, NR_BIND = 200, NR_CONNECT = 203,
+    NR_SENDTO = 206, NR_SENDMSG = 211,
     NR_EXECVE = 221, NR_NAME_TO_HANDLE_AT = 264, NR_RENAMEAT2 = 276, NR_STATX = 291,
     NR_OPENAT2 = 437, NR_FACCESSAT2 = 439, NR_FCHMODAT2 = 452, NR_SETREGID = 143, NR_SETGID = 144,
     NR_SETREUID = 145, NR_SETUID = 146, NR_SETRESUID = 147, NR_GETRESUID = 148, NR_SETRESGID = 149,
@@ -288,9 +289,71 @@ static u64 put_dec(char *out, u64 v) {
     return n;
 }
 
-// The hashed name is {root}/tmp/.ctx_sock_<16 hex> (root_len + 31 bytes), the same one hook/setup.c
-// uses. When the root is long enough that this does not fit in sun_path, the file is created
-// through /proc/self/fd so the hash is not truncated onto one shared name.
+static int ctx_hex(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    return -1;
+}
+
+static int ctx_alias(const char *p, u64 *hash) {
+    static const char pfx[] = "/proc/self/fd/";
+    static const char mid[] = "/.ctx_sock_";
+    for (u64 i = 0; pfx[i]; i++)
+        if (p[i] != pfx[i]) return 0;
+    p += 14;
+    if (*p < '0' || *p > '9') return 0;
+    while (*p >= '0' && *p <= '9') p++;
+    for (u64 i = 0; mid[i]; i++)
+        if (p[i] != mid[i]) return 0;
+    p += 11;
+    u64 value = 0;
+    for (int i = 0; i < 16; i++) {
+        int digit = ctx_hex(p[i]);
+        if (digit < 0) return 0;
+        value = (value << 4) | (u64)digit;
+    }
+    if (p[16] != '\0') return 0;
+    *hash = value;
+    return 1;
+}
+
+static void stable_ctx_sock(const struct gosys_hdr *h, char *out, u64 hash) {
+    u64 n = h->root_len;
+    if (n > 0) mcopy(out, h->root, n);
+    mcopy(out + n, "/tmp/.ctx_sock_", 15);
+    put_hex16(out + n + 15, hash);
+    out[n + 31] = '\0';
+}
+
+static i64 open_ctx_tmp(const struct gosys_hdr *h, char *dir) {
+    u64 n = h->root_len;
+    if (n > 0) mcopy(dir, h->root, n);
+    mcopy(dir + n, "/tmp", 5);
+    i64 flags = 010000000 | 040000 | 02000000;
+    i64 fd = sc(NR_OPENAT, AT_FDCWD, (i64)dir, flags, 0, 0, 0);
+    if (fd < 0) {
+        sc(NR_MKDIRAT, AT_FDCWD, (i64)dir, 01777, 0, 0, 0);
+        fd = sc(NR_OPENAT, AT_FDCWD, (i64)dir, flags, 0, 0, 0);
+    }
+    return fd;
+}
+
+static i64 prep_proc_sock(const struct gosys_hdr *h, char *slot, char *sun, u64 hash, u64 *len_out) {
+    i64 fd = open_ctx_tmp(h, slot + SLOT_PATH_B);
+    if (fd < 0) return -1;
+    sun[0] = 1;
+    sun[1] = 0;
+    mcopy(sun + 2, "/proc/self/fd/", 14);
+    u64 k = 14 + put_dec(sun + 2 + 14, (u64)fd);
+    mcopy(sun + 2 + k, "/.ctx_sock_", 11);
+    k += 11;
+    put_hex16(sun + 2 + k, hash);
+    k += 16;
+    sun[2 + k] = '\0';
+    *len_out = 2 + k + 1;
+    return fd;
+}
+
 static i64 bind_hashed(const struct gosys_hdr *h, char *slot, char *out, u64 hash, i64 nr, i64 a0, i64 a1, i64 a2) {
     u64 n = h->root_len;
     if (n + 31 < 108) {
@@ -300,24 +363,33 @@ static i64 bind_hashed(const struct gosys_hdr *h, char *slot, char *out, u64 has
         out[2 + n + 31] = '\0';
         return sc(nr, a0, (i64)out, (i64)(2 + n + 32), 0, 0, 0);
     }
-    char *dir = slot + SLOT_PATH_B;
-    mcopy(dir, h->root, n);
-    mcopy(dir + n, "/tmp", 5);
-    i64 flags = 010000000 | 040000 | 02000000; // O_PATH | O_DIRECTORY | O_CLOEXEC
-    i64 fd = sc(NR_OPENAT, AT_FDCWD, (i64)dir, flags, 0, 0, 0);
-    if (fd < 0) {
-        sc(NR_MKDIRAT, AT_FDCWD, (i64)dir, 01777, 0, 0, 0);
-        fd = sc(NR_OPENAT, AT_FDCWD, (i64)dir, flags, 0, 0, 0);
-    }
+    u64 len = 0;
+    i64 fd = prep_proc_sock(h, slot, out, hash, &len);
     if (fd < 0) return sc(nr, a0, a1, a2, 0, 0, 0);
-    mcopy(out + 2, "/proc/self/fd/", 14);
-    u64 k = 14 + put_dec(out + 2 + 14, (u64)fd);
-    mcopy(out + 2 + k, "/.ctx_sock_", 11);
-    k += 11;
-    put_hex16(out + 2 + k, hash);
-    k += 16;
-    out[2 + k] = '\0';
-    i64 ret = sc(nr, a0, (i64)out, (i64)(2 + k + 1), 0, 0, 0);
+    i64 ret = sc(nr, a0, (i64)out, (i64)len, 0, 0, 0);
+    sc(NR_CLOSE, fd, 0, 0, 0, 0, 0);
+    return ret;
+}
+
+static i64 call_rehomed(const struct gosys_hdr *h, char *slot, u64 hash, i64 nr, i64 a0, i64 a1, i64 a2, i64 a3, i64 a4, i64 a5, int sendmsg) {
+    char *sun = slot + SLOT_ARGV;
+    u64 len = 0;
+    i64 fd = prep_proc_sock(h, slot, sun, hash, &len);
+    if (fd < 0) return sc(nr, a0, a1, a2, a3, a4, a5);
+    i64 ret;
+    if (sendmsg) {
+        unsigned char *msg = (unsigned char *)(slot + SLOT_PATH_A);
+        void *name = sun;
+        int nlen = (int)len;
+        mcopy((char *)msg, (const char *)a1, 56);
+        mcopy((char *)msg, (const char *)&name, 8);
+        mcopy((char *)msg + 8, (const char *)&nlen, 4);
+        ret = sc(nr, a0, (i64)msg, a2, 0, 0, 0);
+    } else if (nr == NR_SENDTO) {
+        ret = sc(nr, a0, a1, a2, a3, (i64)sun, (i64)len);
+    } else {
+        ret = sc(nr, a0, (i64)sun, (i64)len, 0, 0, 0);
+    }
     sc(NR_CLOSE, fd, 0, 0, 0, 0, 0);
     return ret;
 }
@@ -335,6 +407,8 @@ static i64 with_sockaddr(const struct gosys_hdr *h, u32 *held, i64 nr, i64 a0, i
     if (max > 108) max = 108;
     mcopy(orig, (const char *)sa + 2, max);
     orig[max] = '\0';
+    u64 alias = 0;
+    if (ctx_alias(orig, &alias)) return call_rehomed(h, slot, alias, nr, a0, a1, a2, 0, 0, 0, 0);
     const char *rw = rw_path(h, orig, slot + SLOT_PATH_B, SLOT_PATH_CAP);
     u64 rl = slen(rw);
     char *out = slot + SLOT_ARGV;
@@ -350,6 +424,34 @@ static i64 with_sockaddr(const struct gosys_hdr *h, u32 *held, i64 nr, i64 a0, i
         hash *= 1099511628211ULL;
     }
     return bind_hashed(h, slot, out, hash, nr, a0, a1, a2);
+}
+
+static i64 unix_path_alias(const unsigned char *sa, i64 addrlen, u64 *hash) {
+    if (!sa || addrlen < 4 || addrlen > 128 || sa[0] != 1 || sa[1] != 0 || sa[2] != '/') return 0;
+    char orig[128];
+    u64 max = (u64)addrlen - 2;
+    if (max > 108) max = 108;
+    mcopy(orig, (const char *)sa + 2, max);
+    orig[max] = '\0';
+    return ctx_alias(orig, hash);
+}
+
+static i64 with_sendto(const struct gosys_hdr *h, u32 *held, i64 a0, i64 a1, i64 a2, i64 a3, i64 a4, i64 a5) {
+    u64 hash = 0;
+    if (!unix_path_alias((const unsigned char *)a4, a5, &hash)) return sc(NR_SENDTO, a0, a1, a2, a3, a4, a5);
+    return call_rehomed(h, take_slot(h, held), hash, NR_SENDTO, a0, a1, a2, a3, a4, a5, 0);
+}
+
+static i64 with_sendmsg(const struct gosys_hdr *h, u32 *held, i64 a0, i64 a1, i64 a2) {
+    const unsigned char *msg = (const unsigned char *)a1;
+    if (!msg) return sc(NR_SENDMSG, a0, a1, a2, 0, 0, 0);
+    void *name = 0;
+    int namelen = 0;
+    mcopy((char *)&name, (const char *)msg, 8);
+    mcopy((char *)&namelen, (const char *)msg + 8, 4);
+    u64 hash = 0;
+    if (!unix_path_alias((const unsigned char *)name, namelen, &hash)) return sc(NR_SENDMSG, a0, a1, a2, 0, 0, 0);
+    return call_rehomed(h, take_slot(h, held), hash, NR_SENDMSG, a0, a1, a2, 0, 0, 0, 1);
 }
 
 // ---- Starting programs -------------------------------------------------------------------
@@ -500,7 +602,8 @@ static i64 handle(const struct gosys_hdr *h, u32 *held, i64 nr, i64 a0, i64 a1, 
     case NR_INOTIFY_ADD_WATCH: case NR_CHDIR: case NR_CHROOT: case NR_STATFS: case NR_TRUNCATE:
     case NR_SETXATTR: case NR_LSETXATTR: case NR_GETXATTR: case NR_LGETXATTR: case NR_LISTXATTR:
     case NR_LLISTXATTR: case NR_REMOVEXATTR: case NR_LREMOVEXATTR: case NR_RENAMEAT: case NR_RENAMEAT2:
-    case NR_LINKAT: case NR_SYMLINKAT: case NR_GETCWD: case NR_BIND: case NR_CONNECT: case NR_EXECVE:
+    case NR_LINKAT: case NR_SYMLINKAT: case NR_GETCWD: case NR_BIND: case NR_CONNECT: case NR_SENDTO:
+    case NR_SENDMSG: case NR_EXECVE:
     case NR_GETUID: case NR_GETEUID: case NR_GETGID: case NR_GETEGID: case NR_GETRESUID: case NR_GETRESGID:
     case NR_SETUID: case NR_SETGID: case NR_SETREUID: case NR_SETREGID: case NR_SETRESUID: case NR_SETRESGID:
     case NR_SETGROUPS:
@@ -513,9 +616,19 @@ static i64 handle(const struct gosys_hdr *h, u32 *held, i64 nr, i64 a0, i64 a1, 
     switch (nr) {
     case NR_OPENAT: case NR_FACCESSAT: case NR_FACCESSAT2: case NR_FCHMODAT: case NR_FCHMODAT2:
     case NR_FCHOWNAT: case NR_NEWFSTATAT: case NR_STATX: case NR_READLINKAT: case NR_MKDIRAT:
-    case NR_MKNODAT: case NR_UNLINKAT: case NR_UTIMENSAT: case NR_OPENAT2: case NR_NAME_TO_HANDLE_AT:
+    case NR_MKNODAT: case NR_UTIMENSAT: case NR_OPENAT2: case NR_NAME_TO_HANDLE_AT:
     case NR_INOTIFY_ADD_WATCH:
         return with_paths(h, held, nr, a, 1, -1);
+    case NR_UNLINKAT: {
+        const char *p = (const char *)a1;
+        u64 hash = 0;
+        if (p && p[0] == '/' && ctx_alias(p, &hash)) {
+            char *stable = take_slot(h, held) + SLOT_PATH_A;
+            stable_ctx_sock(h, stable, hash);
+            return sc(NR_UNLINKAT, AT_FDCWD, (i64)stable, a2, 0, 0, 0);
+        }
+        return with_paths(h, held, nr, a, 1, -1);
+    }
     case NR_CHDIR: case NR_CHROOT: case NR_STATFS: case NR_TRUNCATE: case NR_SETXATTR:
     case NR_LSETXATTR: case NR_GETXATTR: case NR_LGETXATTR: case NR_LISTXATTR: case NR_LLISTXATTR:
     case NR_REMOVEXATTR: case NR_LREMOVEXATTR:
@@ -538,6 +651,10 @@ static i64 handle(const struct gosys_hdr *h, u32 *held, i64 nr, i64 a0, i64 a1, 
     }
     case NR_BIND: case NR_CONNECT:
         return with_sockaddr(h, held, nr, a0, a1, a2);
+    case NR_SENDTO:
+        return with_sendto(h, held, a0, a1, a2, a3, a4, a5);
+    case NR_SENDMSG:
+        return with_sendmsg(h, held, a0, a1, a2);
     case NR_EXECVE: {
         // Counted while it is on its way: when it works it does not return (see execs_on_their_way)
         u32 *count = execs_on_their_way(h);

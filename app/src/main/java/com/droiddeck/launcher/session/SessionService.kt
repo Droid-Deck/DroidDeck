@@ -1058,8 +1058,6 @@ class SessionService : Service() {
         watchLaunchRequests(sessionRoot)
         watchSyncWanted(root)
         EsyncPacks.fetchInBackground(this, root)
-        // droiddeck-session redirects onto this file only after it is running. Steam execs
-        // dbus-run-session first, so an exit 127 there used to be discarded unless proot profiling was on.
         val pid = SessionEvents.step("guest-launch") { HostProcess.startUncounted(line, hostEnv.asArray(), root, { status ->
             if (gen != sessionGen) {
                 Log.i(TAG, "an earlier session's process ended ($status); the current one carries on")
