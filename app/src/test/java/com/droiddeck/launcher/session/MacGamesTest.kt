@@ -13,11 +13,13 @@ class MacGamesTest {
     @get:Rule val tmp = TemporaryFolder()
 
     @Test
-    fun onlyAdreno7xxAnd8xxRunMacGames() {
+    fun everyAdrenoRunsMacGames() {
         assertTrue(MacGames.supported(GpuInfo.Family.A8XX))
         assertTrue(MacGames.supported(GpuInfo.Family.A7XX))
-        assertFalse(MacGames.supported(GpuInfo.Family.A7XX_LOW))
-        assertFalse(MacGames.supported(GpuInfo.Family.A6XX))
+        assertTrue(MacGames.supported(GpuInfo.Family.A7XX_LOW))
+        assertTrue(MacGames.supported(GpuInfo.Family.A6XX))
+        assertTrue(MacGames.supported(GpuInfo.Family.ADRENO_UNKNOWN))
+        assertFalse(MacGames.supported(GpuInfo.Family.POWERVR))
         assertFalse(MacGames.supported(GpuInfo.Family.MALI_G720))
         assertFalse(MacGames.supported(GpuInfo.Family.NOT_ADRENO))
     }
