@@ -1393,6 +1393,7 @@ static void feedback_present_all(struct wl_list *list, int64_t t, uint32_t refre
 }
 
 /* A picture can outlive both its queue entry and its surface. Only the Wayland thread touches the resource list. */
+enum { QUEUE_FEEDBACK_SLOTS = 2 * (VKP_QUEUE_FRAMES + 16) };
 static struct queued_feedback {
     struct wl_list list;
     struct surface *owner;
@@ -1400,7 +1401,7 @@ static struct queued_feedback {
     uint64_t serial;
     int wake, fence;
     int64_t completed_ns;   /* Negative while unknown, zero for an unlatched picture. */
-} g_queued_feedback[2 * (VKP_QUEUE_FRAMES + 16)];
+} g_queued_feedback[QUEUE_FEEDBACK_SLOTS + 16];   /* Leave one display pool for waited originals. */
 static pthread_mutex_t g_feedback_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static int64_t display_presented_ns(int fd) {
@@ -1437,7 +1438,7 @@ static void close_feedback_retry(void) {
 }
 
 static void stop_unused_retry(void) {
-    if (!g_feedback_pending && !g_retry_pictures &&
+    if (g_feedback_retry_fd >= 0 && !g_feedback_pending && !g_retry_pictures &&
         timerfd_settime(g_feedback_retry_fd, 0, &(struct itimerspec){0}, NULL) != 0)
         close_feedback_retry();
 }
@@ -1454,7 +1455,9 @@ static void resolve_feedback(struct queued_feedback *f, int shutdown) {
     pthread_mutex_unlock(&g_feedback_lock);
     if (wake >= 0) close(wake);
     if (fence >= 0) {
-        when = display_presented_ns(fence);
+        const int64_t displayed = display_presented_ns(fence);
+        /* During normal dispatch the fence is ready even if its timestamp cannot be read. */
+        if (displayed >= 0 || shutdown) when = displayed;
         close(fence);
     }
     f->owner = NULL;
@@ -1493,11 +1496,13 @@ static void finish_display_feedback(void) {
 static void picture_completed(void *data, uint64_t serial, int64_t completed_ns, int fence) {
     struct queued_feedback *f = data;
     pthread_mutex_lock(&g_feedback_lock);
-    if (f->serial == serial && f->wake >= 0) {
+    if (f->serial == serial && f->completed_ns < 0) {
         f->completed_ns = completed_ns;
         f->fence = fence;
-        const uint64_t one = 1;
-        while (write(f->wake, &one, sizeof(one)) < 0 && errno == EINTR) {}
+        if (f->wake >= 0) {
+            const uint64_t one = 1;
+            while (write(f->wake, &one, sizeof(one)) < 0 && errno == EINTR) {}
+        }
     } else if (fence >= 0) close(fence);
     pthread_mutex_unlock(&g_feedback_lock);
 }
@@ -1515,6 +1520,14 @@ static int display_fence_ready(int fd) {
     return r > 0;
 }
 
+/* With no wake descriptor the retry timer also collects Android completions. */
+static int feedback_ready(struct queued_feedback *f) {
+    pthread_mutex_lock(&g_feedback_lock);
+    const int completed = f->completed_ns >= 0, fence = f->fence;
+    pthread_mutex_unlock(&g_feedback_lock);
+    return completed && (fence < 0 || display_fence_ready(fence));
+}
+
 static int retry_display_feedback(int fd, uint32_t mask, void *data) {
     (void)mask; (void)data;
     uint64_t ticks;
@@ -1525,16 +1538,15 @@ static int retry_display_feedback(int fd, uint32_t mask, void *data) {
     }
     for (size_t i = 0; i < sizeof(g_queued_feedback) / sizeof(g_queued_feedback[0]); i++) {
         struct queued_feedback *f = &g_queued_feedback[i];
-        if (f->serial && f->wake < 0 && !f->source && display_fence_ready(f->fence))
+        if (f->serial && !f->source && feedback_ready(f))
             finish_feedback(f);
     }
     return 0;
 }
 
-/* Reserve a periodic fallback before submitting to Android. A failed fence watch
- * must not require allocating or rearming another event source after submission. */
+/* Arm the fallback before queueing so a failed fence watch needs no new resources. */
 static int ensure_feedback_retry(void) {
-    if (g_feedback_pending || g_retry_pictures) return 1;
+    if (g_feedback_retry && (g_feedback_pending || g_retry_pictures)) return 1;
     if (g_feedback_retry_fd < 0) {
         g_feedback_retry_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
         if (g_feedback_retry_fd < 0) return 0;
@@ -1565,7 +1577,15 @@ static int on_picture_completed(int fd, uint32_t mask, void *data) {
     }
     f->source = wl_event_loop_add_fd(wl_display_get_event_loop(g_display), fence,
                                      WL_EVENT_READABLE, on_display_presented, f);
-    if (!f->source && display_fence_ready(fence)) finish_feedback(f);
+    if (!f->source) {
+        if (display_fence_ready(fence)) finish_feedback(f);
+        else if (!ensure_feedback_retry()) {
+            /* Neither watch is available. Use the latched OnComplete time as on a fenceless display. */
+            close(fence);
+            f->fence = -1;
+            finish_feedback(f);
+        }
+    }
     return 0;
 }
 
@@ -1573,27 +1593,31 @@ static int on_picture_completed(int fd, uint32_t mask, void *data) {
  * window's slots. Never evict a picture already handed to SurfaceControl. */
 static struct queued_feedback *feedback_slot(struct surface *s) {
     const size_t count = sizeof(g_queued_feedback) / sizeof(g_queued_feedback[0]);
-    struct queued_feedback *available = NULL;
+    struct queued_feedback *available = NULL, *spare = NULL;
     size_t owned = 0;
     for (size_t i = 0; i < count; i++) {
         struct queued_feedback *f = &g_queued_feedback[i];
         /* A disconnected client has destroyed the feedback objects too. */
         if (f->serial && !f->owner && wl_list_empty(&f->list)) finish_feedback(f);
-        if (!f->serial && !available) available = f;
-        if (f->owner == s) owned++;
+        if (i >= QUEUE_FEEDBACK_SLOTS) {
+            if (!f->serial && !spare) spare = f;
+        } else {
+            if (!f->serial && !available) available = f;
+            if (f->owner == s) owned++;
+        }
     }
-    if (available && owned < count / 2) return available;
+    if (available && owned < QUEUE_FEEDBACK_SLOTS / 2) return available;
 
     /* A render can get here before Wayland dispatches a ready fence. */
     for (size_t i = 0; i < count; i++) {
         struct queued_feedback *f = &g_queued_feedback[i];
-        if (!f->serial || f->wake >= 0 || (owned >= count / 2 && f->owner != s)) continue;
-        if (display_fence_ready(f->fence)) {
+        if (i < QUEUE_FEEDBACK_SLOTS && owned >= QUEUE_FEEDBACK_SLOTS / 2 && f->owner != s) continue;
+        if (f->serial && feedback_ready(f)) {
             finish_feedback(f);
             return f;
         }
     }
-    return NULL;
+    return spare;
 }
 
 static struct queued_feedback *reserve_layer_feedback(struct surface *s, struct sc_layer_submission *submission,
@@ -1608,16 +1632,17 @@ static struct queued_feedback *reserve_layer_feedback(struct surface *s, struct 
     }
     static uint64_t serial;
     struct queued_feedback *f = feedback_slot(s);
-    int wake = f ? eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK) : -1;
-    if (wake < 0) goto synchronous;
-    f->source = wl_event_loop_add_fd(wl_display_get_event_loop(g_display), wake,
-                                     WL_EVENT_READABLE, on_picture_completed, f);
-    if (!f->source || !ensure_feedback_retry()) {
-        if (f->source) wl_event_source_remove(f->source);
-        f->source = NULL;
-        close(wake);
-        goto synchronous;
+    if (!f) goto unavailable;
+    const int retry = ensure_feedback_retry();
+    int wake = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    f->source = wake < 0 ? NULL : wl_event_loop_add_fd(wl_display_get_event_loop(g_display), wake,
+                                                       WL_EVENT_READABLE, on_picture_completed, f);
+    if (!f->source) {
+        if (wake >= 0) close(wake);
+        if (!retry) goto unavailable;
+        wake = -1;
     }
+    submission->wait_for_gpu = !retry || wake < 0 || f >= g_queued_feedback + QUEUE_FEEDBACK_SLOTS;
     g_feedback_pending++;
     pthread_mutex_lock(&g_feedback_lock);
     if (++serial == 0) ++serial;
@@ -1633,9 +1658,11 @@ static struct queued_feedback *reserve_layer_feedback(struct surface *s, struct 
     };
     return f;
 synchronous:
-    /* Keep the picture displayable. A GPU wait cannot confirm that Android latched it. */
-    if (queues) g_pace.undrawn += feedback_discard_all(&s->feedback);
     submission->wait_for_gpu = 1;
+    return NULL;
+unavailable:
+    /* With no way to collect a result, decline the update before sending any part of it. */
+    submission->dropped = 1;
     return NULL;
 }
 

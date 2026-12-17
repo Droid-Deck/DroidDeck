@@ -48,7 +48,7 @@ struct sc_layer_submission {
     struct sc_layer_feedback feedback;
     struct sc_layer_feedback *queued;
     int submitted;   /* the original went straight to Android with its completion callback */
-    int dropped;
+    int dropped;   /* set before submission if even a waited original cannot be tracked */
 };
 int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const struct vkp_hdr_frame *hf,
                                int scene_w, int scene_h, int composed, const struct droiddeck_color *color,

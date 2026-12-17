@@ -791,11 +791,12 @@ static void feedback_present_all(struct wl_list *list, int64_t t, uint32_t refre
 #include <pthread.h>
 enum { WL_EVENT_READABLE = 1 };
 int display_fence = -1, unlatched;
-static int fence_status = 1, fail_feedback_watch;
+static int fence_status = 1, fail_feedback_watch, fail_fence_info;
 static unsigned fence_points = 1;
 static int64_t fence_timestamp;
 static int test_ioctl(int fd, unsigned long request, struct sync_file_info *info) {
     assert(request == SYNC_IOC_FILE_INFO && fd >= 0);
+    if (fail_fence_info) { errno = EIO; return -1; }
     struct pollfd p = {fd, POLLIN, 0};
     info->status = poll(&p, 1, 0) == 1 ? fence_status : 0;
     if (info->num_fences && info->num_fences < fence_points) { errno = EINVAL; return -1; }
@@ -896,9 +897,13 @@ static void tracked_frame(struct surface *s, uint64_t requests) {
     const int waits_before = blocked;
     assert(sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL, &submission) >= 0);
     layer_feedback(s, submission, reserved);
-    if (submission.wait_for_gpu) {
-        assert(!submission.queued && !submission.dropped && blocked > waits_before);
+    if (submission.dropped) {
+        assert(!reserved && !submission.queued && !submission.submitted);
         assert((discarded & requests) == requests && !(presented & requests));
+    } else if (submission.wait_for_gpu) {
+        assert(!submission.queued && blocked > waits_before);
+        assert(!requests || (reserved && submission.submitted));
+        assert(!((presented | discarded) & requests));
     } else assert(submission.queued);
     assert(wl_list_empty(&s->feedback));
 }
@@ -983,7 +988,7 @@ static void gpu_failure(void) {
 
 static void display_handoff(int first_status) {
     struct surface old = {0}, next = {0};
-    const unsigned n = sizeof(g_queued_feedback) / sizeof(g_queued_feedback[0]) / 2;
+    const unsigned n = QUEUE_FEEDBACK_SLOTS / 2;
     assert(n < 31);
     const unsigned overflow = 1u << (n + 1);
     display_fence = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
@@ -1001,7 +1006,7 @@ static void display_handoff(int first_status) {
     const int before = nshown;
     tracked_frame(&old, overflow);
     between(1);
-    assert(nshown == before + 3 && !presented && discarded == overflow);
+    assert(nshown == before + 3 && !presented && !discarded);
     struct surface *receiver = first_status ? &old : &next;
     sc_layer_select_surface(receiver);
     int delayed = display_fence;
@@ -1012,7 +1017,7 @@ static void display_handoff(int first_status) {
         assert(eventfd_write(first, 1) == 0);   /* signalled before Wayland dispatch */
     }
     tracked_frame(receiver, 1u << n);
-    const unsigned dropped = overflow | (first_status < 0);
+    const unsigned dropped = first_status < 0;
     assert(presented == (unsigned)(first_status > 0) && discarded == dropped);
     if (first_status > 0) assert(when == (fence_points > 4 ? now : fence_timestamp));
     fence_status = 1;
@@ -1022,13 +1027,13 @@ static void display_handoff(int first_status) {
         fence_timestamp = now - PERIOD;
         assert(eventfd_write(first, 1) == 0);
         dispatch_feedback();
-        assert(presented == ((1u << n) | 1) && when == fence_timestamp && discarded == overflow);
+        assert(presented == ((1u << n) | 1) && when == fence_timestamp && !discarded);
     }
     close(first);
     assert(eventfd_write(delayed, 1) == 0);
     dispatch_feedback();
     close(delayed);
-    assert(presented == (2u << n) - 2 + (first_status >= 0) && discarded == dropped);
+    assert(presented == (4u << n) - 2 + (first_status >= 0) && discarded == dropped);
     for (int i = 0; i < 64; i++) assert(!events[i].callback);
 }
 
@@ -1039,7 +1044,7 @@ static void display_full(void) {
     display_fence = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     assert(display_fence >= 0);
     for (unsigned i = 0; i < n; i++) {
-        struct surface *s = i < n / 2 ? &a : &b;
+        struct surface *s = i < QUEUE_FEEDBACK_SLOTS / 2 ? &a : &b;
         sc_layer_select_surface(s);
         tracked_frame(s, UINT64_C(1) << i);
         between(1);
@@ -1050,7 +1055,7 @@ static void display_full(void) {
     sc_layer_select_surface(&c);
     tracked_frame(&c, overflow);
     between(1);
-    assert(nshown == before + 3 && !presented && discarded == overflow);
+    assert(nshown == before && !presented && discarded == overflow);
     assert(eventfd_write(display_fence, 1) == 0);
     close(display_fence);
     display_fence = -1;
@@ -1222,8 +1227,11 @@ static void display_wake_unavailable(void) {
     struct surface s = {0};
     fail_wake = unlatched = 1;
     tracked_frame(&s, 3);
-    assert(nshown == 3 && !presented && discarded == 3 && !g_feedback_pending);
+    assert(nshown == 3 && !presented && !discarded && g_feedback_pending);
+    retry_tick();
+    assert(!presented && !discarded);
     between(1);
+    retry_tick();
     assert(!presented && discarded == 3);
     fail_wake = unlatched = 0;
     tracked_frame(&s, 4);
@@ -1235,22 +1243,41 @@ static void display_wake_unavailable(void) {
     assert(submission.wait_for_gpu && s.feedback.requests == 8 && discarded == 3);
 }
 
+static void display_unavailable(void) {
+    struct surface s = {0};
+    fail_wake = fail_timer_arm = 1;
+    tracked_frame(&s, 1);
+    assert(!nshown && !presented && discarded == 1 && !g_feedback_pending);
+    fail_timer_arm = 0;
+    display_fence = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    assert(display_fence >= 0);
+    tracked_frame(&s, 2);
+    between(1);
+    retry_tick();
+    assert(nshown == 3 && !presented && discarded == 1);
+    fence_timestamp = now - PERIOD;
+    assert(eventfd_write(display_fence, 1) == 0);
+    retry_tick();
+    assert(presented == 2 && discarded == 1 && when == fence_timestamp && !retry_scheduled());
+    close(display_fence);
+}
+
 static void display_retry_unavailable(void) {
     struct surface s = {0};
     fail_timer_watch = 1;
     tracked_frame(&s, 1);
     between(1);
-    assert(nshown == 3 && !presented && discarded == 1 && !retry_scheduled());
+    assert(nshown == 3 && presented == 1 && !discarded && !retry_scheduled());
     fail_timer_watch = 0;
-    fail_timer_arm = 1;
+    fail_timer_arm = unlatched = 1;
     tracked_frame(&s, 2);
     between(1);
-    assert(nshown == 6 && !presented && discarded == 3 && !retry_scheduled());
-    fail_timer_arm = 0;
+    assert(nshown == 6 && presented == 1 && discarded == 2 && !retry_scheduled());
+    fail_timer_arm = unlatched = 0;
     tracked_frame(&s, 4);
     assert(retry_scheduled());
     between(1);
-    assert(nshown == 9 && shown[8] == 39 && presented == 4 && discarded == 3 && !retry_scheduled());
+    assert(nshown == 9 && shown[8] == 39 && presented == 5 && discarded == 2 && !retry_scheduled());
     finish_display_feedback();
     assert(!retry_timer.callback && g_feedback_retry_fd < 0 && !g_feedback_pending);
 }
@@ -1292,19 +1319,19 @@ static void display_fence_copy_failure(void) {
     tracked_frame(&s, 1);
     fail_dup = EMFILE;
     between(1);
-    assert(nshown == 3 && !presented && discarded == 1 && !g_feedback_pending);
+    assert(nshown == 3 && presented == 1 && when == now && !discarded && !g_feedback_pending);
     tracked_frame(&s, 2);
     fail_dup = ENFILE;
     between(1);
-    assert(nshown == 6 && !presented && discarded == 3 && !g_feedback_pending);
+    assert(nshown == 6 && presented == 3 && when == now && !discarded && !g_feedback_pending);
     fail_dup = 0;
     tracked_frame(&s, 4);
     between(1);
-    assert(!presented && discarded == 3);
+    assert(presented == 3 && !discarded);
     fence_timestamp = now;
     assert(eventfd_write(display_fence, 1) == 0);
     dispatch_feedback();
-    assert(presented == 4 && when == fence_timestamp && !g_feedback_pending);
+    assert(presented == 7 && when == fence_timestamp && !g_feedback_pending);
     close(display_fence);
     display_fence = -1;
     tracked_frame(&s, 8);
@@ -1313,7 +1340,38 @@ static void display_fence_copy_failure(void) {
     refresh(); refresh();
     errno = EMFILE;
     refresh();
-    assert(presented == 12 && when == now && discarded == 3);
+    assert(presented == 15 && when == now && !discarded);
+    unlatched = 1;
+    tracked_frame(&s, 16);
+    fail_dup = EMFILE;
+    between(1);
+    assert(presented == 15 && discarded == 16 && !g_feedback_pending);
+}
+
+static void display_estimate(void) {
+    struct surface s = {0};
+    display_fence = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    assert(display_fence >= 0);
+    fail_fence_info = 1;
+    tracked_frame(&s, 1);
+    between(1);
+    const int64_t completed = now;
+    refresh();
+    assert(!presented && !discarded);
+    assert(eventfd_write(display_fence, 1) == 0);
+    dispatch_feedback();
+    assert(presented == 1 && when == completed && !discarded);
+    close(display_fence);
+    fail_fence_info = 0;
+    display_fence = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    assert(display_fence >= 0);
+    fail_timer_arm = 1;
+    tracked_frame(&s, 2);
+    fail_feedback_watch = 1;
+    assert(!retry_scheduled() && presented == 1 && !discarded);
+    between(1);
+    assert(presented == 3 && when == now && !discarded && !g_feedback_pending);
+    close(display_fence);
 }
 
 static void display_completion(void) {
@@ -1354,7 +1412,9 @@ static void display_completion(void) {
     const int before = nshown;
     tracked_frame(&s, 32);
     between(1);
-    assert(discarded == 38 && released == 8 && presented == 17 && nshown == before + 3);
+    assert(discarded == 6 && released == 8 && presented == 17 && nshown == before + 3);
+    retry_tick();
+    assert(discarded == 6 && presented == 49 && !g_feedback_pending);
     for (int i = 0; i < 64; i++) assert(!events[i].callback);
 }
 
@@ -1744,9 +1804,11 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "fifo-handoff")) fifo_handoff();
     else if (!strcmp(name, "feedback")) feedback();
     else if (!strcmp(name, "feedback-drop")) feedback_drop();
+    else if (!strcmp(name, "display-estimate")) display_estimate();
     else if (!strcmp(name, "display-completion")) display_completion();
     else if (!strcmp(name, "display-fence-copy")) display_fence_copy_failure();
     else if (!strcmp(name, "display-watch-failure")) display_watch_failure();
+    else if (!strcmp(name, "display-unavailable")) display_unavailable();
     else if (!strcmp(name, "display-retry-unavailable")) display_retry_unavailable();
     else if (!strcmp(name, "display-wake-unavailable")) display_wake_unavailable();
     else if (!strcmp(name, "display-unused")) display_reservation_unused();

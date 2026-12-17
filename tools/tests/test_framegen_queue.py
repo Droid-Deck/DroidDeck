@@ -79,7 +79,7 @@ class FramegenQueueTest(unittest.TestCase):
             (tmp / name).parent.mkdir(parents=True, exist_ok=True)
             (tmp / name).write_text(text)
         compositor = (SRC / 'compositor.c').read_text()
-        begin = compositor.index('static struct queued_feedback {')
+        begin = compositor.index('enum { QUEUE_FEEDBACK_SLOTS')
         end = compositor.index('static void presentation_destroy(', begin)
         (tmp / 'queued_feedback.inc').write_text(function(compositor, 'nominal_refresh_ns') + '\n' +
                                                  function(compositor, 'feedback_refresh_ns') + '\n' +
@@ -140,14 +140,20 @@ class FramegenQueueTest(unittest.TestCase):
     def test_display_completion_waits_for_the_present_fence_and_ignores_late_callbacks(self):
         self.check('display-completion')
 
-    def test_failed_present_fence_copy_is_not_a_device_without_fences(self):
+    def test_failed_present_fence_copy_uses_only_latched_android_completion(self):
         self.check('display-fence-copy')
+
+    def test_latched_completion_estimates_time_if_fence_information_or_both_watches_fail(self):
+        self.check('display-estimate')
 
     def test_failed_display_watch_rechecks_the_fence_without_another_render(self):
         self.check('display-watch-failure')
 
-    def test_eventfd_failure_discards_only_unverifiable_feedback_and_recovers(self):
+    def test_eventfd_failure_collects_android_completion_on_the_retry_timer(self):
         self.check('display-wake-unavailable')
+
+    def test_no_timer_or_wake_source_declines_the_frame_before_submission(self):
+        self.check('display-unavailable')
 
     def test_retry_timer_failure_waits_for_the_gpu_and_recovers(self):
         self.check('display-retry-unavailable')
@@ -176,7 +182,7 @@ class FramegenQueueTest(unittest.TestCase):
     def test_a_new_window_gets_feedback_even_if_previous_display_fences_stall(self):
         self.check('display-handoff')
 
-    def test_full_feedback_pool_presents_synchronously_and_recovers(self):
+    def test_full_feedback_pool_preserves_waited_fences_and_limits_inflight_updates(self):
         self.check('display-full')
 
     def test_reusing_a_feedback_slot_honours_the_fence_before_wayland_dispatch(self):

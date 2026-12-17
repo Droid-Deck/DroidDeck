@@ -463,14 +463,9 @@ static void on_complete(void *context, ASurfaceTransactionStats *stats) {
     }
     if (ctx->feedback.complete) {
         const int latched = stats && (!api.latchTime || api.latchTime(stats) > 0);
-        int fence = -1, failed = 0;
-        if (latched && api.presentFence) {
-            /* Android duplicates the fence. No fence can return -1 directly or through dup(-1). */
-            errno = 0;
-            fence = api.presentFence(stats);
-            failed = fence < 0 && errno != 0 && errno != EBADF;
-        }
-        const int64_t completed_ns = failed ? -1 : latched ? now_ns() : 0;
+        /* A latched OnComplete also supplies an estimate when Android cannot duplicate the fence. */
+        const int fence = latched && api.presentFence ? api.presentFence(stats) : -1;
+        const int64_t completed_ns = latched ? now_ns() : 0;
         ctx->feedback.complete(ctx->feedback.data, ctx->feedback.serial, completed_ns, fence);
     }
     if (ctx->retire && ctx->sc) api.release(ctx->sc);
@@ -2106,8 +2101,8 @@ static int place_generated(struct layer *l, int n, int rw, int rh, const struct 
         dst[m] = l->slots[idx[m]].img;
         if (!have_fd) { first_fd = fd; have_fd = 1; }
     }
-    const struct sc_layer_feedback *completion = submission && submission->feedback.complete && vkp_pass_gpu_queued()
-        ? &submission->feedback : NULL;
+    const struct sc_layer_feedback *completion = submission && submission->feedback.complete &&
+        (submission->wait_for_gpu || vkp_pass_gpu_queued()) ? &submission->feedback : NULL;
     if (vkp_pass_copy_generated(dst, m, real, first_fd) != 0) {
         vkp_framegen_pacer_abort();
         slots_idle(l, idx, 0, m);
@@ -2298,7 +2293,7 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
     if (!submission) submission = &untracked;
     submission->queued = NULL;
     submission->submitted = 0;
-    submission->dropped = 0;
+    if (submission->dropped) return 0;
     struct layer *l = layer_of(SC_LAYER_GAME);
     int rw = 0, rh = 0;
     sc_layer_queue_pump(1);
