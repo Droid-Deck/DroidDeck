@@ -339,7 +339,7 @@ private fun OverviewContent(report: StorageSummary, sessionRunning: Boolean, wid
     val used = report.total - report.free
     val preserveGameFiles = LocalContext.current.getSharedPreferences("storage-cleanup", android.content.Context.MODE_PRIVATE)
         .getBoolean("preserve_game_files", true)
-    val safe = report.safe
+    val safe = (report.safe - if (preserveGameFiles) report.prefixes else 0L).coerceAtLeast(0L)
     val low = report.free < StorageState.LOW_SPACE_BYTES
     ActionStatus()
     val summary = Modifier.fillMaxWidth().padding(top = 8.dp).clip(Shape14).background(colors.surface).border(1.dp, pal.line, Shape14)
