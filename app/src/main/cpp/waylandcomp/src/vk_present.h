@@ -86,6 +86,8 @@ int vkp_completion_unknown(void);
 int vkp_framegen_wait_idle(void);
 
 int vkp_render(int scene_w, int scene_h, const struct vkp_draw *draws, int n);
+/* Only a decline leaves the scene available for a same-frame child copy. */
+#define VKP_FIFO_DECLINED 1
 int vkp_try_fifo_copy(int scene_w, int scene_h, const struct vkp_draw *draws, int n);
 int vkp_child_backdrop(int scene_w, int scene_h);
 void vkp_retry_backdrop(int64_t now);

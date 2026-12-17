@@ -369,7 +369,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "fifo-busy")) {
         setup(0);
         fail_acquire_at = 1; acquire_answer = VK_NOT_READY;
-        assert(vkp_try_fifo_copy(64, 64, NULL, 0) == -1);
+        assert(vkp_try_fifo_copy(64, 64, NULL, 0) == VKP_FIFO_DECLINED);
         assert(last_timeout == 0 && !submits && !g_fifo_backdrop);
         assert(vkp_try_fifo_copy(64, 64, NULL, 0) == 0 && g_fifo_backdrop);
         assert(vkp_child_backdrop(64, 64) == -1 && acquires == 2 && !g_backdrop_retry_ns);
@@ -393,7 +393,7 @@ int main(int argc, char **argv) {
         assert(covers == 2 && !g_backdrop_retry_ns && !idle_calls);
         assert(acquires == 2 && submits == 1);
         generated = 1;
-        assert(vkp_try_fifo_copy(64, 64, NULL, 0) == -1 && acquires == 2);
+        assert(vkp_try_fifo_copy(64, 64, NULL, 0) == VKP_FIFO_DECLINED && acquires == 2);
         assert(render_impl(64, 64, NULL, 0, NULL, NULL, 1) == 0);
         assert(acquires == 3 && submits == 2 && !last_timeout && !presented_notifications);
         free(g_images);
@@ -403,14 +403,14 @@ int main(int argc, char **argv) {
         present_answer = VK_ERROR_OUT_OF_HOST_MEMORY;
         assert(vkp_try_fifo_copy(64, 64, NULL, 0) == -1);
         assert(g_swapchain && !g_fifo_backdrop && !idle_calls && !vkp_fifo_available());
-        assert(vkp_try_fifo_copy(64, 64, NULL, 0) == -1 && acquires == 1);
+        assert(vkp_try_fifo_copy(64, 64, NULL, 0) == VKP_FIFO_DECLINED && acquires == 1);
         destroy_swapchain();
         assert(!g_fifo_fault && !g_swapchain && idle_calls == 1);
     } else if (!strcmp(name, "fifo-acquire-error")) {
         setup(0);
         g_base_black = 1;
         fail_acquire_at = 1; acquire_answer = VK_ERROR_OUT_OF_DATE_KHR;
-        assert(vkp_try_fifo_copy(64, 64, NULL, 0) == -1);
+        assert(vkp_try_fifo_copy(64, 64, NULL, 0) == VKP_FIFO_DECLINED);
         assert(!vkp_fifo_available() && !idle_calls && !submits);
         assert(vkp_child_backdrop(64, 64) == 0 && !idle_calls && acquires == 1);
         destroy_swapchain();

@@ -3478,7 +3478,9 @@ static void render_scene(int64_t scene_clock_ns) {
                               vkp_fifo_available() && ls && ls == g_hud_surface &&
                               ls->copy_cadence.steady && ls->copy_cadence.period == nominal_refresh_ns() &&
                               t_scene - ls->copy_cadence.last < 250000000LL && sc_layer_prepare_fifo();
-        if (!fg_pass && generated >= 0 && r != 0 && li >= 0 && !fifo_copy) {
+        const int fifo_result = fifo_copy ? vkp_try_fifo_copy(w, h, dl.d, dl.n) : VKP_FIFO_DECLINED;
+        if (fifo_copy && fifo_result != 0) ls->copy_cadence = (struct copy_cadence){0};
+        if (!fg_pass && generated >= 0 && r != 0 && li >= 0 && fifo_result == VKP_FIFO_DECLINED) {
             if (fx_on) {
                 r = sc_layer_present_pass(&dl.d[li], 1, w, h);
             } else {
@@ -3506,11 +3508,10 @@ static void render_scene(int64_t scene_clock_ns) {
         } else {
             settle_unwaited();
             if (!fifo_copy) sc_layer_hide();
-            rendered = (fifo_copy ? vkp_try_fifo_copy(w, h, dl.d, dl.n) : vkp_render(w, h, dl.d, dl.n)) == 0;
+            rendered = (fifo_copy ? fifo_result : vkp_render(w, h, dl.d, dl.n)) == 0;
             copy = 1;
             if (fifo_copy) {
                 if (rendered) sc_layer_hide();
-                else ls->copy_cadence = (struct copy_cadence){0};
             } else {
                 hdr_copy = "its display layer was unavailable this frame";
             }

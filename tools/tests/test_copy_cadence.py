@@ -109,28 +109,40 @@ int main(void) {
 
     def test_fifo_handoff_retains_the_layer_on_failure(self):
         source = extract_function(SOURCE.read_text(), "render_scene")
+        first = source.index("const int fifo_result =")
+        attempt = source[first:source.index("if (r == 0) {", first)]
         start = source.index("if (!fifo_copy) sc_layer_hide();")
         block = source[start:source.index("\n        }", start)]
         program = """
 #include <assert.h>
 struct copy_cadence { int steady; };
 struct surface { struct copy_cadence copy_cadence; };
-static int hidden, attempted;
+static int hidden, attempted, child;
+#define VKP_FIFO_DECLINED 1
+#define sc_layer_present_pass(...) (-1)
+#define sc_layer_present(...) (child++, 0)
 #define vkp_render(...) (attempted++, result)
 #define vkp_try_fifo_copy(...) (assert(fifo_copy), attempted++, result)
 #define sc_layer_hide() do { assert(attempted == fifo_copy); hidden++; } while (0)
 static void run(int fifo_copy, int result) {
     struct surface s = {{1}}, *ls = &s;
     int rendered, copy = 0;
+    int fg_pass = 0, generated = 0, r = -1, li = fifo_copy ? 0 : -1, fx_on = 0, ov_done = 0;
     const char *hdr_copy = 0;
-    hidden = attempted = 0;
+    hidden = attempted = child = 0;
+""" + attempt + """
+    if (fifo_copy && result == VKP_FIFO_DECLINED) {
+        assert(child == 1 && !r && ov_done && !hidden && !s.copy_cadence.steady);
+        return;
+    }
+    assert(!child && r != 0);
 """ + block + """
     assert(copy && attempted == 1);
     assert(hidden == (!fifo_copy || result == 0));
     assert(s.copy_cadence.steady == (!fifo_copy || result == 0));
     assert(!!hdr_copy == !fifo_copy);
 }
-int main(void) { run(1, -1); run(1, 0); run(0, -1); run(0, 0); }
+int main(void) { run(1, -1); run(1, 0); run(1, VKP_FIFO_DECLINED); run(0, -1); run(0, 0); }
 """
         self.compile_and_run(program)
 

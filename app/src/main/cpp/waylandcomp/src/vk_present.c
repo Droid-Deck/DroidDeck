@@ -3036,7 +3036,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
     if (!fifo_copy && g_plain_frame != PLAIN_BACKDROP) vkp_apply_window_request();
     if (fifo_copy) {
         check_surface_changed(1);
-        if (!vkp_fifo_available()) return -1;
+        if (!vkp_fifo_available()) return VKP_FIFO_DECLINED;
     } else if (g_fifo_fault) {
         destroy_swapchain();
     } else check_surface_changed(0);
@@ -3061,7 +3061,8 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
 
     uint32_t img = 0;
     VkResult ar;
-    if (acquire_image(0, 1, &img, &ar, fifo_copy) != 0) return -1;
+    if (acquire_image(0, 1, &img, &ar, fifo_copy) != 0)
+        return fifo_copy && g_dev_state == 1 ? VKP_FIFO_DECLINED : -1;
     update_map(scene_w, scene_h);
     if (g_swap_is_hdr && hf && hf->color && hf->color->identity != g_swap_md_identity) {
         g_swap_md_identity = hf->color->identity;
@@ -3456,7 +3457,7 @@ int vkp_render(int scene_w, int scene_h, const struct vkp_draw *draws, int n) {
 }
 
 int vkp_try_fifo_copy(int scene_w, int scene_h, const struct vkp_draw *draws, int n) {
-    if (vkp_framegen_active() || vkp_quest_layer_presentation() || vkp_cardboard_active()) return -1;
+    if (vkp_framegen_active() || vkp_quest_layer_presentation() || vkp_cardboard_active()) return VKP_FIFO_DECLINED;
     return render_impl(scene_w, scene_h, draws, n, NULL, NULL, 1);
 }
 

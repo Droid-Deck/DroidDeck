@@ -240,6 +240,7 @@ static int g_dev_state = 1, g_window = 1, g_swapchain, g_swap_extra;
 static int g_colorspace_ext, g_swap_hdr_unavailable, g_swap_is_hdr, g_swap_hdr_want;
 static enum { PLAIN_NONE, PLAIN_BLACK, PLAIN_BACKDROP } g_plain_frame;
 static int g_first_frame_done, g_base_black, g_fifo_backdrop, g_fifo_fault;
+#define VKP_FIFO_DECLINED 1
 static int vkp_fifo_available(void) { return 0; }
 static int64_t g_backdrop_retry_ns;
 static int g_qfam, g_queue, g_dev, g_fence, g_swap_fmt = SCENE_FMT;
