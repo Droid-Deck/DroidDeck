@@ -3510,7 +3510,11 @@
     <string name="storage_droiddeck_uses">DroidDeck využívá %1$s. Změřeno %2$s.</string>
     <string name="storage_rescanning">měření znovu…</string>
     <string name="storage_other_apps">Ostatní aplikace pro Android</string>
-    <string name="storage_safe_now">Lze uvolnit hned</string>
+    <string name="storage_safe_now">Potenciálně uvolnitelné místo</string>
+    <string name="storage_safe_hint_protected">Odhad nezahrnuje chráněné zbytkové prefixy; dialog čištění ukazuje, co lze uvolnit při zapnuté ochraně.</string>
+    <string name="storage_keep_game_files">Ponechat místní soubory her</string>
+    <string name="storage_keep_game_files_detail">Přeskočí zbytkové herní prefixy a mezipaměti shaderů. Vypnutím je zahrnete do čištění.</string>
+    <string name="storage_only_game_files">Zbývají pouze chráněné soubory her.</string>
     <string name="storage_safe_hint">Nevyužitá prostředí, zbytky, staré logy</string>
     <string name="storage_clean_up">Čištění…</string>
     <string name="storage_session_running">Zastav relaci, ať můžeš uklidit nebo něco smazat. Velikosti zůstávají vidět.</string>
