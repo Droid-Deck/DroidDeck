@@ -32,6 +32,7 @@ import kotlinx.coroutines.launch
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.layout.offset
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.outlined.Bolt
@@ -200,6 +201,7 @@ internal val SessionDrawerPage.title: Int get() = when (this) {
     SessionDrawerPage.VR -> R.string.drawer_page_vr
     SessionDrawerPage.EFFECTS -> R.string.drawer_page_effects
     SessionDrawerPage.GAMES -> R.string.drawer_page_game
+    SessionDrawerPage.COMPATIBILITY -> R.string.compat_title
     SessionDrawerPage.ACHIEVEMENTS -> R.string.achievements_title
     SessionDrawerPage.AGENT -> R.string.rail_agent
     SessionDrawerPage.SESSION -> R.string.mode_session
@@ -215,6 +217,7 @@ internal val SessionDrawerPage.icon get() = when (this) {
     SessionDrawerPage.VR -> VrHeadsetIcon
     SessionDrawerPage.EFFECTS -> Icons.Outlined.AutoFixHigh
     SessionDrawerPage.GAMES -> Icons.Outlined.Layers
+    SessionDrawerPage.COMPATIBILITY -> Icons.Outlined.Verified
     SessionDrawerPage.ACHIEVEMENTS -> Icons.Outlined.EmojiEvents
     SessionDrawerPage.AGENT -> Icons.Outlined.Terminal
     SessionDrawerPage.SESSION -> Icons.Outlined.Settings
@@ -750,6 +753,7 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                         SessionDrawerPage.DISPLAY -> DrawerDisplayPage(host, a, track)
                         SessionDrawerPage.EFFECTS -> ScreenEffectsGroup(host, a, track)
                         SessionDrawerPage.GAMES -> DrawerGamePage(host, a, track)
+                        SessionDrawerPage.COMPATIBILITY -> SessionCompatibility(a.steam && open, track("compat-recent"))
                         SessionDrawerPage.VR -> DrawerVrPage(host, a, glasses, glassesSettings, track)
                         SessionDrawerPage.SESSION -> DrawerSessionPage(host, a, track) { app ->
                             host.open = null
@@ -1801,7 +1805,7 @@ internal fun secondScreenModes(none: Boolean, deckPad: Boolean, sessionPanels: B
     (if (none) listOf(SecondScreenMode.NONE) else emptyList()) + listOf(SecondScreenMode.KEYBOARD_TRACKPAD, SecondScreenMode.TERMINAL) +
         (if (deckPad) listOf(SecondScreenMode.DECK_CONTROLS) else emptyList()) + listOf(SecondScreenMode.CUSTOM_CONTROLS) +
         (if (sessionPanels) SecondScreenMode.dashboardPanels else emptyList()) +
-        (if (sessionPanels && steam) listOf(SecondScreenMode.STEAM_QAM, SecondScreenMode.ART) else emptyList()) +
+        (if (sessionPanels && steam) listOf(SecondScreenMode.STEAM_QAM, SecondScreenMode.ART, SecondScreenMode.COMPATIBILITY) else emptyList()) +
         (if (sessionPanels) listOf(SecondScreenMode.GUIDES, SecondScreenMode.MIRROR, SecondScreenMode.COMPANION) else emptyList()) +
         (if (desktop) listOf(SecondScreenMode.DESKTOP) else emptyList())
 

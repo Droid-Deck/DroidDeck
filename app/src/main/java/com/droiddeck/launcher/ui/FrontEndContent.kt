@@ -305,6 +305,10 @@ private fun Content(
         }
         return
     }
+    if (selected == "compatibility") {
+        CompatibilityLibrary(s, modifier)
+        return
+    }
     if (selected == "games" || selected.startsWith("app:") || selected == "soundtracks" || selected.startsWith("sound:")) {
         Box(modifier) {
             LibraryPage(s, a, selected, onSelect, Modifier.fillMaxSize())

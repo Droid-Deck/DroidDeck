@@ -55,6 +55,11 @@ internal fun ArtPanel(runningGame: () -> String?) {
     val context = LocalContext.current.applicationContext
     var game by remember { mutableStateOf<IdleGame?>(null) }
     var playing by remember { mutableStateOf(false) }
+    var details by remember { mutableStateOf(false) }
+    if (details) {
+        BottomCompatibilityPanel(runningGame) { details = false }
+        return
+    }
     FullScreenChrome()
     LaunchedEffect(Unit) {
         var games = emptyList<Library.SteamGame>()
@@ -83,13 +88,13 @@ internal fun ArtPanel(runningGame: () -> String?) {
         Crossfade(game?.appId, label = "art") { id ->
             // Read from state here, so refreshed details for the same game recompose this scene.
             val shown = game?.takeIf { it.appId == id } ?: seen[id]
-            if (shown != null) ArtScene(shown, playing)
+            if (shown != null) ArtScene(shown, playing) { details = true }
         }
     }
 }
 
 @Composable
-private fun ArtScene(game: IdleGame, playing: Boolean) {
+private fun ArtScene(game: IdleGame, playing: Boolean, open: () -> Unit) {
     val drift = rememberInfiniteTransition(label = "drift")
     val t by drift.animateFloat(0f, 1f, infiniteRepeatable(tween(DRIFT_MS, easing = LinearEasing), RepeatMode.Reverse), label = "t")
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -125,6 +130,11 @@ private fun ArtScene(game: IdleGame, playing: Boolean) {
             )
             Text(idleDetails(game), fontSize = 14.sp, color = Color.White.copy(alpha = 0.75f), maxLines = 1,
                 modifier = Modifier.padding(top = 8.dp))
+            if (playing || game.highlighted) {
+                Box(Modifier.padding(top = 12.dp)) {
+                    BottomPillButton(stringResource(R.string.compat_title), "art-compatibility", open)
+                }
+            }
         }
     }
 }

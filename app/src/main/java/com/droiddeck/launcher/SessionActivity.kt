@@ -1558,6 +1558,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                             id to activeGame
                         }
                         if (target.first != frameGenActiveGameId) {
+                            com.droiddeck.launcher.session.steamVisits.observe(target.first, target.second?.takeIf { Library.fromSteamClient(it) }?.name)
                             val previousActiveGameId = frameGenActiveGameId
                             frameGenActiveGameId = target.first
                             com.droiddeck.launcher.power.PowerManager.setSteamGame(target.first?.toString())

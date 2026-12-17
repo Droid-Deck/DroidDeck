@@ -48,6 +48,7 @@ internal fun BottomSessionPanel(mode: SecondScreenMode, actions: BottomPageActio
                 SecondScreenMode.COMPANION -> CompanionPanel(actions.runningGame)
                 SecondScreenMode.STEAM_QAM -> SteamQamPanel()
                 SecondScreenMode.ART -> ArtPanel(actions.runningGame)
+                SecondScreenMode.COMPATIBILITY -> BottomCompatibilityPanel(actions.runningGame)
                 else -> Unit
             }
         }
