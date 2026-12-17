@@ -68,6 +68,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -336,6 +337,8 @@ private fun OverviewContent(report: StorageSummary, sessionRunning: Boolean, wid
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
     val used = report.total - report.free
+    val preserveGameFiles = LocalContext.current.getSharedPreferences("storage-cleanup", android.content.Context.MODE_PRIVATE)
+        .getBoolean("preserve_game_files", true)
     val safe = report.safe
     val low = report.free < StorageState.LOW_SPACE_BYTES
     ActionStatus()
@@ -362,7 +365,7 @@ private fun OverviewContent(report: StorageSummary, sessionRunning: Boolean, wid
     val freeable: @Composable (Modifier) -> Unit = { m -> Column(m) {
         Text(stringResource(R.string.storage_safe_now), fontSize = 13.sp, color = colors.onSurfaceVariant)
         Text(gb(safe), fontSize = 26.sp, fontWeight = FontWeight.Bold, color = if (safe > 0) pal.good else colors.onBackground)
-        Text(stringResource(R.string.storage_safe_hint), fontSize = 12.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(bottom = 10.dp))
+        Text(stringResource(if (preserveGameFiles) R.string.storage_safe_hint_protected else R.string.storage_safe_hint), fontSize = 12.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(bottom = 10.dp))
         PrimaryButton(stringResource(R.string.storage_clean_up), enabled = !sessionRunning && !StorageState.busy && StorageState.report != null, compact = true, onClick = onCleanUp)
     } }
     if (wide) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp), modifier = summary) {
@@ -892,8 +895,11 @@ internal fun LowSpaceDialog(free: Long, warn: Boolean, onWarnChange: (Boolean) -
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.storage_low_body), fontSize = 14.sp)
-                if (report != null && StorageState.safeBytes(report) > 0) Text(
-                    stringResource(R.string.storage_low_safe, gb(StorageState.safeBytes(report))), fontSize = 13.sp, color = pal.good,
+                val preserveGameFiles = LocalContext.current.getSharedPreferences("storage-cleanup", android.content.Context.MODE_PRIVATE)
+                    .getBoolean("preserve_game_files", true)
+                val reclaimable = report?.let { StorageState.safeBytes(it) - if (preserveGameFiles) StorageState.bytes(it, CleanItem.LEFTOVERS) else 0L }?.coerceAtLeast(0L) ?: 0L
+                if (reclaimable > 0) Text(
+                    stringResource(R.string.storage_low_safe, gb(reclaimable)), fontSize = 13.sp, color = pal.good,
                 )
                 DialogToggleRow(stringResource(R.string.storage_low_never), !warn) { onWarnChange(!it) }
             }
