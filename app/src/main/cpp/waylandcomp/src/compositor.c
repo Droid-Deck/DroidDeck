@@ -1384,7 +1384,7 @@ static int64_t display_presented_ns(int fd) {
     return when ? when : now_ns();
 }
 
-/* Teardown and slot reuse can beat either Wayland watch. Take the callback result and
+/* Shutdown and slot reuse can beat either Wayland watch. Take the callback result and
  * invalidate its serial together, then check the fence without waiting or holding the lock. */
 static void finish_feedback(struct queued_feedback *f) {
     if (f->source) wl_event_source_remove(f->source);
@@ -1406,11 +1406,16 @@ static void finish_feedback(struct queued_feedback *f) {
 
 static void discard_queued_feedback(void *data) { finish_feedback(data); }
 
-static void finish_display_feedback(struct surface *s) {
-    for (size_t i = 0; i < sizeof(g_queued_feedback) / sizeof(g_queued_feedback[0]); i++) {
-        struct queued_feedback *f = &g_queued_feedback[i];
-        if (f->owner && (!s || f->owner == s)) finish_feedback(f);
-    }
+/* Unmapping already cancelled pictures still in the GPU queue. The feedback resource
+ * for a submitted picture outlives the surface, even if Android has yet to call back. */
+static void detach_display_feedback(struct surface *s) {
+    for (size_t i = 0; i < sizeof(g_queued_feedback) / sizeof(g_queued_feedback[0]); i++)
+        if (g_queued_feedback[i].owner == s) g_queued_feedback[i].owner = NULL;
+}
+
+static void finish_display_feedback(void) {
+    for (size_t i = 0; i < sizeof(g_queued_feedback) / sizeof(g_queued_feedback[0]); i++)
+        if (g_queued_feedback[i].serial) finish_feedback(&g_queued_feedback[i]);
 }
 
 /* SurfaceControl can call back on any thread, including after a slot was cancelled and reused. */
@@ -1461,7 +1466,9 @@ static struct queued_feedback *feedback_slot(struct surface *s) {
     size_t owned = 0;
     for (size_t i = 0; i < count; i++) {
         struct queued_feedback *f = &g_queued_feedback[i];
-        if (!f->owner && !available) available = f;
+        /* A disconnected client has destroyed the feedback objects too. */
+        if (f->serial && !f->owner && wl_list_empty(&f->list)) finish_feedback(f);
+        if (!f->serial && !available) available = f;
         if (f->owner == s) owned++;
     }
     if (available && owned < count / 2) return available;
@@ -1469,7 +1476,7 @@ static struct queued_feedback *feedback_slot(struct surface *s) {
     /* A render can get here before Wayland dispatches a ready fence. */
     for (size_t i = 0; i < count; i++) {
         struct queued_feedback *f = &g_queued_feedback[i];
-        if (!f->owner || f->wake >= 0 || (owned >= count / 2 && f->owner != s)) continue;
+        if (!f->serial || f->wake >= 0 || (owned >= count / 2 && f->owner != s)) continue;
         struct pollfd p = {.fd = f->fence, .events = POLLIN};
         int r;
         do { r = poll(&p, 1, 0); } while (r < 0 && errno == EINTR);
@@ -1499,7 +1506,8 @@ static void layer_feedback(struct surface *s, struct sc_layer_submission submiss
             goto unavailable;
         }
         pthread_mutex_lock(&g_feedback_lock);
-        f->serial = ++serial;
+        if (++serial == 0) ++serial;
+        f->serial = serial;
         f->wake = wake;
         f->fence = -1;
         f->completed_ns = 0;
@@ -2199,7 +2207,7 @@ static void surface_resource_destroy(struct wl_resource *r) {
     wl_resource_for_each_safe(cb, cbtmp, &s->frames) wl_resource_destroy(cb);
     feedback_discard_all(&s->pending_feedback);
     feedback_discard_all(&s->feedback);
-    finish_display_feedback(s);
+    detach_display_feedback(s);
     if (s->viewport) wl_resource_set_user_data(s->viewport, NULL);
     if (s->subsurface) wl_resource_set_user_data(s->subsurface, NULL);
     if (s->xdg_surface) wl_resource_set_user_data(s->xdg_surface, NULL);
@@ -5608,7 +5616,7 @@ int droiddeck_wayland_run(void) {
     wl_display_run(display);
 
     sc_layer_hide();
-    finish_display_feedback(NULL);
+    finish_display_feedback();
     g_answer_source = g_pictures_source = NULL;
     wl_display_destroy(display);
     return 0;
