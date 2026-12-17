@@ -36,7 +36,13 @@ class BottomDesktopCompositorService : Service() {
                 MSG_SCENE -> WaylandCompositor.nativeSendSceneInput(msg.arg1, msg.arg2, msg.peekData()?.getInt(KEY_B) ?: 0)
                 MSG_CURSOR -> if (CompositorHost.isStarted) WaylandCompositor.nativeSetCursorComposite(msg.arg1 != 0)
                 MSG_NEW_GUEST -> WaylandCompositor.nativeResetFirstFrame()
-                MSG_TEXT -> msg.data?.getString(KEY_TEXT)?.let { WaylandCompositor.textInputCommit(it) }
+                MSG_TEXT -> msg.data?.let { data ->
+                    data.getString(KEY_TEXT)?.let { text ->
+                        val generation = data.getInt(KEY_GENERATION, -1)
+                        if (generation >= 0) WaylandCompositor.textInputCommit(text, generation)
+                        else WaylandCompositor.textInputCommit(text)
+                    }
+                }
                 MSG_STOP -> {
                     Log.i(TAG, "bottom-screen desktop closed; ending its compositor process")
                     // A producer that dies still connected keeps the panel's surface from taking another one.
@@ -83,6 +89,7 @@ class BottomDesktopCompositorService : Service() {
             this, surface, runtimeDir.path, driverId?.let { turnip.driverPath(it) }, driverId?.let { turnip.libraryName(it) },
             applicationInfo.nativeLibraryDir,
             width, height, data.getFloat(KEY_REFRESH, 60f), 0, publishTextRecipient = false,
+            textRecipientPath = File(runtimeDir, "text-input-generation").path,
         )
         outputWidth = width
         outputHeight = height
@@ -125,6 +132,7 @@ class BottomDesktopCompositorService : Service() {
         const val KEY_REFRESH = "refresh"
         const val KEY_LOG = "log"
         const val KEY_TEXT = "text"
+        const val KEY_GENERATION = "generation"
         const val KEY_B = "b"
         private const val SCALE_FIT = 1
         private const val ALIGN_CENTER = 0

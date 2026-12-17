@@ -877,6 +877,55 @@ class TextInputTest(unittest.TestCase):
         self.assertFalse(bridge.partial_delivery)
         self.assertEqual([], taps)
 
+    def test_focus_refusal_restores_new_mappings_before_any_tap(self):
+        helper = runpy.run_path(str(HELPER))
+        bridge_type = helper["XBridge"]
+        state = SimpleNamespace(handle=None, codes={}, owned={})
+        focus = [10]
+        rows = []
+
+        class FakeLib:
+            def XChangeKeyboardMapping(self, handle, keycode, width, row, count):
+                rows.append(tuple(row))
+
+            def XSync(self, handle, flush):
+                pass
+
+        class FakeBridge:
+            type_text = bridge_type.type_text
+            release_mappings = bridge_type.release_mappings
+            lib = FakeLib()
+
+            def state(self, name):
+                return state
+
+            def held_keys(self, handle):
+                return set()
+
+            def empty_rows(self, display, reserved):
+                return [(10, 1, (0,))]
+
+            def focused_window(self, handle):
+                return focus[0]
+
+            def _tap(self, handle, keycode):
+                raise AssertionError("a refused frame must not tap")
+
+        bridge = FakeBridge()
+        calls = [0]
+
+        def changing_focus(handle):
+            calls[0] += 1
+            return 10 if calls[0] <= 1 else 11
+
+        bridge.focused_window = changing_focus
+        self.assertFalse(bridge_type.type_text(bridge, state, "a", focus_window=10))
+        self.assertFalse(bridge.partial_delivery)
+        self.assertEqual({}, state.codes)
+        self.assertEqual({}, state.owned)
+        self.assertEqual([(helper["UNICODE_KEYSYM_FLAG"] | ord("a"),)], rows[:1])
+        self.assertEqual([(0,)], rows[1:])
+
     def test_a_held_existing_mapping_refuses_before_allocating_new_rows(self):
         helper = runpy.run_path(str(HELPER))
         bridge_type = helper["XBridge"]

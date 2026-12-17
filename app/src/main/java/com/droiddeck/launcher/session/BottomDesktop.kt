@@ -217,7 +217,11 @@ object BottomDesktop {
         send(target, Message.obtain(null, Comp.MSG_KEY, evdev, if (down) 1 else 0))
     }
 
-    fun sendText(text: String) {
+    /** Bottom compositor's current text-input recipient generation, published by its native side. */
+    fun textInputGeneration(context: Context): Int? =
+        runCatching { File(runtimeDir(context), "text-input-generation").readText().trim().toInt() }.getOrNull()
+
+    fun sendText(text: String, recipient: Int = -1) {
         val target = service ?: return
         if (text.isNotEmpty() && text.all { it == '\r' || it == '\n' || it == '\b' || it == '\u007f' || it == '\t' }) {
             for (c in text) {
@@ -232,7 +236,12 @@ object BottomDesktop {
             }
             return
         }
-        send(target, Message.obtain(null, Comp.MSG_TEXT).apply { data = Bundle().apply { putString(Comp.KEY_TEXT, text) } })
+        send(target, Message.obtain(null, Comp.MSG_TEXT).apply {
+            data = Bundle().apply {
+                putString(Comp.KEY_TEXT, text)
+                if (recipient >= 0) putInt(Comp.KEY_GENERATION, recipient)
+            }
+        })
     }
 
     fun stop(context: Context, generation: Int? = null) {

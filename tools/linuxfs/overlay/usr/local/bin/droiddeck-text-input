@@ -254,11 +254,28 @@ class XBridge:
             available.append((keycode, width, tuple(row)))
         return available
 
+    def release_mappings(self, state, allocated):
+        """Restore rows allocated for a frame that delivered no character."""
+        lib = getattr(self, "lib", None)
+        if lib is None or not allocated:
+            return
+        for keysym, keycode in allocated:
+            owned = state.owned.pop(keycode, None)
+            if owned is None:
+                continue
+            width, original = owned
+            row = (ctypes.c_ulong * width)(*original)
+            lib.XChangeKeyboardMapping(state.handle, keycode, width, row, 1)
+            if state.codes.get(keysym) == keycode:
+                del state.codes[keysym]
+        lib.XSync(state.handle, 0)
+
     def type_text(self, state, text, cancelled=None, focus_window=None):
         """Reserve all required mappings before injecting any part of a frame."""
         handle = state.handle
         self.partial_delivery = False
         typed = 0
+        allocated = []
         focus_getter = getattr(self, "focused_window", None)
 
         def focus_unchanged():
@@ -293,23 +310,33 @@ class XBridge:
                 self.lib.XChangeKeyboardMapping(handle, keycode, width, row, 1)
                 state.codes[keysym] = keycode
                 state.owned[keycode] = (width, original)
+                allocated.append((keysym, keycode))
             self.lib.XSync(handle, 0)
         held = self.held_keys(handle)
         if any(state.codes[_character_keysym(character)] in held for character in text):
             # Refuse the entire frame before any tap so a held key cannot leave a prefix applied.
+            self.release_mappings(state, allocated)
             return False
         for character in text:
             if _STOP:
+                if typed == 0:
+                    self.release_mappings(state, allocated)
                 self.partial_delivery = typed > 0
                 return False
             if cancelled is not None and cancelled():
+                if typed == 0:
+                    self.release_mappings(state, allocated)
                 self.partial_delivery = typed > 0
                 return False
             if not _recipient_unchanged(self) or not focus_unchanged():
+                if typed == 0:
+                    self.release_mappings(state, allocated)
                 self.partial_delivery = typed > 0
                 return False
             keycode = state.codes[_character_keysym(character)]
             if not self._tap(handle, keycode):
+                if typed == 0:
+                    self.release_mappings(state, allocated)
                 self.partial_delivery = typed > 0
                 return False
             typed += 1

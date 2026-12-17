@@ -69,6 +69,7 @@ object CompositorHost {
         fpsLimit: Int,
         layerFpsLimit: Int = fpsLimit,
         publishTextRecipient: Boolean = true,
+        textRecipientPath: String? = null,
     ): Boolean {
         WaylandCompositor.nativeSetClockControl(java.io.File(context.filesDir, "${com.droiddeck.launcher.runtime.LinuxRuntime.DIR}/tmp/.dd-clock").path)
         ownVsyncThread = SessionPrefs.vsyncThread(context)
@@ -90,6 +91,10 @@ object CompositorHost {
             val recipientDir = com.droiddeck.launcher.runtime.LinuxRuntime.sessionRoot(context)
             recipientDir.mkdirs()
             WaylandCompositor.setTextRecipientPath(java.io.File(recipientDir, "text-input-generation").path)
+        } else if (textRecipientPath != null) {
+            val recipientFile = java.io.File(textRecipientPath)
+            recipientFile.parentFile?.mkdirs()
+            WaylandCompositor.setTextRecipientPath(recipientFile.path)
         }
         WaylandCompositor.nativeStartWithSurface(
             surface, xdgRuntimeDir, driverPath, libraryName, nativeLibDir,

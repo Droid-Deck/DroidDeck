@@ -37,6 +37,7 @@ class KeyboardHost(
     val visible: Boolean
         get() = shown && imeShowing
     var onImeChanged: ((Boolean) -> Unit)? = null
+    var onHidden: (() -> Unit)? = null
     val hideMeansDismissal: Boolean
         get() = Build.VERSION.SDK_INT < Build.VERSION_CODES.R || (shown && imeShowing)
     private var composingText = ""
@@ -122,6 +123,7 @@ class KeyboardHost(
         isFocusable = false
         isFocusableInTouchMode = false
         clearFocus()
+        onHidden?.invoke()
     }
 
     fun type(text: CharSequence?) = batched {

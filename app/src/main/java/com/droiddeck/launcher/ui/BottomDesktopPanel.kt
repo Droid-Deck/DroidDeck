@@ -49,7 +49,8 @@ class BottomDesktopPanel(
     private val keyboardHost = KeyboardHost(
         context,
         sendKeyEvent = { event -> sendKey(event) },
-        sendText = { text, _, _, _ -> BottomDesktop.sendText(text) },
+        sendText = { text, recipient, _, _ -> BottomDesktop.sendText(text, recipient) },
+        recipientGeneration = { BottomDesktop.textInputGeneration(context) ?: 0 },
     )
     private var directTouch = SessionPrefs.bottomDesktopDirectTouch(context)
     private val touchMode = mutableStateOf(directTouch)
@@ -77,7 +78,11 @@ class BottomDesktopPanel(
         addSurface()
         area.addView(status, FrameLayout.LayoutParams(-1, -1))
         addView(area, LayoutParams(-1, 0, 1f))
-        keyboardHost.onImeChanged = { pan() }
+        keyboardHost.onImeChanged = { visible ->
+            if (!visible) swallowTextPresses()
+            pan()
+        }
+        keyboardHost.onHidden = { swallowTextPresses() }
         showTouchMode()
     }
 
@@ -147,31 +152,54 @@ class BottomDesktopPanel(
         super.onDetachedFromWindow()
     }
 
-    private val textPressKeys = HashSet<Long>()
+    private class TextPress(val recipient: Int, var active: Boolean)
+
+    /** Records stay until their key-up arrives so a hidden keyboard still consumes the release. */
+    private val textPresses = HashMap<Long, TextPress>()
 
     private fun pressId(event: KeyEvent): Long =
         (event.deviceId.toLong() shl 32) xor (event.keyCode.toLong() and 0xffffffffL)
+
+    private fun swallowTextPresses() {
+        textPresses.values.forEach { it.active = false }
+    }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (BottomDesktop.state == BottomDesktop.State.RUNNING && !PadBridge.isControllerKeyEvent(event) &&
             event.keyCode != KeyEvent.KEYCODE_BACK) {
             val id = pressId(event)
-            if (event.action == KeyEvent.ACTION_UP && textPressKeys.remove(id)) return true
-            if (event.action == KeyEvent.ACTION_DOWN && textPressKeys.contains(id)) {
-                if (keyboardHost.visible && keyboardHost.handlesHardwareKey(event)) {
-                    keyboardHost.typeHardwareKey(event)
+            val press = textPresses[id]
+            if (event.action == KeyEvent.ACTION_UP && press != null) {
+                textPresses.remove(id)
+                return true
+            }
+            if (event.action == KeyEvent.ACTION_DOWN && press != null) {
+                if (press.active && keyboardHost.visible && keyboardHost.handlesHardwareKey(event)) {
+                    if (BottomDesktop.textInputGeneration(context) == press.recipient) {
+                        keyboardHost.typeHardwareKey(event, press.recipient)
+                    } else {
+                        press.active = false
+                    }
                 }
                 return true
             }
-            if (keyboardHost.visible && event.action == KeyEvent.ACTION_DOWN &&
+            if (keyboardHost.visible && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
                 keyboardHost.handlesHardwareKey(event)) {
-                textPressKeys.add(id)
-                keyboardHost.typeHardwareKey(event)
-                return true
+                val recipient = BottomDesktop.textInputGeneration(context)
+                if (recipient != null) {
+                    textPresses[id] = TextPress(recipient, true)
+                    keyboardHost.typeHardwareKey(event, recipient)
+                    return true
+                }
             }
             if (sendKey(event)) return true
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) swallowTextPresses()
     }
 
     private fun sendKey(event: KeyEvent): Boolean {

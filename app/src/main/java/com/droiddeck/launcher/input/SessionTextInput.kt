@@ -6,6 +6,7 @@ import android.net.LocalSocketAddress
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.system.Os
 import android.util.Log
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.wayland.WaylandCompositor
@@ -48,6 +49,7 @@ private class SessionTextDelivery(private val appContext: Context) {
     @Volatile private var active = false
     private var fallbackCheckedAt = 0L
     private var fallbackPresent = false
+    private var fallbackRejectedId: SocketIdentity? = null
     private var owner: Any? = null
     private var focusCheck: (() -> Boolean)? = null
     private var executor: ScheduledThreadPoolExecutor? = null
@@ -89,6 +91,7 @@ private class SessionTextDelivery(private val appContext: Context) {
             active = true
             executor = queue
             fallbackCheckedAt = 0L
+            fallbackRejectedId = null
             if (failedToken != 0) scheduleRetryLocked(failedToken, INITIAL_DELAY_MS)
         }
         WaylandCompositor.setTextInputFallbackListener(guestListener)
@@ -102,6 +105,7 @@ private class SessionTextDelivery(private val appContext: Context) {
             active = false
             fallbackCheckedAt = 0L
             fallbackPresent = false
+            fallbackRejectedId = null
             generation += 1
             val queue = executor
             val open = socket
@@ -379,27 +383,30 @@ private class SessionTextDelivery(private val appContext: Context) {
             if (!active) return false
             if (fallbackCheckedAt == 0L || now - fallbackCheckedAt >= FALLBACK_CHECK_MS) {
                 fallbackCheckedAt = now
-                fallbackPresent = endpoint().exists() && fallbackPrerequisites() && fallbackListening()
+                val identity = socketIdentity()
+                fallbackPresent = identity != null && identity != fallbackRejectedId && fallbackPrerequisites()
             }
             return fallbackPresent
         }
     }
 
-    /** A killed helper can leave its socket path behind; only a live listener is usable. */
-    private fun fallbackListening(): Boolean {
-        val live = LocalSocket()
+    /** A killed helper can leave its socket path behind; a recreated socket gets a new identity. */
+    private data class SocketIdentity(val dev: Long, val ino: Long)
+
+    private fun socketIdentity(): SocketIdentity? {
+        if (!endpoint().exists()) return null
         return try {
-            live.connect(LocalSocketAddress(endpoint().path, LocalSocketAddress.Namespace.FILESYSTEM))
-            true
-        } catch (e: IOException) {
-            false
-        } finally {
-            close(live)
+            val stat = Os.stat(endpoint().path)
+            SocketIdentity(stat.st_dev, stat.st_ino)
+        } catch (e: Exception) {
+            null
         }
     }
 
     private fun invalidateFallback() {
+        val failed = socketIdentity()
         synchronized(lock) {
+            if (failed != null) fallbackRejectedId = failed
             fallbackPresent = false
             fallbackCheckedAt = 0L
         }
