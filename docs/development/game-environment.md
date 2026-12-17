@@ -257,6 +257,11 @@ detail, leaving only their tips. Before each launch, DroidDeck sets
 `[SystemSettings]` in the game's `Engine.ini`. It does this every time because the
 game ignores `-ini:` overrides and deletes a writable `Engine.ini` after reading it.
 
+BioShock 2 Remastered (`Bioshock2HD.exe`) rejects Turnip's vendor ID during its
+hardware check and stops on a Win32 Yes/No dialog before reaching the game window.
+Before launch, DroidDeck sets `RequireMinSpec=false` under `[Compatibility]` in
+the prefix's `Bioshock2SP.ini`.
+
 ## Defaults and available suggestions
 
 The initial configuration enables Mesa shader caching with
