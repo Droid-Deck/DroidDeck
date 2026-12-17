@@ -11,7 +11,7 @@ internal object HexenPack {
     val stub get() = if (com.droiddeck.launcher.session.UpscaleComponent.npuArch() == "v73") "QnnHtpV73Stub" else "QnnHtpV79Stub"
     // Only this bridge and QAIRT 2.53 build may be executed. The user supplies
     // their own finalized graph, which varies with the compilation environment.
-    private val hashes = mapOf(
+    internal val hashes = mapOf(
         "libQnnGpu.so" to "0f441a0c46229bc820aaca6c1cbb8e026aff5cae723ff1cd6057417b0495116e",
         "libhexpreview.so" to "95ea9ded4837ca455b74d87f3a9326203b926c46a6e5c65285a2244ff65c8412",
         "libQnnHtp.so" to "cb39efb87a00ee7eb10be76313630059802615dd5a6999d5a38e03dd0d95dd78",

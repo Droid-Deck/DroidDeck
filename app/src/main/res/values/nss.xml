@@ -1,0 +1,20 @@
+<resources>
+    <string name="nss_title">Arm NSS</string>
+    <string name="nss_model">Neural Super Sampling · High</string>
+    <string name="nss_setup">Download 54 MB from Arm and Qualcomm. DroidDeck builds the model locally for Hexagon or Adreno. Review the Arm AI Model Community License before installing.</string>
+    <string name="nss_install">Set up</string>
+    <string name="nss_file">Use a local checkpoint</string>
+    <string name="nss_import">Import</string>
+    <string name="nss_license">Arm AI Model Community License</string>
+    <string name="nss_source">Model page</string>
+    <string name="nss_get">Downloading and verifying Arm NSS…</string>
+    <string name="nss_download_error">Could not verify the model. Download the High FP32 checkpoint from the model page and import it.</string>
+    <string name="nss_runtime_error">Runtime download failed. Check your connection and free space, then retry.</string>
+    <string name="nss_installed">Ready. Open Frame Generation → Arm NSS in a new session. The selected processor compiles the graph at startup.</string>
+    <string name="nss_start">Starting Arm NSS…</string>
+    <string name="nss_missing">Set up Arm NSS in More → NPU.</string>
+    <string name="nss_hint">Reconstructs a 720p layer from 360p samples. May soften details or trail motion. Enabling this switches off HexEn.</string>
+    <string name="nss_float">Floating NSS stats</string>
+    <string name="nss_rate">Reconstruction limit</string>
+    <string name="nss_motion">Use frame history</string>
+</resources>
