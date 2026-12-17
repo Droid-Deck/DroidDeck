@@ -6,8 +6,12 @@ import sys
 import tempfile
 import unittest
 
-from test_output_refresh import SOURCE, extract_function
-from test_scene_limit_hold import extract_function as extract_timer
+if __package__:
+    from .test_output_refresh import SOURCE, extract_function
+    from .test_scene_limit_hold import extract_function as extract_timer
+else:
+    from test_output_refresh import SOURCE, extract_function
+    from test_scene_limit_hold import extract_function as extract_timer
 
 
 PREAMBLE = r'''
