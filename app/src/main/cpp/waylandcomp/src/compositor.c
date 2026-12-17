@@ -226,7 +226,14 @@ enum surface_role { ROLE_NONE, ROLE_TOPLEVEL, ROLE_SUBSURFACE, ROLE_DESKTOP, ROL
 #define DAMAGE_RECTS 8
 struct damage_list { int32_t r[DAMAGE_RECTS][4]; int n; };
 
+struct copy_cadence {
+    int64_t start, last, period;
+    unsigned samples, misses;
+    int steady;
+};
+
 struct surface {
+    struct copy_cadence copy_cadence;
     struct wl_resource *resource;
     struct wl_list link;
 
@@ -1193,8 +1200,28 @@ static void take_dmabuf(struct surface *s, struct dmabuf_buffer *b, struct wl_re
     }
 }
 
+static uint32_t nominal_refresh_ns(void);
+
+static void track_copy_cadence(struct copy_cadence *c, int64_t now, int64_t period) {
+    const int64_t gap = now - c->last;
+    if (!c->last || period != c->period || gap <= 0 || gap >= 250000000LL) {
+        *c = (struct copy_cadence){.start = now, .last = now, .period = period};
+        return;
+    }
+    c->last = now;
+    if (llabs(gap - 2 * period) > period / 4) c->misses++;
+    if (c->misses >= 8) c->steady = 0;
+    if (++c->samples < 32) return;
+    const int64_t drift = llabs(now - c->start - 2 * period * c->samples);
+    if (c->misses <= 2 && drift <= period) c->steady = 1;
+    if (drift > 2 * period) c->steady = 0;
+    c->start = now;
+    c->samples = c->misses = 0;
+}
+
 static void note_game_frame_gap(void) {
     const int64_t now = now_ns();
+    track_copy_cadence(&g_hud_surface->copy_cadence, now, nominal_refresh_ns());
     if (g_game_frame_ns && g_refresh_ns > 0) {
         const int64_t gap = (now - g_game_frame_ns + g_refresh_ns / 2) / g_refresh_ns;
         g_pace.gaps[gap < 1 ? 0 : gap > 4 ? 3 : gap - 1]++;
@@ -2590,7 +2617,7 @@ static void note_zero_copy_fallback(struct surface *s, const struct dmabuf_buffe
                       name);
     } else {
         droiddeck_log("layer", "zero-copy: %s buffer %c%c%c%c %dx%d stride %u offset %u modifier 0x%llx %s; "
-                      "scene %dx%d will use the layer-copy path (direct-present result %d)",
+                      "scene %dx%d requires a copy (direct-present result %d)",
                       name, b->format & 0xff, (b->format >> 8) & 0xff, (b->format >> 16) & 0xff,
                       (b->format >> 24) & 0xff, b->width, b->height,
                       b->n_planes ? b->stride[0] : 0, b->n_planes ? b->offset[0] : 0,
@@ -3442,7 +3469,12 @@ static void render_scene(int64_t scene_clock_ns) {
         if (r == 0 && !fg_pass) g_zero_copy_shown = ls;
         else settle_unwaited();
         int ov = 0, ov_done = 0;
-        if (!fg_pass && generated >= 0 && r != 0 && li >= 0) {
+        /* At half refresh an independently latched copy can alternate between one
+         * and three ticks. Keep direct buffers first, then use the FIFO swapchain. */
+        const int fifo_copy = r != 0 && !pass_on && !hs.n_hdr && ls && ls == g_hud_surface &&
+                              ls->copy_cadence.steady && ls->copy_cadence.period == nominal_refresh_ns() &&
+                              t_scene - ls->copy_cadence.last < 250000000LL;
+        if (!fg_pass && generated >= 0 && r != 0 && li >= 0 && !fifo_copy) {
             if (fx_on) {
                 r = sc_layer_present_pass(&dl.d[li], 1, w, h);
             } else {
@@ -3472,7 +3504,7 @@ static void render_scene(int64_t scene_clock_ns) {
             sc_layer_hide();
             rendered = vkp_render(w, h, dl.d, dl.n) == 0;
             copy = 1;
-            hdr_copy = "its display layer was unavailable this frame";
+            if (!fifo_copy) hdr_copy = "its display layer was unavailable this frame";
         }
     } else {
         settle_unwaited();
