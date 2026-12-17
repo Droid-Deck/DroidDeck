@@ -974,6 +974,28 @@ static void display_handoff_destroy(void) {
     assert(presented == 3 && !discarded);
 }
 
+static void display_shutdown(void) {
+    struct surface s = {0};
+    display_fence = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    assert(display_fence >= 0);
+    tracked_frame(&s, 1);
+    between(1);   /* Wayland is watching the display fence */
+    defer_dispatch = 1;
+    tracked_frame(&s, 2);
+    between(1);   /* the second completion is still on the wake fd */
+    fence_timestamp = now - PERIOD;
+    assert(eventfd_write(display_fence, 1) == 0);
+    assert(!presented && !discarded);
+    sc_layer_hide();
+    finish_display_feedback();
+    assert(presented == 3 && when == fence_timestamp && !discarded);
+    assert(!g_feedback_pending && !retry_scheduled());
+    for (int i = 0; i < 64; i++) assert(!events[i].callback);
+    dispatch_feedback();
+    assert(presented == 3 && !discarded);
+    close(display_fence);
+}
+
 static void display_teardown(void) {
     struct surface s = {0}, live = {0};
     display_fence = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
@@ -1439,6 +1461,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "display-retry-unavailable")) display_retry_unavailable();
     else if (!strcmp(name, "display-unused")) display_reservation_unused();
     else if (!strcmp(name, "display-teardown")) display_teardown();
+    else if (!strcmp(name, "display-shutdown")) display_shutdown();
     else if (!strcmp(name, "display-disconnect")) display_disconnect();
     else if (!strcmp(name, "display-handoff-destroy")) display_handoff_destroy();
     else if (!strcmp(name, "display-handoff")) display_handoff(0);

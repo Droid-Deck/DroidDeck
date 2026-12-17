@@ -5703,6 +5703,7 @@ int droiddeck_wayland_run(void) {
 
     sc_layer_hide();
     finish_display_feedback();
+    wl_display_flush_clients(display);
     g_answer_source = g_pictures_source = NULL;
     wl_display_destroy(display);
     return 0;

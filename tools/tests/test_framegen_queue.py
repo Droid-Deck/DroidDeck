@@ -154,6 +154,12 @@ class FramegenQueueTest(unittest.TestCase):
         destroy = function((SRC / 'compositor.c').read_text(), 'surface_resource_destroy')
         self.assertLess(destroy.index('unmap_toplevel(s)'), destroy.index('detach_display_feedback(s)'))
 
+    def test_shutdown_flushes_completed_feedback_even_before_watch_dispatch(self):
+        self.check('display-shutdown')
+        run = function((SRC / 'compositor.c').read_text(), 'droiddeck_wayland_run')
+        end = run[run.index('finish_display_feedback();'):run.index('wl_display_destroy(display);')]
+        self.assertIn('wl_display_flush_clients(display);', end)
+
     def test_a_failed_gpu_fence_discards_the_group_before_display(self):
         self.check('gpu-failure')
 
