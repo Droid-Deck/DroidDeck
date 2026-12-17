@@ -5113,6 +5113,7 @@ void droiddeck_request_redraw(void) { schedule_render(); }
 void droiddeck_set_mirror_capture(int on) {
     if (g_mirror_capture == on) return;
     g_mirror_capture = on;
+    vkp_set_capture_hold(on);
     schedule_render();
 }
 

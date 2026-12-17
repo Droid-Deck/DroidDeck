@@ -7,7 +7,7 @@ struct vkp_hdr_frame;
 struct droiddeck_color;
 static int quest, framegen, g_mirror_capture, cardboard, pass_result, gen_result, base_result, pass_shown, gen_shown;
 static int first_frames, pass_calls, gen_calls, base_calls, fallback_calls;
-static int settled, g_framegen_layer;
+static int settled, g_framegen_layer, g_capture_hold;
 static void settle_unwaited(void) { settled++; }
 static int vkp_quest_layer_presentation(void) { return quest; }
 static int vkp_framegen_active(void) { return framegen; }
@@ -50,6 +50,7 @@ static void reset(void) {
     quest = 1;
     settled = 0;
     g_framegen_layer = -1;
+    g_capture_hold = 0;
     framegen = cardboard = pass_result = gen_result = base_result = pass_shown = gen_shown = 0;
     first_frames = pass_calls = gen_calls = base_calls = fallback_calls = 0;
 }
@@ -101,6 +102,13 @@ int main(void) {
     assert(first_frames == 1);
     assert(vkp_render(1280, 720, NULL, 0) == 0);
     assert(first_frames == 1);
+
+    reset(); framegen = 1; g_capture_hold = 1;
+    assert(vkp_render(1280, 720, &draw, 1) == 17);
+    assert(fallback_calls == 1 && gen_calls == 0 && pass_calls == 0 && base_calls == 0);
+    reset(); g_capture_hold = 1;
+    assert(vkp_render(1280, 720, &draw, 1) == 0);
+    assert(pass_calls == 1 && fallback_calls == 0);
 
     reset(); framegen = 1;
     assert(vkp_render(1280, 720, &draw, 1) == 0);

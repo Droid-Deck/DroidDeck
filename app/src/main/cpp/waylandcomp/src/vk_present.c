@@ -3396,8 +3396,12 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
     return 0;
 }
 
+static int g_capture_hold;
+
+void vkp_set_capture_hold(int on) { g_capture_hold = on; }
+
 int vkp_render(int scene_w, int scene_h, const struct vkp_draw *draws, int n) {
-    if (vkp_quest_layer_presentation() && !vkp_cardboard_active()) {
+    if (vkp_quest_layer_presentation() && !vkp_cardboard_active() && !(g_capture_hold && vkp_framegen_active())) {
         vkp_apply_window_request();
         sc_layer_hide_overlay();
         if (n > 0) {

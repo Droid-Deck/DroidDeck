@@ -17,6 +17,7 @@ void vk_present_set_window(ANativeWindow *window);
 int vkp_apply_window_request(void);
 
 int vkp_quest_layer_presentation(void);
+void vkp_set_capture_hold(int on);
 
 enum vkp_scale_mode { VKP_MODE_OFF = 0, VKP_MODE_FIT = 1, VKP_MODE_STRETCH = 2, VKP_MODE_FILL = 3,
                       VKP_MODE_INTEGER = 4 };
