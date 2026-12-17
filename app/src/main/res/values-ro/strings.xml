@@ -3479,7 +3479,11 @@
     <string name="storage_droiddeck_uses">DroidDeck folosește %1$s. Măsurat pe %2$s.</string>
     <string name="storage_rescanning">se rescannează…</string>
     <string name="storage_other_apps">Alte aplicații Android</string>
-    <string name="storage_safe_now">Se poate elibera acum</string>
+    <string name="storage_safe_now">Spațiu care poate fi eliberat</string>
+    <string name="storage_safe_hint_protected">Estimarea exclude prefixele de joc rămase protejate; fereastra de curățare arată ce poate fi eliberat cu protecția activată.</string>
+    <string name="storage_keep_game_files">Păstrează fișierele locale ale jocurilor</string>
+    <string name="storage_keep_game_files_detail">Omite prefixele de joc rămase și cache-urile shaderelor. Dezactivează pentru a le include la curățare.</string>
+    <string name="storage_only_game_files">Au rămas doar fișiere de joc protejate.</string>
     <string name="storage_safe_hint">Medii de execuție nefolosite, resturi, jurnale vechi</string>
     <string name="storage_clean_up">Se curăță…</string>
     <string name="storage_session_running">Oprește sesiunea pentru a curăța sau șterge ceva. Dimensiunile rămân vizibile.</string>
