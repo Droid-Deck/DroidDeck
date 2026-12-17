@@ -46,7 +46,7 @@ class SessionDrawerPageTest {
         val saved = listOf("CONTROLLER", "HUD", "VR", "FRAMEGEN", "DISPLAY", "EFFECTS",
             "GAMES", "SESSION", "MORE", "ACHIEVEMENTS", "AGENT")
         val out = DrawerPages.arrange(saved)
-        assertEquals(saved.take(2) + "POWER" + saved.drop(2), out.map { it.name })
+        assertEquals(saved.take(2) + "POWER" + saved.subList(2, 7) + "COMPATIBILITY" + saved.drop(7), out.map { it.name })
         assertEquals(SessionDrawerPage.VR, out.tabFor(SessionDrawerPage.VR))
     }
 

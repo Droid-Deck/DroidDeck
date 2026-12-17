@@ -258,6 +258,7 @@ data class AirTriggerMenu(
 
 class DrawerActions(
     val steam: Boolean,
+    val runningGame: () -> String? = { null },
     val desktop: Boolean,
     val direct: Boolean = false,
     val title: String? = null,
@@ -753,7 +754,7 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                         SessionDrawerPage.DISPLAY -> DrawerDisplayPage(host, a, track)
                         SessionDrawerPage.EFFECTS -> ScreenEffectsGroup(host, a, track)
                         SessionDrawerPage.GAMES -> DrawerGamePage(host, a, track)
-                        SessionDrawerPage.COMPATIBILITY -> SessionCompatibility(a.steam && open, track("compat-recent"))
+                        SessionDrawerPage.COMPATIBILITY -> SessionCompatibility(a.steam && open, track("compat-recent"), a.runningGame)
                         SessionDrawerPage.VR -> DrawerVrPage(host, a, glasses, glassesSettings, track)
                         SessionDrawerPage.SESSION -> DrawerSessionPage(host, a, track) { app ->
                             host.open = null

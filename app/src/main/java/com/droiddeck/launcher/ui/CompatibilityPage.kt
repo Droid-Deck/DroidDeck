@@ -206,7 +206,7 @@ internal fun BottomCompatibilityPanel(runningGame: () -> String?, back: (() -> U
 }
 
 @Composable
-internal fun SessionCompatibility(steam: Boolean, focus: Modifier, runningGame: () -> String? = { steamVisits.activeId?.toString() }) {
+internal fun SessionCompatibility(steam: Boolean, focus: Modifier, runningGame: () -> String?) {
     val app = LocalContext.current.applicationContext
     var recent by remember { mutableStateOf(false) }
     val all = catalog()
