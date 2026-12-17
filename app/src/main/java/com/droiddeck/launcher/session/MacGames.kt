@@ -54,6 +54,22 @@ object MacGames {
         // Never create the rootfs above the target: during a runtime update the root is renamed away, and recreating
         // it makes the installer's swap fail. Every write below fails instead while the root is missing.
         if (!target.isDirectory && !target.mkdir()) return false
+        // The runtime opens lib/ beside itself first (FFmpeg for movies).
+        val lib = File(target, "lib")
+        val libStaged = File(target, "lib.staged")
+        libStaged.deleteRecursively()
+        val libs = File(pack, "lib")
+        if (libs.isDirectory && !runCatching { libs.copyRecursively(libStaged, overwrite = true) }.getOrDefault(false)) {
+            libStaged.deleteRecursively()
+            Log.w(TAG, "could not stage the runtime's libraries into $target")
+            return false
+        }
+        lib.deleteRecursively()
+        if (libStaged.exists() && !libStaged.renameTo(lib)) {
+            libStaged.deleteRecursively()
+            Log.w(TAG, "could not stage the runtime's libraries into $target")
+            return false
+        }
         val staged = File(target, "machlator.staged")
         File(pack, "machlator").inputStream().use { input -> staged.outputStream().use { input.copyTo(it) } }
         staged.setExecutable(true, false)
