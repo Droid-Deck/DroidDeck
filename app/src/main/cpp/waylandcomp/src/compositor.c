@@ -1438,6 +1438,12 @@ static void detach_display_feedback(struct surface *s) {
 }
 
 static void finish_display_feedback(void) {
+    struct surface *s;
+    wl_list_for_each(s, &g_surfaces, link) {
+        feedback_discard_all(&s->pending_feedback);
+        feedback_discard_all(&s->feedback);
+        if (s->waiting) feedback_discard_all(&s->waiting->feedback);
+    }
     for (size_t i = 0; i < sizeof(g_queued_feedback) / sizeof(g_queued_feedback[0]); i++)
         if (g_queued_feedback[i].serial) finish_feedback(&g_queued_feedback[i]);
     close_feedback_retry();

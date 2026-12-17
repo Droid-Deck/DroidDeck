@@ -6,6 +6,7 @@
 struct vkp_image;
 struct vkp_image *test_image(uintptr_t image, int dmabuf);
 void present_setup(void);
+int send_npu_output(void);
 void layer_setup(void);
 int layer_pool(void);
 int layer_busy(void);
@@ -13,6 +14,16 @@ extern int fail_transaction, display_fence, unlatched;
 
 #ifdef PART_PRESENT
 #include "vk_present.c"
+
+int send_npu_output(void) {
+    const VkCommandBufferBeginInfo begin = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    const VkCommandBuffer cmd = g_cmds[0];
+    if (g_pass.gpu_queued || !vkp_queue_supported() ||
+        g_vk.ResetCommandBuffer(cmd, 0) != VK_SUCCESS ||
+        g_vk.BeginCommandBuffer(cmd, &begin) != VK_SUCCESS || send_queued_pass(cmd, 0) != 0)
+        return -1;
+    return vkp_pass_take_finished();
+}
 
 static VkResult import_fd(VkDevice d, const VkImportSemaphoreFdInfoKHR *i);
 VkResult gpu_import_fd(VkSemaphore s, int fd);
@@ -165,6 +176,7 @@ static struct { int signalled, pending, imported, fd; } sems[HANDLES];
 static struct { uintptr_t cmd, fence, sem; } subs[SUBMITS];
 static int next_cmd = 1, next_fence = 1, next_sem = 1, submitted, completed;
 static int blocked, idles, exports, fail_export, fail_submit, fail_dup;
+static int npu_selected, fail_replacement, retired;
 int test_dup(int fd) { return fail_dup ? -1 : dup(fd); }
 static int tags[IMAGES], last_use[IMAGES];    /* what an image holds, and the submission that used it last */
 static struct { uintptr_t cmd; uintptr_t image; } uses[64];
@@ -194,9 +206,16 @@ static VkResult create_fence(VkDevice d, const VkFenceCreateInfo *i, const VkAll
     return VK_SUCCESS;
 }
 static VkResult create_sem(VkDevice d, const VkSemaphoreCreateInfo *i, const VkAllocationCallbacks *a, VkSemaphore *s) {
+    if (fail_replacement && i->pNext) return VK_ERROR_OUT_OF_HOST_MEMORY;
     sems[next_sem].fd = -1;
     *s = (VkSemaphore)(uintptr_t)next_sem++;
     return VK_SUCCESS;
+}
+static void destroy_sem(VkDevice d, VkSemaphore sem, const VkAllocationCallbacks *a) {
+    const uintptr_t s = (uintptr_t)sem;
+    assert(!sems[s].pending && sems[s].signalled && sems[s].fd < 0);
+    assert(idles && completed == submitted);
+    retired++;
 }
 VkResult gpu_import_fd(VkSemaphore s, int fd) { close(fd); sems[(uintptr_t)s].imported = 1; return VK_SUCCESS; }
 static VkResult export_fd(VkDevice d, const VkSemaphoreGetFdInfoKHR *i, int *fd) {
@@ -354,7 +373,7 @@ void vkp_framegen_timing_submitted(void) {}
 void vkp_framegen_timing_completed(void) {}
 void vkp_framegen_timing_aborted(void) {}
 /* The NPU route (main's queue for it) is off here: these frames are LSFG's own on the GPU. */
-int vkp_framegen_lsfg_npu(void) { return 0; }
+int vkp_framegen_lsfg_npu(void) { return npu_selected; }
 int vkp_framegen_late_real(void) { return 0; }
 VkImage vkp_framegen_queued_image(int w, int h, VkFormat fmt) { return VK_NULL_HANDLE; }
 void vkp_framegen_queue_drop(void) {}
@@ -696,7 +715,13 @@ static void refused(const char *what) {
 
 /* A bit per Wayland request. A terminal event consumes it, even if its surface lives on. */
 struct wl_list { uint64_t requests; };
-struct surface { struct wl_list feedback; struct surface *children, *child_link; };
+struct surface_state { struct wl_list feedback; };
+struct surface {
+    struct wl_list feedback, pending_feedback;
+    struct surface_state *waiting;
+    struct surface *children, *child_link, *link;
+};
+static struct surface *g_surfaces;
 #define wl_list_for_each(it, list, link) for ((it) = *(list); (it); (it) = (it)->link)
 static struct { unsigned undrawn; } g_pace;
 static uint64_t presented, discarded;
@@ -986,13 +1011,19 @@ static void display_shutdown(void) {
     fence_timestamp = now - PERIOD;
     assert(eventfd_write(display_fence, 1) == 0);
     assert(!presented && !discarded);
+    struct surface_state waiting = {.feedback.requests = 4};
+    struct surface other = {.feedback.requests = 8, .pending_feedback.requests = 16, .waiting = &waiting};
+    g_surfaces = &s;
+    s.link = &other;
+    s.feedback.requests = 32;
     sc_layer_hide();
     finish_display_feedback();
-    assert(presented == 3 && when == fence_timestamp && !discarded);
+    assert(presented == 3 && when == fence_timestamp && discarded == 60);
     assert(!g_feedback_pending && !retry_scheduled());
     for (int i = 0; i < 64; i++) assert(!events[i].callback);
     dispatch_feedback();
-    assert(presented == 3 && !discarded);
+    finish_display_feedback();
+    assert(presented == 3 && discarded == 60);
     close(display_fence);
 }
 
@@ -1429,18 +1460,46 @@ static void feedback_backlog(void) {
     assert(presented == 255 && discarded == 256);
 }
 
+static void export_then_switch(int fail) {
+    frame();
+    between(1);
+    fail_replacement = fail;
+    fail_export = 1;
+    frame();
+    assert(in_order() == 2 && !vkp_queue_supported() && !vkp_queue_mark());
+    assert(idles == 1 && sc_layer_queue_fd() < 0);
+    fail_export = 0;
+    npu_selected = 1;
+    assert(vkp_queue_supported() == !fail);
+    assert(retired == !fail);
+    if (!fail) {
+        /* Wrap the shared ring to signal the replacement semaphore again. */
+        for (int i = 0; i <= VKP_QUEUE_FRAMES; i++) {
+            int fd = send_npu_output();
+            assert(fd >= 0);
+            finish(1);
+            assert(poll(&(struct pollfd){fd, POLLIN, 0}, 1, 0) == 1);
+            close(fd);
+        }
+    }
+    npu_selected = 0;
+    assert(!vkp_queue_supported());
+}
+
 static void export_lost(void) {
     fail_export = 1;
     idle_result = VK_ERROR_DEVICE_LOST;
     frame_number++;
     assert(sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL, NULL) < 0);
     assert(vkp_device_lost() && submitted == 1 && !nshown && sc_layer_queue_fd() < 0);
+    npu_selected = 1;
+    assert(!vkp_queue_supported() && !retired);
 }
 
 int main(int argc, char **argv) {
     assert(argc == 2);
     const char *name = argv[1];
-    g_vk = (struct vk_api){.AllocateCommandBuffers = alloc_cmds, .CreateFence = create_fence, .CreateSemaphore = create_sem,
+    g_vk = (struct vk_api){.AllocateCommandBuffers = alloc_cmds, .CreateFence = create_fence, .CreateSemaphore = create_sem, .DestroySemaphore = destroy_sem,
         .GetDeviceProcAddr = proc, .ResetCommandBuffer = reset_cmd, .BeginCommandBuffer = begin_cmd, .EndCommandBuffer = end_cmd,
         .CmdPipelineBarrier = barrier, .CmdClearColorImage = clear, .CmdBlitImage = blit, .QueueSubmit = submit,
         .WaitForFences = wait_fences, .ResetFences = reset_fence, .DeviceWaitIdle = idle, .DestroyImage = destroy_image,
@@ -1487,6 +1546,8 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "backlog-reshow")) backlog_handoff(RESHOW);
     else if (!strcmp(name, "feedback-refused")) feedback_refused();
     else if (!strcmp(name, "export-lost")) export_lost();
+    else if (!strcmp(name, "export-switch")) export_then_switch(0);
+    else if (!strcmp(name, "export-replacement-failed")) export_then_switch(1);
     else if (!strcmp(name, "effects")) { effects_on = 1; order(); }
     else if (!strcmp(name, "behind")) behind();
     else if (!strcmp(name, "cut-colour")) cut_colour();

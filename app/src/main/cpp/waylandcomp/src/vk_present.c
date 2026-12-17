@@ -231,7 +231,7 @@ static struct {
     VkFence in_done, out_done;
     VkSemaphore wait, finished;
 } g_flight[FLIGHTS];
-static int g_flights_state;
+static int g_flights_state, g_gpu_export_failed;
 static int g_unsettled;
 static uint64_t g_flights_in, g_flights_out;
 /* LSFG's own passes on the GPU read the client's picture themselves, so a mark made after one counts the display passes. */
@@ -1218,7 +1218,7 @@ static void release_lost_device(void) {
         if (g_flight[i].finished) g_vk.DestroySemaphore(g_dev, g_flight[i].finished, NULL);
     }
     memset(g_flight, 0, sizeof(g_flight));
-    g_flights_state = g_unsettled = 0;
+    g_flights_state = g_gpu_export_failed = g_unsettled = 0;
     if (g_fence) g_vk.DestroyFence(g_dev, g_fence, NULL);
     g_fence = VK_NULL_HANDLE;
     if (g_pool) g_vk.DestroyCommandPool(g_dev, g_pool, NULL);
@@ -3799,8 +3799,16 @@ static VkResult refuse_queue(void) {
     return idle;
 }
 
+static VkResult make_finished_semaphore(VkSemaphore *out) {
+    const VkExportSemaphoreCreateInfo ei = {.sType = VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO,
+                                            .handleTypes = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT};
+    const VkSemaphoreCreateInfo info = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, .pNext = &ei};
+    return g_vk.CreateSemaphore(g_dev, &info, NULL, out);
+}
+
 int vkp_queue_supported(void) {
-    if (g_flights_state || g_dev_state != 1) return g_flights_state > 0;
+    if (g_dev_state != 1 || (g_gpu_export_failed && !vkp_framegen_lsfg_npu())) return 0;
+    if (g_flights_state) return g_flights_state > 0;
     g_flights_state = -1;
     if (!vkp_can_wait_sync_fd()) return 0;
     g_export_sem_fd = (PFN_vkGetSemaphoreFdKHR)g_vk.GetDeviceProcAddr(g_dev, "vkGetSemaphoreFdKHR");
@@ -3808,10 +3816,7 @@ int vkp_queue_supported(void) {
     const VkCommandBufferAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = g_pool,
                                             .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 2};
     const VkFenceCreateInfo fi = {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, .flags = VK_FENCE_CREATE_SIGNALED_BIT};
-    const VkExportSemaphoreCreateInfo ei = {.sType = VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO,
-                                            .handleTypes = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT};
-    const VkSemaphoreCreateInfo wait = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO},
-                                finished = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, .pNext = &ei};
+    const VkSemaphoreCreateInfo wait = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
     for (int i = 0; i < FLIGHTS; i++) {
         VkCommandBuffer cmds[2];
         if (g_vk.AllocateCommandBuffers(g_dev, &ai, cmds) != VK_SUCCESS) return 0;
@@ -3822,7 +3827,7 @@ int vkp_queue_supported(void) {
         if (g_vk.CreateFence(g_dev, &fi, NULL, in) != VK_SUCCESS) { *in = VK_NULL_HANDLE; return 0; }
         if (g_vk.CreateFence(g_dev, &fi, NULL, out) != VK_SUCCESS) { *out = VK_NULL_HANDLE; return 0; }
         if (g_vk.CreateSemaphore(g_dev, &wait, NULL, w) != VK_SUCCESS) { *w = VK_NULL_HANDLE; return 0; }
-        if (g_vk.CreateSemaphore(g_dev, &finished, NULL, f) != VK_SUCCESS) { *f = VK_NULL_HANDLE; return 0; }
+        if (make_finished_semaphore(f) != VK_SUCCESS) { *f = VK_NULL_HANDLE; return 0; }
     }
     g_flights_state = 1;
     return 1;
@@ -4199,11 +4204,24 @@ static int send_queued_pass(VkCommandBuffer cmd, int gpu_wait) {
     const VkSemaphoreGetFdInfoKHR gi = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR,
                                         .semaphore = g_flight[k].finished,
                                         .handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT};
-    if (g_export_sem_fd(g_dev, &gi, &g_pass.finished_fd) != VK_SUCCESS) {
+    r = g_export_sem_fd(g_dev, &gi, &g_pass.finished_fd);
+    if (r != VK_SUCCESS) {
         g_pass.finished_fd = -1;
-        const VkResult idle = refuse_queue();
-        if (idle == VK_ERROR_DEVICE_LOST) device_lost("queued layer export");
-        if (idle != VK_SUCCESS) return -1;
+        const VkResult idle = settle_queue();
+        if (idle != VK_SUCCESS || r == VK_ERROR_DEVICE_LOST) {
+            g_flights_state = -1;
+            if (idle == VK_ERROR_DEVICE_LOST || r == VK_ERROR_DEVICE_LOST) device_lost("queued layer export");
+            return -1;
+        }
+        /* A failed export leaves the binary semaphore signalled. Replace it
+         * only after device idle so a later NPU pass can safely reuse the ring. */
+        VkSemaphore replacement;
+        if (gpu && make_finished_semaphore(&replacement) == VK_SUCCESS) {
+            g_vk.DestroySemaphore(g_dev, g_flight[k].finished, NULL);
+            g_flight[k].finished = replacement;
+            g_gpu_export_failed = 1;
+            droiddeck_log("framegen", "GPU LSFG will wait for its passes after sync file export failed");
+        } else refuse_queue();
     }
     return 0;
 }

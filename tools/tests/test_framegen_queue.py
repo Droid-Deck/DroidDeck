@@ -258,6 +258,10 @@ class FramegenQueueTest(unittest.TestCase):
     def test_a_client_picture_is_marked_until_the_gpu_has_read_it(self):
         self.check('marks')
 
+    def test_gpu_export_failure_does_not_disable_a_later_npu_queue(self):
+        self.check('export-switch')
+        self.check('export-replacement-failed')
+
     def test_frames_are_waited_for_after_the_gpu_refuses_one(self):
         self.check('refused-pass')
         self.check('refused-fence')
