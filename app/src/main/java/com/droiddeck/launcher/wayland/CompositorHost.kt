@@ -167,7 +167,7 @@ object CompositorHost {
 
     private val xrHandoff = XrHandoff(this)
 
-    fun attachXr() = xrHandoff.transfer(
+    fun attachXr(): Boolean = xrHandoff.transfer(
         suspendScreen = {
             check(started) { "DroidDeck compositor is not running" }
             val screen = attached

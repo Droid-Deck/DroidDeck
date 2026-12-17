@@ -3578,7 +3578,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             )
             intent.getStringExtra(EXTRA_PLAYED_GAME)?.let { com.droiddeck.launcher.frontend.Library.recordPlayed(this, it) }
         }
-        applyFrameGen()
+        // A resize may have disarmed the previous surface without changing the cached mode.
+        applyFrameGen(force = true)
         applyGameAlignment()
     }
 

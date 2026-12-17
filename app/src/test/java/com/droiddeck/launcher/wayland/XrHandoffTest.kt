@@ -72,26 +72,37 @@ class XrHandoffTest {
         assertEquals(listOf("pause", "pause", "activate"), events)
     }
 
-    @Test fun sessionResetOrReplacementStillWinsAfterSurfaceDestruction() {
-        for (cancel in listOf(handoff::cancelAndRestore, handoff::supersede)) {
-            assertThrows(IllegalStateException::class.java) {
-                transfer {
-                    assertTrue(handoff.releaseOutgoingScreen())
-                    cancel()
-                    true
-                }
+    @Test fun destroyedScreenDoesNotTurnASessionResetIntoARetry() {
+        assertThrows(IllegalStateException::class.java) {
+            transfer {
+                assertTrue(handoff.releaseOutgoingScreen())
+                handoff.cancelAndRestore()
+                true
             }
         }
-        assertEquals(listOf("pause", "pause"), events)
+        assertEquals(listOf("pause"), events)
     }
 
-    @Test fun staleResultNeverOverwritesNewOwner() {
-        for (accepted in listOf(false, true)) {
-            assertThrows(IllegalStateException::class.java) {
-                transfer { handoff.supersede(); accepted }
+    @Test fun flatRebindWinsAndTheNextVisibleFrameCanRetry() {
+        for (destroyed in listOf(false, true)) {
+            events.clear()
+            val ready = transfer {
+                if (destroyed) assertTrue(handoff.releaseOutgoingScreen())
+                handoff.supersede()
+                true
             }
+            assertFalse(ready)
+            assertEquals(listOf("pause"), events)
+            assertTrue(transfer { true })
+            assertEquals(listOf("pause", "pause", "activate"), events)
         }
-        assertEquals(listOf("pause", "pause"), events)
+    }
+
+    @Test fun supersessionNeverMasksReleaseRefusal() {
+        assertThrows(IllegalStateException::class.java) {
+            transfer { handoff.supersede(); false }
+        }
+        assertEquals(listOf("pause"), events)
     }
 
     @Test fun concurrentAttemptCannotStealPendingScreen() {

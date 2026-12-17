@@ -20,6 +20,7 @@ import java.io.File
 class AndroidXrActivity : NativeActivity() {
     private lateinit var gamepad: XrGamepadInput
     private var steamVrStarted = false
+    private var retryAttachAt = 0L
     @Volatile private var closing = false
     @Volatile private var xrVisible = false
     @Volatile private var steamVrStatus = SteamVr.Status.UNAVAILABLE
@@ -53,20 +54,27 @@ class AndroidXrActivity : NativeActivity() {
                           eventTime: Long, axes: FloatArray): Boolean =
         gamepad.nativeMotion(device, source, action, downTime, eventTime, axes)
 
-    fun onXrActive(active: Boolean) {
+    fun onXrActive(active: Boolean): Boolean {
+        if (active && (closing || SystemClock.elapsedRealtime() < retryAttachAt)) return false
+        retryAttachAt = 0L
         var ready = false
         try {
             if (active) {
+                if (!sessionAlive()) {
+                    leaveXr("Steam session ended", false)
+                    return false
+                }
                 check(CompositorHost.isStarted) { "DroidDeck compositor is not running" }
                 SessionService.resume(this)
-                CompositorHost.attachXr()
-                ready = true
+                ready = CompositorHost.attachXr()
+                if (!ready) retryAttachAt = SystemClock.elapsedRealtime() + 250L
             }
         } finally {
             xrVisible = ready
             publishVisibility(ready)
         }
-        if (active) startSteamVr()
+        if (ready) startSteamVr()
+        return ready
     }
 
     private fun startSteamVr() {
