@@ -458,6 +458,25 @@ def paste(bridge, name, text, cancelled=None):
     return True
 
 
+def delivery_runs(text):
+    """Split a frame at controls: each control stands alone, text runs stay whole.
+
+    An IME can commit '中\\n' as one frame; the Return must still reach the
+    client as XK_Return instead of being pasted from the clipboard.
+    """
+    run = []
+    for character in text:
+        if character in X11_SPECIAL_KEYSYMS:
+            if run:
+                yield ''.join(run)
+                run = []
+            yield character
+        else:
+            run.append(character)
+    if run:
+        yield ''.join(run)
+
+
 def deliver(bridge, text, cancelled=None, input_method=None):
     if cancelled is not None and cancelled():
         return False
@@ -470,17 +489,22 @@ def deliver(bridge, text, cancelled=None, input_method=None):
     target = bridge.target_display()
     if target is None:
         return False
-    # Wine maps only the low byte of a Unicode keysym, so XTest cannot carry
-    # non-ASCII text into a game. The clipboard can, and a game accepts its
-    # own paste shortcut: publish the text and send Ctrl+V instead. ASCII
-    # controls (Backspace, Return, Forward Delete) stay on the keycode path.
-    if not text.isascii():
-        if paste(bridge, target, text, cancelled):
-            return True
-    state = bridge.state(target)
-    if state is None:
-        return False
-    return bridge.type_text(state, text, cancelled)
+    for run in delivery_runs(text):
+        if cancelled is not None and cancelled():
+            return False
+        # Wine maps only the low byte of a Unicode keysym, so XTest cannot
+        # carry non-ASCII text into a game. The clipboard can, and a game
+        # accepts its own paste shortcut: publish the run and send Ctrl+V.
+        # ASCII runs and controls (Backspace, Return, Forward Delete, Tab)
+        # keep the keycode path.
+        if not run.isascii() and paste(bridge, target, run, cancelled):
+            continue
+        state = bridge.state(target)
+        if state is None:
+            return False
+        if not bridge.type_text(state, run, cancelled):
+            return False
+    return True
 
 
 def serve_connection(connection, bridge, input_method=None):

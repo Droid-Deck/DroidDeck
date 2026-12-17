@@ -568,6 +568,8 @@ class TextInputTest(unittest.TestCase):
     def test_forward_delete_stays_on_the_keycode_path(self):
         display = self.start_display()
         consumer = self.consume(display)
+        clipboard = self.dir / "clipboard.txt"
+        self.provide_xclip(clipboard)
         socket_path = self.dir / "text-input.sock"
         process = self.start_helper(socket_path, display)
         self.assertEqual(ACK_OK, self.commit(socket_path, "\x7f"),
@@ -576,6 +578,25 @@ class TextInputTest(unittest.TestCase):
                         "the X11 client saw no key press for Forward Delete")
         self.assertEqual([0xffff], consumer.keysyms(),
                          "Forward Delete must still reach the client as XK_Delete")
+        self.assertFalse(clipboard.exists(),
+                         "Forward Delete must not be published on the clipboard")
+        self.stop_helper(process)
+
+    def test_controls_in_a_mixed_frame_still_arrive_as_keys(self):
+        display = self.start_display()
+        consumer = self.consume(display)
+        clipboard = self.dir / "clipboard.txt"
+        self.provide_xclip(clipboard)
+        socket_path = self.dir / "text-input.sock"
+        process = self.start_helper(socket_path, display)
+        self.assertEqual(ACK_OK, self.commit(socket_path, "中文\r"),
+                         "the bridge did not accept a mixed frame")
+        self.assertTrue(consumer.wait_for(3),
+                        "the X11 client saw no Ctrl+V and Return for the mixed frame")
+        self.assertEqual("中文", clipboard.read_text(),
+                         "only the text run of the frame belongs on the clipboard")
+        self.assertEqual(KEYSYM_RETURN, consumer.keysyms()[-1],
+                         "the newline in a mixed frame must still arrive as XK_Return")
         self.stop_helper(process)
 
     def test_adjacent_commits_reach_the_client_in_order(self):
