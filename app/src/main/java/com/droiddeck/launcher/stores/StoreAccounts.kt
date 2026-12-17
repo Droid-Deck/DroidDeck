@@ -88,14 +88,31 @@ object StoreAccounts {
         }
     }
 
-    fun signedInAs(context: Context, store: Store): String? {
-        val json = read(context, store) ?: return if (isUnavailable(store)) store.label else null
-        if (store == Store.XBOX) return json.optString("username").takeIf { it.isNotBlank() }
-        if (store == Store.BATTLENET || store == Store.STEAM) return json.optString("display_name").takeIf { it.isNotBlank() }
-        if (json.optString("access_token", "").isEmpty()) return null
-        return json.optString("display_name", "").ifEmpty { json.optString("username", "") }.ifEmpty { store.label }
+    sealed class AccountState {
+        data class SignedIn(val name: String) : AccountState()
+        object Unavailable : AccountState()
+        object SignedOut : AccountState()
     }
 
+    @Synchronized
+    fun accountState(context: Context, store: Store): AccountState {
+        val json = read(context, store) ?: return if (isUnavailable(store)) AccountState.Unavailable else AccountState.SignedOut
+        val name = when {
+            store == Store.XBOX -> json.optString("username").takeIf { it.isNotBlank() }
+            store == Store.BATTLENET || store == Store.STEAM -> json.optString("display_name").takeIf { it.isNotBlank() }
+            json.optString("access_token", "").isEmpty() -> null
+            else -> json.optString("display_name", "").ifEmpty { json.optString("username", "") }.ifEmpty { store.label }
+        }
+        return if (name != null) AccountState.SignedIn(name) else AccountState.SignedOut
+    }
+
+    fun signedInAs(context: Context, store: Store): String? = when (val state = accountState(context, store)) {
+        is AccountState.SignedIn -> state.name
+        AccountState.Unavailable -> store.label
+        AccountState.SignedOut -> null
+    }
+
+    @Synchronized
     fun displayName(context: Context, store: Store): String? {
         if (store != Store.XBOX) return signedInAs(context, store)
         val json = read(context, store) ?: return if (isUnavailable(store)) store.label else null

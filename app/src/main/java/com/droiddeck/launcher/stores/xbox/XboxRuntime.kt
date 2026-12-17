@@ -70,12 +70,7 @@ internal object XboxRuntime {
                     if (!live) {
                         XboxTitlePresence.Lifecycle.REVOKED
                     } else {
-                        val signedIn = StoreAccounts.signedInAs(app, Store.XBOX)
-                        when {
-                            signedIn == account -> XboxTitlePresence.Lifecycle.ACTIVE
-                            StoreAccounts.isUnavailable(Store.XBOX) -> XboxTitlePresence.Lifecycle.UNAVAILABLE
-                            else -> XboxTitlePresence.Lifecycle.REVOKED
-                        }
+                        presenceLifecycle(true, account, StoreAccounts.accountState(app, Store.XBOX))
                     }
                 }
                 val report: (String) -> Unit = { line -> StoresState.logLine("Xbox: $line") }
@@ -102,6 +97,20 @@ internal object XboxRuntime {
                 }
         } catch (e: Exception) { released(token); throw e }
     }
+
+    internal fun presenceLifecycle(
+        live: Boolean,
+        account: String,
+        signedIn: StoreAccounts.AccountState,
+    ): XboxTitlePresence.Lifecycle =
+        if (!live) XboxTitlePresence.Lifecycle.REVOKED
+        else when (signedIn) {
+            is StoreAccounts.AccountState.SignedIn ->
+                if (signedIn.name == account) XboxTitlePresence.Lifecycle.ACTIVE
+                else XboxTitlePresence.Lifecycle.REVOKED
+            StoreAccounts.AccountState.Unavailable -> XboxTitlePresence.Lifecycle.UNAVAILABLE
+            StoreAccounts.AccountState.SignedOut -> XboxTitlePresence.Lifecycle.REVOKED
+        }
 
     internal fun newServiceSocket(files: File): File =
         File(files, "xbox-runtime/s-${java.util.UUID.randomUUID().toString().replace("-", "")}/xodus.sock")

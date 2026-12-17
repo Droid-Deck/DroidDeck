@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.stores.xbox
 
+import com.droiddeck.launcher.stores.StoreAccounts
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.ByteArrayOutputStream
@@ -683,6 +684,33 @@ class XboxTitlePresenceTest {
             bridge.stopAndAwait()
         }
         assertEquals(listOf("POST", "DELETE"), methods)
+    }
+
+    @Test fun runtimePresenceLifecycleUsesAccountSnapshot() {
+        assertEquals(
+            XboxTitlePresence.Lifecycle.ACTIVE,
+            XboxRuntime.presenceLifecycle(true, "player@example.test", StoreAccounts.AccountState.SignedIn("player@example.test")),
+        )
+        assertEquals(
+            XboxTitlePresence.Lifecycle.UNAVAILABLE,
+            XboxRuntime.presenceLifecycle(true, "player@example.test", StoreAccounts.AccountState.Unavailable),
+        )
+        assertEquals(
+            XboxTitlePresence.Lifecycle.REVOKED,
+            XboxRuntime.presenceLifecycle(true, "player@example.test", StoreAccounts.AccountState.SignedIn("other@example.test")),
+        )
+        assertEquals(
+            XboxTitlePresence.Lifecycle.REVOKED,
+            XboxRuntime.presenceLifecycle(true, "player@example.test", StoreAccounts.AccountState.SignedOut),
+        )
+        assertEquals(
+            XboxTitlePresence.Lifecycle.REVOKED,
+            XboxRuntime.presenceLifecycle(false, "player@example.test", StoreAccounts.AccountState.SignedIn("player@example.test")),
+        )
+        assertEquals(
+            XboxTitlePresence.Lifecycle.REVOKED,
+            XboxRuntime.presenceLifecycle(false, "player@example.test", StoreAccounts.AccountState.Unavailable),
+        )
     }
 
     private fun sendNxsi(port: Int, key: String, fields: List<String>): Int {
