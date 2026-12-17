@@ -113,6 +113,8 @@
     <string name="input_back_taps_hint">Hành động thứ nhất: một lần chạm. Hành động thứ hai: hai lần chạm.</string>
     <string name="input_toggle_button">Nút bật/tắt</string>
     <string name="input_toggle_button_hint">Chạm để giữ, chạm lại để nhả. Mở menu hoặc đổi hồ sơ sẽ nhả nút.</string>
+    <string name="input_turbo_button">Turbo</string>
+    <string name="input_turbo_button_hint">Nhấn nút khoảng mười lần mỗi giây khi bạn giữ nó.</string>
     <string name="input_button_shape">Hình dạng</string>
     <string name="input_shape_rounded">Bo tròn</string>
     <string name="input_shape_pill">Viên nang</string>
@@ -126,4 +128,6 @@
     <string name="input_diagonal_neighbors">Hướng bên cạnh</string>
     <string name="input_imported_keys_hint">Các phím màn hình cũ được lưu thành hồ sơ đã nhập bên dưới. Chọn một để dùng hoặc chỉnh sửa. Các lựa chọn hồ sơ hiện tại được giữ nguyên.</string>
     <string name="input_import_failed">Không thể nhập tự động các phím màn hình cũ. Cài đặt gốc được giữ nguyên.</string>
+    <string name="input_adaptive_capture">Vùng chạm thích ứng</string>
+    <string name="input_library_recovery_saved">Cài đặt tay cầm trước đó đã được lưu trong một bản sao khôi phục. Bạn có thể tiếp tục chỉnh sửa hồ sơ hiện tại.</string>
 </resources>

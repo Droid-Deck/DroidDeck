@@ -13,6 +13,8 @@ source "$here/tracking/release.env"
 source "$here/butler/release.env"
 # shellcheck source=zstd/release.env
 source "$here/zstd/release.env"
+# shellcheck source=machlator/release.env
+source "$here/machlator/release.env"
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -77,8 +79,9 @@ fetch "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_land
 cp "$here/tracking/hand_landmarker_lite.task" "$work/tracking/"
 [ "$(sha256 "$work/tracking/hand_landmarker_lite.task")" = 173c0f47ecee7e935bd4a1e93aa580756b4180c1307c07d709313e82c28672c8 ] || {
     echo "checksum mismatch for hand_landmarker_lite.task" >&2; exit 1; }
-fetch "https://repo1.maven.org/maven2/org/opencv/opencv/${OPENCV_VERSION}/opencv-${OPENCV_VERSION}.aar" \
-    "$OPENCV_AAR_SHA256" "$work/opencv.aar"
+opencv_path="org/opencv/opencv/${OPENCV_VERSION}/opencv-${OPENCV_VERSION}.aar"
+fetch "https://repo.maven.apache.org/maven2/$opencv_path" "$OPENCV_AAR_SHA256" "$work/opencv.aar" \
+    "https://maven-central.storage-download.googleapis.com/maven2/$opencv_path"
 fetch "https://dl.google.com/dl/android/maven2/com/google/mediapipe/tasks-core/${MEDIAPIPE_VERSION}/tasks-core-${MEDIAPIPE_VERSION}.aar" \
     "$MEDIAPIPE_AAR_SHA256" "$work/tasks-core.aar"
 unzip -q -j "$work/opencv.aar" jni/arm64-v8a/libopencv_java4.so -d "$work/tracking"
@@ -111,3 +114,9 @@ fetch "https://broth.itch.zone/butler/linux-arm64/${BUTLER_VERSION}/archive/defa
 unzip -q -j "$work/butler.zip" butler 7z.so libc7zip.so -d "$work/butler"
 printf '%s\n' "$BUTLER_VERSION" > "$work/butler/version"
 pack butler "$work/butler" version butler 7z.so libc7zip.so
+
+mkdir "$work/machlator"
+fetch "https://github.com/$MACHLATOR_REPO/releases/download/$MACHLATOR_VERSION/machlator-linux-arm64.tar.gz" \
+    "$MACHLATOR_SHA256" "$work/machlator.tar.gz"
+tar -xzf "$work/machlator.tar.gz" -C "$work/machlator" --strip-components=1 machlator/machlator machlator/version
+pack machlator "$work/machlator" version machlator

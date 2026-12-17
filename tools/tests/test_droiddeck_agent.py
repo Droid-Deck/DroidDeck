@@ -256,6 +256,27 @@ class AgentTest(unittest.TestCase):
                 {"window": 15, "map": "viewable", "class": "steam_app_12200", "pid": 21}]
         self.assertEqual(self.tag(wins), (True, ["2565121641"]))
 
+    def test_a_window_without_net_wm_pid_takes_its_client_pid_from_the_server(self):
+        x = object.__new__(agent.X)
+        sent = []
+
+        def request(data):
+            sent.append(data)
+            if data[0] == 98:
+                return struct.pack("<BxHIBBBB20x", 1, 1, 0, 1, 147, 0, 0)
+            ids = struct.pack("<III", 0x600000, 1, 0) + struct.pack("<IIII", 0x600004, 2, 4, 18054)
+            return struct.pack("<BxHII20x", 1, 2, len(ids) // 4, 2) + ids
+
+        x.request = request
+        x.root = 1
+        x.children = lambda w: [0x600004]
+        x.attributes = lambda w: (2, 0, 1)
+        x.geometry = lambda w: (0, 0, 1280, 720)
+        x.prop = lambda w, name: None
+        self.assertEqual(18054, agent.windows(x)[0]["pid"])
+        self.assertEqual((147, 4), (sent[-1][0], sent[-1][1]))
+        self.assertEqual((1, 0x600004, 2), struct.unpack_from("<III", sent[-1], 4))
+
     def test_the_x86_client_still_tags_its_game_classes(self):
         win = {"window": 13, "map": "viewable", "class": "steam_app_550", "pid": None}
         self.assertEqual(self.tag([win], arch="x86_64"), (True, ["550"]))

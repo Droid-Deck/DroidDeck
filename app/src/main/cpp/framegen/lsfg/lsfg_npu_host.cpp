@@ -231,6 +231,14 @@ void NpuHost::configureBudget(uint32_t multiplier, uint32_t targetRate, float re
 
 bool NpuHost::enabled() const { return on_ && vkd.CmdCopyImageToBuffer && vkd.CmdCopyBufferToImage; }
 
+void NpuHost::setHudHold(bool on) {
+    if (hudHold_ != on) {
+        hudHold_ = on;
+        NLOG("LSFG Native: BacterIA HUD hold %s", on ? "on" : "off");
+    }
+    if (g_pipe) lsfg_npu_pipe_set_bacteria(g_pipe, on ? 1 : 0);
+}
+
 VkExtent2D NpuHost::fit(VkExtent2D extent, VkExtent2D asked) const {
     const bool same = fit_.width && fitFor_.width == extent.width && fitFor_.height == extent.height
         && ((fitAsked_.width == asked.width && fitAsked_.height == asked.height)
@@ -428,12 +436,110 @@ bool NpuHost::attach(LsfgChain* chain, VkExtent2D extent) {
     }
     x_.mip_direct = 0;
     x_.mot_direct = 0;
+    x_.bac_in = nullptr;
+    x_.bac_out = nullptr;
+    x_.bac_w = 0;
+    x_.bac_h = 0;
+    x_.bac_on = 0;
+    x_.bac_reset = 0;
+    bacTried_ = false;
+    bacWasOn_ = false;
+    bacSkipLogged_ = false;
     for (int g = 0; g < LSFG_NPU_GENS; g++)
         for (int i = 0; i < LSFG_NPU_IMAGES; i++)
             x_.mot[g][i] = reinterpret_cast<uint16_t*>(out_.map + motOff_[g][i]);
     chain_ = chain;
     extent_ = extent;
+    if (g_pipe) lsfg_npu_pipe_set_bacteria(g_pipe, hudHold_ ? 1 : 0);
     return true;
+}
+
+bool NpuHost::bacFitsService() {
+    if (!g_pipe || !lsfg_npu_pipe_bac_ok(g_pipe)) return false;
+    const lsfg_npu_msg* L = lsfg_npu_pipe_layout(g_pipe);
+    if (!L || L->t2[1] <= 0 || L->t2[2] <= 0 || L->t2[3] <= 0) return false;
+    const uint64_t cap = (uint64_t)L->t2[3];
+    if (LsfgBacteriaVk::formatSupported(extent_, format_, cap)) {
+        const uint64_t inB = LsfgBacteriaVk::packedInputBytes(extent_);
+        const uint64_t outB = (uint64_t)(extent_.width >> 2) * (uint64_t)(extent_.height >> 2);
+        if ((uint64_t)L->t2[1] + inB <= L->mem_size && (uint64_t)L->t2[2] + outB <= L->mem_size)
+            return true;
+    }
+    if (!bacSkipLogged_) {
+        bacSkipLogged_ = true;
+        const uint64_t need = (extent_.width >= 4 && extent_.height >= 4 &&
+                               (extent_.width & 3u) == 0 && (extent_.height & 3u) == 0)
+                              ? LsfgBacteriaVk::packedInputBytes(extent_) : 0;
+        NLOG("LSFG Native: BacterIA HUD hold skipped for %ux%u (fmt %u, needs %llu B, service capacity %d B)",
+             extent_.width, extent_.height, (unsigned)format_, (unsigned long long)need, L->t2[3]);
+    }
+    return false;
+}
+
+bool NpuHost::ensureBacNonQueued() {
+    if (bacVk_.nonQueueReady()) return true;
+    if (!device_ || !chain_) return false;
+    const lsfg_npu_msg* L = g_pipe ? lsfg_npu_pipe_layout(g_pipe) : nullptr;
+    const uint64_t cap = (L && L->t2[3] > 0) ? (uint64_t)L->t2[3] : 0;
+    if (!bacVk_.ready()) {
+        if (bacTried_) return false;
+        bacTried_ = true;
+        if (!bacVk_.init(*device_, extent_, format_, cap)) return false;
+    }
+    const VkDeviceSize bi = LsfgBacteriaVk::packBufferBytes(extent_);
+    const VkDeviceSize bo = LsfgBacteriaVk::w4BufferBytes(extent_);
+    if (!makeMem(bacIn_, bi, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) ||
+        !makeMem(bacOut_, bo, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)) {
+        freeMem(bacIn_);
+        freeMem(bacOut_);
+        return false;
+    }
+    bacVk_.bindNonQueued(*chain_, bacIn_.buffer, bacOut_.buffer);
+    x_.bac_in = bacIn_.map;
+    x_.bac_out = bacOut_.map;
+    x_.bac_w = extent_.width;
+    x_.bac_h = extent_.height;
+    return bacVk_.nonQueueReady();
+}
+
+bool NpuHost::ensureBacQueued() {
+    if (bacVk_.queueReady()) return true;
+    if (!device_ || !chain_ || !queueMade_) return false;
+    const lsfg_npu_msg* L = g_pipe ? lsfg_npu_pipe_layout(g_pipe) : nullptr;
+    const uint64_t cap = (L && L->t2[3] > 0) ? (uint64_t)L->t2[3] : 0;
+    if (!bacVk_.ready()) {
+        if (bacTried_) return false;
+        bacTried_ = true;
+        if (!bacVk_.init(*device_, extent_, format_, cap)) return false;
+    }
+    const VkDeviceSize bi = LsfgBacteriaVk::packBufferBytes(extent_);
+    const VkDeviceSize bo = LsfgBacteriaVk::w4BufferBytes(extent_);
+    VkBuffer inBufs[kFlights]{}, outBufs[kFlights]{};
+    bool ok = true;
+    for (uint64_t k = 0; k < kFlights && ok; k++) {
+        Flight& f = flight_[k];
+        ok = makeMem(f.bacIn, bi, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) &&
+             makeMem(f.bacOut, bo, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        if (ok) {
+            inBufs[k] = f.bacIn.buffer;
+            outBufs[k] = f.bacOut.buffer;
+            f.x.bac_in = f.bacIn.map;
+            f.x.bac_out = f.bacOut.map;
+            f.x.bac_w = extent_.width;
+            f.x.bac_h = extent_.height;
+        }
+    }
+    if (!ok) {
+        for (Flight& f : flight_) {
+            freeMem(f.bacIn);
+            freeMem(f.bacOut);
+            f.x.bac_in = nullptr;
+            f.x.bac_out = nullptr;
+        }
+        return false;
+    }
+    bacVk_.bindQueued(*chain_, inBufs, outBufs);
+    return bacVk_.queueReady();
 }
 
 // Asks for the engine of this chain's flow size. Only with no frame inside it.
@@ -444,6 +550,7 @@ bool NpuHost::engineReady() {
         && lsfg_npu_pipe_start(g_pipe);
     setOpen(ready);
     if (ready) {
+        lsfg_npu_pipe_set_bacteria(g_pipe, hudHold_ ? 1 : 0);
         const int mfd = lsfg_npu_pipe_mem_fd(g_pipe);
         const uint64_t connId = lsfg_npu_pipe_conn_id(g_pipe);
         const lsfg_npu_msg* L = lsfg_npu_pipe_layout(g_pipe);
@@ -490,19 +597,29 @@ bool NpuHost::detach() {
     }
     if (!done) {
         // Left to the device's own teardown.
-        in_ = out_ = Mem{};
+        in_ = out_ = bacIn_ = bacOut_ = Mem{};
         rpcMem_ = RpcmemImport{};
-        for (Flight& f : flight_) f.in = f.out = Mem{};
+        for (Flight& f : flight_) f.in = f.out = f.bacIn = f.bacOut = Mem{};
+        bacVk_.abandon();
+    } else {
+        bacVk_.destroy();
     }
     freeRpcmem();
     freeMem(in_);
     freeMem(out_);
+    freeMem(bacIn_);
+    freeMem(bacOut_);
     if (done && queueMade_ && chain_) chain_->DropQueue();
     if (queueMade_)
         for (Flight& f : flight_) {
             freeMem(f.in);
             freeMem(f.out);
+            freeMem(f.bacIn);
+            freeMem(f.bacOut);
         }
+    bacTried_ = false;
+    bacWasOn_ = false;
+    bacSkipLogged_ = false;
     queueMade_ = queueRefused_ = false;
     chain_ = nullptr;
     refused_ = nullptr;
@@ -687,12 +804,20 @@ bool NpuHost::makeQueue() {
         for (int g = 0; g < LSFG_NPU_GENS; g++)
             for (int i = 0; i < LSFG_NPU_IMAGES; i++)
                 f.x.mot[g][i] = reinterpret_cast<uint16_t*>(f.out.map + motOff_[g][i]);
+        f.x.bac_in = nullptr;
+        f.x.bac_out = nullptr;
+        f.x.bac_w = 0;
+        f.x.bac_h = 0;
+        f.x.bac_on = 0;
+        f.x.bac_reset = 0;
     }
     if (!ok) {
         chain_->DropQueue();
         for (Flight& f : flight_) {
             freeMem(f.in);
             freeMem(f.out);
+            freeMem(f.bacIn);
+            freeMem(f.bacOut);
         }
     }
     queueMade_ = ok;
@@ -767,9 +892,12 @@ bool NpuHost::queueFrame(VkCommandBuffer cmd, VkImage source, uint64_t count, ui
             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
     }
     picture.SetLayout(VK_IMAGE_LAYOUT_GENERAL);
+    if (g_pipe) lsfg_npu_pipe_set_bacteria(g_pipe, hudHold_ ? 1 : 0);
+    const bool bacOn = service && hudHold_ && bacFitsService() && ensureBacQueued();
     if (service) {
         chain_->DispatchQueued(cmd, k);
         readMips(cmd, (int)k);
+        if (bacOn) bacVk_.dispatchPackQueued(cmd, (size_t)k, follows && queueIn_ > 0);
     }
     const VkFence done = vkp_pass_queue();
     if (done == VK_NULL_HANDLE) return true;   // the recording is closed: this frame is not shown
@@ -781,6 +909,9 @@ bool NpuHost::queueFrame(VkCommandBuffer cmd, VkImage source, uint64_t count, ui
     f.asked = asked && service;
     f.bare = !service;
     f.sentMs = nowMs();
+    f.x.bac_on = bacOn ? 1 : 0;
+    f.x.bac_reset = (bacOn && (!bacWasOn_ || !follows)) ? 1 : 0;
+    bacWasOn_ = bacOn;
     queueIn_++;
     queueFeed();
     queuedLast_ = true;
@@ -837,9 +968,11 @@ uint32_t NpuHost::queueOut(VkCommandBuffer cmd, const VkImage* images, const VkI
     picture.SetLayout(VK_IMAGE_LAYOUT_GENERAL);
     uint32_t gn = ok && f.asked && a.sets > 0 ? (uint32_t)a.sets : 0;
     if (gn > capacity) gn = 0;
+    const bool bacBlend = a.bac_ok && hudHold_ && bacVk_.queueReady();
     for (uint32_t g = 0; g < gn; g++) {
         writeMotion(cmd, g, f.out.buffer);
         chain_->DispatchGenerateQueued(*device_, cmd, (size_t)k, gn, g, images[g], views[g], extent_);
+        if (bacBlend) bacVk_.dispatchBlendQueued(cmd, (size_t)k, images[g], views[g]);
     }
     if (posted) {
         lsfg_npu_pipe_account(p, &a, (int)gn, joinMs);
@@ -927,6 +1060,7 @@ uint32_t NpuHost::frame(VkCommandBuffer cmd, VkImage source, uint64_t count, uin
         inside_ = false;
         uint32_t gn = ok && keep && insideAsked_ && a.sets > 0 ? (uint32_t)a.sets : 0;
         if (gn > capacity) gn = 0;
+        const bool bacBlend = a.bac_ok && hudHold_ && bacVk_.nonQueueReady();
         for (uint32_t g = 0; g < gn; g++) {
             if (gn == 1 && a.mot_direct && rpcMem_.ok && lsfg_npu_pipe_layout(p)) {
                 writeMotionDirect(cmd, rpcMem_.buffer, lsfg_npu_pipe_layout(p));
@@ -935,6 +1069,7 @@ uint32_t NpuHost::frame(VkCommandBuffer cmd, VkImage source, uint64_t count, uin
             }
             chain_->SetTarget(*device_, gn, g, g, views[g]);
             chain_->DispatchGenerate(cmd, count - 1, gn, g, g, images[g], extent_);
+            if (bacBlend) bacVk_.dispatchBlendNonQueued(cmd, count - 1, images[g], views[g]);
         }
         lsfg_npu_pipe_account(p, &a, (int)gn, joinMs);
         if (lsfg_npu_pipe_frames(p) >= 120) lsfg_npu_pipe_log(p, kOverlappedLog);
@@ -964,6 +1099,11 @@ uint32_t NpuHost::frame(VkCommandBuffer cmd, VkImage source, uint64_t count, uin
     if (in) {
         chain_->DispatchMipmaps(cmd, count);
         readMips(cmd);
+        const bool bacOn = hudHold_ && bacFitsService() && ensureBacNonQueued();
+        if (bacOn) bacVk_.dispatchPackNonQueued(cmd, count, consecutive);
+        x_.bac_on = bacOn ? 1 : 0;
+        x_.bac_reset = (bacOn && (!bacWasOn_ || !consecutive)) ? 1 : 0;
+        bacWasOn_ = bacOn;
         pending_ = true;
         pendingCount_ = count;
         pendingNg_ = planned >= 1 ? (int)planned : 1;
@@ -1047,11 +1187,14 @@ bool NpuHost::t2Supported(VkExtent2D extent) {
     }
     if (!lsfg_npu_pipe_t2_ok(g_pipe)) return false;
     lsfg_npu_pipe_t2_set_rot(g_pipe, t2OutRot_);
+    lsfg_npu_pipe_set_bacteria(g_pipe, hudHold_ ? 1 : 0);
     // Gate Tier 2 on the estimated DSP time of one game frame. Per-stage costs on a 4-HVX Hexagon V73 at
     // 1920x1080 with flow at 100 %: mipmaps 1.5 ms (0.85 ms at 1:1, 1.34 ms scaled), flow 8.5 ms (about flow
     // pixels^0.8), 13.0 ms a generation (11.4-12.1 ms measured), 6.2 ms more a further generation, 0.75 ms per
     // output frame when pre-rotating for a portrait panel (ngen + 1 outputs: generated + rotated real), plus
-    // 0.36 ms of cache work a frame call and 0.18 ms a further call.
+    // 0.36 ms of cache work a frame call and 0.18 ms a further call. When BacterIA HUD hold is on (and supported
+    // by the engine), add 5.3 ms for pool + micro-CNN + first fused blend and 1.2 ms per additional generated
+    // frame (scaled by pixels and 4 / threads; measured +2.35 / +2.99 / +3.37 ms at 720p x2/x3/x4 on 4 HVX).
     //
     // A game frame is one frame call (mipmaps, flow, the first generation, the rotated real frame) and one further
     // call for each generation after the first, and below 1280x720 a call takes longer than its costs. Timed in
@@ -1065,9 +1208,12 @@ bool NpuHost::t2Supported(VkExtent2D extent) {
     // flow at 80 % of the picture (768x432 at 960x540), the scale DroidDeck asks LSFG for: they are not scaled by
     // the thread count, are the same without the rotation and do not move with the flow's size. A floor can only
     // raise the estimate. Nothing above 1280x720 was timed in the app; the estimate there is the costs alone.
+    // The HUD hold's time goes on top of a call's floor: at 960x540, where the floors hold, it added 1.2 to
+    // 1.4 ms a game frame on the Thor.
     // At DroidDeck's 80 % flow scale this gives 20.8 ms (22.3 portrait) at 1080p x2 (fits 60 Hz, not 120 Hz),
     // 9.9 ms (10.6 portrait) at 720p x2, 18.6 ms (19.6 portrait) at 720p x3, and, both calls at their floors,
-    // 9.1 / 16.7 / 24.2 ms at 540p x2/x3/x4 (landscape and portrait).
+    // 9.1 / 16.7 / 24.2 ms at 540p x2/x3/x4 (landscape and portrait). With the HUD hold: 26.1 (27.6), 12.3 (12.9),
+    // 21.5 (22.5), and 10.4 / 18.3 / 26.2 ms.
     const double kFrameCallFloorMs = 9.08, kFurtherCallFloorMs = 7.58;
     const int threads = std::max(lsfg_npu_pipe_threads(g_pipe), 1);
     const uint32_t ngen = budgetMult_ >= 2
@@ -1086,25 +1232,32 @@ bool NpuHost::t2Supported(VkExtent2D extent) {
     const double thrScale = 4.0 / (double)threads;
     const int rotActive = t2OutRot_ ? 1 : 0;
     const double rotOutMs = rotActive ? 0.75 * pxScale * thrScale : 0.0;   // an output frame
+    const bool bacActive = hudHold_ && lsfg_npu_pipe_bac_ok(g_pipe) &&
+                           ((extent.width & 3u) == 0u) && ((extent.height & 3u) == 0u);
+    const double bacFrameMs = bacActive ? 5.3 * pxScale * thrScale : 0.0;
+    const double bacFurtherMs = bacActive ? 1.2 * pxScale * thrScale : 0.0;
     const double frameCallMs = std::max(
         (1.5 * pxScale + 8.5 * std::pow(flowScale, 0.8) + 13.0 * pxScale) * thrScale + 2.0 * rotOutMs + 0.36,
-        kFrameCallFloorMs);
-    const double furtherCallMs = std::max((13.0 + 6.2) * pxScale * thrScale + rotOutMs + 0.18, kFurtherCallFloorMs);
+        kFrameCallFloorMs) + bacFrameMs;
+    const double furtherCallMs = std::max((13.0 + 6.2) * pxScale * thrScale + rotOutMs + 0.18, kFurtherCallFloorMs)
+                                 + bacFurtherMs;
     const double estMs = frameCallMs + (double)(ngen - 1) * furtherCallMs;
     const double budgetMs = (1000.0 * (double)(ngen + 1) / (double)hz) * 0.80;
     if (estMs > budgetMs) {
         const int hzInt = (int)(hz + 0.5f);
+        const int bacFlag = bacActive ? 1 : 0;
         if (t2BudgetLoggedExt_.width != extent.width || t2BudgetLoggedExt_.height != extent.height ||
             t2BudgetLoggedNgen_ != ngen || t2BudgetLoggedHz_ != hzInt || t2BudgetLoggedThreads_ != threads ||
-            t2BudgetLoggedRot_ != rotActive) {
+            t2BudgetLoggedRot_ != rotActive || t2BudgetLoggedHudHold_ != bacFlag) {
             t2BudgetLoggedExt_ = extent;
             t2BudgetLoggedNgen_ = ngen;
             t2BudgetLoggedHz_ = hzInt;
             t2BudgetLoggedThreads_ = threads;
             t2BudgetLoggedRot_ = rotActive;
-            NLOG("LSFG Native: Tier 2 DSP estimate %.1f ms exceeds %.1f ms frame budget (%ux%u x%u @ %d Hz, %d HVX%s); using Tier 1",
+            t2BudgetLoggedHudHold_ = bacFlag;
+            NLOG("LSFG Native: Tier 2 DSP estimate %.1f ms exceeds %.1f ms frame budget (%ux%u x%u @ %d Hz, %d HVX%s%s); using Tier 1",
                  estMs, budgetMs, extent.width, extent.height, ngen + 1, hzInt, threads,
-                 rotActive ? ", portrait rot" : "");
+                 rotActive ? ", portrait rot" : "", bacActive ? ", HUD hold" : "");
         }
         return false;
     }
@@ -1146,6 +1299,8 @@ bool NpuHost::t2Submit(const lsfg_npu_t2_buf* in, VkFence gpuFence, VkExtent2D e
         !fileOf(in->fd, &inDev, &inIno))
         return false;
     if (!t2Supported(extent) || t2Full()) return false;
+    if (g_pipe) lsfg_npu_pipe_set_bacteria(g_pipe, hudHold_ ? 1 : 0);
+    bacWasOn_ = false;
     if (queueOut_ != queueIn_) queueDrop("switching to Tier 2");
     queuedLast_ = false;   // the next queued Tier 1 frame does not follow the last one
     if (inside_) { skip_ += 2; quiesce(); }
