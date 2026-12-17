@@ -4628,6 +4628,21 @@ class ForeignSystemDllTest(unittest.TestCase):
             self.assertEqual(0o640, backup.st_mode & 0o777)
             self.assertEqual(1700000000, int(backup.st_mtime))
 
+    def test_the_backup_is_private_until_it_gets_the_dlls_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton, compat, windows = self.prefix(tmp)
+            dll = windows / "system32/ucrtbase.dll"
+            dll.write_bytes(pe_image(0x8664))
+            dll.chmod(0o640)
+            umask = os.umask(0o022)
+            try:
+                with mock.patch("shutil.copystat"):
+                    self.assertEqual(1, len(self.run_repair(compat, proton)))
+            finally:
+                os.umask(umask)
+            backup = (windows / "system32/ucrtbase.dll.foreign-arch").stat()
+            self.assertEqual(0o600, backup.st_mode & 0o777)
+
     def test_a_backup_another_repair_made_meanwhile_is_kept(self):
         with tempfile.TemporaryDirectory() as tmp:
             proton, compat, windows = self.prefix(tmp)

@@ -2022,7 +2022,8 @@ def repair_foreign_system_dlls(prefix, proton, env=None):
             if not path.is_symlink():
                 # A copy, so the DLL's name never goes missing if the launch stops before the swap; created
                 # exclusively, so a repair only ever removes a backup it made.
-                with open(path, "rb") as original, open(backup, "xb") as copy:
+                private = lambda name, flags: os.open(name, flags, 0o600)
+                with open(path, "rb") as original, open(backup, "xb", opener=private) as copy:
                     backing_up = True
                     shutil.copyfileobj(original, copy)
                 shutil.copystat(path, backup)
