@@ -72,7 +72,7 @@ int sc_layer_present_overlay(struct vkp_image *src, const int geo[8], int transl
 void sc_layer_queue_pump(int make_room);
 int sc_layer_queue_fd(void);
 uint64_t sc_layer_queue_serial(void);
-void sc_layer_discard_pictures(void);
+void sc_layer_wait_pictures(void);
 
 void sc_layer_hide(void);
 int sc_layer_base_black(int width, int height);

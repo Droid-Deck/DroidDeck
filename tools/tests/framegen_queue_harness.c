@@ -1234,17 +1234,61 @@ static void watch_failure(void) {
     sc_layer_queue_pump(0);   /* a render gets to the first fence before its callback */
     fail_watch = fail_dup = 1;
     watch_queued_frames();
-    assert(watches == 2 && removals == 1 && !g_pictures_source && sc_layer_queue_fd() < 0);
-    assert(!presented && discarded == 6 && completed == 1 && !idles);
-    fail_watch = fail_dup = 0;
-    drain();
-    assert(nshown == 3 && presented == 1);
+    assert(watches == 2 && removals == 1 && !g_pictures_source && sc_layer_queue_fd() >= 0);
+    assert(!presented && !discarded && completed == 1 && !idles);
+    fail_timer_arm = 1;   /* only the timer already reserved for feedback is available */
+    retry_tick();
+    assert(!g_pictures_source && completed == 1 && in_order() == 1);
+    finish(1);
+    retry_tick();
+    assert(sc_layer_queue_fd() >= 0 && in_order() == 2);
+    finish(1);
+    retry_tick();   /* no more draws to advance the queue */
+    assert(sc_layer_queue_fd() < 0 && in_order() == 3 && !presented && !discarded);
+    while (ncompletions) refresh();
+    assert(presented == 7 && !retry_scheduled() && !idles);
+    fail_watch = fail_dup = fail_timer_arm = 0;
     tracked_frame(&s, 8);
     watch_queued_frames();
-    assert(watches == 3 && g_pictures_source && watch.fd == sc_layer_queue_fd());
+    assert(g_pictures_source && watch.fd == sc_layer_queue_fd());
     between(1);
     watch_queued_frames();
-    assert(!g_pictures_source && removals == 2 && presented == 9 && discarded == 6);
+    assert(!g_pictures_source && removals == 2 && presented == 15 && !discarded);
+}
+
+static void watch_without_feedback(void) {
+    frame();
+    fail_watch = 1;
+    watch_queued_frames();
+    assert(!g_pictures_source && retry_scheduled());
+    finish(1);
+    retry_tick();
+    assert(in_order() == 1 && !retry_scheduled() && sc_layer_queue_fd() < 0);
+    frame();
+    watch_queued_frames();
+    fail_watch = 0;
+    retry_tick();
+    assert(g_pictures_source && watch.fd == sc_layer_queue_fd() && !retry_scheduled());
+    between(1);
+    watch_queued_frames();
+    assert(in_order() == 2 && !g_pictures_source);
+}
+
+static void watch_no_timer(void) {
+    fail_watch = fail_timer_watch = 1;
+    frame();
+    finish(1);
+    watch_queued_frames();
+    assert(in_order() == 1 && sc_layer_queue_fd() < 0 && !retry_scheduled());
+    frame();
+    fail_dup = 1;
+    watch_queued_frames();   /* stalled GPU, no way to watch or duplicate its fence */
+    assert(completed == 1 && in_order() == 1 && !idles && sc_layer_queue_fd() < 0);
+    fail_watch = fail_timer_watch = fail_dup = 0;
+    drain();
+    frame();
+    between(1);
+    assert(in_order() == 2 && shown[nshown - 1] == 39);
 }
 
 static void overlay(void) {
@@ -1324,6 +1368,8 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "surface-gone")) surface_gone();
     else if (!strcmp(name, "overlay")) overlay();
     else if (!strcmp(name, "watch")) watch_failure();
+    else if (!strcmp(name, "watch-no-feedback")) watch_without_feedback();
+    else if (!strcmp(name, "watch-no-timer")) watch_no_timer();
     else if (!strcmp(name, "watch-reuse")) watch_reuse();
     else if (!strcmp(name, "handoff")) handoff();
     else if (!strcmp(name, "feedback-backlog")) feedback_backlog();

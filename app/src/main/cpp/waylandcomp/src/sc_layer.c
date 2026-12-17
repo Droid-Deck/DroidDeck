@@ -1919,10 +1919,13 @@ static int show_generated_t2(struct layer *l, const int *gen_idx, int m, int rea
     return 0;
 }
 
-void sc_layer_discard_pictures(void) {
+/* Neither the fence nor the retry timer could be watched. Share the normal
+ * 100 ms wait across the whole queue, checking ready pictures even at timeout. */
+void sc_layer_wait_pictures(void) {
+    const int64_t deadline = now_ns() + 100000000LL;
     while (g_queued_n) {
-        const struct queued q = queued_pop();
-        queued_discard(layer_of(SC_LAYER_GAME), &q);
+        const int64_t left = deadline - now_ns();
+        queued_next(layer_of(SC_LAYER_GAME), left > 0 ? (int)((left + 999999) / 1000000) : 0);
     }
 }
 
@@ -1930,7 +1933,10 @@ void sc_layer_discard_pictures(void) {
 static void queue_drop(struct layer *l) {
     g_queue_w = 0;
     vkp_framegen_queue_drop();
-    sc_layer_discard_pictures();
+    while (g_queued_n) {
+        const struct queued q = queued_pop();
+        queued_discard(l, &q);
+    }
     t2_in_release(l, 0);
     t2_flush_retired();
     pool_shrink(l);

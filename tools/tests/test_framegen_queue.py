@@ -194,8 +194,14 @@ class FramegenQueueTest(unittest.TestCase):
     def test_a_reused_descriptor_gets_a_new_fence_watch(self):
         self.check('watch-reuse')
 
-    def test_failed_fence_watch_discards_unfinished_pictures_and_recovers(self):
+    def test_failed_gpu_watch_presents_the_queue_without_another_draw(self):
         self.check('watch')
+
+    def test_gpu_watch_retry_does_not_require_feedback_and_stops_on_recovery(self):
+        self.check('watch-no-feedback')
+
+    def test_no_gpu_watch_or_timer_still_presents_ready_pictures_and_protects_busy_slots(self):
+        self.check('watch-no-timer')
 
     def test_overlay_uses_the_direct_copy_without_queuing_the_game_pass(self):
         self.check('overlay')

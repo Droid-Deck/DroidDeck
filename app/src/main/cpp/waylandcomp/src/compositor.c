@@ -1387,12 +1387,21 @@ static int64_t display_presented_ns(int fd) {
 static int g_feedback_retry_fd = -1;
 static struct wl_event_source *g_feedback_retry;
 static unsigned g_feedback_pending;
+static int g_retry_pictures;
+static void watch_queued_frames(void);
 
 static void close_feedback_retry(void) {
     if (g_feedback_retry) wl_event_source_remove(g_feedback_retry);
     if (g_feedback_retry_fd >= 0) close(g_feedback_retry_fd);
     g_feedback_retry = NULL;
     g_feedback_retry_fd = -1;
+    g_retry_pictures = 0;
+}
+
+static void stop_unused_retry(void) {
+    if (!g_feedback_pending && !g_retry_pictures &&
+        timerfd_settime(g_feedback_retry_fd, 0, &(struct itimerspec){0}, NULL) != 0)
+        close_feedback_retry();
 }
 
 /* Shutdown and slot reuse can beat either Wayland watch. Take the callback result and
@@ -1411,8 +1420,8 @@ static void finish_feedback(struct queued_feedback *f) {
         close(fence);
     }
     f->owner = NULL;
-    if (!--g_feedback_pending && timerfd_settime(g_feedback_retry_fd, 0, &(struct itimerspec){0}, NULL) != 0)
-        close_feedback_retry();
+    g_feedback_pending--;
+    stop_unused_retry();
     if (when > 0) feedback_present_all(&f->list, when, nominal_refresh_ns());
     else g_pace.undrawn += feedback_discard_all(&f->list);
 }
@@ -1462,6 +1471,10 @@ static int retry_display_feedback(int fd, uint32_t mask, void *data) {
     (void)mask; (void)data;
     uint64_t ticks;
     while (read(fd, &ticks, sizeof(ticks)) < 0 && errno == EINTR) {}
+    if (g_retry_pictures) {
+        sc_layer_queue_pump(0);
+        watch_queued_frames();
+    }
     for (size_t i = 0; i < sizeof(g_queued_feedback) / sizeof(g_queued_feedback[0]); i++) {
         struct queued_feedback *f = &g_queued_feedback[i];
         if (f->serial && f->wake < 0 && !f->source && display_fence_ready(f->fence))
@@ -1473,7 +1486,7 @@ static int retry_display_feedback(int fd, uint32_t mask, void *data) {
 /* Reserve a periodic fallback before submitting to Android. A failed fence watch
  * must not require allocating or rearming another event source after submission. */
 static int ensure_feedback_retry(void) {
-    if (g_feedback_pending) return 1;
+    if (g_feedback_pending || g_retry_pictures) return 1;
     if (g_feedback_retry_fd < 0) {
         g_feedback_retry_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
         if (g_feedback_retry_fd < 0) return 0;
@@ -3473,7 +3486,14 @@ static void watch_queued_frames(void) {
     if (!g_pictures_source && pictures >= 0) {
         g_pictures_source = wl_event_loop_add_fd(loop, pictures, WL_EVENT_READABLE, on_pictures_finished, NULL);
         if (g_pictures_source) watched = serial;
-        else sc_layer_discard_pictures();
+        else if (ensure_feedback_retry()) {
+            g_retry_pictures = 1;
+            return;
+        } else sc_layer_wait_pictures();
+    }
+    if (g_retry_pictures) {
+        g_retry_pictures = 0;
+        stop_unused_retry();
     }
 }
 
