@@ -35,6 +35,9 @@ int main(void) {
         for (int i = 0; i < 32; ++i)
             track_copy_cadence(&c, now += (i == 3 ? 3 : i == 4 ? 1 : 2)*p, p);
         assert(c.steady);
+        for (int i = 0; i < 32; ++i)
+            track_copy_cadence(&c, now += 2*p + (i%2 ? p/3 : -p/3), p);
+        assert(c.steady);
         for (int i = 0; i < 8; ++i) track_copy_cadence(&c, now += p, p);
         assert(!c.steady);
         for (int i = 0; i < 64; ++i) track_copy_cadence(&c, now += (i%2 ? p : 3*p), p);

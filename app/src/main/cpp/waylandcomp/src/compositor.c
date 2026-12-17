@@ -1209,7 +1209,9 @@ static void track_copy_cadence(struct copy_cadence *c, int64_t now, int64_t peri
         return;
     }
     c->last = now;
-    if (llabs(gap - 2 * period) > period / 4) c->misses++;
+    /* Once locked, count a miss only if the interval rounds to a different tick count. */
+    const int64_t tolerance = c->steady ? period / 2 : period / 4;
+    if (llabs(gap - 2 * period) > tolerance) c->misses++;
     if (c->misses >= 8) c->steady = 0;
     if (++c->samples < 32) return;
     const int64_t drift = llabs(now - c->start - 2 * period * c->samples);
@@ -3471,7 +3473,7 @@ static void render_scene(int64_t scene_clock_ns) {
         int ov = 0, ov_done = 0;
         /* At half refresh an independently latched copy can alternate between one
          * and three ticks. Keep direct buffers first, then use the FIFO swapchain. */
-        const int fifo_copy = r != 0 && !pass_on && !hs.n_hdr && ls && ls == g_hud_surface &&
+        const int fifo_copy = r != 0 && li >= 0 && !pass_on && !hs.n_hdr && ls && ls == g_hud_surface &&
                               ls->copy_cadence.steady && ls->copy_cadence.period == nominal_refresh_ns() &&
                               t_scene - ls->copy_cadence.last < 250000000LL;
         if (!fg_pass && generated >= 0 && r != 0 && li >= 0 && !fifo_copy) {
