@@ -137,6 +137,7 @@ int layer_busy(void) {
 #include "cardboard.h"
 #include "gpu_busy.h"
 #include <assert.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -147,8 +148,9 @@ int layer_busy(void) {
 struct vk_api g_vk;
 
 /* ---------- the GPU ---------- */
-enum { SCENE = 5, GAME = 6, RING = 500, LAYER = 1000, IMAGES = 1100, HANDLES = 256, SUBMITS = 8192 };
-static struct { int recording, pending; } cmds[HANDLES];
+enum { SCENE = 5, GAME = 6, EFFECT = 7, RING = 500, LAYER = 1000, IMAGES = 1100, HANDLES = 256, SUBMITS = 8192 };
+static struct { int recording, pending, engine_frame; } cmds[HANDLES];
+static int engine_done[SUBMITS], check_limit, reuse_export;
 static struct { int signalled, pending; } fences[HANDLES];
 static struct { int signalled, pending, imported, fd; } sems[HANDLES];
 static struct { uintptr_t cmd, fence, sem; } subs[SUBMITS];
@@ -161,7 +163,9 @@ static int nuses;
 
 static void finish(int n) {
     for (; n > 0 && completed < submitted; n--, completed++) {
-        cmds[subs[completed].cmd].pending--;
+        const uintptr_t c = subs[completed].cmd;
+        cmds[c].pending--;
+        if (cmds[c].engine_frame) engine_done[cmds[c].engine_frame]++;
         if (subs[completed].fence) { fences[subs[completed].fence].pending = 0; fences[subs[completed].fence].signalled = 1; }
         const uintptr_t s = subs[completed].sem;
         if (s) {
@@ -192,6 +196,12 @@ static VkResult export_fd(VkDevice d, const VkSemaphoreGetFdInfoKHR *i, int *fd)
     if (fail_export) return VK_ERROR_TOO_MANY_OBJECTS;
     exports++;
     *fd = eventfd(sems[s].signalled, EFD_NONBLOCK);
+    if (reuse_export) {
+        int high = fcntl(*fd, F_DUPFD_CLOEXEC, 64);
+        assert(high >= 64);
+        close(*fd);
+        *fd = high;
+    }
     if (sems[s].pending) sems[s].fd = dup(*fd);
     sems[s].signalled = 0;
     return VK_SUCCESS;
@@ -199,6 +209,7 @@ static VkResult export_fd(VkDevice d, const VkSemaphoreGetFdInfoKHR *i, int *fd)
 static PFN_vkVoidFunction proc(VkDevice d, const char *n) { return strcmp(n, "vkGetSemaphoreFdKHR") ? NULL : (PFN_vkVoidFunction)export_fd; }
 static VkResult reset_cmd(VkCommandBuffer c, VkCommandBufferResetFlags f) {
     assert(!cmds[(uintptr_t)c].pending);
+    cmds[(uintptr_t)c].engine_frame = 0;
     nuses = 0;
     return VK_SUCCESS;
 }
@@ -233,6 +244,7 @@ static VkResult submit(VkQueue q, uint32_t n, const VkSubmitInfo *s, VkFence f) 
     cmds[c].pending++;
     subs[submitted].cmd = c; subs[submitted].fence = fence; subs[submitted].sem = sem;
     submitted++;
+    if (check_limit) assert(submitted - completed <= VKP_GPU_QUEUE_FRAMES);
     for (int i = 0; i < nuses; i++) if (uses[i].cmd == c) last_use[uses[i].image] = submitted;
     nuses = 0;
     return VK_SUCCESS;
@@ -314,7 +326,10 @@ static void refresh(void) {
 static int engine_on, effects_on, waits, zerofg_pass, generations = 2, frame_number, engine_frames;
 int vkp_framegen_run(VkCommandBuffer c, VkImage s, VkImageView v, int w, int h, VkFormat f, VkImage gens[VKP_FG_MAX_GENERATIONS]) {
     record(c);
-    tags[SCENE] = frame_number * 10 + 9;
+    assert(frame_number >= 0 && frame_number < SUBMITS);
+    cmds[(uintptr_t)c].engine_frame = frame_number;
+    if (effects_on) assert((uintptr_t)s == EFFECT);
+    tags[effects_on ? EFFECT : SCENE] = frame_number * 10 + 9;
     for (int g = 0; g < generations; g++) { gens[g] = (VkImage)(uintptr_t)(RING + g); tags[RING + g] = frame_number * 10 + g + 1; }
     engine_frames++;
     return generations;
@@ -377,7 +392,10 @@ VkImage vkp_effects_run_before_generated(VkCommandBuffer c, VkImage i, int w, in
 VkImage vkp_effects_run_generated(VkCommandBuffer c, VkImage i, int w, int h, int ow, int oh, int slot, int *rw, int *rh) { return i; }
 VkFilter vkp_effects_blit_filter(void) { return VK_FILTER_NEAREST; }
 void vkp_effects_set_formats(VkFormat a, VkFormat b, int pq) {}
-VkImage vkp_effects_run(VkCommandBuffer c, VkImage i, int w, int h, int ow, int oh, int *rw, int *rh) { *rw = w; *rh = h; return i; }
+VkImage vkp_effects_run(VkCommandBuffer c, VkImage i, int w, int h, int ow, int oh, int *rw, int *rh) {
+    *rw = w; *rh = h;
+    return effects_on ? (VkImage)(uintptr_t)EFFECT : i;
+}
 void vkp_effects_forget_image(VkImage i) {}
 const void *vkp_framegen_device_features(VkInstance i, PFN_vkGetInstanceProcAddr p, VkPhysicalDevice d) { return NULL; }
 void vkp_framegen_device_ready(VkDevice d, VkQueue q, uint32_t f, int e) {}
@@ -489,9 +507,9 @@ static void behind(void) {
 
 /* The GPU does less than the game asks: the next frame waits for it, and no more than the ring is on its way. */
 static void slow(void) {
+    check_limit = 1;
     for (int i = 0; i < 200; i++) {
         frame();
-        assert(submitted - completed <= VKP_QUEUE_FRAMES);
         between(i % 3 == 0);
     }
     drain();
@@ -560,6 +578,7 @@ static void no_room(void) {
     assert(dropped > 0);
     assert(engine_frames == 60 && submitted == 60);
     drain();
+    for (int i = 1; i <= 60; i++) assert(engine_done[i] == 1);
     in_order();
 }
 
@@ -912,6 +931,23 @@ static void handoff(void) {
     assert(nshown == 3 && presented == 2 && discarded == 5);
 }
 
+static void watch_reuse(void) {
+    reuse_export = 1;
+    frame();
+    watch_queued_frames();
+    const int first = watch.fd;
+    assert(g_pictures_source && watches == 1 && !removals && first == sc_layer_queue_fd());
+    between(1);
+    assert(sc_layer_queue_fd() < 0);
+    frame();
+    assert(first == sc_layer_queue_fd());
+    watch_queued_frames();
+    assert(g_pictures_source && watches == 2 && removals == 1 && watch.fd == first);
+    between(1);
+    watch_queued_frames();
+    assert(!g_pictures_source && removals == 2 && in_order() == 2);
+}
+
 static void watch_failure(void) {
     struct surface s = {0};
     tracked_frame(&s, 1);
@@ -1004,6 +1040,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "surface-gone")) surface_gone();
     else if (!strcmp(name, "overlay")) overlay();
     else if (!strcmp(name, "watch")) watch_failure();
+    else if (!strcmp(name, "watch-reuse")) watch_reuse();
     else if (!strcmp(name, "handoff")) handoff();
     else if (!strcmp(name, "feedback-backlog")) feedback_backlog();
     else if (!strcmp(name, "feedback-refused")) feedback_refused();

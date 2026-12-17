@@ -160,6 +160,9 @@ class FramegenQueueTest(unittest.TestCase):
         self.assertLess(scene.index('sc_layer_select_surface(framegen && li >= 0 ? ls : NULL)'),
                         scene.index('sc_layer_present_generated(&dl.d[li]'))
 
+    def test_a_reused_descriptor_gets_a_new_fence_watch(self):
+        self.check('watch-reuse')
+
     def test_failed_fence_watch_discards_unfinished_pictures_and_recovers(self):
         self.check('watch')
 
