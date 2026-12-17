@@ -2025,6 +2025,7 @@ def repair_foreign_system_dlls(prefix, proton, env=None):
                 with open(path, "rb") as original, open(backup, "xb") as copy:
                     backing_up = True
                     shutil.copyfileobj(original, copy)
+                shutil.copystat(path, backup)
             os.replace(link, path)
         except OSError:
             if link.is_symlink():
