@@ -814,6 +814,10 @@ public class FakeInputWriter {
 
     public synchronized void destroy() {
         destroyed = true;
+        release();
+    }
+
+    public synchronized void release() {
         reset();
         close();
         deactivateRingSlot();
