@@ -501,17 +501,41 @@ static AHardwareBuffer *blank_buffer(void) {
 
 struct cover { int width, height; };
 
-static int stage_cover(ASurfaceTransaction *tx, int width, int height, struct cover *cover) {
-    if (width <= 0 || height <= 0 || !vkp_window()) return -1;
-    AHardwareBuffer *black = blank_buffer();
-    if (!black) return -1;
+static ASurfaceTransaction *g_next_base_hide, *g_layer_hide[SC_LAYER_COUNT];
+
+static int prepare_cover(void) {
+    if (!vkp_window() || !blank_buffer()) return -1;
     if (!g_base_sc) g_base_sc = api.createFromWindow(vkp_window(), "droiddeck_wayland_black");
     if (!g_base_sc) return -1;
-    /* Reserve the way back to the swapchain before showing an opaque cover. */
     if (!g_base_hide) g_base_hide = api.txCreate();
-    if (!g_base_hide) return -1;
+    return g_base_hide ? 0 : -1;
+}
+
+int sc_layer_prepare_fifo(void) {
+    /* A direct buffer may have no Vulkan fallback when ownership returns to the child. */
+    if (load_api() != 0 || prepare_cover() != 0) return 0;
+    if (g_base_shown && !g_next_base_hide) {
+        g_next_base_hide = api.txCreate();
+        if (!g_next_base_hide) return 0;
+    }
+    for (int i = 0; i < SC_LAYER_COUNT; i++) {
+        if (!g_layers[i].shown || g_layer_hide[i]) continue;
+        g_layer_hide[i] = api.txCreate();
+        if (!g_layer_hide[i]) return 0;
+    }
+    return 1;
+}
+
+static ASurfaceTransaction *take_hide(int i) {
+    ASurfaceTransaction *tx = g_layer_hide[i];
+    g_layer_hide[i] = NULL;
+    return tx ? tx : api.txCreate();
+}
+
+static int stage_cover(ASurfaceTransaction *tx, int width, int height, struct cover *cover) {
+    if (width <= 0 || height <= 0 || prepare_cover() != 0) return -1;
     ARect src = {0, 0, 16, 16}, dst = {0, 0, width, height};
-    api.setBuffer(tx, g_base_sc, black, -1);
+    api.setBuffer(tx, g_base_sc, g_blank, -1);
     api.setBufferTransparency(tx, g_base_sc, ASC_TRANSPARENCY_OPAQUE);
     api.setZOrder(tx, g_base_sc, 0);
     api.setGeometry(tx, g_base_sc, &src, &dst, 0);
@@ -556,9 +580,18 @@ int sc_layer_base_black(int width, int height) {
 }
 
 static void base_hide(int retire) {
+    if (retire) {
+        if (g_next_base_hide) api.txDelete(g_next_base_hide);
+        g_next_base_hide = NULL;
+        for (int i = 0; i < SC_LAYER_COUNT; i++) {
+            if (g_layer_hide[i]) api.txDelete(g_layer_hide[i]);
+            g_layer_hide[i] = NULL;
+        }
+    }
     if (!g_base_sc || (!retire && !g_base_shown)) return;
     ASurfaceTransaction *tx = g_base_hide ? g_base_hide : api.txCreate();
-    g_base_hide = NULL;
+    g_base_hide = g_next_base_hide;
+    g_next_base_hide = NULL;
     if (tx) {
         api.setVisibility(tx, g_base_sc, ASC_VISIBILITY_HIDE);
         if (retire) api.reparent(tx, g_base_sc, NULL);
@@ -2348,7 +2381,7 @@ static void free_idle_pools(void) {
 
 static int hide_layer(struct layer *l) {
     if (!l->sc || !l->shown || api.state != 1) return 0;
-    ASurfaceTransaction *tx = api.txCreate();
+    ASurfaceTransaction *tx = take_hide((int)(l - g_layers));
     if (!tx) return -1;
     api.setVisibility(tx, l->sc, ASC_VISIBILITY_HIDE);
     if (add_complete(tx, l, l->cur_slot, l->cur_token, 0) != 0) {

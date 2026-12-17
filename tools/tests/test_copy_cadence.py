@@ -19,6 +19,7 @@ class CopyCadenceTest(unittest.TestCase):
 #include <assert.h>
 #include <stddef.h>
 #define SC_LAYER_GAME 0
+#define SC_LAYER_COUNT 2
 #define ASC_VISIBILITY_SHOW 1
 #define ASC_VISIBILITY_HIDE 0
 #define ASC_TRANSPARENCY_OPAQUE 1
@@ -43,7 +44,8 @@ static struct {
 } api = {create, surface, apply, visibility, noop, noop, noop, noop, noop, noop, noop};
 static int load_api(void) { return 0; }
 static int vkp_window(void) { return 1; }
-static int *blank_buffer(void) { return objects; }
+static int *g_blank = objects;
+static int *blank_buffer(void) { return g_blank; }
 static int vkp_fifo_backdrop_size(int *w, int *h) { *w = 1280; *h = 720; return 1; }
 """ + block + """
 int main(void) {
@@ -56,8 +58,21 @@ int main(void) {
     apply_covered(tx, c);
     assert(g_base_shown && applied == 1 && staged == 1 && !budget);
     assert(!sc_layer_base_black(1280, 720) && applied == 1);
+    g_layers[0].shown = g_layers[1].shown = 1;
+    budget = 2;
+    assert(!sc_layer_prepare_fifo() && g_base_shown);
+    budget = 1;
+    assert(sc_layer_prepare_fifo() && !budget);
     sc_layer_hide_base();
-    assert(!g_base_shown && !g_base_hide && applied == 2 && hidden == 1);
+    assert(!g_base_shown && g_base_hide && applied == 2 && hidden == 1);
+    assert(take_hide(0) && take_hide(1));
+    budget = 1;
+    c = (struct cover){0};
+    tx = child_transaction(g_layers, &c);
+    assert(tx && !budget && c.width == 1280);
+    apply_covered(tx, c);
+    base_hide(1);
+    assert(!g_base_hide && !g_base_shown && !g_base_sc);
 }
 """)
 

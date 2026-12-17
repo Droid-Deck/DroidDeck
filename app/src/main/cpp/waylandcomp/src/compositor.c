@@ -3477,7 +3477,7 @@ static void render_scene(int64_t scene_clock_ns) {
         const int fifo_copy = r != 0 && li >= 0 && !pass_on && !hs.n_hdr && !vkp_quest_layer_presentation() &&
                               vkp_fifo_available() && ls && ls == g_hud_surface &&
                               ls->copy_cadence.steady && ls->copy_cadence.period == nominal_refresh_ns() &&
-                              t_scene - ls->copy_cadence.last < 250000000LL;
+                              t_scene - ls->copy_cadence.last < 250000000LL && sc_layer_prepare_fifo();
         if (!fg_pass && generated >= 0 && r != 0 && li >= 0 && !fifo_copy) {
             if (fx_on) {
                 r = sc_layer_present_pass(&dl.d[li], 1, w, h);
