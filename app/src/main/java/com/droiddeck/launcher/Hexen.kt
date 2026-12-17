@@ -22,10 +22,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
+import com.droiddeck.launcher.wayland.WaylandCompositor
 import kotlin.math.roundToInt
 
+// NPU runs alongside rendering. Reserve 60% of the interval outside inference.
+// Waiting for PixelCopy's fence is not compute time. One request at a time
+// already bounds the rate when the complete path takes longer than a frame.
+internal fun npuInterval(rate: Int, modelMs: Float, gameMs: Float): Long =
+    maxOf(1000L / rate, kotlin.math.ceil(modelMs * 2.5f).toLong(), gameMs.coerceAtMost(200f).toLong())
+
 internal fun lightingInterval(ms: Float, duty: Int): Long =
-    if (duty <= 0) 0 else maxOf(500L, (ms * 100 / duty).toLong())
+    if (duty <= 0) 0 else maxOf(33L, kotlin.math.ceil(ms * 100 / duty).toLong())
 
 internal fun hexenSize(width: Int, height: Int): Pair<Int, Int> {
     val scale = minOf(1.0, 320.0 / maxOf(width, height), 180.0 / minOf(width, height))
@@ -62,8 +69,25 @@ class Hexen internal constructor(
         private set
     var showStats by mutableStateOf(prefs.getBoolean("stats", false))
         private set
-    var rate by mutableStateOf(prefs.getInt("rate", 15))
+    val hasDetail = hasNpu && HexenPack.ready(context, false, true)
+    var detail by mutableStateOf(hasDetail && prefs.getBoolean("detail", false))
         private set
+
+    fun chooseDetail(value: Boolean) {
+        if (gpu || !hasDetail || detail == value) return
+        detail = value
+        prefs.edit().putBoolean("detail", value).apply()
+        if (enabled) refresh()
+    }
+    var rate by mutableStateOf(prefs.getInt("rate", 30))
+        private set
+    var stabilize by mutableStateOf(prefs.getBoolean("stabilize", true))
+        private set
+
+    fun setStabilization(value: Boolean) {
+        stabilize = value
+        prefs.edit().putBoolean("stabilize", value).apply()
+    }
     var duty by mutableStateOf(prefs.getInt("duty", 10))
         private set
     var enabled by mutableStateOf(prefs.getBoolean("enabled", false))
@@ -165,10 +189,18 @@ class Hexen internal constructor(
     @android.annotation.TargetApi(27)
     private inner class Stream : ServiceConnection {
         private val useGpu = gpu
+        private val useDetail = !gpu && detail
         private var frameStart = 0L
         private var waiting = false
         private var requested = false
         private var graphTime = 0f
+        private var pathSum = 0f
+        private var modelTime = 0f
+        private var captureEnd = 0L
+        private var gameTime = 0f
+        private val gameFrames = FloatArray(30)
+        private var warm = false
+        private var captureStart = 0L
         private val scheduled = Runnable {
             waiting = false
             main.postDelayed(timeout, 5000)
@@ -197,7 +229,7 @@ class Hexen internal constructor(
         private val timeout = Runnable { fail(R.string.hexen_timeout) }
 
         fun start() {
-            if (!HexenPack.ready(context, useGpu)) return fail(R.string.hexen_missing)
+            if (!HexenPack.ready(context, useGpu, useDetail)) return fail(R.string.hexen_missing)
             bound = runCatching {
                 context.bindService(Intent(context, HexenService::class.java), this, Context.BIND_AUTO_CREATE)
             }.getOrDefault(false)
@@ -264,6 +296,7 @@ class Hexen internal constructor(
             frameStart = android.os.SystemClock.uptimeMillis()
             val gain = strength / 100f
             val compare = split
+            val smooth = stabilize && !useGpu
             worker.post {
                 if (current !== this) return@post
                 try {
@@ -277,9 +310,11 @@ class Hexen internal constructor(
                         call(HexenService.OPEN) {
                             region.writeToParcel(this, 0)
                             writeInt(if (useGpu) 1 else 0)
+                            writeInt(if (useDetail) 1 else 0)
                         }
                     }
                     if (current !== this) return@post
+                    captureStart = System.nanoTime()
                     PixelCopy.request(game, capture, { result ->
                         if (current !== this) return@request
                         if (result != PixelCopy.SUCCESS) {
@@ -287,6 +322,7 @@ class Hexen internal constructor(
                             return@request
                         }
                         try {
+                            captureEnd = System.nanoTime()
                             val bytes = checkNotNull(buffer)
                             bytes.rewind()
                             capture.copyPixelsToBuffer(bytes)
@@ -295,6 +331,7 @@ class Hexen internal constructor(
                                 writeInt(h)
                                 writeFloat(gain)
                                 writeInt(if (compare) 1 else 0)
+                                writeInt(if (smooth) 1 else 0)
                             }
                             bytes.rewind()
                             val frame = output[index]
@@ -338,23 +375,41 @@ class Hexen internal constructor(
             image.visibility = View.VISIBLE
             frames++
             val now = System.nanoTime()
+            val cost = (now - captureStart) / 1e6f
+            val cold = !warm
+            if (cold) {
+                warm = true
+                started = captureStart
+            }
+            pathSum += cost
+            modelTime = if (cold) graphTime else modelTime + .15f * (graphTime - modelTime)
             if (useGpu || now - started >= 1_000_000_000L) {
+                val samples = WaylandCompositor.nativeHudFrameTimes(gameFrames).coerceIn(0, gameFrames.size.toLong()).toInt()
+                gameTime = if (samples == 0) 0f else gameFrames.sum() / samples
                 val fps = frames * 1e9 / (now - started)
                 status = if (useGpu && duty == 0) context.getString(R.string.hexen_manual_stats, graphTime.roundToInt())
-                else context.getString(R.string.hexen_stats, if (useGpu) "GPU" else "NPU", fps, (elapsed / frames).roundToInt())
+                else context.getString(R.string.hexen_stats, if (useGpu) "GPU" else "NPU", fps,
+                    (elapsed / frames).roundToInt(), (pathSum / frames).roundToInt())
                 updateStats()
                 started = now
                 frames = 0
                 elapsed = 0f
+                pathSum = 0f
             }
             // Leave room for game rendering between long GPU submissions.
             // Idle time is intentional and must not trigger the watchdog.
-            val interval = if (useGpu) lightingInterval(graphTime, duty) else 1000L / rate
+            if (showStats && Log.isLoggable("HexEnPerf", Log.DEBUG)) {
+                Log.i("HexEnPerf", "graph=$graphTime copy=${(captureEnd - captureStart) / 1e6f} path=$cost game=$gameTime at=$now")
+            }
+            val interval = if (useGpu) lightingInterval(cost, duty) else npuInterval(rate, modelTime, gameTime)
             waiting = true
             if (requested) {
                 requested = false
                 main.post(scheduled)
-            } else if (interval > 0) main.postAtTime(scheduled, frameStart + interval)
+            } else if (interval > 0) {
+                val start = if (cold) android.os.SystemClock.uptimeMillis() - cost.toLong() else frameStart
+                main.postAtTime(scheduled, start + interval)
+            }
         }
     }
 }

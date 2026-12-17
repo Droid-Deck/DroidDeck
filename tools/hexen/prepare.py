@@ -9,7 +9,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 FORK = "https://github.com/Droid-Deck/HexEn"
-PIN = "b99eca68e5dc62f9ccd00c5767b76db124d50e6d"
+PIN = "b99c00252f6f8979a98226df462a56262e194314"
 
 
 def build(args):
@@ -55,7 +55,9 @@ def build(args):
                             "-o", str(out / "bench_preview")], check=True)
     if args.weights is None:
         return
-    subprocess.run([sys.executable, "-m", "android.export_android", f"v{args.htp}",
+    subprocess.run(flags + ["-march=armv8.2-a+fp16", "-llog", str(HERE / "replay.cpp"),
+                            "-o", str(out / "replay")], check=True)
+    subprocess.run([sys.executable, "-m", "android.export_android", "gpu" if args.gpu else f"v{args.htp}",
                     "--weights", str(args.weights.resolve()), "--output", str(out / "export"),
                     *(["--detail"] if args.detail else [])], cwd=repo, check=True,
                    env={**os.environ, "OPENBLAS_NUM_THREADS": "6"})
@@ -76,5 +78,6 @@ if __name__ == "__main__":
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--opt", type=int, choices=[2, 3], default=2)
     parser.add_argument("--htp", type=int, choices=[73, 79], default=79)
+    parser.add_argument("--gpu", action="store_true", help="Export FP16 batched attention for Adreno only")
     parser.add_argument("--detail", action="store_true", help="Use 320x192 instead of fast 128x64")
     build(parser.parse_args())

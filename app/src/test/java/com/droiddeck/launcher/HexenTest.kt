@@ -28,8 +28,16 @@ class HexenTest {
     @Test fun gpuLeavesTimeForGameRendering() {
         assertEquals(5800L, lightingInterval(580f, 10))
         assertEquals(1200L, lightingInterval(240f, 20))
-        assertEquals(500L, lightingInterval(40f, 35))
+        assertEquals(115L, lightingInterval(40f, 35))
+        assertEquals(33L, lightingInterval(8f, 35))
         assertEquals(0L, lightingInterval(580f, 0))
+    }
+
+    @Test fun npuRespectsModelCostGameCadenceAndUserLimit() {
+        assertEquals(33L, npuInterval(30, 11f, 16.7f))
+        assertEquals(45L, npuInterval(30, 18f, 16.7f))
+        assertEquals(50L, npuInterval(30, 11f, 50f))
+        assertEquals(100L, npuInterval(10, 11f, 16.7f))
     }
 
     @Test fun failedBuildKeepsPreviousInstallation() {

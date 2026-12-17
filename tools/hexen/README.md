@@ -6,15 +6,32 @@
 
 In **Frame Generation → HexEn relighting** select the processor, then enable neural rendering. Switching processors turns the effect off so you can activate the new backend explicitly. The settings apply across games and survive a restart. Start with 50% strength. Split view leaves the left side of the game untouched. Full screen removes the divider.
 
-The renderer samples the primary game surface at up to 320×180 and uses all 71 Preset A blocks at 128×64 by default. It bounds exposure shifts, reduces edits during motion and draws only a transparent lighting layer over the live game. NPU updates default to 15 Hz. Lower the limit for less work. GPU mode spaces updates using the measured inference time and a 10% time target by default. This is a pacing target, not a GPU utilization measurement. Each pass can stall gameplay. Choose Manual for still scenes and use Refresh lighting after moving the camera. Floating stats show the processor, lighting updates per second and graph time. The game has its own frame rate.
+The renderer samples the primary game surface at up to 320×180 and uses all 71 Preset A blocks at 128×64 by default. It bounds exposure shifts, reduces edits during motion and draws only a transparent lighting layer over the live game. NPU updates default to 30 Hz. The scheduler respects the user limit, observed game cadence and a 40% model time budget. Lower the limit for less work. GPU mode spaces updates using the measured capture-to-overlay duration and a 10% time target by default. This is a pacing target, not a GPU utilization measurement. Each pass can stall gameplay. Choose Manual for still scenes and use Refresh lighting after moving the camera. Floating stats show the processor, lighting updates per second and both graph and total time. Total runs from PixelCopy request through submission to the overlay view. It excludes display scanout. The game has its own frame rate. To upgrade an existing GPU model to batched attention, choose **Replace DLL** once. NPU models need no rebuild.
 
 ## What setup downloads
 
-The APK pins the source URLs, byte lengths and SHA-256 digests in `app/src/main/assets/hexen.json`. The installer fetches the Android Python runtime and wheels from Maven Central and Chaquopy, the [DroidDeck conversion tools](https://github.com/Droid-Deck/HexEn/releases/tag/android-v1), and just the required library ranges from Qualcomm’s QAIRT 2.53.0.261127 SDK. Use only authorized materials. Qualcomm and NVIDIA terms apply separately. The converter reads the PE file as data. Nothing from the DLL or generated model is uploaded. The app uses an Android ARM64 subprocess for calibration and the device driver for graph compilation.
+The APK pins the source URLs, byte lengths and SHA-256 digests in `app/src/main/assets/hexen.json`. The installer fetches the Android Python runtime and wheels from Maven Central and Chaquopy, the [DroidDeck conversion tools](https://github.com/Droid-Deck/HexEn/releases/tag/android-v2), and just the required library ranges from Qualcomm’s QAIRT 2.53.0.261127 SDK. Use only authorized materials. Qualcomm and NVIDIA terms apply separately. The converter reads the PE file as data. Nothing from the DLL or generated model is uploaded. The app uses an Android ARM64 subprocess for calibration and the device driver for graph compilation.
 
-[Droid-Deck/HexEn](https://github.com/Droid-Deck/HexEn/tree/b99eca68e5dc62f9ccd00c5767b76db124d50e6d/android), our fork of [Wildbiftek/HexEn](https://github.com/Wildbiftek/HexEn), is MIT licensed. See LICENSE.HexEn and NOTICE.HexEn. No model, DLL or Qualcomm binaries are included in the tools release. The Android port replaces the calibration GELU’s SciPy erf with a small vector loop over Android libm.
+[Droid-Deck/HexEn](https://github.com/Droid-Deck/HexEn/tree/b99c00252f6f8979a98226df462a56262e194314/android), our fork of [Wildbiftek/HexEn](https://github.com/Wildbiftek/HexEn), is MIT licensed. See LICENSE.HexEn and NOTICE.HexEn. No model, DLL or Qualcomm binaries are included in the tools release. The Android port replaces the calibration GELU’s SciPy erf with a small vector loop over Android libm.
 
 On Thor firmware 1.0.0.377 the FastRPC device can exist while CDSP is disabled in the device tree. A running daemon alone is insufficient. Check for a running CDSP in `/sys/class/remoteproc`. DroidDeck does not request root or change the kernel. The Odin 3 module is incompatible with Thor.
+
+### Motion and detail
+
+**Stabilize lighting in motion** defaults on for NPU. It searches nearby 8×8 tiles in the previous capture and blends only the transparent lighting layer. Large color changes reject history. Changes to strength, split view or capture size reset it, as do gaps over 150 ms. Turning it off is useful for comparisons. GPU submissions are usually too far apart to reuse history.
+
+After the fast NPU installation, **NPU · Detail** can build a second model from the same DLL. Choose **Lighting resolution** in the drawer to switch. The larger field is intended for slower scenes. Both options use all 71 blocks with the same mixed weight precision. Earlier Odin 3 Portal measurements were 6 ms and 27.5 ms for the model alone. The 30 Hz limit is a ceiling.
+
+### Measuring motion
+
+Build `replay` with the standalone preparation command below. In the private runtime folder feed it tightly packed 320×180 BGRA frames via standard input. The optional argument is a gain from 0 to 1. Standard output contains premultiplied RGBA overlays, with graph times on standard error. To compare the same predictions with stabilization enabled, run on a Linux host
+
+```sh
+g++ -O3 tools/hexen/test_motion.cpp -o /tmp/hex-motion
+/tmp/hex-motion frames.bgra overlays.rgba > stabilized.rgba
+```
+
+The test uses continuous frames with no scene pauses or setting changes. For each overlay, subtract source RGB times alpha from premultiplied RGB to get the visible lighting change. Compare consecutive changes at pixels where no source channel changed by more than three levels. This measures flicker on nearly static pixels. Also inspect moving edges for trailing. Offline playback does not measure game or display cadence.
 
 ## Developer builds
 
@@ -22,14 +39,14 @@ End users can skip this section. With a clean HexEn checkout at the revision abo
 
 ```sh
 git clone https://github.com/Droid-Deck/HexEn.git "$HEXEN"
-git -C "$HEXEN" checkout --detach b99eca68e5dc62f9ccd00c5767b76db124d50e6d
+git -C "$HEXEN" checkout --detach b99c00252f6f8979a98226df462a56262e194314
 python tools/hexen/component.py --hexen "$HEXEN" --qairt "$QAIRT" \
   --sdk-zip "$SDK_ZIP" --clang "$CLANG" --out "$OUT" --tag "$TAG"
 ```
 
 The fork owns the Android compiler and exporter. DroidDeck builds the JNI bridge and packages the pinned fork without patching its source. Inspect the manifest and tools archive before publication. Only `hexen-tools.zip` belongs in the fork's Android release. Publish the tag at the pinned commit, verify the downloaded digest and check the bridge hash in HexenPack before updating the app manifest.
 
-For standalone benchmarking, run `prepare.py` with `--hexen`, `--qairt`, `--clang`, `--weights "$DLL"`, `--out "$OUT"`, and `--opt 3`. Add `--htp 73` for V73, or `--detail` for 320×192. Install NumPy, SciPy and Pillow for the desktop exporter. Both geometries retain the upstream graph slot name g_320. Reserve the device per docs/device-reservations.md and push the contents of OUT/device to a fresh temporary directory. Set LD_LIBRARY_PATH, ADSP_LIBRARY_PATH and DSP_LIBRARY_PATH to that directory. Run `./bench . --compile-multi` there for HTP or `./gpu . --compile-multi` for GPU. Copy context/context.bin back and use `python tools/hexen/pack.py "$OUT" "$CONTEXT" "$PRIVATE_ZIP"` (add `--gpu` for GPU). Keep this benchmark fixture private. Remove temporary files and release the reservation after testing.
+For standalone benchmarking, run `prepare.py` with `--hexen`, `--qairt`, `--clang`, `--weights "$DLL"`, `--out "$OUT"`, and `--opt 3`. Add `--gpu` for the Adreno graph, `--htp 73` for V73, or `--detail` for 320×192. Install NumPy, SciPy and Pillow for the desktop exporter. Both geometries retain the upstream graph slot name g_320. Reserve the device per docs/device-reservations.md and push the contents of OUT/device to a fresh temporary directory. Set LD_LIBRARY_PATH, ADSP_LIBRARY_PATH and DSP_LIBRARY_PATH to that directory. Run `./bench . --compile-multi` there for HTP or `./gpu . --compile-multi` for GPU. Copy context/context.bin back and use `python tools/hexen/pack.py "$OUT" "$CONTEXT" "$PRIVATE_ZIP"` (add `--gpu` for GPU). Keep this benchmark fixture private. Remove temporary files and release the reservation after testing.
 
 ## Compare graph time
 

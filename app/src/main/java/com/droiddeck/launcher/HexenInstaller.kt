@@ -20,15 +20,16 @@ import org.json.JSONObject
 
 /** One device-wide job survives navigation and activity recreation. */
 internal object HexenInstaller {
-    data class Status(val gpu: Boolean, val message: Int, val busy: Boolean, val percent: Int = 0)
+    data class Status(val gpu: Boolean, val message: Int, val busy: Boolean, val percent: Int = 0, val detail: Boolean = false)
     val status = MutableStateFlow<Status?>(null)
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    fun start(context: Context, uri: Uri, gpu: Boolean) {
+    fun start(context: Context, uri: Uri, gpu: Boolean, detail: Boolean) {
+        require(!gpu || !detail)
         if (status.value?.busy == true) return
         val app = context.applicationContext
         fun report(message: Int, percent: Int = 0) {
-            status.value = Status(gpu, message, true, percent)
+            status.value = Status(gpu, message, true, percent, detail)
         }
         report(R.string.hexen_reading)
         io.launch {
@@ -74,20 +75,21 @@ internal object HexenInstaller {
                 }
                 failure = R.string.hexen_invalid
                 report(R.string.hexen_converting)
-                runTool(work, "python", "-Bu", "export_android.py", chip)
+                if (detail) runTool(work, "python", "-Bu", "export_android.py", chip, "--detail")
+                else runTool(work, "python", "-Bu", "export_android.py", chip)
                 dll.delete()
                 failure = if (gpu) R.string.hexen_gpu_error else R.string.hexen_error
                 report(R.string.hexen_compiling)
                 if (gpu) runTool(work, "gpu", "model", "--compile-multi")
                 else HexenCompiler.build(app)
                 report(R.string.hexen_busy)
-                HexenPack.activate(HexenPack.dir(app, gpu), work, gpu)
+                HexenPack.activate(HexenPack.dir(app, gpu, detail), work, gpu)
                 failure = R.string.hexen_installed
             } catch (e: Exception) {
                 Log.e("HexEn", "Local setup failed at $failure", e)
             } finally {
                 work.deleteRecursively()
-                status.value = Status(gpu, failure, false)
+                status.value = Status(gpu, failure, false, detail = detail)
             }
         }
     }

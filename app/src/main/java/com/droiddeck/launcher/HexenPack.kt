@@ -28,8 +28,10 @@ internal object HexenPack {
         name == "libQnnGpu.so" -> gpu
         else -> true
     }
-    fun dir(context: Context, gpu: Boolean) = File(context.noBackupFilesDir, if (gpu) "hexen-gpu" else "hexen-htp")
-    fun ready(context: Context, gpu: Boolean) = names.all { !included(it, gpu) || File(dir(context, gpu), it).isFile }
+    fun dir(context: Context, gpu: Boolean, detail: Boolean = false) = File(context.noBackupFilesDir,
+        if (gpu) "hexen-gpu" else if (detail) "hexen-htp-detail" else "hexen-htp")
+    fun ready(context: Context, gpu: Boolean, detail: Boolean = false) =
+        names.all { !included(it, gpu) || File(dir(context, gpu, detail), it).isFile }
 
     private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
 
