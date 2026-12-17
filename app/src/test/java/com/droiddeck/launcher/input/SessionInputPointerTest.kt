@@ -8,6 +8,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.geometry.Offset
 import com.droiddeck.launcher.SessionActivity
+import com.droiddeck.launcher.gpu.Cardboard
 import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.wayland.WaylandCompositor
@@ -228,6 +229,31 @@ class SessionInputPointerTest {
         assertTrue(state<Boolean>("drawerOpenState").value)
     }
 
+    @Test fun overlappingMiddleHoldsHaveIndependentTimersAndOneGuestButton() {
+        showMainSurface()
+        grantCapture()
+        val clock = shadowOf(Looper.getMainLooper())
+        val half = Duration.ofMillis(MouseMenuHold.HOLD_MS / 2)
+        assertTrue(captured(MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.BUTTON_TERTIARY, device = 6))
+        clock.idleFor(half)
+        assertTrue(captured(MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.BUTTON_TERTIARY, device = 7))
+        assertTrue(captured(MotionEvent.ACTION_BUTTON_RELEASE, MotionEvent.BUTTON_TERTIARY, device = 6))
+        clock.idleFor(half)
+        assertFalse(state<Boolean>("drawerOpenState").value)
+        assertEquals(listOf(Triple(3, PointerGestures.BTN_MIDDLE, 1)), CompositorShadow.events)
+        clock.idleFor(half)
+        assertTrue(state<Boolean>("drawerOpenState").value)
+    }
+
+    @Test fun anotherMousesTravelDoesNotCancelACapturedMenuHold() {
+        showMainSurface()
+        grantCapture()
+        assertTrue(captured(MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.BUTTON_TERTIARY, device = 6))
+        assertTrue(captured(MotionEvent.ACTION_MOVE, x = MouseMenuHold.SLOP + 1f, device = 7))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(MouseMenuHold.HOLD_MS))
+        assertTrue(state<Boolean>("drawerOpenState").value)
+    }
+
     @Test fun losingPointerCaptureCancelsTheMiddleButtonMenuHold() {
         assertTrue(captured(MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.BUTTON_TERTIARY))
         ReflectionHelpers.callInstanceMethod<Unit>(activity, "onSessionPointerCaptureChanged",
@@ -310,6 +336,30 @@ class SessionInputPointerTest {
         return ReflectionHelpers.getField(usb, "listener")
     }
 
+    @Test fun capturedReleaseFollowsThePressAcrossOpticalViewportChanges() {
+        showMainSurface()
+        grantCapture()
+        for (enabled in listOf(true, false)) {
+            ReflectionHelpers.setField(activity, "activeCardboard", Cardboard(enabled = enabled))
+            assertTrue(captured(MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.BUTTON_PRIMARY))
+            assertEquals(listOf(Triple(3, PointerGestures.BTN_LEFT, 1)), CompositorShadow.events)
+            ReflectionHelpers.setField(activity, "activeCardboard", Cardboard(enabled = !enabled))
+            assertTrue(captured(MotionEvent.ACTION_BUTTON_RELEASE, MotionEvent.BUTTON_PRIMARY))
+            assertEquals(listOf(1, 0), CompositorShadow.events.map { it.third })
+            CompositorShadow.events.clear()
+        }
+    }
+
+    @Test fun switchingOpticalModeNeverPromotesARejectedPress() {
+        showMainSurface()
+        surfaceButton(6, true, 1100f)
+        grantCapture()
+        ReflectionHelpers.setField(activity, "activeCardboard", Cardboard(enabled = true))
+        assertTrue(captured(MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.BUTTON_PRIMARY))
+        assertTrue(captured(MotionEvent.ACTION_BUTTON_RELEASE, MotionEvent.BUTTON_PRIMARY))
+        assertTrue(CompositorShadow.events.isEmpty())
+    }
+
     @Test fun capturedMouseContinuesTheSurfaceDragWithoutInterruptingAnotherMouse() {
         showMainSurface()
         surfaceButton(6, true)
@@ -348,11 +398,14 @@ class SessionInputPointerTest {
         val listener = usbListener()
         surfaceButton(1, true)
         surfaceButton(2, true, 1100f)
-        assertFalse(listener.canClaim())
+        assertFalse(listener.canClaim(setOf(1)))
+        assertFalse(listener.canClaim(setOf(2)))
+        assertTrue(listener.canClaim(setOf(3)))
         surfaceButton(1, false)
-        assertFalse(listener.canClaim())
+        assertTrue(listener.canClaim(setOf(1)))
+        assertFalse(listener.canClaim(setOf(1, 2)))
         surfaceButton(2, false)
-        assertTrue(listener.canClaim())
+        assertTrue(listener.canClaim(setOf(1, 2)))
     }
 
     @Test fun usbHandoffArmsTheMenuOnlyForAnAcceptedMiddleButton() {

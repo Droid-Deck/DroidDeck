@@ -24,9 +24,11 @@ internal class MainSurfaceMouseOwnership {
 
     private val devices = mutableMapOf<Int, State>()
 
-    val hasButtons: Boolean get() = devices.isNotEmpty()
+    fun hasButtons(deviceId: Int): Boolean = deviceId in devices
 
-    fun holds(button: Int): Boolean = devices.values.any { it.accepted and button != 0 }
+    fun holds(deviceId: Int, button: Int): Boolean = (devices[deviceId]?.accepted ?: 0) and button != 0
+
+    fun owners(button: Int): Set<Int> = devices.filterValues { it.accepted and button != 0 }.keys
 
     fun handle(
         deviceId: Int,

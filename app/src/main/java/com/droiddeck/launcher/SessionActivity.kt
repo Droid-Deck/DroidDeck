@@ -77,6 +77,7 @@ import com.droiddeck.launcher.input.InputSpace
 import com.droiddeck.launcher.input.KeyboardHost
 import com.droiddeck.launcher.input.MainSurfaceMouseEvent
 import com.droiddeck.launcher.input.MainSurfaceMouseOwnership
+import com.droiddeck.launcher.input.MouseMenuHold
 import com.droiddeck.launcher.input.consumesMainSurfaceActivityFallback
 import com.droiddeck.launcher.input.ControllerPrefs
 import com.droiddeck.launcher.input.SessionClipboard
@@ -560,18 +561,27 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         mouseAttached = ::externalMouseAttached,
     )
     private var lastExternalMouse: InputDevice? = null
-    private val capturedMenuHold = com.droiddeck.launcher.input.MouseMenuHold(
+    private fun mouseMenuHold() = MouseMenuHold(
         schedule = { runnable, ms -> uiHandler.postDelayed(runnable, ms) },
         cancel = { uiHandler.removeCallbacks(it) },
         onMenu = { releasePads(); drawerOpen = true },
     )
-    private val usbMenuHold = com.droiddeck.launcher.input.MouseMenuHold(
-        schedule = { runnable, ms -> uiHandler.postDelayed(runnable, ms) },
-        cancel = { uiHandler.removeCallbacks(it) },
-        onMenu = { releasePads(); drawerOpen = true },
-    )
+    private val capturedMenuHolds = mutableMapOf<Int, MouseMenuHold>()
+    private val usbMenuHold = mouseMenuHold()
+
+    private fun startCapturedMenuHold(deviceId: Int) {
+        if (deviceId !in capturedMenuHolds) {
+            capturedMenuHolds[deviceId] = mouseMenuHold().apply { onButton(MouseMenuHold.MIDDLE, true) }
+        }
+    }
+
+    private fun clearCapturedMenuHolds() {
+        capturedMenuHolds.values.forEach { it.reset() }
+        capturedMenuHolds.clear()
+    }
+
     private val usbMouse = com.droiddeck.launcher.input.UsbMouse(this, object : com.droiddeck.launcher.input.UsbMouse.Listener {
-        override fun canClaim() = !surfaceMouseButtonsDown()
+        override fun canClaim(inputDeviceIds: Set<Int>) = !surfaceMouseButtonsDown(inputDeviceIds)
         override fun onReady(inputDeviceId: Int?): Int {
             Log.i(TAG, "pointer capture refused; reading the USB mouse directly")
             return inputDeviceId?.let(::transferSurfaceMouseToUsb) ?: 0
@@ -602,7 +612,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         override fun run() {
             if (window.decorView.hasPointerCapture() || window.decorView.display?.displayId == android.view.Display.DEFAULT_DISPLAY) return
             pointerCaptureRefused = true
-            if (!usbMouse.active && !usbMouse.grab() && surfaceMouseButtonsDown()) {
+            if (!usbMouse.active) usbMouse.grab {
                 uiHandler.postDelayed(this, POINTER_CAPTURE_GRANT_MS)
             }
         }
@@ -6611,8 +6621,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun onSurfaceMouseMotion(event: MotionEvent): Boolean {
-        if (!mainSurfaceBoundaryActive()) return onMouse(event)
-        val inside = surfaceLocalPoint(event.x, event.y, 0, 0, surfaceView.width, surfaceView.height) != null
+        val inside = !mainSurfaceBoundaryActive() ||
+            surfaceLocalPoint(event.x, event.y, 0, 0, surfaceView.width, surfaceView.height) != null
         val kind = when (event.actionMasked) {
             MotionEvent.ACTION_MOVE -> MainSurfaceMouseEvent.MOVE
             MotionEvent.ACTION_BUTTON_PRESS -> MainSurfaceMouseEvent.BUTTON_PRESS
@@ -6624,6 +6634,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
         return synchronized(heldButtons) {
             val decision = mainSurfaceMouseOwnership.handle(event.deviceId, kind, event.actionButton, inside)
+            if (kind == MainSurfaceMouseEvent.CANCEL ||
+                (kind == MainSurfaceMouseEvent.BUTTON_RELEASE && event.actionButton == MotionEvent.BUTTON_TERTIARY)) {
+                capturedMenuHolds.remove(event.deviceId)?.reset()
+            }
             releaseGuestMouseButtons(decision.releaseButtons)
             if (decision.forward) onMouse(event, MAIN_SURFACE_MOUSE_OWNER) else true
         }
@@ -6635,20 +6649,23 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             !glassesOutputActive && !bottomOutputActive
 
     private fun releaseGuestMouseButtons(buttons: Int) {
-        if (buttons and MotionEvent.BUTTON_TERTIARY != 0) capturedMenuHold.reset()
         listOf(MotionEvent.BUTTON_PRIMARY, MotionEvent.BUTTON_SECONDARY, MotionEvent.BUTTON_TERTIARY)
             .filter { buttons and it != 0 }
             .mapNotNull(::guestMouseButton)
             .forEach { heldButtons.set(MAIN_SURFACE_MOUSE_OWNER, it, false) }
     }
 
-    private fun surfaceMouseButtonsDown() = synchronized(heldButtons) { mainSurfaceMouseOwnership.hasButtons }
+    private fun surfaceMouseButtonsDown(inputDeviceIds: Set<Int>) = synchronized(heldButtons) {
+        inputDeviceIds.any { mainSurfaceMouseOwnership.hasButtons(it) }
+    }
 
     private fun releaseSurfaceMouseDevice(deviceId: Int) = synchronized(heldButtons) {
+        capturedMenuHolds.remove(deviceId)?.reset()
         releaseGuestMouseButtons(mainSurfaceMouseOwnership.removeDevice(deviceId))
     }
 
     private fun transferSurfaceMouseToUsb(deviceId: Int): Int = synchronized(heldButtons) {
+        capturedMenuHolds.remove(deviceId)?.reset()
         val handoff = mainSurfaceMouseOwnership.detach(deviceId)
         // The first three Android and HID button bits agree. Claim before releasing
         // so the guest sees a continuous hold, even with another surface owner.
@@ -6663,12 +6680,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun releaseMainSurfaceMouseOwnership() = synchronized(heldButtons) {
+        clearCapturedMenuHolds()
         releaseGuestMouseButtons(mainSurfaceMouseOwnership.clear())
     }
 
     private fun clearHeldMouseButtons() = synchronized(heldButtons) {
         mainSurfaceMouseOwnership.clear()
-        capturedMenuHold.reset()
+        clearCapturedMenuHolds()
         usbMenuHold.reset()
         heldButtons.clear()
     }
@@ -6776,11 +6794,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun onSessionPointerCaptureChanged(hasCapture: Boolean) {
         capturedTouchpad.cancel()
-        capturedMenuHold.reset()
         heldButtons.release(64)
         if (hasCapture) {
-            if (synchronized(heldButtons) { mainSurfaceMouseOwnership.holds(MotionEvent.BUTTON_TERTIARY) }) {
-                capturedMenuHold.onButton(com.droiddeck.launcher.input.MouseMenuHold.MIDDLE, true)
+            synchronized(heldButtons) {
+                mainSurfaceMouseOwnership.owners(MotionEvent.BUTTON_TERTIARY).forEach(::startCapturedMenuHold)
             }
             pointerCaptureRefused = false
             if (usbMouse.active) updatePointerCapture()
@@ -6835,26 +6852,33 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         when (event.actionMasked) {
             MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> {
                 val down = event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS
-                if (pad && down) capturedTouchpad.buttonPressed()
-                val surface = !pad && mainSurfaceBoundaryActive()
-                synchronized(heldButtons) {
-                    if (surface) {
-                        // Keep the original device and its accepted or rejected press across capture.
-                        val kind = if (down) MainSurfaceMouseEvent.BUTTON_PRESS else MainSurfaceMouseEvent.BUTTON_RELEASE
-                        if (!mainSurfaceMouseOwnership.handle(event.deviceId, kind, event.actionButton, true).forward) return true
+                if (pad) {
+                    if (down) capturedTouchpad.buttonPressed()
+                    guestMouseButton(event.actionButton)?.let { heldButtons.set(8, it, down) }
+                } else synchronized(heldButtons) {
+                    // The viewport can change between press and release. Keep one owner for both.
+                    val kind = if (down) MainSurfaceMouseEvent.BUTTON_PRESS else MainSurfaceMouseEvent.BUTTON_RELEASE
+                    val decision = mainSurfaceMouseOwnership.handle(event.deviceId, kind, event.actionButton, true)
+                    if (event.actionButton == MotionEvent.BUTTON_TERTIARY) {
+                        if (!down) capturedMenuHolds.remove(event.deviceId)?.reset()
+                        else if (mainSurfaceMouseOwnership.holds(event.deviceId, event.actionButton)) startCapturedMenuHold(event.deviceId)
                     }
-                    guestMouseButton(event.actionButton)?.let { heldButtons.set(if (surface) MAIN_SURFACE_MOUSE_OWNER else 8, it, down) }
+                    if (decision.forward) guestMouseButton(event.actionButton)?.let { heldButtons.set(MAIN_SURFACE_MOUSE_OWNER, it, down) }
                 }
-                if (!pad && event.actionButton == MotionEvent.BUTTON_TERTIARY) {
-                    capturedMenuHold.onButton(com.droiddeck.launcher.input.MouseMenuHold.MIDDLE, down)
-                }
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                if (pad) return onCapturedTouchpad(event)
+                releaseSurfaceMouseDevice(event.deviceId)
+                return true
             }
             else -> if (pad) return onCapturedTouchpad(event)
         }
         when (event.actionMasked) {
             MotionEvent.ACTION_MOVE -> {
                 val delta = com.droiddeck.launcher.input.PointerCapture.delta(event)
-                capturedMenuHold.onTravel(com.droiddeck.launcher.input.PointerCapture.travel(event))
+                synchronized(heldButtons) {
+                    capturedMenuHolds[event.deviceId]?.onTravel(com.droiddeck.launcher.input.PointerCapture.travel(event))
+                }
                 onRelativeMouse(delta[0], delta[1])
             }
             MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> {}
@@ -7911,7 +7935,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         cardboard = c
         val e = effectiveCardboard(c)
         activeCardboard = e
-        if (e.enabled && !was.enabled) releaseMainSurfaceMouseOwnership()
         fullscreenSafeInsetsController?.refresh()
         applyGameAlignment()
         applyNotchInset()

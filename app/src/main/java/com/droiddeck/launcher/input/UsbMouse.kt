@@ -26,7 +26,7 @@ import android.view.InputDevice
 class UsbMouse(private val context: Context, private val listener: Listener) {
     interface Listener {
         /** Called on the main thread and again on the reader just before detaching Android input. */
-        fun canClaim(): Boolean
+        fun canClaim(inputDeviceIds: Set<Int>): Boolean
         /** Return the physical buttons already accounted for before the first report. */
         fun onReady(inputDeviceId: Int?): Int
         fun onDetached(inputDeviceId: Int)
@@ -65,23 +65,42 @@ class UsbMouse(private val context: Context, private val listener: Listener) {
      * plugged-in mouse. A mouse that fails setup after being claimed isn't tried again until it is replugged, since
      * releasing it re-adds Android's mouse, which would start another attempt.
      */
-    fun grab(): Boolean {
+    fun grab(onBlocked: () -> Unit = {}): Boolean {
         if (grab != null) return true
-        if (!listener.canClaim()) return false
-        val (device, mouse, inputDeviceId) = findMouse() ?: return false
-        if (device.deviceName in failed) return false
-        if (!usb.hasPermission(device)) {
-            if (asked.add(device.deviceName)) askPermission(device)
-            return false
+        val devices = usb.deviceList.values
+        var blocked = false
+        var permission: UsbDevice? = null
+        for (device in devices) {
+            if (device.deviceName in failed) continue
+            val mouse = (0 until device.interfaceCount).map(device::getInterface).firstOrNull(::isBootMouse) ?: continue
+            val endpoint = (0 until mouse.endpointCount).map(mouse::getEndpoint).firstOrNull {
+                it.direction == UsbConstants.USB_DIR_IN && it.type == UsbConstants.USB_ENDPOINT_XFER_INT
+            } ?: continue
+            val inputs = matchingInputs(device)
+            if (inputs.isEmpty()) continue
+            if (!listener.canClaim(inputs)) {
+                blocked = true
+                continue
+            }
+            if (!usb.hasPermission(device)) {
+                if (permission == null && device.deviceName !in asked) permission = device
+                continue
+            }
+            // USB bus IDs are not Android input IDs. For identical mice, let
+            // onInputDeviceRemoved identify the detached input instead of guessing.
+            val inputId = inputs.singleOrNull()?.takeIf {
+                devices.none { other -> other.deviceName != device.deviceName &&
+                    other.vendorId == device.vendorId && other.productId == device.productId }
+            }
+            val reader = Grab(device, mouse, endpoint, inputs, inputId, lastReader)
+            grab = reader
+            lastReader = reader.thread
+            reader.thread.start()
+            return true
         }
-        val endpoint = (0 until mouse.endpointCount).map(mouse::getEndpoint).firstOrNull {
-            it.direction == UsbConstants.USB_DIR_IN && it.type == UsbConstants.USB_ENDPOINT_XFER_INT
-        } ?: return false
-        val reader = Grab(device, mouse, endpoint, inputDeviceId, lastReader)
-        grab = reader
-        lastReader = reader.thread
-        reader.thread.start()
-        return true
+        if (permission != null && asked.add(permission.deviceName)) askPermission(permission)
+        if (blocked) onBlocked()
+        return false
     }
 
     /** Hands the mouse back to Android. */
@@ -98,26 +117,12 @@ class UsbMouse(private val context: Context, private val listener: Listener) {
         receiverRegistered = false
     }
 
-    private data class Target(val device: UsbDevice, val mouse: UsbInterface, val inputDeviceId: Int?)
-
-    private fun findMouse(): Target? {
-        val androidMice = InputDevice.getDeviceIds().asList().mapNotNull { InputDevice.getDevice(it) }
-            .filter { !it.isVirtual && it.supportsSource(InputDevice.SOURCE_MOUSE) }
-            .groupBy { it.vendorId to it.productId }
-        val devices = usb.deviceList.values
-        for (device in devices) {
-            val matches = androidMice[device.vendorId to device.productId] ?: continue
-            val mouse = (0 until device.interfaceCount).map(device::getInterface).firstOrNull(::isBootMouse) ?: continue
-            // USB bus IDs are not Android input IDs. For identical mice, let
-            // onInputDeviceRemoved identify the detached input instead of guessing.
-            val input = matches.singleOrNull()?.takeIf {
-                devices.none { other -> other.deviceName != device.deviceName &&
-                    other.vendorId == device.vendorId && other.productId == device.productId }
-            }
-            return Target(device, mouse, input?.id)
+    private fun matchingInputs(device: UsbDevice): Set<Int> =
+        InputDevice.getDeviceIds().filterTo(mutableSetOf()) { id ->
+            val input = InputDevice.getDevice(id) ?: return@filterTo false
+            !input.isVirtual && input.supportsSource(InputDevice.SOURCE_MOUSE) &&
+                input.vendorId == device.vendorId && input.productId == device.productId
         }
-        return null
-    }
 
     private fun askPermission(device: UsbDevice) {
         if (!receiverRegistered) {
@@ -138,6 +143,7 @@ class UsbMouse(private val context: Context, private val listener: Listener) {
         private val device: UsbDevice,
         private val mouse: UsbInterface,
         private val endpoint: UsbEndpoint,
+        private val inputs: Set<Int>,
         private val inputDeviceId: Int?,
         private val previous: Thread?,
     ) {
@@ -184,7 +190,7 @@ class UsbMouse(private val context: Context, private val listener: Listener) {
             var claimed = false
             var boot = false
             try {
-                if (!listener.canClaim()) {
+                if (matchingInputs(device) != inputs || !listener.canClaim(inputs)) {
                     main.post {
                         if (grab !== this) return@post
                         grab = null

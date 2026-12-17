@@ -36,7 +36,7 @@ class UsbMouseTest {
     private val events = mutableListOf<String>()
     private var held = 0
     private val mouse = UsbMouse(app, object : UsbMouse.Listener {
-        override fun canClaim() = !blocked
+        override fun canClaim(inputDeviceIds: Set<Int>) = blockedInput !in inputDeviceIds
         override fun onReady(inputDeviceId: Int?): Int {
             events += "ready:$inputDeviceId"
             return held
@@ -52,12 +52,18 @@ class UsbMouseTest {
     @Before fun setUp() {
         failure = null
         reports = byteArrayOf(1)
-        blocked = false
-        blockOnOpen = false
+        blockedInput = -1
+        blockOnOpen = -1
         claims = 0
         closes = 0
-        val input = InputDeviceBuilder.newBuilder().setId(91).setName("USB mouse")
-            .setDescriptor("usb-mouse").setSources(InputDevice.SOURCE_MOUSE).build()
+        devices.clear()
+        addMouse(91, 1)
+    }
+
+    private fun addMouse(id: Int, product: Int) {
+        val input = InputDeviceBuilder.newBuilder().setId(id).setName("USB mouse")
+            .setDescriptor("usb-mouse-$id").setVendorId(123).setProductId(product)
+            .setSources(InputDevice.SOURCE_MOUSE).build()
         shadowOf(app.getSystemService(InputManager::class.java)).addInputDevice(input)
         val endpoint = ReflectionHelpers.callConstructor(UsbEndpoint::class.java,
             from(Int::class.javaPrimitiveType, 0x81), from(Int::class.javaPrimitiveType, UsbConstants.USB_ENDPOINT_XFER_INT),
@@ -67,17 +73,18 @@ class UsbMouseTest {
         ReflectionHelpers.setField(iface, "mSubclass", 1)
         ReflectionHelpers.setField(iface, "mProtocol", 2)
         ReflectionHelpers.setField(iface, "mEndpoints", arrayOf(endpoint))
-        device = Shadow.newInstanceOf(UsbDevice::class.java)
-        ReflectionHelpers.setField(device, "mName", "/dev/bus/usb/001/002")
+        val device = Shadow.newInstanceOf(UsbDevice::class.java)
+        ReflectionHelpers.setField(device, "mName", "/dev/bus/usb/001/$id")
         ReflectionHelpers.setField(device, "mVendorId", input.vendorId)
         ReflectionHelpers.setField(device, "mProductId", input.productId)
         ReflectionHelpers.setField(device, "mInterfaces", arrayOf(iface))
+        devices[device.deviceName] = device
     }
 
     @After fun close() = mouse.close()
 
     private fun queueReader() {
-        assertTrue(mouse.grab())
+        assertTrue(mouse.grab { error("unexpected deferred claim") })
         val thread = ReflectionHelpers.getField<Thread>(mouse, "lastReader")
         thread.join(3000)
         assertFalse(thread.isAlive)
@@ -101,19 +108,54 @@ class UsbMouseTest {
     }
 
     @Test fun aHeldSurfaceButtonDefersTheGrabUntilRelease() {
-        blocked = true
-        assertFalse(mouse.grab())
+        blockedInput = 91
+        var retries = 0
+        assertFalse(mouse.grab { retries++ })
+        assertEquals(1, retries)
         assertFalse(mouse.active)
         assertEquals(0, claims)
-        blocked = false
+        blockedInput = -1
         queueReader()
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(1, claims)
         assertEquals(listOf("ready:91", "move", "button:0:true", "lost"), events)
     }
 
+    @Test fun aHeldCandidateDoesNotBlockTheNextIndependentMouse() {
+        addMouse(92, 2)
+        blockedInput = 91
+        queueReader()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, claims)
+        assertEquals(listOf("ready:92", "move", "button:0:true", "lost"), events)
+    }
+
+    @Test fun anUnrelatedPressDuringOpenDoesNotPreventTheClaim() {
+        addMouse(92, 2)
+        blockOnOpen = 92
+        queueReader()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, claims)
+        assertEquals(listOf("ready:91", "move", "button:0:true", "lost"), events)
+    }
+
+    @Test fun eitherIdenticalMouseCanBlockItsGroupWithoutBlockingOtherModels() {
+        addMouse(92, 1)
+        for (id in listOf(91, 92)) {
+            blockedInput = id
+            var retries = 0
+            assertFalse(mouse.grab { retries++ })
+            assertEquals(1, retries)
+            assertEquals(0, claims)
+        }
+        addMouse(93, 2)
+        queueReader()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf("ready:93", "move", "button:0:true", "lost"), events)
+    }
+
     @Test fun aPressDuringOpenClosesWithoutClaimingAndAllowsRetry() {
-        blockOnOpen = true
+        blockOnOpen = 91
         queueReader()
         assertEquals(0, claims)
         assertEquals(1, closes)
@@ -121,8 +163,8 @@ class UsbMouseTest {
         assertFalse(mouse.active)
         assertEquals(listOf("changed"), events)
         events.clear()
-        blockOnOpen = false
-        blocked = false
+        blockOnOpen = -1
+        blockedInput = -1
         queueReader()
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(1, claims)
@@ -130,11 +172,11 @@ class UsbMouseTest {
     }
 
     @Test fun cancellingABlockedReaderDoesNotRescheduleOverItsReplacement() {
-        blockOnOpen = true
+        blockOnOpen = 91
         queueReader()
         mouse.release()
-        blockOnOpen = false
-        blocked = false
+        blockOnOpen = -1
+        blockedInput = -1
         queueReader()
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(1, claims)
@@ -185,9 +227,7 @@ class UsbMouseTest {
     }
 
     @Test fun ambiguousHandoffIgnoresInitiallyHeldButtonsUntilEachIsReleased() {
-        val other = InputDeviceBuilder.newBuilder().setId(92).setName("USB mouse")
-            .setDescriptor("second-usb-mouse").setSources(InputDevice.SOURCE_MOUSE).build()
-        shadowOf(app.getSystemService(InputManager::class.java)).addInputDevice(other)
+        addMouse(92, 1)
         // Primary and middle start held. Secondary can still click before either is released.
         reports = byteArrayOf(5, 5, 7, 6, 2, 0, 1, 0)
         queueReader()
@@ -206,10 +246,10 @@ class UsbMouseTest {
 
     @Implements(UsbManager::class)
     class Manager {
-        @Implementation fun getDeviceList() = hashMapOf(device.deviceName to device)
+        @Implementation fun getDeviceList(): HashMap<String, UsbDevice> = devices
         @Implementation fun hasPermission(device: UsbDevice) = true
         @Implementation fun openDevice(device: UsbDevice): UsbDeviceConnection? {
-            if (blockOnOpen) blocked = true
+            if (blockOnOpen != -1) blockedInput = blockOnOpen
             return if (failure == "open") null else Shadow.newInstanceOf(UsbDeviceConnection::class.java)
         }
     }
@@ -237,10 +277,10 @@ class UsbMouseTest {
     }
 
     companion object {
-        private lateinit var device: UsbDevice
+        private val devices = linkedMapOf<String, UsbDevice>()
         private var reports = byteArrayOf(1)
-        @Volatile private var blocked = false
-        private var blockOnOpen = false
+        @Volatile private var blockedInput = -1
+        private var blockOnOpen = -1
         private var claims = 0
         private var closes = 0
         private var failure: String? = null
