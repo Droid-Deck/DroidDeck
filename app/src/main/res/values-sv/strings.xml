@@ -3448,7 +3448,11 @@
     <string name="storage_droiddeck_uses">DroidDeck använder %1$s. Mätt %2$s.</string>
     <string name="storage_rescanning">mäter igen…</string>
     <string name="storage_other_apps">Andra Android-appar</string>
-    <string name="storage_safe_now">Kan frigöras nu</string>
+    <string name="storage_safe_now">Potentiellt frigörbart utrymme</string>
+    <string name="storage_safe_hint_protected">Uppskattningen exkluderar skyddade kvarvarande spelprefix; rensningsdialogen visar vad som kan frigöras när skyddet är aktiverat.</string>
+    <string name="storage_keep_game_files">Behåll lokala spelfiler</string>
+    <string name="storage_keep_game_files_detail">Hoppar över kvarvarande spelprefix och shadercache. Stäng av för att ta med dem i rensningen.</string>
+    <string name="storage_only_game_files">Endast skyddade spelfiler återstår.</string>
     <string name="storage_safe_hint">Oanvända körmiljöer, rester, gamla loggar</string>
     <string name="storage_clean_up">Rensar…</string>
     <string name="storage_session_running">Stoppa sessionen för att rensa eller ta bort något. Storlekarna syns fortfarande.</string>
