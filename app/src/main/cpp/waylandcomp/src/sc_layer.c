@@ -10,6 +10,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <limits.h>
+#include <linux/sync_file.h>
 #include <math.h>
 #include <poll.h>
 #include <pthread.h>
@@ -1444,9 +1445,18 @@ void sc_layer_select_surface(const void *owner) {
     }
 }
 
+/* A sync file is readable on failure too. Only a successful GPU pass can go to the display. */
+static int gpu_finished(int fd, int wait_ms) {
+    if (fence_wait(fd, wait_ms) <= 0) return 0;
+    struct sync_file_info info = {0};
+    int r;
+    do { r = ioctl(fd, SYNC_IOC_FILE_INFO, &info); } while (r < 0 && errno == EINTR);
+    return r == 0 && info.status > 0;
+}
+
 static void queued_next(struct layer *l, int wait_ms) {
     struct queued q = queued_pop();
-    if (q.feedback.cancelled || fence_wait(q.fd, wait_ms) <= 0 || !vkp_framegen_active()) {
+    if (q.feedback.cancelled || !gpu_finished(q.fd, wait_ms) || !vkp_framegen_active()) {
         queued_discard(l, &q);
         return;
     }

@@ -87,7 +87,16 @@ int present_quarantined(void) { return vkp_completion_unknown(); }
 #include <time.h>
 int test_clock(clockid_t id, struct timespec *t);
 #define clock_gettime test_clock
+#include <sys/ioctl.h>
+#include <linux/sync_file.h>
+static int layer_ioctl(int fd, unsigned long request, void *arg) {
+    if (request != SYNC_IOC_FILE_INFO) return ioctl(fd, request, arg);
+    ((struct sync_file_info *)arg)->status = 1;
+    return 0;
+}
+#define ioctl layer_ioctl
 #include "sc_layer.c"
+#undef ioctl
 #include <assert.h>
 
 void ordinary_targets(void) {

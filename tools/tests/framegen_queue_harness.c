@@ -46,7 +46,17 @@ int test_clock(clockid_t id, struct timespec *t);
 #define clock_gettime test_clock
 int test_dup(int fd);
 #define dup test_dup
+#include <sys/ioctl.h>
+#include <linux/sync_file.h>
+int gpu_status = 1;
+static int layer_ioctl(int fd, unsigned long request, void *arg) {
+    if (request != SYNC_IOC_FILE_INFO) return ioctl(fd, request, arg);
+    ((struct sync_file_info *)arg)->status = gpu_status;
+    return 0;
+}
+#define ioctl layer_ioctl
 #include "sc_layer.c"
+#undef ioctl
 
 ASurfaceTransaction *display_begin(void);
 void display_buffer(int slot);
@@ -770,6 +780,43 @@ static void feedback(void) {
     assert(presented == 3 && discarded == 4 && nshown == 3 && sc_layer_queue_fd() < 0);
 }
 
+extern int gpu_status;
+static void gpu_failure(void) {
+    struct surface s = {0};
+    tracked_frame(&s, 1);
+    gpu_status = -EIO;
+    between(1);
+    assert(!nshown && !presented && discarded == 1 && !layer_busy());
+    gpu_status = 1;
+    tracked_frame(&s, 2);
+    between(1);
+    assert(nshown == 3 && shown[2] == 29 && presented == 2 && discarded == 1);
+}
+
+static void display_handoff(void) {
+    struct surface old = {0}, next = {0};
+    const unsigned n = sizeof(g_queued_feedback) / sizeof(g_queued_feedback[0]);
+    assert(n < 31);
+    display_fence = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    assert(display_fence >= 0);
+    for (unsigned i = 0; i < n; i++) {
+        tracked_frame(&old, 1u << i);
+        between(1);
+    }
+    assert(!presented && !discarded);
+    sc_layer_select_surface(&next);
+    int delayed = display_fence;
+    display_fence = -1;
+    tracked_frame(&next, 1u << n);
+    between(1);
+    assert(presented == (1u << n) && discarded == 1);
+    assert(eventfd_write(delayed, 1) == 0);
+    dispatch_feedback();
+    close(delayed);
+    assert(presented == (2u << n) - 2 && discarded == 1);
+    for (int i = 0; i < 32; i++) assert(!events[i].callback);
+}
+
 static void display_completion(void) {
     struct surface s = {0};
     display_fence = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
@@ -952,6 +999,8 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "feedback")) feedback();
     else if (!strcmp(name, "feedback-drop")) feedback_drop();
     else if (!strcmp(name, "display-completion")) display_completion();
+    else if (!strcmp(name, "display-handoff")) display_handoff();
+    else if (!strcmp(name, "gpu-failure")) gpu_failure();
     else if (!strcmp(name, "surface-gone")) surface_gone();
     else if (!strcmp(name, "overlay")) overlay();
     else if (!strcmp(name, "watch")) watch_failure();

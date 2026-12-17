@@ -123,6 +123,12 @@ class FramegenQueueTest(unittest.TestCase):
     def test_display_completion_waits_for_the_present_fence_and_ignores_late_callbacks(self):
         self.check('display-completion')
 
+    def test_a_failed_gpu_fence_discards_the_group_before_display(self):
+        self.check('gpu-failure')
+
+    def test_a_new_window_gets_feedback_even_if_previous_display_fences_stall(self):
+        self.check('display-handoff')
+
     def test_feedback_leaves_the_surface_before_the_black_base_can_complete_it(self):
         text = (SRC / 'compositor.c').read_text()
         scene = function(text, 'render_scene')

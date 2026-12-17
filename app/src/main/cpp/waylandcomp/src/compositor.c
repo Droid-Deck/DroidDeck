@@ -1435,6 +1435,19 @@ static int on_picture_completed(int fd, uint32_t mask, void *data) {
     return 0;
 }
 
+static struct queued_feedback *feedback_slot(void) {
+    struct queued_feedback *oldest = NULL;
+    for (size_t i = 0; i < sizeof(g_queued_feedback) / sizeof(g_queued_feedback[0]); i++) {
+        struct queued_feedback *f = &g_queued_feedback[i];
+        if (!f->owner) return f;
+        /* Only OnComplete closes the wake fd on a live entry. A stalled display fence must not
+         * starve the next window, but a picture still in the GPU queue needs its slot. */
+        if (f->wake < 0 && (!oldest || f->serial < oldest->serial)) oldest = f;
+    }
+    if (oldest) finish_feedback(oldest, 0);
+    return oldest;
+}
+
 static void layer_feedback(struct surface *s, struct sc_layer_submission submission) {
     if (submission.queued) submission.queued->owner = s;
     if (wl_list_empty(&s->feedback)) return;
@@ -1443,14 +1456,16 @@ static void layer_feedback(struct surface *s, struct sc_layer_submission submiss
         return;
     }
     static uint64_t serial;
-    for (size_t i = 0; i < sizeof(g_queued_feedback) / sizeof(g_queued_feedback[0]); i++) {
-        struct queued_feedback *f = &g_queued_feedback[i];
-        if (f->owner) continue;
-        int wake = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-        if (wake < 0) break;
+    struct queued_feedback *f = feedback_slot();
+    int wake = f ? eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK) : -1;
+    if (wake >= 0) {
         f->source = wl_event_loop_add_fd(wl_display_get_event_loop(g_display), wake,
                                          WL_EVENT_READABLE, on_picture_completed, f);
-        if (!f->source) { close(wake); break; }
+        if (!f->source) {
+            close(wake);
+            g_pace.undrawn += feedback_discard_all(&s->feedback);
+            return;
+        }
         pthread_mutex_lock(&g_feedback_lock);
         f->serial = ++serial;
         f->wake = wake;
