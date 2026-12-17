@@ -212,7 +212,7 @@ internal fun SessionCompatibility(steam: Boolean, focus: Modifier, runningGame: 
     val all = catalog()
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (steam) SecondaryButton(
-            stringResource(if (recent) R.string.common_back else R.string.compat_recent),
+            stringResource(if (recent) R.string.compat_details else R.string.compat_recent),
             compact = true, modifier = focus.testTag("compat-recent"),
         ) { recent = !recent }
         if (recent || !steam) {

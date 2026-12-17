@@ -3,6 +3,7 @@
     <string name="compat_library">My library</string>
     <string name="compat_explore">Explore</string>
     <string name="compat_recent">Recent games</string>
+    <string name="compat_details">Game details</string>
     <string name="compat_recent_note">Recent Steam activity on this device. Nothing is sent automatically. Times are approximate.</string>
     <string name="compat_empty">No Steam games detected in this session yet.</string>
     <string name="compat_clear">Clear activity</string>
@@ -36,7 +37,7 @@
     <string name="compat_share">Share result</string>
     <string name="compat_preview">Preview report</string>
     <string name="compat_send">Choose where to share</string>
-    <string name="compat_private">Only the text below goes to the app you choose. No logs or account details are attached.</string>
+    <string name="compat_private">Only the previewed text goes to the app you choose. No logs or account details are attached.</string>
     <string name="compat_device">Include device model</string>
     <string name="compat_failed">Didn’t launch</string>
     <string name="compat_menu">Menu only</string>
