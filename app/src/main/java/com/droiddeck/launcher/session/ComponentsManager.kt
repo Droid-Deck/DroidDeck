@@ -776,6 +776,7 @@ object ComponentsManager {
     fun swap(
         context: Context, protonId: String, file: String, auto: Boolean = false,
         bridgeOwned: Boolean = false, rollbackOwned: Boolean = false,
+        rollbackExpectedFile: String? = null, rollbackExpectedVersion: String? = null,
     ): String = synchronized(lock) {
         val p = proton(context, protonId)
         val wcp = File(packagesDir(context), safeName(file))
@@ -790,6 +791,8 @@ object ComponentsManager {
                     if (bridgeOwned) put("bridge", true)
                     if (auto && !rollbackOwned && info.comp == "dxvk" && wcp.name.startsWith("DD-dxvk-")) put("trial", true)
                     if (rollbackOwned) put("rollback", true)
+                    if (rollbackOwned && rollbackExpectedFile != null) put("rollbackExpectedFile", rollbackExpectedFile)
+                    if (rollbackOwned && rollbackExpectedVersion != null) put("rollbackExpectedVersion", rollbackExpectedVersion)
                 })
             saveState(context, state)
             return context.getString(R.string.cmgr_swap_queued, LABEL[info.comp], info.version, p.name)
@@ -808,7 +811,8 @@ object ComponentsManager {
         if (active == null || active.optString("file") != expectedFile || !active.optBoolean("auto") ||
             active.optString("protonVersion") != p.version || (queued != null && !queued.optBoolean("auto"))) return@synchronized false
         if (targetFile == ComponentUpdates.ORIGINAL) restore(context, p.id, comp, safeName(p.version))
-        else swap(context, p.id, targetFile, auto = true, rollbackOwned = true)
+        else swap(context, p.id, targetFile, auto = true, rollbackOwned = true,
+            rollbackExpectedFile = expectedFile, rollbackExpectedVersion = p.version)
         true
     }
 
@@ -888,6 +892,13 @@ object ComponentsManager {
                         continue
                     }
                     if (managed(comp)) continue
+                    if (comp == "dxvk" && q.optBoolean("rollback") &&
+                        (state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)?.let {
+                            it.optString("file") != q.optString("rollbackExpectedFile") || it.optString("protonVersion") != q.optString("rollbackExpectedVersion") || !it.optBoolean("auto")
+                        } != false)) {
+                        comps.remove(comp)
+                        continue
+                    }
                     if (comp == "dxvk" && auto && file.startsWith("DD-dxvk-") && file in rejectedNightlies) {
                         comps.remove(comp)
                         continue
@@ -1545,8 +1556,8 @@ object ComponentsManager {
         val (plainNightly, arm64ecNightly) = adreno6xxNightlies(catalogItems, rejectedDxvkNightlies)
         val family = FORCED_PACKAGES.filter { it.matches(gpu) }.map { base ->
             if (gpu.family == GpuInfo.Family.A6XX) base.copy(
-                file = plainNightly?.file ?: base.file,
-                release = plainNightly?.release ?: base.release,
+                file = if (dxvkAuto) plainNightly?.file ?: base.file else base.file,
+                release = if (dxvkAuto) plainNightly?.release ?: base.release else base.release,
                 autoFile = arm64ecNightly?.file ?: base.autoFile,
                 autoRelease = arm64ecNightly?.release ?: base.autoRelease,
             ) else base
