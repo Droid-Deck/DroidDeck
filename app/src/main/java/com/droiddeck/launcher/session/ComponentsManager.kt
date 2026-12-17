@@ -1689,9 +1689,40 @@ object ComponentsManager {
                     (replaces.isNotEmpty() && current && activeFile in replaces && (legacyDefault || mayAdvanceAuto)))
             }
             if (targets.isEmpty()) continue
-            val missing = missingPackage(context, rule, lookup, fetch)
+            val missing = runCatching { missingPackage(context, rule, lookup, fetch) }
+                .getOrElse { "${rule.file}: ${it.message ?: it.javaClass.simpleName}" }
             if (missing != null) {
-                lines.add(missing)
+                val fallback = FORCED_PACKAGES.firstOrNull { it.matches(gpu) && it.comp == rule.comp }
+                    ?.takeIf { rule.comp == "dxvk" && rule.release == DD_NIGHTLY && !auto }
+                val fallbackMissing = fallback?.let {
+                    runCatching { missingPackage(context, it, lookup, fetch) }.getOrElse { error ->
+                        "${it.file}: ${error.message ?: error.javaClass.simpleName}"
+                    }
+                }
+                if (fallback != null && fallbackMissing == null) {
+                    val fallbackApplied = targets.mapNotNull { p ->
+                        synchronized(lock) {
+                            val latest = loadState(context)
+                            val expectedActive = state.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(rule.comp)?.toString()
+                            val actualActive = latest.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(rule.comp)?.toString()
+                            val expectedQueued = state.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(rule.comp)?.toString()
+                            val actualQueued = latest.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(rule.comp)?.toString()
+                            if (expectedActive != actualActive || expectedQueued != actualQueued ||
+                                actualQueued?.let { runCatching { JSONObject(it).optBoolean("rollback") }.getOrDefault(false) } == true) {
+                                null
+                            } else {
+                                val wcp = File(packagesDir(context), safeName(fallback.file))
+                                val verified = runCatching { packageInfo(context, wcp).comp == fallback.comp }.getOrDefault(false)
+                                if (!verified) null else each(p) { apply(p.id, fallback.file) }
+                            }
+                        }
+                    }
+                    if (fallbackApplied.isNotEmpty()) {
+                        lines.add(fallbackApplied.joinToString("; "))
+                        continue
+                    }
+                }
+                lines.add(if (fallbackMissing != null) "$missing; fallback unavailable: $fallbackMissing" else missing)
                 continue
             }
             if (label != null) lines.add(label)
