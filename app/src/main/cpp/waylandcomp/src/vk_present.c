@@ -3154,6 +3154,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
     VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
 
     VkImageMemoryBarrier *bars = calloc((size_t)n + 1, sizeof(*bars));
+    int pending_layouts = 0;
     int nb = 0;
     bars[nb++] = (VkImageMemoryBarrier){
         .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
@@ -3177,7 +3178,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
                 .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
                 .image = im->image, .subresourceRange = range,
                 .srcAccessMask = VK_ACCESS_HOST_WRITE_BIT, .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT};
-            im->in_general = 1;
+            pending_layouts = 1;
         }
     }
     g_vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT |
@@ -3353,9 +3354,20 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
             if (history_staged) zfg_discard_history_update();
             if (qr == VK_ERROR_DEVICE_LOST) device_lost("submit");
             else LOGE("present: submit %d/%d failed (%d)", k + 1, presents, (int)qr);
-            if (fifo_copy) g_fifo_fault = 1;
+            if (fifo_copy && g_dev_state == 1) {
+                g_fifo_fault = 1;
+                g_surface_checked_ns = perf_now();
+                if (qr == VK_ERROR_OUT_OF_HOST_MEMORY || qr == VK_ERROR_OUT_OF_DEVICE_MEMORY)
+                    return VKP_FIFO_DECLINED;
+            }
             else if (g_dev_state != -2) destroy_swapchain();
             return -1;
+        }
+        if (k == 0 && pending_layouts) {
+            for (int i = 0; i < n; i++) {
+                struct vkp_image *im = draws[i].img;
+                if (im && !im->blit_dst && !foreign_image(im)) im->in_general = 1;
+            }
         }
         fence_submitted = last;
         if (k == 0 && history_staged) {

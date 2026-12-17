@@ -86,7 +86,7 @@ int vkp_completion_unknown(void);
 int vkp_framegen_wait_idle(void);
 
 int vkp_render(int scene_w, int scene_h, const struct vkp_draw *draws, int n);
-/* No image acquired, or presentation rejected after confirmed GPU completion. */
+/* Safe to copy via the child because no work was submitted or a rejected present completed. */
 #define VKP_FIFO_DECLINED 1
 int vkp_try_fifo_copy(int scene_w, int scene_h, const struct vkp_draw *draws, int n);
 int vkp_child_backdrop(int scene_w, int scene_h);

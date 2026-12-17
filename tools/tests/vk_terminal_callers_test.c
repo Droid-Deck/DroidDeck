@@ -12,7 +12,7 @@ static void record_timing(unsigned event) {
     assert(timing_event_count < sizeof(timing_events) / sizeof(timing_events[0]));
     timing_events[timing_event_count++] = event;
 }
-static VkResult idle_answer, fence_answer, acquire_answer, present_answer;
+static VkResult idle_answer, fence_answer, acquire_answer, present_answer, submit_answer;
 static unsigned fail_acquire_at, fence_timeouts;
 static uint64_t last_timeout;
 static int generated;
@@ -31,7 +31,7 @@ static VkResult wait_fences(VkDevice d, uint32_t n, const VkFence *f, VkBool32 a
     return fence_answer;
 }
 static VkResult submit(VkQueue q, uint32_t n, const VkSubmitInfo *s, VkFence f) {
-    live(); ++submits; if (!s->commandBufferCount) ++markers; return VK_SUCCESS;
+    live(); ++submits; if (!s->commandBufferCount) ++markers; return submit_answer;
 }
 static VkResult present(VkQueue q, const VkPresentInfoKHR *p) { live(); return present_answer; }
 static VkResult reset_cmd(VkCommandBuffer c, VkCommandBufferResetFlags f) { live(); ++resets; return VK_SUCCESS; }
@@ -397,6 +397,20 @@ int main(int argc, char **argv) {
         assert(render_impl(64, 64, NULL, 0, NULL, NULL, 1) == 0);
         assert(acquires == 3 && submits == 2 && !last_timeout && !presented_notifications);
         free(g_images);
+    } else if (!strcmp(name, "fifo-submit-error") || !strcmp(name, "fifo-layout")) {
+        setup(0);
+        struct vkp_image overlay = {.image = (VkImage)(uintptr_t)99, .w = 16, .h = 16};
+        struct vkp_draw d = {.img = &overlay};
+        if (!strcmp(name, "fifo-submit-error")) {
+            submit_answer = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+            assert(vkp_try_fifo_copy(64, 64, &d, 1) == VKP_FIFO_DECLINED);
+            assert(!overlay.in_general && !waits && !idle_calls && g_fifo_fault);
+        } else {
+            assert(vkp_try_fifo_copy(64, 64, &d, 1) == 0);
+            assert(overlay.in_general && waits == 1 && !g_fifo_fault);
+        }
+        assert(submits == 1);
+        destroy_swapchain();
     } else if (!strcmp(name, "fifo-present-error")) {
         setup(0);
         fail_acquire_at = 1; acquire_answer = VK_SUBOPTIMAL_KHR;
