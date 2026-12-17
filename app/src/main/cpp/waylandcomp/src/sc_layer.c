@@ -333,6 +333,21 @@ void sc_layer_cadence_info(int64_t *gap_ns, int *group_frames) {
     if (group_frames) *group_frames = g_group_frames;
 }
 
+static int64_t separate_present_target(int64_t target, int64_t period, int64_t gap, int ordinary) {
+    static int64_t previous, previous_period;
+    /* SurfaceFlinger can latch only one buffer per refresh. Use at most one spare
+     * refresh, without feeding the delay back into the cadence estimate. */
+    if (ordinary && previous && period == previous_period) {
+        if (gap > period + period / 8 && llabs(target - previous) < period / 2)
+            target += period;
+        else if (target < previous && previous - target <= period)
+            target = previous;
+    }
+    previous = ordinary ? target : 0;
+    previous_period = period;
+    return target;
+}
+
 static void apply_present_time(ASurfaceTransaction *tx, int game) {
     pthread_mutex_lock(&g_lock);
     const int64_t planned = game ? g_planned_next_ns : 0;
@@ -377,6 +392,9 @@ static void apply_present_time(ASurfaceTransaction *tx, int game) {
         }
         last_ns = target;
     }
+    if (game)
+        target = separate_present_target(target, period, g_cadence_gap_ns,
+                                         !planned && !g_showing_queued && g_group_frames == 1);
     if (game && g_group_frames > 1 && ++g_group_index >= g_group_frames) { g_group_index = 0; g_group_frames = 1; }
     if (game && g_group_cut && g_group_index == 0) {
         /* A group that left an image out: the next one is to start one refresh before its even step from this group's
