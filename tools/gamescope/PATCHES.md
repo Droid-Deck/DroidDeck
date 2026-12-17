@@ -1,10 +1,12 @@
 # gamescope patches carried by the app
 
-Built by `.github/workflows/build-gamescope.yml` on top of the exact gamescope the Linux runtime
-ships (3.16.29, Arch Linux ARM's package, same build options), and staged from the apk over
+Built by the `gamescope` component recipe (`tools/components/recipes/gamescope.sh`, the
+`Patched gamescope` job of `.github/workflows/build.yml`) on top of the exact gamescope the Linux
+runtime ships (3.16.29, Arch Linux ARM's package, same build options), and staged from the apk over
 `/usr/local/bin/gamescope` at each session start - the hosted runtime image is never touched.
-The binary's shared-library needs are checked against `runtime-sonames.txt`, the runtime's own
-library list, before anything is published.
+Every APK build uses the patches in this folder: a change here ships with the next build, with
+no release to publish or pin to update. The binary's shared-library needs are checked against
+`runtime-sonames.txt`, the runtime's own library list, before the APK takes it.
 
 - `0002-steamcompmgr-fallback-appid-focus.patch` - Armada (armada-os/armada), verbatim.
 - `0009-fix-arm64-steam-night-mode.patch` - Armada, verbatim: the ARM64 client packs the

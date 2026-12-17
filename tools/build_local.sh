@@ -56,9 +56,8 @@ for tool in curl tar zstd shasum unzip python3 go rpm2cpio cpio; do
         exit 1
     fi
 done
-if [[ -f "${repo_root}/tools/gamescope/release.env" \
-        || -f "${repo_root}/tools/droiddeck-esync/release.env" ]] && ! command -v gh >/dev/null 2>&1; then
-    echo "GitHub CLI is required to download the pinned Gamescope and droiddeck-esync release assets." >&2
+if [[ -f "${repo_root}/tools/droiddeck-esync/release.env" ]] && ! command -v gh >/dev/null 2>&1; then
+    echo "GitHub CLI is required to download the pinned droiddeck-esync release assets." >&2
     exit 1
 fi
 
@@ -181,6 +180,16 @@ fetch_ci_xbox() {
         python3 -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "${part}" "${stored}" 2>/dev/null || rm -rf "${part}"
     fi
     rm -rf "${xbox_out}" && mkdir -p "${xbox_out}" && cp -R "${stored}/." "${xbox_out}/"
+}
+fetch_ci_gamescope() {
+    local stored="${ci_cache}/${ci_run}-gamescope" part
+    if [[ ! -f "${stored}/gamescope.tzst" ]]; then
+        part=$(mktemp -d "${ci_cache}/${ci_run}-gamescope.part.XXXXXX")
+        gh run download "${ci_run}" -R "${github_repo}" -n gamescope-arm64 -D "${part}" >/dev/null 2>&1 \
+            && [[ -f "${part}/gamescope.tzst" ]] || { rm -rf "${part}"; return 1; }
+        python3 -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "${part}" "${stored}" 2>/dev/null || rm -rf "${part}"
+    fi
+    rm -rf "${gamescope_out}" && mkdir -p "${gamescope_out}" && cp "${stored}/gamescope.tzst" "${gamescope_out}/"
 }
 
 git_common=$(git -C "${repo_root}" rev-parse --path-format=absolute --git-common-dir)
@@ -312,14 +321,6 @@ else
         fi
         echo "${out}"
     }
-
-    if [[ -f "${repo_root}/tools/gamescope/release.env" ]]; then
-        . "${repo_root}/tools/gamescope/release.env"
-        gamescope_archive=$(cached "${GAMESCOPE_SHA256}" gamescope.tzst \
-            bash -c 'gh release download "$0" -R "$1" -p gamescope.tzst -O "$out"' "${GAMESCOPE_TAG}" "${GAMESCOPE_REPO:-${github_repo}}")
-        zstd -dc "${gamescope_archive}" | tar -xf - -C "${linuxfs_dir}"
-        test -f "${linuxfs_dir}/usr/local/bin/gamescope"
-    fi
 
     . "${repo_root}/tools/linuxfs/uruntime.env"
     uruntime_binary=$(cached "${URUNTIME_SHA256}" "${URUNTIME_ASSET}" \
@@ -548,6 +549,17 @@ elif ! restore_step xbox "${xbox_key}" "${xbox_out}"; then
     bash tools/xbox/build-local.sh
     save_step xbox "${xbox_key}" "${xbox_out}"
 fi
+gamescope_out="${staging_dir}/gamescope"
+gamescope_key=$(inputs_hash "archlinuxarm" tools/gamescope tools/components/recipes/gamescope.sh)
+if [[ "${ci_components}" == 1 ]] && fetch_ci_gamescope; then
+    echo "gamescope: reused main CI run ${ci_run}"
+elif ! restore_step gamescope "${gamescope_key}" "${gamescope_out}"; then
+    bash tools/components/recipes/gamescope.sh
+    mkdir -p "${gamescope_out}" && cp app/build/gamescope.tzst "${gamescope_out}/"
+    save_step gamescope "${gamescope_key}" "${gamescope_out}"
+fi
+zstd -dc "${gamescope_out}/gamescope.tzst" | tar -xf - -C "${linuxfs_dir}"
+test -f "${linuxfs_dir}/usr/local/bin/gamescope"
 
 if [[ "${ci_components}" != 1 ]]; then
     comet_out="${linuxfs_dir}/usr/local/lib/droiddeck-comet"

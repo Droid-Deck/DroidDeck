@@ -10,7 +10,6 @@
       "tools/linuxfs/uruntime.env",
       "tools/tegra",
       "tools/linuxfs/unwrap-dwarfs.sh",
-      "tools/gamescope/release.env",
       "tools/wlroots/release.env",
       "tools/mangoapp",
       "tools/msitools",
@@ -25,7 +24,6 @@
       "app/src/main/cpp/venc/venc_proto.h"
     ],
     "outputs": [
-      "app/src/main/assets/linuxfs/usr/local/bin/gamescope",
       "app/src/main/jniLibs/arm64-v8a/libdroiddeck_tegra_vtest.so",
       "app/src/main/jniLibs/arm64-v8a/libdroiddeck_tegra_virgl.so",
       "app/src/main/jniLibs/arm64-v8a/libdroiddeck_tegra_epoxy.so",
@@ -48,6 +46,17 @@
       "patchelf",
       "rpm2cpio",
       "cpio"
+    ]
+  },
+  "gamescope": {
+    "script": "tools/components/recipes/gamescope.sh",
+    "inputs": [
+      "tools/components/recipes/gamescope.sh",
+      "tools/gamescope"
+    ],
+    "outputs": [
+      "app/src/main/assets/linuxfs/usr/local/bin/gamescope",
+      "app/src/main/assets/linuxfs/usr/lib/libVkLayer_FROG_gamescope_wsi_aarch64.so"
     ]
   },
   "esync": {

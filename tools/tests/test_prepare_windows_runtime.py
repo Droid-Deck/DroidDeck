@@ -88,7 +88,7 @@ class WindowsRuntimePreparationTest(unittest.TestCase):
                     mock.patch.object(prepare, 'LOCAL_BUILD_PLUMBING', set()), \
                     mock.patch.object(prepare, 'source_assets', return_value={}), \
                     mock.patch.object(prepare, 'read_gamescope', return_value=({}, {
-                        'GAMESCOPE_REPO': 'repo', 'GAMESCOPE_TAG': 'tag', 'GAMESCOPE_SHA256': 'hash'})), \
+                        'archive_sha256': 'hash', 'recipe': 'tools/components/recipes/gamescope.sh'})), \
                     mock.patch.object(prepare, 'validate_tracked_assets', return_value={}), \
                     mock.patch.object(prepare, 'prepare_ime', return_value=({}, {})), \
                     mock.patch.object(prepare, 'git', return_value=b''), \
@@ -243,7 +243,7 @@ class WindowsRuntimePreparationTest(unittest.TestCase):
                     mock.patch.object(prepare, 'LOCAL_BUILD_PLUMBING', set()), \
                     mock.patch.object(prepare, 'source_assets', return_value={}), \
                     mock.patch.object(prepare, 'read_gamescope', return_value=({}, {
-                        'GAMESCOPE_REPO': 'repo', 'GAMESCOPE_TAG': 'tag', 'GAMESCOPE_SHA256': 'hash'})), \
+                        'archive_sha256': 'hash', 'recipe': 'tools/components/recipes/gamescope.sh'})), \
                     mock.patch.object(prepare, 'validate_tracked_assets', return_value={}), \
                     mock.patch.object(prepare, 'prepare_ime',
                                        return_value=(files, {'version': 1, 'files': {}})), \
@@ -275,7 +275,7 @@ class WindowsRuntimePreparationTest(unittest.TestCase):
                     mock.patch.object(prepare, 'LOCAL_BUILD_PLUMBING', set()), \
                     mock.patch.object(prepare, 'source_assets', return_value={}), \
                     mock.patch.object(prepare, 'read_gamescope', return_value=({}, {
-                        'GAMESCOPE_REPO': 'repo', 'GAMESCOPE_TAG': 'tag', 'GAMESCOPE_SHA256': 'hash'})), \
+                        'archive_sha256': 'hash', 'recipe': 'tools/components/recipes/gamescope.sh'})), \
                     mock.patch.object(prepare, 'validate_tracked_assets', return_value={}), \
                     mock.patch.object(prepare, 'prepare_ime',
                                       return_value=(files, {'version': 1, 'files': {}})) as prepare_ime, \

@@ -81,8 +81,8 @@ What is left on the present thread (~12 ms):
 - `tools/venus/ci-build.sh`: guest ICD, compatibility layer and Android server build.
 - `tools/venus/release.env`: Venus component pin consumed by APK builds.
 - `.github/workflows/build-venus.yml`: Venus component artifact workflow.
-- `tools/gamescope/build-in-arch.sh`: patched gamescope build.
-- `tools/gamescope/release.env`: gamescope component pin consumed by APK builds.
+- `tools/gamescope/build-in-arch.sh`: patched gamescope build, run by the `gamescope`
+  component recipe in every APK build.
 - `.github/workflows/build.yml`: APK build and regression tests.
 
 ## How it works
@@ -256,16 +256,13 @@ Run workflows on the branch being tested:
    artifact contains `venus.tzst` and its SHA256. For a local Linux build with Docker,
    the Android NDK, Meson and Ninja, run:
    `ANDROID_NDK_HOME=/path/to/ndk WORK="$PWD/venus-work" bash tools/venus/ci-build.sh`.
-2. After gamescope patches change, run `.github/workflows/build-gamescope.yml`.
-   Leave its tag input empty for an artifact-only build. This runs
-   `tools/gamescope/build-in-arch.sh` in an Arch Linux ARM container and produces
-   `gamescope.tzst` and its SHA256.
-3. Publish component bundles and update their repository, tag and SHA256 pins in
-   the corresponding `release.env` before building an APK that fetches them.
-   Building Venus alone does not rebuild gamescope or the APK.
-4. Push the branch for `.github/workflows/build.yml` to prepare pinned components,
-   compile the APK and run Android, Python and native tests. For a configured
-   local environment, `tools/build_local.sh` fetches the same pinned inputs and
+2. Publish the Venus bundle and update its repository, tag and SHA256 pins in
+   `tools/venus/release.env` before building an APK that fetches it.
+   Building Venus alone does not rebuild the APK.
+3. Push the branch for `.github/workflows/build.yml` to prepare components,
+   compile the APK and run Android, Python and native tests. Gamescope is built
+   there from `tools/gamescope` whenever its patches change. For a configured
+   local environment, `tools/build_local.sh` fetches the same inputs and
    builds the APK.
 
 Release APKs remain non-debuggable. Private-storage debugging requires a separate
