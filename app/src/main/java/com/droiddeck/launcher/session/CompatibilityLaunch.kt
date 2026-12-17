@@ -23,7 +23,8 @@ internal data class CompatibilityLaunch(val tool: String, val settings: String) 
             if (tool == "Machlator") return CompatibilityLaunch(tool, "")
             if (!tool.startsWith("DroidDeck-Proton") && !tool.startsWith("DroidDeck-Bionic")) return null
             val fex = if (lines.getOrNull(2) == "STABILITY") "STABILITY (1×)" else preset(context, key).ifBlank { "Default" }
-            return CompatibilityLaunch(tool, "FEX · $fex")
+            val feature = lines.getOrNull(3)?.takeIf { it.startsWith("D3D12 · ") }
+            return CompatibilityLaunch(tool, listOfNotNull("FEX · $fex", feature).joinToString(" · "))
         }
     }
 }

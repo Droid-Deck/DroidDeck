@@ -163,7 +163,7 @@ internal class GameRef(val appId: Int?, val store: Store?, val storeId: String?)
     }
 }
 
-internal enum class GameTab { ABOUT, ACHIEVEMENTS, LAUNCH, SAVES, ADDONS, INSTALL }
+internal enum class GameTab { ABOUT, COMPATIBILITY, ACHIEVEMENTS, LAUNCH, SAVES, ADDONS, INSTALL }
 
 @Composable
 internal fun GameDetail(
@@ -210,9 +210,11 @@ internal fun GameDetail(
     val prefix = game?.protonPrefix?.takeIf { it.isDirectory }
     val addonTargets = remember(game?.gameId, game?.gameFiles) { game?.let(WowAddons::targets).orEmpty() }
     val storeLink = storePageLink(game, store, id, item, listed, installed)
+    val compatibilityId = LibraryHidden.steamId(game, key) ?: id?.toLongOrNull()?.takeIf { store == Store.STEAM }
     val tabs = buildList {
         if (description.isNotBlank() || developer.isNotBlank() || publisher.isNotBlank() || releaseDate.isNotBlank() || scored || (!s.shortcutPicker && ((title.isNotBlank() && title != id) || storeLink != null))) add(GameTab.ABOUT)
         if (achievementState != null) add(GameTab.ACHIEVEMENTS)
+        if (!s.shortcutPicker && compatibilityId != null) add(GameTab.COMPATIBILITY)
         val cloud = game?.library == Library.XBOX_CLOUD
         if (game != null && !cloud) add(GameTab.LAUNCH)
         if (game != null && game.library == Library.ADDED && prefix != null) add(GameTab.SAVES)
@@ -323,6 +325,7 @@ internal fun GameDetail(
                             GameTab.ACHIEVEMENTS -> achievementState?.list?.takeIf { it.isNotEmpty() && !stacked }?.let { list ->
                                 stringResource(R.string.game_tab_achievements_count, stringResource(R.string.achievements_title), achievementState.done, list.size)
                             } ?: stringResource(R.string.achievements_title)
+                            GameTab.COMPATIBILITY -> stringResource(R.string.compat_title)
                             GameTab.LAUNCH -> stringResource(R.string.game_tab_launch)
                             GameTab.SAVES -> stringResource(if (CloudSaves.supports(Store.byId(source))) R.string.game_tab_saves_cloud else R.string.games_saves)
                             GameTab.ADDONS -> stringResource(R.string.game_tab_addons)
@@ -340,6 +343,7 @@ internal fun GameDetail(
                                     if (!s.shortcutPicker) GameResourcesRow(title.takeUnless { it == id }.orEmpty(), game, store, id, item, listed, installed)
                                 }
                                 GameTab.ACHIEVEMENTS -> achievementState?.let { st -> AchievementsTab(StoreAchievements.forSource(store?.id)?.label.orEmpty(), st) }
+                                GameTab.COMPATIBILITY -> if (compatibilityId != null) CompatibilityDetail(compatibilityId, title, game)
                                 GameTab.LAUNCH -> if (game != null) LaunchTab(game, s, a, hopRail)
                                 GameTab.SAVES -> if (game != null && prefix != null) SavesTab(game, prefix, a)
                                 GameTab.ADDONS -> if (game != null) AddonsTab(game, addonTargets, s.sessionRunning, a)

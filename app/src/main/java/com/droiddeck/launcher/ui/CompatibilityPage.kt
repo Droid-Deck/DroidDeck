@@ -348,6 +348,19 @@ internal fun openLink(context: android.content.Context, url: String) {
 }
 
 @Composable
+internal fun CompatibilityDetail(id: Long, title: String, game: Library.SteamGame?) {
+    var reporting by remember(id) { mutableStateOf(false) }
+    val evidence = catalog()[id] ?: SteamEvidence(id, title, emptyList(), null)
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (reporting) ShareVisit(SteamVisit(id, title, 0), allowRemoteArt = true) { reporting = false }
+        else {
+            Choice(stringResource(R.string.compat_share)) { reporting = true }
+            GameEvidence(evidence, game, full = true)
+        }
+    }
+}
+
+@Composable
 private fun GameEvidence(game: SteamEvidence, installed: Library.SteamGame?, full: Boolean = false) {
     var compare by remember(game.id) { mutableStateOf(full) }
     val mac = game.mac
@@ -427,6 +440,7 @@ private fun Comparison(game: SteamEvidence, gpu: GpuInfo) {
 private fun StabilityTrial(game: SteamEvidence) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    if (game.id !in 1L..4294967295L) return
     val file = remember(game.id) { CompatibilityLaunch.trial(context, game.id) }
     var show by remember(game.id) { mutableStateOf(false) }
     var pending by remember(game.id) { mutableStateOf(false) }

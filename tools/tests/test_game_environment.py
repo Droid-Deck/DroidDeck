@@ -61,6 +61,9 @@ class CompatibilityLaunchTest(unittest.TestCase):
             fresh = {}
             launch(fresh, "123", tool, folder)
             self.assertEqual(fresh, {})
+            env["VKD3D_FEATURE_LEVEL"] = "12_1"
+            launch(env, "1145350", tool, folder, {"VKD3D_FEATURE_LEVEL": "12_2"}, {"VKD3D_FEATURE_LEVEL": "12_1"})
+            self.assertIn("12_1 (override)", (folder / "compat-current").read_text())
 
 
 class UpscalerSettingsTest(unittest.TestCase):
