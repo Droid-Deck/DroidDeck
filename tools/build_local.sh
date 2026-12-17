@@ -185,12 +185,14 @@ fetch_ci_xbox() {
 
 git_common=$(git -C "${repo_root}" rev-parse --path-format=absolute --git-common-dir)
 proot_out="${repo_root}/app/src/main/jniLibs/arm64-v8a"
+python3 "${repo_root}/tools/release/runtime_inputs.py" mali-sources "${staging_dir}/mali-sources.json"
 if reuse_ci_components; then
     ci_components=1
     echo "components: every recipe identity matches main CI run ${ci_run}; reusing its prepared components (DROIDDECK_CI_COMPONENTS=0 builds them here)"
 else
     rm -rf -- "${linuxfs_dir}"
     mkdir -p "${linuxfs_dir}"
+    bash "${repo_root}/tools/venus/build-layer.sh" headers "${repo_root}/build/layer-deps"
 
     docker run --rm --platform "${docker_platform}" \
         --user "$(id -u):$(id -g)" \
@@ -228,6 +230,7 @@ else
             bash tools/linuxfs/lse-emu/build.sh "$d"
             bash tools/snapshot/build.sh "$d"
             bash tools/fossilize/build.sh "$d"
+            bash tools/venus/build-layer.sh build build/layer-deps "$d"
             aarch64-linux-gnu-gcc -O2 -Wall -Wextra -o "$d/usr/local/bin/droiddeck-clipboard" tools/linuxfs/clipboard/clipboard.c -ldl
             aarch64-linux-gnu-strip --strip-unneeded "$d/usr/local/bin/droiddeck-clipboard"
             for script in tools/linuxfs/overlay/usr/local/bin/droiddeck-* tools/linuxfs/overlay/usr/local/bin/steam-compatibility; do
@@ -243,6 +246,7 @@ else
             put tools/linuxfs/desktop/firefox-droiddeck.js \
                 "$d/usr/lib/firefox/defaults/pref/droiddeck.js"
 
+            bash tools/tegra/prepare-virgl.sh app/src/main/jniLibs/arm64-v8a "$d/usr/local/share/licenses/droiddeck-tegra"
             READELF=aarch64-linux-gnu-readelf bash tools/linuxfs/check-preloads.sh "$d"
         '
 
@@ -288,17 +292,27 @@ else
     fi
 
     cached() {
-        local sha=$1 name=$2 out
+        local sha=$1 name=$2 out part
         shift 2
         out="${cache_dir}/${sha}-${name}"
         if [[ -f "${out}" ]] && printf '%s  %s\n' "${sha}" "${out}" | shasum -a 256 -c - >/dev/null 2>&1; then
             echo "${out}"
             return 0
         fi
-        rm -f "${out}.part"
-        out="${out}.part" "$@" >&2
-        printf '%s  %s\n' "${sha}" "${out}.part" | shasum -a 256 -c - >&2
-        mv "${out}.part" "${out}"
+        part="${out}.part"
+        rm -f "${part}"
+        if ! out="${part}" "$@" >&2; then
+            rm -f "${part}"
+            return 1
+        fi
+        if ! printf '%s  %s\n' "${sha}" "${part}" | shasum -a 256 -c - >&2; then
+            rm -f "${part}"
+            return 1
+        fi
+        if ! mv "${part}" "${out}"; then
+            rm -f "${part}"
+            return 1
+        fi
         echo "${out}"
     }
 
@@ -439,6 +453,35 @@ if [[ -f "${repo_root}/tools/droiddeck-esync/release.env" ]]; then
     rm -f "${sync_index}"
 fi
 
+cached() {
+    local sha=$1 name=$2 out
+    shift 2
+    out="${cache_dir}/${sha}-${name}"
+    if [[ -f "${out}" ]] && printf '%s  %s\n' "${sha}" "${out}" | shasum -a 256 -c - >/dev/null 2>&1; then
+        echo "${out}"
+        return 0
+    fi
+    rm -f "${out}.part"
+    out="${out}.part" "$@" >&2
+    printf '%s  %s\n' "${sha}" "${out}.part" | shasum -a 256 -c - >&2
+    mv "${out}.part" "${out}"
+    echo "${out}"
+}
+
+    if [[ -f "${repo_root}/tools/venus/release.env" ]]; then
+        . "${repo_root}/tools/venus/release.env"
+        if [[ -n "${DROIDDECK_VENUS_TZST:-}" ]]; then
+            venus_archive=${DROIDDECK_VENUS_TZST}
+            echo "venus: using ${venus_archive} instead of ${VENUS_TAG}"
+        else
+            venus_archive=$(cached "${VENUS_SHA256}" venus.tzst \
+                bash -c 'gh release download "$0" -R "$1" -p venus.tzst -O "$out"' "${VENUS_TAG}" "${VENUS_REPO}")
+        fi
+        bash "${repo_root}/tools/venus/build-layer.sh" extract "${venus_archive}" "${repo_root}/app/src/main"
+        test -f "${repo_root}/app/src/main/jniLibs/arm64-v8a/libvirgl_test_server.so"
+        test -f "${repo_root}/app/src/main/assets/venus/libvulkan_virtio.so"
+    fi
+
 syncthing_src="${repo_root}/tools/syncthing/syncthing-android/syncthing/src/github.com/syncthing/syncthing"
 git -C "${repo_root}" submodule update --init --recursive tools/syncthing/syncthing-android
 syncthing_inputs=$(printf '%s\n' "$(cd "${repo_root}" && shasum -a 256 tools/syncthing/build.sh \
@@ -555,7 +598,7 @@ python3 tools/powervr/fetch.py
 bash tools/packs/build.sh app/build/packs
 mkdir -p "${cache_dir}/ime"
 python3 "${repo_root}/tools/ime/prepare.py" --packages "${cache_dir}/ime" --download --output "${linuxfs_dir}"
-python3 tools/release/runtime_inputs.py record
+python3 tools/release/runtime_inputs.py record "${staging_dir}/mali-sources.json"
 ./gradlew "${gradle_task}" --console=plain -PndkVersion="${ndk_version}" ${gradle_rust_arg}
 python3 tools/release/check_session_assets.py "app/build/outputs/apk/${build_variant}/app-${build_variant}.apk"
 python3 tools/release/runtime_inputs.py apk "app/build/outputs/apk/${build_variant}/app-${build_variant}.apk"

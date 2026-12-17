@@ -29,6 +29,29 @@ private fun Launcher(tab: String, games: List<com.droiddeck.launcher.frontend.Li
 @DroidDeckPreviews @Composable private fun SteamEmptyPreview() = Launcher("steam", games = emptyList())
 @DroidDeckPreviews @Composable private fun LibraryPreview() = Launcher("games")
 @DroidDeckPreviews @Composable private fun LibraryEmptyPreview() = Launcher("games", games = emptyList())
+@DroidDeckPreviews @Composable private fun LibraryRatingsPreview() = RatedLibrary()
+
+/** The Library sorted by Metacritic score with ratings on the cards; the scores are seeded so nothing is looked up. */
+@Composable
+private fun RatedLibrary() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.runtime.remember {
+        com.droiddeck.launcher.session.SessionPrefs.setLibraryShowRatings(context, true)
+        val scores = mapOf(620 to (95 to 98), 1145360 to (93 to 98), 504230 to (92 to 97), 413150 to (89 to 98), 367520 to (87 to 97),
+            2379780 to (90 to 97), 588650 to (89 to 96), 105600 to (83 to 97), 1794680 to (0 to 98), 646570 to (0 to 52))
+        for ((id, s) in scores) {
+            com.droiddeck.launcher.stores.LibraryScores.metacritic["app:$id"] = s.first
+            com.droiddeck.launcher.stores.LibraryScores.steam["app:$id"] = com.droiddeck.launcher.stores.LibraryScores.Reviews(s.second, 10_000)
+        }
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            com.droiddeck.launcher.session.SessionPrefs.setLibraryShowRatings(context, false)
+            LibraryDisplay.load(context)
+        }
+    }
+    PreviewHost { FrontEndScreen(sampleState(navigate = "games", storesSort = "metacriticDesc"), sampleActions) }
+}
 @DroidDeckPreviews @Composable private fun StoresPreview() = Launcher("stores")
 @DroidDeckPreviews @Composable private fun DownloadsPreview() = Launcher("downloads")
 @DroidDeckPreviews @Composable private fun SettingsPreview() = Launcher("setup")
@@ -167,15 +190,46 @@ private fun LayoutEditorSelected() = PreviewHost {
 @DroidDeckPreviews @Composable private fun FrostGrowingPreview() = FrostMoment(1f, 0.5f)
 @DroidDeckPreviews @Composable private fun FrostFrozenPreview() = FrostMoment(1f, 1f)
 @DroidDeckPreviews @Composable private fun FrostBreakingPreview() = FrostMoment(0.5f, 0.62f, 0.45f)
+private fun sampleOffer(id: String, name: String, hint: String, game: Long, installed: Boolean = true, on: Boolean = false, update: Boolean = false) =
+    CompanionOffer(id, name, hint, null, listOf(game), installed, update, on)
+
+private val sampleOffers = listOf(
+    sampleOffer("stardew-dual-screen", "Stardew Dual Screen", "Stardew Valley.exe → StardewModdingAPI.exe · game files", 413150, on = true),
+    sampleOffer("isaac-duo", "Isaac Duo", "Verified · The Binding of Isaac: Rebirth · Kyss007 · 1.0.0", 250900, update = true),
+    sampleOffer("stardew-almanac", "Stardew Almanac", "Imported · Stardew Valley · you · 0.1.0", 413150),
+    sampleOffer("thor-pipboy", "Thor Pip-Boy", "Stats, favourites, inventory, quests and radio from the Thor Pip-Boy F4SE plugin.", 377160, installed = false),
+    sampleOffer("source-console", "Source Console", "Quick save and load, the current map and the console. No mod needed.", 620, installed = false),
+)
+
+/** The bottom screen's companion list, as the Packages button opens it over a game, on the game's tab or the full list. */
+@Composable
+private fun BottomCompanionPackages(game: String?, allTab: Boolean = false) = PreviewHost {
+    val state = CompanionPackagesState(
+        game = game,
+        forGame = if (game == null) emptyList() else sampleOffers.filter { 413150L in it.games },
+        all = sampleOffers,
+        files = listOf("my-farm-hud.ddcompanion" to "41 kB"),
+        status = null, busy = false, catalogOffline = false,
+    )
+    val actions = CompanionPackagesActions({}, {}, {}, {})
+    androidx.compose.foundation.layout.Box(Modifier.size(620.dp, 470.dp).background(androidx.compose.material3.MaterialTheme.colorScheme.background)) {
+        androidx.compose.runtime.CompositionLocalProvider(LocalCompactSettings provides true) {
+            if (allTab) CompanionPackages(state.copy(game = null), actions) else CompanionPackages(state, actions)
+        }
+    }
+}
+
+@DroidDeckPreviews @Composable private fun BottomCompanionPackagesPreview() = BottomCompanionPackages("Stardew Valley")
 
 /** The Library and Stores tabs read store accounts, which load on a background thread. */
 private val storesLoaded = { com.droiddeck.launcher.stores.StoresState.accountsLoaded }
 
 /** Every preview above, for the render test. Add a case when adding a preview. */
-internal val previewCases: List<PreviewCase> = portsPreviewCases + listOf(
+internal val previewCases: List<PreviewCase> = portsPreviewCases + componentsPreviewCases + nexusPreviewCases + listOf(
     PreviewCase("steam-tab") { Launcher("steam") },
     PreviewCase("library", storesLoaded) { Launcher("games") },
     PreviewCase("library-empty", storesLoaded) { Launcher("games", games = emptyList()) },
+    PreviewCase("library-ratings", storesLoaded) { RatedLibrary() },
     PreviewCase("stores", storesLoaded) { Launcher("stores") },
     PreviewCase("downloads") { Launcher("downloads") },
     PreviewCase("settings") { Launcher("setup") },
@@ -202,6 +256,8 @@ internal val previewCases: List<PreviewCase> = portsPreviewCases + listOf(
     PreviewCase("frost-frozen") { FrostMoment(1f, 1f) },
     PreviewCase("frost-breaking") { FrostMoment(0.5f, 0.62f, 0.45f) },
     PreviewCase("performance") { Performance() },
+    PreviewCase("bottom-companion-game") { BottomCompanionPackages("Stardew Valley") },
+    PreviewCase("bottom-companion-all") { BottomCompanionPackages(null, allTab = true) },
 ) + powerPreviewCases
 
 /** A stand-in for a game's picture: sky, hills and a sun. */

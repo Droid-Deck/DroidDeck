@@ -167,6 +167,29 @@ class SessionGestureRoutingTest {
             CompositorShadow.sceneInputs)
     }
 
+    @Test fun mouseMotionReportedAsTouchStaysWithinTheGameSurface() {
+        prepare(SessionPrefs.TOUCH_GESTURES)
+        val surface = object : SurfaceView(activity) { override fun isShown() = true }
+        surface.layout(0, 0, 1000, 600)
+        installSessionTouchListener(surface)
+        setField("surfaceView", surface)
+        val down = SystemClock.uptimeMillis()
+        fun send(action: Int, x: Float) {
+            val props = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_MOUSE })
+            val coords = arrayOf(MotionEvent.PointerCoords().apply { this.x = x; y = 300f })
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, 1, props, coords,
+                0, 0, 1f, 1f, 91, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+            try { assertTrue(sendToSurface(event)) } finally { event.recycle() }
+        }
+        send(MotionEvent.ACTION_DOWN, 500f)
+        send(MotionEvent.ACTION_MOVE, 600f)
+        assertEquals(1, CompositorShadow.pointerEvents)
+        send(MotionEvent.ACTION_MOVE, 1100f)
+        send(MotionEvent.ACTION_UP, 1100f)
+        assertEquals(1, CompositorShadow.pointerEvents)
+        assertNull(ReflectionHelpers.getField(activity, "touchRoute"))
+    }
+
     private fun pressMainSurfaceMouse() {
         prepare(SessionPrefs.TOUCH_GESTURES)
         val surface = object : SurfaceView(activity) { override fun isShown() = true }

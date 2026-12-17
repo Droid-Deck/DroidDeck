@@ -19,6 +19,7 @@ else
 fi
 [ -z "$game_display" ] || export DISPLAY=$game_display
 export DD_X64_STEAM_ROOT=${STEAM_COMPAT_CLIENT_INSTALL_PATH:-}
+sdk=$(droiddeck-steam-x64 --arm-sdk 2>/dev/null) && [ -f "$sdk/steamclient.so" ] && ln -sfn "$sdk" "$HOME/.steam/sdkarm64"
 export STEAM_COMPAT_CLIENT_INSTALL_PATH=$HOME/.local/share/Steam
 arm_overlay=$STEAM_COMPAT_CLIENT_INSTALL_PATH/steamrtarm64/gameoverlayrenderer.so
 if [ "$overlay" = 1 ] && [ -f "$arm_overlay" ]; then

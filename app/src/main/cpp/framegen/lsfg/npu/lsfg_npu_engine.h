@@ -40,9 +40,9 @@ enum {
     TFG_ARG_IMG_W = 10,
     TFG_ARG_IMG_H = 11,
     TFG_ARG_RIS_F32 = 12,
-    TFG_ARG_RESERVED0 = 13,
-    TFG_ARG_RESERVED1 = 14,
-    TFG_ARG_RESERVED2 = 15,
+    TFG_ARG_OUT_ROT = 13,
+    TFG_ARG_REAL_ROT_SLOT = 14,
+    TFG_ARG_REAL_ROT_STRIDE = 15,
     TFG_ARGS_N = 16
 };
 enum {
@@ -50,7 +50,9 @@ enum {
     TFG_DO_GENERATE = (1 << 25),
     TFG_CACHE_INV_CUR = (1 << 26),
     TFG_CACHE_INV_PREV = (1 << 27),
-    TFG_CACHE_FLUSH_OUT = (1 << 28)
+    TFG_CACHE_FLUSH_OUT = (1 << 28),
+    TFG_DO_BACTERIA = (1 << 29),
+    TFG_BAC_TIER1_ONLY = (1 << 30)
 };
 enum {
     TFG_ST_CACHE_TICKS = 5,
