@@ -4037,6 +4037,7 @@
     <string name="storage_clean_up_lede">Nothing here touches your installed games or downloads in progress.</string>
     <string name="storage_keep_game_files">Keep local game files</string>
     <string name="storage_keep_game_files_detail">Skips leftover game prefixes and shader caches. Turn off to include them in cleanup.</string>
+    <string name="storage_only_game_files">Only protected game files remain.</string>
     <string name="storage_nothing_to_clean">Nothing to clean up right now.</string>
     <string name="storage_selected">Selected: %1$s · %2$s → %3$s free</string>
     <string name="storage_cleaning">Cleaning up…</string>
