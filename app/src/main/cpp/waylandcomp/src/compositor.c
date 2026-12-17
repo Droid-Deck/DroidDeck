@@ -1388,6 +1388,7 @@ static int g_feedback_retry_fd = -1;
 static struct wl_event_source *g_feedback_retry;
 static unsigned g_feedback_pending;
 static int g_retry_pictures;
+static struct wl_event_source *g_pictures_source;
 static void watch_queued_frames(void);
 
 static void close_feedback_retry(void) {
@@ -1471,8 +1472,8 @@ static int retry_display_feedback(int fd, uint32_t mask, void *data) {
     (void)mask; (void)data;
     uint64_t ticks;
     while (read(fd, &ticks, sizeof(ticks)) < 0 && errno == EINTR) {}
-    if (g_retry_pictures) {
-        sc_layer_queue_pump(0);
+    if (g_retry_pictures && (!g_pictures_source || sc_layer_queue_fd() < 0)) {
+        if (!g_pictures_source) sc_layer_queue_pump(0);
         watch_queued_frames();
     }
     for (size_t i = 0; i < sizeof(g_queued_feedback) / sizeof(g_queued_feedback[0]); i++) {
@@ -1550,9 +1551,16 @@ static struct queued_feedback *feedback_slot(struct surface *s) {
 
 static struct queued_feedback *reserve_layer_feedback(struct surface *s, struct sc_layer_submission *submission,
                                                         int queues) {
-    if (wl_list_empty(&s->feedback)) return NULL;
+    if (!queues) goto synchronous;
+    if (wl_list_empty(&s->feedback)) {
+        /* Keep a timer for the entire queue, even while its first fence has a watch.
+         * Descriptor exhaustion after export can prevent watching the next fence. */
+        if (!ensure_feedback_retry()) goto synchronous;
+        g_retry_pictures = 1;
+        return NULL;
+    }
     static uint64_t serial;
-    struct queued_feedback *f = queues ? feedback_slot(s) : NULL;
+    struct queued_feedback *f = feedback_slot(s);
     int wake = f ? eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK) : -1;
     if (wake < 0) goto synchronous;
     f->source = wl_event_loop_add_fd(wl_display_get_event_loop(g_display), wake,
@@ -3467,7 +3475,7 @@ static int64_t scene_next_due(int64_t now, int64_t due, int limit) {
     return due > 0 && now - due < interval ? due + interval : now + interval;
 }
 
-static struct wl_event_source *g_answer_source, *g_pictures_source;
+static struct wl_event_source *g_answer_source;
 static int on_engine_answer(int fd, uint32_t mask, void *data);
 static int on_pictures_finished(int fd, uint32_t mask, void *data);
 
@@ -3491,7 +3499,7 @@ static void watch_queued_frames(void) {
             return;
         } else sc_layer_wait_pictures();
     }
-    if (g_retry_pictures) {
+    if (g_retry_pictures && pictures < 0) {
         g_retry_pictures = 0;
         stop_unused_retry();
     }
@@ -3709,7 +3717,7 @@ static void render_scene(int64_t scene_clock_ns) {
         vkp_framegen_set_room(queues && li >= 0 && ls && !vkp_framegen_lsfg_npu()
                               ? framegen_room(&ls->fg_cadence, scene_id, now_ns(), atomic_load(&g_output_refresh_mhz))
                               : 0.0f);
-        struct sc_layer_submission submission = {0};
+        struct sc_layer_submission submission = {.wait_for_gpu = !ls};
         struct queued_feedback *reserved = fg_pass && ls
             ? reserve_layer_feedback(ls, &submission, queues && !vkp_framegen_lsfg_npu()) : NULL;
         const int generated = (framegen && li >= 0)

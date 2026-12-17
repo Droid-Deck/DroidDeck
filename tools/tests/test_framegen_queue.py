@@ -200,6 +200,9 @@ class FramegenQueueTest(unittest.TestCase):
     def test_gpu_watch_retry_does_not_require_feedback_and_stops_on_recovery(self):
         self.check('watch-no-feedback')
 
+    def test_gpu_watch_fallback_is_reserved_before_submission_without_feedback(self):
+        self.check('reserve-no-feedback')
+
     def test_no_gpu_watch_or_timer_still_presents_ready_pictures_and_protects_busy_slots(self):
         self.check('watch-no-timer')
 

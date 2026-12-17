@@ -746,7 +746,7 @@ static struct wl_event_source {
     int fd;
     int (*callback)(int, uint32_t, void *);
     void *data;
-} watch, events[64], *g_pictures_source, *g_answer_source;
+} watch, events[64], *g_answer_source;
 static int fail_watch, watches, removals;
 #include <sys/timerfd.h>
 static struct wl_event_source retry_timer;
@@ -1268,10 +1268,39 @@ static void watch_without_feedback(void) {
     watch_queued_frames();
     fail_watch = 0;
     retry_tick();
-    assert(g_pictures_source && watch.fd == sc_layer_queue_fd() && !retry_scheduled());
+    assert(g_pictures_source && watch.fd == sc_layer_queue_fd() && retry_scheduled());
     between(1);
     watch_queued_frames();
-    assert(in_order() == 2 && !g_pictures_source);
+    assert(in_order() == 2 && !g_pictures_source && !retry_scheduled());
+}
+
+static void reserve_without_feedback(void) {
+    struct surface s = {0};
+    fail_timer_watch = 1;
+    tracked_frame(&s, 0);
+    assert(sc_layer_queue_fd() < 0 && !retry_scheduled() && in_order() == 1);
+    fail_timer_watch = 0;
+    fail_timer_arm = 1;
+    tracked_frame(&s, 0);
+    assert(sc_layer_queue_fd() < 0 && !retry_scheduled() && in_order() == 2);
+    fail_timer_arm = 0;
+    while (ncompletions) refresh();
+
+    tracked_frame(&s, 0);
+    watch_queued_frames();
+    assert(g_pictures_source && retry_scheduled() && !g_feedback_pending);
+    tracked_frame(&s, 0);
+    watch_queued_frames();
+    fail_watch = fail_timer_watch = fail_timer_arm = fail_dup = 1;
+    finish(1);
+    sc_layer_queue_pump(0);
+    watch_queued_frames();
+    for (int i = 0; i < 5; i++) retry_tick();   /* GPU still busy beyond the synchronous recovery budget */
+    assert(!g_pictures_source && sc_layer_queue_fd() >= 0 && in_order() == 3);
+    finish(1);
+    retry_tick();
+    assert(in_order() == 4 && sc_layer_queue_fd() < 0 && !retry_scheduled());
+    assert(!presented && !discarded && !idles);
 }
 
 static void watch_no_timer(void) {
@@ -1370,6 +1399,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "watch")) watch_failure();
     else if (!strcmp(name, "watch-no-feedback")) watch_without_feedback();
     else if (!strcmp(name, "watch-no-timer")) watch_no_timer();
+    else if (!strcmp(name, "reserve-no-feedback")) reserve_without_feedback();
     else if (!strcmp(name, "watch-reuse")) watch_reuse();
     else if (!strcmp(name, "handoff")) handoff();
     else if (!strcmp(name, "feedback-backlog")) feedback_backlog();
