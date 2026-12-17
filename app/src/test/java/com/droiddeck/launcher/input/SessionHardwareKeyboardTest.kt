@@ -464,6 +464,7 @@ class SessionHardwareKeyboardTest {
                 recipients += generation
             }
             @JvmStatic @Implementation fun textInputGeneration(): Int = recipientGeneration
+            @JvmStatic @Implementation fun textInputTargetLive(): Boolean = true
         }
     }
 }

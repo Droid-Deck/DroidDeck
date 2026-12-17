@@ -733,6 +733,10 @@ static struct surface *g_grab;
 static void publish_query_state(void);
 static struct surface *g_key_target;
 static struct surface *g_ime_click;
+static struct wl_resource *g_ime_target_seen;
+static uint32_t g_ime_target_epoch;
+
+static void note_ime_target(void);
 static int g_input_pipe[2] = {-1, -1};
 struct input_msg { int type; int p1; int p2; int p3; int p4; };
 static atomic_int g_zoom_request_percent = 100;
@@ -841,6 +845,7 @@ static void map_toplevel(struct surface *s) {
     raise_kept_on_top();
     if (!g_desktop) g_key_target = s;
     apply_zorder();
+    note_ime_target();
     publish_query_state();
 }
 
@@ -856,6 +861,7 @@ static void unmap_toplevel(struct surface *s) {
     wl_list_init(&s->toplevel_link);
     if (g_ime_click == s) g_ime_click = NULL;
     droiddeck_text_input_refocus();
+    note_ime_target();
 }
 
 static void drop_dmabuf(struct surface *s, int paced) {
@@ -1983,6 +1989,7 @@ static void surface_resource_destroy(struct wl_resource *r) {
     constraints_surface_gone(s);
 
     unmap_toplevel(s);
+    note_ime_target();
     detach_from_parent(s);
     wl_list_for_each_safe(child, tmp, &s->children, child_link) {
         wl_list_remove(&child->child_link);
@@ -2406,9 +2413,11 @@ static void desktop_set_desktop(struct wl_client *c, struct wl_resource *r, stru
     struct surface *s = wl_resource_get_user_data(surface);
     if (!s || (s->role != ROLE_NONE && s->role != ROLE_DESKTOP)) return;
     if (!caller_owns_window(c, s)) return;
+    if (g_desktop && g_desktop != s && !caller_owns_desktop(c)) return;
     s->role = ROLE_DESKTOP;
     g_desktop = s;
     droiddeck_log("desktop", "Windows virtual desktop created by %s", client_name(c));
+    note_ime_target();
     schedule_render();
 }
 static void desktop_set_window(struct wl_client *c, struct wl_resource *r, struct wl_resource *surface,
@@ -2425,7 +2434,10 @@ static void desktop_set_window(struct wl_client *c, struct wl_resource *r, struc
     s->x = x;
     s->y = y;
     s->placed = 1;
-    if (s->mapped) apply_zorder();
+    if (s->mapped) {
+        apply_zorder();
+        note_ime_target();
+    }
     schedule_render();
 }
 static void desktop_set_zorder(struct wl_client *c, struct wl_resource *r, struct wl_array *hwnds) {
@@ -2446,6 +2458,7 @@ static void desktop_set_zorder(struct wl_client *c, struct wl_resource *r, struc
     g_zorder_count = count;
     apply_zorder();
     droiddeck_text_input_refocus();
+    note_ime_target();
     schedule_render();
 }
 static const struct droiddeck_desktop_v1_interface desktop_impl = {
@@ -4376,6 +4389,7 @@ static void pointer_input(double x, double y, int relative, uint32_t button, int
         struct surface *clicked = toplevel_at(g_ptr_x, g_ptr_y);
         if (clicked) g_ime_click = clicked;
         droiddeck_text_input_refocus();
+        note_ime_target();
     }
     wl_display_flush_clients(g_display);
 }
@@ -5118,6 +5132,18 @@ struct wl_resource *droiddeck_ime_target(void) {
     wl_list_for_each_reverse(s, &g_toplevels, toplevel_link)
         if (!shell || wl_resource_get_client(s->resource) != shell) return s->resource;
     return NULL;
+}
+
+static void note_ime_target(void) {
+    struct wl_resource *t = droiddeck_ime_target();
+    text_input_refresh_live_target();
+    if (t == g_ime_target_seen) return;
+    g_ime_target_seen = t;
+    __atomic_add_fetch(&g_ime_target_epoch, 1, __ATOMIC_RELEASE);
+}
+
+uint32_t droiddeck_ime_target_epoch(void) {
+    return __atomic_load_n(&g_ime_target_epoch, __ATOMIC_ACQUIRE);
 }
 
 void droiddeck_surface_scene_origin(struct wl_resource *surface, int *x, int *y) {

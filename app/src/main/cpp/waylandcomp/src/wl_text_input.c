@@ -99,6 +99,17 @@ static struct text_input *active_input(void) {
 
 uint32_t text_input_generation(void) { return __atomic_load_n(&g_generation, __ATOMIC_RELAXED); }
 
+static int g_target_is_live;
+
+static void refresh_live_target(void) {
+    int live = g_target && droiddeck_ime_target() == g_target;
+    __atomic_store_n(&g_target_is_live, live, __ATOMIC_RELEASE);
+}
+
+void text_input_refresh_live_target(void) { refresh_live_target(); }
+
+int text_input_target_is_live(void) { return __atomic_load_n(&g_target_is_live, __ATOMIC_ACQUIRE); }
+
 
 static void tell_app(void) {
     struct text_input *ti = active_input();
@@ -139,7 +150,10 @@ static void send_leave(struct text_input *ti) {
 void droiddeck_text_input_refocus(void) {
     struct wl_resource *t = droiddeck_ime_target();
     struct text_input *ti;
-    if (t == g_target) return;
+    if (t == g_target) {
+        refresh_live_target();
+        return;
+    }
     wl_list_for_each(ti, &g_inputs, link)
         if (ti->entered && ti->entered != t) send_leave(ti);
     g_target = t;
@@ -154,6 +168,7 @@ void droiddeck_text_input_refocus(void) {
         }
     }
     tell_app();
+    refresh_live_target();
     wl_display_flush_clients(g_disp);
 }
 
@@ -167,6 +182,7 @@ void droiddeck_text_input_surface_gone(struct wl_resource *surface) {
         if (active != g_recipient) { g_recipient = active; bump_generation(); }
     }
     if (g_told_ti && g_told_ti->entered == NULL && g_told_enabled) tell_app();
+    refresh_live_target();
 }
 
 

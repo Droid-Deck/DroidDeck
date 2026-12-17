@@ -20,6 +20,7 @@ struct host_msg {
     int a, b;
     uint32_t generation;
     uint32_t batch;
+    uint32_t target_epoch;
     int deferred;
     struct host_msg *next;
 };
@@ -65,6 +66,8 @@ static void host_post_from(enum host_kind kind, const char *text, size_t len, in
     if (kind == HOST_TEXT_COMMIT || kind == HOST_TEXT_PREEDIT || kind == HOST_TEXT_DELETE ||
         kind == HOST_KEY || kind == HOST_SELECT_GAME_FIELD)
         m->generation = generation;
+    if (kind == HOST_KEY || kind == HOST_SELECT_GAME_FIELD)
+        m->target_epoch = droiddeck_ime_target_epoch();
     if (text && len) {
         if (!(m->text = malloc(len + 1))) { free(m); return; }
         memcpy(m->text, text, len);
@@ -347,7 +350,8 @@ static int on_wake(int fd, uint32_t mask, void *data) {
             droiddeck_color_set_output(m->a);
             break;
         case HOST_SELECT_GAME_FIELD:
-            if (m->generation != text_input_generation()) {
+            if (m->generation != text_input_generation() ||
+                m->target_epoch != droiddeck_ime_target_epoch()) {
                 droiddeck_log("text-input", "dropped queued selection after the guest text recipient changed");
                 break;
             }
@@ -355,7 +359,8 @@ static int on_wake(int fd, uint32_t mask, void *data) {
             break;
         case HOST_KEY: {
             int k = m->a;
-            if (m->generation != text_input_generation()) {
+            if (m->generation != text_input_generation() ||
+                m->target_epoch != droiddeck_ime_target_epoch()) {
                 if (k >= 0 && k < DROIDDECK_EVDEV_KEY_MAX && m->b == 0 && g_ordered_key_down[k]) {
                     g_ordered_key_down[k] = 0;
                     droiddeck_inject_key((uint32_t)k, 0);

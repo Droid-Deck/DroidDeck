@@ -13,6 +13,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import com.droiddeck.launcher.wayland.WaylandCompositor
+import java.util.concurrent.atomic.AtomicInteger
 
 class KeyboardHost(
     context: Context,
@@ -44,14 +45,11 @@ class KeyboardHost(
     private var deadAccent = 0
     private var deadAccentRecipient = 0
     private var actionBatch = 0
-    private var nextBatch = 1
 
     /** Groups every message emitted by one Android input callback so cleanup only drops its own submit. */
     private inline fun <T> batched(block: () -> T): T {
         if (actionBatch != 0) return block()
-        val id = nextBatch
-        nextBatch = if (nextBatch == Int.MAX_VALUE) 1 else nextBatch + 1
-        actionBatch = id
+        actionBatch = nextBatchId()
         try {
             return block()
         } finally {
@@ -133,11 +131,7 @@ class KeyboardHost(
     /** Sends text for the guest recipient and input source that produced it. */
     private fun emit(text: CharSequence?, recipient: Int, hardware: Boolean) {
         if (text.isNullOrEmpty()) return
-        val batch = if (actionBatch != 0) actionBatch else {
-            val id = nextBatch
-            nextBatch = if (nextBatch == Int.MAX_VALUE) 1 else nextBatch + 1
-            id
-        }
+        val batch = if (actionBatch != 0) actionBatch else nextBatchId()
         // Text and soft editing actions share this queue to preserve IME ordering.
         sendText(text.toString(), recipient, hardware, batch)
     }
@@ -471,11 +465,21 @@ class KeyboardHost(
         isCtrlPressed || isShiftPressed || isAltPressed || isMetaPressed
 
     private companion object {
+        // Shared by every host so two keyboards cannot reuse a batch id in the same queue.
+        private val batchCounter = AtomicInteger(1)
+
         // Control characters represent editing keys on the guest text channel.
         const val ENTER = '\r'
         const val BACKSPACE = '\b'
         const val FORWARD_DELETE = '\u007f'
         const val TAB = '\t'
+
+        private fun nextBatchId(): Int {
+            val id = batchCounter.getAndIncrement()
+            if (id > 0) return id
+            batchCounter.set(2)
+            return 1
+        }
     }
 }
 

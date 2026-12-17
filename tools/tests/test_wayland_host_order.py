@@ -78,6 +78,7 @@ static int g_loop_stub;
 static int g_fallback_accept;
 static int g_fallback_token;
 static uint32_t g_text_generation;
+static uint32_t g_target_epoch;
 static int g_dispatch_bumps_generation;
 static int g_dispatch_count;
 static int g_hdr_count;
@@ -125,6 +126,11 @@ int droiddeck_key_is_down(uint32_t k)
 uint32_t text_input_generation(void)
 {
     return g_text_generation;
+}
+
+uint32_t droiddeck_ime_target_epoch(void)
+{
+    return g_target_epoch;
 }
 
 void droiddeck_inject_key(uint32_t k, int s)
@@ -586,6 +592,25 @@ int main(void)
     g_text_generation = 30;
     droiddeck_host_select_game_field(1);
     g_text_generation = 31;
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0);
+
+    /* A deferred ordered key is dropped when mapping changes the live target without a generation change. */
+    g_n = 0;
+    g_fallback_accept = 0;
+    g_text_generation = 50;
+    g_target_epoch = 5;
+    droiddeck_host_key(KEY_ENTER, 1);
+    g_target_epoch = 6;
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0);
+
+    /* A queued select/copy command is also dropped when only the live target changes. */
+    g_n = 0;
+    g_text_generation = 51;
+    g_target_epoch = 7;
+    droiddeck_host_select_game_field(0);
+    g_target_epoch = 8;
     CHECK(on_wake(g_wake[0], 0, NULL) == 0);
     CHECK(g_n == 0);
 

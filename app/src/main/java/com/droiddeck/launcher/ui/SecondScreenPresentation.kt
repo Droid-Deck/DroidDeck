@@ -366,6 +366,8 @@ class SecondScreenPresentation(
             applyImmersiveMode()
             sessionActivity.refreshClipboard()
             if (keyboardPending) showPendingKeyboard()
+        } else {
+            keyboardHost?.cancelHardwareTyping()
         }
     }
 

@@ -318,7 +318,10 @@ public final class WaylandCompositor {
 
     /** Identifies the current guest text recipient and keyboard focus for queued or composed text. */
     public static int textInputGeneration() { return nativeTextInputGeneration(); }
+    /** Whether the cached text recipient is still the live raw-key target. */
+    public static boolean textInputTargetLive() { return nativeTextInputTargetLive(); }
     private static native int nativeTextInputGeneration();
+    private static native boolean nativeTextInputTargetLive();
 
     /** Publishes each text recipient change to the helper that injects fallback text. */
     public static void setTextRecipientPath(String path) { nativeSetTextRecipientPath(path); }
