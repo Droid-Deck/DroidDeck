@@ -14,10 +14,11 @@ CHROMIUM = ["scoped_dir3yu9Xt/SingletonSocket"]
 APPIMAGE = ["droiddeck-appimage.19PoOD"]
 BUS = ["dbus-1zWfOP1IaR="]
 KDE = ["plasma-csd-generator.BVWIWA/"]
-STALE = STEAM + CHROMIUM + APPIMAGE + BUS + KDE
+CTX = [".ctx_sock_0123456789abcdef=", ".ctx_sock_="]
+STALE = STEAM + CHROMIUM + APPIMAGE + BUS + KDE + CTX
 KEPT = ["droiddeck-mangohud.conf", ".X11-unix/", "steamworks", "steamABCDEF/inside", "notes.txt",
         "mangohud.conf", ".wine-10480/", "dbus-1zWfOP1IaR.log", "dbus-notasocket",
-        "plasma-csd-generator.CQGZSw/kept"]
+        "plasma-csd-generator.CQGZSw/kept", ".ctx_sock"]
 
 
 def sweep_function(tmp):
@@ -57,7 +58,7 @@ class SessionTmpTest(unittest.TestCase):
         return os.path.lexists(self.tmp / name.rstrip("=").split("/")[0])
 
     def test_what_killed_sessions_left_goes_and_nothing_else(self):
-        self.assertEqual("== /tmp: cleared 8 entries earlier sessions left\n", self.sweep())
+        self.assertEqual("== /tmp: cleared 10 entries earlier sessions left\n", self.sweep())
         for name in STALE:
             self.assertFalse(self.exists(name), name)
         for name in KEPT:
@@ -78,7 +79,13 @@ class SessionTmpTest(unittest.TestCase):
         self.kept_while("77 /bin/bash /usr/local/bin/droiddeck-appimage-run /root/Apps/X.AppImage\n", APPIMAGE)
 
     def test_a_running_session_bus_keeps_its_socket(self):
-        self.kept_while("66 dbus-daemon --config-file=/usr/share/dbus-1/session.conf --nofork --session\n", BUS)
+        self.kept_while("66 dbus-daemon --config-file=/usr/share/dbus-1/session.conf --nofork --session\n", BUS + CTX)
+
+    def test_steam_drops_rewritten_sockets_before_its_bus(self):
+        text = SESSION.read_text()
+        bus = text.index('exec dbus-run-session -- "$0" "$mode" "$@"')
+        self.assertIn(".ctx_sock_*", text[:bus])
+        self.assertLess(bus, text.index('[ -z "${DD_INSIDE:-}" ] && clear_stale_tmp'))
 
     def test_the_system_bus_is_not_a_session_bus(self):
         self.kept_while("55 dbus-daemon --config-file=/usr/local/share/droiddeck/system-bus.conf --nofork\n", [])
