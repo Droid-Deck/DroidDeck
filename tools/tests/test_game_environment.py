@@ -774,8 +774,10 @@ class DirtTelemetryFixTest(unittest.TestCase):
         runner.write_text("import runpy, sys\nmain = runpy.run_path(sys.argv[1])['main']\n"
                           "main.__globals__['DIRT_WS2'] = sys.argv[2]\n"
                           "sys.argv = [sys.argv[1]] + sys.argv[3:]\nsys.exit(main())\n")
+        env = {key: value for key, value in os.environ.items() if key not in ("SteamDeck", "WINEDLLOVERRIDES")}
+        env.update(HOME=str(home), STEAM_COMPAT_DATA_PATH=str(self.prefix))
         result = subprocess.run([sys.executable, str(runner), str(BIN / "droiddeck-game-env"), str(self.stand_in), *self.command()],
-            env={**os.environ, "HOME": str(home), "STEAM_COMPAT_DATA_PATH": str(self.prefix)}, text=True, capture_output=True)
+            env=env, text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines()[-1], shared + ";" + companion + ";ws2_32=n,b;tabtip.exe=d")
 
@@ -2235,6 +2237,13 @@ dd_components "$1"
             backup = next(components.glob("applied/*/*/original/*"))
             saved_backup = backup.read_bytes()
             journal.chmod(0o000)
+            try:
+                with journal.open("rb"):
+                    pass
+            except PermissionError:
+                pass
+            else:
+                self.skipTest("the runner can still read a mode-000 journal")
             (components / "desired.tsv").write_text(
                 "43\tproton\tbuild-1\tdxvk\t%s\t%s\t%s\n" % (rel, digest(other), other))
             env["STEAM_COMPAT_DATA_PATH"] = "/steam/compatdata/43"
@@ -3966,6 +3975,16 @@ fi
         self.assertEqual(result["WINEDLLOVERRIDES"],
                          "steam_api64=n,b;lsteamclient=d;d3dgear64=d;" + own)
 
+    def test_the_inherited_merge_keeps_launcher_overrides_without_an_automatic_fix(self):
+        shared = ",".join("d%04d" % i for i in range(1300)) + "=n"
+        own = ",".join("g%04d" % i for i in range(60)) + "=b"
+        config = {"version": 1, "shared": {"WINEDLLOVERRIDES": shared},
+                  "games": {"42": {"WINEDLLOVERRIDES": own}}}
+        result = MODULE["apply_config"]({"WINEDLLOVERRIDES": "steam_api64=n,b;lsteamclient=d"},
+                                        config, "42")
+        self.assertEqual(result["WINEDLLOVERRIDES"],
+                         "steam_api64=n,b;lsteamclient=d;" + own)
+
     def test_the_raw_candidate_is_skipped_when_it_contains_a_nul(self):
         compact = ",".join("d%04d" % i for i in range(1022)) + '=n;bad="\0"'
         config = {"version": 1, "shared": {"WINEDLLOVERRIDES": compact},
@@ -3973,7 +3992,7 @@ fi
         result = MODULE["apply_config"]({"WINEDLLOVERRIDES": "steam_api64=n,b;lsteamclient=d"},
                                         config, "42")
         self.assertNotIn("\0", result["WINEDLLOVERRIDES"])
-        self.assertEqual(len(result["WINEDLLOVERRIDES"]), 8181)
+        self.assertEqual(result["WINEDLLOVERRIDES"], "steam_api64=n,b;lsteamclient=d;foo=b")
 
     def test_game_texture_filtering_overrides_default_without_leaking(self):
         default = "d3d9.samplerAnisotropy = 16"

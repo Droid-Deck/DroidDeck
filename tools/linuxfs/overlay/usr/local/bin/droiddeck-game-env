@@ -1230,7 +1230,7 @@ def apply_config(env, config, app_id, fixes=None):
                 candidates = [merge_overrides(inherited, value), inherited + ";" + value]
                 if raw:
                     candidates.append(inherited + ";" + raw)
-                if fixed is not None and lower_raw and lower_raw != raw:
+                if lower_raw and lower_raw != raw:
                     candidates.append(inherited + ";" + lower_raw)
                 candidates.append(value)
                 combined = first_fitting(candidates)
