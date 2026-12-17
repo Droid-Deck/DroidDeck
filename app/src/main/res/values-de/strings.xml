@@ -3448,7 +3448,11 @@
     <string name="storage_droiddeck_uses">DroidDeck belegt %1$s. Erfassung vom %2$s.</string>
     <string name="storage_rescanning">Wird neu erfasst…</string>
     <string name="storage_other_apps">Andere Android-Apps</string>
-    <string name="storage_safe_now">Jetzt sicher freigebbar</string>
+    <string name="storage_safe_now">Potenziell freigebbarer Speicher</string>
+    <string name="storage_safe_hint_protected">Die Schätzung schließt geschützte übrig gebliebene Spielpräfixe aus; der Bereinigungsdialog zeigt, was bei aktiviertem Schutz freigegeben werden kann.</string>
+    <string name="storage_keep_game_files">Lokale Spieldateien behalten</string>
+    <string name="storage_keep_game_files_detail">Überspringt übrig gebliebene Spielpräfixe und Shader-Caches. Deaktivieren, um sie in die Bereinigung einzubeziehen.</string>
+    <string name="storage_only_game_files">Nur geschützte Spieldateien sind noch vorhanden.</string>
     <string name="storage_safe_hint">Ungenutzte Laufzeiten, Reste, alte Logs</string>
     <string name="storage_clean_up">Aufräumen…</string>
     <string name="storage_session_running">Beende die Sitzung, um aufzuräumen oder zu entfernen. Die Größen werden weiterhin angezeigt.</string>
