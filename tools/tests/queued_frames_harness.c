@@ -74,7 +74,6 @@ void present_setup(void) {
     g_vk.AllocateCommandBuffers(g_dev, &ai, g_cmds);
 }
 
-/* A frame through the screen swapchain (render_impl) */
 static VkResult acquire(VkDevice d, VkSwapchainKHR s, uint64_t t, VkSemaphore sem, VkFence f, uint32_t *i) { *i = 0; return VK_SUCCESS; }
 int present_render(int w, int h, const struct vkp_draw *draw) {
     g_vk.AcquireNextImageKHR = acquire;
