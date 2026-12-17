@@ -3448,7 +3448,11 @@
     <string name="storage_droiddeck_uses">DroidDeck %1$s kullanıyor. %2$s saatinde ölçüldü.</string>
     <string name="storage_rescanning">yeniden ölçülüyor…</string>
     <string name="storage_other_apps">Diğer Android uygulamaları</string>
-    <string name="storage_safe_now">Şimdi güvenle boşaltılabilir</string>
+    <string name="storage_safe_now">Potansiyel olarak boşaltılabilecek alan</string>
+    <string name="storage_safe_hint_protected">Tahmin, korunan kalan oyun öneklerini içermez; temizlik penceresi koruma açıkken nelerin boşaltılabileceğini gösterir.</string>
+    <string name="storage_keep_game_files">Yerel oyun dosyalarını koru</string>
+    <string name="storage_keep_game_files_detail">Kalan oyun öneklerini ve gölgelendirici önbelleklerini atlar. Temizliğe dahil etmek için kapatın.</string>
+    <string name="storage_only_game_files">Yalnızca korunan oyun dosyaları kaldı.</string>
     <string name="storage_safe_hint">Kullanılmayan çalışma zamanları, artıklar, eski günlükler</string>
     <string name="storage_clean_up">Temizle…</string>
     <string name="storage_session_running">Bir şeyi temizlemek veya kaldırmak için oturumu durdurun. Boyutlar yine de gösterilir.</string>
