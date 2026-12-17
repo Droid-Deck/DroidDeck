@@ -590,6 +590,23 @@ class ForcedPackageTest {
         assertEquals("$dxvk2 is not in the package listing; DXVK stays on the Proton's copy", result)
     }
 
+    @Test fun manualModeKeepsTheFixedAdreno6xxDxvkDefault() {
+        proton("stock")
+        SessionPrefs.setComponentMode(context, "dxvk", ComponentUpdates.MANUAL)
+        val applied = mutableListOf<String>()
+        try {
+            install(
+                gpu(650, GpuInfo.Family.A6XX),
+                lookup = { file, release -> item(file, release) },
+                fetch = {},
+                apply = { id, file -> applied += "$id $file"; "" },
+            )
+            assertEquals(listOf("stock ${ComponentsManager.forcedDxvk(gpu(650, GpuInfo.Family.A6XX))!!.file}"), applied)
+        } finally {
+            SessionPrefs.setComponentMode(context, "dxvk", ComponentUpdates.AUTO)
+        }
+    }
+
     @Test fun manualLegacySelectionsAreNotMigratedByFilenameAlone() {
         proton("proton-exp")
         for (file in listOf("dxvk-2.7.1-linux.wcp", dxvk2)) {
