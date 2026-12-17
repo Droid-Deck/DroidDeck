@@ -228,6 +228,7 @@ private val storesLoaded = { com.droiddeck.launcher.stores.StoresState.accountsL
 internal val previewCases: List<PreviewCase> = portsPreviewCases + componentsPreviewCases + nexusPreviewCases + listOf(
     PreviewCase("steam-tab") { Launcher("steam") },
     PreviewCase("library", storesLoaded) { Launcher("games") },
+    PreviewCase("compatibility", storesLoaded) { Launcher("compatibility") },
     PreviewCase("library-empty", storesLoaded) { Launcher("games", games = emptyList()) },
     PreviewCase("library-ratings", storesLoaded) { RatedLibrary() },
     PreviewCase("stores", storesLoaded) { Launcher("stores") },

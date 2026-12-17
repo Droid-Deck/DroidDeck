@@ -4,6 +4,30 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SteamCompatibilityTest {
+    @Test fun filtersKeepMatchingEvidenceSeparateFromMacResults() {
+        val game = SteamCompatibility.parse(sequenceOf(
+            "1562430\tDREDGE\tAYN Thor\t2026-10\tgreat\tdefault settings",
+            "1562430\tDREDGE\tOther device\t2026-11\truns\tcrashes",
+        )).getValue(1562430L)
+        assertEquals("AYN Thor", game.filtered(1, "")!!.reports.single().device)
+        assertNull(game.filtered(4, "AYN Thor")!!.mac)
+        assertEquals(1, game.filtered(4, "AYN Thor")!!.reports.size)
+        assertNull(game.filtered(4, "Odin"))
+        assertNotNull(game.filtered(2, ""))
+        assertNull(game.filtered(3, ""))
+        assertEquals(MacEvidence.DREDGE, game.filtered(5, "")!!.mac)
+    }
+
+    @Test fun runtimeAndSettingsBelongOnlyToThatVisit() {
+        val visits = SteamVisits()
+        visits.observe(42, "Game", 10, "DroidDeck-Proton", "FEX · STABILITY")
+        visits.observe(null, null, 20)
+        visits.observe(42, "Game", 30, "Machlator")
+        assertEquals("Machlator", visits.entries.first().tool)
+        assertTrue(visits.entries.first().settings.isEmpty())
+        assertEquals("FEX · STABILITY", visits.entries.last().settings)
+    }
+
     @Test fun reportsKeepDifferentResultsAndDoNotImplyAMacTest() {
         val items = SteamCompatibility.parse(sequenceOf(
             "100\tGame\tA\t2026-09\tgreat",
