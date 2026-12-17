@@ -54,6 +54,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -531,9 +532,15 @@ private fun CleanUpDialog(report: StorageReport, sessionRunning: Boolean, onDism
     val ctx = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
+    val gameFileItems = setOf(CleanItem.LEFTOVERS, CleanItem.LEFTOVERS_UNSURE, CleanItem.SHADERS)
     val available = CleanItem.entries.filter { StorageState.bytes(report, it) > 0 }
+    var preserveGameFiles by rememberSaveable {
+        mutableStateOf(ctx.getSharedPreferences("storage-cleanup", android.content.Context.MODE_PRIVATE).getBoolean("preserve_game_files", true))
+    }
+    val selectable = available.filterNot { preserveGameFiles && it in gameFileItems }
     var picked by remember { mutableStateOf(available.filter { it in StorageState.SAFE }.toSet()) }
-    val total = picked.sumOf { StorageState.bytes(report, it) }
+    val selected = picked.intersect(selectable.toSet())
+    val total = selected.sumOf { StorageState.bytes(report, it) }
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
     AlertDialog(
@@ -544,8 +551,26 @@ private fun CleanUpDialog(report: StorageReport, sessionRunning: Boolean, onDism
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.storage_clean_up_lede), fontSize = 13.sp, color = colors.onSurfaceVariant)
-                if (available.isEmpty()) Text(stringResource(R.string.storage_nothing_to_clean), fontSize = 14.sp, color = colors.onBackground)
-                available.forEachIndexed { i, item ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.storage_keep_game_files), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground)
+                        Text(stringResource(R.string.storage_keep_game_files_detail), fontSize = 12.sp, color = colors.onSurfaceVariant)
+                    }
+                    Switch(
+                        checked = preserveGameFiles,
+                        onCheckedChange = { checked ->
+                            preserveGameFiles = checked
+                            ctx.getSharedPreferences("storage-cleanup", android.content.Context.MODE_PRIVATE)
+                                .edit().putBoolean("preserve_game_files", checked).apply()
+                        },
+                    )
+                }
+                if (selectable.isEmpty()) Text(stringResource(R.string.storage_nothing_to_clean), fontSize = 14.sp, color = colors.onBackground)
+                selectable.forEachIndexed { i, item ->
                     val on = item in picked
                     CleanRow(
                         item, report, on, if (i == 0) Modifier.focusRequester(first) else Modifier,
@@ -562,9 +587,9 @@ private fun CleanUpDialog(report: StorageReport, sessionRunning: Boolean, onDism
             }
         },
         confirmButton = {
-            if (picked.isNotEmpty() && !sessionRunning && !StorageState.busy) {
+            if (selected.isNotEmpty() && !sessionRunning && !StorageState.busy) {
                 FocusText(stringResource(R.string.storage_free_button, gb(total)), pal.signal) {
-                    StorageState.clean(ctx, picked) { onDismiss() }
+                    StorageState.clean(ctx, selected) { onDismiss() }
                 }
             }
         },
