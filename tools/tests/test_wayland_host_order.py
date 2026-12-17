@@ -556,6 +556,15 @@ int main(void)
     CHECK(on_wake(g_wake[0], 0, NULL) == 0);
     CHECK(g_n == 2 && !droiddeck_key_is_down(KEY_ENTER));
 
+    /* A queued select/copy command is dropped after its recipient changes. */
+    g_n = 0;
+    g_fallback_accept = 0;
+    g_text_generation = 30;
+    droiddeck_host_select_game_field(1);
+    g_text_generation = 31;
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0);
+
     close(g_wake[0]);
     close(g_wake[1]);
     return 0;

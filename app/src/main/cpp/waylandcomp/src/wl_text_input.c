@@ -88,6 +88,8 @@ static struct text_input *active_input(void) {
 
 uint32_t text_input_generation(void) { return __atomic_load_n(&g_generation, __ATOMIC_RELAXED); }
 
+struct wl_resource *text_input_current_target(void) { return g_target; }
+
 static void tell_app(void) {
     struct text_input *ti = active_input();
     int enabled = ti != NULL, rect[4] = {0, 0, 0, 0};

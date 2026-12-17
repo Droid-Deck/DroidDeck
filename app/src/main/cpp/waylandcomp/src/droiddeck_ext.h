@@ -52,6 +52,7 @@ void clipboard_host_text(char *utf8, size_t len);
 void text_input_init(struct wl_display *display);
 int text_input_host_commit(const char *utf8, size_t len);
 uint32_t text_input_generation(void);
+struct wl_resource *text_input_current_target(void);
 void text_input_set_generation_path(const char *path);
 void text_input_host_preedit(const char *utf8, size_t len, int cursor_begin, int cursor_end);
 void text_input_host_delete(int before, int after);

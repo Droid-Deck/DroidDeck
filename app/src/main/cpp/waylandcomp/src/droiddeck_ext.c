@@ -61,7 +61,7 @@ static void host_post_from(enum host_kind kind, const char *text, size_t len, in
     m->kind = kind;
     m->a = a; m->b = b;
     if (kind == HOST_TEXT_COMMIT || kind == HOST_TEXT_PREEDIT || kind == HOST_TEXT_DELETE ||
-        kind == HOST_KEY)
+        kind == HOST_KEY || kind == HOST_SELECT_GAME_FIELD)
         m->generation = generation;
     if (text && len) {
         if (!(m->text = malloc(len + 1))) { free(m); return; }
@@ -83,7 +83,7 @@ static void host_post_from(enum host_kind kind, const char *text, size_t len, in
 static void host_post(enum host_kind kind, const char *text, size_t len, int a, int b) {
     uint32_t generation = 0;
     if (kind == HOST_TEXT_COMMIT || kind == HOST_TEXT_PREEDIT || kind == HOST_TEXT_DELETE ||
-        kind == HOST_KEY)
+        kind == HOST_KEY || kind == HOST_SELECT_GAME_FIELD)
         generation = text_input_generation();
     host_post_from(kind, text, len, a, b, generation);
 }
@@ -148,11 +148,11 @@ static int tap_unheld_key_from(uint32_t key, uint32_t generation) {
     return tap_unheld_key_checked(key, generation);
 }
 
-static void select_game_field(int copy) {
+static void select_game_field(int copy, uint32_t generation) {
     /* Apply pending raw input before taking temporary Ctrl: draining while Ctrl is held can
        swallow a physical Ctrl press that cleanup would then release. */
     droiddeck_dispatch_pending_input();
-    uint32_t generation = text_input_generation();
+    if (text_input_generation() != generation) return;
     int temporary_ctrl = !droiddeck_key_is_down(KEY_LEFTCTRL) && !droiddeck_key_is_down(KEY_RIGHTCTRL);
     if (temporary_ctrl) droiddeck_inject_key(KEY_LEFTCTRL, 1);
     if (tap_unheld_key_checked(KEY_A, generation) && copy) tap_unheld_key_checked(KEY_C, generation);
@@ -341,7 +341,11 @@ static int on_wake(int fd, uint32_t mask, void *data) {
             droiddeck_color_set_output(m->a);
             break;
         case HOST_SELECT_GAME_FIELD:
-            select_game_field(m->a);
+            if (m->generation != text_input_generation()) {
+                droiddeck_log("text-input", "dropped queued selection after the guest text recipient changed");
+                break;
+            }
+            select_game_field(m->a, m->generation);
             break;
         case HOST_KEY: {
             int k = m->a;
