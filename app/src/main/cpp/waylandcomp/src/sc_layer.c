@@ -2359,8 +2359,25 @@ void sc_layer_hide_overlay(void) {
     }
 }
 
+static void hide_quarantined_layers(void) {
+    if (api.state != 1) return;
+    ASurfaceTransaction *tx = api.txCreate();
+    if (!tx) return;
+
+    /* Withdraw the old picture without touching its buffer or release fences. */
+    if (g_base_sc) api.setVisibility(tx, g_base_sc, ASC_VISIBILITY_HIDE);
+    for (int i = 0; i < SC_LAYER_COUNT; i++) {
+        if (g_layers[i].sc) api.setVisibility(tx, g_layers[i].sc, ASC_VISIBILITY_HIDE);
+    }
+    api.txApply(tx);
+    api.txDelete(tx);
+}
+
 void sc_layer_window_gone(void) {
-    if (vkp_completion_unknown()) return;
+    if (vkp_completion_unknown()) {
+        hide_quarantined_layers();
+        return;
+    }
     queue_drop(layer_of(SC_LAYER_GAME));
     vkp_framegen_set_t2_callbacks(NULL);
     g_t2_callbacks_set = 0;

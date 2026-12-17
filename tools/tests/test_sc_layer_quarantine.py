@@ -28,7 +28,9 @@ HARNESS = r'''
 #include <time.h>
 #include <unistd.h>
 typedef struct { int refs; } AHardwareBuffer;
-typedef struct ASurfaceControl ASurfaceControl;
+typedef struct ASurfaceControl { unsigned hides; } ASurfaceControl;
+typedef struct ASurfaceTransaction { unsigned hides; } ASurfaceTransaction;
+#define ASC_VISIBILITY_HIDE 0
 typedef struct ANativeWindow { int refs; } ANativeWindow;
 typedef struct { int32_t left, top, right, bottom; } ARect;
 #define POOL_MAX 5
@@ -37,7 +39,32 @@ typedef struct { int32_t left, top, right, bottom; } ARect;
 struct vkp_image { int unused; };
 /* PRODUCTION_STRUCTS */
 static struct layer g_layers[SC_LAYER_COUNT];
-static struct { int state; } api;
+static ASurfaceControl *g_base_sc;
+static ASurfaceTransaction tx;
+static unsigned visibility_applies, visibility_deletes;
+static int visibility_tx_unavailable;
+static ASurfaceTransaction *create_tx(void) {
+    if (visibility_tx_unavailable) return NULL;
+    tx.hides = 0;
+    return &tx;
+}
+static void set_visibility(ASurfaceTransaction *t, ASurfaceControl *sc, int action) {
+    assert(t == &tx && action == ASC_VISIBILITY_HIDE);
+    ++t->hides;
+    ++sc->hides;
+}
+static void apply_tx(ASurfaceTransaction *t) { assert(t == &tx); ++visibility_applies; }
+static void delete_tx(ASurfaceTransaction *t) { assert(t == &tx); ++visibility_deletes; }
+static struct {
+    int state;
+    ASurfaceTransaction *(*txCreate)(void);
+    void (*setVisibility)(ASurfaceTransaction *, ASurfaceControl *, int);
+    void (*txApply)(ASurfaceTransaction *);
+    void (*txDelete)(ASurfaceTransaction *);
+} api = {
+    .txCreate = create_tx, .setVisibility = set_visibility,
+    .txApply = apply_tx, .txDelete = delete_tx,
+};
 static int g_dev_state, g_pending_cb;
 static pthread_mutex_t g_req_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_req_condition = PTHREAD_COND_INITIALIZER;
@@ -141,7 +168,8 @@ static int test_handoff(const char *test) {
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "late-picture") == 0) return test_late_picture();
     if (argc == 2) return test_handoff(argv[1]);
-    assert(argc == 4);
+    assert(argc == 4 || argc == 5);
+    visibility_tx_unavailable = argc == 5;
     g_dev_state = atoi(argv[1]); api.state = atoi(argv[2]);
     const int repeats = atoi(argv[3]);
     g_t2_callbacks_set = 1;
@@ -154,9 +182,19 @@ int main(int argc, char **argv) {
     struct slot *slot = &g_layers[0].slots[0];
     slot->ahb=&ahb; slot->img=img; slot->busy=1; slot->release_fd=pipefd[0];
     g_layers[0].first_logged=1;
+    ASurfaceControl layers[SC_LAYER_COUNT] = {{0}};
+    ASurfaceControl base = {0};
+    g_base_sc = &base;
+    if (g_dev_state == -3) {
+        for (int i = 0; i < SC_LAYER_COUNT; ++i) g_layers[i].sc = &layers[i];
+    }
     struct layer before[SC_LAYER_COUNT]; memcpy(before,g_layers,sizeof(before));
     for (int i=0; i<repeats; ++i) sc_layer_window_gone();
     if (g_dev_state == -3) {
+        const unsigned hides = api.state == 1 && !visibility_tx_unavailable ? repeats : 0;
+        assert(visibility_applies == hides && visibility_deletes == hides);
+        assert(base.hides == hides && g_base_sc == &base);
+        for (int i = 0; i < SC_LAYER_COUNT; ++i) assert(layers[i].hides == hides);
         assert(!ahb_releases && ahb.refs == 1);
         assert(!base_hides && !initializations && !retirements);
         assert(!destroyed && !forgotten_views);
@@ -204,6 +242,7 @@ class ScLayerQuarantineTest(unittest.TestCase):
         production = '\n'.join([function(vk, 'vkp_completion_unknown'),
                                 function(sc, 'layer_of'),
                                 function(sc, 'drain_and_free_pools'),
+                                function(sc, 'hide_quarantined_layers'),
                                 function(sc, 'sc_layer_window_gone'),
                                 function(sc, 'sc_layer_queue_fd'),
                                 function(sc, 'sc_layer_queue_pump'),
@@ -228,8 +267,11 @@ class ScLayerQuarantineTest(unittest.TestCase):
         if result.returncode:
             raise AssertionError(result.stdout + result.stderr)
 
-    def run_scenario(self, state, api=1, repeats=1):
-        result = subprocess.run([str(self.binary), str(state), str(api), str(repeats)],
+    def run_scenario(self, state, api=1, repeats=1, tx_unavailable=False):
+        args = [str(self.binary), str(state), str(api), str(repeats)]
+        if tx_unavailable:
+            args.append('no-transaction')
+        result = subprocess.run(args,
                                 capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -245,7 +287,7 @@ class ScLayerQuarantineTest(unittest.TestCase):
                                 capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_unknown_completion_retains_ahb_image_fd_and_layer(self):
+    def test_unknown_completion_hides_layers_and_retains_ahb_image_and_fd(self):
         self.run_scenario(-3)
 
     def test_unknown_completion_repeated_requests_do_not_retire(self):
@@ -253,6 +295,9 @@ class ScLayerQuarantineTest(unittest.TestCase):
 
     def test_unknown_completion_stops_before_base_hide_with_no_api(self):
         self.run_scenario(-3, api=0)
+
+    def test_unknown_completion_retains_resources_if_hide_cannot_be_created(self):
+        self.run_scenario(-3, tx_unavailable=True)
 
     def test_healthy_teardown_releases_ahb_image_and_fd(self):
         self.run_scenario(1)
