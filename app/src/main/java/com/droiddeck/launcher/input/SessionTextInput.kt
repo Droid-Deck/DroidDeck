@@ -59,7 +59,7 @@ private class SessionTextDelivery(private val appContext: Context) {
             val recipient = generation
             synchronized(lock) {
                 if (!active || pendingToken != 0 || failedToken != 0 || token <= 0) return false
-                val received = this.generation
+                val received = this@SessionTextDelivery.generation
                 pendingToken = token
                 val posted = try {
                     handler.post { enqueue(text, received, token, recipient) }
