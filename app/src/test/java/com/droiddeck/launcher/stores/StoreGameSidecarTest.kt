@@ -195,7 +195,7 @@ class StoreGameSidecarTest {
         val plain = StoreGameSidecar(Store.GOG, "1", "T", "game.exe")
         val text = StoreLaunch.launcherText(plain.copy(args = listOf("-windowed")))
         assertFalse(text.contains("exchangecode"))
-        assertTrue(text.contains("\"%~dp0game.exe\" -windowed\r\n"))
+        assertTrue(text.contains("\"%~dp0game.exe\" -windowed %*\r\n"))
         assertFalse(text.contains("DD_X"))
         assertFalse(text.contains("droiddeck-epic-args"))
         assertEquals("\"two words\"", StoreLaunch.quoteArg("two words"))

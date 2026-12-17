@@ -100,7 +100,7 @@ object StoreLaunch {
             lines += "$run %*"
             lines += "taskkill /f /im Origin.exe >nul 2>&1"
         } else {
-            lines += run
+            lines += "$run %*"
         }
         return lines.joinToString("\r\n") + "\r\n"
     }

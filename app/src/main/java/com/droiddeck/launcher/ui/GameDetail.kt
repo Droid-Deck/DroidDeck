@@ -1078,7 +1078,7 @@ private fun LaunchTab(game: Library.SteamGame, s: FrontEndState, a: FrontEndActi
         }
         val folder = game.gameFiles
         if (game.library == Library.ADDED && game.source == Library.ADDED && !s.shortcutPicker && folder != null) ShortcutFields(game, folder)
-        if (game.library == Library.ADDED && Store.byId(game.source) == Store.EA && folder != null) StoreLaunchOptions(folder, a)
+        if (canEditStoreLaunchOptions(game, s.shortcutPicker) && folder != null) StoreLaunchOptions(folder, a)
     }
 }
 
@@ -1102,6 +1102,9 @@ private fun StoreLaunchOptions(folder: File, a: FrontEndActions) {
 
 internal fun canEditSteamLaunchOptions(game: Library.SteamGame, shortcutPicker: Boolean): Boolean =
     !shortcutPicker && game.source == Library.SOURCE_STEAM && game.library != Library.ADDED
+
+internal fun canEditStoreLaunchOptions(game: Library.SteamGame, shortcutPicker: Boolean): Boolean =
+    !shortcutPicker && game.library == Library.ADDED && Store.byId(game.source)?.supportsLaunchOptions == true && game.gameFiles != null
 
 @Composable
 private fun ShortcutFields(game: Library.SteamGame, folder: File) {
