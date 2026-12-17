@@ -3448,7 +3448,11 @@
     <string name="storage_droiddeck_uses">DroidDeck bruker %1$s. Målt %2$s.</string>
     <string name="storage_rescanning">måler på nytt…</string>
     <string name="storage_other_apps">Andre Android-apper</string>
-    <string name="storage_safe_now">Kan frigjøres nå</string>
+    <string name="storage_safe_now">Potensielt frigjørbar plass</string>
+    <string name="storage_safe_hint_protected">Anslaget utelater beskyttede gjenværende spillprefikser; oppryddingsdialogen viser hva som kan frigjøres når beskyttelsen er på.</string>
+    <string name="storage_keep_game_files">Behold lokale spillfiler</string>
+    <string name="storage_keep_game_files_detail">Hopper over gjenværende spillprefikser og shader-hurtigbuffere. Slå av for å inkludere dem i oppryddingen.</string>
+    <string name="storage_only_game_files">Bare beskyttede spillfiler gjenstår.</string>
     <string name="storage_safe_hint">Ubrukte kjøretidsmiljøer, rester, gamle logger</string>
     <string name="storage_clean_up">Rydder…</string>
     <string name="storage_session_running">Stopp økten for å rydde eller slette noe. Størrelsene vises fortsatt.</string>
