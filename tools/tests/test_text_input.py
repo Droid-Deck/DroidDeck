@@ -810,12 +810,15 @@ class TextInputTest(unittest.TestCase):
                 def held_keys(self, handle):
                     return set()
 
+                def empty_rows(self, display, reserved):
+                    raise AssertionError("a stale recipient must refuse before reserving rows")
+
                 def _tap(self, handle, keycode):
                     taps.append(keycode)
                     return True
 
             bridge = FakeBridge()
-            self.assertFalse(bridge_type.type_text(bridge, bridge.state(None), "a"))
+            self.assertFalse(bridge_type.type_text(bridge, bridge.state(None), "ab"))
             self.assertFalse(bridge.partial_delivery)
             self.assertEqual([], taps)
 

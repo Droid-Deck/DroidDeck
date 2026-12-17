@@ -60,7 +60,8 @@ static void host_post_from(enum host_kind kind, const char *text, size_t len, in
     if (!m) return;
     m->kind = kind;
     m->a = a; m->b = b;
-    if (kind == HOST_TEXT_COMMIT || kind == HOST_TEXT_PREEDIT || kind == HOST_TEXT_DELETE)
+    if (kind == HOST_TEXT_COMMIT || kind == HOST_TEXT_PREEDIT || kind == HOST_TEXT_DELETE ||
+        kind == HOST_KEY)
         m->generation = generation;
     if (text && len) {
         if (!(m->text = malloc(len + 1))) { free(m); return; }
@@ -81,7 +82,8 @@ static void host_post_from(enum host_kind kind, const char *text, size_t len, in
 
 static void host_post(enum host_kind kind, const char *text, size_t len, int a, int b) {
     uint32_t generation = 0;
-    if (kind == HOST_TEXT_COMMIT || kind == HOST_TEXT_PREEDIT || kind == HOST_TEXT_DELETE)
+    if (kind == HOST_TEXT_COMMIT || kind == HOST_TEXT_PREEDIT || kind == HOST_TEXT_DELETE ||
+        kind == HOST_KEY)
         generation = text_input_generation();
     host_post_from(kind, text, len, a, b, generation);
 }
@@ -341,16 +343,24 @@ static int on_wake(int fd, uint32_t mask, void *data) {
         case HOST_SELECT_GAME_FIELD:
             select_game_field(m->a);
             break;
-        case HOST_KEY:
+        case HOST_KEY: {
+            int k = m->a;
+            if (m->generation != text_input_generation()) {
+                if (k >= 0 && k < DROIDDECK_EVDEV_KEY_MAX && m->b == 0 && g_ordered_key_down[k]) {
+                    g_ordered_key_down[k] = 0;
+                    droiddeck_inject_key((uint32_t)k, 0);
+                }
+                droiddeck_log("text-input", "dropped queued key after the guest text recipient changed");
+                break;
+            }
             if (m->b == 1) {
-                int k = m->a;
                 if (k >= 0 && k < DROIDDECK_EVDEV_KEY_MAX) g_ordered_key_down[k] = 1;
             } else if (m->b == 0) {
-                int k = m->a;
                 if (k >= 0 && k < DROIDDECK_EVDEV_KEY_MAX) g_ordered_key_down[k] = 0;
             }
             droiddeck_inject_key((uint32_t)m->a, m->b);
             break;
+        }
         }
         free(m->text);
         free(m);

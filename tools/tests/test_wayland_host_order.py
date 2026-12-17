@@ -536,6 +536,26 @@ int main(void)
     CHECK(on_wake(g_wake[0], 0, NULL) == 0);
     CHECK(g_n == 0);
 
+    /* An ordered key posted for one recipient is dropped after that recipient changes. */
+    g_n = 0;
+    g_fallback_accept = 0;
+    g_text_generation = 20;
+    droiddeck_host_key(KEY_ENTER, 1);
+    g_text_generation = 21;
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0);
+
+    /* A release for a key whose press was delivered is still sent so no key sticks down. */
+    g_n = 0;
+    g_text_generation = 22;
+    droiddeck_host_key(KEY_ENTER, 1);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 1 && droiddeck_key_is_down(KEY_ENTER));
+    droiddeck_host_key(KEY_ENTER, 0);
+    g_text_generation = 23;
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 2 && !droiddeck_key_is_down(KEY_ENTER));
+
     close(g_wake[0]);
     close(g_wake[1]);
     return 0;

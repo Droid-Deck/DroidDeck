@@ -258,6 +258,8 @@ class XBridge:
             if keysym not in seen:
                 seen.add(keysym)
                 needed.append(keysym)
+        if not _recipient_unchanged(self):
+            return False
         held = self.held_keys(handle)
         if any(keysym in state.codes and state.codes[keysym] in held for keysym in needed):
             # Refuse before reserving any mapping when a required key that is already mapped is held.
@@ -278,8 +280,6 @@ class XBridge:
         held = self.held_keys(handle)
         if any(state.codes[_character_keysym(character)] in held for character in text):
             # Refuse the entire frame before any tap so a held key cannot leave a prefix applied.
-            return False
-        if not _recipient_unchanged(self):
             return False
         for character in text:
             if _STOP:

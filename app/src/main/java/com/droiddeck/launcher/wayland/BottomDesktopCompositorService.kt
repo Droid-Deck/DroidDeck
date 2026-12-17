@@ -82,7 +82,7 @@ class BottomDesktopCompositorService : Service() {
         val started = CompositorHost.startOrAttach(
             this, surface, runtimeDir.path, driverId?.let { turnip.driverPath(it) }, driverId?.let { turnip.libraryName(it) },
             applicationInfo.nativeLibraryDir,
-            width, height, data.getFloat(KEY_REFRESH, 60f), 0,
+            width, height, data.getFloat(KEY_REFRESH, 60f), 0, publishTextRecipient = false,
         )
         outputWidth = width
         outputHeight = height
