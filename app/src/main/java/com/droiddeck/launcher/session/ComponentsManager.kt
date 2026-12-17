@@ -900,7 +900,6 @@ object ComponentsManager {
     fun applyQueued(context: Context): List<String> = applyQueued(context) { runtimeManaged(context, it) }
 
     internal fun applyQueued(context: Context, managed: (String) -> Boolean): List<String> {
-        val rejectedNightlies = ComponentUpdater.rejectedDxvkNightlies(context)
         val trials = mutableListOf<ForcedDxvkTrial>()
         val result = synchronized(lock) {
             val state = loadState(context)
