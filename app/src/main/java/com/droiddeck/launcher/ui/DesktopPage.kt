@@ -1,6 +1,11 @@
 package com.droiddeck.launcher.ui
 
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
@@ -88,6 +93,7 @@ import coil.compose.AsyncImage
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.core.FileUtils
 import com.droiddeck.launcher.frontend.Library
+import com.droiddeck.launcher.runtime.DesktopIso
 import com.droiddeck.launcher.runtime.UserApps
 import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.store.UserAppsState
@@ -152,6 +158,7 @@ internal fun DesktopPage(s: FrontEndState, a: FrontEndActions, modifier: Modifie
                 HeroIconButton(Icons.Outlined.Storefront, stringResource(R.string.flathub_name), FlathubTeal, "desktop:flathub") { at -> openFrom(at, null, "store") }
                 HeroIconButton(Icons.Filled.Add, stringResource(R.string.user_apps_add), null, "desktop:add") { if (!s.busy) adding = true }
                 if (s.desktopPresent) UninstallDesktop(enabled = !s.runtimeActionsBlocked, onUninstall = a.onRemoveDesktop)
+                DesktopIsoButton(enabled = !s.busy && !s.runtimeActionsBlocked)
             }
         },
         rows = { tab ->
@@ -421,5 +428,52 @@ private fun UserAppsProgressLine() {
             if (percent >= 0) androidx.compose.material3.LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth().height(4.dp))
             else androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(4.dp))
         } else UserAppsState.lastError?.let { Note(it) }
+    }
+}
+
+private var isoStage by mutableStateOf<String?>(null)
+
+@Composable
+private fun DesktopIsoButton(enabled: Boolean) {
+    val context = LocalContext.current.applicationContext
+    var installed by remember { mutableStateOf(DesktopIso.installed(context)) }
+    val main = remember { Handler(Looper.getMainLooper()) }
+
+    fun finished(problem: String?, success: String) {
+        main.post {
+            isoStage = null
+            installed = DesktopIso.installed(context)
+            val message = if (problem == null) success else context.getString(R.string.desktop_iso_failed, problem)
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            isoStage = context.getString(R.string.desktop_iso_copying)
+            Thread {
+                val problem = DesktopIso.install(context, uri) { text -> main.post { isoStage = text } }
+                finished(problem, context.getString(R.string.desktop_iso_done, DesktopIso.name(context)))
+            }.start()
+        }
+    }
+
+    val stage = isoStage
+    if (stage != null) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            Text(stage, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        }
+    } else if (installed) {
+        SecondaryButton(stringResource(R.string.desktop_iso_remove), enabled = enabled, compact = true) {
+            isoStage = context.getString(R.string.desktop_iso_removing)
+            Thread {
+                finished(DesktopIso.remove(context), context.getString(R.string.desktop_iso_removed))
+            }.start()
+        }
+    } else {
+        SecondaryButton(stringResource(R.string.desktop_iso_button), enabled = enabled, compact = true) {
+            picker.launch(arrayOf("application/x-iso9660-image", "application/gzip", "application/x-xz", "application/zstd", "application/x-tar", "application/octet-stream", "*/*"))
+        }
     }
 }

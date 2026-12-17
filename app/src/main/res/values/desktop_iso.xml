@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="desktop_iso_button">Desktop from an .iso or an archive</string>
+    <string name="desktop_iso_remove">Remove the .iso desktop</string>
+    <string name="desktop_iso_removing">Removing the .iso desktop</string>
+    <string name="desktop_iso_removed">The .iso desktop was removed, the default desktop is back</string>
+    <string name="desktop_iso_installing">Installing a desktop from an .iso</string>
+    <string name="desktop_iso_copying">Copying the .iso</string>
+    <string name="desktop_iso_reading">Reading the .iso</string>
+    <string name="desktop_iso_extracting">Extracting the system, this can take a long time</string>
+    <string name="desktop_iso_checking">Checking the system</string>
+    <string name="desktop_iso_done">Desktop installed: %1$s</string>
+    <string name="desktop_iso_failed">Desktop from an .iso: %1$s</string>
+    <string name="desktop_iso_no_space">Not enough free space, about %1$d GB is needed</string>
+    <string name="desktop_iso_unreadable">The file could not be read</string>
+    <string name="desktop_iso_not_iso">This file is not a readable .iso</string>
+    <string name="desktop_iso_no_system">No Linux system was found in this .iso</string>
+    <string name="desktop_iso_unsupported">This kind of .iso is not supported yet</string>
+    <string name="desktop_iso_not_arm64">This .iso is not made for ARM64 (aarch64)</string>
+    <string name="desktop_iso_no_wayland">This .iso has no Wayland desktop session</string>
+    <string name="desktop_iso_bootstrapping">Installing the base system, this may download files</string>
+    <string name="desktop_iso_desktop_installing">Installing the desktop, the download can take a long time</string>
+    <string name="desktop_iso_bootstrap_failed">Installing the base system failed (is Internet needed?)</string>
+    <string name="desktop_iso_desktop_failed">Installing the desktop failed (is Internet needed?)</string>
+    <string name="desktop_iso_fex_installing">x86_64 system: installing the FEX emulator</string>
+    <string name="desktop_iso_fex_failed">The FEX x86 emulator could not be installed (is Internet needed?)</string>
+    <string name="desktop_iso_x86_installer">x86_64 installer .iso files are not supported, pick a live .iso</string>
+</resources>

@@ -444,7 +444,7 @@ object BwrapSpawner {
         val program = host(plan.envTool).canonicalFile.takeIf { it.isFile } ?: return null
         if (!linkMounts(plan)) return null
         writeRunpathConf(plan, ::host)
-        val launch = listOf(loader.path, "--argv0", program.name, program.path, "-i") +
+        val launch = listOf(loader.path, "--argv0", File(plan.envTool).name, program.path, "-i") +
             plan.env.map { (k, v) -> "$k=$v" } + plan.argv
         val env = linkedMapOf(
             "DDNATV_ROOT" to sandbox,

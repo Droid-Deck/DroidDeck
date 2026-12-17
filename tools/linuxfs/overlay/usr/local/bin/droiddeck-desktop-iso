@@ -1,0 +1,386 @@
+#!/bin/bash
+set -u
+home=/opt/droiddeck-iso
+work=/opt/droiddeck-iso-work
+rootfs=$work/rootfs
+system_path=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+as_root() {
+  if [ "$(id -u)" = 0 ]; then
+    "$@"
+  else
+    droiddeck-root "$@"
+  fi
+}
+
+fail() {
+  echo "== FAIL $1"
+  as_root /bin/rm -rf "$work"
+  exit 1
+}
+
+need() {
+  command -v "$1" >/dev/null 2>&1 && return 0
+  as_root /usr/bin/apt-get update -q >/dev/null
+  as_root /usr/bin/apt-get install -y -q "$2" >/dev/null
+  command -v "$1" >/dev/null 2>&1
+}
+
+has() {
+  grep -qx "$1" "$work/list"
+}
+
+inside() {
+  local root=$1
+  shift
+  as_root /usr/local/bin/droiddeck-bwrap \
+    --bind "$root" / \
+    --dev-bind /dev /dev \
+    --proc /proc \
+    --bind /tmp /tmp \
+    --setenv HOME /root \
+    --setenv PATH "$system_path" \
+    --setenv DEBIAN_FRONTEND noninteractive \
+    "$@"
+}
+
+image_type() {
+  if [ "$(head -c 4 "$1" | tr -d '\000')" = hsqs ]; then
+    echo squashfs
+  elif [ "$(od -An -tx1 -j1024 -N4 "$1" | tr -d ' \n')" = e2e1f5e0 ]; then
+    echo erofs
+  elif [ "$(od -An -tx1 -j1080 -N2 "$1" | tr -d ' \n')" = 53ef ]; then
+    echo ext4
+  else
+    echo unknown
+  fi
+}
+
+unpack_image() {
+  local image=$1 folder=$2
+  mkdir -p "$folder"
+  case $(image_type "$image") in
+  squashfs)
+    need unsquashfs squashfs-tools || fail extract
+    as_root unsquashfs -f -no-xattrs -ignore-errors -d "$folder" "$image" >/dev/null 2>&1
+    ;;
+  erofs)
+    need fsck.erofs erofs-utils || fail extract
+    as_root fsck.erofs --extract="$folder" --overwrite "$image" >/dev/null 2>&1
+    ;;
+  ext4)
+    need debugfs e2fsprogs || fail extract
+    debugfs -R "ls -p /" "$image" 2>/dev/null | cut -d/ -f6 | while read -r entry; do
+      case $entry in
+      "" | . | .. | lost+found) continue ;;
+      esac
+      as_root debugfs -R "rdump \"/$entry\" \"$folder\"" "$image" >/dev/null 2>&1
+    done
+    ;;
+  *)
+    fail unsupported
+    ;;
+  esac
+  if [ -f "$folder/LiveOS/rootfs.img" ] && [ ! -d "$folder/usr/bin" ]; then
+    mv "$folder/LiveOS/rootfs.img" "$work/inner.img"
+    as_root /bin/rm -rf "$folder"
+    unpack_image "$work/inner.img" "$folder"
+    rm -f "$work/inner.img"
+  fi
+}
+
+treeinfo() {
+  grep -m1 "^$1 *=" "$work/.treeinfo" | sed 's/^[^=]*= *//'
+}
+
+os_value() {
+  (
+    . "$rootfs/etc/os-release" 2>/dev/null || . "$rootfs/usr/lib/os-release" 2>/dev/null
+    eval echo "\${$1:-}"
+  )
+}
+
+install_desktop() {
+  echo "== STEP desktop"
+  case " $(os_value ID) $(os_value ID_LIKE) " in
+  *" arch "* | *" archarm "*)
+    conf=$rootfs/etc/pacman.conf
+    sed -i 's/^CheckSpace/#CheckSpace/' "$conf"
+    grep -q '^DisableSandbox' "$conf" || sed -i 's/^\[options\]/[options]\nDisableSandbox/' "$conf"
+    inside "$rootfs" /bin/sh -c 'pacman-key --init && pacman-key --populate && pacman -Syu --noconfirm --needed plasma-desktop konsole dolphin'
+    ;;
+  *" debian "* | *" ubuntu "*)
+    inside "$rootfs" /bin/sh -c 'apt-get update && apt-get install -y kde-plasma-desktop konsole'
+    ;;
+  *" fedora "* | *" rhel "*)
+    inside "$rootfs" /bin/sh -c 'dnf -y install gnome-shell gnome-terminal nautilus'
+    ;;
+  *)
+    return 1
+    ;;
+  esac
+}
+
+install_debian() {
+  codename=$(grep -E '^dists/[^/]+/Release$' "$work/list" | cut -d/ -f2 |
+    grep -vxE 'stable|testing|unstable|oldstable|sid' | head -1)
+  [ -n "$codename" ] || fail no-system
+  grep -q "^dists/$codename/main/binary-amd64/" "$work/list" && fail x86-installer
+  grep -q "^dists/$codename/main/binary-arm64/" "$work/list" || fail not-arm64
+  echo "== STEP extract"
+  mkdir -p "$work/cdrom"
+  bsdtar -xf "$iso" -C "$work/cdrom" dists pool || fail extract
+  rm -f "$iso"
+  echo "== STEP bootstrap"
+  need debootstrap debootstrap || fail bootstrap
+  if ! as_root /usr/sbin/debootstrap --arch=arm64 "$codename" "$rootfs" "file://$work/cdrom"; then
+    as_root /bin/rm -rf "$rootfs"
+    as_root /usr/sbin/debootstrap --arch=arm64 "$codename" "$rootfs" http://deb.debian.org/debian || fail bootstrap
+  fi
+  as_root /bin/rm -rf "$work/cdrom"
+  echo "deb http://deb.debian.org/debian $codename main" > "$rootfs/etc/apt/sources.list"
+  rm -f "$rootfs"/etc/apt/sources.list.d/*
+}
+
+install_anaconda() {
+  bsdtar -xf "$iso" -C "$work" .treeinfo images/install.img || fail extract
+  [ "$(treeinfo arch)" = x86_64 ] && fail x86-installer
+  [ "$(treeinfo arch)" = aarch64 ] || fail not-arm64
+  version=$(treeinfo version)
+  family=$(treeinfo name)
+  repos=""
+  if has BaseOS/repodata/repomd.xml; then
+    repos="BaseOS AppStream"
+  elif has repodata/repomd.xml; then
+    repos="Packages repodata"
+  fi
+  echo "== STEP extract"
+  mkdir -p "$work/repo"
+  if [ -n "$repos" ]; then
+    bsdtar -xf "$iso" -C "$work/repo" $repos || fail extract
+  fi
+  rm -f "$iso"
+  unpack_image "$work/images/install.img" "$work/helper"
+  rm -rf "$work/images"
+  [ -d "$work/helper/usr/bin" ] || fail extract
+
+  echo "== STEP bootstrap"
+  sources=""
+  if [ "$repos" = "BaseOS AppStream" ]; then
+    sources="--repofrompath=iso-base,file:///repo/BaseOS --repofrompath=iso-app,file:///repo/AppStream"
+  elif [ -n "$repos" ]; then
+    sources="--repofrompath=iso,file:///repo"
+  else
+    case $family in
+    Fedora*) sources="--repofrompath=fedora,https://dl.fedoraproject.org/pub/fedora/linux/releases/$version/Everything/aarch64/os/" ;;
+    *) fail no-system ;;
+    esac
+  fi
+  mkdir -p "$rootfs" "$work/helper/target" "$work/helper/repo" "$work/helper/usr/local/bin"
+  rm -f "$work/helper/etc/resolv.conf"
+  cp /etc/resolv.conf "$work/helper/etc/resolv.conf"
+  cat > "$work/helper/usr/local/bin/dd-dnf" <<'EOF'
+#!/bin/sh
+for program in /usr/bin/dnf5 /usr/bin/dnf /usr/bin/dnf-3; do
+  [ -x "$program" ] && exec "$program" "$@"
+done
+exec /usr/bin/python3 -c 'import sys; from dnf.cli import main; main.user_main(sys.argv[1:], exit_code=True)' "$@"
+EOF
+  chmod 755 "$work/helper/usr/local/bin/dd-dnf"
+  as_root /usr/local/bin/droiddeck-bwrap \
+    --bind "$work/helper" / \
+    --bind "$rootfs" /target \
+    --bind "$work/repo" /repo \
+    --dev-bind /dev /dev \
+    --proc /proc \
+    --bind /tmp /tmp \
+    --setenv HOME /root \
+    --setenv PATH "$system_path" \
+    /usr/local/bin/dd-dnf -y --installroot=/target --releasever="$version" \
+    --setopt=reposdir=/nonexistent --setopt=gpgcheck=0 --setopt=install_weak_deps=False \
+    $sources install @core gnome-shell gnome-terminal nautilus dbus-daemon || fail bootstrap
+  as_root /bin/rm -rf "$work/helper" "$work/repo"
+}
+
+install_live() {
+  echo "== STEP extract"
+  for name in $layers; do
+    bsdtar -xf "$iso" -C "$work" "$name" || fail extract
+  done
+  rm -f "$iso"
+  for name in $layers; do
+    unpack_image "$work/$name" "$rootfs"
+    rm -f "$work/$name"
+  done
+}
+
+install_archive() {
+  echo "== STEP extract"
+  mkdir -p "$rootfs"
+  as_root bsdtar -xpf "$iso" -C "$rootfs" || fail extract
+  rm -f "$iso"
+}
+
+choose_session() {
+  session=""
+  for file in "$rootfs"/usr/share/wayland-sessions/*.desktop; do
+    [ -f "$file" ] || continue
+    case $(basename "$file") in
+    plasma*)
+      session=$file
+      break
+      ;;
+    gnome*)
+      [ -z "$session" ] && session=$file
+      ;;
+    *)
+      case $(basename "${session:-gnome}") in
+      gnome*) session=$file ;;
+      esac
+      ;;
+    esac
+  done
+  title=""
+  command=""
+  if [ -n "$session" ]; then
+    title=$(grep -m1 '^Name=' "$session" | cut -d= -f2-)
+    command=$(grep -m1 '^Exec=' "$session" | cut -d= -f2-)
+  fi
+  case "$command" in
+  "" | *gnome*)
+    if [ -x "$rootfs/usr/bin/gnome-shell" ]; then
+      title=GNOME
+      command="gnome-shell --nested --wayland || gnome-shell --devkit --wayland"
+    fi
+    ;;
+  esac
+}
+
+case "${1:-}" in
+install)
+  iso=${2:-}
+  [ -f "$iso" ] || fail not-iso
+  as_root /bin/rm -rf "$work"
+  mkdir -p "$work" || fail extract
+
+  echo "== STEP read"
+  bsdtar -tf "$iso" 2>/dev/null | sed 's|^\./||; s|/$||' > "$work/list"
+  [ -s "$work/list" ] || fail not-iso
+
+  layers=""
+  for name in casper/filesystem.squashfs live/filesystem.squashfs LiveOS/squashfs.img \
+    arch/aarch64/airootfs.sfs arch/aarch64/airootfs.erofs arch/x86_64/airootfs.sfs arch/x86_64/airootfs.erofs; do
+    if has "$name"; then
+      layers=$name
+      break
+    fi
+  done
+  if [ -z "$layers" ]; then
+    for name in casper/minimal.squashfs casper/minimal.standard.squashfs; do
+      has "$name" && layers="$layers $name"
+    done
+  fi
+
+  if has etc/os-release || has usr/lib/os-release; then
+    install_archive
+  elif [ -n "$layers" ]; then
+    install_live
+  elif has images/install.img && has .treeinfo; then
+    install_anaconda
+  elif grep -qE '^dists/[^/]+/Release$' "$work/list" && grep -q '^pool/' "$work/list"; then
+    install_debian
+  else
+    fail no-system
+  fi
+
+  [ -d "$rootfs/usr/bin" ] || fail extract
+  [ -f "$rootfs/LiveOS/rootfs.img" ] && fail unsupported
+
+  echo "== STEP check"
+  machine=$(od -An -tu2 -j18 -N2 "$rootfs/usr/bin/ls" 2>/dev/null | tr -d ' ')
+  x86=""
+  if [ "$machine" = 62 ]; then
+    echo "== STEP fex"
+    as_root /usr/local/bin/droiddeck-fex-update >/dev/null || fail fex
+    : > "$rootfs/etc/ld.so.preload"
+    x86=" - x86_64, FEX"
+  elif [ "$machine" != 183 ]; then
+    fail not-arm64
+  fi
+  rm -f "$rootfs/etc/resolv.conf"
+  cp /etc/resolv.conf "$rootfs/etc/resolv.conf"
+
+  choose_session
+  if [ -z "$command" ]; then
+    install_desktop || fail no-wayland
+    choose_session
+  fi
+  [ -n "$command" ] || fail desktop
+
+  as_root /bin/rm -rf "$home"
+  mkdir -p "$home" || fail extract
+  echo "$title ($(os_value PRETTY_NAME)$x86)" > "$home/name"
+  mv "$rootfs" "$home/rootfs" || fail extract
+  echo "$command" > "$home/session"
+  as_root /bin/rm -rf "$work"
+  echo "== STEP done"
+  ;;
+run)
+  [ -f "$home/session" ] || { echo "== the .iso desktop is not installed"; exit 66; }
+  command=$(cat "$home/session")
+  echo "== desktop: $(cat "$home/name" 2>/dev/null), from an .iso"
+  runtime=${XDG_RUNTIME_DIR:-/tmp/runtime-root}
+  mkdir -p "$runtime"
+  watch='sleep 90; echo "== Plasma names on D-Bus: $(dbus-send --session --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.ListNames 2>&1 | grep -o "org\.kde\.[A-Za-z0-9.]*" | tr "\n" " ")"; if command -v plasmashell >/dev/null && ! pgrep -f "^[^ ]*plasmashell( |\$)" >/dev/null; then echo "== plasmashell did not start after 90 s, starting it"; pgrep -f "^[^ ]*ksmserver( |\$)" >/dev/null || ksmserver --no-lockscreen & plasmashell & fi'
+  command="($watch) & $command"
+  start='if command -v dbus-run-session >/dev/null 2>&1; then exec dbus-run-session -- /bin/sh -c "$0"; else exec /bin/sh -c "$0"; fi'
+  (
+    for t in 60 120 120; do
+      sleep $t
+      echo "== desktop processes:"
+      ps -eo pid,etime,rss,args | grep -E '[p]lasmashell|[k]win_wayland|[k]smserver|[p]lasma_session|[k]splash|[k]ded6|[k]activitymanagerd' | cut -c1-150
+    done
+  ) &
+  machine=$(od -An -tu2 -j18 -N2 "$home/rootfs/usr/bin/ls" 2>/dev/null | tr -d ' ')
+  if [ "$machine" = 62 ]; then
+    fex=$(/usr/local/bin/droiddeck-fex-update) || { echo "== FEX is not installed"; exit 1; }
+    echo "== FEX: $fex"
+    rm -rf "$home/rootfs/tmp/.X11-unix" "$home/rootfs/tmp/.ICE-unix" /tmp/.X11-unix /tmp/.ICE-unix
+    export FEX_ROOTFS=$home/rootfs
+    /usr/local/bin/FEXServer -k >/dev/null 2>&1 || true
+    unset LD_PRELOAD LD_LIBRARY_PATH
+    export HOME=/root USER=root PATH=$system_path XDG_RUNTIME_DIR=$runtime
+    export WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-wayland-0} XDG_SESSION_TYPE=wayland
+    export QT_QPA_PLATFORM=wayland GDK_BACKEND=wayland KWIN_COMPOSE=Q QT_QUICK_BACKEND=software LIBGL_ALWAYS_SOFTWARE=1
+    export QT_FORCE_STDERR_LOGGING=1
+    export QT_LOGGING_RULES="org.kde.plasma.session.debug=true;org.kde.startup.debug=true"
+    exec /usr/local/bin/FEX "$home/rootfs/usr/bin/bash" -c "$start" "$command"
+  fi
+  exec /usr/local/bin/droiddeck-bwrap \
+    --bind "$home/rootfs" / \
+    --dev-bind /dev /dev \
+    --proc /proc \
+    --ro-bind /sys /sys \
+    --bind /tmp /tmp \
+    --bind "$runtime" "$runtime" \
+    --setenv HOME /root \
+    --setenv USER root \
+    --setenv PATH "$system_path" \
+    --setenv XDG_RUNTIME_DIR "$runtime" \
+    --setenv WAYLAND_DISPLAY "${WAYLAND_DISPLAY:-wayland-0}" \
+    --setenv XDG_SESSION_TYPE wayland \
+    --setenv QT_QPA_PLATFORM wayland \
+    --setenv GDK_BACKEND wayland \
+    --setenv KWIN_COMPOSE Q \
+    --setenv QT_QUICK_BACKEND software \
+    --setenv LIBGL_ALWAYS_SOFTWARE 1 \
+    /bin/sh -c "$start" "$command"
+  ;;
+remove)
+  as_root /bin/rm -rf "$home" "$work" /opt/droiddeck-iso-incoming.iso
+  ;;
+*)
+  echo "usage: droiddeck-desktop-iso install <file.iso|rootfs.tar> | run | remove" >&2
+  exit 2
+  ;;
+esac
