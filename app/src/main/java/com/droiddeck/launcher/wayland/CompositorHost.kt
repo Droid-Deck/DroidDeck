@@ -71,6 +71,7 @@ object CompositorHost {
     ): Boolean {
         WaylandCompositor.nativeSetClockControl(java.io.File(context.filesDir, "${com.droiddeck.launcher.runtime.LinuxRuntime.DIR}/tmp/.dd-clock").path)
         xrHandoff.supersede()
+        flatBinding = Any()
         frameGenRearm.take()
         ownVsyncThread = SessionPrefs.vsyncThread(context)
         WaylandCompositor.nativeSetRenderOnCommit(SessionPrefs.renderOnCommit(context))
@@ -149,6 +150,7 @@ object CompositorHost {
     }
 
     private fun scheduleRearm(surface: Surface, rearm: () -> Unit) {
+        flatBinding = Any()
         frameGenRearm.schedule {
             if (attached === surface && surface.isValid && vsyncRunning) rearm()
         }
@@ -164,6 +166,13 @@ object CompositorHost {
     }
 
     private var attached: Surface? = null
+    private var flatBinding = Any()
+
+    // A failed XR transfer restores this binding. Reusing the Surface after a rebind does not.
+    internal fun frameGenBinding(): Any? {
+        check(Thread.holdsLock(this))
+        return if (started && attached?.isValid == true) flatBinding else null
+    }
 
     private val xrHandoff = XrHandoff(this)
 

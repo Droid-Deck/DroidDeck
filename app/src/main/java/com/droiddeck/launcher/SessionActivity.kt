@@ -895,7 +895,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var frameGenHasGameOverride by mutableStateOf(false)
     private var frameGenPip = false
     private val frameGenRequests = java.util.concurrent.atomic.AtomicInteger()
-    private val frameGenActivityGeneration = synchronized(frameGenGlobalLock) {
+    private val frameGenActivityGeneration = synchronized(CompositorHost) {
         frameGenGlobalGeneration.incrementAndGet()
     }
     @Volatile private var frameGenActivityActive = true
@@ -3998,7 +3998,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun applyFrameGen(force: Boolean = false) {
-        val request = synchronized(frameGenGlobalLock) {
+        val binding: Any
+        val request = synchronized(CompositorHost) {
+            binding = CompositorHost.frameGenBinding() ?: return
             if (force) frameGenForcePending.set(true)
             frameGenRequests.incrementAndGet()
         }
@@ -4006,7 +4008,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val pip = pipUi && mirrorRefreshLimit() <= 0
         Thread({
             val mode = if (pip) FrameGen.Mode.OFF else frameGenModeForActiveGame(request)
-            val needsApply = synchronized(frameGenGlobalLock) {
+            val needsApply = synchronized(CompositorHost) {
+                if (binding !== CompositorHost.frameGenBinding()) return@Thread
                 if (frameGenActivityGeneration != frameGenGlobalGeneration.get()) return@Thread
                 if (request != frameGenRequests.get()) return@Thread
                 if (!frameGenActivityActive || isFinishing || isDestroyed) return@Thread
@@ -4016,7 +4019,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     kotlin.math.abs(lastAppliedHz - hz) > 0.1f
             }
             val prepared = if (needsApply) FrameGen.prepareApply(this, mode) else null
-            val problem = synchronized(frameGenGlobalLock) {
+            val problem = synchronized(CompositorHost) {
+                if (binding !== CompositorHost.frameGenBinding()) return@Thread
                 if (frameGenActivityGeneration != frameGenGlobalGeneration.get()) return@Thread
                 if (request != frameGenRequests.get()) return@Thread
                 if (!frameGenActivityActive || isFinishing || isDestroyed) return@Thread
@@ -8190,7 +8194,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (drawerXr) com.droiddeck.launcher.session.xr.XrPanels.hideMenu()
         uiHandler.removeCallbacks(panelHeldCheck)
         uiHandler.removeCallbacks(panelHeldRetry)
-        synchronized(frameGenGlobalLock) {
+        synchronized(CompositorHost) {
             frameGenActivityActive = false
             frameGenRequests.incrementAndGet()
         }
@@ -8350,7 +8354,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         private const val BOTTOM_RECOVERY_MS = 1_000L
         private const val BOTTOM_RECOVERY_TRIES = 3
         private const val TAG = "SessionActivity"
-        private val frameGenGlobalLock = Any()
         private val frameGenGlobalGeneration = java.util.concurrent.atomic.AtomicLong(0L)
         private var startedScreens = 0
         @Volatile private var activeInstallWorker: Any? = null

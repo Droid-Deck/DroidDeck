@@ -7,6 +7,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -49,6 +51,33 @@ class CompositorHostResizeTest {
         assertEquals(0, calls)
         callbacks.last().run()
         assertEquals(1, calls)
+    }
+
+    @Test fun preparedFlatWorkerSurvivesRollbackButLosesItsBindingOnXrActivation() {
+        val host = CompositorHost::class.java
+        val texture = SurfaceTexture(0)
+        val surface = Surface(texture)
+        val handoff = XrHandoff(CompositorHost)
+        fun capture() = synchronized(CompositorHost) { CompositorHost.frameGenBinding() }
+        fun transfer(released: Boolean) = handoff.transfer(
+            suspendScreen = { {} },
+            awaitRelease = { released },
+            activate = { ReflectionHelpers.setStaticField(host, "attached", null as Surface?) },
+        )
+        try {
+            ReflectionHelpers.setStaticField(host, "started", true)
+            ReflectionHelpers.setStaticField(host, "attached", surface)
+            val binding = checkNotNull(capture())
+            assertThrows(IllegalStateException::class.java) { transfer(false) }
+            assertSame(binding, capture())
+            assertTrue(transfer(true))
+            assertNull(capture())
+        } finally {
+            ReflectionHelpers.setStaticField(host, "started", false)
+            ReflectionHelpers.setStaticField(host, "attached", null as Surface?)
+            surface.release()
+            texture.release()
+        }
     }
 
     @Test fun staleHolderCannotRestartTheFlatClockOrReplaceAnotherSurface() {
