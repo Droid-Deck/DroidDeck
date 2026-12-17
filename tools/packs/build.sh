@@ -79,7 +79,7 @@ fetch "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_land
 cp "$here/tracking/hand_landmarker_lite.task" "$work/tracking/"
 [ "$(sha256 "$work/tracking/hand_landmarker_lite.task")" = 173c0f47ecee7e935bd4a1e93aa580756b4180c1307c07d709313e82c28672c8 ] || {
     echo "checksum mismatch for hand_landmarker_lite.task" >&2; exit 1; }
-fetch "https://repo1.maven.org/maven2/org/opencv/opencv/${OPENCV_VERSION}/opencv-${OPENCV_VERSION}.aar" \
+fetch "https://repo.maven.apache.org/maven2/org/opencv/opencv/${OPENCV_VERSION}/opencv-${OPENCV_VERSION}.aar" \
     "$OPENCV_AAR_SHA256" "$work/opencv.aar"
 fetch "https://dl.google.com/dl/android/maven2/com/google/mediapipe/tasks-core/${MEDIAPIPE_VERSION}/tasks-core-${MEDIAPIPE_VERSION}.aar" \
     "$MEDIAPIPE_AAR_SHA256" "$work/tasks-core.aar"
