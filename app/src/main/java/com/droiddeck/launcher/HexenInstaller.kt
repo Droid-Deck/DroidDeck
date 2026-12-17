@@ -94,7 +94,7 @@ internal object HexenInstaller {
         }
     }
 
-    private fun fetch(work: File, part: JSONObject, progress: (Long) -> Unit) {
+    internal fun fetch(work: File, part: JSONObject, progress: (Long) -> Unit) {
         val size = part.getLong("size")
         val offset = part.optLong("offset", -1)
         val tmp = File(work, "download.tmp")

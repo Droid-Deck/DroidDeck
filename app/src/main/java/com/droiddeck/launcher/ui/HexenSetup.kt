@@ -8,6 +8,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.droiddeck.launcher.HexenInstaller
 import com.droiddeck.launcher.HexenPack
+import com.droiddeck.launcher.NssPack
 import com.droiddeck.launcher.R
 
 @Composable
@@ -21,6 +22,41 @@ internal fun HexenSetup(supported: Boolean, available: Boolean) {
                 ProcessorRow(false, available, detail = true)
         }
         ProcessorRow(true, true)
+    }
+    if (android.os.Build.VERSION.SDK_INT >= 31 &&
+        (android.os.Build.SOC_MODEL.startsWith("SM8750") || android.os.Build.SOC_MODEL == "CQ8725S" ||
+            com.droiddeck.launcher.session.UpscaleComponent.npuArch() == "v79")) NssSetup()
+}
+
+@Composable
+internal fun NssSetup() {
+    val context = LocalContext.current
+    val job by NssPack.state.collectAsState()
+    val ready = remember(job) { NssPack.ready(context) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) NssPack.install(context, uri)
+    }
+    SettingsGroup(stringResource(R.string.nss_title)) {
+        SettingsRow(stringResource(R.string.nss_model), when {
+            ready -> stringResource(R.string.nss_installed)
+            job != null -> stringResource(job!!.message, job!!.percent)
+            else -> stringResource(R.string.nss_setup)
+        }, hintLines = 5) {
+            if (!ready) PadTextButton(enabled = job?.busy != true, onClick = { NssPack.install(context, null) }) {
+                Text(stringResource(R.string.nss_install))
+            }
+        }
+        if (!ready) SettingsRow(stringResource(R.string.nss_file), NssPack.MODEL) {
+            PadTextButton(enabled = job?.busy != true, onClick = { picker.launch(arrayOf("*/*")) }) {
+                Text(stringResource(R.string.nss_import))
+            }
+        }
+        SettingsRow(stringResource(R.string.nss_license), null) {
+            val browser = androidx.compose.ui.platform.LocalUriHandler.current
+            PadTextButton(onClick = { browser.openUri(NssPack.SOURCE) }) {
+                Text(stringResource(R.string.nss_source))
+            }
+        }
     }
 }
 
