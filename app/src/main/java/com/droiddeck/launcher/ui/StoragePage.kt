@@ -569,7 +569,10 @@ private fun CleanUpDialog(report: StorageReport, sessionRunning: Boolean, onDism
                         },
                     )
                 }
-                if (selectable.isEmpty()) Text(stringResource(R.string.storage_nothing_to_clean), fontSize = 14.sp, color = colors.onBackground)
+                if (selectable.isEmpty()) Text(
+                    stringResource(if (available.isEmpty()) R.string.storage_nothing_to_clean else R.string.storage_only_game_files),
+                    fontSize = 14.sp, color = colors.onBackground,
+                )
                 selectable.forEachIndexed { i, item ->
                     val on = item in picked
                     CleanRow(
