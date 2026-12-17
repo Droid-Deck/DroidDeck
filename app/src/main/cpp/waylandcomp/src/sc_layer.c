@@ -1396,14 +1396,24 @@ static struct queued queued_pop(void) {
     return q;
 }
 
+static void cancel_picture(struct sc_layer_feedback *f) {
+    if (f->finish) f->finish(f->data, 0);
+    /* Leave the watched fence in place. The pump still owns the display buffers. */
+    *f = (struct sc_layer_feedback){.cancelled = 1};
+}
+
 void sc_layer_surface_gone(const void *owner) {
     if (!owner) return;
     for (int i = 0; i < g_queued_n; i++) {
         struct sc_layer_feedback *f = &g_queued[i].feedback;
-        if (f->owner != owner) continue;
-        if (f->finish) f->finish(f->data, 0);
-        /* Leave the watched fence in place. The pump still owns the display buffers. */
-        *f = (struct sc_layer_feedback){.cancelled = 1};
+        if (f->owner == owner) cancel_picture(f);
+    }
+}
+
+void sc_layer_select_surface(const void *owner) {
+    for (int i = 0; i < g_queued_n; i++) {
+        struct sc_layer_feedback *f = &g_queued[i].feedback;
+        if (f->owner && f->owner != owner) cancel_picture(f);
     }
 }
 

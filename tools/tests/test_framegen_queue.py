@@ -144,6 +144,13 @@ class FramegenQueueTest(unittest.TestCase):
         self.assertLess(add.index('dl->below = dl->top'), add.index('dl->top = s'))
         self.assertIn('over ? dl.below : dl.top', function(text, 'render_scene'))
 
+    def test_new_fullscreen_owner_cancels_the_old_pictures_before_pumping(self):
+        self.check('handoff')
+        scene = function((SRC / 'compositor.c').read_text(), 'render_scene')
+        self.assertLess(scene.index('sc_layer_select_surface(NULL)'), scene.index('sc_layer_present_generated(dl.d,'))
+        self.assertLess(scene.index('sc_layer_select_surface(framegen && li >= 0 ? ls : NULL)'),
+                        scene.index('sc_layer_present_generated(&dl.d[li]'))
+
     def test_failed_fence_watch_discards_unfinished_pictures_and_recovers(self):
         self.check('watch')
 

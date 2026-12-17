@@ -760,6 +760,23 @@ static void surface_gone(void) {
     assert(nshown == 6 && shown[5] == 49 && presented == 5 && discarded == 2);
 }
 
+static void handoff(void) {
+    struct surface a = {0}, b = {0};
+    tracked_frame(&a, 1);
+    tracked_frame(&a, 0);
+    finish(1);
+    sc_layer_select_surface(&b);   /* both windows stay mapped */
+    tracked_frame(&b, 2);          /* pumps the ready picture of a */
+    assert(!nshown && !presented && discarded == 1 && completed == 1);
+    sc_layer_select_surface(&b);
+    between(2);
+    assert(nshown == 3 && shown[2] == 39 && presented == 2 && discarded == 1);
+    tracked_frame(&b, 4);
+    sc_layer_select_surface(NULL);
+    between(1);
+    assert(nshown == 3 && presented == 2 && discarded == 5);
+}
+
 static void watch_failure(void) {
     struct surface s = {0};
     tracked_frame(&s, 1);
@@ -847,6 +864,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "surface-gone")) surface_gone();
     else if (!strcmp(name, "overlay")) overlay();
     else if (!strcmp(name, "watch")) watch_failure();
+    else if (!strcmp(name, "handoff")) handoff();
     else if (!strcmp(name, "feedback-backlog")) feedback_backlog();
     else if (!strcmp(name, "feedback-refused")) feedback_refused();
     else if (!strcmp(name, "export-lost")) export_lost();

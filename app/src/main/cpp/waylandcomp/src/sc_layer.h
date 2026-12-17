@@ -38,6 +38,7 @@ struct sc_layer_feedback {
     void *data;
 };
 void sc_layer_surface_gone(const void *owner);
+void sc_layer_select_surface(const void *owner);
 
 struct sc_layer_submission {
     struct sc_layer_feedback *queued;
