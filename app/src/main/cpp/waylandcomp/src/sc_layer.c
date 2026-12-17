@@ -1849,7 +1849,9 @@ static void queue_drop(struct layer *l) {
     pool_shrink(l);
 }
 
-int sc_layer_queue_fd(void) { return g_queued_n ? g_queued[0].fd : -1; }
+int sc_layer_queue_fd(void) {
+    return !vkp_completion_unknown() && g_queued_n ? g_queued[0].fd : -1;
+}
 
 static int place_generated(struct layer *l, int n, int rw, int rh, const struct vkp_hdr_frame *hf,
                            int scene_w, int scene_h, int composed, const struct droiddeck_color *color) {
@@ -1989,7 +1991,7 @@ static int place_queued_direct(struct layer *l, int make_room, int pw, int ph, i
     return 1;
 }
 
-void sc_layer_queue_pump(int make_room) {
+static void pump_queued_frames(int make_room) {
     struct layer *l = layer_of(SC_LAYER_GAME);
     int rw = 0, rh = 0, n;
     t2_flush_retired();
@@ -2056,6 +2058,13 @@ void sc_layer_queue_pump(int make_room) {
         if (!ready) vkp_pass_abort();
         else place_generated(l, n, rw, rh, NULL, g_queue_w, g_queue_h, 1, NULL);
     }
+}
+
+void sc_layer_queue_pump(int make_room) {
+    /* A picture's ready fence does not end device-wide quarantine.
+     * Leave queued pictures and their GPU resources retained. */
+    if (vkp_completion_unknown()) return;
+    pump_queued_frames(make_room);
 }
 
 int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const struct vkp_hdr_frame *hf,

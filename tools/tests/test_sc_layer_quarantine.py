@@ -92,7 +92,34 @@ static void vkp_image_destroy(struct vkp_image *img) {
     ++destroyed;
     free(img);
 }
+static struct { int fd; } g_queued[1];
+static int g_queued_n;
+static unsigned queue_pumps;
+static void pump_queued_frames(int make_room) {
+    assert(make_room == 0);
+    ++queue_pumps;
+}
 /* PRODUCTION_FUNCTIONS */
+static int test_late_picture(void) {
+    int picture[2];
+    assert(pipe(picture) == 0);
+    g_queued[0].fd = picture[0];
+    g_queued_n = 1;
+    g_dev_state = 1;
+    assert(sc_layer_queue_fd() == picture[0]);
+    sc_layer_queue_pump(0);
+    assert(queue_pumps == 1);
+    g_dev_state = -3;
+    sc_layer_window_gone();
+    assert(write(picture[1], "x", 1) == 1);
+    sc_layer_queue_pump(0);
+    assert(sc_layer_queue_fd() == -1);
+    assert(queue_pumps == 1 && g_queued_n == 1);
+    assert(g_queued[0].fd == picture[0] && fcntl(picture[0], F_GETFD) >= 0);
+    close(picture[0]);
+    close(picture[1]);
+    return 0;
+}
 static int test_handoff(const char *test) {
     ANativeWindow window = {.refs = 2};
     g_window = &window;
@@ -112,6 +139,7 @@ static int test_handoff(const char *test) {
     return 0;
 }
 int main(int argc, char **argv) {
+    if (argc == 2 && strcmp(argv[1], "late-picture") == 0) return test_late_picture();
     if (argc == 2) return test_handoff(argv[1]);
     assert(argc == 4);
     g_dev_state = atoi(argv[1]); api.state = atoi(argv[2]);
@@ -177,6 +205,8 @@ class ScLayerQuarantineTest(unittest.TestCase):
                                 function(sc, 'layer_of'),
                                 function(sc, 'drain_and_free_pools'),
                                 function(sc, 'sc_layer_window_gone'),
+                                function(sc, 'sc_layer_queue_fd'),
+                                function(sc, 'sc_layer_queue_pump'),
                                 function(vk, 'vk_present_set_window'),
                                 function(vk, 'finish_window_request'),
                                 function(vk, 'vkp_wait_window_request'),
@@ -209,6 +239,11 @@ class ScLayerQuarantineTest(unittest.TestCase):
                 result = subprocess.run([str(self.binary), case],
                                         capture_output=True, text=True, timeout=10)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_late_picture_cannot_be_pumped_or_rearmed_in_quarantine(self):
+        result = subprocess.run([str(self.binary), 'late-picture'],
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_unknown_completion_retains_ahb_image_fd_and_layer(self):
         self.run_scenario(-3)
