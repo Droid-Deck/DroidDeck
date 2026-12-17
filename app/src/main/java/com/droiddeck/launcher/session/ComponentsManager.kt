@@ -963,7 +963,24 @@ object ComponentsManager {
                     }
                     if (comp == "dxvk" && auto && !q.optBoolean("bridge") &&
                         hardwareDxvk(context) && SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO) {
-                        comps.remove(comp)
+                        val active = state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)
+                        val selected = active?.optString("file").orEmpty()
+                        val selectedPackage = File(packagesDir(context), selected)
+                        val original = File(originalsDir(context), "${pid}/${safeName(p.version)}/$comp.wcp")
+                        val reconciled = runCatching {
+                            when {
+                                active?.optString("protonVersion") == p.version && selected.endsWith(".wcp") && selectedPackage.isFile -> {
+                                    installFiles(context, p.dir, comp, selectedPackage)
+                                    active.put("files", JSONObject(fingerprint(p.dir, comp) as Map<*, *>))
+                                }
+                                original.isFile -> {
+                                    installFiles(context, p.dir, comp, original)
+                                    state.optJSONObject("active")?.optJSONObject(pid)?.remove(comp)
+                                }
+                                else -> error("No recorded DXVK package or original is available to reconcile")
+                            }
+                        }.onFailure { Log.w(TAG, "reconcile cancelled DXVK apply for ${p.name}", it) }.isSuccess
+                        if (reconciled) comps.remove(comp)
                         continue
                     }
                     var applied = false
