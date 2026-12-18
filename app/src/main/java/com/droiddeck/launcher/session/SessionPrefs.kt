@@ -541,6 +541,12 @@ object SessionPrefs {
         prefs(context).edit().putString("storesTabHidden", hidden.joinToString(",")).apply()
     }
 
+    fun moreTabRows(context: Context): Boolean = prefs(context).getBoolean("moreTabRows", false)
+
+    fun setMoreTabRows(context: Context, rows: Boolean) {
+        prefs(context).edit().putBoolean("moreTabRows", rows).apply()
+    }
+
     fun navTabOrder(context: Context): List<String> = idList(prefs(context).getString("navTabOrder", null))
 
     fun setNavTabOrder(context: Context, order: List<String>) {
