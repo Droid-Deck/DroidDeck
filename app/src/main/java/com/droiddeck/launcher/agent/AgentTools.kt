@@ -11,10 +11,10 @@ import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.TimeUnit
 
-/** Claude Code's MCP servers and skills in the userland, through its own CLI and skills folder. */
+//  Claude Code's MCP servers and skills in the userland, through its own CLI and skills folder.
 internal object AgentTools {
     data class Server(val name: String, val target: String, val status: String) {
-        /** Connectors come from the claude.ai account and are managed there, not by the CLI. */
+        //  Connectors come from the claude.ai account and are managed there, not by the CLI.
         val account get() = name.startsWith("claude.ai ")
     }
 
@@ -35,7 +35,7 @@ internal object AgentTools {
         SERVER.find(line.trim())?.destructured?.let { (name, target, status) -> Server(name, target, status) }
     }
 
-    /** A URL is added as an HTTP server; anything else is the command that starts a stdio server. */
+    //  A URL is added as an HTTP server; anything else is the command that starts a stdio server.
     internal fun addCommand(name: String, target: String): List<String> {
         val t = target.trim()
         val base = listOf(ClaudeCode.binary, "mcp", "add", "--scope", "user")
@@ -43,7 +43,7 @@ internal object AgentTools {
         else base + listOf(name.trim(), "--") + words(t)
     }
 
-    /** Splits a command line the way a shell would for quotes and backslashes, without expanding anything. */
+    //  Splits a command line the way a shell would for quotes and backslashes, without expanding anything.
     internal fun words(line: String): List<String> {
         val words = mutableListOf<String>()
         val word = StringBuilder()
@@ -103,7 +103,7 @@ internal object AgentTools {
         return deleteTree(dir.toPath())
     }
 
-    /** Deletes [path] and what is under it; a symbolic link is removed itself, never what it points to. */
+    //  Deletes [path] and what is under it; a symbolic link is removed itself, never what it points to.
     internal fun deleteTree(path: Path): Boolean = runCatching {
         if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return@runCatching true
         Files.walkFileTree(path, object : SimpleFileVisitor<Path>() {
