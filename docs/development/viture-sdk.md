@@ -149,6 +149,10 @@ brightness, volume, and sunblock. Unsupported hardware tabs are hidden. Recenter
 is the first action on every session tab while head tracking is enabled for a
 3DoF/6DoF virtual screen or SteamVR.
 
+If reconnecting the glasses changes the tracking origin, the phone and glasses
+can both show **Recenter needed**. Look straight ahead and tap **Recenter** on
+the phone. The recovery screen closes once tracking stabilizes.
+
 Display saves **2D resolution** and **3D resolution**; VR saves **VR resolution**. Values are per eye: 1920 x 1080 or, on tall VITURE
 models, 1920 x 1200. Automatic keeps the existing model default; VR defaults to
 following the active 2D/3D preference. Home settings expose all three profiles,
