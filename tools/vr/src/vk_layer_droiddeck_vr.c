@@ -1072,6 +1072,7 @@ static void trace_sem(const char *what, VkSemaphore sem, uint64_t value) {
 static pthread_mutex_t g_trk_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_trk_cond = PTHREAD_COND_INITIALIZER;
 static struct tracked *g_trk;
+static int g_pace_compositor;
 static struct droiddeck_present_sync *g_sync;
 static pthread_once_t g_sync_once = PTHREAD_ONCE_INIT;
 
@@ -1120,6 +1121,9 @@ static void sync_init(void) {
     pthread_t t;
     if (pthread_create(&t, NULL, completer, s) != 0) { munmap(m, DROIDDECK_PRESENT_SYNC_SIZE); return; }
     pthread_detach(t);
+    const char *pace = getenv("DROIDDECK_VR_PACE_SUBMITS");
+    g_pace_compositor = pace && !strcmp(pace, "1");
+    if (g_pace_compositor) say("%s", "bounded compositor submit pacing enabled");
     g_sync = s;
     say("%s", "frames go to the presenter once their GPU work is done");
 }
@@ -1147,6 +1151,15 @@ static void track_forget_device(VkDevice dev) {
     pthread_mutex_unlock(&g_trk_lock);
 }
 
+static VkResult finish_submit(struct tracked *slot, VkResult result, int pace) {
+    // Keep the fence reserved until the wait ends. The completion thread can reset it once published.
+    VkResult waited = VK_SUCCESS;
+    if (result == VK_SUCCESS && pace)
+        waited = slot->wait(slot->dev, 1, &slot->fence, VK_TRUE, 10000000ull);
+    track_submitted(slot, result);
+    return waited == VK_ERROR_DEVICE_LOST ? waited : result;
+}
+
 static VkResult submit_tracked(PFN_vkQueueSubmit next, VkQueue q, uint32_t count, const VkSubmitInfo *submits, VkFence fence) {
     if (strcmp(program_invocation_short_name, "vrcompositor")) return next(q, count, submits, fence);
     pthread_once(&g_sync_once, sync_init);
@@ -1157,8 +1170,10 @@ static VkResult submit_tracked(PFN_vkQueueSubmit next, VkQueue q, uint32_t count
     const VkFence mine = slot->fence;
     VkResult r = next(q, count, submits, fence ? fence : mine);
     if (r == VK_SUCCESS && fence) r = next(q, 0, NULL, mine);
-    track_submitted(slot, r);
-    return r;
+    int pace = g_pace_compositor && count;
+    for (uint32_t i = 0; pace && i < count; i++)
+        if (submits[i].waitSemaphoreCount) pace = 0;
+    return finish_submit(slot, r, pace);
 }
 
 static VkResult submit2_tracked(PFN_vkQueueSubmit2 next, VkQueue q, uint32_t count, const VkSubmitInfo2 *submits, VkFence fence) {
@@ -1171,8 +1186,10 @@ static VkResult submit2_tracked(PFN_vkQueueSubmit2 next, VkQueue q, uint32_t cou
     const VkFence mine = slot->fence;
     VkResult r = next(q, count, submits, fence ? fence : mine);
     if (r == VK_SUCCESS && fence) r = next(q, 0, NULL, mine);
-    track_submitted(slot, r);
-    return r;
+    int pace = g_pace_compositor && count;
+    for (uint32_t i = 0; pace && i < count; i++)
+        if (submits[i].waitSemaphoreInfoCount) pace = 0;
+    return finish_submit(slot, r, pace);
 }
 
 static VkResult VKAPI_CALL QueueSubmit(VkQueue q, uint32_t count, const VkSubmitInfo *submits, VkFence fence) {

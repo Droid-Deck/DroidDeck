@@ -22,7 +22,10 @@ static VkResult VKAPI_CALL create(VkDevice d, const VkFenceCreateInfo *ci, const
 }
 static VkResult VKAPI_CALL wait_fence(VkDevice d, uint32_t n, const VkFence *f, VkBool32 all, uint64_t timeout) {
     assert(d == device && n == 1 && all);
-    assert(timeout == 0);
+    if (timeout) {
+        assert(g_pace_compositor && timeout == 10000000ull);
+        assert(g_trk->state == TRACK_RESERVED && g_trk->fence == *f);
+    }
     waits_seen++;
     return fake(*f)->result;
 }
@@ -101,8 +104,9 @@ static void scenario(int modern, VkFence fence, VkResult submitStatus, VkResult 
     VkResult r = modern ? submit2_tracked(submit2, (VkQueue)device, 1, &info2, fence)
                         : submit_tracked(submit1, (VkQueue)device, 1, &info, fence);
     VkResult tracking = submitStatus == VK_SUCCESS && fence ? markerStatus : submitStatus;
-    assert(r == tracking);
-    assert(waits_seen == 0);
+    int paced = g_pace_compositor && tracking == VK_SUCCESS;
+    assert(r == (paced && completeStatus == VK_ERROR_DEVICE_LOST ? VK_ERROR_DEVICE_LOST : tracking));
+    assert(waits_seen == (unsigned)paced);
     assert(markers_seen == (submitStatus == VK_SUCCESS && fence ? 1u : 0u));
     assert(submits_seen == 1 + markers_seen);
     if (tracking == VK_SUCCESS) {
@@ -151,6 +155,7 @@ static void wait_before_signal(int modern) {
     VkQueue signalling = (VkQueue)&dispatch;
     dependency_queue = (VkQueue)device;
     dependency_fence = VK_NULL_HANDLE;
+    waits_seen = 0;
     VkSemaphore semaphore = (VkSemaphore)(uintptr_t)123;
     uint64_t value = 1;
     VkPipelineStageFlags stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
@@ -170,6 +175,7 @@ static void wait_before_signal(int modern) {
         .signalSemaphoreInfoCount = 1, .pSignalSemaphoreInfos = &dependency };
     assert((modern ? submit2_tracked(dependent_submit2, dependency_queue, 1, &wait2, VK_NULL_HANDLE)
                    : submit_tracked(dependent_submit1, dependency_queue, 1, &wait, VK_NULL_HANDLE)) == VK_SUCCESS);
+    assert(!waits_seen);
     uint32_t done;
     assert(track_pool_reap(g_trk, g_sync->issued, &done));
     assert(done == g_sync->issued - 1);
@@ -188,15 +194,18 @@ int main(void) {
     g_sync = &sync;
     pthread_once(&g_sync_once, no_init);
     program_invocation_short_name = "vrcompositor";
-    for (int modern = 0; modern < 2; modern++) {
-        scenario(modern, VK_NULL_HANDLE, VK_SUCCESS, VK_SUCCESS, VK_SUCCESS);
-        scenario(modern, caller_fence, VK_SUCCESS, VK_SUCCESS, VK_SUCCESS);
-        scenario(modern, VK_NULL_HANDLE, VK_SUCCESS, VK_SUCCESS, VK_TIMEOUT);
-        scenario(modern, caller_fence, VK_SUCCESS, VK_SUCCESS, VK_ERROR_DEVICE_LOST);
-        scenario(modern, caller_fence, VK_ERROR_DEVICE_LOST, VK_SUCCESS, VK_SUCCESS);
-        scenario(modern, caller_fence, VK_SUCCESS, VK_ERROR_DEVICE_LOST, VK_SUCCESS);
+    for (int pace = 0; pace < 2; pace++) {
+        g_pace_compositor = pace;
+        for (int modern = 0; modern < 2; modern++) {
+            scenario(modern, VK_NULL_HANDLE, VK_SUCCESS, VK_SUCCESS, VK_SUCCESS);
+            scenario(modern, caller_fence, VK_SUCCESS, VK_SUCCESS, VK_SUCCESS);
+            scenario(modern, VK_NULL_HANDLE, VK_SUCCESS, VK_SUCCESS, VK_TIMEOUT);
+            scenario(modern, caller_fence, VK_SUCCESS, VK_SUCCESS, VK_ERROR_DEVICE_LOST);
+            scenario(modern, caller_fence, VK_ERROR_DEVICE_LOST, VK_SUCCESS, VK_SUCCESS);
+            scenario(modern, caller_fence, VK_SUCCESS, VK_ERROR_DEVICE_LOST, VK_SUCCESS);
+        }
+        assert(freed == 12u * (pace + 1));
     }
-    assert(freed == 12);
     wait_before_signal(0);
     wait_before_signal(1);
     for (int modern = 0; modern < 2; modern++) {
@@ -217,5 +226,5 @@ int main(void) {
     submit_result = VK_SUCCESS; waits_seen = 0;
     assert(submit_tracked(submit1, (VkQueue)device, 1, &info, caller_fence) == VK_SUCCESS);
     assert(submits_seen == 1 && waits_seen == 0 && !g_trk);
-    puts("PASS: compositor submissions stay asynchronous, preserve caller fences, and allow later cross-queue signals");
+    puts("PASS: compositor pacing preserves caller fences and allows later cross-queue signals");
 }

@@ -35,6 +35,7 @@ quest_settings() {
 configure_graphics() {
     case "$(cat /sys/class/kgsl/kgsl-3d0/gpu_model 2>/dev/null)" in
         Adreno840*)
+            export DROIDDECK_VR_PACE_SUBMITS=1
             export TU_DEBUG="$(
                 IFS=', '
                 set -f
