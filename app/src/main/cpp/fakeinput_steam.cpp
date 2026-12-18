@@ -1,4 +1,3 @@
-//
 // Taken from WinNative (maxjivi05, main 0cfc070b + feature/wayland-gamescope
 // through f1f34cd7, 2026-09-14..19), GPL-3.0.
 
