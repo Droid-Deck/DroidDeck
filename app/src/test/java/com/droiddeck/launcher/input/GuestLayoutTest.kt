@@ -147,6 +147,35 @@ class GuestLayoutTest {
         assertEquals(listOf(44 to true), sent)
     }
 
+    private fun russian(): Layout {
+        val chars = us()
+        chars[KeyEvent.KEYCODE_Q] = intArrayOf(0x439, 0x419, 0, 0)
+        chars[KeyEvent.KEYCODE_A] = intArrayOf(0x444, 0x424, 0, 0)
+        for (c in "WERTYUIOPSDFGHJKLZXCVBNM") chars[KeyEvent.KEYCODE_A + (c - 'A')] = intArrayOf(0x430 + (c - 'A'), 0x410 + (c - 'A'), 0, 0)
+        return Layout(emptyMap(), chars)
+    }
+
+    @Test fun charactersTheLayoutCannotTypeGoAsText() {
+        GuestLayout.active = russian().build(deviceId = 7)!!
+        val sent = mutableListOf<Pair<Int, Boolean>>()
+        val text = mutableListOf<String>()
+        assertTrue(GuestKeys.send(event(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, 9), sendText = { text += it }) { c, d -> sent += c to d })
+        assertTrue(GuestKeys.send(event(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A, 9), sendText = { text += it }) { c, d -> sent += c to d })
+        assertEquals(listOf("a"), text)
+        assertEquals(emptyList<Pair<Int, Boolean>>(), sent)
+        assertFalse(GuestKeys.send(event(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, 9)) { c, d -> sent += c to d })
+        assertEquals(emptyList<Pair<Int, Boolean>>(), sent)
+    }
+
+    @Test fun aReleaseWithoutALayoutUndoesTheActiveLayoutsPress() {
+        val layout = german().build(deviceId = 7)!!
+        GuestLayout.active = layout
+        val sent = mutableListOf<Pair<Int, Boolean>>()
+        assertTrue(GuestKeys.send(event(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_Z, 7), layout) { c, d -> sent += c to d })
+        assertTrue(GuestKeys.send(event(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_Z, 7), null) { c, d -> sent += c to d })
+        assertEquals(listOf(21 to true, 21 to false), sent)
+    }
+
     @Test fun keysWithoutLayoutCharactersKeepTheirUsualCodes() {
         GuestLayout.active = german().build(deviceId = 7)!!
         val sent = mutableListOf<Pair<Int, Boolean>>()

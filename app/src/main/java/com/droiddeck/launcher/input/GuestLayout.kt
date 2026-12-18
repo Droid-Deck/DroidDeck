@@ -175,15 +175,28 @@ class GuestLayout private constructor(
 
     private val held = HashMap<Long, Int>()
 
-    private fun pressFor(event: KeyEvent): Press? {
-        if (fromLayoutKeyboard(event)) return position(event.keyCode).takeIf { it > 0 }?.let { Press(it, emptyList()) }
+    fun untypable(event: KeyEvent): Int {
+        if (fromLayoutKeyboard(event)) return 0
+        val ch = typedChar(event)
+        return if (ch > 0 && ch and KeyCharacterMap.COMBINING_ACCENT == 0 && ch !in typed) ch else 0
+    }
+
+    private fun typedChar(event: KeyEvent): Int {
         val meta = event.metaState
         val physical = event.deviceId > 0
         val ralt = physical && meta and KeyEvent.META_ALT_RIGHT_ON != 0
         val lookup = (meta and KeyEvent.META_SHIFT_MASK) or
             (if (physical) 0 else meta and KeyEvent.META_CAPS_LOCK_ON) or
             (if (ralt) KeyEvent.META_ALT_ON or KeyEvent.META_ALT_RIGHT_ON else 0)
-        val ch = event.getUnicodeChar(lookup)
+        return event.getUnicodeChar(lookup)
+    }
+
+    private fun pressFor(event: KeyEvent): Press? {
+        if (fromLayoutKeyboard(event)) return position(event.keyCode).takeIf { it > 0 }?.let { Press(it, emptyList()) }
+        val meta = event.metaState
+        val physical = event.deviceId > 0
+        val ralt = physical && meta and KeyEvent.META_ALT_RIGHT_ON != 0
+        val ch = typedChar(event)
         if (ch <= 0 || ch and KeyCharacterMap.COMBINING_ACCENT != 0) return null
         val (evdev, level) = typing(ch) ?: return null
         val shifts = if (!physical) emptyList() else listOfNotNull(
