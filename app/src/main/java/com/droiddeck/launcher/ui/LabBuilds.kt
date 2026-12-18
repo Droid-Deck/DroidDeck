@@ -42,10 +42,8 @@ import com.droiddeck.launcher.R
 import com.droiddeck.launcher.core.WirelessAdbFix
 import com.droiddeck.launcher.lab.LabOverlay
 
-/**
- * Lab builds on this device: the one in use, one waiting for a restart, and the kept ones.
- * [onRebuild] offers to build a kept one again for this install, when something can.
- */
+// Lab builds on this device: the one in use, one waiting for a restart, and the kept ones.
+// [onRebuild] offers to build a kept one again for this install, when something can.
 @Composable
 internal fun LabBuilds(sessionRunning: Boolean = false, header: (@Composable () -> Unit)? = null, onRebuild: ((LabOverlay.Info) -> Unit)? = null) {
     val context = LocalContext.current
@@ -62,7 +60,7 @@ internal fun LabBuilds(sessionRunning: Boolean = false, header: (@Composable () 
     val canRestart = !busy && !sessionRunning
     var showKept by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
 
-    /** Android may have given the APK an app image again, which a Lab build cannot load over. */
+    //  Android may have given the APK an app image again, which a Lab build cannot load over.
     fun restart() {
         busy = true
         error = null
