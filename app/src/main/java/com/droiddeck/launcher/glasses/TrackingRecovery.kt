@@ -4,9 +4,10 @@ internal enum class TrackingRecovery {
     DISCONNECTED, LOST, RECENTER, STABILIZING;
 
     companion object {
-        fun forSession(active: Boolean, connected: Boolean, status: SpatialTrackingStatus): TrackingRecovery? = when {
+        fun forSession(active: Boolean, glasses: GlassesState, status: SpatialTrackingStatus): TrackingRecovery? = when {
             !active -> null
-            !connected -> DISCONNECTED
+            !glasses.present -> DISCONNECTED
+            !glasses.canControl -> LOST
             status.trackingValid -> null
             !status.headFresh -> LOST
             status.recenterPending -> STABILIZING

@@ -7775,7 +7775,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 (glassesOutputActive && glassesSettings.headTracking && glassesSettings.picture3d == com.droiddeck.launcher.glasses.GlassesSettings.PICTURE_SCREEN))
         val active = started && !ended && SessionState.running && !loading.visible && !pipUi && spatialView
         if (active) SpatialTracking.refreshStatus()
-        trackingRecovery = TrackingRecovery.forSession(active, glasses.canControl, SpatialTracking.status.value)
+        trackingRecovery = TrackingRecovery.forSession(active, glasses, SpatialTracking.status.value)
         glassesScreen?.trackingRecovery?.update(trackingRecovery, glasses.sbs)
     }
 

@@ -124,7 +124,7 @@ internal class VitureSdkLink private constructor(
         val spatialPose = FloatArray(7)
         val spatialStatus = IntArray(1)
         val event = IntArray(2)
-        var failures = 0
+        val errors = ViturePoseErrors(isCarina)
         while (running) {
             val timestamp = synchronized(lock) {
                 if (running) repeat(8) {
@@ -147,15 +147,13 @@ internal class VitureSdkLink private constructor(
                     } else if (spatialStatus[0] < 0) spatialStatus[0].toLong() else 0L
                 } else VitureSdk.nativePose(token, pose)
             }
+            if (errors.shouldClose(timestamp)) {
+                Log.w("VitureSdkLink", "closing after consecutive pose USB errors; last SDK result: $timestamp")
+                listener.onLost()
+                break
+            }
             if (timestamp > 0) {
-                failures = 0
                 VitureSdkPose.toGlasses(pose, openGlAxes)?.let { listener.onPose(it, timestamp) }
-            } else if (timestamp == -2L || timestamp == -3L || timestamp == -10L || timestamp == -11L) {
-                if (++failures >= 10) {
-                    Log.w("VitureSdkLink", "closing after $failures pose USB errors; last SDK result: $timestamp")
-                    listener.onLost()
-                    break
-                }
             }
             SystemClock.sleep(if (tracking) pollDelayMs else 25)
         }
