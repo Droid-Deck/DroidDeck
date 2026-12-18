@@ -41,14 +41,15 @@ class StorageSummary(
         /** A summary another version wrote, or a damaged file, reads as none, so the page measures as before. */
         fun fromJson(text: String): StorageSummary? = runCatching {
             val o = JSONObject(text)
-            if (o.optInt("v") != VERSION) return null
+            val version = o.optInt("v")
+            if (version !in 1..VERSION) return null
             val b = o.getJSONObject("buckets")
             StorageSummary(
                 o.getLong("at"), o.getLong("total"), o.getLong("free"), Bucket.entries.associateWith { b.optLong(it.name) }, o.getLong("safe"),
                 o.getInt("games"), o.getInt("gamesOnSd"), o.getLong("prefixes"), o.getLong("workshop"), o.getLong("shaders"),
                 o.getInt("tools"), o.getLong("unusedTools"), o.getInt("components"), o.getLong("unusedComponents"),
                 o.getInt("storeGames"), o.getInt("flatpakApps"), o.getLong("flatpakShared"), o.getLong("logBytes"), o.getLong("systemClearable"),
-                o.optLong("safeLeftovers"),
+                if (version >= 2) o.optLong("safeLeftovers") else o.getLong("safe"),
             )
         }.getOrNull()
 
