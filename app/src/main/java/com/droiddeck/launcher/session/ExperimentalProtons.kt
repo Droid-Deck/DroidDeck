@@ -74,7 +74,7 @@ object ExperimentalProtons {
         return PREFIX + base + (tag?.let { "-$it" } ?: "")
     }
 
-    /** DroidDeck-Bionic test builds are prereleases of the same repository and have their own row in the Proton list. */
+    //  DroidDeck-Bionic test builds are prereleases of the same repository and have their own row in the Proton list.
     internal fun listed(assets: List<ProtonExtras.Asset>): List<ProtonExtras.Asset> {
         val bionic = ProtonExtras.tools.first { it.id == ProtonExtras.BIONIC }
         return assets.filterNot { bionic.assetPattern.containsMatchIn(it.name) }
