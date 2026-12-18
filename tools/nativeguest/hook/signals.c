@@ -82,7 +82,7 @@ static int sigsys_path_regs(int nr, int which[2]) {
     }
 }
 
-static __thread char g_sigsys_guest_paths[2][PATH_MAX];
+static __thread char g_sigsys_scratch[PATH_MAX];
 #endif
 
 static void call_app_sigsys(int sig, siginfo_t *info, void *ctx) {
@@ -94,13 +94,17 @@ static void call_app_sigsys(int sig, siginfo_t *info, void *ctx) {
     for (int i = 0; i < n; i++) {
         const char *host = (const char *)regs[which[i]];
         saved[i] = regs[which[i]];
-        if (host && host[0] == '/' && strnlen(host, PATH_MAX) < PATH_MAX &&
-            guest_path_of_host_dir(host, g_sigsys_guest_paths[i], PATH_MAX))
-            regs[which[i]] = (unsigned long long)g_sigsys_guest_paths[i];
+        if (!host || host[0] != '/' || strnlen(host, PATH_MAX) >= PATH_MAX ||
+            !guest_path_of_host_dir(host, g_sigsys_scratch, PATH_MAX))
+            continue;
+        size_t len = strlen(g_sigsys_scratch) + 1;
+        char *guest = __builtin_alloca(len);
+        memcpy(guest, g_sigsys_scratch, len);
+        regs[which[i]] = (unsigned long long)guest;
     }
 #endif
     uint64_t sigsys = 1ULL << (SIGSYS - 1);
-    int nodefer = (g_app_sigsys.sa_flags & SA_NODEFER) != 0;
+    int nodefer = (g_app_sigsys.sa_flags & SA_NODEFER) != 0 && !sigismember(&g_app_sigsys.sa_mask, SIGSYS);
     if (nodefer) call_orig_syscall(SYS_rt_sigprocmask, SIG_UNBLOCK, (unsigned long)&sigsys, 0, sizeof(sigsys), 0, 0);
     if (g_app_sigsys.sa_flags & SA_SIGINFO) g_app_sigsys.sa_sigaction(sig, info, ctx);
     else g_app_sigsys.sa_handler(sig);

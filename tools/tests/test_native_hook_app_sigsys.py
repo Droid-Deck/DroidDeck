@@ -21,8 +21,10 @@ PREAMBLE = r"""
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 #include <sys/syscall.h>
 #include <ucontext.h>
+#include <unistd.h>
 
 #define DDNATV_HOST_AUDIT_ARCH 0xC00000B7U
 
@@ -32,35 +34,66 @@ static int g_mask_count;
 
 static long call_orig_syscall(long number, unsigned long a1, unsigned long a2, unsigned long a3, unsigned long a4,
                               unsigned long a5, unsigned long a6) {
-  (void)a2; (void)a3; (void)a4; (void)a5; (void)a6;
-  if (number == SYS_rt_sigprocmask && g_mask_count < 4) g_mask_calls[g_mask_count++] = (int)a1;
+  if (number != SYS_rt_sigprocmask) return syscall(number, a1, a2, a3, a4, a5, a6);
+  if (g_mask_count < 4) g_mask_calls[g_mask_count++] = (int)a1;
   return 0;
 }
 
 static const char *guest_path_of_host_dir(const char *dir, char *out, size_t size) {
   static const char root[] = "/host/root";
   if (strncmp(dir, root, sizeof(root) - 1) != 0 || dir[sizeof(root) - 1] != '/') return NULL;
-  snprintf(out, size, "%s", dir + sizeof(root) - 1);
+  size_t n = strlen(dir + sizeof(root) - 1);
+  if (n >= size) return NULL;
+  memcpy(out, dir + sizeof(root) - 1, n + 1);
   return out;
 }
 """
 
 MAIN = r"""
 static char g_seen[4][PATH_MAX];
+static int g_nest;
+
+static void show(char *out, unsigned long long reg) {
+  if (!reg) snprintf(out, PATH_MAX, "-");
+  else snprintf(out, PATH_MAX, "%s", (const char *)reg);
+}
+
+static void call_inner(void);
 
 static void app_handler(int sig, siginfo_t *info, void *ctx) {
   (void)sig; (void)info;
   unsigned long long *regs = ((ucontext_t *)ctx)->uc_mcontext.regs;
-  for (int i = 0; i < 4; i++) snprintf(g_seen[i], PATH_MAX, "%s", regs[i] ? (const char *)regs[i] : "-");
+  if (g_nest == 1) {
+    g_nest = 2;
+    call_inner();
+  } else if (g_nest == 2) {
+    regs[0] = (unsigned long long)-2;
+    return;
+  }
+  for (int i = 0; i < 4; i++) show(g_seen[i], regs[i]);
   regs[0] = (unsigned long long)-13;
 }
 
 static char g_unix[] = "/proc/self/maps";
 
+static void call_inner(void) {
+  static char other[] = "/host/root/tmp/inner-path-that-is-longer";
+  siginfo_t info;
+  memset(&info, 0, sizeof(info));
+  info.si_syscall = 56;
+  info.si_arch = DDNATV_HOST_AUDIT_ARCH;
+  ucontext_t uc;
+  memset(&uc, 0, sizeof(uc));
+  uc.uc_mcontext.regs[1] = (unsigned long long)other;
+  call_app_sigsys(SIGSYS, &info, &uc);
+}
+
 static void trap(const char *name, int nr, unsigned arch, const char *r0, const char *r1, const char *r2, const char *r3,
                  int flags) {
   g_app_sigsys.sa_sigaction = app_handler;
-  g_app_sigsys.sa_flags = SA_SIGINFO | flags;
+  g_app_sigsys.sa_flags = SA_SIGINFO | (flags & ~0x10000);
+  sigemptyset(&g_app_sigsys.sa_mask);
+  if (flags & 0x10000) sigaddset(&g_app_sigsys.sa_mask, SIGSYS);
   g_mask_count = 0;
   siginfo_t info;
   memset(&info, 0, sizeof(info));
@@ -94,6 +127,10 @@ int main(void) {
   trap("other-arch", 56, 0x40000028U, NULL, font, NULL, NULL, 0);
   trap("not-a-path", 64, DDNATV_HOST_AUDIT_ARCH, NULL, font, NULL, NULL, 0);
   trap("nodefer", 56, DDNATV_HOST_AUDIT_ARCH, NULL, font, NULL, NULL, SA_NODEFER);
+  trap("masked", 56, DDNATV_HOST_AUDIT_ARCH, NULL, font, NULL, NULL, SA_NODEFER | 0x10000);
+  g_nest = 1;
+  trap("nested", 56, DDNATV_HOST_AUDIT_ARCH, NULL, font, NULL, NULL, SA_NODEFER);
+  g_nest = 0;
   return 0;
 }
 """
@@ -137,6 +174,13 @@ class AppSigsysForwardingTest(unittest.TestCase):
 
     def test_a_nodefer_handler_can_take_nested_traps(self):
         self.assertEqual("seen=-,/usr/share/fonts/a.ttf,-,- kept=1,1,1 x0=-13 mask=unblock,block", self.lines["nodefer"])
+
+    def test_a_handler_that_masks_sigsys_itself_stays_masked(self):
+        self.assertEqual("seen=-,/usr/share/fonts/a.ttf,-,- kept=1,1,1 x0=-13 mask=", self.lines["masked"])
+
+    def test_a_nested_trap_leaves_the_outer_path_intact(self):
+        self.assertEqual("seen=-,/usr/share/fonts/a.ttf,-,- kept=1,1,1 x0=-13 mask=unblock,unblock,block,block",
+                         self.lines["nested"])
 
 
 if __name__ == "__main__":
