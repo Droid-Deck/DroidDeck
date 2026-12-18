@@ -127,10 +127,21 @@ def display(lines, count, start, end):
                 p99_ms=statistics.quantiles(intervals, n=100, method="inclusive")[98])
 
 
+def usb_joules(samples):
+    return sum((a[1] * a[2] + b[1] * b[2]) * (b[0] - a[0]) * .5e-21
+               for a, b in zip(samples, samples[1:]))
+
+
+def phase_watts(samples):
+    # Use equal sample counts. The full 16 Hz series has one extra endpoint.
+    groups = [samples[offset:-1:4] for offset in range(4)]
+    return [usb_joules(group) * 1e9 / (group[-1][0] - group[0][0]) for group in groups]
+
+
 def analyze(record):
     lines = record["trace"].splitlines()
     power = [list(map(int, line.split()[1:])) for line in lines if line.startswith("W ")]
-    if (not power or any(len(row) != 4 for row in power) or
+    if (len(power) < 17 or any(len(row) != 4 for row in power) or
             len(power) != record["seconds"] * 16 + 1 or
             any(not 0 < b[0] - a[0] < 200_000_000 for a, b in zip(power, power[1:]))):
         raise ValueError("missing power samples")
@@ -161,10 +172,9 @@ def analyze(record):
         flags.append("cache scan")
     if result["services"].get("rs.media.module", {}).get("core_pct", 0) > 5:
         flags.append("busy media provider")
-    joules = None
-    if not flags:
-        joules = sum((a[1]*a[2] + b[1]*b[2]) * (b[0]-a[0]) * .5e-21 for a, b in zip(power, power[1:]))
+    joules = usb_joules(power) if not flags else None
     return dict(**result, flags=flags, seconds=seconds, usb_j=joules,
+                usb_w_4hz_by_phase=phase_watts(power) if joules else None,
                 usb_w=joules / seconds if joules else None,
                 frames_per_usb_j=result["frames"] / joules if joules else None)
 
@@ -285,7 +295,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     take = commands.add_parser("capture", help="measure an already running game on a rooted lab device")
-    take.add_argument("output", type=Path)
+    take.add_argument("output", type=Path, help="new file in a private directory (inherits Windows ACLs)")
     take.add_argument("--meter", required=True, type=Path, help="trusted Android executable built from session_meter.c")
     take.add_argument("--appid", required=True, type=int)
     take.add_argument("--game", required=True, help="exact game process leader comm")

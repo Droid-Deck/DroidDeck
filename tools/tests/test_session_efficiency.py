@@ -51,6 +51,16 @@ class SessionEfficiencyTest(unittest.TestCase):
         record["trace"] = record["trace"].replace("1000000000 5000000 1000000", "1000000000 4000000 2000000")
         self.assertAlmostEqual(meter.analyze(record)["usb_j"], 5 + 3 / 32)
 
+    def test_phase_sensitivity_preserves_full_rate_result(self):
+        record = sample()
+        for i in range(0, 17, 4):
+            stamp = 1000000000 + i * 62500000
+            record["trace"] = record["trace"].replace(f"W {stamp} 5000000", f"W {stamp} 9000000")
+        result = meter.analyze(record)
+        self.assertAlmostEqual(result["usb_w"], 6)
+        for actual, expected in zip(result["usb_w_4hz_by_phase"], [9, 5, 5, 5], strict=True):
+            self.assertAlmostEqual(actual, expected)
+
     def test_rejects_unstable_counter_identities(self):
         for old, new in (("2 2 12", "2 2 99"), ("200000000 10 game", "-1 10 game")):
             record = sample()
@@ -71,6 +81,7 @@ class SessionEfficiencyTest(unittest.TestCase):
             record["trace"] = record["trace"].replace(old, new, 1 if old.startswith("P") else -1)
             result = meter.analyze(record)
             self.assertTrue(result["flags"], old)
+            self.assertIsNone(result["usb_w_4hz_by_phase"])
             self.assertIsNone(result["frames_per_usb_j"])
             self.assertEqual(result["frames"], 10)
             self.assertAlmostEqual(result["outside_core_pct"], 20)

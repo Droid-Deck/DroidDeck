@@ -34,7 +34,12 @@ inside one device command, so a later handoff does not require a second command 
 Use a stripped binary if the encoded command exceeds the size limit. Replay reports `lab` as
 null for older traces without that field and captures without an active Lab label.
 
-Use a fresh path per measurement. A compressed file contains raw scheduler samples, process and
+Before capturing, choose a private local directory. On Windows verify its Security permissions
+allow access only to your account and trusted administrators or system services. New traces
+inherit the directory ACL. The Unix file mode 0600 does not restrict Windows readers. Avoid
+shared, synced and source-controlled folders. Use a fresh path per measurement.
+
+A compressed file contains raw scheduler samples, process and
 thread names, layer names, sensor values and your labels. Keep it private. Review the JSON summary
 before publishing. Local replay performs no ADB calls. A flagged sample exits with status 2 and
 withholds the efficiency ratio. Failed setup or incomplete data can also exit with status 2 and
@@ -54,6 +59,11 @@ an error message. A completed trace is saved before analysis.
   Verify that the device reports measured input current and voltage in these units. Some devices
   report a negotiated limit or a different scale. A zero battery current reading alone cannot
   establish sensor accuracy. Any nonzero battery current or missing power input blocks the ratio.
+- **Sampling sensitivity** shows how much timing alone can affect a slower meter. The four
+  values in `usb_w_4hz_by_phase` integrate every fourth sample beginning at offsets 0 through 3,
+  using equal counts and actual durations. If a build comparison changes sign across offsets,
+  collect longer paired runs. These overlapping estimates are diagnostics. Only the full 16 Hz
+  integration contributes to frames per joule.
 - **CPU** uses scheduler runtime and dispatch deltas for threads present at both snapshots with
   stable start times. Each thread uses its own elapsed time. Snapshot reads bracket the power
   interval and add a little overhead. Short-lived work can be missed. 100 core percent means
