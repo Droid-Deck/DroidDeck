@@ -1,7 +1,6 @@
-/*
- * Taken from WinNative (maxjivi05, main 0cfc070b + feature/wayland-gamescope
- * through f1f34cd7, 2026-09-14..19), GPL-3.0.
- */
+//
+// Taken from WinNative (maxjivi05, main 0cfc070b + feature/wayland-gamescope
+// through f1f34cd7, 2026-09-14..19), GPL-3.0.
 
 #include <algorithm>
 #include <atomic>
@@ -4152,8 +4151,8 @@ extern "C" [[noreturn]] void __chk_fail(void);
 [[noreturn]] static void fakeinput_chk_fail(void) { __chk_fail(); }
 #endif
 
-/* Programs built with _FORTIFY_SOURCE (Flatpak runtimes among them) call these instead of read, poll
- * and ppoll, and glibc's versions go straight to the kernel. */
+// Programs built with _FORTIFY_SOURCE (Flatpak runtimes among them) call these instead of read, poll
+// and ppoll, and glibc's versions go straight to the kernel.
 EXPORT ssize_t __read_chk(int fd, void *buf, size_t count, size_t buflen) {
   static auto next_read_chk = reinterpret_cast<ssize_t (*)(int, void *, size_t, size_t)>(dlsym(RTLD_NEXT, "__read_chk"));
   if (count > buflen) fakeinput_chk_fail();
