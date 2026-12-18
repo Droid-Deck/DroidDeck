@@ -19,6 +19,11 @@ class AudioTimingComponent(
     private val directAudio: Boolean,
     private val probe: () -> DirectAudioTiming.Output = DirectAudioTiming::probe,
     private val debounceMs: Long = ROUTE_DEBOUNCE_MS,
+    private val schedulerFactory: () -> ScheduledExecutorService = {
+        Executors.newSingleThreadScheduledExecutor { runnable ->
+            Thread(runnable, "audio-timing").apply { isDaemon = true }
+        }
+    },
 ) : SessionPart() {
 
     private val lock = Any()
@@ -120,9 +125,7 @@ class AudioTimingComponent(
     }
 
     override fun start() {
-        val exec = Executors.newSingleThreadScheduledExecutor { runnable ->
-            Thread(runnable, "audio-timing").apply { isDaemon = true }
-        }
+        val exec = schedulerFactory()
         synchronized(lock) {
             if (stopped) {
                 exec.shutdownNow()

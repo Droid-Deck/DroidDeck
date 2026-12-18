@@ -7,12 +7,66 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.util.concurrent.AbstractExecutorService
+import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Delayed
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 class AudioTimingComponentTest {
+    private class ManualScheduler : AbstractExecutorService(), ScheduledExecutorService {
+        private class Task(val action: Runnable) : ScheduledFuture<Any?> {
+            @Volatile var cancelled = false
+            @Volatile var done = false
+            override fun cancel(mayInterruptIfRunning: Boolean): Boolean {
+                if (done || cancelled) return false
+                cancelled = true
+                return true
+            }
+            override fun isCancelled(): Boolean = cancelled
+            override fun isDone(): Boolean = done || cancelled
+            override fun get(): Any? = null
+            override fun get(timeout: Long, unit: TimeUnit): Any? = null
+            override fun getDelay(unit: TimeUnit): Long = 0L
+            override fun compareTo(other: Delayed): Int = 0
+        }
+
+        private val tasks = ArrayList<Task>()
+        @Volatile private var shutdown = false
+
+        fun runPending(): Int {
+            var ran = 0
+            while (true) {
+                val next = tasks.firstOrNull { !it.done && !it.cancelled } ?: break
+                next.done = true
+                next.action.run()
+                ran++
+            }
+            return ran
+        }
+
+        val cancelledCount: Int get() = tasks.count { it.cancelled }
+
+        override fun schedule(command: Runnable, delay: Long, unit: TimeUnit): ScheduledFuture<*> =
+            Task(command).also { tasks += it }
+
+        override fun <V> schedule(callable: Callable<V>, delay: Long, unit: TimeUnit): ScheduledFuture<V> =
+            throw UnsupportedOperationException()
+        override fun scheduleAtFixedRate(command: Runnable, initialDelay: Long, period: Long, unit: TimeUnit): ScheduledFuture<*> =
+            throw UnsupportedOperationException()
+        override fun scheduleWithFixedDelay(command: Runnable, initialDelay: Long, delay: Long, unit: TimeUnit): ScheduledFuture<*> =
+            throw UnsupportedOperationException()
+        override fun shutdown() { shutdown = true }
+        override fun shutdownNow(): MutableList<Runnable> { shutdown = true; return mutableListOf() }
+        override fun isShutdown(): Boolean = shutdown
+        override fun isTerminated(): Boolean = shutdown
+        override fun awaitTermination(timeout: Long, unit: TimeUnit): Boolean = true
+        override fun execute(command: Runnable) { command.run() }
+    }
     @get:Rule
     val temp = TemporaryFolder()
 
@@ -134,6 +188,7 @@ class AudioTimingComponentTest {
     @Test
     fun aaudioObservationAfterRouteChangePreventsCoarserProbeFromOverwritingBurstSizing() {
         val dir = temp.newFolder("session")
+        val scheduler = ManualScheduler()
         val probeCalls = AtomicInteger(0)
         val component = AudioTimingComponent(
             sessionRoot = dir,
@@ -144,6 +199,7 @@ class AudioTimingComponentTest {
                 DirectAudioTiming.Output(lowLatency = false)
             },
             debounceMs = 120L,
+            schedulerFactory = { scheduler },
         )
         component.publishInitial()
         component.start()
@@ -156,7 +212,8 @@ class AudioTimingComponentTest {
             )
             assertEquals("120", readEnv(dir)["AUDIO_DIRECT_MS"])
             assertEquals("120", readEnv(dir)["PULSE_LATENCY_MSEC"])
-            Thread.sleep(220L)
+            assertEquals(1, scheduler.cancelledCount)
+            assertEquals(0, scheduler.runPending())
             assertEquals(1, probeCalls.get())
             assertEquals("120", readEnv(dir)["AUDIO_DIRECT_MS"])
             assertEquals("120", readEnv(dir)["PULSE_LATENCY_MSEC"])
@@ -209,8 +266,7 @@ class AudioTimingComponentTest {
     @Test
     fun failedObservationWriteKeepsPendingRouteProbeAlive() {
         val dir = temp.newFolder("session")
-        val allowFallbackProbe = CountDownLatch(1)
-        val fallbackProbeFinished = CountDownLatch(1)
+        val scheduler = ManualScheduler()
         val probeCount = AtomicInteger(0)
         val component = AudioTimingComponent(
             sessionRoot = dir,
@@ -219,12 +275,11 @@ class AudioTimingComponentTest {
                 if (probeCount.incrementAndGet() == 1) {
                     DirectAudioTiming.Output(lowLatency = true)
                 } else {
-                    allowFallbackProbe.await(2, TimeUnit.SECONDS)
-                    fallbackProbeFinished.countDown()
                     DirectAudioTiming.Output(lowLatency = false, bufferFrames = 4800)
                 }
             },
             debounceMs = 20L,
+            schedulerFactory = { scheduler },
         )
         component.publishInitial()
         component.start()
@@ -237,16 +292,13 @@ class AudioTimingComponentTest {
             component.onLogLine(
                 "directaudio-native-sink: open #2: device buffer 4800 frames (100 ms), burst 2400, capacity 4800, performance mode 10 (asked 12), ring target 4800 frames"
             )
-            // Exact write failed; remove the blocker before releasing the still-pending route probe.
+            assertEquals(0, scheduler.cancelledCount)
+            // Exact write failed; remove the blocker and advance the still-pending route probe.
             blocker.deleteRecursively()
-            allowFallbackProbe.countDown()
-            assertTrue(fallbackProbeFinished.await(2, TimeUnit.SECONDS))
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
-            while (readEnv(dir)["AUDIO_DIRECT_MS"] != "100" && System.nanoTime() < deadline) Thread.sleep(10L)
+            assertEquals(1, scheduler.runPending())
             assertEquals("100", readEnv(dir)["AUDIO_DIRECT_MS"])
             assertEquals("100", readEnv(dir)["PULSE_LATENCY_MSEC"])
         } finally {
-            allowFallbackProbe.countDown()
             component.stop()
         }
     }
