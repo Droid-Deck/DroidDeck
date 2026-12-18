@@ -3101,7 +3101,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 localeSaveInFlight = false
                 localeSaveResult = message
                 drawerGameLocaleSaving = false
-                liveInstance?.get()?.drawerGameLocaleSaving = false
+                liveInstance?.get()?.let {
+                    it.drawerGameLocaleSaving = false
+                    it.deliverLocaleSaveResult()
+                }
                 deliverLocaleSaveResult()
             }
         }, "drawer-game-locale").start()
@@ -7367,6 +7370,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     override fun onResume() {
         super.onResume()
+        uiHandler.post { deliverLocaleSaveResult() }
         com.droiddeck.launcher.agent.AgentDrawer.attach(agentDrawerHost)
         SessionState.freezeScreen = { uiHandler.post { freezeSession() } }
         com.droiddeck.launcher.agent.AgentAttachments.picking = false
@@ -7388,7 +7392,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         com.droiddeck.launcher.ui.Motion.refresh(this)
         liveInstance = java.lang.ref.WeakReference(this)
         drawerGameLocaleSaving = localeSaveInFlight
-        deliverLocaleSaveResult()
         refreshHomeApp()
         if (::memoryHud.isInitialized && SessionState.running && SessionState.firstFrameSeen) memoryHud.refresh()
         if (intent?.action == SessionService.ACTION_RESUME) {
