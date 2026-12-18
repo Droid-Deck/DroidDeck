@@ -18,44 +18,40 @@ import com.droiddeck.launcher.session.SessionPrefs
 import java.io.File
 import java.nio.file.Files
 
-/**
- * The launcher's agent: a coding agent CLI ([AgentHarness]) from the Linux userland, run headless
- * outside any game or desktop session as one process that takes its messages over stdin and stays open
- * between turns, so background work can start a turn of its own. Conversations are kept on disk
- * ([AgentChats]), so a restart (a Lab build, a crash) continues the same one.
- */
+// The launcher's agent: a coding agent CLI ([AgentHarness]) from the Linux userland, run headless
+// outside any game or desktop session as one process that takes its messages over stdin and stays open
+// between turns, so background work can start a turn of its own. Conversations are kept on disk
+// ([AgentChats]), so a restart (a Lab build, a crash) continues the same one.
 object AgentHost {
     sealed interface Entry {
         data class Asked(val text: String, val files: List<String> = emptyList()) : Entry
         data class Said(val text: String) : Entry
         data class Notice(val text: String) : Entry
         data class Thought(val text: String) : Entry
-        /**
-         * A tool call; [output] stays null until its result arrives. [parent] is the subagent call it was made under, if any.
-         * [background]: the call starts work that can wake the CLI after its turn (run_in_background, Monitor).
-         */
+        // A tool call; [output] stays null until its result arrives. [parent] is the subagent call it was made under, if any.
+// [background]: the call starts work that can wake the CLI after its turn (run_in_background, Monitor).
         data class Used(
             val id: String, val tool: String, val detail: String, val input: String = "", val output: String? = null, val failed: Boolean = false,
             val parent: String = "", val background: Boolean = false,
         ) : Entry
         data class Result(val id: String, val output: String, val failed: Boolean) : Entry
-        /** [planned]: the turn ran in plan mode, so it ends on a plan that nothing has carried out yet. */
+        // [planned]: the turn ran in plan mode, so it ends on a plan that nothing has carried out yet.
         data class Finished(val error: String?, val stopped: Boolean = false, val usage: Usage? = null, val planned: Boolean = false) : Entry
     }
 
-    /** [context] of [window] tokens is what the conversation held when the turn ended. */
+    // [context] of [window] tokens is what the conversation held when the turn ended.
     data class Usage(
         val durationMs: Long, val costUsd: Double, val inputTokens: Long, val outputTokens: Long,
         val context: Long = 0, val window: Long = 0,
     )
 
-    /** A plan usage limit over a rolling window of [minutes]; [resetsAt] is in epoch seconds. */
+    // A plan usage limit over a rolling window of [minutes]; [resetsAt] is in epoch seconds.
     data class Limit(val minutes: Int, val usedPercent: Int, val resetsAt: Long)
 
-    /** A message typed while the agent was working, sent when the turn ends. */
+    // A message typed while the agent was working, sent when the turn ends.
     data class Queued(val text: String, val files: List<String>)
 
-    /** A tool call the CLI waits on the user to allow; [payload] is what its protocol needs to answer. */
+    // A tool call the CLI waits on the user to allow; [payload] is what its protocol needs to answer.
     data class Approval(val id: String, val tool: String, val detail: String, val input: String, val payload: String = "")
 
     enum class State { MISSING, IDLE, WORKING }
@@ -66,7 +62,7 @@ object AgentHost {
     private const val TICK_MS = 1_000L
     private const val IDLE_TICK_MS = 5_000L
 
-    /** Where the agent runs and what the user sees, which no file in the checkout tells it. */
+    // Where the agent runs and what the user sees, which no file in the checkout tells it.
     @VisibleForTesting
     internal const val BRIEF = "You run inside DroidDeck on the user's handheld, in its Linux userland (Ubuntu under proot, aarch64), " +
         "and the user talks to you from DroidDeck's Agent tab, often on a small screen, so keep replies short. " +
@@ -85,49 +81,49 @@ object AgentHost {
         private set
     var installed by mutableStateOf(false)
         private set
-    /** The Linux runtime is there, so the agent can be set up. */
+    // The Linux runtime is there, so the agent can be set up.
     var available by mutableStateOf(false)
         private set
     var harness by mutableStateOf<AgentHarness>(ClaudeCode)
         private set
-    /** The chosen model for [harness]; null is the CLI's default. */
+    // The chosen model for [harness]; null is the CLI's default.
     var model by mutableStateOf<String?>(null)
         private set
-    /** The chosen reasoning effort for [harness]; null is the CLI's default. */
+    // The chosen reasoning effort for [harness]; null is the CLI's default.
     var effort by mutableStateOf<String?>(null)
         private set
     var plan by mutableStateOf(false)
         private set
-    /** The chosen [AgentHarness.Permission] of [harness]; asking first until the user picks another. */
+    // The chosen [AgentHarness.Permission] of [harness]; asking first until the user picks another.
     var permission by mutableStateOf(AgentHarness.ASK)
         private set
-    /** Tool calls of the running turn that wait for the user, oldest first. */
+    // Tool calls of the running turn that wait for the user, oldest first.
     val approvals = mutableStateListOf<Approval>()
     private var approvalNoticed = false
     var chat by mutableStateOf<String?>(null)
         private set
-    /** A reply finished since the conversation was last on screen. */
+    // A reply finished since the conversation was last on screen.
     var unseen by mutableStateOf(false)
         private set
     var failed by mutableStateOf(false)
         private set
-    /** Text and thinking of the reply being written. */
+    // Text and thinking of the reply being written.
     var live by mutableStateOf("")
         private set
     var liveThinking by mutableStateOf("")
         private set
-    /** When the current turn started, on [SystemClock.elapsedRealtime]. */
+    // When the current turn started, on [SystemClock.elapsedRealtime].
     var turnStarted by mutableLongStateOf(0L)
         private set
     var now by mutableLongStateOf(0L)
         private set
-    /** Tokens in the conversation's context after its last step. */
+    // Tokens in the conversation's context after its last step.
     var context by mutableLongStateOf(0L)
         private set
-    /** Tokens the model's context can hold; 0 until a turn has told. */
+    // Tokens the model's context can hold; 0 until a turn has told.
     var window by mutableLongStateOf(0L)
         private set
-    /** The account's plan limits as [harness] last reported them. */
+    // The account's plan limits as [harness] last reported them.
     var limits by mutableStateOf<List<Limit>>(emptyList())
         private set
     var lab by mutableStateOf<LabProgress?>(null)
@@ -144,28 +140,26 @@ object AgentHost {
 
     private val main = Handler(Looper.getMainLooper())
     private var turn: Turn? = null
-    /**
-     * The CLI process when it takes its messages over stdin. It outlives a turn, so work it started in the
-     * background can wake it: the answer to a finished task then arrives without a message from the user.
-     */
+    // The CLI process when it takes its messages over stdin. It outlives a turn, so work it started in the
+// background can wake it: the answer to a finished task then arrives without a message from the user.
     private var session: Turn? = null
     private var sessionKey: String? = null
-    /** The running turn is one the CLI started itself, not an answer to the user. */
+    // The running turn is one the CLI started itself, not an answer to the user.
     private var background = false
     private val reap = Runnable { if (state != State.WORKING) dropSession() }
-    /** Counts turns, so a process that starts after its turn was stopped is not adopted by the next one. */
+    // Counts turns, so a process that starts after its turn was stopped is not adopted by the next one.
     private var generation = 0
     private var labProcess: Process? = null
-    /** The turn now running resends a message that got no reply, so it is not resent again. */
+    // The turn now running resends a message that got no reply, so it is not resent again.
     private var retrying = false
     private var resend: Runnable? = null
-    /** The running Lab build was asked for by the current turn, so stopping the turn stops it. */
+    // The running Lab build was asked for by the current turn, so stopping the turn stops it.
     private var labFromTurn = false
     private var conversation: String? = null
     private var turnPlanned = false
     private var loaded = false
     private var appContext: Context? = null
-    /** A tool call in this CLI process started work that can wake it after its turn (run_in_background). */
+    // A tool call in this CLI process started work that can wake it after its turn (run_in_background).
     private var launchedBackground = false
 
     val turnPid: Int get() = turn?.pid ?: 0
@@ -213,7 +207,7 @@ object AgentHost {
         window = last?.usage?.window ?: 0
     }
 
-    /** Opens a kept conversation, switching to the CLI it belongs to. */
+    // Opens a kept conversation, switching to the CLI it belongs to.
     fun open(context: Context, id: String) {
         val app = context.applicationContext
         if (state == State.WORKING || id == chat) return
@@ -237,10 +231,8 @@ object AgentHost {
         AgentChats.delete(context.applicationContext, id)
     }
 
-    /**
-     * A Lab build restarts the app, which ends the agent's process mid-turn. dd-lab-build leaves
-     * [RESUME] when the app's own agent ran it, so the same conversation picks up on the new build.
-     */
+    // A Lab build restarts the app, which ends the agent's process mid-turn. dd-lab-build leaves
+// [RESUME] when the app's own agent ran it, so the same conversation picks up on the new build.
     private fun resumeAfterRestart(app: Context) {
         val marker = File(app.filesDir, RESUME)
         val claimed = File(app.filesDir, "$RESUME.claimed")
@@ -257,13 +249,13 @@ object AgentHost {
         if (asked != null || interrupted(entries)) send(app, app.getString(R.string.agent_resumed))
     }
 
-    /** True when DroidDeck restarted in the middle of one of the agent's turns. */
+    // True when DroidDeck restarted in the middle of one of the agent's turns.
     fun resuming(context: Context) = File(context.applicationContext.filesDir, RESUME).isFile
 
     @VisibleForTesting
     internal fun interrupted(entries: List<Entry>) = entries.isNotEmpty() && entries.last() !is Entry.Finished
 
-    /** Switches the agent CLI; a conversation belongs to one CLI, so a new one starts. */
+    // Switches the agent CLI; a conversation belongs to one CLI, so a new one starts.
     fun choose(context: Context, choice: AgentHarness) {
         if (choice == harness || state == State.WORKING || AgentSetup.busy) return
         forget(context)
@@ -287,14 +279,14 @@ object AgentHost {
         prefs(context).edit().putBoolean(PLAN_KEY, on).apply()
     }
 
-    /** Kept per CLI, for every conversation; the CLI process restarts with it on the next message. */
+    // Kept per CLI, for every conversation; the CLI process restarts with it on the next message.
     fun choosePermission(context: Context, id: String) {
         if (harness.permissions.none { it.id == id }) return
         permission = id
         prefs(context).edit().putString(permissionKey(harness), id).apply()
     }
 
-    /** Lets the CLI run [approval]'s tool call, or tells it the user said no. */
+    // Lets the CLI run [approval]'s tool call, or tells it the user said no.
     fun answer(context: Context, approval: Approval, allow: Boolean) {
         if (!approvals.remove(approval)) return
         val running = turn ?: session ?: return
@@ -305,17 +297,15 @@ object AgentHost {
         approvalsChanged(app)
     }
 
-    /** The approval notice goes once nothing waits on the user any more. */
+    // The approval notice goes once nothing waits on the user any more.
     private fun approvalsChanged(app: Context) {
         if (approvals.isNotEmpty() || !approvalNoticed) return
         approvalNoticed = false
         AgentNotice.clear(app)
     }
 
-    /**
-     * A line the CLI waits for could not be written, so it would wait forever: its process ends, which ends
-     * the turn, and the chat says why. A request that may have reached it is not sent again.
-     */
+    // A line the CLI waits for could not be written, so it would wait forever: its process ends, which ends
+// the turn, and the chat says why. A request that may have reached it is not sent again.
     private fun lost(app: Context, from: Turn, current: AgentHarness, error: Throwable) {
         Log.w(TAG, "could not write to ${current.name}", error)
         main.post { if (turn === from || session === from) record(app, Entry.Notice("Could not write to ${current.name}: ${error.message ?: error.javaClass.simpleName}")) }
@@ -325,7 +315,7 @@ object AgentHost {
 
     fun models(context: Context) = harness.models(LinuxRuntime.rootDir(context.applicationContext))
 
-    /** Sends [text] now, or after the current turn when the agent is working. */
+    // Sends [text] now, or after the current turn when the agent is working.
     fun send(context: Context, text: String, files: List<String> = emptyList()) {
         val app = context.applicationContext
         val message = text.trim()
@@ -458,7 +448,7 @@ object AgentHost {
         record(app, Entry.Notice("Unable to keep the agent running in the background: ${error.message ?: error.javaClass.simpleName}"))
     }
 
-    /** One event from the CLI, which may belong to a turn it started on its own once the user's has ended. */
+    // One event from the CLI, which may belong to a turn it started on its own once the user's has ended.
     private fun handle(app: Context, from: Turn, event: AgentEvent) {
         if (event.background) {
             // A leftover task answered before the user's message is not the user's turn; one the CLI started is its own.
@@ -487,14 +477,14 @@ object AgentHost {
         apply(app, applied)
     }
 
-    /** A CLI that reports the conversation's whole cost spent what this chat has not recorded yet. */
+    // A CLI that reports the conversation's whole cost spent what this chat has not recorded yet.
     private fun turnCost(usage: Usage): Usage {
         if (!harness.sessionCost) return usage
         val recorded = entries.sumOf { (it as? Entry.Finished)?.usage?.costUsd ?: 0.0 }
         return usage.copy(costUsd = (usage.costUsd - recorded).coerceAtLeast(0.0))
     }
 
-    /** Ends the CLI process kept between turns, and with it whatever it still runs in the background. */
+    // Ends the CLI process kept between turns, and with it whatever it still runs in the background.
     private fun dropSession() {
         main.removeCallbacks(reap)
         launchedBackground = false
@@ -505,7 +495,7 @@ object AgentHost {
         kept.process.destroy()
     }
 
-    /** Ends the turn now: its process and everything it started, a build included. */
+    // Ends the turn now: its process and everything it started, a build included.
     fun stop(context: Context) {
         val app = context.applicationContext
         val running = turn
@@ -524,7 +514,7 @@ object AgentHost {
         queue.remove(item)
     }
 
-    /** Sends [item] now: the running turn stops where it is, and the rest of the queue waits for the next one. */
+    // Sends [item] now: the running turn stops where it is, and the rest of the queue waits for the next one.
     fun sendNow(context: Context, item: Queued) {
         val app = context.applicationContext
         if (!queue.remove(item)) return
@@ -534,7 +524,7 @@ object AgentHost {
         send(app, item.text, item.files)
     }
 
-    /** Starts a new conversation; the current one stays in the history. */
+    // Starts a new conversation; the current one stays in the history.
     fun forget(context: Context) {
         stop(context)
         entries.clear()
@@ -547,11 +537,9 @@ object AgentHost {
         state = if (installed) State.IDLE else State.MISSING
     }
 
-    /**
-     * A process for [command] in the Linux userland, run the way the store helpers run theirs:
-     * proot over the installed rootfs, without a session. Loopback adb is connected first so
-     * droiddeckctl reaches the app.
-     */
+    // A process for [command] in the Linux userland, run the way the store helpers run theirs:
+// proot over the installed rootfs, without a session. Loopback adb is connected first so
+// droiddeckctl reaches the app.
     fun guest(app: Context, command: List<String>, workdir: String = "/root", connectAdb: Boolean = true, fakeRoot: Boolean = false): ProcessBuilder {
         val adb = AgentAdb.prepare(app)
         val env = listOf(
@@ -667,7 +655,7 @@ object AgentHost {
         AgentNotice.post(app, kind, error ?: reply?.text?.takeIf { it.isNotBlank() }?.let { firstLine(it) } ?: "")
     }
 
-    /** A message typed or retried by the user replaces the automatic resend. */
+    // A message typed or retried by the user replaces the automatic resend.
     private fun cancelResend() {
         val pending = resend ?: return
         main.removeCallbacks(pending)
@@ -681,7 +669,7 @@ object AgentHost {
         chat?.let { AgentChats.append(AgentChats.file(app, it), entry) }
     }
 
-    /** The last turn ended without saying or doing anything. */
+    // The last turn ended without saying or doing anything.
     fun answerless(entries: List<Entry>): Boolean {
         val start = entries.indexOfLast { it is Entry.Asked }
         if (start < 0) return false
@@ -690,20 +678,20 @@ object AgentHost {
             (turn.last() as Entry.Finished).let { it.error == null && !it.stopped }
     }
 
-    /** Sends the last message again, after a turn that ended without a reply. */
+    // Sends the last message again, after a turn that ended without a reply.
     fun retry(context: Context) {
         val asked = entries.lastOrNull { it is Entry.Asked } as? Entry.Asked ?: return
         send(context, asked.text, asked.files)
     }
 
-    /** The tool call still running in this turn, if any. */
+    // The tool call still running in this turn, if any.
     fun running(): Entry.Used? {
         if (state != State.WORKING) return null
         val start = entries.indexOfLast { it is Entry.Asked }
         return entries.withIndex().lastOrNull { (i, e) -> i > start && e is Entry.Used && e.output == null }?.value as? Entry.Used
     }
 
-    /** The latest todo list the agent wrote in this conversation. */
+    // The latest todo list the agent wrote in this conversation.
     fun todos(): String? = entries.lastOrNull { it is Entry.Used && it.tool == "TodoWrite" && it.parent.isEmpty() }?.let { (it as Entry.Used).input }
 
     private fun tick() {
@@ -721,10 +709,8 @@ object AgentHost {
         main.postDelayed(::tick, if (busy) TICK_MS else IDLE_TICK_MS)
     }
 
-    /**
-     * android-open, the userland's $BROWSER, leaves a URL here for the app to open, so sign-ins
-     * work without Wireless debugging.
-     */
+    // android-open, the userland's $BROWSER, leaves a URL here for the app to open, so sign-ins
+// work without Wireless debugging.
     private fun claimOpenUrl(app: Context) {
         val request = File(app.filesDir, OPEN_URL)
         if (!request.isFile) return
@@ -736,7 +722,7 @@ object AgentHost {
         if (!openUrl(app, url)) runCatching { File(app.filesDir, "$OPEN_URL.failed").writeText("") }
     }
 
-    /** dd-gh-login leaves "<code> <url>" here to float the code over the page, and an empty file when it ends. */
+    // dd-gh-login leaves "<code> <url>" here to float the code over the page, and an empty file when it ends.
     private fun claimDeviceCode(app: Context) {
         val request = File(app.filesDir, DEVICE_CODE)
         if (!request.isFile) return
@@ -753,7 +739,7 @@ object AgentHost {
         if (!com.droiddeck.launcher.DeviceCodeActivity.show(app, code, url, AgentAdb.browserDisplay)) deviceCodeOpened(app, openUrl(app, url))
     }
 
-    /** Tells dd-gh-login whether the device page opened, so it can fall back to android-open. */
+    // Tells dd-gh-login whether the device page opened, so it can fall back to android-open.
     fun deviceCodeOpened(app: Context, opened: Boolean) {
         runCatching {
             val part = File(app.filesDir, "$DEVICE_CODE.result.part")
@@ -772,10 +758,8 @@ object AgentHost {
             .isSuccess
     }
 
-    /**
-     * dd-lab-build run by the agent hands its build to the app: the turn's processes end with the
-     * turn, and a build must outlive a turn that ends early or is stopped.
-     */
+    // dd-lab-build run by the agent hands its build to the app: the turn's processes end with the
+// turn, and a build must outlive a turn that ends early or is stopped.
     private fun claimLabRequest(app: Context) {
         val request = File(app.filesDir, LAB_REQUEST)
         if (!request.isFile) return
@@ -827,10 +811,10 @@ object AgentHost {
     private const val OPEN_URL = "agent/open-url"
     private const val DEVICE_CODE = "agent/device-code"
     private const val LAB_CHAT_KEY = "lab_chat"
-    /** The raw output of the latest turn, for working out what a CLI did when the chat shows nothing. */
+    // The raw output of the latest turn, for working out what a CLI did when the chat shows nothing.
     private const val TURN_LOG = "agent/turn.log"
     private const val RETRY_MS = 3_000L
-    /** How long the CLI process stays open after a turn, waiting for background work to wake it. */
+    // How long the CLI process stays open after a turn, waiting for background work to wake it.
     private const val LINGER_MS = 20 * 60_000L
 
     private fun modelKey(harness: AgentHarness) = "model_${harness.id}"
@@ -852,12 +836,12 @@ object AgentHost {
     internal fun prefs(context: Context) = context.getSharedPreferences("agent", Context.MODE_PRIVATE)
 }
 
-/** A reply split into its text and the options of a trailing choices block. */
+// A reply split into its text and the options of a trailing choices block.
 internal data class Choices(val text: String, val options: List<String>)
 
 private val FENCE = Regex("""[ \t]{0,3}(`{3,}|~{3,})(.*)""")
 
-/** Walks Markdown fences so a choices block counts only at the top level and only as the last thing in the reply. */
+// Walks Markdown fences so a choices block counts only at the top level and only as the last thing in the reply.
 internal fun choices(reply: String): Choices {
     val lines = reply.split('\n')
     var open = ""
