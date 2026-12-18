@@ -2683,9 +2683,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun sendSteamGuide() {
-        if (!dockedTouchOnly) drawerOpen = false
+        if (!dockedTouchOnly || auraMenuPresentation != null) closeSessionMenu()
         padBridge?.triggerSteamMenu()
-        if (auraMenuPresentation != null) closeSessionMenu()
     }
 
     @androidx.compose.runtime.Composable
@@ -2731,9 +2730,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun triggerSteamQam() {
-        if (!dockedTouchOnly) drawerOpen = false
+        if (!dockedTouchOnly || auraMenuPresentation != null) closeSessionMenu()
         padBridge?.triggerQam()
-        if (auraMenuPresentation != null) closeSessionMenu()
     }
 
     private fun closeAchievements() {

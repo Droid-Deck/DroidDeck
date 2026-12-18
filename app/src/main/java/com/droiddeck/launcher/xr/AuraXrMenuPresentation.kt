@@ -142,8 +142,9 @@ class AuraXrMenuPresentation private constructor(
         synchronized(outputLock) {
             if (!released && !detached) {
                 detached = true
-                displayCallbacks.beginDetach()
                 output.surface = null
+                // Process any queued resume before accepting a standby pause as acknowledgment.
+                callbackHandler.post { displayCallbacks.beginDetach() }
             }
         }
         return displayCallbacks.awaitPaused(timeoutMs)
@@ -195,17 +196,21 @@ class AuraXrMenuPresentation private constructor(
 
 internal class MenuDisplayCallbacks : VirtualDisplay.Callback() {
     private val paused = CountDownLatch(1)
-    @Volatile private var detaching = false
-    @Volatile private var stopped = false
+    private var detaching = false
+    private var displayPaused = false
 
-    fun beginDetach() {
+    @Synchronized fun beginDetach() {
         detaching = true
-        if (stopped) paused.countDown()
+        if (displayPaused) paused.countDown()
     }
 
-    // Android only guarantees that no more buffers arrive after the pause callback.
-    override fun onPaused() { if (detaching) paused.countDown() }
-    override fun onStopped() { stopped = true; paused.countDown() }
+    @Synchronized override fun onPaused() {
+        displayPaused = true
+        if (detaching) paused.countDown()
+    }
+
+    @Synchronized override fun onResumed() { displayPaused = false }
+    override fun onStopped() { paused.countDown() }
 
     fun awaitPaused(timeoutMs: Long): Boolean = try {
         paused.await(timeoutMs, TimeUnit.MILLISECONDS)

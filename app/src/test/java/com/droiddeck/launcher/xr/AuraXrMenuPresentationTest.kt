@@ -206,10 +206,18 @@ class AuraXrMenuPresentationTest {
         owner.destroy()
     }
 
-    @Test fun producerAcknowledgmentMustFollowDetachAndCanArriveOffTheUiThread() {
+    @Test fun standbyPauseRemainsValidUntilTheDisplayResumes() {
         val callbacks = MenuDisplayCallbacks()
         callbacks.onPaused()
         assertFalse(callbacks.awaitPaused(0))
+        callbacks.beginDetach()
+        assertTrue(callbacks.awaitPaused(0))
+    }
+
+    @Test fun resumedProducerMustAcknowledgeDetachAgain() {
+        val callbacks = MenuDisplayCallbacks()
+        callbacks.onPaused()
+        callbacks.onResumed()
         callbacks.beginDetach()
         assertFalse(callbacks.awaitPaused(0))
         val producer = Thread { callbacks.onPaused() }.apply { start() }
