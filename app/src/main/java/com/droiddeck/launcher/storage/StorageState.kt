@@ -25,18 +25,34 @@ object StorageState {
     var preserveGameFiles by mutableStateOf(true)
         private set
 
+    private fun preservationPreferences(context: Context) =
+        context.applicationContext.getSharedPreferences("storage-cleanup", Context.MODE_PRIVATE)
+
     fun loadGameFilePreservation(context: Context) {
-        preserveGameFiles = context.applicationContext
-            .getSharedPreferences("storage-cleanup", Context.MODE_PRIVATE)
-            .getBoolean("preserve_game_files", true)
+        preserveGameFiles = preservationPreferences(context).getBoolean("preserve_game_files", true)
     }
 
     fun setGameFilePreservation(context: Context, enabled: Boolean): Boolean {
-        val saved = context.applicationContext
-            .getSharedPreferences("storage-cleanup", Context.MODE_PRIVATE)
-            .edit().putBoolean("preserve_game_files", enabled).commit()
-        if (saved) preserveGameFiles = enabled
-        return saved
+        val preferences = preservationPreferences(context)
+        val previous = preferences.getBoolean("preserve_game_files", true)
+        if (preferences.edit().putBoolean("preserve_game_files", enabled).commit()) {
+            preserveGameFiles = enabled
+            return true
+        }
+        // SharedPreferences may update its in-memory map even when the disk write fails.
+        preferences.edit().putBoolean("preserve_game_files", previous).commit()
+        preserveGameFiles = previous
+        return false
+    }
+
+    fun resetGameFilePreservation(context: Context): Boolean {
+        val preferences = preservationPreferences(context)
+        if (preferences.edit().clear().putBoolean("preserve_game_files", true).commit()) {
+            preserveGameFiles = true
+            return true
+        }
+        loadGameFilePreservation(context)
+        return false
     }
 
     var report by mutableStateOf<StorageReport?>(null)
@@ -225,7 +241,9 @@ object StorageState {
             val before = freeBytes(app)
             val fresh = runCatching { scan(app) }.onFailure { Log.w(TAG, "storage scan before cleanup failed", it) }.getOrNull()
             if (fresh != null && !SessionState.running) {
-                for (item in items) runCatching { cleanItem(fresh, item) }.onFailure { Log.w(TAG, "could not clean $item", it) }
+                val protectedItems = setOf(CleanItem.LEFTOVERS, CleanItem.LEFTOVERS_UNSURE, CleanItem.SHADERS)
+                val allowedItems = items.filterNot { preserveGameFiles && it in protectedItems }
+                for (item in allowedItems) runCatching { cleanItem(fresh, item) }.onFailure { Log.w(TAG, "could not clean $item", it) }
             }
             val freed = if (fresh == null) null else (freeBytes(app) - before).coerceAtLeast(0)
             Log.i(TAG, "cleaned ${items.joinToString()} and freed $freed bytes")
