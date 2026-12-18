@@ -107,11 +107,13 @@ object ComponentUpdater {
         if (ls.strings("bad").contains(target) || ls.optLong("generation", -1L) >= generation) return@synchronized
         if (ls.optString("current") == target) {
             ls.put("generation", generation)
+            ls.obj("previousByProton").put(proton.id, previous.ifEmpty { ComponentUpdates.ORIGINAL })
             save(context, state)
             return@synchronized
         }
         ls.put("generation", generation).put("previous", previous.ifEmpty { ComponentUpdates.ORIGINAL })
             .put("current", target).put("since", latestStamp(context)).put("failed", JSONObject())
+            .put("previousByProton", JSONObject().put(proton.id, previous.ifEmpty { ComponentUpdates.ORIGINAL }))
         ls.remove("note")
         save(context, state)
     }
@@ -473,24 +475,35 @@ object ComponentUpdater {
             ?: ComponentUpdates.ORIGINAL
         val candidates = onLine.filter { choices.fileOf(it, comp) == bad }
         val targets = mutableListOf<ComponentsManager.Proton>()
+        val restoredByProton = mutableMapOf<String, String>()
         for (p in candidates) {
+            val targetBack = ls.optJSONObject("previousByProton")?.optString(p.id)
+                ?.takeIf { it.isNotEmpty() }?.let { previous ->
+                    previous.takeIf { it == ComponentUpdates.ORIGINAL || (ComponentsManager.isStored(context, it) &&
+                        (!ComponentUpdates.needsArm64x(line, listOf(ComponentsManager.arm64x(context, p, comp))) ||
+                            ComponentsManager.packageArm64x(context, it, comp))) }
+                } ?: back
             val attempt = runCatching {
                 if (onlyAutoOwned) {
-                    ComponentsManager.rollbackAutoSelection(context, p.id, comp, bad, back)
+                    ComponentsManager.rollbackAutoSelection(context, p.id, comp, bad, targetBack)
                 } else {
-                    if (back == ComponentUpdates.ORIGINAL) ComponentsManager.restore(context, p.id, comp, ComponentsManager.safeName(p.version))
-                    else ComponentsManager.swap(context, p.id, back)
+                    if (targetBack == ComponentUpdates.ORIGINAL) ComponentsManager.restore(context, p.id, comp, ComponentsManager.safeName(p.version))
+                    else ComponentsManager.swap(context, p.id, targetBack)
                     true
                 }
             }.onFailure { Log.w(TAG, "roll back ${p.name} $key", it) }
-            if (attempt.isFailure || attempt.getOrDefault(false)) targets += p
+            if (attempt.isFailure || attempt.getOrDefault(false)) {
+                targets += p
+                restoredByProton[p.id] = targetBack
+            }
         }
         if (onlyAutoOwned && targets.isEmpty()) return
         val after = ComponentsManager.activeChoices(context)
         val unfinished = targets.filter { after.fileOf(it, comp) == bad }
         for (p in targets - unfinished.toSet()) {
-            if (back == ComponentUpdates.ORIGINAL) ls.optJSONObject("applied")?.remove(p.id)
-            else if (after.fileOf(p, comp) == back) ls.obj("applied").put(p.id, back)
+            val targetBack = restoredByProton[p.id] ?: back
+            if (targetBack == ComponentUpdates.ORIGINAL) ls.optJSONObject("applied")?.remove(p.id)
+            else if (after.fileOf(p, comp) == targetBack) ls.obj("applied").put(p.id, targetBack)
         }
         ls.put("bad", JSONArray(ls.strings("bad") + bad)).put("current", back).put("previous", ComponentUpdates.ORIGINAL)
             .put("since", latestStamp(context)).put("failed", JSONObject())
