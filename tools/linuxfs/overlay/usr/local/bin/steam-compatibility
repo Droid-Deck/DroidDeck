@@ -178,22 +178,19 @@ dd_components() {
     done
     return 1
   }
-  local cm_early=0
+  local cm_early=0 cm_early_skip=0
   if [ "${verb:-}" != waitforexitandrun ]; then
     [ -f "$cm_list" ] || [ -d "$cm_dir/applied" ] || cm_early=1
   else
     case "${STEAM_COMPAT_DATA_PATH:-}" in ''|*/compatdata/0|*/compatdata/0/|*/compatdata/0-*) cm_early=1 ;; esac
     [ -f "$cm_list" ] || cm_early=1
   fi
-  if [ "$cm_early" = 1 ]; then
-    if cm_marker_present; then
-      echo "droiddeck-proton: components: $cm_tool has an incomplete component change; refusing the shared-tool launch" >&2
-      return 1
-    fi
-    return 0
-  fi
   cm_lock_flag=-x
   [ "${verb:-}" = waitforexitandrun ] || cm_lock_flag=-s
+  if [ "$cm_early" = 1 ]; then
+    cm_lock_flag=-s
+    cm_early_skip=1
+  fi
   if command -v flock >/dev/null 2>&1; then
     if ! mkdir -p "$cm_dir/locks" 2>/dev/null || ! { exec 9>>"$cm_dir/locks/$cm_lock.lock"; } 2>/dev/null; then
       echo "droiddeck-proton: components: could not open the component lock" >&2
@@ -203,6 +200,13 @@ dd_components() {
       echo "droiddeck-proton: components: could not lock the component selection" >&2
       return 1
     fi
+  fi
+  if [ "$cm_early_skip" = 1 ]; then
+    if cm_marker_present; then
+      echo "droiddeck-proton: components: $cm_tool has an incomplete component change; refusing the shared-tool launch" >&2
+      return 1
+    fi
+    return 0
   fi
   local cm_journal_count=0 cm_journal_state=""
   for cm_cand in "${cm_states[@]}"; do
@@ -305,11 +309,12 @@ dd_components() {
   fi
   # An absent component row means the tool's stock files: keep the first state seen before an
   # override, tied to the installed build, and put it back when a later title selects no row.
-  local cm_backup cm_key cm_hash cm_c cm_r cm_s cm_f cm_tmp cm_mode cm_apply_key cm_a cm_now cm_backup_path cm_backup_sum cm_used
+  local cm_backup cm_key cm_hash cm_c cm_r cm_s cm_f cm_tmp cm_mode cm_apply_key cm_a cm_now cm_backup_path cm_backup_sum cm_used cm_src
   local cm_ok=1 comp rel sum src cm_stage="" cm_new cm_i=0 cm_had_marker=0 cm_changed=0
   local -A cm_saved=()
   local -A cm_done=()
   local -A cm_applied=()
+  local -A cm_backup_moves=()
   local -a cm_staged=() cm_added=() cm_superseded=()
   cm_orig="$cm_state/files.tsv"
   cm_backup="$cm_state/original"
@@ -454,11 +459,14 @@ dd_components() {
     if [ -n "$cm_c" ]; then
       if [ "$cm_s" = "f" ]; then
         cm_r=$(cm_backup_hash "$cm_c" "$rel")
-        if [ ! -f "$cm_backup/$cm_r" ]; then cm_ok=0; break; fi
+        cm_src="$cm_backup/$cm_r"
+        [ -f "$cm_src" ] || [ -z "${cm_backup_moves[$cm_src]:-}" ] || cm_src=${cm_backup_moves[$cm_src]}
+        if [ ! -f "$cm_src" ]; then cm_ok=0; break; fi
         mkdir -p "$cm_backup" || { cm_ok=0; break; }
         cm_tmp=$(mktemp "$cm_backup/.new.XXXXXX") || { cm_ok=0; break; }
-        if cp -p "$cm_backup/$cm_r" "$cm_tmp" && mv -fT "$cm_tmp" "$cm_backup/$cm_hash"; then
-          cm_staged+=("$cm_backup/$cm_hash")
+        if cp -p "$cm_src" "$cm_tmp"; then
+          cm_staged+=("$cm_tmp")
+          cm_backup_moves["$cm_backup/$cm_hash"]="$cm_tmp"
         else
           rm -f "$cm_tmp"
           cm_ok=0
@@ -469,8 +477,9 @@ dd_components() {
       if [ -f "$cm_f" ]; then
         mkdir -p "$cm_backup" || { cm_ok=0; break; }
         cm_tmp=$(mktemp "$cm_backup/.new.XXXXXX") || { cm_ok=0; break; }
-        if cp -p "$cm_f" "$cm_tmp" && mv -fT "$cm_tmp" "$cm_backup/$cm_hash"; then
-          cm_staged+=("$cm_backup/$cm_hash")
+        if cp -p "$cm_f" "$cm_tmp"; then
+          cm_staged+=("$cm_tmp")
+          cm_backup_moves["$cm_backup/$cm_hash"]="$cm_tmp"
         else
           rm -f "$cm_tmp"
           cm_ok=0
@@ -498,6 +507,15 @@ dd_components() {
     [ -n "$cm_stage" ] && rm -rf "$cm_stage"
     echo "droiddeck-proton: components: could not save the original component state" >&2
     return 1
+  fi
+  if [ ${#cm_backup_moves[@]} -gt 0 ]; then
+    for cm_key in "${!cm_backup_moves[@]}"; do
+      if ! mv -fT "${cm_backup_moves[$cm_key]}" "$cm_key"; then
+        echo "droiddeck-proton: components: could not commit the replacement backup" >&2
+        return 1
+      fi
+    done
+    cm_backup_moves=()
   fi
   if [ ${#cm_superseded[@]} -gt 0 ]; then
     for cm_apply_key in "${cm_superseded[@]}"; do
@@ -2645,7 +2663,7 @@ def recover_components(base):
             fields = f.readline().split()
         build = fields[1] if len(fields) > 1 else ""
         build_key = hashlib.sha256(build.encode()).hexdigest()
-        legacy_paths = [raw_base, os.path.normpath(raw_base), raw_base.rstrip(os.sep), raw_base.rstrip(os.sep) + os.sep]
+        legacy_paths = [raw_base, os.path.normpath(raw_base), raw_base.rstrip(os.sep), raw_base.rstrip(os.sep) + os.sep, base + os.sep]
         locks = [lock] + [hashlib.sha256(path.encode()).hexdigest()
                           for path in legacy_paths if path]
         states = list(dict.fromkeys(
@@ -2682,39 +2700,77 @@ def recover_components(base):
             lines = f.read().splitlines()
         marker = os.path.join(state, "updating")
         had_marker = os.path.lexists(marker)
+        backups = os.path.join(state, "original")
+        plan_path = os.path.join(state, "recovery-plan.json")
+        decisions = {}
+        if had_marker and os.path.lexists(plan_path):
+            try:
+                with open(plan_path, encoding="utf-8") as plan_file:
+                    loaded = json.load(plan_file)
+                if not isinstance(loaded, dict):
+                    raise ValueError("recovery plan is not an object")
+                decisions = loaded
+            except (OSError, ValueError) as error:
+                print("steam-compatibility: could not read the component recovery plan for %s (%s)" % (base, error), file=sys.stderr)
+                return False
+        elif not had_marker:
+            for line in lines:
+                parts = line.split("\t")
+                if len(parts) not in (3, 4):
+                    continue
+                comp, rel, saved = parts[:3]
+                applied = parts[3] if len(parts) > 3 else ""
+                if not comp or not rel or saved not in ("f", "-"):
+                    continue
+                key = comp + "\t" + rel
+                if applied:
+                    target = os.path.normpath(os.path.join(base, rel))
+                    if os.path.isfile(target):
+                        try:
+                            with open(target, "rb") as live:
+                                now = hashlib.sha256(live.read()).hexdigest()
+                        except OSError as error:
+                            print("steam-compatibility: could not read %s (%s)" % (rel, error), file=sys.stderr)
+                            return False
+                    elif os.path.lexists(target):
+                        now = "other"
+                    else:
+                        now = "-"
+                    if now != applied:
+                        decisions[key] = "skip"
+                        continue
+                decisions[key] = "restore"
+            plan_fd, plan_tmp = tempfile.mkstemp(prefix=".recovery-plan.", dir=state)
+            try:
+                with os.fdopen(plan_fd, "w", encoding="utf-8") as plan_file:
+                    json.dump(decisions, plan_file, sort_keys=True)
+                os.replace(plan_tmp, plan_path)
+            except OSError as error:
+                try:
+                    os.remove(plan_tmp)
+                except OSError:
+                    pass
+                print("steam-compatibility: could not record the component recovery plan for %s (%s)" % (base, error), file=sys.stderr)
+                return False
         try:
             with open(marker, "a", encoding="utf-8"):
                 pass
         except OSError as error:
             print("steam-compatibility: could not record component recovery for %s (%s)" % (base, error), file=sys.stderr)
             return False
-        backups = os.path.join(state, "original")
         for line in lines:
             parts = line.split("\t")
             if len(parts) not in (3, 4):
                 continue
             comp, rel, saved = parts[:3]
-            applied = parts[3] if len(parts) > 3 else ""
             if not comp or not rel or saved not in ("f", "-"):
                 continue
             target = os.path.normpath(os.path.join(base, rel))
             if os.path.isabs(rel) or target == base or not target.startswith(base.rstrip(os.sep) + os.sep):
                 print("steam-compatibility: invalid pending component path %s" % rel, file=sys.stderr)
                 return False
-            if not had_marker and applied:
-                if os.path.isfile(target):
-                    try:
-                        with open(target, "rb") as live:
-                            now = hashlib.sha256(live.read()).hexdigest()
-                    except OSError as error:
-                        print("steam-compatibility: could not read %s (%s)" % (rel, error), file=sys.stderr)
-                        return False
-                elif os.path.lexists(target):
-                    now = "other"
-                else:
-                    now = "-"
-                if now != applied:
-                    continue
+            if decisions.get(comp + "\t" + rel, "restore") == "skip":
+                continue
             if saved == "f":
                 key = hashlib.sha256((comp + "\t" + rel).encode()).hexdigest()
                 backup = os.path.join(backups, key)

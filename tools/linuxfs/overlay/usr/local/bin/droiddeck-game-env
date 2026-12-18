@@ -597,6 +597,8 @@ def exact_override_key(name):
 
 def named_override_modes(value):
     modes = {}
+    if not isinstance(value, str):
+        return modes
     for entry in (value or "").split(";"):
         if "=" not in entry:
             continue
